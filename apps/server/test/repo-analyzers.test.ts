@@ -50,11 +50,16 @@ test('the definition offers repository analyzers that run automatically', () => 
   const definition = repoAnalyzersDefinition([
     { kind: 'audit', scope: 'repo', options: z.object({}), analysis: { label: 'Vulnerabilities' } },
     { kind: 'guide', scope: 'group', options: z.object({}), analysis: { label: 'Guide' } },
-    { kind: 'write-task', scope: 'repo', options: z.object({}), analysis: { label: 'Task' } },
+    {
+      kind: 'upgrade-check',
+      scope: 'repo',
+      options: z.object({}),
+      analysis: { label: 'Upgrade check' },
+    },
   ] as never)
   expect(definition.schema.safeParse({ off: ['audit'] }).success).toBe(true)
   expect(definition.schema.safeParse({ off: ['guide'] }).success).toBe(false)
-  expect(definition.schema.safeParse({ off: ['write-task'] }).success).toBe(false)
+  expect(definition.schema.safeParse({ off: ['upgrade-check'] }).success).toBe(false)
 })
 
 test('a schedule over two repositories leaves out the one whose audit is off', async () => {

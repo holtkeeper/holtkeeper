@@ -61,10 +61,9 @@ export type RuleRef =
   | { type: 'schedule'; id: string }
   | { type: 'policy'; settingId: string; policyId: string }
   | { type: 'freshness' }
-  | { type: 'release' }
 
-/** What an action node does: one analyzer, review, a release step, a policy action or a set of analyzers. */
-export type ActionKind = 'analyzer' | 'review' | 'release' | 'policy' | 'analyzers'
+/** What an action node does: one analyzer, review, a policy action or a set of analyzers. */
+export type ActionKind = 'analyzer' | 'review' | 'policy' | 'analyzers'
 
 /** Data of a rule node. */
 interface RuleData {
@@ -402,7 +401,7 @@ export function automationRules(input: AutomationInput): AutomationRule[] {
 /**
  * Lanes of the automation canvas, projected from the stored documents (nothing here is stored):
  * one for every repository, then one per team. Each lane links event nodes to the rules
- * (triggers, merge request policies, schedules, freshness and the release assistant) that react
+ * (triggers, merge request policies, schedules and freshness) that react
  * to them, and rules to the actions they take, placed as `automationRules` says. Freshness has a
  * rule in every lane, with that lane's override. Disabled rules draw dashed.
  */
@@ -445,19 +444,7 @@ export function automationLanes(input: AutomationInput): AutomationLane[] {
         },
       ],
     }
-    const release: AutomationRule = {
-      id: ruleNodeId({ type: 'release' }),
-      ref: { type: 'release' },
-      title: 'Release assistant',
-      chips: ['repositories with releases on'],
-      enabled: true,
-      ai: false,
-      events: ['tag', 'push', 'mergeRequest'],
-      analyzers: [],
-      lanes: [ALL_LANE],
-      actions: [{ id: 'action:release', action: 'release', label: 'Release step', ai: false }],
-    }
-    const laneRules = [...own, freshness, ...(lane.id === ALL_LANE ? [release] : [])]
+    const laneRules = [...own, freshness]
     const events = eventOrder.filter((event) => laneRules.some((r) => r.events.includes(event)))
     const actions = new Map<string, ActionSpec>()
     for (const rule of laneRules) for (const action of rule.actions) actions.set(action.id, action)
@@ -505,9 +492,9 @@ export const ruleKinds: readonly { id: RuleKind; label: string }[] = [
   { id: 'builtin', label: 'Built in' },
 ]
 
-/** The kind of a rule: freshness and the release assistant are built in. */
+/** The kind of a rule: freshness is built in. */
 export const ruleKind = (ref: RuleRef): RuleKind =>
-  ref.type === 'freshness' || ref.type === 'release' ? 'builtin' : ref.type
+  ref.type === 'freshness' ? 'builtin' : ref.type
 
 /**
  * One canvas for a team: the every-repository lane merged with the lane of `laneId` (just the

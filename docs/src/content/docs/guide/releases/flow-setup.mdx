@@ -1,6 +1,6 @@
 ---
 title: Release flow setup
-description: Describe how a repository releases — branches, acceptance, gates, version scheme, changelog and deploy environments — starting from what Holtkeeper reads in the repository.
+description: Describe how a repository releases — branches, version scheme, changelog and deploy environments — so Holtkeeper can read its releases, starting from what it finds in the repository.
 panel: Releases › Flow setup
 route: /releases/setup
 permission: settings:write
@@ -24,7 +24,7 @@ import {
   Ui,
 } from '@ui'
 
-Describe how a repository releases — branches, acceptance, gates, version scheme, changelog and deploy environments — starting from what Holtkeeper reads in the repository.
+Describe how a repository releases — branches, version scheme, changelog and deploy environments — so Holtkeeper can read its releases, starting from what it finds in the repository.
 
 <Screen
   title="Releases › Flow setup"
@@ -36,10 +36,10 @@ Describe how a repository releases — branches, acceptance, gates, version sche
   <Strip
     items={[
       { value: 'development', label: 'source' },
-      { value: 'Release MR', label: 'label release · acceptance: label' },
-      { value: 'main', label: 'target · 2 gates' },
+      { value: 'Release MR', label: 'development → main' },
+      { value: 'main', label: 'target' },
       { value: 'v8.3.0', label: 'tag' },
-      { value: 'staging → production', label: 'production asks first' },
+      { value: 'staging, production', label: 'environments' },
     ]}
   />
   <Stack>
@@ -55,9 +55,9 @@ Describe how a repository releases — branches, acceptance, gates, version sche
 
 ## Open the setup
 
-Open **Releases › Flow setup**, or <Ui>Configure</Ui> on a repository's timeline, or <Ui>Set up releases</Ui> on the overview. Without a repository the page shows a picker of the repositories you may configure. The CI page's **Release gates** and the repository hub's **Releases** tab link here too.
+Open **Releases › Flow setup**, or <Ui>Configure</Ui> on a repository's timeline, or <Ui>Set up releases</Ui> on the overview. Without a repository the page shows a picker of the repositories you may configure. The repository hub's **Releases** tab links here too.
 
-Nothing is tagged or deployed from this page; it only edits the repository's `releases` setting.
+Nothing is tagged or deployed from this page, or anywhere else in Holtkeeper; it only edits the repository's `releases` setting, which tells Holtkeeper how to read the repository's releases.
 
 | You see          | When                                                                                                 |
 | ---------------- | ---------------------------------------------------------------------------------------------------- |
@@ -67,7 +67,7 @@ Nothing is tagged or deployed from this page; it only edits the repository's `re
 
 ## Start from the suggestion
 
-The wizard reads the repository from the forge as soon as it opens: merge requests, tags, labels, `CHANGELOG.md`, commit messages, pipelines and protected branches. A notice names the suggested mode and why.
+The wizard reads the repository from the forge as soon as it opens: merge requests, tags, commit messages and pipelines. A notice names the suggested mode and why.
 
 1. Read the suggestion and, below it, **What we read**.
 2. Choose <Ui>Use it and turn releases on</Ui> to apply the suggestions, turn releases on and save in one go, or <Ui>Review the suggestions first</Ui> to only fill the draft and walk through the steps.
@@ -80,13 +80,11 @@ On a configured repository, detection runs only when you ask with <Ui>Read the f
 
 | Kind                 | Value                                 | Where                       | Suggests              |
 | -------------------- | ------------------------------------- | --------------------------- | --------------------- |
-| Release labels       | `release` on 11 of 12 release MRs     | merge requests · 2 days ago | `mergeRequest.labels` |
-| Acceptance           | `release-accepted` used               | !231                        | `acceptance: label`   |
-| Changelog file       | `CHANGELOG.md`                        | repository root             | `changelogFile`       |
+| Release MRs          | 11 of 12 merged development into main | merge requests · 2 days ago | `flow`                |
+| Version tags         | `v8.2.1`, `v8.2.0`, …                 | tags                        | `version`             |
 | Conventional Commits | 94% of commits                        | main · last 300 commits     | —                     |
 | Tracker keys         | `ABC` in 71% of commits               | main                        | —                     |
 | Deploy jobs          | `deploy:staging`, `deploy:production` | pipeline of v8.2.1          | `deploy.environments` |
-| Protected target     | `main`                                | branch settings             | `gates.pipeline`      |
 
   </Scroll>
 </Screen>
@@ -105,41 +103,16 @@ Every field and every step of the flow strip carries a source tag:
 <Screen title="Releases › Flow setup › Flow">
   <Fields>
     <Field label="Mode" value="Merge request" />
-    <Field label="Acceptance" value="Label on the release MR" />
     <Field label="Source branch" value="development" mono />
     <Field label="Target branch" value="main" mono hint="Empty: the default branch" />
-    <Field label="Release MR labels" value="release" mono />
-    <Field
-      label="Pipeline gate"
-      toggle={true}
-      value="A failed or canceled pipeline blocks the step"
-    />
-    <Field
-      label="Blocking labels"
-      value="do-not-release"
-      mono
-      wide
-      hint="Open merge requests with these labels block the step"
-    />
   </Fields>
 </Screen>
 
-| Mode          | How the repository releases                                                                                                                |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Merge request | A release merge request brings the source branch (default `development`) into the target. The version is created on the target afterwards. |
-| Trunk         | Work lands on the target directly; versions are tagged on it.                                                                              |
-| External      | Another tool, such as changesets or release-please, releases the repository. Versions and deploys are shown; steps are off.                |
-
-Acceptance says what the version waits for, so you can tie it to your own QA or sign-off:
-
-| Acceptance | The version waits for                                             |
-| ---------- | ----------------------------------------------------------------- |
-| None       | Nothing; the version can be created at once. The default.         |
-| Manual     | A person in the panel, or a CI job calling the API.               |
-| Label      | The `release-accepted` label on the merged release merge request. |
-| Merge      | The release merge request being merged.                           |
-
-A person can accept in every mode.
+| Mode          | How the repository releases                                                                                                               |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Merge request | A release merge request brings the source branch (default `development`) into the target. The version is tagged on the target afterwards. |
+| Trunk         | Work lands on the target directly; versions are tagged on it.                                                                             |
+| External      | Another tool, such as changesets or release-please, releases the repository. Versions and deploys are shown.                              |
 
 ## Versions and changelog
 
@@ -148,7 +121,6 @@ A person can accept in every mode.
     <Field label="Scheme" value="Semantic (1.4.2)" />
     <Field label="Tag format" value="v{version}" mono />
     <Field label="Release candidates first" toggle={false} value="1.3.0-rc.1, rc.2, …" />
-    <Field label="Prepend to CHANGELOG.md" toggle={true} value="On the target branch" />
     <Field label="Leave out commit types" value="ci, chore" mono />
     <Field label="Tracker URL" value="https://tracker.example.com/browse/{id}" mono />
   </Fields>
@@ -157,19 +129,18 @@ A person can accept in every mode.
 - **Scheme**: semantic versions, or calendar versions as `YYYY.MM.MICRO`.
 - **Tag format** wraps the version and must contain `{version}`; the default is `v{version}`.
 - **Release candidates** tag `1.3.0-rc.1`, `rc.2` and so on before the version.
-- **CHANGELOG.md**: each version's notes are committed on top of the file.
 - **Leave out commit types**: entries of these types are left out of the changelog.
 - **Tracker URL** turns keys like `ABC-123` into links; `{id}` stands for the key.
 
-The bump, the changelog grouping and the texts of merge requests, tags and releases are fixed. The style of AI notes is a [rule](/guide/knowledge/rules/) limited to release notes.
+The bump and the changelog grouping are fixed. The style of AI notes is a [rule](/guide/knowledge/rules/) limited to release notes.
 
 ## Environments
 
 <Screen title="Releases › Flow setup › Environments">
   <Stack>
     <Rows>
-      <Row title="staging" sub="job deploy:staging · right after the tag" />
-      <Row title="production" sub="job deploy:prod* · after staging · asks first" />
+      <Row title="staging" sub="job deploy:staging" />
+      <Row title="production" sub="job deploy:prod*" />
     </Rows>
     <Toolbar>
       <Button>+ Environment</Button>
@@ -177,13 +148,10 @@ The bump, the changelog grouping and the texts of merge requests, tags and relea
   </Stack>
 </Screen>
 
-Each environment has a name, a job (a glob over the tag pipeline's manual jobs), the environment it deploys after, and whether it asks for confirmation first.
+Each environment has a name and a job (a glob over the tag pipeline's jobs). Holtkeeper reads which version each environment runs from the forge; it never starts the jobs.
 
-1. Choose <Ui>+ Environment</Ui>. New environments are named `staging`, then `production`, then `environment-N`, and deploy after the last one.
-2. Set the job and, if needed, change **After** and **Asks first**.
-3. Rename freely: environments deployed after it follow the new name. Removing one clears the **After** of the ones that followed it.
-
-The step also shows the release webhooks read-only: their scope and last change, never their URLs. <Ui>Manage in Settings</Ui> opens [Settings › Integrations](/guide/settings/integrations/).
+1. Choose <Ui>+ Environment</Ui>. New environments are named `staging`, then `production`, then `environment-N`.
+2. Set the job.
 
 ## Save
 
@@ -199,6 +167,6 @@ Save refuses a missing source branch, a target equal to the source, a tag format
 ## Related
 
 - [Releases overview](/guide/releases/overview/) — every repository's stage.
-- [Release timeline](/guide/releases/timeline/) — run the steps this flow describes.
+- [Release timeline](/guide/releases/timeline/) — the versions and deploys this flow reads.
 - [Policies](/start/concepts/policies/) — how scoped settings like `releases` cascade.
-- [Release assistant](/modules/release/) — flow, gates and steps in detail.
+- [Release assistant](/modules/release/) — flow, versions and deploys in detail.

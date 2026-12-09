@@ -58,14 +58,11 @@ function agentFromEnv(env: Record<string, string | undefined>): Agent {
       'the golden set needs a model: set ANTHROPIC_API_KEY (and ANTHROPIC_BASE_URL for a compatible endpoint), or pass --no-golden',
     )
   const url = env['ANTHROPIC_BASE_URL']
-  return createAgent(
-    {
-      kind: url ? 'anthropic-compatible' : 'anthropic',
-      url: url ?? 'https://api.anthropic.com',
-      secret,
-    },
-    { runner: localRunner },
-  )
+  return createAgent({
+    kind: url ? 'anthropic-compatible' : 'anthropic',
+    url: url ?? 'https://api.anthropic.com',
+    secret,
+  })
 }
 
 /**

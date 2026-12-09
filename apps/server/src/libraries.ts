@@ -36,6 +36,7 @@ import {
   siteSource,
   sourceSnapshots,
 } from '@holtkeeper/libraries'
+import { measurePackage } from '@holtkeeper/package-size'
 import { defineSetting } from '@holtkeeper/settings'
 import type {
   AnalysisStore,
@@ -55,7 +56,7 @@ import { type ApiCatalog, type RepoFilter, createApiCatalog } from './api-surfac
 import { type UsageIndex, createUsageIndex } from './api-surface/usages.ts'
 import { libraryKeyOf } from './dependencies.ts'
 import { githubReferences, githubUsageFor, resolveGitHubTokens } from './github-usage.ts'
-import { type GoPrivateConfig, type GoPrivateSources, privateGoPatterns } from './go-private.ts'
+import { type GoPrivateConfig, privateGoPatterns } from './go-private.ts'
 import { libraryProgressWriter } from './library-progress.ts'
 
 const intervalPattern = /^([1-9]\d*)(m|h|d)$/
@@ -204,18 +205,6 @@ export function librariesConfigFrom(entries: readonly SettingEntry[]): Libraries
 /** `librariesConfigFrom` over the setting store. */
 export const librariesConfigOf = async (settings: SettingStore) =>
   librariesConfigFrom(await settings.list())
-
-/**
- * Whether a Go module path is private: `privateGoPatterns` with the `libraries` setting's
- * `goPrivate`, read once per call.
- */
-export async function privateGoModules(
-  store: GoPrivateSources & { settings: SettingStore },
-  config: GoPrivateConfig | undefined,
-): Promise<(path: string) => boolean> {
-  const settings = await librariesConfigOf(store.settings)
-  return goPrivateMatcher(await privateGoPatterns(store, config, settings?.goPrivate ?? []))
-}
 
 /** Whether the server indexes libraries: a store with `libraries` and the setting enabled. */
 export const librariesEnabled = (config: LibrariesConfig | undefined) =>
@@ -520,9 +509,10 @@ export async function runLibraryIndex(
       store: libraries,
       artifacts,
       registries: options.registries ?? {
-        npm: npmRegistry(),
+        npm: npmRegistry({ maxTarballBytes: 200_000_000 }),
         Go: goRegistry({ isPrivate: isPrivateGo }),
       },
+      ...(options.registries ? {} : { measureSize: measurePackage }),
       github,
       uses,
       settings: config.index,

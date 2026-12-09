@@ -18,7 +18,6 @@ const options: ReviewOptions = {
   approve: 'never',
   ignore: [...DEFAULT_IGNORE],
   maxDiffLines: 3000,
-  media: false,
 }
 
 const files = [

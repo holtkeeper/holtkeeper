@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-
-import { createFakeRunner } from '@holtkeeper/exec/testing'
 
 import { localTools } from './local-tools.ts'
 import type { AgentCapability, AgentTool } from './types.ts'
@@ -40,34 +38,26 @@ async function call(
   }
 }
 
-const toolsFor = (capabilities: AgentCapability[], runner?: ReturnType<typeof createFakeRunner>) =>
-  byName(localTools(capabilities, runner ? { runner: runner.runner } : {}))
+const toolsFor = (capabilities: AgentCapability[]) => byName(localTools(capabilities))
 
 describe('localTools', () => {
-  test('grants tools per capability; run needs a runner', () => {
-    expect(localTools(['read', 'search', 'edit', 'run']).map((tool) => tool.name)).toEqual([
+  test('grants tools per capability', () => {
+    expect(localTools(['read', 'search']).map((tool) => tool.name)).toEqual([
       'read_file',
       'glob',
       'grep',
-      'edit_file',
-      'write_file',
     ])
   })
 
-  test('reads, greps, edits and writes inside the checkout', async () => {
-    const repo = await checkout()
-    const tools = toolsFor(['read', 'search', 'edit'])
+  test('reads and greps inside the checkout', async () => {
+    await checkout()
+    const tools = toolsFor(['read', 'search'])
     expect(await call(tools, 'read_file', { path: 'src/a.ts' })).toContain('1\texport const a = 1')
     expect(await call(tools, 'grep', { pattern: 'const b' })).toBe('src/a.ts:2: export const b = 2')
     expect(await call(tools, 'grep', { pattern: 'const', path: 'src/a.ts' })).toBe(
       'src/a.ts:1: export const a = 1\nsrc/a.ts:2: export const b = 2',
     )
-    await call(tools, 'edit_file', { path: 'src/a.ts', old_string: 'a = 1', new_string: 'a = 3' })
-    await call(tools, 'write_file', { path: 'src/new/b.ts', content: 'export {}\n' })
-    expect(await call(tools, 'glob', { pattern: '**/*.ts' })).toBe('src/a.ts\nsrc/new/b.ts')
-    expect(await readFile(join(repo, 'src', 'a.ts'), 'utf8')).toBe(
-      'export const a = 3\nexport const b = 2\n',
-    )
+    expect(await call(tools, 'glob', { pattern: '**/*.ts' })).toBe('src/a.ts')
   })
 
   test('refuses paths outside the checkout and symlinks out of it', async () => {
@@ -87,18 +77,6 @@ describe('localTools', () => {
     } finally {
       await rm(outside, { recursive: true, force: true })
     }
-  })
-
-  test('run_command goes through the runner in the checkout', async () => {
-    const repo = await checkout()
-    const fake = createFakeRunner(() => ({ exitCode: 1, stdout: 'FAIL a.test.ts', stderr: '' }))
-    const tools = toolsFor(['run'], fake)
-    expect(await call(tools, 'run_command', { command: 'bun test' })).toBe(
-      'exit code 1\nFAIL a.test.ts',
-    )
-    expect(fake.calls.map((c) => [c.command, c.options.cwd])).toEqual([
-      [['sh', '-c', 'bun test'], repo],
-    ])
   })
 
   test('external files stand in for what the checkout lacks', async () => {

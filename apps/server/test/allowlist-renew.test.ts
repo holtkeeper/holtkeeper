@@ -62,10 +62,10 @@ beforeEach(async () => {
     updatedAt: '2026-10-01T00:00:00.000Z',
   })
   await store.settings.put({
-    id: 'fix-web',
-    key: 'audit.fix',
+    id: 'delay-web',
+    key: 'learnings.approvalDelayDays',
     scope: { teams: ['web'] },
-    value: true,
+    value: 3,
     secret: false,
     updatedAt: '2026-10-01T00:00:00.000Z',
   })
@@ -123,7 +123,7 @@ test('refuses past dates, unknown entries and other settings', async () => {
       .status,
   ).toBe(404)
   expect(
-    (await renew({ settingId: 'fix-web', advisory: 'GHSA-1', expires: '2026-12-01' }, 'owner'))
+    (await renew({ settingId: 'delay-web', advisory: 'GHSA-1', expires: '2026-12-01' }, 'owner'))
       .status,
   ).toBe(404)
   expect(

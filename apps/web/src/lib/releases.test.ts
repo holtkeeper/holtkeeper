@@ -1,19 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { ReleaseEntry, ReleasePlan } from '@holtkeeper/api'
+import type { ReleaseEntry } from '@holtkeeper/api'
 
-import {
-  actorName,
-  bumpChoices,
-  channelLabel,
-  countLabel,
-  entryGroups,
-  failingGates,
-  planTasks,
-  previewEdits,
-  renameEntry,
-  toggleEntry,
-} from './releases.ts'
+import { countLabel, entryGroups, planTasks } from './releases.ts'
 
 const entry = (id: string, extra: Partial<ReleaseEntry> = {}): ReleaseEntry => ({
   id,
@@ -28,36 +17,6 @@ const entry = (id: string, extra: Partial<ReleaseEntry> = {}): ReleaseEntry => (
   authors: [],
   included: true,
   ...extra,
-})
-
-describe('edits', () => {
-  test('leaving out and putting back entries', () => {
-    const ruled = entry('a', { included: false, excludedBy: 'rule' })
-    const plain = entry('b')
-    let edits = toggleEntry({}, ruled, true)
-    expect(edits).toEqual({ excluded: [], included: ['a'] })
-    edits = toggleEntry(edits, plain, false)
-    expect(edits).toEqual({ excluded: ['b'], included: ['a'] })
-    edits = toggleEntry(edits, plain, true)
-    expect(edits).toEqual({ excluded: [], included: ['a'] })
-  })
-
-  test('renaming to the original text drops the override', () => {
-    const plain = entry('b')
-    expect(renameEntry({}, plain, ' New text ')).toEqual({ texts: { b: 'New text' } })
-    expect(renameEntry({ texts: { b: 'x' } }, plain, 'title b')).toEqual({ texts: {} })
-  })
-
-  test('previews edits on a plan', () => {
-    const plan = {
-      entries: [entry('a', { included: false, excludedBy: 'rule' }), entry('b')],
-    } as ReleasePlan
-    const preview = previewEdits(plan, { included: ['a'], excluded: ['b'], texts: { a: 'A' } })
-    expect(preview.entries.map((e) => [e.text, e.included, e.excludedBy])).toEqual([
-      ['A', true, undefined],
-      ['title b', false, 'person'],
-    ])
-  })
 })
 
 const commit = (sha: string) => ({ sha, subject: sha, author: 'Jane', date: '2026-01-01' })
@@ -96,43 +55,9 @@ describe('helpers', () => {
     ])
   })
 
-  test('offers bumps of semantic versions only', () => {
-    expect(bumpChoices('1.6.5')).toEqual({ major: '2.0.0', minor: '1.7.0', patch: '1.6.6' })
-    expect(bumpChoices('2.0.0-rc.1').patch).toBe('2.0.0')
-    expect(bumpChoices('2026.11.0-x.y')).toEqual({
-      major: '2027.0.0',
-      minor: '2026.12.0',
-      patch: '2026.11.0',
-    })
-    expect(bumpChoices(undefined)).toEqual({})
-  })
-
-  test('splits failing gates by severity', () => {
-    const { hard, soft, warn } = failingGates([
-      { id: 'empty', ok: false, severity: 'block', message: 'nothing' },
-      { id: 'pipeline', ok: false, severity: 'block', message: 'failed' },
-      { id: 'changelog', ok: false, severity: 'warn', message: 'no entries' },
-      { id: 'pipeline', ok: false, severity: 'info', message: 'no pipeline' },
-      { id: 'blockers', ok: true, severity: 'block', message: 'ok' },
-    ])
-    expect(hard.map((gate) => gate.id)).toEqual(['empty'])
-    expect(soft.map((gate) => gate.message)).toEqual(['failed'])
-    expect(warn.map((gate) => gate.id)).toEqual(['changelog'])
-  })
-
   test('labels counts', () => {
     expect(countLabel(1, false)).toBe('1 commit')
     expect(countLabel(300, true)).toBe('300+ commits')
     expect(countLabel(2, false, 'task')).toBe('2 tasks')
-  })
-
-  test('names who ran a step and where', () => {
-    const people = { u1: { name: 'Jane Doe', avatarUrl: '/a.svg' } }
-    expect(actorName(people, 'u1', 'Old name')).toBe('Jane Doe')
-    expect(actorName(people, 'u2', 'Sam Roe')).toBe('Sam Roe')
-    expect(actorName(people, 'lead')).toBe('lead')
-    expect(channelLabel('web')).toBe('in the panel chat')
-    expect(channelLabel('teams')).toBe('in teams')
-    expect(channelLabel(undefined)).toBeUndefined()
   })
 })

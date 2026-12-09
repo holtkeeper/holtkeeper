@@ -106,7 +106,7 @@ While webhooks deliver, polling slows to once an hour as a safety net. If GitLab
 
 ## SSH key (optional)
 
-Holtkeeper clones and pushes over HTTPS with the token by default. A forge can instead issue an Ed25519 SSH key on the token's account, used for **Clone and push**, **Sign commits** or both, with a lifetime in days and an optional commit name and email. Signed commits show as verified in GitLab when the email is a verified email of that account. Rotate the key before its lifetime ends.
+Holtkeeper clones over HTTPS with the token by default. A forge can instead issue an Ed25519 SSH key on the token's account, used for **Clone** (clones and fetches), **Sign commits** (commits of merge requests Holtkeeper opens) or both, with a lifetime in days and an optional commit name and email. Signed commits show as verified in GitLab when the email is a verified email of that account. Rotate the key before its lifetime ends.
 
 ## Related
 

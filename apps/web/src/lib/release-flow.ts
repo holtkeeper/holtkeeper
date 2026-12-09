@@ -17,48 +17,29 @@ export type SetupStep = 'flow' | 'versions' | 'deploy'
 
 /** The setup steps in order, each with its label and hint. */
 export const setupSteps: readonly { id: SetupStep; label: string; hint: string }[] = [
-  { id: 'flow', label: 'Flow', hint: 'Branches, acceptance and gates' },
+  { id: 'flow', label: 'Flow', hint: 'Branches' },
   { id: 'versions', label: 'Versions', hint: 'Tags and changelog' },
-  { id: 'deploy', label: 'Environments', hint: 'Deploy jobs, order and confirmation' },
+  { id: 'deploy', label: 'Environments', hint: 'Deploy jobs' },
 ]
 
 /** The setup step that edits a settings path such as `flow.source` or `deploy.environments.0.name`. */
 export function stepOfPath(path: string): SetupStep {
   const head = path.split('.')[0]
-  if (head === 'version' || head === 'changelog' || head === 'changelogFile') return 'versions'
+  if (head === 'version' || head === 'changelog') return 'versions'
   if (head === 'deploy') return 'deploy'
   return 'flow'
 }
 
 type Mode = ReleaseSettings['flow']['mode']
-type Acceptance = ReleaseSettings['acceptance']
 
 /** Flow modes in the order the setup offers them. */
 export const modes: readonly Mode[] = ['merge-request', 'trunk', 'external']
-
-/** Acceptance choices in the order the setup offers them. */
-export const acceptances: readonly Acceptance[] = ['none', 'manual', 'label', 'merge']
 
 /** Each flow mode in words. */
 export const modeLabels: Record<Mode, string> = {
   'merge-request': 'Release merge request',
   trunk: 'Trunk',
   external: 'External tool',
-}
-
-/** Each acceptance choice in words. */
-export const acceptanceLabels: Record<Acceptance, string> = {
-  none: 'Nothing (a person may still accept)',
-  manual: 'A person, in the panel or API',
-  label: 'The release-accepted label on the merged MR',
-  merge: 'Merging the release MR',
-}
-
-const acceptanceShort: Record<Acceptance, string> = {
-  none: 'no acceptance',
-  manual: 'accepted by a person',
-  label: 'accepted by label',
-  merge: 'accepted by merging',
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -71,9 +52,6 @@ const str = (value: unknown): string | undefined => (typeof value === 'string' ?
 
 const flag = (value: unknown): boolean | undefined =>
   typeof value === 'boolean' ? value : undefined
-
-const texts = (value: unknown): string[] | undefined =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : undefined
 
 const oneOf = <T extends string>(options: readonly T[], value: unknown): T | undefined =>
   options.find((option) => option === value)
@@ -103,15 +81,7 @@ function suggestedEnvironments(value: unknown): Environment[] | undefined {
     const name = str(env?.['name'])
     if (!env || !name) return []
     const job = str(env['job'])
-    const after = str(env['after'])
-    return [
-      {
-        name,
-        confirm: flag(env['confirm']) ?? true,
-        ...(job ? { job } : {}),
-        ...(after ? { after } : {}),
-      },
-    ]
+    return [{ name, ...(job ? { job } : {}) }]
   })
 }
 
@@ -128,8 +98,6 @@ export function applyDetection(
   const suggested = detection.settings
   const flow = record(suggested['flow'])
   const version = record(suggested['version'])
-  const gates = record(suggested['gates'])
-  const labels = texts(record(suggested['mergeRequest'])?.['labels'])
   const environments = suggestedEnvironments(suggested['deploy'])
   const target = str(flow?.['target'])
   const { target: _target, ...keptFlow } = settings.flow
@@ -148,14 +116,7 @@ export function applyDetection(
       tagFormat: str(version?.['tagFormat']) ?? settings.version.tagFormat,
       prerelease: flag(version?.['prerelease']) ?? settings.version.prerelease,
     },
-    acceptance: oneOf(acceptances, suggested['acceptance']) ?? settings.acceptance,
-    changelogFile: flag(suggested['changelogFile']) ?? settings.changelogFile,
-    mergeRequest: labels ? { ...settings.mergeRequest, labels } : settings.mergeRequest,
     deploy: environments ? { ...settings.deploy, environments } : settings.deploy,
-    gates: {
-      pipeline: flag(gates?.['pipeline']) ?? settings.gates.pipeline,
-      blockingLabels: texts(gates?.['blockingLabels']) ?? settings.gates.blockingLabels,
-    },
   }
 }
 
@@ -222,21 +183,14 @@ export const firstErrorStep = (errors: Record<string, string>): SetupStep | unde
 
 /**
  * The draft as it is saved: names and branches trimmed, an empty target, tracker URL or deploy
- * job left out, and `after`s that name no other environment dropped.
+ * job left out.
  */
 export function cleanSettings(draft: ReleaseSettings): ReleaseSettings {
   const { target, ...flow } = draft.flow
   const { ticketUrl, ...changelog } = draft.changelog
-  const names = new Set(draft.deploy.environments.map((env) => env.name.trim()))
   const environments = draft.deploy.environments.map((env): Environment => {
-    const { job, after, ...rest } = env
-    const name = env.name.trim()
-    return {
-      ...rest,
-      name,
-      ...(job?.trim() ? { job: job.trim() } : {}),
-      ...(after && after !== name && names.has(after) ? { after } : {}),
-    }
+    const { job, ...rest } = env
+    return { ...rest, name: env.name.trim(), ...(job?.trim() ? { job: job.trim() } : {}) }
   })
   return {
     ...draft,
@@ -250,28 +204,20 @@ export function cleanSettings(draft: ReleaseSettings): ReleaseSettings {
   }
 }
 
-/**
- * Settings with the environment at `index` replaced, or removed when `next` is undefined. A
- * rename carries over to the environments deployed after it; a removal drops those `after`s.
- */
+/** Settings with the environment at `index` replaced, or removed when `next` is undefined. */
 export function withEnvironment(
   settings: ReleaseSettings,
   index: number,
   next: Environment | undefined,
 ): ReleaseSettings {
-  const current = settings.deploy.environments[index]
-  if (!current) return settings
-  const environments = settings.deploy.environments.flatMap((env, at) => {
-    if (at === index) return next ? [next] : []
-    if (env.after !== current.name) return [env]
-    if (next) return [{ ...env, after: next.name }]
-    const { after: _dropped, ...rest } = env
-    return [rest]
-  })
+  if (!settings.deploy.environments[index]) return settings
+  const environments = settings.deploy.environments.flatMap((env, at) =>
+    at === index ? (next ? [next] : []) : [env],
+  )
   return { ...settings, deploy: { ...settings.deploy, environments } }
 }
 
-/** Settings with one more environment, named after the common ones and deployed after the last. */
+/** Settings with one more environment, named after the common ones. */
 export function addEnvironment(settings: ReleaseSettings): ReleaseSettings {
   const existing = settings.deploy.environments
   const taken = new Set(existing.map((env) => env.name))
@@ -279,8 +225,7 @@ export function addEnvironment(settings: ReleaseSettings): ReleaseSettings {
   while (taken.has(`environment-${counter}`)) counter++
   const name =
     ['staging', 'production'].find((candidate) => !taken.has(candidate)) ?? `environment-${counter}`
-  const last = existing.at(-1)
-  const environment: Environment = { name, confirm: true, ...(last ? { after: last.name } : {}) }
+  const environment: Environment = { name }
   return { ...settings, deploy: { ...settings.deploy, environments: [...existing, environment] } }
 }
 
@@ -300,12 +245,9 @@ export function flowStrip(
   settings: ReleaseSettings,
   defaultBranch = 'default branch',
 ): { label: string; items: FlowStripItem[] }[] {
-  const { flow, version, acceptance, gates } = settings
+  const { flow, version } = settings
   const branches: FlowStripItem[] = []
   const target = flow.target?.trim() || defaultBranch
-  const gateCount = (gates.pipeline ? 1 : 0) + gates.blockingLabels.length
-  const gateText = gateCount === 1 ? '1 gate' : `${gateCount} gates`
-  const targetPaths = ['flow.target', 'gates.pipeline', 'gates.blockingLabels']
   if (flow.mode === 'external') {
     branches.push({
       id: 'external',
@@ -316,7 +258,6 @@ export function flowStrip(
       mono: false,
     })
   } else if (flow.mode === 'merge-request') {
-    const labels = settings.mergeRequest.labels
     branches.push(
       {
         id: 'source',
@@ -330,16 +271,16 @@ export function flowStrip(
         id: 'request',
         step: 'flow',
         title: 'Release MR',
-        detail: `${labels.length ? `label ${labels.join(', ')}` : 'no labels'} · ${acceptanceShort[acceptance]}`,
-        paths: ['mergeRequest.labels', 'acceptance'],
+        detail: 'opened and merged on the forge',
+        paths: [],
         mono: false,
       },
       {
         id: 'target',
         step: 'flow',
         title: target,
-        detail: `target · ${gateText}`,
-        paths: targetPaths,
+        detail: 'target',
+        paths: ['flow.target'],
         mono: true,
       },
     )
@@ -348,8 +289,8 @@ export function flowStrip(
       id: 'target',
       step: 'flow',
       title: target,
-      detail: `trunk · ${acceptanceShort[acceptance]} · ${gateText}`,
-      paths: ['flow.mode', 'acceptance', ...targetPaths],
+      detail: 'trunk',
+      paths: ['flow.mode', 'flow.target'],
       mono: true,
     })
   }
@@ -370,11 +311,7 @@ export function flowStrip(
     id: `env:${index}`,
     step: 'deploy',
     title: env.name || 'unnamed',
-    detail: [
-      env.job?.trim() || env.name,
-      env.after ? `after ${env.after}` : 'right after the tag',
-      ...(env.confirm ? ['asks first'] : []),
-    ].join(' · '),
+    detail: env.job?.trim() || env.name,
     paths: ['deploy.environments'],
     mono: true,
   }))
@@ -391,11 +328,7 @@ const pathLabels: Record<string, string> = {
   'flow.target': 'Target branch',
   'version.scheme': 'Scheme',
   'version.tagFormat': 'Tag format',
-  'mergeRequest.labels': 'Release MR labels',
-  acceptance: 'Accepted by',
-  changelogFile: 'CHANGELOG.md',
   'deploy.environments': 'Environments',
-  'gates.pipeline': 'Pipeline gate',
 }
 
 function suggestionText(path: string, detection: Pick<FlowDetection, 'settings'>): string {
@@ -403,12 +336,8 @@ function suggestionText(path: string, detection: Pick<FlowDetection, 'settings'>
   const value = valueAt(detection.settings, path)
   let text = ''
   const mode = oneOf(modes, value)
-  const acceptance = oneOf(acceptances, value)
   if (path === 'flow.mode' && mode) text = modeLabels[mode]
-  else if (path === 'acceptance' && acceptance) text = acceptanceShort[acceptance]
   else if (path === 'version.scheme') text = value === 'calver' ? 'calendar' : 'semantic'
-  else if (path === 'changelogFile') text = value ? 'prepend the notes' : 'off'
-  else if (path === 'gates.pipeline') text = value ? 'a failed pipeline blocks' : 'off'
   else if (Array.isArray(value))
     text = value
       .map((item) => (record(item) ? String(record(item)?.name) : String(item)))
@@ -465,7 +394,7 @@ export function signalRows(detection: FlowDetection): SignalRow[] {
       kind: 'file',
       what: signals.changelog,
       note: 'at the repository root',
-      where: provenance['changelogFile']?.where ?? '',
+      where: 'files',
     })
   const { conventional, tracker } = signals
   if (conventional.sampled)

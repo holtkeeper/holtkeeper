@@ -678,14 +678,6 @@ export class FakeGitLab {
       return new Response(content, { status: 200, headers: { 'Content-Type': type } })
     }
     if (rest[0] === 'repository' && rest[1] === 'branches') {
-      if (method === 'POST' && rest.length === 2) {
-        const name = String(body['branch'])
-        const from = project.branches.get(String(body['ref']))
-        if (!from) return json(400, { message: 'Invalid reference name' })
-        if (project.branches.has(name)) return json(400, { message: 'Branch already exists' })
-        project.branches.set(name, { sha: from.sha, files: new Map(from.files) })
-        return json(201, { name, commit: { id: from.sha } })
-      }
       if (method === 'GET' && rest.length === 2)
         return this.page(
           url,
@@ -705,60 +697,12 @@ export class FakeGitLab {
       const branch = project.branches.get(rest[2] ?? '')
       if (!branch) return json(404, { message: '404 Branch Not Found' })
       if (method === 'GET') return json(200, { name: rest[2], commit: { id: branch.sha } })
-      if (method === 'DELETE') {
-        project.branches.delete(rest[2] ?? '')
-        return new Response(null, { status: 204 })
-      }
     }
-    if (method === 'POST' && rest.join('/') === 'repository/commits')
-      return this.commit(project, body)
     if (method === 'GET' && rest.join('/') === 'repository/commits')
       return this.listCommits(project, url)
     if (method === 'GET' && rest.join('/') === 'push_rule') {
       const rule = this.pushRules.get(project.path)
       return rule === undefined ? json(404, { message: '404 Not Found' }) : json(200, rule)
-    }
-    if (rest[0] === 'releases') {
-      const releaseJson = (tag: string, release: { name: string; description: string }) => ({
-        tag_name: tag,
-        name: release.name,
-        description: release.description,
-        _links: { self: this.webUrl(`${project.path}/-/releases/${tag}`) },
-      })
-      if (method === 'POST' && rest.length === 1) {
-        const tag = String(body['tag_name'])
-        if (!project.tags.has(tag)) return json(422, { message: 'Tag does not exist' })
-        if (project.releases.has(tag)) return json(409, { message: 'Release already exists' })
-        const release = { name: String(body['name']), description: String(body['description']) }
-        project.releases.set(tag, release)
-        return json(201, releaseJson(tag, release))
-      }
-      const tag = rest[1] ?? ''
-      const release = project.releases.get(tag)
-      if (!release) return json(404, { message: '404 Not Found' })
-      if (method === 'GET') return json(200, releaseJson(tag, release))
-      if (method === 'PUT') {
-        const updated = {
-          name: typeof body['name'] === 'string' ? body['name'] : release.name,
-          description:
-            typeof body['description'] === 'string' ? body['description'] : release.description,
-        }
-        project.releases.set(tag, updated)
-        return json(200, releaseJson(tag, updated))
-      }
-    }
-    if (method === 'POST' && rest.join('/') === 'repository/tags') {
-      const target = this.resolveRef(project, String(body['ref']))
-      if (!target) return json(400, { message: 'Target ref is invalid' })
-      const name = String(body['tag_name'])
-      if (project.tags.has(name)) return json(400, { message: 'Tag already exists' })
-      project.tags.set(name, {
-        sha: target,
-        message: body['message'] as string | undefined,
-        committed_date: EPOCH,
-        created_at: body['message'] ? EPOCH : null,
-      })
-      return json(201, { name, commit: { id: target } })
     }
     if (rest[0] === 'merge_requests') return this.mergeRequests(project, method, rest, url, body)
     if (method === 'GET' && rest.join('/') === 'repository/tree') return this.tree(project, url)
@@ -854,61 +798,7 @@ export class FakeGitLab {
         jobs.map((j) => this.jobJson(project, j)),
       )
     }
-    if (method === 'POST' && rest[0] === 'jobs' && (rest[2] === 'play' || rest[2] === 'retry')) {
-      const job = project.jobs.find((j) => j.id === Number(rest[1]))
-      if (!job) return json(404, { message: '404 Job Not Found' })
-      if (rest[2] === 'play') {
-        if (job.status !== 'manual') return json(400, { message: 'Unplayable Job' })
-        job.status = 'pending'
-        return json(200, this.jobJson(project, job))
-      }
-      const retried = { ...job, id: this.nextId++, status: 'pending' }
-      project.jobs.push(retried)
-      return json(201, this.jobJson(project, retried))
-    }
     return json(404, { error: `404 Not Found (${method} ${rest.join('/')})` })
-  }
-
-  private commit(project: FakeProject, body: Record<string, unknown>): Response {
-    const name = String(body['branch'])
-    let branch = project.branches.get(name)
-    if (!branch) {
-      const start = project.branches.get(String(body['start_branch']))
-      if (!start)
-        return json(400, { message: 'You can only create or edit files when you are on a branch' })
-      branch = { sha: start.sha, files: new Map(start.files) }
-    }
-    const files = new Map(branch.files)
-    for (const action of body['actions'] as {
-      action: string
-      file_path: string
-      content?: string
-      encoding?: string
-    }[]) {
-      const exists = files.has(action.file_path)
-      if (action.action === 'create' && exists)
-        return json(400, { message: 'A file with this name already exists' })
-      if (action.action !== 'create' && !exists)
-        return json(400, { message: "A file with this name doesn't exist" })
-      if (action.action === 'delete') files.delete(action.file_path)
-      else if (action.encoding === 'base64')
-        files.set(action.file_path, new Uint8Array(Buffer.from(action.content ?? '', 'base64')))
-      else if (action.encoding !== undefined && action.encoding !== 'text')
-        return json(400, { message: 'encoding does not have a valid value' })
-      else files.set(action.file_path, action.content ?? '')
-    }
-    const sha = this.sha()
-    const message = typeof body['commit_message'] === 'string' ? body['commit_message'] : ''
-    project.commits.set(sha, {
-      sha,
-      parents: [branch.sha],
-      title: message.split('\n')[0] ?? message,
-      message,
-      author_name: 'Fake User',
-      authored_date: new Date().toISOString(),
-    })
-    project.branches.set(name, { sha, files })
-    return json(201, { id: sha, web_url: this.webUrl(`${project.path}/-/commit/${sha}`) })
   }
 
   private mergeRequests(
@@ -939,31 +829,6 @@ export class FakeGitLab {
         list.map((mr) => this.mrJson(project, mr)),
       )
     }
-    if (rest.length === 1 && method === 'POST') {
-      if (!project.branches.has(String(body['source_branch'])))
-        return json(400, { message: ['Source branch does not exist'] })
-      const mr: FakeMergeRequest = {
-        iid: project.mergeRequests.length + 1,
-        title: String(body['title']),
-        description: (body['description'] as string | undefined) ?? null,
-        source_branch: String(body['source_branch']),
-        target_branch: String(body['target_branch']),
-        state: 'opened',
-        labels:
-          typeof body['labels'] === 'string' && body['labels'] ? body['labels'].split(',') : [],
-        reviewer_ids: (body['reviewer_ids'] as number[] | undefined) ?? [],
-        author: { username: BOT },
-        notes: [],
-        merge: undefined,
-        ...this.reviewState(),
-        created_at: EPOCH,
-        updated_at: EPOCH,
-        merged_at: null,
-        closed_at: null,
-      }
-      project.mergeRequests.push(mr)
-      return json(201, this.mrJson(project, mr))
-    }
     const mr = project.mergeRequests.find((m) => m.iid === Number(rest[1]))
     if (!mr) return json(404, { message: '404 Not found' })
     if (rest.length === 2 && method === 'GET') return json(200, this.mrJson(project, mr))
@@ -980,12 +845,6 @@ export class FakeGitLab {
         mr.labels = body['labels'] ? body['labels'].split(',') : []
       if (body['state_event'] === 'close') mr.state = 'closed'
       if (body['state_event'] === 'reopen') mr.state = 'opened'
-      return json(200, this.mrJson(project, mr))
-    }
-    if (rest[2] === 'merge' && method === 'PUT') {
-      if (mr.state !== 'opened') return json(405, { message: '405 Method Not Allowed' })
-      mr.merge = body
-      if (!body['auto_merge']) mr.state = 'merged'
       return json(200, this.mrJson(project, mr))
     }
     if (rest[2] === 'notes' && rest.length === 3 && method === 'POST') {

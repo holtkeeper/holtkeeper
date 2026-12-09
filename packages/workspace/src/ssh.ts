@@ -2,9 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { parsePrivateKey } from '@holtkeeper/ssh-keys'
-
-/** SSH transport for clone, fetch and push. Key material is written only to a private temp dir per git call. */
+/** SSH transport for clone and fetch. Key material is written only to a private temp dir per git call. */
 export interface SshTransport {
   /** Unencrypted OpenSSH private key. */
   privateKey: string
@@ -12,16 +10,6 @@ export interface SshTransport {
   knownHosts: string
   /** SSH user. Default `git`. */
   user?: 'git'
-}
-
-/** Signs the commits a checkout makes with an SSH key (`gpg.format=ssh`). */
-export interface CommitSigning {
-  privateKey: string
-  /** The public half, one OpenSSH line; it must belong to `privateKey`. */
-  publicKey: string
-  /** Committer and author identity; forges show a commit as verified when it matches the key's account. */
-  name: string
-  email: string
 }
 
 /**
@@ -101,38 +89,5 @@ export function withSshEnv<T>(
     await writePrivate(key, ssh.privateKey)
     await writePrivate(knownHosts, ssh.knownHosts)
     return task({ GIT_SSH_COMMAND: gitSshCommand(key, knownHosts), GIT_SSH_VARIANT: 'ssh' })
-  })
-}
-
-/** Checks that a signing key pair belongs together; throws otherwise. */
-export function assertSigningKey(signing: CommitSigning): void {
-  const derived = parsePrivateKey(signing.privateKey).publicKey.split(' ').slice(0, 2).join(' ')
-  if (derived !== signing.publicKey.trim().split(/\s+/).slice(0, 2).join(' '))
-    throw new Error('the signing private key does not match its public key')
-}
-
-/**
- * Runs `task` with `git -c` arguments that sign commits with `signing`; the key file exists only
- * while `task` runs.
- */
-export function withSigningConfig<T>(
-  signing: CommitSigning,
-  parent: string | undefined,
-  task: (config: string[]) => Promise<T>,
-): Promise<T> {
-  return privateDir(parent, async (dir) => {
-    const key = join(dir, 'signing')
-    await writePrivate(key, signing.privateKey)
-    await writeFile(`${key}.pub`, withNewline(signing.publicKey))
-    return task([
-      '-c',
-      'gpg.format=ssh',
-      '-c',
-      `user.signingkey=${key}`,
-      '-c',
-      'commit.gpgsign=true',
-      '-c',
-      'gpg.ssh.program=ssh-keygen',
-    ])
   })
 }

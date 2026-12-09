@@ -152,7 +152,7 @@ export const orgRowMatches = (row: OrgSettingRow, query: string, changedOnly = f
 
 /**
  * A warning for an entry whose value carries keys the setting no longer reads, naming where moved
- * ones live now, e.g. "Ignored: ignore (moved to assets.policy › ignore), legacy (no longer an
+ * ones live now, e.g. "Ignored: allowlist (moved to audit.allowlist), legacy (no longer an
  * option)". `undefined` when there are none. The stored value is never changed.
  */
 export function unknownKeysWarning(

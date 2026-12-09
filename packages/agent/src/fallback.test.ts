@@ -148,20 +148,6 @@ describe('fallbackAgent', () => {
     expect(await failure(agent.run(task()))).toContain('HTTP 429')
   })
 
-  test('a task that changed the checkout does not start over elsewhere', async () => {
-    const failing = fakeAgent(httpError(503), [
-      { type: 'assistant', toolCalls: [{ id: '1', name: 'write_file', input: {} }] },
-    ])
-    const other = fakeAgent()
-    const agent = fallbackAgent(
-      tiers([route('model-a', failing.agent), route('model-b', other.agent)]),
-    )
-    expect(await failure(agent.run(task({ capabilities: ['read', 'edit'] })))).toContain('HTTP 503')
-    expect(other.tasks).toHaveLength(0)
-    await agent.run(task())
-    expect(other.tasks).toHaveLength(1)
-  })
-
   test('a tier without routes fails at once', async () => {
     expect(await failure(fallbackAgent(tiers([])).run(task({ tier: 'main' })))).toContain(
       'no model is configured for tier main',

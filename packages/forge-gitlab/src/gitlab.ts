@@ -1,14 +1,12 @@
 import {
   imageType,
   resolveSecret,
-  type Commit,
   type Deployment,
   type DeploymentStatus,
   type DiffFile,
   type DiffRefs,
   type Discussion,
   type ForgeDefinition,
-  type ForgeRelease,
   type GitForge,
   type Job,
   type JobRun,
@@ -18,7 +16,6 @@ import {
   type NoteMark,
   type Pipeline,
   type PipelineJob,
-  type PipelineRun,
   type PipelineStatus,
   type Repository,
   type ReviewComment,
@@ -97,16 +94,6 @@ const mergeRequestRecordSchema = mergeRequestSchema.extend({
   squash_commit_sha: z.string().nullable().optional(),
 })
 
-const pipelineRunSchema = pipelineSchema.extend({
-  created_at: z.string(),
-  updated_at: time,
-  started_at: time,
-  finished_at: time,
-  duration: seconds,
-  queued_duration: seconds,
-  source: z.string().nullable().optional(),
-})
-
 const jobRunSchema = jobSchema.extend({
   created_at: z.string(),
   started_at: time,
@@ -122,17 +109,6 @@ const pipelineJobSchema = jobSchema.extend({
   environment: z.object({ name: z.string() }).nullable().optional(),
   created_at: time,
   finished_at: time,
-})
-
-const projectJobRunSchema = jobRunSchema.extend({
-  ref: z.string().nullable().optional(),
-  tag: z.boolean().nullable().optional(),
-  commit: z.object({ id: z.string() }).nullable().optional(),
-  pipeline: z.object({
-    id: z.number(),
-    ref: z.string().nullable().optional(),
-    sha: z.string().nullable().optional(),
-  }),
 })
 
 const deploymentSchema = z.object({
@@ -245,8 +221,6 @@ const discussionSchema = z.object({ id: z.string(), notes: z.array(noteSchema) }
 const draftSchema = z.object({ id: z.number() })
 const draftResponseSchema = z.union([draftSchema, z.array(draftSchema).length(1)])
 
-const commitSchema = z.object({ id: z.string(), web_url: z.string() })
-const tagSchema = z.object({ name: z.string(), commit: z.object({ id: z.string() }) })
 const commitRecordSchema = z.object({
   id: z.string(),
   parent_ids: z.array(z.string()).nullable().optional(),
@@ -265,13 +239,6 @@ const pushRuleSchema = z
     branch_name_regex: z.string().nullable().optional(),
   })
   .nullish()
-const releaseSchema = z.object({
-  tag_name: z.string(),
-  name: z.string().nullable().optional(),
-  description: z.string().nullable().optional(),
-  _links: z.object({ self: z.string().nullable().optional() }).nullable().optional(),
-})
-const userSchema = z.object({ id: z.number(), username: z.string() })
 const currentUserSchema = z.object({
   username: z.string(),
   name: z.string(),
@@ -296,13 +263,6 @@ const approvalsSchema = z.object({
 
 const NOTE_MARKS: readonly NoteMark[] = ['seen', 'done']
 const MARK_EMOJI: Record<NoteMark, string> = { seen: 'eyes', done: 'white_check_mark' }
-
-const toRelease = (release: z.infer<typeof releaseSchema>, fallbackUrl: string): ForgeRelease => ({
-  tag: release.tag_name,
-  name: release.name ?? release.tag_name,
-  description: release.description ?? '',
-  webUrl: release['_links']?.self ?? fallbackUrl,
-})
 
 const toRepository = (project: z.infer<typeof projectSchema>): Repository => ({
   path: project.path_with_namespace,
@@ -467,17 +427,6 @@ const toMergeRequestRecord = (
   ...(mr.squash_commit_sha && { squashCommitSha: mr.squash_commit_sha }),
 })
 
-const toPipelineRun = (pipeline: z.infer<typeof pipelineRunSchema>): PipelineRun => ({
-  ...toPipeline(pipeline),
-  createdAt: pipeline.created_at,
-  updatedAt: pipeline.updated_at ?? undefined,
-  startedAt: pipeline.started_at ?? undefined,
-  finishedAt: pipeline.finished_at ?? undefined,
-  durationSeconds: pipeline.duration ?? undefined,
-  queuedSeconds: pipeline.queued_duration ?? undefined,
-  source: pipeline.source ?? undefined,
-})
-
 const DEPLOYMENT_STATUSES: Record<string, DeploymentStatus> = {
   created: 'pending',
   running: 'running',
@@ -536,20 +485,6 @@ async function take<T>(items: AsyncIterable<T>, limit: number | undefined): Prom
     result.push(item)
     if (limit !== undefined && result.length >= limit) break
   }
-  return result
-}
-
-async function mapConcurrent<T, R>(
-  items: T[],
-  concurrency: number,
-  map: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const result: R[] = []
-  const queue = items.entries()
-  const worker = async () => {
-    for (const [index, item] of queue) result[index] = await map(item)
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker))
   return result
 }
 
@@ -655,56 +590,12 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
     return Array.isArray(draft) ? (draft[0]?.id ?? 0) : draft.id
   }
 
-  const userIds = async (usernames: string[]) =>
-    Promise.all(
-      usernames.map(async (username) => {
-        const users = await client.json('GET', 'users', z.array(userSchema), {
-          query: { username },
-        })
-        const user = users.find((u) => u.username.toLowerCase() === username.toLowerCase())
-        if (!user) throw new Error(`GitLab user ${username} not found`)
-        return user.id
-      }),
-    )
-
-  async function rawFile(
-    repo: string,
-    file: string,
-    ref: string | undefined,
-    as: 'text',
-  ): Promise<string | undefined>
-  async function rawFile(
-    repo: string,
-    file: string,
-    ref: string | undefined,
-    as: 'bytes',
-  ): Promise<Uint8Array | undefined>
-  async function rawFile(
-    repo: string,
-    file: string,
-    ref: string | undefined,
-    as: 'text' | 'bytes',
-  ) {
+  async function rawFile(repo: string, file: string, ref: string | undefined) {
     const path = `${project(repo)}/repository/files/${encode(file)}/raw`
     try {
-      return as === 'text'
-        ? await client.text('GET', path, { query: { ref } })
-        : await client.bytes('GET', path, { query: { ref } })
+      return await client.text('GET', path, { query: { ref } })
     } catch (error) {
       if (isNotFound(error) && !/project not found/i.test(error.message)) return undefined
-      throw error
-    }
-  }
-
-  const releaseUrl = (repo: string, tag: string) =>
-    `${options.url.replace(/\/+$/, '')}/${repo}/-/releases/${encode(tag)}`
-
-  const branchExists = async (repo: string, branch: string) => {
-    try {
-      await client.json('GET', `${project(repo)}/repository/branches/${encode(branch)}`, anySchema)
-      return true
-    } catch (error) {
-      if (isNotFound(error)) return false
       throw error
     }
   }
@@ -821,11 +712,7 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
     },
 
     async readFile(repo, file, ref) {
-      return rawFile(repo, file, ref, 'text')
-    },
-
-    async readFileBytes(repo, file, ref) {
-      return rawFile(repo, file, ref, 'bytes')
+      return rawFile(repo, file, ref)
     },
 
     async listFiles(repo, listOptions = {}) {
@@ -852,49 +739,6 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       return result
     },
 
-    async createBranch(repo, branch, ref) {
-      await client.json('POST', `${project(repo)}/repository/branches`, anySchema, {
-        body: { branch, ref },
-      })
-    },
-
-    async deleteBranch(repo, branch) {
-      await client.text('DELETE', `${project(repo)}/repository/branches/${encode(branch)}`)
-    },
-
-    async commit(repo, input): Promise<Commit> {
-      const startBranch =
-        input.startBranch && input.startBranch !== input.branch
-          ? (await branchExists(repo, input.branch))
-            ? undefined
-            : input.startBranch
-          : undefined
-      const actions = input.changes.map((change) =>
-        change.action === 'delete'
-          ? { action: 'delete', file_path: change.path }
-          : withoutUndefined({
-              action: change.action,
-              file_path: change.path,
-              content: change.content,
-              encoding: change.encoding === 'base64' ? 'base64' : undefined,
-            }),
-      )
-      const commit = await client.json(
-        'POST',
-        `${project(repo)}/repository/commits`,
-        commitSchema,
-        {
-          body: withoutUndefined({
-            branch: input.branch,
-            start_branch: startBranch,
-            commit_message: input.message,
-            actions,
-          }),
-        },
-      )
-      return { sha: commit.id, webUrl: commit.web_url }
-    },
-
     async findMergeRequest(repo, query) {
       const list = await client.json(
         'GET',
@@ -913,21 +757,6 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       )
       const mr = list[0]
       return mr ? toMergeRequest(mr) : undefined
-    },
-
-    async createMergeRequest(repo, input) {
-      const reviewerIds = input.reviewers?.length ? await userIds(input.reviewers) : undefined
-      const mr = await client.json('POST', `${project(repo)}/merge_requests`, mergeRequestSchema, {
-        body: withoutUndefined({
-          source_branch: input.sourceBranch,
-          target_branch: input.targetBranch,
-          title: input.draft === undefined ? input.title : draftTitle(input.title, input.draft),
-          description: input.description,
-          labels: input.labels?.join(','),
-          reviewer_ids: reviewerIds,
-        }),
-      })
-      return toMergeRequest(mr)
     },
 
     async updateMergeRequest(repo, id, input) {
@@ -955,18 +784,6 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
         { body },
       )
       return toMergeRequest(mr)
-    },
-
-    async mergeMergeRequest(repo, id, mergeOptions = {}) {
-      await client.json('PUT', `${project(repo)}/merge_requests/${id}/merge`, anySchema, {
-        // auto_merge replaces merge_when_pipeline_succeeds since GitLab 17.11; older versions ignore it.
-        body: withoutUndefined({
-          squash: mergeOptions.squash,
-          should_remove_source_branch: mergeOptions.removeSourceBranch,
-          merge_when_pipeline_succeeds: mergeOptions.whenPipelineSucceeds,
-          auto_merge: mergeOptions.whenPipelineSucceeds,
-        }),
-      })
     },
 
     async commentOnMergeRequest(repo, id, body) {
@@ -1002,21 +819,6 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       return jobs
     },
 
-    async playJob(repo, jobId) {
-      return toJob(await client.json('POST', `${project(repo)}/jobs/${jobId}/play`, jobSchema))
-    },
-
-    async retryJob(repo, jobId) {
-      return toJob(await client.json('POST', `${project(repo)}/jobs/${jobId}/retry`, jobSchema))
-    },
-
-    async createTag(repo, input) {
-      const tag = await client.json('POST', `${project(repo)}/repository/tags`, tagSchema, {
-        body: withoutUndefined({ tag_name: input.name, ref: input.ref, message: input.message }),
-      })
-      return { name: tag.name, sha: tag.commit.id }
-    },
-
     async listMergeRequests(repo, query = {}) {
       const state = query.state && query.state !== 'all' ? MR_QUERY_STATES[query.state] : 'all'
       const list = client.paginate(`${project(repo)}/merge_requests`, mergeRequestRecordSchema, {
@@ -1030,54 +832,11 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       return (await take(list, query.limit)).map(toMergeRequestRecord)
     },
 
-    async listPipelineRuns(repo, query = {}) {
-      const list = client.paginate(`${project(repo)}/pipelines`, pipelineSchema, {
-        ref: query.ref,
-        created_after: query.after,
-        order_by: 'id',
-        sort: 'desc',
-        per_page: pageSize(query.limit),
-      })
-      const pipelines = await take(list, query.limit)
-      // The list endpoint has no timing fields, so every pipeline is fetched on its own.
-      return mapConcurrent(pipelines, 8, async (pipeline) =>
-        toPipelineRun(
-          await client.json('GET', `${project(repo)}/pipelines/${pipeline.id}`, pipelineRunSchema),
-        ),
-      )
-    },
-
     async listJobRuns(repo, pipelineId) {
       const list = client.paginate(`${project(repo)}/pipelines/${pipelineId}/jobs`, jobRunSchema, {
         include_retried: true,
       })
       return toJobRuns(await take(list, undefined), () => pipelineId)
-    },
-
-    async listProjectJobRuns(repo, query = {}) {
-      const after = query.after === undefined ? undefined : Date.parse(query.after)
-      const jobs: z.infer<typeof projectJobRunSchema>[] = []
-      const list = client.paginate(`${project(repo)}/jobs`, projectJobRunSchema, {
-        per_page: pageSize(query.limit),
-      })
-      // The endpoint has no time filter but lists newest first, so the first older job ends the read.
-      for await (const job of list) {
-        if (after !== undefined && Date.parse(job.created_at) < after) break
-        jobs.push(job)
-        if (query.limit !== undefined && jobs.length >= query.limit) break
-      }
-      const runs = toJobRuns(jobs, (job) => job.pipeline.id)
-      return runs.map((run, index) => {
-        const job = jobs[index]
-        const ref = job?.pipeline.ref ?? job?.ref
-        const sha = job?.pipeline.sha ?? job?.commit?.id
-        return {
-          ...run,
-          ...(ref ? { ref } : {}),
-          ...(sha ? { sha } : {}),
-          ...(job?.tag ? { tag: true } : {}),
-        }
-      })
     },
 
     async listDeployments(repo, query = {}) {
@@ -1212,37 +971,6 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
         ...(rule?.branch_name_regex ? { branchName: rule.branch_name_regex } : {}),
       }
       return Object.keys(rules).length ? rules : undefined
-    },
-
-    async getRelease(repo, tag) {
-      try {
-        const release = await client.json(
-          'GET',
-          `${project(repo)}/releases/${encode(tag)}`,
-          releaseSchema,
-        )
-        return toRelease(release, releaseUrl(repo, tag))
-      } catch (error) {
-        if (isNotFound(error)) return undefined
-        throw error
-      }
-    },
-
-    async createRelease(repo, input) {
-      const release = await client.json('POST', `${project(repo)}/releases`, releaseSchema, {
-        body: { tag_name: input.tag, name: input.name, description: input.description },
-      })
-      return toRelease(release, releaseUrl(repo, input.tag))
-    },
-
-    async updateRelease(repo, input) {
-      const release = await client.json(
-        'PUT',
-        `${project(repo)}/releases/${encode(input.tag)}`,
-        releaseSchema,
-        { body: withoutUndefined({ name: input.name, description: input.description }) },
-      )
-      return toRelease(release, releaseUrl(repo, input.tag))
     },
 
     async listCiVariables(scope) {

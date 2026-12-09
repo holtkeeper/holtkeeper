@@ -31,7 +31,6 @@ export const EVAL_OPTIONS: ReviewOptions = {
   approve: 'never',
   ignore: [...DEFAULT_IGNORE],
   maxDiffLines: 3000,
-  media: false,
 }
 
 /** The files of the repository as the change leaves them: context files and `after` versions. */

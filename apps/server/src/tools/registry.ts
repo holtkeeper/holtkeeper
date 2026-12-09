@@ -34,14 +34,13 @@ import type { RulesResolver } from '../rules.ts'
 import { repoDependencies, stackTeamViews } from '../stack.ts'
 import { reachOf } from '../visibility.ts'
 import { type AskAccess, askToolset } from './ask.ts'
-import { type AssetToolsAccess, assetsToolset } from './assets.ts'
 import { knowledgeToolset } from './knowledge.ts'
 import { type PackageToolsContext, packagesToolset } from './packages.ts'
 import { type QaToolsAccess, qaToolset } from './qa.ts'
 import { type ReleaseToolsAccess, releasesToolset } from './releases.ts'
 import type { SupplyToolsAccess } from './repos.ts'
 import { CODE_REVIEW_TOOL, type ReviewToolsAccess, reviewsToolset } from './reviews.ts'
-import { type RulesAccess, type TestIdsSnapshot, rulesToolset } from './rules.ts'
+import { type RulesAccess, rulesToolset } from './rules.ts'
 import type { StackToolsContext } from './stack.ts'
 
 /** Toolsets the MCP endpoint serves, in the order clients list them. */
@@ -49,7 +48,6 @@ const MCP_TOOLSETS = [
   'packages',
   'knowledge',
   'rules',
-  'assets',
   'reviews',
   'qa',
   'releases',
@@ -76,7 +74,7 @@ const BASE_TOOLSETS = ['code', 'docs', 'knowledge', 'packages']
 /**
  * Extra toolsets by task kind; tool schemas cost prompt tokens, so tasks mount only what they use.
  * One-shot kinds mount none, so they stay off the agent tool loop.
- * `rules` serves related repositories' rules and test ids: the task's own rules are already its context.
+ * `rules` serves related repositories' rules: the task's own rules are already its context.
  * Chat replies run without a checkout, so they mount no `code` or `docs`.
  * `git` (read-only history of the checkout) is for reviews, their thread replies and the
  * verification of their findings (`review-verify`). The verification checks a finding against the
@@ -84,16 +82,16 @@ const BASE_TOOLSETS = ['code', 'docs', 'knowledge', 'packages']
  * installed in their checkouts, and `packages` answers for them.
  * `ask` answers one question of an MCP caller without a checkout, read-only.
  * `upgrade-check` (one area of a breaking-change check) mounts read-only `git` to compare with the
- * start commit and `packages` instead of `docs`, without `stack` or `assets`, and searches
+ * start commit and `packages` instead of `docs`, without `stack`, and searches
  * knowledge without proposing learnings (`knowledgeSearchOnly`). `upgrade-plan` (its plan and
  * verdict calls) is one-shot and mounts none.
  */
 const TASK_TOOLSETS: Record<string, readonly string[]> = {
-  review: ['code', 'knowledge', 'packages', 'git', 'stack', 'assets'],
+  review: ['code', 'knowledge', 'packages', 'git', 'stack'],
   'review-verify': ['code', 'knowledge', 'packages', 'git'],
   'review-plan': [],
-  chat: ['knowledge', 'packages', 'stack', 'rules', 'assets', 'releases', 'ops'],
-  ask: ['knowledge', 'packages', 'stack', 'rules', 'assets'],
+  chat: ['knowledge', 'packages', 'stack', 'rules', 'releases', 'ops'],
+  ask: ['knowledge', 'packages', 'stack', 'rules'],
   'chat-summary': [],
   learning: [],
   'release-notes': [],
@@ -139,14 +137,9 @@ export interface McpToolsetsContext
   extends Omit<PackageToolsContext, 'supply'>, Omit<RulesAccess, 'releases'> {
   /**
    * Release state the caller may read: the `releases` topic of `repo_rules` and the `releases`
-   * toolset (`release_step` never, it writes); without it neither is offered.
+   * toolset (read-only); without it neither is offered.
    */
   releases?: ReleaseToolsAccess
-  /**
-   * Asset policies and assets records; without it the `assets` toolset and the `assets` topic of
-   * `repo_rules` are not offered.
-   */
-  assets?: AssetToolsAccess
   /** Answers questions with an agent; without it (no provider, `mcp.ask` off) `ask` is not offered. */
   ask?: AskAccess
   /**
@@ -180,8 +173,8 @@ export interface McpToolsetsContext
 /**
  * The toolsets the MCP endpoint serves to one caller, picked for developers at work in one
  * repository: `packages`, `knowledge` (reading one
- * rule in full by `id` with `rules`), `rules` (with any of `rules`, `commits`, `testIds`,
- * `releases`, `assets`; `get_rule` only for a token without `knowledge`), `assets` (with `assets`, `repo_assets` only), `reviews`
+ * rule in full by `id` with `rules`), `rules` (with any of `rules`, `commits`,
+ * `releases`; `get_rule` only for a token without `knowledge`), `reviews`
  * (with `reviews`), `qa` (with `qa`), `releases` (with `releases`: `release_rules`,
  * `release_status`, `release_changes`), `ask` (with `ask`) and `security` (with `secretReports`),
  * every one limited by the caller's grants and, but `security`, to the token's `toolsets`. Stack,
@@ -189,7 +182,7 @@ export interface McpToolsetsContext
  * unless `MCP_WRITE_TOOLS` names them; a toolset left without tools is not offered.
  */
 export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
-  const { assets, reviews, secretReports, qa, releases, ask, toolsets } = context
+  const { reviews, secretReports, qa, releases, ask, toolsets } = context
   const knowledgeServed = !toolsets || toolsets.includes('knowledge')
   const rules = rulesToolset(context, { reader: !knowledgeServed })
   const mounted = mountToolsets(
@@ -197,7 +190,6 @@ export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
       packagesToolset(context),
       knowledgeToolset(context.knowledge, context.rules),
       ...(rules ? [rules] : []),
-      ...(assets ? [assetsToolset(assets, { policy: false })] : []),
       ...(reviews ? [reviewsToolset(reviews)] : []),
       ...(qa ? [qaToolset(qa)] : []),
       ...(releases ? [releasesToolset(releases)] : []),
@@ -438,21 +430,20 @@ export interface AgentRulesOptions {
   store: Pick<Store, 'rules' | 'learnings'>
   /** The repository the task works on. */
   repo: RepoTarget
-  /** The person the task answers; rules then also need their `knowledge:read`, test ids their `analyses:read`. */
+  /** The person the task answers; rules then also need their `knowledge:read`. */
   requester?: Principal
   /** A configured repository by `forge:path`, with its owner teams; `undefined` for anything else. */
   targetOf: (repo: string) => RepoTarget | undefined
   resolve: RulesResolver
   repoFiles: (repo: RepoTarget) => Promise<RepoRuleFile[]>
-  testIds: (repo: RepoTarget) => Promise<TestIdsSnapshot>
 }
 
 /**
  * The `rules` access of an internal agent: `repo_rules` of other configured repositories that
  * share an owner team with the task's repository (its own rules are already the task's context,
  * so asking for them is refused), `get_rule` for rules and learnings the requester may read and
- * rules files of the task's repository and its teammates, and test ids of any configured
- * repository. Internal agents propose through the knowledge tools, not here.
+ * rules files of the task's repository and its teammates. Internal agents propose through the
+ * knowledge tools, not here.
  */
 export function agentRulesAccess(options: AgentRulesOptions): RulesAccess {
   const own = repoKey(options.repo)
@@ -489,12 +480,6 @@ export function agentRulesAccess(options: AgentRulesOptions): RulesAccess {
             'repo_rules only serves repositories that share a team with this repository.',
           )
         return options.resolve({ repo: target, ...request })
-      },
-    },
-    testIds: {
-      testIds: async (value) => {
-        const target = options.targetOf(value)
-        return target && allows('analyses:read', target) ? options.testIds(target) : undefined
       },
     },
   }

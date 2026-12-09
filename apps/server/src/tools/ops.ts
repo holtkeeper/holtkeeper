@@ -68,7 +68,6 @@ const triggers = [
   'poll',
   'new-repo',
   'freshness',
-  'vuln-index',
 ] as const
 
 const MAX_JOBS = 30
@@ -437,7 +436,7 @@ function fleetTool(fleet: NonNullable<OpsToolsAccess['fleet']>, label: TeamLabel
   return defineTool({
     name: 'fleet_health',
     description:
-      'Every repository of the fleet you may see, worst first, with the same health the Repos page shows: overall state (failing, with warnings, not analysed, healthy) and the cells you may read (security, dependencies, coverage, bundles, jobs, CI, licenses, release; each a value, a detail and a tone), how many records are current, when it was last analysed and how it learns about changes. Repositories never analysed are listed too. Filter by owner team, state or a path fragment. Read-only.',
+      'Every repository of the fleet you may see, worst first, with the same health the Repos page shows: overall state (failing, with warnings, not analysed, healthy) and the cells you may read (security, dependencies, jobs, CI, licenses, release; each a value, a detail and a tone), how many records are current, when it was last analysed and how it learns about changes. Repositories never analysed are listed too. Filter by owner team, state or a path fragment. Read-only.',
     input: z.object({
       team: z.string().min(1).optional().describe('Only repositories this team owns (its key)'),
       health: z.enum(healthStatuses).optional().describe('Only repositories in this state'),
@@ -505,7 +504,7 @@ function freshnessTool(
   return defineTool({
     name: 'analysis_status',
     description:
-      'Health and freshness of a repository (or a team, as forge:<team key>): the health cells you may read (security, dependencies, coverage, bundles, jobs, CI, licenses, release; each a value, a detail and a tone ok, warn, bad, info or none) with the overall state, then how current each analysis is: last run, the commit the record describes vs the default-branch head freshness last saw, stale or fresh and why, when it may refresh next, and whether the freshness sweeper would queue it now. Check it before trusting analysis data such as the public API, coverage or test ids. Read-only.',
+      'Health and freshness of a repository (or a team, as forge:<team key>): the health cells you may read (security, dependencies, jobs, CI, licenses, release; each a value, a detail and a tone ok, warn, bad, info or none) with the overall state, then how current each analysis is: last run, the commit the record describes vs the default-branch head freshness last saw, stale or fresh and why, when it may refresh next, and whether the freshness sweeper would queue it now. Check it before trusting analysis data such as the public API. Read-only.',
     input: z.object({ repo: z.string().min(1).describe('forge:path, or forge:<team key>') }),
     run: async ({ repo }) => {
       const target = access.repoOf(repo)

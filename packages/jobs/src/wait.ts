@@ -1,26 +1,16 @@
-import { type AnyAnalyzer, DEFAULT_POOL } from '@holtkeeper/analyzer'
+import type { AnyAnalyzer } from '@holtkeeper/analyzer'
 import type { ClaimRules, Job } from '@holtkeeper/store'
 
 /**
- * The claim rules the analyzers declare: exclusive kinds, `interactive` kinds as `priority`, the
- * kinds each one runs `after` and,
- * for a worker serving `pools` (default `[DEFAULT_POOL]`), the kinds of the pools it does not
- * serve (`except`). A worker that serves no `DEFAULT_POOL` takes only the kinds of its pools
- * (`only`), so it never claims jobs of unknown analyzers either.
+ * The claim rules the analyzers declare: exclusive kinds, `interactive` kinds as `priority` and
+ * the kinds each one runs `after`.
  */
 export function claimRulesOf(
-  analyzers: readonly Pick<AnyAnalyzer, 'kind' | 'exclusive' | 'after' | 'pool' | 'interactive'>[],
+  analyzers: readonly Pick<AnyAnalyzer, 'kind' | 'exclusive' | 'after' | 'interactive'>[],
   delayMs?: number,
-  pools: readonly string[] = [DEFAULT_POOL],
 ): ClaimRules {
-  const served = (analyzer: Pick<AnyAnalyzer, 'pool'>) =>
-    pools.includes(analyzer.pool ?? DEFAULT_POOL)
-  const others = analyzers.filter((analyzer) => !served(analyzer)).map((a) => a.kind)
   const priority = analyzers.filter((analyzer) => analyzer.interactive).map((a) => a.kind)
   return {
-    ...(pools.includes(DEFAULT_POOL)
-      ? others.length > 0 && { except: others }
-      : { only: analyzers.filter(served).map((a) => a.kind) }),
     exclusive: analyzers.filter((analyzer) => analyzer.exclusive).map((a) => a.kind),
     after: Object.fromEntries(
       analyzers.flatMap((analyzer) => (analyzer.after ? [[analyzer.kind, analyzer.after]] : [])),

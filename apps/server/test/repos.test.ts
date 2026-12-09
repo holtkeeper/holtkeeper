@@ -4,8 +4,8 @@ import { auditAnalysis } from '@holtkeeper/analyzers'
 import type { MeResponse, RepoList } from '@holtkeeper/api'
 import { headerAuth } from '@holtkeeper/auth-header'
 import { parseConfig } from '@holtkeeper/core'
-import { coverageAnalysis } from '@holtkeeper/coverage'
 import { createCredentialService } from '@holtkeeper/credentials'
+import { licensesAnalysis } from '@holtkeeper/licenses'
 import { builtinSettings } from '@holtkeeper/settings'
 import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
@@ -62,7 +62,7 @@ const app = () => {
     vault,
     credentials: createCredentialService({ credentials: store.credentials, vault }),
     settings: builtinSettings,
-    analyses: [auditAnalysis, coverageAnalysis],
+    analyses: [auditAnalysis, licensesAnalysis],
     now: () => NOW,
   })
 }
@@ -79,13 +79,17 @@ const titles = async (role: string) => {
   return ((await response.json()) as MeResponse).teamTitles
 }
 
-const coverage = (path: string, percent: number) =>
+const licenses = (path: string, status: 'healthy' | 'failing') =>
   store.analyses.add({
     repo: { forge: 'work', path },
-    kind: 'coverage',
+    kind: 'licenses',
     createdAt: hoursAgo(2),
     data: {},
-    metrics: { percent, target: 60, files: 1, untested: 0 },
+    metrics: {
+      packages: 3,
+      violations: status === 'failing' ? 1 : 0,
+      verdicts: { allowed: 3, denied: status === 'failing' ? 1 : 0, unknown: 0, unlisted: 0 },
+    },
   })
 
 const audit = (path: string, high: number) =>
@@ -99,7 +103,6 @@ const audit = (path: string, high: number) =>
       severities: { critical: 0, high, medium: 0, low: 0, unknown: 0 },
       ignored: 0,
       expired: 0,
-      resolved: 0,
     },
   })
 
@@ -171,7 +174,7 @@ describe('GET /api/me', () => {
 
 describe('GET /api/repos', () => {
   test('lists every fleet repository from stored listings and exact paths, not only audited ones', async () => {
-    await coverage('shapes/circle', 81)
+    await licenses('shapes/circle', 'healthy')
     const repos = await list('admin')
     expect(repos.map((r) => [`${r.repo.forge}:${r.repo.path}`, r.teams, r.health])).toEqual([
       ['work:colors/red', ['colors'], 'not-analysed'],
@@ -180,17 +183,8 @@ describe('GET /api/repos', () => {
     ])
     const circle = repos[1]
     expect(circle?.configurable).toBe(true)
-    expect(circle?.cells.coverage).toEqual({ value: '81%', sub: 'target 60%', tone: 'ok' })
-    expect(Object.keys(circle?.cells ?? {})).toEqual([
-      'security',
-      'dependencies',
-      'coverage',
-      'bundles',
-      'jobs',
-      'ci',
-      'licenses',
-      'release',
-    ])
+    expect(circle?.cells.licenses).toEqual({ value: 'OK', sub: '3 packages', tone: 'ok' })
+    expect(Object.keys(circle?.cells ?? {})).toEqual(['security', 'jobs', 'licenses', 'release'])
     expect(circle?.freshness).toEqual({ current: 1, total: 1 })
     expect(circle?.lastAnalysedAt).toBe(hoursAgo(2))
     expect(circle?.updates).toEqual({ via: 'off' })
@@ -214,7 +208,7 @@ describe('GET /api/repos', () => {
   })
 
   test('omits cells, freshness and updates the caller may not read', async () => {
-    await coverage('shapes/circle', 40)
+    await licenses('shapes/circle', 'failing')
     await audit('shapes/circle', 2)
 
     const viewer = await list('viewer')
@@ -234,18 +228,22 @@ describe('GET /api/repos', () => {
     const analyst = await list('analyst')
     expect(analyst[0]?.cells.security).toBeUndefined()
     expect(analyst[0]?.cells.release).toBeUndefined()
-    expect(analyst[0]?.cells.coverage).toEqual({ value: '40%', sub: 'below 60%', tone: 'bad' })
+    expect(analyst[0]?.cells.licenses).toEqual({
+      value: '1 denied',
+      sub: '1 violation',
+      tone: 'bad',
+    })
     expect(analyst[0]?.health).toBe('failing')
     expect(analyst[0]?.updates).toBeUndefined()
   })
 
   test('a narrow grant sees its own repository fully and updates only where it may read settings', async () => {
-    await coverage('shapes/circle', 90)
-    await coverage('shapes/square', 90)
+    await licenses('shapes/circle', 'healthy')
+    await licenses('shapes/square', 'healthy')
     await store.kv?.set('webhook-seen:work:shapes/circle', hoursAgo(2))
     const repos = await list('circle')
-    expect(repos.map((r) => [r.repo.path, r.updates?.via, r.cells.coverage?.value])).toEqual([
-      ['shapes/circle', 'webhook', '90%'],
+    expect(repos.map((r) => [r.repo.path, r.updates?.via, r.cells.licenses?.value])).toEqual([
+      ['shapes/circle', 'webhook', 'OK'],
       ['shapes/square', undefined, undefined],
     ])
     expect(repos.some((r) => r.repo.path === 'colors/red')).toBe(false)
@@ -262,9 +260,6 @@ describe('GET /api/repos', () => {
         findings: [],
         ignored: [],
         expired: [],
-        fixes: [],
-        resolved: [],
-        changedFiles: [],
       },
     })
     expect((await list('auditor'))[0]?.latestAudit?.createdAt).toBe(hoursAgo(5))
@@ -323,7 +318,7 @@ describe('team membership', () => {
       vault,
       credentials: createCredentialService({ credentials: store.credentials, vault }),
       settings: builtinSettings,
-      analyses: [auditAnalysis, coverageAnalysis],
+      analyses: [auditAnalysis, licensesAnalysis],
       now: () => NOW,
     })
   }
@@ -334,14 +329,14 @@ describe('team membership', () => {
   }
 
   test('a member sees the team repositories without any grant of its own', async () => {
-    await coverage('shapes/circle', 81)
+    await licenses('shapes/circle', 'healthy')
     await audit('shapes/circle', 1)
     const repos = await listAs(user('mia'))
     expect(repos.map((r) => [r.repo.path, r.teams])).toEqual([
       ['shapes/circle', ['shapes']],
       ['shapes/square', ['shapes']],
     ])
-    expect(repos[0]?.cells.coverage?.value).toBe('81%')
+    expect(repos[0]?.cells.licenses?.value).toBe('OK')
     expect(repos[0]?.cells.security?.value).toBe('1 high')
     expect(repos[0]?.updates).toEqual({ via: 'off' })
     expect(repos.every((r) => r.configurable === undefined)).toBe(true)
@@ -354,7 +349,7 @@ describe('team membership', () => {
   })
 
   test('a consumer reads the consumed repository and nothing more', async () => {
-    await coverage('shapes/circle', 81)
+    await licenses('shapes/circle', 'healthy')
     await audit('shapes/circle', 1)
     const repos = await listAs(user('pia', 'pia@colors.test'))
     expect(repos.map((r) => [r.repo.path, r.teams])).toEqual([
@@ -362,7 +357,7 @@ describe('team membership', () => {
       ['shapes/circle', ['shapes']],
     ])
     const circle = repos[1]
-    expect(circle?.cells.coverage?.value).toBe('81%')
+    expect(circle?.cells.licenses?.value).toBe('OK')
     expect(circle?.cells.security).toBeUndefined()
     expect(circle?.updates).toBeUndefined()
     expect(circle?.configurable).toBeUndefined()

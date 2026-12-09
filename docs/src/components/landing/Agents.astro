@@ -6,7 +6,7 @@ claude mcp add --transport http holtkeeper \\
 
 const tools = [
   ['find_packages', 'Find a package or an exported name'],
-  ['evaluate_dependency', 'Who uses it, advisories, licenses, bundle share'],
+  ['evaluate_dependency', 'Who uses it, advisories, licenses, package size'],
   ['package_changes', 'What an upgrade changes and breaks'],
   ['repo_rules', 'Team rules for one repository'],
   ['release_status', 'What is ready to ship and what blocks it'],
@@ -24,8 +24,8 @@ const tools = [
       </div>
       <ul class="l-checks">
         <li><b>Personal tokens</b> from Account › Connect agents, scoped by what the person can see.</li>
-        <li><b>Rules and conventions</b> come from the repository, so agents follow the team's commit style and test ids.</li>
-        <li><b>Changes go through tasks</b>: an agent proposes, a person approves in the Inbox.</li>
+        <li><b>Rules and conventions</b> come from the repository, so agents follow the team's commit style.</li>
+        <li><b>Code stays with your agent</b>: Holtkeeper never edits it, and reviews the merge request your agent opens.</li>
       </ul>
       <div class="l-row">
         <a class="l-btn primary" href="/agents/connect/">Connect an agent</a>

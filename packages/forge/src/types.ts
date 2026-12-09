@@ -22,30 +22,6 @@ export interface MemberRepositoryQuery {
   limit?: number
 }
 
-/** One file operation inside an API commit. */
-export type FileChange =
-  | {
-      action: 'create' | 'update'
-      path: string
-      content: string
-      /** `base64` for binary files such as images; default `text`. */
-      encoding?: 'text' | 'base64'
-    }
-  | { action: 'delete'; path: string }
-
-/** A commit made through the forge API, without a local clone. */
-export interface CommitInput {
-  branch: string
-  startBranch?: string
-  message: string
-  changes: FileChange[]
-}
-
-export interface Commit {
-  sha: string
-  webUrl: string
-}
-
 export type MergeRequestState = 'open' | 'merged' | 'closed'
 
 /** A merge request (GitLab) or pull request (GitHub); `id` is the per-repository number. */
@@ -62,24 +38,14 @@ export interface MergeRequest {
   webUrl: string
 }
 
-export interface CreateMergeRequestInput {
-  sourceBranch: string
-  targetBranch: string
-  title: string
+/** Fields of a merge request Holtkeeper may change: title, draft, labels, state. */
+export interface UpdateMergeRequestInput {
+  title?: string
   description?: string
   labels?: string[]
-  reviewers?: string[]
+  targetBranch?: string
   draft?: boolean
-}
-
-export type UpdateMergeRequestInput = Partial<
-  Pick<CreateMergeRequestInput, 'title' | 'description' | 'labels' | 'targetBranch' | 'draft'>
-> & { state?: 'open' | 'closed' }
-
-export interface MergeOptions {
-  squash?: boolean
-  removeSourceBranch?: boolean
-  whenPipelineSucceeds?: boolean
+  state?: 'open' | 'closed'
 }
 
 /** Provider statuses normalized to one set. */
@@ -106,11 +72,6 @@ export interface Job {
   stage: string
   status: PipelineStatus
   webUrl: string
-}
-
-export interface Tag {
-  name: string
-  sha: string
 }
 
 /** A merge request with its timestamps, for history insights. Times are ISO 8601. */
@@ -141,29 +102,6 @@ export interface MergeRequestQuery {
   updatedAfter?: string
   targetBranch?: string
   /** At most this many, newest update first; all matching when omitted. */
-  limit?: number
-}
-
-/** A pipeline with timing, for CI health. Durations are seconds, absent while unknown. */
-export interface PipelineRun extends Pipeline {
-  createdAt: string
-  updatedAt?: string
-  startedAt?: string
-  finishedAt?: string
-  /** Time spent running, excluding queueing. */
-  durationSeconds?: number
-  /** Time spent waiting for runners. */
-  queuedSeconds?: number
-  /** What triggered the pipeline as the provider names it, e.g. `push`, `merge_request_event`, `schedule`. */
-  source?: string
-}
-
-/** Filters for `listPipelineRuns`; omitted fields do not filter. */
-export interface PipelineRunQuery {
-  ref?: string
-  /** Only pipelines created at or after this ISO 8601 time. */
-  after?: string
-  /** At most this many, newest first; all matching when omitted. */
   limit?: number
 }
 
@@ -214,14 +152,6 @@ export interface PipelineJobQuery {
   limit?: number
 }
 
-/** Filters for `listProjectJobRuns`; omitted fields do not filter. */
-export interface JobRunQuery {
-  /** Only jobs created at or after this ISO 8601 time. */
-  after?: string
-  /** At most this many, newest first; all matching when omitted. */
-  limit?: number
-}
-
 /** A deploy environment of a repository, as the forge lists it. */
 export interface ForgeEnvironment {
   name: string
@@ -263,7 +193,9 @@ export interface DeploymentQuery {
 }
 
 /** A tag with the date of the commit it points to. */
-export interface TagRecord extends Tag {
+export interface TagRecord {
+  name: string
+  sha: string
   /** Commit date of the tagged commit. */
   committedAt: string
   /** When an annotated tag was created; absent for lightweight tags. */
@@ -308,14 +240,6 @@ export interface PushRules {
   commitMessageNegative?: string
   /** Names of new branches must match. */
   branchName?: string
-}
-
-/** A release the forge shows for a tag. */
-export interface ForgeRelease {
-  tag: string
-  name: string
-  description: string
-  webUrl: string
 }
 
 /** A branch with its head commit, for branch hygiene. Times are ISO 8601. */
@@ -461,30 +385,21 @@ export interface GitForge {
   getRepository(repo: string): Promise<Repository>
   /** File contents at `ref` (default branch when omitted), or `undefined` if it does not exist. */
   readFile(repo: string, file: string, ref?: string): Promise<string | undefined>
-  /** Raw bytes of a file, for binary content such as images; `undefined` if it does not exist. */
-  readFileBytes?(repo: string, file: string, ref?: string): Promise<Uint8Array | undefined>
   /**
    * Files and directories under `options.path` without a clone; empty when the path or ref does
    * not exist. Submodules are left out. Optional so adapters can add it later.
    */
   listFiles?(repo: string, options?: ListFilesOptions): Promise<TreeEntry[]>
 
-  createBranch(repo: string, branch: string, ref: string): Promise<void>
-  deleteBranch(repo: string, branch: string): Promise<void>
-  /** Commits all changes atomically; creates `branch` from `startBranch` when it does not exist. */
-  commit(repo: string, input: CommitInput): Promise<Commit>
-
   findMergeRequest(
     repo: string,
     query: { sourceBranch: string; targetBranch?: string; state?: MergeRequestState },
   ): Promise<MergeRequest | undefined>
-  createMergeRequest(repo: string, input: CreateMergeRequestInput): Promise<MergeRequest>
   updateMergeRequest(
     repo: string,
     id: number,
     input: UpdateMergeRequestInput,
   ): Promise<MergeRequest>
-  mergeMergeRequest(repo: string, id: number, options?: MergeOptions): Promise<void>
   commentOnMergeRequest(repo: string, id: number, body: string): Promise<void>
 
   /** Newest first, one page; `updatedAfter` (ISO 8601) keeps pipelines changed since then. */
@@ -493,26 +408,14 @@ export interface GitForge {
     query: { ref?: string; sha?: string; updatedAfter?: string },
   ): Promise<Pipeline[]>
   listJobs(repo: string, pipelineId: number): Promise<Job[]>
-  /** Starts a manual job. */
-  playJob(repo: string, jobId: number): Promise<Job>
-  retryJob(repo: string, jobId: number): Promise<Job>
-
-  createTag(repo: string, input: { name: string; ref: string; message?: string }): Promise<Tag>
 
   /**
    * Read-only history for history insights. Optional so adapters can add them later; callers
    * check for presence. Lists are newest first and return at most `limit` items.
    */
   listMergeRequests?(repo: string, query?: MergeRequestQuery): Promise<MergeRequestRecord[]>
-  /** Pipelines with timing details. */
-  listPipelineRuns?(repo: string, query?: PipelineRunQuery): Promise<PipelineRun[]>
   /** Every job attempt of a pipeline, retried attempts included. */
   listJobRuns?(repo: string, pipelineId: number): Promise<JobRun[]>
-  /**
-   * Job attempts of every pipeline of the repository, retried attempts included, with `ref` and
-   * `sha` set. Cheaper than `listJobRuns` per pipeline when reading long histories.
-   */
-  listProjectJobRuns?(repo: string, query?: JobRunQuery): Promise<JobRun[]>
   listDeployments?(repo: string, query?: DeploymentQuery): Promise<Deployment[]>
   /** The repository's deploy environments that are not stopped, at most `limit` (default 100). */
   listEnvironments?(repo: string, query?: { limit?: number }): Promise<ForgeEnvironment[]>
@@ -546,21 +449,6 @@ export interface GitForge {
    * token cannot read them.
    */
   getPushRules?(repo: string): Promise<PushRules | undefined>
-
-  // Releases. Optional so forges can add them one by one.
-
-  /** The release of a tag, or `undefined` when the tag has none. */
-  getRelease?(repo: string, tag: string): Promise<ForgeRelease | undefined>
-  /** Creates a release for an existing tag. */
-  createRelease?(
-    repo: string,
-    input: { tag: string; name: string; description: string },
-  ): Promise<ForgeRelease>
-  /** Replaces the name and description of a tag's release. */
-  updateRelease?(
-    repo: string,
-    input: { tag: string; name?: string; description?: string },
-  ): Promise<ForgeRelease>
 
   // Code review. Optional so forges can add them one by one.
 

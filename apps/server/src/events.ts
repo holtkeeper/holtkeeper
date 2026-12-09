@@ -37,7 +37,6 @@ import {
   type KvStore,
   canonicalJson,
 } from '@holtkeeper/store'
-import { WRITE_TASK_KIND } from '@holtkeeper/write-task'
 import { z } from 'zod'
 
 import { appendAudit } from './audit.ts'
@@ -179,7 +178,7 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  * reply then queues no `review`), and those whose options stay invalid with the repository's
  * `analyzers.<kind>` setting (an analyzer not set up there), are left out rather than queued to
  * fail, and so is every job that would carry a ref for an analyzer that reads only the default
- * branch (`defaultBranchOnly`). Write tasks and other `RUN_ONLY_ANALYZERS` are never
+ * branch (`defaultBranchOnly`). `RUN_ONLY_ANALYZERS` are never
  * queued from events, policies or note commands; only their own endpoint queues them.
  *
  * Tags, pushes, merge request changes and pipelines also go to the release assistant, in the background;
@@ -209,7 +208,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
     const enqueued: string[] = []
     for (const request of requests) {
       if (deps.analyzers && !analyzers.has(request.analyzer)) continue
-      if (request.analyzer === WRITE_TASK_KIND || RUN_ONLY_ANALYZERS.has(request.analyzer)) continue
+      if (RUN_ONLY_ANALYZERS.has(request.analyzer)) continue
       if (request.ref !== undefined && analyzers.get(request.analyzer)?.defaultBranchOnly) continue
       if (
         isReviewAnalyzer(config, request.analyzer) &&
@@ -743,7 +742,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
   return async (event, source) => {
     if (event.kind !== 'note') {
       const work = releaseServiceFor(deps)
-        .onEvent(event, source.actor)
+        .onEvent(event)
         .catch((error: unknown) => console.error('releases: event failed', error))
       deps.onBackground?.(work)
     }

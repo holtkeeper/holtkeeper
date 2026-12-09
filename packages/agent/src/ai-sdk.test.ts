@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { APICallError, type LanguageModelV4GenerateResult } from '@ai-sdk/provider'
-import { createFakeRunner } from '@holtkeeper/exec/testing'
 import { simulateReadableStream, simulateStreamingMiddleware, wrapLanguageModel } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import { z } from 'zod'
@@ -467,29 +466,6 @@ describe('createAiSdkAgent', () => {
     expect(prompts[4]).toContain('you keep repeating the same calls')
     const results = transcript.lines().filter((line) => line.type === 'tool-result')
     expect(results.map((line) => line.isError ?? false)).toEqual([false, true, true, true])
-  })
-
-  test('a command or read after an edit runs again', async () => {
-    const { model, languageModel } = scripted(
-      call('run_command', { command: 'bun test x' }),
-      call('read_file', { path: 'src/a.ts' }),
-      call('edit_file', { path: 'src/a.ts', old_string: '1', new_string: '2' }),
-      call('run_command', { command: 'bun test x' }),
-      call('read_file', { path: 'src/a.ts' }),
-      say('done'),
-    )
-    const fake = createFakeRunner(() => ({ exitCode: 1, stdout: 'FAIL x.test.ts' }))
-    const result = await createAiSdkAgent({
-      languageModel,
-      tierModels: on('m'),
-      runner: fake.runner,
-    }).run({ dir: await checkout(), prompt: 'p', capabilities: ['read', 'edit', 'run'] })
-    expect(result.text).toBe('done')
-    expect(fake.calls.length).toBe(2)
-    const prompts = model.doGenerateCalls.map((c) => JSON.stringify(c.prompt.at(-1)))
-    expect(prompts[4]).toContain('exit code 1')
-    expect(prompts[5]).toContain('export const a = 2')
-    expect(prompts.join('')).not.toContain('identical call')
   })
 
   test('without an answer at the turn limit fails with MaxTurnsError carrying usage', async () => {

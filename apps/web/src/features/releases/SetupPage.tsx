@@ -12,7 +12,6 @@ import {
   useRepos,
   useResolvedSettings,
   useSettingMutations,
-  useSettings,
 } from '../../api/queries.ts'
 import {
   type SetupStep,
@@ -49,7 +48,6 @@ import {
   FlowFields,
   FlowStripView,
   FlowSummary,
-  NotifyWebhooks,
   SignalTable,
   VersionFields,
 } from './flow-forms.tsx'
@@ -150,13 +148,11 @@ function Setup({
   view,
   entry,
   configured,
-  hooks,
 }: {
   repo: RepoRef
   view: ReleaseRepoView
   entry: SettingView | undefined
   configured: boolean
-  hooks: readonly SettingView[]
 }) {
   const navigate = useNavigate()
   const router = useRouter()
@@ -295,19 +291,8 @@ function Setup({
     </Section>
   )
 
-  const flowFields = (
-    <FlowFields
-      {...props}
-      defaultBranch={defaultBranch}
-      labelSuggestions={found?.signals.releaseLabels.map((label) => label.name) ?? []}
-    />
-  )
-  const deploy = (
-    <div className="flex flex-col gap-4">
-      <EnvironmentFields {...props} />
-      <NotifyWebhooks entries={hooks} />
-    </div>
-  )
+  const flowFields = <FlowFields {...props} defaultBranch={defaultBranch} />
+  const deploy = <EnvironmentFields {...props} />
 
   const more = [
     {
@@ -379,12 +364,6 @@ function Setup({
             nothing is tagged or deployed
           </span>
         </div>
-        {view.readOnly ? (
-          <Notice tone="warning" title="Read-only repository">
-            Holtkeeper only reads this repository; steps and deploys stay off whatever the flow
-            says.
-          </Notice>
-        ) : null}
         {wizard ? <Steps current={step} errors={errors} onSelect={setStep} /> : null}
         {detectPanel}
         {signalsPanel}
@@ -469,7 +448,6 @@ function Loaded({ repo }: { repo: RepoRef }) {
   const view = useReleaseRepo(repo)
   const configure = view.data?.can.configure === true
   const resolved = useResolvedSettings(configure ? repo : undefined)
-  const settings = useSettings(configure)
   if (view.isError)
     return (
       <Page crumbs={crumbs(repo)}>
@@ -499,7 +477,6 @@ function Loaded({ repo }: { repo: RepoRef }) {
       view={view.data}
       entry={repoReleaseEntry(cascade, repo)}
       configured={cascade.length > 0}
-      hooks={(settings.data?.settings ?? []).filter((entry) => entry.key === 'releases.notify')}
     />
   )
 }

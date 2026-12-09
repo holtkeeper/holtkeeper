@@ -1,6 +1,6 @@
 # Holtkeeper — plan
 
-Holtkeeper is an automation engine for a fleet of Git repositories (GitLab and GitHub): code review, dependency updates, vulnerability audits, releases. People drive it through the web panel; AI agents through its MCP endpoint.
+Holtkeeper is a knowledge service for a fleet of Git repositories (GitLab and GitHub): it reads repositories, the packages they publish and the packages they depend on, and serves what it learns: package APIs and usages, code review, dependency updates, vulnerability audits, releases. It never builds repositories, runs their tests or executes their code. People use it through the web panel; AI agents through its MCP endpoint.
 
 This repository holds the public engine and its analyzers. The infrastructure (storage, secrets, sign-in, workers) lives in `holtkeeper.config.ts`, often in a separate private repository that depends on the `@holtkeeper/*` packages; forges with their fleet, teams, schedules, triggers, rules and analyzer options are managed in the panel.
 
@@ -12,7 +12,7 @@ This repository holds the public engine and its analyzers. The infrastructure (s
 - **Panel first.** Work runs on the server — on webhooks, schedules or a button in the panel. Agents get the same data and actions over MCP.
 - **Safe by default.** `dryRun` mode, every change goes through an MR rather than a direct push, dangerous actions (release, deploy) require human confirmation.
 - **No build step.** Libraries export TypeScript source and Bun runs it directly; see [development.md](development.md#no-build-step).
-- **Reuse, don't rewrite.** Renovate for dependency updates, Chat SDK for bots, Claude Agent SDK for agentic tasks, gitbeaker/octokit for APIs.
+- **Reuse, don't rewrite.** osv-scanner for vulnerabilities, Chat SDK for bots, Claude Agent SDK for agentic tasks, gitbeaker/octokit for APIs.
 
 ## Stack
 
@@ -32,9 +32,8 @@ This repository holds the public engine and its analyzers. The infrastructure (s
 | UI kit                                   | **HeroUI 3** (React Aria + Tailwind CSS 4), **Motion** for page and list transitions, **Recharts** for charts, **TanStack Table** for large tables | Polished, animated components out of the box with strong accessibility; Motion covers transitions HeroUI's CSS animations do not |
 | Chat bot                                 | **Chat SDK** (`chat` + `@chat-adapter/slack`)                                                                                                      | Already an abstraction over Slack/Teams/Discord/Google Chat with cards, buttons and slash commands                               |
 | GitLab / GitHub API                      | **@gitbeaker/rest**, **@octokit/rest**                                                                                                             | Complete typed clients                                                                                                           |
-| AI agent                                 | **Claude Agent SDK**                                                                                                                               | An agent with access to a repository checkout: reads code, runs commands, edits files                                            |
+| AI agent                                 | **Claude Agent SDK**                                                                                                                               | An agent that reads a repository checkout through read-only tools; it never edits files or runs commands                         |
 | Vulnerability scanning                   | **OSV-Scanner** (binary)                                                                                                                           | Lockfile-based, many ecosystems, OSV ids                                                                                         |
-| Dependency updates                       | **Renovate** (as a CLI)                                                                                                                            | No reinventing package managers, changelogs, grouping and schedules                                                              |
 | CI for this repository                   | GitHub Actions                                                                                                                                     | lint → typecheck → test → knip                                                                                                   |
 
 Turborepo is not needed yet: `bun run --filter` is enough. Revisit if builds get slow.
@@ -88,11 +87,11 @@ Forges, teams, repository traits, schedules, triggers, policies, analyzer option
 
 ### Workspace
 
-Cloning into a temporary directory (shallow, cached), detecting the package manager from the lockfile (bun/pnpm/npm/yarn), running commands, collecting the diff, committing and pushing to a branch. The executor sits behind an interface: a local process for now, a Docker container or a CI job later — so third-party `postinstall` scripts and the agent do not run on the server host.
+Checkouts are worktrees of a cached bare mirror per repository, read-only for Holtkeeper: it never commits or pushes through them. Commands in a checkout (dependency installs without lifecycle scripts, `go list`, scanners) run through an executor behind an interface: the host, mise in the worker, or a container per job. Changes Holtkeeper proposes go through the forge API as merge requests.
 
 ### Agent
 
-An interface of "give the agent a checkout, a task and tools, get back changes or a report". The default adapter is Claude Agent SDK, with a configurable model. Used by review, deps (refactoring for breaking changes) and audit (classifying whether a vulnerability applies).
+An interface of "give the agent a checkout, a task and tools, get back a report". The default adapter is Claude Agent SDK, with a configurable model. Used by review and audit (classifying whether a vulnerability applies).
 
 ## Automations
 
@@ -108,56 +107,40 @@ An interface of "give the agent a checkout, a task and tools, get back changes o
 
 ### 2. Browserslist
 
-Status: done as the `browserslist` analyzer ([packages/browserslist](../packages/browserslist/docs/README.md)) refreshed weekly by freshness; it runs only in repositories whose lockfile resolves `caniuse-lite` (analyzer `appliesTo`). Auto-merge waits for the forge contract.
+Status: removed. Holtkeeper is a knowledge service and its workers never run repository code, so the `update-browserslist-db` merge requests went away together with the bundle and coverage analyzers.
 
-- On a schedule per team or folder: `update-browserslist-db` through the repository's package manager.
-- If the lockfile changed — branch, commit, MR (or update the already open MR), optional auto-merge after a green pipeline.
-- Report: whether the resolved browser list changed (`browserslist` before/after) — the main thing a reviewer looks at.
-- First automation to implement: exercises the whole clone → command → commit → MR path without AI.
+### 3. Package updates
 
-### 3. Package update propagation
-
-Status: our own packages roll out through [packages/propagate](../packages/propagate/docs/README.md) (own bump and checks; repositories whose checks fail get a proposed `propagate-fix` write task that carries the bump); third-party updates run on Renovate inside Holtkeeper ([packages/renovate](../packages/renovate/docs/README.md)), report-only by default; Renovate state per library shows in **Supply › Libraries**. Renovate's forge API calls go through the per-token limiter via a loopback proxy. Not done: the agent fixing failed Renovate MRs.
-
-- Sources: releases in our own monorepos/package repositories (webhook on a tag or registry publish) and third-party packages.
-- The update mechanics for third-party packages are Renovate: holtkeeper generates its config from the `analyzers.renovate` setting (which repositories, grouping, release age, limits) and runs the CLI per repository.
-- Holtkeeper on top: watches the pipeline of Renovate MRs; if typecheck/tests/build fail, the agent gets the package changelog and migration guide, fixes the code in the same branch and pushes. If it fails, it posts a comment with an analysis and mentions the owner.
-- Summary across all repositories: what is updated, what awaits review, what is broken.
+Status: removed. Holtkeeper reports how far behind each library is (**Supply › Libraries**) and what an upgrade breaks, but does not open update merge requests; teams keep their own update bots.
 
 ### 4. Vulnerability audit
 
-Status: scanner, fixers and allowlist run as the server's `audit` analyzer (see [packages/vuln](../packages/vuln/docs/README.md)); for npm and Go the fleet vulnerability index ([packages/vuln-index](../packages/vuln-index/docs/README.md)) matches every repository's dependency graph against OSV in one batch without checkouts, writes the audit records and queues the analyzer only when there is something new to fix. Other ecosystems still need a checkout and have no automatic refresh yet. Opening MRs with the fixes comes with the workspace and forge adapters.
+Status: scanner and allowlist run as the server's `audit` analyzer (see [packages/vuln](../packages/vuln/docs/README.md)); for npm and Go the fleet vulnerability index ([packages/vuln-index](../packages/vuln-index/docs/README.md)) matches every repository's dependency graph against OSV in one batch without checkouts and writes the audit records. Other ecosystems still need a checkout and have no automatic refresh yet. Holtkeeper never changes dependencies: a finding's fixed versions are the upgrade hint.
 
-- One contract for every language: a `Scanner` produces `Finding`s, a chain of `Fixer`s changes the project, a rescan decides what was resolved. Ecosystems are added as fixer packages without touching the rest.
+- One contract for every language: a `Scanner` produces `Finding`s; Holtkeeper applies the allowlist after scanning.
 - Scanning: **OSV-Scanner** reads lockfiles of any supported ecosystem (JS, Go, Python, Java, PHP, Rust, Ruby…) without installing dependencies.
-- Fixing: `osv-scanner fix` first where it works (npm `package-lock.json`, Maven `pom.xml`), then ecosystem fixers for the rest: JavaScript (bun, pnpm, yarn, npm leftovers — ranges and overrides), Go (`go get`). Next candidates: Python (uv, pip-tools, poetry), Rust, PHP.
 - Allowlist: entries with a reason, author, expiry date, package, path globs and trait conditions (`when: { ssr: false }`), applied by Holtkeeper after scanning so it is scanner-independent. Expired entries surface again. The agent will later propose entries for a human to confirm.
 - Optional sources later: Trivy for containers and IaC, Dependabot alerts when the forge is GitHub.
 
 ### 5. Releases
 
-Status: the release assistant ([packages/release](../packages/release/docs/README.md)) proposes the next version from conventional commits, builds the changelog of unique messages and a summary, opens or updates the `develop → main` candidate merge request, creates versions after a configurable acceptance (person, API, label or merge), deploys through the tag pipeline's manual jobs and follows them; the **Releases** pages in the web UI (overview cards, a version timeline per repository, the flow diagram). Chat: `/holtkeeper release` in merge requests shows the state and runs the steps with confirmations, and a deploy card is edited in place as the deploy runs. The panel has its own **Chat** page.
+Status: Holtkeeper only reads releases. The release assistant ([packages/release](../packages/release/docs/README.md)) proposes the next version from conventional commits and builds the changelog preview; the **Releases** pages show the overview, a version timeline per repository, comparisons and deploy state read from the forge, and Slack announces new tags. Merge requests, tags, releases and deploys stay on the forge: Holtkeeper never creates or runs them.
 
-- Creating a `develop → main` MR with a changelog from commits/MRs, readiness checks (green pipeline, no open blockers).
-- After merge: a tag following the project scheme (semver or calendar versions), a release with notes.
-- Deploy: running the pipeline's manual jobs for the tag, waiting, retries, status notifications.
-- Flows are fixed modes (merge request, trunk, external) set per repository in a few settings; a person confirms every step that writes to a forge, in the panel, in chat or over MCP with a confirm token. Repositories are released one at a time; there is no batch mode.
-
-**QA tasks.** Status: Releases › QA ([packages/qa](../packages/qa/docs/README.md)) lists tasks (ticket keys) with changes in the last 7, 30 or 90 days across repositories: merged merge requests, open ones (testing before the merge) and commits pushed without a merge request (marked as unreviewed). Histories are read from the forges on demand, incrementally, and cached; a task shows the files and test attribute changes of its changes, and an AI summary (test cases, ideas per kind of testing, autotest ideas, risks) is written only when a person asks and is marked outdated when new changes arrive. Placeholder keys (`ABC-000`) are ignored through the `qa` setting's `catchAllKeys`. MCP tokens can read tasks with `qa_tasks` and `qa_task` once their owner turns the QA toolset on (it is off by default, like every toolset a token can be given or denied in Account › Connect agents). Later: library changes linked to the products that pick them up, cut-offs by release (what a version or candidate brings), `/holtkeeper qa` in chat, tracker statuses and write-back of test notes.
+**QA tasks.** Status: Releases › QA ([packages/qa](../packages/qa/docs/README.md)) lists tasks (ticket keys) with changes in the last 7, 30 or 90 days across repositories: merged merge requests, open ones (testing before the merge) and commits pushed without a merge request (marked as unreviewed). Histories are read from the forges on demand, incrementally, and cached; a task shows the files of its changes, and an AI summary (test cases, ideas per kind of testing, autotest ideas, risks) is written only when a person asks and is marked outdated when new changes arrive. Placeholder keys (`ABC-000`) are ignored through the `qa` setting's `catchAllKeys`. MCP tokens can read tasks with `qa_tasks` and `qa_task` once their owner turns the QA toolset on (it is off by default, like every toolset a token can be given or denied in Account › Connect agents). Later: library changes linked to the products that pick them up, cut-offs by release (what a version or candidate brings), `/holtkeeper qa` in chat, tracker statuses and write-back of test notes.
 
 ## Analyses
 
 Every analysis produces its own data and renders it into the universal report format of [`@holtkeeper/report`](../packages/report/docs/README.md), so one UI shows all of them and compares any two runs (by default the previous release):
 
 - **Changelog** — commits between releases or tags, grouped by type and scope, identical messages collapsed, links to commits, merge requests and tickets.
-- **Bundle size** — app builds (one or many targets, each with its entrypoints) and published packages (archives from their registry), per entrypoint and per package (source maps), raw/gzip/brotli, history across releases and versions. Any bundler.
 - **Dependencies** — workspace graph, package graph from lockfiles, module imports; cycles and libraries in several versions. JS and Go sources; more are new `GraphSource`s.
 - **Package usage** — which exports, members and JSX props of each dependency a repository uses and where, through imports and the TypeScript 7 checker; joined across repositories into "used by" and the uses an upgrade breaks, for people and for agents over MCP.
-- **Test coverage** — line, function and branch coverage per file from the project's own test runner; test attributes frontend templates expose.
+
+Workers never run repository code: app builds and test runs (bundle size, coverage) were removed. The size of a published npm package is measured from its archive by the library index ([`@holtkeeper/package-size`](../packages/package-size/docs/README.md)).
 
 Suggested code changes from any analysis share one shape ([`@holtkeeper/changes`](../packages/changes/docs/README.md)) and can be accepted from a report as a patch or a merge request.
 
-Ideas next: a task engine (queue, scheduler, workspace clones) so analyses run on every tag and on a schedule; fleet drift (library versions and shared configs across repositories); CI health; secret and license scanning; asset budgets; i18n gaps; team rules checked on every merge request; Sentry errors per release.
+Ideas next: fleet drift (library versions and shared configs across repositories); CI health; secret and license scanning; asset budgets; i18n gaps; team rules checked on every merge request; Sentry errors per release.
 
 ## Interfaces
 
@@ -188,9 +171,9 @@ Repositories keep the forge's own folder tree (`acme/round/web`); teams own (`ow
 - `forge` + `forge-gitlab` (primary), `forge-github` skeleton, contract tests.
 - `workspace`, `apps/cli`.
 
-**1. Browserslist** — the first end-to-end scenario without AI. _Done._
+**1. Browserslist** — the first end-to-end scenario without AI. _Done, later removed: workers no longer run repository code._
 
-**2. Audit** — without the agent: report normalization, autofix, allowlist. _Engine done; fix MRs pending the workspace._
+**2. Audit** — without the agent: report normalization, autofix, allowlist. _Done; fixes are accepted from the report as a patch or a merge request._
 
 **3. Releases via CLI** — develop → main MR, tags, running jobs.
 
@@ -198,7 +181,7 @@ Repositories keep the forge's own folder tree (`acme/round/web`); teams own (`ow
 
 **5. Agent and code review** — `agent` package, `review` analyzer, comment commands.
 
-**6. Update propagation** — Renovate integration, AI fixing of failed MRs; agent classification in audit.
+**6. Package updates** — dropped; agent classification in audit (vuln-triage).
 
 **7. Chat bot** — Slack notifications and confirmations.
 
@@ -223,8 +206,7 @@ Releases › QA lists only changes that name a real ticket key; changes without 
 
 The MCP endpoint serves developers at work in one repository: read tools (`repo_rules`, `search_knowledge` over rules and learnings, the `packages` tools, ...), `ask` for whole questions where `mcp.ask` is on, plus two writes: `propose_learning` (a pending learning people may reject before it activates) and `code_review`, which asks for a review of their merge request (at most one per head) and reads its findings. Open points:
 
-- **Token scopes `release` and `tasks`.** The API still accepts them and old tokens keep them, but no MCP tool uses them and Account › Connect agents no longer offers them. Remove them from `McpTokenScope`, the stored tokens and the docs, or keep them in case write tools come back.
-- **Task merge requests.** `task_status` left MCP; `code_review` on the task's branch covers the review but not the CI status or the task group's spend. Decide whether `code_review` should show the pipeline status of the head.
+- **Token scope `release`.** The API still accepts it and old tokens keep it, but no MCP tool uses it and Account › Connect agents no longer offers it. Remove it from `McpTokenScope`, the stored tokens and the docs, or keep it in case write tools come back.
 - **Agents in review threads.** Let a developer's agent answer Holtkeeper's review threads (explain why a finding is wrong, or say it is fixed) and get Holtkeeper's answer. Open: whether the agent posts through the developer's own forge access (honest authorship, Holtkeeper already answers replies) or through a Holtkeeper write tool (posts as the bot, which Holtkeeper ignores today); how agent-written replies are marked so 👍/👎 counts, review quality and review learnings keep measuring people; and how an agent waits for a review (`wait` on `code_review`, an MCP prompt) since MCP cannot wake it.
 
 ### Faster split reviews

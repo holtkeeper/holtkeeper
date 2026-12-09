@@ -41,7 +41,6 @@ const renameChange = {
 }
 
 const forgeFiles: Record<string, string> = { 'src/a.ts': 'const max = 1\n' }
-const openedRequests: unknown[] = []
 const fakeForge = {
   kind: 'fake',
   getRepository: async () => ({
@@ -53,11 +52,6 @@ const fakeForge = {
     archived: false,
   }),
   readFile: async (_repo: string, file: string) => forgeFiles[file],
-  commit: async () => ({ sha: 'abc', webUrl: '' }),
-  createMergeRequest: async (_repo: string, input: { title: string }) => {
-    openedRequests.push(input)
-    return { id: 3, webUrl: 'https://forge.test/mr/3' }
-  },
 }
 
 const sizeKind = defineAnalysis<{ bytes: number }>({
@@ -189,7 +183,7 @@ describe('server', () => {
     expect(JSON.stringify(await store.settings.list())).not.toContain('sk-secret')
 
     const bad = await send(app, 'PUT', '/api/settings', {
-      key: 'audit.fix',
+      key: 'access.crossTeam',
       scope: { all: true },
       value: 'yes',
     })
@@ -206,15 +200,15 @@ describe('server', () => {
     expect(narrowProvider.status).toBe(400)
 
     const list = (await (await app.request('/api/settings')).json()) as SettingList
-    expect(list.definitions.find((d) => d.key === 'audit.upgrade')?.schema).toMatchObject({
-      enum: ['major', 'minor', 'patch'],
+    expect(list.definitions.find((d) => d.key === 'access.crossTeam')?.schema).toMatchObject({
+      enum: ['off', 'metadata', 'snippets'],
     })
     expect(list.definitions.find((d) => d.key === 'llm.budget')?.presets?.map((p) => p.id)).toEqual(
       ['default', 'learn', 'small-team'],
     )
     expect(list.definitions.find((d) => d.key === 'llm.provider')?.global).toBe(true)
     expect(list.definitions.find((d) => d.key === 'llm.model')).toBeUndefined()
-    expect(list.definitions.find((d) => d.key === 'audit.upgrade')?.presets).toBeUndefined()
+    expect(list.definitions.find((d) => d.key === 'access.crossTeam')?.presets).toBeUndefined()
     expect(list.settings).toHaveLength(3)
 
     const resolved = (await (
@@ -428,7 +422,7 @@ describe('server', () => {
     ).toBe(403)
   })
 
-  test('turns suggested changes into a patch or a merge request', async () => {
+  test('turns suggested changes into a patch', async () => {
     const app = setup()
     const created = (await (
       await send(app, 'POST', '/api/analyses', {
@@ -441,29 +435,17 @@ describe('server', () => {
     const patch = (await (
       await send(app, 'POST', `/api/analyses/${created.id}/changes`, {
         ids: ['rename'],
-        mode: 'patch',
       })
     ).json()) as { patch: string; applied: string[] }
     expect(patch.applied).toEqual(['rename'])
     expect(patch.patch).toContain('-const max = 1\n+const MAX = 1')
 
-    const mr = (await (
-      await send(app, 'POST', `/api/analyses/${created.id}/changes`, {
-        ids: ['rename'],
-        mode: 'merge-request',
-      })
-    ).json()) as { mergeRequest: { url: string } }
-    expect(mr.mergeRequest.url).toBe('https://forge.test/mr/3')
-    expect(openedRequests).toHaveLength(1)
-    expect((await store.audit.list()).events.map((e) => e.action)).toContain(
-      'analysis.merge_request',
-    )
+    expect((await store.audit.list()).events.map((e) => e.action)).toContain('analysis.patch')
 
     expect(
       (
         await send(app, 'POST', `/api/analyses/${created.id}/changes`, {
           ids: ['nope'],
-          mode: 'patch',
         })
       ).status,
     ).toBe(400)

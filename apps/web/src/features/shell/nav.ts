@@ -3,20 +3,17 @@ import type { LinkProps } from '@tanstack/react-router'
 import {
   BookOpen,
   Bot,
-  Boxes,
   ChartColumn,
   ClipboardCheck,
   CircleDollarSign,
   CircleGauge,
   CodeXml,
   FileSearch,
-  FlaskConical,
   FolderGit2,
   GitBranch,
   GitCompare,
   HardDrive,
   History,
-  Images,
   Layers,
   LayoutDashboard,
   Library,
@@ -36,7 +33,6 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
-  Timer,
   Users,
   Waypoints,
   Workflow,
@@ -98,10 +94,6 @@ export interface NavItem {
     | '/supply/licenses'
     | '/supply/stack'
     | '/supply/public-api'
-    | '/quality/coverage'
-    | '/quality/bundles'
-    | '/quality/assets'
-    | '/quality/ci'
     | '/quality/branches'
     | '/quality/reviews'
     | '/releases'
@@ -112,7 +104,6 @@ export interface NavItem {
     | '/knowledge/rules'
     | '/knowledge/learnings'
     | '/ops/runs'
-    | '/ops/tasks'
     | '/ops/automation'
     | '/ops/spend'
     | '/ops/reviews'
@@ -128,17 +119,16 @@ export interface NavItem {
   global?: boolean
   /** Catalog reach is enough (`canCatalog`), like the server's catalog check; replaces `requires`. */
   catalog?: boolean
-  /** The count its tab shows: open Inbox decisions, or task groups waiting for approval. */
+  /** The count its tab shows: open Inbox decisions. */
   badge?: NavBadge
 }
 
 /** What a tab's badge counts. */
-export type NavBadge = 'inbox' | 'tasks'
+export type NavBadge = 'inbox'
 
 /** How a tab's badge reads to screen readers after its count. */
 export const navBadgeWord: Record<NavBadge, string> = {
   inbox: 'waiting',
-  tasks: 'need approval',
 }
 
 const settingsEntries: Readonly<Record<SettingsSectionId, { icon: LucideIcon }>> = {
@@ -220,34 +210,6 @@ const navItems: readonly NavItem[] = [
   },
   {
     workspace: 'quality',
-    to: '/quality/coverage',
-    label: 'Coverage',
-    icon: FlaskConical,
-    requires: 'analyses:read',
-  },
-  {
-    workspace: 'quality',
-    to: '/quality/bundles',
-    label: 'Bundles',
-    icon: Boxes,
-    requires: 'analyses:read',
-  },
-  {
-    workspace: 'quality',
-    to: '/quality/assets',
-    label: 'Assets',
-    icon: Images,
-    requires: 'analyses:read',
-  },
-  {
-    workspace: 'quality',
-    to: '/quality/ci',
-    label: 'CI',
-    icon: Timer,
-    requires: 'analyses:read',
-  },
-  {
-    workspace: 'quality',
     to: '/quality/branches',
     label: 'Branches',
     icon: GitBranch,
@@ -315,14 +277,6 @@ const navItems: readonly NavItem[] = [
     label: 'Runs',
     icon: ListChecks,
     requires: 'analyses:read',
-  },
-  {
-    workspace: 'ops',
-    to: '/ops/tasks',
-    label: 'Tasks',
-    icon: Bot,
-    requires: 'repos:read',
-    badge: 'tasks',
   },
   {
     workspace: 'ops',
@@ -424,7 +378,7 @@ const workspaceGuides: Record<string, string> = {
   repos: 'repos/repositories',
   chat: 'chat/threads',
   supply: 'supply-chain/libraries',
-  quality: 'quality/coverage',
+  quality: 'quality/branches',
   releases: 'releases/overview',
   knowledge: 'knowledge/rules',
   ops: 'ops/runs',

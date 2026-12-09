@@ -126,7 +126,6 @@ beforeEach(async () => {
     settings: [...builtinSettings, releaseSettingsDefinition],
     analyses: [],
     now: () => clock,
-    releasePollMs: 1,
     releaseRefreshDelayMs: 0,
     onBackground: (work) => void background.push(work),
   }
@@ -134,7 +133,7 @@ beforeEach(async () => {
     id: 'releases',
     key: 'releases',
     scope: { all: true },
-    value: { enabled: true, acceptance: 'manual' },
+    value: { enabled: true },
     secret: false,
     updatedAt: '2026-10-01T00:00:00.000Z',
   })
@@ -219,15 +218,6 @@ const gate = () => {
   return { hold: promise, open: () => resolve() }
 }
 
-const deployed = (environment: string, tag: string) => ({
-  kind: 'deploy-succeeded',
-  repo: { forge: 'work', path: 'g/app' },
-  at: '2026-10-20T00:00:00.000Z',
-  actor: 'jane',
-  tag,
-  environment,
-})
-
 describe('release comparison routes', () => {
   test('lists version tags newest first and the flow branches', async () => {
     fake.tag('v1.2.0-rc.1')
@@ -253,7 +243,6 @@ describe('release comparison routes', () => {
       scope: { all: true },
       value: {
         enabled: true,
-        acceptance: 'manual',
         deploy: {
           environments: [
             { name: 'staging', job: 'deploy-staging' },
@@ -264,15 +253,14 @@ describe('release comparison routes', () => {
       secret: false,
       updatedAt: '2026-10-02T00:00:00.000Z',
     })
-    await store.kv!.set('release:history:work:g/app', [
-      deployed('staging', 'v1.1.0'),
-      deployed('prod', 'v1.0.0'),
-      deployed('staging', 'v1.0.0'),
+    fake.addPipeline('v1.1.0', 'success', [
+      { name: 'deploy-staging', status: 'success' },
+      { name: 'deploy-prod', status: 'manual' },
     ])
     const refs = await getJson<ReleaseCompareRefs>(`/releases/refs?repo=${repo}`)
     expect(refs.versions.map((version) => [version.tag, version.environments])).toEqual([
       ['v1.1.0', ['staging']],
-      ['v1.0.0', ['prod']],
+      ['v1.0.0', undefined],
     ])
   })
 

@@ -51,28 +51,28 @@ The whole fleet in one table — every repository of the fleet with its health p
   />
   <Scroll>
 
-| Repository                                       | Health                          | Security                 | Deps                     | Coverage                   | Bundles                    | Jobs                    | CI                      | Licenses                | Release                      | Fresh | Updates |
-| ------------------------------------------------ | ------------------------------- | ------------------------ | ------------------------ | -------------------------- | -------------------------- | ----------------------- | ----------------------- | ----------------------- | ---------------------------- | ----- | ------- |
-| **acme/round/web**                               | <Tag tone="bad">Failing</Tag>   | <Tag tone="ok">ok</Tag>  | <Tag tone="warn">3</Tag> | <Tag tone="ok">82%</Tag>   | <Tag tone="bad">103%</Tag> | <Tag tone="bad">2</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag>      | 2h    | webhook |
-| **acme/round/api**                               | <Tag tone="warn">Warnings</Tag> | <Tag tone="warn">1</Tag> | <Tag tone="ok">ok</Tag>  | <Tag tone="warn">71%</Tag> | <Tag tone="warn">93%</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="warn">waits</Tag> | 40m   | webhook |
-| **acme/kit/ui-kit**                              | <Tag tone="ok">Healthy</Tag>    | <Tag tone="ok">ok</Tag>  | <Tag tone="ok">ok</Tag>  | <Tag tone="ok">91%</Tag>   | <Tag tone="ok">78%</Tag>   | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag>      | 1d    | polling |
-| **acme/square/docs**                             | <Tag>Not analysed</Tag>         |                          |                          |                            |                            |                         |                         |                         |                              | —     | polling |
-| Other teams · 37 repositories of 4 other teams ▸ |                                 |                          |                          |                            |                            |                         |                         |                         |                              |       |         |
+| Repository                                       | Health                          | Security                 | Jobs                    | CI                      | Licenses                | Release                      | Fresh | Updates |
+| ------------------------------------------------ | ------------------------------- | ------------------------ | ----------------------- | ----------------------- | ----------------------- | ---------------------------- | ----- | ------- |
+| **acme/round/web**                               | <Tag tone="bad">Failing</Tag>   | <Tag tone="ok">ok</Tag>  | <Tag tone="bad">2</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag>      | 2h    | webhook |
+| **acme/round/api**                               | <Tag tone="warn">Warnings</Tag> | <Tag tone="warn">1</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="warn">waits</Tag> | 40m   | webhook |
+| **acme/kit/ui-kit**                              | <Tag tone="ok">Healthy</Tag>    | <Tag tone="ok">ok</Tag>  | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag>      | 1d    | polling |
+| **acme/square/docs**                             | <Tag>Not analysed</Tag>         |                          |                         |                         |                         |                              | —     | polling |
+| Other teams · 37 repositories of 4 other teams ▸ |                                 |                          |                         |                         |                         |                              |       |         |
 
   </Scroll>
 </Screen>
 
 ## Read the table
 
-| Column     | Meaning                                                                                                                   |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Repository | The path and avatar. Opens the [repository hub](/guide/repos/repository-hub/).                                            |
-| Health     | The overall state: failing, warnings, healthy or not analysed.                                                            |
-| Areas      | One cell each for Security, Deps, Coverage, Bundles, Jobs, CI, Licenses and Release. A cell you may not read stays empty. |
-| Fresh      | How current the newest analyses are.                                                                                      |
-| Updates    | How Holtkeeper learns about changes: by webhook or by polling.                                                            |
+| Column     | Meaning                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| Repository | The path and avatar. Opens the [repository hub](/guide/repos/repository-hub/).                   |
+| Health     | The overall state: failing, warnings, healthy or not analysed.                                   |
+| Areas      | One cell each for Security, Jobs, CI, Licenses and Release. A cell you may not read stays empty. |
+| Fresh      | How current the newest analyses are.                                                             |
+| Updates    | How Holtkeeper learns about changes: by webhook or by polling.                                   |
 
-A cell with no analysis yet reads **no record**, with two exceptions: **Bundles** reads **n/a** when the repository has no app build or published package to measure (a Go service, for example), and **Deps** reads **Pending**, **Queued**, **Running** or **Failed** with _first run_ until Renovate's first check succeeds.
+A cell with no analysis yet reads **no record**.
 
 A cell opens the hub area that explains it; **Jobs** opens the repository's runs in [Ops › Runs](/guide/ops/runs/). The strip counts repositories per state and ends with how many get updates by webhook and by polling.
 

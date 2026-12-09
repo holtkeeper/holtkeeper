@@ -8,7 +8,7 @@ import type {
 /** What a per-version source changed: its status and the version fields it found. */
 export interface SourceOutcome {
   status: LibrarySourceStatus
-  patch?: Partial<Pick<LibraryVersionRecord, 'api' | 'sourceArchive' | 'tag' | 'commit'>>
+  patch?: Partial<Pick<LibraryVersionRecord, 'api' | 'sourceArchive' | 'tag' | 'commit' | 'size'>>
 }
 
 /** The library and version a source works on. */

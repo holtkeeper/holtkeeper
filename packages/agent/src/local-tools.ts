@@ -1,14 +1,12 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, sep } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { isAbsolute, relative, sep } from 'node:path'
 
-import type { CommandRunner } from '@holtkeeper/exec'
 import { z } from 'zod'
 
-import { commandAllowed } from './commands.ts'
 import { resolveInside } from './paths.ts'
 import type { AgentCapability, AgentTool, ExternalFiles, ToolContext } from './types.ts'
 
-/** Limits of the built-in file and command tools of adapters that run their own tool loop. */
+/** Limits of the built-in file tools of adapters that run their own tool loop. */
 export interface LocalToolLimits {
   /** Characters a single tool result may return; longer output is cut and marked. */
   maxOutputChars: number
@@ -16,15 +14,12 @@ export interface LocalToolLimits {
   maxReadLines: number
   /** Entries `glob` and `grep` list at most. */
   maxEntries: number
-  /** Default timeout of `run_command`. */
-  commandTimeoutMs: number
 }
 
 export const DEFAULT_LOCAL_TOOL_LIMITS: LocalToolLimits = {
   maxOutputChars: 30_000,
   maxReadLines: 2000,
   maxEntries: 200,
-  commandTimeoutMs: 120_000,
 }
 
 function tool<Input extends z.ZodObject>(definition: {
@@ -80,8 +75,7 @@ async function files(dir: string, root: string, pattern: string, signal: AbortSi
 
 /**
  * The tools a capability grants in adapters with their own tool loop, confined to the task
- * directory: `read` → `read_file`, `glob`; `search` → `grep`; `edit` → `edit_file`,
- * `write_file`; `run` → `run_command`, only with a `runner` (without one `run` grants nothing).
+ * directory: `read` → `read_file`, `glob`; `search` → `grep`.
  * Paths outside the directory (symlinks resolved) are refused with an error result. With
  * `external`, a `read_file` whose file the checkout lacks (missing, or outside the directory)
  * answers with `external.read` when that has something, and a `glob` or `grep` that finds nothing
@@ -90,10 +84,7 @@ async function files(dir: string, root: string, pattern: string, signal: AbortSi
 export function localTools(
   capabilities: readonly AgentCapability[],
   options: {
-    runner?: CommandRunner
     limits?: Partial<LocalToolLimits>
-    commands?: readonly string[]
-    env?: Record<string, string>
     external?: ExternalFiles
   } = {},
 ): AgentTool[] {
@@ -219,75 +210,5 @@ export function localTools(
     )
   }
 
-  if (granted.has('edit')) {
-    tools.push(
-      tool({
-        name: 'edit_file',
-        description:
-          'Replace an exact piece of text in a file. old_string must occur exactly once unless replace_all is true.',
-        input: z.object({
-          path: z.string().min(1),
-          old_string: z.string().min(1),
-          new_string: z.string(),
-          replace_all: z.boolean().optional(),
-        }),
-        async run({ path, old_string, new_string, replace_all }, { dir }) {
-          const file = resolveInside(dir, path)
-          const text = await readFile(file, 'utf8')
-          const count = text.split(old_string).length - 1
-          if (count === 0) throw new Error(`old_string not found in ${path}`)
-          if (count > 1 && !replace_all)
-            throw new Error(
-              `old_string occurs ${count} times in ${path}; add context or set replace_all`,
-            )
-          await writeFile(
-            file,
-            text.replaceAll(old_string, () => new_string),
-          )
-          return `edited ${path}: ${replace_all ? count : 1} replacement(s)`
-        },
-      }),
-      tool({
-        name: 'write_file',
-        description: 'Create or overwrite a file with the given content.',
-        input: z.object({ path: z.string().min(1), content: z.string() }),
-        async run({ path, content }, { dir }) {
-          const file = resolveInside(dir, path)
-          await mkdir(dirname(file), { recursive: true })
-          await writeFile(file, content)
-          return `wrote ${path} (${content.length} characters)`
-        },
-      }),
-    )
-  }
-
-  const runner = options.runner
-  if (granted.has('run') && runner) {
-    tools.push(
-      tool({
-        name: 'run_command',
-        description:
-          'Run a shell command in the repository root, e.g. tests or a linter. Returns the exit code and output.',
-        input: z.object({
-          command: z.string().min(1),
-          timeout_ms: z.number().int().min(1000).max(600_000).optional(),
-        }),
-        async run({ command, timeout_ms }, { dir, signal }) {
-          if (options.commands && !commandAllowed(command, options.commands))
-            throw new Error(
-              `Only these commands may run, with plain arguments: ${options.commands.join(', ')}`,
-            )
-          const result = await runner.run(['sh', '-c', command], {
-            cwd: dir,
-            signal,
-            ...(options.env && { env: options.env }),
-            timeoutMs: timeout_ms ?? limits.commandTimeoutMs,
-          })
-          const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n')
-          return clip(`exit code ${result.exitCode}${output ? `\n${output}` : ''}`)
-        },
-      }),
-    )
-  }
   return tools
 }

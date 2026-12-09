@@ -65,12 +65,11 @@ import {
 } from '../libraries.ts'
 import { noteReviewJob } from '../mr-status.ts'
 import { qaToolsAccess } from '../qa.ts'
-import { releaseToolsAccess } from '../release-steps.ts'
+import { releaseToolsAccess } from '../release-access.ts'
 import { analyzerOffFilter } from '../repo-analyzers.ts'
 import { reviewToolsAccess } from '../review-status.ts'
 import { createRulesResolver, readForgeRuleFiles } from '../rules.ts'
 import { secretReportsFor } from '../secret-reports.ts'
-import { storedAssetTools } from '../tools/assets.ts'
 import type { KnowledgeToolsContext } from '../tools/knowledge.ts'
 import type { LibraryIndex, PackageToolsContext } from '../tools/packages.ts'
 import { repoRulesAccess, storedStackTools } from '../tools/registry.ts'
@@ -78,7 +77,6 @@ import {
   type CommitConventionsAccess,
   type RulesAccess,
   commitConventionsReader,
-  testIdsReader,
 } from '../tools/rules.ts'
 import { canSee, catalogReach } from '../visibility.ts'
 import { dependencyRoutes } from './dependencies.ts'
@@ -91,10 +89,6 @@ const GLOBAL = { kind: 'global' } as const
 const createTokenSchema = z.object({
   name: z.string().trim().min(1).max(80),
   expiresInDays: z.number().int().min(0).max(3650).default(90),
-  scopes: z
-    .array(z.enum(['release', 'tasks']))
-    .max(2)
-    .optional(),
   secretReports: z.enum(reportingModes).optional(),
   toolsets: z.array(z.enum(mcpToolsetNames)).max(mcpToolsetNames.length).optional(),
 })
@@ -267,11 +261,7 @@ export function createApiSurface(deps: ServerDeps) {
   })
 
   const resolveRules = createRulesResolver({ store, config, now: deps.now })
-  const testIdsOf = testIdsReader({ store })
-  const rulesContext = (
-    principal: Principal,
-    knowledge: KnowledgeToolsContext,
-  ): Omit<RulesAccess, 'commits'> => ({
+  const rulesContext = (knowledge: KnowledgeToolsContext): Omit<RulesAccess, 'commits'> => ({
     rules: repoRulesAccess({
       store,
       resolve: resolveRules,
@@ -285,14 +275,6 @@ export function createApiSurface(deps: ServerDeps) {
       readable: knowledge.repoOf,
       canReadScope: knowledge.canReadScope,
     }),
-    testIds: {
-      testIds: async (value) => {
-        const separator = value.indexOf(':')
-        if (separator < 1 || separator === value.length - 1) return undefined
-        const repo = { forge: value.slice(0, separator), path: value.slice(separator + 1) }
-        return analysesOf(principal)(repo) ? testIdsOf(repoTarget(config, repo)) : undefined
-      },
-    },
   })
 
   /** The `packages` tools context of one caller, as `/mcp` builds it, without the stack tools. */
@@ -309,7 +291,6 @@ export function createApiSurface(deps: ServerDeps) {
       canReadAnalyses: analysesOf(principal),
       canReadAudits: (repo) => canSee(principal, 'audits:read', repoTarget(config, repo)),
       auditOff: () => analyzerOffFilter(store, (repo) => repoTarget(config, repo), 'audit'),
-      bundleOff: () => analyzerOffFilter(store, (repo) => repoTarget(config, repo), 'bundle'),
       ownerOf,
       ...(store.kv ? { latest: latestVersions(store.kv) } : {}),
       ...(library ? { library } : {}),
@@ -457,7 +438,6 @@ export function createApiSurface(deps: ServerDeps) {
     const result = await tokensOf().create(principal, {
       name: input.name,
       expiresInDays: input.expiresInDays ?? 90,
-      ...(input.scopes?.length ? { scopes: input.scopes } : {}),
       ...(input.secretReports && { secretReports: input.secretReports }),
       ...(input.toolsets && { toolsets: input.toolsets }),
     })
@@ -469,7 +449,6 @@ export function createApiSurface(deps: ServerDeps) {
       details: {
         name: result.token.name,
         ...(result.token.expiresAt ? { expiresAt: result.token.expiresAt } : {}),
-        ...(result.token.scopes ? { scopes: result.token.scopes } : {}),
         toolsets: result.token.toolsets,
       },
     })
@@ -643,11 +622,10 @@ export function createApiSurface(deps: ServerDeps) {
       store,
       knowledge,
       commits: commitContext(principal),
-      ...rulesContext(principal, knowledge),
+      ...rulesContext(knowledge),
       releases: releaseToolsAccess(deps, {
         principal,
         canRead: (target) => canSee(principal, 'releases:read', target),
-        channel: 'mcp',
       }),
       reviews: reviewToolsAccess(
         {
@@ -659,13 +637,6 @@ export function createApiSurface(deps: ServerDeps) {
         },
         (target) => canSee(principal, 'analyses:read', target),
       ),
-      assets: storedAssetTools(store, {
-        targetOf: (repo) => repoTarget(config, repo),
-        canRead: (target) => canSee(principal, 'analyses:read', target),
-        canReadScope: (entryScope) =>
-          can(principal, 'settings:read', { kind: 'scope', scope: entryScope }),
-        teamLabel,
-      }),
       principal,
       canRead: scope.catalog,
       canReadSnippets: scope.snippets,
@@ -680,7 +651,6 @@ export function createApiSurface(deps: ServerDeps) {
       canReadAnalyses: analysesOf(principal),
       canReadAudits: (repo) => canSee(principal, 'audits:read', repoTarget(config, repo)),
       auditOff: () => analyzerOffFilter(store, (repo) => repoTarget(config, repo), 'audit'),
-      bundleOff: () => analyzerOffFilter(store, (repo) => repoTarget(config, repo), 'bundle'),
       ...(client ? { client } : {}),
       ...(token ? { token } : {}),
       now: deps.now,

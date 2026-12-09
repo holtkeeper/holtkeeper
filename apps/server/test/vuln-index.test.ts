@@ -108,17 +108,13 @@ async function setup() {
     graph([pkg('some-lib', '1.0.0')], [{ source: 'go', message: 'go mod graph failed' }]),
     '2026-11-18T09:00:00.000Z',
   )
-  await store.settings.put({
-    id: 'fix',
-    key: 'audit.fix',
-    scope: { all: true },
-    value: true,
-    secret: false,
-    updatedAt: '2026-11-01T00:00:00.000Z',
-  })
   const osv = fakeOsv({
     'some-lib@1.0.0': [
-      { id: 'GHSA-aaaa-bbbb-cccc', summary: 'fixable', affected: range('some-lib', '1.0.1') },
+      {
+        id: 'GHSA-aaaa-bbbb-cccc',
+        summary: 'patched upstream',
+        affected: range('some-lib', '1.0.1'),
+      },
     ],
     '@acme/kit@1.0.0': [{ id: 'GHSA-name-clash-0000', affected: range('@acme/kit', '9.9.9') }],
   })
@@ -139,10 +135,10 @@ describe('runVulnIndex', () => {
     expect(state).not.toContain(String.raw`\u0000`)
   })
 
-  test('writes audit records from the dependency graphs and queues a fix run', async () => {
+  test('writes audit records from the dependency graphs and queues no job', async () => {
     const { store, osv, run } = await setup()
     const summary = await run()
-    expect(summary).toMatchObject({ full: true, repos: 2, written: 2, queued: 1 })
+    expect(summary).toMatchObject({ full: true, repos: 2, written: 2 })
     expect(summary?.skipped).toEqual([
       { repo: 'work:games/gamma', reason: 'go: go mod graph failed' },
     ])
@@ -161,13 +157,7 @@ describe('runVulnIndex', () => {
       VULN_INDEX_ACTOR,
     ])
 
-    const jobs = await store.jobs.list({ analyzer: 'audit' })
-    expect(jobs).toHaveLength(1)
-    expect(jobs[0]).toMatchObject({
-      repo: alpha,
-      trigger: 'vuln-index',
-      reason: 'fixable advisories: GHSA-aaaa-bbbb-cccc',
-    })
+    expect(await store.jobs.list({ analyzer: 'audit' })).toEqual([])
   })
 
   test('between full runs only repositories with a new graph are matched', async () => {
@@ -179,33 +169,35 @@ describe('runVulnIndex', () => {
     expect(osv.queried).toEqual([])
 
     await addGraph(alpha, graph([pkg('some-lib', '1.0.1')]), '2026-11-18T10:00:30.000Z')
-    expect(await run()).toMatchObject({ full: false, repos: 1, written: 1, queued: 0 })
+    expect(await run()).toMatchObject({ full: false, repos: 1, written: 1 })
     expect(osv.queried.map((query) => `${query.name}@${query.version}`)).toEqual(['some-lib@1.0.1'])
   })
 
-  test('keeps an unchanged audit, rewrites it after a day and queues fixes only for new advisories', async () => {
+  test('keeps an unchanged audit and rewrites it after a day', async () => {
     const { store, osv, run, tick } = await setup()
     await run()
-    const [first] = await store.jobs.list({ analyzer: 'audit' })
-    await store.jobs.cancel(first!.id, '2026-11-18T10:00:01.000Z')
 
     tick(3_600_000)
-    expect(await run()).toMatchObject({ full: true, written: 0, queued: 0 })
+    expect(await run()).toMatchObject({ full: true, written: 0 })
 
     osv.set({
       'some-lib@1.0.0': [
-        { id: 'GHSA-aaaa-bbbb-cccc', summary: 'fixable', affected: range('some-lib', '1.0.1') },
+        {
+          id: 'GHSA-aaaa-bbbb-cccc',
+          summary: 'patched upstream',
+          affected: range('some-lib', '1.0.1'),
+        },
       ],
       'other-lib@2.0.0': [
         { id: 'GHSA-dddd-eeee-ffff', summary: 'new', affected: range('other-lib', '2.0.5') },
       ],
     })
     tick(3_600_000)
-    expect(await run()).toMatchObject({ written: 1, queued: 1 })
+    expect(await run()).toMatchObject({ written: 1 })
     expect(await store.analyses.list({ repo: alpha, kind: 'audit' })).toHaveLength(2)
 
     tick(86_400_000)
-    expect(await run()).toMatchObject({ written: 2, queued: 0 })
+    expect(await run()).toMatchObject({ written: 2 })
     expect(await store.analyses.list({ repo: alpha, kind: 'audit' })).toHaveLength(3)
   })
 

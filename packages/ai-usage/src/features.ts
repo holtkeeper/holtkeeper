@@ -1,17 +1,9 @@
 /** Product areas spend is reported and filtered by, derived from a run's task kind. */
-export type AiFeature =
-  | 'reviews'
-  | 'tasks'
-  | 'chat'
-  | 'knowledge'
-  | 'releases'
-  | 'security'
-  | 'other'
+export type AiFeature = 'reviews' | 'chat' | 'knowledge' | 'releases' | 'security' | 'other'
 
 /** Display name of each feature. */
 export const featureLabel: Record<AiFeature, string> = {
   reviews: 'Reviews',
-  tasks: 'Agent tasks',
   chat: 'Chat',
   knowledge: 'Rules and learnings',
   releases: 'Releases and QA',
@@ -25,7 +17,6 @@ export type FilterableFeature = Exclude<AiFeature, 'other'>
 /** The task kinds each named feature covers; `other` is every kind none of them lists. */
 export const featureTaskKinds: Readonly<Record<FilterableFeature, readonly string[]>> = {
   reviews: ['review', 'review-plan', 'review-verify', 'review-split', 'triage', 'translate'],
-  tasks: ['write-task', 'fix', 'port', 'propagate', 'upgrade', 'propagate-fix', 'tests'],
   chat: ['chat', 'chat-summary', 'ask'],
   knowledge: ['learning', 'library-digest', 'rule-miner'],
   releases: ['release-notes', 'qa-notes', 'upgrade-plan', 'upgrade-check'],
@@ -35,7 +26,6 @@ export const featureTaskKinds: Readonly<Record<FilterableFeature, readonly strin
 /** Features a filter can narrow to, in display order. */
 export const filterableFeatures: readonly FilterableFeature[] = [
   'reviews',
-  'tasks',
   'chat',
   'knowledge',
   'releases',

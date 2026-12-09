@@ -30,7 +30,6 @@ interface FakeForgeState {
   discussions: Discussion[]
   compare?: DiffFile[]
   contents?: Record<string, string>
-  bytes?: Record<string, Uint8Array>
   reject?: (comment: ReviewSubmission['comments'][number]) => string | undefined
   /** Posted summaries become resolvable threads of this account, as on GitLab. */
   summaryAuthor?: string
@@ -65,7 +64,6 @@ export function fakeForge(state: FakeForgeState) {
       return state.compare ?? []
     },
     readFile: async (_repo: string, file: string) => state.contents?.[file],
-    readFileBytes: async (_repo: string, file: string) => state.bytes?.[file],
     submitReview: async (_repo: string, _id: number, review: ReviewSubmission) => {
       submissions.push(review)
       if (state.summaryAuthor && review.summary) {

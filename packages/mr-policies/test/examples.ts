@@ -20,13 +20,10 @@ export const examplePolicies: unknown = [
     stop: true,
   },
   {
-    id: 'renovate-patch-automerge',
-    name: 'Auto-merge Renovate patch updates',
+    id: 'renovate-patch-approve',
+    name: 'Approve Renovate patch updates',
     when: { author: 'renovate*', labels: { all: ['patch'] }, draft: false },
-    actions: [
-      { type: 'approve', requirePipeline: 'success' },
-      { type: 'merge', squash: true, removeSourceBranch: true, whenPipelineSucceeds: true },
-    ],
+    actions: [{ type: 'approve', requirePipeline: 'success' }],
     skipAnalyzers: ['review'],
   },
   {

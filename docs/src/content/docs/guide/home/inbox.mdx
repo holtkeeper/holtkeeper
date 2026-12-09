@@ -1,6 +1,6 @@
 ---
 title: Inbox
-description: Every decision waiting for you in one list — task proposals, pending learnings, release acceptances, allowlist renewals and budget warnings — with approve, reject and snooze.
+description: Every decision waiting for you in one list — pending learnings, allowlist renewals and budget warnings — with approve, reject and snooze.
 panel: Home › Inbox
 route: /inbox
 sidebar:
@@ -24,17 +24,17 @@ import {
   Ui,
 } from '@ui'
 
-Every decision waiting for you in one list — task proposals, pending learnings, release acceptances, allowlist renewals and budget warnings — with approve, reject and snooze. The Inbox is the second tab of Home and open to every role; it lists only what you may decide.
+Every decision waiting for you in one list — pending learnings, allowlist renewals and budget warnings — with approve, reject and snooze. The Inbox is the second tab of Home and open to every role; it lists only what you may decide.
 
 <Screen title="Home › Inbox" caption="Two sections, each oldest first: what you decide in your teams, then what your teams can also decide.">
   <Toolbar title="Inbox">
-    <Tabs slot="start" items={['Open:7', 'Snoozed:1']} />
+    <Tabs slot="start" items={['Open:5', 'Snoozed:1']} />
     <Segmented items={['For me', 'My teams']} active={1} />
     <Tag>Sort: oldest first</Tag>
   </Toolbar>
   <Strip
     items={[
-      { value: 5, label: 'waiting for you' },
+      { value: 3, label: 'waiting for you' },
       { value: 2, label: 'more for your teams' },
       { value: 1, label: 'expired', tone: 'bad' },
       { value: 2, label: 'expiring within 7 days', tone: 'warn' },
@@ -43,19 +43,18 @@ Every decision waiting for you in one list — task proposals, pending learnings
     ]}
   />
   <Stack>
-    <Segmented items={['All:7', 'Task proposals:2', 'Learnings:3', 'Releases:1', 'Allowlist:1', 'Budget:0']} />
+    <Segmented items={['All:5', 'Learnings:3', 'Releases:1', 'Allowlist:1', 'Budget:0']} />
 
 **Waiting for you**
 
   </Stack>
   <Scroll>
 
-| Item                                                   | Kind                             | Scope                   | Waiting | Decision                                                       |
-| ------------------------------------------------------ | -------------------------------- | ----------------------- | ------- | -------------------------------------------------------------- |
-| **Bump `some-lib` to 4.1.3** · proposed by Mira K.     | <Tag>Task proposal</Tag>         | `acme/checkout-web`, +3 | 6d      | <Button primary>Approve</Button> <Button ghost>Reject</Button> |
-| **Prefer `Intl.NumberFormat` over manual formatting**  | <Tag>Learning</Tag>              | `acme/admin-ui`         | 2d      | <Button primary>Approve</Button> <Button ghost>Reject</Button> |
-| **`GHSA-xxxx-1234` in `some-lib`** · expires in 2 days | <Tag tone="warn">Allowlist</Tag> | `acme/widget-kit`       | 2d      | <Button primary>Renew</Button>                                 |
-| **Release `v8.3.0`** · 14 unreleased commits           | <Tag>Release</Tag>               | `acme/checkout-web`     | 1d      | <Button primary>Accept</Button> <Button ghost>Reject</Button>  |
+| Item                                                   | Kind                             | Scope               | Waiting | Decision                                                       |
+| ------------------------------------------------------ | -------------------------------- | ------------------- | ------- | -------------------------------------------------------------- |
+| **Prefer `Intl.NumberFormat` over manual formatting**  | <Tag>Learning</Tag>              | `acme/admin-ui`     | 2d      | <Button primary>Approve</Button> <Button ghost>Reject</Button> |
+| **`GHSA-xxxx-1234` in `some-lib`** · expires in 2 days | <Tag tone="warn">Allowlist</Tag> | `acme/widget-kit`   | 2d      | <Button primary>Renew</Button>                                 |
+| **Release `v8.3.0`** · 14 unreleased commits           | <Tag>Release</Tag>               | `acme/checkout-web` | 1d      | <Button primary>Accept</Button> <Button ghost>Reject</Button>  |
 
   </Scroll>
   <Stack>
@@ -74,13 +73,11 @@ Every decision waiting for you in one list — task proposals, pending learnings
 
 ## What lands here
 
-| Kind           | The decision                                                                                                                                   |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Task proposals | **Approve** lets the agent change code; nothing runs before. **Reject** drops the proposal.                                                    |
-| Learnings      | **Approve** a pending learning so agents use it now, or **Reject** it. Left alone, it activates by itself after the approval delay.            |
-| Releases       | **Accept** a release that waits for an acceptance, or **Reject** it: the item hides until new commits arrive and nothing changes on the forge. |
-| Allowlist      | **Renew** an allowlist entry by 30 days past its last day or today. It has no Reject.                                                          |
-| Budget         | **Acknowledge** a weekly AI budget warning, shown to people who may change that budget. It snoozes the warning until the week ends.            |
+| Kind      | The decision                                                                                                                        |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Learnings | **Approve** a pending learning so agents use it now, or **Reject** it. Left alone, it activates by itself after the approval delay. |
+| Allowlist | **Renew** an allowlist entry by 30 days past its last day or today. It has no Reject.                                               |
+| Budget    | **Acknowledge** a weekly AI budget warning, shown to people who may change that budget. It snoozes the warning until the week ends. |
 
 Proposing, tagging and deploying a release are not Inbox decisions; they stay on the [Releases](/guide/releases/overview/) page.
 
@@ -101,18 +98,22 @@ The count on the rail's Home icon and on the Inbox tab is the number of open ite
 ## Decide one item
 
 1. Click a row, or press <Kbd>J</Kbd> to open the first one. A side sheet opens.
-2. Read the details: what was asked and where it writes, the diff, the rule or the text that would change.
+2. Read the details: the rule, the release or the entry that would change.
 3. Press <Kbd>A</Kbd> to approve or accept, <Kbd>R</Kbd> to reject, or <Kbd>S</Kbd> to snooze.
 4. Move on with <Kbd>J</Kbd> and <Kbd>K</Kbd>.
 
-<Screen title="Home › Inbox › Bump some-lib to 4.1.3">
-  <Sheet id="task:7f3a2c" title="Bump some-lib to 4.1.3" position="1 of 7">
-    <Tag slot="tags">Task proposal</Tag>
+<Screen title="Home › Inbox › Prefer Intl.NumberFormat over manual formatting">
+  <Sheet
+    id="learn:4c81e0"
+    title="Prefer Intl.NumberFormat over manual formatting"
+    position="1 of 5"
+  >
+    <Tag slot="tags">Learning</Tag>
     <Tag tone="warn" slot="tags">
-      Proposed
+      Pending
     </Tag>
     <Tag mono slot="tags">
-      team widgets
+      acme/admin-ui
     </Tag>
     <Button primary slot="actions">
       Approve
@@ -121,13 +122,12 @@ The count on the rail's Home icon and on the Inbox tab is the number of open ite
     <Button ghost slot="actions">
       ⋯
     </Button>
-    <Tabs items={['Diff', 'Plan', 'Context', 'Repositories:4']} active={2} />
     <Facts
       items={[
-        ['Asked', 'Upgrade some-lib to the release that fixes GHSA-xxxx-1234'],
-        ['Proposed by', 'Mira K. · from chat · 6 days ago'],
-        ['Writes to', 'acme/checkout-web, acme/admin-ui, acme/widget-kit, acme/docs-site'],
-        ['Spend cap', '$4.00'],
+        ['Rule', 'Format numbers and currencies with Intl.NumberFormat, not string concatenation'],
+        ['Reason', 'Two review threads fixed hand-rolled thousands separators'],
+        ['Files', 'src/**/*.ts'],
+        ['Activates by itself', 'in 5 days'],
       ]}
     />
   </Sheet>
@@ -135,20 +135,19 @@ The count on the rail's Home icon and on the Inbox tab is the number of open ite
 
 What the sheet shows depends on the kind:
 
-| Kind          | In the sheet                                                                                        |
-| ------------- | --------------------------------------------------------------------------------------------------- |
-| Task proposal | **Diff**, **Plan**, **Context** (what was asked, by whom and where it writes) and **Repositories**. |
-| Learning      | The rule, its reason, scope and files, its sources and when it activates by itself.                 |
-| Release       | The release card with the next version and what it contains.                                        |
-| Allowlist     | A renewal form with the new last day and its reason.                                                |
-| Budget        | The week's spend against the budget.                                                                |
+| Kind      | In the sheet                                                                        |
+| --------- | ----------------------------------------------------------------------------------- |
+| Learning  | The rule, its reason, scope and files, its sources and when it activates by itself. |
+| Release   | The release card with the next version and what it contains.                        |
+| Allowlist | A renewal form with the new last day and its reason.                                |
+| Budget    | The week's spend against the budget.                                                |
 
 The <Ui>⋯</Ui> menu snoozes the item or opens it where it lives. The short id in the header copies on click.
 
 ### Renew an allowlist entry
 
 <Screen title="Home › Inbox › GHSA-xxxx-1234">
-  <Sheet id="allow:GHSA-xxxx-1234" title="some-lib · GHSA-xxxx-1234" position="3 of 7">
+  <Sheet id="allow:GHSA-xxxx-1234" title="some-lib · GHSA-xxxx-1234" position="2 of 5">
     <Tag tone="warn" slot="tags">
       Expires in 2 days
     </Tag>
@@ -176,18 +175,13 @@ Select rows with their checkboxes, then use <Ui>Approve selected</Ui>, <Ui>Rejec
 
 Snooze an item for a day or a week from the sheet, the <Ui>⋯</Ui> menu or with <Kbd>S</Kbd>. It moves to the **Snoozed** tab and comes back on its own. Snoozing is private and decides nothing.
 
-:::caution
-While **Agents may change code** is off on [Ops › Tasks](/guide/ops/tasks/), task approvals are disabled and a warning says so in the list and in the task sheet.
-:::
-
 :::note
-Decisions are made by people only. No MCP tool approves a task group, approves or rejects a learning, dismisses a release or renews an allowlist entry.
+Decisions are made by people only. No MCP tool approves or rejects a learning or renews an allowlist entry.
 :::
 
 ## Related
 
 - [Overview](/guide/home/overview/) — Needs attention links its Review and Renew items here.
-- [Tasks](/guide/ops/tasks/) — follow approved task groups to their merge requests.
 - [Learnings](/guide/knowledge/learnings/) — where learnings live after the Inbox.
-- [Tasks and the Inbox](/start/concepts/tasks-and-inbox/) — why agents propose and people decide.
+- [The Inbox](/start/concepts/inbox/) — why agents propose and people decide.
 - [Keyboard shortcuts](/reference/shortcuts/)

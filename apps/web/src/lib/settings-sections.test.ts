@@ -30,12 +30,11 @@ const all = [
   'agent.tools',
   'llm.provider',
   'polling',
-  'analyzers.coverage',
+  'analyzers.branches',
   'some.plugin',
   'mergeRequests.policies',
   'commits.conventions',
   'access.crossTeam',
-  'tasks.write',
 ].map(definition)
 
 test('the sections are People, AI, Integrations, Analyzers, Policies, System and Audit log', () => {
@@ -72,21 +71,21 @@ const sharedKeys = (section: 'analyzers' | 'policies') =>
 test('Analyzers and Policies show keys their pages keep as home', () => {
   expect(sharedKeys('analyzers')).toEqual([
     'analyzers.widget',
-    'analyzers.coverage',
+    'analyzers.branches',
     'analyzers.review',
     'analyzers.rule-miner',
   ])
   expect(sharedKeys('policies')).toEqual([
     'learnings.approvalDelayDays',
     'learnings.expiryDays',
+    'repo.tests',
     'repo.analyzers',
     'commits.conventions',
     'analyzers.licenses',
     'audit.allowlist',
-    'repo.tests',
   ])
-  expect(settingHome('analyzers.coverage')).toEqual({ page: 'coverage' })
-  expect(settingHome('repo.tests')).toEqual({ page: 'coverage' })
+  expect(settingHome('analyzers.branches')).toEqual({ page: 'branches' })
+  expect(settingHome('repo.tests')).toEqual({ section: 'policies' })
   expect(settingHome('repo.analyzers')).toEqual({ section: 'policies' })
   expect(settingHome('mergeRequests.comments')).toEqual({ section: 'policies' })
   expect(settingHome('audit.allowlistPolicy')).toEqual({ page: 'audits' })
@@ -113,17 +112,10 @@ test('System also takes every setting no page or section claims', () => {
   expect(settingHome('analyzers.widget')).toEqual({ section: 'system' })
 })
 
-test('write tasks are switched on the Tasks page, not in Settings', () => {
-  expect(settingHome('tasks.write')).toEqual({ page: 'tasks' })
-  expect(sectionDefinitions(all, 'system').map((d) => d.key)).not.toContain('tasks.write')
-  expect(settingsPageHomes.tasks.to).toBe('/ops/tasks')
-})
-
 test('analyzer options and policies live on the pages that own them', () => {
-  expect(settingHome('analyzers.coverage')).toEqual({ page: 'coverage' })
+  expect(settingHome('analyzers.branches')).toEqual({ page: 'branches' })
   expect(settingHome('audit.allowlist')).toEqual({ page: 'audits' })
   expect(settingHome('commits.conventions')).toEqual({ page: 'knowledge' })
-  expect(settingHome('assets.policy')).toEqual({ page: 'knowledge' })
   expect(settingHome('learnings.expiryDays')).toEqual({ section: 'policies' })
   expect(settingHome('analyzers.review')).toEqual({ page: 'reviews' })
   expect(settingHome('analyzers.rule-miner')).toEqual({ page: 'knowledge' })

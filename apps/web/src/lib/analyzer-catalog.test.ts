@@ -45,13 +45,13 @@ const setting = (key: string, scope: SettingView['scope'], value: unknown = {}):
 
 const analyzers = [
   analyzer('licenses', { refresh: { on: 'change', minInterval: '1d' } }),
-  analyzer('coverage'),
+  analyzer('branches'),
   analyzer('review', { needs: { agent: 'required' } }),
   analyzer('widgets'),
 ]
 
 const rules = [
-  rule({ analyzers: ['coverage'], lanes: ['web', 'pay'], title: 'Coverage nightly' }),
+  rule({ analyzers: ['branches'], lanes: ['web', 'pay'], title: 'Branches nightly' }),
   rule({ analyzers: ['review'], events: ['newRepo'], title: 'New repositories' }),
   rule({ analyzers: ['widgets'], enabled: false }),
 ]
@@ -65,16 +65,16 @@ test('state, scope and triggers come from Automation; overrides from narrower en
       setting('analyzers.licenses', { teams: ['web'] }),
       setting('analyzers.licenses', { repos: ['work:acme/web-shop'] }),
     ],
-    health: [{ analyzer: 'coverage', runs: 4, failed: 1, blocked: 0, targets: 3 }],
+    health: [{ analyzer: 'branches', runs: 4, failed: 1, blocked: 0, targets: 3 }],
   })
   expect(rows.map((row) => [row.kind, row.area, row.state, row.where, row.overrides])).toEqual([
     ['licenses', 'supply', 'on', 'Every repository', 2],
-    ['coverage', 'quality', 'some', 'pay, web', 0],
+    ['branches', 'quality', 'some', 'pay, web', 0],
     ['review', 'quality', 'off', 'Only when started', 0],
     ['widgets', 'other', 'off', 'Only when started', 0],
   ])
   expect(rows[0]?.when).toEqual(['Freshness on change, at most every 1d'])
-  expect(rows[1]?.when).toEqual(['Coverage nightly'])
+  expect(rows[1]?.when).toEqual(['Branches nightly'])
   expect(rows[2]?.ai).toBe(true)
   expect(rows[1]?.health?.failed).toBe(1)
   expect(analyzerCounts(rows)).toEqual({
@@ -104,7 +104,7 @@ test('filters by state, area, AI and text', () => {
     'widgets',
   ])
   expect(filterAnalyzerRows(rows, { areas: ['quality'], ai: 'no' }).map((r) => r.kind)).toEqual([
-    'coverage',
+    'branches',
   ])
   expect(filterAnalyzerRows(rows, { q: 'LIC' }).map((row) => row.kind)).toEqual(['licenses'])
   expect(analyzerArea('unknown-kind')).toBe('other')

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
 import type { AnyAnalyzer } from '@holtkeeper/analyzer'
 import { type ArtifactStore, memoryArtifactStore } from '@holtkeeper/artifacts'
@@ -69,43 +69,6 @@ const logText = async (jobId: string, attempt = 1) =>
   (await logLines(jobId, attempt)).map((line) => line.text)
 
 describe('worker', () => {
-  test('a worker claims only the jobs of the pools it serves', async () => {
-    const ran: string[] = []
-    const plain = analyzer('plain', async ({ repo }) => {
-      ran.push(`plain:${repo.path}`)
-      return { data: {} }
-    })
-    const shaper = analyzer(
-      'shaper',
-      async ({ repo }) => {
-        ran.push(`shaper:${repo.path}`)
-        return { data: {} }
-      },
-      { pool: 'write' },
-    )
-    await enqueue('shaper', { repo: { forge: 'work', path: 'games/b' } })
-    await enqueue('plain')
-    const general = createWorker({
-      store,
-      analyzers: [plain, shaper],
-      contextFor,
-      now: () => clock,
-    })
-    const writer = createWorker({
-      store,
-      analyzers: [plain, shaper],
-      contextFor,
-      pools: ['write'],
-      now: () => clock,
-    })
-
-    await general.runNext()
-    expect(await general.runNext()).toBeUndefined()
-    await writer.runNext()
-    expect(await writer.runNext()).toBeUndefined()
-    expect(ran).toEqual(['plain:games/a', 'shaper:games/b'])
-  })
-
   test('runs an analyzer, stores the record and completes the job', async () => {
     const finished: [Job, AnalysisRecord | undefined][] = []
     const size = analyzer('size', async ({ options, ref, log }) => {
@@ -244,7 +207,7 @@ describe('worker', () => {
 
   test('persists returned artifacts after the record, tagged with it; failures are logged', async () => {
     const artifact = { id: 'a'.repeat(64), data: new Uint8Array([1, 2]), contentType: 'image/webp' }
-    const optimize = analyzer('assets', async () => ({ data: {}, artifacts: [artifact] }))
+    const optimize = analyzer('widgets', async () => ({ data: {}, artifacts: [artifact] }))
     const persisted: unknown[] = []
     const worker = createWorker({
       store,
@@ -256,14 +219,14 @@ describe('worker', () => {
         persisted.push([artifacts, context])
       },
     })
-    await enqueue('assets')
+    await enqueue('widgets')
     const done = await worker.runNext()
     expect(persisted).toEqual([
       [
         [artifact],
         {
           repo: { forge: 'work', path: 'games/a' },
-          kind: 'assets-data',
+          kind: 'widgets-data',
           analysisId: done?.analysisId,
         },
       ],
@@ -279,7 +242,7 @@ describe('worker', () => {
       },
       logs,
     })
-    await enqueue('assets')
+    await enqueue('widgets')
     const second = await failing.runNext()
     expect(second).toMatchObject({ status: 'succeeded' })
     const logged = await logText(second?.id ?? '')
@@ -601,6 +564,31 @@ describe('worker', () => {
     const bad = await worker.runNext()
     expect(bad).toMatchObject({ status: 'failed', attempts: 1 })
     expect(bad?.error).toContain('invalid options for merge: a')
+  })
+
+  test('an idle worker collects garbage at most once a minute', async () => {
+    const gc = spyOn(Bun, 'gc').mockImplementation(() => 0)
+    try {
+      const worker = createWorker({
+        store,
+        analyzers: [analyzer('size', async () => ({ data: {} }))],
+        contextFor,
+        logs,
+        now: () => clock,
+      })
+      const runAt = async (iso: string) => {
+        clock = new Date(iso)
+        await enqueue('size')
+        await worker.runNext()
+      }
+      await runAt('2026-10-30T10:00:00.000Z')
+      await runAt('2026-10-30T10:00:30.000Z')
+      expect(gc).toHaveBeenCalledTimes(1)
+      await runAt('2026-10-30T10:01:00.000Z')
+      expect(gc).toHaveBeenCalledTimes(2)
+    } finally {
+      gc.mockRestore()
+    }
   })
 
   test('exponentialBackoff doubles from one minute up to an hour', () => {

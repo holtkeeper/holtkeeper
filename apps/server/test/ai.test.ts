@@ -319,8 +319,6 @@ describe('ai routes', () => {
     const app = setup(noAuth(), thursday)
     const all = await getOverview(app, '/api/ai/overview')
     expect(all.body.caps).toEqual({
-      writeTaskUsd: 1.5,
-      writeTaskMaxUsd: 5,
       chatReplyUsd: 0.4,
       chatReplyAvgUsd: 3,
     })

@@ -50,10 +50,8 @@ Columns that are queried or filtered are real columns; nested data is JSON text.
 | `chat_messages` (v18)          | `seq` (the cursor), `id` unique, `thread_id`, `author_id`, `created_at`, `updated_at` (indexes on `thread_id, seq` and changed messages)             | `data` (the message), `refs` (v26, `[]` for older)         |
 | `chat_thread_reads` (v18)      | `(thread_id, user_id)`, `last_read_message_id`, `last_read_seq`                                                                                      |                                                            |
 | `chat_thread_mutes` (v26)      | `(user_id, thread_id)`                                                                                                                               |                                                            |
-| `agent_task_groups` (v21)      | `id`, `updated_at` (index)                                                                                                                           | `data` (the whole group)                                   |
 | `slack_messages` (v28)         | `(channel, ts, repo, merge_request)`, `created_at` (indexes on `repo, merge_request` and `created_at`)                                               | `data` (the whole link)                                    |
 | `slack_replies` (v29)          | `(channel, ts)`, `created_at` (index)                                                                                                                | `data` (the whole status reply)                            |
-| `agent_tasks` (v21)            | `id`, `group_id`, `repo`, `status`, `updated_at` (indexes on `group_id` and `repo, updated_at`)                                                      | `data` (the whole task)                                    |
 
 Indexes: settings by `key`, users by `email_lower`, and `user_id` on the child tables. Timestamps are ISO 8601 strings, which sort correctly as text. Every table also has an internal `seq` (or natural key) that keeps insertion order stable for ties.
 
@@ -74,6 +72,12 @@ Migration 30 renames `ai_usage.groups` to `ai_usage.teams` (the owner teams of `
 Migration 32 deletes the settings rows of the retired `slack.reviews` key (no schema change); other settings stay.
 
 Migration 34 drops the notes (`knowledge`, `knowledge_history`, `knowledge_fts` and its triggers), the Guide (`guides`, `guide_history`, `guide_generated`), `families`, `embeddings` and the old `learnings` candidates, and creates `rules`, `rule_history`, `learnings` and their search tables. Nothing is carried over; `learning_claims` and `review_reactions` stay as they are.
+
+Migration 37 drops `agent_task_groups` and `agent_tasks` (write tasks are gone) and deletes the jobs and analysis records of the retired `write-task` and `propagate` analyzers.
+
+Migration 38 deletes the jobs, records and settings of the retired `bundle`, `coverage` and `browserslist` analyzers.
+
+Migration 39 deletes the jobs, records and settings of the retired `renovate` analyzer, audit fix runs (trigger `vuln-index`) and the `audit.fix` and `audit.upgrade` settings, strips `fix` and `upgrade` from `analyzers.audit` values, removes the retired analyzers `bundle`, `coverage`, `browserslist`, `write-task`, `propagate` and `renovate` from schedules and triggers (a document naming only those is deleted with its history, others get a new version by `system` with the old one in history), and drops the retired `tasks:run` action from user grants and the `tasks` scope and `tasks:run` grants from stored MCP tokens (`mcp:token:*`, `mcp:tokens:*` in `kv`).
 
 ## Backup
 

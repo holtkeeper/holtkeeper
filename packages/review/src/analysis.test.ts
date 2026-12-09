@@ -151,8 +151,7 @@ describe('review analyzer', () => {
   test('options: defaults and string forms from commands', () => {
     const parsed = reviewOptionsSchema.parse({
       mergeRequest: '7',
-      includeChecks: 'secrets,testids',
-      media: 'false',
+      includeChecks: 'secrets',
     })
     expect(parsed).toMatchObject({
       mergeRequest: 7,
@@ -160,8 +159,7 @@ describe('review analyzer', () => {
       maxComments: 15,
       minSeverity: 'minor',
       approve: 'never',
-      includeChecks: ['secrets', 'testids'],
-      media: false,
+      includeChecks: ['secrets'],
     })
     expect(parsed.ignore).toContain('**/*.lock')
     expect(
@@ -207,15 +205,14 @@ describe('review analyzer', () => {
     expect(submissions).toHaveLength(1)
   })
 
-  test('release and own merge requests are not reviewed unless forced', async () => {
+  test('release merge requests are not reviewed unless forced', async () => {
     const release = await reviewWith({ sourceBranch: 'develop', targetBranch: 'main' })
     expect(release.data).toMatchObject({ mode: 'skipped', verdict: 'skipped' })
     expect(release.data.summary).toContain('release merge request develop → main')
     expect([release.submissions, release.tasks, release.calls]).toEqual([[], [], []])
 
     const own = await reviewWith({ author: 'holtkeeper' })
-    expect(own.data.summary).toContain('merge request by Holtkeeper')
-    expect(own.submissions).toEqual([])
+    expect(own.data.mode).not.toBe('skipped')
 
     const forced = await reviewWith(
       { sourceBranch: 'develop', targetBranch: 'main' },
@@ -229,9 +226,6 @@ describe('review analyzer', () => {
       { releaseBranches: 'release/*:main' },
     )
     expect(configured.data.verdict).toBe('looks-good')
-    expect((await reviewWith({ author: 'holtkeeper' }, { reviewOwn: 'true' })).data.verdict).toBe(
-      'looks-good',
-    )
   })
 
   test('replies answers the threads instead of reviewing', async () => {

@@ -1,6 +1,6 @@
 # @holtkeeper/artifacts
 
-Content-addressed storage for files Holtkeeper generates: image variants, optimized SVGs, archives. An artifact's id is the SHA-256 (lowercase hex) of its content, so the same bytes are stored once and an id always names the same content. Analyses keep their data small by referencing artifacts (`write-binary` edits with `artifact: <id>`, see `@holtkeeper/changes`) instead of embedding base64.
+Content-addressed storage for files Holtkeeper keeps: job logs, transcripts, analysis attachments, archives. An artifact's id is the SHA-256 (lowercase hex) of its content, so the same bytes are stored once and an id always names the same content. Analyses keep their data small by referencing artifacts by id instead of embedding base64.
 
 ## Store contract
 

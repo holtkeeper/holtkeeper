@@ -19,10 +19,6 @@ const triggers: Record<JobTrigger, (job: Job) => string> = {
   'new-repo': () => 'The new repository trigger queued it',
   freshness: (job) =>
     job.reason ? `Freshness queued it: ${job.reason}` : 'Freshness queued it: the record was stale',
-  'vuln-index': (job) =>
-    job.reason
-      ? `The vulnerability index queued it: ${job.reason}`
-      : 'The vulnerability index found something to fix and queued it',
 }
 
 const firstLine = (text: string) =>
@@ -57,8 +53,7 @@ function jobOutcome(job: Job): string | undefined {
 }
 
 /**
- * Why `job` ran or why it still waits: its origin, its outcome, the execution mode, the spend cap
- * it carries, and for a queued job the claim rules that hold it back and the due jobs ahead of it.
+ * Why `job` ran or why it still waits: its origin, its outcome, the execution mode, and for a queued job the claim rules that hold it back and the due jobs ahead of it.
  * `people` is left empty for the caller.
  */
 export async function explainJob(
@@ -66,13 +61,11 @@ export async function explainJob(
   job: Job,
 ): Promise<JobWhy> {
   const outcome = jobOutcome(job)
-  const cap = job.options.budgetUsd
   const base: JobWhy = {
     origin: jobOrigin(job),
     ...(job.actor !== undefined && { actor: job.actor }),
     ...(outcome !== undefined && { outcome }),
     mode: deps.config.jobs.execution?.mode ?? 'host',
-    ...(typeof cap === 'number' && Number.isFinite(cap) && { costCapUsd: cap }),
     people: {},
   }
   if (job.status !== 'queued') return base

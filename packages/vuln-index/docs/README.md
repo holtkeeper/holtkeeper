@@ -21,6 +21,5 @@ Only npm and Go are covered, the ecosystems `depgraph` reads. Other ecosystems s
 
 ## Reports
 
-- `indexAuditReport({ packages, records, allowlist?, traits?, now? }): AuditReport` — findings from `findingsForPackage` of [@holtkeeper/vuln-osv](../../vuln-osv/docs/README.md#osv-api) for every package, the allowlist applied with `applyAllowlist` as `runAudit` applies it, no fix attempts. `scanner` is `INDEX_SCANNER` (`osv-index`). Findings are sorted by source, package, version and id, so equal inputs give equal reports.
-- `sameAuditState(a, b)` — whether two reports have the same active and allowlisted findings and expired entries, in any order; the scanner and fix attempts do not count. Lets a caller skip writing a record that changes nothing, also against a report `osv-scanner` made.
-- `fixableKeys(report)` — active findings with a fixed version as `<advisory>|<ecosystem>|<package>|<version>`, sorted. A key that was not there before means a fix run has something new to work on: a new advisory, an advisory that got its first fixed version, or another resolved version of the package.
+- `indexAuditReport({ packages, records, allowlist?, traits?, now? }): AuditReport` — findings from `findingsForPackage` of [@holtkeeper/vuln-osv](../../vuln-osv/docs/README.md#osv-api) for every package, the allowlist applied with `applyAllowlist` as `runAudit` applies it. `scanner` is `INDEX_SCANNER` (`osv-index`). Findings are sorted by source, package, version and id, so equal inputs give equal reports.
+- `sameAuditState(a, b)` — whether two reports have the same active and allowlisted findings and expired entries, in any order; the scanner does not count. Lets a caller skip writing a record that changes nothing, also against a report `osv-scanner` made.

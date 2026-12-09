@@ -13,7 +13,6 @@ const domainLabels: Record<DatabaseDomain, string> = {
   knowledge: 'Knowledge base',
   libraries: 'Library index',
   chat: 'Team chat',
-  tasks: 'Agent tasks',
   config: 'Config and credentials',
   accounts: 'Users and accounts',
   other: 'Other',

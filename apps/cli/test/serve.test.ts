@@ -26,20 +26,12 @@ describe('serve options', () => {
       roles: ['all'],
       worker: { claimDelayMs: 15_000 },
     })
-    expect(await serveOptions({}, { HOLTKEEPER_WORKER_POOL: 'write' })).toEqual({
-      roles: ['all'],
-      worker: { pools: ['write'] },
-    })
-    expect(await serveOptions({ pool: 'default, write' }, {})).toMatchObject({
-      worker: { pools: ['default', 'write'] },
-    })
   })
 
   test('rejects bad values as usage errors', async () => {
     expect(await failure(serveOptions({ role: 'boss' }, {}))).toBeInstanceOf(UsageError)
     expect(await failure(serveOptions({ 'max-jobs': '0' }, {}))).toBeInstanceOf(UsageError)
     expect(await failure(serveOptions({ 'claim-delay': 'later' }, {}))).toBeInstanceOf(UsageError)
-    expect(await failure(serveOptions({ pool: 'Write Pool' }, {}))).toBeInstanceOf(UsageError)
     expect(() => parseDuration('drain-timeout', 'soon')).toThrow(UsageError)
     expect(parseDuration('drain-timeout', '45')).toBe(45_000)
     expect(parseDuration('drain-timeout', '500ms')).toBe(500)

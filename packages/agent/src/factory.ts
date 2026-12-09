@@ -1,4 +1,3 @@
-import type { CommandRunner } from '@holtkeeper/exec'
 import { type LanguageModel, generateText } from 'ai'
 
 import { type AiSdkConnection, aiSdkLanguageModel, createAiSdkAgent } from './ai-sdk.ts'
@@ -131,8 +130,6 @@ export interface ProviderAgent extends Agent {
 }
 
 export interface CreateAgentOptions {
-  /** Runs `run_command` for the AI SDK tool loop (e.g. the job's container runner). */
-  runner?: CommandRunner
   /** Turn limit for tasks without their own. */
   maxTurns?: number
   /** Model of each tier, e.g. `resolveTierModels` of the provider's listing. Default `FALLBACK_TIER_MODELS`. */
@@ -239,7 +236,6 @@ export function createAgent(provider: AiProvider, options: CreateAgentOptions = 
       languageModel:
         options.languageModel ??
         ((modelId) => aiSdkLanguageModel(connection, modelId, options.plugins)),
-      ...(options.runner && { runner: options.runner }),
     })
 
   const secrets = [

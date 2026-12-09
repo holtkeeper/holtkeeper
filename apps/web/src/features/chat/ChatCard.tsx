@@ -7,7 +7,6 @@ import type {
   ChatForm,
   ChatStepStatus,
 } from '@holtkeeper/api'
-import { Link } from '@tanstack/react-router'
 import {
   Check,
   CircleCheck,
@@ -21,10 +20,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 
-import { messageOf } from '../../api/client.ts'
-import { useTaskGroupMutations } from '../../api/queries.ts'
 import { type FormValues, formCommand, initialValues, missingFields } from '../../lib/chat.ts'
-import { taskCancellable, taskStatusLabel, taskStatusTone } from '../../lib/tasks.ts'
 import {
   Button,
   ConfirmDialog,
@@ -32,12 +28,9 @@ import {
   MultiToggle,
   Select,
   Switch,
-  Tag,
   TextField,
   buttonClass,
-  notify,
 } from '../../ui/index.ts'
-import { WritesOffNotice, useWritesOff } from '../tasks/WritesOff.tsx'
 
 const toneBar: Record<ChatCardTone, string> = {
   neutral: 'bg-default',
@@ -356,174 +349,9 @@ function Block({
       return <Actions actions={block.actions} onRun={onRun} busy={busy} />
     case 'form':
       return <InlineForm form={block.form} onRun={onRun} busy={busy} />
-    case 'task':
-      return <TaskBlock block={block} />
     default:
       return null
   }
-}
-
-type TaskCardBlock = Extract<ChatCardBlock, { type: 'task' }>
-
-type TaskDecision = 'approve' | 'reject' | 'cancel'
-
-const decisions: Record<
-  TaskDecision,
-  { title: string; confirm: string; done: string; failed: string; body: string }
-> = {
-  approve: {
-    title: 'Approve this task?',
-    confirm: 'Approve and run',
-    done: 'Task approved',
-    failed: 'Not approved',
-    body: 'The agent starts on every repository of the task and opens merge requests for review.',
-  },
-  reject: {
-    title: 'Reject this task?',
-    confirm: 'Reject it',
-    done: 'Task rejected',
-    failed: 'Not rejected',
-    body: 'Nothing runs. The proposal leaves the Inbox and the card shows it as cancelled.',
-  },
-  cancel: {
-    title: 'Cancel this task?',
-    confirm: 'Cancel it',
-    done: 'Task cancelled',
-    failed: 'Not cancelled',
-    body: 'Queued and running repositories stop. Merge requests already open stay; close them on the forge.',
-  },
-}
-
-/**
- * A code change: summary, a step per repository as the server updates it (or the repositories
- * with their merge requests on cards without steps), the status, links to the task and its Inbox
- * item. While it waits anyone in the thread can approve or reject it here, with the same checks
- * and audit as the Inbox; later Cancel stops what still runs.
- */
-function TaskBlock({ block }: { block: TaskCardBlock }) {
-  const tasks = useTaskGroupMutations()
-  const [confirming, setConfirming] = useState<TaskDecision>()
-  const groupId = block.groupId
-  const waiting = groupId !== undefined && block.status === 'proposed'
-  const writesOff = useWritesOff(waiting)
-  const cancellable = groupId !== undefined && !waiting && taskCancellable(block.status)
-  const mutation = confirming ? tasks[confirming] : undefined
-  const pending = tasks.approve.isPending || tasks.reject.isPending || tasks.cancel.isPending
-  const merge = new Map((block.mergeRequests ?? []).map((mr) => [mr.repo, mr]))
-  const cap = block.budgetUsd !== undefined ? `$${block.budgetUsd.toFixed(2)}` : undefined
-  return (
-    <div className="flex flex-col gap-2">
-      <Markdown text={block.summary} className="text-sm" />
-      {block.steps?.length ? (
-        <Steps items={block.steps} />
-      ) : (
-        <ul className="flex flex-col gap-1">
-          {block.repos.map((repo) => {
-            const mr = merge.get(repo)
-            return (
-              <li key={repo} className="flex flex-wrap items-center gap-2 text-xs">
-                <Tag mono>{repo}</Tag>
-                {mr ? (
-                  <a
-                    href={mr.url}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="mono inline-flex items-center gap-1 hover:underline"
-                  >
-                    !{mr.id}
-                    {mr.draft ? ' draft' : ''}
-                    <ExternalLink aria-hidden className="size-3" />
-                  </a>
-                ) : null}
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Tag tone={taskStatusTone[block.status]} dot>
-          {taskStatusLabel[block.status]}
-        </Tag>
-        {waiting && cap ? <span className="mono text-xs text-muted">cap {cap}</span> : null}
-        <span className="ml-auto flex flex-wrap items-center gap-2">
-          {waiting ? (
-            <>
-              <Button
-                size="sm"
-                variant="primary"
-                isDisabled={pending || writesOff}
-                onPress={() => setConfirming('approve')}
-              >
-                Approve
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                isDisabled={pending}
-                onPress={() => setConfirming('reject')}
-              >
-                Reject
-              </Button>
-              <Link
-                to="/inbox"
-                search={{ item: `task:${groupId}`, kind: 'task' }}
-                className={buttonClass('ghost', 'sm', 'no-underline')}
-              >
-                Open in Inbox
-              </Link>
-            </>
-          ) : null}
-          {groupId !== undefined ? (
-            <Link
-              to="/ops/tasks"
-              search={{ group: groupId }}
-              className={buttonClass('ghost', 'sm', 'no-underline')}
-            >
-              Task details
-            </Link>
-          ) : null}
-          {cancellable ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              isDisabled={pending}
-              onPress={() => setConfirming('cancel')}
-            >
-              Cancel task
-            </Button>
-          ) : null}
-        </span>
-      </div>
-      {waiting && writesOff ? <WritesOffNotice /> : null}
-      {groupId !== undefined && confirming ? (
-        <ConfirmDialog
-          isOpen
-          onOpenChange={(open) => {
-            if (!open) setConfirming(undefined)
-          }}
-          title={decisions[confirming].title}
-          confirmLabel={decisions[confirming].confirm}
-          isPending={mutation?.isPending ?? false}
-          onConfirm={() => {
-            const decision = decisions[confirming]
-            mutation?.mutate(groupId, {
-              onSuccess: () => {
-                setConfirming(undefined)
-                notify.success(decision.done)
-              },
-              onError: (error) => {
-                setConfirming(undefined)
-                notify.error(decision.failed, messageOf(error))
-              },
-            })
-          }}
-        >
-          {decisions[confirming].body}
-          {confirming === 'approve' && cap ? ` It may spend up to ${cap}.` : ''}
-        </ConfirmDialog>
-      ) : null}
-    </div>
-  )
 }
 
 /**

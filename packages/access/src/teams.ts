@@ -51,7 +51,6 @@ export const MEMBER_ACTIONS: readonly Action[] = [
   'analyses:run',
   'releases:read',
   'releases:run',
-  'tasks:run',
   'settings:read',
   'knowledge:read',
   'knowledge:write',

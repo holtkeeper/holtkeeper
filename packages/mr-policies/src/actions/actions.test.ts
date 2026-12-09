@@ -102,35 +102,6 @@ describe('approve', () => {
   })
 })
 
-describe('merge', () => {
-  test('merges when the pipeline succeeds by default', async () => {
-    const { calls, outcome } = await run([
-      { type: 'merge', squash: true, removeSourceBranch: true },
-    ])
-    expect(outcome?.status).toBe('done')
-    expect(calls[0]?.args[2]).toEqual({
-      squash: true,
-      removeSourceBranch: true,
-      whenPipelineSucceeds: true,
-    })
-  })
-
-  test('skips drafts and closed merge requests, reports failures', async () => {
-    expect(
-      (await run([{ type: 'merge' }], { event: mrEvent({ mr: { draft: true } }) })).outcome?.status,
-    ).toBe('skipped')
-    expect(
-      (await run([{ type: 'merge' }], { event: mrEvent({ mr: { state: 'closed' } }) })).outcome
-        ?.detail,
-    ).toBe('merge request is closed')
-    const failed = await run([{ type: 'merge' }], { forge: { failMerge: true } })
-    expect(failed.outcome).toMatchObject({
-      status: 'failed',
-      detail: 'set to merge when the pipeline succeeds failed: merge conflict',
-    })
-  })
-})
-
 describe('label', () => {
   test('adds and removes labels, skips when nothing changes', async () => {
     const event = mrEvent({ mr: { labels: ['docs', 'stale'] } })
@@ -259,20 +230,10 @@ describe('enqueue and webhook', () => {
 describe('dry run', () => {
   test('reports what would happen without forge writes', async () => {
     const { calls, result } = await run(
-      [
-        { type: 'approve' },
-        { type: 'merge' },
-        { type: 'label', add: ['x'] },
-        { type: 'comment', body: 'hi' },
-      ],
+      [{ type: 'approve' }, { type: 'label', add: ['x'] }, { type: 'comment', body: 'hi' }],
       { dryRun: true },
     )
-    expect(result.outcomes.map((o) => o.status)).toEqual([
-      'dry-run',
-      'dry-run',
-      'dry-run',
-      'dry-run',
-    ])
+    expect(result.outcomes.map((o) => o.status)).toEqual(['dry-run', 'dry-run', 'dry-run'])
     expect(result.outcomes[0]?.detail).toBe('would be approved')
     expect(calls).toEqual([])
   })

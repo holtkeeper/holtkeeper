@@ -27,7 +27,7 @@ const sections: QaSummarySections = {
   verdictReason: 'Users see a new panel.',
   testCases: [{ title: 'Open the panel', priority: 'high', steps: ['Open it'], expected: 'Shown' }],
   testing: [{ kind: 'e2e', ideas: ['Open and close the panel'] }],
-  autotests: [{ level: 'e2e', idea: 'Opens the panel', testIds: ['panel-open', 'made-up'] }],
+  autotests: [{ level: 'e2e', idea: 'Opens the panel' }],
   risks: ['Shared layout may shift'],
   questions: [],
 }
@@ -53,7 +53,7 @@ describe('staleness', () => {
 })
 
 describe('summarizeTask', () => {
-  test('asks once without repository access and keeps only known test ids', async () => {
+  test('asks once without repository access', async () => {
     const tasks: AgentTask[] = []
     const agent: Agent = {
       name: 'fake',
@@ -70,13 +70,6 @@ describe('summarizeTask', () => {
           change: change('!1', 'a'),
           detail: {
             files: [{ path: 'src/Panel.tsx', status: 'modified', additions: 3, deletions: 1 }],
-            testIds: [
-              {
-                file: 'src/Panel.tsx',
-                added: [{ attribute: 'data-testid', value: 'panel-open' }],
-                removed: [],
-              },
-            ],
           },
           excerpt: '--- modified src/Panel.tsx\n+<button data-testid="panel-open">',
         },
@@ -86,8 +79,7 @@ describe('summarizeTask', () => {
     expect(tasks[0]).toMatchObject({ capabilities: [], taskKind: 'qa-notes', tier: 'main' })
     expect(tasks[0]?.system).toContain('Write every text in English.')
     expect(tasks[0]?.prompt).toContain('Task ABC-1: Widget panel')
-    expect(tasks[0]?.prompt).toContain('added data-testid="panel-open"')
-    expect(result.sections.autotests[0]?.testIds).toEqual(['panel-open'])
+    expect(tasks[0]?.prompt).toContain('src/Panel.tsx (+3/-1)')
     expect(result).toMatchObject({ model: 'm', costUsd: 0.02 })
   })
 

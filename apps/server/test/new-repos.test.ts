@@ -52,7 +52,7 @@ const analyzers = [
   analyzer('go-only', {
     appliesTo: async ({ repo, forge }) => !!(await forge.readFile(repo.path, 'go.mod')),
   }),
-  analyzer('renovate', { exclusive: true }),
+  analyzer('updater', { exclusive: true }),
   analyzer('fleet', { scope: 'group' }),
   analyzer('build', { options: z.object({ command: z.string(), branch: z.string().optional() }) }),
 ]
@@ -168,7 +168,7 @@ describe('jobs.onNewRepo', () => {
   test('honors analyzers, exclude and teams', async () => {
     const p = poller(
       configWith({
-        onNewRepo: { analyzers: ['quality', 'go-only', 'renovate'], teams: ['shop'] },
+        onNewRepo: { analyzers: ['quality', 'go-only', 'updater'], teams: ['shop'] },
       }),
     )
     listed = ['games/a', 'shop/b']
@@ -256,42 +256,6 @@ describe('jobs.onNewRepo', () => {
     ])
   })
 
-  test('coverage is never queued for a repository with no tests by design', async () => {
-    await store.settings.put({
-      id: 's1',
-      key: 'repo.tests',
-      value: { expected: false },
-      secret: false,
-      scope: { repos: ['work:games/b'] },
-      updatedAt: '2026-10-30T00:00:00.000Z',
-    })
-    const withCoverage = [...analyzers, analyzer('coverage')]
-    const p = poller(
-      configWith({ onNewRepo: { analyzers: ['quality', 'coverage'] } }),
-      withCoverage,
-    )
-    listed = ['games/a', 'games/b']
-    await p.listFleet('work')
-    const dispatch = createEventDispatcher(
-      deps(configWith({ onPush: { analyzers: ['coverage'] } }), withCoverage),
-    )
-    await dispatch(
-      {
-        kind: 'push',
-        repo: { forge: 'work', path: 'games/b' },
-        branch: 'x',
-        sha: 'abc',
-        actor: '',
-      },
-      { actor: 'poll', via: 'poll' },
-    )
-    expect(await queued()).toEqual([
-      'games/a coverage new-repo',
-      'games/a quality new-repo',
-      'games/b quality new-repo',
-    ])
-  })
-
   test('queues nothing without the trigger', async () => {
     const p = poller(configWith({}))
     listed = ['games/a']
@@ -338,7 +302,7 @@ test('newRepoAnalyzers: never team-scope or exclusive ones', () => {
     'go-only',
     'build',
   ])
-  expect(newRepoAnalyzers({ analyzers: ['renovate', 'fleet', 'licenses'] }, analyzers)).toEqual([
+  expect(newRepoAnalyzers({ analyzers: ['updater', 'fleet', 'licenses'] }, analyzers)).toEqual([
     'licenses',
   ])
 })

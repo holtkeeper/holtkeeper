@@ -173,7 +173,6 @@ export function createSecurityAlerts(
         label: repo.path,
         ...(url && { url }),
         versions: entry.versions,
-        ...(entry.status === 'fixing' && { fixing: true }),
       }
     })
 

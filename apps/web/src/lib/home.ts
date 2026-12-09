@@ -178,11 +178,7 @@ export const healthCells: readonly { key: RepoHealthCellKey; label: string }[] =
   { key: 'jobs', label: 'Jobs' },
   { key: 'security', label: 'Security' },
   { key: 'release', label: 'Release' },
-  { key: 'coverage', label: 'Coverage' },
-  { key: 'bundles', label: 'Bundle' },
-  { key: 'ci', label: 'CI' },
   { key: 'licenses', label: 'Licenses' },
-  { key: 'dependencies', label: 'Libraries' },
 ]
 
 /** Health statuses worst first, the order of the fleet strip, its legend and the ranking. */

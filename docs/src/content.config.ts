@@ -9,9 +9,9 @@ export const collections = {
     loader: repositoryDocsLoader(),
     schema: docsSchema({
       extend: z.object({
-        /** Where the page lives in the panel, as its breadcrumb: `Quality › Bundles`. */
+        /** Where the page lives in the panel, as its breadcrumb: `Quality › Assets`. */
         panel: z.string().optional(),
-        /** The panel route of the page: `/quality/bundles`. */
+        /** The panel route of the page: `/quality/branches`. */
         route: z.string().optional(),
         /** The permission a person needs to open the page: `analyses:read`. */
         permission: z.string().optional(),

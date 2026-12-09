@@ -18,8 +18,6 @@ import {
   attemptLabel,
   canCancelJob,
   claimDelay,
-  costCapShare,
-  costCapText,
   executionModeLabel,
   isActiveJob,
   jobDuration,
@@ -47,7 +45,6 @@ import {
   type KeyValueRow,
   notify,
   Placeholder,
-  SegmentBar,
   SegmentedTabs,
   Tag,
   Tooltip,
@@ -490,10 +487,7 @@ function RunFacts({
     },
     {
       label: 'Cost',
-      value:
-        costUsd !== undefined || why?.costCapUsd !== undefined ? (
-          <span className="mono">{costCapText(costUsd ?? 0, why?.costCapUsd)}</span>
-        ) : null,
+      value: costUsd !== undefined ? <span className="mono">{formatUsd(costUsd)}</span> : null,
     },
     {
       label: 'Options',
@@ -558,36 +552,18 @@ function RunFindings({ job }: { job: Job }) {
   )
 }
 
-function RunCost({ job, why }: { job: Job; why: JobWhy | undefined }) {
+function RunCost({ job }: { job: Job }) {
   const runs = useJobRuns(job.id, isActiveJob(job))
   if (runs.isPending) return <Placeholder className="h-24" />
   if (runs.isError) return <ErrorState error={runs.error} />
-  const cap = why?.costCapUsd
-  const share = costCapShare(runs.data.costUsd, cap)
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
-        <p className="flex items-baseline gap-2">
-          <span className="mono text-lg font-semibold tabular">{formatUsd(runs.data.costUsd)}</span>
-          <span className="text-xs text-muted">
-            {cap === undefined
-              ? `${runs.data.runs.length} agent ${runs.data.runs.length === 1 ? 'run' : 'runs'}, no cap on this run`
-              : `of ${formatUsd(cap)} cap`}
-          </span>
-        </p>
-        {share !== undefined ? (
-          <SegmentBar
-            total={100}
-            segments={[
-              {
-                value: share,
-                tone: share >= 100 ? 'danger' : share >= 80 ? 'warning' : 'info',
-                label: 'percent of the cap spent',
-              },
-            ]}
-          />
-        ) : null}
-      </div>
+      <p className="flex items-baseline gap-2">
+        <span className="mono text-lg font-semibold tabular">{formatUsd(runs.data.costUsd)}</span>
+        <span className="text-xs text-muted">
+          {`${runs.data.runs.length} agent ${runs.data.runs.length === 1 ? 'run' : 'runs'}`}
+        </span>
+      </p>
       {runs.data.runs.length ? (
         <JobAgentRuns jobId={job.id} live={isActiveJob(job)} />
       ) : (
@@ -603,7 +579,7 @@ function RunCost({ job, why }: { job: Job; why: JobWhy | undefined }) {
 /**
  * One run. **Steps**: why it ran (or what keeps it queued), its error, the attempt strip with the
  * picked attempt's step timeline and log tail, and the run facts (trigger, requester, worker and
- * execution mode, timings, cost against `costCapUsd`, options). **Logs**: the picked attempt's
+ * execution mode, timings, cost, options). **Logs**: the picked attempt's
  * log. **Findings**: the stored result's headline numbers. **Cost**: agent runs with their
  * transcripts. The side sheet shows one `tab`; the full page leaves it out and shows all.
  */
@@ -706,10 +682,10 @@ export function JobDetail({
       {show('cost') ? (
         tab === undefined ? (
           <Section title="Cost">
-            <RunCost job={job} why={why.data} />
+            <RunCost job={job} />
           </Section>
         ) : (
-          <RunCost job={job} why={why.data} />
+          <RunCost job={job} />
         )
       ) : null}
     </div>

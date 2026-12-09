@@ -46,13 +46,13 @@ See in one place what needs you, what changed this week, how your repositories a
   </Toolbar>
   <Scroll>
 
-| Severity                      | Item                                                                       | Repositories        | Age | Action                  |
-| ----------------------------- | -------------------------------------------------------------------------- | ------------------- | --- | ----------------------- |
-| <Tag tone="bad">High</Tag>    | **2 critical vulnerabilities** · audit · `some-lib` 4.1.0 → fixed in 4.1.3 | `acme/checkout-web` | 3h  | <Button>Open</Button>   |
-| <Tag tone="bad">High</Tag>    | **coverage failed 3 times** · job failures · `ENOENT lcov.info`            | `acme/admin-ui`, +2 | 5h  | <Button>Retry</Button>  |
-| <Tag tone="warn">Medium</Tag> | **Release waits for acceptance** · release · `v8.3.0`                      | `acme/checkout-web` | 1d  | <Button>Review</Button> |
-| <Tag tone="warn">Medium</Tag> | **Allowlist entry expires in 4 days** · `GHSA-xxxx-1234`                   | `acme/widget-kit`   | 2d  | <Button>Renew</Button>  |
-| <Tag>Low</Tag>                | **No bundle analysis for 16 days**                                         | `acme/docs-site`    | 16d | <Button>Open</Button>   |
+| Severity                      | Item                                                                       | Repositories        | Age | Action                        |
+| ----------------------------- | -------------------------------------------------------------------------- | ------------------- | --- | ----------------------------- |
+| <Tag tone="bad">High</Tag>    | **2 critical vulnerabilities** · audit · `some-lib` 4.1.0 → fixed in 4.1.3 | `acme/checkout-web` | 3h  | <Button>Open</Button>         |
+| <Tag tone="bad">High</Tag>    | **licenses failed 3 times** · job failures · `ENOENT package.json`         | `acme/admin-ui`, +2 | 5h  | <Button>Retry</Button>        |
+| <Tag tone="warn">Medium</Tag> | **Deploy of v8.3.0 to production failed** · release                        | `acme/checkout-web` | 1d  | <Button>Open release</Button> |
+| <Tag tone="warn">Medium</Tag> | **Allowlist entry expires in 4 days** · `GHSA-xxxx-1234`                   | `acme/widget-kit`   | 2d  | <Button>Renew</Button>        |
+| <Tag>Low</Tag>                | **No licenses analysis for 16 days**                                       | `acme/docs-site`    | 16d | <Button>Open</Button>         |
 
   </Scroll>
 </Screen>
@@ -81,7 +81,7 @@ The table lists what Holtkeeper thinks a person should look at, most urgent firs
 | Budget stops     | An AI budget stopped jobs in the last 24 hours.                                            |
 | Vulnerabilities  | Critical and high findings of a repository's latest audit, with the change since the last. |
 | Allowlist        | An allowlist entry you may edit expired or expires within 7 days.                          |
-| Releases         | A failed read or deploy, an acceptance nobody gave, or a version blocked by a gate.        |
+| Releases         | A failed read of the release state or a failed deploy.                                     |
 | Learnings        | Pending learned rules you may approve or reject.                                           |
 | Stale or missing | The newest analysis is older than 14 days, or a repository has never been analysed.        |
 
@@ -117,8 +117,8 @@ Snoozing is private: it hides the item for you only and is not a decision. An al
 
 <Meter value={62} label={'$93.40 of $150'} />
 
-<Tag tone="warn">Projected $162</Tag> Reserve $20 · Resets Monday · Reviews $51.10 · Chat $18.30 ·
-Tasks $14.00 · Other $10.00
+<Tag tone="warn">Projected $162</Tag> Reserve $20 · Resets Monday · Reviews $65.10 · Chat $18.30 ·
+Other $10.00
 
 **What changed** · <Ui>Full history</Ui>
 
@@ -128,7 +128,7 @@ Tasks $14.00 · Other $10.00
 | Event                                         | Repository          | Who     | When |
 | --------------------------------------------- | ------------------- | ------- | ---- |
 | Version `v3.14.0` was created                 | `acme/admin-ui`     | Mira K. | 2h   |
-| Setting `analyzers.bundle` was changed        | `acme/checkout-web` | Jon D.  | 1d   |
+| Setting `analyzers.licenses` was changed      | `acme/checkout-web` | Jon D.  | 1d   |
 | Release `v8.2.1` was deployed to `production` | `acme/checkout-web` | Jon D.  | 2d   |
 | A learned rule was accepted                   | `acme/widget-kit`   | Mira K. | 4d   |
 
@@ -142,7 +142,7 @@ Tasks $14.00 · Other $10.00
 | What changed       | One sentence per notable event of the last 7 days: versions, deploys, setting changes, accepted rules, new repositories and the like. <Ui>Full history</Ui> opens the audit log.         |              |
 | Repositories       | The ten worst repositories in scope with one cell per health area you may read.                                                                                                          | `repos:read` |
 
-In **Repositories**, a health cell opens that area of the repository hub (Security, Libraries, Coverage, Bundles, CI, Releases…) and the path opens its Overview. The footer names the scope and links to the full list when there are more.
+In **Repositories**, a health cell opens that area of the repository hub (Security, Libraries, Licenses, CI, Releases…) and the path opens its Overview. The footer names the scope and links to the full list when there are more.
 
 ## Related
 

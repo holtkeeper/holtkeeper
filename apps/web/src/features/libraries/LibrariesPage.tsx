@@ -55,7 +55,6 @@ import {
 import { useRunJob } from '../jobs/RunJobDialog.tsx'
 import { useConfigure } from '../settings/SettingsSheet.tsx'
 import { useScope } from '../shell/scope.ts'
-import { useSession } from '../shell/session.ts'
 import { LibraryDetail, type LibraryState } from './LibraryDetail.tsx'
 
 const behindLegend = [
@@ -146,19 +145,6 @@ const columns: readonly FleetColumn<LibraryFleetRow, LibrariesSortKey>[] = [
         <span className="tabular">{row.advisories.count}</span>
       ) : (
         <span className="text-dim">—</span>
-      ),
-  },
-  {
-    id: 'updates',
-    header: 'Update MRs',
-    sortKey: 'updates',
-    cell: (row) =>
-      row.renovate === 'none' ? (
-        <span className="text-dim">—</span>
-      ) : (
-        <Tag tone={row.renovate === 'broken' ? 'danger' : 'default'}>
-          {row.renovate === 'broken' ? 'broken' : 'open'}
-        </Tag>
       ),
   },
 ]
@@ -272,13 +258,6 @@ const strip =
       },
       { value: totals.behindMajor, label: 'behind a major', tone: 'warning' },
       { value: totals.withAdvisories, label: 'with advisories', tone: 'danger' },
-      {
-        prefix: 'Update MRs',
-        value: totals.renovateOpen,
-        label: 'open',
-        caption: `· ${totals.renovateBroken} broken`,
-        tone: 'info',
-      },
       ...(read ? [{ prefix: 'Analysed', value: formatRelative(read), label: '', end: true }] : []),
     ]
   }
@@ -316,7 +295,6 @@ export function LibrariesPage() {
     pageSettingKeys.dependencies,
   )
   const sheet = useDependency(open)
-  const { can } = useSession()
   const run = useRunJob({ analyzer: 'depgraph', label: 'Analyse now', ...(repo ? { repo } : {}) })
   const set = (next: LibrariesSearch) =>
     void navigate({ to: '/supply/libraries', search: next, replace: true })
@@ -379,15 +357,11 @@ export function LibrariesPage() {
   const sheetQuiet =
     open && sheetDetail
       ? quietActionsOf([
-          ...(can('tasks:run')
-            ? [
-                {
-                  label: 'Plan upgrade',
-                  icon: Rocket,
-                  onPress: () => goLibrary({ library: libraryKey(open), tab: 'upgrade' }),
-                },
-              ]
-            : []),
+          {
+            label: 'Plan upgrade',
+            icon: Rocket,
+            onPress: () => goLibrary({ library: libraryKey(open), tab: 'upgrade' }),
+          },
           { label: 'Copy as prompt', icon: Copy, onPress: () => void copyPrompt() },
         ])
       : undefined

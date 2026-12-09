@@ -1,7 +1,7 @@
 import type { MergeRequest, PipelineStatus, RepoRef } from '@holtkeeper/forge'
 
 import type { SectionId } from './sections.ts'
-import type { Bump, ReleaseEventKind } from './settings.ts'
+import type { Bump } from './settings.ts'
 import type { VersionTag } from './version.ts'
 
 /**
@@ -46,33 +46,6 @@ export interface PipelineState {
   webUrl: string
 }
 
-/**
- * Where a person ran a release step: `ui` (the panel), `api`, `cli`, `forge` (a merge or a label)
- * or the id of the chat surface (`web` for the panel's chat).
- */
-export type ReleaseChannel = string
-
-/** Who runs a release step: a principal or forge user id, its display name and where they were. */
-export interface ReleaseActor {
-  id: string
-  name?: string
-  channel?: ReleaseChannel
-}
-
-/** Someone or something said the changes on the target branch may become a version. */
-export interface Acceptance {
-  /** Head of the target branch that was accepted. */
-  sha: string
-  /** Principal id of the person, or the forge username for merges and labels. */
-  by: string
-  /** Display name of `by` when it was accepted. */
-  name?: string
-  at: string
-  via: 'manual' | 'label' | 'merge'
-  channel?: ReleaseChannel
-  note?: string
-}
-
 /** Everything the board and the plans need, read from the forge in one pass. */
 export interface ReleaseFacts {
   repo: RepoRef
@@ -95,9 +68,6 @@ export interface ReleaseFacts {
   /** Newest merged merge request from source to target, when one was merged after the latest version. */
   merged?: MergeRequest & { mergedAt?: string }
   pipelines: { source?: PipelineState; target?: PipelineState }
-  acceptance?: Acceptance
-  /** Open merge requests carrying a blocking label. */
-  blockers: { id: number; title: string; webUrl: string; labels: string[] }[]
 }
 
 /** Why the next version is what it is. */
@@ -120,7 +90,7 @@ export interface ReleaseEntry {
   bump: Bump
   /** Text as written in the commits. */
   title: string
-  /** Text shown: `title` or what a person changed it to. */
+  /** Text shown in the notes. */
   text: string
   tickets: string[]
   mergeRequests: number[]
@@ -128,41 +98,10 @@ export interface ReleaseEntry {
   authors: string[]
   included: boolean
   /** Why an entry is left out. */
-  excludedBy?: 'rule' | 'person' | 'revert'
+  excludedBy?: 'rule' | 'revert'
 }
 
-/** What a person changed in a plan; kept until the step it is for runs. */
-export interface ReleaseEdits {
-  /** Version chosen instead of the suggestion. */
-  version?: string
-  /** Entries left out, by id. */
-  excluded?: string[]
-  /** Entries put back although a rule left them out, by id. */
-  included?: string[]
-  /** New text per entry id. */
-  texts?: Record<string, string>
-  summary?: { markdown: string; source: 'agent' | 'changelog' | 'person'; at: string }
-  /** Merge request title instead of the default. */
-  title?: string
-  updatedAt?: string
-  updatedBy?: string
-}
-
-/**
- * What a failing gate means: `block` refuses the step unless a person overrides it (hard gates
- * never), `warn` is shown but never refuses, `info` only states a fact.
- */
-export type GateSeverity = 'block' | 'warn' | 'info'
-
-/** A check a step must pass; failing `block` checks need an explicit override. */
-export interface GateResult {
-  id: 'pipeline' | 'blockers' | 'acceptance' | 'empty' | 'tag-exists' | 'order' | 'changelog'
-  ok: boolean
-  severity: GateSeverity
-  message: string
-}
-
-/** What one step is going to do, before anyone confirms it. */
+/** What waits for the next release, read only. */
 export interface ReleasePlan {
   step: 'propose' | 'version'
   /** Range of the changes: `from` (exclusive, absent for the first release) to `to`. */
@@ -174,24 +113,19 @@ export interface ReleasePlan {
   capped: boolean
   current?: VersionTag
   suggested: { bump: Bump; version?: string; reasons: BumpReason[] }
-  /** The version the step uses: the edit or the suggestion. */
+  /** The suggested next version. */
   version?: string
   tag?: string
-  summary: { markdown: string; source: 'agent' | 'changelog' | 'person' | 'none' }
+  /** Short digest of the included entries. */
+  summary: string
   /** Changelog markdown of the included entries. */
   changelog: string
-  /** Title and description of the merge request (`propose`) or name and notes of the release (`version`). */
-  title: string
-  body: string
-  gates: GateResult[]
-  edits: ReleaseEdits
 }
 
 /** Where one environment stands for a version. */
 export type DeployStatus =
   | 'no-pipeline'
   | 'missing'
-  | 'waiting'
   | 'ready'
   | 'pending'
   | 'running'
@@ -208,12 +142,6 @@ export interface DeployAttempt {
   startedAt?: string
   finishedAt?: string
   durationSeconds?: number
-  /** Who started this run through Holtkeeper: a principal id or forge username. */
-  actor?: string
-  /** Display name of `actor` when it differs from the id. */
-  actorName?: string
-  /** Why it was started when it was not a plain first deploy: a redeploy or an overridden order. */
-  reason?: string
 }
 
 export interface EnvironmentState {
@@ -222,8 +150,6 @@ export interface EnvironmentState {
   status: DeployStatus
   /** Newest first, retried runs included. */
   attempts: DeployAttempt[]
-  after?: string
-  confirm: boolean
   /** What the forge reports as deployed there now, when it tracks environments. */
   current?: { ref: string; sha: string; status: string; at?: string }
 }
@@ -267,94 +193,16 @@ export interface ReleaseBoardRow {
   tickets: string[]
   request?: Pick<MergeRequest, 'id' | 'title' | 'webUrl' | 'draft'>
   pipelines: { source?: PipelineState; target?: PipelineState }
-  acceptance?: Acceptance
   /** Since when the target branch waits for a version (oldest unreleased commit, else the merge). */
   waitingSince?: string
-  /**
-   * Failing `block` gates of the pending step (the version while the target branch has unreleased
-   * changes, else the release candidate), as plain sentences. Acceptance is not among them: see
-   * `acceptanceRequired` and `acceptance`.
-   */
-  blockers: string[]
-  /**
-   * The flow needs an acceptance before a version is created (`acceptance` is not `none` and the
-   * flow is not `external`). A server may recompute it from the settings in force when it shows a
-   * stored row.
-   */
-  acceptanceRequired: boolean
-  /** Why the next version is what it is, from the pending step's plan. */
+  /** Why the next version is what it is. */
   reasons: string[]
-  /** Changes of the pending step's plan left out of the changelog. */
+  /** Changes waiting for the next release that the changelog leaves out. */
   leftOut: number
-  /** Tracker tasks among the pending step's included changes (the length of `tickets`). */
+  /** Tracker tasks among the included waiting changes (the length of `tickets`). */
   tasks: number
   /** One entry per configured environment, in the configured order. */
   environments: EnvironmentSummary[]
   deploy?: DeployState
   error?: string
-}
-
-/** The notes a version was created with: their source, whether a person edited the plan, the Markdown. */
-export interface VersionNotes {
-  source: ReleasePlan['summary']['source']
-  edited: boolean
-  /** The written notes above the changelog; absent when there were none. */
-  markdown?: string
-}
-
-/** A recorded release event for history and notifications. */
-export interface ReleaseEvent {
-  kind: ReleaseEventKind
-  repo: RepoRef
-  at: string
-  actor: string
-  /** Display name of `actor` when it differs from the id. */
-  actorName?: string
-  channel?: ReleaseChannel
-  version?: string
-  tag?: string
-  environment?: string
-  url?: string
-  detail?: string
-  /** `accepted`: the target head accepted; `versioned`: the target head the version was cut from. */
-  sha?: string
-  /** `accepted`: how it was accepted. */
-  via?: Acceptance['via']
-  /** `accepted`: the note the person left. */
-  note?: string
-  /** `versioned`: failing gates were overridden. */
-  force?: boolean
-  /** `versioned`: where the notes came from, whether a person changed the plan and the written notes. */
-  notes?: VersionNotes
-  /** `versioned`: the commit that prepended the notes to `CHANGELOG.md`. */
-  changelogSha?: string
-  /** `deploy-started`: the job that was started. */
-  jobId?: number
-  /** `deploy-started`: why, when it was not a plain first deploy. */
-  reason?: string
-}
-
-/** Who did what to cut one version, from the recorded release events. */
-export interface ReleaseProvenance {
-  /** The acceptance the version was created on, when one was recorded. */
-  accepted?: {
-    actor: string
-    actorName?: string
-    channel?: ReleaseChannel
-    at: string
-    via?: Acceptance['via']
-    note?: string
-    sha?: string
-  }
-  /** The step that created the version, when Holtkeeper created it. */
-  versioned?: {
-    actor: string
-    actorName?: string
-    channel?: ReleaseChannel
-    at: string
-    force: boolean
-    notes?: VersionNotes
-    changelogSha?: string
-    url?: string
-  }
 }

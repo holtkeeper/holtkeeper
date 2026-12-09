@@ -40,9 +40,9 @@ const home: Pick<HomeView, 'attention' | 'changes'> = {
   changes: [
     {
       id: 'e1',
-      kind: 'release',
-      text: 'Cut version 1.4.0 of colors/red',
-      href: '/releases/timeline?repo=work%3Acolors%2Fred',
+      kind: 'repo',
+      text: 'Found the new repository colors/red',
+      href: '/repos/work/colors/red',
       at: '2026-10-30T10:00:00.000Z',
       actor: 'user:1',
       repo: { repo: 'work:colors/red', teams: ['colors'] },
@@ -103,7 +103,7 @@ describe('repoHealth', () => {
       summary('shapes/circle', 'warnings', { jobs: cell('warn') }),
       summary('shapes/oval', 'failing', { jobs: cell('bad') }),
       summary('shapes/star', 'not-analysed'),
-      summary('shapes/cube', 'failing', { jobs: cell('bad'), coverage: cell('warn') }),
+      summary('shapes/cube', 'failing', { jobs: cell('bad'), licenses: cell('warn') }),
       summary('shapes/cone', 'warnings', { jobs: cell('warn') }),
     ])
     expect(ranked.map((entry) => entry.summary.repo.path)).toEqual([
@@ -121,8 +121,7 @@ describe('repoHealth', () => {
     const ranked = repoHealth([
       summary('a', 'warnings', {
         jobs: cell('warn'),
-        ci: cell('warn'),
-        coverage: cell('warn'),
+        release: cell('warn'),
         licenses: cell('warn'),
       }),
       summary('b', 'failing', { security: cell('bad') }),
@@ -170,9 +169,9 @@ describe('spendSegments', () => {
     const segments = spendSegments(
       {
         byFeature: [
-          { feature: 'write-task', costUsd: 4, runs: 2 },
+          { feature: 'release-notes', costUsd: 4, runs: 2 },
           { feature: 'review', costUsd: 3, runs: 2 },
-          { feature: 'fix', costUsd: 2, runs: 1 },
+          { feature: 'qa-notes', costUsd: 2, runs: 1 },
           { feature: 'chat', costUsd: 1, runs: 4 },
           { feature: 'other', costUsd: 0.25, runs: 1 },
           { feature: 'guide', costUsd: 0.5, runs: 3 },
@@ -181,7 +180,7 @@ describe('spendSegments', () => {
       2,
     )
     expect(segments.map(({ label, costUsd, runs }) => ({ label, costUsd, runs }))).toEqual([
-      { label: 'Agent tasks', costUsd: 6, runs: 3 },
+      { label: 'Releases and QA', costUsd: 6, runs: 3 },
       { label: 'Reviews', costUsd: 3, runs: 2 },
       { label: 'Other', costUsd: 1.75, runs: 8 },
     ])

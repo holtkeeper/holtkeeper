@@ -4,7 +4,7 @@ import type { OsvRecord } from '@holtkeeper/vuln-osv'
 
 import { type InventoryPackage } from './inventory.ts'
 import { packageKey } from './match.ts'
-import { INDEX_SCANNER, fixableKeys, indexAuditReport, sameAuditState } from './report.ts'
+import { INDEX_SCANNER, indexAuditReport, sameAuditState } from './report.ts'
 
 const affected = (name: string, fixed?: string) => [
   {
@@ -38,7 +38,7 @@ const records = new Map<string, OsvRecord[]>([
 ])
 
 describe('indexAuditReport', () => {
-  test('builds findings, applies the allowlist and attempts no fixes', () => {
+  test('builds findings and applies the allowlist', () => {
     const report = indexAuditReport({
       packages: [someLib, otherLib, { ...someLib, name: 'clean-lib' }],
       records,
@@ -52,28 +52,16 @@ describe('indexAuditReport', () => {
     expect(report.findings.map((finding) => finding.id)).toEqual(['GHSA-aaaa-bbbb-cccc'])
     expect(report.ignored.map(({ finding }) => finding.id)).toEqual(['GHSA-dddd-eeee-ffff'])
     expect(report.expired.map((entry) => entry.id)).toEqual(['GHSA-0000-0000-0000'])
-    expect(report).toMatchObject({ fixes: [], resolved: [], changedFiles: [] })
-    expect(fixableKeys(report)).toEqual(['GHSA-aaaa-bbbb-cccc|npm|some-lib|1.0.0'])
   })
 })
 
 describe('sameAuditState', () => {
-  test('ignores order, scanner and fix attempts but not findings', () => {
+  test('ignores order and scanner but not findings', () => {
     const report = indexAuditReport({ packages: [someLib, otherLib], records })
     const reordered = {
       ...report,
       scanner: 'osv-scanner',
       findings: report.findings.toReversed(),
-      fixes: [
-        {
-          fixer: 'js',
-          source: 'bun.lock',
-          requested: [],
-          changedFiles: [],
-          fixed: [],
-          notes: [],
-        },
-      ],
     }
     expect(sameAuditState(report, reordered)).toBe(true)
     expect(sameAuditState(report, { ...report, findings: report.findings.slice(1) })).toBe(false)

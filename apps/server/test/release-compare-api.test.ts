@@ -124,7 +124,6 @@ beforeEach(async () => {
     analyses: [],
     analyzers: [{ kind: 'api-surface', scope: 'repo', options: z.object({}) }],
     now: () => new Date('2026-11-01T09:00:00.000Z'),
-    releasePollMs: 1,
     releaseRefreshDelayMs: 0,
     onBackground: () => {},
   })
@@ -132,7 +131,7 @@ beforeEach(async () => {
     id: 'releases',
     key: 'releases',
     scope: { all: true },
-    value: { enabled: true, acceptance: 'manual' },
+    value: { enabled: true },
     secret: false,
     updatedAt: '2026-10-01T00:00:00.000Z',
   })

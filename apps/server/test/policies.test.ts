@@ -6,13 +6,33 @@ import { commitConventionsSetting } from '@holtkeeper/commit-conventions'
 import type { ConventionsForge } from '@holtkeeper/commit-conventions'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
-import { builtinSettings } from '@holtkeeper/settings'
+import { builtinSettings, defineSetting } from '@holtkeeper/settings'
 import type { AuditEvent, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
+import { z } from 'zod'
 
 import { createApp } from '../src/app.ts'
 import { summarizeChanges } from '../src/home.ts'
+
+const widgetSettings = [
+  defineSetting({
+    key: 'widgets.enabled',
+    label: 'Widgets',
+    description: 'Whether widgets run.',
+    section: 'Widgets',
+    default: false,
+    schema: z.boolean(),
+  }),
+  defineSetting({
+    key: 'widgets.level',
+    label: 'Widget level',
+    description: 'How large widgets get.',
+    section: 'Widgets',
+    default: 'major',
+    schema: z.enum(['major', 'minor', 'patch']),
+  }),
+]
 
 const forge: ConventionsForge = {
   getRepository: async (path) => ({
@@ -97,7 +117,7 @@ beforeEach(() => {
     store,
     vault,
     credentials: createCredentialService({ credentials: store.credentials, vault }),
-    settings: [...builtinSettings, commitConventionsSetting],
+    settings: [...builtinSettings, commitConventionsSetting, ...widgetSettings],
     analyses: [],
     now: () => new Date(`${today}T12:00:00.000Z`),
   })
@@ -105,14 +125,20 @@ beforeEach(() => {
 
 describe('POST /api/settings/draft', () => {
   test('saves several keys at once and writes one audit event', async () => {
-    await entry('fix-web', 'audit.fix', { teams: ['web'] }, false)
-    await entry('upgrade-web', 'audit.upgrade', { teams: ['web'] }, 'minor')
+    await entry('fix-web', 'widgets.enabled', { teams: ['web'] }, false)
+    await entry('upgrade-web', 'widgets.level', { teams: ['web'] }, 'minor')
     const response = await send(
       'POST',
       '/api/settings/draft',
       {
         changes: [
-          { op: 'put', id: 'fix-web', key: 'audit.fix', scope: { teams: ['web'] }, value: true },
+          {
+            op: 'put',
+            id: 'fix-web',
+            key: 'widgets.enabled',
+            scope: { teams: ['web'] },
+            value: true,
+          },
           {
             op: 'put',
             key: 'audit.allowlistPolicy',
@@ -127,7 +153,7 @@ describe('POST /api/settings/draft', () => {
     expect(response.status).toBe(200)
     const result = (await response.json()) as PolicyDraftResult
     expect(result.saved.map((view: SettingView) => [view.key, view.value])).toEqual([
-      ['audit.fix', true],
+      ['widgets.enabled', true],
       ['audit.allowlistPolicy', { maxDays: 90, requireReason: true }],
     ])
     expect(result.removed).toEqual(['upgrade-web'])
@@ -139,12 +165,12 @@ describe('POST /api/settings/draft', () => {
     const [event] = events
     expect(event?.outcome).toBe('ok')
     expect(event?.details).toEqual({
-      keys: ['audit.fix', 'audit.allowlistPolicy', 'audit.upgrade'],
+      keys: ['widgets.enabled', 'audit.allowlistPolicy', 'widgets.level'],
       saved: 2,
       removed: 1,
     })
     expect(event?.changes).toContainEqual({
-      field: 'audit.fix#fix-web.value',
+      field: 'widgets.enabled#fix-web.value',
       before: false,
       after: true,
     })
@@ -157,13 +183,13 @@ describe('POST /api/settings/draft', () => {
   })
 
   test('stores nothing when one change is refused', async () => {
-    await entry('fix-pay', 'audit.fix', { teams: ['pay'] }, false)
+    await entry('fix-pay', 'widgets.enabled', { teams: ['pay'] }, false)
     const refused = await send(
       'POST',
       '/api/settings/draft',
       {
         changes: [
-          { op: 'put', key: 'audit.fix', scope: { teams: ['web'] }, value: true },
+          { op: 'put', key: 'widgets.enabled', scope: { teams: ['web'] }, value: true },
           { op: 'remove', id: 'fix-pay' },
         ],
       },
@@ -175,8 +201,8 @@ describe('POST /api/settings/draft', () => {
       '/api/settings/draft',
       {
         changes: [
-          { op: 'put', key: 'audit.fix', scope: { teams: ['web'] }, value: true },
-          { op: 'put', key: 'audit.upgrade', scope: { teams: ['web'] }, value: 'huge' },
+          { op: 'put', key: 'widgets.enabled', scope: { teams: ['web'] }, value: true },
+          { op: 'put', key: 'widgets.level', scope: { teams: ['web'] }, value: 'huge' },
         ],
       },
       'web',
@@ -189,13 +215,19 @@ describe('POST /api/settings/draft', () => {
   })
 
   test('refuses changing one entry twice and unknown keys', async () => {
-    await entry('fix-web', 'audit.fix', { teams: ['web'] }, false)
+    await entry('fix-web', 'widgets.enabled', { teams: ['web'] }, false)
     const twice = await send(
       'POST',
       '/api/settings/draft',
       {
         changes: [
-          { op: 'put', id: 'fix-web', key: 'audit.fix', scope: { teams: ['web'] }, value: true },
+          {
+            op: 'put',
+            id: 'fix-web',
+            key: 'widgets.enabled',
+            scope: { teams: ['web'] },
+            value: true,
+          },
           { op: 'remove', id: 'fix-web' },
         ],
       },

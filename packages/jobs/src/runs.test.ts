@@ -7,7 +7,7 @@ import { scheduleRuns } from './runs.ts'
 let id = 0
 const job = (createdAt: string, overrides: Partial<Job> = {}): Job => ({
   id: String(++id),
-  analyzer: 'ci-jobs',
+  analyzer: 'licenses',
   repo: { forge: 'work', path: `g/${id}` },
   options: {},
   trigger: 'schedule',
@@ -45,7 +45,7 @@ describe('scheduleRuns', () => {
       jobs: 2,
       succeeded: 1,
       failed: 1,
-      analyzers: ['ci-jobs', 'delivery'],
+      analyzers: ['delivery', 'licenses'],
       startedAt: '2026-10-01T03:00:30.000Z',
       finishedAt: '2026-10-01T03:05:00.000Z',
       failures: [{ analyzer: 'delivery', error: 'boom' }],

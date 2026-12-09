@@ -5,9 +5,6 @@ import type { Store } from '@holtkeeper/store'
 
 import { repoTarget } from './context.ts'
 
-/** Analyzers that only make sense for repositories with tests. */
-export const TEST_ANALYZERS: ReadonlySet<string> = new Set(['coverage'])
-
 /** How `repo.tests` applies to a repository: whether tests are expected and, if not, why. */
 export type RepoTestsFor = (repo: RepoRef) => Promise<{ expected: boolean; reason?: string }>
 

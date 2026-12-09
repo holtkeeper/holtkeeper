@@ -60,13 +60,6 @@ const repoHubPath = (repo: string) => {
   return `/repos/${[forge, ...path.split('/')].map(segment).join('/')}`
 }
 
-/** Selection of Ops › Tasks: a task group, one task of it, a status filter. */
-interface TasksSearch {
-  group?: string
-  task?: string
-  filter?: string
-}
-
 /** Tabs of the Knowledge workspace: panel rules, learned rules, a repository's effective prompt. */
 type KnowledgeSection = 'rules' | 'learnings' | 'effective'
 
@@ -82,7 +75,7 @@ interface KnowledgeSearch {
 }
 
 /** Kinds of Inbox items, as the Inbox's kind filter names them. */
-type InboxKindFilter = 'task' | 'learning' | 'release' | 'allowlist'
+type InboxKindFilter = 'learning' | 'release' | 'allowlist' | 'budget'
 
 /** What an Inbox link opens: an item by its id, a kind filter, the Snoozed tab. */
 interface InboxSearch {
@@ -118,12 +111,6 @@ export const webPaths = {
     withSearch(`/knowledge/${tab}`, { ...search }),
   chat: (thread?: string) => withSearch('/chat', { thread }),
   runs: (search: RunsSearch = {}) => withSearch('/ops/runs', { ...search }),
-  tasks: (search: TasksSearch = {}) =>
-    withSearch('/ops/tasks', {
-      group: search.group,
-      task: search.group ? search.task : undefined,
-      filter: search.filter,
-    }),
   automation: (job?: string) => withSearch('/ops/automation', { job }),
   settings: (section: SettingsSection) => `/settings/${section}`,
 } as const

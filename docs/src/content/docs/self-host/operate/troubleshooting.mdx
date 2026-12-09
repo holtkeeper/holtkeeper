@@ -20,8 +20,6 @@ curl -s https://holtkeeper.example.com/readyz
 
 **Pods crash right away in Kubernetes.** The chart's config reads `HOLTKEEPER_VAULT_KEY` and the other secrets from the environment; without `existingSecret` they are missing. `helm install` prints a warning about it. Create the Secret and set `existingSecret`.
 
-**Write workers refuse to start.** They need `jobs.execution.mode` `mise` or `container`; `host` is refused. The chart's config uses `mise`.
-
 **Warnings about `forges`, `groups`, `teams` or `jobs.schedules`.** These keys moved to the panel. The process starts and ignores them; add the forge again in [Settings › Integrations](/guide/settings/integrations/), create teams on [Repos › Teams](/guide/repos/teams/) (they replace groups) and remove the keys.
 
 ## Sign-in does nothing
@@ -59,8 +57,7 @@ The body has a `status` (`unavailable` or `draining`) and, per check, `ok` or th
 **Workers run, the queue stays high.** Look at a waiting job's reason in the panel, or ask Chat why the job waits (its `why_job` tool). Common reasons:
 
 - the job's forge or AI credential is at its rate or concurrency limit (`holtkeeper_limiter_saturated`);
-- another job of the same analyzer, or an analyzer that changes the repository, is running on that repository;
-- the job belongs to the `write` pool and no write worker runs;
+- another job of the same analyzer is running on that repository;
 - a pool with `claimDelay` waits for other pools first.
 
 **Each pod spends a token's whole rate limit.** `limits.distributed` is off. Turn it on with Postgres so workers share the counters.

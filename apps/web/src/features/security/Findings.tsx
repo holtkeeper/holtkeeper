@@ -45,7 +45,7 @@ const sortOptions: { id: FindingsSort; label: string }[] = [
   { id: 'package', label: 'Sort: Package' },
 ]
 
-const statusOptions = (['open', 'fixing', 'allowlisted'] as const).map((id) => ({
+const statusOptions = (['open', 'allowlisted'] as const).map((id) => ({
   id,
   label: findingStatusLabel[id],
 }))
@@ -185,7 +185,7 @@ function strip(rows: readonly FindingGroupRow[], narrowed: boolean): StripCell[]
     {
       value: counts.status.open,
       label: 'open',
-      caption: `· ${counts.status.fixing} fixing · ${counts.status.allowlisted} allowlisted`,
+      caption: `· ${counts.status.allowlisted} allowlisted`,
       end: true,
     },
   ]

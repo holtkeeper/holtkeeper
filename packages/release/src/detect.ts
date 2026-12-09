@@ -8,7 +8,6 @@ import type {
 } from '@holtkeeper/forge'
 
 import { findTickets, parseCommit } from './conventional.ts'
-import { acceptanceLabel } from './settings.ts'
 
 const sourceNames = ['development', 'develop', 'dev']
 
@@ -205,8 +204,8 @@ function readDeployJobs(input: DetectionInput): DetectionDeployJob[] {
  * `external`, merge requests from a long-lived development branch into another branch mean the
  * merge request flow into the branch it is merged into most (`flow.target` when that is not the
  * default branch, which may be the development branch itself), otherwise trunk. The tag format and
- * scheme follow the existing tags; labels shared by release merge requests, a root changelog,
- * deploy jobs of the latest pipeline and a protected target branch add their settings. Pure.
+ * scheme follow the existing tags and deploy jobs of the latest pipeline name the environments.
+ * Release labels, a root changelog and branch protection are read as signals only. Pure.
  */
 export function detectFlow(input: DetectionInput): FlowDetection {
   const reasons: string[] = []
@@ -358,44 +357,11 @@ export function detectFlow(input: DetectionInput): FlowDetection {
     }
   }
 
-  if (release) {
-    const labelSource = (name: string): DetectionSource => {
-      const newest = release.requests.find((mr) => mr.labels?.includes(name))
-      return {
-        kind: 'label',
-        value: name,
-        where: mrRef(newest),
-        ...(newest?.mergedAt ? { at: newest.mergedAt } : {}),
-      }
-    }
-    const shared = releaseLabels
-      .filter((label) => label.name !== acceptanceLabel && label.mergeRequests * 2 >= label.of)
-      .map((label) => label.name)
-    if (shared.length) {
-      settings['mergeRequest'] = { labels: shared }
-      provenance['mergeRequest.labels'] = labelSource(shared[0]!)
-      reasons.push(`release merge requests are labelled ${shared.join(', ')}`)
-    }
-    if (releaseLabels.some((label) => label.name === acceptanceLabel)) {
-      settings['acceptance'] = 'label'
-      provenance['acceptance'] = labelSource(acceptanceLabel)
-      reasons.push(`release merge requests were accepted with the ${acceptanceLabel} label`)
-    }
-  }
-
-  if (changelog) {
-    settings['changelogFile'] = true
-    provenance['changelogFile'] = { kind: 'file', value: changelog, where: input.defaultBranch }
-    reasons.push(`${changelog} exists: the notes of each version are prepended to it`)
-  }
-
   if (deployJobs.length) {
     settings['deploy'] = {
-      environments: deployJobs.map((job, index) => ({
+      environments: deployJobs.map((job) => ({
         name: job.environment,
         ...(job.name === job.environment ? {} : { job: job.name }),
-        ...(index > 0 ? { after: deployJobs[index - 1]!.environment } : {}),
-        confirm: job.manual,
       })),
     }
     const newest = deployJobs
@@ -414,12 +380,6 @@ export function detectFlow(input: DetectionInput): FlowDetection {
         .map((job) => `${job.name}${job.manual ? ' (manual)' : ''}`)
         .join(', ')}`,
     )
-  }
-
-  if (signals.targetBranch?.protected) {
-    settings['gates'] = { pipeline: true }
-    provenance['gates.pipeline'] = { kind: 'branch', value: targetName, where: 'branches' }
-    reasons.push(`${targetName} is protected: a failed pipeline blocks the release step`)
   }
 
   if (conventional.sampled)

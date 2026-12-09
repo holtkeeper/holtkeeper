@@ -71,7 +71,7 @@ export default defineConfig({
     starlight({
       title: 'Holtkeeper',
       description:
-        'A cozy holt for every repository: self-hosted AI review, dependency waves, audits and releases for fleets of GitLab repositories, from a homelab to a production zoo.',
+        'A cozy holt for every repository: self-hosted AI review, fleet knowledge, audits and releases for fleets of GitLab repositories, from a homelab to a production zoo.',
       logo: { src: '@holtkeeper/brand/holtkeeper.svg' },
       favicon: '/favicon.svg',
       social: [{ icon: 'github', label: 'GitHub', href: repoUrl }],

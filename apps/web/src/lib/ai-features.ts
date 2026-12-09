@@ -112,7 +112,6 @@ export function toolUsers(usedBy: readonly string[]): string {
   const names: Record<string, string> = {
     review: 'Reviews',
     chat: 'Chat',
-    'write-task': 'Agent tasks',
     mcp: 'MCP clients',
   }
   return usedBy.map((user) => names[user] ?? user).join(', ')

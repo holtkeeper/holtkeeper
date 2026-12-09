@@ -9,8 +9,6 @@ import {
   attemptLabel,
   canCancelJob,
   claimDelay,
-  costCapShare,
-  costCapText,
   isActiveJob,
   isJobStatus,
   jobDuration,
@@ -80,9 +78,9 @@ test('only unfinished jobs can be cancelled', () => {
 test('a rerun keeps the target, ref and options', () => {
   const repo = { forge: 'work', path: 'acme/game' }
   expect(
-    rerunJobInput({ analyzer: 'coverage', repo, ref: 'development', options: { mode: 'full' } }),
+    rerunJobInput({ analyzer: 'licenses', repo, ref: 'development', options: { mode: 'full' } }),
   ).toEqual({
-    analyzer: 'coverage',
+    analyzer: 'licenses',
     repo: 'work:acme/game',
     ref: 'development',
     options: { mode: 'full' },
@@ -315,15 +313,9 @@ test('queue figures cover workers only when the stats list them', () => {
   expect(workerStateText({ running: 0 })).toBe('Idle')
 })
 
-test('cost helpers show the run cost against its cap', () => {
+test('the run cost shows a dash without agent runs', () => {
   expect(runCostText(undefined)).toBe('—')
   expect(runCostText(0.42)).toBe('$0.42')
-  expect(costCapText(0.42)).toBe('$0.42')
-  expect(costCapText(0.42, 2)).toBe('$0.42 of $2.00 cap')
-  expect(costCapShare(0.5, 2)).toBe(25)
-  expect(costCapShare(3, 2)).toBe(100)
-  expect(costCapShare(1)).toBeUndefined()
-  expect(costCapShare(1, 0)).toBeUndefined()
 })
 
 const run = (patch: Partial<JobSummary>): JobSummary => ({

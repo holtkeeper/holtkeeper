@@ -26,7 +26,7 @@ const notFound = (error: unknown): never => {
 
 /**
  * Releases › QA: tasks (ticket keys) with the changes that name them in the repositories the
- * caller may read releases of, one task with the files and test attributes of its changes, and
+ * caller may read releases of, one task with the files of its changes, and
  * an AI summary written on request. Reading needs `releases:read`; a summary needs
  * `analyses:run` on the repository of the task's newest change.
  */

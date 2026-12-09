@@ -83,7 +83,7 @@ Everything else has defaults:
 | `graceDays`    | `28`                                              | Days a version (or library) stays after nothing needs it any more                                                                          |
 | `concurrency`  | `3`                                               | Libraries indexed at the same time (1–8); a run mostly waits for the network, so a few at once make it faster while the GitHub limit lasts |
 
-**Private Go modules.** Modules under the host of a forge (panel or config file) are private; on github.com, gitlab.com and bitbucket.org only the top-level namespaces the forge's fleet includes and the top-level namespaces of the repositories Holtkeeper analyzes there. The `goPrivate` patterns are private too. They count as your own packages: the index never asks `proxy.golang.org` or their host about them, so their paths stay inside your network. Their API is in the catalog. Jobs get the same patterns as `GOPRIVATE` (in `mise` and `container` mode), so `go` in jobs does not ask `proxy.golang.org` or `sum.golang.org` about them either, and `propagate` asks for an exact version instead of looking up `latest`. On a public host with no specific group and no analyzed repository, list your private modules in `goPrivate`.
+**Private Go modules.** Modules under the host of a forge (panel or config file) are private; on github.com, gitlab.com and bitbucket.org only the top-level namespaces the forge's fleet includes and the top-level namespaces of the repositories Holtkeeper analyzes there. The `goPrivate` patterns are private too. They count as your own packages: the index never asks `proxy.golang.org` or their host about them, so their paths stay inside your network. Their API is in the catalog. Jobs get the same patterns as `GOPRIVATE` (in `mise` and `container` mode), so `go` in jobs does not ask `proxy.golang.org` or `sum.golang.org` about them either. On a public host with no specific group and no analyzed repository, list your private modules in `goPrivate`.
 
 ### 3. Watch the first run
 
@@ -91,7 +91,7 @@ The first run starts about two minutes after the server starts; the server rerea
 
 **Keeping up with the repositories.** Nobody maintains the list of libraries: every run takes it from the newest `depgraph` and `usages` records, so packages added to a repository join the index, upgraded ones get their new versions, and dropped ones leave after `graceDays`. Freshness keeps those records current: `usages` reruns at most every 6 hours once the default branch moved past the commit its record describes (after the head stayed put for 30 minutes), and `depgraph` the same way. The index runs about ten minutes after new records arrive. Pushes reach freshness through the forge webhook at once; without one, freshness reads each default-branch head every 30 minutes.
 
-The first run downloads every library once and takes a while: minutes for a few dozen libraries, longer for hundreds; later runs only fetch what is new. Follow it in **Settings › System** (global `settings:read`): **Indexing now** shows how many libraries the running run has done of all, the ones it works on (`concurrency` at a time), the time so far with a rough estimate of the rest and, when every GitHub token is used up, until when it waits; **Coverage** shows per source (package archive, API, repository docs, release notes, issues) how many versions are indexed, have nothing to index, failed (fetched again on the next run) or are not fetched yet; **Last indexing run** shows the counts and failures of the run before. Or read the server log:
+The first run downloads every library once and takes a while: minutes for a few dozen libraries, longer for hundreds; later runs only fetch what is new. Follow it in **Settings › System** (global `settings:read`): **Indexing now** shows how many libraries the running run has done of all, the ones it works on (`concurrency` at a time), the time so far with a rough estimate of the rest and, when every GitHub token is used up, until when it waits; **Coverage** shows per source (package archive, package size, API, repository docs, release notes, issues) how many versions are indexed, have nothing to index, failed (fetched again on the next run) or are not fetched yet; **Last indexing run** shows the counts and failures of the run before. Or read the server log:
 
 ```bash
 kubectl -n holtkeeper logs deploy/holtkeeper-web | grep libraries:
@@ -101,7 +101,7 @@ kubectl -n holtkeeper logs deploy/holtkeeper-web | grep libraries:
 
 ### In the web UI
 
-**Supply › Libraries** shows every library the repositories you can read use, your team's first, with the latest version the index found, how far behind each repository is, advisories and Renovate merge requests; a library opens in a side sheet (Overview, Upgrade, Docs) that answers from the index: what changed between your version and the latest, which uses an upgrade breaks, a **Copy as prompt** button that hands the plan to a coding agent, and a search over its docs. **Settings › System** (global `settings:read`) lists everything indexed with versions, document sections, issues and sources whose last fetch failed, and the GitHub API usage.
+**Supply › Libraries** shows every library the repositories you can read use, your team's first, with the latest version the index found, how far behind each repository is and advisories; a library opens in a side sheet (Overview, Upgrade, Docs) that answers from the index: what changed between your version and the latest, which uses an upgrade breaks, a **Copy as prompt** button that hands the plan to a coding agent, and a search over its docs. **Settings › System** (global `settings:read`) lists everything indexed with versions, document sections, issues and sources whose last fetch failed, and the GitHub API usage.
 
 ### From an agent over MCP
 
@@ -135,7 +135,7 @@ Text coming from libraries, repositories and issues is marked in the answers as 
 
 ### From Holtkeeper's own agents
 
-Review, port, propagate and other agent tasks get the same `packages` tools, with the task's repository as the default for versions. Nothing to configure.
+Reviews, chat and Holtkeeper's other agents get the same `packages` tools, with the repository at hand as the default for versions. Nothing to configure.
 
 The library index covers third-party packages only. Asked about one of your organization's own packages (or a deep import path into one), `package_docs` answers that it is an internal package without indexed docs and points to `package_api` and `package_source` instead of saying it is not indexed. Reviews also run on a checkout without `node_modules`, so their prompt sends dependency questions to these tools.
 

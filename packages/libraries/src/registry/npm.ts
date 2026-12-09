@@ -1,9 +1,10 @@
 import type { LibraryRepository } from '@holtkeeper/store'
 
-import { type TarballOptions, readTarball } from '../archive.ts'
+import { type TarballOptions, filterArchive, readTarball } from '../archive.ts'
 import { limitStream } from '../github/client.ts'
 import type {
   ArchiveFiles,
+  ArchiveRequest,
   LibraryRef,
   LibraryRegistry,
   PublishedLibrary,
@@ -24,6 +25,9 @@ export interface NpmRegistryOptions {
    */
   archive?: Pick<TarballOptions, 'keep' | 'textOnly' | 'maxFileBytes' | 'maxTotalBytes'>
 }
+
+/** Limits of a whole-archive read (`ArchiveRequest.whole`): files up to 50 MB, 200 MB in all. */
+const wholeArchive = { textOnly: false, maxFileBytes: 50_000_000, maxTotalBytes: 200_000_000 }
 
 const docFile = /\.(md|mdx|markdown|txt)$/i
 const declarationFile = /\.d\.[cm]?ts$/i
@@ -99,7 +103,9 @@ const packumentPath = (name: string) =>
  * Verdaccio, Nexus) at `url`. `library` reads the full packument (the abbreviated one lacks `time`,
  * `repository` and `gitHead`); `archive` downloads the version's tarball and keeps Markdown, text,
  * `package.json` and declaration files up to 2 MB each (see `archive`), without the `package/`
- * folder. Packuments are cached for the lifetime of the instance, so create one per run.
+ * folder. With `request.whole` the same download is read whole once (files up to 50 MB, 200 MB in
+ * all), handed over, then narrowed to that subset. Packuments are cached for the lifetime of the
+ * instance, so create one per run.
  */
 export function npmRegistry(options: NpmRegistryOptions = {}): LibraryRegistry {
   const doFetch = options.fetch ?? fetch
@@ -166,7 +172,11 @@ export function npmRegistry(options: NpmRegistryOptions = {}): LibraryRegistry {
       }
     },
 
-    async archive(ref: LibraryRef, version: string): Promise<ArchiveFiles | undefined> {
+    async archive(
+      ref: LibraryRef,
+      version: string,
+      request?: ArchiveRequest,
+    ): Promise<ArchiveFiles | undefined> {
       if (ref.ecosystem !== 'npm') return undefined
       const body = await packument(ref.name)
       const versions = isRecord(body?.['versions']) ? body['versions'] : {}
@@ -179,10 +189,12 @@ export function npmRegistry(options: NpmRegistryOptions = {}): LibraryRegistry {
       const response = await doFetch(tarball, headers ? { headers } : undefined)
       if (response.status === 404) return undefined
       if (!response.ok) throw new Error(`npm tarball ${response.status} for ${ref.name}@${version}`)
-      return readTarball(
-        limitStream(response, maxTarball, `npm tarball of ${ref.name}@${version}`),
-        { keep: keepNpmFile, ...options.archive, stripTop: true },
-      )
+      const stream = limitStream(response, maxTarball, `npm tarball of ${ref.name}@${version}`)
+      const kept = { keep: keepNpmFile, ...options.archive }
+      if (!request?.whole) return readTarball(stream, { ...kept, stripTop: true })
+      const all = await readTarball(stream, { ...wholeArchive, stripTop: true })
+      await request.whole(all)
+      return filterArchive(all, kept)
     },
   }
 }

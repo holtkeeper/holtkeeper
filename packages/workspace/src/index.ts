@@ -1,7 +1,6 @@
 export {
   type Checkout,
   type CheckoutOptions,
-  type GitCheckout,
   type GitCredentials,
   checkout,
   mirrorName,
@@ -14,4 +13,4 @@ export {
   mirrorStorage,
   pruneMirrors,
 } from './mirrors.ts'
-export { type CommitSigning, type SshTransport, gitSshCommand, sshCloneUrl } from './ssh.ts'
+export { type SshTransport, gitSshCommand, sshCloneUrl } from './ssh.ts'

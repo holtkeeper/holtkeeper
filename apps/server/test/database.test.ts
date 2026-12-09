@@ -133,7 +133,7 @@ describe('domainTotals', () => {
     const totals = domainTotals(
       [
         table('jobs', 30),
-        table('ci_jobs', 10),
+        table('audit_events', 10),
         table('library_chunks', 50),
         table('library_chunks_fts', 5),
       ],
@@ -146,7 +146,8 @@ describe('domainTotals', () => {
     )
     expect(totals).toEqual([
       { domain: 'libraries', tables: 2, rows: 20, bytes: 55 },
-      { domain: 'jobs', tables: 2, rows: 20, bytes: 40, weekAgoBytes: 20 },
+      { domain: 'jobs', tables: 1, rows: 10, bytes: 30, weekAgoBytes: 20 },
+      { domain: 'audit', tables: 1, rows: 10, bytes: 10 },
     ])
   })
 })

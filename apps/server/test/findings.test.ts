@@ -1,12 +1,12 @@
 import { beforeEach, expect, test } from 'bun:test'
 
 import { recordMetrics } from '@holtkeeper/analyzer'
-import type { AuditFixesResponse, FindingsResponse } from '@holtkeeper/api'
+import type { FindingsResponse } from '@holtkeeper/api'
 import { headerAuth } from '@holtkeeper/auth-header'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { builtinSettings } from '@holtkeeper/settings'
-import type { AgentTask, AnalysisStore, Store } from '@holtkeeper/store'
+import type { AnalysisStore, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 import type { AuditReport, Finding } from '@holtkeeper/vuln'
@@ -53,9 +53,6 @@ const report = (findings: Finding[], ignored: AuditReport['ignored'] = []): Audi
   findings,
   ignored,
   expired: [],
-  fixes: [],
-  resolved: [],
-  changedFiles: [],
 })
 
 let store: Store
@@ -72,20 +69,6 @@ const ingest = async (path: string, createdAt: string, data: AuditReport) => {
     ...(metrics ? { metrics } : {}),
   })
 }
-
-const task = (id: string, repo: string, status: AgentTask['status']): AgentTask => ({
-  id,
-  groupId: `g-${id}`,
-  kind: 'upgrade',
-  title: 'Upgrade some-lib',
-  prompt: 'Upgrade some-lib to 9.9.9',
-  repo,
-  requester: 'admin',
-  source: { type: 'dependency-upgrade', ecosystem: 'npm', package: 'some-lib', to: '9.9.9' },
-  status,
-  createdAt: '2026-11-04T00:00:00.000Z',
-  updatedAt: '2026-11-04T00:00:00.000Z',
-})
 
 const findings = async (role: string, query = '') => {
   const response = await app.request(`/api/audits/findings${query}`, { headers: as(role) })
@@ -248,38 +231,6 @@ test('first seen carries over between audits of a repository', async () => {
   expect(byAdvisory.get('GHSA-2')).toBe('2026-11-05T00:00:00.000Z')
 })
 
-test('approved and running upgrade tasks mark findings as fixing, read past the cache', async () => {
-  expect((await findings('admin')).groups[1]?.status).toBe('open')
-  await store.tasks.put(task('t-1', 'work:acme/web-shop', 'running'))
-  await store.tasks.put(task('t-2', 'work:acme/web-admin', 'proposed'))
-
-  let some = (await findings('admin')).groups[1]
-  expect(some?.status).toBe('open')
-  expect(some?.repos.map((repo) => [repo.repo, repo.status, repo.taskId])).toEqual([
-    ['work:acme/web-admin', 'open', undefined],
-    ['work:acme/web-shop', 'fixing', 't-1'],
-  ])
-
-  await store.tasks.put(task('t-2', 'work:acme/web-admin', 'mr-open'))
-  some = (await findings('admin')).groups[1]
-  expect(some).toMatchObject({ status: 'fixing', taskId: 't-2' })
-  expect((await findings('admin')).groups[0]?.status).toBe('open')
-})
-
-test('a fix task from the finding sheet marks the finding as fixing', async () => {
-  await store.tasks.put({
-    ...task('t-3', 'work:acme/web-shop', 'queued'),
-    kind: 'fix',
-    title: 'Fix GHSA-1 in some-lib',
-    source: { type: 'dependency-upgrade', ecosystem: 'npm', package: 'some-lib', to: '1.0.2' },
-  })
-  const some = (await findings('admin')).groups[1]
-  expect(some?.repos.find((repo) => repo.repo === 'work:acme/web-shop')).toMatchObject({
-    status: 'fixing',
-    taskId: 't-3',
-  })
-})
-
 test('allowlisted findings stay allowlisted until their entry expires', async () => {
   await ingest(
     'acme/web-shop',
@@ -333,49 +284,11 @@ test('the table reads stored metrics only, never record data', async () => {
   const body = await readFindings(
     {
       config,
-      store: { analyses, tasks: store.tasks, settings: store.settings },
+      store: { analyses, settings: store.settings },
       kinds,
       today: '2026-11-10',
     },
     principal,
   )
   expect(body.groups).toHaveLength(3)
-})
-
-const attempt = (requested: string[], fixer = 'npm') => ({
-  fixer,
-  source: 'package-lock.json',
-  requested,
-  changedFiles: ['package-lock.json'],
-  fixed: requested,
-  notes: [],
-})
-
-test('fix attempts come from the newest audit of each readable repository', async () => {
-  await ingest('acme/web-cart', '2026-11-02T00:00:00.000Z', {
-    ...report([]),
-    fixes: [attempt(['GHSA-7'], 'older')],
-  })
-  await ingest('acme/web-cart', '2026-11-06T00:00:00.000Z', {
-    ...report([]),
-    fixes: [attempt(['CVE-2026-7000']), attempt(['GHSA-8'])],
-  })
-  await ingest('acme/pay-api', '2026-11-06T00:00:00.000Z', {
-    ...report([]),
-    fixes: [attempt(['GHSA-7'])],
-  })
-  const fixes = async (role: string, query: string) => {
-    const response = await app.request(`/api/audits/fixes${query}`, { headers: as(role) })
-    expect(response.status).toBe(200)
-    return (await response.json()) as AuditFixesResponse
-  }
-  const all = await fixes('admin', '?ids=GHSA-7,CVE-2026-7000')
-  expect(all.repos.map((repo) => [repo.repo, repo.fixes.map((fix) => fix.requested)])).toEqual([
-    ['work:acme/pay-api', [['GHSA-7']]],
-    ['work:acme/web-cart', [['CVE-2026-7000']]],
-  ])
-  expect((await fixes('admin', '?ids=GHSA-7&repos=work:acme/web-cart')).repos).toEqual([])
-  expect((await fixes('webAuditor', '?ids=GHSA-7')).repos).toEqual([])
-  expect((await fixes('reader', '?ids=GHSA-7')).repos).toEqual([])
-  expect((await app.request('/api/audits/fixes', { headers: as('admin') })).status).toBe(400)
 })

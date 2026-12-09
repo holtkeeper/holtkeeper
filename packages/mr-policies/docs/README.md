@@ -26,7 +26,7 @@ const result = await evaluatePolicies({
 
 - **Order** — enabled policies whose `scope` (and `within`, the settings entry scope) cover the repository, most specific scope first (exact path > path glob, deeper folders first > team > everything), list order among equals. A matching policy with `stop: true` ends evaluation.
 - **Actions** run in list order. Every action yields an `ActionOutcome` `{ policyId, action, status, detail, data? }` — `done`, `dry-run`, `skipped`, `deferred`, `unsupported`, `failed` or `intent` — with a human-readable `detail` for the audit log. Errors never escape: a throwing condition makes the policy unmatched (`error: ...`), a throwing action becomes `failed`.
-- **Idempotency** — `approve`, `merge` and `comment` (by default) happen once per head commit: the key `mr-policy:<forge>:<repo>!<id>@<sha>:<policy>:<action JSON>` is stored in `PolicyMemory` after a `done` outcome, and a later run with the same key is `skipped`. `deferred`, `failed` and dry-run outcomes are not remembered, so a later event (e.g. the pipeline turning green) retries them. The server should back `PolicyMemory` (`seen(key)`, `remember(key)`) with the store; `createMemory(limit)` is an in-memory LRU.
+- **Idempotency** — `approve` and `comment` (by default) happen once per head commit: the key `mr-policy:<forge>:<repo>!<id>@<sha>:<policy>:<action JSON>` is stored in `PolicyMemory` after a `done` outcome, and a later run with the same key is `skipped`. `deferred`, `failed` and dry-run outcomes are not remembered, so a later event (e.g. the pipeline turning green) retries them. The server should back `PolicyMemory` (`seen(key)`, `remember(key)`) with the store; `createMemory(limit)` is an in-memory LRU.
 - **Comments off** — with `commentsOff` (the server sets it from `mergeRequests.comments`), actions whose provider `posts` (`comment`, `label`) are `skipped` with `merge request comments are off` before they run, and `approve` drops its `summary` so it is a bare approval. Other actions run as usual.
 - **Intents** — `skipAnalyzers` is the union over matched policies (`*` wins). `enqueue` collects `enqueue` actions, deduplicated; it is not filtered by `skipAnalyzers`.
 - **Lazy facts** — the head sha (event, else `getMergeRequest`, else diff refs), the diff (`getMergeRequestDiff`) and the latest pipeline for the head sha (`listPipelines`, highest id) are loaded once per evaluation and only when a condition or action needs them.
@@ -74,17 +74,16 @@ Globs use `Bun.Glob`: `*` does not cross `/`, so write `**/*.md` for Markdown an
 
 Each action is an `ActionProvider` `{ type, schema, run(action, context) → ActionResult, onceKey?, posts? }` (`posts`: it writes on the merge request itself, so `commentsOff` skips it; `context.commentsOff` tells others) in an `ActionRegistry`; `defineAction` wraps a provider typed by its zod schema (options are parsed before `run`, invalid ones fail the action). A new action is one file plus `createRegistry([...builtinActions, myAction])`. Providers must honour `context.dryRun`; `context.perform(detail, effect)` handles dry runs and errors.
 
-| Type              | Options                                                                    | Notes                                                                                                                                          |
-| ----------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `approve`         | `summary?`, `requirePipeline?: 'success'`, `allowSelfApprove?`             | `submitReview` with `event: 'approve'`. Deferred while the pipeline runs, skipped when not green. Refused for the bot's own MRs. Once per head |
-| `merge`           | `squash?`, `removeSourceBranch?`, `whenPipelineSucceeds?` (default `true`) | Skips drafts and non-open MRs. Once per head                                                                                                   |
-| `label`           | `add?`, `remove?`                                                          | `updateMergeRequest({ labels })`; skipped when nothing changes                                                                                 |
-| `comment`         | `body`, `once?: 'headSha' \| 'mergeRequest' \| 'never'` (default headSha)  | Template placeholders `{author}`, `{sourceBranch}`, `{targetBranch}`, `{title}`, `{id}`, `{repo}`, `{actor}`                                   |
-| `close`           | —                                                                          | `updateMergeRequest({ state: 'closed' })`                                                                                                      |
-| `draft`           | `draft?` (default `true`)                                                  | Marks as draft or ready                                                                                                                        |
-| `assignReviewers` | `reviewers`                                                                | Needs a forge implementing `ReviewerAssignment.assignReviewers`; otherwise `unsupported`. The author is left out                               |
-| `enqueue`         | `analyzer`, `options?`                                                     | Returns an `intent`; the caller enqueues                                                                                                       |
-| `webhook`         | `url: Secret`, `headers?: Record<string, Secret>`, `payload?`              | POSTs `{ policy, at, event, payload }` as JSON; non-2xx fails. URL and headers never appear in outcomes                                        |
+| Type              | Options                                                                   | Notes                                                                                                                                          |
+| ----------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `approve`         | `summary?`, `requirePipeline?: 'success'`, `allowSelfApprove?`            | `submitReview` with `event: 'approve'`. Deferred while the pipeline runs, skipped when not green. Refused for the bot's own MRs. Once per head |
+| `label`           | `add?`, `remove?`                                                         | `updateMergeRequest({ labels })`; skipped when nothing changes                                                                                 |
+| `comment`         | `body`, `once?: 'headSha' \| 'mergeRequest' \| 'never'` (default headSha) | Template placeholders `{author}`, `{sourceBranch}`, `{targetBranch}`, `{title}`, `{id}`, `{repo}`, `{actor}`                                   |
+| `close`           | —                                                                         | `updateMergeRequest({ state: 'closed' })`                                                                                                      |
+| `draft`           | `draft?` (default `true`)                                                 | Marks as draft or ready                                                                                                                        |
+| `assignReviewers` | `reviewers`                                                               | Needs a forge implementing `ReviewerAssignment.assignReviewers`; otherwise `unsupported`. The author is left out                               |
+| `enqueue`         | `analyzer`, `options?`                                                    | Returns an `intent`; the caller enqueues                                                                                                       |
+| `webhook`         | `url: Secret`, `headers?: Record<string, Secret>`, `payload?`             | POSTs `{ policy, at, event, payload }` as JSON; non-2xx fails. URL and headers never appear in outcomes                                        |
 
 **Safety** — `approve` and `merge` refuse (`skipped`) when the policy's scope does not cover the repository; `approve` refuses merge requests authored by `botUser` unless `allowSelfApprove`.
 
@@ -125,13 +124,10 @@ Stored as the value of `mergeRequests.policies` for a scope (tested in `src/exam
     "stop": true
   },
   {
-    "id": "renovate-patch-automerge",
-    "name": "Auto-merge Renovate patch updates",
+    "id": "renovate-patch-approve",
+    "name": "Approve Renovate patch updates",
     "when": { "author": "renovate*", "labels": { "all": ["patch"] }, "draft": false },
-    "actions": [
-      { "type": "approve", "requirePipeline": "success" },
-      { "type": "merge", "squash": true, "removeSourceBranch": true, "whenPipelineSucceeds": true }
-    ],
+    "actions": [{ "type": "approve", "requirePipeline": "success" }],
     "skipAnalyzers": ["review"]
   },
   {

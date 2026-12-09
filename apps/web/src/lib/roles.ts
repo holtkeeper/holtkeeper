@@ -26,13 +26,7 @@ const viewer: readonly Action[] = [
   'knowledge:read',
   'settings:read',
 ]
-const developer: readonly Action[] = [
-  ...viewer,
-  'analyses:run',
-  'audits:run',
-  'tasks:run',
-  'knowledge:write',
-]
+const developer: readonly Action[] = [...viewer, 'analyses:run', 'audits:run', 'knowledge:write']
 const maintainer: readonly Action[] = [...developer, 'releases:run', 'settings:write']
 
 /** What each preset allows; a preset applies to one scope, except Admin, which is org-wide. */
@@ -45,8 +39,8 @@ export const rolePresets: Readonly<Record<RolePresetId, RolePreset>> = {
   },
   developer: {
     label: 'Developer',
-    summary: 'Run analyzers, start agent tasks',
-    description: 'Viewer, plus runs analyzers and audits, starts agent tasks and writes rules.',
+    summary: 'Run analyzers, write rules',
+    description: 'Viewer, plus runs analyzers and audits and writes rules.',
     actions: developer,
   },
   maintainer: {
@@ -154,7 +148,6 @@ const roleAbilities: readonly RoleAbility[] = [
     label: 'Run analyzers and audits',
     actions: ['analyses:run', 'audits:run'],
   },
-  { area: 'Agents', label: 'Start agent tasks that change code', actions: ['tasks:run'] },
   { area: 'Releases', label: 'See release plans and timelines', actions: ['releases:read'] },
   { area: 'Releases', label: 'Run release steps', actions: ['releases:run'] },
   { area: 'Knowledge', label: 'Read knowledge', actions: ['knowledge:read'] },

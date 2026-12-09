@@ -118,26 +118,6 @@ export const formSchema: z.ZodType<Form> = z.object({
   ),
 })
 
-/** Where a proposed code change stands; the same values as a task group's status. */
-export type TaskCardStatus =
-  | 'proposed'
-  | 'approved'
-  | 'queued'
-  | 'running'
-  | 'mr-open'
-  | 'done'
-  | 'failed'
-  | 'cancelled'
-
-/** A merge request a task opened, shown on its card. */
-export interface TaskCardMergeRequest {
-  /** `forge:path`. */
-  repo: string
-  id: number
-  url: string
-  draft: boolean
-}
-
 /** One part of a card. Surfaces render the kinds they support and fall back to text for the rest. */
 export type CardBlock =
   | { type: 'text'; text: string }
@@ -151,23 +131,6 @@ export type CardBlock =
   | { type: 'actions'; actions: CardAction[] }
   | { type: 'form'; form: Form }
   | { type: 'context'; text: string }
-  /**
-   * A code change: the repositories (`forge:path`) it touches, what it does, and the task group
-   * (`groupId`) it belongs to; people approve it in the Inbox and may cancel it from the card. The
-   * server keeps `status`, `steps` (one per repository) and `mergeRequests` current.
-   */
-  | {
-      type: 'task'
-      repos: string[]
-      summary: string
-      status: TaskCardStatus
-      groupId?: string
-      /** Spend cap of the whole group in USD, shown before approval. */
-      budgetUsd?: number
-      mergeRequests?: TaskCardMergeRequest[]
-      /** Where each repository's task stands, in the order of `repos` (see `taskSteps`). */
-      steps?: CardStep[]
-    }
 
 /**
  * A message from Holtkeeper, independent of where it is shown. Text is markdown-ish: `**bold**`,
@@ -191,116 +154,6 @@ export const textCard = (title: string, text: string, tone?: CardTone): Card => 
   ...(tone && { tone }),
   blocks: [{ type: 'text', text }],
 })
-
-const taskTitles: Record<TaskCardStatus, string> = {
-  proposed: 'Proposed change',
-  approved: 'Approved change',
-  queued: 'Change queued',
-  running: 'Change in progress',
-  'mr-open': 'Merge requests open',
-  done: 'Change done',
-  failed: 'Change failed',
-  cancelled: 'Change cancelled',
-}
-
-const taskTones: Record<TaskCardStatus, CardTone> = {
-  proposed: 'info',
-  approved: 'info',
-  queued: 'info',
-  running: 'info',
-  'mr-open': 'good',
-  done: 'good',
-  failed: 'bad',
-  cancelled: 'neutral',
-}
-
-/** One repository's task of a code change, as `taskSteps` reads it. */
-interface TaskStepInput {
-  /** `forge:path`. */
-  repo: string
-  status: TaskCardStatus
-  /** Why the task failed. */
-  error?: string
-  mergeRequest?: Omit<TaskCardMergeRequest, 'repo'>
-}
-
-const taskStepStatus: Record<TaskCardStatus, StepStatus> = {
-  proposed: 'waiting',
-  approved: 'pending',
-  queued: 'pending',
-  running: 'running',
-  'mr-open': 'active',
-  done: 'done',
-  failed: 'failed',
-  cancelled: 'skipped',
-}
-
-const taskStepDetail: Record<TaskCardStatus, string> = {
-  proposed: 'Waiting for approval',
-  approved: 'Approved',
-  queued: 'Queued on a write worker',
-  running: 'Agent at work',
-  'mr-open': 'Merge request open',
-  done: 'Done',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-}
-
-/**
- * One step per repository's task, in the given order: the repository as label, its status as a
- * `StepStatus` (`proposed` waits, `approved` and `queued` are pending, `mr-open` is active while
- * people review), what happens in words (a failure's error, a draft merge request) and a link to
- * its merge request once one is open.
- */
-export function taskSteps(tasks: readonly TaskStepInput[]): CardStep[] {
-  return tasks.map((task) => {
-    const mr = task.mergeRequest
-    const detail =
-      task.status === 'failed' && task.error
-        ? task.error
-        : task.status === 'mr-open' && mr?.draft
-          ? 'Draft merge request open'
-          : taskStepDetail[task.status]
-    return {
-      label: task.repo,
-      status: taskStepStatus[task.status],
-      detail,
-      ...(mr && { url: mr.url, urlLabel: `!${mr.id}` }),
-    }
-  })
-}
-
-/** A card for a code change in `repos`: proposed until its group (`groupId`) is approved. */
-export const taskCard = (
-  repos: readonly string[],
-  summary: string,
-  task: {
-    status?: TaskCardStatus
-    groupId?: string
-    budgetUsd?: number
-    mergeRequests?: TaskCardMergeRequest[]
-    steps?: CardStep[]
-  } = {},
-): Card => {
-  const status = task.status ?? 'proposed'
-  return {
-    title: taskTitles[status],
-    subtitle: repos.join(', '),
-    tone: taskTones[status],
-    blocks: [
-      {
-        type: 'task',
-        repos: [...repos],
-        summary,
-        status,
-        ...(task.groupId && { groupId: task.groupId }),
-        ...(task.budgetUsd !== undefined && { budgetUsd: task.budgetUsd }),
-        ...(task.mergeRequests?.length && { mergeRequests: task.mergeRequests }),
-        ...(task.steps?.length && { steps: task.steps }),
-      },
-    ],
-  }
-}
 
 const quote = (value: string) =>
   value === '' || /[\s"']/.test(value) ? `"${value.replaceAll('"', '\\"')}"` : value

@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
 import { forgeLinks, releaseLinks } from './links.ts'
-import { actorLabel } from './notify.ts'
 import type { ReleaseCommit, ReleaseFacts } from './types.ts'
 
 const commit: ReleaseCommit = {
@@ -40,7 +39,6 @@ const facts: ReleaseFacts = {
   pipelines: {
     target: { id: 11, status: 'success', sha: 't1', webUrl: 'https://git.example.com/p/11' },
   },
-  blockers: [{ id: 9, title: 'Hold', webUrl: 'https://git.example.com/mr/9', labels: ['hold'] }],
 }
 
 describe('release links', () => {
@@ -53,7 +51,6 @@ describe('release links', () => {
     expect(links.filter((link) => link.group === 'current')).toEqual([
       expect.objectContaining({ label: 'Candidate !7', url: 'https://git.example.com/mr/7' }),
       expect.objectContaining({ label: 'Merged !6', url: 'https://git.example.com/mr/6' }),
-      expect.objectContaining({ kind: 'blocker', label: 'Blocker !9' }),
       expect.objectContaining({
         kind: 'tag',
         url: 'https://git.example.com/acme/shop/-/tags/v1.2.0',
@@ -79,7 +76,6 @@ describe('release links', () => {
       ...facts,
       unreleased: [],
       ahead: [],
-      blockers: [],
       request: undefined,
     })
     expect(links.filter((link) => link.group === 'current').map((link) => link.label)).toEqual([
@@ -90,15 +86,6 @@ describe('release links', () => {
       label: 'Actions',
       url: 'https://git.example.com/acme/shop/actions',
     })
-  })
-})
-
-describe('actor label', () => {
-  test('prefers the display name and names the channel', () => {
-    expect(actorLabel({ actor: 'u1', actorName: 'Jane Doe', channel: 'cli' })).toBe(
-      'Jane Doe (CLI)',
-    )
-    expect(actorLabel({ actor: 'lead' })).toBe('lead')
   })
 })
 

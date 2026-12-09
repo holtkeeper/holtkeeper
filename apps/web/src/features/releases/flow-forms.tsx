@@ -1,4 +1,4 @@
-import type { ReleaseSettings, SettingView } from '@holtkeeper/api'
+import type { ReleaseSettings } from '@holtkeeper/api'
 import { Link } from '@tanstack/react-router'
 import {
   ArrowRight,
@@ -12,15 +12,12 @@ import {
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import { useDescribeScope } from '../../api/queries.ts'
 import { formatRelative } from '../../lib/format.ts'
 import {
   type FieldSource,
   type FlowStripItem,
   type SignalRow,
   type flowStrip,
-  acceptanceLabels,
-  acceptances,
   addEnvironment,
   combinedSource,
   exampleTag,
@@ -32,7 +29,6 @@ import {
   Button,
   KeyValue,
   Segmented,
-  Select,
   Switch,
   Table,
   Tag,
@@ -76,9 +72,9 @@ function Labeled({ children, source }: { children: ReactNode; source: FieldSourc
 const modeHints: Record<Mode, string> = {
   'merge-request':
     'Changes move from a source branch into the target through one merge request; versions are tagged on the target.',
-  trunk: 'Versions are tagged straight on one branch after a person accepts them.',
+  trunk: 'Versions are tagged straight on one branch.',
   external:
-    'changesets, release-please or another tool tags. Holtkeeper shows versions and can still deploy them.',
+    'changesets, release-please or another tool tags. Holtkeeper shows versions and deploys.',
 }
 
 function ModeChoice({
@@ -122,22 +118,17 @@ function ModeChoice({
   )
 }
 
-const acceptanceOptions = acceptances.map((id) => ({ id, label: acceptanceLabels[id] }))
-
-/** Step 1: flow mode, branches, the release MR, acceptance and gates. */
+/** Step 1: flow mode and branches. */
 export function FlowFields({
   draft,
   onChange,
   sourceOf,
   errors,
   defaultBranch,
-  labelSuggestions = [],
-}: FlowFormProps & { defaultBranch?: string | undefined; labelSuggestions?: readonly string[] }) {
-  const { flow, gates } = draft
+}: FlowFormProps & { defaultBranch?: string | undefined }) {
+  const { flow } = draft
   const setFlow = (next: Partial<ReleaseSettings['flow']>) =>
     onChange({ ...draft, flow: { ...flow, ...next } })
-  const setGates = (next: Partial<ReleaseSettings['gates']>) =>
-    onChange({ ...draft, gates: { ...gates, ...next } })
   return (
     <div className="flex flex-col gap-4">
       <ModeChoice
@@ -165,46 +156,6 @@ export function FlowFields({
             onChange={(target) => setFlow({ target })}
             error={errors['flow.target']}
             mono
-          />
-          {flow.mode === 'merge-request' ? (
-            <TagInput
-              label={<Labeled source={sourceOf('mergeRequest.labels')}>Release MR labels</Labeled>}
-              values={draft.mergeRequest.labels}
-              suggestions={labelSuggestions}
-              onChange={(labels) =>
-                onChange({ ...draft, mergeRequest: { ...draft.mergeRequest, labels } })
-              }
-            />
-          ) : null}
-          <Select
-            label={<Labeled source={sourceOf('acceptance')}>Accepted by</Labeled>}
-            options={acceptanceOptions}
-            value={draft.acceptance}
-            onChange={(id) => {
-              const next = acceptanceOptions.find((option) => option.id === id)
-              if (next) onChange({ ...draft, acceptance: next.id })
-            }}
-          />
-        </div>
-      )}
-      {flow.mode === 'external' ? null : (
-        <div className="flex flex-col gap-3 border-t border-line pt-3">
-          <h3 className="text-[13px] font-semibold">Gates</h3>
-          <Switch
-            label={
-              <Labeled source={sourceOf('gates.pipeline')}>
-                A failed pipeline of the target blocks the step
-              </Labeled>
-            }
-            isSelected={gates.pipeline}
-            onChange={(pipeline) => setGates({ pipeline })}
-          />
-          <TagInput
-            label={<Labeled source={sourceOf('gates.blockingLabels')}>Blocking labels</Labeled>}
-            description="Open merge requests with one of these labels block releasing."
-            placeholder="do-not-release"
-            values={gates.blockingLabels}
-            onChange={(blockingLabels) => setGates({ blockingLabels })}
           />
         </div>
       )}
@@ -268,13 +219,6 @@ export function VersionFields({ draft, onChange, sourceOf, errors }: FlowFormPro
         isSelected={version.prerelease}
         onChange={(prerelease) => setVersion({ prerelease })}
       />
-      <Switch
-        label={
-          <Labeled source={sourceOf('changelogFile')}>Prepend the notes to CHANGELOG.md</Labeled>
-        }
-        isSelected={draft.changelogFile}
-        onChange={(changelogFile) => onChange({ ...draft, changelogFile })}
-      />
       <TagInput
         label={
           <Labeled source={sourceOf('changelog.excludeTypes')}>
@@ -295,9 +239,7 @@ export function VersionFields({ draft, onChange, sourceOf, errors }: FlowFormPro
   )
 }
 
-const none = '__none'
-
-/** Step 3: environments in deploy order, each with its job, predecessor and confirmation. */
+/** Step 3: environments, each with its deploy job. */
 export function EnvironmentFields({ draft, onChange, sourceOf, errors }: FlowFormProps) {
   const environments = draft.deploy.environments
   return (
@@ -321,13 +263,12 @@ export function EnvironmentFields({ draft, onChange, sourceOf, errors }: FlowFor
         </Button>
       </div>
       {environments.map((environment, index) => {
-        const others = environments.filter((_, at) => at !== index)
         const update = (next: typeof environment | undefined) =>
           onChange(withEnvironment(draft, index, next))
         return (
           <div
             key={index}
-            className="grid items-start gap-3 rounded-[12px] border border-line p-3 md:grid-cols-[1fr_1fr_1fr_auto]"
+            className="grid items-start gap-3 rounded-[12px] border border-line p-3 md:grid-cols-[1fr_1fr_auto]"
           >
             <TextField
               label="Name"
@@ -343,26 +284,7 @@ export function EnvironmentFields({ draft, onChange, sourceOf, errors }: FlowFor
               onChange={(job) => update({ ...environment, job })}
               mono
             />
-            <Select
-              label="After"
-              options={[
-                { id: none, label: 'Right after the tag' },
-                ...others
-                  .filter((env) => env.name.trim())
-                  .map((env) => ({ id: env.name, label: env.name })),
-              ]}
-              value={environment.after ?? none}
-              onChange={(after) => {
-                const { after: _old, ...rest } = environment
-                update(after === none ? rest : { ...rest, after })
-              }}
-            />
             <div className="flex flex-col items-end gap-2 pt-5">
-              <Switch
-                label="Ask first"
-                isSelected={environment.confirm}
-                onChange={(confirm) => update({ ...environment, confirm })}
-              />
               <Button
                 variant="ghost"
                 size="sm"
@@ -458,7 +380,7 @@ export function FlowSummary({
   settings: ReleaseSettings
   defaultBranch?: string | undefined
 }) {
-  const { flow, version, gates, changelog } = settings
+  const { flow, version, changelog } = settings
   return (
     <KeyValue
       labelWidth={160}
@@ -477,16 +399,7 @@ export function FlowSummary({
                   <span className="mono">{flow.target ?? defaultBranch ?? 'default branch'}</span>
                 ),
               },
-              { label: 'Accepted by', value: acceptanceLabels[settings.acceptance] },
-              {
-                label: 'Pipeline gate',
-                value: gates.pipeline ? 'A failed pipeline blocks' : 'Off',
-              },
-              { label: 'Blocking labels', value: list(gates.blockingLabels) },
             ]),
-        ...(flow.mode === 'merge-request'
-          ? [{ label: 'Release MR labels', value: list(settings.mergeRequest.labels) }]
-          : []),
         {
           label: 'Tags',
           value: (
@@ -495,15 +408,10 @@ export function FlowSummary({
             </span>
           ),
         },
-        { label: 'CHANGELOG.md', value: settings.changelogFile ? 'Prepend the notes' : 'Off' },
         { label: 'Left out types', value: list(changelog.excludeTypes) },
         {
           label: 'Environments',
-          value: list(
-            settings.deploy.environments.map(
-              (env) => `${env.name}${env.after ? ` (after ${env.after})` : ''}`,
-            ),
-          ),
+          value: list(settings.deploy.environments.map((env) => env.name)),
         },
       ]}
     />
@@ -556,56 +464,5 @@ export function SignalTable({ rows }: { rows: readonly SignalRow[] }) {
         ))}
       </tbody>
     </Table>
-  )
-}
-
-/**
- * Release webhooks (`releases.notify`), read-only: they are instance-wide sealed settings, so
- * only their scope and last change show; they are managed in Settings › Integrations.
- */
-export function NotifyWebhooks({ entries }: { entries: readonly SettingView[] }) {
-  const describeScope = useDescribeScope()
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-[13px] font-semibold">Notify webhooks</h3>
-        <span className="text-xs text-muted">
-          Shared release webhooks, sealed because their URLs are credentials · read-only here
-        </span>
-        <Link
-          to="/settings/$section"
-          params={{ section: 'integrations' }}
-          className="ms-auto text-xs underline"
-        >
-          Manage in Settings
-        </Link>
-      </div>
-      {entries.length === 0 ? (
-        <p className="text-xs text-muted">No release webhooks are set up.</p>
-      ) : (
-        <Table label="Release webhooks">
-          <thead>
-            <tr>
-              <Th>Applies to</Th>
-              <Th>Targets</Th>
-              <Th>Updated</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {entries.map((entry) => (
-              <tr key={entry.id}>
-                <Td>{describeScope(entry.scope)}</Td>
-                <Td>
-                  <Tag>sealed</Tag>
-                </Td>
-                <Td>
-                  <span className="text-xs text-muted">{formatRelative(entry.updatedAt)}</span>
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-    </div>
   )
 }

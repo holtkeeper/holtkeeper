@@ -1,0 +1,50 @@
+---
+title: The Inbox
+description: How decisions that wait for a person, such as learnings, expiring allowlist entries and budget warnings, gather in the Inbox.
+sidebar:
+  order: 3
+---
+
+import { Button, Kbd, Screen, Scroll, Segmented, Strip, Tag, Toolbar } from '@ui'
+
+Analyzers and agents read and propose; people decide. Whatever waits for a person's decision lands in the **Inbox**.
+
+The Inbox (Home › Inbox) gathers every decision you may make, oldest first:
+
+| Kind      | Decision                                                                |
+| --------- | ----------------------------------------------------------------------- |
+| Learnings | **Approve** or **Reject** a learned rule before it activates by itself. |
+| Allowlist | **Renew** an allowlisted advisory that is about to expire.              |
+| Budget    | **Acknowledge** that this week's AI spend passed the warning line.      |
+
+Items in your home teams land in **Waiting for you**; what your other grants let you decide shows under **Your teams can also decide**. Snooze an item for a day or a week and it comes back on its own. The rail's Home item carries the open count.
+
+<Screen title="Home › Inbox" caption="A row opens the item in a side sheet with its context.">
+  <Toolbar title="Inbox">
+    <Segmented items={['For me', 'My teams']} active={1} />
+  </Toolbar>
+  <Strip
+    items={[
+      { value: 3, label: 'waiting for you' },
+      { value: 2, label: 'more for your teams' },
+      { value: 1, label: 'expiring within 7 days', tone: 'warn' },
+      { value: '3 days', label: 'oldest wait' },
+    ]}
+  />
+  <Scroll>
+
+| Item                                                 | Kind                             | Scope           | Waiting |                         |
+| ---------------------------------------------------- | -------------------------------- | --------------- | ------- | ----------------------- |
+| Prefer `fetchJson` over raw `fetch` in API clients   | <Tag>Learning</Tag>              | `web`           | 1 day   | <Button>Accept</Button> |
+| `GHSA-abcd-1234-wxyz` allowlisted in `acme/admin-ui` | <Tag tone="warn">Allowlist</Tag> | `acme/admin-ui` | 2 hours | <Button>Renew</Button>  |
+
+  </Scroll>
+</Screen>
+
+Select several rows to decide or snooze them at once, or step through them with <Kbd>J</Kbd> / <Kbd>K</Kbd> and decide with <Kbd>A</Kbd>, <Kbd>R</Kbd> or <Kbd>S</Kbd>. Decisions are made by people: they are not available to agents over MCP.
+
+## Related
+
+- [Inbox](/guide/home/inbox/) — the screen in detail.
+- [Roles and permissions](/start/concepts/permissions/) — who may approve.
+- [Connect coding agents](/agents/connect/) — proposing learnings from an editor.

@@ -24,7 +24,7 @@ export interface SettingsSearchEntry {
   description: string
   /** The setting's `SettingDefinition.section`; `Settings` for sections. */
   group: string
-  /** Where it is edited, e.g. `Settings › AI` or `Quality › Coverage`. */
+  /** Where it is edited, e.g. `Settings › AI` or `Quality › CI`. */
   where: string
   link: SettingsLink
   text: string

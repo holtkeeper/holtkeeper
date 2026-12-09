@@ -70,7 +70,7 @@ export const freshnessSweepSetting = defineSetting({
   global: true,
   help: `- **maxJobsPerHour** (default 10): jobs freshness queues in any hour, so the first sweep after an upgrade (every record without a commit counts as stale) and bursts of merges spread out. 0 stops freshness.
 - **maxAiJobsPerHour** (default 2): of those, jobs of analyzers that may call an LLM. They also stop once automatic work reached the weekly budget minus its reserve.
-- **nightWindow** (default 01:00 to 07:00, instance time zone): heavy analyzers (coverage, bundle size, assets, Renovate) run only then.
+- **nightWindow** (default 01:00 to 07:00, instance time zone): heavy analyzers run only then.
 - **headPollMinutes** (default 30): how often the default-branch head of each repository is read, one cheap request each; push webhooks report moves at once.`,
   default: sweepSchema.parse({}),
   schema: sweepSchema,
@@ -363,7 +363,6 @@ async function notApplicable(
   const request = { analyzer: analyzer.kind, ...target }
   const blocked = await automaticJobBlocker(deps.config, deps.store, analyzer, request)
   if (blocked?.blocker === 'off') return offText(blocked)
-  if (blocked?.blocker === 'no-tests') return 'the repository has no tests by design'
   if (blocked?.blocker === 'frozen')
     return 'the repository is read-only for Holtkeeper (repo.freeze) and the analyzer would change it'
   if (blocked?.blocker === 'options')

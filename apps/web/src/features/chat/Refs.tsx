@@ -1,6 +1,6 @@
 import type { ChatMessageRef } from '@holtkeeper/api'
 import { Link } from '@tanstack/react-router'
-import { BookOpen, FolderGit2, GitMerge, ListChecks, Play, type LucideIcon } from 'lucide-react'
+import { BookOpen, FolderGit2, GitMerge, Play, type LucideIcon } from 'lucide-react'
 
 import { citationOf, refKey, refLabel } from '../../lib/chat.ts'
 import { parseRepoKey, repoSplat } from '../../lib/repo.ts'
@@ -8,7 +8,6 @@ import { parseRepoKey, repoSplat } from '../../lib/repo.ts'
 const icons: Record<ChatMessageRef['kind'], LucideIcon> = {
   repo: FolderGit2,
   note: BookOpen,
-  task: ListChecks,
   job: Play,
   mr: GitMerge,
 }
@@ -16,7 +15,7 @@ const icons: Record<ChatMessageRef['kind'], LucideIcon> = {
 const chipClass =
   'mono inline-flex h-5 max-w-full items-center gap-1 rounded-[5px] border border-line bg-raise px-1.5 text-[11px] text-muted no-underline transition-colors hover:text-foreground'
 
-/** One stored ref as a chip that opens what it names: a repository, note, task, run or merge request. */
+/** One stored ref as a chip that opens what it names: a repository, note, run or merge request. */
 function RefChip({ value: ref }: { value: ChatMessageRef }) {
   const Icon = icons[ref.kind]
   const body = (
@@ -39,12 +38,6 @@ function RefChip({ value: ref }: { value: ChatMessageRef }) {
       </Link>
     )
   }
-  if (ref.kind === 'task')
-    return (
-      <Link to="/ops/tasks" search={{ group: ref.id }} className={chipClass}>
-        {body}
-      </Link>
-    )
   if (ref.kind === 'job')
     return (
       <Link to="/ops/runs/$jobId" params={{ jobId: ref.id }} className={chipClass}>

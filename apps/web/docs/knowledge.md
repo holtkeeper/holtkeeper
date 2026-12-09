@@ -10,7 +10,7 @@ Part of the web app's docs ([README](README.md)).
 - `learning`: the learning open in its sheet (Learnings tab).
 - `prompt`: the effective prompt panel is open (Rules tab); a `forge:path` value picks its repository.
 
-The header's ghost **Configure** opens the Knowledge settings sheet (`useConfigure` over `pageSettingKeys.knowledge`: `analyzers.rule-miner`, `commits.conventions`, `assets.policy`, `analyzers.testids`). The learning lifecycle settings (`learnings.approvalDelayDays`, `learnings.expiryDays`) live in Settings › Policies.
+The header's ghost **Configure** opens the Knowledge settings sheet (`useConfigure` over `pageSettingKeys.knowledge`: `analyzers.rule-miner`, `commits.conventions`). The learning lifecycle settings (`learnings.approvalDelayDays`, `learnings.expiryDays`) live in Settings › Policies.
 
 ## Rules
 
@@ -18,7 +18,7 @@ The header's ghost **Configure** opens the Knowledge settings sheet (`useConfigu
 
 `RuleSheet` (`?rule=`, J/K step through the list) shows the Markdown body and where it applies (scope, files, agents, description, Always apply, the `rule:<id>` citation, who wrote and edited it), and a **History** tab (`GET /api/rules/:id`, `ruleVersions`) with **Restore** on earlier versions (a `PUT` of that version's content against the current version, `restoreRuleInput`). The ⋯ menu has **Edit** and **Delete** (confirmed) when the rule's `canEdit` is set.
 
-`RuleEditor` edits title, Markdown body (`MarkdownEditor` with Write/Preview), scope (`ScopeEditor`: everything, teams, repository patterns), file globs, agents (Review, Agent task, Chat, Release notes; none means all), description and **Always apply** (only with a description). `ruleDraftProblems` blocks saving without a title, a body or a scope. A save of an edit sends the version the editor started from (`ruleInputOf(draft, version)`); a 409 (`isVersionConflict`) shows a notice with **Reload**, which refetches the rule and reopens the editor on it, dropping the edits.
+`RuleEditor` edits title, Markdown body (`MarkdownEditor` with Write/Preview), scope (`ScopeEditor`: everything, teams, repository patterns), file globs, agents (Review, Chat, Release notes; none means all), description and **Always apply** (only with a description). `ruleDraftProblems` blocks saving without a title, a body or a scope. A save of an edit sends the version the editor started from (`ruleInputOf(draft, version)`); a 409 (`isVersionConflict`) shows a notice with **Reload**, which refetches the rule and reopens the editor on it, dropping the edits.
 
 ## Effective prompt
 

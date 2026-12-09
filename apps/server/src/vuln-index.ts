@@ -2,13 +2,11 @@ import { recordMetrics } from '@holtkeeper/analyzer'
 import { auditAnalysis, auditAnalyzer } from '@holtkeeper/analyzers'
 import { definedPackages, depgraphDataSchema } from '@holtkeeper/depgraph'
 import type { RepoRef } from '@holtkeeper/forge'
-import { dailyLimitsOf, enqueueUnique } from '@holtkeeper/jobs'
 import type { AnalysisHead, KvStore } from '@holtkeeper/store'
 import { auditReportSchema } from '@holtkeeper/vuln'
 import {
   type Inventory,
   type VulnRecordCache,
-  fixableKeys,
   indexAuditReport,
   inventoryOf,
   kvRecordCache,
@@ -19,7 +17,7 @@ import { type OsvClient, osvClient } from '@holtkeeper/vuln-osv'
 import { z } from 'zod'
 
 import { type ServerDeps, repoKey } from './context.ts'
-import { automaticJobReady, scopedAnalyzerOptions } from './jobs.ts'
+import { scopedAnalyzerOptions } from './jobs.ts'
 import type { LeaderDuty } from './leader.ts'
 import { analyzerOffFor } from './repo-analyzers.ts'
 
@@ -41,8 +39,6 @@ const repoStateSchema = z.object({
   depgraph: z.string(),
   /** Packages the repository defines, as `<ecosystem>:<name>`; internal to the fleet. Stored as jsonb, so no NUL bytes. */
   defines: z.array(z.string()).default([]),
-  /** `fixableKeys` of the last match; fix runs are queued for keys not in here. */
-  fixable: z.array(z.string()).default([]),
 })
 
 const stateSchema = z.object({
@@ -75,8 +71,6 @@ export interface VulnIndexSummary {
   packages: number
   /** Audit records written. */
   written: number
-  /** Fix runs queued. */
-  queued: number
   /** Repositories left without a record, with the reason. */
   skipped: { repo: string; reason: string }[]
 }
@@ -130,8 +124,7 @@ async function loadRepo(deps: VulnIndexDeps, head: AnalysisHead): Promise<Loaded
  * repositories whose newest graph changed since the last run. For each matched repository it
  * applies the repository's `audit.allowlist` and traits and stores an `audit` record (and an audit
  * run) when the state differs from the newest audit record, or that record is a day old (only the
- * record then). Where `audit.fix` is on and the match shows something fixable that the last match
- * did not, it queues an `audit` job with trigger `vuln-index`.
+ * record then). It never queues jobs or changes a repository.
  *
  * Repositories whose graph failed to load, has no lockfile the index reads or whose `audit` is
  * turned off get no record. Packages any repository defines are never matched. When OSV fails the
@@ -160,7 +153,6 @@ export async function runVulnIndex(
     repos: 0,
     packages: 0,
     written: 0,
-    queued: 0,
     skipped: [],
   }
   if (due.length === 0) return summary
@@ -195,19 +187,13 @@ export async function runVulnIndex(
   })
   summary.packages = matched.queried
 
-  const auditJobs = deps.analyzers?.find((analyzer) => analyzer.kind === auditAnalyzer.kind)
   const repos: Record<string, RepoState> = Object.fromEntries(
     Object.entries(state.repos).filter(([key]) => live.has(key)),
   )
   for (const each of loaded) {
-    const previous = repos[each.key]
     const keep = (reason: string): void => {
       summary.skipped.push({ repo: each.key, reason })
-      repos[each.key] = {
-        depgraph: each.head.id,
-        defines: each.defines,
-        fixable: previous?.fixable ?? [],
-      }
+      repos[each.key] = { depgraph: each.head.id, defines: each.defines }
     }
     if (each.unreadable || !each.inventory) {
       keep(each.unreadable ?? 'no dependency graph')
@@ -275,27 +261,7 @@ export async function runVulnIndex(
       summary.written += 1
     }
 
-    const fixable = fixableKeys(report)
-    const known = new Set(previous?.fixable ?? [])
-    const fresh = fixable.filter((key) => !known.has(key))
-    if (auditJobs && auditOptions.data.fix && fresh.length) {
-      const advisories = [...new Set(fresh.map((key) => key.split('|')[0]))]
-      const request = {
-        analyzer: auditJobs.kind,
-        repo: each.repo,
-        trigger: 'vuln-index' as const,
-        reason: `fixable advisories: ${advisories.slice(0, 5).join(', ')}${advisories.length > 5 ? ` and ${advisories.length - 5} more` : ''}`,
-      }
-      // oxlint-disable-next-line no-await-in-loop
-      if (await automaticJobReady(config, store, auditJobs, request)) {
-        // oxlint-disable-next-line no-await-in-loop
-        const { enqueued } = await enqueueUnique(store.jobs, [request], now.toISOString(), {
-          dailyLimits: dailyLimitsOf(deps.analyzers ?? []),
-        })
-        summary.queued += enqueued.length
-      }
-    }
-    repos[each.key] = { depgraph: each.head.id, defines: each.defines, fixable }
+    repos[each.key] = { depgraph: each.head.id, defines: each.defines }
   }
 
   await kv.set(STATE_KEY, {
@@ -305,7 +271,7 @@ export async function runVulnIndex(
   log(
     `vuln index: ${full ? 'full' : 'changed'} run matched ${summary.repos} repositor${summary.repos === 1 ? 'y' : 'ies'} ` +
       `(${summary.packages} package versions, ${matched.fetched} advisories fetched), ` +
-      `${summary.written} record(s) written, ${summary.queued} fix run(s) queued` +
+      `${summary.written} record(s) written` +
       (summary.skipped.length ? `, ${summary.skipped.length} skipped` : ''),
   )
   return summary

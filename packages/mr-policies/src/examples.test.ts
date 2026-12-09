@@ -33,17 +33,14 @@ describe('documented examples', () => {
     expect(calls.map((c) => c.method)).toEqual(['listPipelines', 'submitReview'])
   })
 
-  test('renovate patch updates are approved and merged', async () => {
+  test('renovate patch updates are approved', async () => {
     const event = mrEvent({ mr: { author: 'renovate-bot', labels: ['patch'], headSha: 'sha1' } })
     const { forge } = fakeForge({
       pipelines: [pipeline('success')],
       files: [diffFile('package.json')],
     })
     const result = await evaluatePolicies({ policies, event, forge, memory: createMemory() })
-    expect(result.outcomes.map((o) => [o.action, o.status])).toEqual([
-      ['approve', 'done'],
-      ['merge', 'done'],
-    ])
+    expect(result.outcomes.map((o) => [o.action, o.status])).toEqual([['approve', 'done']])
     expect(result.skipAnalyzers).toEqual(['review'])
   })
 

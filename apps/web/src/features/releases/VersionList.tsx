@@ -5,12 +5,7 @@ import { useState } from 'react'
 import { useReleaseTimeline } from '../../api/queries.ts'
 import { neighbours } from '../../lib/flow.ts'
 import { formatDate, shortSha } from '../../lib/format.ts'
-import {
-  changesText,
-  filterVersions,
-  versionDeployCell,
-  versionEnvironments,
-} from '../../lib/release-timeline.ts'
+import { changesText, filterVersions, versionDeployCell } from '../../lib/release-timeline.ts'
 import {
   Button,
   Count,
@@ -38,7 +33,7 @@ const bumpOptions = [
 
 /**
  * Past versions, newest first, a page at a time: a table with the bump, the changes, one column
- * per environment with where the version stands there, the release date and commit. `query`
+ * per environment saying whether the version runs there now, the release date and commit. `query`
  * (the page's search field) and the Bump and Environment filters narrow the loaded versions. A
  * row opens the version sheet; J and K step through the shown rows.
  */
@@ -57,11 +52,9 @@ export function VersionList({
   const [deployedTo, setDeployedTo] = useState<string[]>([])
   const loaded = timeline.data?.pages.flatMap((page) => page.versions) ?? []
   const total = timeline.data?.pages[0]?.total ?? 0
-  const environments = versionEnvironments(
-    view.settings.deploy.environments.map((env) => env.name),
-    loaded,
-  )
-  const versions = filterVersions(loaded, { query, bumps, environments: deployedTo })
+  const live = view.row.environments
+  const environments = live.map((env) => env.name)
+  const versions = filterVersions(loaded, { query, bumps, environments: deployedTo }, live)
   const filtered = versions.length !== loaded.length
   const step = neighbours(
     versions.map((version) => version.tag),
@@ -84,7 +77,7 @@ export function VersionList({
         />
         {environments.length ? (
           <FilterButton
-            label="Deployed to"
+            label="Live on"
             all="Any"
             options={environments.map((name) => ({ id: name, label: name }))}
             value={deployedTo}
@@ -139,7 +132,10 @@ export function VersionList({
                   </Td>
                   <Td className="whitespace-nowrap text-xs text-muted">{changesText(version)}</Td>
                   {environments.map((name) => {
-                    const cell = versionDeployCell(version, name)
+                    const cell = versionDeployCell(
+                      version,
+                      live.find((env) => env.name === name),
+                    )
                     return (
                       <Td key={name} className="whitespace-nowrap text-xs">
                         <span className="inline-flex items-center gap-1.5">

@@ -1,13 +1,7 @@
 import type { CommitRecord, GitForge, Pipeline, RepoRef } from '@holtkeeper/forge'
 
-import { type ReleaseSettings, acceptanceLabel } from './settings.ts'
-import type {
-  Acceptance,
-  PipelineState,
-  ReleaseCommit,
-  ReleaseFacts,
-  ReleaseStage,
-} from './types.ts'
+import type { ReleaseSettings } from './settings.ts'
+import type { PipelineState, ReleaseCommit, ReleaseFacts, ReleaseStage } from './types.ts'
 import { latestVersion, versionTags } from './version.ts'
 
 /** Commits read per range; the board counts at most this many. */
@@ -46,23 +40,18 @@ export interface CollectFactsOptions {
   forge: GitForge
   repo: RepoRef
   settings: ReleaseSettings
-  /** The acceptance recorded by Holtkeeper, if any; labels and merges are read from the forge. */
-  recorded?: Acceptance
 }
 
 /**
  * Reads what the release flow needs from the forge: branch heads, version tags (more pages while
  * none of the newest is a version), commits waiting
  * on the source and target branches (at most `commitCap` each), the open and the last merged
- * release merge request, latest pipelines and blocking merge requests. Acceptance comes from
- * `recorded` (a person), else from `acceptanceLabel` on the merged merge request or the merge
- * itself, as the settings' `acceptance` says.
+ * release merge request and latest pipelines.
  */
 export async function collectFacts({
   forge,
   repo,
   settings,
-  recorded,
 }: CollectFactsOptions): Promise<ReleaseFacts> {
   if (!forge.listCommits) throw new UnsupportedForgeError('list commits')
   const listCommits = forge.listCommits.bind(forge)
@@ -116,7 +105,7 @@ export async function collectFacts({
     }
   }
 
-  const [unreleased, ahead, request, mergedList, targetPipeline, sourcePipeline, open] =
+  const [unreleased, ahead, request, mergedList, targetPipeline, sourcePipeline] =
     await Promise.all([
       latest?.sha === targetHead.sha
         ? { commits: [], capped: false }
@@ -138,9 +127,6 @@ export async function collectFacts({
         : [],
       latestPipeline(targetName),
       sourceHead ? latestPipeline(sourceName) : undefined,
-      settings.gates.blockingLabels.length && forge.listMergeRequests
-        ? forge.listMergeRequests(repo.path, { state: 'open', limit: 100 })
-        : [],
     ])
 
   const releasedAt = latest?.date ? Date.parse(latest.date) : undefined
@@ -169,28 +155,6 @@ export async function collectFacts({
     : undefined
 
   const target = { name: targetName, sha: targetHead.sha, date: targetHead.authoredAt }
-  const mode = settings.acceptance
-  const acceptance: Acceptance | undefined = recorded
-    ? recorded
-    : merged && mode === 'label' && merged.labels.includes(acceptanceLabel)
-      ? {
-          sha: target.sha,
-          by: merged.author,
-          at: merged.mergedAt ?? '',
-          via: 'label',
-          channel: 'forge',
-        }
-      : merged && mode === 'merge'
-        ? {
-            sha: target.sha,
-            by: merged.author,
-            at: merged.mergedAt ?? '',
-            via: 'merge',
-            channel: 'forge',
-          }
-        : undefined
-
-  const blocking = settings.gates.blockingLabels
   return {
     repo,
     webUrl: repository.webUrl,
@@ -211,10 +175,6 @@ export async function collectFacts({
       ...(sourcePipeline ? { source: sourcePipeline } : {}),
       ...(targetPipeline ? { target: targetPipeline } : {}),
     },
-    ...(acceptance ? { acceptance } : {}),
-    blockers: open
-      .filter((mr) => mr.labels.some((label) => blocking.includes(label)))
-      .map((mr) => ({ id: mr.id, title: mr.title, webUrl: mr.webUrl, labels: mr.labels })),
   }
 }
 

@@ -16,7 +16,7 @@ The rules every agent run follows on a repository, and the rules Holtkeeper lear
 
 - **Rules** (`Rule` in [@holtkeeper/store](../../store/docs/README.md)): written in the panel for every repository, teams (a team is its set of repositories) or repository patterns. `files` globs make a rule apply only when the task touches a matching file, `agents` limits it to reviews, tasks, chat or release notes, and a rule with only a `description` is offered instead of injected (`ruleActivation`).
 - **Learnings** (`Learning`): one-sentence rules learned from replies to review comments, mined from merged merge requests, proposed by agents, or written by a person.
-- **Policies** (`policiesFor`): settings rendered as plain facts — no tests by design, test ids and the asset policy (reviews and tasks), commit conventions (release notes, tasks, chat).
+- **Policies** (`policiesFor`): settings rendered as plain facts — no tests by design (reviews and tasks), commit conventions (release notes, tasks, chat).
 
 ## Learning lifecycle
 

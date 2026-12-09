@@ -71,8 +71,6 @@ export interface ReviewPromptInput {
   instructions?: string
   /** REVIEW.md path rules that match files in scope, with those files. */
   pathInstructions?: readonly { glob: string; text: string; files: readonly string[] }[]
-  /** Deterministic findings to turn into comments with suggestions, in the project's style. */
-  requests?: readonly { path: string; line: number; text: string; category: string }[]
   threads: readonly OpenThread[]
   /** Our resolved threads: fixed, withdrawn or left to the author; the agent must not raise them again. */
   settled?: readonly OpenThread[]
@@ -104,10 +102,7 @@ export interface ReviewPromptInput {
     scenarios?: readonly ReviewScenario[]
   }
   language?: string
-  /**
-   * `false` for a repository with no tests by design: the prompt does not ask about tests, and the
-   * `tests` category stays only for `requests` of that category.
-   */
+  /** `false` for a repository with no tests by design: the prompt does not ask about tests. */
   tests?: false
   /** The modern Go guidelines section (`goGuidelinesSection`), placed before the diff. */
   goGuidelines?: string
@@ -158,9 +153,7 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
       : 'Write titles, bodies, the summary and the walkthrough in the language of the merge request description (English when it has none).'
   } ${KEEP_ENGLISH}`
   const tests = input.tests !== false
-  const requestedTests = !tests && (input.requests ?? []).some((r) => r.category === 'tests')
-  const listed =
-    tests || requestedTests ? categories : categories.filter((name) => name !== 'tests')
+  const listed = tests ? categories : categories.filter((name) => name !== 'tests')
   const parts = [
     `You review merge request !${input.mergeRequest.id} of ${input.repo}. The checkout is at the merge request head; use the read and search tools to look at surrounding code${tests ? ', callers and tests' : ' and callers'} instead of guessing.`,
     `Dependencies are usually not installed (node_modules or the module cache may be missing). Check how the change uses a dependency with the package tools you have before saying it cannot be checked: the organization’s own packages and third-party libraries answer through the same tools (find_packages by export name, then package_api with \`symbol\` or \`query\`; versions default to what this repository uses, from ${dependencySources(input)}); package_docs has the docs of third-party libraries and package_source reads the code of both, so read the implementation when the behavior matters, not only the declaration. Packages defined in this checkout: read their source here; the package tools show indexed versions, not this merge request.`,
@@ -170,7 +163,7 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
       '- `line` (and `startLine` for a range) are new-side line numbers exactly as listed in the diff. Comment only on lines marked `+`; lines marked `~` were reviewed before.',
       '- A `suggestion.replacement` replaces exactly the full lines `startLine..line` (or just `line`): include their complete new text with indentation, and nothing from the lines around them. Suggest only when you are sure the replacement is correct.',
       `- At most ${input.maxComments} comments; when there are more, keep the most severe.`,
-      `- Categories: ${listed.join(', ')}.${requestedTests ? ' Use `tests` only for the lines the checks flagged with it.' : ''}`,
+      `- Categories: ${listed.join(', ')}.`,
       '- Do not repeat open threads listed in the prompt, and do not raise again the resolved threads listed there: they were fixed, withdrawn after discussion or left to the author.',
       '- `summary`: what the change does and the problems you report in this answer. Do not restate open or resolved threads in it; the review counts earlier threads itself.',
       '- Ground findings in code you read. A claim about code outside the diff (a caller, a guard that does or does not exist, another method relying on a value, a test that is missing) should come from reading that code with the tools: list what you read in `evidence` (path, line, what it shows).',
@@ -267,9 +260,6 @@ export function reviewPrompt(input: ReviewPromptInput): string {
     const files = rule.files.slice(0, 5).join(', ') + (rule.files.length > 5 ? ', ...' : '')
     return `- \`${rule.glob}\` (${files}): ${rule.text}`
   })
-  const requests = (input.requests ?? []).map(
-    (r) => `- ${r.path}:${r.line} (${r.category}): ${r.text.replace(/\s+/g, ' ').slice(0, 400)}`,
-  )
   const threads = input.threads.map(threadLine)
   const settled = (input.settled ?? []).map(threadLine)
   return [
@@ -281,9 +271,6 @@ export function reviewPrompt(input: ReviewPromptInput): string {
       : '',
     pathRules.length
       ? `Rules for paths in this diff (from REVIEW.md), apply them to the matching files:\n${pathRules.join('\n')}`
-      : '',
-    requests.length
-      ? `Checks flagged these lines. Comment on each one that is right, with that category, severity \`minor\` and a \`suggestion\` that fixes it in the style the note describes (for a missing test attribute: add the project's attribute with a short value unique within the component, named like the examples). Skip the ones that are wrong; they count toward the comment limit:\n${requests.join('\n')}`
       : '',
     input.part
       ? `The diff is split for review; this is part ${input.part.index} of ${input.part.count}. Comment only on lines of the diff below, and read the other files of the merge request when the change depends on them. You are the only reviewer of these lines: before you answer, read with the tools the code each changed function relies on and its callers, and check the cases the change has to handle; an answer after a read or two misses problems. Every file in scope:\n${input.part.files.map((path) => `- ${path}`).join('\n')}`
@@ -567,7 +554,7 @@ export function splitReviewFiles(
 
 /**
  * The prompt input of one part: its files (in reverse order for a second pass, so it reads them
- * differently), and the requests, threads and path rules on them.
+ * differently), and the threads and path rules on them.
  */
 function partInput(
   input: ReviewPromptInput,
@@ -581,8 +568,7 @@ function partInput(
     const matching = rule.files.filter((path) => paths.has(path))
     return matching.length ? [{ ...rule, files: matching }] : []
   })
-  const requests = (input.requests ?? []).filter((request) => paths.has(request.path))
-  const { pathInstructions: _rules, requests: _requests, ...rest } = input
+  const { pathInstructions: _rules, ...rest } = input
   return {
     ...rest,
     files: second ? files.toReversed() : files,
@@ -591,7 +577,6 @@ function partInput(
       settled: input.settled.filter((thread) => paths.has(thread.path)),
     }),
     ...(pathInstructions.length ? { pathInstructions } : {}),
-    ...(requests.length ? { requests } : {}),
     part: { index, count, files: input.files.map((file) => file.path) },
   }
 }
@@ -643,7 +628,6 @@ export function reviewPromptVersion(): string {
       guide: 'Rules',
       instructions: 'Instructions',
       pathInstructions: [{ glob: 'src/**', text: 'Rule', files: ['src/a.ts'] }],
-      requests: [{ path: 'src/a.ts', line: 1, text: 'Request', category: 'tests' }],
       threads: [
         {
           discussionId: 'd',
@@ -676,7 +660,6 @@ export function reviewPromptVersion(): string {
       reviewSystemPrompt(sampleInput('src/a.ts', { tests: false })),
       reviewSystemPrompt(sampleInput('main.go')),
       reviewSystemPrompt(sampleInput('main.go', { tests: false, language: 'English' })),
-      reviewSystemPrompt(sampleInput('main.go', { requests: everything.requests ?? [] })),
       reviewContext(everything),
       reviewPrompt(everything),
       scenarioPrompt(everything),
@@ -1251,59 +1234,6 @@ export async function recheckThreads(options: {
     options.usage,
   )
   return new Map((result.output?.threads ?? []).map((verdict) => [verdict.id, verdict]))
-}
-
-const localizedSchema = z.object({
-  items: z.array(z.object({ id: z.number().int(), title: z.string(), body: z.string() })),
-})
-
-/**
- * `candidates` with titles and bodies translated into `language` by one `fast` call without
- * tools; code, numbers and technical terms stay as they are. Returns the input unchanged for
- * English, for an empty list, and when the call fails or answers something unusable.
- */
-export async function localizeFindings(options: {
-  agent: Agent
-  dir: string
-  language: string
-  candidates: readonly Candidate[]
-  usage: ReviewUsage
-  signal?: AbortSignal
-}): Promise<Candidate[]> {
-  const { candidates, language } = options
-  if (candidates.length === 0 || /^en(glish)?\b/i.test(language.trim())) return [...candidates]
-  try {
-    const result = await runTracked(
-      options.agent,
-      {
-        dir: options.dir,
-        system: [
-          `Translate code review findings into ${language}. Translate only the prose of each title and body; keep Markdown, code spans, file paths, numbers, units and arrows exactly as they are.`,
-          KEEP_ENGLISH,
-          'Answer with every item, keeping its id.',
-        ].join('\n'),
-        prompt: JSON.stringify({
-          items: candidates.map((c, id) => ({ id, title: c.title, body: c.body })),
-        }),
-        capabilities: [],
-        output: localizedSchema,
-        taskKind: 'triage',
-        tier: 'fast',
-        maxTurns: 1,
-        ...(options.signal ? { signal: options.signal } : {}),
-      },
-      options.usage,
-    )
-    const byId = new Map((result.output?.items ?? []).map((item) => [item.id, item]))
-    return candidates.map((candidate, id) => {
-      const item = byId.get(id)
-      return item?.title.trim() && item.body.trim()
-        ? { ...candidate, title: item.title.trim(), body: item.body.trim() }
-        : candidate
-    })
-  } catch {
-    return [...candidates]
-  }
 }
 
 const revisedSummarySchema = z.object({ summary: z.string() })

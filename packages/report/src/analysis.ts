@@ -19,7 +19,7 @@ export interface MetricsContext<Metrics> {
 }
 
 /**
- * One kind of analysis (changelog, bundle sizes, dependency graph, ...). Analyzers produce `Data`;
+ * One kind of analysis (changelog, licenses, dependency graph, ...). Analyzers produce `Data`;
  * the kind validates it on ingest and turns it into reports. Adding a kind touches nothing else:
  * register it with the server and every client can show it.
  */

@@ -209,16 +209,12 @@ describe('detectFlow settings and provenance', () => {
     expect(detected.settings).toEqual({
       flow: { mode: 'merge-request', source: 'develop' },
       version: { scheme: 'semver', tagFormat: 'v{version}' },
-      mergeRequest: { labels: ['release'] },
-      acceptance: 'label',
-      changelogFile: true,
       deploy: {
         environments: [
-          { name: 'staging', job: 'deploy-staging', confirm: true },
-          { name: 'production', job: 'deploy:production', after: 'staging', confirm: true },
+          { name: 'staging', job: 'deploy-staging' },
+          { name: 'production', job: 'deploy:production' },
         ],
       },
-      gates: { pipeline: true },
     })
     const release: DetectionSource = {
       kind: 'merge-request',
@@ -237,26 +233,12 @@ describe('detectFlow settings and provenance', () => {
       'flow.source': release,
       'version.scheme': tag,
       'version.tagFormat': tag,
-      'mergeRequest.labels': {
-        kind: 'label',
-        value: 'release',
-        where: '!31',
-        at: '2026-10-20T09:00:00Z',
-      },
-      acceptance: {
-        kind: 'label',
-        value: 'release-accepted',
-        where: '!31',
-        at: '2026-10-20T09:00:00Z',
-      },
-      changelogFile: { kind: 'file', value: 'CHANGELOG.md', where: 'main' },
       'deploy.environments': {
         kind: 'pipeline-job',
         value: 'deploy-staging, deploy:production',
         where: 'v1.2.0',
         at: '2026-10-20T11:00:00Z',
       },
-      'gates.pipeline': { kind: 'branch', value: 'main', where: 'branches' },
     })
     expect(detected.reasons[0]).toBe('2 merge request(s) from develop into main')
     expect(detected.reasons).toContain('67% of 3 commits on main follow Conventional Commits')
@@ -435,7 +417,7 @@ describe('detectRepositoryFlow', () => {
     )
     expect(refs).toEqual(['v2.0.0'])
     expect(detected.settings['deploy']).toEqual({
-      environments: [{ name: 'prod', job: 'deploy-prod', confirm: false }],
+      environments: [{ name: 'prod', job: 'deploy-prod' }],
     })
   })
 })

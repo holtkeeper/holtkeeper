@@ -74,9 +74,6 @@ const checkSchema = z
     message: 'pass message, branch or both',
   })
 
-/** Keys the resolver leaves out although they are defined: release webhooks are instance-wide only. */
-const hiddenFromResolver: ReadonlySet<string> = new Set(['releases.notify'])
-
 /**
  * Settings per scope: AI provider and budget, access, integrations, analyzer options, ... Entries
  * and definitions of retired keys are never listed and refuse new values. `PUT /settings` writes
@@ -105,9 +102,7 @@ export function settingRoutes(deps: ServerDeps) {
       ...(unknownKeys.length ? { unknownKeys } : {}),
     }
   }
-  const resolvable = live.filter(
-    (definition) => !definition.secret && !hiddenFromResolver.has(definition.key),
-  )
+  const resolvable = live.filter((definition) => !definition.secret)
   const definitionViews: SettingDefinitionView[] = live.map((definition) => ({
     key: definition.key,
     label: definition.label,

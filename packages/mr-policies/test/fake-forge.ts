@@ -1,7 +1,6 @@
 import type {
   DiffFile,
   GitForge,
-  MergeOptions,
   MergeRequest,
   Pipeline,
   ReviewSubmission,
@@ -17,7 +16,6 @@ interface FakeForgeOptions {
   /** Leave out optional review methods. */
   minimal?: boolean
   reviewers?: boolean
-  failMerge?: boolean
 }
 
 interface ForgeCall {
@@ -43,10 +41,6 @@ export function fakeForge(options: FakeForgeOptions = {}) {
     async updateMergeRequest(repo: string, id: number, input: UpdateMergeRequestInput) {
       record('updateMergeRequest', repo, id, input)
       return {}
-    },
-    async mergeMergeRequest(repo: string, id: number, merge?: MergeOptions) {
-      record('mergeMergeRequest', repo, id, merge)
-      if (options.failMerge) throw new Error('merge conflict')
     },
     async commentOnMergeRequest(repo: string, id: number, body: string) {
       record('commentOnMergeRequest', repo, id, body)

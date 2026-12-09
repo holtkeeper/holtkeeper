@@ -26,12 +26,12 @@ test('the resolver ignores entries of retired keys, even with values no schema a
   const entries = [
     entry('old-model', 'llm.model', { anything: ['goes'] }),
     entry('old-analyzer', 'analyzers.fleet', 42),
-    entry('live', 'audit.upgrade', 'minor'),
+    entry('live', 'learnings.expiryDays', 60),
   ]
   expect(resolveSetting(entries, 'llm.model', repo)).toBeUndefined()
   expect(resolveGlobalSetting(entries, 'analyzers.fleet')).toBeUndefined()
-  expect([...resolveSettings(entries, repo).keys()]).toEqual(['audit.upgrade'])
-  expect([...settingCascades(entries, repo).keys()]).toEqual(['audit.upgrade'])
+  expect([...resolveSettings(entries, repo).keys()]).toEqual(['learnings.expiryDays'])
+  expect([...settingCascades(entries, repo).keys()]).toEqual(['learnings.expiryDays'])
 })
 
 test('no built-in setting is retired', () => {

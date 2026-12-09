@@ -13,22 +13,10 @@ import type {
   QaSummaryView,
   QaTaskList,
   QaTaskView,
-  AssetsOverview,
-  AssetsQuery,
   BranchesOverview,
-  BundlesOverview,
-  CiFleetJobSort,
-  CiFleetJobsView,
-  CiJobsView,
   ReviewDetail,
   ReviewList,
   ReviewQuery,
-  AgentTaskGroupDetail,
-  AgentTaskGroupInput,
-  AgentTaskGroupList,
-  AgentTaskGroupView,
-  TaskApprovalCount,
-  WriteTasksStatus,
   AgentTranscriptView,
   LearningList,
   LearningStatus,
@@ -105,18 +93,10 @@ import type {
   JobTargetList,
   JobWhy,
   LinkAccountInput,
-  MediaApplyInput,
-  MediaApplyResult,
-  MediaVariantsInput,
-  MediaVariantsResult,
   RepoOverview,
-  ReleaseAcceptInput,
   ReleaseOverview,
-  ReleaseDeployInput,
   ReleaseDetectView,
-  ReleaseEditsInput,
   ReleaseRepoView,
-  ReleaseStepInput,
   ReleaseTimelineView,
   ReleaseVersionDetailView,
   ReleaseCompareApi,
@@ -128,8 +108,6 @@ import type {
   ReleaseCompareSummaryInput,
   ReleaseCompareSummaryState,
   ReleaseCompareView,
-  ReleaseStepResult,
-  ReleaseSummaryInput,
   DeployState,
   RepoAvatarInfo,
   FreshnessOverview,
@@ -138,8 +116,6 @@ import type {
   StorageOverview,
   AiCatalogProviderList,
   AnalysisDetail,
-  BundleTargetReportView,
-  BundleTargetsView,
   AnalysisList,
   ApplyChangesInput,
   ApplyChangesResult,
@@ -157,21 +133,14 @@ import type {
   AllowlistRenewInput,
   InboxCount,
   InboxFeed,
-  ReleaseDismissInput,
   SnoozeInput,
   SnoozeList,
   PutConfigInput,
-  AuditFixesResponse,
   CreateCredentialInput,
   CredentialList,
   CredentialTestInput,
   CredentialTestResult,
   CredentialView,
-  CiOverview,
-  CiRepoView,
-  CoverageOverview,
-  RepoAssetsView,
-  RepoCoverageView,
   DependencyDetail,
   DependencySearchResult,
   DependencyTable,
@@ -215,7 +184,7 @@ import type {
 import type { McpTool } from '../lib/mcp.ts'
 import { repoKey } from '../lib/repo.ts'
 import type { ScopeFocus } from '../lib/scope.ts'
-import { mcpRequest, request, requestBlob, uploadFile, urlOf } from './client.ts'
+import { mcpRequest, request, uploadFile, urlOf } from './client.ts'
 
 const id = (value: string) => encodeURIComponent(value)
 
@@ -356,8 +325,6 @@ export const api = {
   snooze: (input: SnoozeInput) => request<SnoozeList>('POST', '/api/me/snoozes', { body: input }),
   unsnooze: (itemId: string) =>
     request<SnoozeList>('DELETE', '/api/me/snoozes', { query: { id: itemId } }),
-  dismissRelease: (input: ReleaseDismissInput) =>
-    request<{ ok: true }>('POST', '/api/releases/dismiss', { body: input }),
   renewAllowlist: (input: AllowlistRenewInput) =>
     request<SettingView>('POST', '/api/audits/allowlist/renew', { body: input }),
   repos: () => request<RepoList>('GET', '/api/repos'),
@@ -376,10 +343,6 @@ export const api = {
   listFleet: (forge: string) =>
     request<FleetListingView>('POST', `/api/repos/updates/fleet/${id(forge)}/list`),
 
-  auditFixes: (ids: readonly string[], repos: readonly string[]) =>
-    request<AuditFixesResponse>('GET', '/api/audits/fixes', {
-      query: { ids: ids.join(','), repos: repos.join(',') },
-    }),
   findings: (repo?: RepoRef) =>
     request<FindingsResponse>('GET', '/api/audits/findings', {
       query: { repo: repo ? repoKey(repo) : undefined },
@@ -405,16 +368,6 @@ export const api = {
     version?: string
     limit?: number
   }) => request<LibrarySearchResult>('GET', '/api/dependencies/docs', { query }),
-  ciOverview: () => request<CiOverview>('GET', '/api/ci'),
-  ciRepo: (repo: RepoRef) =>
-    request<CiRepoView>('GET', '/api/ci/repo', { query: { repo: repoKey(repo) } }),
-  ciJobs: (repo: RepoRef, limit?: number) =>
-    request<CiJobsView>('GET', '/api/ci/jobs', { query: { repo: repoKey(repo), limit } }),
-  ciFleetJobs: (sort: CiFleetJobSort, limit?: number) =>
-    request<CiFleetJobsView>('GET', '/api/ci/jobs/fleet', { query: { sort, limit } }),
-  coverageOverview: () => request<CoverageOverview>('GET', '/api/coverage'),
-  repoCoverage: (repo: RepoRef) =>
-    request<RepoCoverageView>('GET', '/api/coverage/repo', { query: { repo: repoKey(repo) } }),
 
   publicApiPackages: (q?: string) =>
     request<PublicApiPackageList>('GET', '/api/api-surface/packages', { query: { q } }),
@@ -468,21 +421,6 @@ export const api = {
     }),
   analysis: (analysisId: string, compare?: string) =>
     request<AnalysisDetail>('GET', `/api/analyses/${id(analysisId)}`, { query: { compare } }),
-
-  assets: (query: AssetsQuery) =>
-    request<AssetsOverview>('GET', '/api/assets', { query: toQuery(query) }),
-  repoAssets: (repo: RepoRef) =>
-    request<RepoAssetsView>('GET', '/api/assets/repo', { query: { repo: repoKey(repo) } }),
-  bundles: () => request<BundlesOverview>('GET', '/api/bundles'),
-  bundleTargets: (repo: RepoRef) =>
-    request<BundleTargetsView>('GET', '/api/bundles/targets', { query: { repo: repoKey(repo) } }),
-  bundleReport: (
-    repo: RepoRef,
-    query: { target: string; version?: string | undefined; analysis?: string | undefined },
-  ) =>
-    request<BundleTargetReportView>('GET', '/api/bundles/report', {
-      query: { repo: repoKey(repo), ...query },
-    }),
 
   applyChanges: (analysisId: string, input: ApplyChangesInput) =>
     request<ApplyChangesResult>('POST', `/api/analyses/${id(analysisId)}/changes`, { body: input }),
@@ -669,18 +607,6 @@ export const api = {
     request<ReleaseDetectView>('GET', '/api/releases/detect', { query: { repo: repoKey(repo) } }),
   releaseDeploy: (repo: RepoRef, tag: string) =>
     request<DeployState>('GET', '/api/releases/deploy', { query: { repo: repoKey(repo), tag } }),
-  saveReleaseEdits: (input: ReleaseEditsInput) =>
-    request<{ ok: true }>('PUT', '/api/releases/edits', { body: input }),
-  writeReleaseSummary: (input: ReleaseSummaryInput) =>
-    request<{ markdown: string }>('POST', '/api/releases/summary', { body: input }),
-  runReleaseStep: (step: 'propose' | 'version', input: ReleaseStepInput) =>
-    request<ReleaseStepResult>('POST', `/api/releases/${step}`, { body: input }),
-  acceptRelease: (input: ReleaseAcceptInput) =>
-    request<ReleaseStepResult>('POST', '/api/releases/accept', { body: input }),
-  withdrawRelease: (repo: RepoRef) =>
-    request<{ ok: true }>('DELETE', '/api/releases/accept', { query: { repo: repoKey(repo) } }),
-  startReleaseDeploy: (input: ReleaseDeployInput) =>
-    request<ReleaseStepResult>('POST', '/api/releases/deploy', { body: input }),
   repoAvatarUrl: (repo: RepoRef, version?: number) =>
     urlOf('/api/repos/avatar', { repo: repoKey(repo), v: version || undefined }),
   repoAvatarInfo: (repo: RepoRef) =>
@@ -773,31 +699,6 @@ export const api = {
   setSlackEmoji: (input: SlackEmojiInput) =>
     request<SlackSettingsView>('PUT', '/api/slack/emoji', { body: input }),
 
-  createTaskGroup: (input: AgentTaskGroupInput) =>
-    request<AgentTaskGroupView>('POST', '/api/task-groups', { body: input }),
-  approveTaskGroup: (groupId: string) =>
-    request<AgentTaskGroupView>('POST', `/api/task-groups/${id(groupId)}/approve`),
-  cancelTaskGroup: (groupId: string) =>
-    request<AgentTaskGroupView>('POST', `/api/task-groups/${id(groupId)}/cancel`),
-  rejectTaskGroup: (groupId: string) =>
-    request<AgentTaskGroupView>('POST', `/api/task-groups/${id(groupId)}/reject`),
-  retryTaskGroup: (groupId: string) =>
-    request<AgentTaskGroupView>('POST', `/api/task-groups/${id(groupId)}/retry`),
-  taskApprovalCount: () => request<TaskApprovalCount>('GET', '/api/task-groups/needs-approval'),
-  taskGroups: (query: { limit?: number; source?: string; repo?: string } = {}) =>
-    request<AgentTaskGroupList>('GET', '/api/task-groups', { query }),
-  taskGroup: (groupId: string) =>
-    request<AgentTaskGroupDetail>('GET', `/api/task-groups/${id(groupId)}`),
-  decideTaskRepo: (groupId: string, input: { repo: string; approve: boolean }) =>
-    request<AgentTaskGroupView>('POST', `/api/task-groups/${id(groupId)}/requests`, {
-      body: input,
-    }),
-  retryTask: (taskId: string) =>
-    request<AgentTaskGroupView>('POST', `/api/tasks/${id(taskId)}/retry`),
-  cancelTask: (taskId: string) =>
-    request<AgentTaskGroupView>('POST', `/api/tasks/${id(taskId)}/cancel`),
-  writeTasks: () => request<WriteTasksStatus>('GET', '/api/write-tasks'),
-
   chatThreads: (archived = false, q?: string) =>
     request<ChatThreadList>('GET', '/api/chat/threads', {
       query: { archived: archived ? 'true' : undefined, q: q?.trim() || undefined },
@@ -831,12 +732,6 @@ export const api = {
     request<AccountChallenge>('POST', `/api/accounts/${id(accountId)}/challenge`),
 
   artifactUrl: (artifactId: string) => urlOf(`/api/artifacts/${id(artifactId)}`),
-  mediaVariants: (input: MediaVariantsInput) =>
-    request<MediaVariantsResult>('POST', '/api/media/variants', { body: input }),
-  applyMedia: (input: MediaApplyInput & { mode: 'merge-request' }) =>
-    request<MediaApplyResult>('POST', '/api/media/apply', { body: input }),
-  mediaZip: (input: MediaApplyInput & { mode: 'zip' }) =>
-    requestBlob('POST', '/api/media/apply', { body: input }),
 
   passwordLogin: (password: string) =>
     request<void>('POST', '/auth/password/login', { body: { password } }),

@@ -8,7 +8,6 @@ import {
   type LucideIcon,
   ZapOff,
   RefreshCcw,
-  Rocket,
   Sparkles,
   Tag as TagIcon,
   Tags,
@@ -43,7 +42,6 @@ const eventIcons: Record<AutomationEvent, LucideIcon> = {
 const actionIcons: Record<ActionKind, LucideIcon> = {
   analyzer: FlaskConical,
   review: Sparkles,
-  release: Rocket,
   policy: GitMerge,
   analyzers: Layers,
 }

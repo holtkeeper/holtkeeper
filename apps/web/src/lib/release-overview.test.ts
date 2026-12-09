@@ -3,19 +3,16 @@ import { describe, expect, test } from 'bun:test'
 import type { EnvironmentSummary, ReleaseCard } from '@holtkeeper/api'
 
 import {
-  actionFirst,
+  byState,
   environmentColumns,
   environmentTag,
   environmentTicks,
   filterOverview,
-  nextStep,
   overviewCounts,
   overviewSortValue,
   overviewState,
   overviewStateText,
   overviewTag,
-  queueCounts,
-  queueRows,
   targetPipeline,
   withEnvironments,
 } from './release-overview.ts'
@@ -38,14 +35,10 @@ const card = (path: string, extra: Partial<ReleaseCard> = {}): ReleaseCard => ({
   unreleasedCapped: false,
   tickets: [],
   pipelines: {},
-  blockers: [],
-  acceptanceRequired: false,
   reasons: [],
   leftOut: 0,
   tasks: 0,
   environments: [],
-  needsAction: false,
-  can: { accept: false, run: false },
   ...extra,
 })
 
@@ -69,17 +62,10 @@ describe('overviewState', () => {
     expect(overviewStateText(row)).toBe('Deploy to staging failed')
   })
 
-  test('a version waits for acceptance only when the flow needs one and nobody accepted', () => {
-    const waiting = card('acme/widget-kit', { stage: 'awaiting-version', acceptanceRequired: true })
-    expect(overviewState(waiting)).toBe('acceptance')
-    const accepted = {
-      ...waiting,
-      acceptance: { sha: 'abc1234', by: 'u1', at: '2026-11-10T10:00:00Z', via: 'manual' as const },
-    }
-    expect(overviewState(accepted)).toBe('ready-to-tag')
-    expect(overviewState(card('acme/notify-svc', { stage: 'awaiting-version' }))).toBe(
-      'ready-to-tag',
-    )
+  test('merged changes wait for a version', () => {
+    const waiting = card('acme/widget-kit', { stage: 'awaiting-version' })
+    expect(overviewState(waiting)).toBe('awaiting-version')
+    expect(overviewTag(waiting)).toEqual({ label: 'Waiting for a version', tone: 'warning' })
   })
 
   test('pending steps come before deploys, deploys before the stage', () => {
@@ -96,19 +82,19 @@ describe('overviewState', () => {
 })
 
 describe('order', () => {
-  test('rows needing action first, then by state, then by path', () => {
+  test('by state, then by path', () => {
     const rows = [
       card('acme/zeta', { stage: 'released' }),
-      card('acme/beta', { stage: 'proposed', needsAction: true }),
-      card('acme/alpha', { stage: 'proposed', needsAction: true }),
-      card('acme/gamma', { stage: 'awaiting-version', needsAction: true }),
-      card('acme/delta', { stage: 'awaiting-version', needsAction: false }),
+      card('acme/beta', { stage: 'proposed' }),
+      card('acme/alpha', { stage: 'proposed' }),
+      card('acme/gamma', { stage: 'awaiting-version' }),
+      card('acme/delta', { stage: 'awaiting-version' }),
     ]
-    expect(actionFirst(rows).map((row) => row.repo.path)).toEqual([
+    expect(byState(rows).map((row) => row.repo.path)).toEqual([
+      'acme/delta',
       'acme/gamma',
       'acme/alpha',
       'acme/beta',
-      'acme/delta',
       'acme/zeta',
     ])
   })
@@ -147,112 +133,21 @@ test('filterOverview matches path and versions', () => {
 
 test('overviewCounts', () => {
   const rows = [
-    card('a/1', {
-      stage: 'awaiting-version',
-      acceptanceRequired: true,
-      needsAction: true,
-      unreleased: 14,
-    }),
-    card('a/2', { stage: 'proposed', needsAction: true, unreleased: 300, unreleasedCapped: true }),
+    card('a/1', { stage: 'awaiting-version', unreleased: 14 }),
+    card('a/2', { stage: 'proposed', unreleased: 300, unreleasedCapped: true }),
     card('a/3', { environments: [env('prod', { status: 'running' })] }),
-    card('a/4', { environments: [env('prod', { status: 'failed' })], needsAction: true }),
-    card('a/5', { error: 'Token expired', needsAction: true }),
+    card('a/4', { environments: [env('prod', { status: 'failed' })] }),
+    card('a/5', { error: 'Token expired' }),
   ]
   expect(overviewCounts(rows)).toEqual({
     repos: 5,
-    needsAction: 4,
-    acceptance: 1,
+    awaitingVersion: 1,
     proposed: 1,
     deploying: 1,
     deployFailed: 1,
     unread: 1,
     unreleased: 314,
     unreleasedCapped: true,
-  })
-})
-
-describe('queue', () => {
-  const rows = [
-    card('acme/widget-kit', {
-      stage: 'awaiting-version',
-      acceptanceRequired: true,
-      needsAction: true,
-    }),
-    card('acme/notify-svc', { stage: 'awaiting-version', needsAction: true }),
-    card('acme/storefront', { stage: 'proposed', needsAction: true }),
-    card('acme/http-client', { stage: 'proposed', needsAction: false }),
-    card('acme/admin-console'),
-  ]
-
-  test('keeps rows needing action, narrowed by state', () => {
-    expect(queueRows(rows).map((row) => row.repo.path)).toEqual([
-      'acme/widget-kit',
-      'acme/notify-svc',
-      'acme/storefront',
-    ])
-    expect(queueRows(rows, 'proposed').map((row) => row.repo.path)).toEqual(['acme/storefront'])
-  })
-
-  test('counts per filter', () => {
-    expect(queueCounts(rows)).toEqual({
-      action: 3,
-      acceptance: 1,
-      'ready-to-tag': 1,
-      proposed: 1,
-      'deploy-failed': 0,
-    })
-  })
-})
-
-describe('nextStep', () => {
-  test('a forge error leads to the credentials', () => {
-    expect(nextStep(card('a/b', { error: 'Token expired' }))).toEqual({
-      label: 'Check the forge',
-      to: 'integrations',
-      action: true,
-    })
-  })
-
-  test('Accept only when the caller may accept', () => {
-    const waiting = card('a/b', {
-      stage: 'awaiting-version',
-      acceptanceRequired: true,
-      next: '4.3.0',
-    })
-    expect(nextStep(waiting)).toEqual({ label: 'Review changes', to: 'timeline', action: false })
-    expect(nextStep({ ...waiting, can: { accept: true, run: true } })).toEqual({
-      label: 'Accept 4.3.0',
-      to: 'timeline',
-      action: true,
-    })
-  })
-
-  test('one step per state', () => {
-    const label = (extra: Partial<ReleaseCard>) => nextStep(card('a/b', extra)).label
-    expect(label({ environments: [env('staging', { status: 'failed' })] })).toBe('Retry staging')
-    expect(label({ stage: 'awaiting-version', next: '1.10.0' })).toBe('Create 1.10.0')
-    expect(label({ stage: 'awaiting-version' })).toBe('Create version')
-    expect(
-      label({
-        stage: 'proposed',
-        request: {
-          id: 412,
-          title: 'Release 5.7.0',
-          webUrl: 'https://example.test/mr/412',
-          draft: false,
-        },
-      }),
-    ).toBe('Review !412')
-    expect(label({ stage: 'candidate' })).toBe('Open release MR')
-    expect(label({ environments: [env('production', { status: 'ready' })] })).toBe(
-      'Deploy to production',
-    )
-    expect(nextStep(card('a/b', { environments: [env('prod', { status: 'running' })] }))).toEqual({
-      label: 'Follow the deploy',
-      to: 'timeline',
-      action: false,
-    })
-    expect(nextStep(card('a/b'))).toEqual({ label: 'Open timeline', to: 'timeline', action: false })
   })
 })
 
@@ -290,21 +185,21 @@ describe('environments', () => {
     expect(withEnvironments(rows, [])).toHaveLength(3)
   })
 
-  test('a ready environment warns and a waiting one stays neutral', () => {
+  test('a ready environment warns and a skipped one stays neutral', () => {
     expect(environmentTag('ready')).toEqual({ label: 'Ready', tone: 'warning' })
-    expect(environmentTag('waiting')).toEqual({ label: 'Waiting', tone: 'default' })
+    expect(environmentTag('skipped')).toEqual({ label: 'Skipped', tone: 'default' })
   })
 
   test('ticks per name with the running version, neutral where missing', () => {
     const row = card('a/1', {
       environments: [
         env('staging', { status: 'success', version: '4.2.1' }),
-        env('production', { status: 'waiting' }),
+        env('production', { status: 'missing' }),
       ],
     })
     expect(environmentTicks(row, ['staging', 'production', 'canary'])).toEqual([
       { tone: 'success', label: 'staging: Deployed · 4.2.1' },
-      { tone: 'skipped', label: 'production: Waiting' },
+      { tone: 'skipped', label: 'production: No job' },
       { tone: 'skipped', label: 'canary: not configured' },
     ])
   })

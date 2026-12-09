@@ -37,19 +37,15 @@ export function isReleaseMergeRequest(
 
 /**
  * Why a merge request is not reviewed automatically, or `undefined` when it is: a release or
- * back-merge between the `releaseBranches`, or authored by Holtkeeper itself (`botUsername`,
- * compared case-insensitively) unless `reviewOwn` is set.
+ * back-merge between the `releaseBranches`.
  */
 export function skipReason(
-  mr: Pick<MergeRequest, 'sourceBranch' | 'targetBranch' | 'author'>,
-  options: { releaseBranches: readonly string[]; reviewOwn: boolean },
-  botUsername?: string,
+  mr: Pick<MergeRequest, 'sourceBranch' | 'targetBranch'>,
+  options: { releaseBranches: readonly string[] },
 ): string | undefined {
-  if (isReleaseMergeRequest(mr, options.releaseBranches))
-    return `release merge request ${mr.sourceBranch} → ${mr.targetBranch}`
-  if (!options.reviewOwn && botUsername && mr.author.toLowerCase() === botUsername.toLowerCase())
-    return `merge request by Holtkeeper (${mr.author})`
-  return undefined
+  return isReleaseMergeRequest(mr, options.releaseBranches)
+    ? `release merge request ${mr.sourceBranch} → ${mr.targetBranch}`
+    : undefined
 }
 
 /** The stored data of a merge request that was not reviewed; nothing is posted for it. */

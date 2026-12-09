@@ -1,6 +1,6 @@
 ---
 title: Rules and knowledge
-description: The rules, commit conventions, test ids, asset limits and learnings agents read before they change code, and how they propose new learnings.
+description: The rules, commit conventions and learnings agents read before they change code, and how they propose new learnings.
 panel: Knowledge › Rules
 route: /knowledge/rules
 permission: knowledge:read
@@ -12,14 +12,12 @@ A repository's conventions live in several places: its own rules files (`AGENTS.
 
 ## Call order
 
-| Before the agent…                             | It calls                                                                   |
-| --------------------------------------------- | -------------------------------------------------------------------------- |
-| changes code in a repository                  | `repo_rules`                                                               |
-| solves a problem the team may have solved     | `search_knowledge`, then again with `id` to read one in full               |
-| writes a commit message, branch or MR title   | `repo_rules` with topic `commits`, then `check_commit_message`             |
-| writes end-to-end tests or new UI             | `test_ids`                                                                 |
-| adds or changes images, fonts, audio or video | `repo_rules` with topic `assets`; `repo_assets` for what already breaks it |
-| prepares a release                            | `repo_rules` with topic `releases`                                         |
+| Before the agent…                           | It calls                                                       |
+| ------------------------------------------- | -------------------------------------------------------------- |
+| changes code in a repository                | `repo_rules`                                                   |
+| solves a problem the team may have solved   | `search_knowledge`, then again with `id` to read one in full   |
+| writes a commit message, branch or MR title | `repo_rules` with topic `commits`, then `check_commit_message` |
+| prepares a release                          | `repo_rules` with topic `releases`                             |
 
 The server tells MCP clients this order in its instructions, so agents usually follow it unprompted. A line in your own `CLAUDE.md` or `AGENTS.md` such as "call `repo_rules` before editing" makes it certain.
 
@@ -30,7 +28,7 @@ The server tells MCP clients this order in its instructions, so agents usually f
 1. Rules written in **Knowledge › Rules** for all repositories, the repository's teams and repository patterns.
 2. The repository's root rules files, read from the default branch.
 3. File-scoped rules and nested rules files that match `files`.
-4. Policies turned into sentences, such as commit conventions, test ids and the asset policy.
+4. Policies turned into sentences, such as commit conventions.
 5. Learned rules: active learnings, labelled and ranked below everything above.
 
 Rules that only have a description are listed by title and description at the end; the agent reads one with `search_knowledge` (`id`) when it fits the task.
@@ -40,7 +38,7 @@ Rules that only have a description are listed by title and description at the en
 | `repo`   | The repository as `forge:path`.                                                                       |
 | `files`  | Optional repository-relative paths the agent is about to touch; file-scoped rules apply only to them. |
 | `agent`  | What the agent is doing: `task` (writing code, the default), `review`, `chat` or `release`.           |
-| `topics` | Conventions to add in full: `commits`, `releases`, `assets`, `test-ids` (see the sections below).     |
+| `topics` | Conventions to add in full: `commits`, `releases` (see the sections below).                           |
 
 ```text
 ● holtkeeper - repo_rules (repo: "gitlab:acme/checkout-web", files: ["src/cart/total.ts"])
@@ -97,38 +95,6 @@ The `commits` topic of `repo_rules` explains how commit messages and branch name
 
 Errors break configured or enforced rules; warnings only differ from what recent history does. Teams set conventions in **Settings › Policies**.
 
-## Test ids
-
-For end-to-end tests and new UI, `test_ids` returns the repository's test id convention (attribute, naming, which elements get ids; learned from its code, with team settings on top) and the existing ids per component. Narrow with `path`: a file, a folder (`src/cart`) or a component name (`CartRow`).
-
-With `file` and `content` instead, `test_ids` takes one component file's current text, saved or not, and lists the interactive elements without a test id, each with an id in the repository's style. It is deterministic: the same file always gives the same ids.
-
-```text
-● holtkeeper - test_ids (repo: "gitlab:acme/checkout-web",
-                          file: "src/cart/CartRow.tsx", content: "…")
-  ⎿ Convention: data-qa, kebab-case, component prefix
-    - line 18 <button onClick={remove}> → data-qa="cart-row-remove-button"
-    - line 24 <input name="quantity"> → data-qa="cart-row-quantity-input"
-```
-
-Teams set the attribute and which elements need ids in the `analyzers.testids` setting, edited in **Settings › Policies**.
-
-## Asset policy
-
-The `assets` topic of `repo_rules` returns what a repository allows for images, fonts and media: required modern formats, allowed formats, size limits per kind, the dimension limit, ignored globs and budgets, and for each asset file among `files` what applies to it. `repo_assets` (in the Assets toolset, off for new tokens) lists files that already break the policy or could be smaller, from the newest assets analysis, with the best conversion and the expected saving (`severity`: `error`, `warning` (default) or `all`).
-
-```text
-● holtkeeper - repo_rules (repo: "gitlab:acme/checkout-web", files: ["public/hero.png"],
-                            topics: ["assets"])
-  ⎿ …
-    # Asset policy of `gitlab:acme/checkout-web`
-    - raster images: WebP required; warn above 500 kB, error above 1 MB; at most 2560 px
-    ## `public/hero.png`
-    - not allowed as PNG: ship public/hero.webp
-```
-
-The policy is the `assets.policy` setting; prose rules such as which image component to use belong in a [rule](/guide/knowledge/rules/) or the repository's `AGENTS.md`.
-
 ## Search: search_knowledge
 
 `search_knowledge` searches rules and active learnings by their words, best match first. With `repo`, only those that apply there. With `id` instead of `query` it returns that one rule or learning in full.
@@ -144,5 +110,5 @@ The policy is the `assets.policy` setting; prose rules such as which image compo
 
 - [Rules](/guide/knowledge/rules/) — write rules, rules files and the effective prompt.
 - [Learnings](/guide/knowledge/learnings/) — learned rules, their sources and lifecycle.
-- [Settings › Policies](/guide/settings/policies/) — commit conventions, asset policy and learning delays.
-- [Setting keys](/reference/setting-keys/) — `commits.conventions`, `assets.policy`, `analyzers.testids`.
+- [Settings › Policies](/guide/settings/policies/) — commit conventions and learning delays.
+- [Setting keys](/reference/setting-keys/) — `commits.conventions`.

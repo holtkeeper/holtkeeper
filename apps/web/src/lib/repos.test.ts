@@ -47,14 +47,14 @@ describe('search parameters', () => {
         team: ['web', '', 'web', 'payments'],
         health: 'failing,bogus',
         forge: 'github.com',
-        sort: 'coverage',
+        sort: 'licenses',
         dir: 'desc',
       }),
     ).toEqual({
       q: 'widget',
       health: ['failing'],
       forge: ['github.com'],
-      sort: 'coverage',
+      sort: 'licenses',
       dir: 'desc',
     })
     expect(parseReposSearch({ sort: 'size', q: '', team: 3 })).toEqual({})
@@ -93,12 +93,12 @@ describe('filtering and sorting', () => {
   test('worst first by default; cells sort by tone with absent cells last', () => {
     expect(worstFirst(fleet).map((r) => r.health)).toEqual(['failing', 'warnings', 'healthy'])
     const cells = [
-      repo('acme/a', { cells: { coverage: { value: '81%', sub: '', tone: 'ok' } } }),
+      repo('acme/a', { cells: { licenses: { value: 'OK', sub: '', tone: 'ok' } } }),
       repo('acme/b'),
-      repo('acme/c', { cells: { coverage: { value: '40%', sub: '', tone: 'bad' } } }),
+      repo('acme/c', { cells: { licenses: { value: '2 denied', sub: '', tone: 'bad' } } }),
     ]
     const sorted = (direction: 'asc' | 'desc') =>
-      sortRows(cells, { key: 'coverage', direction }, fleetSortValue).map((r) => r.repo.path)
+      sortRows(cells, { key: 'licenses', direction }, fleetSortValue).map((r) => r.repo.path)
     expect(sorted('asc')).toEqual(['acme/c', 'acme/a', 'acme/b'])
     expect(sorted('desc')).toEqual(['acme/a', 'acme/c', 'acme/b'])
     expect(
@@ -333,23 +333,10 @@ test('health cells open the matching hub area, jobs the runs', () => {
     ...hub,
     search: { tab: 'supply', section: 'security' },
   })
-  expect(cellTarget(widget, 'dependencies')).toEqual({
-    ...hub,
-    search: { tab: 'supply', section: 'libraries' },
-  })
   expect(cellTarget(widget, 'licenses')).toEqual({
     ...hub,
     search: { tab: 'supply', section: 'licenses' },
   })
-  expect(cellTarget(widget, 'coverage')).toEqual({
-    ...hub,
-    search: { tab: 'quality', section: 'coverage' },
-  })
-  expect(cellTarget(widget, 'bundles')).toEqual({
-    ...hub,
-    search: { tab: 'quality', section: 'bundles' },
-  })
-  expect(cellTarget(widget, 'ci')).toEqual({ ...hub, search: { tab: 'quality', section: 'ci' } })
   expect(cellTarget(widget, 'release')).toEqual({ ...hub, search: { tab: 'releases' } })
   expect(cellTarget(widget, 'jobs')).toEqual({
     to: '/ops/runs',

@@ -17,10 +17,10 @@ const tree = (paths: string[]) => ({
 
 describe('applicability checks', () => {
   test('hasFile and fileContains read the default branch', async () => {
-    const files = context({ '.browserslistrc': 'defaults', 'package.json': '{"browserslist":[]}' })
-    expect(await hasFile('missing', '.browserslistrc')(files)).toBe(true)
+    const files = context({ '.widgetrc': 'defaults', 'package.json': '{"widgets":[]}' })
+    expect(await hasFile('missing', '.widgetrc')(files)).toBe(true)
     expect(await hasFile('missing')(files)).toBe(false)
-    expect(await fileContains(['package.json'], '"browserslist"')(files)).toBe(true)
+    expect(await fileContains(['package.json'], '"widgets"')(files)).toBe(true)
     expect(await fileContains(['package.json'], /"eslint"/)(files)).toBe(false)
   })
 

@@ -292,7 +292,6 @@ export function chatStoreTests(store: () => Store) {
     const refs = [
       { kind: 'repo' as const, repo: 'gl:acme/widget-kit' },
       { kind: 'job' as const, id: 'job-1', repo: 'gl:acme/widget-kit' },
-      { kind: 'task' as const, id: 'task-1' },
       { kind: 'note' as const, id: 'note-1' },
       { kind: 'mr' as const, repo: 'gl:acme/gadget', iid: 42 },
     ]

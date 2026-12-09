@@ -184,7 +184,7 @@ More on path patterns, folders and teams: [Add repositories](/start/first-steps/
 
 ## 6. Watch the first analysis
 
-A repository the fleet listing finds for the first time gets every read-only analyzer once, on its default branch: dependencies, advisories, licenses, stack, public API, coverage and bundles among them. You do not schedule anything. Follow the jobs in **Ops › Runs**; they start within a minute or two.
+A repository the fleet listing finds for the first time gets every read-only analyzer once, on its default branch: dependencies, advisories, licenses, stack and public API among them. You do not schedule anything. Follow the jobs in **Ops › Runs**; they start within a minute or two.
 
 When they finish, **Repos** fills in. Each row has an overall health and one cell per area; a cell opens the part of the repository hub that explains it.
 
@@ -204,11 +204,11 @@ When they finish, **Repos** fills in. Each row has an overall health and one cel
   />
   <Scroll>
 
-| Repository          | Health                          | Security                     | Deps                             | Licenses                |
-| ------------------- | ------------------------------- | ---------------------------- | -------------------------------- | ----------------------- |
-| `acme/admin-ui`     | <Tag tone="bad">Failing</Tag>   | <Tag tone="bad">2 high</Tag> | <Tag tone="warn">14 behind</Tag> | <Tag tone="ok">OK</Tag> |
-| `acme/checkout-web` | <Tag tone="warn">Warnings</Tag> | <Tag tone="ok">OK</Tag>      | <Tag tone="warn">6 behind</Tag>  | <Tag tone="ok">OK</Tag> |
-| `acme/docs-site`    | <Tag tone="ok">Healthy</Tag>    | <Tag tone="ok">OK</Tag>      | <Tag tone="ok">OK</Tag>          | <Tag tone="ok">OK</Tag> |
+| Repository          | Health                          | Security                        | Licenses                |
+| ------------------- | ------------------------------- | ------------------------------- | ----------------------- |
+| `acme/admin-ui`     | <Tag tone="bad">Failing</Tag>   | <Tag tone="bad">2 high</Tag>    | <Tag tone="ok">OK</Tag> |
+| `acme/checkout-web` | <Tag tone="warn">Warnings</Tag> | <Tag tone="warn">1 medium</Tag> | <Tag tone="ok">OK</Tag> |
+| `acme/docs-site`    | <Tag tone="ok">Healthy</Tag>    | <Tag tone="ok">OK</Tag>         | <Tag tone="ok">OK</Tag> |
 
   </Scroll>
 </Screen>
@@ -234,7 +234,7 @@ From here on analyses stay current by themselves: polling notices new commits, m
     Personal accounts with passkeys and roles per team.
   </Card>
   <Card title="Concepts" href="/start/concepts/fleet/" icon="book">
-    Forges, folders, teams, analyzers, tasks and policies in a few pages.
+    Forges, folders, teams, analyzers, the Inbox and policies in a few pages.
   </Card>
   <Card title="Self-host for real" href="/self-host/" icon="server">
     Postgres, S3 and workers with Compose or Kubernetes.

@@ -1,11 +1,11 @@
 import { join } from 'node:path'
 
 import { defineAnalyzer, dependencyPaths, goSourcePaths, jsSourcePaths } from '@holtkeeper/analyzer'
-import { installDependencies } from '@holtkeeper/coverage'
 import { z } from 'zod'
 
 import { usagesApplies } from './applies.ts'
 import { extractUsages } from './extract.ts'
+import { installDependencies } from './install.ts'
 import type { UsagesData } from './model.ts'
 import { usagesAnalysis } from './report.ts'
 

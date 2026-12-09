@@ -103,9 +103,6 @@ const ingest = async (path: string, findings: Finding[], ignored: AuditReport['i
     findings,
     ignored,
     expired: [],
-    fixes: [],
-    resolved: [],
-    changedFiles: [],
   }
   const createdAt = new Date(clock).toISOString()
   const metrics = await recordMetrics(store.analyses, audit, { repo, createdAt, data })

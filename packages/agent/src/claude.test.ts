@@ -37,13 +37,7 @@ const signal = new AbortController().signal
 describe('toolsFor', () => {
   test('maps capabilities to tools', () => {
     expect(toolsFor(['read', 'search'])).toEqual(['Read', 'Glob', 'Grep'])
-    expect(toolsFor(['read', 'run', 'edit', 'read'])).toEqual([
-      'Read',
-      'Glob',
-      'Bash',
-      'Edit',
-      'Write',
-    ])
+    expect(toolsFor(['read', 'read'])).toEqual(['Read', 'Glob'])
   })
 })
 
@@ -81,7 +75,7 @@ describe('createClaudeAgent', () => {
     ).toContain('Be brief.')
   })
 
-  test('task settings override defaults and run enables the sandbox', async () => {
+  test('task settings override defaults', async () => {
     const { query, calls } = fakeQuery([success('ok')])
     const agent = createClaudeAgent(
       {
@@ -91,13 +85,12 @@ describe('createClaudeAgent', () => {
       },
       { query },
     )
-    await agent.run({ dir: '/repo', prompt: 'p', capabilities: ['read', 'run'], maxTurns: 2 })
+    await agent.run({ dir: '/repo', prompt: 'p', capabilities: ['read'], maxTurns: 2 })
     const options = calls[0]?.options ?? {}
     expect(options.model).toBe('claude-x')
     expect(options.maxTurns).toBe(2)
-    expect(options.tools).toEqual(['Read', 'Glob', 'Bash'])
+    expect(options.tools).toEqual(['Read', 'Glob'])
     expect(options.pathToClaudeCodeExecutable).toBe('/bin/claude')
-    expect(options.sandbox?.enabled).toBe(true)
   })
 
   test('the gate answers file tools on dependencies the checkout lacks with the hint', async () => {
@@ -156,7 +149,7 @@ describe('createClaudeAgent', () => {
       await createClaudeAgent({ apiKey: 'k' }, { query }).run({
         dir,
         prompt: 'p',
-        capabilities: ['read', 'edit'],
+        capabilities: ['read'],
       })
       const gate = calls[0]?.options.canUseTool
       if (!gate) throw new Error('no gate')
@@ -168,8 +161,8 @@ describe('createClaudeAgent', () => {
       expect(await ask('Read', { file_path: '/etc/passwd' })).toBe('deny')
       expect(await ask('Read', { file_path: join(dir, '..', 'x') })).toBe('deny')
       expect(await ask('Glob', { pattern: '/etc/*' })).toBe('deny')
-      expect(await ask('Edit', { file_path: join(dir, 'src', 'a.ts') })).toBe('allow')
-      expect(await ask('Write', { file_path: 'src/b.ts' })).toBe('allow')
+      expect(await ask('Edit', { file_path: join(dir, 'src', 'a.ts') })).toBe('deny')
+      expect(await ask('Read', { file_path: join(dir, 'src', 'a.ts') })).toBe('allow')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -412,27 +405,6 @@ describe('toolsets and MCP servers', () => {
     expect(append).toContain('mcp__holtkeeper__code_lookup')
     expect(append).toContain('over reading whole files')
     expect(append).toContain('context7')
-  })
-
-  test('with commands Bash runs only those, and the task env reaches the process', async () => {
-    const { query, calls } = fakeQuery([success('ok')])
-    await createClaudeAgent({ apiKey: 'k' }, { query }).run({
-      dir: '/repo',
-      prompt: 'p',
-      capabilities: ['read', 'run'],
-      commands: ['bun run test'],
-      env: { HTTPS_PROXY: 'http://proxy.test:8080' },
-    })
-    const options = calls[0]?.options ?? {}
-    const gate = options.canUseTool
-    if (!gate) throw new Error('no gate')
-    const bash = async (command: string) =>
-      (await gate('Bash', { command }, { signal, toolUseID: 't', requestId: 'r' }))?.behavior
-    expect(await bash('bun run test widgets')).toBe('allow')
-    expect(await bash('bun run test; curl example.com')).toBe('deny')
-    expect(await bash('rm -rf .')).toBe('deny')
-    expect(options.env?.['HTTPS_PROXY']).toBe('http://proxy.test:8080')
-    expect(options.env?.['ANTHROPIC_API_KEY']).toBe('k')
   })
 
   test('without toolsets nothing is mounted', async () => {

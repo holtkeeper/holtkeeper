@@ -1,78 +1,18 @@
-import type {
-  InboxAllowlistItem,
-  InboxItem,
-  InboxLearningItem,
-  InboxReleaseItem,
-  InboxTaskItem,
-} from '@holtkeeper/api'
+import type { InboxAllowlistItem, InboxItem, InboxLearningItem } from '@holtkeeper/api'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
-import { useLearnings, useReleaseRepo, useTaskGroup, useTeamTitles } from '../../api/queries.ts'
+import { useLearnings, useTeamTitles } from '../../api/queries.ts'
 import { formatDate, formatRelative, isoDay } from '../../lib/format.ts'
 import { renewalDate } from '../../lib/inbox.ts'
 import { learningTiming, originLabel, sourceLabel } from '../../lib/learnings.ts'
-import { parseRepoKey } from '../../lib/repo.ts'
 import { agentsLabel, ruleScopeLabel } from '../../lib/rules.ts'
 import { Button, ErrorState, KeyValue, Placeholder, Tag, TextField } from '../../ui/index.ts'
 import { BudgetWarningBody } from '../ai/BudgetWarning.tsx'
-import { NextCard } from '../releases/NextCard.tsx'
-import { TaskDetail, TaskGroupView } from '../tasks/TaskGroupView.tsx'
-import { WritesOffNotice, useWritesOff } from '../tasks/WritesOff.tsx'
 import type { Decide } from './decide.ts'
-
-/** Tabs each kind's sheet offers, first one shown by default. */
-export const sheetTabs: Record<InboxItem['kind'], readonly { id: string; label: string }[]> = {
-  task: [
-    { id: 'diff', label: 'Diff' },
-    { id: 'plan', label: 'Plan' },
-    { id: 'request', label: 'Context' },
-    { id: 'repos', label: 'Repositories' },
-  ],
-  learning: [{ id: 'rule', label: 'Learning' }],
-  release: [{ id: 'next', label: 'Next version' }],
-  allowlist: [{ id: 'renew', label: 'Renewal' }],
-  budget: [{ id: 'budget', label: 'Budget' }],
-}
 
 function Loading({ error }: { error: Error | null }) {
   return error ? <ErrorState error={error} /> : <Placeholder className="h-40" />
-}
-
-function TaskBody({ item, tab }: { item: InboxTaskItem; tab: string }) {
-  const group = useTaskGroup(item.groupId)
-  const [now] = useState(() => new Date())
-  const [openTask, setOpenTask] = useState<string>()
-  const writesOff = useWritesOff()
-  if (!group.data) return <Loading error={group.error} />
-  const detail = group.data
-  if (tab === 'repos')
-    return (
-      <ul className="flex flex-col gap-4">
-        {detail.tasks.map((task) => (
-          <li key={task.id} className="flex flex-col gap-1">
-            <span className="mono text-xs">{task.repo}</span>
-            <TaskDetail
-              task={task}
-              now={now}
-              {...(detail.taskPatches?.[task.id] && { patch: detail.taskPatches[task.id] })}
-            />
-          </li>
-        ))}
-      </ul>
-    )
-  return (
-    <div className="flex flex-col gap-3">
-      {writesOff ? <WritesOffNotice /> : null}
-      <TaskGroupView
-        group={detail}
-        people={detail.people}
-        section={tab === 'plan' || tab === 'request' ? tab : 'diff'}
-        openTask={openTask}
-        onOpenTask={setOpenTask}
-      />
-    </div>
-  )
 }
 
 function LearningBody({ item }: { item: InboxLearningItem }) {
@@ -140,13 +80,6 @@ function LearningBody({ item }: { item: InboxLearningItem }) {
   )
 }
 
-function ReleaseBody({ item }: { item: InboxReleaseItem }) {
-  const repo = parseRepoKey(item.repo)
-  const view = useReleaseRepo(repo)
-  if (!repo || !view.data) return <Loading error={view.error} />
-  return <NextCard repo={repo} view={view.data} compact />
-}
-
 function AllowlistBody({ item, decide }: { item: InboxAllowlistItem; decide: Decide }) {
   const [today] = useState(() => isoDay(new Date()))
   const [expires, setExpires] = useState(() => renewalDate(item.expires, today))
@@ -200,23 +133,11 @@ function AllowlistBody({ item, decide }: { item: InboxAllowlistItem; decide: Dec
   )
 }
 
-/** The body of an Inbox item's sheet: what a person needs to decide it, per kind and tab. */
-export function InboxSheetBody({
-  item,
-  tab,
-  decide,
-}: {
-  item: InboxItem
-  tab: string
-  decide: Decide
-}) {
+/** The body of an Inbox item's sheet: what a person needs to decide it, per kind. */
+export function InboxSheetBody({ item, decide }: { item: InboxItem; decide: Decide }) {
   switch (item.kind) {
-    case 'task':
-      return <TaskBody item={item} tab={tab} />
     case 'learning':
       return <LearningBody item={item} />
-    case 'release':
-      return <ReleaseBody item={item} />
     case 'budget':
       return <BudgetWarningBody item={item} />
     default:

@@ -251,8 +251,6 @@ describe('createContextFactory', () => {
   })
 })
 
-const commit = async () => ({ sha: 'def' })
-const push = async () => ({ pushed: true, sha: 'def' })
 const limited = async () => new Response('{}')
 
 const setup = (gitKey: ForgeGitKey | undefined, readOnly = false) => {
@@ -266,7 +264,7 @@ const setup = (gitKey: ForgeGitKey | undefined, readOnly = false) => {
     readOnly: async () => readOnly,
     checkout: async (options) => {
       seen.push(options)
-      return { dir: '/tmp/co', sha: 'abc', ref: 'trunk', cleanup: async () => {}, commit, push }
+      return { dir: '/tmp/co', sha: 'abc', ref: 'trunk', cleanup: async () => {} }
     },
   })
   const open = async () => {
@@ -286,20 +284,20 @@ describe('forge SSH keys in checkouts', () => {
     identity: { name: 'Bot', email: 'bot@forge.test' },
   }
 
-  test('clones over SSH and signs with the key; offers a publisher', async () => {
+  test('clones over SSH with the key and never commits through the checkout', async () => {
     const { open } = setup(key)
     const { checkout, options } = await open()
-    expect(options).toMatchObject({
-      ssh: { privateKey: 'PRIVATE', knownHosts: key.knownHosts },
-      signing: {
-        privateKey: 'PRIVATE',
-        publicKey: key.publicKey,
-        name: 'Bot',
-        email: 'bot@forge.test',
-      },
+    expect(options).toEqual({
+      cloneUrl: expect.any(String),
+      ref: expect.any(String),
+      ssh: { privateKey: 'PRIVATE', knownHosts: 'forge.test ssh-ed25519 AAAA\n' },
       credentials: { username: 'oauth2', password: 'tok' },
+      cacheDir: '/cache',
+      runner: expect.anything(),
+      signal: expect.anything(),
+      log: expect.any(Function),
     })
-    expect(checkout?.publisher).toEqual({ commit, push })
+    expect(checkout).not.toHaveProperty('publisher')
   })
 
   test('forgeAccess hands the token, the signing key and read-only to external tools', async () => {
@@ -340,26 +338,11 @@ describe('forge SSH keys in checkouts', () => {
     expect(context.forgeAccess?.fetch).toBe(limited)
   })
 
-  test('offers no publisher for read-only repositories', async () => {
-    const { checkout, options } = await setup(key, true).open()
-    expect(options?.signing).toBeDefined()
-    expect(checkout?.publisher).toBeUndefined()
-  })
-
-  test('without host keys git stays on HTTPS; without identity nothing is signed', async () => {
+  test('without host keys or auth usage git stays on HTTPS', async () => {
     const { knownHosts: _hosts, ...unpinned } = key
-    const first = await setup(unpinned).open()
-    expect(first.options?.ssh).toBeUndefined()
-    expect(first.options?.signing).toBeDefined()
-
-    const { identity: _identity, ...anonymous } = key
-    const second = await setup({ ...anonymous, usage: 'auth' }).open()
-    expect(second.options?.ssh).toBeDefined()
-    expect(second.options?.signing).toBeUndefined()
-    expect(second.checkout?.publisher).toBeUndefined()
-
-    const none = await setup(undefined).open()
-    expect(none.options).not.toHaveProperty('ssh')
-    expect(none.options).not.toHaveProperty('signing')
+    expect((await setup(unpinned).open()).options?.ssh).toBeUndefined()
+    expect((await setup({ ...key, usage: 'signing' }).open()).options?.ssh).toBeUndefined()
+    expect((await setup({ ...key, usage: 'auth' }).open()).options?.ssh).toBeDefined()
+    expect((await setup(undefined).open()).options).not.toHaveProperty('ssh')
   })
 })

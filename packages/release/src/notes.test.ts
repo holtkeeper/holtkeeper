@@ -38,7 +38,7 @@ describe('entries', () => {
     expect(entries[0]?.tickets).toEqual(['ABC-1'])
   })
 
-  test('applies rules, revert pairs and edits', () => {
+  test('applies rules and revert pairs', () => {
     const reverted = commit('feat: risky thing')
     const entries = buildEntries(
       [
@@ -58,22 +58,6 @@ describe('entries', () => {
       'bump x': 'rule',
       'keep me': undefined,
     })
-
-    const keep = entries.find((entry) => entry.title === 'keep me')!
-    const ci = entries.find((entry) => entry.title === 'faster pipeline')!
-    const edited = buildEntries(
-      [commit('ci: faster pipeline'), commit('fix: keep me')],
-      releaseSettings({ changelog: { excludeTypes: ['ci'] } }).changelog,
-      {
-        excluded: [keep.id],
-        included: [ci.id],
-        texts: { [ci.id]: 'Pipelines take half the time' },
-      },
-    )
-    expect(edited.map((entry) => [entry.text, entry.included, entry.excludedBy])).toEqual([
-      ['keep me', false, 'person'],
-      ['Pipelines take half the time', true, undefined],
-    ])
   })
 })
 

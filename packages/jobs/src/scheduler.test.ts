@@ -202,10 +202,10 @@ describe('scheduler', () => {
     }
     const lines: string[] = []
     const requests = await planSchedule(
-      { analyzers: ['browserslist', 'renovate', 'quality'], teams: ['games'] },
+      { analyzers: ['widgets', 'renovate', 'quality'], teams: ['games'] },
       {
         config,
-        analyzers: [usesLockfile('browserslist'), usesLockfile('renovate'), broken],
+        analyzers: [usesLockfile('widgets'), usesLockfile('renovate'), broken],
         resolveRepos,
         forgeFor: () => ({
           readFile: async (repo, file) => {
@@ -217,13 +217,13 @@ describe('scheduler', () => {
       },
     )
     expect(requests.map((r) => `${r.analyzer} ${r.repo.path}`)).toEqual([
-      'browserslist games/a',
+      'widgets games/a',
       'renovate games/a',
       'quality games/a',
       'quality games/b',
     ])
     expect(reads).toEqual(['games/a:bun.lock', 'games/b:bun.lock'])
-    expect(lines).toContain('browserslist: 1 repository does not use it')
+    expect(lines).toContain('widgets: 1 repository does not use it')
     expect(lines.some((line) => line.includes('queued anyway: rate limited'))).toBe(true)
   })
 
@@ -231,10 +231,10 @@ describe('scheduler', () => {
     const listed: string[] = []
     const trees: Record<string, string[]> = { 'games/a': ['web/page.html'], 'games/b': ['main.go'] }
     const requests = await planSchedule(
-      { analyzers: ['testids', 'i18n'], teams: ['games'] },
+      { analyzers: ['markup', 'i18n'], teams: ['games'] },
       {
         config,
-        analyzers: [html('testids'), html('i18n')],
+        analyzers: [html('markup'), html('i18n')],
         resolveRepos,
         forgeFor: () =>
           ({
@@ -247,7 +247,7 @@ describe('scheduler', () => {
       },
     )
     expect(requests.map((r) => `${r.analyzer} ${r.repo.path}`)).toEqual([
-      'testids games/a',
+      'markup games/a',
       'i18n games/a',
     ])
     expect(listed).toEqual(['games/a', 'games/b'])

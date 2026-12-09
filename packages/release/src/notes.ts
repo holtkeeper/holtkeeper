@@ -4,7 +4,7 @@ import { type ParsedReleaseCommit, parseCommit } from './conventional.ts'
 import type { ChangelogLinks } from './links.ts'
 import { type CommitCluster, groupCommits, sectionOrder, sectionTitles } from './sections.ts'
 import type { Bump, ReleaseSettings } from './settings.ts'
-import type { BumpReason, ReleaseCommit, ReleaseEdits, ReleaseEntry } from './types.ts'
+import type { BumpReason, ReleaseCommit, ReleaseEntry } from './types.ts'
 import { maxBump } from './version.ts'
 
 const toParsed = (commit: ReleaseCommit): ParsedReleaseCommit => ({
@@ -52,14 +52,12 @@ const clusterBump = (cluster: CommitCluster): Bump =>
  * Changelog entries of a range: commits with the same type, scope and message are one entry, so
  * repeated messages appear once; merge commits are left out. `excludeTypes` and WIP commits mark
  * entries left out (`excludedBy: 'rule'`), commits reverted within the range drop out with their
- * revert, and `edits` apply last: a person's choice beats the rules. Each entry carries the bump
- * its commits call for (`bumpFor` of the commit conventions). Entries keep the order of
+ * revert. Each entry carries the bump its commits call for (`bumpFor` of the commit conventions). Entries keep the order of
  * `sectionOrder`.
  */
 export function buildEntries(
   commits: readonly ReleaseCommit[],
   settings: ReleaseSettings['changelog'],
-  edits: ReleaseEdits = {},
 ): ReleaseEntry[] {
   const parsed = commits.map(toParsed)
   const reverted = revertPairs(parsed)
@@ -72,18 +70,7 @@ export function buildEntries(
       const id = entryId(cluster.key)
       const byRevert = cluster.commits.every((commit) => reverted.has(commit.sha))
       const byRule = !byRevert && ruleExcludes(settings, cluster)
-      const byPerson = edits.excluded?.includes(id) ?? false
-      const restored = edits.included?.includes(id) ?? false
-      const excludedBy = byPerson
-        ? 'person'
-        : restored
-          ? undefined
-          : byRevert
-            ? 'revert'
-            : byRule
-              ? 'rule'
-              : undefined
-      const text = edits.texts?.[id]?.trim()
+      const excludedBy = byRevert ? 'revert' : byRule ? 'rule' : undefined
       const title = withoutTrailingRefs(cluster.title)
       return {
         id,
@@ -93,7 +80,7 @@ export function buildEntries(
         breaking: cluster.breaking,
         bump: clusterBump(cluster),
         title,
-        text: text || title,
+        text: title,
         tickets: cluster.tickets,
         mergeRequests: cluster.mergeRequests,
         commits: cluster.commits.map((commit) => ({

@@ -63,27 +63,28 @@ test('starts a repository entry from a broader winning value', () => {
     value: { ignore: ['tmp/**'] },
   })
   expect(
-    excludeEntry('assets.policy', 'ignore', 'tmp/**', repo, undefined, ['vendor/**']).value,
+    excludeEntry('analyzers.assets', 'ignore', 'tmp/**', repo, undefined, ['vendor/**']).value,
   ).toEqual({ ignore: ['vendor/**', 'tmp/**'] })
   expect(
-    excludeEntry('assets.policy', 'ignore', 'tmp/**', repo, entry({ all: true }, {}), ['vendor/**'])
-      .value,
+    excludeEntry('analyzers.assets', 'ignore', 'tmp/**', repo, entry({ all: true }, {}), [
+      'vendor/**',
+    ]).value,
   ).toEqual({ ignore: ['vendor/**', 'tmp/**'] })
 })
 
 test('removes a pattern in place or from a copy of the broader value', () => {
   const own = entry({ repos: ['work:games/app'] }, { target: 70, exclude: ['a/**', 'b/**'] })
-  expect(unexcludeEntry('analyzers.coverage', 'exclude', 'a/**', repo, own)).toEqual({
+  expect(unexcludeEntry('analyzers.licenses', 'exclude', 'a/**', repo, own)).toEqual({
     id: 'entry-1',
-    key: 'analyzers.coverage',
+    key: 'analyzers.licenses',
     scope: { repos: ['work:games/app'] },
     value: { target: 70, exclude: ['b/**'] },
   })
   const broad = entry({ all: true }, { exclude: 'x/**,y/**' })
   expect(
-    unexcludeEntry('analyzers.coverage', 'exclude', 'x/**', repo, broad, ['x/**', 'y/**']),
+    unexcludeEntry('analyzers.licenses', 'exclude', 'x/**', repo, broad, ['x/**', 'y/**']),
   ).toEqual({
-    key: 'analyzers.coverage',
+    key: 'analyzers.licenses',
     scope: { repos: ['work:games/app'] },
     value: { exclude: ['y/**'] },
   })

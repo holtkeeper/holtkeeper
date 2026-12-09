@@ -100,7 +100,6 @@ A line chip or a matrix cell opens the line sheet.
 <Screen title="Supply chain › Stack › node 18">
   <Sheet title="node 18" position="1 of 9">
     <Tag tone="bad" slot="tags">End of life</Tag>
-    <Button slot="actions">Plan upgrade with agent</Button>
     <Facts
       items={[
         ['Latest', '24.11.0 · LTS 22'],
@@ -122,9 +121,6 @@ A line chip or a matrix cell opens the line sheet.
 
 - **Where declared** lists the repositories on the line, what each writes and where. Each repository links to its hub.
 - With a cell picked, **Selected cell** adds that repository's versions, the suggested upgrade steps and the convention its file is checked against.
-- <Ui>Plan upgrade with agent</Ui> appears when a newer line is suggested and you have `tasks:run`.
-  It starts one upgrade task group that moves every repository on the line to the first suggested
-  step, with the spend cap and the write-task checks of any rollout.
 
 ## Conventions
 

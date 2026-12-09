@@ -45,6 +45,7 @@ export const formatRoles = (
 const sourceKinds: readonly { id: string; label: string }[] = [
   { id: 'registry', label: 'Registry' },
   { id: 'archive', label: 'Package archive' },
+  { id: 'size', label: 'Package size' },
   { id: 'api', label: 'API' },
   { id: 'repository', label: 'Repository' },
   { id: 'releases', label: 'Releases' },

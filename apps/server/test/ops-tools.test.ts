@@ -270,30 +270,21 @@ describe('ops toolset', () => {
   })
 
   test('analysis_status shows the health cells the caller may read', async () => {
-    await addMetrics('coverage', { percent: 42, target: 60, files: 2, untested: 1 })
-    await addMetrics('ci-jobs', {
-      status: 'healthy',
-      pipelines: 12,
-      median: 250,
-      queue: 46,
-      failing: 0,
-      flaky: 0,
-      slower: 0,
-      weeks: [250],
-      problems: 0,
+    await addMetrics('licenses', {
+      packages: 5,
+      verdicts: { allowed: 4, denied: 1, unknown: 0, unlisted: 0 },
+      violations: 1,
     })
     await addMetrics('audit', {
       findings: 1,
       severities: { critical: 1, high: 0, medium: 0, low: 0, unknown: 0 },
       ignored: 0,
       expired: 0,
-      resolved: 0,
     })
     const known = [
       ...analyzers,
-      { kind: 'coverage', scope: 'repo' as const, options: z.object({}) },
+      { kind: 'licenses', scope: 'repo' as const, options: z.object({}) },
       { kind: 'audit', scope: 'repo' as const, options: z.object({}) },
-      { kind: 'ci-jobs', scope: 'repo' as const, options: z.object({}) },
     ]
     const reader: Principal = {
       id: 'header:sam',
@@ -304,8 +295,7 @@ describe('ops toolset', () => {
     const mcp = opsToolset(principalOpsAccess({ ...deps(), analyzers: known }, reader), now)
     const text = await call(mcp, 'analysis_status', { repo: 'work:shapes/circle' })
     expect(text).toContain('# Health of work:shapes/circle: failing')
-    expect(text).toContain('- coverage: 42% (below 60%) · bad')
-    expect(text).toContain('- ci: Passing (4m 10s · queue 46s) · ok')
+    expect(text).toContain('- licenses: 1 denied (1 violation) · bad')
     expect(text).not.toContain('security')
     expect(text).not.toContain('release')
 
@@ -389,17 +379,20 @@ describe('ops toolset', () => {
       listedAt: '2026-05-06T11:00:00.000Z',
       attempts: [],
     })
-    await addMetrics('coverage', { percent: 42, target: 60, files: 2, untested: 1 })
+    await addMetrics('licenses', {
+      packages: 5,
+      verdicts: { allowed: 4, denied: 1, unknown: 0, unlisted: 0 },
+      violations: 1,
+    })
     await addMetrics('audit', {
       findings: 1,
       severities: { critical: 1, high: 0, medium: 0, low: 0, unknown: 0 },
       ignored: 0,
       expired: 0,
-      resolved: 0,
     })
     const known = [
       ...analyzers,
-      { kind: 'coverage', scope: 'repo' as const, options: z.object({}) },
+      { kind: 'licenses', scope: 'repo' as const, options: z.object({}) },
       { kind: 'audit', scope: 'repo' as const, options: z.object({}) },
     ]
     const reader: Principal = {
@@ -411,8 +404,8 @@ describe('ops toolset', () => {
     const mcp = opsToolset(principalOpsAccess({ ...deps(), analyzers: known }, reader), now)
     const text = await call(mcp, 'fleet_health', {})
     expect(text).toContain('# 2 repositories: 1 failing, 1 not analysed')
-    expect(text).toContain('- work:shapes/circle · teams shapes · failing · dependencies')
-    expect(text).toContain(' · coverage 42% (below 60%) bad · ')
+    expect(text).toContain('- work:shapes/circle · teams shapes · failing · jobs')
+    expect(text).toContain(' · licenses 1 denied (1 violation) bad · ')
     expect(text).toContain('current records 2 of 2 · last analysed 2026-05-06T09:00:00.000Z')
     expect(text).toContain('- work:shapes/square · teams shapes · not analysed')
     expect(text).not.toContain('security')

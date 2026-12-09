@@ -2,12 +2,8 @@ import { describe, expect, test } from 'bun:test'
 
 import { DEFAULT_RELEASE_BRANCHES, isReleaseMergeRequest, skipReason } from './skip.ts'
 
-const mr = (sourceBranch: string, targetBranch: string, author = 'jane') => ({
-  sourceBranch,
-  targetBranch,
-  author,
-})
-const defaults = { releaseBranches: DEFAULT_RELEASE_BRANCHES, reviewOwn: false }
+const mr = (sourceBranch: string, targetBranch: string) => ({ sourceBranch, targetBranch })
+const defaults = { releaseBranches: DEFAULT_RELEASE_BRANCHES }
 
 describe('isReleaseMergeRequest', () => {
   test('matches release candidates and back-merges, not feature branches', () => {
@@ -22,19 +18,8 @@ describe('isReleaseMergeRequest', () => {
 })
 
 describe('skipReason', () => {
-  test('release merge requests and our own ones are skipped', () => {
+  test('release merge requests are skipped, others are not', () => {
     expect(skipReason(mr('develop', 'main'), defaults)).toBe('release merge request develop → main')
-    expect(skipReason(mr('feat/a', 'main', 'Holtkeeper'), defaults, 'holtkeeper')).toBe(
-      'merge request by Holtkeeper (Holtkeeper)',
-    )
-    expect(skipReason(mr('feat/a', 'main', 'holtkeeper'), defaults)).toBeUndefined()
-    expect(
-      skipReason(
-        mr('feat/a', 'main', 'holtkeeper'),
-        { ...defaults, reviewOwn: true },
-        'holtkeeper',
-      ),
-    ).toBeUndefined()
-    expect(skipReason(mr('feat/a', 'main'), defaults, 'holtkeeper')).toBeUndefined()
+    expect(skipReason(mr('feat/a', 'main'), defaults)).toBeUndefined()
   })
 })

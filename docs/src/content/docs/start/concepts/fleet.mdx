@@ -68,7 +68,7 @@ A team is a key (`widgets`), a title (_Widgets_), the patterns it **owns** minus
 
 - **Owner teams.** A repository's owners are every team whose **owns** matches it. A shared library may have several; a repository only the forge's fleet includes has none.
 - **Consumers.** A team that consumes a repository depends on it without answering for it: its members may read it, and it shows as context on the team's pages. A consumer never counts as the same team.
-- **Membership is access.** Maintainers may do everything on their team's repositories; members get the day-to-day actions (read, run analyzers and releases, approve tasks, write knowledge); everyone in the team may read what it consumes. No separate grant is needed.
+- **Membership is access.** Maintainers may do everything on their team's repositories; members get the day-to-day actions (read, run analyzers and releases, write knowledge); everyone in the team may read what it consumes. No separate grant is needed.
 - **Who edits a team.** Maintainers may change the title and members. **Owns**, **Exclude** and **Consumes** widen or narrow access, so only someone with `settings:write` over everything changes them.
 
 The panel shows a team's title everywhere; grants, settings, links and schedules use its key.
@@ -129,7 +129,7 @@ So an organization-wide default, a folder's override and one repository's except
 | Setting               | Value      | Source                          |
 | --------------------- | ---------- | ------------------------------- |
 | Merge request reviews | On         | <Tag tone="acc">This repo</Tag> |
-| Coverage target       | 75%        | <Tag>Path pattern</Tag>         |
+| Asset analyzer        | `web`      | <Tag>Path pattern</Tag>         |
 | Largest upgrade       | `minor`    | <Tag>Org</Tag>                  |
 | Read-only             | Not frozen | <Tag>Default</Tag>              |
 

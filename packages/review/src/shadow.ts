@@ -26,7 +26,6 @@ const READS = new Set<string | symbol>([
   'listFiles',
   'compareCommits',
   'readFile',
-  'readFileBytes',
   'getCurrentUser',
   'headCommit',
 ])

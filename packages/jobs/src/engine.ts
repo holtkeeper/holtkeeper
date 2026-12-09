@@ -52,7 +52,7 @@ export interface JobEngineOptions {
   /** Cache shared between runs; see `ContextFactoryOptions.cache`. */
   cache?: ContextFactoryOptions['cache']
   /** Overrides for this process's worker, e.g. from `serve --concurrency` / `--claim-delay`. */
-  worker?: Pick<WorkerOptions, 'concurrency' | 'claimDelayMs' | 'maxJobs' | 'workerId' | 'pools'>
+  worker?: Pick<WorkerOptions, 'concurrency' | 'claimDelayMs' | 'maxJobs' | 'workerId'>
   now?: () => Date
   onFinished?: (job: Job, record?: AnalysisRecord) => void | Promise<void>
   /** See `WorkerOptions.onCanceled`. */

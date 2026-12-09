@@ -3,9 +3,6 @@ import { z } from 'zod'
 /** Setting key of the release flow of a repository. */
 export const releaseSettingsKey = 'releases'
 
-/** Setting key of where release events are announced. */
-export const releaseNotifySettingKey = 'releases.notify'
-
 const bump = z.enum(['major', 'minor', 'patch', 'none'])
 
 const environment = z.object({
@@ -16,20 +13,13 @@ const environment = z.object({
     .min(1)
     .optional()
     .describe('Pipeline job that deploys it (glob); the environment name when empty'),
-  after: z
-    .string()
-    .trim()
-    .min(1)
-    .optional()
-    .describe('Environment that must be deployed successfully first'),
-  confirm: z.boolean().default(true).describe('Ask before starting the job'),
 })
 
 /**
- * How one repository releases: where changes come from, how versions are named, what accepts a
- * candidate, which gates apply and where versions are deployed. Every field has a default, so
- * `{}` is a valid value (off, merge request flow, semver, `v{version}` tags). Everything else
- * (bump rules, changelog layout, templates) is fixed; see the package docs.
+ * How one repository releases, as Holtkeeper reads it: where changes come from, how versions are
+ * named and where versions are deployed. Every field has a default, so `{}` is a valid value (off,
+ * merge request flow, semver, `v{version}` tags). Everything else (bump rules, changelog layout)
+ * is fixed; see the package docs.
  */
 export const releaseSettingsSchema = z.object({
   enabled: z.boolean().default(false).describe('Show and refresh the repository under Releases'),
@@ -39,7 +29,7 @@ export const releaseSettingsSchema = z.object({
         .enum(['merge-request', 'trunk', 'external'])
         .default('merge-request')
         .describe(
-          '`merge-request`: a merge request brings `source` into `target`, versions are tagged on `target`; `trunk`: work lands on `target` directly; `external`: another tool releases, Holtkeeper only shows it',
+          '`merge-request`: a merge request brings `source` into `target`, versions are tagged on `target`; `trunk`: work lands on `target` directly; `external`: only versions and deploys are shown',
         ),
       source: z.string().trim().min(1).default('development').describe('Branch changes come from'),
       target: z
@@ -67,16 +57,6 @@ export const releaseSettingsSchema = z.object({
         .describe('Release candidates first: versions become 1.2.0-rc.1, rc.2, ...'),
     })
     .prefault({}),
-  acceptance: z
-    .enum(['none', 'manual', 'label', 'merge'])
-    .default('none')
-    .describe(
-      'What lets the target branch become a version: nothing, a person (panel or API), the `release-accepted` label on the merged candidate, or merging the candidate. A person can always accept.',
-    ),
-  changelogFile: z
-    .boolean()
-    .default(false)
-    .describe('Prepend the notes of each version to CHANGELOG.md on the target branch'),
   changelog: z
     .object({
       excludeTypes: z.array(z.string()).default([]).describe('Commit types left out, e.g. ci'),
@@ -86,22 +66,7 @@ export const releaseSettingsSchema = z.object({
         .describe('Tracker URL with {id}, e.g. https://tracker.example.com/browse/{id}'),
     })
     .prefault({}),
-  mergeRequest: z
-    .object({ labels: z.array(z.string()).default([]).describe('Labels of the candidate') })
-    .prefault({}),
   deploy: z.object({ environments: z.array(environment).default([]) }).prefault({}),
-  gates: z
-    .object({
-      pipeline: z
-        .boolean()
-        .default(true)
-        .describe('A failed or canceled pipeline of the branch blocks the step'),
-      blockingLabels: z
-        .array(z.string())
-        .default([])
-        .describe('Open merge requests with one of these labels block releasing'),
-    })
-    .prefault({}),
 })
 
 /** Release settings with every default applied. */
@@ -115,9 +80,6 @@ export type Bump = z.output<typeof bump>
 
 /** One environment a version is deployed to. */
 export type ReleaseEnvironment = z.output<typeof environment>
-
-/** Label on a merged candidate that accepts it when `acceptance` is `label`. */
-export const acceptanceLabel = 'release-accepted'
 
 type Path = readonly PropertyKey[]
 
@@ -162,38 +124,11 @@ export const releaseSettings = (value?: unknown): ReleaseSettings => {
   return releaseSettingsSchema.parse({})
 }
 
-/** Events that can be announced. */
-export const releaseEventKinds = [
-  'proposed',
-  'merged',
-  'accepted',
-  'versioned',
-  'deploy-started',
-  'deploy-succeeded',
-  'deploy-failed',
-] as const
+const help = `How a repository releases, so Holtkeeper can show its versions, what waits for the next one and where each version runs. Holtkeeper never creates merge requests, tags or releases and never starts jobs. Off until turned on per repository or team.
 
-export type ReleaseEventKind = (typeof releaseEventKinds)[number]
-
-const notifyTarget = z.object({
-  url: z.url().describe('Receives each event as a JSON notification'),
-  events: z
-    .array(z.enum(releaseEventKinds))
-    .optional()
-    .describe('Events sent to this target; all when empty'),
-})
-
-/** Where release events go; a secret setting because webhook URLs are credentials. */
-export const releaseNotifySchema = z.object({ targets: z.array(notifyTarget).default([]) })
-
-export type ReleaseNotifySettings = z.output<typeof releaseNotifySchema>
-
-const help = `How a repository releases, from a release candidate to deployed versions. Off until turned on per repository or group.
-
-- **Flow**: \`merge-request\` (a candidate merge request from \`source\` to \`target\`), \`trunk\` (versions straight from \`target\`) or \`external\` (another tool releases; Holtkeeper only shows it).
-- **Version**: semantic or calendar versions; the next semantic version follows the commit conventions (breaking → major, feat → minor, else patch). People can always pick another.
-- **Acceptance**: what says the merged changes may become a version.
-- **Deploy**: manual jobs of the tag pipeline per environment, in order.
+- **Flow**: \`merge-request\` (a candidate merge request from \`source\` to \`target\`), \`trunk\` (versions straight from \`target\`) or \`external\` (only versions and deploys are shown).
+- **Version**: semantic or calendar versions; the suggested next semantic version follows the commit conventions (breaking → major, feat → minor, else patch).
+- **Deploy**: the jobs of the tag pipeline that deploy each environment.
 
 The release notes style is a Guide rule (section Releases), not a setting.`
 
@@ -201,21 +136,9 @@ The release notes style is a Guide rule (section Releases), not a setting.`
 export const releaseSettingsDefinition = {
   key: releaseSettingsKey,
   label: 'Release flow',
-  description: 'How releases are proposed, versioned and deployed.',
+  description: 'How a repository releases, so its versions and deploys can be shown.',
   section: 'Releases',
   default: releaseSettingsSchema.parse({}),
   schema: releaseSettingsSchema,
   help,
-}
-
-/** The `releases.notify` setting for the settings registry. */
-export const releaseNotifyDefinition = {
-  key: releaseNotifySettingKey,
-  label: 'Release notifications',
-  description: 'Webhook targets for release events; sealed because URLs are credentials.',
-  section: 'Releases',
-  default: { targets: [] },
-  schema: releaseNotifySchema,
-  secret: true,
-  help: 'Each target gets the events it lists (all when none): a candidate proposed, merged, accepted, a version created, deploys started, succeeded or failed.',
 }

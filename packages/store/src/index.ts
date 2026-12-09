@@ -45,7 +45,6 @@ export {
   sortAuditSummary,
   verifyAuditEvents,
 } from './audit.ts'
-export { compareCiJobs, normalizeCiJob } from './ci-jobs.ts'
 export {
   compareLibraryVersions,
   libraryIssueBodyText,
@@ -58,14 +57,6 @@ export { byLinkMessage, byLinkTarget } from './slack.ts'
 export { databaseDomains, tableDomain } from './database.ts'
 export type { DatabaseDomain } from './database.ts'
 export { newestRecords } from './analyses.ts'
-export {
-  agentGroupStatus,
-  byTaskUpdate,
-  finalTaskStatuses,
-  limited,
-  matchesAgentGroupFilter,
-  matchesAgentTaskFilter,
-} from './tasks.ts'
 export {
   CHAT_PAGE,
   byChatThreadUpdate,

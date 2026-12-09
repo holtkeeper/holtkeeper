@@ -41,15 +41,11 @@ import {
   type LibraryUsers,
   advisoriesByLibrary,
   auditHeadFindings,
-  bundleShares,
   groupUses,
   libraryKeyOf,
   licenseSightings,
   licenseStates,
   licensesOf,
-  mergeRequestsOf,
-  renovateMergeRequests,
-  renovateStates,
   versionSpread,
   worstSeverity,
 } from '../dependencies.ts'
@@ -73,7 +69,7 @@ export interface DependencyRouteContext {
   cache: FleetCache
 }
 
-const TABLE_KINDS = ['depgraph', 'licenses', 'renovate', 'audit']
+const TABLE_KINDS = ['depgraph', 'licenses', 'audit']
 
 const ecosystemParam = (value: string | undefined): LibraryEcosystem => {
   if (value === 'npm') return 'npm'
@@ -179,11 +175,6 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
   }
   const canReadAnalyses = (principal: Principal) => (repo: RepoRef) =>
     canSee(principal, 'analyses:read', repoTarget(config, repo))
-  const canReadBundles = async (principal: Principal) => {
-    const off = await analyzerOffFilter(store, (repo) => repoTarget(config, repo), 'bundle')
-    const canRead = canReadAnalyses(principal)
-    return (repo: RepoRef) => canRead(repo) && !off(repo)
-  }
 
   const tableKey = async (principal: Principal) => {
     const scope = await context.reach(principal)
@@ -230,14 +221,12 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
 
   const table = async (principal: Principal): Promise<DependencyTable> => {
     const { canRead, fleet, libraries, latestOf } = await view(principal)
-    const [depgraphs, auditHeads, licenseHeads, renovateHeads] = await Promise.all([
+    const [depgraphs, auditHeads, licenseHeads] = await Promise.all([
       latestDepgraphs(store.analyses, { accept: (record) => canRead(record.repo) }),
       latestHeadsWithMetrics(store.analyses, kinds, { kind: 'audit' }),
       latestHeadsWithMetrics(store.analyses, kinds, { kind: 'licenses' }),
-      latestHeadsWithMetrics(store.analyses, kinds, { kind: 'renovate' }),
     ])
     const licenses = licenseStates(licenseHeads, canReadAnalyses(principal))
-    const renovate = renovateStates(renovateHeads, canReadAnalyses(principal))
     const advisories = advisoriesByLibrary(
       auditHeadFindings(auditHeads, await canReadAudits(principal)),
     )
@@ -276,7 +265,6 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
         advisories: { count: found.length, ...(severity ? { severity } : {}) },
         licenses: license?.licenses ?? [],
         ...(license ? { licenseVerdict: license.verdict } : {}),
-        renovate: renovate.get(key) ?? 'none',
       }
     })
     rows.sort(
@@ -298,8 +286,6 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
         internal: rows.length - thirdParty.length,
         behindMajor: thirdParty.filter((row) => row.majorsBehind > 0).length,
         withAdvisories: thirdParty.filter((row) => row.advisories.count > 0).length,
-        renovateOpen: rows.filter((row) => row.renovate === 'open').length,
-        renovateBroken: rows.filter((row) => row.renovate === 'broken').length,
       },
     }
   }
@@ -362,15 +348,9 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
         documents.set(`${chunk.source}\u0000${chunk.path}`, entry)
       }
 
-    const [auditHeads, sightings, bundles, renovate] = await Promise.all([
+    const [auditHeads, sightings] = await Promise.all([
       latestHeadsWithMetrics(store.analyses, kinds, { kind: 'audit' }),
       licenseSightings(store.analyses, canReadAnalyses(principal)),
-      ref.ecosystem === 'npm'
-        ? canReadBundles(principal).then((readable) =>
-            bundleShares(store.analyses, readable, ref.name),
-          )
-        : [],
-      renovateMergeRequests(store.analyses, canReadAnalyses(principal)),
     ])
     const internal = fleet.internal.has(key) || defined !== undefined
     const newestRelease = latestOf(key) ?? defined?.package.version
@@ -404,14 +384,13 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
           roles: version.roles,
           ...(version.publishedAt ? { publishedAt: version.publishedAt } : {}),
           ...(version.deprecated ? { deprecated: version.deprecated } : {}),
+          ...(version.size ? { size: version.size } : {}),
         })),
       advisories:
         advisoriesByLibrary(auditHeadFindings(auditHeads, await canReadAudits(principal))).get(
           key,
         ) ?? [],
       licenses: licensesOf(sightings.libraries.get(key) ?? []),
-      bundles,
-      mergeRequests: mergeRequestsOf(renovate, key),
       docs: {
         ...(newest ? { version: newest.version } : {}),
         documents: [...documents.values()].toSorted(

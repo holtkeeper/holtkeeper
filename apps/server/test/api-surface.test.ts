@@ -17,11 +17,12 @@ import type {
   UsageSitesView,
 } from '@holtkeeper/api'
 import type { ApiPackage, ApiSurfaceData } from '@holtkeeper/api-surface'
+import { memoryArtifactStore } from '@holtkeeper/artifacts'
 import { headerAuth } from '@holtkeeper/auth-header'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { builtinSettings } from '@holtkeeper/settings'
-import type { RuleInput, Store } from '@holtkeeper/store'
+import type { LibraryPackageSize, RuleInput, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import type { UsagesData } from '@holtkeeper/usages'
 import { aesVault } from '@holtkeeper/vault'
@@ -700,7 +701,6 @@ describe('MCP endpoint', () => {
       'propose_learning',
       'repo_rules',
       'check_commit_message',
-      'test_ids',
       'code_review',
       'report_secret_exposure',
     ])
@@ -722,10 +722,6 @@ describe('MCP endpoint', () => {
     )
     expect(proposal.isError).toBe(true)
     expect(await store.learnings.list()).toEqual([])
-    const testIds = await callTool('test_ids', { repo: 'work:games/a' }, bearer)
-    expect(await callTool('test_ids', { repo: 'games/a' }, bearer)).toEqual(testIds)
-    expect(testIds.content[0]?.text).toContain('No test id catalog for `work:games/a` yet')
-    expect((await callTool('test_ids', { repo: 'work:libs/ui' }, bearer)).isError).toBe(true)
 
     const tokens = await get<McpTokenList>('/api/api-surface/mcp/tokens', bearer)
     expect(tokens.tokens.map((t) => t.name)).toEqual(['laptop'])
@@ -747,11 +743,11 @@ describe('MCP endpoint', () => {
     expect((await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, bearer)).status).toBe(401)
   })
 
-  test('never offers release_step, even to tokens with the release scope; read tools only with the releases toolset', async () => {
+  test('never offers release_step; read tools only with the releases toolset', async () => {
     const created = await app.request('/api/api-surface/mcp/tokens', {
       method: 'POST',
       headers: { ...asAdmin, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'releaser', scopes: ['release'] }),
+      body: JSON.stringify({ name: 'releaser' }),
     })
     const releaser = (await created.json()) as CreateMcpTokenResult
     const bearer = { authorization: `Bearer ${releaser.secret}` }
@@ -767,7 +763,7 @@ describe('MCP endpoint', () => {
       await app.request('/api/api-surface/mcp/tokens', {
         method: 'POST',
         headers: { ...asAdmin, 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'reader', scopes: ['release'], toolsets: ['releases'] }),
+        body: JSON.stringify({ name: 'reader', toolsets: ['releases'] }),
       })
     ).json()) as CreateMcpTokenResult
     expect(
@@ -802,7 +798,6 @@ describe('MCP endpoint', () => {
     expect(plain.token.toolsets).not.toContain('qa')
     expect(plain.token.toolsets).toContain('packages')
     expect(plain.token.toolsets).toContain('ask')
-    expect(plain.token.toolsets).not.toContain('assets')
     const plainTools = await toolNamesOf({ authorization: `Bearer ${plain.secret}` })
     expect(plainTools.filter((name) => name.startsWith('qa_'))).toEqual([])
     // Signed-in browsers read the whole reference.
@@ -849,10 +844,7 @@ describe('MCP endpoint', () => {
     expect(tokens.tokens.find((token) => token.id === tester.token.id)?.toolsets).toEqual([
       'packages',
     ])
-    expect((await put(asGames, { toolsets: ['assets'] })).status).toBe(204)
-    expect((await toolNamesOf(bearer)).filter((name) => !name.startsWith('report_'))).toEqual([
-      'repo_assets',
-    ])
+    expect((await put(asGames, { toolsets: ['assets'] })).status).toBe(400)
     const events = await store.audit.list({ action: 'mcp_token.toolsets' })
     expect(events.events.map((event) => event.details)).toContainEqual({ toolsets: ['packages'] })
   })
@@ -1358,9 +1350,6 @@ describe('evaluate_dependency', () => {
         ],
         ignored: [],
         expired: [],
-        fixes: [],
-        resolved: [],
-        changedFiles: [],
       },
     })
     const policy = { allow: ['MIT'], deny: ['GPL-*'], ignore: [] }
@@ -1389,42 +1378,10 @@ describe('evaluate_dependency', () => {
       createdAt: '2026-10-20T00:00:00.000Z',
       data: { tool: { name: 'osv-scanner' }, policy: { ...policy, deny: ['MIT'] }, packages: [] },
     })
-    await store.analyses.add({
-      repo: { forge: 'work', path: 'games/a' },
-      kind: 'bundle',
-      createdAt: '2026-10-20T00:00:00.000Z',
-      data: {
-        assets: [
-          {
-            file: 'a.js',
-            name: 'a.js',
-            kind: 'js',
-            raw: 4000,
-            gzip: 1600,
-            brotli: 1400,
-            mapped: 4000,
-          },
-        ],
-        entrypoints: [],
-        packages: [
-          {
-            name: 'moment',
-            bytes: 2000,
-            gzip: 400,
-            versions: ['2.29.1'],
-            instances: ['node_modules/moment'],
-            modules: 3,
-            entrypoints: ['main'],
-          },
-        ],
-        modules: [],
-        unmapped: 0,
-      },
-    })
     await entry('dates', { title: 'Use date-fns instead of moment' })
   })
 
-  test('joins uses, advisories, licenses, bundles and team rules', async () => {
+  test('joins uses, advisories, licenses and team rules', async () => {
     const result = await callTool(
       'evaluate_dependency',
       { package: 'moment', version: '2.29.1', repo: 'work:libs/ui' },
@@ -1437,7 +1394,7 @@ describe('evaluate_dependency', () => {
     )
     expect(text).toContain('- 2.29.1: MIT — allowed in `work:games/a`')
     expect(text).toContain('- Under the license policy of `work:libs/ui`: denied (MIT).')
-    expect(text).toContain('- `work:games/a` build `app`: 0.4 kB gzip (25.0% of 1.6 kB), 2.29.1')
+    expect(text).not.toContain('## Package size')
     expect(text).toContain('[rule:dates] Use date-fns instead of moment')
   })
 
@@ -1463,17 +1420,54 @@ describe('evaluate_dependency', () => {
     )
   })
 
-  test('bundles repo.analyzers turns off are left out', async () => {
-    await store.settings.put({
-      id: 'off',
-      key: 'repo.analyzers',
-      scope: { repos: ['work:games/a'] },
-      value: { off: ['bundle'] },
-      secret: false,
-      updatedAt: '2026-10-01T00:00:00.000Z',
+  test('the package size comes from the library index', async () => {
+    const vault = aesVault('v'.repeat(32))
+    app = createApp({
+      config,
+      auth,
+      store,
+      vault,
+      credentials: createCredentialService({ credentials: store.credentials, vault }),
+      settings: builtinSettings,
+      analyses: [],
+      artifacts: memoryArtifactStore(),
+      now: () => now,
+    })
+    const version = (number: string, size: LibraryPackageSize) =>
+      store.libraries?.putVersion({
+        ecosystem: 'npm',
+        name: 'moment',
+        version: number,
+        roles: number === '2.29.1' ? ['used'] : ['latest'],
+        usedBy: number === '2.29.1' ? ['work:games/a'] : [],
+        sources: {},
+        updatedAt: '2026-10-20T00:00:00.000Z',
+        size,
+      })
+    await version('2.30.1', {
+      main: 20_000,
+      gzip: 72_500,
+      entrypoints: 1,
+      unpacked: 4_350_000,
+      files: 600,
+      dependencies: 0,
+    })
+    await version('2.29.1', {
+      gzip: 70_000,
+      entrypoints: 2,
+      unpacked: 4_200_000,
+      files: 580,
+      dependencies: 1,
     })
     const result = await callTool('evaluate_dependency', { package: 'moment' }, asAdmin)
-    expect(result.content[0]?.text ?? '').not.toContain('`work:games/a` build `app`')
+    const text = result.content[0]?.text ?? ''
+    expect(text).toContain('## Package size')
+    expect(text).toContain(
+      '- `2.30.1`: 20.0 kB gzip for the main entry, 72.5 kB gzip of JS and CSS in 1 entrypoint, 4.35 MB unpacked in 600 files, 0 dependencies',
+    )
+    expect(text).toContain(
+      '- `2.29.1`: 70.0 kB gzip of JS and CSS in 2 entrypoints, 4.20 MB unpacked in 580 files, 1 dependency',
+    )
   })
 })
 

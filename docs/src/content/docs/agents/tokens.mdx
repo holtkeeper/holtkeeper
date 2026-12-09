@@ -15,13 +15,13 @@ An MCP token is a personal access token: it acts as the person who created it, c
 
 A token carries its owner's grants, limited to these permissions:
 
-| Permission       | What the agent can read with it                                                |
-| ---------------- | ------------------------------------------------------------------------------ |
-| `repos:read`     | Repositories, their health and analysis freshness.                             |
-| `analyses:read`  | Analysis records: public API, usages, stack, coverage, assets, test ids, jobs. |
-| `audits:read`    | Vulnerability findings from audits.                                            |
-| `knowledge:read` | Rules and learnings.                                                           |
-| `releases:read`  | Release rules, status and changes.                                             |
+| Permission       | What the agent can read with it                    |
+| ---------------- | -------------------------------------------------- |
+| `repos:read`     | Repositories, their health and analysis freshness. |
+| `analyses:read`  | Analysis records: public API, usages, stack, jobs. |
+| `audits:read`    | Vulnerability findings from audits.                |
+| `knowledge:read` | Rules and learnings.                               |
+| `releases:read`  | Release rules, status and changes.                 |
 
 So a developer of the storefront team gets an agent that sees the storefront's repositories, and other teams' repositories only as far as the **Reach** setting (`access.crossTeam`) lets everyone read their catalog. An admin's token reads everything, but still cannot write anything a read-only token cannot.
 
@@ -43,7 +43,6 @@ See [Rules and knowledge](/agents/rules-and-knowledge/).
 
 Everything else that changes something stays with people:
 
-- **Tasks** start from Chat task cards, <Ui>Roll out</Ui> in **Supply chain › Libraries**, **Ops › Tasks** and `POST /api/task-groups`. An agent can follow a task's merge request with `code_review` on the task's branch; see [Changing code through tasks](/agents/tasks/).
 - **Release steps** run from the [Releases](/guide/releases/overview/) screen and from confirmations in Chat.
 
 ## Report exposed secrets
@@ -60,7 +59,7 @@ Agents call the tool on their own when a secret of the organization shows up in 
 
 ## Scopes
 
-The **New token** dialog has no switches: every new token reads and proposes. Tokens created earlier with the **Release steps** (`release`) or **Run tasks** (`tasks`) scope keep working, as read tokens: no MCP tool uses those scopes anymore, and the token list shows them as **Read**.
+The **New token** dialog has no switches: every new token reads and proposes. Tokens created earlier with the **Release steps** (`release`) scope keep working, as read tokens: no MCP tool uses that scope anymore, and the token list shows them as **Read**.
 
 ## Expiry and status
 

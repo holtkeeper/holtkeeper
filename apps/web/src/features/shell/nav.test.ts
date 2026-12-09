@@ -62,23 +62,13 @@ test('the rail holds the eight workspaces in order, with Settings at the bottom'
         '/supply/public-api',
       ],
     ],
-    [
-      'quality',
-      [
-        '/quality/coverage',
-        '/quality/bundles',
-        '/quality/assets',
-        '/quality/ci',
-        '/quality/branches',
-        '/quality/reviews',
-      ],
-    ],
+    ['quality', ['/quality/branches', '/quality/reviews']],
     [
       'releases',
       ['/releases', '/releases/timeline', '/releases/compare', '/releases/qa', '/releases/setup'],
     ],
     ['knowledge', ['/knowledge/rules', '/knowledge/learnings']],
-    ['ops', ['/ops/runs', '/ops/tasks', '/ops/automation', '/ops/spend', '/ops/reviews']],
+    ['ops', ['/ops/runs', '/ops/automation', '/ops/spend', '/ops/reviews']],
     [
       'settings',
       [
@@ -119,10 +109,6 @@ test('hides entries the principal cannot use', () => {
     'Licenses',
     'Stack',
     'Public API',
-    'Coverage',
-    'Bundles',
-    'Assets',
-    'CI',
     'Branches',
     'Reviews',
     'Runs',
@@ -184,7 +170,7 @@ test('AI spend and Review analytics sit under Ops for ai:read or ai:admin', () =
   expect(activeNav('/ops/reviews')?.label).toBe('Review analytics')
 })
 
-test('repository readers see Repos, Chat, Tasks under Ops and Settings with only the Audit log', () => {
+test('repository readers see Repos, Chat and Settings with only the Audit log', () => {
   const reader = withGrant({ teams: ['shop'] }, 'repos:read')
   expect(visibleNav(reader, 'off').map(navKey)).toEqual([
     '/',
@@ -192,22 +178,18 @@ test('repository readers see Repos, Chat, Tasks under Ops and Settings with only
     '/repos',
     '/repos/teams',
     '/chat',
-    '/ops/tasks',
     '/settings/audit',
   ])
   expect(workspaceOf(reader, 'settings', 'off')?.items.map((i) => i.label)).toEqual(['Audit log'])
   expect(visibleNav(principal, 'snippets').map((i) => i.label)).not.toContain('Chat')
 })
 
-test('the Inbox and Tasks tabs carry badges, nothing else does', () => {
+test('only the Inbox tab carries a badge', () => {
   const everything = visibleNav(withGrant({ all: true }, '*'), 'snippets')
   expect(everything.filter((item) => item.badge).map((item) => [navKey(item), item.badge])).toEqual(
-    [
-      ['/inbox', 'inbox'],
-      ['/ops/tasks', 'tasks'],
-    ],
+    [['/inbox', 'inbox']],
   )
-  expect(navBadgeWord.tasks).toBe('need approval')
+  expect(navBadgeWord.inbox).toBe('waiting')
 })
 
 test('catalog pages follow catalog reach and the cross-team level', () => {
@@ -235,8 +217,6 @@ test('the active entry is the longest path prefix', () => {
   expect(activeNav('/chat')?.label).toBe('Chat')
   expect(activeNav('/supply/libraries/npm/@scope/widget')?.label).toBe('Libraries')
   expect(activeNav('/supply/security/runs/r1')?.label).toBe('Security')
-  expect(activeNav('/quality/ci')?.label).toBe('CI')
-  expect(activeNav('/quality/assets')?.label).toBe('Assets')
   expect(activeNav('/quality/reviews')?.label).toBe('Reviews')
   expect(activeNav('/releases')?.label).toBe('Overview')
   expect(activeNav('/releases')?.workspace).toBe('releases')
@@ -279,13 +259,11 @@ test('links open the entry, with the section as a route parameter', () => {
 
 test('an analysis record belongs to the page of its kind, else to Repositories', () => {
   expect(activeNav('/analyses/a1')).toBeUndefined()
-  expect(activeNav('/analyses/a1', 'bundle')?.to).toBe('/quality/bundles')
+  expect(activeNav('/analyses/a1', 'branches')?.to).toBe('/quality/branches')
   expect(activeNav('/analyses/a1', 'depgraph')?.label).toBe('Libraries')
   expect(activeNav('/analyses/a1', 'stack')?.to).toBe('/supply/stack')
-  expect(activeNav('/analyses/a1', 'ci-jobs')?.workspace).toBe('quality')
-  expect(activeNav('/analyses/a1', 'assets')?.to).toBe('/quality/assets')
   expect(activeNav('/analyses/a1', 'review')?.to).toBe('/quality/reviews')
-  expect(activeNav('/analyses/a1', 'renovate')?.label).toBe('Repositories')
+  expect(activeNav('/analyses/a1', 'widgets')?.label).toBe('Repositories')
 })
 
 test('the palette lists each Settings section once, from the settings index', () => {
@@ -302,7 +280,7 @@ test('the palette lists each Settings section once, from the settings index', ()
 })
 
 test('docsLinkFor opens the guide page of the current workspace', () => {
-  expect(docsLinkFor('quality')).toBe('https://holtkeeper.github.io/guide/quality/coverage/')
+  expect(docsLinkFor('quality')).toBe('https://holtkeeper.github.io/guide/quality/branches/')
   expect(docsLinkFor('supply')).toBe('https://holtkeeper.github.io/guide/supply-chain/libraries/')
   expect(docsLinkFor(undefined)).toBe('https://holtkeeper.github.io/guide/')
   expect(docsLinkFor('unknown')).toBe('https://holtkeeper.github.io/guide/')

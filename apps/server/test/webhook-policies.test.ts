@@ -57,7 +57,6 @@ const analyzers = [
   { kind: 'review', scope: 'repo' as const, options: z.object({}).passthrough() },
   { kind: 'quality', scope: 'repo' as const, options: z.object({}).passthrough() },
   { kind: 'port', scope: 'repo' as const, options: z.object({}).passthrough() },
-  { kind: 'write-task', scope: 'repo' as const, options: z.object({}).passthrough() },
 ]
 
 const policies = [
@@ -76,7 +75,6 @@ const policies = [
     actions: [
       { type: 'label', add: ['docs-only'] },
       { type: 'enqueue', analyzer: 'port', options: { targets: 'web' } },
-      { type: 'enqueue', analyzer: 'write-task', options: { taskId: 'abcd1', prompt: 'Grow.' } },
     ],
     skipAnalyzers: ['review'],
   },
@@ -175,7 +173,7 @@ describe('merge request policies in webhooks', () => {
     expect(mergeRequestAction('close', false, [])).toBeUndefined()
   })
 
-  test('actions run, outcomes are logged, analyzers are skipped and intents queued, never write tasks', async () => {
+  test('actions run, outcomes are logged, analyzers are skipped and intents queued', async () => {
     const response = await hook('Merge Request Hook', mergeRequestHook('open'))
     expect(response.status).toBe(202)
     expect(labelUpdates).toEqual([['docs-only']])

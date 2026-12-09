@@ -2,6 +2,7 @@ import type { ArtifactStore } from '@holtkeeper/artifacts'
 import { libraryOfModule } from '@holtkeeper/go-source'
 import type {
   LibraryEcosystem,
+  LibraryPackageSize,
   LibraryRecord,
   LibraryRef,
   LibrarySourceKind,
@@ -58,6 +59,12 @@ export interface IndexLibrariesOptions {
   settings: LibraryIndexSettings
   /** Libraries the fleet defines itself; left to `api-surface`. */
   isInternal?: (ref: LibraryRef) => boolean
+  /**
+   * Measures what an npm version weighs (source `size`) from its whole archive, which the indexer
+   * reads in the same download as the `archive` and `api` sources (`ArchiveRequest.whole`).
+   * Without it versions get no size.
+   */
+  measureSize?: (files: ArchiveFiles) => Promise<LibraryPackageSize>
   /** API readers per ecosystem. Default `defaultApiExtractors` (npm declarations, Go sources). */
   apiExtractors?: Partial<Record<LibraryEcosystem, ApiExtractor>>
   /**
@@ -142,8 +149,8 @@ const matcher = (patterns: readonly string[]) => {
 
 /**
  * Indexes the libraries `uses` names, `settings.concurrency` of them at a time; each gets registry
- * metadata, the version matrix, then every source a matrix version lacks (`archive`, `api`, and
- * with GitHub `repository` and `releases`), then the issue and site hooks. Sources that ended `ok` or
+ * metadata, the version matrix, then every source a matrix version lacks (`archive`, `api`, with
+ * `measureSize` the npm `size`, and with GitHub `repository` and `releases`), then the issue and site hooks. Sources that ended `ok` or
  * `missing` are not fetched again; a failure is recorded on its source and in the summary and
  * never stops the run. Versions that left the matrix keep their data for `graceDays` and are then
  * removed; so are libraries no repository uses any more. Artifacts of kept versions are read
@@ -471,18 +478,35 @@ async function indexVersion(
     }
   }
 
-  if (!done(record.sources.archive) || !done(record.sources.api)) {
+  const measureSize = library.ecosystem === 'npm' ? run.measureSize : undefined
+  const wantFiles = !done(record.sources.archive) || !done(record.sources.api)
+  const wantSize = measureSize !== undefined && !done(record.sources.size)
+  if (wantFiles || wantSize) {
     const registry = run.registries[library.ecosystem]
     let files: ArchiveFiles | undefined
     let fetched = false
+    let size: LibraryPackageSize | undefined
+    let sizeError: unknown
+    const request = wantSize
+      ? {
+          whole: async (all: ArchiveFiles) => {
+            try {
+              size = await measureSize?.(all)
+            } catch (error) {
+              sizeError = error
+            }
+          },
+        }
+      : undefined
     try {
-      files = await registry?.archive(ref, version)
+      files = await registry?.archive(ref, version, request)
       fetched = registry !== undefined
     } catch (error) {
       run.signal?.throwIfAborted()
       const status = fail(run, ref, 'archive', error, version)
-      await apply('archive', { status })
+      if (!done(record.sources.archive)) await apply('archive', { status })
       if (!done(record.sources.api)) await apply('api', { status })
+      if (wantSize) await apply('size', { status })
     }
     if (fetched) {
       if (!done(record.sources.archive))
@@ -491,10 +515,18 @@ async function indexVersion(
         const extractor = (run.apiExtractors ?? defaultApiExtractors)[library.ecosystem]
         await attempt('api', () => apiSource(run.artifacts, target(), files, extractor))
       }
+      if (wantSize)
+        await attempt('size', async () => {
+          if (sizeError !== undefined) throw sizeError
+          return size
+            ? { status: sourceStatus('ok', run.now), patch: { size } }
+            : { status: sourceStatus('missing', run.now, 'no archive') }
+        })
     } else if (!registry) {
       const status = sourceStatus('skipped', run.now, `no ${library.ecosystem} registry`)
-      await apply('archive', { status })
-      await apply('api', { status })
+      if (!done(record.sources.archive)) await apply('archive', { status })
+      if (!done(record.sources.api)) await apply('api', { status })
+      if (wantSize) await apply('size', { status })
     }
   }
 

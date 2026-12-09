@@ -6,6 +6,9 @@ import { SQL } from 'bun'
 import { type Migration, migrate, migrations } from './migrations.ts'
 import { postgresStore, resolveUrl } from './postgres.ts'
 
+const grantsJson = (actions: string[][]) =>
+  JSON.stringify(actions.map((each) => ({ scope: { all: true }, actions: each })))
+
 const url = process.env.HOLTKEEPER_PG_URL
 const run = `${process.pid}_${Date.now().toString(36)}`
 let seq = 0
@@ -115,7 +118,7 @@ describe.skipIf(!url || !admin)('postgres store', () => {
       await job('j2', { mergeRequest: 7 }, 'a2')
       await job('j3', { replies: true, mergeRequest: 7 }, 'a3')
       await job('j4', {}, null)
-      await job('j5', {}, null, 'coverage')
+      await job('j5', {}, null, 'licenses')
       await usage('u1', '2026-11-12T10:00:00.000Z', 'j1', 'review', 'MR !7')
       await usage('u2', '2026-11-12T10:01:00.000Z', 'j1', 'review-verify', 'MR !7')
       await usage('u3', '2026-11-13T10:00:00.000Z', 'j2', 'review', 'MR !7')
@@ -125,7 +128,13 @@ describe.skipIf(!url || !admin)('postgres store', () => {
       await usage('u7', '2026-11-13T10:02:00.000Z', 'j2', 'triage', 'MR !7')
       await tx`UPDATE ai_usage SET phase = 'recheck', merge_request = 3 WHERE id = 'u7'`
     })
-    expect(await migrate(admin!, schema)).toEqual([35])
+    expect(
+      await migrate(
+        admin!,
+        schema,
+        migrations.filter((step) => step.version <= 35),
+      ),
+    ).toEqual([35])
     const rows = await admin!`SELECT id, merge_request, phase
       FROM ${admin!(`${schema}.ai_usage`)} ORDER BY id`
     expect([...rows]).toEqual([
@@ -141,11 +150,11 @@ describe.skipIf(!url || !admin)('postgres store', () => {
 
   test('concurrent claims keep exclusive jobs alone and one job per analyzer', async () => {
     const store = postgresStore({ url: url!, schema: nextSchema(), max: 8 })
-    const analyzers = ['bundle', 'bundle', 'changelog', 'coverage']
+    const analyzers = ['widgets', 'widgets', 'changelog', 'licenses']
     for (let i = 0; i < 8; i++)
       // oxlint-disable-next-line no-await-in-loop -- creation order decides which job is oldest
       await store.jobs.enqueue({
-        analyzer: i < 4 ? (analyzers[i] ?? 'bundle') : 'port',
+        analyzer: i < 4 ? (analyzers[i] ?? 'widgets') : 'port',
         repo: { forge: 'work', path: i < 4 ? 'games/shared' : `games/fix-${i % 2}` },
         trigger: 'manual',
         createdAt: `2026-10-30T10:0${i}:00.000Z`,
@@ -159,9 +168,9 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     expect(started.toSorted()).toEqual([
       'games/fix-0 port',
       'games/fix-1 port',
-      'games/shared bundle',
       'games/shared changelog',
-      'games/shared coverage',
+      'games/shared licenses',
+      'games/shared widgets',
     ])
     await store.close()
   })
@@ -170,7 +179,7 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     const store = postgresStore({ url: url!, schema: nextSchema(), max: 8 })
     for (let round = 0; round < 10; round++) {
       const path = `games/${round}`
-      for (const [i, analyzer] of ['changelog', 'port', 'bundle', 'coverage'].entries())
+      for (const [i, analyzer] of ['changelog', 'port', 'widgets', 'licenses'].entries())
         // oxlint-disable-next-line no-await-in-loop -- creation order decides which job is oldest
         await store.jobs.enqueue({
           analyzer,
@@ -287,14 +296,14 @@ describe.skipIf(!url || !admin)('postgres store', () => {
       INSERT INTO ${schema}.jobs (id, analyzer, repo_forge, repo_path, options, trigger, status,
         attempts, max_attempts, run_after, created_at)
       VALUES ('j1', 'warmup', 'work', 'shapes/a', '{}', 'manual', 'queued', 0, 3, $1, $1),
-        ('j2', 'bundle', 'work', 'shapes/a', '{}', 'manual', 'queued', 0, 3, $1, $1)`,
+        ('j2', 'widgets', 'work', 'shapes/a', '{}', 'manual', 'queued', 0, 3, $1, $1)`,
       [at],
     )
     await admin!.unsafe(
       `
       INSERT INTO ${schema}.settings (id, key, scope, value, secret, updated_at)
       VALUES ('s1', 'analyzers.port', '{"all":true}', '{}', false, $1),
-        ('s2', 'analyzers.bundle', '{"all":true}', '{}', false, $1)`,
+        ('s2', 'analyzers.widgets', '{"all":true}', '{}', false, $1)`,
       [at],
     )
     await admin!.unsafe(
@@ -308,8 +317,8 @@ describe.skipIf(!url || !admin)('postgres store', () => {
         {
           name: 'Mixed',
           enabled: true,
-          analyzers: ['changelog', 'bundle', 'release-risk', 'coverage'],
-          options: { 'release-risk': { x: 1 }, bundle: { y: 2 } },
+          analyzers: ['changelog', 'widgets', 'release-risk', 'gadgets'],
+          options: { 'release-risk': { x: 1 }, widgets: { y: 2 } },
         },
       ],
       ['schedule', 'gone', { name: 'Gone', enabled: true, analyzers: ['fleet', 'delivery'] }],
@@ -324,7 +333,13 @@ describe.skipIf(!url || !admin)('postgres store', () => {
         [type, id, at],
       )
 
-    expect(await migrate(admin!, schema)).toContain(21)
+    expect(
+      await migrate(
+        admin!,
+        schema,
+        migrations.filter((step) => step.version <= 21),
+      ),
+    ).toContain(21)
     const store = postgresStore({ url: url!, schema })
     const { kv, config } = store
     if (!kv || !config) throw new Error('the postgres store has kv and config')
@@ -339,10 +354,283 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     expect(await config.get('schedule', 'mixed')).toMatchObject({
       version: 2,
       updatedBy: 'system',
-      data: { analyzers: ['bundle', 'coverage'], options: { bundle: { y: 2 } } },
+      data: { analyzers: ['widgets', 'gadgets'], options: { widgets: { y: 2 } } },
     })
     expect((await config.history('schedule', 'mixed')).map((each) => each.version)).toEqual([1])
     expect(await config.get('trigger', 'new-repo')).toMatchObject({ version: 1 })
+    await store.close()
+  })
+
+  test('migration 38 removes renovate and audit fixes, retired analyzers from schedules and the tasks grant', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 37),
+    )
+    const at = '2026-11-01T00:00:00.000Z'
+    await admin!.unsafe(
+      `
+      INSERT INTO ${schema}.analyses (id, repo_forge, repo_path, kind, created_at, data)
+      VALUES ('a1', 'work', 'shapes/a', 'renovate', $1, '{}'),
+        ('a2', 'work', 'shapes/a', 'audit', $1, '{}');
+      `,
+      [at],
+    )
+    await admin!.unsafe(
+      `
+      INSERT INTO ${schema}.jobs (id, analyzer, repo_forge, repo_path, options, trigger, status,
+        attempts, max_attempts, run_after, created_at)
+      VALUES ('j1', 'renovate', 'work', 'shapes/a', '{}', 'schedule', 'queued', 0, 3, $1, $1),
+        ('j2', 'audit', 'work', 'shapes/a', '{}', 'vuln-index', 'queued', 0, 3, $1, $1),
+        ('j3', 'audit', 'work', 'shapes/a', '{}', 'manual', 'queued', 0, 3, $1, $1)`,
+      [at],
+    )
+    await admin!.unsafe(
+      `
+      INSERT INTO ${schema}.settings (id, key, scope, value, secret, updated_at)
+      VALUES ('s1', 'analyzers.renovate', '{"all":true}', '{}', false, $1),
+        ('s2', 'audit.fix', '{"all":true}', 'true', false, $1),
+        ('s3', 'audit.upgrade', '{"all":true}', '"minor"', false, $1),
+        ('s4', 'analyzers.audit', '{"all":true}', '{"fix":true,"upgrade":"patch","traits":{"ssr":true}}', false, $1),
+        ('s5', 'audit.allowlist', '{"all":true}', '[]', false, $1)`,
+      [at],
+    )
+    await admin!.unsafe(
+      `
+      INSERT INTO ${schema}.users (id, name, grants, disabled, session_version, created_at)
+      VALUES ('u1', 'Ada', '${grantsJson([['tasks:run'], ['repos:read', 'tasks:run', 'audits:read']])}'::jsonb, false, 1, $1),
+        ('u2', 'Bo', '${grantsJson([['*']])}'::jsonb, false, 1, $1)`,
+      [at],
+    )
+    const token = {
+      scopes: ['release', 'tasks'],
+      principal: { id: 'u1', grants: [{ scope: { teams: ['shapes'] }, actions: ['tasks:run'] }] },
+    }
+    const owned = [{ id: 't1', scopes: ['tasks'] }, { id: 't2', scopes: ['release'] }, { id: 't3' }]
+    await admin!.unsafe(
+      `INSERT INTO ${schema}.kv (key, value)
+       VALUES ('mcp:token:h1', '${JSON.stringify(token)}'::jsonb),
+         ('mcp:tokens:u1', '${JSON.stringify(owned)}'::jsonb)`,
+    )
+    const docs = [
+      [
+        'schedule',
+        'mixed',
+        {
+          name: 'Mixed',
+          enabled: true,
+          analyzers: ['renovate', 'depgraph', 'coverage'],
+          options: { renovate: { x: 1 }, 'write-task': { y: 2 }, depgraph: { z: 3 } },
+        },
+      ],
+      ['schedule', 'renovate-nightly', { name: 'Updates', enabled: true, analyzers: ['renovate'] }],
+      ['trigger', 'cmd', { on: 'command', command: 'propagate', analyzer: 'propagate' }],
+      ['trigger', 'tag', { on: 'tag', analyzers: ['api-surface'] }],
+    ] as const
+    for (const [type, id, data] of docs)
+      // oxlint-disable-next-line no-await-in-loop -- a few rows
+      await admin!.unsafe(
+        `INSERT INTO ${schema}.config_documents (type, id, data, version, updated_at, updated_by)
+         VALUES ($1, $2, '${JSON.stringify(data)}'::jsonb, 1, $3, 'person')`,
+        [type, id, at],
+      )
+
+    expect(
+      await migrate(
+        admin!,
+        schema,
+        migrations.filter((step) => step.version <= 38),
+      ),
+    ).toContain(38)
+    const kvValue = async (key: string) =>
+      (
+        (await admin!.unsafe(`SELECT value FROM ${schema}.kv WHERE key = $1`, [key])) as {
+          value: unknown
+        }[]
+      )[0]?.value
+    expect(await kvValue('mcp:token:h1')).toEqual({
+      scopes: ['release'],
+      principal: { id: 'u1', grants: [] },
+    })
+    expect(await kvValue('mcp:tokens:u1')).toEqual([
+      { id: 't1', scopes: [] },
+      { id: 't2', scopes: ['release'] },
+      { id: 't3' },
+    ])
+    const store = postgresStore({ url: url!, schema })
+    const { kv, config } = store
+    if (!kv || !config) throw new Error('the postgres store has kv and config')
+    expect((await store.analyses.list({})).map((record) => record.id)).toEqual(['a2'])
+    expect((await store.jobs.list()).map((job) => job.id)).toEqual(['j3'])
+    expect((await store.settings.list()).map((entry) => entry.id).toSorted()).toEqual(['s4', 's5'])
+    expect((await store.settings.get('s4'))?.value).toEqual({ traits: { ssr: true } })
+    expect((await store.users.getUser('u1'))?.grants).toEqual([
+      { scope: { all: true }, actions: ['repos:read', 'audits:read'] },
+    ])
+    expect((await store.users.getUser('u2'))?.grants).toEqual([
+      { scope: { all: true }, actions: ['*'] },
+    ])
+    expect(await config.get('schedule', 'renovate-nightly')).toBeUndefined()
+    expect(await config.get('trigger', 'cmd')).toBeUndefined()
+    expect(await config.get('schedule', 'mixed')).toMatchObject({
+      version: 2,
+      updatedBy: 'system',
+      data: { analyzers: ['depgraph'], options: { depgraph: { z: 3 } } },
+    })
+    expect(await config.get('trigger', 'tag')).toMatchObject({ version: 1, updatedBy: 'person' })
+    await store.close()
+  })
+
+  test('migration 39 removes test ids, assets, ci jobs and release actions, merge policy actions and token scopes', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 38),
+    )
+    const at = '2026-12-01T00:00:00.000Z'
+    await admin!.unsafe(
+      `
+      INSERT INTO ${schema}.analyses (id, repo_forge, repo_path, kind, created_at, data)
+      VALUES ('a1', 'work', 'shapes/a', 'testids', $1, '{}'),
+        ('a2', 'work', 'shapes/a', 'assets', $1, '{}'),
+        ('a3', 'work', 'shapes/a', 'ci-jobs', $1, '{}'),
+        ('a4', 'work', 'shapes/a', 'review', $1, '{}');
+      `,
+      [at],
+    )
+    await admin!.unsafe(
+      `
+      INSERT INTO ${schema}.jobs (id, analyzer, repo_forge, repo_path, options, trigger, status,
+        attempts, max_attempts, run_after, created_at)
+      VALUES ('j1', 'testids', 'work', 'shapes/a', '{}', 'manual', 'queued', 0, 3, $1, $1),
+        ('j2', 'ci-jobs', 'work', 'shapes/a', '{}', 'manual', 'queued', 0, 3, $1, $1),
+        ('j3', 'review', 'work', 'shapes/a', '{"mergeRequest":1,"includeChecks":"secrets, testids"}', 'manual', 'queued', 0, 3, $1, $1),
+        ('j4', 'review', 'work', 'shapes/a', '{"mergeRequest":2,"includeChecks":true}', 'manual', 'queued', 0, 3, $1, $1)`,
+      [at],
+    )
+    await admin!.unsafe(
+      `
+      INSERT INTO ${schema}.settings (id, key, scope, value, secret, updated_at)
+      VALUES ('s1', 'analyzers.testids', '{"all":true}', '{}', false, $1),
+        ('s2', 'assets.policy', '{"all":true}', '{}', false, $1),
+        ('s3', 'analyzers.assets', '{"all":true}', '{}', false, $1),
+        ('s4', 'analyzers.ci-jobs', '{"all":true}', '{}', false, $1),
+        ('s5', 'releases.notify', '{"all":true}', '{"targets":[]}', false, $1),
+        ('s6', 'analyzers.review', '{"all":true}', '{"includeChecks":["testids","secrets"],"maxComments":3}', false, $1),
+        ('s7', 'releases', '{"all":true}', '{"enabled":true,"acceptance":"label","changelogFile":true,"gates":{},"mergeRequest":{},"deploy":{"environments":[{"name":"prod","after":"stage","confirm":false}]}}', false, $1),
+        ('s8', 'mergeRequests.policies', '{"all":true}', '[{"id":"p","name":"P","actions":[{"type":"approve"},{"type":"merge","squash":true}]},{"id":"q","name":"Q"}]', false, $1)`,
+      [at],
+    )
+    await admin!.unsafe(
+      `INSERT INTO ${schema}.ci_jobs (repo_forge, repo_path, job_id, pipeline_id, name, stage, status,
+         created_at, allow_failure, web_url)
+       VALUES ('work', 'shapes/a', 1, 1, 'test', 'test', 'success', $1, false, '')`,
+      [at],
+    )
+    const token = {
+      scopes: ['release'],
+      toolsets: { assets: true, packages: false },
+      principal: {
+        id: 'u1',
+        grants: [
+          { scope: { all: true }, actions: ['releases:read', 'releases:run'] },
+          { scope: { teams: ['shapes'] }, actions: ['releases:run'] },
+        ],
+      },
+    }
+    const owned = [{ id: 't1', scopes: ['release'], toolsets: { assets: false } }, { id: 't2' }]
+    await admin!.unsafe(
+      `INSERT INTO ${schema}.kv (key, value)
+       VALUES ('mcp:token:h1', '${JSON.stringify(token)}'::jsonb),
+         ('mcp:tokens:u1', '${JSON.stringify(owned)}'::jsonb),
+         ('release:acceptance:work:shapes/a', '{}'::jsonb),
+         ('chat:live-deploys:c1', '[]'::jsonb),
+         ('release:tags:work:shapes/a', '[]'::jsonb)`,
+    )
+    const docs = [
+      [
+        'schedule',
+        'mixed',
+        {
+          name: 'Mixed',
+          enabled: true,
+          analyzers: ['ci-jobs', 'depgraph', 'assets'],
+          options: { 'ci-jobs': { x: 1 }, testids: { y: 2 }, depgraph: { z: 3 } },
+        },
+      ],
+      ['schedule', 'ci-nightly', { name: 'CI', enabled: true, analyzers: ['ci-jobs'] }],
+      [
+        'trigger',
+        'mr',
+        {
+          on: 'mergeRequest',
+          analyzers: ['review'],
+          options: { review: { includeChecks: ['secrets', 'testids'] } },
+        },
+      ],
+      ['trigger', 'tag', { on: 'tag', analyzers: ['api-surface'] }],
+    ] as const
+    for (const [type, id, data] of docs)
+      // oxlint-disable-next-line no-await-in-loop -- a few rows
+      await admin!.unsafe(
+        `INSERT INTO ${schema}.config_documents (type, id, data, version, updated_at, updated_by)
+         VALUES ($1, $2, '${JSON.stringify(data)}'::jsonb, 1, $3, 'person')`,
+        [type, id, at],
+      )
+
+    expect(await migrate(admin!, schema)).toContain(39)
+    const tables = (await admin!`SELECT tablename FROM pg_tables WHERE schemaname = ${schema}`) as {
+      tablename: string
+    }[]
+    expect(tables.map((row) => row.tablename)).not.toContain('ci_jobs')
+    const store = postgresStore({ url: url!, schema })
+    const { kv, config } = store
+    if (!kv || !config) throw new Error('the postgres store has kv and config')
+    expect((await store.analyses.list({})).map((record) => record.id)).toEqual(['a4'])
+    expect((await store.jobs.list()).map((job) => job.id).toSorted()).toEqual(['j3', 'j4'])
+    expect((await store.jobs.get('j3'))?.options).toEqual({
+      mergeRequest: 1,
+      includeChecks: 'secrets',
+    })
+    expect((await store.jobs.get('j4'))?.options).toEqual({ mergeRequest: 2, includeChecks: true })
+    expect((await store.settings.list()).map((entry) => entry.id).toSorted()).toEqual([
+      's6',
+      's7',
+      's8',
+    ])
+    expect((await store.settings.get('s6'))?.value).toEqual({
+      includeChecks: ['secrets'],
+      maxComments: 3,
+    })
+    expect((await store.settings.get('s7'))?.value).toEqual({
+      enabled: true,
+      deploy: { environments: [{ name: 'prod' }] },
+    })
+    expect((await store.settings.get('s8'))?.value).toEqual([
+      { id: 'p', name: 'P', actions: [{ type: 'approve' }] },
+      { id: 'q', name: 'Q' },
+    ])
+    expect(await kv.get('release:acceptance:work:shapes/a')).toBeUndefined()
+    expect(await kv.get('chat:live-deploys:c1')).toBeUndefined()
+    expect(await kv.get('release:tags:work:shapes/a')).toEqual([])
+    expect(await kv.get('mcp:token:h1')).toEqual({
+      toolsets: { packages: false },
+      principal: { id: 'u1', grants: [{ scope: { all: true }, actions: ['releases:read'] }] },
+    })
+    expect(await kv.get('mcp:tokens:u1')).toEqual([{ id: 't1', toolsets: {} }, { id: 't2' }])
+    expect(await config.get('schedule', 'ci-nightly')).toBeUndefined()
+    expect(await config.get('schedule', 'mixed')).toMatchObject({
+      version: 2,
+      updatedBy: 'system',
+      data: { analyzers: ['depgraph'], options: { depgraph: { z: 3 } } },
+    })
+    expect(await config.get('trigger', 'mr')).toMatchObject({
+      version: 2,
+      data: { analyzers: ['review'], options: { review: { includeChecks: ['secrets'] } } },
+    })
+    expect(await config.get('trigger', 'tag')).toMatchObject({ version: 1, updatedBy: 'person' })
     await store.close()
   })
 

@@ -22,7 +22,7 @@ const config = parseConfig({
   },
   teams: { games: { owns: ['work:games/a', 'work:games/b'] } },
   jobs: {
-    schedules: [{ name: 'nightly', cron: '0 3 * * *', analyzers: ['ci-jobs'] }],
+    schedules: [{ name: 'nightly', cron: '0 3 * * *', analyzers: ['licenses'] }],
   },
 })
 
@@ -51,7 +51,7 @@ const setup = () => {
     }),
     settings: builtinSettings,
     analyses: [],
-    analyzers: [{ kind: 'ci-jobs', scope: 'repo', options: z.object({}) }],
+    analyzers: [{ kind: 'licenses', scope: 'repo', options: z.object({}) }],
     now: () => new Date('2026-10-30T12:00:00.000Z'),
     onBackground: (work) => {
       background.push(work)
@@ -105,7 +105,7 @@ describe('schedule routes', () => {
       actor: 'header:jane',
       jobs: 2,
       queued: 2,
-      analyzers: ['ci-jobs'],
+      analyzers: ['licenses'],
     })
     const next = body.schedules[0]?.next ?? []
     expect(next).toHaveLength(5)
@@ -120,7 +120,7 @@ describe('schedule routes', () => {
       id: 'off',
       key: 'repo.analyzers',
       scope: { repos: ['work:games/a'] },
-      value: { off: ['ci-jobs'] },
+      value: { off: ['licenses'] },
       secret: false,
       updatedAt: '2026-10-01T00:00:00.000Z',
     })
@@ -136,7 +136,7 @@ describe('schedule routes', () => {
       const createdAt = new Date(Date.UTC(2026, 9, 1 + run, 3)).toISOString()
       for (let index = 0; index < 60; index++)
         await store.jobs.enqueue({
-          analyzer: 'ci-jobs',
+          analyzer: 'licenses',
           repo: { forge: 'work', path: `games/r${index}` },
           trigger: 'schedule',
           schedule: 'nightly',

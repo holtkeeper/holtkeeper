@@ -34,7 +34,7 @@ export interface SchedulerOptions {
   intervalMs?: number
   /**
    * Whether to leave a repository out of a repo-scope analyzer's scheduled jobs, checked next to
-   * `appliesTo`, e.g. coverage on a repository with no tests by design.
+   * `appliesTo`, e.g. an analyzer `repo.analyzers` turns off.
    */
   skip?: (analyzer: string, repo: RepoRef) => Promise<boolean>
   log?: (line: string) => void

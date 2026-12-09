@@ -41,7 +41,7 @@ describe('seedDefaultSettings', () => {
     const entries = await store.settings.list()
     expect(entries).toHaveLength(keys.length)
     expect(entries.every((entry) => entry.scope.all === true && !entry.secret)).toBe(true)
-    expect((await store.settings.get('default:audit.upgrade'))?.value).toBe('minor')
+    expect((await store.settings.get('default:llm.budget'))?.value).toBeDefined()
     const [event] = (await store.audit.list()).events
     expect(event).toMatchObject({
       actor: { id: 'system' },
@@ -63,9 +63,9 @@ describe('seedDefaultSettings', () => {
     const store = memoryStore()
     const entry = {
       id: 'mine',
-      key: 'audit.upgrade',
+      key: 'learnings.expiryDays',
       scope: { all: true },
-      value: 'patch',
+      value: 30,
       secret: false,
       updatedAt: '2026-10-01T00:00:00Z',
     }
@@ -100,11 +100,11 @@ describe('seedDefaultSettings', () => {
       definitions: builtinSettings,
       defaults: [
         { key: 'nope', value: 1 },
-        { key: 'audit.upgrade', value: 'huge' },
-        { key: 'audit.fix', value: false },
+        { key: 'learnings.expiryDays', value: 0 },
+        { key: 'learnings.approvalDelayDays', value: 5 },
       ],
       now,
     })
-    expect(keys).toEqual(['audit.fix'])
+    expect(keys).toEqual(['learnings.approvalDelayDays'])
   })
 })

@@ -11,11 +11,8 @@ import {
   findingEcosystems,
   findingKey,
   findingRows,
-  fixPrompt,
-  fixSource,
   inDays,
   isFutureDay,
-  fixTargets,
   installedVersions,
   parseSecuritySearch,
   repoStatusCounts,
@@ -76,7 +73,7 @@ test('parseSecuritySearch keeps known values and drops defaults', () => {
     view: 'allowlist',
     repo: 'gitlab:acme/storefront',
     severity: ['high', 'critical'],
-    status: ['open', 'fixing'],
+    status: ['open'],
     ecosystem: ['npm', 'Go'],
     sort: 'seen',
     q: 'fooUtil',
@@ -109,9 +106,8 @@ describe('findings', () => {
       package: 'some-lib/xml',
       ecosystem: 'Go',
       severity: 'critical',
-      repos: [repo('gitlab:acme/ledger-api', 'fixing', ['payments'])],
-      status: 'fixing',
-      taskId: 'task-1',
+      repos: [repo('gitlab:acme/ledger-api', 'open', ['payments'])],
+      status: 'open',
       firstSeenAt: '2026-11-01T00:00:00Z',
     }),
     group({
@@ -136,7 +132,7 @@ describe('findings', () => {
       'GO-2026-0002',
       'GHSA-zzzz-yyyy-xxxx',
     ])
-    expect(ids(filterFindings(groups, { status: ['open', 'fixing'] }))).toEqual([
+    expect(ids(filterFindings(groups, { status: ['open'] }))).toEqual([
       'GHSA-aaaa-bbbb-cccc',
       'GO-2026-0002',
     ])
@@ -161,7 +157,7 @@ describe('findings', () => {
       groups: 3,
       repos: 3,
       severities: { critical: 1, high: 1, medium: 0, low: 1, unknown: 0 },
-      status: { open: 1, fixing: 1, allowlisted: 1 },
+      status: { open: 2, allowlisted: 1 },
       urgent: 0,
     })
   })
@@ -204,33 +200,14 @@ describe('findings', () => {
       repos: [
         repo('gitlab:acme/a', 'open'),
         repo('gitlab:acme/b', 'open'),
-        repo('gitlab:acme/c', 'fixing'),
+        repo('gitlab:acme/c', 'open'),
         { ...repo('gitlab:acme/d', 'allowlisted'), versions: ['3.1.8', '3.10.0'] },
       ],
     })
-    expect(repoStatusCounts(mixed)).toEqual({ open: 2, fixing: 1, allowlisted: 1 })
-    expect(statusNote(mixed)).toBe('2 open · 1 fixing · 1 allowlisted')
+    expect(repoStatusCounts(mixed)).toEqual({ open: 3, allowlisted: 1 })
+    expect(statusNote(mixed)).toBe('3 open · 1 allowlisted')
     expect(statusNote(group())).toBe('')
-    expect(fixTargets(mixed)).toEqual(['gitlab:acme/a', 'gitlab:acme/b'])
     expect(installedVersions(mixed)).toEqual(['3.1.8', '3.2.1', '3.10.0'])
-  })
-
-  test('fix prompt names the advisory and the target version', () => {
-    const prompt = fixPrompt(group())
-    expect(prompt).toContain('GHSA-aaaa-bbbb-cccc (CVE-2026-0001)')
-    expect(prompt).toContain('to 3.2.4 or later')
-    expect(fixPrompt(group({ fixedIn: [] }))).toContain('No fixed version is published')
-  })
-
-  test('fix source is the dependency upgrade the findings join marks as fixing', () => {
-    const fix = group()
-    expect(fixSource(fix)).toEqual({
-      type: 'dependency-upgrade',
-      ecosystem: fix.ecosystem,
-      package: fix.package,
-      to: fix.fixedIn[0]!,
-    })
-    expect(fixSource(group({ fixedIn: [] }))).toBeUndefined()
   })
 })
 
@@ -274,7 +251,7 @@ describe('allowlist', () => {
         setting('s2', { teams: ['web'] }, [
           { id: 'GHSA-aaaa-bbbb-cccc', package: 'other-lib', reason: 'Other package' },
         ]),
-        { ...setting('s3', { all: true }, []), key: 'audit.fix' },
+        { ...setting('s3', { all: true }, []), key: 'widgets.enabled' },
       ],
       groups,
       new Date('2026-11-12T12:00:00Z'),

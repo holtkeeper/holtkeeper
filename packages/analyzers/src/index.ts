@@ -1,30 +1,21 @@
 import { type AnyAnalyzer, defineAnalyzer, dependencyPaths } from '@holtkeeper/analyzer'
 import { apiSurfaceAnalyzer } from '@holtkeeper/api-surface'
-import { assetsAnalyzer } from '@holtkeeper/assets'
 import { branchesAnalyzer } from '@holtkeeper/branches'
-import { browserslistAnalyzer } from '@holtkeeper/browserslist'
-import { ciJobsAnalyzer } from '@holtkeeper/ci-jobs'
-import { coverageAnalyzer } from '@holtkeeper/coverage'
 import { analyzeDependencies, depgraphAnalysis } from '@holtkeeper/depgraph'
 import { goSource } from '@holtkeeper/depgraph-go'
 import { jsSources } from '@holtkeeper/depgraph-js'
 import { i18nAnalyzer } from '@holtkeeper/i18n'
 import { licensesAnalyzer } from '@holtkeeper/licenses'
-import { propagateAnalyzer } from '@holtkeeper/propagate'
 import { secretsCheck } from '@holtkeeper/quality-secrets'
-import { renovateAnalyzer } from '@holtkeeper/renovate'
 import { createReviewAnalyzer } from '@holtkeeper/review'
 import { createRuleMinerAnalyzer } from '@holtkeeper/rule-miner'
 import { stackAnalyzer } from '@holtkeeper/stack'
-import { type TestIdOverrides, testIdsAnalyzer, testIdsCheck } from '@holtkeeper/testids'
 import { trackerAnalyzer } from '@holtkeeper/tracker'
 import { upgradeCheckAnalyzer } from '@holtkeeper/upgrade-check'
 import { usagesAnalyzer } from '@holtkeeper/usages'
-import { writeTaskAnalyzer } from '@holtkeeper/write-task'
 import { z } from 'zod'
 
 import { auditAnalyzer } from './audit.ts'
-import { bundleAnalyzer } from './bundle.ts'
 
 export {
   type AuditFindingMetric,
@@ -33,7 +24,6 @@ export {
   auditAnalyzer,
   auditFindingKey,
 } from './audit.ts'
-export { bundleAnalyzer } from './bundle.ts'
 
 const checkoutOf = (dir: string | undefined) => {
   if (!dir) throw new Error('this analyzer needs a checkout')
@@ -59,36 +49,23 @@ export const depgraphAnalyzer = defineAnalyzer({
   },
 })
 
-/**
- * Quality checks the review analyzer may run on changed lines; `testids` takes the team's
- * overrides of the repository under review.
- */
-export const reviewChecks = (options: { testids?: TestIdOverrides } = {}) => ({
+/** Quality checks the review analyzer may run on changed lines. */
+export const reviewChecks = () => ({
   secrets: secretsCheck(),
-  testids: testIdsCheck(options.testids ? { overrides: options.testids } : {}),
 })
 
 /** Every analyzer Holtkeeper ships, in the order help texts list them. */
 export const builtinAnalyzers: AnyAnalyzer[] = [
-  bundleAnalyzer,
   depgraphAnalyzer,
-  coverageAnalyzer,
-  testIdsAnalyzer,
   apiSurfaceAnalyzer,
   usagesAnalyzer,
   licensesAnalyzer,
   stackAnalyzer,
-  assetsAnalyzer,
   branchesAnalyzer,
-  ciJobsAnalyzer,
   i18nAnalyzer,
-  propagateAnalyzer,
   createReviewAnalyzer({ checks: reviewChecks() }),
   createRuleMinerAnalyzer(),
   trackerAnalyzer,
-  browserslistAnalyzer,
-  renovateAnalyzer,
   auditAnalyzer,
-  writeTaskAnalyzer,
   upgradeCheckAnalyzer,
 ]

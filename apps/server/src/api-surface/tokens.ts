@@ -2,7 +2,6 @@ import type { Action, Grant, Principal } from '@holtkeeper/access'
 import { grantSchema } from '@holtkeeper/access'
 import {
   type McpToolsetName,
-  type McpTokenScope,
   type McpTokenView,
   type SecretReportingMode,
   mcpToolsetCatalog,
@@ -25,12 +24,6 @@ const tokenActions: readonly Action[] = [
   'releases:read',
 ]
 
-/** Actions each scope adds to `tokenActions`. */
-const scopeActions: Record<McpTokenScope, readonly Action[]> = {
-  release: ['releases:run'],
-  tasks: ['tasks:run'],
-}
-
 const prefix = 'hk_mcp_'
 const tokenKey = (hash: string) => `mcp:token:${hash}`
 const ownerKey = (principalId: string) => `mcp:tokens:${principalId}`
@@ -43,7 +36,6 @@ const ownedTokenSchema = z.object({
   createdAt: z.string(),
   expiresAt: z.string().optional(),
   lastUsedAt: z.string().optional(),
-  scopes: z.array(z.enum(['release', 'tasks'])).optional(),
   /** Absent on tokens issued before the choice existed: `DEFAULT_REPORTING_MODE`. */
   secretReports: z.enum(reportingModes).optional(),
   /**
@@ -111,16 +103,12 @@ const randomSecret = () => {
   return `${prefix}${Buffer.from(bytes).toString('base64url')}`
 }
 
-/**
- * `grants` cut down to `tokenActions` plus what `scopes` add; grants left without actions are
- * dropped.
- */
-function tokenGrants(grants: readonly Grant[], scopes: readonly McpTokenScope[] = []): Grant[] {
-  const allowed = [...tokenActions, ...scopes.flatMap((scope) => scopeActions[scope])]
+/** `grants` cut down to `tokenActions`; grants left without actions are dropped. */
+function tokenGrants(grants: readonly Grant[]): Grant[] {
   return grants.flatMap((grant) => {
     const actions = grant.actions.includes('*')
-      ? [...allowed]
-      : allowed.filter((action) => grant.actions.includes(action))
+      ? [...tokenActions]
+      : tokenActions.filter((action) => grant.actions.includes(action))
     return actions.length ? [{ scope: grant.scope, actions }] : []
   })
 }
@@ -132,7 +120,6 @@ const view = ({
   createdAt,
   expiresAt,
   lastUsedAt,
-  scopes,
   secretReports,
   toolsets,
 }: Omit<McpTokenView, 'secretReports' | 'toolsets'> & {
@@ -145,7 +132,6 @@ const view = ({
   createdAt,
   ...(expiresAt ? { expiresAt } : {}),
   ...(lastUsedAt ? { lastUsedAt } : {}),
-  ...(scopes?.length ? { scopes } : {}),
   toolsets: toolsetsOf(toolsets),
   secretReports: secretReports ?? DEFAULT_REPORTING_MODE,
 })
@@ -223,13 +209,11 @@ export function mcpTokens({ kv, users, now }: McpTokensOptions) {
       input: {
         name: string
         expiresInDays: number
-        scopes?: readonly McpTokenScope[]
         secretReports?: SecretReportingMode
         /** Default the catalog defaults. */
         toolsets?: readonly McpToolsetName[]
       },
     ) {
-      const scopes = [...new Set(input.scopes ?? [])]
       const secret = randomSecret()
       const hash = await hashSecret(secret)
       const createdAt = now()
@@ -244,11 +228,10 @@ export function mcpTokens({ kv, users, now }: McpTokensOptions) {
         prefix: secret.slice(0, prefix.length + 4),
         createdAt: createdAt.toISOString(),
         ...(expiresAt ? { expiresAt } : {}),
-        ...(scopes.length ? { scopes } : {}),
         secretReports: input.secretReports ?? DEFAULT_REPORTING_MODE,
         ...(Object.keys(toolsets).length ? { toolsets } : {}),
         hash,
-        principal: { ...principal, grants: tokenGrants(principal.grants, scopes) },
+        principal: { ...principal, grants: tokenGrants(principal.grants) },
         ...(user ? { sessionVersion: user.sessionVersion } : {}),
       }
       await kv.set(
@@ -321,7 +304,7 @@ export function mcpTokens({ kv, users, now }: McpTokensOptions) {
         principal = {
           ...principal,
           name: user.name,
-          grants: tokenGrants(user.grants, stored.scopes),
+          grants: tokenGrants(user.grants),
         }
       }
       if (!stored.lastUsedAt || at.getTime() - Date.parse(stored.lastUsedAt) >= touchEveryMs) {

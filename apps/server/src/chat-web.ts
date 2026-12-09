@@ -1,7 +1,5 @@
-import type { Card, ChatSurface, PostedMessage } from '@holtkeeper/chat'
+import type { ChatSurface, PostedMessage } from '@holtkeeper/chat'
 import type { ChatMessageRef, ChatStore } from '@holtkeeper/store'
-
-import { uniqueRefs } from './chat-prompt.ts'
 
 const threadOf = (thread: Record<string, string | number>) => {
   const { thread: id } = thread
@@ -11,21 +9,11 @@ const threadOf = (thread: Record<string, string | number>) => {
 
 /**
  * What a card posted to a panel thread refers to: the repository the command ran about (the
- * address's `repo`), then the task groups and repositories of its task blocks.
+ * address's `repo`).
  */
-function cardRefs(card: Card, address: Record<string, string | number>): ChatMessageRef[] {
+function cardRefs(address: Record<string, string | number>): ChatMessageRef[] {
   const repo = typeof address['repo'] === 'string' ? address['repo'] : undefined
-  return uniqueRefs([
-    ...(repo ? [{ kind: 'repo' as const, repo }] : []),
-    ...card.blocks.flatMap((block): ChatMessageRef[] =>
-      block.type === 'task'
-        ? [
-            ...(block.groupId ? [{ kind: 'task' as const, id: block.groupId }] : []),
-            ...block.repos.map((each) => ({ kind: 'repo' as const, repo: each })),
-          ]
-        : [],
-    ),
-  ])
+  return repo ? [{ kind: 'repo', repo }] : []
 }
 
 /**
@@ -45,7 +33,7 @@ export function webSurface(chat: ChatStore, now: () => Date): ChatSurface {
         body: '',
         card,
         mentions: [],
-        refs: cardRefs(card, thread),
+        refs: cardRefs(thread),
         createdAt: now().toISOString(),
       })
       return { surface: 'web', thread, id: message.id }
@@ -55,7 +43,7 @@ export function webSurface(chat: ChatStore, now: () => Date): ChatSurface {
       threadOf(posted.thread)
       await chat.updateMessage(posted.id, {
         card,
-        refs: cardRefs(card, posted.thread),
+        refs: cardRefs(posted.thread),
         updatedAt: now().toISOString(),
       })
     },

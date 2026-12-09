@@ -25,8 +25,7 @@ const definitions = [
   definition('llm.budget', 'AI budget', 'AI', 'Weekly spend cap for agents'),
   definition('llm.provider', 'AI provider', 'AI'),
   definition('access.crossTeam', 'Reach', 'Access', "What other teams' repositories people read"),
-  definition('analyzers.coverage', 'Coverage', 'Analyzers', 'Where coverage reports are'),
-  definition('tasks.write', 'Write tasks', 'Agents'),
+  definition('analyzers.branches', 'Branches', 'Analyzers', 'When a branch counts as stale'),
   definition('polling', 'Polling', 'System'),
   definition('analyzers.widget', 'Widget analyzer', 'Analyzers'),
   definition('analyzers.review', 'Code review', 'Analyzers', 'Options for the review analyzer'),
@@ -55,10 +54,8 @@ test('every setting key is findable by its key and its label', () => {
 })
 
 test('settings edited on other pages say where they live and link there', () => {
-  const [coverage] = searchSettings(everything, 'analyzers.coverage')
-  expect(coverage).toMatchObject({ where: 'Quality › Coverage', link: { to: '/quality/coverage' } })
-  const [tasks] = searchSettings(everything, 'tasks.write')
-  expect(tasks).toMatchObject({ where: 'Ops › Tasks', link: { to: '/ops/tasks' } })
+  const [branches] = searchSettings(everything, 'analyzers.branches')
+  expect(branches).toMatchObject({ where: 'Quality › Branches', link: { to: '/quality/branches' } })
 })
 
 test('knowledge and review settings are found where they are edited, not in System', () => {
@@ -105,7 +102,7 @@ test('only sections the viewer can open, and their settings, are indexed', () =>
   const auditOnly = settingsIndex(definitions, ['audit'])
   expect(auditOnly.filter((e) => e.kind === 'section').map((e) => e.id)).toEqual(['section:audit'])
   expect(searchSettings(auditOnly, 'budget')).toEqual([])
-  expect(searchSettings(auditOnly, 'coverage').map((e) => e.key)).toEqual(['analyzers.coverage'])
+  expect(searchSettings(auditOnly, 'stale').map((e) => e.key)).toEqual(['analyzers.branches'])
 })
 
 test('every word must match, matches in labels rank before descriptions', () => {
@@ -113,7 +110,7 @@ test('every word must match, matches in labels rank before descriptions', () => 
   expect(searchSettings(everything, '   ')).toEqual([])
   expect(searchSettings(everything, 'spend cap').map((e) => e.key)).toEqual(['llm.budget'])
   expect(searchSettings(everything, 'nothing like this')).toEqual([])
-  expect(searchSettings(everything, 'cov').map((e) => e.key)).toEqual(['analyzers.coverage'])
+  expect(searchSettings(everything, 'stal').map((e) => e.key)).toEqual(['analyzers.branches'])
   expect(searchSettings(everything, 'repositories')[0]?.id).toBe('section:people')
   expect(searchSettings(everything, 'polling system').map((e) => e.key)).toEqual(['polling'])
 })

@@ -79,7 +79,7 @@ Between two versions `package_changes` returns the API diff, for third-party lib
 
 ## Adding or upgrading a dependency
 
-Before an agent adds a dependency, `evaluate_dependency` answers everything the organization knows in one call: who already uses it and at which versions, whether an internal package does the same job, deprecations, advisories with fixed versions, licenses with each repository's verdict, its gzip share of measured bundles, and the team's rules and learnings that mention it.
+Before an agent adds a dependency, `evaluate_dependency` answers everything the organization knows in one call: who already uses it and at which versions, whether an internal package does the same job, deprecations, advisories with fixed versions, licenses with each repository's verdict, its published package size (own code, gzip, from the npm archive), and the team's rules and learnings that mention it.
 
 ```text
 > Add a date library to checkout-web.
@@ -95,7 +95,7 @@ Before an agent adds a dependency, `evaluate_dependency` answers everything the 
 
 ## Rules and knowledge
 
-Before changing code in a repository an agent calls `repo_rules` for the rules that apply there. Its `topics` add one convention in full: `commits` before committing (then `check_commit_message` to verify), `test-ids` for UI work (and `test_ids` for the existing ids), `assets` for images, `releases` for the branches, tag format and how commits bump the version. `search_knowledge` searches rules and learnings and reads one in full by `id`. These have their own page: [Rules and knowledge](/agents/rules-and-knowledge/).
+Before changing code in a repository an agent calls `repo_rules` for the rules that apply there. Its `topics` add one convention in full: `commits` before committing (then `check_commit_message` to verify), `releases` for the branches, tag format and how commits bump the version. `search_knowledge` searches rules and learnings and reads one in full by `id`. These have their own page: [Rules and knowledge](/agents/rules-and-knowledge/).
 
 ## Ask a whole question
 
@@ -142,10 +142,6 @@ After pushing a branch or opening a merge request, an agent offers you a code re
 ```
 
 See [Ask for a review from your agent](/agents/review-agent/#ask-for-a-review-from-your-agent).
-
-## Tasks
-
-No MCP tool changes code on the forge or follows task groups. Tasks start from Chat, **Roll out** in **Supply chain › Libraries** and **Ops › Tasks**; an agent follows a task's merge request with `code_review` on the task's branch, and people follow the group in **Ops › Tasks**. See [Changing code through tasks](/agents/tasks/).
 
 ## Exposed secrets
 

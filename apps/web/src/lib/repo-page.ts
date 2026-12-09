@@ -45,10 +45,6 @@ export const supplySections = [
 
 /** Areas of the hub's Quality tab, in display order; its `section` search parameter. */
 export const qualitySections = [
-  { id: 'coverage', label: 'Coverage' },
-  { id: 'bundles', label: 'Bundles' },
-  { id: 'assets', label: 'Assets' },
-  { id: 'ci', label: 'CI' },
   { id: 'branches', label: 'Branches' },
   { id: 'reviews', label: 'Reviews' },
 ] as const satisfies readonly PageTab<string>[]
@@ -104,10 +100,6 @@ export const cardLabels: Record<RepoCardKey, string> = {
   licenses: 'Licenses',
   stack: 'Stack',
   'public-api': 'Public API',
-  coverage: 'Coverage',
-  bundles: 'Bundles',
-  assets: 'Assets',
-  ci: 'CI',
   branches: 'Branches',
 }
 
@@ -115,10 +107,6 @@ export const cardLabels: Record<RepoCardKey, string> = {
 export const stripCells: readonly { key: RepoHealthCellKey; label: string }[] = [
   { key: 'security', label: 'Security' },
   { key: 'licenses', label: 'Licenses' },
-  { key: 'dependencies', label: 'Libraries' },
-  { key: 'coverage', label: 'Coverage' },
-  { key: 'bundles', label: 'Bundles' },
-  { key: 'ci', label: 'CI' },
   { key: 'jobs', label: 'Jobs' },
   { key: 'release', label: 'Releases' },
 ]
@@ -139,8 +127,8 @@ const shareOf = (part: number, whole: number) => Math.round((part / whole) * 100
 
 /**
  * The Delivery and activity cards of an overview: Releases (with `releases:read`; `Off` while
- * releases are off), AI reviews of 30 days, this week's runs and tasks (tasks and spend only when
- * the overview carries them), and Knowledge (with
+ * releases are off), AI reviews of 30 days, this week's runs (spend only when the overview
+ * carries it), and Knowledge (with
  * `knowledge:read`, which the overview reflects by carrying `knowledge`).
  */
 export function deliveryCards(
@@ -216,20 +204,16 @@ export function deliveryCards(
   const { work } = overview
   cards.push({
     key: 'work',
-    label: 'Runs and tasks',
+    label: 'Runs',
     ...(work.failed
       ? { tone: 'bad' as const, status: `${work.failed} failed` }
-      : work.awaitingApproval
-        ? { tone: 'warn' as const, status: `${work.awaitingApproval} needs approval` }
-        : work.runs
-          ? { tone: 'ok' as const, status: 'OK' }
-          : { tone: 'none' as const, status: 'Quiet' }),
+      : work.runs
+        ? { tone: 'ok' as const, status: 'OK' }
+        : { tone: 'none' as const, status: 'Quiet' }),
     value: String(work.runs),
     unit: 'runs this week',
     lines: [
-      work.awaitingApproval === undefined
-        ? `${work.failed} failed`
-        : `${work.failed} failed · ${plural(work.awaitingApproval, 'write task')} waiting`,
+      `${work.failed} failed`,
       ...(work.costUsd === undefined ? [] : [`AI spend this week ${formatUsd(work.costUsd)}`]),
     ],
   })
@@ -284,9 +268,8 @@ export function updatesBadge(
  */
 export const accessText = (access: RepoOverview['access']): string => {
   if (access.readOnly) return `Read-only${access.reason ? ` · ${access.reason}` : ''}`
-  const writes = access.writeTasks ? 'agents may open merge requests' : 'write tasks off'
-  if (!access.lifted) return `Read and write · ${writes}`
-  return `Read and write · Writable here${access.reason ? `: ${access.reason}` : ''} · ${writes}`
+  if (!access.lifted) return 'Read and write'
+  return `Read and write · Writable here${access.reason ? `: ${access.reason}` : ''}`
 }
 
 /** Freshness rows tallied for the table's legend: failed and month-old records count as `bad`. */

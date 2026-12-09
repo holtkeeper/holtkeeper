@@ -66,10 +66,7 @@ import { ToolsetsChoice } from './ToolsetsChoice.tsx'
 const useEndpoint = () => useMcpUsage(7).data?.endpoint ?? `${window.location.origin}/mcp`
 
 const steps = [
-  [
-    'Create a token',
-    'One per machine or agent, with the tools it needs. Read-only unless you allow release steps or tasks.',
-  ],
+  ['Create a token', 'One per machine or agent, with the tools it needs. Tokens only read.'],
   ['Add the server to your client', 'Claude Code, Cursor or any Streamable HTTP client.'],
   [
     'Ask about your code',

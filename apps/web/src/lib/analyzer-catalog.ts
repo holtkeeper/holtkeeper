@@ -12,32 +12,23 @@ export const analyzerAreas: readonly { id: AnalyzerArea; label: string; feeds: s
     label: 'Supply chain',
     feeds: 'Libraries, Security, Licenses, Stack, Public API',
   },
-  { id: 'quality', label: 'Quality', feeds: 'Coverage, Bundles, Assets, CI, Branches, Reviews' },
+  { id: 'quality', label: 'Quality', feeds: 'Branches, Reviews' },
   { id: 'releases', label: 'Releases and knowledge', feeds: 'Releases, Learnings' },
   { id: 'other', label: 'Other', feeds: 'Analyses' },
 ]
 
 const areas: Readonly<Record<string, AnalyzerArea>> = {
   depgraph: 'supply',
-  renovate: 'supply',
   audit: 'supply',
   licenses: 'supply',
   stack: 'supply',
-  browserslist: 'supply',
   'api-surface': 'supply',
   usages: 'supply',
-  coverage: 'quality',
-  bundle: 'quality',
-  assets: 'quality',
-  'ci-jobs': 'quality',
   branches: 'quality',
   review: 'quality',
-  testids: 'quality',
   release: 'releases',
   'rule-miner': 'releases',
   tracker: 'releases',
-  propagate: 'releases',
-  'write-task': 'releases',
   'upgrade-check': 'releases',
 }
 

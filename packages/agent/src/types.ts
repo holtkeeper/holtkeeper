@@ -5,7 +5,7 @@ import type { ModelTier, ReasoningEffort } from './tiers.ts'
 import type { AgentRuntime, TranscriptSink } from './transcript.ts'
 
 /** What the agent may do in the checkout. */
-export type AgentCapability = 'read' | 'search' | 'run' | 'edit'
+export type AgentCapability = 'read' | 'search'
 
 export interface AgentTask<Output = unknown> {
   /** Checkout the agent works in; it must not touch anything outside. */
@@ -16,16 +16,6 @@ export interface AgentTask<Output = unknown> {
   capabilities?: AgentCapability[]
   /** When given, the agent must answer with JSON matching it; the result carries it parsed. */
   output?: z.ZodType<Output>
-  /**
-   * With `run`: the only commands the agent may run (`commandAllowed`), each exactly or followed
-   * by plain arguments; shell operators are refused. Absent: any command.
-   */
-  commands?: readonly string[]
-  /**
-   * Variables the agent's commands get on top of the adapter's minimal environment, e.g. the
-   * egress proxy. Never put secrets here.
-   */
-  env?: Record<string, string>
   maxTurns?: number
   /**
    * Spend cap of the run in USD. Once the run's cost reaches it, the agent stops and fails with

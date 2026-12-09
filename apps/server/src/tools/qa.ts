@@ -1,6 +1,6 @@
 import { type RegistryToolset, defineTool } from '@holtkeeper/agent-tools'
 import type { QaChangeView, QaSummaryView, QaTaskList, QaTaskView } from '@holtkeeper/api'
-import type { QaChangeKind, TestIdRef } from '@holtkeeper/qa'
+import type { QaChangeKind } from '@holtkeeper/qa'
 import { z } from 'zod'
 
 /** What the `qa` toolset reads for one caller. */
@@ -27,9 +27,6 @@ const kindLabels: Record<QaChangeKind, string> = {
 }
 
 const repoName = (repo: { forge: string; path: string }) => `${repo.forge}:${repo.path}`
-
-const refText = (ref: TestIdRef) =>
-  `\`${ref.attribute}=${ref.value}\`${ref.dynamic ? ' (dynamic)' : ''}`
 
 const counts = ({ merged, open, direct }: QaTaskList['tasks'][number]['counts']) =>
   [merged ? `${merged} merged` : '', open ? `${open} open` : '', direct ? `${direct} direct` : '']
@@ -85,13 +82,6 @@ function renderChange(change: QaChangeView): string[] {
     lines.push(
       `  Files (${detail.files.length}${detail.partial ? '+' : ''}): ${files.join(', ')}${detail.files.length > FILES_MAX ? ', …' : ''}`,
     )
-  for (const file of detail.testIds) {
-    const parts = [
-      ...file.added.map((ref) => `+${refText(ref)}`),
-      ...file.removed.map((ref) => `−${refText(ref)}`),
-    ]
-    if (parts.length) lines.push(`  Test ids in \`${file.file}\`: ${parts.join(', ')}`)
-  }
   return lines
 }
 
@@ -129,10 +119,7 @@ function renderSummary(summary: QaSummaryView): string[] {
     ),
     ...list(
       'Autotests',
-      sections.autotests.map(
-        (test) =>
-          `${test.level}: ${test.idea}${test.testIds.length ? ` (${test.testIds.map((id) => `\`${id}\``).join(', ')})` : ''}`,
-      ),
+      sections.autotests.map((test) => `${test.level}: ${test.idea}`),
     ),
     ...list('Risks', sections.risks),
     ...list('Questions', sections.questions),
@@ -173,14 +160,14 @@ function renderTask(task: QaTaskView): string {
 /**
  * The `qa` toolset: `qa_tasks` lists the tasks (ticket keys) with changes in the caller's
  * repositories, `qa_task` shows one task's merge requests and direct commits per repository with
- * their files, test attribute changes and the newest stored test notes. Read-only: test notes are
+ * their files and the newest stored test notes. Read-only: test notes are
  * written on request in the web panel, never by these tools, so agents spend no AI tokens here.
  */
 export function qaToolset(access: QaToolsAccess): RegistryToolset {
   return {
     name: 'qa',
     instructions:
-      'For testing a task, call qa_tasks to find it and qa_task for its changes, test ids and test notes.',
+      'For testing a task, call qa_tasks to find it and qa_task for its changes and test notes.',
     tools: [
       defineTool({
         name: 'qa_tasks',
@@ -201,7 +188,7 @@ export function qaToolset(access: QaToolsAccess): RegistryToolset {
       defineTool({
         name: 'qa_task',
         description:
-          'One task by key: its merge requests (merged and open) and direct commits per repository with branches, authors, files and test attribute changes, and the newest stored test notes (overview, test cases, ideas per kind of testing, autotests, risks) with whether they are outdated.',
+          'One task by key: its merge requests (merged and open) and direct commits per repository with branches, authors and files, and the newest stored test notes (overview, test cases, ideas per kind of testing, autotests, risks) with whether they are outdated.',
         input: z.object({
           key: z.string().trim().min(1).max(100).describe('Ticket key, e.g. ABC-123'),
         }),

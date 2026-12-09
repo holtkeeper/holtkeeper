@@ -6,10 +6,8 @@ import { chatStoreTests } from './chat-contract.ts'
 import { learningStoreTests } from './learnings-contract.ts'
 import { ruleStoreTests } from './rules-contract.ts'
 import { slackMessageStoreTests } from './slack-contract.ts'
-import { taskStoreTests } from './tasks-contract.ts'
 import type {
   AuditEventInput,
-  CiJobRecord,
   ExternalAccount,
   LibraryChunk,
   LibraryChunkFilter,
@@ -103,24 +101,6 @@ const externalAccount = (
   ...overrides,
 })
 
-const ciJob = (
-  path: string,
-  jobId: number,
-  createdAt: string,
-  overrides: Partial<CiJobRecord> = {},
-): CiJobRecord => ({
-  repo: { forge: 'work', path },
-  jobId,
-  pipelineId: 100 + jobId,
-  name: 'test',
-  stage: 'test',
-  status: 'success',
-  createdAt,
-  allowFailure: false,
-  webUrl: `https://git/${path}/-/jobs/${jobId}`,
-  ...overrides,
-})
-
 const reactLib: LibraryRef = { ecosystem: 'npm', name: 'react' }
 const vueLib: LibraryRef = { ecosystem: 'npm', name: 'vue' }
 
@@ -198,7 +178,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
     ruleStoreTests(() => store)
     learningStoreTests(() => store)
     chatStoreTests(() => store)
-    taskStoreTests(() => store)
     slackMessageStoreTests(() => store)
 
     test('analyses: add, get, list newest first by repo, kind and time', async () => {
@@ -371,31 +350,31 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         ['02', 'r2'],
         ['03', 'r3b'],
       ] as const)
-        await store.analyses.add(record('ci-jobs', 'games/a', `2026-10-${day}T00:00:00.000Z`, ref))
-      await store.analyses.add(record('ci-jobs', 'games/b', '2026-10-01T00:00:00.000Z', 'b1'))
+        await store.analyses.add(record('licenses', 'games/a', `2026-10-${day}T00:00:00.000Z`, ref))
+      await store.analyses.add(record('licenses', 'games/b', '2026-10-01T00:00:00.000Z', 'b1'))
       await store.analyses.add(record('bundle', 'games/a', '2026-10-01T00:00:00.000Z', 'x1'))
       const a = { forge: 'work', path: 'games/a' }
 
-      expect(await store.analyses.prune({ repo: a, kind: 'ci-jobs', keep: 2 })).toBe(2)
+      expect(await store.analyses.prune({ repo: a, kind: 'licenses', keep: 2 })).toBe(2)
       expect(
-        refs(await store.analyses.list({ repo: a, kind: 'ci-jobs' })).toSorted((x, y) =>
+        refs(await store.analyses.list({ repo: a, kind: 'licenses' })).toSorted((x, y) =>
           (x ?? '').localeCompare(y ?? ''),
         ),
       ).toEqual(['r3', 'r3b'])
-      expect(refs(await store.analyses.list({ kind: 'ci-jobs' }))).toContain('b1')
+      expect(refs(await store.analyses.list({ kind: 'licenses' }))).toContain('b1')
       expect(refs(await store.analyses.list({ kind: 'bundle' }))).toEqual(['x1'])
-      expect(await store.analyses.prune({ repo: a, kind: 'ci-jobs', keep: 2 })).toBe(0)
+      expect(await store.analyses.prune({ repo: a, kind: 'licenses', keep: 2 })).toBe(0)
     })
 
     test('analyses: removeRepo deletes every record of one repository', async () => {
-      await store.analyses.add(record('ci-jobs', 'games/a', '2026-10-01T00:00:00.000Z', 'r1'))
+      await store.analyses.add(record('licenses', 'games/a', '2026-10-01T00:00:00.000Z', 'r1'))
       await store.analyses.add(record('bundle', 'games/a', '2026-10-02T00:00:00.000Z', 'x1'))
-      await store.analyses.add(record('ci-jobs', 'games/b', '2026-10-01T00:00:00.000Z', 'b1'))
+      await store.analyses.add(record('licenses', 'games/b', '2026-10-01T00:00:00.000Z', 'b1'))
       const a = { forge: 'work', path: 'games/a' }
 
       expect(await store.analyses.removeRepo(a)).toBe(2)
       expect(await store.analyses.list({ repo: a })).toEqual([])
-      expect(refs(await store.analyses.list({ kind: 'ci-jobs' }))).toEqual(['b1'])
+      expect(refs(await store.analyses.list({ kind: 'licenses' }))).toEqual(['b1'])
       expect(await store.analyses.removeRepo(a)).toBe(0)
     })
 
@@ -461,7 +440,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       await store.settings.put({
         ...base,
         id: 's2',
-        key: 'audit.fix',
+        key: 'widgets.enabled',
         value: { enabled: true },
       })
       expect((await store.settings.list('llm.model')).map((s) => s.value)).toEqual([
@@ -664,17 +643,17 @@ export function describeStoreContract(name: string, create: () => Store | Promis
 
     test('jobs: only and except limit a claim to the kinds of a worker pool', async () => {
       const bundle = await store.jobs.enqueue(job('games/a', t(1)))
-      const task = await store.jobs.enqueue(job('games/b', t(2), { analyzer: 'write-task' }))
+      const task = await store.jobs.enqueue(job('games/b', t(2), { analyzer: 'solo' }))
 
-      expect(await store.jobs.claim('w1', t(10), { only: ['write-task'] })).toMatchObject({
+      expect(await store.jobs.claim('w1', t(10), { only: ['solo'] })).toMatchObject({
         id: task.id,
       })
-      expect(await store.jobs.claim('w1', t(10), { only: ['write-task'] })).toBeUndefined()
-      const other = await store.jobs.enqueue(job('games/c', t(3), { analyzer: 'write-task' }))
-      expect(await store.jobs.claim('w2', t(10), { except: ['write-task'] })).toMatchObject({
+      expect(await store.jobs.claim('w1', t(10), { only: ['solo'] })).toBeUndefined()
+      const other = await store.jobs.enqueue(job('games/c', t(3), { analyzer: 'solo' }))
+      expect(await store.jobs.claim('w2', t(10), { except: ['solo'] })).toMatchObject({
         id: bundle.id,
       })
-      expect(await store.jobs.claim('w2', t(10), { except: ['write-task'] })).toBeUndefined()
+      expect(await store.jobs.claim('w2', t(10), { except: ['solo'] })).toBeUndefined()
       expect((await store.jobs.get(other.id))?.status).toBe('queued')
     })
 
@@ -1080,64 +1059,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         { repo: { forge: 'work', path: 'games/a' } },
       ])
     })
-    test('ci jobs: put replaces by job id, list oldest first in a range, coverage, prune', async () => {
-      const a = { forge: 'work', path: 'games/a' }
-      await store.ciJobs.put([
-        ciJob('games/a', 2, '2026-10-02T00:00:00Z', {
-          status: 'failed',
-          ref: 'main',
-          sha: 'abc',
-          tag: true,
-          startedAt: '2026-10-02T00:01:00+00:00',
-          finishedAt: '2026-10-02T00:05:00.000Z',
-          durationSeconds: 240.5,
-          queuedSeconds: 60,
-          allowFailure: true,
-        }),
-        ciJob('games/a', 1, '2026-10-01T00:00:00.000Z'),
-        ciJob('games/a', 3, '2026-10-03T00:00:00.000Z'),
-        ciJob('games/b', 1, '2026-09-01T00:00:00.000Z'),
-      ])
-      await store.ciJobs.put([
-        ciJob('games/a', 3, '2026-10-03T00:00:00.000Z', { status: 'canceled' }),
-      ])
-
-      const all = await store.ciJobs.list(a)
-      expect(all.map((r) => [r.jobId, r.status])).toEqual([
-        [1, 'success'],
-        [2, 'failed'],
-        [3, 'canceled'],
-      ])
-      expect(all[1]).toEqual(
-        ciJob('games/a', 2, '2026-10-02T00:00:00.000Z', {
-          status: 'failed',
-          ref: 'main',
-          sha: 'abc',
-          tag: true,
-          startedAt: '2026-10-02T00:01:00.000Z',
-          finishedAt: '2026-10-02T00:05:00.000Z',
-          durationSeconds: 240.5,
-          queuedSeconds: 60,
-          allowFailure: true,
-        }),
-      )
-      const ranged = await store.ciJobs.list(a, {
-        from: '2026-10-02T00:00:00.000Z',
-        to: '2026-10-03T00:00:00.000Z',
-      })
-      expect(ranged.map((r) => r.jobId)).toEqual([2])
-      expect(await store.ciJobs.coverage(a)).toEqual({
-        oldest: '2026-10-01T00:00:00.000Z',
-        newest: '2026-10-03T00:00:00.000Z',
-        jobs: 3,
-      })
-      expect(await store.ciJobs.coverage({ forge: 'work', path: 'none' })).toBeUndefined()
-
-      expect(await store.ciJobs.prune('2026-10-02T00:00:00.000Z')).toBe(2)
-      expect((await store.ciJobs.list(a)).map((r) => r.jobId)).toEqual([2, 3])
-      expect(await store.ciJobs.list({ forge: 'work', path: 'games/b' })).toEqual([])
-    })
-
     test('ai usage: append, list newest first with filters, paging and scopes', async () => {
       const first = await store.aiUsage.append(usage({ at: '2026-10-01T10:00:00.000Z' }))
       await store.aiUsage.append(

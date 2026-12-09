@@ -258,27 +258,6 @@ describe('startServer roles', () => {
     }
   })
 
-  test('a write pool worker refuses to start without a sandbox', async () => {
-    const store = memoryStore()
-    const port = 20_000 + Math.floor(Math.random() * 20_000)
-    const started = startServer(configFor(store, port), {
-      roles: ['worker'],
-      worker: { pools: ['write'] },
-      analyzers: [echo],
-      artifacts: memoryArtifactStore(),
-      log: () => {},
-    })
-    expect(
-      await started.then(
-        async (running) => {
-          await running.stop()
-          return 'started'
-        },
-        (error: unknown) => String(error),
-      ),
-    ).toContain('jobs.execution.mode')
-  })
-
   test('a web process serves the API next to the probes', async () => {
     const store = memoryStore()
     const port = 20_000 + Math.floor(Math.random() * 20_000)
@@ -291,7 +270,9 @@ describe('startServer roles', () => {
     try {
       expect((await fetch(`${running.url}/api/me`)).status).toBe(200)
       expect((await fetch(`${running.url}/readyz`)).status).toBe(200)
-      expect((await store.settings.get('default:audit.upgrade'))?.value).toBe('minor')
+      expect((await store.settings.get('default:llm.budget'))?.value).toMatchObject({
+        weeklyUsd: 150,
+      })
       expect(await (await fetch(`${running.url}/metrics`)).text()).toContain(
         'holtkeeper_jobs_queued',
       )

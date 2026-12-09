@@ -143,13 +143,12 @@ describe('chat prompt', () => {
     expect(textRefs('nothing here', isForge)).toEqual([])
     expect(
       uniqueRefs([
-        { kind: 'task', id: 'g1' },
-        { kind: 'task', id: 'g1', repo: 'work:acme/widget-kit' },
+        { kind: 'note', id: 'rule:12' },
         { kind: 'mr', repo: 'work:acme/widget-kit', iid: 4 },
         { kind: 'mr', repo: 'work:acme/widget-kit', iid: 4 },
       ]),
     ).toEqual([
-      { kind: 'task', id: 'g1' },
+      { kind: 'note', id: 'rule:12' },
       { kind: 'mr', repo: 'work:acme/widget-kit', iid: 4 },
     ])
   })

@@ -152,11 +152,11 @@ describe('schedule form', () => {
       ...toScheduleDraft(),
       id: 'nightly',
       every: '1d',
-      analyzers: ['browserslist', 'deps'],
-      options: { browserslist: { branch: 'chore/browserslist' }, deps: {}, quality: { depth: 2 } },
+      analyzers: ['widgets', 'deps'],
+      options: { widgets: { branch: 'chore/widgets' }, deps: {}, quality: { depth: 2 } },
     }
     expect(toScheduleInput(draft).options).toEqual({
-      browserslist: { branch: 'chore/browserslist' },
+      widgets: { branch: 'chore/widgets' },
     })
     expect(toScheduleInput({ ...draft, analyzers: ['deps'] }).options).toBeUndefined()
   })

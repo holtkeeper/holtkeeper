@@ -7,18 +7,18 @@ describe('deployProgress', () => {
     expect(deployProgress([])).toBeUndefined()
   })
 
-  test('counts successful deploys and keeps missing ones neutral', () => {
+  test('counts the environments that run it and keeps the others neutral', () => {
     const progress = deployProgress([
-      { tone: 'success', label: 'staging: deployed' },
-      { tone: 'skipped', label: 'production: not deployed' },
+      { tone: 'success', label: 'staging: live' },
+      { tone: 'skipped', label: 'production: not live' },
     ])
-    expect(progress?.label).toBe('Deployed to 1 of 2 environments')
+    expect(progress?.label).toBe('Live on 1 of 2 environments')
     expect(progress?.segments.map((segment) => segment.tone)).toEqual(['success', 'default'])
   })
 
   test('uses the singular for one environment', () => {
-    expect(deployProgress([{ tone: 'danger', label: 'production: failed' }])?.label).toBe(
-      'Deployed to 0 of 1 environment',
+    expect(deployProgress([{ tone: 'skipped', label: 'production: not live' }])?.label).toBe(
+      'Live on 0 of 1 environment',
     )
   })
 })

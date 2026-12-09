@@ -1,12 +1,5 @@
 import type { ApplyChangesResult, Block, ChangeItem, Conflict } from '@holtkeeper/api'
-import {
-  CheckCheck,
-  ClipboardCopy,
-  Download,
-  GitPullRequestArrow,
-  TriangleAlert,
-  Wand2,
-} from 'lucide-react'
+import { CheckCheck, ClipboardCopy, Download, TriangleAlert, Wand2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { use, useState } from 'react'
 
@@ -15,24 +8,9 @@ import { useApplyChanges } from '../../../api/queries.ts'
 import { diffStats } from '../../../lib/diff.ts'
 import { plural } from '../../../lib/format.ts'
 import { isMarkupFile } from '../../../lib/markup.ts'
-import {
-  conflictsByChange,
-  mergeRequestTitle,
-  selectAllSafe,
-  selectedIds,
-  toggle,
-} from '../../../lib/selection.ts'
+import { conflictsByChange, selectAllSafe, selectedIds, toggle } from '../../../lib/selection.ts'
 import { toneColor } from '../../../lib/units.ts'
-import {
-  Button,
-  Checkbox,
-  Chip,
-  Dialog,
-  EmptyState,
-  Segmented,
-  TextField,
-  notify,
-} from '../../../ui/index.ts'
+import { Button, Checkbox, Chip, EmptyState, Segmented, notify } from '../../../ui/index.ts'
 import { ReportContext } from '../context.ts'
 import { type DiffMode, FileDiffView } from './DiffView.tsx'
 
@@ -150,7 +128,7 @@ function ChangeCard({
   )
 }
 
-/** Proposed code changes as reviewable diffs; when allowed, accept a selection as a patch or merge request. */
+/** Proposed code changes as reviewable diffs; when allowed, download a selection as a patch. */
 export function ChangesBlock({ block }: { block: Extract<Block, { type: 'changes' }> }) {
   const actions = use(ReportContext)
   const actionable = block.applicable && actions?.canApply === true
@@ -158,8 +136,6 @@ export function ChangesBlock({ block }: { block: Extract<Block, { type: 'changes
   const [view, setView] = useState<'formatted' | 'raw'>('formatted')
   const [selection, setSelection] = useState<Set<string>>(new Set())
   const [result, setResult] = useState<ApplyChangesResult>()
-  const [titleDialog, setTitleDialog] = useState(false)
-  const [title, setTitle] = useState('')
   const apply = useApplyChanges(actions?.analysisId ?? '')
   const conflicts = conflictsByChange(result?.conflicts ?? [])
   const ids = selectedIds(selection, block.items)
@@ -180,35 +156,13 @@ export function ChangesBlock({ block }: { block: Extract<Block, { type: 'changes
 
   const patch = (then: (text: string) => void) =>
     apply.mutate(
-      { ids, mode: 'patch' },
+      { ids },
       {
         onSuccess: (outcome) => {
           reportConflicts(outcome)
           if (outcome.patch) then(outcome.patch)
         },
         onError: (error) => notify.error('Could not build the patch', messageOf(error)),
-      },
-    )
-
-  const openMergeRequest = () =>
-    apply.mutate(
-      { ids, mode: 'merge-request', ...(title.trim() ? { title: title.trim() } : {}) },
-      {
-        onSuccess: (outcome) => {
-          setTitleDialog(false)
-          reportConflicts(outcome)
-          if (outcome.mergeRequest) {
-            const url = outcome.mergeRequest.url
-            notify.success(
-              `Merge request !${outcome.mergeRequest.id} opened`,
-              <a href={url} target="_blank" rel="noreferrer" className="underline">
-                {url}
-              </a>,
-            )
-            setSelection(new Set())
-          }
-        },
-        onError: (error) => notify.error('Merge request not opened', messageOf(error)),
       },
     )
 
@@ -286,7 +240,7 @@ export function ChangesBlock({ block }: { block: Extract<Block, { type: 'changes
             <Button
               variant="secondary"
               size="sm"
-              isPending={apply.isPending && apply.variables?.mode === 'patch'}
+              isPending={apply.isPending}
               onPress={() =>
                 patch((text) =>
                   downloadPatch(text, `holtkeeper-${actions?.analysisId ?? 'changes'}.patch`),
@@ -312,40 +266,9 @@ export function ChangesBlock({ block }: { block: Extract<Block, { type: 'changes
               <ClipboardCopy className="size-4" />
               Copy patch
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              isDisabled={apply.isPending}
-              onPress={() => {
-                setTitle(mergeRequestTitle(block.items, ids))
-                setTitleDialog(true)
-              }}
-            >
-              <GitPullRequestArrow className="size-4" />
-              Open merge request
-            </Button>
           </motion.div>
         ) : null}
       </AnimatePresence>
-
-      <Dialog
-        isOpen={titleDialog}
-        onOpenChange={setTitleDialog}
-        title="Open merge request"
-        description={`${plural(ids.length, 'change')} go on a new branch; conflicting ones are skipped.`}
-        footer={
-          <>
-            <Button variant="tertiary" onPress={() => setTitleDialog(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" onPress={openMergeRequest} isPending={apply.isPending}>
-              Open merge request
-            </Button>
-          </>
-        }
-      >
-        <TextField label="Title" value={title} onChange={setTitle} autoFocus />
-      </Dialog>
     </div>
   )
 }

@@ -12,13 +12,10 @@ import { builtinAnalyzers, reviewChecks } from '@holtkeeper/analyzers'
 import {
   type ArtifactStore,
   type StorageProvider,
-  artifactCache,
   artifactStorage,
   fsArtifactStore,
   s3ArtifactStore,
 } from '@holtkeeper/artifacts'
-import { assetsPolicySetting } from '@holtkeeper/assets'
-import { createBrowserslistAnalyzer } from '@holtkeeper/browserslist'
 import { commitConventionsSetting } from '@holtkeeper/commit-conventions'
 import type { HoltkeeperFileConfig } from '@holtkeeper/core'
 import {
@@ -27,7 +24,7 @@ import {
   startRotationSchedule,
 } from '@holtkeeper/credentials'
 import { localRunner } from '@holtkeeper/exec'
-import { egressEnvironment, miseCacheStorage } from '@holtkeeper/exec-container'
+import { miseCacheStorage } from '@holtkeeper/exec-container'
 import { type RepoRef, resolveSecret } from '@holtkeeper/forge'
 import { gitlabTokenRotator } from '@holtkeeper/forge-gitlab'
 import { validateJiraCredentialOptions } from '@holtkeeper/issues-jira'
@@ -40,13 +37,8 @@ import {
 } from '@holtkeeper/managed-config'
 import { kvMessageStore } from '@holtkeeper/messages'
 import { mergeRequestPoliciesSetting } from '@holtkeeper/mr-policies'
-import { createHttpRegistry, createPropagateAnalyzer } from '@holtkeeper/propagate'
 import { qaSettingsDefinition } from '@holtkeeper/qa'
-import {
-  releaseAnnounceDefinition,
-  releaseNotifyDefinition,
-  releaseSettingsDefinition,
-} from '@holtkeeper/release'
+import { releaseAnnounceDefinition, releaseSettingsDefinition } from '@holtkeeper/release'
 import type { AnalysisKind } from '@holtkeeper/report'
 import {
   type CitedRuleInfo,
@@ -55,7 +47,6 @@ import {
   reviewGuideOf,
 } from '@holtkeeper/review'
 import { createRuleMinerAnalyzer } from '@holtkeeper/rule-miner'
-import { testIdOverridesFor, testIdsSettingKey } from '@holtkeeper/rules'
 import { secretReportsDefinition } from '@holtkeeper/secret-reports'
 import {
   type DefaultSetting,
@@ -72,16 +63,14 @@ import { createUpgradeCheckAnalyzer } from '@holtkeeper/upgrade-check'
 import { aesVault } from '@holtkeeper/vault'
 import { securityAlertsDefinition } from '@holtkeeper/vuln-triage'
 import { mirrorStorage } from '@holtkeeper/workspace'
-import { WRITE_POOL, createWriteTaskAnalyzer } from '@holtkeeper/write-task'
 
 import { settingsAgentFor } from './agent.ts'
 import { builtinAnalyses } from './analyses.ts'
 import { createUsageIndex } from './api-surface/usages.ts'
 import { createApp } from './app.ts'
-import { assetsPolicyFor } from './assets.ts'
 import { verifyAuditChainIfDue } from './audit-verify.ts'
 import { startAuditRetention } from './audit.ts'
-import { type ServerDeps, forgeFor, repoTarget } from './context.ts'
+import { type ServerDeps, repoTarget } from './context.ts'
 import { startDatabaseSnapshots } from './database.ts'
 import { documentSinksFor, documentSourcesFor, trackerDefinitionsFor } from './documents.ts'
 import { validateEgressSecretOptions } from './egress-secrets.ts'
@@ -99,26 +88,19 @@ import {
   startJobs,
 } from './jobs.ts'
 import { periodicDuty } from './leader.ts'
-import {
-  librariesSetting,
-  noteLibraryUses,
-  privateGoModules,
-  startLibraryIndex,
-} from './libraries.ts'
+import { librariesSetting, noteLibraryUses, startLibraryIndex } from './libraries.ts'
 import { licenseIndexDuty } from './license-index.ts'
 import { limiterOptionsFor } from './limiter-state.ts'
 import { serverLimits } from './limits.ts'
 import { startManagedConfig } from './managed.ts'
-import type { MediaEngine } from './media/engine.ts'
-import { createMediaReviewer } from './media/reviewer.ts'
 import { noteReviewJob } from './mr-status.ts'
 import { startOperations } from './operations.ts'
 import { agentOpsAccess } from './ops-tools.ts'
+import { agentReleaseAccess } from './release-access.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
-import { agentReleaseAccess } from './release-steps.ts'
 import { releaseServiceFor } from './releases.ts'
 import { repoCleanupDuty } from './repo-cleanup.ts'
-import { repoTestsFor, testsExpectedFor } from './repo-tests.ts'
+import { testsExpectedFor } from './repo-tests.ts'
 import { reviewApiChanges } from './review-api-changes.ts'
 import { type Role, roleDuties } from './roles.ts'
 import { createRulesResolver, learningPolicyFor, settleLearnings } from './rules.ts'
@@ -129,23 +111,14 @@ import { createSlackReviews } from './slack/service.ts'
 import { forgeGitKeys } from './ssh-keys.ts'
 import { startStorageReports } from './storage-reports.ts'
 import { databaseStorage, recordStorageSnapshot, storageOverview } from './storage.ts'
-import {
-  proposePropagateFixes,
-  relatedRepos,
-  requestRepository,
-  taskJobFinished,
-  taskStarted,
-} from './tasks.ts'
 import { knowledgeAccessOf } from './tools/knowledge.ts'
 import { type SupplyToolsAccess, supplyToolsAccess } from './tools/repos.ts'
-import { commitConventionsReader } from './tools/rules.ts'
 import { serverPoller } from './updates.ts'
 import { upgradeCheckInputs } from './upgrade-check.ts'
 import { vulnIndexDuty } from './vuln-index.ts'
 import { serveWeb } from './web.ts'
 import { checkWebhookHealth } from './webhook-health.ts'
 import { startWebhookSync } from './webhook-sync.ts'
-import { writeTaskPolicy } from './write-tasks.ts'
 
 export interface ServerOptions {
   /** Extra token rotators besides GitLab's. */
@@ -173,8 +146,6 @@ export interface ServerOptions {
   agentFor?: AgentFor
   /** Artifact store instead of the one `server.artifacts` / `server.artifactsDir` describes. */
   artifacts?: ArtifactStore
-  /** Image engine of the media routes. Default `@holtkeeper/media`. */
-  media?: MediaEngine
   /**
    * Provider and model catalog of `ai-sdk` credentials. Default `modelsDevCatalog()`; the config's
    * `ai.providers` catalogs are added to it either way.
@@ -191,10 +162,9 @@ export interface ServerOptions {
   roles?: Role[]
   /**
    * Worker overrides for this process: `concurrency`, `claimDelayMs` (take only jobs queued that
-   * long), `maxJobs` (exit after that many jobs), `pools` (the worker pools it serves, default
-   * `['default']`).
+   * long) and `maxJobs` (exit after that many jobs).
    */
-  worker?: { concurrency?: number; claimDelayMs?: number; maxJobs?: number; pools?: string[] }
+  worker?: { concurrency?: number; claimDelayMs?: number; maxJobs?: number }
   /** On `stop`, running jobs get this long to finish before they are requeued. Default 30 s. */
   drainTimeoutMs?: number
   log?: (line: string) => void
@@ -310,17 +280,7 @@ export async function startServer(
   })
   // Everything below reads the effective config through this live view.
   const config = liveConfig(managed.source)
-  const executionMode = config.jobs.execution?.mode ?? 'host'
-  if (duties.worker && options.worker?.pools?.includes(WRITE_POOL) && executionMode === 'host') {
-    managed.stop()
-    throw new Error(
-      'the write pool runs repository scripts: set jobs.execution.mode to mise or container',
-    )
-  }
   const artifacts = options.artifacts ?? artifactStoreFor(server)
-  const mediaCache = artifactCache(artifacts, {
-    onError: (error) => log(`cache: ${error instanceof Error ? error.message : String(error)}`),
-  })
   const resolveRules = createRulesResolver({ store, config, now: () => new Date(), log })
   const knowledge = knowledgeAccessOf({
     store,
@@ -337,7 +297,6 @@ export async function startServer(
     actor: 'agent:review',
     now: () => new Date(),
   })
-  const testsOf = repoTestsFor(store, () => config)
   const testsExpected = testsExpectedFor(store, () => config)
   const review = createReviewAnalyzer({
     checks: reviewChecks(),
@@ -346,22 +305,10 @@ export async function startServer(
       usages: createUsageIndex({ analyses: store.analyses }),
       runner: localRunner,
     }),
-    checksFor: async (repo) =>
-      reviewChecks({
-        testids: testIdOverridesFor(
-          await store.settings.list(testIdsSettingKey),
-          repoTarget(config, repo),
-        ),
-      }),
     testsExpected,
     goGuidelines: goGuidelinesSource(store.kv),
     ...(store.kv && { messages: kvMessageStore(store.kv) }),
     botUsername: (repo) => config.jobs.botUsernames?.[repo.forge],
-    mediaReviewer: createMediaReviewer({
-      cache: mediaCache,
-      policyFor: async (repo) => (await assetsPolicyFor(store, repoTarget(config, repo))).policy,
-      ...(server.publicUrl ? { publicUrl: server.publicUrl } : {}),
-    }),
     knowledge: {
       access: knowledge,
       teamsOf: (repo) => repoTarget(config, repo).teams,
@@ -427,53 +374,11 @@ export async function startServer(
       learningPolicyFor(await store.settings.list(), repoTarget(config, repo)),
     now: () => new Date(),
   })
-  const conventionsOf = commitConventionsReader({
-    forgeOf: (forge) => forgeFor(config, forge),
-    settings: store.settings,
-    now: () => new Date(),
-  })
-  const taskDeps = { store, config, now: () => new Date() }
-  const writeTask = createWriteTaskAnalyzer({
-    policy: writeTaskPolicy({
-      store,
-      readOnly: managed.readOnly,
-      tests: testsOf,
-      dryRun: () => config.dryRun,
-      executionMode: () => config.jobs.execution?.mode,
-      now: () => new Date(),
-    }),
-    conventions: (repo) => conventionsOf(repoTarget(config, repo)),
-    env: () => {
-      const egress = config.jobs.execution?.egress
-      return egress ? egressEnvironment(egress).env : undefined
-    },
-    onStart: (repo, task, jobId) => taskStarted(taskDeps, repo, task, jobId),
-    links: {
-      related: (repo, task) => relatedRepos(taskDeps, repo, task),
-      requestRepository: (request) => requestRepository(taskDeps, request),
-    },
-  })
-  const propagate = createPropagateAnalyzer({
-    fixes: { propose: (input) => proposePropagateFixes(taskDeps, input) },
-    testsExpected,
-    registry: () => {
-      let matcher: Promise<(path: string) => boolean> | undefined
-      return createHttpRegistry({
-        isPrivateGo: async (path) => (await (matcher ??= privateGoModules(store, config)))(path),
-      })
-    },
-  })
-  const browserslist = createBrowserslistAnalyzer({
-    conventions: (repo) => conventionsOf(repoTarget(config, repo)),
-  })
   const upgradeCheck = createUpgradeCheckAnalyzer({ inputsFor: upgradeCheckInputs(() => deps) })
   const replacements: Record<string, AnyAnalyzer> = {
     review,
-    propagate,
     tracker,
     'rule-miner': ruleMiner,
-    browserslist,
-    'write-task': writeTask,
     'upgrade-check': upgradeCheck,
   }
   const analyzers =
@@ -535,13 +440,11 @@ export async function startServer(
       trackersSetting,
       releaseSettingsDefinition,
       qaSettingsDefinition,
-      releaseNotifyDefinition,
       releaseAnnounceDefinition,
       securityAlertsDefinition,
       slackMarksDefinition,
       ...(secretReportsEnabled(config) ? [secretReportsDefinition] : []),
       commitConventionsSetting,
-      assetsPolicySetting,
       librariesSetting,
       freshnessSetting,
       freshnessSweepSetting,
@@ -563,7 +466,6 @@ export async function startServer(
     askAgentFor: async (target, run) => (settingsAgent ? settingsAgent(target, run) : undefined),
     automaticAgentFor: async (repo, actor = 'agent:learning') =>
       settingsAgent ? settingsAgent(repo, { interactive: false, actor }) : agentFor(repo),
-    ...(options.media ? { media: options.media } : {}),
     storage: [
       artifactStorage(artifacts),
       databaseStorage(server.databasePath, store.database),
@@ -618,7 +520,6 @@ export async function startServer(
     onFinished: async (job, record) => {
       metrics?.observeJob(job)
       if (record) await noteLibraryUses(store.kv, record.kind, deps.now())
-      await taskJobFinished(taskDeps, job, record)
       noteReviewJob(deps, job)
       void announcer.indexFinished(job)
     },

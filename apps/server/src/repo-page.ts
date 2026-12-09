@@ -21,22 +21,14 @@ import type {
   StackConventionStatus,
   StackSupport,
 } from '@holtkeeper/api'
-import { assetsAnalysis } from '@holtkeeper/assets'
-import { budgetFor, budgetVerdict, bundleAnalysis, bundleBudgetsSchema } from '@holtkeeper/bundles'
-import { ciJobsAnalysis } from '@holtkeeper/ci-jobs'
-import { coverageAnalysis, coverageTargetOf } from '@holtkeeper/coverage'
 import type { RepoRef } from '@holtkeeper/forge'
 import { licensesAnalysis } from '@holtkeeper/licenses'
-import { renovateAnalysis } from '@holtkeeper/renovate'
-import { formatBytes } from '@holtkeeper/report'
 import { type ReviewData, reviewDataSchema } from '@holtkeeper/review'
 import {
   repoAnalyzersKey,
   repoFreeze,
-  repoTests,
   resolveRepoAnalyzers,
   resolveRepoFreeze,
-  resolveRepoTests,
   settingCascades,
 } from '@holtkeeper/settings'
 import type {
@@ -52,7 +44,6 @@ import { type ServerDeps, repoKey } from './context.ts'
 import { readHead } from './freshness.ts'
 import { OFF_FALLBACK } from './repo-analyzers.ts'
 import {
-  FIRST_RUN,
   type HealthAccess,
   indexSources,
   readHealthSources,
@@ -61,13 +52,11 @@ import {
 } from './repo-health.ts'
 import { findingUrgencies } from './security-alert-state.ts'
 import { repoDependencies, stackTeamViews } from './stack.ts'
-import { tasksWriteSettings } from './write-tasks.ts'
 
 const REVIEWS_30D_READ = 200
 const USAGE_READ = 2000
 const DAY_MS = 86_400_000
 const HOUR_MS = 3_600_000
-const COVERAGE_DROP_WARN = 1
 
 const supportRank: Record<StackSupport, number> = {
   eol: 0,
@@ -87,12 +76,6 @@ const ago = (from: string, now: Date) => {
   if (hours < 1) return 'just now'
   if (hours < 24) return `${Math.floor(hours)} h ago`
   return `${Math.floor(hours / 24)} d ago`
-}
-
-const durationText = (seconds: number) => {
-  const rounded = Math.round(seconds)
-  const minutes = Math.floor(rounded / 60)
-  return minutes ? `${minutes}m ${rounded % 60}s` : `${rounded}s`
 }
 
 const field = (value: unknown, name: string): unknown =>
@@ -255,18 +238,16 @@ async function workSummary(
   store: Store,
   repo: RepoRef,
   now: Date,
-  reach: { tasks: boolean; spend: boolean },
+  reach: { spend: boolean },
 ): Promise<RepoWorkSummary> {
   const since = mondayOf(now)
-  const [counts, proposed, usage] = await Promise.all([
+  const [counts, usage] = await Promise.all([
     store.jobs.count({ repos: [repo], since }),
-    reach.tasks ? store.tasks.list({ repos: [repoKey(repo)], status: ['proposed'] }) : undefined,
     reach.spend ? store.aiUsage.list({ repo, from: since, limit: USAGE_READ }) : undefined,
   ])
   return {
     runs: counts.total,
     failed: counts.byStatus.failed,
-    ...(proposed && { awaitingApproval: proposed.length }),
     ...(usage && {
       costUsd: usage
         .filter((record) => record.jobId !== undefined)
@@ -315,10 +296,7 @@ async function accessSummary(
   repo: RepoTarget,
   now: Date,
 ): Promise<RepoAccessSummary> {
-  const [entries, write] = await Promise.all([
-    store.settings.list(repoFreeze.key),
-    tasksWriteSettings(store),
-  ])
+  const entries = await store.settings.list(repoFreeze.key)
   const freeze = resolveRepoFreeze(entries, repo, now)
   const decides = freeze.frozen || freeze.lifted
   return {
@@ -326,22 +304,13 @@ async function accessSummary(
     ...(freeze.lifted && { lifted: true }),
     ...(decides && freeze.reason !== undefined && { reason: freeze.reason }),
     ...(decides && freeze.until !== undefined && { until: new Date(freeze.until).toISOString() }),
-    writeTasks: !freeze.frozen && write.enabled,
   }
 }
 
 /** The analyzer options the Quality cards are judged by, as the health cells judge them. */
 function judgedBy(settings: readonly SettingEntry[], repo: RepoTarget) {
   const cascades = settingCascades(settings, repo)
-  const coverage = cascades.get('analyzers.coverage')?.[0]
-  const bundle = cascades.get('analyzers.bundle')?.[0]
-  const budgets = bundleBudgetsSchema.safeParse(
-    field(bundle?.secret ? undefined : bundle?.value, 'budgets'),
-  )
   return {
-    target: coverageTargetOf(coverage?.secret ? undefined : coverage?.value),
-    budgets: budgets.success ? budgets.data : undefined,
-    tests: resolveRepoTests(cascades.get(repoTests.key) ?? [], repo),
     analyzers: resolveRepoAnalyzers(cascades.get(repoAnalyzersKey) ?? [], repo),
   }
 }
@@ -361,8 +330,6 @@ interface CardInputs {
   toolchain: RepoToolchainEntry[]
   judged: ReturnType<typeof judgedBy>
   may: (action: Action) => boolean
-  /** Whether the last freshness sweep found the analyzer `kind` does not apply to the repository. */
-  notApplicable: (kind: string) => boolean
   /** Packages of the newest audit's active findings judged urgent; none when absent. */
   urgent?: readonly string[]
 }
@@ -466,53 +433,17 @@ function urgentPackages(
   return [...packages].toSorted()
 }
 
-function librariesCard({
-  heads,
-  summaries,
-  cells,
-  direct,
-  now,
-  judged,
-}: CardInputs): RepoOverviewCard {
+function librariesCard({ summaries, direct, now }: CardInputs): RepoOverviewCard {
   const graph = summaries.get('depgraph')
-  const updatesOff = judged.analyzers.off.includes('renovate')
-  const renovate = updatesOff ? undefined : heads.get('renovate')
-  const metrics = renovate ? metricsOf(renovateAnalysis, renovate) : undefined
-  const pending = cells.dependencies?.sub === FIRST_RUN ? cells.dependencies : undefined
-  if (!graph && !metrics)
-    return notAnalysed(
-      'libraries',
-      'supply',
-      'direct dependencies',
-      pending ? [`Update check: first run ${pending.value.toLowerCase()}`] : [],
-    )
+  if (!graph) return notAnalysed('libraries', 'supply', 'direct dependencies')
   const total = metricValue(graph, 'packages')
-  const major = metrics?.major ?? 0
-  const behind = metrics ? metrics.outdated - major : 0
-  const current = metrics ? Math.max(0, metrics.dependencies - metrics.outdated) : 0
   return card('libraries', 'supply', {
-    ...(fromCell(cells.dependencies) ?? {
-      tone: 'none',
-      status: updatesOff
-        ? 'Updates off'
-        : pending
-          ? `Update check ${pending.value.toLowerCase()}`
-          : 'Not checked for updates',
-    }),
+    tone: 'none',
+    status: 'Inventoried',
     value: direct === undefined ? '—' : String(direct),
     unit: total === undefined ? 'direct' : `direct · ${total.toLocaleString('en-US')} total`,
-    segments: metrics
-      ? segmentsOf([
-          ['ok', current],
-          ['warn', behind],
-          ['bad', major],
-        ])
-      : undefined,
-    lines: [
-      metrics && `${current} current · ${behind} minor or patch · ${major} major behind`,
-      graph && `Graph read ${ago(graph.createdAt, now)}`,
-    ],
-    analysisId: graph?.id ?? renovate?.id,
+    lines: [`Graph read ${ago(graph.createdAt, now)}`],
+    analysisId: graph.id,
   })
 }
 
@@ -609,160 +540,6 @@ function publicApiCard({ summaries, now }: CardInputs): RepoOverviewCard {
   })
 }
 
-const percentText = (value: number) => `${value.toFixed(1)}%`
-
-function coverageCard({ heads, judged }: CardInputs): RepoOverviewCard {
-  const head = heads.get('coverage')
-  const metrics = head ? metricsOf(coverageAnalysis, head) : undefined
-  if (!judged.tests.expected)
-    return card('coverage', 'quality', {
-      tone: 'none',
-      status: 'No tests by design',
-      value: '—',
-      unit: 'lines',
-      lines: [judged.tests.reason],
-    })
-  if (!head || !metrics) return notAnalysed('coverage', 'quality', 'lines')
-  if (metrics.percent === undefined)
-    return card('coverage', 'quality', {
-      tone: 'none',
-      status: 'Nothing to cover',
-      value: '—',
-      unit: 'lines',
-      lines: [],
-      analysisId: head.id,
-    })
-  const { target } = judged
-  const dropping = metrics.delta !== undefined && metrics.delta <= -COVERAGE_DROP_WARN
-  const status =
-    metrics.percent < target
-      ? { tone: 'bad' as const, status: 'Below target' }
-      : dropping
-        ? { tone: 'warn' as const, status: 'Dropping' }
-        : { tone: 'ok' as const, status: 'On target' }
-  return card('coverage', 'quality', {
-    ...status,
-    value: percentText(metrics.percent),
-    unit: 'lines',
-    segments: [{ tone: status.tone, share: Math.min(1, metrics.percent / 100) }],
-    lines: [
-      [
-        metrics.branches === undefined ? '' : `Branches ${percentText(metrics.branches)}`,
-        `target ${target}%`,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      metrics.delta !== undefined
-        ? `${metrics.delta >= 0 ? '+' : '−'}${Math.abs(metrics.delta).toFixed(1)} pt since the last record`
-        : metrics.untested
-          ? `${plural(metrics.untested, 'file')} without tests`
-          : '',
-    ],
-    analysisId: head.id,
-  })
-}
-
-function bundlesCard({ heads, judged, notApplicable }: CardInputs): RepoOverviewCard {
-  const head = heads.get('bundle')
-  const metrics = head ? metricsOf(bundleAnalysis, head) : undefined
-  if (!head && notApplicable('bundle'))
-    return {
-      key: 'bundles',
-      section: 'quality',
-      tone: 'none',
-      status: 'Not applicable',
-      value: '—',
-      unit: 'gzip',
-      lines: ['No app build or published package to measure'],
-    }
-  if (!head || !metrics) return notAnalysed('bundles', 'quality', 'gzip')
-  const targets = metrics.targets.filter((target) => target.gzip !== undefined)
-  const total = targets.reduce((sum, target) => sum + (target.gzip ?? 0), 0)
-  const verdicts = targets.map((target) => {
-    if (!judged.budgets) return target.verdict ?? 'ok'
-    const budget = budgetFor(judged.budgets, target.name)
-    return budget === undefined ? 'ok' : budgetVerdict(target.gzip ?? 0, budget)
-  })
-  const over = verdicts.filter((verdict) => verdict === 'over').length
-  const near = verdicts.filter((verdict) => verdict === 'near').length
-  const deltas = targets.flatMap((target) => (target.delta === undefined ? [] : [target.delta]))
-  const delta = deltas.length ? deltas.reduce((sum, value) => sum + value, 0) : undefined
-  const status = !targets.length
-    ? {
-        tone: metrics.failed ? ('bad' as const) : ('none' as const),
-        status: metrics.failed ? 'Failed' : 'No targets',
-      }
-    : over
-      ? { tone: 'bad' as const, status: 'Over budget' }
-      : metrics.failed
-        ? { tone: 'warn' as const, status: `${metrics.failed} failed` }
-        : near
-          ? { tone: 'warn' as const, status: 'Near budget' }
-          : { tone: 'ok' as const, status: 'Within budget' }
-  return card('bundles', 'quality', {
-    ...status,
-    value: targets.length ? formatBytes(total) : '—',
-    unit: `gzip, ${plural(targets.length, 'target')}`,
-    lines: [
-      delta !== undefined &&
-        `${delta >= 0 ? '+' : '−'}${formatBytes(Math.abs(delta))} since the last record`,
-      over
-        ? `${plural(over, 'target')} over budget`
-        : near
-          ? `${plural(near, 'target')} near budget`
-          : '',
-    ],
-    analysisId: head.id,
-  })
-}
-
-function assetsCard({ heads, now }: CardInputs): RepoOverviewCard {
-  const head = heads.get('assets')
-  const metrics = head ? metricsOf(assetsAnalysis, head) : undefined
-  if (!head || !metrics) return notAnalysed('assets', 'quality', 'files')
-  const status = metrics.errors
-    ? { tone: 'bad' as const, status: plural(metrics.errors, 'error') }
-    : metrics.warnings
-      ? { tone: 'warn' as const, status: plural(metrics.warnings, 'warning') }
-      : { tone: 'ok' as const, status: 'Within policy' }
-  return card('assets', 'quality', {
-    ...status,
-    value: formatBytes(metrics.bytes),
-    unit: `in ${plural(metrics.files, 'file')}`,
-    lines: [
-      metrics.savings ? `Could save ${formatBytes(metrics.savings)}` : 'Nothing to shrink',
-      `Checked ${ago(head.createdAt, now)}`,
-    ],
-    analysisId: head.id,
-  })
-}
-
-function ciCard({ heads, cells }: CardInputs): RepoOverviewCard {
-  const head = heads.get('ci-jobs')
-  const metrics = head ? metricsOf(ciJobsAnalysis, head) : undefined
-  if (!head || !metrics) return notAnalysed('ci', 'quality', 'pass rate')
-  const rate = metrics.successRate
-  return card('ci', 'quality', {
-    ...(fromCell(cells.ci) ?? { tone: 'none', status: 'Idle' }),
-    value: rate === undefined ? '—' : `${Math.round(rate)}%`,
-    unit: metrics.ref ? `pass rate on ${metrics.ref}` : 'pass rate',
-    segments:
-      rate === undefined
-        ? undefined
-        : segmentsOf([
-            ['ok', rate],
-            ['bad', 100 - rate],
-          ]),
-    lines: [
-      metrics.failing || metrics.flaky
-        ? `${metrics.failing} failing · ${metrics.flaky} flaky jobs`
-        : plural(metrics.pipelines, 'pipeline'),
-      metrics.median !== undefined && `Median pipeline ${durationText(metrics.median)}`,
-    ],
-    analysisId: head.id,
-  })
-}
-
 function branchesCard({ summaries }: CardInputs): RepoOverviewCard {
   const summary = summaries.get('branches')
   const total = metricValue(summary, 'branches')
@@ -784,14 +561,10 @@ function branchesCard({ summaries }: CardInputs): RepoOverviewCard {
 /** The analyzers each card describes; it is off once `repo.analyzers` turns all of them off. */
 const cardAnalyzers: Record<RepoCardKey, readonly string[]> = {
   security: ['audit'],
-  libraries: ['depgraph', 'renovate'],
+  libraries: ['depgraph'],
   licenses: ['licenses'],
   stack: ['stack'],
   'public-api': ['api-surface'],
-  coverage: ['coverage'],
-  bundles: ['bundle'],
-  assets: ['assets'],
-  ci: ['ci-jobs'],
   branches: ['branches'],
 }
 
@@ -818,28 +591,20 @@ function overviewCards(inputs: CardInputs): RepoOverviewCard[] {
     licensesCard(inputs),
     stackCard(inputs),
     publicApiCard(inputs),
-    coverageCard(inputs),
-    bundlesCard(inputs),
-    assetsCard(inputs),
-    ciCard(inputs),
     branchesCard(inputs),
   ].map((each) => (isOff(each.key) ? offCard(each, reason) : each))
 }
 
 const defaultBranchOf = (records: readonly AnalysisRecord[]) => {
-  for (const kind of ['branches', 'ci-jobs']) {
-    const value = field(records.find((record) => record.kind === kind)?.data, 'defaultBranch')
-    if (typeof value === 'string' && value) return value
-  }
-  return undefined
+  const value = field(records.find((record) => record.kind === 'branches')?.data, 'defaultBranch')
+  return typeof value === 'string' && value ? value : undefined
 }
 
 /**
  * What the repository hub's header and Overview show; stored records only, nothing from the forge
  * or a model. `access` says which permissions the caller holds on the repository: cells and cards
  * behind a missing one, the audit (also its record summary) without `audits:read`, `knowledge`
- * without `knowledge:read`, `release` without `releases:read`, write tasks waiting for approval
- * without `repos:read` and AI spend without `ai:read` or `ai:admin` are left out. The caller has
+ * without `knowledge:read`, `release` without `releases:read` and AI spend without `ai:read` or `ai:admin` are left out. The caller has
  * checked `analyses:read`.
  */
 export async function repoOverview(
@@ -884,10 +649,7 @@ export async function repoOverview(
     repoDependencies(store.analyses, ref),
     repoStack(store.analyses, ref, options.teamsOf),
     reviewTotals(store, ref, now),
-    workSummary(store, ref, now, {
-      tasks: may('repos:read'),
-      spend: may('ai:read') || may('ai:admin'),
-    }),
+    workSummary(store, ref, now, { spend: may('ai:read') || may('ai:admin') }),
     may('knowledge:read') ? knowledgeSummary(store, repo) : undefined,
     accessSummary(store, repo, now),
     may('audits:read') ? findingUrgencies(store.kv) : undefined,
@@ -922,7 +684,6 @@ export async function repoOverview(
       toolchain: toolchain.toolchain,
       judged: judgedBy(sources.settings, repo),
       may,
-      notApplicable: (kind) => sources.sweep?.get(`${key}\0${kind}`)?.applies === false,
       urgent,
     }),
     ...(head ? { head: { sha: head.sha, at: head.at } } : {}),

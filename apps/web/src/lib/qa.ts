@@ -5,7 +5,6 @@ import type {
   QaStaleness,
   QaTaskRow,
   RepoRef,
-  TestIdFileChange,
 } from '@holtkeeper/api'
 
 import type { StatusTone } from '../ui/colors.ts'
@@ -76,40 +75,6 @@ export function changesByRepo(
     groups.set(key, group)
   }
   return [...groups.values()]
-}
-
-/** Test attribute changes of all `changes`, merged by file; values both added and removed drop out. */
-export function testIdSummary(changes: readonly QaChangeView[]): TestIdFileChange[] {
-  const files = new Map<
-    string,
-    {
-      added: Map<string, TestIdFileChange['added'][number]>
-      removed: Map<string, TestIdFileChange['removed'][number]>
-    }
-  >()
-  // Oldest first, so a later change undoes an earlier one.
-  for (const change of changes.toReversed())
-    for (const file of change.detail?.testIds ?? []) {
-      const entry = files.get(file.file) ?? { added: new Map(), removed: new Map() }
-      for (const ref of file.added) {
-        const id = `${ref.attribute}=${ref.value}`
-        if (entry.removed.has(id)) entry.removed.delete(id)
-        else entry.added.set(id, ref)
-      }
-      for (const ref of file.removed) {
-        const id = `${ref.attribute}=${ref.value}`
-        if (entry.added.has(id)) entry.added.delete(id)
-        else entry.removed.set(id, ref)
-      }
-      files.set(file.file, entry)
-    }
-  return [...files]
-    .map(([file, entry]) => ({
-      file,
-      added: [...entry.added.values()],
-      removed: [...entry.removed.values()],
-    }))
-    .filter((file) => file.added.length || file.removed.length)
 }
 
 /** `work:group/app!12` as `group/app !12`, `work:group/app@abc1234` as `group/app abc1234`. */

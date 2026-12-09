@@ -21,16 +21,7 @@ test('default triggers only name analyzers the server ships', () => {
 
 test('every shipped analyzer declares freshness except review, upgrade-check, i18n, audit and licenses (the vulnerability and license indexes) and those that write to repositories', () => {
   const manual = builtinAnalyzers.filter((analyzer) => !analyzer.refresh).map((a) => a.kind)
-  expect(manual.toSorted()).toEqual([
-    'audit',
-    'browserslist',
-    'i18n',
-    'licenses',
-    'propagate',
-    'review',
-    'upgrade-check',
-    'write-task',
-  ])
+  expect(manual.toSorted()).toEqual(['audit', 'i18n', 'licenses', 'review', 'upgrade-check'])
   for (const analyzer of builtinAnalyzers) {
     if (analyzer.scope === 'group' && analyzer.refresh) expect(analyzer.refresh.on).toBe('time')
     if (analyzer.needs.agent && analyzer.refresh?.on === 'change')

@@ -1,6 +1,5 @@
 import type {
   CommitRecord,
-  ForgeRelease,
   GitForge,
   Job,
   MergeRequestRecord,
@@ -29,9 +28,7 @@ export class FakeForge {
   readonly requests: MergeRequestRecord[] = []
   readonly pipelines: Pipeline[] = []
   readonly jobs = new Map<number, (Job & { retried?: boolean })[]>()
-  readonly releases = new Map<string, ForgeRelease>()
   readonly files = new Map<string, string>()
-  readonly calls: string[] = []
   /** How many times `listCommits` was called: how often the release state was read. */
   listedCommits = 0
   /** Merge request notes by id, as last written. */
@@ -140,15 +137,6 @@ export class FakeForge {
       archived: false,
     }),
     readFile: async (_repo, file) => this.files.get(file),
-    createBranch: unsupported,
-    deleteBranch: unsupported,
-    commit: async (_repo, input) => {
-      this.calls.push(`commit ${input.branch}`)
-      for (const change of input.changes)
-        if (change.action !== 'delete') this.files.set(change.path, change.content)
-      const sha = this.commitTo(input.branch, input.message)
-      return { sha, webUrl: `https://forge/c/${sha}` }
-    },
     findMergeRequest: async (_repo, query) =>
       this.requests.find(
         (mr) =>
@@ -156,34 +144,7 @@ export class FakeForge {
           (!query.targetBranch || mr.targetBranch === query.targetBranch) &&
           (!query.state || mr.state === query.state),
       ),
-    createMergeRequest: async (_repo, input) => {
-      this.calls.push(`create mr ${input.title}`)
-      const mr: MergeRequestRecord = {
-        id: this.requests.length + 1,
-        title: input.title,
-        description: input.description ?? '',
-        sourceBranch: input.sourceBranch,
-        targetBranch: input.targetBranch,
-        state: 'open',
-        draft: input.draft ?? false,
-        labels: input.labels ?? [],
-        author: 'bot',
-        webUrl: `https://forge/mr/${this.requests.length + 1}`,
-        createdAt: new Date(this.clock).toISOString(),
-        updatedAt: new Date(this.clock).toISOString(),
-      }
-      this.requests.push(mr)
-      return mr
-    },
-    updateMergeRequest: async (_repo, id, input) => {
-      this.calls.push(`update mr ${id}`)
-      const mr = this.requests.find((candidate) => candidate.id === id)!
-      if (input.title !== undefined) mr.title = input.title
-      if (input.description !== undefined) mr.description = input.description
-      if (input.labels !== undefined) mr.labels = input.labels
-      return mr
-    },
-    mergeMergeRequest: unsupported,
+    updateMergeRequest: unsupported,
     commentOnMergeRequest: unsupported,
     postMergeRequestNote: async (_repo, mergeRequest, body) => {
       const noteId = this.notes.size + 1
@@ -196,31 +157,6 @@ export class FakeForge {
     listPipelines: async (_repo, query) =>
       this.pipelines.filter((pipeline) => !query.ref || pipeline.ref === query.ref),
     listJobs: async (_repo, id) => this.jobs.get(id) ?? [],
-    playJob: async (_repo, id) => {
-      this.calls.push(`play ${id}`)
-      const job = [...this.jobs.values()].flat().find((candidate) => candidate.id === id)!
-      job.status = 'pending'
-      return job
-    },
-    retryJob: async (_repo, id) => {
-      this.calls.push(`retry ${id}`)
-      for (const [pipeline, jobs] of this.jobs) {
-        const job = jobs.find((candidate) => candidate.id === id)
-        if (!job) continue
-        job.retried = true
-        const retry = { ...job, id: id + 1000, status: 'pending' as const, retried: false }
-        jobs.push(retry)
-        this.jobs.set(pipeline, jobs)
-        return retry
-      }
-      throw new Error('no job')
-    },
-    createTag: async (_repo, input) => {
-      this.calls.push(`tag ${input.name} ${input.message ?? ''}`)
-      if (this.tags.some((tag) => tag.name === input.name)) throw new Error('tag exists')
-      this.tag(input.name, input.ref)
-      return { name: input.name, sha: this.resolve(input.name)! }
-    },
     listMergeRequests: async (_repo, query = {}) =>
       this.requests.filter(
         (mr) =>
@@ -248,12 +184,6 @@ export class FakeForge {
           message: commit.message,
         }))
       return query.limit === undefined ? list : list.slice(0, query.limit)
-    },
-    createRelease: async (_repo, input) => {
-      this.calls.push(`release ${input.tag}`)
-      const release = { ...input, webUrl: `https://forge/releases/${input.tag}` }
-      this.releases.set(input.tag, release)
-      return release
     },
   }
 }

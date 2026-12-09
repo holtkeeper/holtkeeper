@@ -1,11 +1,11 @@
 ---
 title: Kubernetes
-description: Install Holtkeeper with its Helm chart — web pods with the scheduler, worker Deployments or one pod per job, an optional egress proxy and write workers, all non-root and read-only.
+description: Install Holtkeeper with its Helm chart — web pods with the scheduler, worker Deployments or one pod per job, an optional egress proxy, all non-root and read-only.
 sidebar:
   order: 3
 ---
 
-The chart in `deploy/helm/holtkeeper` runs every role from one image: web pods that serve the panel and run the scheduler, worker pods that take jobs, and optional pieces for a dedicated scheduler, write tasks, an egress proxy, autoscaling and NetworkPolicies. It needs Postgres and an S3-compatible bucket you provide.
+The chart in `deploy/helm/holtkeeper` runs every role from one image: web pods that serve the panel and run the scheduler, worker pods that take jobs, and optional pieces for a dedicated scheduler, an egress proxy, autoscaling and NetworkPolicies. It needs Postgres and an S3-compatible bucket you provide.
 
 ```mermaid
 flowchart LR
@@ -15,7 +15,6 @@ flowchart LR
   worker[worker Deployment or KEDA ScaledJob] --> pg
   worker --> s3
   worker -- job traffic --> proxy[egress proxy]
-  write[write worker: --pool write] -- all traffic --> proxy
   proxy -- rules --> web
   proxy --> internet[GitLab, registries, AI provider]
 ```
@@ -28,7 +27,6 @@ flowchart LR
 | `web` Deployment and Service                                    | always                | Roles `web,scheduler`; optional Ingress, HPA on CPU, PodDisruptionBudget.                                                     |
 | `worker` Deployment                                             | always                | Headless Service for metrics, PDB; one Deployment per entry of `worker.pools`.                                                |
 | `scheduler` Deployment                                          | `scheduler.enabled`   | The web pods then run `web` only.                                                                                             |
-| `write-worker` Deployment                                       | `writeWorker.enabled` | See [Write workers](#write-workers).                                                                                          |
 | Egress proxy                                                    | `egressProxy.enabled` | See [Egress](/self-host/configure/egress/).                                                                                   |
 | ServiceMonitor, KEDA ScaledObject or ScaledJob, NetworkPolicies | opt-in                |                                                                                                                               |
 | ServiceAccount                                                  | always                | No Role and no token mounted: nothing talks to the Kubernetes API.                                                            |
@@ -130,15 +128,15 @@ Workers report what these caches use, and **Settings › System** shows it per w
 
 ## Isolation: one job per pod
 
-Jobs run analyzers and repository tooling inside the worker pod. For repositories you do not fully trust, give every job a fresh pod:
+Jobs run Holtkeeper's own tools inside the worker pod (git, scanners, package managers with lifecycle scripts off, Go module commands); no repository code runs. To keep a bug in one of those tools from reaching other jobs, give every job a fresh pod:
 
 - `keda.scaledJob.enabled: true` (with `keda.enabled`): one Kubernetes Job per queued job, running `--max-jobs 1`, never reused. `activeDeadlineSeconds` (default 7200) bounds a pod that found no job.
 - Without KEDA, `worker.maxJobs: 1` restarts the container after each job. The emptyDirs survive the restart and kubelet backs off repeated restarts, so this is weaker and slower.
 
-Job commands do not inherit the worker's secrets: nothing named `HOLTKEEPER_*` reaches them. That stops accidental leaks, not a hostile command: commands run as the worker's uid and can still read `/proc/<worker pid>/environ`, the config file and other checkouts in `/workspace`, and reach whatever the worker's NetworkPolicy allows.
+Job commands do not inherit the worker's secrets: nothing named `HOLTKEEPER_*` reaches them. That stops accidental leaks, not a compromised tool: commands run as the worker's uid and can still read `/proc/<worker pid>/environ`, the config file and other checkouts in `/workspace`, and reach whatever the worker's NetworkPolicy allows.
 
 :::caution
-Analyze only repositories whose code you would let run with the worker's credentials, or combine ScaledJob with NetworkPolicies to limit what a stolen credential reaches. The [deployment reference](/self-host/reference/deployment/#isolation-one-job-per-worker-pod) explains the remaining gap.
+If a compromised tool must not reach the worker's credentials, combine ScaledJob with NetworkPolicies to limit what a stolen credential reaches. The [deployment reference](/self-host/reference/deployment/#isolation-one-job-per-worker-pod) explains the remaining gap.
 :::
 
 ## NetworkPolicies
@@ -159,31 +157,6 @@ networkPolicy:
 ```
 
 If you narrow `workerEgress.cidrs`, keep GitLab, the registries, your AI provider and `slack.com` reachable. See [Egress](/self-host/configure/egress/).
-
-## Write workers
-
-Write tasks let an agent edit a checkout, run the repository's checks, push a branch and open a draft merge request. Only workers of the `write` pool claim them. `writeWorker.enabled` (needs `egressProxy.enabled`) adds that pool:
-
-```yaml title="values.yaml"
-writeWorker:
-  enabled: true
-  replicas: 1
-  concurrency: 1
-egressProxy:
-  enabled: true
-  ca:
-    certManager: true
-networkPolicy:
-  enabled: true
-  extraEgress: [] # Postgres and the object store, as for the other workers
-```
-
-- The Deployment `<release>-write-worker` runs `--role worker --pool write`. Fields it does not set come from `worker`. It has no KEDA scaling.
-- All of its traffic — GitLab API, git over HTTPS, the AI provider, the agent's commands and package installs — goes through the egress proxy, which adds the registry tokens it holds. With NetworkPolicies it reaches only DNS, the proxy, `networkPolicy.extraEgress` and `writeWorker.extraEgress`. Git over SSH needs port 22 to GitLab in `writeWorker.extraEgress`; otherwise use HTTPS.
-- Write workers refuse to start while `jobs.execution.mode` is `host`. The chart's config uses `mise`.
-- Write tasks stay refused until an admin turns on the `tasks.write` setting in the panel (Ops › Tasks).
-
-Keep `writeWorker.replicas` × `concurrency` small: the agent's commands run as the worker's uid, with the same `/proc` caveat as other jobs.
 
 ## Webhooks behind the Ingress
 

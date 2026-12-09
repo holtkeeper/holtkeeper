@@ -233,6 +233,28 @@ export async function readTarball(
   return files
 }
 
+/**
+ * The subset of already read files `readTarball` would have kept with `options` (`keep`,
+ * `textOnly`, `maxFileBytes`, `maxTotalBytes`, in archive order); paths are not stripped again.
+ */
+export function filterArchive(
+  files: ArchiveFiles,
+  options: Pick<TarballOptions, 'keep' | 'textOnly' | 'maxFileBytes' | 'maxTotalBytes'> = {},
+): ArchiveFiles {
+  const maxFile = options.maxFileBytes ?? 2_000_000
+  let budget = options.maxTotalBytes ?? 64_000_000
+  const textOnly = options.textOnly ?? true
+  const kept: ArchiveFiles = new Map()
+  for (const [path, data] of files) {
+    if (options.keep && !options.keep(path)) continue
+    if (data.length > maxFile || data.length > budget) continue
+    if (textOnly && !isText(data)) continue
+    budget -= data.length
+    kept.set(path, data)
+  }
+  return kept
+}
+
 /** The path `name` is kept under, or `undefined` when it is unsafe, a folder or not wanted. */
 function keepPath(name: string, options: TarballOptions): string | undefined {
   let path: string

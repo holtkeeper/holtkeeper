@@ -94,7 +94,7 @@ describe('automation lanes', () => {
       { from: 'event:freshness', to: 'rule:freshness' },
       { from: 'rule:freshness', to: 'action:freshness' },
     ])
-    expect(ids(lane(lanes, ALL_LANE), 'rule')).toEqual(['rule:freshness', 'rule:release'])
+    expect(ids(lane(lanes, ALL_LANE), 'rule')).toEqual(['rule:freshness'])
   })
 
   test('triggers and schedules sit in the lanes of their teams', () => {
@@ -128,7 +128,6 @@ describe('automation lanes', () => {
       'rule:trigger:push',
       'rule:trigger:label:deep',
       'rule:freshness',
-      'rule:release',
     ])
     const nightly = games.nodes.find((node) => node.id === 'rule:schedule:nightly')
     expect(nightly?.data).toMatchObject({
@@ -399,7 +398,6 @@ describe('one canvas per team', () => {
     expect(ruleNodeId({ type: 'policy', settingId: 's1', policyId: 'p' })).toBe('rule:policy:s1:p')
     expect(ruleKind({ type: 'trigger', id: 'push' })).toBe('trigger')
     expect(ruleKind({ type: 'freshness' })).toBe('builtin')
-    expect(ruleKind({ type: 'release' })).toBe('builtin')
   })
 
   test('a team lane merged with every repository, the team winning shared nodes', () => {
@@ -409,14 +407,12 @@ describe('one canvas per team', () => {
     expect(ids(games, 'event')).toEqual([
       'event:push',
       'event:tag',
-      'event:mergeRequest',
       'event:schedule',
       'event:freshness',
     ])
     expect(ids(games, 'rule')).toEqual([
       'rule:trigger:push',
       'rule:freshness',
-      'rule:release',
       'rule:trigger:tag',
       'rule:schedule:nightly',
     ])
@@ -446,7 +442,7 @@ describe('one canvas per team', () => {
   })
 
   test('rule counts per lane', () => {
-    expect(laneRuleCounts(automationLanes(sample()))).toEqual({ all: 3, games: 3, toys: 2 })
+    expect(laneRuleCounts(automationLanes(sample()))).toEqual({ all: 2, games: 3, toys: 2 })
   })
 
   test('filters keep matching rules with their events and actions', () => {
@@ -460,10 +456,7 @@ describe('one canvas per team', () => {
       { from: 'rule:schedule:nightly', to: 'analyzer:review', dashed: true },
     ])
     expect(ids(filterLane(games, { ai: true }), 'rule')).toEqual(['rule:schedule:nightly'])
-    expect(ids(filterLane(games, { kinds: ['builtin'] }), 'rule')).toEqual([
-      'rule:freshness',
-      'rule:release',
-    ])
+    expect(ids(filterLane(games, { kinds: ['builtin'] }), 'rule')).toEqual(['rule:freshness'])
     expect(ids(filterLane(games, { kinds: ['trigger', 'policy'] }), 'rule')).toEqual([
       'rule:trigger:push',
       'rule:trigger:tag',
@@ -475,7 +468,6 @@ describe('one canvas per team', () => {
     expect(ids(filterLane(games, { query: 'branch PUSH' }), 'rule')).toEqual(['rule:trigger:push'])
     expect(ids(filterLane(games, { query: 'off for' }), 'rule')).toEqual(['rule:freshness'])
     expect(ids(filterLane(games, { query: 'SHAPES' }), 'rule')).toEqual(['rule:trigger:tag'])
-    expect(ids(filterLane(games, { query: 'release step' }), 'rule')).toEqual(['rule:release'])
     const none = filterLane(games, { query: 'nothing like this' })
     expect(none.nodes).toEqual([])
     expect(none.edges).toEqual([])

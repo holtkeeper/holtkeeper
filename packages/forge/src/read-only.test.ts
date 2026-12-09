@@ -13,7 +13,6 @@ function fakeForge() {
     kind: 'fake',
     readFile: async () => 'content',
     listPipelineJobs: async () => [{ id: 1, name: 'deploy', manual: true }],
-    commit: record('commit'),
     commentOnMergeRequest: record('commentOnMergeRequest'),
     resolveDiscussion: record('resolveDiscussion'),
     registerSshKey: async () => {
@@ -110,12 +109,11 @@ describe('readOnlyDefinition', () => {
       withFetch: () => definition,
     }
     const guarded = readOnlyDefinition(definition, lockedLibs)
-    const commit = { branch: 'b', message: 'm', changes: [] }
-    expect(await failure(guarded.create().commit('libs/ui', commit))).toBeInstanceOf(
-      ReadOnlyRepositoryError,
-    )
+    expect(
+      await failure(guarded.create().commentOnMergeRequest('libs/ui', 1, 'hi')),
+    ).toBeInstanceOf(ReadOnlyRepositoryError)
     const copy = guarded.withFetch?.((fetch) => fetch)
-    expect(await failure(copy?.create().commit('libs/ui', commit))).toBeInstanceOf(
+    expect(await failure(copy?.create().commentOnMergeRequest('libs/ui', 1, 'hi'))).toBeInstanceOf(
       ReadOnlyRepositoryError,
     )
     expect(calls).toEqual([])

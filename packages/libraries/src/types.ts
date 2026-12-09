@@ -33,6 +33,17 @@ export interface PublishedLibrary extends LibraryRef {
 /** Files of an unpacked archive by relative path, without the archive's top folder. */
 export type ArchiveFiles = Map<string, Uint8Array>
 
+/** Options of `LibraryRegistry.archive`. */
+export interface ArchiveRequest {
+  /**
+   * Gets every file of the archive once, binaries and large files included (within the registry's
+   * limits), before `archive` keeps its usual subset of the same read; the whole set is not held
+   * after it settles. Its rejection rejects `archive`. Registries that cannot read the whole
+   * archive never call it.
+   */
+  whole?: (files: ArchiveFiles) => Promise<void>
+}
+
 /** A package registry: npm, the Go module proxy, or a fake in tests. */
 export interface LibraryRegistry {
   /**
@@ -41,8 +52,15 @@ export interface LibraryRegistry {
    * majors); registries that need no hint ignore it.
    */
   library(ref: LibraryRef, inUse?: readonly string[]): Promise<PublishedLibrary | undefined>
-  /** The published archive of one version, unpacked; `undefined` when it does not exist. */
-  archive(ref: LibraryRef, version: string): Promise<ArchiveFiles | undefined>
+  /**
+   * The published archive of one version, unpacked; `undefined` when it does not exist. One call
+   * downloads it once, whatever `request` asks for.
+   */
+  archive(
+    ref: LibraryRef,
+    version: string,
+    request?: ArchiveRequest,
+  ): Promise<ArchiveFiles | undefined>
   /**
    * The text files of one version's full source as the registry serves it (the Go module zip),
    * for source snapshots; left out by registries whose archives are not the source.

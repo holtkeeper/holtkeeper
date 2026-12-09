@@ -4,8 +4,8 @@ import { FolderGit2, GitCompare, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useReleaseActions, useReleaseOverview, useReleaseRepo } from '../../api/queries.ts'
-import { actionFirst } from '../../lib/release-overview.ts'
+import { useReleaseOverview, useReleaseRefresh, useReleaseRepo } from '../../api/queries.ts'
+import { byState } from '../../lib/release-overview.ts'
 import { flowSummary } from '../../lib/release-timeline.ts'
 import { parseRepoKey, repoKey, repoSplat } from '../../lib/repo.ts'
 import {
@@ -25,16 +25,6 @@ import { VersionList } from './VersionList.tsx'
 function Body({ repo, data, query }: { repo: RepoRef; data: ReleaseRepoView; query: string }) {
   return (
     <>
-      {data.dryRun ? (
-        <Notice tone="warning" title="Dry run">
-          Steps report what they would do and change nothing.
-        </Notice>
-      ) : null}
-      {data.readOnly ? (
-        <Notice tone="warning" title="Read-only">
-          Holtkeeper only reads this repository; steps and deploys are off.
-        </Notice>
-      ) : null}
       {!data.settings.enabled ? (
         <Notice title="Releases are off for this repository">
           It is left out of the overview and not refreshed on forge events.{' '}
@@ -60,8 +50,8 @@ function Body({ repo, data, query }: { repo: RepoRef; data: ReleaseRepoView; que
           Compare versions
         </LinkButton>
       </div>
-      <NextCard repo={repo} view={data} />
-      <EnvironmentsPanel repo={repo} view={data} />
+      <NextCard view={data} />
+      <EnvironmentsPanel view={data} />
       <VersionList repo={repo} view={data} query={query} />
     </>
   )
@@ -77,8 +67,8 @@ function Loading() {
 }
 
 /**
- * One repository's release timeline, loading itself: its stage and flow, the next release with
- * its gates and actions, the environments of the latest version and the versions table. `query`
+ * One repository's release timeline, loading itself, read only: its stage and flow, the next
+ * release as Holtkeeper reads it, the environments of the latest version and the versions table. `query`
  * narrows the versions table by tag, commit or task key.
  */
 export function ReleaseTimelineView({ repo, query = '' }: { repo: RepoRef; query?: string }) {
@@ -94,7 +84,7 @@ export function ReleaseTimelineView({ repo, query = '' }: { repo: RepoRef; query
 
 /**
  * Releases › Timeline for the repository in `?repo=` (without one it opens the first repository of
- * the Overview, action first): a repository switch over the repositories with releases on, a
+ * the Overview, most urgent first): a repository switch over the repositories with releases on, a
  * search field over the versions, Configure (to the flow setup, with `settings:write`) and the
  * timeline itself.
  */
@@ -104,10 +94,10 @@ export function ReleaseTimelinePage() {
   const repo = parseRepoKey(search.repo)
   const view = useReleaseRepo(repo)
   const overview = useReleaseOverview()
-  const actions = useReleaseActions()
+  const refresh = useReleaseRefresh()
   const [query, setQuery] = useState('')
   const data = view.data
-  const first = overview.data ? actionFirst(overview.data.cards)[0] : undefined
+  const first = overview.data ? byState(overview.data.cards)[0] : undefined
   if (!repo && first)
     return <Navigate to="/releases/timeline" search={{ repo: repoKey(first.repo) }} replace />
 
@@ -135,9 +125,9 @@ export function ReleaseTimelinePage() {
         {
           label: 'Read the forge again',
           icon: RefreshCw,
-          isDisabled: actions.refresh.isPending,
+          isDisabled: refresh.isPending,
           onAction: () =>
-            actions.refresh.mutate(undefined, {
+            refresh.mutate(undefined, {
               onError: (error) => notify.error('Not refreshed', messageOf(error)),
             }),
         },

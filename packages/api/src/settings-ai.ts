@@ -52,7 +52,7 @@ export interface AgentToolView {
   /** The tool changes nothing. */
   readOnly: boolean
   /**
-   * Who gets the tool: task kinds whose agents mount its toolset (`review`, `chat`, `write-task`)
+   * Who gets the tool: task kinds whose agents mount its toolset (`review`, `chat`)
    * and `mcp` for MCP clients.
    */
   usedBy: string[]

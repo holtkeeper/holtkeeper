@@ -13,7 +13,7 @@ import {
 import { triggerDataSchema, triggerId } from './documents.ts'
 
 const now = () => new Date('2026-10-30T12:00:00.000Z')
-const kinds = ['ci-jobs', 'depgraph', 'licenses', 'api-surface']
+const kinds = ['depgraph', 'licenses', 'api-surface']
 
 describe('seedDefaults', () => {
   test('every default is a valid document under its triggerId', () => {

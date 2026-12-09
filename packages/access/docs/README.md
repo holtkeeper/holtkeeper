@@ -21,7 +21,7 @@ Entries of a scope combine with OR. A `repos` pattern is a `Bun.Glob` over the r
 
 `RepoTarget` is a repository with its owner teams (`{ forge, path, teams }`); the config resolves them (`resolveRepo` of `@holtkeeper/core`).
 
-Actions: `repos:read`, `audits:read`, `audits:run`, `analyses:read`, `analyses:run`, `catalog:read` (implied by `analyses:read` on the same scope), `releases:read`, `releases:run`, `tasks:run` (approve [write tasks](../../write-task/docs/README.md) that push a branch and open a merge request on the repository; for another team's repository the grant must cover it explicitly, see the server's agent tasks), `settings:read`, `settings:write`, `credentials:read`, `credentials:write`, `knowledge:read`, `knowledge:write`, `ai:read`, `ai:admin` (includes `ai:read` for the AI usage views), `users:read`, `users:invite`, `users:write`, `audit:read` (the tamper-evident audit log; only checked globally); `*` allows all.
+Actions: `repos:read`, `audits:read`, `audits:run`, `analyses:read`, `analyses:run`, `catalog:read` (implied by `analyses:read` on the same scope), `releases:read`, `releases:run`, `settings:read`, `settings:write`, `credentials:read`, `credentials:write`, `knowledge:read`, `knowledge:write`, `ai:read`, `ai:admin` (includes `ai:read` for the AI usage views), `users:read`, `users:invite`, `users:write`, `audit:read` (the tamper-evident audit log; only checked globally); `*` allows all.
 
 `catalog:read` covers derived, low-sensitivity metadata about a repository: its package and version inventory, public API, stack and tool versions, usage counts and knowledge entries marked `shared`. It never covers findings, audits, jobs, releases, review output or code. The server widens it across teams under the _Cross-team catalog_ setting; see `apps/server/docs/README.md`.
 
@@ -66,7 +66,7 @@ Actions: `repos:read`, `audits:read`, `audits:run`, `analyses:read`, `analyses:r
 - `TeamDefinition { owns, exclude?, consumes?, members? }`, `TeamMember { id, role: 'maintainer' | 'member' }`. A member's `id` is a principal id or an e-mail, compared case-insensitively.
 - `teamOwns(team, forge, path)`, `teamsOwning(teams, forge, path)` — the owners of a repository, in the order of `teams`.
 - `teamRoleOf(team, principal)`, `teamsOfPrincipal(teams, principal)`.
-- `teamGrants(teams, principal)` — what membership gives: `*` on `{ teams: [key] }` for maintainers, `MEMBER_ACTIONS` there for members (read and run: repositories, audits, analyses, releases, tasks, knowledge, settings read), and `CONSUMER_ACTIONS` (`repos:read`, `analyses:read`, `releases:read`, `knowledge:read`) on the team's `consumes` patterns for both. The server adds them to the principal's own grants and sets `principal.teamDefs`, so team grants also cover path-scoped objects inside the team.
+- `teamGrants(teams, principal)` — what membership gives: `*` on `{ teams: [key] }` for maintainers, `MEMBER_ACTIONS` there for members (read and run: repositories, audits, analyses, releases, knowledge, settings read), and `CONSUMER_ACTIONS` (`repos:read`, `analyses:read`, `releases:read`, `knowledge:read`) on the team's `consumes` patterns for both. The server adds them to the principal's own grants and sets `principal.teamDefs`, so team grants also cover path-scoped objects inside the team.
 
 ## Roles
 
@@ -80,4 +80,4 @@ Actions: `repos:read`, `audits:read`, `audits:run`, `analyses:read`, `analyses:r
 - A credential scoped to `{ teams: ['games'] }` is visible to anyone with `credentials:read` on a scope covering that team, or on everything.
 - `rootPrincipal(provider)` has `*` on everything; the `none` and `password` providers use it.
 
-`grantSchema` and `scopeSchema` validate grants and scopes from config, API input or storage.
+`grantSchema` and `scopeSchema` validate grants and scopes from config, API input or storage; an unknown action fails.

@@ -425,8 +425,7 @@ export function AgentToolsPanel() {
           </Table>
         )}
         <p className="text-xs text-muted">
-          Tools come with Holtkeeper and cannot be switched off here. Whether agents may change code
-          at all is switched in Ops › Tasks.
+          Tools come with Holtkeeper and cannot be switched off here.
         </p>
       </div>
     </details>

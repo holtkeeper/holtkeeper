@@ -89,7 +89,7 @@ beforeEach(async () => {
   at = '2026-11-12T12:00:00.000Z'
   await store.aiUsage.append(run('acme/checkout-web', 30))
   await store.aiUsage.append(run('acme/checkout-web', 10, { taskKind: 'chat' }))
-  await store.aiUsage.append(run('acme/ledger-api', 50, { taskKind: 'write-task' }))
+  await store.aiUsage.append(run('acme/ledger-api', 50, { taskKind: 'release-notes' }))
   await store.aiUsage.append(run('acme/ledger-api', 5, { taskKind: '' }))
 })
 
@@ -106,7 +106,7 @@ describe('GET /api/ai/budget', () => {
     expect(overview.budget).toMatchObject({ id: 'org', weeklyUsd: 100, warnPercent: 90 })
     expect(overview.budgetChanged).toEqual({ at: '2026-11-02T08:00:00.000Z', by: 'user:mira' })
     expect(overview.byFeature).toEqual([
-      { feature: 'write-task', costUsd: 50, runs: 1 },
+      { feature: 'release-notes', costUsd: 50, runs: 1 },
       { feature: 'review', costUsd: 30, runs: 1 },
       { feature: 'chat', costUsd: 10, runs: 1 },
       { feature: 'other', costUsd: 5, runs: 1 },
@@ -151,11 +151,11 @@ describe('GET /api/ai/tools', () => {
     expect(byName.get('code.search')).toMatchObject({
       toolset: 'code',
       readOnly: true,
-      usedBy: ['review', 'write-task'],
+      usedBy: ['review'],
     })
     expect(byName.get('code_review')?.usedBy).toEqual(['mcp'])
     expect(byName.has('start_task')).toBeFalse()
-    expect(byName.get('release_step')?.readOnly).toBeFalse()
+    expect(byName.has('release_step')).toBeFalse()
     expect(byName.get('repo_rules')?.usedBy).toContain('chat')
     expect(tools.every((tool) => tool.description.length > 0)).toBeTrue()
     expect(tools.map((tool) => `${tool.toolset}/${tool.name}`)).toEqual(

@@ -53,7 +53,7 @@ const helperSource = fileURLToPath(new URL('../helper/typedusages/', import.meta
 const helperFiles = ['go.mod', 'main.go']
 const compileSlackMs = 60_000
 
-const goEnv = { GOTOOLCHAIN: 'local', GOWORK: 'off' }
+const goEnv = { GOTOOLCHAIN: 'local', GOWORK: 'off', CGO_ENABLED: '0' }
 
 const lastLines = (text: string) => text.trim().split('\n').slice(-5).join('\n')
 

@@ -42,7 +42,7 @@ describe('verifyFindings', () => {
       candidate('A', 'minor'),
       candidate('B', 'minor'),
       candidate('C', 'info'),
-      candidate('Check', 'minor', 'testids'),
+      candidate('Check', 'minor', 'gitleaks'),
     ]
     const result = await verifyFindings({
       agent,

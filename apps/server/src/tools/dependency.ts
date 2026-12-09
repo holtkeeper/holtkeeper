@@ -7,13 +7,17 @@ import {
   sameVersion,
 } from '@holtkeeper/libraries'
 import { evaluatePackages } from '@holtkeeper/licenses'
-import type { AnalysisStore, LibraryEcosystem, LibraryStore } from '@holtkeeper/store'
+import type {
+  AnalysisStore,
+  LibraryEcosystem,
+  LibraryStore,
+  LibraryVersionRecord,
+} from '@holtkeeper/store'
 
 import type { ApiCatalog, RepoFilter } from '../api-surface/catalog.ts'
 import type { UsageIndex } from '../api-surface/usages.ts'
 import {
   advisoriesByLibrary,
-  bundleShares,
   groupUses,
   libraryKeyOf,
   licenseSightings,
@@ -29,14 +33,12 @@ export interface DependencyContext {
   catalog: ApiCatalog
   usages: UsageIndex
   canRead: RepoFilter
-  /** Repositories whose analyzer results (licenses, bundles, Renovate) the caller may read. */
+  /** Repositories whose analyzer results (licenses) the caller may read. */
   canReadAnalyses: RepoFilter
   /** Repositories whose audits the caller may read. */
   canReadAudits: RepoFilter
   /** Repositories whose audit `repo.analyzers` turns off; their audits are left out. */
   auditOff?: () => Promise<RepoFilter>
-  /** Repositories whose `bundle` analyzer `repo.analyzers` turns off; their bundles are left out. */
-  bundleOff?: () => Promise<RepoFilter>
   knowledge: KnowledgeToolsContext
   libraries?: Pick<LibraryStore, 'getLibrary' | 'listVersions'>
   /** The owner teams of a repository, named on every user. */
@@ -153,7 +155,7 @@ async function fleetSection(context: DependencyContext, query: Resolved) {
         return `  - ${code(origin)}${origin === query.repo ? ' (yours)' : ''}: ${details.join('; ')}`
       })
     lines.push(
-      `- A direct dependency of ${users.size} repositor${users.size === 1 ? 'y' : 'ies'}${teams.size ? ` of ${teams.size} team${teams.size === 1 ? '' : 's'}` : ''} (the license and bundle sections also count repositories that get it through another package):`,
+      `- A direct dependency of ${users.size} repositor${users.size === 1 ? 'y' : 'ies'}${teams.size ? ` of ${teams.size} team${teams.size === 1 ? '' : 's'}` : ''} (the license section also counts repositories that get it through another package):`,
       ...rows.slice(0, 30),
       ...(rows.length > 30
         ? [`  - …and ${rows.length - 30} more; package_usage lists them by team.`]
@@ -215,27 +217,35 @@ async function licenseSection(context: DependencyContext, query: Resolved) {
   return lines
 }
 
-async function bundleSection(context: DependencyContext, query: Resolved) {
-  if (query.ecosystem !== 'npm') return []
-  const off = (await context.bundleOff?.()) ?? (() => false)
-  const shares = await bundleShares(
-    context.analyses,
-    (repo) => context.canReadAnalyses(repo) && !off(repo),
-    query.package,
-  )
-  return shares.length
-    ? shares.map(
-        (share) =>
-          `- ${code(share.repo)} ${share.target.replace(/^build (.+)$/, 'build `$1`')}: ${kb(share.gzip)} gzip${share.total ? ` (${((share.gzip / share.total) * 100).toFixed(1)}% of ${kb(share.total)})` : ''}, ${share.versions.join(', ') || 'version unknown'}, in ${share.entrypoints} entrypoint${share.entrypoints === 1 ? '' : 's'}`,
-      )
-    : ['- No bundle measurement of a repository you can read includes it.']
+const sizeLine = ({ version, size }: LibraryVersionRecord) =>
+  size
+    ? `- ${code(version)}: ${[
+        ...(size.main === undefined ? [] : [`${kb(size.main)} gzip for the main entry`]),
+        `${kb(size.gzip)} gzip of JS and CSS in ${size.entrypointsFound ?? size.entrypoints} entrypoint${(size.entrypointsFound ?? size.entrypoints) === 1 ? '' : 's'}`,
+        `${kb(size.unpacked)} unpacked in ${size.files} file${size.files === 1 ? '' : 's'}`,
+        `${size.dependencies} dependenc${size.dependencies === 1 ? 'y' : 'ies'}`,
+      ].join(', ')}`
+    : undefined
+
+async function sizeSection(context: DependencyContext, query: Resolved) {
+  if (query.ecosystem !== 'npm' || !context.libraries) return []
+  const measured = (
+    await context.libraries.listVersions({ ecosystem: 'npm', name: query.package })
+  ).filter((item) => item.size)
+  const wanted = query.version
+    ? measured.find((item) => sameVersion(item.version, query.version))
+    : undefined
+  const used = measured.find((item) => item.roles.includes('used'))
+  const picked = [...new Set([wanted ?? measured[0], used])]
+  return picked.flatMap((item) => (item && sizeLine(item)) || [])
 }
 
 /**
  * What the organization knows about a dependency before it is added or upgraded, as Markdown:
  * who uses it at which versions, open advisories from the newest audits, licenses with the
- * verdicts of each repository's policy, its share of measured bundles and the team rules
- * and learned rules that mention it. Only stored analyses are read; nothing is fetched from registries.
+ * verdicts of each repository's policy, what the published package weighs and the team rules
+ * and learned rules that mention it. Only stored analyses and the library index are read; nothing
+ * is fetched from registries.
  */
 export async function evaluateDependency(
   context: DependencyContext,
@@ -247,11 +257,11 @@ export async function evaluateDependency(
     version: input.version ?? '',
     repo: input.repo ?? '',
   }
-  const [fleet, vulnerabilities, licenses, bundles, knowledge] = await Promise.all([
+  const [fleet, vulnerabilities, licenses, size, knowledge] = await Promise.all([
     fleetSection(context, query),
     vulnerabilitySection(context, query),
     licenseSection(context, query),
-    bundleSection(context, query),
+    sizeSection(context, query),
     searchKnowledge(context.knowledge, {
       query: query.package,
       limit: 5,
@@ -267,7 +277,15 @@ export async function evaluateDependency(
       'Every version a repository resolves, also through another package.',
       ...licenses,
     ].join('\n'),
-    ...(bundles.length ? [['## Bundle size', ...bundles].join('\n')] : []),
+    ...(size.length
+      ? [
+          [
+            '## Package size',
+            'Measured from the published archive: own code only, dependencies not included.',
+            ...size,
+          ].join('\n'),
+        ]
+      : []),
     `## Team rules\n\n${knowledge}`,
   ].join('\n\n')
 }

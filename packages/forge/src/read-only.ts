@@ -26,18 +26,8 @@ const deployRepo = (scope: unknown): string | undefined => {
 }
 
 const writes: Record<string, (args: readonly unknown[]) => string | undefined> = {
-  createBranch: firstArgument,
-  deleteBranch: firstArgument,
-  commit: firstArgument,
-  createMergeRequest: firstArgument,
   updateMergeRequest: firstArgument,
-  mergeMergeRequest: firstArgument,
   commentOnMergeRequest: firstArgument,
-  playJob: firstArgument,
-  retryJob: firstArgument,
-  createTag: firstArgument,
-  createRelease: firstArgument,
-  updateRelease: firstArgument,
   submitReview: firstArgument,
   replyToDiscussion: firstArgument,
   postMergeRequestNote: firstArgument,
@@ -61,8 +51,8 @@ const writes: Record<string, (args: readonly unknown[]) => string | undefined> =
 
 /**
  * `forge` with every change to a read-only repository rejected with `ReadOnlyRepositoryError`
- * before it reaches the forge: branches, commits, tags, releases, merge requests, comments, reviews, threads,
- * pipeline jobs, deploy keys and project webhooks. Reads, user keys, group webhooks, removals of
+ * before it reaches the forge: merge request updates, comments, reviews, threads, note marks,
+ * deploy keys and project webhooks. Reads, user keys, group webhooks, removals of
  * keys and hooks and the token account's avatar (an admin change to the bot account, not to a
  * repository) pass through. Optional methods stay absent when `forge` lacks them.
  */

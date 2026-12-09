@@ -59,7 +59,7 @@ export interface Metric {
   unit?: Unit
   /** Change against the compared report, in the same unit. */
   delta?: number
-  /** Whether a positive delta is good (`up`) or bad (`down`), e.g. bundle size is `down`. */
+  /** Whether a positive delta is good (`up`) or bad (`down`), e.g. a size is `down`. */
   better?: 'up' | 'down'
   tone?: Tone
   hint?: string

@@ -26,7 +26,6 @@ import type { z } from 'zod'
 import type { AskAgentFor } from './ask.ts'
 import type { AuditEnrichment } from './audit.ts'
 import type { ChatAgentFor } from './chat-threads.ts'
-import type { MediaEngine } from './media/engine.ts'
 import type { MergeRequestStatusSink } from './mr-status.ts'
 import type { ReadOnlyRepos } from './read-only.ts'
 import type { SlackApi, SlackPoster } from './slack/client.ts'
@@ -62,10 +61,8 @@ export interface ServerDeps {
   analyses: AnalysisKind<any>[]
   /** Analyzers jobs may run; job routes validate kinds and options against them. */
   analyzers?: JobAnalyzerInfo[]
-  /** Generated files (image variants, optimized SVGs); artifact and media routes answer 503 without it. */
+  /** Generated files kept for analyses; artifact routes answer 503 without it. */
   artifacts?: ArtifactStore
-  /** Image engine of the media routes. Default: `@holtkeeper/media`, loaded on first use. */
-  media?: MediaEngine
   /**
    * Findings and licenses per asker, shared by their HTTP routes, MCP and chat so they keep one
    * fleet cache each. Default: one `supplyToolsAccess` per `createApp`.
@@ -109,8 +106,6 @@ export interface ServerDeps {
    * from `jira` credentials; tests pass a fake.
    */
   issueTracker?: (repo: RepoRef) => Promise<IssueTracker | undefined>
-  /** How often the release assistant polls a started deploy, in milliseconds. Default 15 s. */
-  releasePollMs?: number
   /** How long forge events wait before the release snapshot of a repository is reread, in milliseconds. Default 30 s. */
   releaseRefreshDelayMs?: number
   /**

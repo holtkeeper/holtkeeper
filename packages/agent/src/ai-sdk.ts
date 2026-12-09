@@ -19,7 +19,6 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { createPerplexity } from '@ai-sdk/perplexity'
 import { createTogetherAI } from '@ai-sdk/togetherai'
 import { createXai } from '@ai-sdk/xai'
-import type { CommandRunner } from '@holtkeeper/exec'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import {
   APICallError,
@@ -213,8 +212,6 @@ export interface AiSdkAgentOptions {
   timeoutMs?: number
   /** Turn limit for tasks without their own. Default `DEFAULT_AI_SDK_MAX_TURNS`. */
   maxTurns?: number
-  /** Runs `run_command`; without it the `run` capability grants no tool. */
-  runner?: CommandRunner
   limits?: Partial<LocalToolLimits>
 }
 
@@ -255,9 +252,9 @@ function toolLoopSystemPrompt(task: AgentTask, tools: readonly string[]): string
   if (task.context?.trim()) parts.push(task.context.trim())
   parts.push(
     [
-      'You work in a repository checkout. Paths are relative to its root; nothing outside it can be read, written or run.',
+      'You work in a repository checkout. Paths are relative to its root; nothing outside it can be read.',
       `Available tools: ${tools.join(', ') || 'none'}. Call tools to inspect the code instead of guessing. Do not ask for user input; nobody will answer.`,
-      tools.includes('edit_file') ? '' : 'Do not modify files.',
+      'Do not modify files.',
     ]
       .filter(Boolean)
       .join('\n'),
@@ -281,7 +278,7 @@ function toolLoopSystemPrompt(task: AgentTask, tools: readonly string[]): string
 /** Built-in and toolset tools by their function name; throws on duplicate names. */
 function toolLoopTools(
   task: AgentTask,
-  options: Pick<AiSdkAgentOptions, 'runner' | 'limits'>,
+  options: Pick<AiSdkAgentOptions, 'limits'>,
 ): Map<string, AgentTool> {
   const tools = new Map<string, AgentTool>()
   const all = [
@@ -296,8 +293,6 @@ function toolLoopTools(
           ),
         },
       }),
-      ...(task.commands && { commands: task.commands }),
-      ...(task.env && { env: task.env }),
       ...(task.externalFiles && { external: task.externalFiles }),
     }),
     ...(task.toolsets ?? []).flatMap((toolset) => toolset.tools),
@@ -335,13 +330,9 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null'
 }
 
-const CHANGING_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file', 'run_command'])
-
 /**
- * Tools of the loop. A call identical to an earlier one since the last `edit_file`, `write_file`
- * or `run_command` (same tool, same arguments) is not run again: the model gets an error result
- * telling it the answer will not change. Those three always run and forget earlier calls, since
- * they may change what the others return.
+ * Tools of the loop. A call identical to an earlier one (same tool, same arguments) is not run
+ * again: the model gets an error result telling it the answer will not change.
  */
 function toolSet(tools: Map<string, AgentTool>, ctx: ToolContext, maxChars: number): ToolSet {
   const calls = new Map<string, number>()
@@ -357,10 +348,6 @@ function toolSet(tools: Map<string, AgentTool>, ctx: ToolContext, maxChars: numb
           description: agentTool.description,
           inputSchema: jsonSchema(schema),
           execute: (input: unknown) => {
-            if (CHANGING_TOOLS.has(name)) {
-              calls.clear()
-              return runTool(agentTool, input, ctx, maxChars)
-            }
             const key = `${name}\0${stableJson(input)}`
             const count = (calls.get(key) ?? 0) + 1
             calls.set(key, count)
@@ -540,7 +527,7 @@ const UNPRICED_FALLBACK = {
 
 /**
  * An `Agent` on the Vercel AI SDK: any provider with an AI SDK package, or any OpenAI-compatible
- * API. It runs a bounded tool loop (file tools confined to `task.dir`, `run_command` through `runner`, every `task.toolsets` tool; `task.mcpServers` are not
+ * API. It runs a bounded tool loop (file tools confined to `task.dir`, every `task.toolsets` tool; `task.mcpServers` are not
  * mounted), with tool calls executed one at a time, on `task.tier`'s model at the tier's reasoning
  * effort (providers without effort support ignore it). Cost comes from `pricing`. Anthropic models
  * (including routers and gateways on `@ai-sdk/anthropic`) get prompt-cache breakpoints on the
@@ -552,8 +539,7 @@ const UNPRICED_FALLBACK = {
  * A call of a tool that does not exist whose arguments hold a valid answer of a task with `output`
  * ends the run with that answer; arguments that look like an answer but do not match come back with
  * the mismatches (`answerInToolCall`).
- * an earlier read-only tool call with no `edit_file`, `write_file` or `run_command` in between is
- * answered with an error instead of running, and three steps of nothing but repeats end the loop
+ * an earlier tool call is answered with an error instead of running, and three steps of nothing but repeats end the loop
  * early. When the loop ends on tool calls (turn limit or repeats) under the cost cap, one more
  * request with tools disabled asks for the answer; it counts as a turn, so `turns` can reach
  * `maxTurns + 1`. Only when that request gives no answer does the run fail, with `MaxTurnsError`

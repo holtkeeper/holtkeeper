@@ -113,7 +113,7 @@ A cached download is served to every job until it expires, whoever fetched it an
 
 ## NetworkPolicies
 
-With `networkPolicy.enabled`, workers reach only DNS, the `workerEgress` ports and CIDRs (443, 80 and 22 to anywhere by default), the proxy and `extraEgress`. The proxy accepts only workers (and the web pods when the cache page is used) and reaches the web pods for its rules. Write workers reach only DNS, the proxy, `extraEgress` and `writeWorker.extraEgress`: everything else goes through the proxy.
+With `networkPolicy.enabled`, workers reach only DNS, the `workerEgress` ports and CIDRs (443, 80 and 22 to anywhere by default), the proxy and `extraEgress`. The proxy accepts only workers (and the web pods when the cache page is used) and reaches the web pods for its rules.
 
 If you narrow `workerEgress.cidrs`, keep these destinations reachable:
 
@@ -121,7 +121,7 @@ If you narrow `workerEgress.cidrs`, keep these destinations reachable:
 | ------------------------------------- | ------------------------------------ | --------------------------------------------------------- |
 | GitLab (`gitlab.example.com`)         | web, workers, proxy                  | API, git over HTTPS (port 22 for SSH), package registries |
 | Package registries and tool downloads | proxy, workers                       | Dependency installs, mise                                 |
-| Your AI provider's API                | workers, proxy (write workers)       | Reviews and agent tasks                                   |
+| Your AI provider's API                | workers                              | Reviews, chat and other agent runs                        |
 | `slack.com`                           | web and workers                      | Slack messages and review status emoji                    |
 | Postgres and the object store         | every Holtkeeper pod (`extraEgress`) | Store and artifacts                                       |
 
@@ -129,7 +129,7 @@ Web pods have no egress policy of their own; only their ingress is restricted, t
 
 ## Related
 
-- [Kubernetes](/self-host/run/kubernetes/) — write workers and NetworkPolicies.
+- [Kubernetes](/self-host/run/kubernetes/) — the chart's NetworkPolicies.
 - [Job execution](/self-host/configure/job-execution/) — which variables commands keep.
 - [Deployment reference](/self-host/reference/deployment/#egress-proxy) — every proxy option.
 - [Egress proxy image](https://github.com/holtkeeper/holtkeeper/blob/main/docker/egress-proxy/README.md) — rules, cache and admin API.

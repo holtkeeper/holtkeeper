@@ -140,7 +140,7 @@ export const groupTools = (tools: readonly McpTool[]) =>
         id: 'repository',
         label: 'Repository',
         description:
-          'Rules and conventions agents follow in a repository, its test ids and assets, and code reviews of its merge requests.',
+          'Rules and conventions agents follow in a repository, its assets, and code reviews of its merge requests.',
       },
       {
         id: 'knowledge',
@@ -158,7 +158,7 @@ export const groupTools = (tools: readonly McpTool[]) =>
         id: 'qa',
         label: 'QA tasks',
         description:
-          'Changes, test ids and stored test notes of the tasks in Releases › QA. Off for new tokens; turn it on in a token’s tools.',
+          'Changes and stored test notes of the tasks in Releases › QA. Off for new tokens; turn it on in a token’s tools.',
       },
     ] as const
   )

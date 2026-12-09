@@ -11,19 +11,18 @@ Whoever signs in, and however they sign in, ends up with a set of **grants**. A 
 
 ## Actions
 
-| Action                                      | Allows                                                          |
-| ------------------------------------------- | --------------------------------------------------------------- |
-| `repos:read`                                | See repositories and their health.                              |
-| `analyses:read`, `analyses:run`             | Read analysis results and runs; run analyzers.                  |
-| `audits:read`, `audits:run`                 | Read and run security audits.                                   |
-| `releases:read`, `releases:run`             | See release state; run release steps.                           |
-| `tasks:run`                                 | Approve agent tasks that push branches and open merge requests. |
-| `knowledge:read`, `knowledge:write`         | Read and edit rules and learnings.                              |
-| `settings:read`, `settings:write`           | Read and change settings in the scope.                          |
-| `credentials:read`, `credentials:write`     | See and manage credentials such as forge tokens.                |
-| `ai:read`, `ai:admin`                       | See AI spend; manage AI usage.                                  |
-| `users:read`, `users:invite`, `users:write` | See people, invite them, change their access.                   |
-| `audit:read`                                | Read the whole audit log (only meaningful on everything).       |
+| Action                                      | Allows                                                    |
+| ------------------------------------------- | --------------------------------------------------------- |
+| `repos:read`                                | See repositories and their health.                        |
+| `analyses:read`, `analyses:run`             | Read analysis results and runs; run analyzers.            |
+| `audits:read`, `audits:run`                 | Read and run security audits.                             |
+| `releases:read`, `releases:run`             | See release state; start AI release comparisons.          |
+| `knowledge:read`, `knowledge:write`         | Read and edit rules and learnings.                        |
+| `settings:read`, `settings:write`           | Read and change settings in the scope.                    |
+| `credentials:read`, `credentials:write`     | See and manage credentials such as forge tokens.          |
+| `ai:read`, `ai:admin`                       | See AI spend; manage AI usage.                            |
+| `users:read`, `users:invite`, `users:write` | See people, invite them, change their access.             |
+| `audit:read`                                | Read the whole audit log (only meaningful on everything). |
 
 `*` allows every action. The full list with what each screen needs is in [Permissions](/reference/permissions/).
 
@@ -33,10 +32,10 @@ Some objects belong to the whole instance rather than to repositories: forges, A
 
 Being in a team gives access to its repositories with no grant to hand out:
 
-| Role in the team | On the repositories the team owns                                                                                                                                 |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Maintainer       | Everything (`*`), and may edit the team's title and members.                                                                                                      |
-| Member           | Read repositories, analyses, audits, releases and settings; run analyzers, audits and releases; approve tasks; read and write knowledge; see AI spend and people. |
+| Role in the team | On the repositories the team owns                                                                                                                  |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Maintainer       | Everything (`*`), and may edit the team's title and members.                                                                                       |
+| Member           | Read repositories, analyses, audits, releases and settings; run analyzers, audits and releases; read and write knowledge; see AI spend and people. |
 
 Both read the repositories the team **consumes**: the repository, its analyses, releases and knowledge. Membership applies at the next request after a team changes. A team's **Owns**, **Exclude** and **Consumes** patterns decide what its members reach, so only someone with `settings:write` over everything changes them. See [Teams](/guide/repos/teams/).
 
@@ -44,12 +43,12 @@ Both read the repositories the team **consumes**: the repository, its analyses, 
 
 Settings › People & access offers four presets. Each is one grant on one scope you pick, except Admin, which always covers everything.
 
-| Role       | On its scope                                                                       |
-| ---------- | ---------------------------------------------------------------------------------- |
-| Viewer     | Reads health, analyses, audits, releases, knowledge and settings.                  |
-| Developer  | Viewer, plus runs analyzers and audits, approves agent tasks and writes knowledge. |
-| Maintainer | Developer, plus runs release steps and edits settings.                             |
-| Admin      | Everything on every repository: people, credentials, AI budget and integrations.   |
+| Role       | On its scope                                                                     |
+| ---------- | -------------------------------------------------------------------------------- |
+| Viewer     | Reads health, analyses, audits, releases, knowledge and settings.                |
+| Developer  | Viewer, plus runs analyzers and audits and writes knowledge.                     |
+| Maintainer | Developer, plus runs release steps and edits settings.                           |
+| Admin      | Everything on every repository: people, credentials, AI budget and integrations. |
 
 Personal grants add to what membership gives: use them for administrators and exceptions. Grants that match no preset show as **Custom**. A person can hold several, for example Maintainer on `acme/kit/**` and Viewer on everything.
 

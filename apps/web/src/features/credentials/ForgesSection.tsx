@@ -68,8 +68,8 @@ const isUsage = (value: string): value is ForgeSshKeyView['usage'] =>
   usages.some((usage) => usage === value)
 
 const usageLabels: Record<ForgeSshKeyView['usage'], string> = {
-  auth_and_signing: 'Clone, push and sign',
-  auth: 'Clone and push',
+  auth_and_signing: 'Clone and sign commits',
+  auth: 'Clone',
   signing: 'Sign commits',
 }
 

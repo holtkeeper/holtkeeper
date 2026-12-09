@@ -78,7 +78,7 @@ Use one token per machine or agent, so you can revoke one without breaking the o
   </Sheet>
 </Screen>
 
-A token acts as you with read access to repositories, analyses, audits, knowledge and releases, and can propose learnings, which people may reject before they activate. It cannot start tasks or run release steps: those start in Chat, **Ops › Tasks**, **Roll out** in Supply chain › Libraries and the Releases screen. It never gets more than your own grants. The **Allows** column shows **Read** for every token, including older ones issued with the former release or task scopes, which now work as read tokens. With Holtkeeper's own accounts it follows your current grants, and disabling your account or signing out everywhere revokes it.
+A token acts as you with read access to repositories, analyses, audits, knowledge and releases, and can propose learnings, which people may reject before they activate. It cannot run release steps: those start in Chat and the Releases screen. It never gets more than your own grants. The **Allows** column shows **Read** for every token, including older ones issued with the former release scope, which now work as read tokens. With Holtkeeper's own accounts it follows your current grants, and disabling your account or signing out everywhere revokes it.
 
 :::caution
 A token authenticates only the MCP endpoint and the read-only catalog API. It cannot issue or revoke tokens. Revoke a token you no longer use from its row.
@@ -196,7 +196,7 @@ A daily chart shows answered over failed calls. Tool calls do not call a model, 
 
 ## Browse the tool reference
 
-**Tool reference** is read live from the endpoint, so it lists exactly the tools you get. Tools are split into **Packages** (API, docs, source, versions, changes and usages of your own packages and of third-party libraries at the version each repository uses), **Repository** (rules and conventions, test ids, assets, code review, release rules, status and changes), **Team knowledge**, **Ask** (where the `mcp.ask` setting is on) and **QA tasks**. The **Assets**, **QA tasks** and **Releases** toolsets are off for new tokens until you turn them on in the token's tools. Each tool shows its description and arguments, and the list can be filtered.
+**Tool reference** is read live from the endpoint, so it lists exactly the tools you get. Tools are split into **Packages** (API, docs, source, versions, changes and usages of your own packages and of third-party libraries at the version each repository uses), **Repository** (rules and conventions, code review, release rules, status and changes), **Team knowledge**, **Ask** (where the `mcp.ask` setting is on) and **QA tasks**. The **QA tasks** and **Releases** toolsets are off for new tokens until you turn them on in the token's tools. Each tool shows its description and arguments, and the list can be filtered.
 
 <Screen title="Account › Connect agents › Tool reference">
   <Stack>
@@ -214,14 +214,13 @@ A daily chart shows answered over failed calls. Tool calls do not call a model, 
 </Screen>
 
 :::note
-Agents can propose learnings, and people may reject them in Knowledge › Learnings before they activate. No MCP tool starts or approves tasks, runs release steps or makes other [Inbox](/guide/home/inbox/) decisions. Agents can ask for Holtkeeper's review of a merge request, a task's included, and read it with `code_review`; it queues at most one review per commit.
+Agents can propose learnings, and people may reject them in Knowledge › Learnings before they activate. No MCP tool runs release steps or makes other [Inbox](/guide/home/inbox/) decisions. Agents can ask for Holtkeeper's review of a merge request and read it with `code_review`; it queues at most one review per commit.
 :::
 
 ## Related
 
 - [Agents › Connect](/agents/connect/) — client setup in more depth.
 - [MCP tools](/reference/mcp-tools/) — every tool and its arguments.
-- [Agent tasks](/agents/tasks/) — where tasks start and how agents follow them.
 - [Profile and access](/guide/account/profile/) — your grants, which tokens never exceed.
 - [AI spend](/guide/ops/ai-spend/) — everyone's MCP usage.
 - [Secret reports](/guide/supply-chain/secret-reports/) — what reporting exposed secrets means.

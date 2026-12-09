@@ -14,21 +14,6 @@ export function severityFromScore(score: number): Severity {
   return 'low'
 }
 
-/** Identity of a finding that survives version changes, used to match findings across scans. */
-export const findingKey = (finding: Finding) =>
-  [finding.id, finding.package.ecosystem, finding.package.name, finding.source].join('\u0000')
-
 /** Whether `id` names the finding's advisory, by primary id or by alias. */
 export const matchesId = (finding: Finding, id: string) =>
   finding.id === id || finding.aliases.includes(id)
-
-/** Groups findings by source file, keeping the order of first appearance. */
-export function groupBySource(findings: readonly Finding[]): Map<string, Finding[]> {
-  const groups = new Map<string, Finding[]>()
-  for (const finding of findings) {
-    const group = groups.get(finding.source)
-    if (group) group.push(finding)
-    else groups.set(finding.source, [finding])
-  }
-  return groups
-}

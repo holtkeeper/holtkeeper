@@ -13,8 +13,7 @@ const presetValue = (definition: SettingDefinition, id: string) =>
 
 /**
  * Values a fresh install starts with, each for `{ all: true }`: a $150 weekly budget that blocks,
- * the newest Claude Sonnet for the `main` and `deep` tiers and the newest Haiku for `fast`, and
- * fixes limited to minor upgrades.
+ * the newest Claude Sonnet for the `main` and `deep` tiers and the newest Haiku for `fast`.
  */
 export const defaultSettings: DefaultSetting[] = [
   { key: 'llm.budget', value: presetValue(llmBudget, 'default') },
@@ -27,7 +26,6 @@ export const defaultSettings: DefaultSetting[] = [
       deep: [{ model: 'claude-sonnet@latest', effort: 'high' }],
     },
   },
-  { key: 'audit.upgrade', value: 'minor' },
 ]
 
 /** Key in `Store.kv` marking that defaults were considered; never expires. */

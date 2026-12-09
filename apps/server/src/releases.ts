@@ -11,62 +11,35 @@ import type {
   ReleaseDetectView,
   ReleaseOverview,
   ReleaseRepoView,
-  ReleaseStepResult,
   ReleaseTimelineView,
-  ReleaseVersionDeploy,
-  ReleaseVersionView,
 } from '@holtkeeper/api'
-import type { HoltkeeperConfig } from '@holtkeeper/core'
 import { type DependencyDiff, diffDependencies, renderDependencyDiff } from '@holtkeeper/dep-diff'
 import type { DiffFile, ForgeEvent, GitForge, RepoRef } from '@holtkeeper/forge'
 import { type Issue, issuesByKey } from '@holtkeeper/issues'
 import {
-  type Acceptance,
   type DeployState,
-  type ReleaseEdits,
-  type ReleaseEvent,
   type ReleaseFacts,
-  type ReleaseNotifySettings,
-  type ReleaseActor,
   type RangeChanges,
-  type ReleasePlan,
   type ReleaseSettings,
   type VersionTag,
-  acceptanceLabel,
-  acceptanceSchema,
-  announce,
   boardRow,
   collectFacts,
-  createVersion,
-  deployFinished,
-  deployWatchMinutes,
   detectRepositoryFlow,
-  pendingStep,
   planRelease,
-  proposeRelease,
   rangeChanges,
   rangeCodeDiff,
   environmentSummaries,
   readDeployState,
   readStored,
-  refreshProposal,
   releaseLinks,
-  releaseEditsSchema,
-  releaseEventSchema,
-  releaseNotifySchema,
-  releaseNotifySettingKey,
   releaseSettings,
   releaseSettingsKey,
-  startDeploy,
   timelineVersions,
   versionDetail,
   versionTags,
-  versionProvenance,
   versionTimeline,
-  withDeployActors,
   withIssues,
   writeRangeSummary,
-  writeSummary,
   forgeLinks,
   isValidVersion,
   versionOfTag,
@@ -76,7 +49,6 @@ import { type KvStore, canonicalJson } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { aiLanguageOf } from './ai-language.ts'
-import { appendAudit } from './audit.ts'
 import { type ServerDeps, repoTarget } from './context.ts'
 import { issueTrackerFor } from './issues.ts'
 import { knownRepos } from './new-repos.ts'
@@ -86,10 +58,8 @@ import {
   backfillRefs,
   publicApiBetween,
 } from './release-api.ts'
-import { peopleOf } from './routes/avatars.ts'
 import { summaryTasks } from './summary-tasks.ts'
 
-const HISTORY = 100
 const BOARD_CONCURRENCY = 4
 const BOARD_REFRESH_MS = 30 * 60_000
 const BOARD_REFRESHING_SECONDS = 15 * 60
@@ -105,8 +75,6 @@ const HEAD_CACHE_MS = 20_000
 
 const BOARD_INDEX = 'release:board:index'
 const BOARD_REFRESHING = 'release:board:refreshing'
-
-type Step = 'propose' | 'version'
 
 /** The changes between two refs of a repository, as `release_changes` shows them. */
 export interface ReleaseChanges extends RangeChanges {
@@ -240,15 +208,6 @@ const compareVersion = (tag: VersionTag): ReleaseCompareVersion => {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** Whether a person changed a plan beyond accepting its suggestions. */
-const edited = (edits: ReleaseEdits) =>
-  edits.version !== undefined ||
-  edits.title !== undefined ||
-  (edits.excluded?.length ?? 0) > 0 ||
-  (edits.included?.length ?? 0) > 0 ||
-  Object.keys(edits.texts ?? {}).length > 0 ||
-  edits.summary?.source === 'person'
-
 /** In-memory stand-in for `Store.kv` on servers without one, honoring TTLs. */
 function memoryKv(): Pick<KvStore, 'get' | 'set' | 'delete' | 'compareAndSet'> {
   const values = new Map<string, { value: unknown; expiresAt?: number }>()
@@ -279,55 +238,6 @@ function memoryKv(): Pick<KvStore, 'get' | 'set' | 'delete' | 'compareAndSet'> {
   }
 }
 
-/** Steps or deploys wait on a person: the most advanced stage is pending, or a deploy failed or waits. */
-const needsAction = (row: ReleaseBoardRow) =>
-  row.error !== undefined ||
-  row.stage === 'awaiting-version' ||
-  row.stage === 'proposed' ||
-  row.stage === 'candidate' ||
-  (row.deploy?.environments.some((env) => env.status === 'failed' || env.status === 'ready') ??
-    false)
-
-/**
- * Whether a release waits for an acceptance nobody gave: the flow asks for one, the target branch
- * has unreleased commits and its head is not accepted. An open candidate merge request alone does
- * not count: an acceptance names the target head, so it is possible only once the changes landed.
- * The only release state that is a decision for a person.
- */
-export const awaitsAcceptance = (row: ReleaseBoardRow) =>
-  row.error === undefined &&
-  row.stage !== 'external' &&
-  row.acceptanceRequired &&
-  row.acceptance === undefined &&
-  row.unreleased > 0
-
-/**
- * What `principal` may do with a repository's release, as `ReleaseCard.can`: both need exactly
- * `releases:run` on the repository and a repository that is not read-only, `accept` also changes
- * on the target branch that wait for a version, a flow that asks for an acceptance and no
- * acceptance yet. Nothing without a principal.
- */
-export function releaseCan(
-  config: HoltkeeperConfig,
-  principal: Principal | undefined,
-  row: ReleaseBoardRow,
-  readOnly = false,
-): ReleaseCard['can'] {
-  const run =
-    !readOnly &&
-    principal !== undefined &&
-    can(principal, 'releases:run', { kind: 'repo', repo: repoTarget(config, row.repo) })
-  return { accept: run && awaitsAcceptance(row), run }
-}
-
-/** The commit a decision about the waiting release names, as `ReleaseCard.head`. */
-const waitingHead = (row: ReleaseBoardRow, facts: ReleaseFacts) => {
-  if (row.error !== undefined || !needsAction(row)) return undefined
-  return row.stage === 'candidate' || row.stage === 'proposed'
-    ? facts.source?.sha
-    : facts.target.sha
-}
-
 async function mapLimited<T, R>(items: readonly T[], limit: number, map: (item: T) => Promise<R>) {
   const results: R[] = Array.from({ length: items.length })
   let next = 0
@@ -348,16 +258,12 @@ const key = (kind: string, repo: RepoRef) => `release:${kind}:${repoKeyOf(repo)}
 
 const repoSchema = z.object({ forge: z.string(), path: z.string() })
 
-/** Whether a stored row was read under another flow mode or acceptance mode than `settings`. */
+/** Whether a stored row was read under another flow mode than `settings`. */
 const staleFor = (stored: BoardRead, settings: ReleaseSettings) =>
-  stored.row.error === undefined &&
-  (stored.row.mode !== settings.flow.mode ||
-    (stored.acceptanceMode !== undefined && stored.acceptanceMode !== settings.acceptance))
+  stored.row.error === undefined && stored.row.mode !== settings.flow.mode
 const boardIndexSchema = z.object({ repos: z.array(repoSchema), readAt: z.string() })
 const storedRowSchema = z.object({
   readAt: z.string(),
-  head: z.string().optional(),
-  acceptanceMode: z.string().optional(),
   row: z.custom<ReleaseBoardRow>(
     (value) =>
       typeof value === 'object' &&
@@ -367,9 +273,7 @@ const storedRowSchema = z.object({
       'environments' in value,
   ),
 })
-const dismissalSchema = z.object({ sha: z.string(), by: z.string(), at: z.string() })
-type Dismissal = z.infer<typeof dismissalSchema>
-type BoardRead = { row: ReleaseBoardRow; head?: string; acceptanceMode?: string }
+type BoardRead = { row: ReleaseBoardRow }
 const tagsSchema = z.object({
   tags: z.array(
     z.object({
@@ -433,38 +337,6 @@ const linksFor = (forge: GitForge, webUrl: string, settings: ReleaseSettings) =>
     ...(settings.changelog.ticketUrl ? { ticketUrl: settings.changelog.ticketUrl } : {}),
   })
 
-/** Newest outcome per environment of each tag, from the recorded deploy events. */
-const deploysOf = (history: readonly ReleaseEvent[]) => {
-  const byTag = new Map<string, Map<string, ReleaseVersionDeploy>>()
-  const started = new Set<string>()
-  for (const event of history) {
-    if (!event.tag || !event.environment || !event.kind.startsWith('deploy-')) continue
-    const environments = byTag.get(event.tag) ?? new Map<string, ReleaseVersionDeploy>()
-    if (!environments.has(event.environment))
-      environments.set(event.environment, {
-        environment: event.environment,
-        status:
-          event.kind === 'deploy-succeeded'
-            ? 'succeeded'
-            : event.kind === 'deploy-failed'
-              ? 'failed'
-              : 'started',
-        at: event.at,
-        actor: event.actor,
-        ...(event.actorName ? { actorName: event.actorName } : {}),
-        ...(event.url ? { url: event.url } : {}),
-      })
-    const id = `${event.tag}\0${event.environment}`
-    if (event.kind === 'deploy-started' && !started.has(id)) {
-      started.add(id)
-      const entry = environments.get(event.environment)!
-      if (event.reason) entry.reason = event.reason
-    }
-    byTag.set(event.tag, environments)
-  }
-  return (tag: string) => [...(byTag.get(tag)?.values() ?? [])]
-}
-
 const latestDeploy = async (
   forge: GitForge,
   repo: RepoRef,
@@ -476,21 +348,17 @@ const latestDeploy = async (
 }
 
 /**
- * The release assistant on the server: reads release state from the forges with the `releases`
- * setting of each repository (only repositories that turned releases on), keeps people's edits,
- * acceptances and a history in the store's key-value part, runs steps, follows started deploys
- * until they finish, and reacts to forge events: any event of an enabled repository rereads its
- * snapshot after a short delay, new commits refresh the candidate, merges and labels accept, tags
- * drop the cached tag list. Ranges between two version tags are cached in kv for good.
+ * Releases on the server, read only: reads release state from the forges with the `releases`
+ * setting of each repository (only repositories that turned releases on), keeps an overview
+ * snapshot in the store's key-value part and rereads a repository shortly after its forge events;
+ * tag events drop the cached tag list. Ranges between two version tags are cached in kv for good.
+ * Nothing is ever written to a forge.
  */
 function createReleaseService(deps: ServerDeps) {
   const { config, store } = deps
   const kv = store.kv ?? memoryKv()
-  const pollMs = deps.releasePollMs ?? 15_000
   const refreshDelayMs = deps.releaseRefreshDelayMs ?? REFRESH_DELAY_MS
-  const watching = new Set<string>()
   const scheduled = new Set<string>()
-  const listeners = new Set<(event: ReleaseEvent) => Promise<void> | void>()
   let refreshing: Promise<void> | undefined
 
   const forgeOf = (repo: RepoRef): GitForge => {
@@ -520,118 +388,21 @@ function createReleaseService(deps: ServerDeps) {
     return entry !== undefined && entry.scope.all !== true
   }
 
-  const notifyOf = async (repo: RepoRef): Promise<ReleaseNotifySettings | undefined> => {
-    const entry = resolveSetting(
-      await entriesOf(releaseNotifySettingKey),
-      releaseNotifySettingKey,
-      repoTarget(config, repo),
-    )
-    if (!entry) return undefined
-    try {
-      const raw = entry.secret
-        ? JSON.parse(await deps.vault.open(String(entry.value)))
-        : entry.value
-      return releaseNotifySchema.parse(raw)
-    } catch (error) {
-      console.error(`releases: notification setting unreadable: ${messageOf(error)}`)
-      return undefined
-    }
-  }
-
-  const acceptanceOf = async (repo: RepoRef) =>
-    readStored(acceptanceSchema, await kv.get(key('acceptance', repo)))
-
-  const editsOf = async (repo: RepoRef, step: Step): Promise<ReleaseEdits> =>
-    readStored(releaseEditsSchema, await kv.get(key(`edits:${step}`, repo))) ?? {}
-
-  const historyOf = async (repo: RepoRef): Promise<ReleaseEvent[]> =>
-    readStored(z.array(releaseEventSchema), await kv.get(key('history', repo))) ?? []
-
-  const record = async (event: ReleaseEvent) => {
-    const history = await historyOf(event.repo)
-    await kv.set(key('history', event.repo), [event, ...history].slice(0, HISTORY))
-    await appendAudit(store, {
-      at: event.at,
-      actor: {
-        id: event.actor,
-        name: event.actorName ?? event.actor,
-        provider: event.channel ?? 'release',
-      },
-      via: event.channel === 'forge' ? 'webhook' : event.channel === 'mcp' ? 'api' : 'job',
-      action: `release.${event.kind}`,
-      target: { type: 'release', repo: repoKeyOf(event.repo) },
-      outcome: 'ok',
-      details: {
-        ...(event.version ? { version: event.version } : {}),
-        ...(event.tag ? { tag: event.tag } : {}),
-        ...(event.environment ? { environment: event.environment } : {}),
-        ...(event.url ? { url: event.url } : {}),
-        ...(event.detail ? { detail: event.detail } : {}),
-        ...(event.channel ? { channel: event.channel } : {}),
-      },
-    })
-    const failures = await announce(await notifyOf(event.repo), event)
-    for (const failure of failures) console.error(`releases: notification failed: ${failure}`)
-    refreshRowLater(event.repo)
-    for (const listener of listeners) {
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- listeners see events in order
-        await listener(event)
-      } catch (error) {
-        console.error(`releases: event listener failed: ${messageOf(error)}`)
-      }
-    }
-  }
-
-  /** Calls `listener` with every recorded event; returns the unsubscribe function. */
-  const subscribe = (listener: (event: ReleaseEvent) => Promise<void> | void) => {
-    listeners.add(listener)
-    return () => void listeners.delete(listener)
-  }
-
-  const event = (
-    kind: ReleaseEvent['kind'],
-    repo: RepoRef,
-    actor: ReleaseActor,
-    extra: Partial<ReleaseEvent> = {},
-  ): ReleaseEvent => ({
-    kind,
-    repo,
-    actor: actor.id,
-    ...(actor.name && actor.name !== actor.id ? { actorName: actor.name } : {}),
-    ...(actor.channel ? { channel: actor.channel } : {}),
-    at: deps.now().toISOString(),
-    ...extra,
-  })
-
   const load = async (repo: RepoRef) => {
     const settings = await settingsOf(repo)
     const forge = forgeOf(repo)
-    const recorded = await acceptanceOf(repo)
-    const facts = await collectFacts({
-      forge,
-      repo,
-      settings,
-      ...(recorded ? { recorded } : {}),
-    })
+    const facts = await collectFacts({ forge, repo, settings })
     return { settings, forge, facts }
   }
 
-  const planFor = async (
-    repo: RepoRef,
-    step: Step,
-    loaded: Awaited<ReturnType<typeof load>>,
-  ): Promise<ReleasePlan> =>
+  const planFor = (step: 'propose' | 'version', loaded: Awaited<ReturnType<typeof load>>) =>
     planRelease({
       step,
       facts: loaded.facts,
       settings: loaded.settings,
-      edits: await editsOf(repo, step),
       links: linksOf(loaded.forge, loaded.facts, loaded.settings),
       now: deps.now(),
     })
-
-  const isReadOnly = async (repo: RepoRef) => (await deps.readOnly?.(repo)) ?? false
 
   const trackerOf = deps.issueTracker ?? issueTrackerFor(deps)
 
@@ -645,266 +416,29 @@ function createReleaseService(deps: ServerDeps) {
           ),
         )
 
-  // Deploys
-
-  const watchDeploy = (repo: RepoRef, tag: string, environment: string, actor: ReleaseActor) => {
-    const id = `${repoKeyOf(repo)}@${tag}#${environment}`
-    if (watching.has(id)) return
-    watching.add(id)
-    const work = (async () => {
-      try {
-        const settings = await settingsOf(repo)
-        const forge = forgeOf(repo)
-        const until = Date.now() + deployWatchMinutes * 60_000
-        while (Date.now() < until) {
-          // oxlint-disable-next-line no-await-in-loop -- polling one job until it finishes
-          const state = await readDeployState(forge, repo, settings, tag).catch(() => undefined)
-          const env = state?.environments.find((candidate) => candidate.name === environment)
-          if (env && deployFinished(env.status)) {
-            const attempt = env.attempts[0]
-            const ok = env.status === 'success'
-            // oxlint-disable-next-line no-await-in-loop -- the deploy finished on this poll
-            await record(
-              event(ok ? 'deploy-succeeded' : 'deploy-failed', repo, actor, {
-                tag,
-                environment,
-                ...(attempt ? { url: attempt.webUrl } : {}),
-                detail: ok ? 'deployed' : `deploy job ${env.status}`,
-              }),
-            )
-            return
-          }
-          // oxlint-disable-next-line no-await-in-loop -- waiting between polls
-          await sleep(pollMs)
-        }
-        await record(
-          event('deploy-failed', repo, actor, {
-            tag,
-            environment,
-            detail: `no outcome after ${deployWatchMinutes} minutes`,
-          }),
-        )
-      } catch (error) {
-        console.error(`releases: following ${id} failed: ${messageOf(error)}`)
-      } finally {
-        watching.delete(id)
-      }
-    })()
-    deps.onBackground?.(work)
-  }
-
-  // Steps
-
-  /**
-   * Opens or updates the release candidate. With `writeNotes` the AI agent writes the notes
-   * first (one cheap call), unless a person already wrote them.
-   */
-  const propose = async (
-    repo: RepoRef,
-    actor: ReleaseActor,
-    force = false,
-    writeNotes = false,
-  ): Promise<ReleaseStepResult> => {
-    const loaded = await load(repo)
-    let plan = await planFor(repo, 'propose', loaded)
-    if (writeNotes && plan.summary.source !== 'person') {
-      await saveNotes(repo, 'propose', await notesFor(repo, plan), actor)
-      plan = await planFor(repo, 'propose', loaded)
-    }
-    const result = await proposeRelease(
-      {
-        forge: loaded.forge,
-        repo,
-        settings: loaded.settings,
-        now: deps.now(),
-        dryRun: config.dryRun ?? false,
-      },
-      loaded.facts,
-      plan,
-      { force },
-    )
-    if (result.dryRun)
-      return {
-        kind: 'proposed',
-        dryRun: true,
-        detail: `would ${result.created ? 'open' : 'update'} "${plan.title}"`,
-      }
-    await kv.delete(key('edits:propose', repo))
-    await record(
-      event('proposed', repo, actor, {
-        url: result.request.webUrl,
-        ...(plan.version ? { version: plan.version } : {}),
-        detail: `${result.created ? 'opened' : 'updated'} !${result.request.id} ${result.request.title}${force ? ' (gates overridden)' : ''}`,
-      }),
-    )
-    return {
-      kind: 'proposed',
-      url: result.request.webUrl,
-      detail: `${result.created ? 'Opened' : 'Updated'} !${result.request.id}`,
-    }
-  }
-
-  const version = async (
-    repo: RepoRef,
-    actor: ReleaseActor,
-    force = false,
-  ): Promise<ReleaseStepResult> => {
-    const loaded = await load(repo)
-    const plan = await planFor(repo, 'version', loaded)
-    const result = await createVersion(
-      {
-        forge: loaded.forge,
-        repo,
-        settings: loaded.settings,
-        now: deps.now(),
-        dryRun: config.dryRun ?? false,
-      },
-      loaded.facts,
-      plan,
-      { force },
-    )
-    if (result.dryRun)
-      return {
-        kind: 'versioned',
-        dryRun: true,
-        version: result.version,
-        tag: result.tag,
-        detail: `would tag ${result.tag}`,
-      }
-    await kv.delete(key('edits:version', repo))
-    await kv.delete(key('acceptance', repo))
-    const url =
-      result.release?.webUrl ?? linksOf(loaded.forge, loaded.facts, loaded.settings).tag(result.tag)
-    await record(
-      event('versioned', repo, actor, {
-        version: result.version,
-        tag: result.tag,
-        url,
-        detail: `${plan.entries.filter((entry) => entry.included).length} changes${force ? ' (gates overridden)' : ''}`,
-        sha: loaded.facts.target.sha,
-        force,
-        notes: {
-          source: plan.summary.source,
-          edited: edited(plan.edits),
-          ...(plan.summary.markdown.trim() ? { markdown: plan.summary.markdown } : {}),
-        },
-        ...(result.changelogCommit ? { changelogSha: result.changelogCommit.sha } : {}),
-      }),
-    )
-    return {
-      kind: 'versioned',
-      url,
-      version: result.version,
-      tag: result.tag,
-      detail: `Created ${result.tag}`,
-    }
-  }
-
-  const accept = async (
-    repo: RepoRef,
-    actor: ReleaseActor,
-    note?: string,
-    via: Acceptance['via'] = 'manual',
-  ) => {
-    if (!actor.id.trim()) throw new Error('an acceptance needs the person who accepts')
-    const { facts } = await load(repo)
-    if (facts.unreleased.length === 0)
-      throw new Error('nothing on the target branch waits for a version')
-    const acceptance: Acceptance = {
-      sha: facts.target.sha,
-      by: actor.id,
-      ...(actor.name && actor.name !== actor.id ? { name: actor.name } : {}),
-      at: deps.now().toISOString(),
-      via,
-      ...(actor.channel ? { channel: actor.channel } : {}),
-      ...(note ? { note } : {}),
-    }
-    await kv.set(key('acceptance', repo), acceptance)
-    await record(
-      event('accepted', repo, actor, {
-        sha: acceptance.sha,
-        via,
-        ...(note ? { detail: note, note } : {}),
-      }),
-    )
-    return { kind: 'accepted' as const, detail: 'Accepted' }
-  }
-
-  const withdraw = async (repo: RepoRef) => {
-    await kv.delete(key('acceptance', repo))
-    refreshRowLater(repo)
-  }
-
-  const deploy = async (
-    repo: RepoRef,
-    input: {
-      tag: string
-      environment: string
-      redeploy?: boolean
-      force?: boolean
-      reason?: string
-    },
-    actor: ReleaseActor,
-  ): Promise<ReleaseStepResult> => {
-    const settings = await settingsOf(repo)
-    const forge = forgeOf(repo)
-    if (config.dryRun)
-      return {
-        kind: 'deploy-started',
-        dryRun: true,
-        tag: input.tag,
-        detail: `would deploy ${input.tag} to ${input.environment}`,
-      }
-    const { reason: given, ...start } = input
-    const { job } = await startDeploy({ forge, repo, settings, ...start })
-    const plain = input.force ? 'order overridden' : input.redeploy ? 'redeploy' : undefined
-    const reason = given?.trim() || plain
-    await record(
-      event('deploy-started', repo, actor, {
-        tag: input.tag,
-        environment: input.environment,
-        url: job.webUrl,
-        jobId: job.id,
-        ...(plain ? { detail: plain } : {}),
-        ...(reason ? { reason } : {}),
-      }),
-    )
-    watchDeploy(repo, input.tag, input.environment, actor)
-    return {
-      kind: 'deploy-started',
-      url: job.webUrl,
-      tag: input.tag,
-      detail: `Started ${job.name}`,
-    }
-  }
-
   // Reads
 
-  /** The board row of loaded facts: the pending step's plan with its edits, deploys with who started them. */
+  /** The board row of loaded facts with the deploy state of the latest version. */
   const rowOf = async (
     repo: RepoRef,
     loaded: Awaited<ReturnType<typeof load>>,
-    known?: { deploy?: DeployState; history?: ReleaseEvent[] },
+    known?: { deploy?: DeployState },
   ) => {
-    const step = pendingStep(loaded.settings, loaded.facts)
-    const [deployState, history, edits] = await Promise.all([
-      known ? known.deploy : latestDeploy(loaded.forge, repo, loaded.settings, loaded.facts),
-      known?.history ?? historyOf(repo),
-      step ? editsOf(repo, step) : undefined,
-    ])
-    return boardRow(loaded.settings, loaded.facts, deps.now(), {
-      ...(deployState ? { deploy: withDeployActors(deployState, history) } : {}),
-      ...(edits ? { edits } : {}),
-    })
+    const deployState = known
+      ? known.deploy
+      : await latestDeploy(loaded.forge, repo, loaded.settings, loaded.facts)
+    return boardRow(
+      loaded.settings,
+      loaded.facts,
+      deps.now(),
+      deployState ? { deploy: deployState } : {},
+    )
   }
 
   const row = async (repo: RepoRef): Promise<BoardRead | undefined> => {
     try {
       if (!(await settingsOf(repo)).enabled) return undefined
-      const loaded = await load(repo)
-      const value = await rowOf(repo, loaded)
-      const head = waitingHead(value, loaded.facts)
-      return { row: value, ...(head ? { head } : {}), acceptanceMode: loaded.settings.acceptance }
+      return { row: await rowOf(repo, await load(repo)) }
     } catch (error) {
       const value: ReleaseBoardRow = {
         repo,
@@ -916,8 +450,6 @@ function createReleaseService(deps: ServerDeps) {
         unreleasedCapped: false,
         tickets: [],
         pipelines: {},
-        blockers: [],
-        acceptanceRequired: false,
         reasons: [],
         leftOut: 0,
         tasks: 0,
@@ -937,15 +469,9 @@ function createReleaseService(deps: ServerDeps) {
 
   // Overview: a snapshot in the key-value store, refreshed on forge events and every half hour
 
-  const dismissalOf = async (repo: RepoRef) =>
-    readStored(dismissalSchema, await kv.get(key('dismissal', repo)))
-
   const saveRow = async (repo: RepoRef, value: BoardRead | undefined) => {
     if (value) await kv.set(key('board:row', repo), { readAt: deps.now().toISOString(), ...value })
     else await kv.delete(key('board:row', repo))
-    const dismissal = await dismissalOf(repo)
-    if (dismissal && value?.row.error === undefined && dismissal.sha !== value?.head)
-      await kv.delete(key('dismissal', repo))
     const index = readStored(boardIndexSchema, await kv.get(BOARD_INDEX))
     if (!index) return
     const listed = index.repos.some((entry) => repoKeyOf(entry) === repoKeyOf(repo))
@@ -961,13 +487,6 @@ function createReleaseService(deps: ServerDeps) {
     readStored(storedRowSchema, await kv.get(key('board:row', repo)))
 
   const refreshRow = async (repo: RepoRef) => saveRow(repo, await row(repo))
-
-  const refreshRowLater = (repo: RepoRef) => {
-    const work = refreshRow(repo).catch((error: unknown) =>
-      console.error(`releases: refreshing ${repoKeyOf(repo)} failed: ${messageOf(error)}`),
-    )
-    deps.onBackground?.(work)
-  }
 
   /** Rereads one repository once events stop arriving for `refreshDelayMs`; bursts collapse. */
   const refreshSoon = (repo: RepoRef) => {
@@ -1030,10 +549,10 @@ function createReleaseService(deps: ServerDeps) {
     return () => clearInterval(timer)
   }
 
-  /** One card per readable repository with releases on; `action` keeps those waiting on a person. */
+  /** One card per readable repository with releases on. */
   const overview = async (
     principal: Principal,
-    filter: { team?: string; refresh?: boolean; action?: boolean },
+    filter: { team?: string; refresh?: boolean },
   ): Promise<ReleaseOverview> => {
     let index = readStored(boardIndexSchema, await kv.get(BOARD_INDEX))
     if (!index) {
@@ -1051,53 +570,19 @@ function createReleaseService(deps: ServerDeps) {
     const repos = index.repos.filter(
       (repo) => !filter.team || repoTarget(config, repo).teams.includes(filter.team),
     )
-    const cards = (await cardsOf(repos, principal))
-      .filter((card) => !filter.action || card.needsAction)
-      .toSorted((a, b) => repoKeyOf(a.repo).localeCompare(repoKeyOf(b.repo)))
+    const cards = (await cardsOf(repos, principal)).toSorted((a, b) =>
+      repoKeyOf(a.repo).localeCompare(repoKeyOf(b.repo)),
+    )
     return {
       cards,
       readAt: index.readAt,
       refreshing: refreshing !== undefined || (await kv.get(BOARD_REFRESHING)) !== undefined,
-      dryRun: config.dryRun ?? false,
-      people: await peopleOf(
-        deps,
-        cards
-          .flatMap((card) => [card.acceptance?.by, card.dismissed?.by])
-          .filter((id) => id !== undefined),
-      ),
-    }
-  }
-
-  const cardOf = (
-    principal: Principal | undefined,
-    stored: BoardRead,
-    dismissal: Dismissal | undefined,
-    readOnly: boolean,
-    settings: ReleaseSettings,
-  ): ReleaseCard => {
-    const dismissed = dismissal && dismissal.sha === stored.head ? dismissal : undefined
-    const current: ReleaseBoardRow = {
-      ...stored.row,
-      acceptanceRequired:
-        settings.enabled &&
-        !staleFor(stored, settings) &&
-        settings.flow.mode !== 'external' &&
-        settings.acceptance !== 'none',
-    }
-    return {
-      ...current,
-      needsAction: !dismissed && settings.enabled && needsAction(current),
-      ...(stored.head ? { head: stored.head } : {}),
-      can: releaseCan(config, principal, current, readOnly),
-      ...(dismissed ? { dismissed } : {}),
     }
   }
 
   /**
-   * Cards of `repos` that `principal` may read, or of all when no principal is given. Whether an
-   * acceptance is required and whether a person should act follow the current `releases` setting:
-   * with releases off neither holds, and a row read under another flow mode or acceptance mode
-   * asks for no acceptance and is reread soon.
+   * Cards of `repos` that `principal` may read, or of all when no principal is given. A row read
+   * under another flow mode is reread soon.
    */
   const cardsOf = async (repos: readonly RepoRef[], principal?: Principal) => {
     const readable = repos.filter(
@@ -1108,46 +593,25 @@ function createReleaseService(deps: ServerDeps) {
     const entries = await entriesOf(releaseSettingsKey)
     const cards = await Promise.all(
       readable.map(async (repo) => {
-        const [stored, dismissal, readOnly] = await Promise.all([
-          storedRow(repo),
-          dismissalOf(repo),
-          isReadOnly(repo),
-        ])
+        const stored = await storedRow(repo)
         if (!stored) return undefined
         const settings = releaseSettings(
           resolveSetting(entries, releaseSettingsKey, repoTarget(config, repo))?.value,
         )
         if (staleFor(stored, settings)) refreshSoon(repo)
-        return cardOf(principal, stored, dismissal, readOnly, settings)
+        return stored.row
       }),
     )
     return cards.filter((card) => card !== undefined)
   }
 
   /**
-   * The stored cards as last read, never reading a forge: of those `principal` may read with its
-   * `can`, or of every repository with `can` all false when no principal is given.
+   * The stored cards as last read, never reading a forge: of those `principal` may read, or of
+   * every repository when no principal is given.
    */
   const snapshot = async (principal?: Principal): Promise<ReleaseCard[]> => {
     const index = readStored(boardIndexSchema, await kv.get(BOARD_INDEX))
     return index ? cardsOf(index.repos, principal) : []
-  }
-
-  /**
-   * Hides the release waiting in `repo` until its head moves past `sha`; nothing changes on the
-   * forge. `moved` when the stored head is not `sha` (or nothing waits).
-   */
-  const dismiss = async (
-    repo: RepoRef,
-    sha: string,
-    by: string,
-  ): Promise<{ kind: 'dismissed'; dismissal: Dismissal } | { kind: 'moved'; head?: string }> => {
-    const stored = await storedRow(repo)
-    if (!stored?.head || stored.head !== sha)
-      return { kind: 'moved', ...(stored?.head ? { head: stored.head } : {}) }
-    const dismissal = { sha, by, at: deps.now().toISOString() }
-    await kv.set(key('dismissal', repo), dismissal)
-    return { kind: 'dismissed', dismissal }
   }
 
   // Timeline: past versions from tags, ranges between two tags cached for good
@@ -1195,10 +659,9 @@ function createReleaseService(deps: ServerDeps) {
   ) => {
     const settings = await settingsOf(repo)
     const forge = forgeOf(repo)
-    const [repository, tags, history] = await Promise.all([
+    const [repository, tags] = await Promise.all([
       forge.getRepository(repo.path),
       tagsOf(forge, repo, settings, (versions) => enough(settings, versions)),
-      historyOf(repo),
     ])
     return {
       forge,
@@ -1209,8 +672,6 @@ function createReleaseService(deps: ServerDeps) {
       cache: kv,
       links: linksFor(forge, repository.webUrl, settings),
       defaultBranch: repository.defaultBranch,
-      history,
-      deploys: deploysOf(history),
     }
   }
 
@@ -1219,7 +680,6 @@ function createReleaseService(deps: ServerDeps) {
    * unreleased version from the overview snapshot (read now when there is none yet).
    */
   const timeline = async (
-    principal: Principal | undefined,
     repo: RepoRef,
     page: { offset?: number; limit?: number } = {},
   ): Promise<ReleaseTimelineView> => {
@@ -1228,7 +688,7 @@ function createReleaseService(deps: ServerDeps) {
     const source = await versionSource(repo, (settings, versions) =>
       knowsPage(settings, versions, offset, limit),
     )
-    const [result, next, readOnly] = await Promise.all([
+    const [result, next] = await Promise.all([
       versionTimeline({ ...source, offset, limit }),
       offset === 0 && source.settings.enabled
         ? storedRow(repo).then(async (stored) => {
@@ -1237,32 +697,18 @@ function createReleaseService(deps: ServerDeps) {
             return (await storedRow(repo))?.row
           })
         : undefined,
-      isReadOnly(repo),
     ])
-    const versions: ReleaseVersionView[] = result.versions.map((entry) => ({
-      ...entry,
-      deploys: source.deploys(entry.tag),
-    }))
     return {
       repo,
       enabled: source.settings.enabled,
       ...(next ? { next } : {}),
-      can: next
-        ? releaseCan(config, principal, next, readOnly)
-        : {
-            accept: false,
-            run:
-              !readOnly &&
-              principal !== undefined &&
-              can(principal, 'releases:run', { kind: 'repo', repo: repoTarget(config, repo) }),
-          },
-      versions,
+      versions: result.versions,
       total: result.total,
       ...(result.nextOffset !== undefined ? { nextOffset: result.nextOffset } : {}),
     }
   }
 
-  /** One version in full, with recorded deploys and the live deploy state when environments are set. */
+  /** One version in full, with the live deploy state when environments are set. */
   const versionOf = async (repo: RepoRef, tag: string) => {
     const source = await versionSource(
       repo,
@@ -1280,20 +726,7 @@ function createReleaseService(deps: ServerDeps) {
       source.settings.deploy.environments.length > 0
         ? await readDeployState(source.forge, repo, source.settings, tag).catch(() => undefined)
         : undefined
-    const provenance = versionProvenance(source.history, found.tag)
-    const deploys = source.deploys(found.tag)
-    const people = await peopleOf(deps, [
-      ...(provenance?.accepted ? [provenance.accepted.actor] : []),
-      ...(provenance?.versioned ? [provenance.versioned.actor] : []),
-      ...deploys.map((entry) => entry.actor),
-    ])
-    return {
-      ...detail,
-      deploys,
-      ...(live ? { deploy: withDeployActors(live, source.history) } : {}),
-      ...(provenance ? { provenance } : {}),
-      people,
-    }
+    return { ...detail, ...(live ? { deploy: live } : {}) }
   }
 
   /**
@@ -1579,8 +1012,7 @@ function createReleaseService(deps: ServerDeps) {
   /**
    * The deploy environments each ref (a version tag or a branch) runs on now. With
    * `releases.deploy.environments` in configured order: what the forge reports deployed there
-   * (read through the newest version's pipeline), else the tag of the newest recorded successful
-   * deploy. Without configured environments, every environment the forge lists that is not
+   * (read through the newest version's pipeline). Without configured environments, every environment the forge lists that is not
    * stopped (at most `DEPLOYED_ENVIRONMENTS`, by name) with the ref of its newest successful
    * deployment; that answer is kept `DEPLOYED_SECONDS`. Read failures leave refs unmarked.
    */
@@ -1594,21 +1026,11 @@ function createReleaseService(deps: ServerDeps) {
     const mark = (ref: string, environment: string) =>
       deployed.set(ref, [...(deployed.get(ref) ?? []), environment])
     if (settings.deploy.environments.length > 0) {
-      const [state, history] = await Promise.all([
-        newest ? readDeployState(forge, repo, settings, newest).catch(() => undefined) : undefined,
-        historyOf(repo).catch((): ReleaseEvent[] => []),
-      ])
-      for (const summary of environmentSummaries(settings, state)) {
-        const tag =
-          summary.tag ??
-          history.find(
-            (recorded) =>
-              recorded.kind === 'deploy-succeeded' &&
-              recorded.environment === summary.name &&
-              recorded.tag !== undefined,
-          )?.tag
-        if (tag) mark(tag, summary.name)
-      }
+      const state = newest
+        ? await readDeployState(forge, repo, settings, newest).catch(() => undefined)
+        : undefined
+      for (const summary of environmentSummaries(settings, state))
+        if (summary.tag) mark(summary.tag, summary.name)
       return deployed
     }
     const cacheKey = key('deployed', repo)
@@ -1859,31 +1281,18 @@ function createReleaseService(deps: ServerDeps) {
   const view = async (principal: Principal, repo: RepoRef): Promise<ReleaseRepoView> => {
     const loaded = await load(repo)
     const { settings, facts, forge } = loaded
-    const [proposal, versionPlan, liveDeploy, history, agent, readOnly] = await Promise.all([
+    const proposal =
       settings.flow.mode === 'merge-request' && facts.source && facts.ahead.length > 0
-        ? planFor(repo, 'propose', loaded)
-        : undefined,
+        ? planFor('propose', loaded)
+        : undefined
+    const versionPlan =
       settings.flow.mode !== 'external' && facts.unreleased.length > 0
-        ? planFor(repo, 'version', loaded)
-        : undefined,
-      latestDeploy(forge, repo, settings, facts),
-      historyOf(repo),
-      agentOf(repo),
-      isReadOnly(repo),
-    ])
-    const target = repoTarget(config, repo)
-    const deployState = liveDeploy && withDeployActors(liveDeploy, history)
-    const rowValue = await rowOf(repo, loaded, {
-      ...(liveDeploy ? { deploy: liveDeploy } : {}),
-      history,
-    })
+        ? planFor('version', loaded)
+        : undefined
+    const deployState = await latestDeploy(forge, repo, settings, facts)
+    const rowValue = await rowOf(repo, loaded, deployState ? { deploy: deployState } : {})
     const links = releaseLinks(forge.kind === 'github' ? 'github' : 'gitlab', facts, deployState)
-    const people = await peopleOf(deps, [
-      ...history.map((entry) => entry.actor),
-      ...(rowValue.acceptance ? [rowValue.acceptance.by] : []),
-    ])
-    const head = waitingHead(rowValue, facts)
-    await saveRow(repo, settings.enabled ? { row: rowValue, ...(head ? { head } : {}) } : undefined)
+    await saveRow(repo, settings.enabled ? { row: rowValue } : undefined)
     const issues = await issuesOf(repo, [
       ...new Set(
         [...(proposal?.entries ?? []), ...(versionPlan?.entries ?? [])].flatMap(
@@ -1899,16 +1308,13 @@ function createReleaseService(deps: ServerDeps) {
       ...(versionPlan ? { version: versionPlan } : {}),
       versions: facts.versions.slice(0, 20),
       ...(deployState ? { deploy: deployState } : {}),
-      history,
       links,
-      people,
       can: {
-        ...releaseCan(config, principal, rowValue, readOnly),
-        configure: can(principal, 'settings:write', { kind: 'repo', repo: target }),
+        configure: can(principal, 'settings:write', {
+          kind: 'repo',
+          repo: repoTarget(config, repo),
+        }),
       },
-      readOnly,
-      dryRun: config.dryRun ?? false,
-      agent: agent !== undefined,
       ...(Object.keys(issues).length > 0 ? { issues } : {}),
     }
   }
@@ -1928,101 +1334,20 @@ function createReleaseService(deps: ServerDeps) {
   const deployOf = async (repo: RepoRef, tag: string) =>
     readDeployState(forgeOf(repo), repo, await settingsOf(repo), tag)
 
-  const saveEdits = async (
-    repo: RepoRef,
-    step: Step,
-    edits: ReleaseEdits | null,
-    actor: ReleaseActor,
-  ) => {
-    if (edits === null) await kv.delete(key(`edits:${step}`, repo))
-    else
-      await kv.set(key(`edits:${step}`, repo), {
-        ...edits,
-        updatedAt: deps.now().toISOString(),
-        updatedBy: actor.id,
-      })
-  }
-
-  const notesFor = async (repo: RepoRef, plan: ReleasePlan) => {
-    const agent = await deps.agentFor?.(repo)
-    if (!agent) throw new Error('no AI agent is configured for this repository')
-    return writeSummary(agent, plan.entries, {
-      language: await aiLanguageOf(deps, repo),
-      ...(plan.version ? { version: plan.version } : {}),
-      ...(plan.current ? { previous: plan.current.version } : {}),
-    })
-  }
-
-  const saveNotes = async (repo: RepoRef, step: Step, markdown: string, actor: ReleaseActor) =>
-    saveEdits(
-      repo,
-      step,
-      {
-        ...(await editsOf(repo, step)),
-        summary: { markdown, source: 'agent', at: deps.now().toISOString() },
-      },
-      actor,
-    )
-
-  /** Has the AI agent write the notes of one step's plan, on demand; keeps them as an edit. */
-  const summarize = async (repo: RepoRef, step: Step, actor: ReleaseActor) => {
-    const loaded = await load(repo)
-    const markdown = await notesFor(repo, await planFor(repo, step, loaded))
-    await saveNotes(repo, step, markdown, actor)
-    return markdown
-  }
-
   // Forge events
 
-  const onEvent = async (forgeEvent: ForgeEvent, source: string): Promise<void> => {
+  const onEvent = async (forgeEvent: ForgeEvent): Promise<void> => {
     if (forgeEvent.kind === 'note') return
     const repo = forgeEvent.repo
-    const settings = await settingsOf(repo)
-    if (!settings.enabled) return
+    if (!(await settingsOf(repo)).enabled) return
     if (forgeEvent.kind === 'tag') await kv.delete(key('tags', repo))
     refreshSoon(repo)
-    if (settings.flow.mode !== 'merge-request') return
-
-    if (forgeEvent.kind === 'push') {
-      if (forgeEvent.branch !== settings.flow.source) return
-      if (await isReadOnly(repo)) return
-      const loaded = await load(repo)
-      if (!loaded.facts.request) return
-      const plan = await planFor(repo, 'propose', loaded)
-      await refreshProposal(
-        { forge: loaded.forge, repo, settings, now: deps.now(), dryRun: config.dryRun ?? false },
-        loaded.facts,
-        plan,
-      )
-      return
-    }
-    if (forgeEvent.kind !== 'mergeRequest') return
-
-    const { mr } = forgeEvent
-    if (mr.sourceBranch !== settings.flow.source) return
-    const target =
-      settings.flow.target ?? (await forgeOf(repo).getRepository(repo.path)).defaultBranch
-    if (mr.targetBranch !== target) return
-    const who: ReleaseActor = { id: forgeEvent.actor || source, channel: 'forge' }
-    if (forgeEvent.action === 'merge') {
-      await record(event('merged', repo, who, { url: mr.webUrl, detail: `!${mr.id} ${mr.title}` }))
-      if (settings.acceptance === 'merge') await accept(repo, who, `merged !${mr.id}`, 'merge')
-      return
-    }
-    if (
-      mr.state === 'merged' &&
-      settings.acceptance === 'label' &&
-      forgeEvent.labelsAdded.includes(acceptanceLabel)
-    )
-      await accept(repo, who, `label ${acceptanceLabel} on !${mr.id}`, 'label')
   }
 
   return {
     settingsOf,
     overview,
     snapshot,
-    dismiss,
-    dismissalOf,
     startBoardRefresh,
     timeline,
     versionOf,
@@ -2037,16 +1362,7 @@ function createReleaseService(deps: ServerDeps) {
     view,
     detect,
     deployOf,
-    saveEdits,
-    summarize,
-    propose,
-    version,
-    accept,
-    withdraw,
-    deploy,
     onEvent,
-    isReadOnly,
-    subscribe,
   }
 }
 

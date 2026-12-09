@@ -29,15 +29,6 @@ function hunksBetween(file: string, before: string, after: string, context: numb
 export function changeDiff(change: CodeChange, context = 2): FileDiff[] {
   const diffs = new Map<string, FileDiff>()
   for (const edit of change.edits) {
-    if (edit.kind === 'write-binary') {
-      diffs.set(edit.file, {
-        file: edit.file,
-        status: 'binary',
-        hunks: [],
-        binary: { after: edit.bytes },
-      })
-      continue
-    }
     const entry =
       diffs.get(edit.file) ??
       ({
@@ -65,34 +56,17 @@ export function changeDiff(change: CodeChange, context = 2): FileDiff[] {
   return [...diffs.values()]
 }
 
-/** One file of `unifiedDiff`: text before and after, or `bytes` for a file written as binary. */
+/** One file of `unifiedDiff`: text before and after. */
 export interface DiffInput {
   file: string
   before: string | undefined
   after: string | undefined
-  /** New contents of a binary file; it is listed in a trailing note instead of diffed. */
-  bytes?: Uint8Array
 }
 
-/**
- * A unified diff of several changes for `git apply`, built from the files' current contents.
- * Binary files cannot be expressed as text hunks; they are named in a trailing `#` comment block,
- * which `git apply` ignores.
- */
+/** A unified diff of several changes for `git apply`, built from the files' current contents. */
 export function unifiedDiff(files: DiffInput[]): string {
-  const binaries = files.filter((entry) => entry.bytes)
-  const note = binaries.length
-    ? [
-        '# Binary files not included in this patch:',
-        ...binaries.map(
-          ({ file, before, bytes }) =>
-            `#   ${file} (${bytes?.byteLength ?? 0} bytes, ${before === undefined ? 'new' : 'replaced'})`,
-        ),
-      ].join('\n') + '\n'
-    : ''
-  const text = files.filter((entry) => !entry.bytes)
-  if (!text.length) return note
-  return text
+  if (!files.length) return ''
+  return files
     .map(({ file, before, after }) => {
       const hunks = hunksBetween(file, before ?? '', after ?? '', 3)
       const header = [
@@ -114,5 +88,5 @@ export function unifiedDiff(files: DiffInput[]): string {
       return [...header, ...body].join('\n')
     })
     .join('\n')
-    .concat('\n', note)
+    .concat('\n')
 }

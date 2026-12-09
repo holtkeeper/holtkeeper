@@ -29,8 +29,6 @@ Serve options:
   --concurrency <n>         Jobs this worker runs at once (default: jobs.concurrency)
   --claim-delay <time>      Take only jobs queued this long, e.g. 15s, so workers without one
                             get new jobs first (also HOLTKEEPER_CLAIM_DELAY)
-  --pool <pools>            Worker pools this worker serves, e.g. write (default: default; also
-                            HOLTKEEPER_WORKER_POOL); combine with commas, e.g. default,write
   --max-jobs <n>            Exit 0 after running n jobs (one job per container or pod)
   --drain-timeout <time>    On SIGTERM, let running jobs finish this long, e.g. 30s (default)
 
@@ -93,7 +91,6 @@ export async function cli(argv: string[], io: Io, services: CliServices = {}): P
       role: { type: 'string' },
       concurrency: { type: 'string' },
       'claim-delay': { type: 'string' },
-      pool: { type: 'string' },
       'max-jobs': { type: 'string' },
       'drain-timeout': { type: 'string' },
       admin: { type: 'boolean', default: false },

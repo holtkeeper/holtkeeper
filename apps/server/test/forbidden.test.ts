@@ -15,7 +15,7 @@ import { z } from 'zod'
 
 import { registryServer } from '../src/api-surface/mcp.ts'
 import { createApp } from '../src/app.ts'
-import { ForbiddenException, ForbiddenToolError, type ServerDeps } from '../src/context.ts'
+import { ForbiddenException, ForbiddenToolError } from '../src/context.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
@@ -36,10 +36,9 @@ const auth = headerAuth({
 const as = (role: string) => ({ 'x-forwarded-user': 'jane', 'x-forwarded-groups': role })
 
 let store: Store
-const setup = (readOnly?: ServerDeps['readOnly']) => {
+const setup = () => {
   const vault = aesVault('v'.repeat(32))
   return createApp({
-    ...(readOnly && { readOnly }),
     config,
     auth,
     store,
@@ -149,19 +148,6 @@ describe('403 body', () => {
     }
   })
 
-  test('task groups name the repository the caller cannot see', async () => {
-    const app = setup()
-    for (const repo of ['work:other/gear', 'work:nowhere/thing']) {
-      const body = { title: 'Bump widgets', prompt: 'Bump it', repos: [repo] }
-      // oxlint-disable-next-line no-await-in-loop -- two sequential requests
-      const answer = await denied(app, '/api/task-groups', 'spender', { method: 'POST', body })
-      expect(answer).toEqual({
-        error: `cannot see ${repo}`,
-        missing: { action: 'repos:read', target: repo },
-      })
-    }
-  })
-
   test('a rule of another team names only the action', async () => {
     const app = setup()
     const created = await app.request('/api/rules', {
@@ -243,18 +229,6 @@ describe('403 body', () => {
     ).toEqual({
       error: 'missing permission knowledge:write',
       missing: { action: 'knowledge:write' },
-    })
-  })
-
-  test('a release step on a read-only repository names releases:run', async () => {
-    const app = setup(async () => true)
-    expect(
-      await denied(app, '/api/releases/accept?repo=work:acme/gadget', 'admin', {
-        method: 'DELETE',
-      }),
-    ).toEqual({
-      error: 'acme/gadget is read-only for Holtkeeper',
-      missing: { action: 'releases:run', target: 'work:acme/gadget' },
     })
   })
 })

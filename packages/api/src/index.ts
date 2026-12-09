@@ -53,8 +53,6 @@ export type {
   QaFileChange,
   QaStaleness,
   QaSummarySections,
-  TestIdFileChange,
-  TestIdRef,
 } from '@holtkeeper/qa'
 export type {
   ApiChange,
@@ -80,12 +78,6 @@ export type {
   UsedExport,
 } from '@holtkeeper/usages'
 export type {
-  AgentTask,
-  AgentTaskCi,
-  AgentTaskGroup,
-  AgentTaskKind,
-  AgentTaskSource,
-  AgentTaskStatus,
   AiUsageBucket,
   AiUsageDimension,
   AiUsageRecord,
@@ -128,7 +120,6 @@ export type {
   Weekday,
 } from '@holtkeeper/store'
 export type {
-  Acceptance,
   BumpReason,
   DeployAttempt,
   DeployState,
@@ -136,18 +127,12 @@ export type {
   EnvironmentState,
   EnvironmentSummary,
   FlowDetection,
-  GateResult,
-  GateSeverity,
   PipelineState,
   ReleaseBoardRow,
-  ReleaseEdits,
   ReleaseEntry,
-  ReleaseEvent,
-  ReleaseEventKind,
   ReleaseLink,
   ReleaseLinkKind,
   ReleasePlan,
-  ReleaseProvenance,
   ReleaseSettings,
   ReleaseStage,
   ReleaseTask,
@@ -157,18 +142,9 @@ export type {
   Bump as ReleaseBump,
 } from '@holtkeeper/release'
 export type {
-  ChangePoint as CiChangePoint,
-  CiJobsData,
-  CiProblem,
-  CiProblemKind,
-  JobStats as CiJobStats,
-  JobTrend as CiJobTrend,
-} from '@holtkeeper/ci-jobs'
-export type {
   AllowlistEntry,
   AuditReport,
   Finding,
-  FixAttempt,
   IgnoredFinding,
   Severity,
 } from '@holtkeeper/vuln'

@@ -43,15 +43,6 @@ describe('claimRulesOf', () => {
       priority: ['answer'],
     })
   })
-
-  test('keeps workers to the pools they serve', () => {
-    const kinds = [{ kind: 'widgets' }, { kind: 'shaper', pool: 'write' }]
-    expect(claimRulesOf(kinds)).toMatchObject({ except: ['shaper'] })
-    expect(claimRulesOf(kinds, undefined, ['write'])).toMatchObject({ only: ['shaper'] })
-    const both = claimRulesOf(kinds, undefined, ['default', 'write'])
-    expect(both.only).toBeUndefined()
-    expect(both.except).toBeUndefined()
-  })
 })
 
 describe('waitReasons', () => {

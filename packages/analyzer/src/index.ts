@@ -2,7 +2,7 @@ import type { Agent } from '@holtkeeper/agent'
 import type { CommandRunner } from '@holtkeeper/exec'
 import type { ForgeFetch, GitForge, RepoRef } from '@holtkeeper/forge'
 import type { AnalysisKind } from '@holtkeeper/report'
-import type { AnalysisStore, CiJobStore } from '@holtkeeper/store'
+import type { AnalysisStore } from '@holtkeeper/store'
 import type { z } from 'zod'
 
 import type { Applicability } from './applies.ts'
@@ -68,7 +68,7 @@ export interface AnalyzerContext<Options> {
    * private temporary working tree at `ref` (default branch when omitted); `writable` ones are
    * meant to be modified by the analyzer, read-only ones must not be. Call `cleanup` when done;
    * the runner also removes every checkout still left after the run. `runner`, when present, runs
-   * commands for that checkout with its own toolchain and sandbox (the task engine always sets it);
+   * commands for that checkout with its own toolchain and sandbox (the job runner always sets it);
    * use it instead of `runner` for commands in `dir`.
    */
   checkout?: (
@@ -80,14 +80,6 @@ export interface AnalyzerContext<Options> {
     ref: string
     cleanup: () => Promise<void>
     runner?: CommandRunner
-    /**
-     * Present when the forge has a signing key: commits made through it are signed with that key
-     * and pushed over git. Publish changes through it rather than the forge API to keep them signed.
-     */
-    publisher?: {
-      commit(input: { message: string; paths?: string[] }): Promise<{ sha: string } | undefined>
-      push(input: { branch: string }): Promise<{ pushed: boolean; sha: string }>
-    }
   }>
   /** The team's repositories on `repo.forge`, for group-scope analyzers. */
   repos?: RepoRef[]
@@ -101,8 +93,6 @@ export interface AnalyzerContext<Options> {
   /** Earlier results, for analyzers that build on other analyses. */
   history?: {
     analyses: AnalysisStore
-    /** CI job attempts kept between runs, for analyzers that accumulate job history. */
-    ciJobs?: CiJobStore
   }
   /** Results of expensive work shared between runs (encoded image variants, ...), when the runner has a store. */
   cache?: RunCache
@@ -196,22 +186,15 @@ export interface Analyzer<Data = unknown, Options = Record<string, unknown>> {
     history?: boolean | 'optional'
   }
   /**
-   * The run changes repositories: pushes branches, commits, opens or updates merge requests. The
-   * queue runs such a job alone on its `repo` (the team for group-scope analyzers); jobs of other
+   * The run may change its repository (Renovate opening merge requests). The queue runs such a job alone on its `repo` (the team for group-scope analyzers); jobs of other
    * analyzers of one repository run side by side.
    */
   exclusive?: boolean
   /**
-   * Worker pool that alone runs its jobs, e.g. `write` for tasks that change code. Workers serve
-   * the pools they are started with (`DEFAULT_POOL` unless told otherwise) and never claim jobs
-   * of other pools. Absent: `DEFAULT_POOL`.
-   */
-  pool?: string
-  /**
    * A person waits for the result right now (a merge request review, a reply in its thread). The
    * queue claims its due jobs before every other job however long the queue is, workers keep
    * express slots free for them and claim delays never hold them back. Every other claim rule
-   * (`exclusive`, `after`, `pool`, one job per analyzer and repository) still applies.
+   * (`exclusive`, `after`, one job per analyzer and repository) still applies.
    */
   interactive?: boolean
   /**
@@ -237,7 +220,7 @@ export interface Analyzer<Data = unknown, Options = Record<string, unknown>> {
   keepRecords?: number
   /**
    * How the freshness sweeper keeps this analyzer's records current. Absent: never automatically,
-   * only on events, schedules people create and demand (merge request review, write tasks).
+   * only on events, schedules people create and demand (merge request review).
    * Group analyzers have no commit of their own and use `time`.
    */
   refresh?: AnalyzerRefresh
@@ -262,8 +245,8 @@ export interface Analyzer<Data = unknown, Options = Record<string, unknown>> {
    */
   appliesTo?: Applicability
   /**
-   * Produces the data. `artifacts` are binary files the data refers to by `id` (e.g. the
-   * `artifact` of `write-binary` edits); runners store them after the record, tagged with it.
+   * Produces the data. `artifacts` are binary files the data refers to by `id`; runners store
+   * them after the record, tagged with it.
    * `at` (ISO 8601) is when the analyzed subject happened, such as a release's tag date; runners
    * record the analysis at that time instead of the time of the run. `sha` is the commit the data
    * describes; runners record the checkout's commit when it is absent, so analyzers without a
@@ -277,9 +260,6 @@ export interface Analyzer<Data = unknown, Options = Record<string, unknown>> {
     artifacts?: AnalyzerArtifact[]
   }>
 }
-
-/** The pool of analyzers that name none, served by every worker started without `pools`. */
-export const DEFAULT_POOL = 'default'
 
 export const defineAnalyzer = <Data, Options>(analyzer: Analyzer<Data, Options>) => analyzer
 

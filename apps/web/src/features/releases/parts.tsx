@@ -17,7 +17,6 @@ import {
   GitCompare,
   GitMerge,
   GitPullRequest,
-  OctagonAlert,
   Package,
   Server,
   Tag as TagIcon,
@@ -133,7 +132,6 @@ const pipelineIcon = (status: string | undefined) => {
 
 const linkIcons: Record<ReleaseLinkKind, ReactNode> = {
   'merge-request': <GitMerge className="size-3.5" />,
-  blocker: <OctagonAlert className="size-3.5 text-bad" />,
   tag: <TagIcon className="size-3.5" />,
   compare: <GitCompare className="size-3.5" />,
   pipeline: <Workflow className="size-3.5" />,

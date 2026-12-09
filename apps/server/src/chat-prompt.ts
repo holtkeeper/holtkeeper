@@ -135,12 +135,9 @@ export function anonymize(
   return result.replaceAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]')
 }
 
-/** A card as one line of plain text for the model: title, subtitle and task summaries. */
+/** A card as one line of plain text for the model: title and subtitle. */
 function cardText(card: Card): string {
-  const tasks = card.blocks.flatMap((block) =>
-    block.type === 'task' ? [`${block.summary} (${block.repos.join(', ')}, ${block.status})`] : [],
-  )
-  return [card.title, card.subtitle, ...tasks].filter(Boolean).join(' · ')
+  return [card.title, card.subtitle].filter(Boolean).join(' · ')
 }
 
 /** Labels of `participants` plus any human author missing from them, in order of appearance. */
@@ -273,7 +270,7 @@ export const CHAT_SYSTEM = [
   'People appear only as "Participant A", "Participant B" and so on; you never learn who they are, so do not ask for names and address people by their label when it helps.',
   '"assistant" lines are your own earlier replies; "system" lines are Holtkeeper commands and notices.',
   'Answer the new messages concisely in Markdown. Use the tools to look things up instead of guessing, and cite rules as [rule:<id>] and learned rules as [learn:<id>].',
-  'You cannot change code yourself. When a code change would help, call propose_task with the target repositories, a short title and the plan; people see a card and approve or cancel it, and an approved change runs as a separate task that opens merge requests.',
+  'You cannot change code; describe what to change and where instead.',
 ].join('\n')
 
 /** System prompt of summary refreshes. */

@@ -1,6 +1,6 @@
 # @holtkeeper/qa
 
-Tasks for testers: what changed under each ticket key across repositories, which test attributes the changes add or remove, and, only when a person asks, an AI summary with test cases, ideas per kind of testing, autotest ideas and risks. Everything is read from `GitForge` on demand; nothing is tracked per push and nothing is written to a forge.
+Tasks for testers: what changed under each ticket key across repositories and, only when a person asks, an AI summary with test cases, ideas per kind of testing, autotest ideas and risks. Everything is read from `GitForge` on demand; nothing is tracked per push and nothing is written to a forge.
 
 ## Model
 
@@ -33,17 +33,17 @@ Branches that do not exist are skipped. Messages and descriptions are kept up to
 
 ## Change details
 
-`changeDiff(forge, change)` reads the diff of one change: the merge request's latest diff while it is open, else `compareCommits(base, head)`. `changeDetail(files, attributes)` keeps what a page shows (`QaChangeDetail`): files with line counts (at most 300; `partial` when more changed or the forge left diffs out) and the test attributes added and removed per file. `testIdsIn(text, attributes)` finds attribute values in templates: quoted, bound (`:data-testid`, `v-bind:`, `[attr.data-testid]`), JSX literals and expressions (`dynamic`); a value both added and removed in a file is neither. Attribute names come from the `analyzers.testids` setting (`attributes`), else `defaultAttributes` of [@holtkeeper/testids](../../testids/docs/README.md). `diffExcerpt(files, { budget?, perFile? })` is what the agent reads: source files first, each cut to `perFile`, lockfiles, generated, binary and asset files by name only.
+`changeDiff(forge, change)` reads the diff of one change: the merge request's latest diff while it is open, else `compareCommits(base, head)`. `changeDetail(files)` keeps what a page shows (`QaChangeDetail`): files with line counts (at most 300; `partial` when more changed or the forge left diffs out). `diffExcerpt(files, { budget?, perFile? })` is what the agent reads: source files first, each cut to `perFile`, lockfiles, generated, binary and asset files by name only.
 
 ## Summary
 
-`summarizeTask(agent, { key, title, issue?, changes, diffBudget?, language?, signal? })` asks the agent once, in `language` (English by default; test attribute values and technical terms stay as they are), (task kind `qa-notes`, tier `main`, no tools and no repository access, three turns at most) for `QaSummarySections`:
+`summarizeTask(agent, { key, title, issue?, changes, diffBudget?, language?, signal? })` asks the agent once, in `language` (English by default; technical terms stay as they are), (task kind `qa-notes`, tier `main`, no tools and no repository access, three turns at most) for `QaSummarySections`:
 
 - `overview`, `changes` — what changed, in product language without identifiers;
 - `verdict` (`must`, `should`, `optional`) and `verdictReason`;
 - `testCases` with priority, steps and the expected result;
 - `testing` — ideas per kind (manual, e2e, integration, unit, api, regression, exploratory, visual, performance, accessibility);
-- `autotests` with their level and the test attribute values they could use (only values the changes added are kept);
+- `autotests` with their level;
 - `risks` and open `questions`.
 
 The Guide's `testing` section reaches the agent as context of the `qa-notes` task kind, so team conventions win. Unreviewed changes are pointed out as riskier.

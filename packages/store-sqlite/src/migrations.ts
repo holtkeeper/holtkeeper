@@ -892,6 +892,198 @@ export const migrations: readonly Migration[] = [
       WHERE j.id = ai_usage.job_id AND j.analyzer = 'review' AND ai_usage.phase IS NULL;
     `,
   },
+  {
+    version: 37,
+    sql: `
+      DROP TABLE agent_tasks;
+      DROP TABLE agent_task_groups;
+      DELETE FROM jobs WHERE analyzer IN ('write-task', 'propagate');
+      DELETE FROM analyses WHERE kind IN ('write-task', 'propagate');
+    `,
+  },
+  {
+    version: 38,
+    sql: `
+      DELETE FROM jobs WHERE analyzer IN ('bundle', 'coverage', 'browserslist');
+      DELETE FROM analyses WHERE kind IN ('bundle', 'coverage', 'browserslist');
+      DELETE FROM settings
+        WHERE key IN ('analyzers.bundle', 'analyzers.coverage', 'analyzers.browserslist');
+    `,
+  },
+  {
+    version: 39,
+    sql: `
+      DELETE FROM jobs WHERE analyzer = 'renovate' OR trigger = 'vuln-index';
+      DELETE FROM analyses WHERE kind = 'renovate';
+      DELETE FROM settings WHERE key IN ('analyzers.renovate', 'audit.fix', 'audit.upgrade');
+      UPDATE settings SET value = json_remove(value, '$.fix', '$.upgrade')
+        WHERE key = 'analyzers.audit' AND secret = 0 AND json_valid(value)
+          AND (json_type(value, '$.fix') IS NOT NULL OR json_type(value, '$.upgrade') IS NOT NULL);
+      DELETE FROM config_history WHERE (type, id) IN (
+        SELECT type, id FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND (
+          json_extract(data, '$.analyzer') IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate')
+          OR (json_array_length(data, '$.analyzers') > 0 AND NOT EXISTS (
+            SELECT 1 FROM json_each(data, '$.analyzers')
+            WHERE value NOT IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate')))));
+      DELETE FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND (
+          json_extract(data, '$.analyzer') IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate')
+          OR (json_array_length(data, '$.analyzers') > 0 AND NOT EXISTS (
+            SELECT 1 FROM json_each(data, '$.analyzers')
+            WHERE value NOT IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate'))));
+      CREATE TEMP TABLE retired_config AS
+        SELECT type, id FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND (
+          EXISTS (SELECT 1 FROM json_each(data, '$.analyzers') WHERE value IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate'))
+          OR EXISTS (SELECT 1 FROM json_each(data, '$.options') WHERE key IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate')));
+      INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
+        SELECT type, id, version, data, updated_at, updated_by FROM config_documents
+        WHERE (type, id) IN (SELECT type, id FROM retired_config);
+      UPDATE config_documents SET
+        data = json_remove(
+          CASE WHEN json_type(data, '$.analyzers') = 'array' THEN json_set(data, '$.analyzers', json((
+            SELECT json_group_array(value) FROM json_each(config_documents.data, '$.analyzers')
+            WHERE value NOT IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate')))) ELSE data END,
+          '$.options.bundle', '$.options.coverage', '$.options.browserslist',
+            '$.options."write-task"', '$.options.propagate', '$.options.renovate'),
+        version = version + 1,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+        updated_by = 'system'
+        WHERE (type, id) IN (SELECT type, id FROM retired_config);
+      DROP TABLE retired_config;
+      UPDATE users SET grants = (
+          SELECT json_group_array(json(cleaned)) FROM (
+            SELECT json_set(g.value, '$.actions', json((
+              SELECT json_group_array(a.value) FROM json_each(g.value, '$.actions') a
+              WHERE a.value <> 'tasks:run'))) AS cleaned
+            FROM json_each(users.grants) g ORDER BY g.key)
+          WHERE json_array_length(cleaned, '$.actions') > 0)
+        WHERE EXISTS (SELECT 1 FROM json_each(users.grants) g, json_each(g.value, '$.actions') a WHERE a.value = 'tasks:run');
+      UPDATE kv SET value = json_set(value, '$.principal.grants', json((
+          SELECT json_group_array(json(cleaned)) FROM (
+            SELECT json_set(g.value, '$.actions', json((
+              SELECT json_group_array(a.value) FROM json_each(g.value, '$.actions') a
+              WHERE a.value <> 'tasks:run'))) AS cleaned
+            FROM json_each(kv.value, '$.principal.grants') g ORDER BY g.key)
+          WHERE json_array_length(cleaned, '$.actions') > 0)))
+        WHERE key LIKE 'mcp:token:%' AND EXISTS (SELECT 1 FROM json_each(kv.value, '$.principal.grants') g, json_each(g.value, '$.actions') a WHERE a.value = 'tasks:run');
+      UPDATE kv SET value = json_set(value, '$.scopes', json((
+          SELECT json_group_array(s.value) FROM json_each(kv.value, '$.scopes') s WHERE s.value <> 'tasks')))
+        WHERE key LIKE 'mcp:token:%'
+          AND EXISTS (SELECT 1 FROM json_each(kv.value, '$.scopes') s WHERE s.value = 'tasks');
+      UPDATE kv SET value = (
+          SELECT json_group_array(json(CASE
+            WHEN EXISTS (SELECT 1 FROM json_each(t.value, '$.scopes') s WHERE s.value = 'tasks')
+            THEN json_set(t.value, '$.scopes', json((
+              SELECT json_group_array(s.value) FROM json_each(t.value, '$.scopes') s
+              WHERE s.value <> 'tasks')))
+            ELSE t.value END))
+          FROM json_each(kv.value) t)
+        WHERE key LIKE 'mcp:tokens:%' AND json_type(value) = 'array'
+          AND EXISTS (SELECT 1 FROM json_each(kv.value) t, json_each(t.value, '$.scopes') s
+            WHERE s.value = 'tasks');
+    `,
+  },
+  {
+    version: 40,
+    sql: `
+      DROP TABLE ci_jobs;
+      DELETE FROM jobs WHERE analyzer IN ('testids', 'assets', 'ci-jobs');
+      DELETE FROM analyses WHERE kind IN ('testids', 'assets', 'ci-jobs');
+      DELETE FROM settings WHERE key IN (
+        'analyzers.testids', 'analyzers.assets', 'analyzers.ci-jobs', 'assets.policy', 'releases.notify');
+      UPDATE settings SET value = CASE json_type(value, '$.includeChecks')
+          WHEN 'array' THEN json_set(value, '$.includeChecks', json((
+            SELECT json_group_array(c.value) FROM json_each(settings.value, '$.includeChecks') c WHERE c.value <> 'testids')))
+          WHEN 'text' THEN json_set(value, '$.includeChecks', trim(replace(',' || replace(json_extract(value, '$.includeChecks'), ' ', '') || ',', ',testids,', ','), ','))
+          ELSE value END
+        WHERE key = 'analyzers.review' AND secret = 0 AND json_valid(value)
+          AND json_type(value, '$.includeChecks') IN ('array', 'text');
+      UPDATE jobs SET options = CASE json_type(options, '$.includeChecks')
+          WHEN 'array' THEN json_set(options, '$.includeChecks', json((
+            SELECT json_group_array(c.value) FROM json_each(jobs.options, '$.includeChecks') c WHERE c.value <> 'testids')))
+          WHEN 'text' THEN json_set(options, '$.includeChecks', trim(replace(',' || replace(json_extract(options, '$.includeChecks'), ' ', '') || ',', ',testids,', ','), ','))
+          ELSE options END
+        WHERE analyzer = 'review' AND json_valid(options)
+          AND json_type(options, '$.includeChecks') IN ('array', 'text');
+      UPDATE settings SET value = json_remove(value, '$.acceptance', '$.changelogFile', '$.mergeRequest', '$.gates')
+        WHERE key = 'releases' AND secret = 0 AND json_valid(value) AND json_type(value) = 'object';
+      UPDATE settings SET value = json_set(value, '$.deploy.environments', json((
+          SELECT json_group_array(json_remove(e.value, '$.after', '$.confirm'))
+          FROM json_each(settings.value, '$.deploy.environments') e)))
+        WHERE key = 'releases' AND secret = 0 AND json_valid(value)
+          AND json_type(value, '$.deploy.environments') = 'array';
+      UPDATE settings SET value = (
+          SELECT json_group_array(json(CASE WHEN json_type(p.value, '$.actions') = 'array'
+            THEN json_set(p.value, '$.actions', json((
+              SELECT json_group_array(json(a.value)) FROM json_each(p.value, '$.actions') a
+              WHERE json_extract(a.value, '$.type') IS NOT 'merge')))
+            ELSE p.value END))
+          FROM json_each(settings.value) p)
+        WHERE key = 'mergeRequests.policies' AND secret = 0 AND json_valid(value)
+          AND json_type(value) = 'array'
+          AND EXISTS (SELECT 1 FROM json_each(settings.value) p, json_each(p.value, '$.actions') a
+            WHERE json_extract(a.value, '$.type') = 'merge');
+      DELETE FROM kv WHERE key LIKE 'release:acceptance:%' OR key LIKE 'release:edits:%'
+        OR key LIKE 'release:history:%' OR key LIKE 'release:dismissal:%'
+        OR key LIKE 'release:confirm:%' OR key LIKE 'chat:live-deploys:%';
+      UPDATE kv SET value = json_remove(json_set(value, '$.principal.grants', json((
+          SELECT json_group_array(json(cleaned)) FROM (
+            SELECT json_set(g.value, '$.actions', json((
+              SELECT json_group_array(a.value) FROM json_each(g.value, '$.actions') a
+              WHERE a.value <> 'releases:run'))) AS cleaned
+            FROM json_each(kv.value, '$.principal.grants') g ORDER BY g.key)
+          WHERE json_array_length(cleaned, '$.actions') > 0))), '$.scopes', '$.toolsets.assets')
+        WHERE key LIKE 'mcp:token:%' AND json_valid(value)
+          AND json_type(value, '$.principal.grants') = 'array';
+      UPDATE kv SET value = json_remove(value, '$.scopes', '$.toolsets.assets')
+        WHERE key LIKE 'mcp:token:%' AND json_valid(value)
+          AND json_type(value, '$.principal.grants') IS NOT 'array'
+          AND (json_type(value, '$.scopes') IS NOT NULL OR json_type(value, '$.toolsets.assets') IS NOT NULL);
+      UPDATE kv SET value = (
+          SELECT json_group_array(json(json_remove(t.value, '$.scopes', '$.toolsets.assets')))
+          FROM json_each(kv.value) t)
+        WHERE key LIKE 'mcp:tokens:%' AND json_valid(value) AND json_type(value) = 'array';
+      DELETE FROM config_history WHERE (type, id) IN (
+        SELECT type, id FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND (
+          json_extract(data, '$.analyzer') IN ('testids', 'assets', 'ci-jobs')
+          OR (json_array_length(data, '$.analyzers') > 0 AND NOT EXISTS (
+            SELECT 1 FROM json_each(data, '$.analyzers') WHERE value NOT IN ('testids', 'assets', 'ci-jobs')))));
+      DELETE FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND (
+          json_extract(data, '$.analyzer') IN ('testids', 'assets', 'ci-jobs')
+          OR (json_array_length(data, '$.analyzers') > 0 AND NOT EXISTS (
+            SELECT 1 FROM json_each(data, '$.analyzers') WHERE value NOT IN ('testids', 'assets', 'ci-jobs'))));
+      CREATE TEMP TABLE retired_stage5_config AS
+        SELECT type, id FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND (
+          EXISTS (SELECT 1 FROM json_each(data, '$.analyzers') WHERE value IN ('testids', 'assets', 'ci-jobs'))
+          OR EXISTS (SELECT 1 FROM json_each(data, '$.options') WHERE key IN ('testids', 'assets', 'ci-jobs'))
+          OR instr(COALESCE(json_extract(data, '$.options.review.includeChecks'), ''), 'testids') > 0);
+      INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
+        SELECT type, id, version, data, updated_at, updated_by FROM config_documents
+        WHERE (type, id) IN (SELECT type, id FROM retired_stage5_config);
+      UPDATE config_documents SET
+        data = json_remove(
+          CASE WHEN json_type(data, '$.analyzers') = 'array' THEN json_set(data, '$.analyzers', json((
+            SELECT json_group_array(value) FROM json_each(config_documents.data, '$.analyzers')
+            WHERE value NOT IN ('testids', 'assets', 'ci-jobs')))) ELSE data END,
+          '$.options.testids', '$.options.assets', '$.options."ci-jobs"'),
+        version = version + 1,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+        updated_by = 'system'
+        WHERE (type, id) IN (SELECT type, id FROM retired_stage5_config);
+      UPDATE config_documents SET data = CASE json_type(data, '$.options.review.includeChecks')
+          WHEN 'array' THEN json_set(data, '$.options.review.includeChecks', json((
+            SELECT json_group_array(c.value) FROM json_each(config_documents.data, '$.options.review.includeChecks') c WHERE c.value <> 'testids')))
+          WHEN 'text' THEN json_set(data, '$.options.review.includeChecks', trim(replace(',' || replace(json_extract(data, '$.options.review.includeChecks'), ' ', '') || ',', ',testids,', ','), ','))
+          ELSE data END
+        WHERE (type, id) IN (SELECT type, id FROM retired_stage5_config);
+      DROP TABLE retired_stage5_config;
+    `,
+  },
 ]
 
 /**

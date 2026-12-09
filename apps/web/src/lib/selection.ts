@@ -38,11 +38,3 @@ export function conflictsByChange(conflicts: readonly Conflict[]): Map<string, C
     map.set(conflict.changeId, [...(map.get(conflict.changeId) ?? []), conflict])
   return map
 }
-
-/** Default merge request title for the selected changes. */
-export function mergeRequestTitle(items: readonly ChangeItem[], ids: readonly string[]): string {
-  const chosen = items.filter((item) => ids.includes(item.change.id))
-  if (chosen.length === 1) return chosen[0]!.change.title
-  const sources = [...new Set(chosen.map((item) => item.change.source))]
-  return `Apply ${chosen.length} suggested changes${sources.length === 1 ? ` from ${sources[0]}` : ''}`
-}

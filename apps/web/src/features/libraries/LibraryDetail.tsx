@@ -14,7 +14,6 @@ import {
   useDependencyApi,
   useDependencyDocs,
   usePublicApiPackage,
-  useWriteTasks,
 } from '../../api/queries.ts'
 import {
   type LibrarySearch,
@@ -22,7 +21,6 @@ import {
   apiChangeLabel,
   behindLabel,
   behindTone,
-  mergeRequestStatusLabel,
 } from '../../lib/dependencies.ts'
 import { formatDate, formatRelative, plural } from '../../lib/format.ts'
 import {
@@ -35,7 +33,6 @@ import {
 import { parseVerdict, verdictLabel, verdictTone } from '../../lib/licenses.ts'
 import { documentedShare } from '../../lib/public-api.ts'
 import { repoKey, repoSplat } from '../../lib/repo.ts'
-import { taskGroupCap } from '../../lib/tasks.ts'
 import { httpUrl } from '../../lib/url.ts'
 import { impactLabel, impactTone, memberLabel } from '../../lib/usages.ts'
 import { useDebounced } from '../../lib/use-debounced.ts'
@@ -54,7 +51,6 @@ import {
   SeverityChip,
   Tag,
 } from '../../ui/index.ts'
-import { useSession } from '../shell/session.ts'
 import { ApiSummary, ApiTab } from './ApiTab.tsx'
 import { ChangesTab, ReleaseNotes } from './ChangesTab.tsx'
 import { useFoldedUsers, useUpgradePlan } from './upgrade-plan.ts'
@@ -268,12 +264,10 @@ function Facts({
 
 const impactLevels = ['breaking', 'check', 'deprecated'] as const
 
-/** The sheet's facts plus what an upgrade and agents would meet: API docs, readiness, task caps. */
+/** The sheet's facts plus what an upgrade would meet: API docs and readiness. */
 function SheetFacts({ detail }: { detail: DependencyDetail }) {
-  const { can } = useSession()
   const api = useDependencyApi(detail)
   const plan = useUpgradePlan(detail, {})
-  const write = useWriteTasks(can('tasks:run'))
   const exports = api.data?.api
   const share = exports ? documentedShare(exports.documented, exports.exports) : undefined
   const onTarget = plan.to
@@ -283,7 +277,6 @@ function SheetFacts({ detail }: { detail: DependencyDetail }) {
     const count = (plan.impact?.items ?? []).filter((item) => item.level === level).length
     return count ? [`${count} ${impactLabel[level].toLowerCase()}`] : []
   })
-  const cap = write.data ? taskGroupCap(write.data, 1) : undefined
   return (
     <Facts
       detail={detail}
@@ -318,20 +311,6 @@ function SheetFacts({ detail }: { detail: DependencyDetail }) {
                 </span>
               </span>
             ) : null,
-        },
-        {
-          label: 'Write tasks',
-          value: write.data ? (
-            <span>
-              {write.data.enabled ? 'On' : 'Off'}
-              {cap ? (
-                <span className="text-muted">
-                  {' '}
-                  · cap <span className="mono">${cap.perRepo.toFixed(2)}</span> per repository
-                </span>
-              ) : null}
-            </span>
-          ) : null,
         },
       ]}
     />
@@ -469,29 +448,25 @@ function OverviewTab({ detail, inSheet }: { detail: DependencyDetail; inSheet: b
         </Section>
       ) : null}
 
-      {detail.bundles.length ? (
-        <Section title="Bundle share">
+      {detail.indexed.some((entry) => entry.size) ? (
+        <Section title="Package size">
           <ul className="flex flex-col gap-1 text-sm">
-            {detail.bundles.map((bundle) => (
-              <li
-                key={`${bundle.repo} ${bundle.target}`}
-                className="flex flex-wrap items-center gap-2"
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  <span className="mono text-[12.5px]">{bundle.repo}</span>{' '}
-                  <span className="text-muted">{bundle.target}</span>
-                </span>
-                <span className="mono text-xs">
-                  {formatBytes(bundle.gzip)}
-                  {bundle.total ? ` of ${formatBytes(bundle.total)}` : ''} gzip
-                </span>
-              </li>
-            ))}
+            {detail.indexed.flatMap(({ version, size }) =>
+              size
+                ? [
+                    <li key={version} className="flex flex-wrap items-center gap-2">
+                      <span className="mono min-w-0 flex-1 truncate text-xs">{version}</span>
+                      <span className="mono text-xs">
+                        {size.main === undefined ? '' : `${formatBytes(size.main)} main · `}
+                        {formatBytes(size.gzip)} gzip · {formatBytes(size.unpacked)} unpacked
+                      </span>
+                    </li>,
+                  ]
+                : [],
+            )}
           </ul>
         </Section>
       ) : null}
-
-      <MergeRequests detail={detail} />
 
       {detail.indexed.length ? (
         <Section title="Indexed versions">
@@ -514,40 +489,6 @@ function OverviewTab({ detail, inSheet }: { detail: DependencyDetail; inSheet: b
         </Section>
       ) : null}
     </div>
-  )
-}
-
-function MergeRequests({ detail }: { detail: DependencyDetail }) {
-  if (!detail.mergeRequests.length) return null
-  return (
-    <Section title="Update merge requests">
-      <ul className="flex flex-col gap-1 text-sm">
-        {detail.mergeRequests.map((mr) => {
-          const url = httpUrl(mr.url)
-          return (
-            <li key={`${mr.repo} ${mr.id}`} className="flex flex-wrap items-center gap-2">
-              <Tag tone={mr.status === 'broken' ? 'danger' : 'default'}>
-                {mergeRequestStatusLabel[mr.status]}
-              </Tag>
-              {url ? (
-                <a
-                  href={url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="min-w-0 flex-1 truncate hover:underline"
-                >
-                  {mr.title}
-                </a>
-              ) : (
-                <span className="min-w-0 flex-1 truncate">{mr.title}</span>
-              )}
-              <span className="mono text-[12.5px] text-muted">{mr.repo}</span>
-              {mr.next ? <span className="mono text-xs">→ {mr.next}</span> : null}
-            </li>
-          )
-        })}
-      </ul>
-    </Section>
   )
 }
 
@@ -614,7 +555,6 @@ function UpgradeTab({
           description="No version of this library is in use or indexed."
         />
       )}
-      <MergeRequests detail={detail} />
     </div>
   )
 }

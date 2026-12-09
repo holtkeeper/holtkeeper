@@ -195,9 +195,6 @@ const seed = async () => {
       ],
       ignored: [],
       expired: [],
-      fixes: [],
-      resolved: [],
-      changedFiles: [],
     },
   })
   await store.analyses.add({
@@ -217,51 +214,6 @@ const seed = async () => {
           verdict: 'allowed',
         },
       ],
-    },
-  })
-  await store.analyses.add({
-    repo: { forge: 'work', path: 'games/arcade' },
-    kind: 'renovate',
-    createdAt: at,
-    data: {
-      status: 'ok',
-      mode: 'merge-requests',
-      readOnly: false,
-      renovateVersion: '41.0.0',
-      startedAt: at,
-      durationMs: 1000,
-      dependencies: 2,
-      outdated: 1,
-      managers: [{ manager: 'npm', files: 1, dependencies: 2 }],
-      updates: [
-        {
-          dependency: 'widget-kit',
-          manager: 'npm',
-          file: 'package.json',
-          current: '1.4.0',
-          next: '3.2.0',
-          type: 'major',
-          vulnerability: false,
-          pending: false,
-          mergeRequest: 7,
-        },
-      ],
-      deprecated: [],
-      mergeRequests: [
-        {
-          id: 7,
-          url: 'https://gitlab.test/games/arcade/-/merge_requests/7',
-          title: 'Update widget-kit to v3',
-          branch: 'renovate/widget-kit-3.x',
-          state: 'open',
-          draft: false,
-          pipeline: 'failed',
-          types: ['major'],
-          updates: 1,
-        },
-      ],
-      problems: [],
-      output: '',
     },
   })
   await libraries.putLibrary({
@@ -373,14 +325,11 @@ describe('dependency table', () => {
     expect(row?.advisories).toEqual({ count: 1, severity: 'high' })
     expect(row?.licenses).toEqual(['MIT'])
     expect(row?.licenseVerdict).toBe('allowed')
-    expect(row?.renovate).toBe('broken')
     expect(table.totals).toEqual({
       libraries: 2,
       internal: 1,
       behindMajor: 2,
       withAdvisories: 1,
-      renovateOpen: 0,
-      renovateBroken: 1,
     })
     expect(table.repos.map((repo) => [repo.repo.path, repo.teams, repo.dependencies])).toEqual([
       ['games/arcade', ['games'], 2],
@@ -475,16 +424,6 @@ describe('dependency detail', () => {
         version: '1.4.0',
         licenses: ['MIT'],
         verdicts: [{ verdict: 'allowed', repos: ['work:games/arcade'] }],
-      },
-    ])
-    expect(detail.mergeRequests).toEqual([
-      {
-        repo: 'work:games/arcade',
-        id: 7,
-        url: 'https://gitlab.test/games/arcade/-/merge_requests/7',
-        title: 'Update widget-kit to v3',
-        status: 'broken',
-        next: '3.2.0',
       },
     ])
     expect(detail.docs).toEqual({

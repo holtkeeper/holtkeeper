@@ -156,10 +156,10 @@ describe('repository overview', () => {
   test('newest record per kind without reviews, head, audit, dependencies and stack', async () => {
     await store.analyses.add({
       repo: circle,
-      kind: 'coverage',
+      kind: 'branches',
       createdAt: '2026-11-01T00:00:00.000Z',
       sha: 'a'.repeat(40),
-      data: { tools: [], languages: [], summary: { lines: { covered: 1, total: 2 } }, files: [] },
+      data: { defaultBranch: 'main' },
     })
     await store.analyses.add({
       repo: circle,
@@ -182,7 +182,7 @@ describe('repository overview', () => {
     const overview = body as RepoOverview
     expect(overview.teams).toEqual(['shapes'])
     expect(overview.head).toEqual({ sha: 'c'.repeat(40), at })
-    expect(overview.analyses.map((a) => [a.kind, a.sha])).toEqual([['coverage', 'a'.repeat(40)]])
+    expect(overview.analyses.map((a) => [a.kind, a.sha])).toEqual([['branches', 'a'.repeat(40)]])
     expect(overview.dependencies).toBeUndefined()
     expect(overview.stack?.tools).toEqual([
       {
@@ -213,9 +213,6 @@ describe('repository overview', () => {
         findings: [],
         ignored: [],
         expired: [],
-        fixes: [],
-        resolved: [],
-        changedFiles: [],
       },
     })
     const admin = (await get('/api/repos/overview?repo=work:shapes/circle')).body as RepoOverview
@@ -264,9 +261,7 @@ describe('repository hub overview', () => {
       severities: { critical: 0, high: 1, medium: 2, low: 0, unknown: 0 },
       ignored: 1,
       expired: 0,
-      resolved: 0,
     })
-    await metricsRecord('coverage', { percent: 55, target: 60, files: 3, untested: 1 })
     await store.analyses.add({
       repo: { forge: 'work', path: 'shapes' },
       kind: 'stack',
@@ -281,10 +276,6 @@ describe('repository hub overview', () => {
       'licenses',
       'stack',
       'public-api',
-      'coverage',
-      'bundles',
-      'assets',
-      'ci',
       'branches',
     ])
     expect(admin.cells.security?.tone).toBe('bad')
@@ -302,13 +293,6 @@ describe('repository hub overview', () => {
       { tone: 'bad', share: 0.333 },
       { tone: 'warn', share: 0.667 },
     ])
-    expect(card('coverage')).toMatchObject({
-      section: 'quality',
-      tone: 'bad',
-      status: 'Below target',
-      value: '55.0%',
-      lines: ['target 60%', '1 file without tests'],
-    })
     expect(card('stack')).toMatchObject({ tone: 'bad', status: '1 ended', value: 'node 18' })
     expect(card('public-api')).toMatchObject({ tone: 'none', status: 'Not analysed', value: '—' })
     expect(admin.toolchain).toEqual([{ name: 'node', version: '18' }])
@@ -317,7 +301,7 @@ describe('repository hub overview', () => {
     expect(reader.cards.map((entry) => entry.key)).not.toContain('security')
     expect(reader.cells.security).toBeUndefined()
     expect(reader.cells.release).toBeUndefined()
-    expect(reader.cells.coverage?.tone).toBe('bad')
+    expect(reader.cells.jobs).toBeDefined()
     expect(reader.knowledge).toBeUndefined()
     expect(reader.release).toBeUndefined()
   })
@@ -328,7 +312,6 @@ describe('repository hub overview', () => {
       severities: { critical: 1, high: 0, medium: 0, low: 0, unknown: 1 },
       ignored: 1,
       expired: 0,
-      resolved: 0,
       advisories: [
         advisory('GHSA-1', 'some-lib'),
         advisory('MAL-2026-1', 'bad-widget', { severity: 'unknown' }),
@@ -385,124 +368,33 @@ describe('repository hub overview', () => {
     expect(await publicApi()).toMatchObject({ tone: 'none', status: 'No packages', value: '—' })
   })
 
-  test('the coverage card judges by the repository’s coverage target', async () => {
-    await metricsRecord('coverage', { percent: 55, target: 60, files: 3, untested: 0 })
-    await store.settings.put({
-      id: 'cov',
-      key: 'analyzers.coverage',
-      scope: { repos: ['work:shapes/circle'] },
-      value: { target: 50 },
-      secret: false,
-      updatedAt: at,
-    })
-    const coverage = (await overviewOf()).cards.find((card) => card.key === 'coverage')
-    expect(coverage).toMatchObject({ tone: 'ok', status: 'On target', lines: ['target 50%'] })
-  })
-
-  test('the coverage card reads no tests by design when tests are off', async () => {
-    await metricsRecord('coverage', { percent: 20, target: 60, files: 3, untested: 2 })
-    await store.settings.put({
-      id: 'tests',
-      key: 'repo.tests',
-      scope: { teams: ['shapes'] },
-      value: { expected: false, reason: 'Config only' },
-      secret: false,
-      updatedAt: at,
-    })
-    const coverage = (await overviewOf()).cards.find((card) => card.key === 'coverage')
-    expect(coverage).toEqual({
-      key: 'coverage',
-      section: 'quality',
-      tone: 'none',
-      status: 'No tests by design',
-      value: '—',
-      unit: 'lines',
-      lines: ['Config only'],
-    })
-  })
-
   test('cards of analyzers turned off read Off with the reason', async () => {
-    await metricsRecord('coverage', { percent: 20, target: 60, files: 3, untested: 2 })
     await store.settings.put({
       id: 'off',
       key: 'repo.analyzers',
       scope: { teams: ['shapes'] },
-      value: { off: ['coverage', 'depgraph'], reason: 'Values only' },
+      value: { off: ['licenses', 'depgraph'], reason: 'Values only' },
       secret: false,
       updatedAt: at,
     })
     const { cards, cells } = await overviewOf()
-    expect(cards.find((card) => card.key === 'coverage')).toEqual({
-      key: 'coverage',
-      section: 'quality',
+    expect(cards.find((card) => card.key === 'licenses')).toEqual({
+      key: 'licenses',
+      section: 'supply',
       tone: 'none',
       status: 'Off',
       value: '—',
-      unit: 'lines',
+      unit: 'violations',
       lines: ['Values only'],
     })
-    expect(cards.find((card) => card.key === 'libraries')?.status).not.toBe('Off')
-    expect(cells.coverage).toEqual({ value: 'Off', sub: 'Values only', tone: 'none' })
+    expect(cards.find((card) => card.key === 'libraries')?.status).toBe('Off')
+    expect(cells.licenses).toEqual({ value: 'Off', sub: 'Values only', tone: 'none' })
   })
 
-  test('the Libraries card drops update figures while renovate is off', async () => {
-    await metricsRecord('renovate', {
-      status: 'ok',
-      dependencies: 10,
-      outdated: 3,
-      major: 1,
-      security: 0,
-      minor: 1,
-      patch: 1,
-      open: 0,
-      broken: 0,
-      pending: 0,
-    })
-    expect((await librariesCard())?.lines).toContain(
-      '7 current · 2 minor or patch · 1 major behind',
-    )
-    await store.settings.put({
-      id: 'off',
-      key: 'repo.analyzers',
-      scope: { teams: ['shapes'] },
-      value: { off: ['renovate'] },
-      secret: false,
-      updatedAt: at,
-    })
-    const off = await librariesCard()
-    expect(off?.status).toBe('Not analysed')
-    expect(off?.segments).toBeUndefined()
-  })
-
-  test('the Bundles card reads not applicable and Libraries the pending first update check', async () => {
-    await store.kv?.set('freshness:summary', {
-      at,
-      entries: [
-        { analyzer: 'bundle', repo: 'work:shapes/circle', action: 'skip', applies: false },
-        { analyzer: 'renovate', repo: 'work:shapes/circle', action: 'run' },
-      ],
-    })
-    const { cards, cells } = await overviewOf()
-    expect(cells.bundles).toEqual({ value: 'n/a', sub: 'not applicable', tone: 'none' })
-    expect(cells.dependencies).toEqual({ value: 'Pending', sub: 'first run', tone: 'none' })
-    expect(cards.find((card) => card.key === 'bundles')).toEqual({
-      key: 'bundles',
-      section: 'quality',
-      tone: 'none',
-      status: 'Not applicable',
-      value: '—',
-      unit: 'gzip',
-      lines: ['No app build or published package to measure'],
-    })
-    expect(cards.find((card) => card.key === 'libraries')).toMatchObject({
-      status: 'Not analysed',
-      lines: ['Update check: first run pending'],
-    })
+  test('the Libraries card reads the dependency graph', async () => {
+    expect((await librariesCard())?.status).toBe('Not analysed')
     await store.analyses.add({ repo: circle, kind: 'depgraph', createdAt: at, data: {} })
-    expect((await overviewOf()).cards.find((card) => card.key === 'libraries')).toMatchObject({
-      tone: 'none',
-      status: 'Update check pending',
-    })
+    expect(await librariesCard()).toMatchObject({ tone: 'none', status: 'Inventoried' })
   })
 
   test('reviews of 30 days, this week’s work, knowledge, default branch and access', async () => {
@@ -529,7 +421,7 @@ describe('repository hub overview', () => {
 
     const job = (createdAt: string, runAfter = createdAt) =>
       store.jobs.enqueue({
-        analyzer: 'coverage',
+        analyzer: 'licenses',
         repo: circle,
         trigger: 'manual',
         maxAttempts: 1,
@@ -564,19 +456,6 @@ describe('repository hub overview', () => {
       })
     await usage(0.4, failing.id)
     await usage(1)
-    await store.tasks.put({
-      id: 't1',
-      groupId: 'g1',
-      kind: 'fix',
-      title: 'Fix widget',
-      prompt: 'Fix it.',
-      repo: 'work:shapes/circle',
-      requester: 'jane',
-      source: { type: 'api' },
-      status: 'proposed',
-      createdAt: at,
-      updatedAt: at,
-    })
 
     const rule = (id: string, scope: Scope) =>
       store.rules.put({
@@ -630,14 +509,13 @@ describe('repository hub overview', () => {
       down: 0,
       costUsd: 0.25,
     })
-    expect(overview.work).toEqual({ runs: 2, failed: 1, awaitingApproval: 1, costUsd: 0.4 })
+    expect(overview.work).toEqual({ runs: 2, failed: 1, costUsd: 0.4 })
     expect(overview.knowledge).toEqual({ rules: 2, learnings: 1, pending: 1 })
     expect(overview.defaultBranch).toBe('main')
     expect(overview.access).toEqual({
       readOnly: true,
       reason: 'Vendored widget kit',
       until: '2099-01-01T00:00:00.000Z',
-      writeTasks: false,
     })
     await store.settings.remove('ro')
     await store.settings.put({
@@ -662,7 +540,7 @@ describe('repository hub overview', () => {
       reason: 'Reviewed widget kit',
     })
     await store.settings.remove('group-freeze')
-    expect((await overviewOf()).access).toEqual({ readOnly: false, writeTasks: false })
+    expect((await overviewOf()).access).toEqual({ readOnly: false })
     expect(overview.release).toBeUndefined()
     expect(JSON.stringify(overview)).not.toContain('title')
   })
@@ -692,8 +570,6 @@ test('the release card comes from the stored Releases snapshot and needs release
       unreleasedCapped: false,
       tickets: [],
       pipelines: {},
-      blockers: [],
-      acceptanceRequired: false,
       reasons: [],
       leftOut: 0,
       tasks: 0,
@@ -704,7 +580,7 @@ test('the release card comes from the stored Releases snapshot and needs release
           {
             name: 'production',
             status: 'success',
-            confirm: false,
+
             attempts: [
               {
                 jobId: 1,
@@ -714,7 +590,7 @@ test('the release card comes from the stored Releases snapshot and needs release
               },
             ],
           },
-          { name: 'staging', status: 'failed', confirm: false, attempts: [] },
+          { name: 'staging', status: 'failed', attempts: [] },
         ],
       },
     },

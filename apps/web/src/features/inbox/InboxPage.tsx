@@ -1,16 +1,6 @@
 import type { InboxFeed, InboxItem, InboxKind } from '@holtkeeper/api'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import {
-  Check,
-  Clock,
-  Gauge,
-  Inbox,
-  Lightbulb,
-  Pencil,
-  Rocket,
-  X,
-  type LucideIcon,
-} from 'lucide-react'
+import { Check, Clock, Gauge, Inbox, Lightbulb, X, type LucideIcon } from 'lucide-react'
 import { type ReactNode, useEffect, useEffectEvent, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
@@ -64,14 +54,11 @@ import {
   Tr,
   notify,
 } from '../../ui/index.ts'
-import { WritesOffNotice, useWritesOff } from '../tasks/WritesOff.tsx'
 import { type Decide, useDecide } from './decide.ts'
-import { InboxSheetBody, sheetTabs } from './InboxSheetBody.tsx'
+import { InboxSheetBody } from './InboxSheetBody.tsx'
 
 const kindIcons: Record<InboxKind, LucideIcon> = {
-  task: Pencil,
   learning: Lightbulb,
-  release: Rocket,
   allowlist: Clock,
   budget: Gauge,
 }
@@ -109,7 +96,6 @@ function Row({
   decide,
   onSnooze,
   busy,
-  writesOff,
 }: {
   item: InboxItem
   feed: InboxFeed
@@ -122,8 +108,6 @@ function Row({
   decide: Decide
   onSnooze: () => void
   busy: boolean
-  /** Write tasks are off, so a task proposal cannot be approved. */
-  writesOff: boolean
 }) {
   const Icon = kindIcons[item.kind]
   const person = item.proposedBy ? personOf(feed.people, item.proposedBy) : undefined
@@ -175,7 +159,7 @@ function Row({
             <Button
               size="sm"
               variant="secondary"
-              isDisabled={busy || (item.kind === 'task' && writesOff)}
+              isDisabled={busy}
               onPress={() =>
                 decide(
                   item,
@@ -235,10 +219,8 @@ function InboxSheet({
   onSnooze: (days: number) => void
   onClose: () => void
 }) {
-  const tabs = sheetTabs[item.kind]
   const Icon = kindIcons[item.kind]
   const shortId = shortItemId(item.id)
-  const [tab, setTab] = useState(tabs[0]!.id)
   const formOwnsApproval = item.kind === 'allowlist'
   const quiet = [
     ...(canApprove(item) && !formOwnsApproval
@@ -274,9 +256,6 @@ function InboxSheet({
             ]),
         { label: 'Open where it lives', href: item.href },
       ]}
-      {...(tabs.length > 1 && {
-        tabs: { items: tabs, selected: tab, onSelect: setTab, 'aria-label': 'Details' },
-      })}
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -291,7 +270,7 @@ function InboxSheet({
             {item.scope}
           </span>
         </div>
-        <InboxSheetBody key={`${item.id}:${tab}`} item={item} tab={tab} decide={decide} />
+        <InboxSheetBody key={item.id} item={item} decide={decide} />
       </div>
     </SideSheet>
   )
@@ -353,7 +332,6 @@ export function InboxPage() {
       })
     : []
   const rows = sections.flatMap((section) => section.items)
-  const writesOff = useWritesOff()
   const ids = rows.map((item) => item.id)
   const all = feed ? [...feed.mine, ...feed.teams] : []
   const current = all.find((item) => item.id === search.item)
@@ -616,11 +594,6 @@ export function InboxPage() {
           ) : null}
         </div>
         {bulk ? <BulkErrors result={bulk} onDismiss={() => setBulk(undefined)} /> : null}
-        {writesOff && rows.some((row) => row.kind === 'task') ? (
-          <div className="px-3 pt-3">
-            <WritesOffNotice />
-          </div>
-        ) : null}
         {inbox.isPending ? (
           <div className="flex flex-col gap-1 p-3">
             {Array.from({ length: 6 }, (_, i) => (
@@ -638,7 +611,7 @@ export function InboxPage() {
             description={
               tab === 'snoozed'
                 ? 'Snoozed items come back on their own when the snooze ends.'
-                : 'Task proposals, pending learnings, releases and expiring allowlist entries show up here.'
+                : 'Pending learnings, expiring allowlist entries and budget warnings show up here.'
             }
           />
         ) : (
@@ -671,7 +644,6 @@ export function InboxPage() {
                         decide={decide}
                         onSnooze={() => snooze(item)}
                         busy={busy}
-                        writesOff={writesOff}
                         {...(errors[item.id] && { error: errors[item.id] })}
                       />
                     ))}
@@ -683,8 +655,8 @@ export function InboxPage() {
         )}
         <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3.5 py-2.5 text-xs text-muted">
           <span>
-            {kpis ? `${kpis.total} open` : ''} · decisions made here also show in Tasks, Learnings,
-            Releases and Security
+            {kpis ? `${kpis.total} open` : ''} · decisions made here also show in Learnings and
+            Security
           </span>
           <span className="flex-1" />
           <span className="flex items-center gap-1.5">

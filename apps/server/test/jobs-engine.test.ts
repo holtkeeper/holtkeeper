@@ -75,50 +75,6 @@ describe('server jobs', () => {
     expect(await scopedAnalyzerOptions(config, store, other)).toEqual({ depth: 2 })
   })
 
-  test('assets jobs get the assets.policy of their repository; the analyzers setting cannot set it', async () => {
-    const store = memoryStore()
-    const config = parseConfig(base)
-    const at = '2026-10-30T10:00:00.000Z'
-    await store.settings.put({
-      id: 'p1',
-      key: 'assets.policy',
-      scope: { teams: ['games'] },
-      value: { maxDimension: 4096 },
-      secret: false,
-      updatedAt: at,
-    })
-    await store.settings.put({
-      id: 'a1',
-      key: 'analyzers.assets',
-      scope: { all: true },
-      value: { optimizeTop: 5 },
-      secret: false,
-      updatedAt: at,
-    })
-    const job = await store.jobs.enqueue({
-      analyzer: 'assets',
-      repo: { forge: 'work', path: 'games/a' },
-      trigger: 'schedule',
-      createdAt: at,
-    })
-    const options = await scopedAnalyzerOptions(config, store, job)
-    expect(options).toMatchObject({ optimizeTop: 5, policy: { maxDimension: 4096 } })
-    const outside = await scopedAnalyzerOptions(config, store, {
-      ...job,
-      repo: { forge: 'work', path: 'tools/x' },
-    })
-    expect(outside).toMatchObject({ policy: { maxDimension: 2560, formats: { raster: 'webp' } } })
-
-    const assets: AnyAnalyzer = {
-      ...echo,
-      kind: 'assets',
-      options: z.object({ optimizeTop: z.number().optional(), policy: z.object({}).optional() }),
-    }
-    const [setting] = analyzerSettings([assets])
-    expect(setting?.schema.safeParse({ policy: {} }).success).toBeFalse()
-    expect(z.toJSONSchema(setting!.form!, { io: 'input' }).properties).not.toHaveProperty('policy')
-  })
-
   test('startJobs runs jobs', async () => {
     const store = memoryStore()
     const lines: string[] = []
@@ -169,14 +125,6 @@ describe('server jobs', () => {
     const at = now().toISOString()
     const allowlist = [{ id: 'GHSA-1', reason: 'not reachable' }]
     await store.settings.put({
-      id: 'f',
-      key: 'audit.fix',
-      scope: { all: true },
-      value: true,
-      secret: false,
-      updatedAt: at,
-    })
-    await store.settings.put({
       id: 'a',
       key: 'audit.allowlist',
       scope: { teams: ['games'] },
@@ -185,18 +133,10 @@ describe('server jobs', () => {
       updatedAt: at,
     })
     await store.settings.put({
-      id: 'u',
-      key: 'audit.upgrade',
-      scope: { all: true },
-      value: 'minor',
-      secret: false,
-      updatedAt: at,
-    })
-    await store.settings.put({
       id: 'o',
       key: 'analyzers.audit',
       scope: { all: true },
-      value: { fix: false, allowlist: [], upgrade: 'major', traits: { ssr: true } },
+      value: { allowlist: [], traits: { ssr: true } },
       secret: false,
       updatedAt: at,
     })
@@ -205,9 +145,6 @@ describe('server jobs', () => {
       findings: [],
       ignored: [],
       expired: [],
-      fixes: [],
-      resolved: [],
-      changedFiles: [],
     }
     let seen: unknown
     const audit: AnyAnalyzer = {
@@ -229,9 +166,7 @@ describe('server jobs', () => {
       actor: 'jane',
     })
     expect(await scopedAnalyzerOptions(config, store, job)).toEqual({
-      fix: true,
       allowlist,
-      upgrade: 'minor',
       traits: { ssr: true },
     })
 
@@ -240,7 +175,7 @@ describe('server jobs', () => {
       await Bun.sleep(10)
     await engine?.stop()
 
-    expect(seen).toMatchObject({ fix: true, upgrade: 'minor', traits: { ssr: true } })
+    expect(seen).toMatchObject({ allowlist, traits: { ssr: true } })
     const [record] = await store.analyses.list({ kind: 'audit' })
     expect(record).toMatchObject({ repo: { forge: 'work', path: 'games/a' }, data: report })
   })

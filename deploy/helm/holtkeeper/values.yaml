@@ -57,7 +57,8 @@ containerSecurityContext:
   capabilities:
     drop: [ALL]
 
-# HOME is /tmp, so package manager and Go caches of dependency installs land here.
+# HOME is /tmp, so the npm, pnpm, Yarn, Bun and Go module caches of dependency installs land here,
+# for every job a pod runs at once.
 tmpSizeLimit: 8Gi
 
 web:
@@ -103,10 +104,13 @@ worker:
   # On SIGTERM running jobs get this long before they are requeued; keep below the grace period.
   drainTimeout: 120s
   terminationGracePeriodSeconds: 150
+  # Jobs never build or test repositories; memory goes to the TypeScript checker of usages and
+  # api-surface and dependency installs of large monorepos, `concurrency` of them at once.
   resources:
     requests: { cpu: 500m, memory: 1Gi }
     limits: { memory: 4Gi }
   extraArgs: []
+  # /workspace: checkouts with their installed node_modules, and the mirror cache unless it is a pvc.
   workspace:
     sizeLimit: 20Gi
   # Bare git mirrors of analyzed repositories (/workspace/cache). `workspace`: inside the workspace
@@ -147,30 +151,6 @@ worker:
   #     - { name: big, replicas: 1, concurrency: 4, nodeSelector: { kubernetes.io/hostname: big },
   #         strategy: { rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } } }
   pools: []
-
-# Workers that alone run write tasks (`serve --pool write`): agents that change code, push a branch
-# and open a merge request. Off by default; write tasks also need the `tasks.write` setting turned
-# on in the panel. Needs `egressProxy.enabled`: the pods get HTTP(S)_PROXY for every connection
-# (forge API, git over HTTPS, LLM API, package registries) and, with `networkPolicy.enabled`, reach
-# only DNS, the proxy, `networkPolicy.extraEgress` (database, object store) and `extraEgress` below.
-# Fields not set here come from `worker` (image args, volumes, caches).
-writeWorker:
-  enabled: false
-  replicas: 1
-  concurrency: 1
-  drainTimeout: 120s
-  terminationGracePeriodSeconds: 150
-  resources:
-    requests: { cpu: 500m, memory: 1Gi }
-    limits: { cpu: '1', memory: 2Gi }
-  # Hosts the process reaches without the proxy (added to NO_PROXY); allow them in extraEgress too.
-  noProxy: []
-  # More egress rules for these pods only, e.g. git over SSH (port 22) to the forge.
-  extraEgress: []
-  extraArgs: []
-  nodeSelector: {}
-  tolerations: []
-  affinity: {}
 
 # A separate scheduler Deployment. Disabled: the web pods run the scheduler under the same leader
 # lease (only one of them acts at a time).

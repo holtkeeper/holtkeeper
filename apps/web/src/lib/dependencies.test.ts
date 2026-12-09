@@ -42,13 +42,12 @@ const row = (name: string, fields: Partial<DependencyRow> = {}): DependencyRow =
   reposBehind: 1,
   advisories: { count: 0 },
   licenses: [],
-  renovate: 'none',
   ...fields,
 })
 
 const rows = [
   row('widget-kit'),
-  row('shape-lib', { majorsBehind: 0, advisories: { count: 2 }, renovate: 'open' }),
+  row('shape-lib', { majorsBehind: 0, advisories: { count: 2 } }),
   row('example.com/gears', { ecosystem: 'Go', majorsBehind: 0 }),
   row('@acme/engine', { internal: true }),
 ]
@@ -60,12 +59,11 @@ describe('filterRows', () => {
     expect(names(filterRows(rows, { filter: 'internal' }))).toEqual(['@acme/engine'])
   })
 
-  test('by query, ecosystem and the behind, advisories and updates filters', () => {
+  test('by query, ecosystem and the behind and advisories filters', () => {
     expect(names(filterRows(rows, { query: 'KIT' }))).toEqual(['widget-kit'])
     expect(names(filterRows(rows, { ecosystem: 'Go' }))).toEqual(['example.com/gears'])
     expect(names(filterRows(rows, { filter: 'behind' }))).toEqual(['widget-kit'])
     expect(names(filterRows(rows, { filter: 'advisories' }))).toEqual(['shape-lib'])
-    expect(names(filterRows(rows, { filter: 'updates' }))).toEqual(['shape-lib'])
   })
 
   test('one repository keeps only its versions', () => {
@@ -189,7 +187,7 @@ describe('scopeLibraryRows', () => {
 describe('filterCounts', () => {
   test('segments ignore the segment, ecosystems ignore the ecosystem', () => {
     expect(filterCounts(rows, { ecosystem: 'npm', filter: 'advisories' })).toEqual({
-      segments: { all: 2, behind: 1, advisories: 1, updates: 1, internal: 1 },
+      segments: { all: 2, behind: 1, advisories: 1, internal: 1 },
       ecosystems: { npm: 1, Go: 0 },
     })
     expect(filterCounts(rows, { query: 'gears' }).segments.all).toBe(1)
@@ -203,27 +201,25 @@ describe('filterCounts', () => {
 test('libraryTotals counts the rows and the repositories using them', () => {
   expect(
     libraryTotals([
-      row('widget-kit', { renovate: 'broken' }),
-      row('shape-lib', { majorsBehind: 0, advisories: { count: 1 }, renovate: 'open' }),
+      row('widget-kit'),
+      row('shape-lib', { majorsBehind: 0, advisories: { count: 1 } }),
     ]),
   ).toEqual({
     libraries: 2,
     repos: 2,
     behindMajor: 1,
     withAdvisories: 1,
-    renovateOpen: 1,
-    renovateBroken: 1,
   })
 })
 
 describe('sortRows', () => {
   const list = [
-    row('shape-lib', { majorsBehind: 0, reposBehind: 0, renovate: 'broken' }),
+    row('shape-lib', { majorsBehind: 0, reposBehind: 0 }),
     row('widget-kit', { latest: undefined }),
     row('fooUtil', { majorsBehind: 2, reposBehind: 1 }),
   ]
 
-  test('by name, behind and update state; unknown latest last', () => {
+  test('by name and behind; unknown latest last', () => {
     expect(names(sortRows(list, { key: 'name', direction: 'asc' }))).toEqual([
       'fooUtil',
       'shape-lib',
@@ -234,7 +230,6 @@ describe('sortRows', () => {
       'shape-lib',
       'widget-kit',
     ])
-    expect(names(sortRows(list, { key: 'updates', direction: 'desc' }))[0]).toBe('shape-lib')
     expect(sortRows(list, null)).toEqual(list)
   })
 
@@ -259,16 +254,14 @@ describe('toCsv', () => {
         licenses: ['MIT', 'Apache-2.0'],
         advisories: { count: 1, severity: 'high' },
       }),
-      row('=cmd', { latest: undefined, renovate: 'open', name: 'say "hi", =cmd' }),
+      row('=cmd', { latest: undefined, name: 'say "hi", =cmd' }),
     ])
     const lines = csv.split('\r\n')
     expect(lines[0]).toBe(
-      'Library,Ecosystem,Internal,Versions in use,Repositories,Latest,Majors behind,Repositories behind,Advisories,Worst severity,Update MRs,Licenses',
+      'Library,Ecosystem,Internal,Versions in use,Repositories,Latest,Majors behind,Repositories behind,Advisories,Worst severity,Licenses',
     )
-    expect(lines[1]).toBe(
-      'widget-kit,npm,no,1.0.0 x1; 2.0.0 x1,2,2.0.0,1,1,1,high,,MIT; Apache-2.0',
-    )
-    expect(lines[2]).toBe('"say ""hi"", =cmd",npm,no,1.0.0 x1; 2.0.0 x1,2,,,,0,,open,')
+    expect(lines[1]).toBe('widget-kit,npm,no,1.0.0 x1; 2.0.0 x1,2,2.0.0,1,1,1,high,MIT; Apache-2.0')
+    expect(lines[2]).toBe('"say ""hi"", =cmd",npm,no,1.0.0 x1; 2.0.0 x1,2,,,,0,,')
     expect(
       toCsv([row('=SUM(A1)')])
         .split('\r\n')[1]

@@ -7,7 +7,7 @@ sidebar:
 
 import { Button, Screen, Scroll, Strip, Tag, Toolbar } from '@ui'
 
-Everything Holtkeeper does to a repository is an **analyzer**: reviewing a merge request, scanning advisories, measuring bundles, reading the stack, indexing the public API. An analyzer never runs on its own. Something queues a **run** of it (a webhook, the freshness sweep, a schedule, a command in a merge request, a button in the panel) and a worker picks the run up, checks out the repository if needed, and stores the result as an analysis record.
+Everything Holtkeeper does to a repository is an **analyzer**: reviewing a merge request, scanning advisories, reading the stack, indexing the public API. An analyzer never runs on its own. Something queues a **run** of it (a webhook, the freshness sweep, a schedule, a command in a merge request, a button in the panel) and a worker picks the run up, checks out the repository if needed, and stores the result as an analysis record.
 
 ```mermaid
 flowchart LR
@@ -23,11 +23,11 @@ flowchart LR
 
 ## Analyzers
 
-Each analyzer has a kind (`review`, `audit`, `licenses`, `bundle`, `coverage`, `stack`, `api-surface`, ...), options and a scope: most work on one repository, a few on a whole team. Options are ordinary scoped settings named `analyzers.<kind>`, so a team can set its own bundle budgets or review strictness while the rest of the fleet keeps the defaults. You find them on the page that owns the analyzer (its <Button ghost>Configure</Button> button) and all together in **Settings › Analyzers**.
+Each analyzer has a kind (`review`, `audit`, `licenses`, `stack`, `api-surface`, ...), options and a scope: most work on one repository, a few on a whole team. Options are ordinary scoped settings named `analyzers.<kind>`, so a team can set its own asset budgets or review strictness while the rest of the fleet keeps the defaults. You find them on the page that owns the analyzer (its <Button ghost>Configure</Button> button) and all together in **Settings › Analyzers**.
 
-Some analyzers only read: they produce data and reports. Others write: the review posts comments, propagation and upgrades open merge requests. Writing analyzers respect [freezes and review switches](/start/concepts/policies/).
+Some analyzers only read: they produce data and reports. Others write: the review posts comments on merge requests. Writing analyzers respect [freezes and review switches](/start/concepts/policies/).
 
-An analyzer only runs where it applies. The browserslist refresh, for example, runs only in repositories whose lockfile resolves `caniuse-lite`, so an analyzer added to every repository still skips repositories with nothing to do.
+An analyzer only runs where it applies. Translations, for example, run only in repositories with translation files, so an analyzer added to every repository still skips repositories with nothing to do.
 
 ## What queues a run
 
@@ -66,8 +66,8 @@ A run is one analyzer on one repository (or team) at one ref. The queue runs at 
 | Status                         | Analyzer                         | Repository · ref                | Trigger        | Duration | Cost  |
 | ------------------------------ | -------------------------------- | ------------------------------- | -------------- | -------- | ----- |
 | <Tag tone="info">Running</Tag> | review · `!42`                   | `acme/checkout-web` · `a1b2c3d` | merge request  | 1 min    | $0.18 |
-| <Tag tone="ok">Done</Tag>      | bundle                           | `acme/admin-ui` · `main`        | freshness      | 3 min    | —     |
-| <Tag tone="bad">Failed</Tag>   | coverage · test command exited 1 | `acme/widget-kit` · `main`      | new repository | 4 min    | —     |
+| <Tag tone="ok">Done</Tag>      | branches                         | `acme/admin-ui` · `main`        | freshness      | 3 min    | —     |
+| <Tag tone="bad">Failed</Tag>   | usages · install exited 1        | `acme/widget-kit` · `main`      | new repository | 4 min    | —     |
 | <Tag tone="warn">Blocked</Tag> | guide · Stopped by the AI budget | `acme/docs-site` · `main`       | freshness      | —        | —     |
 
   </Scroll>
@@ -77,10 +77,10 @@ A run opens with its steps, log and, for AI runs, every model call. A failure th
 
 ## Analysis records
 
-A finished run stores a record: the analyzer's own data plus a report in one shared format, so every analysis opens in the same viewer and any two runs compare (by default against the previous release). Fleet pages such as Quality › Bundles or Supply chain › Libraries read only these stored records; opening a page never starts a run.
+A finished run stores a record: the analyzer's own data plus a report in one shared format, so every analysis opens in the same viewer and any two runs compare (by default against the previous release). Fleet pages such as Quality › Assets or Supply chain › Libraries read only these stored records; opening a page never starts a run.
 
 ## Related
 
 - [Runs](/guide/ops/runs/) and [Automation](/guide/ops/automation/) — the screens in detail.
 - [Settings › Analyzers](/guide/settings/analyzers/) — options, health and overrides per analyzer.
-- [Tasks and the Inbox](/start/concepts/tasks-and-inbox/) — work that changes code.
+- [The Inbox](/start/concepts/inbox/) — decisions that wait for people.

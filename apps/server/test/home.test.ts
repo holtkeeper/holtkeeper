@@ -81,14 +81,10 @@ const card = (path: string, patch: Partial<ReleaseCard>): ReleaseCard => ({
   unreleasedCapped: false,
   tickets: [],
   pipelines: {},
-  blockers: [],
-  acceptanceRequired: false,
   reasons: [],
   leftOut: 0,
   tasks: 0,
   environments: [],
-  needsAction: false,
-  can: { accept: false, run: false },
   ...patch,
 })
 
@@ -370,96 +366,56 @@ describe('Needs attention rules', () => {
     })
   })
 
-  test('releases that need a person become items; states with no decision do not', () => {
+  test('failed reads and failed deploys become items; other release states do not', () => {
     const items = releaseItems(
       sources({
         releases: [
-          card('shapes/circle', {
-            stage: 'awaiting-version',
-            needsAction: true,
-            unreleased: 2,
-            next: '1.3.0',
-            acceptanceRequired: true,
-            waitingSince: hoursAgo(5),
-          }),
+          card('shapes/circle', { stage: 'awaiting-version', unreleased: 2, next: '1.3.0' }),
           card('shapes/square', {
             stage: 'released',
-            needsAction: true,
             deploy: {
               tag: 'v1.2.0',
-              environments: [{ name: 'prod', status: 'failed', attempts: [], confirm: false }],
+              environments: [
+                {
+                  name: 'prod',
+                  status: 'failed',
+                  attempts: [
+                    {
+                      jobId: 7,
+                      status: 'failed',
+                      webUrl: 'https://forge.test/j/7',
+                      finishedAt: hoursAgo(2),
+                    },
+                  ],
+                },
+              ],
             },
           }),
-          card('shapes/oval', {
-            stage: 'awaiting-version',
-            needsAction: true,
-            unreleased: 2,
-            next: '2.0.0',
-            blockers: ['The target pipeline failed'],
-          }),
+          card('shapes/oval', { stage: 'candidate', error: 'forge timed out' }),
           card('colors/red', { stage: 'idle' }),
-          card('colors/blue', { stage: 'candidate', needsAction: true, ahead: 3 }),
-          card('colors/green', {
-            stage: 'awaiting-version',
-            needsAction: true,
-            unreleased: 4,
-            next: '1.1.0',
-          }),
-          card('colors/teal', {
-            stage: 'awaiting-version',
-            needsAction: true,
-            unreleased: 4,
-            next: '1.7.0',
-            acceptanceRequired: true,
-            acceptance: { sha: 'abc', by: 'u1', at: hoursAgo(1), via: 'manual' },
-          }),
-          card('colors/plum', {
-            stage: 'proposed',
-            needsAction: true,
-            acceptanceRequired: true,
-            request: { id: 8, title: 'Release', webUrl: 'https://forge.test/mr/8', draft: false },
-          }),
+          card('colors/blue', { stage: 'proposed', ahead: 3 }),
         ],
       }),
     )
-    expect(items.map((item) => [item.title, item.severity, item.href])).toEqual([
+    expect(items.map((item) => [item.title, item.severity, item.href, item.at])).toEqual([
       [
-        'Changes wait for acceptance before version 1.3.0',
-        'medium',
-        '/releases/timeline?repo=work%3Ashapes%2Fcircle',
+        'Deploy of v1.2.0 to prod failed',
+        'high',
+        '/releases/timeline?repo=work%3Ashapes%2Fsquare',
+        hoursAgo(2),
       ],
-      ['Deploy of v1.2.0 to prod failed', 'high', '/releases/timeline?repo=work%3Ashapes%2Fsquare'],
       [
-        'Creating version 2.0.0 is blocked: The target pipeline failed',
+        'Reading the release state failed',
         'medium',
         '/releases/timeline?repo=work%3Ashapes%2Foval',
+        now.toISOString(),
       ],
     ])
     expect(items[0]?.action).toEqual({
       type: 'open',
       label: 'Open release',
-      href: '/releases/timeline?repo=work%3Ashapes%2Fcircle',
+      href: '/releases/timeline?repo=work%3Ashapes%2Fsquare',
     })
-  })
-
-  test('a release the caller may decide opens its Inbox item for review', () => {
-    const [item] = releaseItems(
-      sources({
-        releases: [
-          card('shapes/circle', {
-            stage: 'awaiting-version',
-            needsAction: true,
-            unreleased: 2,
-            acceptanceRequired: true,
-            head: 'abc123',
-            can: { accept: true, run: true },
-          }),
-        ],
-      }),
-    )
-    const href = '/inbox?item=release%3Awork%3Ashapes%2Fcircle&kind=release'
-    expect(item?.href).toBe(href)
-    expect(item?.action).toEqual({ type: 'review', label: 'Review', href })
   })
 
   test('learnings open the oldest proposal of the repository in the Inbox', () => {
@@ -581,8 +537,8 @@ describe('summarizeChanges', () => {
   test('one sentence per successful high-signal event, newest first, with a link', () => {
     const changes = summarizeChanges(
       [
-        event('release.versioned', hoursAgo(1), 'work:shapes/circle', 'u2', { version: '1.4.0' }),
-        event('release.versioned', hoursAgo(5), 'work:shapes/circle', 'u1'),
+        event('repo.discover', hoursAgo(1), 'work:shapes/circle', 'u2'),
+        event('repo.discover', hoursAgo(5), undefined, 'u1'),
         event('setting.update', hoursAgo(2)),
         event('user.preferences', hoursAgo(1)),
         event('user.login', hoursAgo(1)),
@@ -593,10 +549,10 @@ describe('summarizeChanges', () => {
     )
     expect(changes).toEqual([
       {
-        id: `release.versioned-${hoursAgo(1)}`,
-        kind: 'release',
-        text: 'Cut version 1.4.0 of shapes/circle',
-        href: '/releases/timeline?repo=work%3Ashapes%2Fcircle',
+        id: `repo.discover-${hoursAgo(1)}`,
+        kind: 'repo',
+        text: 'Found the new repository shapes/circle',
+        href: '/repos/work/shapes/circle',
         at: hoursAgo(1),
         actor: 'u2',
         repo: { repo: 'work:shapes/circle', teams: ['shapes'] },
@@ -610,37 +566,21 @@ describe('summarizeChanges', () => {
         actor: 'u1',
       },
       {
-        id: `release.versioned-${hoursAgo(5)}`,
-        kind: 'release',
-        text: 'Cut a version of shapes/circle',
-        href: '/releases/timeline?repo=work%3Ashapes%2Fcircle',
+        id: `repo.discover-${hoursAgo(5)}`,
+        kind: 'repo',
+        text: 'Found a new repository',
+        href: '/repos',
         at: hoursAgo(5),
         actor: 'u1',
-        repo: { repo: 'work:shapes/circle', teams: ['shapes'] },
       },
     ])
   })
 
-  test('release steps run from the panel are changes', () => {
-    const changes = summarizeChanges(
-      [
-        event('release.accepted', hoursAgo(1), 'work:shapes/circle', 'u1'),
-        event('release.proposed', hoursAgo(2), 'work:shapes/circle', 'u1'),
-        event('release.versioned', hoursAgo(3), 'work:shapes/circle', 'u1', { version: '2.0.0' }),
-      ],
-      teamsOf,
-    )
-    expect(changes.map((change) => change.text)).toEqual([
-      'Accepted the release of shapes/circle',
-      'Proposed a release of shapes/circle',
-      'Cut version 2.0.0 of shapes/circle',
-    ])
-  })
-
-  test('release dismissals and allowlist renewals are changes', () => {
+  test('allowlist renewals are changes and release events are not', () => {
     const changes = summarizeChanges(
       [
         event('release.dismiss', hoursAgo(2), 'work:colors/red', 'u1', { sha: 'abc123' }),
+        event('release.versioned', hoursAgo(2), 'work:colors/red', 'u1', { version: '1.0.0' }),
         event('allowlist.renew', hoursAgo(3), undefined, 'u1', {
           key: 'audit.allowlist',
           advisory: 'GHSA-1234',
@@ -649,11 +589,6 @@ describe('summarizeChanges', () => {
       teamsOf,
     )
     expect(changes.map((change) => [change.kind, change.text, change.href])).toEqual([
-      [
-        'release',
-        'Dismissed the waiting release of colors/red',
-        '/releases/timeline?repo=work%3Acolors%2Fred',
-      ],
       ['settings', 'Renewed the allowlist entry for GHSA-1234', '/supply/security'],
     ])
   })
@@ -680,36 +615,18 @@ describe('summarizeChanges', () => {
     ])
   })
 
-  test('a rejected agent task is a change; other task events are not', () => {
-    const changes = summarizeChanges(
-      [
-        {
-          ...event('task.reject', hoursAgo(1), 'work:shapes/circle'),
-          target: { type: 'task-group', id: 'g1a2b3c4', repo: 'work:shapes/circle' },
-        },
-        event('task.cancel', hoursAgo(2), 'work:shapes/circle'),
-        event('task.approve', hoursAgo(3), 'work:shapes/circle'),
-      ],
-      teamsOf,
-    )
-    expect(changes.map((change) => [change.kind, change.text, change.href])).toEqual([
-      ['task', 'Rejected a proposed agent task', '/ops/tasks?group=g1a2b3c4'],
-    ])
-  })
-
   test('sentences take only whitelisted short tokens from details', () => {
-    const [deploy, deleted] = summarizeChanges(
+    const [updated, deleted] = summarizeChanges(
       [
-        event('release.deploy-started', hoursAgo(1), 'work:shapes/circle', 'u1', {
-          tag: 'v1.2.0',
-          environment: 'prod',
+        event('setting.update', hoursAgo(1), undefined, 'u1', {
+          key: 'releases',
           detail: 'free text from a person',
         }),
         event('setting.delete', hoursAgo(2), undefined, 'u1', { key: 'Robert"); drop' }),
       ],
       teamsOf,
     )
-    expect(deploy?.text).toBe('Started deploying v1.2.0 of shapes/circle to prod')
+    expect(updated?.text).toBe('Changed the setting releases')
     expect(deleted?.text).toBe('Removed a setting')
   })
 
@@ -849,18 +766,17 @@ describe('GET /api/home', () => {
       at: hoursAgo(1),
       actor: { id: 'header:jane', name: 'jane', provider: 'header' },
       via: 'ui',
-      action: 'release.dismiss',
-      target: { type: 'release', repo: 'work:shapes/circle' },
+      action: 'repo.discover',
+      target: { type: 'repo', repo: 'work:shapes/circle' },
       outcome: 'ok',
-      details: { sha: 'abc123' },
     })
     const home = await read({}, app(noAuth()))
     expect(home.changes).toMatchObject([
       {
-        kind: 'release',
-        text: 'Dismissed the waiting release of shapes/circle',
+        kind: 'repo',
+        text: 'Found the new repository shapes/circle',
         actor: 'header:jane',
-        href: '/releases/timeline?repo=work%3Ashapes%2Fcircle',
+        href: '/repos/work/shapes/circle',
       },
     ])
   })
@@ -886,9 +802,6 @@ describe('GET /api/home', () => {
         ],
         ignored: [],
         expired: [],
-        fixes: [],
-        resolved: [],
-        changedFiles: [],
       },
     })
     const home = await read(asShapes)
@@ -911,9 +824,6 @@ describe('GET /api/home', () => {
       findings: [finding],
       ignored: [],
       expired: [],
-      fixes: [],
-      resolved: [],
-      changedFiles: [],
     }
     await store.analyses.add({
       repo: { forge: 'work', path: 'shapes/circle' },

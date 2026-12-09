@@ -27,14 +27,6 @@ void exhaustive
  */
 export const analysisPages = [
   {
-    to: '/quality/bundles',
-    workspace: 'quality',
-    section: 'bundles',
-    kind: 'bundle',
-    title: 'Bundles',
-    trend: [/gzip/i, /size/i],
-  },
-  {
     to: '/supply/libraries',
     workspace: 'supply',
     section: 'libraries',
@@ -43,28 +35,12 @@ export const analysisPages = [
     trend: [/cycle/i, /duplicate/i],
   },
   {
-    to: '/quality/coverage',
-    workspace: 'quality',
-    section: 'coverage',
-    kind: 'coverage',
-    title: 'Coverage',
-    trend: [/line coverage/i, /without tests/i],
-  },
-  {
     to: '/quality/branches',
     workspace: 'quality',
     section: 'branches',
     kind: 'branches',
     title: 'Branches',
     trend: [/clean up/i, /stale/i],
-  },
-  {
-    to: '/quality/ci',
-    workspace: 'quality',
-    section: 'ci',
-    kind: 'ci-jobs',
-    title: 'CI',
-    trend: [/pipeline time/i, /success rate/i],
   },
   {
     to: '/supply/licenses',
@@ -81,14 +57,6 @@ export const analysisPages = [
     kind: 'api-surface',
     title: 'Public API',
     trend: [/documented/i, /exports/i],
-  },
-  {
-    to: '/quality/assets',
-    workspace: 'quality',
-    section: 'assets',
-    kind: 'assets',
-    title: 'Assets',
-    trend: [/sav/i, /size/i],
   },
   {
     to: '/quality/reviews',

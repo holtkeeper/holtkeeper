@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 
 import { builtinAnalyzers } from '@holtkeeper/analyzers'
 import type { ResolvedSettings, SettingList } from '@holtkeeper/api'
-import { assetsPolicySetting } from '@holtkeeper/assets'
 import type { AuthProvider } from '@holtkeeper/auth'
 import { headerAuth } from '@holtkeeper/auth-header'
 import { noAuth } from '@holtkeeper/auth-none'
@@ -11,7 +10,7 @@ import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { limitsCredentialsSetting } from '@holtkeeper/limits'
 import { mergeRequestPoliciesSetting } from '@holtkeeper/mr-policies'
-import { releaseNotifyDefinition, releaseSettingsDefinition } from '@holtkeeper/release'
+import { releaseSettingsDefinition } from '@holtkeeper/release'
 import { type SettingDefinition, builtinSettings, defineSetting } from '@holtkeeper/settings'
 import type { SettingEntry, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
@@ -32,9 +31,7 @@ const registered: SettingDefinition[] = [
   pollingSetting,
   trackersSetting,
   releaseSettingsDefinition,
-  releaseNotifyDefinition,
   commitConventionsSetting,
-  assetsPolicySetting,
   librariesSetting,
   freshnessSetting,
   freshnessSweepSetting,
@@ -126,7 +123,7 @@ describe('GET /api/settings/resolve', () => {
     expect(body.repo).toEqual({ forge: 'work', path: 'shapes/circle' })
     const keys = body.rows.map((row) => row.key)
     expect(new Set(keys).size).toBe(keys.length)
-    for (const hidden of ['acme.unknown', 'llm.model', 'llm.models', 'releases.notify'])
+    for (const hidden of ['acme.unknown', 'llm.model', 'llm.models'])
       expect(keys).not.toContain(hidden)
     expect(keys.filter((key) => key.startsWith('analyzers.audit'))).toEqual(['analyzers.audit'])
 
@@ -141,12 +138,12 @@ describe('GET /api/settings/resolve', () => {
       overrides: 2,
     })
 
-    const fix = body.rows.find((row) => row.key === 'audit.fix')
-    expect(fix).toEqual({
-      key: 'audit.fix',
+    const delay = body.rows.find((row) => row.key === 'learnings.approvalDelayDays')
+    expect(delay).toEqual({
+      key: 'learnings.approvalDelayDays',
       label: expect.any(String),
       section: expect.any(String),
-      value: false,
+      value: 3,
       source: { layer: 'default' },
       overrides: 0,
     })
@@ -181,32 +178,29 @@ describe('GET /api/settings/resolve', () => {
 
   test('flags stored keys a setting no longer reads and says where moved ones went', async () => {
     await put(
-      'assets',
-      'analyzers.assets',
-      { all: true },
-      { optimizeTop: 5, ignore: ['vendor/**'] },
+      'audit',
+      'analyzers.audit',
+      { repos: ['shapes/circle'] },
+      { fix: true, extra: 1, allowlist: [] },
     )
-    await put('audit', 'analyzers.audit', { repos: ['shapes/circle'] }, { fix: true, extra: 1 })
     await put('widget', 'acme.widget', { all: true }, { size: 1 })
     const app = setup()
 
     const list = (await (await app.request('/api/settings')).json()) as SettingList
     const byId = new Map(list.settings.map((entry) => [entry.id, entry]))
-    expect(byId.get('assets')?.unknownKeys).toEqual([
-      { key: 'ignore', movedTo: 'assets.policy › ignore' },
-    ])
     expect(byId.get('audit')?.unknownKeys).toEqual([
-      { key: 'fix', movedTo: 'audit.fix' },
+      { key: 'fix' },
       { key: 'extra' },
+      { key: 'allowlist', movedTo: 'audit.allowlist' },
     ])
     expect(byId.get('widget')).not.toHaveProperty('unknownKeys')
 
     const body = (await (await resolve(app)).json()) as ResolvedSettings
     expect(body.rows.find((row) => row.key === 'analyzers.audit')?.entry?.unknownKeys).toEqual([
-      { key: 'fix', movedTo: 'audit.fix' },
+      { key: 'fix' },
       { key: 'extra' },
+      { key: 'allowlist', movedTo: 'audit.allowlist' },
     ])
-    expect(body.settings['analyzers.assets']?.unknownKeys).toHaveLength(1)
   })
 
   test('global settings count only entries for everything', async () => {
@@ -230,7 +224,7 @@ describe('GET /api/settings/resolve', () => {
       },
     )
     await put('repo', 'acme.widget', { repos: ['shapes/circle'] }, { size: 5 })
-    await put('other', 'audit.fix', { teams: ['tools'] }, true)
+    await put('other', 'learnings.approvalDelayDays', { teams: ['tools'] }, 7)
     const response = await setup().request('/api/settings/resolve?team=shapes')
     expect(response.status).toBe(200)
     const body = (await response.json()) as ResolvedSettings
@@ -246,7 +240,9 @@ describe('GET /api/settings/resolve', () => {
       },
       replaces: { layer: 'org', value: { size: 1 } },
     })
-    expect(body.rows.find((row) => row.key === 'audit.fix')?.source.layer).toBe('default')
+    expect(body.rows.find((row) => row.key === 'learnings.approvalDelayDays')?.source.layer).toBe(
+      'default',
+    )
     const missing = await setup().request('/api/settings/resolve?team=nope')
     expect(missing.status).toBe(404)
     expect(await missing.text()).toContain('team nope is not configured')
@@ -265,7 +261,7 @@ describe('GET /api/settings/resolve', () => {
     })
     await put('all', 'acme.widget', { all: true }, { size: 1 })
     await put('owner', 'acme.widget', { teams: ['round'] }, { size: 2 })
-    await put('parent-only', 'audit.fix', { teams: ['shapes'] }, true)
+    await put('parent-only', 'learnings.approvalDelayDays', { teams: ['shapes'] }, 7)
     const focus = async () =>
       (await (
         await resolve(setup(noAuth(), overlapping), 'work:shapes/round/disc')
@@ -276,8 +272,8 @@ describe('GET /api/settings/resolve', () => {
       value: { size: 2 },
       source: { layer: 'team', teams: ['round'] },
     })
-    expect(owned.rows.find((row) => row.key === 'audit.fix')).toMatchObject({
-      value: true,
+    expect(owned.rows.find((row) => row.key === 'learnings.approvalDelayDays')).toMatchObject({
+      value: 7,
       source: { layer: 'team', teams: ['shapes'] },
     })
 

@@ -20,8 +20,8 @@ const slides = [
   { label: 'Panel', caption: 'Home: what needs you across the whole fleet, at a glance.' },
   { label: 'Review', caption: 'AI review: findings on the line, with a suggestion you apply in one click.' },
   { label: 'Slack', caption: 'Slack: every new version announced with what it breaks and where.' },
-  { label: 'Inbox', caption: 'Inbox: approve a dependency wave across nine repositories at once.' },
-  { label: 'Security', caption: 'Security: advisories across the fleet, fixed by the agent in waves.' },
+  { label: 'Inbox', caption: 'Inbox: approve a learned rule before every agent relies on it.' },
+  { label: 'Security', caption: 'Security: advisories across the fleet, with every affected repository.' },
   { label: 'Libraries', caption: 'Libraries: who uses what at which version, and what an upgrade breaks.' },
   { label: 'Releases', caption: 'Releases: the next version with its changelog and gates, ready to ship.' },
   { label: 'Agents', caption: 'Agents: your coding agent reads the fleet over MCP before it edits.' },
@@ -76,10 +76,10 @@ const rail: RailIconName[] = ['home', 'repos', 'chat', 'supply', 'quality', 'rel
           <Ticks healthy={52} warnings={8} failing={3} none={1} />
         </div>
         <div class="l-list">
-          <div><Tag tone="bad">Critical</Tag><span class="l-grow">Advisory in <code>some-lib 2.4.1</code> — fix wave ready</span><span class="hk-mono hk-mut">acme/checkout-web</span></div>
-          <div><Tag tone="warn">Approve</Tag><span class="l-grow">Upgrade <code>widget-kit</code> 4 → 5 across 9 repos</span><span class="hk-mono hk-mut">wave #212</span></div>
+          <div><Tag tone="bad">Critical</Tag><span class="l-grow">Advisory in <code>some-lib 2.4.1</code> — 7 repositories affected</span><span class="hk-mono hk-mut">acme/checkout-web</span></div>
+          <div><Tag tone="warn">Approve</Tag><span class="l-grow">Learned rule: render widgets through <code>ShapeBase</code></span><span class="hk-mono hk-mut">learn:4c81e0</span></div>
           <div><Tag tone="info">Agent</Tag><span class="l-grow">Review answered 3 threads, 1 suggestion left</span><span class="hk-mono hk-mut">!1824</span></div>
-          <div><Tag>Budget</Tag><span class="l-grow">Bundle over budget by 6.2 kB gzip</span><span class="hk-mono hk-mut">acme/admin-ui</span></div>
+          <div><Tag>Budget</Tag><span class="l-grow">Asset over budget by 6.2 kB</span><span class="hk-mono hk-mut">acme/admin-ui</span></div>
           <div><Tag tone="ok">Released</Tag><span class="l-grow"><code>@acme/widget-kit</code> 5.0.0 announced in #releases</span><span class="hk-mono hk-mut">14:20</span></div>
         </div>
       </div>
@@ -128,29 +128,27 @@ const rail: RailIconName[] = ['home', 'repos', 'chat', 'supply', 'quality', 'rel
     </div>
 
     <div class="l-slide l-frame" id="tour-slide-3" role="tabpanel" aria-labelledby="tour-tab-3" hidden>
-      <Toolbar title="Inbox" crumbs={['Home']}><span class="hk-mono hk-mut">WAVE-212 · 2 of 7</span></Toolbar>
+      <Toolbar title="Inbox" crumbs={['Home']}><span class="hk-mono hk-mut">learn:4c81e0 · 2 of 7</span></Toolbar>
       <div class="l-stack">
-        <div class="l-row-sm"><Tag tone="warn">Needs approval</Tag><Tag>Dependency wave</Tag><span class="hk-sp"></span><span class="hk-mut">opened by the agent · 12 min ago</span></div>
-        <b class="l-h">Upgrade <code>@acme/widget-kit</code> 4.8 → 5.0 in 9 repositories</b>
-        <p class="hk-mut">The agent replaced <code>WidgetTheme</code> with CSS variables where it was used. CI passed in 8 of 9; one needs a person.</p>
+        <div class="l-row-sm"><Tag tone="warn">Pending</Tag><Tag>Learning</Tag><span class="hk-sp"></span><span class="hk-mut">from review replies · 12 min ago</span></div>
+        <b class="l-h">Render widgets through <code>ShapeBase</code></b>
+        <p class="hk-mut">Three merged merge requests moved widgets off hand-rolled drawing after a review thread. Once approved, reviews, Chat and coding agents follow it.</p>
         <div class="l-list l-boxed">
-          <div><span class="l-grow hk-mono">acme/checkout-web</span><span class="hk-mono hk-mut">!2210</span><Tag tone="ok">CI passed</Tag></div>
-          <div><span class="l-grow hk-mono">acme/admin-ui</span><span class="hk-mono hk-mut">!981</span><Tag tone="ok">CI passed</Tag></div>
-          <div><span class="l-grow hk-mono">acme/storefront</span><span class="hk-mono hk-mut">!3302</span><Tag tone="ok">CI passed</Tag></div>
-          <div><span class="l-grow hk-mono">acme/partner-portal</span><span class="hk-mono hk-mut">!417</span><Tag tone="bad">CI failed</Tag></div>
-          <div><span class="l-grow hk-mono hk-mut">+ 5 more</span><Tag tone="ok">CI passed</Tag></div>
+          <div><span class="l-grow hk-mono">acme/checkout-web</span><span class="hk-mono hk-mut">!2210</span><Tag tone="ok">fixed after review</Tag></div>
+          <div><span class="l-grow hk-mono">acme/admin-ui</span><span class="hk-mono hk-mut">!981</span><Tag tone="ok">fixed after review</Tag></div>
+          <div><span class="l-grow hk-mono">acme/storefront</span><span class="hk-mono hk-mut">!3302</span><Tag tone="ok">fixed after review</Tag></div>
         </div>
-        <div class="l-row-sm"><Button primary>Approve 8 merge requests</Button><Button>Open failing one</Button><span class="hk-sp"></span><kbd class="hk-kbd">A</kbd><span class="hk-mut">approve</span></div>
+        <div class="l-row-sm"><Button primary>Approve</Button><Button>Reject</Button><span class="hk-sp"></span><kbd class="hk-kbd">A</kbd><span class="hk-mut">approve</span></div>
       </div>
     </div>
 
     <div class="l-slide l-frame" id="tour-slide-4" role="tabpanel" aria-labelledby="tour-tab-4" hidden>
-      <Toolbar title="Security" crumbs={['Supply chain']}><Button primary>Fix all critical</Button></Toolbar>
+      <Toolbar title="Security" crumbs={['Supply chain']}><Button primary>Run audit</Button></Toolbar>
       <Strip
         items={[
           { value: 2, label: 'critical', tone: 'bad' },
           { value: 5, label: 'high', tone: 'warn' },
-          { value: 11, label: 'fixing' },
+          { value: 11, label: 'medium' },
           { value: 3, label: 'allowlisted' },
         ]}
         end="OSV · synced 06:00"
@@ -159,9 +157,9 @@ const rail: RailIconName[] = ['home', 'repos', 'chat', 'supply', 'quality', 'rel
         <table>
           <thead><tr><th>Severity</th><th>Package</th><th>Repos</th><th>Status</th></tr></thead>
           <tbody>
-            <tr><td><Tag tone="bad">Critical</Tag></td><td><code>some-lib</code> <span class="hk-mut hk-mono">2.4.1 → 2.4.3</span></td><td class="hk-mono">7</td><td><Tag tone="info">Agent fixing · 5/7</Tag></td></tr>
-            <tr><td><Tag tone="bad">Critical</Tag></td><td><code>yaml-parse</code> <span class="hk-mut hk-mono">1.9.0 → 1.9.2</span></td><td class="hk-mono">3</td><td><Tag tone="warn">Needs approval</Tag></td></tr>
-            <tr><td><Tag tone="warn">High</Tag></td><td><code>url-kit</code> <span class="hk-mut hk-mono">0.8.4 → 0.9.0</span></td><td class="hk-mono">12</td><td><Tag>Breaking · planned</Tag></td></tr>
+            <tr><td><Tag tone="bad">Critical</Tag></td><td><code>some-lib</code> <span class="hk-mut hk-mono">2.4.1 → 2.4.3</span></td><td class="hk-mono">7</td><td><Tag tone="bad">Open</Tag></td></tr>
+            <tr><td><Tag tone="bad">Critical</Tag></td><td><code>yaml-parse</code> <span class="hk-mut hk-mono">1.9.0 → 1.9.2</span></td><td class="hk-mono">3</td><td><Tag tone="bad">Open</Tag></td></tr>
+            <tr><td><Tag tone="warn">High</Tag></td><td><code>url-kit</code> <span class="hk-mut hk-mono">0.8.4 → 0.9.0</span></td><td class="hk-mono">12</td><td><Tag>Breaking upgrade</Tag></td></tr>
             <tr><td><Tag tone="warn">High</Tag></td><td><code>golang.org/x/net</code></td><td class="hk-mono">4</td><td><Tag tone="ok">Fixed in 4</Tag></td></tr>
             <tr><td><Tag>Medium</Tag></td><td><code>fast-glob-lite</code> <span class="hk-mut hk-mono">3.1.0</span></td><td class="hk-mono">2</td><td><Tag>Allowlisted · 21 d</Tag></td></tr>
           </tbody>

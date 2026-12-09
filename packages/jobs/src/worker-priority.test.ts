@@ -138,22 +138,6 @@ describe('worker express lane', () => {
     await worker.stop()
   })
 
-  test('the lane serves only interactive kinds of the worker pools', async () => {
-    const { worker, started, enqueue } = setup({ pools: ['write'] }, [
-      { kind: 'shaper', pool: 'write' },
-      { kind: 'reply', pool: 'write', interactive: true },
-    ])
-    await enqueue('shaper', 'shapes/a')
-    await worker.start()
-    await until(() => started.length === 1)
-    await enqueue('answer', 'shapes/b')
-    await enqueue('reply', 'shapes/c')
-    await until(() => started.length === 2)
-    await settle()
-    expect(started).toEqual(['shaper:shapes/a', 'reply:shapes/c'])
-    await worker.stop()
-  })
-
   test('an express job waits for admission in its own slot and counts toward maxJobs', async () => {
     let admitted = false
     const { worker, started, enqueue, status, release } = setup({

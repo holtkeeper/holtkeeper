@@ -1,16 +1,9 @@
 import type { RepoRef, StackComponentKind, StackTeamView } from '@holtkeeper/api'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { Bot, FileCheck2, GitPullRequest, Layers } from 'lucide-react'
+import { FileCheck2, Layers } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
-import { messageOf } from '../../api/client.ts'
-import {
-  useApplyChanges,
-  useTeamTitles,
-  useStack,
-  useTaskGroupMutations,
-  useWriteTasks,
-} from '../../api/queries.ts'
+import { useTeamTitles, useStack } from '../../api/queries.ts'
 import { neighbours } from '../../lib/flow.ts'
 import { formatDate, formatRelative, plural } from '../../lib/format.ts'
 import type { ScopeView } from '../../lib/home-scope.ts'
@@ -54,9 +47,7 @@ import {
   versionLines,
   weeklyChanges,
 } from '../../lib/stack.ts'
-import { taskGroupCap } from '../../lib/tasks.ts'
 import {
-  ConfirmDialog,
   Count,
   Dot,
   EmptyState,
@@ -66,10 +57,8 @@ import {
   FleetTable,
   TeamName,
   KeyValue,
-  notify,
   Page,
   Placeholder,
-  quietActionsOf,
   Segmented,
   SegmentedTabs,
   SideSheet,
@@ -83,7 +72,6 @@ import { RunJobButton, useRunJob } from '../jobs/RunJobDialog.tsx'
 import { FileDiffView } from '../reports/blocks/DiffView.tsx'
 import { SettingsButton, useConfigure } from '../settings/SettingsSheet.tsx'
 import { useScope } from '../shell/scope.ts'
-import { useSession } from '../shell/session.ts'
 
 /** What the Stack view keeps besides its tab: filters and the open version line. */
 type StackState = Omit<StackSearch, 'tab'>
@@ -549,40 +537,6 @@ const lineStatus = (cell: Pick<VersionCell, 'support' | 'eolDate'>) =>
     ...(cell.eolDate ? { eolDate: cell.eolDate } : {}),
   })
 
-/** "Open merge request" for a convention with a suggested fix, when the viewer may run analyses. */
-function useMergeRequestAction(result: PlacedConvention | undefined) {
-  const { can } = useSession()
-  const apply = useApplyChanges(result?.analysisId ?? '')
-  const changeId = result?.diff?.length && can('analyses:run') ? result.changeId : undefined
-  if (!changeId) return undefined
-  return {
-    label: apply.isPending ? 'Opening…' : 'Open merge request',
-    icon: GitPullRequest,
-    onPress: () => {
-      if (apply.isPending) return
-      apply.mutate(
-        { ids: [changeId], mode: 'merge-request' },
-        {
-          onSuccess: (outcome) => {
-            if (outcome.conflicts.length)
-              notify.error('The fix no longer applies', 'Run the stack scan again.')
-            if (outcome.mergeRequest) {
-              const url = outcome.mergeRequest.url
-              notify.success(
-                `Merge request !${outcome.mergeRequest.id} opened`,
-                <a href={url} target="_blank" rel="noreferrer" className="underline">
-                  {url}
-                </a>,
-              )
-            }
-          },
-          onError: (error) => notify.error('Merge request not opened', messageOf(error)),
-        },
-      )
-    },
-  }
-}
-
 /**
  * One version line: its support, where it is declared, and, with a matrix cell picked, that
  * repository's versions, the suggested upgrade steps and the convention its file is checked
@@ -623,23 +577,10 @@ function LineSheet({
           repoUses.map((use) => use.file),
         )
       : undefined
-  const mergeRequest = useMergeRequestAction(convention)
-  const { can } = useSession()
-  const [planning, setPlanning] = useState(false)
   const open = Boolean(tool && cell)
   const shownPane = repoUses.length ? pane : 'where'
   const status = cell ? lineStatus(cell) : undefined
   const cycle = tool?.cycles?.find((entry) => entry.cycle === cell?.version)
-  const step =
-    tool && cell
-      ? suggestedSteps(tool, cell.version, new Date(), teams[0]?.soonDays ?? 180)[0]
-      : undefined
-  const quiet = quietActionsOf([
-    ...(step && can('tasks:run')
-      ? [{ label: 'Plan upgrade with agent', icon: Bot, onPress: () => setPlanning(true) }]
-      : []),
-    ...(mergeRequest ? [mergeRequest] : []),
-  ])
   return (
     <SideSheet
       open={open}
@@ -649,7 +590,6 @@ function LineSheet({
       {...(open ? { index, total } : {})}
       {...(onPrevious ? { onPrevious } : {})}
       {...(onNext ? { onNext } : {})}
-      {...(quiet && { quietActions: quiet })}
       {...(tool && cell
         ? {
             tabs: {
@@ -745,15 +685,6 @@ function LineSheet({
           </section>
         </div>
       ) : null}
-      {planning && tool && cell && step ? (
-        <PlanUpgradeDialog
-          tool={tool.name}
-          line={cell.version}
-          to={step.version}
-          repos={cell.repos}
-          onClose={() => setPlanning(false)}
-        />
-      ) : null}
     </SideSheet>
   )
 }
@@ -761,85 +692,6 @@ function LineSheet({
 function UseRepoLink({ repoKey: key }: { repoKey: string }) {
   const ref = parseRepoKey(key)
   return ref ? <RepoLink forge={ref.forge} path={ref.path} /> : <span className="mono">{key}</span>
-}
-
-/**
- * Starts an `upgrade` task group that moves every repository on `line` of `tool` to `to`, one
- * draft merge request per repository; says when write tasks are off or the team is too big.
- */
-function PlanUpgradeDialog({
-  tool,
-  line,
-  to,
-  repos,
-  onClose,
-}: {
-  tool: string
-  line: string
-  to: string
-  repos: readonly string[]
-  onClose: () => void
-}) {
-  const tasks = useTaskGroupMutations()
-  const write = useWriteTasks()
-  const cap = write.data ? taskGroupCap(write.data, repos.length) : undefined
-  const tooMany = write.data !== undefined && repos.length > write.data.maxRepos
-  const reason = write.isError
-    ? 'Could not check whether write tasks are on.'
-    : write.data && !write.data.enabled
-      ? 'Write tasks are turned off; an admin turns them on in Ops › Tasks.'
-      : tooMany
-        ? `One task changes at most ${write.data?.maxRepos} repositories.`
-        : undefined
-  return (
-    <ConfirmDialog
-      isOpen
-      onOpenChange={(next) => (next ? undefined : onClose())}
-      title={`Upgrade ${tool} ${line} to ${to}?`}
-      confirmLabel={`Start in ${plural(repos.length, 'repo')}`}
-      isPending={tasks.create.isPending}
-      isDisabled={!write.data || reason !== undefined}
-      onConfirm={() =>
-        tasks.create.mutate(
-          {
-            kind: 'upgrade',
-            title: `Upgrade ${tool} ${line} to ${to}`,
-            prompt: `Move ${tool} from the ${line} line to ${to} in this repository: update every place that declares the version (version files, images, CI, engines), adjust code and configuration the new version needs, and keep the change minimal.`,
-            repos: [...repos],
-            run: true,
-          },
-          {
-            onSuccess: (created) => {
-              onClose()
-              notify.success(`Queued ${plural(created.tasks.length, 'task')}`)
-            },
-            onError: (error) => notify.error('Not started', messageOf(error)),
-          },
-        )
-      }
-    >
-      {reason ? <p className="mb-2 text-sm text-warn">{reason}</p> : null}
-      <p>
-        An agent opens a draft merge request in each repository on {tool} {line}. Nothing is merged.
-      </p>
-      {cap ? (
-        <p className="mt-2 text-sm">
-          Spend cap <span className="mono">${cap.total.toFixed(2)}</span>
-          <span className="text-muted">
-            {' '}
-            (<span className="mono">${cap.perRepo.toFixed(2)}</span> per repository)
-          </span>
-        </p>
-      ) : null}
-      <ul className="mt-2 flex flex-wrap gap-1.5">
-        {repos.map((repo) => (
-          <li key={repo}>
-            <Tag mono>{repo}</Tag>
-          </li>
-        ))}
-      </ul>
-    </ConfirmDialog>
-  )
 }
 
 function SelectedCell({
@@ -1054,7 +906,6 @@ function ConventionSheet({
   onPrevious?: () => void
   onNext?: () => void
 }) {
-  const mergeRequest = useMergeRequestAction(result)
   return (
     <SideSheet
       open={result !== undefined}
@@ -1064,7 +915,6 @@ function ConventionSheet({
       {...(result ? { index, total } : {})}
       {...(onPrevious ? { onPrevious } : {})}
       {...(onNext ? { onNext } : {})}
-      {...(mergeRequest ? { quietActions: [mergeRequest] as const } : {})}
     >
       {result ? <ConventionDetail result={result} /> : null}
     </SideSheet>

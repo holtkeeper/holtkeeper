@@ -60,7 +60,6 @@ export function forgeLinks({ kind, webUrl, ticketUrl }: ForgeLinksOptions): Chan
 /** What a `ReleaseLink` points at. */
 export type ReleaseLinkKind =
   | 'merge-request'
-  | 'blocker'
   | 'tag'
   | 'compare'
   | 'pipeline'
@@ -73,8 +72,8 @@ export type ReleaseLinkKind =
   | 'environments'
 
 /**
- * A link to the forge: `current` ones name this release's objects (candidate, merged and blocking
- * merge requests, the latest tag, unreleased and candidate diffs, pipelines), `pages` the
+ * A link to the forge: `current` ones name this release's objects (candidate and merged merge
+ * requests, the latest tag, unreleased and candidate diffs, pipelines), `pages` the
  * project's lists.
  */
 export interface ReleaseLink {
@@ -110,8 +109,6 @@ export function releaseLinks(
       label: `Merged !${facts.merged.id}`,
       url: facts.merged.webUrl,
     })
-  for (const blocker of facts.blockers)
-    current.push({ kind: 'blocker', label: `Blocker !${blocker.id}`, url: blocker.webUrl })
   if (facts.latest)
     current.push({ kind: 'tag', label: facts.latest.tag, url: templates.tag(facts.latest.tag) })
   if (facts.latest && facts.unreleased.length > 0)

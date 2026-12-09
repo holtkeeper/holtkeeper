@@ -36,11 +36,6 @@ import {
   type AiUsageFilter,
   aiUsageDimensions,
 } from '@holtkeeper/store'
-import {
-  DEFAULT_TASK_BUDGET_USD,
-  MAX_TASK_BUDGET_USD,
-  WRITE_TASK_KIND,
-} from '@holtkeeper/write-task'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 
@@ -56,7 +51,6 @@ import {
   ForbiddenException,
 } from '../context.ts'
 import { reviewAnalytics } from '../review-analytics.ts'
-import { assetsToolset } from '../tools/assets.ts'
 import { opsToolset } from '../tools/ops.ts'
 import { packagesToolset } from '../tools/packages.ts'
 import { mcpToolsets, taskToolsets } from '../tools/registry.ts'
@@ -199,7 +193,7 @@ async function chatReplyAverage(
 }
 
 /** Task kinds whose mounted toolsets the registry names, in the order `usedBy` lists them. */
-const registryTaskKinds = ['review', 'chat', WRITE_TASK_KIND]
+const registryTaskKinds = ['review', 'chat']
 
 /**
  * Stands in for every context a toolset factory takes: factories only close over it, so building
@@ -222,7 +216,6 @@ function agentToolRegistry(): AgentToolView[] {
     rulesToolset(inert),
     releasesToolset(inert),
     opsToolset(inert, () => new Date(0)),
-    assetsToolset(inert),
   ].filter((toolset) => toolset !== undefined)
   const mounted = new Map(registryTaskKinds.map((kind) => [kind, new Set(taskToolsets(kind))]))
   const tools = new Map<string, AgentToolView>()
@@ -410,8 +403,6 @@ export function aiRoutes({ store, config, now }: ServerDeps) {
       ...(stopsAt !== undefined && { automaticStopsAt: stopsAt }),
       forecast,
       caps: {
-        writeTaskUsd: DEFAULT_TASK_BUDGET_USD,
-        writeTaskMaxUsd: MAX_TASK_BUDGET_USD,
         chatReplyUsd: CHAT_REPLY_LIMITS.maxCostUsd,
         ...(chatReplyAvgUsd !== undefined && { chatReplyAvgUsd }),
       } satisfies AiSpendCaps,

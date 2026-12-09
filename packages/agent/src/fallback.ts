@@ -104,9 +104,6 @@ export function routeFailed(error: unknown, task?: Pick<AgentTask, 'signal'>): b
   return false
 }
 
-const changesCheckout = (task: AgentTask) =>
-  task.capabilities?.some((capability) => capability === 'edit' || capability === 'run') ?? false
-
 const addUsage = (sum: AgentUsage | undefined, usage: AgentUsage | undefined) =>
   !sum || !usage
     ? (usage ?? sum)
@@ -117,12 +114,11 @@ const addUsage = (sum: AgentUsage | undefined, usage: AgentUsage | undefined) =>
         cacheWriteTokens: sum.cacheWriteTokens + usage.cacheWriteTokens,
       }
 
-/** Watches one attempt's transcript: whether it called tools and what its failed end reported. */
+/** Watches one attempt's transcript for what its failed end reported. */
 function attemptWatch(sink: TranscriptSink | undefined) {
-  const state = { calledTools: false, usage: undefined as AgentUsage | undefined, costUsd: 0 }
+  const state = { usage: undefined as AgentUsage | undefined, costUsd: 0 }
   const watched: TranscriptSink = {
     write(entry: TranscriptEntry) {
-      if (entry.type === 'assistant' && entry.toolCalls?.length) state.calledTools = true
       if (entry.type === 'end' && entry.outcome === 'error') {
         state.usage = entry.usage
         state.costUsd = entry.costUsd ?? 0
@@ -139,9 +135,8 @@ const reasonOf = (error: unknown) =>
 /**
  * An agent that runs each task on its tier's routes in order (`task.tier`, default `main`) and
  * moves to the next route when one fails in a way another model may not (`routeFailed`). A failed
- * route is tried after the working ones for `cooldownMs`. A task that may edit the checkout or run
- * commands moves on only when the failed attempt called no tool, so no half-done change is
- * redone. The task's own `effort` wins over the route's. The result names the route that answered
+ * route is tried after the working ones for `cooldownMs`. The task's own `effort` wins over the
+ * route's. The result names the route that answered
  * (`provider`, `model`) and includes the usage and cost failed attempts reported. When no route
  * is left, the last error is thrown; a tier without routes throws at once.
  */
@@ -193,8 +188,7 @@ export function fallbackAgent(routes: TierRoutes, options: FallbackOptions = {})
           usage = addUsage(usage, watch.state.usage)
           costUsd += watch.state.costUsd
           const next = candidates[index + 1]
-          const movable = !changesCheckout(task) || !watch.state.calledTools
-          if (!next || !movable || !routeFailed(error, task)) throw error
+          if (!next || !routeFailed(error, task)) throw error
           health.set(routeKey(route), now())
           options.log?.(
             `${route.provider} ${route.model} failed (${reasonOf(error)}); ${task.taskKind ?? 'the task'} moves to ${next.provider} ${next.model}`,

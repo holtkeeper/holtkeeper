@@ -84,7 +84,7 @@ function mergeSkips(current: '*' | string[], next: Policy['skipAnalyzers']): '*'
 /**
  * Evaluates merge request policies for one event and runs the actions of those that match.
  * Deterministic: policies run in `orderPolicies` order, actions in list order, and a matching
- * policy with `stop` ends evaluation. Actions with a once-key (approve, merge, comment) that
+ * policy with `stop` ends evaluation. Actions with a once-key (approve, comment) that
  * already happened for the same head commit are skipped, and so are actions that post on the merge
  * request (comment, label) when `commentsOff` is set. The engine never enqueues jobs; it
  * returns `skipAnalyzers` and `enqueue` for the caller.

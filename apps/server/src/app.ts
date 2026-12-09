@@ -15,18 +15,14 @@ import { aiRoutes } from './routes/ai.ts'
 import { analysisRoutes } from './routes/analyses.ts'
 import { createApiSurface } from './routes/api-surface.ts'
 import { artifactRoutes } from './routes/artifacts.ts'
-import { assetsRoutes } from './routes/assets.ts'
 import { auditLogRoutes } from './routes/audit.ts'
 import { auditRoutes } from './routes/audits.ts'
 import { automationRoutes } from './routes/automation.ts'
 import { avatarRoutes, withAvatar } from './routes/avatars.ts'
 import { backfillRoutes } from './routes/backfill.ts'
 import { branchRoutes } from './routes/branches.ts'
-import { bundleRoutes } from './routes/bundles.ts'
 import { chatRoutes } from './routes/chat.ts'
-import { ciRoutes } from './routes/ci.ts'
 import { configRoutes } from './routes/config.ts'
-import { coverageRoutes } from './routes/coverage.ts'
 import { credentialRoutes } from './routes/credentials.ts'
 import { databaseRoutes } from './routes/database.ts'
 import { egressRoutes } from './routes/egress.ts'
@@ -37,7 +33,6 @@ import { learningRoutes } from './routes/learnings.ts'
 import { libraryIndexRoutes } from './routes/library-index.ts'
 import { licensesRoutes } from './routes/licenses.ts'
 import { limitRoutes } from './routes/limits.ts'
-import { mediaRoutes } from './routes/media.ts'
 import { messageRoutes } from './routes/messages.ts'
 import { preferenceRoutes } from './routes/preferences.ts'
 import { qaRoutes } from './routes/qa.ts'
@@ -55,7 +50,6 @@ import { slackSettingsRoutes } from './routes/slack-settings.ts'
 import { snoozeRoutes } from './routes/snoozes.ts'
 import { stackRoutes } from './routes/stack.ts'
 import { storageRoutes } from './routes/storage.ts'
-import { taskRoutes } from './routes/tasks.ts'
 import { trackerRoutes } from './routes/trackers.ts'
 import { updateRoutes } from './routes/updates.ts'
 import { webhookRoutes } from './routes/webhooks.ts'
@@ -146,7 +140,6 @@ export function createApp(deps: ServerDeps) {
   api.route('/', auditRoutes(deps, supply))
   api.route('/', repoRoutes(deps))
   api.route('/', analysisRoutes(deps))
-  api.route('/', ciRoutes(deps))
   api.route('/', apiSurface.routes)
   api.route('/', libraryIndexRoutes(deps))
   api.route('/', stackRoutes(deps))
@@ -156,15 +149,11 @@ export function createApp(deps: ServerDeps) {
   api.route('/', messageRoutes(deps))
   api.route('/', settingRoutes(deps))
   api.route('/', jobRoutes(deps))
-  api.route('/', taskRoutes(deps))
   api.route('/', scheduleRoutes(deps))
   api.route('/', automationRoutes(deps))
   api.route('/', repoAvatarRoutes(deps))
   api.route('/', releaseRoutes(deps))
   api.route('/', qaRoutes(deps))
-  api.route('/', bundleRoutes(deps))
-  api.route('/', assetsRoutes(deps))
-  api.route('/', coverageRoutes(deps))
   api.route('/', reviewRoutes(deps))
   api.route('/', branchRoutes(deps))
   api.route('/', repoPageRoutes(deps))
@@ -188,7 +177,6 @@ export function createApp(deps: ServerDeps) {
   api.route('/', aiRoutes(deps))
   api.route('/', aiCatalogRoutes(deps))
   api.route('/', artifactRoutes(deps))
-  api.route('/', mediaRoutes(deps))
   api.route('/', storageRoutes(deps))
   api.route('/', databaseRoutes(deps))
   api.route('/', trackerRoutes(deps))

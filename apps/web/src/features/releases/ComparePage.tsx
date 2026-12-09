@@ -19,7 +19,7 @@ import {
   useReleaseRefs,
   useStartReleaseCompareSummary,
 } from '../../api/queries.ts'
-import { actionFirst } from '../../lib/release-overview.ts'
+import { byState } from '../../lib/release-overview.ts'
 import { countLabel } from '../../lib/releases.ts'
 import { parseRepoKey, repoKey } from '../../lib/repo.ts'
 import { searchText } from '../../lib/search-params.ts'
@@ -569,7 +569,7 @@ export function ComparePage() {
     ...(searchText(search.from) ? { from: searchText(search.from) } : {}),
     ...(searchText(search.to) ? { to: searchText(search.to) } : {}),
   }
-  const first = overview.data ? actionFirst(overview.data.cards)[0] : undefined
+  const first = overview.data ? byState(overview.data.cards)[0] : undefined
   if (!repo && first)
     return <Navigate to="/releases/compare" search={{ repo: repoKey(first.repo) }} replace />
 

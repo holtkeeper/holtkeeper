@@ -7,7 +7,6 @@ export const databaseDomains = [
   'knowledge',
   'libraries',
   'chat',
-  'tasks',
   'config',
   'accounts',
   'other',
@@ -17,7 +16,6 @@ export type DatabaseDomain = (typeof databaseDomains)[number]
 
 const domainOf: Record<string, DatabaseDomain> = {
   jobs: 'jobs',
-  ci_jobs: 'jobs',
   analyses: 'analyses',
   audit_events: 'audit',
   audit_state: 'audit',
@@ -34,8 +32,6 @@ const domainOf: Record<string, DatabaseDomain> = {
   chat_thread_mutes: 'chat',
   slack_messages: 'chat',
   slack_replies: 'chat',
-  agent_tasks: 'tasks',
-  agent_task_groups: 'tasks',
   config_documents: 'config',
   config_history: 'config',
   settings: 'config',

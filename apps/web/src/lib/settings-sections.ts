@@ -18,7 +18,7 @@ export type SettingsSectionId = (typeof settingsSectionIds)[number]
 /**
  * Label, summary and the setting keys each Settings section is the home of, in display order.
  * Analyzers homes no key and Policies only the learning lifecycle (`learnings.approvalDelayDays`,
- * `learnings.expiryDays`), `repo.analyzers` and `mergeRequests.comments`: otherwise they are a
+ * `learnings.expiryDays`), `repo.tests`, `repo.analyzers` and `mergeRequests.comments`: otherwise they are a
  * second way into keys their pages own (see `sharedSectionKeys`).
  */
 export const settingsSections: Readonly<
@@ -41,7 +41,6 @@ export const settingsSections: Readonly<
     keys: [
       'trackers',
       'analyzers.tracker',
-      'releases.notify',
       'limits.credentials',
       'releases.announce',
       'security.alerts',
@@ -61,6 +60,7 @@ export const settingsSections: Readonly<
     keys: [
       'learnings.approvalDelayDays',
       'learnings.expiryDays',
+      'repo.tests',
       'repo.analyzers',
       'mergeRequests.comments',
     ],
@@ -81,13 +81,8 @@ const policyKeys: ReadonlySet<string> = new Set([
   'analyzers.licenses',
   'audit.allowlist',
   'audit.allowlistPolicy',
-  'audit.fix',
-  'audit.upgrade',
   'commits.conventions',
-  'assets.policy',
   'analyzers.stack',
-  'analyzers.testids',
-  'repo.tests',
 ])
 
 /**
@@ -129,21 +124,16 @@ export const parseSettingsSection = (value: unknown): SettingsSectionId | undefi
   settingsSectionIds.find((id) => id === value)
 
 const settingsPages = [
-  'bundles',
   'dependencies',
   'public-api',
   'stack',
   'audits',
   'licenses',
-  'coverage',
   'branches',
-  'ci',
   'releases',
-  'assets',
   'reviews',
   'knowledge',
   'automation',
-  'tasks',
 ] as const
 
 /** Pages outside Settings that edit settings, each through a drawer or a section of its own. */
@@ -151,46 +141,30 @@ type SettingsPage = (typeof settingsPages)[number]
 
 /** The settings a page owns: analyzer options in its drawer, policies in its own sections. */
 export const pageSettingKeys: Readonly<Record<SettingsPage, readonly string[]>> = {
-  bundles: ['analyzers.bundle'],
-  dependencies: ['analyzers.depgraph', 'analyzers.renovate'],
+  dependencies: ['analyzers.depgraph'],
   'public-api': ['analyzers.api-surface', 'analyzers.usages'],
-  stack: ['analyzers.stack', 'analyzers.browserslist'],
-  audits: [
-    'analyzers.audit',
-    'audit.fix',
-    'audit.upgrade',
-    'audit.allowlist',
-    'audit.allowlistPolicy',
-  ],
+  stack: ['analyzers.stack'],
+  audits: ['analyzers.audit', 'audit.allowlist', 'audit.allowlistPolicy'],
   licenses: ['analyzers.licenses'],
-  coverage: ['analyzers.coverage', 'repo.tests'],
   branches: ['analyzers.branches'],
-  ci: ['analyzers.ci-jobs'],
   releases: ['releases'],
-  assets: ['analyzers.assets'],
   reviews: ['analyzers.review'],
-  knowledge: ['analyzers.rule-miner', 'commits.conventions', 'assets.policy', 'analyzers.testids'],
+  knowledge: ['analyzers.rule-miner', 'commits.conventions'],
   automation: [...automationSettingKeys],
-  tasks: ['tasks.write'],
 }
 
 /** Where a page that owns settings lives: its place in the shell and its route. */
 export const settingsPageHomes = {
-  bundles: { label: 'Quality › Bundles', to: '/quality/bundles' },
   dependencies: { label: 'Supply › Libraries', to: '/supply/libraries' },
   'public-api': { label: 'Supply › Public API', to: '/supply/public-api' },
   stack: { label: 'Supply › Stack', to: '/supply/stack' },
   audits: { label: 'Supply › Security', to: '/supply/security' },
   licenses: { label: 'Supply › Licenses', to: '/supply/licenses' },
-  coverage: { label: 'Quality › Coverage', to: '/quality/coverage' },
   branches: { label: 'Quality › Branches', to: '/quality/branches' },
-  ci: { label: 'Quality › CI', to: '/quality/ci' },
   releases: { label: 'Releases', to: '/releases' },
-  assets: { label: 'Repository › Assets', to: '/repos' },
   reviews: { label: 'Quality › Reviews', to: '/quality/reviews' },
   knowledge: { label: 'Knowledge › Rules', to: '/knowledge/rules' },
   automation: { label: 'Ops › Automation', to: '/ops/automation' },
-  tasks: { label: 'Ops › Tasks', to: '/ops/tasks' },
 } as const satisfies Record<SettingsPage, { label: string; to: string }>
 
 /** Where a setting is edited: a Settings section or another page. */

@@ -15,13 +15,7 @@ import type { AnalysisHead, AuditEvent, Job, Learning, SettingEntry } from '@hol
 import { webPaths } from '@holtkeeper/web-paths'
 
 import { parseRepo } from './context.ts'
-import {
-  allowlistNotices,
-  allowlistTitle,
-  awaitingVersionTitle,
-  releaseAwaitsDecision,
-} from './inbox.ts'
-import { awaitsAcceptance } from './releases.ts'
+import { allowlistNotices, allowlistTitle } from './inbox.ts'
 import { type HealthAccess, STALE_ANALYSIS_DAYS, isStale } from './repo-health.ts'
 import { failureSnoozeId } from './snoozes.ts'
 
@@ -270,46 +264,43 @@ export function allowlistItems(sources: HomeSources): HomeAttentionItem[] {
 }
 
 /**
- * What a release card needs from a person, as a severity and a sentence: a failed read, a failed
- * deploy, an acceptance nobody gave, a version blocked by a gate. `undefined` for states that need
- * no decision (ready to propose, ready to create or deploy a version): the Releases page shows them.
+ * What a release card needs from a person, as a severity and a sentence: a failed read or a failed
+ * deploy. `undefined` otherwise: the Releases page shows the rest.
  */
-function releaseNeed(card: ReleaseCard): { severity: HomeSeverity; title: string } | undefined {
+function releaseNeed(
+  card: ReleaseCard,
+): { severity: HomeSeverity; title: string; at?: string } | undefined {
   if (card.error !== undefined)
     return { severity: 'medium', title: 'Reading the release state failed' }
   const failed = card.deploy?.environments.find((env) => env.status === 'failed')
+  const at = failed?.attempts[0]?.finishedAt ?? failed?.attempts[0]?.startedAt
   if (failed && card.deploy)
-    return { severity: 'high', title: `Deploy of ${card.deploy.tag} to ${failed.name} failed` }
-  if (awaitsAcceptance(card) || (card.stage === 'awaiting-version' && card.blockers.length))
-    return { severity: 'medium', title: awaitingVersionTitle(card) }
+    return {
+      severity: 'high',
+      title: `Deploy of ${card.deploy.tag} to ${failed.name} failed`,
+      ...(at ? { at } : {}),
+    }
   return undefined
 }
 
-/**
- * Releases that need a person: a failed read or deploy, an acceptance nobody gave, a blocked
- * version. One the caller may decide in the Inbox (`releaseAwaitsDecision` and `can.run`) opens
- * its Inbox item.
- */
+/** Releases whose state could not be read or whose latest deploy failed; each opens its timeline. */
 export function releaseItems(sources: HomeSources): HomeAttentionItem[] {
   return sources.releases.flatMap((card): HomeAttentionItem[] => {
-    const need = card.needsAction ? releaseNeed(card) : undefined
+    const need = releaseNeed(card)
     if (!need) return []
     const repo = repoRef(sources, keyOf(card.repo))
-    const id = `release:${repo.repo}`
-    const decides = card.can.run && releaseAwaitsDecision(card)
-    const href = decides
-      ? webPaths.inbox({ item: id, kind: 'release' })
-      : webPaths.releaseTimeline(repo.repo)
+    const href = webPaths.releaseTimeline(repo.repo)
     return [
       {
-        id,
+        id: `release:${repo.repo}`,
         kind: 'release',
-        ...need,
+        severity: need.severity,
+        title: need.title,
         repos: [repo],
         count: 1,
-        at: card.waitingSince ?? card.acceptance?.at ?? sources.now.toISOString(),
+        at: need.at ?? sources.now.toISOString(),
         href,
-        action: decides ? { type: 'review', label: 'Review', href } : open('Open release', href),
+        action: open('Open release', href),
       },
     ]
   })
@@ -475,12 +466,7 @@ const token = (event: AuditEvent, name: string): string | undefined => {
 
 const verb = (event: AuditEvent) => event.action.slice(event.action.indexOf('.') + 1)
 
-const ofRepo = (path: string | undefined) => (path ? ` of ${path}` : '')
-
 const forRepo = (path: string | undefined) => (path ? ` for ${path}` : '')
-
-const releaseHref = (event: AuditEvent) =>
-  event.target.repo ? webPaths.releaseTimeline(event.target.repo) : webPaths.settings('audit')
 
 const ruleVerbs: Record<string, string> = {
   create: 'Added',
@@ -509,53 +495,6 @@ const accessTexts: Record<string, string> = {
 }
 
 const changeRules: ChangeRule[] = [
-  {
-    kind: 'release',
-    ...exactly('release.versioned'),
-    line: (event, path) => {
-      const version = token(event, 'version')
-      return {
-        text: `Cut ${version ? `version ${version}` : 'a version'}${ofRepo(path)}`,
-        href: releaseHref(event),
-      }
-    },
-  },
-  {
-    kind: 'release',
-    ...exactly('release.proposed'),
-    line: (event, path) => ({
-      text: `Proposed a release${ofRepo(path)}`,
-      href: releaseHref(event),
-    }),
-  },
-  {
-    kind: 'release',
-    ...exactly('release.accepted'),
-    line: (event, path) => ({
-      text: `Accepted the release${ofRepo(path)}`,
-      href: releaseHref(event),
-    }),
-  },
-  {
-    kind: 'release',
-    ...exactly('release.dismiss'),
-    line: (event, path) => ({
-      text: `Dismissed the waiting release${ofRepo(path)}`,
-      href: releaseHref(event),
-    }),
-  },
-  {
-    kind: 'deploy',
-    ...exactly('release.deploy-started'),
-    line: (event, path) => {
-      const tag = token(event, 'tag')
-      const environment = token(event, 'environment')
-      return {
-        text: `Started deploying ${tag ?? 'a release'}${ofRepo(path)}${environment ? ` to ${environment}` : ''}`,
-        href: releaseHref(event),
-      }
-    },
-  },
   {
     kind: 'settings',
     ...exactly('setting.update', 'setting.delete'),
@@ -639,14 +578,6 @@ const changeRules: ChangeRule[] = [
     }),
   },
   {
-    kind: 'task',
-    ...exactly('task.reject'),
-    line: (event) => ({
-      text: 'Rejected a proposed agent task',
-      href: webPaths.tasks({ group: event.target.id }),
-    }),
-  },
-  {
     kind: 'access',
     ...exactly('user.invited', 'user.signed_up', 'user.recovered', 'user.link_issued'),
     line: (event) => ({ text: accessTexts[verb(event)]!, href: webPaths.settings('people') }),
@@ -659,7 +590,7 @@ export const changeActionPrefixes = [...new Set(changeRules.flatMap((rule) => ru
 /**
  * One change per audit log event, newest first, at most `limit`: only the high-signal actions
  * (releases, deploys, settings, the allowlist, rules and learnings, new repositories,
- * credentials, access, rejected agent tasks) that succeeded. Deterministic: the same events give the same sentences.
+ * credentials, access) that succeeded. Deterministic: the same events give the same sentences.
  */
 export function summarizeChanges(
   events: readonly AuditEvent[],

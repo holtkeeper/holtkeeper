@@ -12,8 +12,6 @@ export interface AlertRepository {
   url?: string
   /** Affected versions it is on. */
   versions: string[]
-  /** An agent task upgrading the package there is approved or running. */
-  fixing?: boolean
 }
 
 /** Everything one urgent vulnerability alert shows. */
@@ -50,7 +48,6 @@ const repoLine = (repo: AlertRepository) =>
   [
     `• ${repo.url ? mrkdwnLink(repo.url, repo.label) : escapeMrkdwn(repo.label)}`,
     repo.versions.length ? ` — ${repo.versions.map(code).join(', ')}` : '',
-    repo.fixing ? ' _(upgrade in progress)_' : '',
   ].join('')
 
 /**

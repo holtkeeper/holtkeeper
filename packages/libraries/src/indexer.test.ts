@@ -41,10 +41,10 @@ function fakeRegistry(options: { failArchive?: string } = {}) {
         ],
       }
     },
-    async archive(_target, version) {
+    async archive(_target, version, request) {
       archives.push(version)
       if (version === options.failArchive) throw new Error('registry down')
-      return files({
+      const all = files({
         'package.json': JSON.stringify({ name: 'lib', version, types: 'index.d.ts' }),
         'index.d.ts': `/** Adds. */\nexport declare function add${version.replaceAll('.', '')}(a: number): number\n`,
         'README.md': `# lib\n\nVersion ${version} readme.\n\n## Usage\n\nCall add.`,
@@ -52,6 +52,8 @@ function fakeRegistry(options: { failArchive?: string } = {}) {
           '# Changelog\n\n## 2.0.0\n\nBreaking: removed sub.\n\n## 1.1.0\n\nAdded mul.\n\n## 1.0.0\n\nFirst.',
         'LICENSE.md': 'MIT',
       })
+      await request?.whole?.(new Map([...all, ['index.js', encoder.encode('module.exports = 1')]]))
+      return all
     },
   }
   return { registry, archives }
@@ -112,6 +114,43 @@ const librariesOf = (): LibraryStore => {
 }
 
 describe('indexLibraries', () => {
+  test('measures npm sizes from the archive download the other sources read', async () => {
+    const store = librariesOf()
+    const { registry, archives } = fakeRegistry()
+    const measured: string[][] = []
+    const input = {
+      store,
+      artifacts: memoryArtifactStore(),
+      registries: { npm: registry },
+      uses: uses(['lib', '1.0.0']),
+      settings,
+      now: at(0),
+    }
+    await indexLibraries(input)
+    expect(archives.toSorted()).toEqual(['1.0.0', '1.1.0', '2.0.0'])
+
+    const withSize = {
+      ...input,
+      now: at(1),
+      measureSize: async (all: ArchiveFiles) => {
+        measured.push([...all.keys()])
+        if (measured.length === 2) throw new Error('bad manifest')
+        return { main: 100, gzip: 300, entrypoints: 2, unpacked: 4000, files: 5, dependencies: 1 }
+      },
+    }
+    await indexLibraries(withSize)
+    expect(archives).toHaveLength(6)
+    expect(measured[0]).toContain('index.js')
+    const versions = await store.listVersions(ref)
+    expect(versions.map((record) => record.sources.size?.status)).toEqual(['ok', 'failed', 'ok'])
+    expect(versions[0]?.size).toMatchObject({ main: 100, gzip: 300 })
+    expect(versions.every((record) => record.sources.archive?.status === 'ok')).toBe(true)
+
+    await indexLibraries({ ...withSize, now: at(2) })
+    expect(archives).toHaveLength(7)
+    expect(measured).toHaveLength(4)
+  })
+
   test('indexes the matrix with every source, then fetches nothing it has', async () => {
     const store = librariesOf()
     const artifacts = memoryArtifactStore()

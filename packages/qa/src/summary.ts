@@ -65,9 +65,6 @@ export const qaSummarySectionsSchema = z.object({
       z.object({
         level: z.enum(['e2e', 'integration', 'unit', 'api']),
         idea: z.string().describe('What the test checks, one or two sentences'),
-        testIds: z
-          .array(z.string())
-          .describe('Test attribute values it can use, only from the ones given, never invented'),
       }),
     )
     .describe('Automated tests worth adding or updating'),
@@ -151,18 +148,6 @@ function describeChange({ change, detail, excerpt }: QaSummaryChange, budget: nu
         .map((file) => `${file.path} (+${file.additions}/-${file.deletions})`)
         .join(', ')}`,
     )
-  if (detail?.testIds.length)
-    lines.push(
-      `Test attributes:\n${detail.testIds
-        .map(
-          (file) =>
-            `- ${file.file}: ${[
-              ...file.added.map((ref) => `added ${ref.attribute}=${JSON.stringify(ref.value)}`),
-              ...file.removed.map((ref) => `removed ${ref.attribute}=${JSON.stringify(ref.value)}`),
-            ].join('; ')}`,
-        )
-        .join('\n')}`,
-    )
   if (excerpt) lines.push(`Diff:\n${excerpt.slice(0, budget)}`)
   return lines.join('\n')
 }
@@ -185,7 +170,7 @@ export interface QaSummaryInput {
  * A QA summary of one task written by the agent in one call (task kind `qa-notes`, tier `main`,
  * no repository access): what changed, whether and how to test it, test cases, ideas per kind
  * of testing and for automated tests, risks and open questions. The agent reads only what it is
- * given (merge request texts, file lists, test attribute changes and diff excerpts within
+ * given (merge request texts, file lists and diff excerpts within
  * `diffBudget`) and writes in `language` (English by default); the Guide's `testing` section
  * reaches it as context of the task kind. Rejects
  * when the agent fails or answers without the structured result.
@@ -198,9 +183,6 @@ export async function summarizeTask(
   const withExcerpt = input.changes.filter((item) => item.excerpt).length || 1
   const perChange = Math.max(2_000, Math.floor(diffBudget / withExcerpt))
   const changes = input.changes.map((item) => describeChange(item, perChange))
-  const testIds = input.changes.flatMap(
-    (item) => item.detail?.testIds.flatMap((file) => file.added.map((ref) => ref.value)) ?? [],
-  )
   const scratch = await mkdtemp(join(tmpdir(), 'holtkeeper-qa-'))
   try {
     const result = await agent.run({
@@ -210,8 +192,7 @@ export async function summarizeTask(
         'Write for testers, not developers: describe behavior in product language, never name variables, functions, classes or files in the overview, changes, test cases or risks.',
         'Be concise and concrete; base everything on the changes given and say so in questions when something is unclear instead of guessing.',
         'Changes pushed without a merge request were not reviewed: weigh them as riskier.',
-        'Test attribute values in autotests must come from the ones listed; leave the list empty when none fits.',
-        `Write every text in ${input.language ?? 'English'}. Keep test attribute values, product names and established technical terms (API, e2e, regression, ...) as they are.`,
+        `Write every text in ${input.language ?? 'English'}. Keep product names and established technical terms (API, e2e, regression, ...) as they are.`,
         'Follow the team rules in the context for testing conventions; they win over these defaults.',
       ].join('\n'),
       prompt: [
@@ -220,9 +201,6 @@ export async function summarizeTask(
           ? `Tracker: ${[input.issue.type, input.issue.status].filter(Boolean).join(', ')}`
           : '',
         `Changes, newest first:\n\n${changes.join('\n\n')}`,
-        testIds.length
-          ? `Test attribute values added by the task: ${[...new Set(testIds)].join(', ')}`
-          : '',
       ]
         .filter(Boolean)
         .join('\n\n'),
@@ -235,15 +213,8 @@ export async function summarizeTask(
     })
     const sections = result.output
     if (!sections) throw new Error('the agent returned no structured answer')
-    const known = new Set(testIds)
     return {
-      sections: {
-        ...sections,
-        autotests: sections.autotests.map((test) => ({
-          ...test,
-          testIds: test.testIds.filter((id) => known.has(id)),
-        })),
-      },
+      sections,
       ...(result.model ? { model: result.model } : {}),
       ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
     }

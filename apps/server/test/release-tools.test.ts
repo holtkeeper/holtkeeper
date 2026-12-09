@@ -19,7 +19,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { registryServer } from '../src/api-surface/mcp.ts'
 import { createApp } from '../src/app.ts'
 import type { ServerDeps } from '../src/context.ts'
-import { agentReleaseAccess, releaseToolsAccess } from '../src/release-steps.ts'
+import { agentReleaseAccess, releaseToolsAccess } from '../src/release-access.ts'
 import { releasesToolset } from '../src/tools/releases.ts'
 
 const releaser: Principal = {
@@ -76,7 +76,6 @@ beforeEach(async () => {
     settings: [...builtinSettings, releaseSettingsDefinition],
     analyses: [],
     now: () => new Date('2026-11-01T09:00:00.000Z'),
-    releasePollMs: 1,
     releaseRefreshDelayMs: 0,
     issueTracker: async () => tracker,
     onBackground: () => {},
@@ -85,18 +84,16 @@ beforeEach(async () => {
     id: 'releases',
     key: 'releases',
     scope: { all: true },
-    value: { enabled: true, acceptance: 'manual', flow: { mode: 'trunk' } },
+    value: { enabled: true, flow: { mode: 'trunk' } },
     secret: false,
     updatedAt: '2026-10-01T00:00:00.000Z',
   })
 })
 
-async function connect(principal: Principal, steps = false) {
+async function connect(principal: Principal) {
   const access = releaseToolsAccess(deps, {
     principal,
     canRead: (repo) => repo.teams.includes('games'),
-    steps,
-    channel: 'mcp',
   })
   const server = registryServer([releasesToolset(access)], {
     principal,
@@ -149,7 +146,7 @@ const addApiSurface = (names: string[], version: string, createdAt: string, ref?
   })
 
 describe('releases toolset over MCP', () => {
-  test('lists the read tools, and release_step only with steps', async () => {
+  test('lists only the read tools', async () => {
     const plain = await connect(releaser)
     expect((await plain.client.listTools()).tools.map((tool) => tool.name)).toEqual([
       'release_rules',
@@ -157,10 +154,6 @@ describe('releases toolset over MCP', () => {
       'release_changes',
     ])
     expect(plain.client.getInstructions()).toContain('call release_rules and release_status')
-    const stepping = await connect(releaser, true)
-    expect((await stepping.client.listTools()).tools.map((tool) => tool.name)).toContain(
-      'release_step',
-    )
   })
 
   test('release_rules explains the flow with the team rules for release notes', async () => {
@@ -179,49 +172,35 @@ describe('releases toolset over MCP', () => {
     expect(text).toContain('# How `work:g/app` releases')
     expect(text).toContain('Changes land on `the default branch` directly')
     expect(text).toContain('`feat` is minor')
-    expect(text).toContain('Acceptance: a person accepts')
     expect(text).toContain('Release notes name the shapes that changed.')
     expect((await call('release_rules', { repo: 'work:t/kite' })).isError).toBe(true)
   })
 
-  test('release_status shows the next version, its reason and the allowed steps', async () => {
+  test('release_status shows the next version and its reason, never steps', async () => {
     const { call } = await connect(releaser)
     const { text } = await call('release_status', { repo })
-    expect(text).toContain('Waiting for acceptance.')
     expect(text).toContain('- Latest: `v1.0.0`')
     expect(text).toContain('- Next: `1.1.0` (minor)')
-    expect(text).toContain('Accept the changes (action accept)')
-    expect(text).toContain('Create v1.1.0 (action version)')
+    expect(text).not.toContain('(action ')
   })
 
-  test('release_status lists blockers and the version on each environment', async () => {
+  test('release_status lists the version on each environment', async () => {
     await store.settings.put({
       id: 'releases',
       key: 'releases',
       scope: { all: true },
       value: {
         enabled: true,
-        acceptance: 'manual',
         flow: { mode: 'trunk' },
         deploy: { environments: [{ name: 'preprod', job: 'deploy:preprod' }, { name: 'prod' }] },
       },
       secret: false,
       updatedAt: '2026-10-02T00:00:00.000Z',
     })
-    fake.addPipeline('main', 'failed', [])
     fake.addPipeline('v1.0.0', 'success', [{ name: 'deploy:preprod', status: 'success' }])
     const { call } = await connect(reader)
     const { text } = await call('release_status', { repo })
-    expect(text).toContain('- Blockers: main pipeline is failed')
-    expect(text.split('main pipeline is failed')).toHaveLength(2)
     expect(text).toContain('- Environments: preprod v1.0.0 (success), prod nothing yet (missing)')
-  })
-
-  test('release_status offers Accept only to callers with releases:run', async () => {
-    const { call } = await connect(reader)
-    const { text } = await call('release_status', { repo })
-    expect(text).not.toContain('action accept')
-    expect(text).toContain('Create v1.1.0 (action version)')
   })
 
   test('release_changes lists tasks as plain keys without a tracker', async () => {
@@ -298,128 +277,9 @@ describe('releases toolset over MCP', () => {
   })
 })
 
-describe('release_step', () => {
-  test('previews with a confirm token, runs once with it and records the step', async () => {
-    const { call } = await connect(releaser, true)
-    const preview = await call('release_step', { repo, action: 'accept', note: 'QA passed' })
-    expect(preview.text).toContain('# Accept main of g/app for v1.1.0')
-    expect(preview.text).toContain('Nothing has changed yet.')
-    const token = /confirm: "([\w-]+)"/u.exec(preview.text)?.[1]
-    expect(token).toBeDefined()
-
-    const other = await call('release_step', { repo, action: 'accept', confirm: token })
-    expect(other.isError).toBe(true)
-    expect(other.text).toContain('Call release_step without confirm to preview again')
-
-    const again = await call('release_step', { repo, action: 'accept', note: 'QA passed' })
-    const fresh = /confirm: "([\w-]+)"/u.exec(again.text)?.[1]
-    const done = await call('release_step', {
-      repo,
-      action: 'accept',
-      note: 'QA passed',
-      confirm: fresh,
-    })
-    expect(done.isError).toBe(false)
-    expect(done.text).toBe('Accepted')
-    const reused = await call('release_step', {
-      repo,
-      action: 'accept',
-      note: 'QA passed',
-      confirm: fresh,
-    })
-    expect(reused.isError).toBe(true)
-
-    const accepted = (await store.audit.list({ action: 'release.accepted' })).events
-    expect(accepted).toEqual([
-      expect.objectContaining({
-        via: 'api',
-        actor: expect.objectContaining({ id: 'header:jane' }),
-        details: expect.objectContaining({ channel: 'mcp', detail: 'QA passed' }),
-      }),
-    ])
-    const denied = (await store.audit.list({ action: 'release.accept' })).events.filter(
-      (event) => event.outcome === 'denied',
-    )
-    expect(denied).toHaveLength(2)
-  })
-
-  test('refuses a token once the release state changed', async () => {
-    const { call } = await connect(releaser, true)
-    const preview = await call('release_step', { repo, action: 'version' })
-    expect(preview.text).toContain('# Create v1.1.0 of g/app?')
-    expect(preview.text).toContain('Failing gates:')
-    const token = /confirm: "([\w-]+)"/u.exec(preview.text)?.[1]
-    fake.commitTo('main', 'feat: [ABC-7] more shapes')
-    const result = await call('release_step', { repo, action: 'version', confirm: token })
-    expect(result.isError).toBe(true)
-    expect(result.text).toContain('changed since the preview')
-    expect(fake.tags.map((tag) => tag.name)).toEqual(['v1.0.0'])
-  })
-
-  test('blocks steps the state does not allow and callers without releases:run', async () => {
-    const { call } = await connect(releaser, true)
-    const blocked = await call('release_step', { repo, action: 'propose' })
-    expect(blocked.text).toContain('Blocked: The flow has no release candidate merge request.')
-    expect(blocked.text).not.toContain('confirm:')
-    const deploy = await call('release_step', { repo, action: 'deploy', environment: 'prod' })
-    expect(deploy.text).toContain('Blocked: No environment prod; configured: none.')
-
-    const limited = await connect(reader, true)
-    const refused = await limited.call('release_step', { repo, action: 'accept' })
-    expect(refused.isError).toBe(true)
-    expect(refused.text).toBe('You may not run release steps of work:g/app.')
-    const denied = (await store.audit.list({ action: 'release.accept' })).events
-    expect(denied).toEqual([
-      expect.objectContaining({
-        outcome: 'denied',
-        actor: expect.objectContaining({ id: 'header:bob' }),
-        details: expect.objectContaining({ reason: 'missing releases:run' }),
-      }),
-    ])
-  })
-
-  test('accepts only while an acceptance waits', async () => {
-    const { call } = await connect(releaser, true)
-    const preview = await call('release_step', { repo, action: 'accept' })
-    const token = /confirm: "([\w-]+)"/u.exec(preview.text)?.[1]
-    await call('release_step', { repo, action: 'accept', confirm: token })
-    const again = await call('release_step', { repo, action: 'accept' })
-    expect(again.text).toContain('Blocked: main is already accepted.')
-    expect(again.text).not.toContain('confirm:')
-    const accepted = (await call('release_status', { repo })).text
-    expect(accepted).toContain('Merged changes wait for a version.')
-    expect(accepted).not.toContain('action accept')
-
-    await store.settings.put({
-      id: 'releases',
-      key: 'releases',
-      scope: { all: true },
-      value: { enabled: true, acceptance: 'none', flow: { mode: 'trunk' } },
-      secret: false,
-      updatedAt: '2026-10-02T00:00:00.000Z',
-    })
-    const none = await call('release_step', { repo, action: 'accept' })
-    expect(none.text).toContain('Blocked: The flow needs no acceptance')
-    expect((await call('release_status', { repo })).text).not.toContain('action accept')
-  })
-
-  test('runs a token once when two calls redeem it at the same time', async () => {
-    const { call } = await connect(releaser, true)
-    const preview = await call('release_step', { repo, action: 'accept' })
-    const token = /confirm: "([\w-]+)"/u.exec(preview.text)?.[1]
-    const results = await Promise.all([
-      call('release_step', { repo, action: 'accept', confirm: token }),
-      call('release_step', { repo, action: 'accept', confirm: token }),
-    ])
-    expect(results.filter((result) => result.isError)).toHaveLength(1)
-    expect((await store.audit.list({ action: 'release.accepted' })).events).toHaveLength(1)
-  })
-})
-
 describe('internal agents', () => {
-  test('read releases of their repository and its group, without steps', async () => {
+  test('read releases of their repository and its group', async () => {
     const access = agentReleaseAccess(deps, { forge: 'work', path: 'g/app', teams: ['games'] })
-    expect(access.steps).toBeUndefined()
     expect(access.repoOf('work:g/app')).toEqual({ forge: 'work', path: 'g/app' })
     expect(access.repoOf('work:t/kite')).toBeUndefined()
     expect(releasesToolset(access).tools.map((tool) => tool.name)).toEqual([
@@ -427,7 +287,6 @@ describe('internal agents', () => {
       'release_status',
       'release_changes',
     ])
-    expect(access.anonymous).toBe(true)
     const asker: Principal = {
       id: 'header:kim',
       name: 'Kim',

@@ -487,7 +487,6 @@ const auditRecord = (path: string) =>
       severities: { critical: 0, high: 1, medium: 0, low: 0, unknown: 0 },
       ignored: 0,
       expired: 0,
-      resolved: 0,
     },
   })
 
@@ -517,9 +516,7 @@ describe('repository fields', () => {
     const reader = (await getJson('/api/repos', asShapes)).body as RepoList
     expect(reader.repos.map((summary) => summary.repo.path)).toEqual(['shapes/circle'])
     const [circle] = reader.repos
-    expect(Object.keys(circle?.cells ?? {}).toSorted()).toEqual(
-      ['bundles', 'ci', 'coverage', 'dependencies', 'jobs', 'licenses'].toSorted(),
-    )
+    expect(Object.keys(circle?.cells ?? {}).toSorted()).toEqual(['jobs', 'licenses'])
     expect(circle).not.toHaveProperty('latestAudit')
     expect(circle).not.toHaveProperty('updates')
     expect(circle).not.toHaveProperty('configurable')
@@ -545,18 +542,16 @@ describe('repository fields', () => {
     expect(overview.knowledge).toEqual({ rules: 0, learnings: 0, pending: 0 })
     expect(overview.analyses.map((record) => record.kind)).not.toContain('audit')
     expect(overview.work).not.toHaveProperty('costUsd')
-    expect(overview.work).toHaveProperty('awaitingApproval')
 
     const narrow = (await getJson('/api/repos/overview?repo=work:shapes/circle', asAnalyst))
       .body as RepoOverview
     expect(narrow.work).not.toHaveProperty('costUsd')
-    expect(narrow.work).not.toHaveProperty('awaitingApproval')
     expect(narrow.work).toMatchObject({ runs: 0, failed: 0 })
 
     const full = (await getJson('/api/repos/overview?repo=work:shapes/circle', asAdmin))
       .body as RepoOverview
     expect(full.analyses.map((record) => record.kind)).toContain('audit')
-    expect(full.work).toMatchObject({ awaitingApproval: 0, costUsd: 0 })
+    expect(full.work).toMatchObject({ costUsd: 0 })
 
     expect((await getJson('/api/repos/overview?repo=work:colors/red', asShapes)).status).toBe(403)
     expect((await getJson('/api/repos/overview?repo=work:shapes/circle', asViewer)).status).toBe(

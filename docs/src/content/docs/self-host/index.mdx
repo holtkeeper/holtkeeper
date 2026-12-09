@@ -35,11 +35,11 @@ Roles combine with commas: `--role web,scheduler` is what Compose and the Helm c
 
 ## Choose a layout
 
-| Layout                                               | Store    | Artifacts | Good for                                                            |
-| ---------------------------------------------------- | -------- | --------- | ------------------------------------------------------------------- |
-| [Single container](/self-host/run/single-container/) | SQLite   | `/data`   | Trying it out, a small fleet, one host                              |
-| [Compose with workers](/self-host/run/compose/)      | Postgres | S3        | One host, several workers you scale by hand                         |
-| [Kubernetes](/self-host/run/kubernetes/)             | Postgres | S3        | Autoscaled workers, one job per pod, NetworkPolicies, write workers |
+| Layout                                               | Store    | Artifacts | Good for                                             |
+| ---------------------------------------------------- | -------- | --------- | ---------------------------------------------------- |
+| [Single container](/self-host/run/single-container/) | SQLite   | `/data`   | Trying it out, a small fleet, one host               |
+| [Compose with workers](/self-host/run/compose/)      | Postgres | S3        | One host, several workers you scale by hand          |
+| [Kubernetes](/self-host/run/kubernetes/)             | Postgres | S3        | Autoscaled workers, one job per pod, NetworkPolicies |
 
 Start with a single container if you are unsure. Moving to Postgres and S3 later is a config change, but the data does not move by itself: plan the switch before the instance holds history you care about.
 

@@ -1,5 +1,4 @@
 import type {
-  AgentTaskSource,
   FindingGroup,
   FindingRepo,
   FindingStatus,
@@ -23,7 +22,7 @@ type SecurityView = 'findings' | 'allowlist'
 export type FindingsSort = 'severity' | 'repos' | 'seen' | 'package'
 
 const views: readonly SecurityView[] = ['findings', 'allowlist']
-const statuses: readonly FindingStatus[] = ['open', 'fixing', 'allowlisted']
+const statuses: readonly FindingStatus[] = ['open', 'allowlisted']
 const sorts: readonly FindingsSort[] = ['severity', 'repos', 'seen', 'package']
 
 /** Search parameters of `/supply/security`; omitted keys are the defaults. */
@@ -65,7 +64,6 @@ export function parseSecuritySearch(search: Record<string, unknown>): SecuritySe
 /** Words for a finding's status, as tables and the sheet print it. */
 export const findingStatusLabel: Record<FindingStatus, string> = {
   open: 'Open',
-  fixing: 'Fixing',
   allowlisted: 'Allowlisted',
 }
 
@@ -83,8 +81,8 @@ export const urgencyCategoryLabel: Record<UrgencyCategory, string> = {
 export const isUrgent = (group: FindingGroup): boolean => group.urgency?.urgent === true
 
 /** Tag tone of a finding status. */
-export const findingStatusTone = (status: FindingStatus): 'danger' | 'info' | 'default' =>
-  status === 'open' ? 'danger' : status === 'fixing' ? 'info' : 'default'
+export const findingStatusTone = (status: FindingStatus): 'danger' | 'default' =>
+  status === 'open' ? 'danger' : 'default'
 
 /** The sheet key of a group: `<advisory>:<package>`. */
 export const findingKey = (group: FindingGroup): string => `${group.advisory}:${group.package}`
@@ -172,7 +170,7 @@ export function findingCounts(groups: readonly FindingGroup[]): FindingCounts {
     groups: groups.length,
     repos: new Set(groups.flatMap((group) => group.repos.map((repo) => repo.repo))).size,
     severities: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
-    status: { open: 0, fixing: 0, allowlisted: 0 },
+    status: { open: 0, allowlisted: 0 },
     urgent: 0,
   }
   for (const group of groups) {
@@ -185,12 +183,12 @@ export function findingCounts(groups: readonly FindingGroup[]): FindingCounts {
 
 /** Repositories of one group per status, for the sheet's status bar. */
 export function repoStatusCounts(group: FindingGroup): Record<FindingStatus, number> {
-  const counts = { open: 0, fixing: 0, allowlisted: 0 }
+  const counts = { open: 0, allowlisted: 0 }
   for (const repo of group.repos) counts[repo.status]++
   return counts
 }
 
-/** "2 open · 1 fixing" for a group that is not in one state everywhere; empty otherwise. */
+/** "2 open · 1 allowlisted" for a group that is not in one state everywhere; empty otherwise. */
 export function statusNote(group: FindingGroup): string {
   const counts = repoStatusCounts(group)
   const parts = statuses.filter((status) => counts[status] > 0)
@@ -207,38 +205,6 @@ export const installedVersions = (group: FindingGroup): string[] =>
   [...new Set(group.repos.flatMap((repo) => repo.versions))].toSorted((a, b) =>
     a.localeCompare(b, 'en', { numeric: true }),
   )
-
-/** Repositories where an agent fix applies: the group is open there. */
-export const fixTargets = (group: FindingGroup): string[] =>
-  group.repos.filter((repo) => repo.status === 'open').map((repo) => repo.repo)
-
-/**
- * The source of a "Fix with agent" task: a dependency upgrade to the first fixed version, which the
- * findings join reads to mark the group `fixing`. Undefined while no fixed version is published.
- */
-export function fixSource(
-  group: FindingGroup,
-): Extract<AgentTaskSource, { type: 'dependency-upgrade' }> | undefined {
-  const to = group.fixedIn[0]
-  return to
-    ? { type: 'dependency-upgrade', ecosystem: group.ecosystem, package: group.package, to }
-    : undefined
-}
-
-/** The prompt of a "Fix with agent" task for one finding group. */
-export function fixPrompt(group: FindingGroup): string {
-  const fix = group.fixedIn[0]
-  return [
-    `Fix advisory ${group.advisory}${group.aliases.length ? ` (${group.aliases.join(', ')})` : ''} in the ${group.ecosystem} package ${group.package}.`,
-    group.summary ? `Advisory: ${group.summary}` : '',
-    fix
-      ? `Upgrade ${group.package} to ${fix} or later (also fixed in: ${group.fixedIn.join(', ')}), directly or through the dependency that pulls it in, and update the lockfile.`
-      : `No fixed version is published; remove or replace the dependency, or stop and explain why that is not possible.`,
-    'Keep the change minimal and make sure the build and tests pass.',
-  ]
-    .filter(Boolean)
-    .join('\n\n')
-}
 
 /** One `audit.allowlist` entry as stored in a setting value. */
 export interface AllowlistEntryValue {

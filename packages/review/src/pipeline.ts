@@ -19,7 +19,6 @@ import type { AnalysisStore } from '@holtkeeper/store'
 import {
   type AgentProgress,
   type RecheckVerdict,
-  localizeFindings,
   reviseSummary,
   recheckThreads,
   reviewPromptVersion,
@@ -27,7 +26,6 @@ import {
 } from './agent.ts'
 import {
   type ReviewCheckName,
-  agentCompletedChecks,
   deterministicFindings,
   findingId,
   reviewCheckNames,
@@ -53,7 +51,6 @@ import {
   readCheckoutRules,
 } from './guidelines.ts'
 import { impactSection } from './impact.ts'
-import { type MediaReviewer, noopMediaReviewer, reviewMedia } from './media.ts'
 import { type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { withPhase } from './phase.ts'
 import type { ReviewStage } from './progress.ts'
@@ -131,13 +128,9 @@ export interface ReviewOptions {
   citations?: CitationStyle
   /** Answer the replies people left in our threads instead of reviewing. */
   replies?: boolean
-  /** Reviews added or changed images with the injected `MediaReviewer`. */
-  media: boolean
   /** `source:target` branch globs of release merge requests the analyzer does not review. */
   releaseBranches?: string[]
-  /** Review merge requests Holtkeeper authored. */
-  reviewOwn?: boolean
-  /** Review even what `releaseBranches` and `reviewOwn` would skip. */
+  /** Review even what `releaseBranches` would skip. */
   force?: boolean
   /**
    * Modern Go guidelines in the prompt of merge requests changing Go modules; on unless `enabled`
@@ -249,13 +242,10 @@ export interface ReviewRun {
   tickets?: (keys: readonly string[]) => Promise<IssueDetails[]>
   /**
    * `false` for a repository with no tests by design: the agent is not asked about tests and its
-   * findings of category `tests` are dropped, except those completing a requested check finding
-   * (test ids stay checked).
+   * findings of category `tests` are dropped.
    */
   tests?: false
   botUsername?: string
-  /** Reviews images when `options.media` is on. Default: a reviewer that reports nothing. */
-  mediaReviewer?: MediaReviewer
   /**
    * The modern Go guidelines to use, for an optional pinned tag; without it the prompt never gets
    * a guidelines section.
@@ -336,15 +326,7 @@ export interface ReviewSteps {
     loaded: LoadedReview,
     plan: ReviewPlan,
     usage: ReviewUsage,
-    /** Deterministic findings the agent should turn into comments with suggestions. */
-    requests?: readonly Candidate[],
   ): Promise<AgentOutcome | undefined>
-  /** Image and inline SVG findings, translated into `options.language` when one is set. */
-  media(
-    run: ReviewRun,
-    loaded: LoadedReview,
-    usage?: ReviewUsage,
-  ): Promise<{ candidates: Candidate[]; summary?: string } | undefined>
   recheck(
     run: ReviewRun,
     loaded: LoadedReview,
@@ -605,7 +587,7 @@ async function apiChangesFor(
   }
 }
 
-const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usage, requests) => {
+const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usage) => {
   if (!run.agent || !run.dir) return undefined
   const dir = run.dir
   const goGuidelines = await goGuidelinesFor(run, planned.scope.files)
@@ -667,16 +649,6 @@ const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usa
       ...(guide.text ? { guide: guide.text } : {}),
       ...(instructions ? { instructions } : {}),
       ...(pathRules.length ? { pathInstructions: pathRules } : {}),
-      ...(requests?.length
-        ? {
-            requests: requests.map((r) => ({
-              path: r.path,
-              line: r.line,
-              text: r.body,
-              category: r.category,
-            })),
-          }
-        : {}),
       threads: loaded.threads,
       ...(loaded.settled?.length ? { settled: loaded.settled } : {}),
       maxComments: run.options.maxComments,
@@ -759,28 +731,6 @@ const revise: ReviewSteps['reviseSummary'] = async (run, summary, refuted, usage
     usage,
     ...(run.signal ? { signal: run.signal } : {}),
   })
-}
-
-const media: ReviewSteps['media'] = async (run, loaded, usage) => {
-  if (!run.options.media) return undefined
-  const outcome = await reviewMedia({
-    reviewer: run.mediaReviewer ?? noopMediaReviewer,
-    forge: run.forge,
-    repo: run.repo,
-    mergeRequest: loaded.mr.id,
-    refs: loaded.diff.refs,
-    files: loaded.diff.files,
-  })
-  if (!outcome || !run.agent || !run.dir || !run.options.language || !usage) return outcome
-  const candidates = await localizeFindings({
-    agent: run.agent,
-    dir: run.dir,
-    language: run.options.language,
-    candidates: outcome.candidates,
-    usage,
-    ...(run.signal ? { signal: run.signal } : {}),
-  })
-  return { ...outcome, candidates }
 }
 
 /** Most threads re-checked per run, to bound the triage cost. */
@@ -1017,7 +967,6 @@ export const defaultSteps: ReviewSteps = {
   plan,
   deterministic,
   agentReview,
-  media,
   recheck,
   verify,
   reviseSummary: revise,
@@ -1120,12 +1069,7 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
 
   const files = filesOf(scope)
   const found = await steps.deterministic(run, planned)
-  const requests =
-    run.agent && run.dir
-      ? found.candidates.filter((c) => agentCompletedChecks.has(c.source) && !c.suggestion)
-      : []
-  const agentOutcome = await steps.agentReview(run, loaded, planned, usage, requests)
-  const mediaOutcome = await steps.media(run, loaded, usage)
+  const agentOutcome = await steps.agentReview(run, loaded, planned, usage)
   const size = await reviewSize(run, loaded, planned, usage, agentOutcome)
 
   const validate = (candidates: readonly Candidate[]) =>
@@ -1136,19 +1080,12 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
       if (!valid) stats.dropped.invalid++
       return valid ? [valid] : []
     })
-  const deterministicValid = validate(
-    agentOutcome ? found.candidates.filter((c) => !requests.includes(c)) : found.candidates,
-  )
-  const requested = new Set(requests.map((request) => `${request.path}:${request.line}`))
-  const agentValid = validate([
-    ...(mediaOutcome?.candidates ?? []),
-    ...(agentOutcome?.candidates ?? []).filter(
-      (candidate) =>
-        run.tests !== false ||
-        candidate.category !== 'tests' ||
-        requested.has(`${candidate.path}:${candidate.line}`),
+  const deterministicValid = validate(found.candidates)
+  const agentValid = validate(
+    (agentOutcome?.candidates ?? []).filter(
+      (candidate) => run.tests !== false || candidate.category !== 'tests',
     ),
-  ])
+  )
 
   // The agent takes minutes, and replies resolve threads meanwhile.
   if (agentOutcome) loaded = await withFreshThreads(run, loaded)
@@ -1242,12 +1179,7 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
     ...baseData(loaded, planned),
     mode: planned.mode,
     verdict,
-    summary: [
-      agentSummary ?? (comments.length ? '' : 'No problems found on the changed lines.'),
-      mediaOutcome?.summary ? `#### Images\n\n${mediaOutcome.summary}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
+    summary: agentSummary ?? (comments.length ? '' : 'No problems found on the changed lines.'),
     ...(agentOutcome?.walkthrough ? { walkthrough: agentOutcome.walkthrough } : {}),
     ...(agentOutcome?.effort ? { effort: agentOutcome.effort } : {}),
     ...(size ? { size } : {}),

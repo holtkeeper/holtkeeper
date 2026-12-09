@@ -17,13 +17,10 @@ export interface Tables {
   learningClaims: SQL.Query<unknown>
   reviewReactions: SQL.Query<unknown>
   aiUsage: SQL.Query<unknown>
-  ciJobs: SQL.Query<unknown>
   chatThreads: SQL.Query<unknown>
   chatMessages: SQL.Query<unknown>
   chatThreadReads: SQL.Query<unknown>
   chatThreadMutes: SQL.Query<unknown>
-  agentTasks: SQL.Query<unknown>
-  agentTaskGroups: SQL.Query<unknown>
   configDocuments: SQL.Query<unknown>
   configHistory: SQL.Query<unknown>
   kv: SQL.Query<unknown>
@@ -58,13 +55,10 @@ export function tables(sql: SQL, schema: string): Tables {
     learningClaims: name('learning_claims'),
     reviewReactions: name('review_reactions'),
     aiUsage: name('ai_usage'),
-    ciJobs: name('ci_jobs'),
     chatThreads: name('chat_threads'),
     chatMessages: name('chat_messages'),
     chatThreadReads: name('chat_thread_reads'),
     chatThreadMutes: name('chat_thread_mutes'),
-    agentTasks: name('agent_tasks'),
-    agentTaskGroups: name('agent_task_groups'),
     configDocuments: name('config_documents'),
     configHistory: name('config_history'),
     kv: name('kv'),

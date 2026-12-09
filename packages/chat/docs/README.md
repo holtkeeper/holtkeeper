@@ -23,11 +23,10 @@ surface (MR notes, web) ──ChatMessage──▶ router ──▶ command.run(
 | `actions` | Buttons; each is a full command line (`release deploy prod tag=v1.2.0 --yes`)                                                                                                                                                                                           |
 | `form`    | Fields (`text`, `select` with `multiple`, `toggle`) and the command a submit runs                                                                                                                                                                                       |
 | `context` | Small print                                                                                                                                                                                                                                                             |
-| `task`    | A code change the agent proposes: target `repos` (`forge:path`), a `summary`, a `status`, the task group and one `steps` entry per repository. The panel card offers Approve, Reject and Open in Inbox while it waits, Cancel later                                     |
 
 Buttons and forms are command lines on purpose: a surface with buttons sends the line when clicked, one without shows the line to reply with. Whoever clicks is authorized again when the command runs, so a button carries no authority. `formCommand(form, values)` builds the line a submitted form runs (`name=value`, quoted when needed, multiple values joined with commas).
 
-`textCard(title, text, tone?)` is a card with one text block; an empty title leaves the heading out. `taskCard(repos, summary, { status?, groupId?, budgetUsd?, mergeRequests?, steps? })` is a card with one `task` block: a code change, its targets, its task group, the group's spend cap, the merge requests its tasks opened and a step per repository; title and tone follow `status` (`TaskCardStatus`, the task group statuses, default `proposed`). `taskSteps(tasks)` turns each repository's task (`repo`, `status`, `error?`, `mergeRequest?`) into a `CardStep`: `proposed` is `waiting`, `approved` and `queued` are `pending`, `running` runs, `mr-open` is `active` while people review (linked to the merge request as `!id`), `done`, `failed` with its error and `cancelled` as `skipped`. The server rewrites the card in place, steps included, every time a task of the group moves on. People approve the change in the Inbox only; the card itself never carries an approve button.
+`textCard(title, text, tone?)` is a card with one text block; an empty title leaves the heading out.
 
 ## Commands
 
@@ -39,7 +38,7 @@ defineCommand({
   positional: ['step', 'environment'],
   options: z.object({ step: z.string().default('status'), environment: z.string().optional() }),
   async run({ options, message, reply, require }) {
-    const principal = await require('releases:run', message.repo)
+    const principal = await require('releases:read', message.repo)
     const live = await reply({ title: 'Deploying', blocks: [] })
     await live.update({ title: 'Deployed', tone: 'good', blocks: [] })
   },

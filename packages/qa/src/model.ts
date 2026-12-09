@@ -120,34 +120,12 @@ export interface QaFileChange {
   binary?: boolean
 }
 
-/** A test attribute as written in a template, e.g. `data-testid="save"`. */
-export interface TestIdRef {
-  attribute: string
-  /** The literal value, or the expression as written when `dynamic`. */
-  value: string
-  dynamic?: boolean
-}
-
-/** Test attributes a change adds and removes in one file. */
-export interface TestIdFileChange {
-  file: string
-  added: TestIdRef[]
-  removed: TestIdRef[]
-}
-
 /** What a change's diff touches, without the diff itself. */
 export interface QaChangeDetail {
   files: QaFileChange[]
-  testIds: TestIdFileChange[]
   /** The forge left some diffs out or more files changed than were read. */
   partial?: boolean
 }
-
-const testIdRef = z.object({
-  attribute: z.string(),
-  value: z.string(),
-  dynamic: z.boolean().optional(),
-})
 
 /** Validates stored `QaChangeDetail` values. */
 export const qaChangeDetailSchema: z.ZodType<QaChangeDetail> = z.object({
@@ -160,9 +138,6 @@ export const qaChangeDetailSchema: z.ZodType<QaChangeDetail> = z.object({
       deletions: z.number(),
       binary: z.boolean().optional(),
     }),
-  ),
-  testIds: z.array(
-    z.object({ file: z.string(), added: z.array(testIdRef), removed: z.array(testIdRef) }),
   ),
   partial: z.boolean().optional(),
 })

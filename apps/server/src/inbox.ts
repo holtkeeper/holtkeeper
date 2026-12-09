@@ -1,30 +1,19 @@
 import { type Action, type Principal, type Scope, can } from '@holtkeeper/access'
 import { isExactPattern, splitPattern } from '@holtkeeper/access/paths'
 import { budgetKey, budgetStatuses } from '@holtkeeper/ai-usage'
-import type {
-  AiBudgetStatus,
-  HomeRepoRef,
-  InboxCount,
-  InboxFeed,
-  InboxItem,
-  ReleaseBoardRow,
-  ReleaseCard,
-} from '@holtkeeper/api'
+import type { AiBudgetStatus, HomeRepoRef, InboxCount, InboxFeed, InboxItem } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import type { CrossTeamCatalog } from '@holtkeeper/settings'
-import type { AgentTask, AgentTaskGroup, Learning, SettingEntry } from '@holtkeeper/store'
+import type { Learning, SettingEntry } from '@holtkeeper/store'
 import { type AllowlistEntry, allowlistSchema, isExpired } from '@holtkeeper/vuln'
 import { webPaths } from '@holtkeeper/web-paths'
 
 import { type ServerDeps, parseRepo, repoTarget, teamLabeler } from './context.ts'
-import { awaitsAcceptance, releaseCan, releaseServiceFor } from './releases.ts'
 import { canReadAiScope } from './routes/ai.ts'
 import { peopleOf } from './routes/avatars.ts'
 import { homeTeamsOf } from './routes/preferences.ts'
 import { liveLearnings } from './rules.ts'
 import { snoozedIds } from './snoozes.ts'
-import { canSeeGroup } from './tasks.ts'
-import { canSeeCatalog, crossTeamPolicy, scopeOwner } from './visibility.ts'
+import { scopeOwner } from './visibility.ts'
 
 /** How long the raw Inbox sources are reused between requests. */
 const INBOX_CACHE_MS = 30_000
@@ -38,17 +27,12 @@ const budgetSeenKey = (budget: string, week: string) => `inbox:budget:${budget}:
 
 /** Everything Inbox items come from, before any permission check; shared by every caller. */
 interface InboxSources {
-  /** Task groups with at least one `proposed` task, with those tasks. */
-  tasks: { group: AgentTaskGroup; proposed: AgentTask[] }[]
   /** Learnings still pending once settled to now. */
   learnings: Learning[]
-  /** Every stored release card, `can` all false. */
-  releases: ReleaseCard[]
   /** `audit.allowlist` setting entries. */
   allowlists: SettingEntry[]
   /** Budgets whose spend this week reached their `warnPercent`, with when that was first seen. */
   budgets: { status: AiBudgetStatus; since: string }[]
-  crossTeam: CrossTeamCatalog
 }
 
 /** An item with the team memberships that decide its section. */
@@ -59,9 +43,6 @@ interface Placed {
 }
 
 const keyOf = (repo: RepoRef) => `${repo.forge}:${repo.path}`
-
-const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count} ${count === 1 ? one : many}`
 
 const firstLine = (text: string, max = 160) => {
   const line =
@@ -164,34 +145,16 @@ async function warnedBudgets(deps: ServerDeps): Promise<InboxSources['budgets']>
 
 async function loadSources(deps: ServerDeps): Promise<InboxSources> {
   const { store } = deps
-  const [proposedTasks, live, releases, allowlists, budgets, crossTeam] = await Promise.all([
-    store.tasks.list({ status: ['proposed'] }),
+  const [live, allowlists, budgets] = await Promise.all([
     liveLearnings({ store, config: deps.config, now: deps.now }),
-    releaseServiceFor(deps).snapshot(),
     store.settings.list('audit.allowlist'),
     warnedBudgets(deps),
-    crossTeamPolicy(store.settings),
   ])
 
-  const byGroup = new Map<string, AgentTask[]>()
-  for (const task of proposedTasks)
-    byGroup.set(task.groupId, [...(byGroup.get(task.groupId) ?? []), task])
-  const tasks = (
-    await Promise.all(
-      [...byGroup].map(async ([id, proposed]) => {
-        const group = await store.tasks.getGroup(id)
-        return group && { group, proposed }
-      }),
-    )
-  ).filter((entry) => entry !== undefined)
-
   return {
-    tasks,
     learnings: live.filter((learning) => learning.status === 'pending'),
-    releases,
     allowlists,
     budgets,
-    crossTeam,
   }
 }
 
@@ -204,29 +167,8 @@ export const allowlistTitle = (notice: AllowlistNotice) =>
 const usd = (value: number) => `$${value.toFixed(2)}`
 
 /**
- * What a release whose target branch waits for a version needs, in a sentence: the acceptance
- * when the flow asks for one, else the first blocker, else the version itself.
- */
-export function awaitingVersionTitle(card: ReleaseBoardRow): string {
-  const version = card.next ? `version ${card.next}` : 'a version'
-  if (card.acceptanceRequired && !card.acceptance)
-    return `Changes wait for acceptance before ${version}`
-  if (card.blockers.length) return `Creating ${version} is blocked: ${card.blockers[0]}`
-  return card.acceptance ? `Accepted, waiting for ${version}` : `Ready to create ${version}`
-}
-
-/**
- * Whether a release card is an Inbox decision: it awaits an acceptance (`awaitsAcceptance`), names
- * a head to decide on and nobody dismissed it. Whether the caller may decide it is checked apart.
- */
-export const releaseAwaitsDecision = (card: ReleaseCard): card is ReleaseCard & { head: string } =>
-  !card.dismissed && card.head !== undefined && awaitsAcceptance(card)
-
-/**
- * The Inbox items `principal` may decide, from shared sources: task groups whose every proposed
- * task it may run, pending learnings it may read and decide (`knowledge:read` and
- * `knowledge:write` over their scope), releases that
- * await an acceptance it may run (`releases:run`, see `releaseAwaitsDecision`) and allowlist entries expiring within `ALLOWLIST_NOTICE_DAYS` (or expired) whose
+ * The Inbox items `principal` may decide, from shared sources: pending learnings it may read and decide (`knowledge:read` and
+ * `knowledge:write` over their scope), allowlist entries expiring within `ALLOWLIST_NOTICE_DAYS` (or expired) whose
  * setting it may read and write (`settings:read` and `settings:write`), and budgets at or over their
  * `warnPercent` this week whose scope it may read AI usage in and change settings of (`ai:read`
  * and `settings:write`).
@@ -244,29 +186,9 @@ function inboxItems(
     return repo ? repoTarget(config, repo).teams : []
   }
   const ref = (key: string): HomeRepoRef => ({ repo: key, teams: teamsOfKey(key) })
-  const known = (key: string) => {
-    const repo = parseRepo(key)
-    return repo !== undefined && config.forges[repo.forge] !== undefined ? repo : undefined
-  }
-  const onRepo = (action: Parameters<typeof can>[1], key: string) => {
-    const repo = known(key)
-    return (
-      repo !== undefined && can(principal, action, { kind: 'repo', repo: repoTarget(config, repo) })
-    )
-  }
   const mayEditScope = (read: Action, write: Action, scope: Scope) =>
     can(principal, read, { kind: 'scope', scope }) &&
     can(principal, write, { kind: 'scope', scope })
-  const mayRunTask = (key: string) => {
-    const repo = known(key)
-    if (!repo) return false
-    const target = repoTarget(config, repo)
-    if (!can(principal, 'tasks:run', { kind: 'repo', repo: target })) return false
-    return (
-      can(principal, 'repos:read', { kind: 'repo', repo: target }) ||
-      canSeeCatalog(principal, target, sources.crossTeam)
-    )
-  }
   const scopeRepos = (scope: Scope) =>
     (scope.repos ?? []).flatMap((pattern) => {
       const repo = exactRepo(pattern)
@@ -275,32 +197,6 @@ function inboxItems(
   const scopeMemberships = (scope: Scope) =>
     scopeOwner(scope, (repo) => repoTarget(config, repo).teams).map((team) => [team])
   const placed: Placed[] = []
-
-  for (const { group, proposed } of sources.tasks) {
-    if (!canSeeGroup({ config }, principal, group)) continue
-    if (!proposed.every((task) => mayRunTask(task.repo))) continue
-    const repos = [...new Set(proposed.map((task) => task.repo))].map(ref)
-    placed.push({
-      item: {
-        id: `task:${group.id}`,
-        kind: 'task',
-        title: group.title,
-        scope:
-          repos.length === 1
-            ? parseRepo(repos[0]!.repo)!.path
-            : plural(repos.length, 'repository', 'repositories'),
-        repos,
-        ...(group.plan || group.prompt ? { detail: firstLine(group.plan ?? group.prompt) } : {}),
-        href: webPaths.tasks({ group: group.id }),
-        createdAt: group.createdAt,
-        proposedBy: group.proposedBy,
-        snoozed: false,
-        groupId: group.id,
-        taskKind: group.kind,
-      },
-      memberships: repos.map((repo) => repo.teams),
-    })
-  }
 
   for (const learning of sources.learnings) {
     if (!mayEditScope('knowledge:read', 'knowledge:write', learning.scope)) continue
@@ -326,33 +222,6 @@ function inboxItems(
         activeAt: learning.activeAt,
       },
       memberships: scopeMemberships(learning.scope),
-    })
-  }
-
-  for (const card of sources.releases) {
-    if (!releaseAwaitsDecision(card)) continue
-    const key = keyOf(card.repo)
-    if (!onRepo('releases:read', key)) continue
-    const allowed = releaseCan(config, principal, card)
-    if (!allowed.run) continue
-    const repo = ref(key)
-    placed.push({
-      item: {
-        id: `release:${key}`,
-        kind: 'release',
-        title: awaitingVersionTitle(card),
-        scope: card.repo.path,
-        repos: [repo],
-        href: webPaths.releaseTimeline(key),
-        createdAt: card.waitingSince ?? card.acceptance?.at ?? now.toISOString(),
-        snoozed: false,
-        repo: key,
-        stage: card.stage,
-        ...(card.next !== undefined && { next: card.next }),
-        head: card.head,
-        can: allowed,
-      },
-      memberships: [repo.teams],
     })
   }
 

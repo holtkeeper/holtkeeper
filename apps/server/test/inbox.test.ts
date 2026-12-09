@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import type { Scope } from '@holtkeeper/access'
-import type { InboxCount, InboxFeed, InboxItem, ReleaseOverview } from '@holtkeeper/api'
+import type { InboxCount, InboxFeed, InboxItem } from '@holtkeeper/api'
 import { headerAuth } from '@holtkeeper/auth-header'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
@@ -36,11 +36,6 @@ const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
     lead: [{ scope: { teams: ['web', 'pay'] }, actions: ['*'] }],
-    tasker: [{ scope: { teams: ['web'] }, actions: ['tasks:run', 'repos:read'] }],
-    crosstasker: [
-      { scope: { teams: ['web'] }, actions: ['repos:read'] },
-      { scope: { repos: ['work:acme/pay-api'] }, actions: ['tasks:run'] },
-    ],
     writer: [{ scope: { teams: ['web'] }, actions: ['knowledge:read', 'knowledge:write'] }],
     scribbler: [{ scope: { teams: ['web'] }, actions: ['knowledge:write'] }],
     releaser: [{ scope: { teams: ['web'] }, actions: ['releases:read', 'releases:run'] }],
@@ -104,8 +99,6 @@ const row = (path: string): ReleaseBoardRow => ({
   unreleasedCapped: false,
   tickets: ['ABC-1'],
   pipelines: {},
-  blockers: [],
-  acceptanceRequired: true,
   reasons: [],
   leftOut: 0,
   tasks: 0,
@@ -114,36 +107,6 @@ const row = (path: string): ReleaseBoardRow => ({
 })
 
 async function seed() {
-  for (const [id, path, at] of [
-    ['g-web', 'acme/web-shop', '2026-10-30T10:00:00.000Z'],
-    ['g-pay', 'acme/pay-api', '2026-10-30T11:00:00.000Z'],
-  ] as const) {
-    await store.tasks.putGroup({
-      id,
-      kind: 'upgrade',
-      title: `Upgrade some-lib in ${path}`,
-      prompt: 'Upgrade some-lib to 2.0.0.',
-      proposedBy: 'header:lead',
-      source: { type: 'chat', threadId: 't-1' },
-      repos: [`work:${path}`],
-      budgetClass: 'interactive',
-      createdAt: at,
-      updatedAt: at,
-    })
-    await store.tasks.put({
-      id: `${id}-1`,
-      groupId: id,
-      kind: 'upgrade',
-      title: `Upgrade some-lib in ${path}`,
-      prompt: 'Upgrade some-lib to 2.0.0.',
-      repo: `work:${path}`,
-      requester: 'header:lead',
-      source: { type: 'chat', threadId: 't-1' },
-      status: 'proposed',
-      createdAt: at,
-      updatedAt: at,
-    })
-  }
   for (const [id, scope] of [
     ['l-web', { repos: ['work:acme/web-shop'] }],
     ['l-pay', { repos: ['work:acme/pay-api'] }],
@@ -167,7 +130,7 @@ async function seed() {
     id: 'releases-all',
     key: 'releases',
     scope: { all: true },
-    value: { enabled: true, acceptance: 'manual' },
+    value: { enabled: true },
     secret: false,
     updatedAt: '2026-10-01T00:00:00.000Z',
   })
@@ -218,19 +181,6 @@ beforeEach(async () => {
 
 describe('GET /api/inbox', () => {
   test('a narrow grant sees only the kinds it may decide, only where it may decide them', async () => {
-    const tasker = await feedOf('tasker')
-    expect(ids([...tasker.mine, ...tasker.teams])).toEqual(['task:g-web'])
-    expect(tasker.mine[0]).toMatchObject({
-      kind: 'task',
-      groupId: 'g-web',
-      taskKind: 'upgrade',
-      scope: 'acme/web-shop',
-      repos: [{ repo: 'work:acme/web-shop', teams: ['web'] }],
-      href: '/ops/tasks?group=g-web',
-      proposedBy: 'header:lead',
-      snoozed: false,
-    })
-
     const writer = await feedOf('writer')
     expect(ids([...writer.mine, ...writer.teams])).toEqual(['learning:l-web'])
     expect(writer.mine.find((item) => item.kind === 'learning')).toMatchObject({
@@ -242,19 +192,12 @@ describe('GET /api/inbox', () => {
       detail: 'Seen in three reviews.',
       proposedBy: 'header:lead',
       href: '/knowledge/learnings?learning=l-web',
+      repos: [{ repo: 'work:acme/web-shop', teams: ['web'] }],
+      snoozed: false,
     })
 
     const releaser = await feedOf('releaser')
-    expect(ids([...releaser.mine, ...releaser.teams])).toEqual(['release:work:acme/web-shop'])
-    expect(releaser.mine[0]).toMatchObject({
-      kind: 'release',
-      repo: 'work:acme/web-shop',
-      stage: 'awaiting-version',
-      next: '1.2.0',
-      head: 'head-acme/web-shop',
-      can: { accept: true, run: true },
-      title: 'Changes wait for acceptance before version 1.2.0',
-    })
+    expect([...releaser.mine, ...releaser.teams]).toEqual([])
     const watcher = await feedOf('watcher')
     expect([...watcher.mine, ...watcher.teams]).toEqual([])
 
@@ -288,27 +231,11 @@ describe('GET /api/inbox', () => {
     }
   })
 
-  test('a cross-team run grant without repos:read there never shows the group', async () => {
-    await store.settings.put({
-      id: 'cross-team',
-      key: 'access.crossTeam',
-      scope: { all: true },
-      value: 'metadata',
-      secret: false,
-      updatedAt: '2026-10-01T00:00:00.000Z',
-    })
-    const feed = await feedOf('crosstasker')
-    expect(ids([...feed.mine, ...feed.teams])).toEqual([])
-    expect((await call('GET', '/task-groups/g-pay', as('crosstasker'))).status).toBe(404)
-  })
-
   test('without home teams everything is mine, oldest first', async () => {
     const feed = await feedOf('admin')
     expect(feed.teams).toEqual([])
-    expect(new Set(feed.mine.map((item) => item.kind))).toEqual(
-      new Set(['task', 'learning', 'release', 'allowlist']),
-    )
-    expect(feed.mine).toHaveLength(11)
+    expect(new Set(feed.mine.map((item) => item.kind))).toEqual(new Set(['learning', 'allowlist']))
+    expect(feed.mine).toHaveLength(7)
     const times = feed.mine.map((item) => item.createdAt)
     expect(times).toEqual(times.toSorted())
     expect(Object.keys(feed.people)).toEqual(['header:lead'])
@@ -328,8 +255,6 @@ describe('GET /api/inbox', () => {
       'allowlist:a-pay:GHSA-past:some-lib',
       'allowlist:a-pay:GHSA-soon',
       'learning:l-pay',
-      'release:work:acme/pay-api',
-      'task:g-pay',
     ])
   })
 
@@ -349,30 +274,24 @@ describe('GET /api/inbox', () => {
     })
   })
 
-  test('active learnings and dismissed releases leave the Inbox', async () => {
+  test('active learnings leave the Inbox', async () => {
     await store.learnings.put(
       learning('l-web', { repos: ['work:acme/web-shop'] }, { status: 'active' }),
     )
     await store.learnings.put(
       learning('l-pay', { repos: ['work:acme/pay-api'] }, { activeAt: '2026-11-02T00:00:00.000Z' }),
     )
-    await store.kv!.set('release:dismissal:work:acme/web-shop', {
-      sha: 'head-acme/web-shop',
-      by: 'header:lead',
-      at: '2026-11-02T08:00:00.000Z',
-    })
     const feed = await feedOf('admin')
     expect(ids(feed.mine)).not.toContain('learning:l-web')
     expect(ids(feed.mine)).not.toContain('learning:l-pay')
-    expect(ids(feed.mine)).not.toContain('release:work:acme/web-shop')
     expect(ids(feed.mine)).toContain('learning:l-all')
   })
 
   test('the 30 second cache keeps raw sources only: callers never see each other’s items', async () => {
-    const first = await feedOf('tasker')
+    const first = await feedOf('writer')
     const second = await feedOf('configurer')
-    const again = await feedOf('tasker')
-    expect(ids(first.mine)).toEqual(['task:g-web'])
+    const again = await feedOf('writer')
+    expect(ids(first.mine)).toEqual(['learning:l-web'])
     expect(ids(second.mine)).toEqual([
       'allowlist:a-web:GHSA-past:some-lib',
       'allowlist:a-web:GHSA-soon',
@@ -395,15 +314,15 @@ describe('GET /api/inbox', () => {
   test('snoozed items stay in the list, marked', async () => {
     expect(
       (
-        await call('POST', '/me/snoozes', as('tasker'), {
-          id: 'task:g-web',
+        await call('POST', '/me/snoozes', as('writer'), {
+          id: 'learning:l-web',
           until: '2026-11-04T12:00:00.000Z',
         })
       ).status,
     ).toBe(200)
-    expect((await feedOf('tasker')).mine[0]).toMatchObject({ id: 'task:g-web', snoozed: true })
+    expect((await feedOf('writer')).mine[0]).toMatchObject({ id: 'learning:l-web', snoozed: true })
     clock = Date.parse('2026-11-04T12:00:01.000Z')
-    expect((await feedOf('tasker')).mine[0]?.snoozed).toBe(false)
+    expect((await feedOf('writer')).mine[0]?.snoozed).toBe(false)
   })
 })
 
@@ -414,21 +333,21 @@ describe('GET /api/inbox/count', () => {
     )
     const response = await call('GET', '/inbox/count', as('lead'))
     expect(response.status).toBe(200)
-    expect((await response.json()) as InboxCount).toEqual({ mine: 5, teams: 5, total: 10 })
+    expect((await response.json()) as InboxCount).toEqual({ mine: 3, teams: 3, total: 6 })
     const etag = response.headers.get('etag')
-    expect(etag).toBe('"inbox-5-5"')
+    expect(etag).toBe('"inbox-3-3"')
 
     const unchanged = await call('GET', '/inbox/count', { ...as('lead'), 'if-none-match': etag! })
     expect(unchanged.status).toBe(304)
     expect(unchanged.headers.get('etag')).toBe(etag)
 
     await call('POST', '/me/snoozes', as('lead'), {
-      id: 'task:g-pay',
+      id: 'learning:l-pay',
       until: '2026-11-10T00:00:00.000Z',
     })
     const after = await call('GET', '/inbox/count', { ...as('lead'), 'if-none-match': etag! })
     expect(after.status).toBe(200)
-    expect((await after.json()) as InboxCount).toEqual({ mine: 5, teams: 4, total: 9 })
+    expect((await after.json()) as InboxCount).toEqual({ mine: 3, teams: 2, total: 5 })
     expect(forgeCalls).toBe(0)
   })
 
@@ -436,9 +355,9 @@ describe('GET /api/inbox/count', () => {
     expect((await call('PUT', '/me/preferences', as('lead'), { homeTeams: ['web'] })).status).toBe(
       200,
     )
-    for (const id of ['task:g-web', 'learning:l-pay'])
+    for (const id of ['learning:l-web', 'learning:l-pay'])
       await call('POST', '/me/snoozes', as('lead'), { id, until: '2026-11-10T00:00:00.000Z' })
-    for (const role of ['lead', 'admin', 'tasker', 'writer', 'configurer', 'watcher']) {
+    for (const role of ['lead', 'admin', 'writer', 'configurer', 'watcher']) {
       const feed = await feedOf(role)
       const count = (await (await call('GET', '/inbox/count', as(role))).json()) as InboxCount
       expect(count).toEqual({
@@ -454,113 +373,11 @@ describe('GET /api/inbox/count', () => {
   })
 })
 
-const putRelease = (patch: Partial<ReleaseBoardRow>, acceptanceMode?: string) =>
-  store.kv!.set('release:board:row:work:acme/web-shop', {
-    readAt: '2026-11-03T11:00:00.000Z',
-    head: 'head-acme/web-shop',
-    ...(acceptanceMode && { acceptanceMode }),
-    row: { ...row('acme/web-shop'), ...patch },
-  })
-const setAcceptance = (acceptance: string) =>
-  store.settings.put({
-    id: 'releases-all',
-    key: 'releases',
-    scope: { all: true },
-    value: { enabled: true, acceptance },
-    secret: false,
-    updatedAt: '2026-10-01T00:00:00.000Z',
-  })
-const releaseIds = async () => {
-  clock += 31_000
-  const feed = await feedOf('releaser')
-  const count = (await (await call('GET', '/inbox/count', as('releaser'))).json()) as InboxCount
-  const found = ids([...feed.mine, ...feed.teams])
-  expect(count.total).toBe(found.length)
-  return found
-}
-
-describe('release items', () => {
-  for (const acceptance of ['none', 'manual', 'label', 'merge'])
-    for (const unreleased of [0, 3])
-      for (const accepted of [false, true]) {
-        const shows = acceptance !== 'none' && unreleased > 0 && !accepted
-        test(`acceptance ${acceptance}, ${unreleased} unreleased, ${accepted ? 'accepted' : 'not accepted'}: ${shows ? 'an item' : 'nothing'}`, async () => {
-          await setAcceptance(acceptance)
-          await putRelease({
-            stage: unreleased > 0 ? 'awaiting-version' : 'candidate',
-            unreleased,
-            ...(accepted && {
-              acceptance: {
-                sha: 'head-acme/web-shop',
-                by: 'header:lead',
-                at: '2026-11-02T08:00:00.000Z',
-                via: 'manual',
-              },
-            }),
-          })
-          expect(await releaseIds()).toEqual(shows ? ['release:work:acme/web-shop'] : [])
-        })
-      }
-
-  for (const acceptance of ['manual', 'label', 'merge'])
-    test(`acceptance ${acceptance}: an open candidate without unreleased commits is no item`, async () => {
-      await setAcceptance(acceptance)
-      await putRelease({
-        stage: 'proposed',
-        unreleased: 0,
-        request: { id: 7, title: 'Release 1.2.0', webUrl: 'https://forge.test/mr/7', draft: false },
-      })
-      expect(await releaseIds()).toEqual([])
-    })
-
-  test('a row read under another acceptance mode is no item until it is reread', async () => {
-    await setAcceptance('label')
-    await putRelease({ stage: 'awaiting-version', unreleased: 3 }, 'none')
-    expect(await releaseIds()).toEqual([])
-    await putRelease({ stage: 'awaiting-version', unreleased: 3 }, 'label')
-    expect(await releaseIds()).toEqual(['release:work:acme/web-shop'])
-  })
-
-  test('a row read under another flow mode is no item until it is reread', async () => {
-    await setAcceptance('manual')
-    await putRelease({ stage: 'awaiting-version', unreleased: 3, mode: 'trunk' }, 'manual')
-    expect(await releaseIds()).toEqual([])
-  })
-
-  test('the title names the version that waits for acceptance', async () => {
-    await putRelease({ stage: 'awaiting-version', unreleased: 3, next: '1.7.0' })
+describe('release rows', () => {
+  test('waiting releases never become Inbox items', async () => {
     const feed = await feedOf('releaser')
-    expect(feed.mine[0]?.title).toBe('Changes wait for acceptance before version 1.7.0')
-  })
-
-  test('switching the setting to no acceptance drops the item at once, before the row is reread', async () => {
-    await putRelease({ stage: 'awaiting-version', unreleased: 3, next: '1.7.0' })
-    expect(await releaseIds()).toEqual(['release:work:acme/web-shop'])
-    const response = await call('PUT', '/settings', as('admin'), {
-      id: 'releases-all',
-      key: 'releases',
-      scope: { all: true },
-      value: { enabled: true, acceptance: 'none' },
-    })
-    expect(response.status).toBe(200)
-    const feed = await feedOf('releaser')
-    expect([...feed.mine, ...feed.teams]).toEqual([])
     const count = (await (await call('GET', '/inbox/count', as('releaser'))).json()) as InboxCount
+    expect([...feed.mine, ...feed.teams]).toEqual([])
     expect(count.total).toBe(0)
-  })
-
-  test('turning releases off drops the item too', async () => {
-    await putRelease({ stage: 'awaiting-version', unreleased: 3 })
-    await store.settings.put({
-      id: 'releases-all',
-      key: 'releases',
-      scope: { all: true },
-      value: { enabled: false, acceptance: 'manual' },
-      secret: false,
-      updatedAt: '2026-10-01T00:00:00.000Z',
-    })
-    expect(await releaseIds()).toEqual([])
-    const response = await call('GET', '/releases/overview?filter=action', as('releaser'))
-    expect(((await response.json()) as ReleaseOverview).cards).toEqual([])
   })
 })

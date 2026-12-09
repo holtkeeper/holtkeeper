@@ -25,19 +25,18 @@ An unknown command or an invalid config prints the error and exits 1.
 Starts the server described by the config's `server` section and runs until `SIGINT` or `SIGTERM`, then lets running jobs finish and exits 0.
 
 ```sh
-holtkeeper serve -c /app/config/holtkeeper.config.ts --role worker --pool default,write
+holtkeeper serve -c /app/config/holtkeeper.config.ts --role worker
 ```
 
-| Option                   | Environment variable       | Default            | Description                                                                                                                                   |
-| ------------------------ | -------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--role <roles>`         | `HOLTKEEPER_ROLE`          | `all`              | `web`, `worker`, `scheduler` or `all`; combine with commas, e.g. `web,scheduler`.                                                             |
-| `--concurrency <n>`      | `HOLTKEEPER_CONCURRENCY`   | `jobs.concurrency` | Jobs this worker runs at once.                                                                                                                |
-| `--claim-delay <time>`   | `HOLTKEEPER_CLAIM_DELAY`   | none               | Take only jobs queued at least this long, e.g. `15s`, so workers without a delay get new jobs first and this one takes the overflow.          |
-| `--pool <pools>`         | `HOLTKEEPER_WORKER_POOL`   | `default`          | Worker pools this worker serves, comma-separated. `--pool write` makes a dedicated write task worker; `--pool default,write` runs everything. |
-| `--max-jobs <n>`         | `HOLTKEEPER_MAX_JOBS`      | none               | Exit 0 after running `n` jobs, for a fresh container or pod per job.                                                                          |
-| `--drain-timeout <time>` | `HOLTKEEPER_DRAIN_TIMEOUT` | `30s`              | How long running jobs may finish on shutdown before they are requeued.                                                                        |
+| Option                   | Environment variable       | Default            | Description                                                                                                                          |
+| ------------------------ | -------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `--role <roles>`         | `HOLTKEEPER_ROLE`          | `all`              | `web`, `worker`, `scheduler` or `all`; combine with commas, e.g. `web,scheduler`.                                                    |
+| `--concurrency <n>`      | `HOLTKEEPER_CONCURRENCY`   | `jobs.concurrency` | Jobs this worker runs at once.                                                                                                       |
+| `--claim-delay <time>`   | `HOLTKEEPER_CLAIM_DELAY`   | none               | Take only jobs queued at least this long, e.g. `15s`, so workers without a delay get new jobs first and this one takes the overflow. |
+| `--max-jobs <n>`         | `HOLTKEEPER_MAX_JOBS`      | none               | Exit 0 after running `n` jobs, for a fresh container or pod per job.                                                                 |
+| `--drain-timeout <time>` | `HOLTKEEPER_DRAIN_TIMEOUT` | `30s`              | How long running jobs may finish on shutdown before they are requeued.                                                               |
 
-Agent tasks that change code run only on workers that serve the `write` pool. See [Environment variables](/reference/environment/) for everything else the server reads.
+See [Environment variables](/reference/environment/) for everything else the server reads.
 
 ## users
 

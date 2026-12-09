@@ -55,13 +55,13 @@ Follow every background analyzer run (a job) from the queue to its result, see w
   />
   <Scroll>
 
-| Status                         | Analyzer                                    | Repository · ref             | Trigger   | Duration | Tries | Cost  | Started            |
-| ------------------------------ | ------------------------------------------- | ---------------------------- | --------- | -------- | ----- | ----- | ------------------ |
-| <Tag tone="info">Running</Tag> | **review** · retried after `timeout`        | `acme/checkout-web` · `!214` | webhook   | 2 min    | 2/3   | $0.31 | 3 min ago          |
-| <Tag>Queued</Tag>              | **bundle** · 2 runs ahead for a free worker | `acme/admin-ui` · `main`     | `nightly` | —        | 0/3   | —     | waiting 2 min 10 s |
-| <Tag tone="bad">Failed</Tag>   | **coverage** · `test command exited with 1` | `acme/widget-kit` · `main`   | freshness | 4 min    | 3/3   | —     | 25 min ago         |
-| <Tag tone="warn">Blocked</Tag> | **rule-miner** · Stopped by the AI budget   | `acme/admin-ui` · `main`     | Mira K.   | —        | 1/3   | —     | 1 h ago            |
-| <Tag tone="ok">Done</Tag>      | **depgraph**                                | `acme/checkout-web` · `main` | push      | 48 s     | 1/3   | —     | 2 h ago            |
+| Status                         | Analyzer                                   | Repository · ref             | Trigger   | Duration | Tries | Cost  | Started            |
+| ------------------------------ | ------------------------------------------ | ---------------------------- | --------- | -------- | ----- | ----- | ------------------ |
+| <Tag tone="info">Running</Tag> | **review** · retried after `timeout`       | `acme/checkout-web` · `!214` | webhook   | 2 min    | 2/3   | $0.31 | 3 min ago          |
+| <Tag>Queued</Tag>              | **stack** · 2 runs ahead for a free worker | `acme/admin-ui` · `main`     | `nightly` | —        | 0/3   | —     | waiting 2 min 10 s |
+| <Tag tone="bad">Failed</Tag>   | **usages** · `install exited with 1`       | `acme/widget-kit` · `main`   | freshness | 4 min    | 3/3   | —     | 25 min ago         |
+| <Tag tone="warn">Blocked</Tag> | **rule-miner** · Stopped by the AI budget  | `acme/admin-ui` · `main`     | Mira K.   | —        | 1/3   | —     | 1 h ago            |
+| <Tag tone="ok">Done</Tag>      | **depgraph**                               | `acme/checkout-web` · `main` | push      | 48 s     | 1/3   | —     | 2 h ago            |
 
   </Scroll>
 </Screen>
@@ -132,7 +132,7 @@ A long queue with no busy workers means no worker is running. Runs that sit in t
 Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd>. A side sheet opens with the steps of the latest attempt as its progress bar and four tabs.
 
 <Screen title="Ops › Runs › 8f3a2c1d">
-  <Sheet id="8f3a2c1d" title="coverage · acme/widget-kit" position="3 of 50">
+  <Sheet id="8f3a2c1d" title="usages · acme/widget-kit" position="3 of 50">
     <Tag tone="bad" slot="tags">
       Failed
     </Tag>
@@ -142,7 +142,7 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd>. A side sheet opens with t
     <Facts
       items={[
         ['Why it ran', 'freshness · sha 1a2b3c4 != head 5d6e7f8'],
-        ['Error', 'test command exited with 1'],
+        ['Error', 'install exited with 1'],
         ['Attempts', '3 of 3 · all failed'],
         ['Worker', 'worker-7f2c · mise'],
         ['Created', 'today 10:02'],
@@ -206,9 +206,9 @@ Under the table, in All and Failures, **Recurring failures** groups failed runs 
 
 | Analyzer | Signature                           | Runs | Repositories | Latest     |
 | -------- | ----------------------------------- | ---- | ------------ | ---------- |
-| coverage | `test command exited with 1`        | 9    | 3            | `8f3a2c1d` |
-| renovate | `registry answered 401 for @acme/*` | 5    | 5            | `51c0aa7e` |
-| bundle   | `build timed out after 30 min`      | 2    | 1            | `0b7d3e12` |
+| usages   | `install exited with 1`             | 9    | 3            | `8f3a2c1d` |
+| usages   | `registry answered 401 for @acme/*` | 5    | 5            | `51c0aa7e` |
+| branches | `clone timed out after 30 min`      | 2    | 1            | `0b7d3e12` |
 
   </Scroll>
 </Screen>

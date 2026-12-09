@@ -68,7 +68,7 @@ test('form commands match the server format', () => {
   expect(formCommand(form, { note: '' })).toBe('release deploy')
 })
 
-const message = (status: 'running' | 'done', at: string): ChatMessageView => ({
+const message = (status: 'running' | 'done' | 'waiting', at: string): ChatMessageView => ({
   id: at,
   threadId: 't1',
   seq: 1,
@@ -79,28 +79,12 @@ const message = (status: 'running' | 'done', at: string): ChatMessageView => ({
   createdAt: at,
   card: { blocks: [{ type: 'steps', steps: [{ label: 'qa', status }] }] },
 })
-const taskMessage = (status: 'waiting' | 'running' | 'active'): ChatMessageView => ({
-  ...message('done', '2026-11-02T11:00:00Z'),
-  card: {
-    blocks: [
-      {
-        type: 'task',
-        repos: ['work:acme/widget-kit'],
-        summary: 'Bump some-lib.',
-        status: 'running',
-        steps: [{ label: 'work:acme/widget-kit', status }],
-      },
-    ],
-  },
-})
 test('live cards are recent cards with unfinished steps', () => {
   const now = new Date('2026-11-02T12:00:00Z')
   expect(hasLiveCards([message('done', '2026-11-02T11:00:00Z')], now)).toBe(false)
   expect(hasLiveCards([message('running', '2026-11-02T11:00:00Z')], now)).toBe(true)
   expect(hasLiveCards([message('running', '2026-10-30T11:00:00Z')], now)).toBe(false)
-  expect(hasLiveCards([taskMessage('running')], now)).toBe(true)
-  expect(hasLiveCards([taskMessage('waiting')], now)).toBe(false)
-  expect(hasLiveCards([taskMessage('active')], now)).toBe(false)
+  expect(hasLiveCards([message('waiting', '2026-11-02T11:00:00Z')], now)).toBe(true)
 })
 
 test('hints match the first word, prefix or not', () => {
@@ -305,7 +289,6 @@ test('refs read as short labels and list once per thread, repositories aside', (
       { kind: 'repo', repo: 'work:acme/widget-kit' },
       { kind: 'note', id: 'rule:5c2e81d0-4f1a' },
       { kind: 'note', id: 'learn:7d1a0b22-9e3c' },
-      { kind: 'task', id: '0f3a9c21-77aa' },
       { kind: 'job', id: '9b1e44d0-1234' },
       { kind: 'mr', repo: 'work:acme/storefront', iid: 418 },
     ].map((ref) => refLabel(ref as Parameters<typeof refLabel>[0])),
@@ -313,7 +296,6 @@ test('refs read as short labels and list once per thread, repositories aside', (
     'acme/widget-kit',
     'rule:5c2e81d0',
     'learn:7d1a0b22',
-    'Task 0f3a9c21',
     'Run 9b1e44d0',
     'acme/storefront!418',
   ])
@@ -330,7 +312,7 @@ test('refs read as short labels and list once per thread, repositories aside', (
       },
       {
         refs: [
-          { kind: 'task', id: 'g1' },
+          { kind: 'job', id: 'g1' },
           { kind: 'note', id: '12' },
         ],
       },
@@ -338,7 +320,7 @@ test('refs read as short labels and list once per thread, repositories aside', (
     ]),
   ).toEqual([
     { kind: 'note', id: '12' },
-    { kind: 'task', id: 'g1' },
+    { kind: 'job', id: 'g1' },
   ])
   expect(
     addableRepos(

@@ -17,8 +17,8 @@ Holtkeeper gives coding agents (Claude Code, Cursor or any MCP client) what a de
 | Your packages            | Every export of every internal package with its doc comment, per released version, and what changed between them. |
 | Usage across the fleet   | Who uses a package, which exports, props and members, the code of those uses and what an upgrade would break.     |
 | Third-party libraries    | Version-exact docs, changelogs, migration notes, known issues and source of the npm and Go libraries in use.      |
-| Dependencies             | What the organization knows about a dependency before adding it: users, advisories, licenses and bundle share.    |
-| Team rules and knowledge | The repository's rules and rules files, learnings, commit and release conventions, test ids and asset limits.     |
+| Dependencies             | What the organization knows about a dependency before adding it: users, advisories, licenses and package size.    |
+| Team rules and knowledge | The repository's rules and rules files, learnings, commit and release conventions.                                |
 | Reviews                  | Ask for Holtkeeper's review of a merge request and read it: what to fix and which threads are still open.         |
 | Whole questions          | Where `ask` is turned on: one question answered over all of the above, every statement with a checked source.     |
 
@@ -26,11 +26,11 @@ Holtkeeper gives coding agents (Claude Code, Cursor or any MCP client) what a de
 
 1. **A person creates a token** in **Account › Connect agents**. The token acts as that person, cut down to reading: it never sees more than its owner may.
 2. **The agent reads over MCP.** Before it edits a repository it calls `repo_rules`; before it adds a dependency, `evaluate_dependency`; before it commits, `repo_rules` with the `commits` topic. The server tells clients when to use which tool, so most agents pick the right one without prompting.
-3. **Changes go through tasks, started by people.** A task group opens one draft merge request per repository on a shared branch. People start it from a Chat task card, **Roll out** in **Supply chain › Libraries** or **Ops › Tasks**; the agent can follow a task's merge request with `code_review` on its branch. No MCP tool starts a task or runs a release step.
+3. **Code changes stay with the agent and its person.** Holtkeeper never changes code: your agent edits the repository in front of it, and can ask for Holtkeeper's review of its merge request with `code_review`. No MCP tool runs a release step.
 4. **Lessons come back as proposals.** Agents propose learnings; they wait in **Knowledge › Learnings** for the approval delay, and people may reject them before any agent relies on them.
 
 :::note
-Nothing an agent does over MCP is a decision on behalf of a person. No tool starts or approves a task group, runs a release step, approves a learning, or renews an allowlist entry; those stay in the panel and in Chat.
+Nothing an agent does over MCP is a decision on behalf of a person. No tool runs a release step, approves a learning, or renews an allowlist entry; those stay in the panel and in Chat.
 :::
 
 ## Pages
@@ -45,11 +45,8 @@ Nothing an agent does over MCP is a decision on behalf of a person. No tool star
   <Card title="What agents can ask" href="/agents/tools/" icon="book">
     A walkthrough of the tools with example questions and answers.
   </Card>
-  <Card title="Changing code through tasks" href="/agents/tasks/" icon="ops">
-    Where tasks start, how they are approved, and following their merge requests.
-  </Card>
   <Card title="Rules and knowledge" href="/agents/rules-and-knowledge/" icon="knowledge">
-    Rules, learnings, commit conventions, test ids and the asset policy.
+    Rules, learnings and commit conventions.
   </Card>
   <Card title="The review agent" href="/agents/review-agent/" icon="quality">
     How Holtkeeper reviews merge requests, answers in its threads, and how your agent asks for a
@@ -61,4 +58,4 @@ Nothing an agent does over MCP is a decision on behalf of a person. No tool star
 
 - [MCP tools](/reference/mcp-tools/) — every tool with its arguments.
 - [Account › Connect agents](/guide/account/connect-agents/) — the panel screen.
-- [Tasks and the Inbox](/start/concepts/tasks-and-inbox/) — how proposals wait for people.
+- [The Inbox](/start/concepts/inbox/) — how proposals wait for people.

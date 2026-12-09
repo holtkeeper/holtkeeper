@@ -12,12 +12,8 @@ import { parseCompareSearch } from './features/releases/compare-range.ts'
 import { AuthGate } from './features/shell/AuthGate.tsx'
 import { NotFound } from './features/shell/NotFound.tsx'
 import { parseAnalysisSearch } from './lib/analyses.ts'
-import { parseAssetsSearch } from './lib/assets.ts'
 import { parseAutomationSearch } from './lib/automation.ts'
 import { parseBranchesSearch } from './lib/branches.ts'
-import { parseBundlesSearch } from './lib/bundles.ts'
-import { parseCiSearch } from './lib/ci.ts'
-import { parseCoverageSearch } from './lib/coverage.ts'
 import { parseLibrariesSearch, parseLibrarySearch } from './lib/dependencies.ts'
 import { parseInboxSearch } from './lib/inbox.ts'
 import { parseJobsSearch } from './lib/jobs.ts'
@@ -31,7 +27,6 @@ import { parseSecretReportsSearch } from './lib/secret-reports.ts'
 import { parseSecuritySearch } from './lib/security.ts'
 import { parseSettingsSearch } from './lib/settings-sections.ts'
 import { type StackTab, parseStackSearch, parseStackTab } from './lib/stack.ts'
-import { parseTasksSearch } from './lib/tasks.ts'
 import { ToastHost } from './ui/index.ts'
 
 const rootRoute = createRootRoute({
@@ -95,26 +90,13 @@ const AccountPage = lazyRouteComponent(
   () => import('./features/account/AccountPage.tsx'),
   'AccountPage',
 )
-const BundlesPage = lazyRouteComponent(
-  () => import('./features/bundles/BundlesPage.tsx'),
-  'BundlesPage',
-)
 const LibrariesPage = lazyRouteComponent(
   () => import('./features/libraries/LibrariesPage.tsx'),
   'LibrariesPage',
 )
-const CiPage = lazyRouteComponent(() => import('./features/ci/CiPage.tsx'), 'CiPage')
-const CoveragePage = lazyRouteComponent(
-  () => import('./features/test-coverage/CoveragePage.tsx'),
-  'CoveragePage',
-)
 const BranchesPage = lazyRouteComponent(
   () => import('./features/branches/BranchesPage.tsx'),
   'BranchesPage',
-)
-const AssetsPage = lazyRouteComponent(
-  () => import('./features/assets/AssetsPage.tsx'),
-  'AssetsPage',
 )
 const ReviewsPage = lazyRouteComponent(
   () => import('./features/reviews/ReviewsPage.tsx'),
@@ -152,7 +134,6 @@ const ReviewAnalyticsPage = lazyRouteComponent(
 
 const JobsPage = lazyRouteComponent(() => import('./features/jobs/JobsPage.tsx'), 'JobsPage')
 const JobPage = lazyRouteComponent(() => import('./features/jobs/JobPage.tsx'), 'JobPage')
-const TasksPage = lazyRouteComponent(() => import('./features/tasks/TasksPage.tsx'), 'TasksPage')
 const AutomationPage = lazyRouteComponent(
   () => import('./features/automation/AutomationPage.tsx'),
   'AutomationPage',
@@ -249,13 +230,6 @@ const runsRoute = createRoute({
   validateSearch: parseJobsSearch,
 })
 
-const tasksRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: 'ops/tasks',
-  component: TasksPage,
-  validateSearch: parseTasksSearch,
-})
-
 const automationRoute = createRoute({
   getParentRoute: () => appRoute,
   path: 'ops/automation',
@@ -280,34 +254,6 @@ const releaseCompareRoute = createRoute({
   path: 'releases/compare',
   component: ComparePage,
   validateSearch: parseCompareSearch,
-})
-
-const coverageRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: 'quality/coverage',
-  component: CoveragePage,
-  validateSearch: parseCoverageSearch,
-})
-
-const bundlesRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: 'quality/bundles',
-  component: BundlesPage,
-  validateSearch: parseBundlesSearch,
-})
-
-const assetsRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: 'quality/assets',
-  component: AssetsPage,
-  validateSearch: parseAssetsSearch,
-})
-
-const ciRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: 'quality/ci',
-  component: CiPage,
-  validateSearch: parseCiSearch,
 })
 
 const branchesRoute = createRoute({
@@ -397,10 +343,6 @@ const routeTree = rootRoute.addChildren([
     licensesRoute,
     stackRoute,
     publicApiRoute,
-    coverageRoute,
-    bundlesRoute,
-    assetsRoute,
-    ciRoute,
     branchesRoute,
     reviewsRoute,
     page('releases', ReleasesPage),
@@ -414,7 +356,6 @@ const routeTree = rootRoute.addChildren([
     knowledgeRedirect('knowledge/$'),
     runsRoute,
     page('ops/runs/$jobId', JobPage),
-    tasksRoute,
     automationRoute,
     page('ops/spend', AiSpendPage),
     page('ops/reviews', ReviewAnalyticsPage),

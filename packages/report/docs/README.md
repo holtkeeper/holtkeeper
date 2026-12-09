@@ -6,7 +6,7 @@ The universal output of every analysis. Each analyzer keeps its own data shape; 
 
 ```ts
 interface Report {
-  kind: string // 'changelog', 'bundle', 'depgraph', ...
+  kind: string // 'changelog', 'depgraph', 'licenses', ...
   title: string
   subtitle?: string
   subject?: { repo?: RepoRef; ref?: string; compareTo?: string }
@@ -16,9 +16,9 @@ interface Report {
 }
 ```
 
-`Report.exclude` (`ReportExclude { setting, options: { option, label, description?, defaults? }[] }`) says that files of the report can be left out of later runs by adding globs to a list option of an analyzer setting, e.g. `assets.policy` → `ignore`. `defaults` is the option's value when no entry sets it, so the first added glob extends it instead of replacing it; renderers offer it on cells of `path` columns.
+`Report.exclude` (`ReportExclude { setting, options: { option, label, description?, defaults? }[] }`) says that files of the report can be left out of later runs by adding globs to a list option of an analyzer setting, e.g. `analyzers.widgets` → `ignore`. `defaults` is the option's value when no entry sets it, so the first added glob extends it instead of replacing it; renderers offer it on cells of `path` columns.
 
-`Metric` has a `value`, a `unit` (`count`, `bytes`, `percent`, `ms`, `version`, `text`), an optional `delta` against the compared report, and `better: 'up' | 'down'` so renderers know whether growth is good (more fixes) or bad (bigger bundle).
+`Metric` has a `value`, a `unit` (`count`, `bytes`, `percent`, `ms`, `version`, `text`), an optional `delta` against the compared report, and `better: 'up' | 'down'` so renderers know whether growth is good (more fixes) or bad (more failing jobs).
 
 ## Blocks
 
@@ -28,7 +28,7 @@ interface Report {
 | `table`    | Columns with units, delta, tag and `sparkline` formats, sortable rows, optional `groupBy`; cells can be links with a tone, a sort `value` and a `series` drawn as a sparkline; `path` columns hold repository-relative file paths                                                                                    |
 | `chart`    | `bar`, `stacked-bar`, `line`, `area`, `donut` or `combo` over `data` with named `series`; `combo` draws each series as a bar, line or area on the left or right axis (`rightUnit`). Line, area and combo charts take shaded `bands` between two keys (e.g. p25–p75) and vertical `markers`; `null` values leave gaps |
 | `heatmap`  | Rows by columns of colored cells (`xLabels`, `yRows`), e.g. jobs by week; a `sequential` scale fills one tone, a `diverging` one colors by the direction `better` prefers                                                                                                                                            |
-| `treemap`  | Nested sizes, e.g. bundle composition by package                                                                                                                                                                                                                                                                     |
+| `treemap`  | Nested sizes, e.g. asset sizes by folder                                                                                                                                                                                                                                                                             |
 | `timeline` | Dated items with links and tags; `children` collapse duplicates such as identical commit messages                                                                                                                                                                                                                    |
 | `graph`    | Nodes and edges; `highlight` paths emphasize problems such as dependency cycles                                                                                                                                                                                                                                      |
 | `issues`   | Callouts with a tone: problems, warnings, notable changes                                                                                                                                                                                                                                                            |
@@ -56,11 +56,11 @@ interface MetricsContext<Metrics> {
 }
 ```
 
-`metrics` returns the kind's structured headline numbers as plain JSON. Runners store them with the record (`AnalysisRecord.metrics`), so lists, health and dashboards read them from heads without loading data; `analysisMetrics` and `recordMetrics` in [`@holtkeeper/analyzer`](../../analyzer/docs/README.md) call it safely. It must be deterministic for the same data and context, read the options it needs defensively (falling back to defaults) and derive deltas only from `previous` (and first-seen times from `previous` and `createdAt`). Kinds with metrics: `coverage`, `bundle`, `licenses`, `audit`, `ci-jobs`, `assets`, `branches`, `review`; each documents its shape in its package.
+`metrics` returns the kind's structured headline numbers as plain JSON. Runners store them with the record (`AnalysisRecord.metrics`), so lists, health and dashboards read them from heads without loading data; `analysisMetrics` and `recordMetrics` in [`@holtkeeper/analyzer`](../../analyzer/docs/README.md) call it safely. It must be deterministic for the same data and context, read the options it needs defensively (falling back to defaults) and derive deltas only from `previous` (and first-seen times from `previous` and `createdAt`). Kinds with metrics: `licenses`, `audit`, `assets`, `branches`, `review`; each documents its shape in its package.
 
 The server stores records (`AnalysisRecord`: repo, kind, ref, time, data), validates uploads with `schema`, and renders `toReport` on request — comparing with the previous record of the same repository and kind, or any record the client picks. Reports are rendered when requested rather than stored, so improving a report improves it for all history.
 
-Kinds: [`changelog`](../../changelog/docs/README.md), [`bundle`](../../bundles/docs/README.md), [`depgraph`](../../depgraph/docs/README.md), [`ci-jobs`](../../ci-jobs/docs/README.md).
+Kinds: [`changelog`](../../changelog/docs/README.md), [`depgraph`](../../depgraph/docs/README.md).
 
 ## Helpers
 

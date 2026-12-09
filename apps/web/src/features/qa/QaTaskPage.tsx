@@ -1,24 +1,11 @@
-import type {
-  QaChangeView,
-  QaSummarySections,
-  QaSummaryView,
-  QaTaskView,
-  TestIdFileChange,
-} from '@holtkeeper/api'
+import type { QaChangeView, QaSummarySections, QaSummaryView, QaTaskView } from '@holtkeeper/api'
 import { useParams } from '@tanstack/react-router'
 import { ExternalLink, FileCode2, RefreshCw, Sparkles } from 'lucide-react'
 
 import { ApiError, messageOf } from '../../api/client.ts'
 import { useQaTask, useSummarizeQaTask } from '../../api/queries.ts'
 import { formatDateTime, formatRelative } from '../../lib/format.ts'
-import {
-  changeKinds,
-  changeLabel,
-  changesByRepo,
-  stalenessText,
-  testIdSummary,
-  unreviewed,
-} from '../../lib/qa.ts'
+import { changeKinds, changeLabel, changesByRepo, stalenessText, unreviewed } from '../../lib/qa.ts'
 import { repoKey } from '../../lib/repo.ts'
 import {
   Button,
@@ -128,11 +115,6 @@ function SummaryBody({ sections }: { sections: QaSummarySections }) {
               <li key={index} className="flex flex-wrap items-center gap-1.5">
                 <Tag tone="info">{test.level}</Tag>
                 <span>{test.idea}</span>
-                {test.testIds.map((id) => (
-                  <Tag key={id} mono tone="code">
-                    {id}
-                  </Tag>
-                ))}
               </li>
             ))}
           </ul>
@@ -219,42 +201,6 @@ function SummaryPanel({ view }: { view: QaTaskView }) {
   )
 }
 
-function TestIds({ files }: { files: readonly TestIdFileChange[] }) {
-  return (
-    <Panel title="Test attributes" description="Added and removed across the task's changes.">
-      <div className="flex flex-col gap-2">
-        {files.map((file) => (
-          <div key={file.file} className="flex flex-col gap-1">
-            <span className="mono text-xs text-muted">{file.file}</span>
-            <div className="flex flex-wrap gap-1">
-              {file.added.map((ref) => (
-                <Tag
-                  key={`+${ref.attribute}=${ref.value}`}
-                  mono
-                  tone="success"
-                  title={ref.attribute}
-                >
-                  + {ref.dynamic ? `{${ref.value}}` : ref.value}
-                </Tag>
-              ))}
-              {file.removed.map((ref) => (
-                <Tag
-                  key={`-${ref.attribute}=${ref.value}`}
-                  mono
-                  tone="danger"
-                  title={ref.attribute}
-                >
-                  − {ref.dynamic ? `{${ref.value}}` : ref.value}
-                </Tag>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </Panel>
-  )
-}
-
 function Change({ change }: { change: QaChangeView }) {
   const kind = changeKinds[change.kind]
   const files = change.detail?.files ?? []
@@ -336,7 +282,6 @@ function Change({ change }: { change: QaChangeView }) {
 }
 
 function Body({ view }: { view: QaTaskView }) {
-  const testIds = testIdSummary(view.changes)
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
@@ -363,7 +308,6 @@ function Body({ view }: { view: QaTaskView }) {
         </Notice>
       ) : null}
       <SummaryPanel view={view} />
-      {testIds.length ? <TestIds files={testIds} /> : null}
       {changesByRepo(view.changes).map((group) => (
         <Panel
           key={repoKey(group.repo)}
@@ -383,9 +327,8 @@ function Body({ view }: { view: QaTaskView }) {
 
 /**
  * One QA task: its title and tracker link, the AI summary for testing (written on request, with a
- * warning and Regenerate once new changes arrive), the test attributes its changes add and
- * remove, and its changes per repository with their kind, a "No review" mark for direct commits
- * and the files they touch.
+ * warning and Regenerate once new changes arrive), and its changes per repository with their
+ * kind, a "No review" mark for direct commits and the files they touch.
  */
 export function QaTaskPage() {
   const { key } = useParams({ from: '/app/releases/qa/$key' })

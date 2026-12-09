@@ -11,7 +11,7 @@ import type {
   ChatThreadView,
   ChatUnreadView,
 } from '@holtkeeper/api'
-import { type Card, type CardBlock, renderMarkdown } from '@holtkeeper/chat'
+import { renderMarkdown } from '@holtkeeper/chat'
 import type {
   ChatMessage,
   ChatMessageRef,
@@ -118,46 +118,6 @@ interface MessageSight {
 const visibleRefs = (refs: readonly ChatMessageRef[], readable: (repo: string) => boolean) =>
   refs.filter((ref) => !('repo' in ref) || ref.repo === undefined || readable(ref.repo))
 
-const HIDDEN_TASK = 'A change in repositories you cannot see.'
-
-/**
- * `card` without what task blocks say about repositories the viewer may not read: their steps
- * (with job errors) and merge requests go, and a block with no readable repository becomes a
- * neutral line. Cards without such repositories come back as they are.
- */
-function visibleCard(card: Card, readable: (repo: string) => boolean): Card {
-  let changed = false
-  const repos: string[] = []
-  const blocks = card.blocks.map((block): CardBlock => {
-    if (block.type !== 'task') return block
-    const seen = block.repos.filter(readable)
-    repos.push(...seen)
-    if (seen.length === block.repos.length) return block
-    changed = true
-    if (!seen.length) return { type: 'text', text: HIDDEN_TASK }
-    const steps = block.steps?.filter((step) => readable(step.label))
-    const mergeRequests = block.mergeRequests?.filter((mr) => readable(mr.repo))
-    return {
-      type: 'task',
-      repos: seen,
-      summary: block.summary,
-      status: block.status,
-      ...(block.groupId && { groupId: block.groupId }),
-      ...(block.budgetUsd !== undefined && { budgetUsd: block.budgetUsd }),
-      ...(steps?.length && { steps }),
-      ...(mergeRequests?.length && { mergeRequests }),
-    }
-  })
-  if (!changed) return card
-  return {
-    ...(card.title && { title: card.title }),
-    ...(repos.length && { subtitle: repos.join(', ') }),
-    ...(card.tone && { tone: card.tone }),
-    ...(card.url && { url: card.url }),
-    blocks,
-  }
-}
-
 const messageView = (
   thread: ChatThread,
   message: ChatMessage,
@@ -175,7 +135,7 @@ const messageView = (
     ...(message.authorId !== undefined && { authorId: message.authorId }),
     ...(label && { authorLabel: label }),
     body: message.body,
-    ...(message.card && { card: visibleCard(message.card, sight.readable) }),
+    ...(message.card && { card: message.card }),
     ...(message.toolTrace && { toolTrace: message.toolTrace }),
     ...(sight.cost && message.costUsd !== undefined && { costUsd: message.costUsd }),
     ...(message.transcriptRef !== undefined && { transcriptRef: message.transcriptRef }),
@@ -248,7 +208,7 @@ function exportMarkdown(
       [
         `---\n\n**${authorOf(message)}** · ${exportTime(message.createdAt)}`,
         ...(message.body ? [message.body] : []),
-        ...(message.card ? [renderMarkdown(visibleCard(message.card, readable))] : []),
+        ...(message.card ? [renderMarkdown(message.card)] : []),
       ].join('\n\n'),
     ),
   ].join('\n\n')}\n`

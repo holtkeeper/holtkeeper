@@ -7,8 +7,8 @@ import { webPaths, webUrl } from '@holtkeeper/web-paths'
 
 webPaths.runs({ status: 'failed', analyzer: 'widgets' }) // '/ops/runs?status=failed&analyzer=widgets'
 webPaths.releaseTimeline('gitlab:acme/widget-kit') // '/releases/timeline?repo=gitlab%3Aacme%2Fwidget-kit'
-webPaths.repo('gitlab:acme/widget-kit', { tab: 'quality', section: 'assets' }) // '/repos/gitlab/acme/widget-kit?tab=quality&section=assets'
-webUrl('https://hk.acme.dev/', webPaths.tasks({ group: 'g-1', task: 't-2' })) // 'https://hk.acme.dev/ops/tasks?group=g-1&task=t-2'
+webPaths.repo('gitlab:acme/widget-kit', { tab: 'quality', section: 'branches' }) // '/repos/gitlab/acme/widget-kit?tab=quality&section=branches'
+webUrl('https://hk.acme.dev/', webPaths.chat('t-2')) // 'https://hk.acme.dev/chat?thread=t-2'
 ```
 
 ## Guarantees
@@ -18,7 +18,6 @@ webUrl('https://hk.acme.dev/', webPaths.tasks({ group: 'g-1', task: 't-2' })) //
 - Single path segments (ids) are encoded whole.
 - `repo` puts the `forge:path` key in the path, `/repos/<forge>/<path>`, encoding each segment on its own. `tab` is one of `overview`, `supply`, `quality`, `releases`, `activity`, `knowledge`, `settings`; `section` names an area of the tab (`assets` on Quality, `updates` on Settings).
 - `knowledge` takes the tab (`rules`, `learnings`, `effective`) and what to open in it: `repo` a `forge:path` key (the lists are filtered to it; the effective prompt is shown for it), `team` a team key filter, `rule` a rule id, `learning` a learning id.
-- `tasks` drops `task` without `group`, as the Tasks page only selects a task inside its group.
 
 ## Paths
 
@@ -34,7 +33,6 @@ webUrl('https://hk.acme.dev/', webPaths.tasks({ group: 'g-1', task: 't-2' })) //
 | `knowledge(tab, { repo?, team?, rule?, learning? })`                          | `/knowledge/rules\|learnings\|effective?repo=&team=&rule=&learning=`            |
 | `chat(thread?)`                                                               | `/chat?thread=`                                                                 |
 | `runs({ repo?, status?, analyzer?, trigger?, schedule?, signature?, view? })` | `/ops/runs`                                                                     |
-| `tasks({ group?, task?, filter? })`                                           | `/ops/tasks`                                                                    |
 | `automation(job?)`                                                            | `/ops/automation?job=`                                                          |
 | `settings(section)`                                                           | `/settings/people\|ai\|integrations\|analyzers\|policies\|system\|audit`        |
 

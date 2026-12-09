@@ -3,13 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { type Principal, type RepoTarget, can } from '@holtkeeper/access'
-import { type Agent, BudgetExceededError, type Toolset } from '@holtkeeper/agent'
-import { ToolError, defineTool } from '@holtkeeper/agent-tools'
+import { type Agent, BudgetExceededError } from '@holtkeeper/agent'
 import { BudgetDeniedError } from '@holtkeeper/ai-usage'
-import { type Card, taskCard } from '@holtkeeper/chat'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { ChatMessage, ChatMessageInput, ChatThread, ChatToolUse } from '@holtkeeper/store'
-import { z } from 'zod'
 
 import {
   CHAT_SYSTEM,
@@ -22,7 +19,6 @@ import {
   textRefs,
 } from './chat-prompt.ts'
 import { type ServerDeps, repoTarget } from './context.ts'
-import { TaskError, createTaskGroup, postTaskCard, proposalBudget } from './tasks.ts'
 import { readTranscript } from './transcripts.ts'
 
 /** Limits of one chat reply: tier `main`, at most 12 turns and $0.40. */
@@ -30,9 +26,6 @@ export const CHAT_REPLY_LIMITS = { tier: 'main', maxTurns: 12, maxCostUsd: 0.4 }
 
 /** Limits of one summary refresh: a single `fast` one-shot. */
 const CHAT_SUMMARY_LIMITS = { tier: 'fast', maxTurns: 1, maxCostUsd: 0.02 } as const
-
-/** Task proposals one reply may make. */
-const MAX_PROPOSALS = 3
 
 /** Messages read per page while loading a thread's unsummarized history. */
 const HISTORY_PAGE = 500
@@ -134,47 +127,6 @@ async function toolTraceOf(
   return [...counts].map(([tool, calls]) => ({ tool, calls }))
 }
 
-interface Proposal {
-  repos: string[]
-  title: string
-  summary: string
-}
-
-/** The `chat` toolset of one reply: `propose_task`, which collects proposals into `proposals`. */
-function proposalToolset(config: HoltkeeperConfig, proposals: Proposal[]): Toolset {
-  return {
-    name: 'chat',
-    tools: [
-      defineTool({
-        name: 'propose_task',
-        description:
-          'Proposes a code change for people to approve: the target repositories (forge:path), a one-line title and the plan an agent follows in each repository. Nothing runs until a person approves it on the card.',
-        input: z.object({
-          repos: z.array(z.string().min(3)).min(1).max(10),
-          title: z.string().trim().min(1).max(120),
-          summary: z.string().trim().min(1).max(4000).describe('the plan'),
-        }),
-        readOnly: false,
-        run(input) {
-          if (proposals.length >= MAX_PROPOSALS)
-            throw new ToolError(`At most ${MAX_PROPOSALS} proposals per reply.`)
-          const unknown = input.repos.find((repo) => {
-            const separator = repo.indexOf(':')
-            return separator < 1 || !config.forges[repo.slice(0, separator)]
-          })
-          if (unknown) throw new ToolError(`${unknown} is not a configured forge:path.`)
-          proposals.push({
-            repos: [...new Set(input.repos)],
-            title: input.title,
-            summary: input.summary,
-          })
-          return 'Proposed. People see it as a card and approve or cancel it.'
-        },
-      }),
-    ],
-  }
-}
-
 const log = (message: string) => console.error(`chat: ${message}`)
 
 /** Agent replies in team chat threads. */
@@ -190,7 +142,7 @@ export interface ChatReplies {
  * work of the requester with the anonymized prompt (`buildChatPrompt`, scrubbing every `users`
  * account, the thread's remembered posters and the requester; context repositories only those the
  * requester may read). The answer, its cost, transcript, tool use and refs (`bodyRefs`) are stored
- * as an agent message; task proposals become `task` cards.
+ * as an agent message.
  * Failures (no agent, budget, errors) are posted as system messages. One reply per thread runs at
  * a time across processes (the thread's reply claim, `STALE_REPLY_MS`); triggers during a reply
  * run one more reply afterwards.
@@ -210,34 +162,6 @@ export function chatReplies(deps: ServerDeps): ChatReplies {
       ...message,
     })
   const notice = (thread: ChatThread, body: string) => post(thread, { authorType: 'system', body })
-
-  const propose = async (thread: ChatThread, requester: Principal, proposal: Proposal) => {
-    const taskDeps = { ...deps, ...(deps.readOnly && { readOnly: deps.readOnly }) }
-    try {
-      const view = await createTaskGroup(
-        taskDeps,
-        requester,
-        { kind: 'chat', title: proposal.title, prompt: proposal.summary, repos: proposal.repos },
-        { source: { type: 'chat', threadId: thread.id }, trigger: 'manual' },
-      )
-      await postTaskCard(
-        deps,
-        view,
-        proposal.summary,
-        await proposalBudget(taskDeps, view.repos.length),
-      )
-    } catch (error) {
-      if (!(error instanceof TaskError)) throw error
-      const card: Card = taskCard(proposal.repos, proposal.summary, { status: 'cancelled' })
-      await post(thread, {
-        authorType: 'agent',
-        body: '',
-        card,
-        refs: proposal.repos.map((repo) => ({ kind: 'repo', repo })),
-      })
-      await notice(thread, `This change cannot be proposed: ${error.message}.`)
-    }
-  }
 
   const loadHistory = async (thread: ChatThread): Promise<ChatMessage[]> => {
     const upto = thread.summary
@@ -338,14 +262,12 @@ export function chatReplies(deps: ServerDeps): ChatReplies {
         messages: await loadHistory(thread),
         contextRepos,
       })
-      const proposals: Proposal[] = []
       const result = await agent.run({
         dir,
         system: CHAT_SYSTEM,
         prompt: buildChatPrompt(history),
         taskKind: 'chat',
         capabilities: [],
-        toolsets: [proposalToolset(deps.config, proposals)],
         ...CHAT_REPLY_LIMITS,
       })
       const toolTrace = await toolTraceOf(deps, result.transcriptRef)
@@ -358,9 +280,6 @@ export function chatReplies(deps: ServerDeps): ChatReplies {
         ...(result.costUsd !== undefined && { costUsd: result.costUsd }),
         ...(result.transcriptRef !== undefined && { transcriptRef: result.transcriptRef }),
       })
-      for (const proposal of proposals)
-        // oxlint-disable-next-line no-await-in-loop -- proposals keep their order
-        await propose(thread, requester, proposal)
     } catch (error) {
       if (error instanceof BudgetDeniedError)
         await notice(

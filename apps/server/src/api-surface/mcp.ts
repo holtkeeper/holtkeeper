@@ -180,8 +180,6 @@ const RETIRED_TOOLS: Readonly<Record<string, string>> = {
   library_source: 'package_source',
   commit_conventions: 'repo_rules with `topics: ["commits"]`',
   release_rules: 'repo_rules with `topics: ["releases"]`',
-  asset_policy: 'repo_rules with `topics: ["assets"]`',
-  suggest_test_ids: 'test_ids with `file` and `content`',
   get_rule: 'search_knowledge with `id`',
   review_status: 'code_review',
 }

@@ -255,25 +255,19 @@ describe('QA tasks', () => {
     expect(list.tasks.map((task) => task.key)).toEqual(['ABC-1', 'ABC-000'])
   })
 
-  test('shows the changes of a task with their files and test attributes', async () => {
+  test('shows the changes of a task with their files', async () => {
     await listed()
     const view = await json<QaTaskView>('/qa/task?key=ABC-1')
     expect(view.changes.map((change) => [change.repo.path, change.kind])).toEqual([
       ['tools/lib', 'merge-request'],
       ['shapes/app', 'commit'],
     ])
-    expect(view.changes[1]?.detail?.testIds).toEqual([
-      {
-        file: 'src/panel.vue',
-        added: [{ attribute: 'data-testid', value: 'widget-panel' }],
-        removed: [],
-      },
-    ])
+    expect(view.changes[1]?.detail?.files.map((entry) => entry.path)).toEqual(['src/panel.vue'])
     expect(view.can).toEqual({ summarize: false })
     expect(view.summarizeHint).toContain('no AI agent')
 
     const open = await json<QaTaskView>('/qa/task?key=ABC-2')
-    expect(open.changes[0]?.detail?.testIds[0]?.added[0]?.value).toBe('draft-save')
+    expect(open.changes[0]?.detail?.files).toHaveLength(1)
     expect((await call('GET', '/qa/task?key=XYZ-9', as('admin'))).status).toBe(404)
   })
 
@@ -304,7 +298,7 @@ describe('QA tasks', () => {
             verdictReason: 'New screen.',
             testCases: [],
             testing: [],
-            autotests: [{ level: 'e2e', idea: 'Open the panel', testIds: ['widget-panel', 'x'] }],
+            autotests: [{ level: 'e2e', idea: 'Open the panel' }],
             risks: [],
             questions: [],
           },
@@ -319,7 +313,7 @@ describe('QA tasks', () => {
     expect(response.status).toBe(200)
     const summary = (await response.json()) as QaSummaryView
     expect(summary).toMatchObject({ changes: 2, by: { id: 'header:admin' } })
-    expect(summary.sections.autotests[0]?.testIds).toEqual(['widget-panel'])
+    expect(summary.sections.autotests[0]?.idea).toBe('Open the panel')
     // The review language is the default; the qa setting's own language wins.
     expect(systems.at(-1)).toContain('Write every text in Russian.')
     await store.settings.put({

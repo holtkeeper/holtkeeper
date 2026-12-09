@@ -3,12 +3,11 @@ import type { HoltkeeperConfig } from '@holtkeeper/core'
 import { type CommandRunner, localRunner } from '@holtkeeper/exec'
 import type { ManagedRunner } from '@holtkeeper/exec-container'
 import type { GitForge, RepoRef, SshKeyUsage } from '@holtkeeper/forge'
-import type { AnalysisStore, CiJobStore, Job } from '@holtkeeper/store'
+import type { AnalysisStore, Job } from '@holtkeeper/store'
 import type { Toolchain } from '@holtkeeper/toolchain'
 import {
   type Checkout,
   type CheckoutOptions,
-  type GitCheckout,
   type GitCredentials,
   checkout,
 } from '@holtkeeper/workspace'
@@ -98,7 +97,7 @@ export type ContextFor = (
 
 export interface ContextFactoryOptions {
   config: HoltkeeperConfig
-  store: { analyses: AnalysisStore; ciJobs?: CiJobStore }
+  store: { analyses: AnalysisStore }
   /** Mirror cache for checkouts. */
   cacheDir: string
   /** Default: `localRunner`. */
@@ -107,15 +106,15 @@ export interface ContextFactoryOptions {
   /** Fleet repositories, for team (group-scope) analyzers. Default: `fleetRepositories(config)`. */
   resolveRepos?: ResolveRepos
   /** Default: `checkout` from `@holtkeeper/workspace`. */
-  checkout?: (options: CheckoutOptions) => Promise<Checkout & Partial<GitCheckout>>
+  checkout?: (options: CheckoutOptions) => Promise<Checkout>
   /**
-   * The forge's SSH key: with `auth` usage and pinned host keys checkouts clone, fetch and push
-   * over SSH; with `signing` usage and an identity they sign commits and offer a `publisher`.
+   * The forge's SSH key: with `auth` usage and pinned host keys checkouts clone and fetch over
+   * SSH; with `signing` usage and an identity `forgeAccess` carries it for tools that commit.
    */
   gitKeyFor?: GitKeyFor
   /**
-   * Repositories Holtkeeper must not change. Their checkouts get no `publisher`, so nothing is
-   * pushed over git; changes through the forge API are the forge client's to refuse.
+   * Repositories Holtkeeper must not change: `forgeAccess.readOnly` tells external tools; changes
+   * through the forge API are the forge client's to refuse.
    */
   readOnly?: (repo: RepoRef) => boolean | Promise<boolean>
   /** Parent directory of checkouts. Default: the OS temp directory. */
@@ -150,17 +149,10 @@ function gitCredentialsOf(definition: object): GitCredentials | undefined {
 const allows = (usage: SshKeyUsage, use: 'auth' | 'signing') =>
   usage === use || usage === 'auth_and_signing'
 
-/** Checkout options for a forge key; HTTPS credentials stay the fallback for what it cannot do. */
-function keyOptions(key: ForgeGitKey | undefined): Pick<CheckoutOptions, 'ssh' | 'signing'> {
-  if (!key) return {}
-  return {
-    ...(allows(key.usage, 'auth') &&
-      key.knownHosts && { ssh: { privateKey: key.privateKey, knownHosts: key.knownHosts } }),
-    ...(allows(key.usage, 'signing') &&
-      key.identity && {
-        signing: { privateKey: key.privateKey, publicKey: key.publicKey, ...key.identity },
-      }),
-  }
+/** Checkout options for a forge key; HTTPS credentials stay the fallback without host keys. */
+function keyOptions(key: ForgeGitKey | undefined): Pick<CheckoutOptions, 'ssh'> {
+  if (!key || !allows(key.usage, 'auth') || !key.knownHosts) return {}
+  return { ssh: { privateKey: key.privateKey, knownHosts: key.knownHosts } }
 }
 
 /** Parses `forge:path`; a `RepoRef` is returned as is. */
@@ -226,7 +218,6 @@ export function createContextFactory(factory: ContextFactoryOptions): ContextFor
       const repository = await clientOf(repo.forge).getRepository(repo.path)
       const credentials = gitCredentialsOf(definitionOf(repo.forge))
       const keyed = keyOptions(await factory.gitKeyFor?.(repo.forge))
-      const publishes = Boolean(keyed.signing) && !(await factory.readOnly?.(repo))
       const result = await checkoutRepo({
         cloneUrl: repository.cloneUrl,
         ref: ref ?? repository.defaultBranch,
@@ -238,12 +229,10 @@ export function createContextFactory(factory: ContextFactoryOptions): ContextFor
         log,
         ...(factory.workDir !== undefined && { workDir: factory.workDir }),
       })
-      const { commit, push } = result
-      const tracked: Checkout & { publisher?: Pick<GitCheckout, 'commit' | 'push'> } = {
+      const tracked: Checkout = {
         dir: result.dir,
         sha: result.sha,
         ref: result.ref,
-        ...(publishes && commit && push && { publisher: { commit, push } }),
         async cleanup() {
           checkouts.delete(tracked)
           await result.cleanup()
@@ -310,11 +299,7 @@ export function createContextFactory(factory: ContextFactoryOptions): ContextFor
             readOnly: Boolean(await factory.readOnly?.(job.repo)),
           }
       }
-      if (analyzer.needs.history)
-        context.history = {
-          analyses: store.analyses,
-          ...(store.ciJobs ? { ciJobs: store.ciJobs } : {}),
-        }
+      if (analyzer.needs.history) context.history = { analyses: store.analyses }
       if (analyzer.needs.agent) {
         const subject = subjectOf(job)
         const { mergeRequest } = job.options

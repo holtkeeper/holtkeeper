@@ -89,7 +89,7 @@ When a registration or `activate` fails, the new registrations are removed again
 
 ## Using the key
 
-`@holtkeeper/workspace` takes the key per checkout — `checkout({ ssh: { privateKey, knownHosts }, signing: { privateKey, publicKey, name, email } })` — and `@holtkeeper/propagate`'s `publishChanges({ mode: 'git', git: checkout })` commits and pushes with it. Commits made through the GitLab Commits API cannot carry our signature (GitLab may sign web and API commits with its own key, depending on instance settings), so signed commits need `mode: 'git'`.
+`@holtkeeper/workspace` takes the key per checkout for clones and fetches — `checkout({ ssh: { privateKey, knownHosts } })` — and never commits or pushes. An analyzer that needs `forgeAccess` gets the key and identity as `forgeAccess.signing` to sign commits an external tool makes. Commits made through the GitLab Commits API cannot carry our signature (GitLab may sign web and API commits with its own key, depending on instance settings).
 
 ## Security notes
 

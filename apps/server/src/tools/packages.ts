@@ -72,14 +72,12 @@ export interface PackageToolsContext {
   canRead: RepoFilter
   /** Repositories whose usage snippets the caller may read; default `canRead`. */
   canReadSnippets?: RepoFilter
-  /** Repositories whose analyzer results (licenses, bundles, Renovate) the caller may read. */
+  /** Repositories whose analyzer results (licenses) the caller may read. */
   canReadAnalyses: RepoFilter
   /** Repositories whose audits the caller may read. */
   canReadAudits: RepoFilter
   /** Repositories whose audit `repo.analyzers` turns off; `evaluate_dependency` leaves them out. */
   auditOff?: () => Promise<RepoFilter>
-  /** Repositories whose `bundle` analyzer `repo.analyzers` turns off; `evaluate_dependency` leaves them out. */
-  bundleOff?: () => Promise<RepoFilter>
   /** The owner teams of a repository, named on results; without it no team is named. */
   ownerOf?: (repo: RepoRef) => string[]
   /** Latest registry versions, for how far behind a repository is. */
@@ -1372,7 +1370,7 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
       defineTool({
         name: 'evaluate_dependency',
         description:
-          'Everything the organization knows about a dependency before you add or upgrade it: which repositories use it at which versions (and whether it is an internal package), deprecations, advisories from the newest audits with fixed versions, licenses with each repository’s verdict (and the verdict under `repo`’s policy), its gzip share of measured bundles, and team rules and learned rules that mention it. Reads stored analyses only.',
+          'Everything the organization knows about a dependency before you add or upgrade it: which repositories use it at which versions (and whether it is an internal package), deprecations, advisories from the newest audits with fixed versions, licenses with each repository’s verdict (and the verdict under `repo`’s policy), what the published npm package weighs (gzip of its own JS and CSS, unpacked size), and team rules and learned rules that mention it. Reads stored analyses and the library index only.',
         input: z.object({
           package: z
             .string()
@@ -1401,7 +1399,6 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
               canReadAnalyses: context.canReadAnalyses,
               canReadAudits: context.canReadAudits,
               ...(context.auditOff ? { auditOff: context.auditOff } : {}),
-              ...(context.bundleOff ? { bundleOff: context.bundleOff } : {}),
               knowledge: context.knowledge,
               ...(context.ownerOf ? { ownerOf: context.ownerOf } : {}),
               ...(context.latest ? { latest: context.latest } : {}),

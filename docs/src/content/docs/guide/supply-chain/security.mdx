@@ -1,6 +1,6 @@
 ---
 title: Security
-description: Review the vulnerability findings of every repository's latest audit, hand fixes to an agent across repositories at once, and allowlist what does not apply with a reason and an end date.
+description: Review the vulnerability findings of every repository's latest audit and allowlist what does not apply with a reason and an end date.
 panel: Supply chain › Security
 route: /supply/security
 permission: audits:read
@@ -28,7 +28,7 @@ import {
   Ui,
 } from '@ui'
 
-Review the vulnerability findings of every repository's latest audit, hand fixes to an agent across repositories at once, and allowlist what does not apply with a reason and an end date.
+Review the vulnerability findings of every repository's latest audit and allowlist what does not apply with a reason and an end date.
 
 <Screen title="Supply chain › Security" caption="One row per advisory and package, worst severity first.">
   <Toolbar title="Security">
@@ -42,7 +42,6 @@ Review the vulnerability findings of every repository's latest audit, hand fixes
       { value: 1, label: 'critical', tone: 'bad' },
       { value: 3, label: 'high', tone: 'bad' },
       { value: 4, label: 'medium', tone: 'warn' },
-      { value: 2, label: 'fixing' },
       { value: 1, label: 'allowlisted' },
     ]}
   />
@@ -51,12 +50,12 @@ Review the vulnerability findings of every repository's latest audit, hand fixes
   </Stack>
   <Scroll>
 
-| Advisory                                            | Package                   | Severity                       | Repositories | Fixed in | Status                        |
-| --------------------------------------------------- | ------------------------- | ------------------------------ | ------------ | -------- | ----------------------------- |
-| `GHSA-made-up0-0001` · prototype pollution in merge | `some-lib@4.2.0`          | <Tag tone="bad">critical</Tag> | 9            | `4.2.3`  | <Tag tone="bad">open</Tag>    |
-| `GHSA-made-up0-0002` · ReDoS in path parser         | `url-kit@2.0.1`           | <Tag tone="bad">high</Tag>     | 4            | `2.0.3`  | <Tag tone="info">fixing</Tag> |
-| `GO-0000-made-up` · header smuggling                | `example.org/proxy@0.9.0` | <Tag tone="warn">medium</Tag>  | 2            | `0.9.4`  | <Tag tone="bad">open</Tag>    |
-| `GHSA-made-up0-0003` · SSR-only XSS                 | `view-lib@3.1.0`          | <Tag tone="warn">medium</Tag>  | 3            | `3.1.2`  | <Tag>allowlisted</Tag>        |
+| Advisory                                            | Package                   | Severity                       | Repositories | Fixed in | Status                     |
+| --------------------------------------------------- | ------------------------- | ------------------------------ | ------------ | -------- | -------------------------- |
+| `GHSA-made-up0-0001` · prototype pollution in merge | `some-lib@4.2.0`          | <Tag tone="bad">critical</Tag> | 9            | `4.2.3`  | <Tag tone="bad">open</Tag> |
+| `GHSA-made-up0-0002` · ReDoS in path parser         | `url-kit@2.0.1`           | <Tag tone="bad">high</Tag>     | 4            | `2.0.3`  | <Tag tone="bad">open</Tag> |
+| `GO-0000-made-up` · header smuggling                | `example.org/proxy@0.9.0` | <Tag tone="warn">medium</Tag>  | 2            | `0.9.4`  | <Tag tone="bad">open</Tag> |
+| `GHSA-made-up0-0003` · SSR-only XSS                 | `view-lib@3.1.0`          | <Tag tone="warn">medium</Tag>  | 3            | `3.1.2`  | <Tag>allowlisted</Tag>     |
 
   </Scroll>
 </Screen>
@@ -67,17 +66,16 @@ Findings come from the newest audit of every repository you may read audits of. 
 
 Each repository in a row has a status, and the row takes the most urgent one:
 
-| Status      | Meaning                                                                                                   |
-| ----------- | --------------------------------------------------------------------------------------------------------- |
-| open        | The finding is there and nothing is fixing it.                                                            |
-| fixing      | An approved, queued, running or open-merge-request upgrade task is moving the package in that repository. |
-| allowlisted | Every finding there is hidden by an allowlist entry that has not expired.                                 |
+| Status      | Meaning                                                                   |
+| ----------- | ------------------------------------------------------------------------- |
+| open        | The finding is there.                                                     |
+| allowlisted | Every finding there is hidden by an allowlist entry that has not expired. |
 
 The page has two views as tabs: **Findings** and **Allowlist**. The tab counts include allowlisted findings, as the strip does.
 
 ## Filter findings
 
-The toolbar has a **Repository** filter (it narrows every view), **Severity**, **Status** (open, fixing, allowlisted), **Ecosystem**, a text search and a sort. Filters, sort and the open finding live in the URL.
+The toolbar has a **Repository** filter (it narrows every view), **Severity**, **Status** (open, allowlisted), **Ecosystem**, a text search and a sort. Filters, sort and the open finding live in the URL.
 
 :::caution
 When allowlist entries have expired, a warning sits above the table. Expired entries hide nothing: their findings are back in the list until someone renews or removes the entry.
@@ -93,7 +91,6 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd> and press <Kbd>↵</Kbd>.
       critical
     </Tag>
     <Tag slot="tags">npm</Tag>
-    <Button slot="actions">Fix with agent</Button>
     <Button slot="actions">Allowlist…</Button>
     <Facts
       items={[
@@ -102,44 +99,17 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd> and press <Kbd>↵</Kbd>.
         ['Installed', '4.2.0, 4.1.7'],
         ['Fixed in', '4.2.3'],
         ['First seen', '12 days ago'],
-        ['Repositories', '7 open · 1 fixing · 1 allowlisted'],
+        ['Repositories', '8 open · 1 allowlisted'],
       ]}
     />
-    <Tabs items={['Repositories:9', 'Fix attempts']} />
+    <Tabs items={['Repositories:9', 'Details']} />
   </Sheet>
 </Screen>
 
-| Part         | What it shows                                                                                      |
-| ------------ | -------------------------------------------------------------------------------------------------- |
-| Repositories | Every affected repository with its version, lockfile and status.                                   |
-| Fix attempts | What the newest audit of each repository tried for this advisory, per fixer, plus the fixing task. |
-
-## Fix with an agent
-
-<Ui>Fix with agent</Ui> upgrades the package to its first fixed version in every repository where
-the finding is open, as one fix task group: one merge request per repository.
-
-<Screen title="Supply chain › Security › Fix with agent">
-  <Stack>
-    <Toolbar title="Fix GHSA-made-up0-0001 in 7 repositories" />
-    <Facts items={[['Upgrade', 'some-lib → 4.2.3']]} />
-    <Rows>
-      <Row title="acme/checkout-web" sub="4.2.0 · package-lock.json" />
-      <Row title="acme/admin-ui" sub="4.2.0 · pnpm-lock.yaml" />
-      <Row title="acme/storefront" sub="4.1.7 · yarn.lock" />
-    </Rows>
-    <Toolbar>
-      <Button ghost>Cancel</Button>
-      <Button primary>Fix with agent</Button>
-    </Toolbar>
-  </Stack>
-</Screen>
-
-1. Open the finding and choose <Ui>Fix with agent</Ui>.
-2. Check the repositories and the target version.
-3. Confirm. Depending on your permissions the group is started or proposed for approval in the [Inbox](/guide/home/inbox/).
-
-Once a task is under way the finding turns **fixing** in those repositories. The dialog cannot be confirmed, and says why, while write tasks are off, when no repository has the finding open, when no fixed version is published, or when more repositories are affected than one group allows.
+| Part         | What it shows                                                               |
+| ------------ | --------------------------------------------------------------------------- |
+| Repositories | Every affected repository with its version, lockfile and status.            |
+| Details      | Aliases, installed and fixed versions, and when the finding was first seen. |
 
 ## Allowlist a finding
 
@@ -211,14 +181,13 @@ An entry can also be written by hand through <Ui>Configure</Ui>:
 
 Security shows the current state only: the findings of the newest audit of each repository. There is no history of past audits; when a new audit finishes, it replaces what the page shows for that repository.
 
-An audit scans the checkout, applies the allowlist, lets the fixers try each lockfile in turn, then scans again and trusts only that second scan. **Fix attempts** in the finding sheet shows each fixer's try per file from the newest audit.
+An audit scans the lockfiles and applies the allowlist; it never changes dependencies. The fixed versions a finding names are the upgrade to make.
 
 ## Run and configure audits
 
 - <Ui>Run audit</Ui>, the page's primary action, queues an audit now. It needs `audits:run`.
-- <Ui>Configure</Ui> opens the audit settings: `analyzers.audit`, `audit.fix`, `audit.upgrade` and
-  `audit.allowlist`. See [Settings › Analyzers](/guide/settings/analyzers/) and [Setting
-  keys](/reference/setting-keys/).
+- <Ui>Configure</Ui> opens the audit settings: `analyzers.audit` and `audit.allowlist`. See
+  [Settings › Analyzers](/guide/settings/analyzers/) and [Setting keys](/reference/setting-keys/).
 
 Audits made elsewhere, such as in CI, can be uploaded to `POST /api/analyses` as a record of kind `audit` with `analyses:run` on the repository.
 
@@ -228,8 +197,7 @@ The repository hub's **Supply chain** tab shows the same findings narrowed to th
 
 ## Related
 
-- [Libraries](/guide/supply-chain/libraries/) — advisories next to versions and update merge requests.
-- [Tasks](/guide/ops/tasks/) — follow a fix group.
+- [Libraries](/guide/supply-chain/libraries/) — advisories next to versions and how far behind each repository is.
 - [Policies](/start/concepts/policies/) — how scoped settings like the allowlist cascade.
 - [Agents › Tools](/agents/tools/) — `evaluate_dependency` shows a dependency's advisories to coding agents.
 - [Secret reports](/guide/supply-chain/secret-reports/) — keys and tokens agents saw in their sessions, for rotation.

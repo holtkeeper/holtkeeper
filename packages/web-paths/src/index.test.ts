@@ -6,7 +6,6 @@ describe('webPaths', () => {
   test('workspace pages without search parameters', () => {
     expect(webPaths.repos()).toBe('/repos')
     expect(webPaths.runs()).toBe('/ops/runs')
-    expect(webPaths.tasks()).toBe('/ops/tasks')
     expect(webPaths.automation()).toBe('/ops/automation')
     expect(webPaths.security()).toBe('/supply/security')
     expect(webPaths.security({ repo: 'work:games/a' })).toBe(
@@ -64,12 +63,6 @@ describe('webPaths', () => {
       '/repos/gitlab/acme/widget-kit?tab=settings&section=updates',
     )
     expect(webPaths.teams()).toBe('/repos/teams')
-  })
-
-  test('a task is only selected inside its group', () => {
-    expect(webPaths.tasks({ group: 'g-1', task: 't-2' })).toBe('/ops/tasks?group=g-1&task=t-2')
-    expect(webPaths.tasks({ task: 't-2' })).toBe('/ops/tasks')
-    expect(webPaths.tasks({ filter: 'failed' })).toBe('/ops/tasks?filter=failed')
   })
 
   test('inbox opens an item, a kind filter or the Snoozed tab', () => {

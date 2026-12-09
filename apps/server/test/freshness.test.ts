@@ -245,30 +245,15 @@ describe('freshness sweeper', () => {
     )
   })
 
-  test('coverage is skipped on a repository with no tests by design, test ids still run', async () => {
-    const list = [
-      analyzer('coverage', { on: 'time', cadence: '1d' }),
-      analyzer('testids', { on: 'time', cadence: '1d' }),
-    ]
-    await putSetting('repo.tests', { expected: false, reason: 'Config only' }, { teams: ['games'] })
-    await sweep(list)
-    expect(await queued()).toEqual(['coverage tools/b', 'testids games/a', 'testids tools/b'])
-    const status = await freshnessStatus(deps(list), { repo: { forge: 'work', path: 'games/a' } })
-    expect(status.find((entry) => entry.analyzer === 'coverage')?.decision).toEqual({
-      action: 'skip',
-      reason: 'the repository has no tests by design',
-    })
-  })
-
   test('analyzers turned off on a repository are skipped with the reason; a narrower entry turns them back on', async () => {
     const list = [
       analyzer('audit', { on: 'time', cadence: '1d' }),
-      analyzer('testids', { on: 'time', cadence: '1d' }),
+      analyzer('translate', { on: 'time', cadence: '1d' }),
     ]
     await putSetting('repo.analyzers', { off: ['audit'], reason: 'Values only' }, { all: true })
     await putSetting('repo.analyzers', { off: [] }, { repos: ['tools/b'] })
     await sweep(list)
-    expect(await queued()).toEqual(['audit tools/b', 'testids games/a', 'testids tools/b'])
+    expect(await queued()).toEqual(['audit tools/b', 'translate games/a', 'translate tools/b'])
     const status = await freshnessStatus(deps(list), { repo: { forge: 'work', path: 'games/a' } })
     expect(status.find((entry) => entry.analyzer === 'audit')?.decision).toEqual({
       action: 'skip',
@@ -281,7 +266,7 @@ describe('freshness sweeper', () => {
     const list = [
       analyzer('bumper', { on: 'time', cadence: '1d' }, { exclusive: true, options }),
       analyzer('reporter', { on: 'time', cadence: '1d' }, { exclusive: true, options }),
-      analyzer('testids', { on: 'time', cadence: '1d' }),
+      analyzer('translate', { on: 'time', cadence: '1d' }),
     ]
     await putSetting('repo.freeze', { reason: 'Shared library' }, { teams: ['games'] })
     await putSetting('analyzers.reporter', { dryRun: true }, { all: true })
@@ -290,8 +275,8 @@ describe('freshness sweeper', () => {
       'bumper tools/b',
       'reporter games/a',
       'reporter tools/b',
-      'testids games/a',
-      'testids tools/b',
+      'translate games/a',
+      'translate tools/b',
     ])
     const status = await freshnessStatus(deps(list), { repo: { forge: 'work', path: 'games/a' } })
     expect(status.find((entry) => entry.analyzer === 'bumper')?.decision).toEqual({

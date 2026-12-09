@@ -17,7 +17,7 @@ export interface RuleBudget {
 
 export const DEFAULT_RULE_BUDGET: RuleBudget = { total: 12_000, repoFiles: 4_800, learnings: 3_000 }
 
-/** Plain facts from settings (commit conventions, test ids, asset policy) for one agent run. */
+/** Plain facts from settings (commit conventions, no-tests notes) for one agent run. */
 export interface RulePolicy {
   title: string
   text: string

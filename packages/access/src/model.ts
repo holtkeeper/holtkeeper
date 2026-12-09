@@ -10,7 +10,6 @@ export const actions = [
   'catalog:read',
   'releases:read',
   'releases:run',
-  'tasks:run',
   'settings:read',
   'settings:write',
   'credentials:read',

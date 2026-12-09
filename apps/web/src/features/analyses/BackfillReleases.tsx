@@ -15,8 +15,6 @@ const limits = ['10', '20', '50', '100'] as const
 const explanations = {
   'api-surface':
     'Snapshots the exports of every package at each of the newest releases that has none yet, oldest first, so agents can read any version and this page can diff them.',
-  bundle:
-    'Builds each of the newest releases that has no record yet and downloads the package versions it published, oldest first, so this page shows how sizes changed. Old releases that no longer build show as gaps.',
 }
 
 /**

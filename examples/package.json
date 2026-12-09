@@ -9,8 +9,6 @@
     "@holtkeeper/core": "workspace:*",
     "@holtkeeper/store-sqlite": "workspace:*",
     "@holtkeeper/vuln": "workspace:*",
-    "@holtkeeper/vuln-go": "workspace:*",
-    "@holtkeeper/vuln-js": "workspace:*",
     "@holtkeeper/vuln-osv": "workspace:*"
   }
 }

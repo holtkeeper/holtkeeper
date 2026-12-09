@@ -78,7 +78,7 @@ scope while the draft has edits.
 Policies set the organization and its teams. Entries for a folder or a path pattern, which win over a team's, and overrides for one repository are made in the settings editors and in [repository settings](/guide/repos/repository-settings/). Merge request policies and freshness live in [Automation](/guide/ops/automation/). Without `settings:write` every card is read only.
 :::
 
-The cards edit the same settings as the pages they belong to (Licenses, Security, Stack, Assets, Reviews, Coverage), so a change here shows there and the other way round.
+The cards edit the same settings as the pages they belong to (Licenses, Security, Stack, Assets, Reviews), so a change here shows there and the other way round.
 
 ## License policy
 
@@ -125,7 +125,7 @@ A team or folder can tighten the organization's allowlist rules but never loosen
 ## Fixes and conventions
 
 - **Vulnerability fixes**: whether Holtkeeper opens fixes, and the largest upgrade it may make (major, minor or patch).
-- **Stack conventions**, **Asset policy**, **Commit conventions** and **Test ids**: each setting's own editor.
+- **Stack conventions** and **Commit conventions**: each setting's own editor.
 
 **Commit conventions** add <Ui>Try a title</Ui>: pick a repository of the scope and type a title, and it lists each broken rule as _Fails_ (an error) or _Unusual_ (differs from history only).
 
@@ -148,7 +148,7 @@ A team or folder can tighten the organization's allowlist rules but never loosen
 
 ## Repositories without tests
 
-**Tests** has a **Repositories have tests** switch and, while it is off, a reason. With tests off, coverage is never queued automatically, the repository is never counted as failing coverage (it reads _No tests by design_), reviews and agent tasks skip test checks, and test tasks are refused. Test ids stay as they are. A repository turns tests back on in its settings or from the Coverage sheet.
+**Tests** has a **Repositories have tests** switch and, while it is off, a reason. With tests off, reviews skip test checks and agents neither write nor ask for tests. A repository turns tests back on in its settings.
 
 ## Turn analyzers off
 
@@ -156,7 +156,7 @@ A team or folder can tighten the organization's allowlist rules but never loosen
 
 - is never queued by events, policies, schedules or freshness for those repositories;
 - reads **Off** with the reason in repository health and on the hub's overview, never as failing;
-- leaves the fleet pages it feeds: with **Assets** off the repository drops out of Quality › Assets, with **Bundle size** off out of Quality › Bundles and the bundle share of libraries, and with the vulnerability audit off out of Security findings and library advisories;
+- leaves the fleet pages it feeds: with **Assets** off the repository drops out of Quality › Assets, and with the vulnerability audit off out of Security findings and library advisories;
 - still runs when someone starts it by hand, and stored records stay readable.
 
 A repository turns them back on in its own settings.
@@ -167,7 +167,7 @@ A repository turns them back on in its own settings.
 
 - no AI review is queued, whatever asks for it, and manual reviews are refused;
 - Holtkeeper posts nothing on its merge requests: no comments, reviews or replies; policy comments and labels are skipped;
-- merge requests Holtkeeper opens itself (agent tasks, upgrades, release candidates) are still created.
+- merge requests Holtkeeper opens itself (dependency updates) are still created.
 
 Nothing else changes, and no badge shows: the repository simply gets no reviews. Unlike a freeze, analyses of the default branch go on. A repository entry that is on lifts a team or folder entry that is off.
 

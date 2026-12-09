@@ -76,7 +76,6 @@ import {
   serverLibraryDocs,
 } from './libraries.ts'
 import { type RulesResolver, createRulesResolver, readForgeRuleFiles } from './rules.ts'
-import { type AssetToolsAccess, assetsToolset, storedAssetTools } from './tools/assets.ts'
 import { knowledgeAccessOf } from './tools/knowledge.ts'
 import { type OpsToolsAccess, opsToolset } from './tools/ops.ts'
 import { type PackageToolsContext, packagesToolset } from './tools/packages.ts'
@@ -89,7 +88,7 @@ import {
 } from './tools/registry.ts'
 import { type ReleaseToolsAccess, releasesToolset } from './tools/releases.ts'
 import type { SupplyToolsAccess } from './tools/repos.ts'
-import { type RulesAccess, rulesToolset, testIdsReader } from './tools/rules.ts'
+import { type RulesAccess, rulesToolset } from './tools/rules.ts'
 import { stackToolset } from './tools/stack.ts'
 import { storeTranscript } from './transcripts.ts'
 import { crossTeamOf } from './visibility.ts'
@@ -181,14 +180,12 @@ export interface ServerDefaultsOptions {
    * toolset (and `stack` with `packages.stack`) for task kinds that mount them.
    */
   packages?: PackageToolsContext
-  /** Other repositories' rules and test ids; adds the `rules` toolset for task kinds that mount it. */
+  /** Other repositories' rules; adds the `rules` toolset for task kinds that mount it. */
   rules?: RulesAccess
   /** Release state of the repository and its teammates; adds the read-only `releases` toolset for task kinds that mount it. */
   releases?: ReleaseToolsAccess
   /** Jobs, logs and budgets of the repository and its teammates; adds the read-only `ops` toolset for task kinds that mount it. */
   ops?: OpsToolsAccess
-  /** Asset policies and assets records; adds the read-only `assets` toolset for task kinds that mount it. */
-  assets?: AssetToolsAccess
   /**
    * The person the runs answer (team chat): knowledge tools are then search-only, and offered only
    * with their `knowledge:read` on `repo`; rules and learnings found are those they may read.
@@ -219,7 +216,7 @@ const merge = (ours: Toolset[], theirs: readonly Toolset[] = []): Toolset[] => {
 
 /**
  * `agent` with what server tasks get: the toolsets `taskToolsets` names for the task kind out of
- * `code`, `docs`, `knowledge`, `packages` (when `packages` is given), `rules` (when `rules` is given), `releases` (when `releases` is given), `ops` (when `ops` is given) and `assets` (when `assets` is given), then the task's own toolsets (one of the same name wins); every tool result
+ * `code`, `docs`, `knowledge`, `packages` (when `packages` is given), `rules` (when `rules` is given), `releases` (when `releases` is given), and `ops` (when `ops` is given), then the task's own toolsets (one of the same name wins); every tool result
  * stays within `RESULT_CAPS`. Review tasks that mount `packages` also get `externalFiles` over it:
  * their checkouts have no dependencies installed, so reads of them are answered from the package
  * index. Other tasks install dependencies and read them from disk. A task without its own `context` gets the repository's resolved
@@ -341,7 +338,6 @@ export function withServerDefaults(
           ...(rules ? [rules] : []),
           ...(options.releases ? [releasesToolset(options.releases)] : []),
           ...(options.ops ? [opsToolset(options.ops, now)] : []),
-          ...(options.assets ? [assetsToolset(options.assets)] : []),
         ]
         const { onEvidence } = options
         const mounted = capToolsets(
@@ -539,7 +535,6 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
   const apiCatalog = createApiCatalog({ analyses: store.analyses })
   const usageIndex = createUsageIndex({ analyses: store.analyses })
   const resolveRules = createRulesResolver({ store, config, now, log })
-  const testIds = testIdsReader({ store })
   const configuredTarget = (value: string) => {
     const separator = value.indexOf(':')
     if (separator < 1 || separator === value.length - 1) return undefined
@@ -804,17 +799,6 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
       ...(ops && { ops }),
       ...(requester && { requester }),
       ...(job?.onEvidence && { onEvidence: job.onEvidence }),
-      assets: storedAssetTools(store, {
-        targetOf: (other) => repoTarget(config, other),
-        canRead: (other) =>
-          requester
-            ? can(requester, 'analyses:read', { kind: 'repo', repo: other })
-            : `${other.forge}:${other.path}` === `${target.forge}:${target.path}` ||
-              other.teams.some((team) => target.teams.includes(team)),
-        canReadScope: (scope) =>
-          requester ? can(requester, 'settings:read', { kind: 'scope', scope }) : false,
-        teamLabel: teamLabeler(config),
-      }),
       rules: agentRulesAccess({
         store,
         repo: target,
@@ -832,7 +816,6 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
               })
             : []
         },
-        testIds,
       }),
       packages:
         libraries && catalogContext.library

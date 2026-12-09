@@ -42,23 +42,22 @@ See every library your repositories depend on, who uses which version, how far b
       { value: 312, label: 'libraries' },
       { value: 27, label: 'behind a major', tone: 'warn' },
       { value: 4, label: 'with advisories', tone: 'bad' },
-      { value: 9, label: 'update MRs open' },
       { value: 18, label: 'internal' },
     ]}
     end="analysed 2 h ago"
   />
   <Stack>
-    <Segmented items={['Third-party:294', 'Behind a major:27', 'Advisories:4', 'Update MRs:9', 'Internal:18']} />
+    <Segmented items={['Third-party:294', 'Behind a major:27', 'Advisories:4', 'Internal:18']} />
     <Segmented items={['All', 'npm:281', 'Go:31']} />
   </Stack>
   <Scroll>
 
-| Library                                                   | Versions in use           | Repos | Latest  | Behind  | Advisories                 | Update MRs |
-| --------------------------------------------------------- | ------------------------- | ----- | ------- | ------- | -------------------------- | ---------- |
-| **some-lib** · npm                                        | `4.2.0 × 9` · `3.8.1 × 3` | 12    | `5.1.0` | 1 major | <Tag tone="bad">high</Tag> | 2          |
-| **url-kit** · npm                                         | `2.0.3 × 7`               | 7     | `2.0.3` | —       | —                          | —          |
-| **@acme/widget-kit** · npm <Tag tone="acc">internal</Tag> | `5.0.0 × 6` · `4.3.2 × 4` | 10    | `5.0.0` | 1 major | —                          | —          |
-| **example.org/retry** · Go                                | `1.4.0 × 3`               | 3     | `1.6.2` | —       | —                          | 1          |
+| Library                                                   | Versions in use           | Repos | Latest  | Behind  | Advisories                 |
+| --------------------------------------------------------- | ------------------------- | ----- | ------- | ------- | -------------------------- |
+| **some-lib** · npm                                        | `4.2.0 × 9` · `3.8.1 × 3` | 12    | `5.1.0` | 1 major | <Tag tone="bad">high</Tag> |
+| **url-kit** · npm                                         | `2.0.3 × 7`               | 7     | `2.0.3` | —       | —                          |
+| **@acme/widget-kit** · npm <Tag tone="acc">internal</Tag> | `5.0.0 × 6` · `4.3.2 × 4` | 10    | `5.0.0` | 1 major | —                          |
+| **example.org/retry** · Go                                | `1.4.0 × 3`               | 3     | `1.6.2` | —       | —                          |
 
   </Scroll>
 </Screen>
@@ -75,9 +74,8 @@ One row per library that a repository you can read depends on, from the newest d
 | Latest          | The registry's newest release; for an internal package, the version in its own repository.                                    |
 | Behind          | Breaking releases behind latest: majors, and minors while the version is below 1.0.                                           |
 | Advisories      | Open vulnerability advisories from the latest audits, with the worst severity. See [Security](/guide/supply-chain/security/). |
-| Update MRs      | Open update merge requests for the library.                                                                                   |
 
-The segments above the table narrow it: **Third-party**, **Behind a major**, **Advisories**, **Update MRs** and **Internal**, plus an ecosystem switch; each carries its count. Every column sorts, and the filters, sort and open row live in the URL, so a link shows the same view.
+The segments above the table narrow it: **Third-party**, **Behind a major**, **Advisories** and **Internal**, plus an ecosystem switch; each carries its count. Every column sorts, and the filters, sort and open row live in the URL, so a link shows the same view.
 
 Under _My teams_ the versions and the behind figures are recomputed for your teams' repositories; other teams fold into one row at the end. <Ui>⋯</Ui> › <Ui>Export CSV</Ui> downloads the rows on screen.
 
@@ -100,21 +98,20 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd> and press <Kbd>↵</Kbd>. 
         ['Latest', '5.1.0 · npm · MIT'],
         ['Public API', '214 exports · 71% documented'],
         ['Upgrade readiness', '4.2.0 → 5.1.0 · 0 of 12 on target · 3 breaking, 5 to check'],
-        ['Write tasks', 'On · up to $2.00 per repository'],
       ]}
     />
     <Tabs items={['Overview', 'Upgrade:12', 'Used by:12', 'Docs']} />
   </Sheet>
 </Screen>
 
-| Tab      | What it shows                                                                                                                                                                                              |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview | Latest, ecosystem, license, links and description; rules and learnings that mention it; versions in use; advisories; licenses with their verdicts; bundle shares; indexed versions; update merge requests. |
-| Upgrade  | The badge counts repositories not on the target yet. Pick from and to versions and see the affected uses or API changes, and the changelog.                                                                |
-| Used by  | The badge counts repositories using it. Who uses it, on which version, and which exports, props and members.                                                                                               |
-| Docs     | A search over the library's indexed documentation.                                                                                                                                                         |
+| Tab      | What it shows                                                                                                                                                                       |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview | Latest, ecosystem, license, links and description; rules and learnings that mention it; versions in use; advisories; licenses with their verdicts; package sizes; indexed versions. |
+| Upgrade  | The badge counts repositories not on the target yet. Pick from and to versions and see the affected uses or API changes, and the changelog.                                         |
+| Used by  | The badge counts repositories using it. Who uses it, on which version, and which exports, props and members.                                                                        |
+| Docs     | A search over the library's indexed documentation.                                                                                                                                  |
 
-The header's quiet actions: <Ui>Plan upgrade</Ui> opens the Upgrade tab (needs `tasks:run`), <Ui>Copy as prompt</Ui> copies an upgrade prompt naming the target version and the repositories behind it, ready to paste into a coding agent. Internal packages also have <Ui>⋯</Ui> › <Ui>Public API</Ui>. <Ui>Open as page</Ui> opens the full library page.
+The header's quiet actions: <Ui>Plan upgrade</Ui> opens the Upgrade tab, <Ui>Copy as prompt</Ui> copies an upgrade prompt naming the target version and the repositories behind it, ready to paste into a coding agent. Internal packages also have <Ui>⋯</Ui> › <Ui>Public API</Ui>. <Ui>Open as page</Ui> opens the full library page.
 
 ## The library page
 
@@ -123,7 +120,6 @@ The full page has a facts strip and six tabs. The sheet shows the same content w
 <Screen title="Supply chain › Libraries › @acme/widget-kit">
   <Toolbar crumbs={['Libraries', 'npm']} title="@acme/widget-kit">
     <Tag tone="acc" slot="start">internal</Tag>
-    <Button primary>Roll out 5.0.0</Button>
   </Toolbar>
   <Strip
     items={[
@@ -193,39 +189,6 @@ Repositories already on the target version are left out. Use-level impact covers
 Impact reads uses Holtkeeper found in code. Uses through local wrappers, re-exporting barrels or values typed as `any` can stay invisible, so treat an empty list as "nothing found", not as a guarantee.
 :::
 
-## Roll out a version
-
-With `tasks:run`, the library page's primary <Ui>Roll out 5.0.0</Ui> upgrades every repository in scope that is below the target.
-
-<Screen title="Supply chain › Libraries › @acme/widget-kit › Roll out">
-  <Stack>
-    <Toolbar title="Roll out @acme/widget-kit 5.0.0" />
-    <Rows>
-      <Row title="acme/checkout-web" sub="4.3.2 → 5.0.0" />
-      <Row title="acme/docs-site" sub="4.3.2 → 5.0.0" />
-      <Row title="acme/storefront" sub="4.1.0 → 5.0.0" />
-      <Row title="acme/partner-portal" sub="4.3.2 → 5.0.0" />
-    </Rows>
-    <Fields columns={1}>
-      <Field label="Spend cap" value={'$2.00 per repository'} hint="From the write task settings" />
-    </Fields>
-    <Toolbar>
-      <Button ghost>Cancel</Button>
-      <Button primary>Roll out</Button>
-    </Toolbar>
-  </Stack>
-</Screen>
-
-1. Open the library page and choose <Ui>Roll out</Ui> with the version.
-2. Check the list of repositories and the spend cap.
-3. Confirm. Holtkeeper starts one upgrade task group: one draft merge request per repository, written by an agent.
-
-The dialog says so when write tasks are off or when more repositories are in scope than one rollout allows. Follow the tasks in [Ops › Tasks](/guide/ops/tasks/) or your [Inbox](/guide/home/inbox/).
-
-:::tip
-Narrow the scope first (the scope switch or the **Team** picker) to roll a version out team by team.
-:::
-
 ## Third-party documentation
 
 The **Docs** tab and the API of third-party libraries come from the library index, which keeps a few versions of every npm package and Go module your repositories use: the ones in use and the ones an upgrade would land on. Agents read the same index over MCP. Setup and coverage are in [Library docs for agents](/agents/library-docs/); the index's state is in [Settings › System](/guide/settings/system/).
@@ -239,4 +202,3 @@ The repository hub's **Supply chain** tab shows the same table narrowed to that 
 - [Security](/guide/supply-chain/security/) — the advisories behind the Advisories column.
 - [Public API](/guide/supply-chain/public-api/) — exports of your own packages.
 - [Agents › Tools](/agents/tools/) — `package_usage`, `package_changes` and `evaluate_dependency` for coding agents.
-- [Tasks](/guide/ops/tasks/) — follow a rollout.

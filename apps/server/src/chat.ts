@@ -10,38 +10,19 @@ import {
 } from '@holtkeeper/chat'
 import type { RepoRef } from '@holtkeeper/forge'
 import { parseVerifyCommand } from '@holtkeeper/identities'
-import type { ReleaseEvent } from '@holtkeeper/release'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
 import { z } from 'zod'
 
-import { deployCard, type LiveDeploy, releaseCommand } from './chat-release.ts'
+import { releaseCommand } from './chat-release.ts'
 import { type ChatReplies, chatReplies } from './chat-threads.ts'
 import { webSurface } from './chat-web.ts'
 import { type ServerDeps, repoKey, repoTarget } from './context.ts'
-import { releaseServiceFor } from './releases.ts'
 import { identitiesFor } from './routes/accounts.ts'
 
 /** Hidden marker of every chat note, so events skip them and review replies leave them alone. */
 export const CHAT_MARKER = 'holtkeeper:chat'
 
-/** How long a deploy card keeps following release events. */
-const LIVE_TTL_SECONDS = 3 * 86_400
-
-const liveKey = (repo: RepoRef) => `chat:live-deploys:${repoKey(repo)}`
-
-const liveDeploySchema = z.array(
-  z.object({
-    posted: z.object({
-      surface: z.string(),
-      thread: z.record(z.string(), z.union([z.string(), z.number()])),
-      id: z.string().optional(),
-    }),
-    repo: z.object({ forge: z.string(), path: z.string() }),
-    tag: z.string(),
-  }),
-)
-
-/** The chat side of a server: surfaces, the router and live cards that follow release events. */
+/** The chat side of a server: surfaces and the router. */
 export interface ServerChat {
   /** `merge-requests` and `web`. */
   surface(id: string): ChatSurface | undefined
@@ -57,12 +38,6 @@ export interface ServerChat {
 
 function createServerChat(deps: ServerDeps): ServerChat {
   const { config, store } = deps
-  const memory = new Map<string, unknown>()
-  const kv = store.kv ?? {
-    get: async (key: string) => memory.get(key),
-    set: async (key: string, value: unknown) => void memory.set(key, value),
-    delete: async (key: string) => void memory.delete(key),
-  }
   const web = webSurface(store.chat, deps.now)
   const replies = chatReplies(deps)
 
@@ -80,41 +55,6 @@ function createServerChat(deps: ServerDeps): ServerChat {
     const base = config.server?.publicUrl
     return base ? webUrl(base, webPaths.releaseTimeline(repoKey(repo))) : undefined
   }
-
-  const livesOf = async (repo: RepoRef): Promise<LiveDeploy[]> => {
-    const parsed = liveDeploySchema.safeParse(await kv.get(liveKey(repo)))
-    return parsed.success ? parsed.data : []
-  }
-
-  const follow = async (live: LiveDeploy) => {
-    const kept = (await livesOf(live.repo)).filter(
-      (entry) => entry.posted.id !== live.posted.id || entry.posted.surface !== live.posted.surface,
-    )
-    await kv.set(liveKey(live.repo), [...kept, live].slice(-20), LIVE_TTL_SECONDS)
-  }
-
-  const releases = releaseServiceFor(deps)
-  releases.subscribe(async (event: ReleaseEvent) => {
-    if (!event.tag || !event.kind.startsWith('deploy-')) return
-    const lives = (await livesOf(event.repo)).filter((live) => live.tag === event.tag)
-    if (lives.length === 0) return
-    const state = await releases.deployOf(event.repo, event.tag)
-    const card = deployCard(event.repo, state, pageOf(event.repo))
-    for (const live of lives) {
-      const target = surface(live.posted.surface)
-      if (!target) continue
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- a handful of cards, one forge
-        if (target.update && live.posted.id !== undefined) await target.update(live.posted, card)
-        // oxlint-disable-next-line no-await-in-loop -- a handful of cards, one forge
-        else await target.post(live.posted.thread, card)
-      } catch (error) {
-        console.error(
-          `chat: updating a deploy card failed: ${error instanceof Error ? error.message : String(error)}`,
-        )
-      }
-    }
-  })
 
   const verify = defineCommand({
     name: 'verify',
@@ -145,7 +85,7 @@ function createServerChat(deps: ServerDeps): ServerChat {
     },
   })
 
-  const release = releaseCommand({ deps, pageOf, follow })
+  const release = releaseCommand({ deps, pageOf })
 
   const router = (
     extra: readonly ChatCommand<unknown>[] = [],

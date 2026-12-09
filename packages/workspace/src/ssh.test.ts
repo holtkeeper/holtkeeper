@@ -77,22 +77,4 @@ describe('checkout over SSH', () => {
       await rm(cacheDir, { recursive: true, force: true })
     }
   })
-
-  test('refuses a signing key whose halves do not match', async () => {
-    const other = generateKeyPair({ type: 'ed25519' })
-    const { runner } = createFakeRunner()
-    expect(
-      checkout({
-        cloneUrl: 'https://gitlab.test/games/a.git',
-        signing: {
-          privateKey: key.privateKey,
-          publicKey: other.publicKey,
-          name: 'b',
-          email: 'b@x',
-        },
-        cacheDir: '/nonexistent',
-        runner,
-      }),
-    ).rejects.toThrow('does not match')
-  })
 })

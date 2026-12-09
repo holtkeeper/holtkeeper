@@ -33,10 +33,8 @@ import {
   summaryInputs,
 } from '@holtkeeper/qa'
 import { readStored, releaseSettings, releaseSettingsKey } from '@holtkeeper/release'
-import { testIdOverridesFor, testIdsSettingKey } from '@holtkeeper/rules'
 import { resolveSetting } from '@holtkeeper/settings'
 import type { KvStore } from '@holtkeeper/store'
-import { defaultAttributes } from '@holtkeeper/testids'
 import { z } from 'zod'
 
 import { aiLanguageOf } from './ai-language.ts'
@@ -422,24 +420,11 @@ function createQaService(deps: ServerDeps): QaService {
     return { task, states }
   }
 
-  const attributesOf = async (repos: readonly RepoRef[]) => {
-    const entries = await store.settings.list(testIdsSettingKey)
-    return new Map(
-      repos.map((repo) => [
-        repoKey(repo),
-        testIdOverridesFor(entries, repoTarget(config, repo)).attributes ?? defaultAttributes,
-      ]),
-    )
-  }
-
   /** The detail of a change from the store, else read from the forge and stored. */
-  const detailOf = async (
-    change: QaChange,
-    attributes: readonly string[],
-  ): Promise<QaChangeDetail> => {
+  const detailOf = async (change: QaChange): Promise<QaChangeDetail> => {
     const stored = readStored(qaChangeDetailSchema, await kv.get(detailKey(change)))
     if (stored) return stored
-    const detail = changeDetail(await changeDiff(forgeOf(change.repo), change), attributes)
+    const detail = changeDetail(await changeDiff(forgeOf(change.repo), change))
     await kv.set(detailKey(change), detail, DETAIL_SECONDS)
     return detail
   }
@@ -453,11 +438,7 @@ function createQaService(deps: ServerDeps): QaService {
   const task: QaService['task'] = async (principal, key) => {
     const { task: found, states } = await findTask(principal, key)
     if (!found) throw new QaTaskNotFoundError(`no changes name ${key}`)
-    const [issues, attributes, summaries] = await Promise.all([
-      issuesOf([found]),
-      attributesOf(found.repos),
-      summariesOf(key),
-    ])
+    const [issues, summaries] = await Promise.all([issuesOf([found]), summariesOf(key)])
     const issue = issues[key]
     const changes = await mapLimited(
       found.changes.map((change, index) => ({ change, index })),
@@ -466,10 +447,7 @@ function createQaService(deps: ServerDeps): QaService {
         if (index >= DETAIL_CAP)
           return { ...change, detailError: 'too many changes: files are read for the newest only' }
         try {
-          return {
-            ...change,
-            detail: await detailOf(change, attributes.get(repoKey(change.repo)) ?? []),
-          }
+          return { ...change, detail: await detailOf(change) }
         } catch (error) {
           return { ...change, detailError: messageOf(error) }
         }
@@ -509,11 +487,7 @@ function createQaService(deps: ServerDeps): QaService {
       const repo = found.repos[0]!
       const agent = await deps.agentFor?.(repo)
       if (!agent) throw new QaSummaryError('no AI agent is configured for this repository')
-      const [issues, attributes, language] = await Promise.all([
-        issuesOf([found]),
-        attributesOf(found.repos),
-        languageOf(repo),
-      ])
+      const [issues, language] = await Promise.all([issuesOf([found]), languageOf(repo)])
       const issue = issues[key]
       const inputs = await mapLimited(
         found.changes.map((change, index) => ({ change, index })),
@@ -523,7 +497,7 @@ function createQaService(deps: ServerDeps): QaService {
           if (index >= SUMMARY_CHANGE_CAP) return { change }
           try {
             const files = await changeDiff(forgeOf(change.repo), change)
-            const detail = changeDetail(files, attributes.get(repoKey(change.repo)) ?? [])
+            const detail = changeDetail(files)
             await kv.set(detailKey(change), detail, DETAIL_SECONDS)
             return { change, detail, excerpt: diffExcerpt(files, { budget: 20_000 }) }
           } catch {

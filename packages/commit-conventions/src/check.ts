@@ -118,7 +118,7 @@ const ruleless = (ruleset: Ruleset<object>) =>
 
 /**
  * Checks a commit message (or merge request title) and a branch name against `conventions`: one
- * entry per text given, message first. Every caller (MCP, HTTP, write tasks) gets the same verdict.
+ * entry per text given, message first. Every caller (MCP, HTTP, analyzers) gets the same verdict.
  */
 export function checkConventions(
   conventions: Pick<CommitConventions, 'commit' | 'branch'>,

@@ -28,11 +28,7 @@ const fleetSortKeys: readonly FleetSortKey[] = [
   'repo',
   'health',
   'security',
-  'dependencies',
-  'coverage',
-  'bundles',
   'jobs',
-  'ci',
   'licenses',
   'release',
   'analysed',
@@ -41,11 +37,7 @@ const fleetSortKeys: readonly FleetSortKey[] = [
 /** Health cells in the column order of the repository list, with their headers. */
 export const fleetCells: readonly { key: RepoHealthCellKey; label: string; mono?: boolean }[] = [
   { key: 'security', label: 'Security' },
-  { key: 'dependencies', label: 'Deps' },
-  { key: 'coverage', label: 'Coverage', mono: true },
-  { key: 'bundles', label: 'Bundles', mono: true },
   { key: 'jobs', label: 'Jobs' },
-  { key: 'ci', label: 'CI' },
   { key: 'licenses', label: 'Licenses' },
   { key: 'release', label: 'Release' },
 ]
@@ -164,11 +156,7 @@ export const healthLegend: readonly { tone: DotTone; label: string }[] = [
 
 const cellAreas: Record<Exclude<RepoHealthCellKey, 'jobs'>, [RepoHubTab, string?]> = {
   security: ['supply', 'security'],
-  dependencies: ['supply', 'libraries'],
   licenses: ['supply', 'licenses'],
-  coverage: ['quality', 'coverage'],
-  bundles: ['quality', 'bundles'],
-  ci: ['quality', 'ci'],
   release: ['releases'],
 }
 

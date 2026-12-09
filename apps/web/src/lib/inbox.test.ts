@@ -21,34 +21,27 @@ import {
 const base = {
   scope: 'acme/widget-kit',
   repos: [{ repo: 'work:acme/widget-kit', teams: ['web'] }],
-  href: '/ops/tasks',
+  href: '/inbox',
   snoozed: false,
 }
 
-const task = (id: string, createdAt: string, snoozed = false): InboxItem => ({
+const proposal = (id: string, createdAt: string, snoozed = false): InboxItem => ({
   ...base,
-  id: `task:${id}`,
-  kind: 'task',
-  title: `Upgrade some-lib ${id}`,
+  id: `learning:${id}`,
+  kind: 'learning',
+  title: `Prefer some-lib ${id}`,
   createdAt,
   proposedBy: 'u:mira',
-  groupId: id,
-  taskKind: 'upgrade',
+  learningId: id,
+  origin: 'reply',
+  activeAt: '2026-11-20T10:00:00.000Z',
   snoozed,
 })
 
-const release = (can: { accept: boolean; run: boolean }): InboxItem => ({
-  ...base,
-  id: 'release:work:acme/widget-kit',
-  kind: 'release',
-  title: 'Release acme/widget-kit 1.3.0',
-  createdAt: '2026-11-02T09:00:00.000Z',
-  repo: 'work:acme/widget-kit',
-  stage: 'proposed',
-  next: '1.3.0',
-  head: 'abc123',
-  can,
-})
+const waiting: InboxItem = {
+  ...proposal('g-4', '2026-11-02T09:00:00.000Z'),
+  title: 'Prefer some-lib for widget-kit 1.3.0',
+}
 
 const allowlist: InboxItem = {
   ...base,
@@ -80,12 +73,12 @@ const learning: InboxItem = {
 
 const feed: InboxFeed = {
   mine: [
-    task('g-1', '2026-10-15T10:00:00.000Z'),
-    task('g-2', '2026-11-03T10:00:00.000Z', true),
-    release({ accept: true, run: true }),
+    proposal('g-1', '2026-10-15T10:00:00.000Z'),
+    proposal('g-2', '2026-11-03T10:00:00.000Z', true),
+    waiting,
     allowlist,
   ],
-  teams: [learning, task('g-3', '2026-11-05T10:00:00.000Z')],
+  teams: [learning, proposal('g-3', '2026-11-05T10:00:00.000Z')],
   people: { 'u:mira': { name: 'Mira K.', avatarUrl: '' } },
 }
 
@@ -102,15 +95,18 @@ test('the open rows of a feed match the count the server sends for it', () => {
 test('groups rows into the two sections, keeping order, per tab, kind and query', () => {
   const open = groupInbox(feed, { tab: 'open', kind: 'all' })
   expect(open.map((s) => [s.label, s.items.map((i) => i.id)])).toEqual([
-    ['Waiting for you', ['task:g-1', 'release:work:acme/widget-kit', 'allowlist:a-1:ABC-123']],
-    ['Your teams can also decide', ['learning:l-1', 'task:g-3']],
+    ['Waiting for you', ['learning:g-1', 'learning:g-4', 'allowlist:a-1:ABC-123']],
+    ['Your teams can also decide', ['learning:l-1', 'learning:g-3']],
   ])
   expect(
     groupInbox(feed, { tab: 'snoozed', kind: 'all' }).map((s) => s.items.map((i) => i.id)),
-  ).toEqual([['task:g-2'], []])
+  ).toEqual([['learning:g-2'], []])
   expect(
-    groupInbox(feed, { tab: 'open', kind: 'task' }).map((s) => s.items.map((i) => i.id)),
-  ).toEqual([['task:g-1'], ['task:g-3']])
+    groupInbox(feed, { tab: 'open', kind: 'learning' }).map((s) => s.items.map((i) => i.id)),
+  ).toEqual([
+    ['learning:g-1', 'learning:g-4'],
+    ['learning:l-1', 'learning:g-3'],
+  ])
   expect(
     groupInbox(feed, { tab: 'open', kind: 'all', query: 'shape-lib' }).flatMap((s) =>
       s.items.map((i) => i.id),
@@ -120,19 +116,17 @@ test('groups rows into the two sections, keeping order, per tab, kind and query'
     groupInbox(feed, { tab: 'open', kind: 'all', query: 'mira g-3' }).flatMap((s) =>
       s.items.map((i) => i.id),
     ),
-  ).toEqual(['task:g-3'])
+  ).toEqual(['learning:g-3'])
 })
 
 test('counts each kind segment in the chosen tab', () => {
   expect(kindCounts(feed, 'open')).toEqual({
     all: 5,
-    task: 2,
-    learning: 1,
-    release: 1,
+    learning: 4,
     allowlist: 1,
     budget: 0,
   })
-  expect(kindCounts(feed, 'snoozed')).toMatchObject({ all: 1, task: 1 })
+  expect(kindCounts(feed, 'snoozed')).toMatchObject({ all: 1, learning: 1 })
 })
 
 test('summarises open items for the strip', () => {
@@ -164,17 +158,15 @@ test('names and offers decisions per kind', () => {
   expect(approveLabel(feed.mine[0]!)).toBe('Approve')
   expect(approveLabel(allowlist)).toBe('Renew')
   expect(approveLabel(learning)).toBe('Approve')
-  expect(canApprove(release({ accept: false, run: true }))).toBe(false)
-  expect(canApprove(release({ accept: true, run: false }))).toBe(true)
-  expect(canReject(release({ accept: true, run: false }))).toBe(false)
+  expect(canApprove(waiting)).toBe(true)
   expect(canReject(allowlist)).toBe(false)
   expect(canReject(learning)).toBe(true)
 })
 
 test('reads the search of /inbox', () => {
-  expect(parseInboxSearch({ item: 'task:g-1', kind: 'task', tab: 'snoozed' })).toEqual({
-    item: 'task:g-1',
-    kind: 'task',
+  expect(parseInboxSearch({ item: 'learning:g-1', kind: 'learning', tab: 'snoozed' })).toEqual({
+    item: 'learning:g-1',
+    kind: 'learning',
     tab: 'snoozed',
   })
   expect(parseInboxSearch({ item: '', kind: 'widget', tab: 'open' })).toEqual({})
@@ -193,14 +185,14 @@ test('bulk decisions run one by one and collect errors per row', async () => {
   const seen: string[] = []
   const result = await runBulk(feed.mine, async (item) => {
     seen.push(item.id)
-    if (item.kind === 'release') throw new Error('acme/widget-kit moved to def45678 since')
+    if (item.id === 'learning:g-4') throw new Error('acme/widget-kit moved to def45678 since')
   })
   expect(seen).toEqual(feed.mine.map((item) => item.id))
-  expect(result.done).toEqual(['task:g-1', 'task:g-2', 'allowlist:a-1:ABC-123'])
+  expect(result.done).toEqual(['learning:g-1', 'learning:g-2', 'allowlist:a-1:ABC-123'])
   expect(result.failed).toEqual([
     {
-      id: 'release:work:acme/widget-kit',
-      title: 'Release acme/widget-kit 1.3.0',
+      id: 'learning:g-4',
+      title: 'Prefer some-lib for widget-kit 1.3.0',
       error: 'acme/widget-kit moved to def45678 since',
     },
   ])
@@ -243,16 +235,10 @@ const sortedIds = (sort: 'newest' | 'due') =>
 test('sorts rows inside each section and narrows to what waits for the viewer', () => {
   const ids = sortedIds
   expect(ids('newest')).toEqual([
-    [
-      'mine',
-      ['budget:2026-11-09', 'allowlist:a-1:ABC-123', 'release:work:acme/widget-kit', 'task:g-1'],
-    ],
+    ['mine', ['budget:2026-11-09', 'allowlist:a-1:ABC-123', 'learning:g-4', 'learning:g-1']],
   ])
   expect(ids('due')).toEqual([
-    [
-      'mine',
-      ['allowlist:a-1:ABC-123', 'task:g-1', 'release:work:acme/widget-kit', 'budget:2026-11-09'],
-    ],
+    ['mine', ['allowlist:a-1:ABC-123', 'learning:g-1', 'learning:g-4', 'budget:2026-11-09']],
   ])
   expect(parseInboxSearch({ sort: 'due', for: 'mine' })).toEqual({ sort: 'due', for: 'mine' })
   expect(parseInboxSearch({ sort: 'oldest', for: 'everyone' })).toEqual({})

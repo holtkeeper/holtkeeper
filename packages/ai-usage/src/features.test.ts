@@ -6,7 +6,7 @@ describe('featureOf', () => {
   test('maps task kinds to features and the rest to other', () => {
     expect(featureOf('review')).toBe('reviews')
     expect(featureOf('triage')).toBe('reviews')
-    expect(featureOf('write-task')).toBe('tasks')
+    expect(featureOf('write-task')).toBe('other')
     expect(featureOf('chat-summary')).toBe('chat')
     expect(featureOf('learning')).toBe('knowledge')
     expect(featureOf('rule-miner')).toBe('knowledge')

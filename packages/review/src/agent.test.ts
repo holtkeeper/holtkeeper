@@ -8,7 +8,6 @@ import {
   SPLIT_CONCURRENCY,
   SPLIT_MAX_FILES,
   SPLIT_MAX_LINES,
-  localizeFindings,
   reviewPrompt,
   reviewSystemPrompt,
   CROSS_PART_TURNS,
@@ -396,7 +395,6 @@ describe('runAgentReview', () => {
         threads: [
           { discussionId: 'd1', path: 'ui/form.ts', line: 3, text: 'Old remark', ours: true },
         ],
-        requests: [{ path: 'api/store.ts', line: 2, text: 'Add a test id', category: 'tests' }],
       }),
       usage: total,
     })
@@ -417,7 +415,6 @@ describe('runAgentReview', () => {
     expect(tasks[0]?.prompt).toContain('You are the only reviewer of these lines')
     expect(tasks[0]?.prompt).toContain('- lib/math.ts')
     expect(tasks[0]?.prompt).toContain('# Add widget pricing')
-    expect(tasks[0]?.prompt).toContain('api/store.ts:2 (tests)')
     expect(tasks[0]?.prompt).not.toContain('Old remark')
     expect(tasks[0]?.prompt).not.toContain('### ui/form.ts')
     expect(tasks[1]?.prompt).toContain('Old remark')
@@ -863,80 +860,5 @@ describe('ticketBlock', () => {
     expect(prompt).not.toContain('x'.repeat(TICKET_PROMPT_CHARS))
     expect(prompt.indexOf('ABC-1')).toBeLessThan(prompt.indexOf('Diff:'))
     expect(ticketBlock([{ key: 'ABC-2', title: 'T' }])).toContain('The ticket has no description.')
-  })
-})
-
-describe('localizeFindings', () => {
-  const finding = {
-    path: 'src/widget.tsx',
-    line: 4,
-    severity: 'minor' as const,
-    category: 'performance' as const,
-    title: 'Shorten the path data',
-    body: 'Saves 12 bytes: `d` only.',
-    source: 'media',
-  }
-
-  test('translates titles and bodies in one fast call and keeps everything else', async () => {
-    const { agent, tasks } = fakeAgent({
-      triage: [
-        { items: [{ id: 0, title: 'Сократите путь', body: 'Экономит 12 байт: только `d`.' }] },
-      ],
-    })
-    const spent: ReviewUsage = { turns: 0 }
-    const [out] = await localizeFindings({
-      agent,
-      dir: '/tmp',
-      language: 'Russian',
-      candidates: [finding],
-      usage: spent,
-    })
-    expect(out).toEqual({
-      ...finding,
-      title: 'Сократите путь',
-      body: 'Экономит 12 байт: только `d`.',
-    })
-    expect(tasks[0]).toMatchObject({ tier: 'fast', maxTurns: 1, capabilities: [] })
-    expect(spent.turns).toBe(2)
-  })
-
-  test('leaves English, empty answers and failures alone', async () => {
-    const spent: ReviewUsage = { turns: 0 }
-    const english = fakeAgent({})
-    expect(
-      await localizeFindings({
-        agent: english.agent,
-        dir: '/tmp',
-        language: 'English',
-        candidates: [finding],
-        usage: spent,
-      }),
-    ).toEqual([finding])
-    expect(english.tasks).toHaveLength(0)
-    const empty = fakeAgent({ triage: [{ items: [] }] })
-    expect(
-      await localizeFindings({
-        agent: empty.agent,
-        dir: '/tmp',
-        language: 'Russian',
-        candidates: [finding],
-        usage: spent,
-      }),
-    ).toEqual([finding])
-    const failing: Agent = {
-      name: 'failing',
-      run: async () => {
-        throw new Error('budget')
-      },
-    }
-    expect(
-      await localizeFindings({
-        agent: failing,
-        dir: '/tmp',
-        language: 'Russian',
-        candidates: [finding],
-        usage: spent,
-      }),
-    ).toEqual([finding])
   })
 })

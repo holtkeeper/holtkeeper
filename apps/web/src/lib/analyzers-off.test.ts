@@ -9,8 +9,8 @@ const schema = {
       type: 'array',
       items: {
         type: 'string',
-        enum: ['audit', 'bundle'],
-        'x-labels': { audit: 'Vulnerabilities', bundle: 'Bundle size' },
+        enum: ['audit', 'widgets'],
+        'x-labels': { audit: 'Vulnerabilities', widgets: 'Widget count' },
       },
       default: [],
     },
@@ -21,7 +21,7 @@ const schema = {
 test('options come from the off enum with their labels', () => {
   expect(analyzerOptions(schema)).toEqual([
     { id: 'audit', label: 'Vulnerabilities' },
-    { id: 'bundle', label: 'Bundle size' },
+    { id: 'widgets', label: 'Widget count' },
   ])
   expect(analyzerOptions({ type: 'string' })).toEqual([])
 })

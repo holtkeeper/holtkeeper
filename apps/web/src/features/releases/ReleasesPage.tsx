@@ -1,31 +1,26 @@
 import type { ReleaseCard } from '@holtkeeper/api'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { ArrowDownWideNarrow, Plus, RefreshCw, Rocket } from 'lucide-react'
 import { useState } from 'react'
 
-import { useReleaseActions, useReleaseOverview, useRepos } from '../../api/queries.ts'
+import { useReleaseOverview, useReleaseRefresh, useRepos } from '../../api/queries.ts'
 import { formatDateTime, formatRelative } from '../../lib/format.ts'
 import { foldScope } from '../../lib/home-scope.ts'
 import {
   type OverviewCounts,
   type OverviewSortKey,
   type OverviewState,
-  type QueueFilter,
-  actionFirst,
+  byState,
   environmentColumns,
   environmentStatus,
   environmentTicks,
   filterOverview,
-  nextStep,
   overviewCounts,
   overviewSortValue,
   overviewState,
   overviewStateOrder,
   overviewStates,
   overviewTag,
-  queueCounts,
-  queueFilters,
-  queueRows,
   targetPipeline,
   withEnvironments,
 } from '../../lib/release-overview.ts'
@@ -35,7 +30,6 @@ import { pageSettingKeys } from '../../lib/settings-sections.ts'
 import { type SortState, sortRows } from '../../lib/table-sort.ts'
 import {
   Button,
-  Count,
   Dot,
   EmptyState,
   ErrorState,
@@ -44,10 +38,8 @@ import {
   FleetTable,
   type LegendItem,
   LinkButton,
-  Notice,
   Page,
   Placeholder,
-  Segmented,
   Select,
   Strip,
   type StripCell,
@@ -58,17 +50,8 @@ import { RepoLink } from '../repos/RepoLink.tsx'
 import { useConfigure } from '../settings/SettingsSheet.tsx'
 import { useScope } from '../shell/scope.ts'
 import { BumpTag } from './parts.tsx'
-import { QueueCard } from './QueueCard.tsx'
 
 type Row = ReleaseCard & { teams: string[] }
-
-const queueLabels: Record<QueueFilter, string> = {
-  action: 'Needs action',
-  acceptance: overviewStates.acceptance.label,
-  'ready-to-tag': overviewStates['ready-to-tag'].label,
-  proposed: overviewStates.proposed.label,
-  'deploy-failed': overviewStates['deploy-failed'].label,
-}
 
 const legend: readonly LegendItem[] = [
   { tone: 'success', label: 'Deployed' },
@@ -80,10 +63,10 @@ const legend: readonly LegendItem[] = [
 
 function stripCells(
   counts: OverviewCounts,
-  overview: { readAt: string; refreshing: boolean; dryRun: boolean },
+  overview: { readAt: string; refreshing: boolean },
 ): StripCell[] {
   const states: [number, string, NonNullable<StripCell['tone']>][] = [
-    [counts.acceptance, 'waiting for acceptance', 'warning'],
+    [counts.awaitingVersion, 'waiting for a version', 'warning'],
     [counts.proposed, 'release MR open', 'info'],
     [counts.deploying, 'deploying', 'info'],
     [counts.deployFailed, 'deploy failed', 'danger'],
@@ -94,7 +77,6 @@ function stripCells(
       value: counts.repos,
       label: counts.repos === 1 ? 'repository releases here' : 'repositories release here',
     },
-    { value: counts.needsAction, label: 'need action', tone: 'warning' },
     ...states
       .filter(([value]) => value > 0)
       .map(([value, label, tone]) => ({ value, label, tone })),
@@ -103,46 +85,13 @@ function stripCells(
       label: 'unreleased commits',
     },
     {
-      value: overview.dryRun ? 'Dry run' : 'Live',
-      label: overview.dryRun ? 'steps change nothing' : 'steps change the forges',
-      end: true,
-    },
-    {
       prefix: 'Read from the forges',
+      end: true,
       value: formatRelative(overview.readAt),
       label: '',
       ...(overview.refreshing ? { caption: '· reading again…' } : {}),
     },
   ]
-}
-
-function NextStepCell({ row }: { row: Row }) {
-  const step = nextStep(row)
-  if (step.to === 'integrations')
-    return (
-      <LinkButton
-        to="/settings/$section"
-        params={{ section: 'integrations' }}
-        size="sm"
-        variant="secondary"
-      >
-        {step.label}
-      </LinkButton>
-    )
-  const search = { repo: repoKey(row.repo) }
-  return step.action ? (
-    <LinkButton to="/releases/timeline" search={search} size="sm" variant="secondary">
-      {step.label}
-    </LinkButton>
-  ) : (
-    <Link
-      to="/releases/timeline"
-      search={search}
-      className="text-xs text-muted hover:text-foreground hover:underline"
-    >
-      {step.label}
-    </Link>
-  )
 }
 
 function columnsFor(rows: readonly Row[]): FleetColumn<Row, OverviewSortKey>[] {
@@ -269,17 +218,12 @@ function columnsFor(rows: readonly Row[]): FleetColumn<Row, OverviewSortKey>[] {
       },
     },
     ...envColumns,
-    {
-      id: 'step',
-      header: 'Next step',
-      cell: (row) => <NextStepCell row={row} />,
-    },
   ]
 }
 
 /**
- * Releases › Overview: a strip of counts by state over the repositories in scope, the queue of
- * repositories that need a person as `QueueCard`s, and every repository with releases on in a
+ * Releases › Overview, read only: a strip of counts by state over the repositories in scope and
+ * every repository with releases on in a
  * sortable `FleetTable` with one column per environment (a tick strip beyond three). Rows open
  * the repository's timeline; repositories the viewer may set up but that are not listed link to
  * the setup page.
@@ -287,7 +231,7 @@ function columnsFor(rows: readonly Row[]): FleetColumn<Row, OverviewSortKey>[] {
 export function ReleasesPage() {
   const overview = useReleaseOverview()
   const repos = useRepos()
-  const actions = useReleaseActions()
+  const refresh = useReleaseRefresh()
   const { view, setView, homeTeams } = useScope()
   const settings = useConfigure('Release settings', pageSettingKeys.releases)
   const navigate = useNavigate()
@@ -295,7 +239,6 @@ export function ReleasesPage() {
   const [stages, setStages] = useState<OverviewState[]>([])
   const [environments, setEnvironments] = useState<string[]>([])
   const [sort, setSort] = useState<SortState<OverviewSortKey>>(null)
-  const [chosenQueue, setQueue] = useState<QueueFilter>('action')
 
   const teamsOf = new Map(
     (repos.data?.repos ?? []).map((summary) => [repoKey(summary.repo), summary.teams]),
@@ -305,16 +248,13 @@ export function ReleasesPage() {
     teams: teamsOf.get(repoKey(card.repo)) ?? [],
   }))
   const inScope = foldScope(cards, view, homeTeams, (card) => card.teams).shown
-  const counts = queueCounts(inScope)
-  const queueFilter = counts[chosenQueue] ? chosenQueue : 'action'
-  const queue = queueRows(inScope, queueFilter)
 
   const environmentNames = environmentColumns(cards).names
   const filtered = withEnvironments(filterOverview(cards, query), environments).filter(
     (row) => !stages.length || stages.includes(overviewState(row)),
   )
   const filtering = query !== '' || stages.length > 0 || environments.length > 0
-  const rows = sortRows(actionFirst(filtered), sort, overviewSortValue)
+  const rows = sortRows(byState(filtered), sort, overviewSortValue)
   const columns = columnsFor(cards)
   const presentStates = new Set(cards.map(overviewState))
 
@@ -340,8 +280,8 @@ export function ReleasesPage() {
         {
           label: 'Read the forges again',
           icon: RefreshCw,
-          onAction: () => actions.refresh.mutate(),
-          isDisabled: actions.refresh.isPending || overview.data?.refreshing === true,
+          onAction: () => refresh.mutate(),
+          isDisabled: refresh.isPending || overview.data?.refreshing === true,
         },
       ]}
       {...(unlisted[0]
@@ -354,11 +294,6 @@ export function ReleasesPage() {
           }
         : {})}
     >
-      {overview.data?.dryRun ? (
-        <Notice tone="warning" title="Dry run">
-          The server runs with dryRun: steps report what they would do and change nothing.
-        </Notice>
-      ) : null}
       {overview.isPending ? (
         <>
           <Placeholder className="h-48" />
@@ -369,48 +304,10 @@ export function ReleasesPage() {
       ) : (
         <>
           <section
-            aria-label="Release queue"
+            aria-label="Release counts"
             className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-panel"
           >
             <Strip cells={stripCells(overviewCounts(inScope), overview.data)} />
-            <div className="flex flex-col gap-3 p-3.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-[13px] font-semibold">Queue</h2>
-                <Segmented
-                  aria-label="Queue filter"
-                  options={queueFilters
-                    .filter((id) => id === 'action' || counts[id] > 0)
-                    .map((id) => ({
-                      id,
-                      label: (
-                        <span className="inline-flex items-center gap-1.5">
-                          {queueLabels[id]}
-                          <Count>{counts[id]}</Count>
-                        </span>
-                      ),
-                    }))}
-                  value={queueFilter}
-                  onChange={setQueue}
-                />
-                {queue.some((card) => card.can.accept) ? (
-                  <span className="ms-auto text-xs text-muted">
-                    Accepting records your name. You can withdraw until the tag exists.
-                  </span>
-                ) : null}
-              </div>
-              {queue.length ? (
-                <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-                  {queue.map((card) => (
-                    <QueueCard key={repoKey(card.repo)} card={card} />
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted">
-                  Nothing waits for you: no version waits, no release merge request is open and no
-                  deploy failed.
-                </p>
-              )}
-            </div>
           </section>
           <FleetTable<Row, OverviewSortKey>
             label="All repositories"
@@ -448,7 +345,7 @@ export function ReleasesPage() {
                 {sort ? (
                   <Button variant="ghost" size="sm" onPress={() => setSort(null)}>
                     <ArrowDownWideNarrow className="size-3.5" />
-                    Needs action first
+                    Most urgent first
                   </Button>
                 ) : null}
               </>
@@ -457,7 +354,7 @@ export function ReleasesPage() {
               void navigate({ to: '/releases/timeline', search: { repo: repoKey(row.repo) } })
             }
             othersSummary={(others) =>
-              `${others.filter((row) => row.needsAction).length} need action`
+              `${others.filter((row) => row.unreleased > 0).length} with unreleased commits`
             }
             caption="· rows open the repository timeline"
             empty={

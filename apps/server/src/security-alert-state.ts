@@ -10,7 +10,6 @@ const repoSchema = z.object({
   label: z.string(),
   url: z.string().optional(),
   versions: z.array(z.string()),
-  fixing: z.boolean().optional(),
 })
 
 const contentSchema = z.object({

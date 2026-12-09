@@ -1,6 +1,6 @@
 # @holtkeeper/exec
 
-The contract for running external commands. Every module that shells out — scanners, fixers, later the workspace and Renovate integration — takes a `CommandRunner` instead of spawning processes itself. That keeps them testable and lets execution move into a container or a CI job without changing callers.
+The contract for running external commands. Every module that shells out — scanners, package managers, the workspace — takes a `CommandRunner` instead of spawning processes itself. That keeps them testable and lets execution move into a container or a CI job without changing callers.
 
 ## CommandRunner
 

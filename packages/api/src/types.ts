@@ -2,25 +2,9 @@ import type { Action, Grant, Principal, Role, Scope } from '@holtkeeper/access'
 import type { TeamMember } from '@holtkeeper/access/teams'
 import type { TranscriptLine } from '@holtkeeper/agent'
 import type { ApiEcosystem, ApiPackage, ApiSymbol, PackageDiff } from '@holtkeeper/api-surface'
-import type {
-  AssetKind,
-  AssetProblem,
-  AssetRow,
-  AssetsPolicy,
-  AssetsSummary,
-} from '@holtkeeper/assets'
 import type { AuthInfo } from '@holtkeeper/auth'
-import type { BudgetVerdict, BundlePoint, BundleSeries, TargetSource } from '@holtkeeper/bundles'
 import type { Conflict, FileDiff } from '@holtkeeper/changes'
 import type { Card } from '@holtkeeper/chat'
-import type { CiJobsData, CiProblem, CiProblemKind, CiStatus } from '@holtkeeper/ci-jobs'
-import type {
-  ChangedFilesCoverage,
-  CoverageFileChange,
-  CoverageGroup,
-  CoverageTotals,
-  FileCoverageData,
-} from '@holtkeeper/coverage'
 import type { DependencyDiff } from '@holtkeeper/dep-diff'
 import type { RepoRef, SshKeyUsage } from '@holtkeeper/forge'
 import type { Issue } from '@holtkeeper/issues'
@@ -29,16 +13,11 @@ import type { QaChange, QaChangeDetail, QaStaleness, QaSummarySections } from '@
 import type {
   DeployState,
   FlowDetection,
-  GateResult,
   RangeChanges,
   ReleaseBoardRow,
-  ReleaseEdits,
-  ReleaseEvent,
   ReleaseLink,
   ReleasePlan,
-  ReleaseProvenance,
   ReleaseSettings,
-  ReleaseStage,
   ReleaseVersion,
   ReleaseVersionDetail,
   VersionTag,
@@ -46,13 +25,6 @@ import type {
 import type { Metric, Report } from '@holtkeeper/report'
 import type { ResolvedRules } from '@holtkeeper/rules'
 import type {
-  AgentTask,
-  AgentTaskCi,
-  AgentTaskDiffstat,
-  AgentTaskGroup,
-  AgentTaskKind,
-  AgentTaskSource,
-  AgentTaskStatus,
   AiUsageBucket,
   AiUsageDimension,
   AiUsageRecord,
@@ -84,6 +56,7 @@ import type {
   DatabaseSession,
   DatabaseTable,
   LibraryEcosystem,
+  LibraryPackageSize,
   LibraryVersionRole,
   RegisteredWebhook,
   RepoTraitsDocumentData,
@@ -107,7 +80,7 @@ import type {
   UsageEcosystem,
   UsedExport,
 } from '@holtkeeper/usages'
-import type { AllowlistEntry, FixAttempt, Severity } from '@holtkeeper/vuln'
+import type { AllowlistEntry, Severity } from '@holtkeeper/vuln'
 
 import type { McpToolsetInfo, McpToolsetName } from './mcp.ts'
 
@@ -261,11 +234,8 @@ export interface SecuritySummary {
   expiredAllowlist: number
 }
 
-/**
- * Where a finding stands in one repository: `open`, `fixing` while an agent task that fixes it is
- * not finished, or `allowlisted` by an entry that has not expired.
- */
-export type FindingStatus = 'open' | 'fixing' | 'allowlisted'
+/** Where a finding stands in one repository: `open`, or `allowlisted` by an entry that has not expired. */
+export type FindingStatus = 'open' | 'allowlisted'
 
 /** One repository whose newest audit reports a finding group. */
 export interface FindingRepo {
@@ -278,8 +248,6 @@ export interface FindingRepo {
   /** Lockfiles or manifests they were found in. */
   sources: string[]
   status: FindingStatus
-  /** The agent task fixing it; set exactly when `status` is `fixing`. */
-  taskId?: string
 }
 
 /** What an urgent advisory lets an attacker do, as the urgency verdict names it. */
@@ -324,13 +292,8 @@ export interface FindingGroup {
   fixedIn: string[]
   /** Never empty. */
   repos: FindingRepo[]
-  /**
-   * `open` when some repository has it open, otherwise `fixing` when some repository has a fix
-   * task running, otherwise `allowlisted`.
-   */
+  /** `open` when some repository has it open, otherwise `allowlisted`. */
   status: FindingStatus
-  /** A task fixing it; set exactly when `status` is `fixing`. */
-  taskId?: string
   /**
    * When an audit of any of these repositories first reported it; the record time where no first
    * sighting was stored.
@@ -338,27 +301,6 @@ export interface FindingGroup {
   firstSeenAt: Timestamp
   /** The urgency verdict; absent while nothing judged the advisory. */
   urgency?: FindingUrgency
-}
-
-/** The fix attempts of the newest audit (main line) of one repository that touched an advisory. */
-export interface AuditRepoFixes {
-  /** `forge:path`. */
-  repo: string
-  /** The `audit` analysis record they come from. */
-  analysisId: string
-  createdAt: Timestamp
-  /** Attempts whose requested advisories include one of the asked ids, in report order. */
-  fixes: FixAttempt[]
-}
-
-/**
- * `GET /api/audits/fixes?ids=&repos=` — for each repository the caller may read audits of
- * (`audits:read`) whose audit `repo.analyzers` does not turn off, of `repos` (comma-separated
- * `forge:path`) when given, the fix attempts its newest audit made for any of `ids`
- * (comma-separated advisory id and aliases). Repositories without such an attempt are left out.
- */
-export interface AuditFixesResponse {
-  repos: AuditRepoFixes[]
 }
 
 /**
@@ -506,15 +448,7 @@ export interface RepoHealthCell {
  * The health cells of a repository. Each one needs a permission on the repository: `security`
  * `audits:read`, `release` `releases:read`, every other one `analyses:read`.
  */
-export type RepoHealthCellKey =
-  | 'security'
-  | 'dependencies'
-  | 'coverage'
-  | 'bundles'
-  | 'jobs'
-  | 'ci'
-  | 'licenses'
-  | 'release'
+export type RepoHealthCellKey = 'security' | 'jobs' | 'licenses' | 'release'
 
 /** The cells a caller may read; cells it may not read are absent, never empty. */
 export type RepoHealthCells = Partial<Record<RepoHealthCellKey, RepoHealthCell>>
@@ -1095,319 +1029,6 @@ export interface ResolvedSettings {
   rows: ResolvedSettingRow[]
 }
 
-/** One repository on the CI overview, from its newest `ci-jobs` record. */
-export interface CiRepoCard {
-  repo: RepoRef
-  analysisId: string
-  createdAt: Timestamp
-  /** Branch the numbers describe; every ref when absent. */
-  ref?: string
-  lastRunAt?: Timestamp
-  pipelines: number
-  /** Median and p90 pipeline time of passing pipelines, seconds. */
-  median?: number
-  p90?: number
-  successRate?: number
-  /** Percent change of the median over the last 7 days against the 7 before. */
-  change?: number
-  /** Median pipeline time per week, oldest first; `null` for weeks without a passing pipeline. */
-  weeks: (number | null)[]
-  /** Jobs on the problem list. */
-  problems: number
-  /** Owner teams of the repository, for the scope switch. */
-  teams: string[]
-  /** Worst state of the repository's CI in the record's window. */
-  status: CiStatus
-  /** Jobs that passed only on retry in the window. */
-  flakyJobs: number
-  /** Median queue time of job attempts, seconds; absent when no attempt reported one. */
-  queueMedian?: number
-  /**
-   * Whether releases require a passing pipeline, and on which branch. Present only for callers
-   * with `releases:read` on the repository and only while releases are on for it.
-   */
-  releaseGate?: CiReleaseGate
-}
-
-/** The release gate a CI card mentions: `pipeline` is on when a failed or canceled pipeline on `branch` blocks release steps. */
-export interface CiReleaseGate {
-  pipeline: boolean
-  branch: string
-}
-
-export type { CiStatus }
-
-/** `GET /api/ci` — repositories the caller may read with CI runs in the last 30 days. */
-export interface CiOverview {
-  repos: CiRepoCard[]
-}
-
-/**
- * `GET /api/ci/repo?repo=` — the newest `ci-jobs` record of one repository; `data` is absent
- * until the analyzer has run in the current format.
- */
-export interface CiRepoView {
-  repo: RepoRef
-  analysisId?: string
-  createdAt?: Timestamp
-  data?: CiJobsData
-  /** At most five problem jobs, kinds taken in turn. */
-  problems: CiProblem[]
-  /** Problems of every job that has one, by job name. */
-  flags: Record<string, CiProblemKind[]>
-}
-
-/** Final attempts of a job (or of every job) by how they ended. */
-export interface CiJobOutcomes {
-  success: number
-  failed: number
-  canceled: number
-}
-
-/** One job of one repository on the CI jobs table. Durations are seconds. */
-export interface CiJobRow {
-  name: string
-  stage: string
-  /** Attempts, retried ones included. */
-  runs: number
-  outcomes: CiJobOutcomes
-  /** Median and p90 of successful attempts. */
-  median?: number
-  p90?: number
-  /** Percent change of the recent median against the earlier part of the window. */
-  change?: number
-  /** Percent of final attempts, allowed failures left out, that failed. */
-  failureRate?: number
-  /** Pipelines where an attempt failed and a retry passed. */
-  flaky: number
-  allowFailure: boolean
-  /** Problems the problem list sees in the job; empty when it has none. */
-  problems: CiProblemKind[]
-  last?: { at: Timestamp; status: string; href: string }
-}
-
-/**
- * `GET /api/ci/jobs?repo=` — the jobs of one repository the caller may read, over a bounded time
- * range. `jobs` holds at most a fixed number of rows; `total` counts every job of the range, so
- * `total > jobs.length` means rows were left out.
- */
-export interface CiJobsView {
-  repo: RepoRef
-  /** The range the rows describe: attempts created at or after `from` and before `to`. */
-  range: { from: Timestamp; to: Timestamp }
-  /** Branch the rows describe; every ref when absent. */
-  ref?: string
-  jobs: CiJobRow[]
-  total: number
-  /** Sums over every job of the range, not only the rows returned. */
-  outcomes: CiJobOutcomes
-}
-
-/** How `GET /api/ci/jobs/fleet` ranks jobs: slowest median, highest failure rate, most slowed down. */
-export type CiFleetJobSort = 'slowest' | 'unreliable' | 'slower'
-
-/** One job of the fleet jobs table, with the repository it runs in. */
-export interface CiFleetJobRow extends CiJobRow {
-  repo: RepoRef
-}
-
-/**
- * `GET /api/ci/jobs/fleet?sort=&limit=` — jobs of the newest `ci-jobs` record of every repository
- * the caller may read, ranked by `sort`; at most a fixed number of rows. `total` counts every job
- * the ranking considered; `slower` keeps only jobs whose median grew, `unreliable` only jobs that
- * failed or passed on retry.
- */
-export interface CiFleetJobsView {
-  sort: CiFleetJobSort
-  jobs: CiFleetJobRow[]
-  total: number
-  /** Repositories whose records were read. */
-  repos: number
-}
-
-/** Line and branch coverage of one coverage record, percent. */
-export interface CoverageTrendPoint {
-  at: Timestamp
-  lines?: number
-  branches?: number
-}
-
-/** One repository's newest `coverage` record as a card. */
-export interface CoverageRepoCard {
-  repo: RepoRef
-  /** Owner teams of the repository, for the scope switch. */
-  teams: string[]
-  analysisId: string
-  createdAt: Timestamp
-  ref?: string
-  /** Commit the record ran on. */
-  sha?: string
-  /** Default-branch head freshness last saw, set only when it differs from `sha`. */
-  head?: string
-  tools: string[]
-  totals: CoverageTotals
-  /** Points of line coverage gained since the previous record; absent without one. */
-  change?: number
-  /**
-   * Line coverage the repository should reach, from the `analyzers.coverage` entry that applies to
-   * it; set only by `/coverage` and only when that entry sets `target`.
-   */
-  target?: number
-  /** Coverage of the files that changed since the previous record; set only by `/coverage/repo`. */
-  changed?: ChangedFilesCoverage
-  /** Recent records, oldest first, the newest included. */
-  trend: CoverageTrendPoint[]
-}
-
-/** `GET /api/coverage` — repositories the caller may read that have a coverage record. */
-export interface CoverageOverview {
-  repos: CoverageRepoCard[]
-}
-
-/**
- * `GET /api/coverage/repo?repo=` — one repository's coverage card with its breakdown per package
- * or top-level folder, the files with the most uncovered lines and the files that moved since the
- * previous record. `card` is absent until the coverage analyzer has run.
- */
-export interface RepoCoverageView {
-  repo: RepoRef
-  card?: CoverageRepoCard
-  groups: CoverageGroup[]
-  worst: FileCoverageData[]
-  changes: CoverageFileChange[]
-  /** The job that produced the card's record; absent for uploads, pruned jobs or without access. */
-  job?: AnalysisJobSummary
-  /**
-   * How `repo.tests` applies: present when tests are not expected, or when the caller may change
-   * it for this repository (`configurable`).
-   */
-  tests?: RepoCoverageTests
-}
-
-/** `repo.tests` for one repository, as `GET /api/coverage/repo` describes it. */
-export interface RepoCoverageTests {
-  expected: boolean
-  reason?: string
-  /** Scope of the entry that decides it; absent for the default or without `settings:read` on it. */
-  scope?: Scope
-  /**
-   * Id of the repository's own entry (scoped to exactly `forge:path`), whether or not it decides;
-   * only for `configurable` callers and only when such an entry exists.
-   */
-  entryId?: string
-  /** What applies once that own entry is removed; set together with `entryId`. */
-  inherited?: boolean
-  /** Set when the caller may write `repo.tests` for exactly this repository and its own entry. */
-  configurable?: true
-}
-
-/** Total bytes and policy violations of one assets record. */
-export interface AssetsTrendPoint {
-  at: Timestamp
-  totalBytes: number
-  violations: number
-}
-
-/**
- * Where an effective `assets.policy` comes from: the default, or the most specific entry by its
- * scope level. `entry` names that entry and is set only for callers with `settings:read` on its
- * scope.
- */
-export interface AssetsPolicySource {
-  level: 'default' | 'all' | 'team' | 'repo'
-  entry?: { id: string; scope: Scope }
-}
-
-/**
- * `GET /api/assets/repo?repo=` — a repository's asset policy and its newest assets record. The
- * record fields are absent until the `assets` analyzer has run.
- */
-export interface RepoAssetsView {
-  repo: RepoRef
-  /** The effective `assets.policy`, defaults filled in. */
-  policy: AssetsPolicy
-  /** Where the effective policy comes from. */
-  policySource: AssetsPolicySource
-  /** Recent records, oldest first. */
-  trend: AssetsTrendPoint[]
-  analysisId?: string
-  createdAt?: Timestamp
-  ref?: string
-  sha?: string
-  /** Whether the newest record was checked against a policy; older records were not. */
-  checkedPolicy?: boolean
-  summary?: AssetsSummary
-}
-
-/** Headline numbers of one repository's newest assets record, from its stored metrics. */
-export interface AssetsRepoSummary {
-  repo: RepoRef
-  /** Owner teams of the repository, for the scope switch. */
-  teams: string[]
-  analysisId: string
-  createdAt: Timestamp
-  files: number
-  bytes: number
-  /** Bytes per kind; only kinds that have files. */
-  kinds: Partial<Record<AssetKind, number>>
-  errors: number
-  warnings: number
-  /** Exceeded budgets over every file or a kind. */
-  budgets: number
-  /** Bytes every suggestion together would save. */
-  savings: number
-  duplicateBytes: number
-  /** `bytes` minus the previous record's; absent without one. */
-  delta?: number
-  /** File rows the stored metrics left out, so neither filters nor `total` see them. */
-  moreRows: number
-}
-
-/** One file on the fleet Assets table: a row of its repository's newest assets record. */
-export interface AssetsOverviewRow extends AssetRow {
-  repo: RepoRef
-  analysisId: string
-}
-
-/** Which files the Assets table lists: those that break the policy, those with a saving, or both. */
-export type AssetsStatusFilter = 'policy' | 'saving' | 'any'
-
-/** How the Assets table orders files; every order breaks ties by repository and path. */
-export type AssetsSort = 'severity' | 'saving' | 'size'
-
-/**
- * Query of `GET /api/assets`. Filters combine; an absent filter matches everything. `cursor` is
- * the `nextCursor` of the previous page under the same filters and sort.
- */
-export interface AssetsQuery {
-  /** Team key: only repositories the team owns. */
-  team?: string
-  /** `forge:path`. */
-  repo?: string
-  status?: AssetsStatusFilter
-  kind?: AssetKind
-  /** Only files with a problem of this rule (a policy rule, `duplicate` or `saving`). */
-  problem?: AssetProblem['rule']
-  format?: string
-  sort?: AssetsSort
-  cursor?: string
-  /** Rows per page; the server caps it. */
-  limit?: number
-}
-
-/**
- * `GET /api/assets` — the files to act on across the repositories the caller may read, one page
- * at a time. `repos` summarizes every readable repository that matches `team` and `repo`,
- * whatever the other filters; `items` is one page of matching files in the requested order;
- * `total` counts every matching file; `nextCursor` is present exactly when more pages follow.
- */
-export interface AssetsOverview {
-  repos: AssetsRepoSummary[]
-  items: AssetsOverviewRow[]
-  total: number
-  nextCursor?: string
-}
-
 /** Compact view of an analysis record for lists. */
 export interface AnalysisSummary {
   id: string
@@ -1598,9 +1219,6 @@ export interface DependencyVersionSpread {
   majorsBehind: number
 }
 
-/** Renovate's update merge requests for a library: `broken` (failed pipeline or error), `open`, `none`. */
-export type DependencyRenovateState = 'broken' | 'open' | 'none'
-
 /** One library row of `GET /api/dependencies`. */
 export interface DependencyRow {
   ecosystem: LibraryEcosystem
@@ -1623,13 +1241,12 @@ export interface DependencyRow {
   licenses: string[]
   /** The worst license verdict of those scans, by the repositories' own policies. */
   licenseVerdict?: string
-  renovate: DependencyRenovateState
 }
 
 /**
  * `GET /api/dependencies` — one row per library (npm and Go) the readable repositories use,
  * from their newest `depgraph` and `usages` records, joined with the latest versions of the
- * library index, the newest audits, license scans and Renovate records. Reads stored data only.
+ * library index, the newest audits and license scans. Reads stored data only.
  */
 export interface DependencyTable {
   repos: DependencyRepo[]
@@ -1641,8 +1258,6 @@ export interface DependencyTable {
     internal: number
     behindMajor: number
     withAdvisories: number
-    renovateOpen: number
-    renovateBroken: number
   }
 }
 
@@ -1685,33 +1300,10 @@ export interface DependencyLicense {
   verdicts: { verdict: string; repos: string[] }[]
 }
 
-/** The library's share of one measured bundle. */
-export interface DependencyBundleShare {
-  repo: string
-  /** `build <name>` or `package <name>@<version>`. */
-  target: string
-  gzip: number
-  /** The target's total gzip size. */
-  total?: number
-  versions: string[]
-  entrypoints: number
-}
-
-/** A Renovate merge request carrying an update of the library. */
-export interface DependencyMergeRequest {
-  repo: string
-  id: number
-  url?: string
-  title: string
-  status: 'broken' | 'open' | 'draft'
-  /** Version the update moves to. */
-  next?: string
-}
-
 /**
  * `GET /api/dependencies/library?ecosystem=&name=` — the Overview and Docs tabs of one library:
- * who uses which version, advisories, licenses, bundle shares, open update merge
- * requests, the indexed versions and the documents of the newest indexed one. An internal package
+ * who uses which version, advisories, licenses, the indexed versions
+ * with their package size and the documents of the newest indexed one. An internal package
  * that only the public API catalog knows is found too, with empty lists. Upgrade readiness is not
  * part of it: it loads on demand from `GET /api/dependencies/upgrade`.
  */
@@ -1739,11 +1331,11 @@ export interface DependencyDetail {
     roles: LibraryVersionRole[]
     publishedAt?: Timestamp
     deprecated?: string
+    /** What the published npm package weighs; absent until the index measured it. */
+    size?: LibraryPackageSize
   }[]
   advisories: DependencyAdvisory[]
   licenses: DependencyLicense[]
-  bundles: DependencyBundleShare[]
-  mergeRequests: DependencyMergeRequest[]
   docs: {
     version?: string
     documents: {
@@ -1799,26 +1391,18 @@ export interface DependencyUpgrade {
   notes: string[]
 }
 
-/** `POST /api/analyses/:id/changes` — accepts some of a report's proposed changes. */
+/** `POST /api/analyses/:id/changes` — builds a patch of some of a report's proposed changes. */
 export interface ApplyChangesInput {
   /** `CodeChange` ids from the report's `changes` blocks. */
   ids: string[]
-  /** `patch` returns a unified diff; `merge-request` pushes a branch and opens a merge request. */
-  mode: 'patch' | 'merge-request'
-  /** Merge request title; the server picks one when omitted. */
-  title?: string
 }
 
-/** Result of `POST /api/analyses/:id/changes`. Changes with conflicts are left out of the result. */
+/** Result of `POST /api/analyses/:id/changes`. Changes with conflicts are left out of the patch. */
 export interface ApplyChangesResult {
   applied: string[]
   conflicts: Conflict[]
-  /** Unified diff of the applied changes, for `patch` mode. */
-  patch?: string
-  /** The opened merge request, for `merge-request` mode; the first one when there are several. */
-  mergeRequest?: { id: number; url: string }
-  /** Every opened merge request when changes targeted several repositories. */
-  mergeRequests?: { id: number; url: string }[]
+  /** Unified diff of the applied changes, for `git apply`. */
+  patch: string
 }
 
 /** `POST /api/analyses` — `data` must match the kind's schema. */
@@ -1829,8 +1413,8 @@ export interface IngestAnalysis {
   createdAt?: Timestamp
   data: unknown
   /**
-   * Binary files the data's `write-binary` edits reference by `artifact`; each `id` must be the
-   * SHA-256 (hex) of the decoded content.
+   * Binary files stored next to the record, tagged with it; each `id` must be the SHA-256 (hex)
+   * of the decoded content.
    */
   artifacts?: {
     id: string
@@ -2023,8 +1607,6 @@ export interface JobWhy {
   wait?: JobWait
   /** Where the job's commands run (`jobs.execution.mode`): `host`, `mise` or `container`. */
   mode: 'host' | 'mise' | 'container'
-  /** The spend cap of the job's agent runs in USD, when the job carries one (write tasks). */
-  costCapUsd?: number
   people: Record<string, PersonView>
 }
 
@@ -2093,7 +1675,7 @@ export interface CreateJobInput {
 }
 
 /**
- * `POST /api/analyses/backfill`: runs a repository analyzer (e.g. `api-surface`, `bundle`) on past
+ * `POST /api/analyses/backfill`: runs a repository analyzer (e.g. `api-surface`) on past
  * releases. Answers 202 at once; repositories are walked in the background and the outcome is
  * audited as `analysis.backfill_result`. With `team` it covers the repositories the team owns;
  * without `repo` or `team` every repository of the fleet. `limit` newest releases per repository (default 20, at most 100); a
@@ -2107,44 +1689,12 @@ export interface AnalysisBackfillInput {
   limit?: number
 }
 
-export type { BundlePoint, BundleSeries }
-
-/** What a caller may do with one repository's release, as `ReleaseCard.can` explains. */
-export interface ReleaseCan {
-  accept: boolean
-  run: boolean
-}
-
-/** One repository on the Releases overview: its snapshot row plus whether a person should act. */
-export type ReleaseCard = ReleaseBoardRow & {
-  /**
-   * A step is pending (candidate, proposed, awaiting a version), a deploy failed or is ready, or
-   * reading failed; false while the waiting release is dismissed or releases are off.
-   */
-  needsAction: boolean
-  /**
-   * The commit a decision about the waiting release names: the source branch head while a
-   * candidate waits, else the target branch head. Absent when nothing waits or reading failed.
-   */
-  head?: string
-  /**
-   * What the caller may do with this repository's release now, computed per caller: `accept` the
-   * target branch head and `run` steps and deploys both need exactly `releases:run` on the
-   * repository; `accept` is also false when nothing waits for acceptance (no unreleased changes,
-   * already accepted, a flow without acceptance, or reading failed).
-   */
-  can: ReleaseCan
-  /**
-   * Set while a person dismissed the waiting release and `head` is still the commit they
-   * dismissed; a new commit ends it. `by` is a principal id resolved in `people`.
-   */
-  dismissed?: { sha: string; by: string; at: Timestamp }
-}
+/** One repository on the Releases overview, as last read from its forge. */
+export type ReleaseCard = ReleaseBoardRow
 
 /**
- * `GET /api/releases/overview?team=&filter=action|all&refresh=1`: one card per repository the
- * caller may read that turned releases on (`releases.enabled`), only the team's with `team`. `filter=action` keeps cards that
- * need action; the default is all.
+ * `GET /api/releases/overview?team=&refresh=1`: one card per repository the caller may read that
+ * turned releases on (`releases.enabled`), only the team's with `team`.
  */
 export interface ReleaseOverview {
   cards: ReleaseCard[]
@@ -2155,44 +1705,20 @@ export interface ReleaseOverview {
   readAt: string
   /** A full read is running; the cards change when it finishes. */
   refreshing: boolean
-  dryRun: boolean
-  /** Users among the cards' acceptances, by id. */
-  people: Record<string, PersonView>
-}
-
-/** Newest recorded deploy outcome of one environment for a version. */
-export interface ReleaseVersionDeploy {
-  environment: string
-  status: 'started' | 'succeeded' | 'failed'
-  at: string
-  /** Principal id or forge username of who started it, resolved in `people` where known. */
-  actor: string
-  /** Display name of `actor` when it was recorded and differs from the id. */
-  actorName?: string
-  /** Why the newest deploy was started, when it was not a plain first deploy. */
-  reason?: string
-  url?: string
-}
-
-/** A past version on the timeline with its recorded deploys. */
-export type ReleaseVersionView = ReleaseVersion & {
-  deploys: ReleaseVersionDeploy[]
 }
 
 /**
  * `GET /api/releases/timeline?repo=&offset=&limit=`: versions of one repository, newest first,
  * `limit` per page (default 10, at most 30). The first page (`offset` 0) of a repository with
- * releases on also carries `next`, the unreleased version from the overview snapshot. Ranges
- * between two version tags are read from the forge once and cached for good.
+ * releases on also carries `next`, what waits for the next version, from the overview snapshot.
+ * Ranges between two version tags are read from the forge once and cached for good.
  */
 export interface ReleaseTimelineView {
   repo: RepoRef
   /** Releases are turned on for the repository. */
   enabled: boolean
   next?: ReleaseBoardRow
-  /** As `ReleaseCard.can`, for `next`; `accept` is false without `next`. */
-  can: ReleaseCan
-  versions: ReleaseVersionView[]
+  versions: ReleaseVersion[]
   /** Versions in all; release candidates count only when the flow makes them. */
   total: number
   /** Offset of the next page while older versions remain. */
@@ -2201,18 +1727,11 @@ export interface ReleaseTimelineView {
 
 /**
  * `GET /api/releases/version?repo=&tag=`: one version in full (entries, changelog, tasks, compare
- * link) with its recorded deploys and, when environments are configured, the live deploy state
- * whose attempts started through Holtkeeper carry `actor` and `reason`. `provenance` says who
- * accepted and created the version, with the override, the source of the notes and the
- * `CHANGELOG.md` commit; absent when Holtkeeper did not create it. 404 when the tag is not a
- * version.
+ * link) and, when environments are configured, its live deploy state read from the forge. 404 when
+ * the tag is not a version.
  */
 export type ReleaseVersionDetailView = ReleaseVersionDetail & {
-  deploys: ReleaseVersionDeploy[]
   deploy?: DeployState
-  provenance?: ReleaseProvenance
-  /** Users among the provenance and deploy actors, by id. */
-  people: Record<string, PersonView>
 }
 
 export type {
@@ -2553,25 +2072,18 @@ export interface ReleaseRepoView {
   repo: RepoRef
   row: ReleaseBoardRow
   settings: ReleaseSettings
-  /** Plan of the release candidate merge request, when the source branch has changes. */
+  /** What the source branch holds that the target does not, when it has changes. */
   proposal?: ReleasePlan
-  /** Plan of the next version, when the target branch has unreleased changes. */
+  /** What waits for the next version, when the target branch has unreleased changes. */
   version?: ReleasePlan
-  /** Newest versions, for deploying or rolling back. */
+  /** Newest versions. */
   versions: VersionTag[]
   /** Deploy state of the latest version. */
   deploy?: DeployState
-  history: ReleaseEvent[]
   /** Forge pages of the release: merge requests, tags, diffs, pipelines, project lists. */
   links: ReleaseLink[]
-  /** Users among the history's actors and the acceptance, by id. */
-  people: Record<string, PersonView>
-  /** What the caller may do here: `accept` and `run` as `ReleaseCard.can`, `configure` needs `settings:write`. */
-  can: ReleaseCan & { configure: boolean }
-  readOnly: boolean
-  dryRun: boolean
-  /** An AI agent is configured for this repository, so notes can be written by it. */
-  agent: boolean
+  /** `configure` needs `settings:write` on the repository. */
+  can: { configure: boolean }
   /**
    * Tracker issues of the tickets in `proposal` and `version`, by key, when a tracker (a `jira`
    * credential covering the repository) is connected and answered; plain keys otherwise.
@@ -2579,158 +2091,9 @@ export interface ReleaseRepoView {
   issues?: Record<string, Issue>
 }
 
-/** `PUT /api/releases/edits`: a person's changes to the plan of one step; `null` drops them all. */
-export interface ReleaseEditsInput {
-  repo: string
-  step: 'propose' | 'version'
-  edits: ReleaseEdits | null
-}
-
-/**
- * `POST /api/releases/summary`: has the AI agent write the notes of one step's plan (one call on
- * the `fast` tier, style from the repository's rules for release notes); kept as an edit.
- */
-export interface ReleaseSummaryInput {
-  repo: string
-  step: 'propose' | 'version'
-}
-
-/**
- * `POST /api/releases/propose` and `/version`: runs the step; `force` overrides failing soft
- * gates. `writeNotes` (propose only) has the AI agent write the notes first unless a person did.
- */
-export interface ReleaseStepInput {
-  repo: string
-  force?: boolean
-  writeNotes?: boolean
-}
-
-/** `POST /api/releases/accept`: accepts the target branch head for release; `DELETE` withdraws it. */
-export interface ReleaseAcceptInput {
-  repo: string
-  note?: string
-}
-
-/**
- * `POST /api/releases/dismiss`: hides the release waiting in `repo` from Inbox and Home until a new
- * commit arrives. `sha` is the card's `head`; the server answers 409 when the head moved since.
- * Nothing changes on the forge, and the dismissal holds for everyone. Needs `releases:run` on the
- * repository; audited as `release.dismiss`.
- */
-export interface ReleaseDismissInput {
-  repo: string
-  sha: string
-}
-
-/** `POST /api/releases/deploy`: starts the deploy job of one environment for a version. */
-export interface ReleaseDeployInput {
-  repo: string
-  tag: string
-  environment: string
-  redeploy?: boolean
-  force?: boolean
-  /** Why; kept on the deploy attempt and in the history. */
-  reason?: string
-}
-
-/** What a step did. */
-export interface ReleaseStepResult {
-  kind: 'proposed' | 'versioned' | 'accepted' | 'deploy-started'
-  url?: string
-  version?: string
-  tag?: string
-  dryRun?: boolean
-  detail: string
-}
-
-/** Answer of a refused step: the failing gates, so the UI can offer an override. */
-export interface ReleaseGateError {
+/** Answer of a refused release read or comparison. */
+export interface ReleaseError {
   error: string
-  gates?: GateResult[]
-}
-
-/**
- * `GET /api/bundles/targets?repo=`: every target the newest `bundle` records of one repository
- * measured (app builds, published package versions), each with its history, oldest point first.
- */
-export interface BundleTargetsView {
-  series: BundleSeries[]
-  /** Records read; history older than them is not shown. */
-  records: number
-}
-
-/**
- * `GET /api/bundles/report?repo=&target=&version=&analysis=`: the full report of one point of a
- * target's history (a package `version` or a build's `analysis` id; the newest without either),
- * compared with the closest earlier point that measured fine.
- */
-export interface BundleTargetReportView {
-  report: Report
-  analysisId: string
-  previousAnalysisId?: string
-}
-
-/** One measurement of a target on the Bundles overview. */
-export interface BundleSizePoint {
-  analysisId: string
-  createdAt: Timestamp
-  status: 'ok' | 'failed'
-  /** JS and CSS gzip bytes; absent when the measurement failed. */
-  gzip?: number
-}
-
-/** One target's row on the Bundles overview, from stored metrics only. */
-export interface BundleTargetRow {
-  name: string
-  source: TargetSource
-  /** Newest version measured, for package targets. */
-  version?: string
-  /** Status of the newest measurement. */
-  status: 'ok' | 'failed'
-  /** JS and CSS gzip bytes of the newest measurement; absent when it failed. */
-  gzip?: number
-  /** Initial gzip bytes of the largest entrypoint. */
-  initial?: number
-  /** `gzip` minus the previous measurement's; absent without one. */
-  delta?: number
-  /** Maximum gzip bytes from the current `analyzers.bundle` options; absent without a budget. */
-  budget?: number
-  /** `gzip` against `budget`; absent without either. */
-  verdict?: BudgetVerdict
-  /** `verdict === 'over'`. */
-  overBudget: boolean
-  /** Measurements of the records read, oldest first, the newest included. */
-  series: BundleSizePoint[]
-  /** The record of the newest measurement. */
-  analysisId: string
-  createdAt: Timestamp
-}
-
-/** One repository on the Bundles overview: its targets from the newest bundle records. */
-export interface BundlesRepoRow {
-  repo: RepoRef
-  /** Owner teams of the repository, for the scope switch. */
-  teams: string[]
-  /** The newest record. */
-  analysisId: string
-  createdAt: Timestamp
-  ref?: string
-  /** Targets by name. */
-  targets: BundleTargetRow[]
-  /** Targets whose newest measurement failed. */
-  failed: number
-  /** Targets over budget. */
-  overBudget: number
-  /** Records read for the repository, at most a fixed small number (about 20). */
-  records: number
-}
-
-/**
- * `GET /api/bundles` — repositories the caller may read that have a bundle record, each built from
- * the stored metrics of its newest records; record data is never read.
- */
-export interface BundlesOverview {
-  repos: BundlesRepoRow[]
 }
 
 /** Answer to an analysis backfill, which goes on in the background. */
@@ -2833,10 +2196,6 @@ export type RepoCardKey =
   | 'licenses'
   | 'stack'
   | 'public-api'
-  | 'coverage'
-  | 'bundles'
-  | 'assets'
-  | 'ci'
   | 'branches'
 
 /** One part of a card's bar: `share` of the bar's width (0..1); `none` is drawn neutral. */
@@ -2875,13 +2234,11 @@ export interface RepoReviewTotals {
   costUsd: number
 }
 
-/** Jobs and write tasks of the repository this week (since Monday 00:00 UTC). */
+/** Jobs of the repository this week (since Monday 00:00 UTC). */
 export interface RepoWorkSummary {
   runs: number
   failed: number
-  /** Proposed write tasks waiting for a person to approve them; only with `repos:read`. */
-  awaitingApproval?: number
-  /** AI spend of those jobs and tasks; only with `ai:read` or `ai:admin`. */
+  /** AI spend of those jobs; only with `ai:read` or `ai:admin`. */
   costUsd?: number
 }
 
@@ -2919,8 +2276,6 @@ export interface RepoAccessSummary {
   /** Why it is read-only or lifted and until when that entry counts, when someone said so. */
   reason?: string
   until?: Timestamp
-  /** Write tasks may open merge requests there (`tasks.write` and not read-only). */
-  writeTasks: boolean
 }
 
 /**
@@ -3581,109 +2936,6 @@ export interface ArtifactZipInput {
   name?: string
 }
 
-/** `POST /api/media/variants` — generates responsive variants of an image in a repository. */
-export interface MediaVariantsInput {
-  /** `forge:path`. */
-  repo: string
-  file: string
-  /** Branch, tag or commit; the default branch when omitted. */
-  ref?: string
-  formats?: string[]
-  widths?: number[]
-  densities?: number[]
-  quality?: number
-  preset?: string
-}
-
-/** One generated variant, stored as an artifact (`GET /api/artifacts/:id`). */
-export interface MediaVariantView {
-  id: string
-  format: string
-  width: number
-  height: number
-  quality: number
-  bytes: number
-  /** Compared with the original; negative when the variant is larger. */
-  savingsPercent: number
-  /** Suggested repository path. */
-  path: string
-}
-
-/** Size comparison of the variants with the original, ready for a table. */
-export interface MediaSavings {
-  originalBytes: number
-  /** Smallest variant of each format at the largest width generated for it. */
-  formats: {
-    format: string
-    width: number
-    bytes: number
-    savingsPercent: number
-  }[]
-  bestFormat?: string
-  bestSavingsPercent: number
-}
-
-/** Result of `POST /api/media/variants`. */
-export interface MediaVariantsResult {
-  original: {
-    bytes: number
-    width: number
-    height: number
-    format: string
-    sha256: string
-  }
-  variants: MediaVariantView[]
-  /** For SVG originals: the optimized file, stored as an artifact. */
-  svg?: {
-    id: string
-    before: number
-    after: number
-    breakdown: Record<string, number>
-  }
-  /** Markup per framework (`html`, `react`, ...). */
-  snippets: Record<string, string>
-  savings: MediaSavings
-  /**
-   * Whether each suggested `variants[].path` already exists at the requested ref; every variant
-   * path has an entry.
-   */
-  exists: Record<string, boolean>
-}
-
-/** `POST /api/media/apply` — puts generated files into the repository or a ZIP download. */
-export interface MediaApplyInput {
-  repo: string
-  file: string
-  /** Branch the merge request targets; the default branch when omitted. */
-  ref?: string
-  /** Artifact ids of variants to add. */
-  variants: string[]
-  /** Repository path per artifact id; default the path suggested when the variant was made. */
-  paths?: Record<string, string>
-  /** Artifact id whose content replaces `file` itself (e.g. the optimized SVG). */
-  replaceOriginal?: string
-  /** A text replacement that switches markup to the variants. */
-  snippet?: {
-    file: string
-    range: {
-      start: { line: number; column: number }
-      end: { line: number; column: number }
-    }
-    oldText: string
-    newText: string
-  }
-  /** `zip` answers with an `application/zip` download instead of JSON. */
-  mode: 'merge-request' | 'zip'
-  title?: string
-}
-
-/** Result of `POST /api/media/apply` in `merge-request` mode. */
-export interface MediaApplyResult {
-  applied: boolean
-  conflicts: Conflict[]
-  mergeRequest?: { id: number; url: string }
-}
-
 /** One line of a storage breakdown. */
 export interface StorageDetailView {
   label: string
@@ -3900,14 +3152,10 @@ export interface AiForecastDay {
 }
 
 /**
- * Spend caps fixed in code, outside the weekly budgets: what one write task and one chat reply may
- * spend. Read-only; budgets narrow spend further.
+ * Spend caps fixed in code, outside the weekly budgets: what one chat reply may spend. Read-only;
+ * budgets narrow spend further.
  */
 export interface AiSpendCaps {
-  /** Cap of a write task that names none, in USD. */
-  writeTaskUsd: number
-  /** Highest cap a write task may ask for, in USD. */
-  writeTaskMaxUsd: number
   /** Cap of one chat reply, in USD. */
   chatReplyUsd: number
   /**
@@ -4743,8 +3991,6 @@ export interface McpTokenView {
   expiresAt?: Timestamp
   /** Updated at most once an hour. */
   lastUsedAt?: Timestamp
-  /** Extra powers beyond reading; absent for read-only tokens. */
-  scopes?: McpTokenScope[]
   /** Toolsets the endpoint serves the token, in catalog order (`mcpToolsetCatalog`). */
   toolsets: McpToolsetName[]
   /**
@@ -4753,14 +3999,6 @@ export interface McpTokenView {
    */
   secretReports: SecretReportingMode
 }
-
-/**
- * Extra powers of an MCP token. `release` lets it run release steps (`release_step`) where its
- * owner may (`releases:run`); `tasks` lets `start_task` queue tasks right away and
- * `request_review` ask for reviews where its owner may (`tasks:run`); without them a token only
- * reads and proposes tasks.
- */
-export type McpTokenScope = 'release' | 'tasks'
 
 /** `GET /api/api-surface/mcp/tokens`: the caller's tokens. */
 export interface McpTokenList {
@@ -4797,8 +4035,6 @@ export interface CreateMcpTokenInput {
   name: string
   /** Days until it expires; `0` for never. Default 90. */
   expiresInDays?: number
-  /** Default none: the token only reads. */
-  scopes?: McpTokenScope[]
   /** Default `SecretReportsInfo.defaultMode`. */
   secretReports?: SecretReportingMode
   /** Toolsets to serve; default `defaultMcpToolsets` (QA tasks off). */
@@ -5082,8 +4318,8 @@ export interface HomeAttentionItem {
   /** When it started or was last seen, for the age. */
   at: string
   /**
-   * Web UI path to act on it, query string included. Releases the caller may decide, pending
-   * learnings and allowlist entries open their Inbox item (`/inbox?item=<InboxItem.id>&kind=`).
+   * Web UI path to act on it, query string included. Pending learnings and allowlist entries open
+   * their Inbox item (`/inbox?item=<InboxItem.id>&kind=`).
    */
   href: string
   action: HomeAttentionAction
@@ -5092,26 +4328,18 @@ export interface HomeAttentionItem {
 }
 
 /** Areas of What changed, each a group of audit log actions. */
-export type HomeChangeKind =
-  | 'release'
-  | 'deploy'
-  | 'settings'
-  | 'knowledge'
-  | 'repo'
-  | 'credentials'
-  | 'access'
-  | 'task'
+export type HomeChangeKind = 'settings' | 'knowledge' | 'repo' | 'credentials' | 'access'
 
 /**
  * One audit log event of What changed. `text` is one deterministic sentence without the actor's
- * name, built only from whitelisted fields (the action, the repository, release versions, tags and
- * environments, setting keys, advisory ids), never from free text or changed values.
+ * name, built only from whitelisted fields (the action, the repository, setting keys, advisory
+ * ids), never from free text or changed values.
  */
 export interface HomeChange {
   /** The audit event id. */
   id: string
   kind: HomeChangeKind
-  /** e.g. `Cut version 1.4.0 of acme/widget-kit`. */
+  /** e.g. `Changed the setting releases`. */
   text: string
   /** Web UI path of the page that shows what changed. */
   href: string
@@ -5164,7 +4392,7 @@ export interface HomeView {
 }
 
 /** What an Inbox item asks a person to decide. */
-export type InboxKind = 'task' | 'learning' | 'release' | 'allowlist' | 'budget'
+export type InboxKind = 'learning' | 'allowlist' | 'budget'
 
 /** What every Inbox item carries, whatever its kind. */
 interface InboxItemBase {
@@ -5189,13 +4417,6 @@ interface InboxItemBase {
   dueAt?: Timestamp
 }
 
-/** A proposed task group waiting for approval; nothing runs before a person approves it. */
-export interface InboxTaskItem extends InboxItemBase {
-  kind: 'task'
-  groupId: string
-  taskKind: AgentTaskKind
-}
-
 /**
  * A pending learning a person may approve or reject before its approval delay activates it
  * (`activeAt`).
@@ -5206,20 +4427,6 @@ export interface InboxLearningItem extends InboxItemBase {
   origin: LearningOrigin
   /** When it becomes active by itself. */
   activeAt: Timestamp
-}
-
-/** A repository's release waiting for a step or for acceptance of the target branch head. */
-export interface InboxReleaseItem extends InboxItemBase {
-  kind: 'release'
-  /** `forge:path` */
-  repo: string
-  stage: ReleaseStage
-  /** Suggested next version. */
-  next?: string
-  /** The commit a dismiss names, as `ReleaseCard.head`. */
-  head: string
-  /** As `ReleaseCard.can`: Accept is offered only when `accept` is true. */
-  can: { accept: boolean; run: boolean }
 }
 
 /** An `audit.allowlist` entry that expires within 7 days or has expired. */
@@ -5250,12 +4457,7 @@ export interface InboxBudgetItem extends InboxItemBase {
 }
 
 /** One decision waiting in the Inbox. */
-export type InboxItem =
-  | InboxTaskItem
-  | InboxLearningItem
-  | InboxReleaseItem
-  | InboxAllowlistItem
-  | InboxBudgetItem
+export type InboxItem = InboxLearningItem | InboxAllowlistItem | InboxBudgetItem
 
 /**
  * `GET /api/inbox`: every decision the caller may make, oldest first in each section. `mine` holds
@@ -5317,116 +4519,6 @@ export type SnoozeInput = Snooze
 /** `GET /api/me/snoozes`: the caller's snoozes that have not run out, soonest to end first. */
 export interface SnoozeList {
   snoozes: Snooze[]
-}
-
-/** One repository's part of a task group, as the API shows it. The patch is left out. */
-export type AgentTaskView = Omit<AgentTask, 'patch'> & {
-  /** The branch the task pushes, the same in every repository of its group. */
-  branch: string
-  /**
-   * CI of the task's open merge request as last read from the forge (`pending` until read);
-   * `none` for a task without an open merge request.
-   */
-  ci: AgentTaskCi
-  /**
-   * The size of the change for the Diff tab: the merge request's (`merge-request`, read from the
-   * forge whenever its head moved) or else the patch the task or its group carries (`patch`).
-   * Absent when neither is known.
-   */
-  diffstat?: AgentTaskDiffstat & { source: 'merge-request' | 'patch' }
-  /**
-   * What the caller may do with this task now: `retry` a failed or cancelled one (`tasks:run` on
-   * its repository), `cancel` one that has not opened a merge request or ended.
-   */
-  can: { retry: boolean; cancel: boolean }
-}
-
-/** A task group with its tasks and derived status. */
-export interface AgentTaskGroupView extends Omit<AgentTaskGroup, 'patch'> {
-  status: AgentTaskStatus
-  tasks: AgentTaskView[]
-  /** Sum of the tasks' agent spend in USD. */
-  costUsd: number
-  /** Whether the group carries a patch for the `git apply -3` fast path. */
-  hasPatch: boolean
-  /**
-   * What the caller may do with it now: `approve` its proposed tasks, `cancel` its active tasks,
-   * `retry` its failed or cancelled tasks (`tasks:run` on each of their repositories), `reject` it
-   * while it is `proposed` (the proposer, or `tasks:run` on every target).
-   */
-  can: { approve: boolean; cancel: boolean; retry: boolean; reject: boolean }
-}
-
-/**
- * `GET /api/task-groups/needs-approval`: how many task groups the caller sees that wait for
- * approval (a task still `proposed`), for the Tasks tab badge. Proposed tasks never expire.
- */
-export interface TaskApprovalCount {
-  count: number
-}
-
-/** `GET /api/task-groups`: newest first. */
-export interface AgentTaskGroupList {
-  groups: AgentTaskGroupView[]
-  /** Names and avatars of the proposers, approvers and requesters among `groups`. */
-  people: Record<string, PersonView>
-}
-
-/** `GET /api/task-groups/:id`: one group with the people it names. */
-export interface AgentTaskGroupDetail extends AgentTaskGroupView {
-  people: Record<string, PersonView>
-  /** The patch approvers run with the group, in full. */
-  patch?: string
-  /** Patches of tasks that carry their own (task id → patch), e.g. the bumps of a rollout's fixes. */
-  taskPatches?: Record<string, string>
-}
-
-/**
- * `GET /api/write-tasks`: the `tasks.write` switch and caps, and how the write worker pool is
- * doing, read from write task jobs. `spentUsd` needs `ai:read` or
- * `settings:read` over everything; `pool.workers` needs `settings:read` over everything.
- */
-export interface WriteTasksStatus {
-  enabled: boolean
-  perRepoUsd: number
-  perGroupUsd: number
-  weeklyUsd: number
-  maxRepos: number
-  /** Write task spend in the current week, in USD. */
-  spentUsd?: number
-  pool: {
-    queued: number
-    running: number
-    /** When the oldest queued write task was queued. */
-    oldestQueuedAt?: string
-    /** When a write worker last started a task. */
-    lastStartedAt?: string
-    /** How many workers run write tasks now. */
-    busyWorkers: number
-    /**
-     * Live workers in the worker registry, of every pool: the registry does not record pools, so
-     * this is an upper bound on write workers. Absent when the server has no KV store.
-     */
-    totalWorkers?: number
-    /** Ids of the workers running write tasks now. */
-    workers?: string[]
-  }
-}
-
-/** `POST /api/task-groups`: proposes a change to one or more repositories. */
-export interface AgentTaskGroupInput {
-  kind?: AgentTaskKind
-  title: string
-  /** What the agent should do; not needed with `patch`. */
-  prompt?: string
-  plan?: string
-  patch?: string
-  /** `forge:path` of every target. */
-  repos: string[]
-  /** Approve and queue right away (needs `tasks:run` on every target). */
-  run?: boolean
-  /** Where the request came from; chat sources are set by the server only. */
-  source?: Exclude<AgentTaskSource, { type: 'chat' }>
 }
 
 // Request limits usage (Settings › Integrations › Request limits)

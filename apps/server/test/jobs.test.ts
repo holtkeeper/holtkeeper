@@ -364,7 +364,6 @@ describe('job routes', () => {
       mode: 'host',
       people: {},
     })
-    expect(why.costCapUsd).toBeUndefined()
     const listed = (await (await app.request('/api/jobs')).json()) as JobList
     expect(listed.waitHints).toEqual({
       [waiting.id]: { reasons: [{ kind: 'same-analyzer', analyzer: 'changelog' }], ahead: 0 },
@@ -583,10 +582,6 @@ describe('job routes', () => {
       await setup(games, config, agentAnalyzers).request('/api/jobs', { headers: asGames })
     ).json()) as JobList
     expect(withoutAi.costs).toEqual({})
-    const why = (await (
-      await setup(noAuth(), config, agentAnalyzers).request(`/api/jobs/${running.id}/why`)
-    ).json()) as JobWhy
-    expect(why.costCapUsd).toBe(0.5)
   })
 
   test('lists the jobs that produced an analysis, only when the caller may read them', async () => {

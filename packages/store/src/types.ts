@@ -165,7 +165,7 @@ export interface UserStore {
 }
 
 /**
- * The stored result of an analysis (changelog, bundle sizes, dependency graph, ...). `data` is the
+ * The stored result of an analysis (changelog, licenses, dependency graph, ...). `data` is the
  * analysis kind's own shape; `@holtkeeper/report` turns it into a report.
  */
 export interface AnalysisRecord<Data = unknown> {
@@ -180,8 +180,7 @@ export interface AnalysisRecord<Data = unknown> {
   actor?: string
   data: Data
   /**
-   * The kind's structured headline numbers (coverage percent, gzip per target, counts per
-   * severity, ...), computed from `data` when the record was stored. Stored as given; absent on
+   * The kind's structured headline numbers (counts per severity, pass rates, ...), computed from `data` when the record was stored. Stored as given; absent on
    * records stored before metrics existed and on kinds that define none.
    */
   metrics?: AnalysisMetrics
@@ -241,7 +240,6 @@ export type JobTrigger =
   | 'poll'
   | 'new-repo'
   | 'freshness'
-  | 'vuln-index'
 
 /** `blocked`: an AI budget refused or stopped the run; it is not retried and is not a failure. */
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'blocked' | 'canceled'
@@ -965,50 +963,6 @@ export interface AiUsageStore {
   aggregate(query?: AiUsageAggregateQuery): Promise<AiUsageBucket[]>
 }
 
-/** A finished CI job attempt kept for job analytics. Durations are seconds. */
-export interface CiJobRecord {
-  repo: RepoRef
-  /** The forge's job id; unique within the repository. */
-  jobId: number
-  pipelineId: number
-  name: string
-  stage: string
-  status: 'success' | 'failed' | 'canceled'
-  ref?: string
-  sha?: string
-  /** The pipeline ran for a tag; absent for branches and merge requests. */
-  tag?: boolean
-  createdAt: Timestamp
-  startedAt?: Timestamp
-  finishedAt?: Timestamp
-  durationSeconds?: number
-  queuedSeconds?: number
-  allowFailure: boolean
-  webUrl: string
-}
-
-/** Stored range of a repository's CI job history. */
-export interface CiJobCoverage {
-  oldest: Timestamp
-  newest: Timestamp
-  jobs: number
-}
-
-/**
- * CI job attempts per repository, so job analytics fetch only what is new. Times come back in
- * the contract's ISO 8601 form whatever form they were put in.
- */
-export interface CiJobStore {
-  /** Inserts records, replacing any with the same repository and job id. */
-  put(records: CiJobRecord[]): Promise<void>
-  /** Records of `repo` created in `[from, to)`, oldest first (ties by job id). */
-  list(repo: RepoRef, range?: { from?: Timestamp; to?: Timestamp }): Promise<CiJobRecord[]>
-  /** Creation times of the oldest and newest record of `repo`; undefined when there are none. */
-  coverage(repo: RepoRef): Promise<CiJobCoverage | undefined>
-  /** Removes records of every repository created before `before`; returns how many. */
-  prune(before: Timestamp): Promise<number>
-}
-
 /** Kinds of configuration documents the panel manages. */
 export type ConfigDocumentType = 'forge' | 'team' | 'repoTraits' | 'schedule' | 'trigger'
 
@@ -1496,6 +1450,7 @@ export type LibrarySourceKind =
   | 'source'
   | 'issues'
   | 'site'
+  | 'size'
 
 /** Outcome of the last fetch of one source. `missing`: the source does not exist for it. */
 export interface LibrarySourceStatus {
@@ -1529,6 +1484,24 @@ export interface LibraryRecord extends LibraryRef {
   updatedAt: Timestamp
 }
 
+/** What one published npm package version weighs; nothing of it is built or run. */
+export interface LibraryPackageSize {
+  /** Gzip bytes of the JS and CSS the main entrypoint (`.`) loads; absent without one. */
+  main?: number
+  /** Gzip bytes of every JS and CSS file the package ships. */
+  gzip: number
+  /** Entrypoints measured. */
+  entrypoints: number
+  /** Entrypoints declared, when there were more than were measured. */
+  entrypointsFound?: number
+  /** Bytes of every file in the archive. */
+  unpacked: number
+  /** Files in the archive. */
+  files: number
+  /** Runtime dependencies the manifest declares. */
+  dependencies: number
+}
+
 /** One indexed version of a library. */
 export interface LibraryVersionRecord extends LibraryRef {
   version: string
@@ -1547,7 +1520,9 @@ export interface LibraryVersionRecord extends LibraryRef {
   api?: string
   /** Artifact id of a ZIP of the version's source, made on demand. */
   sourceArchive?: string
-  /** Per-version sources: `archive`, `api`, `repository`, `releases`, `source`. */
+  /** What the published npm package weighs, measured from its archive by the `size` source. */
+  size?: LibraryPackageSize
+  /** Per-version sources: `archive`, `api`, `repository`, `releases`, `source`, `size`. */
   sources: Partial<Record<LibrarySourceKind, LibrarySourceStatus>>
   /** When the version last left the matrix; cleared when it returns. */
   leftAt?: Timestamp
@@ -1970,7 +1945,6 @@ export interface ChatToolUse {
 export type ChatMessageRef =
   | { kind: 'repo'; repo: string }
   | { kind: 'job'; id: string; repo?: string }
-  | { kind: 'task'; id: string; repo?: string }
   | { kind: 'note'; id: string }
   | { kind: 'mr'; repo: string; iid: number }
 
@@ -2087,170 +2061,6 @@ export interface ChatStore {
   mutedThreads(userId: string): Promise<string[]>
 }
 
-/** What an agent task does; it shapes the agent's instructions and where people see it. */
-export type AgentTaskKind = 'fix' | 'port' | 'upgrade' | 'propagate-fix' | 'chat' | 'tests'
-
-/**
- * Where an agent task stands: `proposed` until a person approves it, `approved` while its job is
- * being queued, `queued` and `running` on a write worker, `mr-open` once its merge request is open,
- * `done` when that merge request is merged or there was nothing to change, `failed` and
- * `cancelled` at the end.
- */
-export type AgentTaskStatus =
-  | 'proposed'
-  | 'approved'
-  | 'queued'
-  | 'running'
-  | 'mr-open'
-  | 'done'
-  | 'failed'
-  | 'cancelled'
-
-/** What asked for a task group. */
-export type AgentTaskSource =
-  | { type: 'chat'; threadId: string; messageId?: string }
-  | { type: 'dependency-upgrade'; ecosystem: string; package: string; from?: string; to: string }
-  | { type: 'propagate'; /** Team key the propagation started from. */ group?: string }
-  | { type: 'mcp'; client?: string }
-  | { type: 'api' }
-
-/** CI of a task's merge request: the latest pipeline of its branch, as the forge reports it. */
-export type AgentTaskCi = 'none' | 'pending' | 'running' | 'success' | 'failed' | 'canceled'
-
-/** The merge request a task opened. */
-export interface AgentTaskMergeRequest {
-  id: number
-  url: string
-  draft: boolean
-  state?: 'open' | 'merged' | 'closed'
-  ci?: AgentTaskCi
-  /** When state and CI were last read from the forge. */
-  checkedAt?: Timestamp
-  /** Files changed and lines added and removed by the merge request, read from the forge. */
-  diffstat?: AgentTaskDiffstat
-  /** The merge request's head commit `diffstat` was read at. */
-  diffSha?: string
-}
-
-/** How big a change is: files touched, lines added and lines removed. */
-export interface AgentTaskDiffstat {
-  files: number
-  additions: number
-  deletions: number
-}
-
-/**
- * One repository's part of a task group: the change made in `repo`, the job that makes it and the
- * merge request it opened. Title, prompt and kind are the group's at creation time.
- */
-export interface AgentTask {
-  id: string
-  groupId: string
-  kind: AgentTaskKind
-  title: string
-  /** What the agent is asked to do. */
-  prompt: string
-  /** The plan people approved, when it differs from the prompt. */
-  plan?: string
-  /** A unified diff tried with `git apply -3` before any agent runs. */
-  patch?: string
-  /** `forge:path` of the repository the task changes. */
-  repo: string
-  /** Principal id the task works for: the proposer, and the approver once approved. */
-  requester: string
-  source: AgentTaskSource
-  status: AgentTaskStatus
-  /** The `write-task` job, once queued. */
-  jobId?: string
-  /** Spend cap of the job in USD. */
-  budgetUsd?: number
-  /** What the job's agent spent, in USD. */
-  costUsd?: number
-  /** Artifact key of the agent's transcript. */
-  transcriptRef?: string
-  mergeRequest?: AgentTaskMergeRequest
-  /** Why the task failed or was cancelled. */
-  error?: string
-  createdAt: Timestamp
-  updatedAt: Timestamp
-}
-
-/** A repository a running task asked to add to its group; a person decides. */
-export interface AgentTaskRepoRequest {
-  repo: string
-  reason: string
-  /** Task that asked. */
-  taskId: string
-  status: 'pending' | 'approved' | 'rejected'
-  at: Timestamp
-  decidedBy?: string
-}
-
-/**
- * One request to change code (one source, one or more target repositories): a task per
- * repository, all on the same branch. People approve or cancel the whole group; its status is
- * derived from its tasks (`agentGroupStatus`).
- */
-export interface AgentTaskGroup {
-  id: string
-  kind: AgentTaskKind
-  title: string
-  prompt: string
-  plan?: string
-  patch?: string
-  /** Principal id that proposed the group. */
-  proposedBy: string
-  /** Principal id that approved it; tasks then work for this person. */
-  approvedBy?: string
-  approvedAt?: Timestamp
-  cancelledBy?: string
-  source: AgentTaskSource
-  /** `forge:path` of every target, in the order given. */
-  repos: string[]
-  /** Interactive work may use the AI budget reserve; automatic work may not. */
-  budgetClass: 'interactive' | 'automatic'
-  requests?: AgentTaskRepoRequest[]
-  createdAt: Timestamp
-  updatedAt: Timestamp
-}
-
-/** Which tasks `AgentTaskStore.list` returns. */
-export interface AgentTaskFilter {
-  groupIds?: readonly string[]
-  repos?: readonly string[]
-  status?: readonly AgentTaskStatus[]
-  requester?: string
-  /** Default: all. */
-  limit?: number
-}
-
-/** Which groups `AgentTaskStore.listGroups` returns. */
-export interface AgentTaskGroupFilter {
-  sourceType?: AgentTaskSource['type']
-  /** Groups with a target among these `forge:path` keys. */
-  repos?: readonly string[]
-  proposedBy?: string
-  /** Default: all. */
-  limit?: number
-}
-
-/** Agent tasks and their groups; newest `updatedAt` first, then by id. */
-export interface AgentTaskStore {
-  get(id: string): Promise<AgentTask | undefined>
-  list(filter?: AgentTaskFilter): Promise<AgentTask[]>
-  /** Inserts or replaces the task. */
-  put(task: AgentTask): Promise<void>
-  /**
-   * Replaces the stored task only while its status is one of `from`, atomically; `false` when it
-   * is missing or another writer changed its status first.
-   */
-  transition(task: AgentTask, from: readonly AgentTaskStatus[]): Promise<boolean>
-  getGroup(id: string): Promise<AgentTaskGroup | undefined>
-  listGroups(filter?: AgentTaskGroupFilter): Promise<AgentTaskGroup[]>
-  /** Inserts or replaces the group. */
-  putGroup(group: AgentTaskGroup): Promise<void>
-}
-
 /** Everything Holtkeeper persists. Implementations: in-memory, SQLite, Postgres. */
 export interface Store {
   analyses: AnalysisStore
@@ -2263,10 +2073,7 @@ export interface Store {
   /** Rules Holtkeeper learned, plus reply claims and reaction counts of review comments. */
   learnings: LearningStore
   aiUsage: AiUsageStore
-  ciJobs: CiJobStore
   chat: ChatStore
-  /** Agent tasks (write tasks people or automation asked for) and their groups. */
-  tasks: AgentTaskStore
   /** Panel-managed configuration; servers without it have no forges, teams or triggers. */
   config?: ConfigStore
   /** Small expiring state; servers without it keep such state in memory. */

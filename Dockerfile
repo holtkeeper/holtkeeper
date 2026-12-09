@@ -59,5 +59,5 @@ EXPOSE 7420
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${HOLTKEEPER_PORT}/healthz" >/dev/null || exit 1
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["holtkeeper", "serve"]
+ENTRYPOINT ["tini", "--", "holtkeeper", "serve"]
 CMD ["-c", "/app/config/holtkeeper.config.ts"]

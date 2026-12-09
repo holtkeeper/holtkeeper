@@ -55,10 +55,7 @@ export type QualityResult = Partial<Omit<QualityData, 'tools'>> & {
   skipped?: string
 }
 
-/**
- * One source of findings on a checkout, e.g. leaked secrets or missing test ids. Checks are
- * independent and replaceable.
- */
+/** One source of findings on a checkout, e.g. leaked secrets. Checks are independent and replaceable. */
 export interface QualityCheck {
   readonly name: string
   /** Whether the check applies to the project, e.g. a config file or language is present. */

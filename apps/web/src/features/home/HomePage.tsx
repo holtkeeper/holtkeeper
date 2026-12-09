@@ -20,7 +20,6 @@ import {
   History,
   KeyRound,
   Lightbulb,
-  ListChecks,
   type LucideIcon,
   Rocket,
   Settings2,
@@ -108,23 +107,16 @@ const attentionIcons: Record<HomeAttentionKind, LucideIcon> = {
 }
 
 const changeIcons: Record<HomeChangeKind, LucideIcon> = {
-  release: Rocket,
-  deploy: Rocket,
   settings: Settings2,
   knowledge: BookOpen,
   repo: FolderGit2,
   credentials: KeyRound,
   access: Users,
-  task: ListChecks,
 }
 
 const cellTabs: Record<RepoHealthCellKey, [RepoHubTab, string?]> = {
   security: ['supply', 'security'],
-  dependencies: ['supply', 'libraries'],
   licenses: ['supply', 'licenses'],
-  coverage: ['quality', 'coverage'],
-  bundles: ['quality', 'bundles'],
-  ci: ['quality', 'ci'],
   release: ['releases'],
   jobs: ['activity'],
 }

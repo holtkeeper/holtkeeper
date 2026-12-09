@@ -40,12 +40,12 @@ The site also renders markdown where it lives in the repository; nothing is copi
 
 ## Writing a page
 
-Guide pages are `.mdx`. Start from `src/content/docs/guide/quality/bundles.mdx`. Frontmatter beyond Starlight's:
+Guide pages are `.mdx`. Start from `src/content/docs/guide/quality/branches.mdx`. Frontmatter beyond Starlight's:
 
 | Key          | Example             | Shows                                 |
 | ------------ | ------------------- | ------------------------------------- |
-| `panel`      | `Quality › Bundles` | "In the panel: …" tag under the title |
-| `route`      | `/quality/bundles`  | the panel route as a mono tag         |
+| `panel`      | `Quality › Assets`  | "In the panel: …" tag under the title |
+| `route`      | `/quality/branches` | the panel route as a mono tag         |
 | `permission` | `analyses:read`     | "Needs …" tag                         |
 
 Write for the person in front of the screen: what they see, what each control does, how to get a task done. Component names, routes of the API and helper functions belong in the module's own docs, not here. Use made-up names only (`acme/checkout-web`, `@acme/widget-kit`, `ABC-123`).

@@ -16,7 +16,7 @@ import {
 const summary = (createdAt: string, gzip: number | undefined): AnalysisSummary => ({
   id: createdAt,
   repo: { forge: 'w', path: 'web' },
-  kind: 'bundle',
+  kind: 'widgets',
   label: createdAt,
   createdAt,
   metrics: [
@@ -46,14 +46,10 @@ test('section anchors are safe ids', () => {
 
 test('analysis pages live under the Supply and Quality workspaces', () => {
   expect(Object.fromEntries([...analysisPages, stackRecords].map((p) => [p.kind, p.to]))).toEqual({
-    bundle: '/quality/bundles',
     depgraph: '/supply/libraries',
-    coverage: '/quality/coverage',
     branches: '/quality/branches',
-    'ci-jobs': '/quality/ci',
     licenses: '/supply/licenses',
     'api-surface': '/supply/public-api',
-    assets: '/quality/assets',
     review: '/quality/reviews',
     stack: '/supply/stack',
   })
@@ -61,12 +57,9 @@ test('analysis pages live under the Supply and Quality workspaces', () => {
 })
 
 test('a record links to the hub area of its kind', () => {
-  expect(recordRepoTab('coverage')).toEqual({ tab: 'quality', section: 'coverage' })
-  expect(recordRepoTab('ci-jobs')).toEqual({ tab: 'quality', section: 'ci' })
-  expect(recordRepoTab('assets')).toEqual({ tab: 'quality', section: 'assets' })
   expect(recordRepoTab('review')).toEqual({ tab: 'quality', section: 'reviews' })
   expect(recordRepoTab('licenses')).toEqual({ tab: 'supply', section: 'licenses' })
-  expect(recordRepoTab('renovate')).toBeUndefined()
+  expect(recordRepoTab('widgets')).toBeUndefined()
 })
 
 test('analysis search keeps compare, a known view and a metric', () => {
@@ -87,8 +80,8 @@ test('suggested changes split away from the rest of the report', () => {
     { type: 'changes' }
   >['items'][number]
   const report: Report = {
-    kind: 'bundle',
-    title: 'Bundle report',
+    kind: 'widgets',
+    title: 'Widget report',
     generatedAt: '2026-11-10T00:00:00.000Z',
     metrics: [],
     sections: [

@@ -1,18 +1,9 @@
 import { type AuditFindingMetric, type AuditMetrics, auditAnalysis } from '@holtkeeper/analyzers'
 import type {
   DependencyAdvisory,
-  DependencyBundleShare,
   DependencyLicense,
-  DependencyMergeRequest,
-  DependencyRenovateState,
   DependencyVersionSpread,
 } from '@holtkeeper/api'
-import {
-  type BundleTarget,
-  bundleTargets,
-  isBundleAnalysisData,
-  totalSizes,
-} from '@holtkeeper/bundles'
 import { compareVersions } from '@holtkeeper/depgraph'
 import type { RepoRef } from '@holtkeeper/forge'
 import { type LibraryUse, libraryOfModule, majorsBehind } from '@holtkeeper/libraries'
@@ -24,7 +15,6 @@ import {
   compareVerdict,
   licensesDataSchema,
 } from '@holtkeeper/licenses'
-import { type RenovateMetrics, isBroken, renovateDataSchema } from '@holtkeeper/renovate'
 import type { AnalysisHead, AnalysisStore, LibraryEcosystem, LibraryRef } from '@holtkeeper/store'
 import type { Severity } from '@holtkeeper/vuln'
 
@@ -274,110 +264,3 @@ export function licensesOf(sightings: readonly LicenseSighting[]): DependencyLic
       })),
     }))
 }
-
-const targetLabel = (target: BundleTarget) =>
-  target.source === 'build'
-    ? `build ${target.name}`
-    : `package ${target.name}${target.version ? `@${target.version}` : ''}`
-
-/** The library's gzip share of every measured bundle target of the repositories `canRead` allows. */
-export async function bundleShares(
-  analyses: Pick<AnalysisStore, 'latest'>,
-  canRead: (repo: RepoRef) => boolean,
-  name: string,
-): Promise<DependencyBundleShare[]> {
-  const result: DependencyBundleShare[] = []
-  for (const record of await analyses.latest({ kind: 'bundle' })) {
-    if (!canRead(record.repo) || !isBundleAnalysisData(record.data)) continue
-    for (const target of bundleTargets(record.data)) {
-      const data = target.data
-      const pkg = data?.packages.find((item) => item.name === name)
-      if (!data || !pkg) continue
-      const total = totalSizes(data).gzip
-      result.push({
-        repo: repoKey(record.repo),
-        target: targetLabel(target),
-        gzip: pkg.gzip,
-        ...(total ? { total } : {}),
-        versions: pkg.versions,
-        entrypoints: pkg.entrypoints.length,
-      })
-    }
-  }
-  return result
-}
-
-/** A Renovate merge request with the libraries its updates touch, by library key. */
-interface RenovateSighting extends DependencyMergeRequest {
-  libraries: Set<string>
-}
-
-const managerEcosystem = (manager: string): LibraryEcosystem | undefined =>
-  manager === 'gomod' ? 'Go' : ['npm', 'pnpm', 'yarn', 'bun'].includes(manager) ? 'npm' : undefined
-
-/**
- * Renovate's state of every library touched by an open merge request, read from the stored
- * metrics of the `renovate` heads `canRead` allows: `broken` when any of them is broken.
- */
-export function renovateStates(
-  heads: readonly AnalysisHead[],
-  canRead: (repo: RepoRef) => boolean,
-): Map<string, DependencyRenovateState> {
-  const states = new Map<string, DependencyRenovateState>()
-  for (const head of heads) {
-    if (head.kind !== 'renovate' || !canRead(head.repo)) continue
-    const metrics: Partial<RenovateMetrics> | undefined = head.metrics
-    const pending = metrics?.pending
-    for (const [updateKey, state] of Object.entries(pending ?? {})) {
-      const separator = updateKey.indexOf(':')
-      const ecosystem = managerEcosystem(updateKey.slice(0, separator))
-      if (!ecosystem) continue
-      const key = libraryKeyOf({ ecosystem, name: updateKey.slice(separator + 1) })
-      if (states.get(key) !== 'broken') states.set(key, state)
-    }
-  }
-  return states
-}
-
-/** Open Renovate merge requests of the newest record of each repository `canRead` allows. */
-export async function renovateMergeRequests(
-  analyses: Pick<AnalysisStore, 'latest'>,
-  canRead: (repo: RepoRef) => boolean,
-): Promise<RenovateSighting[]> {
-  const result: RenovateSighting[] = []
-  for (const record of await analyses.latest({ kind: 'renovate' })) {
-    if (!canRead(record.repo)) continue
-    const data = renovateDataSchema.safeParse(record.data).data
-    if (!data) continue
-    for (const mr of data.mergeRequests) {
-      if (mr.state !== 'open') continue
-      const updates = data.updates.filter((update) => update.mergeRequest === mr.id)
-      const libraries = new Set<string>()
-      for (const update of updates) {
-        const ecosystem = managerEcosystem(update.manager)
-        if (ecosystem) libraries.add(libraryKeyOf({ ecosystem, name: update.dependency }))
-      }
-      if (!libraries.size) continue
-      const next = updates.find((update) => update.next)?.next
-      result.push({
-        repo: repoKey(record.repo),
-        id: mr.id,
-        ...(mr.url ? { url: mr.url } : {}),
-        title: mr.title,
-        status: isBroken(mr) ? 'broken' : mr.draft ? 'draft' : 'open',
-        ...(next ? { next } : {}),
-        libraries,
-      })
-    }
-  }
-  return result
-}
-
-/** `sightings` of one library, without the library sets. */
-export const mergeRequestsOf = (
-  sightings: readonly RenovateSighting[],
-  key: string,
-): DependencyMergeRequest[] =>
-  sightings
-    .filter((sighting) => sighting.libraries.has(key))
-    .map(({ libraries: _libraries, ...rest }) => rest)

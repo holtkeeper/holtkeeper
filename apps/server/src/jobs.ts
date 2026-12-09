@@ -1,5 +1,4 @@
 import { type ArtifactStore, artifactCache } from '@holtkeeper/artifacts'
-import { assetsPolicyKey } from '@holtkeeper/assets'
 import { type HoltkeeperConfig, resolveRepo } from '@holtkeeper/core'
 import type { RepoRef } from '@holtkeeper/forge'
 import {
@@ -18,13 +17,11 @@ import { type SettingDefinition, repoAnalyzersSetting, resolveSetting } from '@h
 import type { AnalysisRecord, Job, Store } from '@holtkeeper/store'
 import { z } from 'zod'
 
-import { assetsPolicyFor } from './assets.ts'
 import { egressJobEnv, goPrivateJobEnv } from './go-private.ts'
 import { librariesConfigOf } from './libraries.ts'
 import { reviewCancelReason } from './mr-comments.ts'
 import { type ReadOnlyRepos, readOnlyRepos } from './read-only.ts'
 import { analyzerOffFor } from './repo-analyzers.ts'
-import { TEST_ANALYZERS, testsExpectedFor } from './repo-tests.ts'
 import { RUN_ONLY_ANALYZERS, jobTarget } from './routes/jobs.ts'
 
 export type { AgentFor, AnyAnalyzer } from '@holtkeeper/jobs'
@@ -63,24 +60,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** Options filled from their own setting, never from `analyzers.<kind>`, by analyzer kind. */
 const SETTING_OPTIONS: Record<string, Record<string, string>> = {
-  assets: { policy: assetsPolicyKey },
-  audit: { fix: 'audit.fix', allowlist: 'audit.allowlist', upgrade: 'audit.upgrade' },
+  audit: { allowlist: 'audit.allowlist' },
 }
 
-/** Options analyzers no longer read that live in another setting now, by analyzer kind. */
-const MOVED_OPTIONS: Record<string, Record<string, string>> = {
-  assets: {
-    ignore: `${assetsPolicyKey} › ignore`,
-    optimizeIgnore: `${assetsPolicyKey} › ignore`,
-  },
-}
-
-const movedOptions = (kind: string): Record<string, string> => ({
-  ...SETTING_OPTIONS[kind],
-  ...MOVED_OPTIONS[kind],
-})
-
-const UPGRADE_LEVELS: ReadonlySet<unknown> = new Set(['major', 'minor', 'patch'])
+const movedOptions = (kind: string): Record<string, string> => SETTING_OPTIONS[kind] ?? {}
 
 const withoutOwnedOptions = (kind: string, value: Record<string, unknown> | undefined) => {
   const owned = SETTING_OPTIONS[kind]
@@ -131,8 +114,8 @@ function optionDefaults(options: z.ZodType): Record<string, unknown> {
  * Setting definitions `analyzers.<kind>` (section `Analyzers`): per-scope partial options for each
  * analyzer but those in `RUN_ONLY_ANALYZERS`, merged over schedule options when a job runs. The
  * default is what the options schema fills in for fields nobody set. Options another setting owns
- * (`assets.policy`, `audit.fix`, `audit.allowlist`, `audit.upgrade`) are left out and listed in
- * `movedKeys` with options that moved there, so stored entries still carrying them are flagged.
+ * (`audit.allowlist`) are left out and listed in `movedKeys`, so stored entries still carrying
+ * them are flagged.
  */
 export function analyzerSettings(analyzers: AnyAnalyzer[]): SettingDefinition[] {
   return analyzers
@@ -209,8 +192,8 @@ async function scopedToolchain(
 
 /**
  * The `analyzers.<kind>` setting that applies to a job's repository or team, without the options
- * another setting owns: those come from that setting (`assets.policy`; `audit.fix`,
- * `audit.allowlist` and `audit.upgrade` for audits), never from `analyzers.<kind>`.
+ * another setting owns: those come from that setting (`audit.allowlist` for audits), never from
+ * `analyzers.<kind>`.
  */
 export async function scopedAnalyzerOptions(
   config: HoltkeeperConfig,
@@ -225,34 +208,24 @@ export async function scopedAnalyzerOptions(
     job.analyzer,
     entry && !entry.secret && isRecord(entry.value) ? entry.value : undefined,
   )
-  if (job.analyzer === 'assets' && job.group === undefined) {
-    const { policy } = await assetsPolicyFor(store, target)
-    return { ...scoped, policy }
-  }
   if (job.analyzer !== 'audit' || job.group !== undefined) return scoped
 
-  const valueOf = async (settingKey: string) => {
-    const found = resolveSetting(await store.settings.list(settingKey), settingKey, target)
-    return found && !found.secret ? found.value : undefined
-  }
-  const [fix, allowlist, upgrade] = await Promise.all([
-    valueOf('audit.fix'),
-    valueOf('audit.allowlist'),
-    valueOf('audit.upgrade'),
-  ])
+  const found = resolveSetting(
+    await store.settings.list('audit.allowlist'),
+    'audit.allowlist',
+    target,
+  )
+  const allowlist = found && !found.secret ? found.value : undefined
   return {
     traits: resolveRepo(config, job.repo).traits,
     ...scoped,
-    ...(typeof fix === 'boolean' && { fix }),
     ...(Array.isArray(allowlist) && { allowlist }),
-    ...(UPGRADE_LEVELS.has(upgrade) && { upgrade }),
   }
 }
 
 /**
  * Why an automatically queued job should not be queued, or `undefined` when it may: `off` (with
- * the entry's `reason`) for an analyzer `repo.analyzers` turns off on the repository, `no-tests`
- * for test analyzers on a repository with no tests by design (`repo.tests`), `options` when its
+ * the entry's `reason`) for an analyzer `repo.analyzers` turns off on the repository, `options` when its
  * own options merged with the `analyzers.<kind>` setting that applies to it (as the worker merges
  * them for non-manual jobs) do not validate, `frozen` for an `exclusive` analyzer (one that pushes
  * or opens merge requests) on a repository `repo.freeze` makes read-only, unless those options
@@ -265,18 +238,12 @@ export async function automaticJobBlocker(
   store: Store,
   analyzer: { options: z.ZodType } & WritingTraits,
   request: Pick<Job, 'analyzer' | 'repo'> & { group?: string; options?: Record<string, unknown> },
-): Promise<{ blocker: 'off' | 'no-tests' | 'options' | 'frozen'; reason?: string } | undefined> {
+): Promise<{ blocker: 'off' | 'options' | 'frozen'; reason?: string } | undefined> {
   const off =
     request.group === undefined
       ? await analyzerOffFor(store, config, request.repo, request.analyzer)
       : undefined
   if (off) return { blocker: 'off', ...off }
-  if (
-    request.group === undefined &&
-    TEST_ANALYZERS.has(request.analyzer) &&
-    !(await testsExpectedFor(store, () => config)(request.repo))
-  )
-    return { blocker: 'no-tests' }
   const scoped = (await scopedAnalyzerOptions(config, store, request)) ?? {}
   const parsed = analyzer.options.safeParse({ ...request.options, ...scoped })
   if (!parsed.success) return { blocker: 'options' }
@@ -301,8 +268,7 @@ const reportOnly = (options: unknown) =>
 
 /**
  * The `skip` a schedule uses: `true` for analyzers in `RUN_ONLY_ANALYZERS`, for an analyzer
- * `repo.analyzers` turns off on the repository,
- * for test analyzers on a repository with no tests by design (`repo.tests`) and for `exclusive`
+ * `repo.analyzers` turns off on the repository and for `exclusive`
  * ones of `analyzers` on a repository `repo.freeze` makes read-only, unless the
  * `analyzers.<kind>` setting keeps them from writing (`dryRun: true` or `mode: 'report'`) or they
  * need `forgeAccess`, which tells them the repository is read-only.
@@ -316,7 +282,6 @@ export function automaticSkip(
   return async (analyzer: string, repo: RepoRef): Promise<boolean> =>
     RUN_ONLY_ANALYZERS.has(analyzer) ||
     (await analyzerOffFor(store, config, repo, analyzer)) !== undefined ||
-    (TEST_ANALYZERS.has(analyzer) && !(await testsExpectedFor(store, () => config)(repo))) ||
     (writing.has(analyzer) &&
       !reportOnly(await scopedAnalyzerOptions(config, store, { analyzer, repo })) &&
       (await readOnlyRepos(store, () => config)(repo)))

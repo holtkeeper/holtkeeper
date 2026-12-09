@@ -74,7 +74,7 @@ test('runs the helper from a hidden copy in the checkout and removes it', async 
   const [version, first, second] = calls
   expect(version?.command).toEqual(['go', 'version'])
   expect(first?.options.cwd.startsWith(join(dir, '.holtkeeper-typedusages-'))).toBe(true)
-  expect(first?.options.env).toEqual({ GOTOOLCHAIN: 'local', GOWORK: 'off' })
+  expect(first?.options.env).toEqual({ GOTOOLCHAIN: 'local', GOWORK: 'off', CGO_ENABLED: '0' })
   expect(first?.command.slice(0, 11)).toEqual([
     'go',
     'run',

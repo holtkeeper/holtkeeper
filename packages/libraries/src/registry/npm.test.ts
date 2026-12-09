@@ -127,4 +127,27 @@ describe('npmRegistry', () => {
     expect(await registry.archive({ ecosystem: 'npm', name: '@acme/lib' }, '9.9.9')).toBeUndefined()
     expect(await registry.archive({ ecosystem: 'npm', name: '@acme/lib' }, '1.0.0')).toBeUndefined()
   })
+
+  test('a whole read hands over every file and keeps the usual subset of the same download', async () => {
+    const bytes = await tarball('package', {
+      'package.json': '{"name":"@acme/lib"}',
+      'README.md': '# Lib',
+      'dist/index.js': 'export const a = 1',
+      'big.md': 'x'.repeat(2_100_000),
+    })
+    const requests: string[] = []
+    const registry = npmRegistry({
+      fetch: await fakeFetch({ 'https://r/lib-2.0.0.tgz': bytes }, requests),
+      url: 'https://registry.example',
+    })
+    let whole: string[] = []
+    const files = await registry.archive({ ecosystem: 'npm', name: '@acme/lib' }, '2.0.0', {
+      whole: async (all) => {
+        whole = [...all.keys()].toSorted()
+      },
+    })
+    expect(whole).toEqual(['README.md', 'big.md', 'dist/index.js', 'package.json'])
+    expect([...(files?.keys() ?? [])].toSorted()).toEqual(['README.md', 'package.json'])
+    expect(requests.filter((url) => url.endsWith('.tgz'))).toHaveLength(1)
+  })
 })

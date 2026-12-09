@@ -1,6 +1,6 @@
 ---
 title: Threads
-description: Talk with your team and Holtkeeper in threads about everything, one team or one repository, run commands, and approve the tasks Holtkeeper proposes right in the conversation.
+description: Talk with your team and Holtkeeper in threads about everything, one team or one repository and run commands.
 panel: Chat
 route: /chat
 permission: repos:read
@@ -26,7 +26,7 @@ import {
   Ui,
 } from '@ui'
 
-Talk with your team and Holtkeeper in threads about everything, one team or one repository, run commands, and approve the tasks Holtkeeper proposes right in the conversation. Chat fills the screen in three columns: the thread list, the open thread and, on wide screens, its context.
+Talk with your team and Holtkeeper in threads about everything, one team or one repository and run commands. Chat fills the screen in three columns: the thread list, the open thread and, on wide screens, its context.
 
 <Screen title="Chat" caption="Holtkeeper replies when mentioned, or to every message in a thread with Auto reply on.">
   <Split>
@@ -36,7 +36,7 @@ Talk with your team and Holtkeeper in threads about everything, one team or one 
       </Toolbar>
       <Segmented items={['My teams', 'All I can see']} />
       <Rows>
-        <Row title="Why did the bundle grow?" sub="acme/checkout-web · 4 min" selected>
+        <Row title="Why did the logo assets grow?" sub="acme/checkout-web · 4 min" selected>
           <Tag tone="acc">2</Tag>
         </Row>
         <Row title="Upgrade some-lib across widgets" sub="team widgets · 1 h" />
@@ -46,7 +46,7 @@ Talk with your team and Holtkeeper in threads about everything, one team or one 
       </Rows>
     </Stack>
     <Stack>
-      <Toolbar title="Why did the bundle grow?">
+      <Toolbar title="Why did the logo assets grow?">
         <Tag mono>acme/checkout-web</Tag>
         <Tag>Auto reply</Tag>
         <Button ghost>⋯</Button>
@@ -131,13 +131,9 @@ Messages are Markdown. The footer under the composer says whether Holtkeeper wil
 
 Start a message with `/` to run a command about the thread's repository, or another one with `repo=<forge>:<path>`. The answer comes back as a card.
 
-| Command                         | Needs           | Does                                                                         |
-| ------------------------------- | --------------- | ---------------------------------------------------------------------------- |
-| `/release` or `/release status` | `releases:read` | Where the release stands, the flow as stages, versions and the next steps.   |
-| `/release propose`              | `releases:run`  | Opens or updates the release candidate.                                      |
-| `/release accept note=...`      | `releases:run`  | Records your acceptance.                                                     |
-| `/release version`              | `releases:run`  | Shows the plan; add `--yes` to create the version.                           |
-| `/release deploy <environment>` | `releases:run`  | Asks first; add `--yes` to start the deploy. The card follows it as it runs. |
+| Command                         | Needs           | Does                                                                       |
+| ------------------------------- | --------------- | -------------------------------------------------------------------------- |
+| `/release` or `/release status` | `releases:read` | Where the release stands, the flow as stages, versions and the next steps. |
 
 :::note
 Commands run in repository and team threads only. In a thread for everyone the composer says so and does not send.
@@ -145,47 +141,16 @@ Commands run in repository and team threads only. In a thread for everyone the c
 
 ## Read Holtkeeper's answers
 
-- **References.** A message lists what it refers to as chips: repositories, merge requests (`acme/checkout-web!212`), task groups, runs, rules (`rule:91d0e4`) and learnings (`learn:4c2a7e`). Each opens where it lives. Repositories you may not read are left out.
+- **References.** A message lists what it refers to as chips: repositories, merge requests (`acme/checkout-web!212`), runs, rules (`rule:91d0e4`) and learnings (`learn:4c2a7e`). Each opens where it lives. Repositories you may not read are left out.
 - **Tool trace.** A collapsible line counts the tools the reply used; open it to see each call with its input and result.
 - **Cost.** With `ai:read` on the thread's scope you also see what the reply cost.
 - **Cards.** Holtkeeper's command answers are cards with a status stripe, fields, steps, buttons and sometimes a small form. Danger buttons ask first.
 
 Holtkeeper reads only what both the thread and you may read, and sees people as _Participant A_, _Participant B_ rather than by name. One reply runs per thread at a time.
 
-## Approve a task from the thread
-
-When you ask for a change, Holtkeeper may propose up to three tasks. Each becomes a task card that updates as the work moves on.
-
-<Screen title="Chat › Upgrade some-lib across widgets">
-  <Stack>
-
-**Task** · Bump `some-lib` to 4.1.3 in the widget repositories <Tag tone="warn">Waiting for approval</Tag>
-
-  </Stack>
-  <Rows>
-    <Row title="acme/widget-kit" sub="Waiting for approval" />
-    <Row title="acme/widget-docs" sub="Waiting for approval" />
-  </Rows>
-  <Stack>
-
-Spend cap $4.00
-
-<Button primary>Approve</Button> <Button>Reject</Button> <Button ghost>Open in Inbox</Button>
-<Button ghost>Task details</Button>
-
-  </Stack>
-</Screen>
-
-1. Read the plan and the repositories on the card.
-2. Click <Ui>Approve</Ui> or <Ui>Reject</Ui>; both ask first. You need the same permission as in the [Inbox](/guide/home/inbox/), where the card's <Ui>Open in Inbox</Ui> leads.
-3. Follow each repository's step: queued, the agent at work, a merge request open (linked as `!id`), done, failed with its error, or cancelled.
-4. While something can still stop, <Ui>Cancel task</Ui> stops it; it asks first.
-
-<Ui>Task details</Ui> opens the group on [Ops › Tasks](/guide/ops/tasks/).
-
 ## Manage a thread
 
-<Screen title="Chat › Why did the bundle grow? › Context">
+<Screen title="Chat › Why did the logo assets grow? › Context">
   <Stack>
     <Facts
       items={[
@@ -210,8 +175,6 @@ New messages arrive on their own; <Ui>Load older messages</Ui> fetches earlier o
 
 ## Related
 
-- [Inbox](/guide/home/inbox/) — the same task approvals, with diffs.
-- [Tasks](/guide/ops/tasks/) — task groups and their merge requests.
 - [Release overview](/guide/releases/overview/) — what the `/release` commands drive.
 - [Rules](/guide/knowledge/rules/) — the rules Holtkeeper follows when it answers.
 - [AI spend](/guide/ops/ai-spend/) — Chat spend by thread and person.

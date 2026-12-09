@@ -14,6 +14,9 @@ const versions = (db: Database) =>
     .all()
     .map((row) => row.version)
 
+const grantsJson = (actions: string[][]) =>
+  JSON.stringify(actions.map((each) => ({ scope: { all: true }, actions: each })))
+
 describe('migrate', () => {
   test('applies a lower version added after a higher one was recorded', () => {
     const db = new Database(':memory:')
@@ -56,22 +59,22 @@ describe('migrate', () => {
     )
     db.run(
       `INSERT INTO analyses (id, repo_forge, repo_path, kind, created_at, data)
-       VALUES ('a1', 'work', 'shapes/a', 'coverage', '2026-10-01T00:00:00.000Z', '{"n":1}')`,
+       VALUES ('a1', 'work', 'shapes/a', 'widgets', '2026-10-01T00:00:00.000Z', '{"n":1}')`,
     )
     db.close()
     const { analyses } = sqliteStore({ path })
     expect(await analyses.get('a1')).not.toHaveProperty('metrics')
-    expect((await analyses.latestHeads())[0]).toMatchObject({ id: 'a1', kind: 'coverage' })
+    expect((await analyses.latestHeads())[0]).toMatchObject({ id: 'a1', kind: 'widgets' })
     const added = await analyses.add({
       repo: { forge: 'work', path: 'shapes/a' },
-      kind: 'coverage',
+      kind: 'widgets',
       createdAt: '2026-10-02T00:00:00.000Z',
       data: { n: 2 },
-      metrics: { percent: 50 },
+      metrics: { count: 50 },
     })
     expect((await analyses.latestHeads())[0]).toMatchObject({
       id: added.id,
-      metrics: { percent: 50 },
+      metrics: { count: 50 },
     })
   })
 
@@ -168,6 +171,371 @@ describe('migrate', () => {
     db.close()
   })
 
+  test('v37 drops the agent task tables and the jobs and records of write tasks', () => {
+    const db = new Database(':memory:')
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 36),
+    )
+    const at = '2026-11-01T00:00:00.000Z'
+    db.run(
+      `INSERT INTO agent_tasks (id, group_id, repo, status, updated_at, data)
+       VALUES ('t1', 'g1', 'work:shapes/a', 'done', ?, '{}')`,
+      [at],
+    )
+    for (const [id, kind] of [
+      ['a1', 'write-task'],
+      ['a2', 'propagate'],
+      ['a3', 'review'],
+    ] as const) {
+      db.run(
+        `INSERT INTO analyses (id, repo_forge, repo_path, kind, created_at, data)
+         VALUES (?, 'work', 'shapes/a', ?, ?, '{}')`,
+        [id, kind, at],
+      )
+      db.run(
+        `INSERT INTO jobs (id, analyzer, repo_forge, repo_path, options, trigger, status,
+           attempts, max_attempts, run_after, created_at)
+         VALUES (?, ?, 'work', 'shapes/a', '{}', 'manual', 'queued', 0, 3, ?, ?)`,
+        [`j-${id}`, kind, at, at],
+      )
+    }
+    migrate(db)
+    const tables = db
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'agent_task%'",
+      )
+      .all()
+    expect(tables).toEqual([])
+    const ids = (sql: string) =>
+      db
+        .query<{ id: string }, []>(sql)
+        .all()
+        .map((row) => row.id)
+    expect(ids('SELECT id FROM analyses')).toEqual(['a3'])
+    expect(ids('SELECT id FROM jobs')).toEqual(['j-a3'])
+    db.close()
+  })
+
+  test('v38 removes the jobs, records and settings of the bundle, coverage and browserslist analyzers', () => {
+    const db = new Database(':memory:')
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 37),
+    )
+    const at = '2026-11-01T00:00:00.000Z'
+    for (const [id, kind] of [
+      ['a1', 'bundle'],
+      ['a2', 'coverage'],
+      ['a3', 'browserslist'],
+      ['a4', 'depgraph'],
+    ] as const) {
+      db.run(
+        `INSERT INTO analyses (id, repo_forge, repo_path, kind, created_at, data)
+         VALUES (?, 'work', 'shapes/a', ?, ?, '{}')`,
+        [id, kind, at],
+      )
+      db.run(
+        `INSERT INTO jobs (id, analyzer, repo_forge, repo_path, options, trigger, status,
+           attempts, max_attempts, run_after, created_at)
+         VALUES (?, ?, 'work', 'shapes/a', '{}', 'manual', 'queued', 0, 3, ?, ?)`,
+        [`j-${id}`, kind, at, at],
+      )
+      db.run(
+        `INSERT INTO settings (id, key, scope, value, secret, updated_at)
+         VALUES (?, ?, '{"all":true}', '{}', 0, ?)`,
+        [`s-${id}`, `analyzers.${kind}`, at],
+      )
+    }
+    migrate(db)
+    const ids = (sql: string) =>
+      db
+        .query<{ id: string }, []>(sql)
+        .all()
+        .map((row) => row.id)
+    expect(ids('SELECT id FROM analyses')).toEqual(['a4'])
+    expect(ids('SELECT id FROM jobs')).toEqual(['j-a4'])
+    expect(ids('SELECT id FROM settings')).toEqual(['s-a4'])
+    db.close()
+  })
+
+  test('v39 removes renovate and audit fixes, retired analyzers from schedules and the tasks grant', async () => {
+    const db = new Database(':memory:')
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 38),
+    )
+    const at = '2026-11-01T00:00:00.000Z'
+    for (const [id, kind] of [
+      ['a1', 'renovate'],
+      ['a2', 'audit'],
+    ] as const)
+      db.run(
+        `INSERT INTO analyses (id, repo_forge, repo_path, kind, created_at, data)
+         VALUES (?, 'work', 'shapes/a', ?, ?, '{}')`,
+        [id, kind, at],
+      )
+    for (const [id, analyzer, trigger] of [
+      ['j1', 'renovate', 'schedule'],
+      ['j2', 'audit', 'vuln-index'],
+      ['j3', 'audit', 'manual'],
+    ] as const)
+      db.run(
+        `INSERT INTO jobs (id, analyzer, repo_forge, repo_path, options, trigger, status,
+           attempts, max_attempts, run_after, created_at)
+         VALUES (?, ?, 'work', 'shapes/a', '{}', ?, 'queued', 0, 3, ?, ?)`,
+        [id, analyzer, trigger, at, at],
+      )
+    for (const [id, key, value] of [
+      ['s1', 'analyzers.renovate', '{}'],
+      ['s2', 'audit.fix', 'true'],
+      ['s3', 'audit.upgrade', '"minor"'],
+      ['s4', 'analyzers.audit', '{"fix":true,"upgrade":"patch","traits":{"ssr":true}}'],
+      ['s5', 'audit.allowlist', '[]'],
+    ] as const)
+      db.run(
+        `INSERT INTO settings (id, key, scope, value, secret, updated_at)
+         VALUES (?, ?, '{"all":true}', ?, 0, ?)`,
+        [id, key, value, at],
+      )
+    db.run(
+      `INSERT INTO users (id, name, grants, disabled, session_version, created_at)
+       VALUES ('u1', 'Ada', ?, 0, 1, ?), ('u2', 'Bo', ?, 0, 1, ?)`,
+      [
+        grantsJson([['tasks:run'], ['repos:read', 'tasks:run', 'audits:read']]),
+        at,
+        grantsJson([['*']]),
+        at,
+      ],
+    )
+    const kv = (key: string, value: unknown) =>
+      db.run('INSERT INTO kv (key, value) VALUES (?, ?)', [key, JSON.stringify(value)])
+    kv('mcp:token:h1', {
+      scopes: ['release', 'tasks'],
+      principal: { id: 'u1', grants: [{ scope: { teams: ['shapes'] }, actions: ['tasks:run'] }] },
+    })
+    kv('mcp:tokens:u1', [
+      { id: 't1', scopes: ['tasks'] },
+      { id: 't2', scopes: ['release'] },
+      { id: 't3' },
+    ])
+    const config = sqliteConfig(db)
+    const doc = (type: 'schedule' | 'trigger', id: string, data: unknown) =>
+      config.put({ type, id, data, updatedAt: at, updatedBy: 'person' } as never)
+    await doc('schedule', 'mixed', {
+      name: 'Mixed',
+      enabled: true,
+      analyzers: ['renovate', 'depgraph', 'coverage'],
+      options: { renovate: { x: 1 }, 'write-task': { y: 2 }, depgraph: { z: 3 } },
+    })
+    await doc('schedule', 'renovate-nightly', {
+      name: 'Updates',
+      enabled: true,
+      analyzers: ['renovate'],
+    })
+    await doc('trigger', 'cmd', { on: 'command', command: 'propagate', analyzer: 'propagate' })
+    await doc('trigger', 'tag', { on: 'tag', analyzers: ['api-surface'] })
+
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 39),
+    )
+    expect(versions(db)).toContain(39)
+    const ids = (sql: string) =>
+      db
+        .query<{ id: string }, []>(sql)
+        .all()
+        .map((row) => row.id)
+    expect(ids('SELECT id FROM analyses')).toEqual(['a2'])
+    expect(ids('SELECT id FROM jobs')).toEqual(['j3'])
+    expect(ids('SELECT id FROM settings ORDER BY id')).toEqual(['s4', 's5'])
+    const value = (sql: string) => JSON.parse(db.query<{ v: string }, []>(sql).get()?.v ?? 'null')
+    expect(value("SELECT value AS v FROM settings WHERE id = 's4'")).toEqual({
+      traits: { ssr: true },
+    })
+    expect(value("SELECT grants AS v FROM users WHERE id = 'u1'")).toEqual([
+      { scope: { all: true }, actions: ['repos:read', 'audits:read'] },
+    ])
+    expect(value("SELECT grants AS v FROM users WHERE id = 'u2'")).toEqual([
+      { scope: { all: true }, actions: ['*'] },
+    ])
+    expect(value("SELECT value AS v FROM kv WHERE key = 'mcp:token:h1'")).toEqual({
+      scopes: ['release'],
+      principal: { id: 'u1', grants: [] },
+    })
+    expect(value("SELECT value AS v FROM kv WHERE key = 'mcp:tokens:u1'")).toEqual([
+      { id: 't1', scopes: [] },
+      { id: 't2', scopes: ['release'] },
+      { id: 't3' },
+    ])
+
+    expect(await config.get('schedule', 'renovate-nightly')).toBeUndefined()
+    expect(await config.get('trigger', 'cmd')).toBeUndefined()
+    expect(await config.get('schedule', 'mixed')).toMatchObject({
+      version: 2,
+      updatedBy: 'system',
+      data: { analyzers: ['depgraph'], options: { depgraph: { z: 3 } } },
+    })
+    expect(await config.get('trigger', 'tag')).toMatchObject({ version: 1, updatedBy: 'person' })
+    db.close()
+  })
+
+  test('v40 removes test ids, assets, ci jobs and release actions, merge policy actions and token scopes', async () => {
+    const db = new Database(':memory:')
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 39),
+    )
+    const at = '2026-12-01T00:00:00.000Z'
+    for (const [id, kind] of [
+      ['a1', 'testids'],
+      ['a2', 'assets'],
+      ['a3', 'ci-jobs'],
+      ['a4', 'review'],
+    ] as const)
+      db.run(
+        `INSERT INTO analyses (id, repo_forge, repo_path, kind, created_at, data)
+         VALUES (?, 'work', 'shapes/a', ?, ?, '{}')`,
+        [id, kind, at],
+      )
+    for (const [id, analyzer, options] of [
+      ['j1', 'testids', '{}'],
+      ['j2', 'ci-jobs', '{}'],
+      ['j3', 'review', '{"mergeRequest":1,"includeChecks":"secrets, testids"}'],
+      ['j4', 'review', '{"mergeRequest":2,"includeChecks":true}'],
+    ] as const)
+      db.run(
+        `INSERT INTO jobs (id, analyzer, repo_forge, repo_path, options, trigger, status,
+           attempts, max_attempts, run_after, created_at)
+         VALUES (?, ?, 'work', 'shapes/a', ?, 'manual', 'queued', 0, 3, ?, ?)`,
+        [id, analyzer, options, at, at],
+      )
+    for (const [id, key, value] of [
+      ['s1', 'analyzers.testids', '{}'],
+      ['s2', 'assets.policy', '{}'],
+      ['s3', 'analyzers.assets', '{}'],
+      ['s4', 'analyzers.ci-jobs', '{}'],
+      ['s5', 'releases.notify', '{"targets":[]}'],
+      ['s6', 'analyzers.review', '{"includeChecks":["testids","secrets"],"maxComments":3}'],
+      [
+        's7',
+        'releases',
+        '{"enabled":true,"acceptance":"label","changelogFile":true,"gates":{},"mergeRequest":{},"deploy":{"environments":[{"name":"prod","after":"stage","confirm":false}]}}',
+      ],
+      [
+        's8',
+        'mergeRequests.policies',
+        '[{"id":"p","name":"P","actions":[{"type":"approve"},{"type":"merge","squash":true}]},{"id":"q","name":"Q"}]',
+      ],
+    ] as const)
+      db.run(
+        `INSERT INTO settings (id, key, scope, value, secret, updated_at)
+         VALUES (?, ?, '{"all":true}', ?, 0, ?)`,
+        [id, key, value, at],
+      )
+    const kv = (key: string, value: unknown) =>
+      db.run('INSERT INTO kv (key, value) VALUES (?, ?)', [key, JSON.stringify(value)])
+    kv('release:acceptance:work:shapes/a', {})
+    kv('chat:live-deploys:c1', [])
+    kv('release:tags:work:shapes/a', [])
+    kv('mcp:token:h1', {
+      scopes: ['release'],
+      toolsets: { assets: true, packages: false },
+      principal: {
+        id: 'u1',
+        grants: [
+          { scope: { all: true }, actions: ['releases:read', 'releases:run'] },
+          { scope: { teams: ['shapes'] }, actions: ['releases:run'] },
+        ],
+      },
+    })
+    kv('mcp:tokens:u1', [
+      { id: 't1', scopes: ['release'], toolsets: { assets: false } },
+      { id: 't2' },
+    ])
+    db.run(
+      `INSERT INTO ci_jobs (repo_forge, repo_path, job_id, pipeline_id, name, stage, status,
+         created_at, allow_failure, web_url)
+       VALUES ('work', 'shapes/a', 1, 1, 'test', 'test', 'success', ?, 0, '')`,
+      [at],
+    )
+    const config = sqliteConfig(db)
+    const doc = (type: 'schedule' | 'trigger', id: string, data: unknown) =>
+      config.put({ type, id, data, updatedAt: at, updatedBy: 'person' } as never)
+    await doc('schedule', 'mixed', {
+      name: 'Mixed',
+      enabled: true,
+      analyzers: ['ci-jobs', 'depgraph', 'assets'],
+      options: { 'ci-jobs': { x: 1 }, testids: { y: 2 }, depgraph: { z: 3 } },
+    })
+    await doc('schedule', 'ci-nightly', { name: 'CI', enabled: true, analyzers: ['ci-jobs'] })
+    await doc('trigger', 'mr', {
+      on: 'mergeRequest',
+      analyzers: ['review'],
+      options: { review: { includeChecks: ['secrets', 'testids'] } },
+    })
+    await doc('trigger', 'tag', { on: 'tag', analyzers: ['api-surface'] })
+
+    migrate(db)
+    expect(versions(db)).toContain(40)
+    const ids = (sql: string) =>
+      db
+        .query<{ id: string }, []>(sql)
+        .all()
+        .map((row) => row.id)
+    expect(ids('SELECT id FROM analyses')).toEqual(['a4'])
+    expect(ids('SELECT id FROM jobs ORDER BY id')).toEqual(['j3', 'j4'])
+    expect(ids('SELECT id FROM settings ORDER BY id')).toEqual(['s6', 's7', 's8'])
+    expect(
+      db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ci_jobs'").get(),
+    ).toBeNull()
+    const value = (sql: string) => JSON.parse(db.query<{ v: string }, []>(sql).get()?.v ?? 'null')
+    expect(value("SELECT options AS v FROM jobs WHERE id = 'j3'")).toEqual({
+      mergeRequest: 1,
+      includeChecks: 'secrets',
+    })
+    expect(value("SELECT options AS v FROM jobs WHERE id = 'j4'")).toEqual({
+      mergeRequest: 2,
+      includeChecks: true,
+    })
+    expect(value("SELECT value AS v FROM settings WHERE id = 's6'")).toEqual({
+      includeChecks: ['secrets'],
+      maxComments: 3,
+    })
+    expect(value("SELECT value AS v FROM settings WHERE id = 's7'")).toEqual({
+      enabled: true,
+      deploy: { environments: [{ name: 'prod' }] },
+    })
+    expect(value("SELECT value AS v FROM settings WHERE id = 's8'")).toEqual([
+      { id: 'p', name: 'P', actions: [{ type: 'approve' }] },
+      { id: 'q', name: 'Q' },
+    ])
+    expect(ids("SELECT key AS id FROM kv WHERE key NOT LIKE 'mcp:%' ORDER BY key")).toEqual([
+      'release:tags:work:shapes/a',
+    ])
+    expect(value("SELECT value AS v FROM kv WHERE key = 'mcp:token:h1'")).toEqual({
+      toolsets: { packages: false },
+      principal: { id: 'u1', grants: [{ scope: { all: true }, actions: ['releases:read'] }] },
+    })
+    expect(value("SELECT value AS v FROM kv WHERE key = 'mcp:tokens:u1'")).toEqual([
+      { id: 't1', toolsets: {} },
+      { id: 't2' },
+    ])
+
+    expect(await config.get('schedule', 'ci-nightly')).toBeUndefined()
+    expect(await config.get('schedule', 'mixed')).toMatchObject({
+      version: 2,
+      updatedBy: 'system',
+      data: { analyzers: ['depgraph'], options: { depgraph: { z: 3 } } },
+    })
+    expect(await config.get('trigger', 'mr')).toMatchObject({
+      version: 2,
+      data: { analyzers: ['review'], options: { review: { includeChecks: ['secrets'] } } },
+    })
+    expect(await config.get('trigger', 'tag')).toMatchObject({ version: 1, updatedBy: 'person' })
+    db.close()
+  })
+
   test('v22 removes what retired analyzers and settings left behind', async () => {
     const db = new Database(':memory:')
     migrate(
@@ -187,7 +555,7 @@ describe('migrate', () => {
       )
     for (const [id, analyzer] of [
       ['j1', 'warmup'],
-      ['j2', 'bundle'],
+      ['j2', 'widgets'],
     ] as const)
       db.run(
         `INSERT INTO jobs (id, analyzer, repo_forge, repo_path, options, trigger, status,
@@ -198,7 +566,7 @@ describe('migrate', () => {
     for (const [id, key] of [
       ['s1', 'analyzers.port'],
       ['s2', 'llm.models'],
-      ['s3', 'analyzers.bundle'],
+      ['s3', 'analyzers.widgets'],
     ] as const)
       db.run(
         `INSERT INTO settings (id, key, scope, value, secret, updated_at)
@@ -222,7 +590,10 @@ describe('migrate', () => {
     await doc('trigger', 'cmd', { on: 'command', command: 'port', analyzer: 'port' })
     await doc('trigger', 'new-repo', { on: 'newRepo' })
 
-    migrate(db)
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 22),
+    )
     expect(versions(db)).toContain(22)
     const ids = (sql: string) =>
       db

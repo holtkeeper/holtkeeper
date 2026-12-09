@@ -39,7 +39,7 @@ export interface SupplyToolsAccess {
  */
 export function supplyToolsAccess(
   deps: Pick<ServerDeps, 'config' | 'analyses' | 'now'> & {
-    store: Pick<ServerDeps['store'], 'analyses' | 'tasks' | 'settings'>
+    store: Pick<ServerDeps['store'], 'analyses' | 'settings'>
   },
 ): (principal: Principal) => SupplyToolsAccess {
   const { config, store } = deps
@@ -79,7 +79,7 @@ const day = (timestamp: string) => timestamp.slice(0, 10)
 const list = (values: readonly string[]) => values.join(', ')
 const code = (values: readonly string[]) => values.map((value) => `\`${value}\``).join(', ')
 
-const findingStatuses = ['open', 'fixing', 'allowlisted'] as const
+const findingStatuses = ['open', 'allowlisted'] as const
 const severities = ['critical', 'high', 'medium', 'low', 'unknown'] as const
 
 type TeamLabel = (key: string) => string
@@ -105,10 +105,10 @@ function renderFindings(
       : []),
     '',
     ...shown.flatMap((group) => [
-      `- **${group.advisory}**${group.aliases.length ? ` (${list(group.aliases)})` : ''} ${group.package} (${group.ecosystem}) — ${group.severity}, ${group.status}${group.taskId ? ` by task ${group.taskId}` : ''}${group.summary ? `: ${group.summary}` : ''}. ${group.fixedIn.length ? `Fixed in ${list(group.fixedIn)}` : 'No fix'}; first seen ${day(group.firstSeenAt)}${group.url ? `; ${group.url}` : ''}`,
+      `- **${group.advisory}**${group.aliases.length ? ` (${list(group.aliases)})` : ''} ${group.package} (${group.ecosystem}) — ${group.severity}, ${group.status}${group.summary ? `: ${group.summary}` : ''}. ${group.fixedIn.length ? `Fixed in ${list(group.fixedIn)}` : 'No fix'}; first seen ${day(group.firstSeenAt)}${group.url ? `; ${group.url}` : ''}`,
       ...group.repos.map(
         (repo) =>
-          `  - \`${repo.repo}\`${repo.teams.length ? ` (${list(repo.teams.map(label))})` : ''}: ${list(repo.versions)} in ${code(repo.sources)}, ${repo.status}${repo.taskId ? ` by task ${repo.taskId}` : ''}`,
+          `  - \`${repo.repo}\`${repo.teams.length ? ` (${list(repo.teams.map(label))})` : ''}: ${list(repo.versions)} in ${code(repo.sources)}, ${repo.status}`,
       ),
     ]),
     ...(groups.length > shown.length

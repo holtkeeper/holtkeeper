@@ -35,7 +35,7 @@ export interface SettingDefinition<Schema extends z.ZodType = z.ZodType> {
   presets?: SettingPreset[]
   /**
    * Value keys (dotted paths) that moved to another setting, with where they live now, e.g.
-   * `{ ignore: 'assets.policy › ignore' }`. Stored values still carrying them are flagged by
+   * `{ allowlist: 'audit.allowlist' }`. Stored values still carrying them are flagged by
    * `unknownSettingKeys` with that hint; nothing migrates them.
    */
   movedKeys?: Record<string, string>
@@ -193,31 +193,6 @@ The entry that applies to the learning's repository decides; learnings of a team
   schema: z.number().int().min(1).max(3650),
 })
 
-export const auditFix = defineSetting({
-  key: 'audit.fix',
-  label: 'Fix vulnerabilities',
-  description: 'Let audits change dependencies and open merge requests with the fixes.',
-  section: 'Audit',
-  help: `When on, audits change dependency versions and open merge requests with the fixes. When off, they only report.
-
-Turn it on for a pilot folder first and watch the merge requests it opens before enabling it everywhere.`,
-  default: false,
-  schema: z.boolean(),
-})
-
-export const auditUpgrade = defineSetting({
-  key: 'audit.upgrade',
-  label: 'Largest upgrade',
-  description: 'Largest version jump a fix may make. Unset allows major upgrades.',
-  section: 'Audit',
-  help: `The largest version jump a fix may make.
-
-- \`patch\` is the safest and fixes the fewest advisories; \`major\` fixes the most but may break builds.
-- \`minor\` is a good default for libraries that follow semantic versioning.`,
-  default: 'major',
-  schema: z.enum(['major', 'minor', 'patch']),
-})
-
 export const auditAllowlist = defineSetting({
   key: 'audit.allowlist',
   label: 'Allowlist',
@@ -325,7 +300,7 @@ export const repoTests = defineSetting({
   key: 'repo.tests',
   label: 'Tests',
   description:
-    'Whether repositories are meant to have tests. Off marks them as having no tests by design: coverage is skipped and agents neither write nor ask for tests.',
+    'Whether repositories are meant to have tests. Off marks them as having no tests by design: agents neither write nor ask for tests.',
   section: 'Repositories',
   help: `Turn tests off for repositories that have no tests by design: configuration, documentation, prototypes, generated code.
 
@@ -335,11 +310,9 @@ export const repoTests = defineSetting({
 Set it for everything, a folder or a repository pattern. The most specific entry wins, so a repository entry with tests on lifts a folder entry with tests off.
 
 When tests are off:
-- Coverage is never queued automatically (events, new repositories, freshness, schedules), counts as skipped in Ops › Automation and leaves repository freshness; a manual run still goes ahead. Quality › Coverage, repository health and the repository overview show "No tests by design" instead of a coverage figure.
+- The repository list shows "No tests by design".
 - Agents are told not to add or run tests.
-- AI reviews never ask for tests (test-id comments still come), write tasks and propagation fixes leave out test checks, and test write tasks are refused, also when proposed before tests were turned off.
-
-Test ids (\`analyzers.testids\`) are unaffected: end-to-end suites in other repositories read them.`,
+- AI reviews never ask for tests.`,
   default: { expected: true },
   schema: repoTestsSchema,
 })
@@ -381,7 +354,7 @@ export function repoAnalyzersSetting(analyzers: readonly SwitchableAnalyzer[]) {
     description:
       'Analyzers that never run automatically on the covered repositories, with a reason. Their results show as off instead of missing or stale.',
     section: 'Repositories',
-    help: `Turn analyzers off for repositories they make no sense for: a vulnerability audit of a values-only repository, bundle sizes of a library without a build.
+    help: `Turn analyzers off for repositories they make no sense for: a vulnerability audit of a values-only repository, CI history of a mirror.
 
 - **off**: the analyzer kinds to leave out. Leave it empty in a narrower entry to turn every analyzer back on there.
 - **reason** says why; the panel shows it wherever it says "Off".
@@ -426,48 +399,14 @@ export const mergeRequestComments = defineSetting({
 Set it for everything, a folder or a repository pattern. The most specific entry wins, so a repository entry that is on lifts a folder entry that is off.
 
 When it is off:
-- The AI review is never queued: not on merge request events, labels, policies, \`/holtkeeper\` commands, replies to review threads or task review requests.
+- The AI review is never queued: not on merge request events, labels, policies, \`/holtkeeper\` commands, replies to review threads or review requests.
 - Holtkeeper posts nothing on the repository's merge requests: no comments, review threads, thread replies, resolved threads, command answers, and merge request policies skip their comment and label actions.
 - Merge request policies still approve, merge, close or queue other analyzers, and analyses of the default branch keep running.
-- Merge requests Holtkeeper opens itself (tasks, propagation, renovate, release candidates) still carry their own title, description and labels.
+- Merge requests Holtkeeper opens itself (release candidates) still carry their own title, description and labels.
 
 Unlike **Read-only** (\`repo.freeze\`), which refuses every change through the forge (branches, commits, merge requests, tags) and ignores merge request events, this only keeps reviews and comments off merge requests.`,
   default: { enabled: true },
   schema: mergeRequestCommentsSchema,
-})
-
-/** Value of `tasks.write`; every field has a default, so `{ enabled: true }` is enough. */
-export const tasksWriteSchema = z.object({
-  enabled: z.boolean().default(false),
-  /** Spend cap of one task on one repository. */
-  perRepoUsd: z.number().positive().max(5).default(1.5),
-  /** Spend cap of one task over all its repositories. */
-  perGroupUsd: z.number().positive().max(50).default(5),
-  /** Write task spend per week; no new task starts once it is reached. */
-  weeklyUsd: z.number().positive().max(150).default(40),
-  /** Repositories one task may change at most. */
-  maxRepos: z.number().int().min(1).max(50).default(10),
-})
-
-export type TasksWrite = z.infer<typeof tasksWriteSchema>
-
-export const tasksWrite = defineSetting({
-  key: 'tasks.write',
-  label: 'Write tasks',
-  description:
-    'Whether agents may change code: push a branch and open a merge request. Off until an admin turns it on.',
-  section: 'AI',
-  global: true,
-  help: `Write tasks let an agent change code in a fresh checkout, run the repository's own checks, push a branch \`holtkeeper/<task>-<slug>\` and open a draft merge request. They never merge.
-
-- **enabled** (default off): the switch for the whole instance. Turning it off stops tasks that have not started yet; queued tasks fail with a refusal.
-- **perRepoUsd** (default 1.5) and **perGroupUsd** (default 5): spend caps of one task, per repository and over all its repositories, retries and added repositories included.
-- **weeklyUsd** (default 40): approving refuses work whose caps, added to this week's write task spend and the caps of tasks still queued or running, would pass it; a task that starts once the spend reached it stops as a budget stop.
-- **maxRepos** (default 10): repositories one task may change.
-
-Tasks run only on dedicated write workers (\`serve --pool write\`, with \`jobs.execution.mode\` \`mise\` or \`container\`), need \`tasks:run\` on every repository they change, and refuse read-only repositories. The panel edits this setting in Ops › Tasks.`,
-  default: tasksWriteSchema.parse({}),
-  schema: tasksWriteSchema,
 })
 
 /** Value of `mcp.ask`; every field has a default, so `{ enabled: true }` is enough. */
@@ -541,14 +480,11 @@ export const builtinSettings: SettingDefinition[] = [
   llmBudget,
   learningsApprovalDelayDays,
   learningsExpiryDays,
-  auditFix,
-  auditUpgrade,
   auditAllowlist,
   auditAllowlistPolicy,
   repoFreeze,
   repoTests,
   mergeRequestComments,
   accessCrossTeam,
-  tasksWrite,
   mcpAsk,
 ]

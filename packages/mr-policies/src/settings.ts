@@ -37,7 +37,7 @@ export const mergeRequestPoliciesSetting = {
   key: policiesSettingKey,
   label: 'Merge request policies',
   description:
-    'Rules that run on merge request events before analysis: approve, merge, label, comment or skip analyzers when conditions hold. Policies from every scope covering a repository apply, most specific first.',
+    'Rules that run on merge request events before analysis: approve, label, comment or skip analyzers when conditions hold. Policies from every scope covering a repository apply, most specific first.',
   section: 'Merge requests',
   help: `Each policy reads as **if** its conditions hold, **then** run its actions.
 

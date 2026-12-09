@@ -58,24 +58,16 @@ export function missingFields(form: ChatForm, values: FormValues): string[] {
     .map((field) => field.label)
 }
 
-const liveStatuses = new Set<ChatStepStatus>(['running', 'pending'])
-const liveDeploySteps = new Set<ChatStepStatus>([...liveStatuses, 'waiting'])
+const liveSteps = new Set<ChatStepStatus>(['running', 'pending', 'waiting'])
 
-/**
- * Whether a recent card still shows a step that may change, so the page should poll faster: a
- * running, pending or waiting step, or a task step that is queued or running (a task waiting for
- * approval waits on people, not on work).
- */
+/** Whether a recent card still shows a running, pending or waiting step, so the page should poll faster. */
 export function hasLiveCards(messages: readonly ChatMessageView[], now: Date, windowHours = 24) {
   const since = now.getTime() - windowHours * 3_600_000
   return messages.some(
     (message) =>
       Date.parse(message.updatedAt ?? message.createdAt) >= since &&
-      message.card?.blocks.some((block) =>
-        block.type === 'steps'
-          ? block.steps.some((step) => liveDeploySteps.has(step.status))
-          : block.type === 'task' &&
-            (block.steps ?? []).some((step) => liveStatuses.has(step.status)),
+      message.card?.blocks.some(
+        (block) => block.type === 'steps' && block.steps.some((step) => liveSteps.has(step.status)),
       ),
   )
 }
@@ -356,7 +348,7 @@ export function citationOf(id: string): { kind: 'rule' | 'learning'; id: string 
   return { kind: 'rule', id: id.startsWith('rule:') ? id.slice('rule:'.length) : id }
 }
 
-/** How a ref reads on a chip: a repository path, `rule:<short id>`, `Task <short id>`, `path!iid`. */
+/** How a ref reads on a chip: a repository path, `rule:<short id>`, `Run <short id>`, `path!iid`. */
 export function refLabel(ref: ChatMessageRef): string {
   if (ref.kind === 'repo') return pathOf(ref.repo)
   if (ref.kind === 'mr') return `${pathOf(ref.repo)}!${ref.iid}`
@@ -364,7 +356,7 @@ export function refLabel(ref: ChatMessageRef): string {
     const cited = citationOf(ref.id)
     return `${cited.kind === 'learning' ? 'learn' : 'rule'}:${shortId(cited.id)}`
   }
-  return `${ref.kind === 'task' ? 'Task' : 'Run'} ${shortId(ref.id)}`
+  return `Run ${shortId(ref.id)}`
 }
 
 /**

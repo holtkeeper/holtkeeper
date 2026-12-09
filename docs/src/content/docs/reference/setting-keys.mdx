@@ -15,14 +15,13 @@ This page follows the current definitions in the code, which are still moving. T
 
 ## AI and access
 
-| Key                | Section         | Value                                                                                                                      | Default                                                             | Edited in                  |
-| ------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------- |
-| `llm.provider`     | AI · global     | Id or name of an AI provider credential.                                                                                   | none: no agent runs                                                 | Settings › AI              |
-| `llm.budget`       | AI              | `{ weeklyUsd, reserveUsd, action, warnPercent }`; `action` is `block` or `warn`. Presets `default`, `learn`, `small-team`. | $150 a week, $25 reserve, `block`, warn at 80%                      | Settings › AI              |
-| `agent.tools`      | AI              | `{ knowledgeTokens }`: tokens of team knowledge in every agent task, `0` leaves it out.                                    | 1500                                                                | Settings › AI (Advanced)   |
-| `tasks.write`      | AI · global     | `{ enabled, perRepoUsd, perGroupUsd, weeklyUsd, maxRepos }`.                                                               | off; $1.50 per repository, $5 per task, $40 a week, 10 repositories | Ops › Tasks                |
-| `mcp.ask`          | AI · global     | `{ enabled, perAnswerUsd, perPersonPerDay, weeklyUsd }`: whether MCP offers `ask` and what it may spend.                   | off; $0.30 per answer, 30 questions per person a day, $15 a week    | Settings › AI              |
-| `access.crossTeam` | Access · global | `off`, `metadata` or `snippets`: what everyone reads of other teams' repositories.                                         | `snippets`                                                          | Settings › People & access |
+| Key                | Section         | Value                                                                                                                      | Default                                                          | Edited in                  |
+| ------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------- |
+| `llm.provider`     | AI · global     | Id or name of an AI provider credential.                                                                                   | none: no agent runs                                              | Settings › AI              |
+| `llm.budget`       | AI              | `{ weeklyUsd, reserveUsd, action, warnPercent }`; `action` is `block` or `warn`. Presets `default`, `learn`, `small-team`. | $150 a week, $25 reserve, `block`, warn at 80%                   | Settings › AI              |
+| `agent.tools`      | AI              | `{ knowledgeTokens }`: tokens of team knowledge in every agent run, `0` leaves it out.                                     | 1500                                                             | Settings › AI (Advanced)   |
+| `mcp.ask`          | AI · global     | `{ enabled, perAnswerUsd, perPersonPerDay, weeklyUsd }`: whether MCP offers `ask` and what it may spend.                   | off; $0.30 per answer, 30 questions per person a day, $15 a week | Settings › AI              |
+| `access.crossTeam` | Access · global | `off`, `metadata` or `snippets`: what everyone reads of other teams' repositories.                                         | `snippets`                                                       | Settings › People & access |
 
 ## Knowledge
 
@@ -33,13 +32,12 @@ This page follows the current definitions in the code, which are still moving. T
 
 ## Repositories
 
-| Key                   | Section      | Value                                                                                                                                           | Default                                                                     | Edited in                               |
-| --------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------- |
-| `repo.freeze`         | Repositories | `{ frozen, reason, until? }`: only analyze; never comment, review, open merge requests or push. A `frozen: false` entry lifts a broader freeze. | none: writable                                                              | Settings › People & access              |
-| `repo.tests`          | Repositories | `{ expected, reason? }`: off marks repositories with no tests by design.                                                                        | `{ expected: true }`                                                        | Quality › Coverage, Settings › Policies |
-| `repo.analyzers`      | Repositories | `{ off, reason? }`: analyzer kinds that never run automatically here.                                                                           | `{ off: [] }`                                                               | Settings › Policies                     |
-| `commits.conventions` | Repositories | Rules for commit messages and branch names on top of history. Presets `conventional`, `ticket`.                                                 | `{ history: true }`                                                         | Settings › Policies                     |
-| `assets.policy`       | Repositories | Formats, size and dimension limits, ignored globs, budgets and `mode`. Presets `web`, `game`.                                                   | WebP for raster, optimized SVG, warn 500 kB, error 1 MB, 2560 px, `comment` | Settings › Policies                     |
+| Key                   | Section      | Value                                                                                                                                           | Default              | Edited in                  |
+| --------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | -------------------------- |
+| `repo.freeze`         | Repositories | `{ frozen, reason, until? }`: only analyze; never comment, review, open merge requests or push. A `frozen: false` entry lifts a broader freeze. | none: writable       | Settings › People & access |
+| `repo.tests`          | Repositories | `{ expected, reason? }`: off marks repositories with no tests by design.                                                                        | `{ expected: true }` | Settings › Policies        |
+| `repo.analyzers`      | Repositories | `{ off, reason? }`: analyzer kinds that never run automatically here.                                                                           | `{ off: [] }`        | Settings › Policies        |
+| `commits.conventions` | Repositories | Rules for commit messages and branch names on top of history. Presets `conventional`, `ticket`.                                                 | `{ history: true }`  | Settings › Policies        |
 
 ## Merge requests
 
@@ -50,22 +48,19 @@ This page follows the current definitions in the code, which are still moving. T
 
 ## Audit
 
-| Key                      | Section        | Value                                                                                                                                                                                                              | Default                              | Edited in               |
-| ------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ | ----------------------- |
-| `audit.fix`              | Audit          | Whether audits change dependencies and open merge requests with fixes.                                                                                                                                             | `false`                              | Supply › Security       |
-| `audit.upgrade`          | Audit          | Largest version jump a fix may make: `major`, `minor` or `patch`.                                                                                                                                                  | `major` (`minor` on a fresh install) | Supply › Security       |
-| `audit.allowlist`        | Audit          | Advisories to ignore, each with a reason and an optional expiry.                                                                                                                                                   | none                                 | Supply › Security       |
-| `audit.allowlistPolicy`  | Audit          | `{ maxDays?, requireReason }`: limits on allowlist entries.                                                                                                                                                        | `{ requireReason: true }`            | Supply › Security       |
-| `security.secretReports` | Audit · global | `{ services, channels }`: the organization's services besides forge hosts, so reports about anything else are refused, and Slack channel ids told about new [secret reports](/guide/supply-chain/secret-reports/). | `{ services: [], channels: [] }`     | Settings › Integrations |
+| Key                      | Section        | Value                                                                                                                                                                                                              | Default                          | Edited in               |
+| ------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | ----------------------- |
+| `audit.allowlist`        | Audit          | Advisories to ignore, each with a reason and an optional expiry.                                                                                                                                                   | none                             | Supply › Security       |
+| `audit.allowlistPolicy`  | Audit          | `{ maxDays?, requireReason }`: limits on allowlist entries.                                                                                                                                                        | `{ requireReason: true }`        | Supply › Security       |
+| `security.secretReports` | Audit · global | `{ services, channels }`: the organization's services besides forge hosts, so reports about anything else are refused, and Slack channel ids told about new [secret reports](/guide/supply-chain/secret-reports/). | `{ services: [], channels: [] }` | Settings › Integrations |
 
 ## Releases and tracking
 
-| Key                 | Section  | Value                                                                                                     | Default                                            | Edited in               |
-| ------------------- | -------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------- |
-| `releases`          | Releases | Release flow: `enabled`, `flow`, `version`, `acceptance`, `changelog`, `mergeRequest`, `deploy`, `gates`. | off; merge request flow, semver, tags `v{version}` | Releases                |
-| `releases.notify`   | Releases | `{ targets }`: webhook targets for release events. Secret: never sent to the browser.                     | `{ targets: [] }`                                  | Settings › Integrations |
-| `releases.announce` | Releases | `{ channels, groupWindowMinutes, notes, tasks, impact }`: Slack channels for every new version.           | no channels, 10-minute window                      | Settings › Integrations |
-| `trackers`          | Tracking | Declarative trackers of entities such as feature flags: sources, rules and outputs.                       | none                                               | Settings › Integrations |
+| Key                 | Section  | Value                                                                                           | Default                                            | Edited in               |
+| ------------------- | -------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------- |
+| `releases`          | Releases | Release flow as Holtkeeper reads it: `enabled`, `flow`, `version`, `changelog`, `deploy`.       | off; merge request flow, semver, tags `v{version}` | Releases                |
+| `releases.announce` | Releases | `{ channels, groupWindowMinutes, notes, tasks, impact }`: Slack channels for every new version. | no channels, 10-minute window                      | Settings › Integrations |
+| `trackers`          | Tracking | Declarative trackers of entities such as feature flags: sources, rules and outputs.             | none                                               | Settings › Integrations |
 
 ## Updates, automation and system
 
@@ -82,27 +77,19 @@ This page follows the current definitions in the code, which are still moving. T
 
 Every analyzer with options has a key `analyzers.<kind>` (section Analyzers): a partial options object, validated field by field and stored without defaults. **Configure** on the page that owns the analyzer opens it; **Settings › Analyzers** lists them all.
 
-| Key                      | Analyzer              | Presets                                                                | Edited in                                                          |
-| ------------------------ | --------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `analyzers.bundle`       | Bundle size           |                                                                        | Quality › Bundles                                                  |
-| `analyzers.coverage`     | Test coverage         |                                                                        | Quality › Coverage                                                 |
-| `analyzers.branches`     | Branches              |                                                                        | Quality › Branches                                                 |
-| `analyzers.ci-jobs`      | CI jobs               |                                                                        | Quality › CI                                                       |
-| `analyzers.review`       | Code review           |                                                                        | Quality › Reviews                                                  |
-| `analyzers.depgraph`     | Dependencies          |                                                                        | Supply › Libraries                                                 |
-| `analyzers.renovate`     | Renovate              | `report`, `calm`, `fresh`, `security`                                  | Supply › Libraries                                                 |
-| `analyzers.api-surface`  | Public API            |                                                                        | Supply › Public API                                                |
-| `analyzers.usages`       | Package usage         |                                                                        | Supply › Public API                                                |
-| `analyzers.stack`        | Tech stack            |                                                                        | Supply › Stack                                                     |
-| `analyzers.browserslist` | Browserslist database |                                                                        | Supply › Stack                                                     |
-| `analyzers.audit`        | Vulnerability audit   |                                                                        | Supply › Security                                                  |
-| `analyzers.licenses`     | Licenses              | `commercial`, `no-copyleft`, `open-source`, `internal`, `flag-missing` | Supply › Licenses, Settings › Policies                             |
-| `analyzers.assets`       | Asset budgets         |                                                                        | Repository › Assets                                                |
-| `analyzers.testids`      | Test ids              | `testing-library`, `cypress`, `react-native`                           | Settings › Policies                                                |
-| `analyzers.tracker`      | Tracker               |                                                                        | Settings › Integrations                                            |
-| `analyzers.i18n`         | Translations          |                                                                        | Settings › Analyzers                                               |
-| `analyzers.propagate`    | Package rollout       |                                                                        | Settings › Analyzers                                               |
-| `analyzers.rule-miner`   | Rule miner            |                                                                        | Settings › Analyzers, see [Learnings](/guide/knowledge/learnings/) |
+| Key                     | Analyzer            | Presets                                                                | Edited in                                                          |
+| ----------------------- | ------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `analyzers.branches`    | Branches            |                                                                        | Quality › Branches                                                 |
+| `analyzers.review`      | Code review         |                                                                        | Quality › Reviews                                                  |
+| `analyzers.depgraph`    | Dependencies        |                                                                        | Supply › Libraries                                                 |
+| `analyzers.api-surface` | Public API          |                                                                        | Supply › Public API                                                |
+| `analyzers.usages`      | Package usage       |                                                                        | Supply › Public API                                                |
+| `analyzers.stack`       | Tech stack          |                                                                        | Supply › Stack                                                     |
+| `analyzers.audit`       | Vulnerability audit |                                                                        | Supply › Security                                                  |
+| `analyzers.licenses`    | Licenses            | `commercial`, `no-copyleft`, `open-source`, `internal`, `flag-missing` | Supply › Licenses, Settings › Policies                             |
+| `analyzers.tracker`     | Tracker             |                                                                        | Settings › Integrations                                            |
+| `analyzers.i18n`        | Translations        |                                                                        | Settings › Analyzers                                               |
+| `analyzers.rule-miner`  | Rule miner          |                                                                        | Settings › Analyzers, see [Learnings](/guide/knowledge/learnings/) |
 
 The defaults of each analyzer's options are in its module docs. The review options are listed on [The review agent](/agents/review-agent/#configure-it).
 

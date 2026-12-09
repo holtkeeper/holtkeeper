@@ -20,7 +20,7 @@ const entry = (
   updatedAt = '2026-10-01',
 ): SettingEntry => ({
   id,
-  key: 'audit.upgrade',
+  key: 'learnings.expiryDays',
   scope,
   value,
   secret: false,
@@ -31,49 +31,54 @@ const repo = { forge: 'work', path: 'games/app-x', teams: ['games'] }
 
 describe('resolveSetting', () => {
   const entries = [
-    entry('global', { all: true }, 'major'),
-    entry('group', { teams: ['games'] }, 'minor'),
-    entry('glob', { repos: ['games/app-*'] }, 'patch'),
+    entry('global', { all: true }, 30),
+    entry('group', { teams: ['games'] }, 60),
+    entry('glob', { repos: ['games/app-*'] }, 90),
   ]
 
   test('picks the most specific covering scope', () => {
-    expect(resolveSetting(entries, 'audit.upgrade', repo)?.id).toBe('glob')
-    expect(resolveSetting(entries, 'audit.upgrade', { ...repo, path: 'games/adventure' })?.id).toBe(
-      'group',
-    )
+    expect(resolveSetting(entries, 'learnings.expiryDays', repo)?.id).toBe('glob')
     expect(
-      resolveSetting(entries, 'audit.upgrade', { forge: 'work', path: 'tools/x', teams: [] })?.id,
+      resolveSetting(entries, 'learnings.expiryDays', { ...repo, path: 'games/adventure' })?.id,
+    ).toBe('group')
+    expect(
+      resolveSetting(entries, 'learnings.expiryDays', { forge: 'work', path: 'tools/x', teams: [] })
+        ?.id,
     ).toBe('global')
-    expect(resolveSetting(entries, 'audit.fix', repo)).toBeUndefined()
+    expect(resolveSetting(entries, 'learnings.approvalDelayDays', repo)).toBeUndefined()
   })
 
   test('a deeper folder beats a shallower one, and a folder beats a team', () => {
     const web = { forge: 'work', path: 'acme/round/web', teams: ['widgets'] }
     const layered = [
-      entry('global', { all: true }, 'major'),
-      entry('team', { teams: ['widgets'] }, 'minor', '2026-10-07'),
-      entry('shallow', { repos: ['acme/**'] }, 'minor', '2026-10-05'),
-      entry('deep', { repos: ['work:acme/round/**'] }, 'patch', '2026-09-01'),
+      entry('global', { all: true }, 30),
+      entry('team', { teams: ['widgets'] }, 60, '2026-10-07'),
+      entry('shallow', { repos: ['acme/**'] }, 60, '2026-10-05'),
+      entry('deep', { repos: ['work:acme/round/**'] }, 90, '2026-09-01'),
     ]
     const without = (...ids: string[]) => layered.filter((e) => !ids.includes(e.id))
-    expect(resolveSetting(layered, 'audit.upgrade', web)?.id).toBe('deep')
-    expect(resolveSetting(without('deep'), 'audit.upgrade', web)?.id).toBe('shallow')
-    expect(resolveSetting(without('deep', 'shallow'), 'audit.upgrade', web)?.id).toBe('team')
-    expect(resolveSetting(layered, 'audit.upgrade', { ...web, path: 'acme/square/web' })?.id).toBe(
-      'shallow',
-    )
+    expect(resolveSetting(layered, 'learnings.expiryDays', web)?.id).toBe('deep')
+    expect(resolveSetting(without('deep'), 'learnings.expiryDays', web)?.id).toBe('shallow')
+    expect(resolveSetting(without('deep', 'shallow'), 'learnings.expiryDays', web)?.id).toBe('team')
     expect(
-      resolveSetting(layered, 'audit.upgrade', { forge: 'work', path: 'gizmo/api', teams: [] })?.id,
+      resolveSetting(layered, 'learnings.expiryDays', { ...web, path: 'acme/square/web' })?.id,
+    ).toBe('shallow')
+    expect(
+      resolveSetting(layered, 'learnings.expiryDays', {
+        forge: 'work',
+        path: 'gizmo/api',
+        teams: [],
+      })?.id,
     ).toBe('global')
   })
 
   test('a team listed with a folder ranks like the team, so the newer entry wins', () => {
     const web = { forge: 'work', path: 'acme/round/web', teams: ['widgets'] }
     const both = [
-      entry('union', { teams: ['widgets'], repos: ['acme/round/**'] }, 'patch', '2026-09-01'),
-      entry('team', { teams: ['widgets'] }, 'minor', '2026-10-05'),
+      entry('union', { teams: ['widgets'], repos: ['acme/round/**'] }, 90, '2026-09-01'),
+      entry('team', { teams: ['widgets'] }, 60, '2026-10-05'),
     ]
-    expect(resolveSetting(both, 'audit.upgrade', web)?.id).toBe('team')
+    expect(resolveSetting(both, 'learnings.expiryDays', web)?.id).toBe('team')
   })
 
   test('exact paths beat globs and newer entries break ties', () => {
@@ -82,11 +87,11 @@ describe('resolveSetting', () => {
       entry('exact', { repos: ['games/app-x'] }, 'x'),
       entry('glob2', { repos: ['games/*'] }, 'y', '2026-10-05'),
     ]
-    expect(resolveSetting(more, 'audit.upgrade', repo)?.id).toBe('exact')
+    expect(resolveSetting(more, 'learnings.expiryDays', repo)?.id).toBe('exact')
     expect(
       resolveSetting(
         more.filter((e) => e.id !== 'exact'),
-        'audit.upgrade',
+        'learnings.expiryDays',
         repo,
       )?.id,
     ).toBe('glob2')
@@ -94,40 +99,43 @@ describe('resolveSetting', () => {
 
   test('resolves every key at once', () => {
     const all = resolveSettings(
-      [...entries, { ...entry('fix', { all: true }, true), key: 'audit.fix' }],
+      [...entries, { ...entry('fix', { all: true }, true), key: 'learnings.approvalDelayDays' }],
       repo,
     )
     expect([...all].map(([key, value]) => [key, value.id])).toEqual([
-      ['audit.upgrade', 'glob'],
-      ['audit.fix', 'fix'],
+      ['learnings.expiryDays', 'glob'],
+      ['learnings.approvalDelayDays', 'fix'],
     ])
   })
 })
 
 describe('settingCascade', () => {
   const entries = [
-    entry('global', { all: true }, 'major'),
-    entry('group', { teams: ['games'] }, 'minor'),
-    entry('glob', { repos: ['games/app-*'] }, 'patch'),
+    entry('global', { all: true }, 30),
+    entry('group', { teams: ['games'] }, 60),
+    entry('glob', { repos: ['games/app-*'] }, 90),
     entry('other', { teams: ['tools'] }, 'x'),
   ]
 
   test('lists covering entries from the one that applies to the broadest', () => {
-    expect(settingCascade(entries, 'audit.upgrade', repo).map((e) => e.id)).toEqual([
+    expect(settingCascade(entries, 'learnings.expiryDays', repo).map((e) => e.id)).toEqual([
       'glob',
       'group',
       'global',
     ])
-    expect(settingCascade(entries, 'audit.fix', repo)).toEqual([])
+    expect(settingCascade(entries, 'learnings.approvalDelayDays', repo)).toEqual([])
   })
 
   test('cascades of every key with a covering entry', () => {
     const all = settingCascades(
-      [...entries, { ...entry('fix', { teams: ['tools'] }, true), key: 'audit.fix' }],
+      [
+        ...entries,
+        { ...entry('fix', { teams: ['tools'] }, true), key: 'learnings.approvalDelayDays' },
+      ],
       repo,
     )
     expect([...all].map(([key, list]) => [key, list.map((e) => e.id)])).toEqual([
-      ['audit.upgrade', ['glob', 'group', 'global']],
+      ['learnings.expiryDays', ['glob', 'group', 'global']],
     ])
   })
 })
@@ -135,12 +143,12 @@ describe('settingCascade', () => {
 describe('resolveGlobalSetting', () => {
   test('takes the newest entry for everything and ignores narrower scopes', () => {
     const entries = [
-      entry('old', { all: true }, 'major', '2026-09-01'),
-      entry('new', { all: true }, 'minor', '2026-10-01'),
-      entry('group', { teams: ['games'] }, 'patch', '2026-11-01'),
+      entry('old', { all: true }, 30, '2026-09-01'),
+      entry('new', { all: true }, 60, '2026-10-01'),
+      entry('group', { teams: ['games'] }, 90, '2026-11-01'),
     ]
-    expect(resolveGlobalSetting(entries, 'audit.upgrade')?.id).toBe('new')
-    expect(resolveGlobalSetting(entries.slice(2), 'audit.upgrade')).toBeUndefined()
+    expect(resolveGlobalSetting(entries, 'learnings.expiryDays')?.id).toBe('new')
+    expect(resolveGlobalSetting(entries.slice(2), 'learnings.expiryDays')).toBeUndefined()
   })
 })
 
@@ -164,8 +172,8 @@ const at = (key: string, id: string, scope: Scope, value: unknown): SettingEntry
 
 describe('effectiveSettings', () => {
   const entries = [
-    at('audit.upgrade', 'global', { all: true }, 'major'),
-    at('audit.upgrade', 'group', { teams: ['games'] }, 'minor'),
+    at('learnings.expiryDays', 'global', { all: true }, 30),
+    at('learnings.expiryDays', 'group', { teams: ['games'] }, 60),
     at('llm.provider', 'narrow', { teams: ['games'] }, 'Other'),
     at('llm.provider', 'everywhere', { all: true }, 'Main'),
     at('llm.model', 'retired', { all: true }, 'old'),
@@ -178,7 +186,7 @@ describe('effectiveSettings', () => {
   })
 
   test('gives the single winner and what it overrides', () => {
-    const upgrade = rows.find((row) => row.definition.key === 'audit.upgrade')
+    const upgrade = rows.find((row) => row.definition.key === 'learnings.expiryDays')
     expect(upgrade?.entry?.id).toBe('group')
     expect(upgrade?.overridden.map((e) => e.id)).toEqual(['global'])
   })
@@ -190,8 +198,8 @@ describe('effectiveSettings', () => {
   })
 
   test('leaves the entry out when the default applies', () => {
-    const fix = rows.find((row) => row.definition.key === 'audit.fix')
+    const fix = rows.find((row) => row.definition.key === 'learnings.approvalDelayDays')
     expect(fix?.entry).toBeUndefined()
-    expect(fix?.definition.default).toBe(false)
+    expect(fix?.definition.default).toBe(3)
   })
 })

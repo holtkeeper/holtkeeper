@@ -183,8 +183,6 @@ function Hub({
         <RepoQualityTab
           repo={repo}
           section={search.section}
-          {...(search.file ? { file: search.file } : {})}
-          {...(search.ref ? { gitRef: search.ref } : {})}
           onSection={(section) => go('quality', section)}
         />
       ) : null}

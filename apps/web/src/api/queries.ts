@@ -5,22 +5,13 @@ import type {
   RuleInputBody,
   QaTaskView,
   AllowlistRenewInput,
-  AssetsQuery,
-  CiFleetJobSort,
   InboxItem,
-  AgentTaskStatus,
   AnalysisBackfillInput,
   ChatMessageList,
   ChatPostInput,
   ChatThreadPatchInput,
   SlackSettingsView,
   DeployState,
-  ReleaseAcceptInput,
-  ReleaseDeployInput,
-  ReleaseEditsInput,
-  ReleaseRepoView,
-  ReleaseStepInput,
-  ReleaseSummaryInput,
   ReleaseCompareCheckInput,
   ReleaseCompareSummaryInput,
   ApplyChangesInput,
@@ -34,8 +25,6 @@ import type {
   CreateJobInput,
   ForgeWebhookInput,
   LinkAccountInput,
-  MediaApplyInput,
-  MediaVariantsInput,
   CreateCredentialInput,
   ForgeSshKeyInput,
   InviteUserInput,
@@ -90,8 +79,6 @@ export const keys = {
   repoUpdates: (repo: RepoRef) => ['repos', 'updates', repoKey(repo)] as const,
   fleetListing: (forge: string) => ['repos', 'updates', 'fleet', forge] as const,
   findings: (repo?: RepoRef) => ['findings', 'list', repo ? repoKey(repo) : '*'] as const,
-  auditFixes: (ids: readonly string[], repos: readonly string[]) =>
-    ['findings', 'fixes', ids.join(','), repos.join(',')] as const,
   licenses: ['licenses'] as const,
   analyses: (kind: string, repo?: RepoRef) =>
     ['analyses', 'list', kind, repo ? repoKey(repo) : '*'] as const,
@@ -233,22 +220,16 @@ export interface InboxDecisionOptions {
   reason?: string
 }
 
-/** Sends one Inbox decision to its kind's endpoint; a task reject goes to the reject endpoint, audited as `task.reject`. */
-export function decideInbox(
+/** Sends one Inbox decision to its kind's endpoint. */
+function decideInbox(
   item: InboxItem,
   decision: InboxDecision,
   options: InboxDecisionOptions = {},
 ): Promise<unknown> {
   const approve = decision === 'approve'
   switch (item.kind) {
-    case 'task':
-      return approve ? api.approveTaskGroup(item.groupId) : api.rejectTaskGroup(item.groupId)
     case 'learning':
       return api.decideLearning(item.learningId, decision)
-    case 'release':
-      return approve
-        ? api.acceptRelease({ repo: item.repo })
-        : api.dismissRelease({ repo: item.repo, sha: item.head })
     case 'budget':
       return Promise.reject(new Error('a budget warning has nothing to decide'))
     default: {
@@ -267,9 +248,7 @@ export function decideInbox(
 }
 
 const areaKeys: Record<InboxItem['kind'], readonly (readonly string[])[]> = {
-  task: [['tasks'], ['chat', 'poll']],
   learning: [keys.learnings, keys.rules],
-  release: [keys.releases],
   allowlist: [keys.settings, ['findings']],
   budget: [keys.ai],
 }
@@ -283,7 +262,7 @@ export const decisionQueryKeys = (kinds: readonly InboxItem['kind'][]): (readonl
 /**
  * Decisions on Inbox items, one at a time or in bulk. Bulk runs the rows one after another on
  * the client and reports errors per row. Every decision refreshes Inbox, Home and the queries of
- * the item's own area (tasks, learnings, rules, releases, settings).
+ * the item's own area (learnings, rules, releases, settings).
  */
 export function useInboxDecisions() {
   const client = useQueryClient()
@@ -352,15 +331,7 @@ export function useKnownTeams(): string[] {
   return [...new Set([...Object.keys(me.data?.teamTitles ?? {}), ...owners])].toSorted()
 }
 
-/** Fix attempts the newest audit of each of `repos` made for any of `ids` (an advisory and its aliases). */
-export const useAuditFixes = (ids: readonly string[], repos: readonly string[]) =>
-  useQuery({
-    queryKey: keys.auditFixes(ids, repos),
-    queryFn: () => api.auditFixes(ids, repos),
-    enabled: ids.length > 0 && repos.length > 0,
-  })
-
-/** Open, fixing and allowlisted findings grouped by advisory and package; all repositories when `repo` is omitted. */
+/** Open and allowlisted findings grouped by advisory and package; all repositories when `repo` is omitted. */
 export const useFindings = (repo?: RepoRef, enabled = true) =>
   useQuery({
     queryKey: keys.findings(repo),
@@ -383,85 +354,9 @@ export const useAnalyses = (kind: string, repo?: RepoRef, limit = 100, enabled =
     enabled,
   })
 
-/** Repositories with CI runs in the last 30 days, one card each, from their newest `ci-jobs` record. */
-export const useCiOverview = () =>
-  useQuery({ queryKey: ['ci', 'overview'], queryFn: api.ciOverview, staleTime: 60_000 })
-
-/** One repository's CI jobs as table rows, at most `limit` (server default when absent); disabled without a repository. */
-export const useCiJobs = (repo: RepoRef | undefined, limit?: number) =>
-  useQuery({
-    queryKey: ['ci', 'jobs', repo ? repoKey(repo) : 'none', limit ?? 0],
-    queryFn: () => api.ciJobs(repo!, limit),
-    enabled: repo !== undefined,
-    staleTime: 60_000,
-  })
-
-/** The worst CI jobs across every readable repository, ranked by `sort`. */
-export const useCiFleetJobs = (sort: CiFleetJobSort, limit?: number) =>
-  useQuery({
-    queryKey: ['ci', 'fleet-jobs', sort, limit ?? 0],
-    queryFn: () => api.ciFleetJobs(sort, limit),
-    placeholderData: keepPreviousData,
-    staleTime: 60_000,
-  })
-
-/** One repository's newest `ci-jobs` record with its problem jobs. */
-export const useCiRepo = (repo: RepoRef | undefined) =>
-  useQuery({
-    queryKey: ['ci', 'repo', repo ? repoKey(repo) : 'none'],
-    queryFn: () => api.ciRepo(repo!),
-    enabled: repo !== undefined,
-    staleTime: 60_000,
-  })
-
-/** Coverage cards of every readable repository with a coverage record. */
-export const useCoverageOverview = () =>
-  useQuery({
-    queryKey: ['coverage', 'overview'],
-    queryFn: () => api.coverageOverview(),
-    staleTime: 60_000,
-  })
-
-/** One repository's coverage card with its breakdown; disabled without a repository. */
-export const useRepoCoverage = (repo: RepoRef | undefined) =>
-  useQuery({
-    queryKey: ['coverage', 'repo', repo ? repoKey(repo) : 'none'],
-    queryFn: () => api.repoCoverage(repo!),
-    enabled: repo !== undefined,
-    staleTime: 60_000,
-  })
-
-/**
- * The fleet Assets table under `query`'s filters and sort, one page per `limit` (server default
- * when absent); further pages continue from the previous page's `nextCursor`.
- */
-export const useAssets = (query: Omit<AssetsQuery, 'cursor'> = {}, enabled = true) =>
-  useInfiniteQuery({
-    queryKey: ['assets', 'list', query],
-    queryFn: ({ pageParam }) =>
-      api.assets({ ...query, ...(pageParam ? { cursor: pageParam } : {}) }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.nextCursor,
-    placeholderData: keepPreviousData,
-    staleTime: 60_000,
-    enabled,
-  })
-
-/** Bundle targets of every readable repository with a bundle record, from stored metrics. */
-export const useBundlesOverview = () =>
-  useQuery({ queryKey: ['bundles', 'overview'], queryFn: api.bundles, staleTime: 60_000 })
-
 /** Branches worth deleting in every readable repository with a branches record. */
 export const useBranchesOverview = () =>
   useQuery({ queryKey: ['branches', 'overview'], queryFn: api.branches, staleTime: 60_000 })
-
-/** A repository's effective asset policy and its newest assets record. */
-export const useRepoAssets = (repo: RepoRef) =>
-  useQuery({
-    queryKey: ['assets', 'repo', repoKey(repo)],
-    queryFn: () => api.repoAssets(repo),
-    staleTime: 60_000,
-  })
 
 /** Direct dependencies of every readable repository, joined per library. */
 export const useDependencies = () =>
@@ -548,37 +443,7 @@ export const useAnalysis = (analysisId: string, compare?: string, enabled = true
     staleTime: 5 * 60_000,
   })
 
-/** Every bundle target of a repository with its size history. */
-export const useBundleTargets = (repo: RepoRef) =>
-  useQuery({
-    queryKey: ['analyses', 'bundles', 'targets', repoKey(repo)],
-    queryFn: () => api.bundleTargets(repo),
-    staleTime: 60_000,
-  })
-
-/** The report of one point of a bundle target's history; the newest without version or analysis. */
-export const useBundleReport = (
-  repo: RepoRef,
-  query: { target: string; version?: string | undefined; analysis?: string | undefined },
-  enabled = true,
-) =>
-  useQuery({
-    queryKey: [
-      'analyses',
-      'bundles',
-      'report',
-      repoKey(repo),
-      query.target,
-      query.version ?? '',
-      query.analysis ?? '',
-    ],
-    queryFn: () => api.bundleReport(repo, query),
-    enabled: enabled && Boolean(query.target),
-    placeholderData: keepPreviousData,
-    staleTime: 5 * 60_000,
-  })
-
-/** Accepts proposed changes of an analysis as a patch or a merge request. */
+/** Builds a patch of proposed changes of an analysis. */
 export const useApplyChanges = (analysisId: string) =>
   useMutation({ mutationFn: (input: ApplyChangesInput) => api.applyChanges(analysisId, input) })
 
@@ -713,8 +578,6 @@ export function useSettingMutations() {
   const onSuccess = () =>
     Promise.all([
       client.invalidateQueries({ queryKey: keys.settings }),
-      client.invalidateQueries({ queryKey: ['assets'] }),
-      client.invalidateQueries({ queryKey: ['coverage'] }),
       client.invalidateQueries({ queryKey: keys.repos }),
     ])
   return {
@@ -1549,74 +1412,6 @@ export function useChatMutations() {
   }
 }
 
-const tasksKey = ['tasks'] as const
-
-const taskActive = (status: AgentTaskStatus) =>
-  status === 'approved' || status === 'queued' || status === 'running'
-
-/** Task groups the caller may see, newest first; polls every 5 seconds while one works. */
-export const useTaskGroups = (enabled = true, limit = 100) =>
-  useQuery({
-    queryKey: [...tasksKey, 'groups', limit],
-    queryFn: () => api.taskGroups({ limit }),
-    enabled,
-    refetchInterval: (query) =>
-      query.state.data?.groups.some((group) => taskActive(group.status)) ? 5_000 : false,
-  })
-
-/** One task group with its people; polls every 3 seconds while it works. */
-export const useTaskGroup = (groupId: string | undefined) =>
-  useQuery({
-    queryKey: [...tasksKey, 'group', groupId ?? ''],
-    queryFn: () => api.taskGroup(groupId ?? ''),
-    enabled: groupId !== undefined,
-    refetchInterval: (query) =>
-      query.state.data && taskActive(query.state.data.status) ? 3_000 : false,
-  })
-
-/** How many task groups the viewer sees that wait for approval, for the Tasks badge; every 30 s. */
-export const useTaskApprovalCount = (enabled = true) =>
-  useQuery({
-    queryKey: [...tasksKey, 'needs-approval'],
-    queryFn: api.taskApprovalCount,
-    enabled,
-    refetchInterval: 30_000,
-  })
-
-/** The `tasks.write` switch and caps with the write pool's status. */
-export const useWriteTasks = (enabled = true) =>
-  useQuery({ queryKey: [...tasksKey, 'write'], queryFn: api.writeTasks, enabled })
-
-/**
- * Proposes, approves, rejects, cancels and retries agent tasks (one task, or every failed or
- * cancelled task of a group) and decides repositories a task asked for.
- * Task lists, open chat threads, Inbox and Home load again afterwards, so cards show the new
- * status at once.
- */
-export function useTaskGroupMutations() {
-  const client = useQueryClient()
-  const refresh = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: [...keys.chat, 'poll'] }),
-      client.invalidateQueries({ queryKey: tasksKey }),
-      refreshDecisions(client),
-    ])
-  return {
-    create: useMutation({ mutationFn: api.createTaskGroup, onSuccess: refresh }),
-    approve: useMutation({ mutationFn: api.approveTaskGroup, onSuccess: refresh }),
-    cancel: useMutation({ mutationFn: api.cancelTaskGroup, onSuccess: refresh }),
-    reject: useMutation({ mutationFn: api.rejectTaskGroup, onSuccess: refresh }),
-    retryGroup: useMutation({ mutationFn: api.retryTaskGroup, onSuccess: refresh }),
-    retryTask: useMutation({ mutationFn: api.retryTask, onSuccess: refresh }),
-    cancelTask: useMutation({ mutationFn: api.cancelTask, onSuccess: refresh }),
-    decide: useMutation({
-      mutationFn: ({ groupId, ...input }: { groupId: string; repo: string; approve: boolean }) =>
-        api.decideTaskRepo(groupId, input),
-      onSuccess: refresh,
-    }),
-  }
-}
-
 export const useAccounts = (enabled = true) =>
   useQuery({ queryKey: keys.accounts, queryFn: api.accounts, enabled, retry: false })
 
@@ -1631,19 +1426,6 @@ export function useAccountMutations() {
     }),
     unlink: useMutation({ mutationFn: (id: string) => api.unlinkAccount(id), onSuccess }),
     challenge: useMutation({ mutationFn: (id: string) => api.accountChallenge(id), onSuccess }),
-  }
-}
-
-/** Generates image variants and puts the chosen ones into a merge request or a ZIP download. */
-export function useMediaMutations() {
-  return {
-    variants: useMutation({ mutationFn: (input: MediaVariantsInput) => api.mediaVariants(input) }),
-    apply: useMutation({
-      mutationFn: (input: MediaApplyInput & { mode: 'merge-request' }) => api.applyMedia(input),
-    }),
-    zip: useMutation({
-      mutationFn: (input: MediaApplyInput & { mode: 'zip' }) => api.mediaZip(input),
-    }),
   }
 }
 
@@ -2218,45 +2000,11 @@ export function useSummarizeQaTask(key: string) {
   })
 }
 
-/** Every release action; each refreshes the release queries when it settles, accepting also Inbox and Home. */
-export function useReleaseActions() {
+/** Rereads the release overview from the forge now instead of waiting for the next refresh. */
+export function useReleaseRefresh() {
   const client = useQueryClient()
-  const onSettled = () => client.invalidateQueries({ queryKey: keys.releases })
-  return {
-    refresh: useMutation({
-      mutationFn: () => api.releaseOverview(true),
-      onSuccess: (data) => client.setQueryData(keys.releaseOverview, data),
-    }),
-    edits: useMutation({
-      mutationFn: (input: ReleaseEditsInput) => api.saveReleaseEdits(input),
-      onSettled,
-    }),
-    summary: useMutation({
-      mutationFn: (input: ReleaseSummaryInput) => api.writeReleaseSummary(input),
-      onSettled,
-    }),
-    step: useMutation({
-      mutationFn: ({ step, ...input }: ReleaseStepInput & { step: 'propose' | 'version' }) =>
-        api.runReleaseStep(step, input),
-      onSettled,
-    }),
-    accept: useMutation({
-      mutationFn: (input: ReleaseAcceptInput) => api.acceptRelease(input),
-      onSettled: () => Promise.all([onSettled(), refreshDecisions(client)]),
-    }),
-    withdraw: useMutation({ mutationFn: (repo: RepoRef) => api.withdrawRelease(repo), onSettled }),
-    deploy: useMutation({
-      mutationFn: (input: ReleaseDeployInput) => api.startReleaseDeploy(input),
-      onSettled,
-    }),
-  }
-}
-
-/** Patches the cached plan of a repository right away, before the server answers. */
-export function usePatchReleaseView() {
-  const client = useQueryClient()
-  return (repo: RepoRef, patch: (view: ReleaseRepoView) => ReleaseRepoView) =>
-    client.setQueryData<ReleaseRepoView>(keys.releaseRepo(repo), (view) =>
-      view ? patch(view) : view,
-    )
+  return useMutation({
+    mutationFn: () => api.releaseOverview(true),
+    onSuccess: (data) => client.setQueryData(keys.releaseOverview, data),
+  })
 }

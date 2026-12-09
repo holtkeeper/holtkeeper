@@ -9,7 +9,6 @@ import {
   filterTasks,
   parseQaPeriod,
   stalenessText,
-  testIdSummary,
 } from './qa.ts'
 
 const app = { forge: 'work', path: 'shapes/app' }
@@ -28,8 +27,6 @@ const change = (overrides: Partial<QaChangeView>): QaChangeView => ({
   head: 'abc1234',
   ...overrides,
 })
-
-const ref = (value: string) => ({ attribute: 'data-testid', value })
 
 const row = (overrides: Partial<QaTaskRow>): QaTaskRow => ({
   key: 'ABC-1',
@@ -70,26 +67,6 @@ describe('qa helpers', () => {
       ['shapes/app', ['a', 'c']],
       ['shapes/lib', ['b']],
     ])
-  })
-
-  test('merges test attribute changes, a later change undoing an earlier one', () => {
-    const summary = testIdSummary([
-      change({
-        id: 'new',
-        detail: {
-          files: [],
-          testIds: [{ file: 'a.vue', added: [ref('keep')], removed: [ref('temp')] }],
-        },
-      }),
-      change({
-        id: 'old',
-        detail: {
-          files: [],
-          testIds: [{ file: 'a.vue', added: [ref('temp')], removed: [ref('gone')] }],
-        },
-      }),
-    ])
-    expect(summary).toEqual([{ file: 'a.vue', added: [ref('keep')], removed: [ref('gone')] }])
   })
 
   test('labels changes and staleness', () => {

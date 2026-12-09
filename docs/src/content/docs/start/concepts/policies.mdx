@@ -27,7 +27,7 @@ Each setting has a default that applies where no entry covers a repository. You 
   </Scroll>
 </Screen>
 
-A few settings are **global**: they have one value for the whole instance and no scope picker. The AI provider, Reach (how far people read other teams' catalog) and the write task switch are global.
+A few settings are **global**: they have one value for the whole instance and no scope picker. The AI provider and Reach (how far people read other teams' catalog) are global.
 
 You meet settings in three places:
 
@@ -46,7 +46,7 @@ You meet settings in three places:
 | Fix vulnerabilities, Largest upgrade | How far automatic fixes may move a dependency (`minor` on a fresh install). |
 | Commit conventions                   | Commit message and branch name templates that agents and checks follow.     |
 | Assets                               | Formats, sizes and dimensions images, fonts and media may have.             |
-| Stack, test ids                      | Expected runtimes and tools; the test id convention for end-to-end tests.   |
+| Stack                                | Expected runtimes and tools.                                                |
 
 Allowlist rules only tighten downwards: a team may require shorter expiries than the organization, never longer ones.
 
@@ -59,7 +59,7 @@ A few settings answer yes-or-no questions about a repository, each with an optio
 | Setting               | Off means                                                                                          |
 | --------------------- | -------------------------------------------------------------------------------------------------- |
 | Merge request reviews | No AI review and no comments on the repository's merge requests. Everything else goes on as usual. |
-| Tests                 | The repository has no tests by design: coverage is not run, reviews do not ask for tests.          |
+| Tests                 | The repository has no tests by design: reviews and agents do not ask for tests.                    |
 | Analyzers off         | The listed analyzers never run automatically there; their health cell reads **Off**.               |
 
 ## Freezes

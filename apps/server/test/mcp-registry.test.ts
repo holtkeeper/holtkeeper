@@ -2,11 +2,9 @@ import { describe, expect, test } from 'bun:test'
 
 import type { RepoTarget } from '@holtkeeper/access'
 import { type RegistryToolset, ToolError, defineTool } from '@holtkeeper/agent-tools'
-import { assetsPolicySchema } from '@holtkeeper/assets'
 import { parseConfig } from '@holtkeeper/core'
 import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
-import type { TestIdsData } from '@holtkeeper/testids'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { z } from 'zod'
@@ -17,7 +15,6 @@ import { repoArgResolver } from '../src/api-surface/repo-arg.ts'
 import type { McpCall } from '../src/api-surface/usage.ts'
 import { createUsageIndex } from '../src/api-surface/usages.ts'
 import { createRulesResolver, readForgeRuleFiles } from '../src/rules.ts'
-import { assetsToolset } from '../src/tools/assets.ts'
 import { knowledgeToolset } from '../src/tools/knowledge.ts'
 import { type QaToolsAccess, qaToolset } from '../src/tools/qa.ts'
 import {
@@ -26,12 +23,7 @@ import {
   repoRulesAccess,
   taskToolsets,
 } from '../src/tools/registry.ts'
-import {
-  type RulesAccess,
-  type RulesToolsetOptions,
-  rulesToolset,
-  testIdsReader,
-} from '../src/tools/rules.ts'
+import { type RulesAccess, type RulesToolsetOptions, rulesToolset } from '../src/tools/rules.ts'
 
 const now = () => new Date('2026-11-01T10:00:00.000Z')
 const principal = { id: 'header:sam', name: 'Sam', provider: 'header', grants: [] }
@@ -229,14 +221,11 @@ describe('mcpToolsets', () => {
       ...base,
       rules: { resolve: none, rule: none, learning: none, repoFile: none },
       commits: { conventions: async () => undefined },
-      testIds: { testIds: async () => undefined },
-      assets: { policy: none, assets: none },
     })
     const rules = toolsets.find((toolset) => toolset.name === 'rules')
     expect(rules?.tools.map((tool) => [tool.name, tool.readOnly ?? true])).toEqual([
       ['repo_rules', true],
       ['check_commit_message', true],
-      ['test_ids', true],
     ])
     expect(rules?.instructions).toStartWith('Call repo_rules')
     expect(rules?.instructions).toContain('`topics`')
@@ -244,8 +233,7 @@ describe('mcpToolsets', () => {
     const repoRules = rules?.tools.find((tool) => tool.name === 'repo_rules')
     expect(repoRules?.description).toContain('search_knowledge (pass `id`)')
     expect(
-      repoRules?.input.safeParse({ repo: 'work:toys/kite', topics: ['commits', 'test-ids'] })
-        .success,
+      repoRules?.input.safeParse({ repo: 'work:toys/kite', topics: ['commits'] }).success,
     ).toBe(true)
     expect(
       repoRules?.input.safeParse({ repo: 'work:toys/kite', topics: ['releases'] }).success,
@@ -254,9 +242,6 @@ describe('mcpToolsets', () => {
       .find((toolset) => toolset.name === 'knowledge')
       ?.tools.find((tool) => tool.name === 'search_knowledge')
     expect(Object.keys(search?.input.shape ?? {})).toEqual(['query', 'id', 'repo', 'limit'])
-    expect(toolsets.find((toolset) => toolset.name === 'assets')?.tools.map((t) => t.name)).toEqual(
-      ['repo_assets'],
-    )
   })
 
   test('a token without knowledge keeps get_rule, so on-demand rules stay readable', () => {
@@ -430,14 +415,7 @@ describe('mcpToolsets', () => {
   })
 
   test('internal tasks mount packages everywhere but one-shots, a checkout-free set for chat and ask', () => {
-    expect(taskToolsets('review')).toEqual([
-      'code',
-      'knowledge',
-      'packages',
-      'git',
-      'stack',
-      'assets',
-    ])
+    expect(taskToolsets('review')).toEqual(['code', 'knowledge', 'packages', 'git', 'stack'])
     expect(taskToolsets('rule-miner')).toEqual([])
     expect(taskToolsets('release-notes')).toEqual([])
     expect(taskToolsets('upgrade-plan')).toEqual([])
@@ -448,11 +426,10 @@ describe('mcpToolsets', () => {
       'packages',
       'stack',
       'rules',
-      'assets',
       'releases',
       'ops',
     ])
-    expect(taskToolsets('ask')).toEqual(['knowledge', 'packages', 'stack', 'rules', 'assets'])
+    expect(taskToolsets('ask')).toEqual(['knowledge', 'packages', 'stack', 'rules'])
     expect(taskToolsets('chat-summary')).toEqual([])
     expect(taskToolsets('triage')).toEqual(['code', 'docs', 'knowledge', 'packages'])
     expect(taskToolsets('agent')).not.toContain('stack')
@@ -511,13 +488,6 @@ const qaAccess: QaToolsAccess = {
           head: 'abc12345',
           detail: {
             files: [{ path: 'src/Widget.tsx', status: 'modified', additions: 3, deletions: 1 }],
-            testIds: [
-              {
-                file: 'src/Widget.tsx',
-                added: [{ attribute: 'data-testid', value: 'widget-panel' }],
-                removed: [],
-              },
-            ],
           },
         },
       ],
@@ -536,7 +506,7 @@ const qaAccess: QaToolsAccess = {
             },
           ],
           testing: [{ kind: 'visual', ideas: ['Compare screenshots.'] }],
-          autotests: [{ level: 'e2e', idea: 'Check the panel.', testIds: ['widget-panel'] }],
+          autotests: [{ level: 'e2e', idea: 'Check the panel.' }],
           risks: ['Shared styles.'],
           questions: [],
         },
@@ -594,14 +564,13 @@ describe('qa toolset', () => {
     expect(text).toContain('3 changes name no task')
   })
 
-  test('qa_task shows changes per repository, test ids and the stored notes', async () => {
+  test('qa_task shows changes per repository and the stored notes', async () => {
     const text = await run('qa_task', { key: 'ABC-1' })
     expect(text).toContain('### work:shapes/app')
     expect(text).toContain('**abc12345** ABC-1 fix corner radius (direct commit, no review)')
     expect(text).toContain('`src/Widget.tsx` +3/−1')
-    expect(text).toContain('+`data-testid=widget-panel`')
     expect(text).toContain('**Outdated:** 1 new, 0 updated, 0 gone')
-    expect(text).toContain('e2e: Check the panel. (`widget-panel`)')
+    expect(text).toContain('e2e: Check the panel.')
     expect(Promise.resolve(run('qa_task', { key: 'ABC-9' }))).rejects.toThrow(
       'No change names ABC-9.',
     )
@@ -613,109 +582,55 @@ const target = (value: string): RepoTarget | undefined =>
     ? { forge: 'work', path: value.slice('work:'.length), teams: ['toys'] }
     : undefined
 
-describe('rules toolset', () => {
-  const catalog: TestIdsData = {
-    attributes: ['data-qa'],
-    components: [
-      {
-        name: 'WidgetCard',
-        file: 'src/WidgetCard.tsx',
-        source: 'jsx',
-        total: 2,
-        elements: [
-          { line: 4, tag: 'button', attributes: [{ name: 'data-qa', value: 'widget-card-save' }] },
-          { line: 9, tag: 'input', attributes: [{ name: 'data-qa', value: 'widget-card-title' }] },
-        ],
-      },
-      {
-        name: 'ShapeList',
-        file: 'src/shapes/ShapeList.tsx',
-        source: 'jsx',
-        total: 1,
-        elements: [
-          { line: 2, tag: 'a', attributes: [{ name: 'data-qa', value: 'shape-list-more' }] },
-        ],
-      },
-    ],
-  }
-
-  async function setup(options: RulesToolsetOptions = {}) {
-    const store = memoryStore()
-    await store.rules.put({
-      id: 'r-fetch',
-      title: 'Data fetching',
-      body: 'Widgets never fetch data themselves.',
-      scope: { teams: ['toys'] },
-      author: 'sam',
-      createdAt: '2026-10-31T08:00:00.000Z',
-      updatedAt: '2026-10-31T08:00:00.000Z',
+async function setup(options: RulesToolsetOptions = {}) {
+  const store = memoryStore()
+  await store.rules.put({
+    id: 'r-fetch',
+    title: 'Data fetching',
+    body: 'Widgets never fetch data themselves.',
+    scope: { teams: ['toys'] },
+    author: 'sam',
+    createdAt: '2026-10-31T08:00:00.000Z',
+    updatedAt: '2026-10-31T08:00:00.000Z',
+  })
+  const resolve = createRulesResolver({ store, config: forgeConfig, now })
+  const repoFiles = (repo: RepoTarget) =>
+    readForgeRuleFiles({
+      forge: forgeConfig.forges.work!.create(),
+      forgeId: repo.forge,
+      repo: repo.path,
     })
-    await store.analyses.add({
-      repo: { forge: 'work', path: 'toys/kite' },
-      kind: 'testids',
-      sha: 'abcdef1234567890',
-      createdAt: '2026-10-31T08:00:00.000Z',
-      data: catalog,
-    })
-    await store.settings.put({
-      id: 's1',
-      key: 'analyzers.testids',
-      scope: { repos: ['work:toys/kite'] },
-      value: { exclude: ['src/legacy/**'] },
-      secret: false,
-      updatedAt: '2026-10-31T08:00:00.000Z',
-    })
-    const resolve = createRulesResolver({ store, config: forgeConfig, now })
-    const repoFiles = (repo: RepoTarget) =>
-      readForgeRuleFiles({
-        forge: forgeConfig.forges.work!.create(),
-        forgeId: repo.forge,
-        repo: repo.path,
-      })
-    const testIds = testIdsReader({ store })
-    const access: RulesAccess = {
-      rules: repoRulesAccess({
-        store,
-        resolve,
-        repoFiles,
-        readable: target,
-        canReadScope: (scope) => !scope.teams?.includes('sheds'),
-      }),
-      testIds: {
-        testIds: async (value) => {
-          const repo = target(value)
-          return repo ? testIds(repo) : undefined
-        },
-      },
-      assets: {
-        policy: async (value) =>
-          target(value)
-            ? { policy: assetsPolicySchema.parse({}), source: { level: 'default' } }
-            : undefined,
-        assets: none,
-      },
-    }
-    const rules = rulesToolset(access, options)
-    if (!rules) throw new Error('no rules toolset')
-    const knowledge = knowledgeToolset(
-      {
-        ...knowledgeOf(store),
-        repoOf: target,
-        canReadScope: (scope) => !scope.teams?.includes('sheds'),
-      },
-      options.reader === false ? access.rules : undefined,
-    )
-    const calls: McpCall[] = []
-    return {
+  const access: RulesAccess = {
+    rules: repoRulesAccess({
       store,
-      client: await connect(calls, [rules, knowledge]),
-      calls,
       resolve,
       repoFiles,
-      access,
-    }
+      readable: target,
+      canReadScope: (scope) => !scope.teams?.includes('sheds'),
+    }),
   }
+  const rules = rulesToolset(access, options)
+  if (!rules) throw new Error('no rules toolset')
+  const knowledge = knowledgeToolset(
+    {
+      ...knowledgeOf(store),
+      repoOf: target,
+      canReadScope: (scope) => !scope.teams?.includes('sheds'),
+    },
+    options.reader === false ? access.rules : undefined,
+  )
+  const calls: McpCall[] = []
+  return {
+    store,
+    client: await connect(calls, [rules, knowledge]),
+    calls,
+    resolve,
+    repoFiles,
+    access,
+  }
+}
 
+describe('rules toolset', () => {
   test('repo_rules resolves panel rules, nested rules files and requested rules of readable repositories only', async () => {
     const { client } = await setup()
     expect(client.getInstructions()).toContain('Call repo_rules')
@@ -775,7 +690,7 @@ describe('rules toolset', () => {
     const { store, client } = await setup()
     const args = {
       repo: 'work:toys/kite',
-      text: 'Put test ids on list rows, not on their wrappers.',
+      text: 'Put handles on list rows, not on their wrappers.',
       reason: 'Row selectors broke twice.',
     }
     expect(textOf(await client.callTool({ name: 'propose_learning', arguments: args }))).toMatch(
@@ -847,134 +762,19 @@ describe('rules toolset', () => {
     expect(stores).not.toContain('[rule:r-fetch]')
   })
 
-  test('test_ids lists the learned convention, overrides and selectors under a path', async () => {
-    const { client } = await setup()
-    const text = textOf(
-      await client.callTool({
-        name: 'test_ids',
-        arguments: { repo: 'work:toys/kite', path: 'src/shapes' },
-      }),
-    )
-    expect(text).toContain('# Test ids of `work:toys/kite` (catalog of 2026-10-31, abcdef12)')
-    expect(text).toContain('- New ids use `data-qa`.')
-    expect(text).toContain('starting with the component name in the same style')
-    expect(text).toContain('- Files left out: `src/legacy/**` (set by the team).')
-    expect(text).toContain(
-      '## ShapeList · src/shapes/ShapeList.tsx (1)\n- L2 `<a>` data-qa="shape-list-more"',
-    )
-    expect(text).not.toContain('WidgetCard')
-    expect(
-      textOf(await client.callTool({ name: 'test_ids', arguments: { repo: 'work:toys/new' } })),
-    ).toBe('No test id catalog for `work:toys/new` yet: the testids analysis has not run there.')
-  })
-
-  test('test_ids suggests ids for unsaved content in the learned style', async () => {
-    const { client } = await setup()
-    const content = `export const ShapeEditor = () => (
-  <form>
-    <input name="shapeName" />
-    <button onClick={saveShape}>Save</button>
-    <button data-qa="shape-editor-cancel">Cancel</button>
-  </form>
-)
-`
-    const text = textOf(
-      await client.callTool({
-        name: 'test_ids',
-        arguments: { repo: 'work:toys/kite', file: 'src/ShapeEditor.tsx', content },
-      }),
-    )
-    expect(text).toBe(
-      [
-        'Test ids for `src/ShapeEditor.tsx` use `data-qa`.',
-        [
-          'Missing:',
-          '- L3 `<input>`, input: `data-qa="shape-editor-shape-name-input"`',
-          '- L4 `<button>`, button: `data-qa="shape-editor-save-shape-button"`',
-        ].join('\n'),
-      ].join('\n\n'),
-    )
-    expect(
-      textOf(
-        await client.callTool({
-          name: 'test_ids',
-          arguments: { repo: 'work:toys/kite', file: 'src/legacy/Old.tsx', content },
-        }),
-      ),
-    ).toBe("`src/legacy/Old.tsx` is left out of test ids by the team's settings.")
-    for (const half of [{ file: 'src/ShapeEditor.tsx' }, { content }]) {
-      const refused = await client.callTool({
-        name: 'test_ids',
-        arguments: { repo: 'work:toys/kite', ...half },
-      })
-      expect(refused.isError).toBe(true)
-      expect(textOf(refused)).toBe('Pass both `file` and `content` to get suggested test ids.')
-    }
-  })
-
-  test('repo_rules adds the asked topics in full after the rules', async () => {
+  test('repo_rules lists the rules of a repository', async () => {
     const { client } = await setup()
     const { tools } = await client.listTools()
     expect(tools.map((tool) => tool.name)).toEqual([
       'repo_rules',
       'get_rule',
-      'test_ids',
       'search_knowledge',
       'propose_learning',
     ])
     const plain = textOf(
       await client.callTool({ name: 'repo_rules', arguments: { repo: 'work:toys/kite' } }),
     )
-    expect(plain).not.toContain('# Test ids of')
-    expect(plain).not.toContain('# Asset policy of')
-    const text = textOf(
-      await client.callTool({
-        name: 'repo_rules',
-        arguments: {
-          repo: 'work:toys/kite',
-          files: ['src/kite.ts', 'public/kite.png'],
-          topics: ['test-ids', 'assets'],
-        },
-      }),
-    )
-    expect(text).toStartWith('# Rules for `work:toys/kite`')
-    expect(text.indexOf('# Asset policy of `work:toys/kite`')).toBeGreaterThan(
-      text.indexOf('Blocks, strongest first:'),
-    )
-    expect(text).toContain('# Test ids of `work:toys/kite`\n\n- New ids use `data-qa`.')
-    expect(text).toContain('## `public/kite.png`\n- `public/kite.png` is a image file.')
-    expect(text).not.toContain('## `src/kite.ts`')
-    const unknown = await client.callTool({
-      name: 'repo_rules',
-      arguments: { repo: 'work:toys/kite', topics: ['commits'] },
-    })
-    expect(unknown.isError).toBe(true)
-    const denied = await client.callTool({
-      name: 'repo_rules',
-      arguments: { repo: 'work:other/app', topics: ['assets'] },
-    })
-    expect(denied.isError).toBe(true)
-  })
-
-  test('repo_rules serves topics of the repository whose rules an agent already has', async () => {
-    const { access } = await setup()
-    const rules = rulesToolset({
-      ...access,
-      rules: {
-        ...access.rules!,
-        resolve: async () => {
-          throw new ToolError("This repository's rules are already in your context.")
-        },
-      },
-    })
-    const repoRules = rules?.tools.find((tool) => tool.name === 'repo_rules')
-    const ctx = { dir: '.', signal: new AbortController().signal }
-    const text = await repoRules?.run({ repo: 'work:toys/kite', topics: ['test-ids'] }, ctx)
-    expect(text).toStartWith("This repository's rules are already in your context.")
-    expect(text).toContain('# Test ids of `work:toys/kite`')
-    expect(Promise.resolve(repoRules?.run({ repo: 'work:toys/kite' }, ctx))).rejects.toThrow(
-      'already in your context',
-    )
+    expect(plain).toStartWith('# Rules for `work:toys/kite`')
   })
 
   test('without a reader search_knowledge reads a rule, a learning and a rules file by id', async () => {
@@ -1068,46 +868,6 @@ describe('rules toolset', () => {
     expect(missing.isError).toBe(true)
   })
 
-  test('a refused topic leaves the rules in place; nothing served at all is an error', async () => {
-    const { access } = await setup()
-    const ctx = { dir: '.', signal: new AbortController().signal }
-    const refused = rulesToolset({ ...access, testIds: { testIds: none } })?.tools.find(
-      (tool) => tool.name === 'repo_rules',
-    )
-    const text = await refused?.run({ repo: 'work:toys/kite', topics: ['test-ids', 'assets'] }, ctx)
-    expect(text).toStartWith('# Rules for `work:toys/kite`')
-    expect(text).toContain('# Test ids of `work:toys/kite`\n\nYou may not read the test ids of')
-    expect(text).toContain('\n\n# Asset policy of `work:toys/kite`, from')
-    expect(text?.match(/# Asset policy of/g)).toHaveLength(1)
-
-    const nothing = rulesToolset({
-      ...access,
-      rules: { ...access.rules!, resolve: none },
-      testIds: { testIds: none },
-    })?.tools.find((tool) => tool.name === 'repo_rules')
-    const partly = await nothing?.run(
-      { repo: 'work:toys/kite', topics: ['test-ids', 'assets'] },
-      ctx,
-    )
-    expect(partly).toStartWith('You may not read the rules of `work:toys/kite`.')
-    expect(partly).toContain('# Asset policy of')
-    expect(
-      Promise.resolve(nothing?.run({ repo: 'work:toys/kite', topics: ['test-ids'] }, ctx)),
-    ).rejects.toThrow('No readable repository work:toys/kite')
-  })
-
-  test('the assets toolset keeps asset_policy unless told to leave it to repo_rules', async () => {
-    const { access } = await setup()
-    const assets = access.assets!
-    expect(assetsToolset(assets).tools.map((tool) => tool.name)).toEqual([
-      'asset_policy',
-      'repo_assets',
-    ])
-    const folded = assetsToolset(assets, { policy: false })
-    expect(folded.tools.map((tool) => tool.name)).toEqual(['repo_assets'])
-    expect(folded.instructions).not.toContain('asset_policy')
-  })
-
   test('internal agents read other repositories through rules, never their own rules again', async () => {
     const { store, resolve, repoFiles } = await setup()
     await store.rules.put({
@@ -1130,7 +890,6 @@ describe('rules toolset', () => {
             : target(value),
       resolve,
       repoFiles,
-      testIds: testIdsReader({ store }),
     })
     const unrelated = await access.rules
       ?.resolve('work:sheds/vault', { agent: 'task' })
@@ -1148,8 +907,5 @@ describe('rules toolset', () => {
       'Widgets never fetch data themselves.',
     )
     expect(await access.rules?.resolve('work:other/app', { agent: 'task' })).toBeUndefined()
-    expect((await access.testIds?.testIds('work:toys/kite'))?.overrides).toEqual({
-      exclude: ['src/legacy/**'],
-    })
   })
 })

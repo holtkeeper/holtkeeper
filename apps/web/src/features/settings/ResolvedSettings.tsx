@@ -739,8 +739,7 @@ function useOrgEditing() {
 /**
  * Settings › System › Background work: the system section's own keys (library index, polling,
  * tool versions, the freshness sweep) at the organization layer, grouped by category, each with
- * its value, who sets it and, with a global `settings:write`, change and reset. Ends with the
- * state of the write-task switch, which lives in Ops › Tasks.
+ * its value, who sets it and, with a global `settings:write`, change and reset.
  */
 export function BackgroundWork() {
   const settings = useSettings()
@@ -751,11 +750,6 @@ export function BackgroundWork() {
   const own = definitionsOf(settings.data.definitions, settingsSections.system.keys)
   const rows = orgRows(own, settings.data.settings)
   const sections = resolvedSections(rows)
-  const [tasks] = orgRows(
-    definitionsOf(settings.data.definitions, ['tasks.write']),
-    settings.data.settings,
-  )
-  const tasksOn = tasks?.value === true || (isRecord(tasks?.value) && tasks.value.enabled === true)
   return (
     <>
       <Table label="Background work">
@@ -803,23 +797,10 @@ export function BackgroundWork() {
           </tbody>
         ))}
       </Table>
-      {tasks ? (
-        <p className="m-0 flex flex-wrap items-center gap-1.5 border-t border-line px-3.5 py-2.5 text-xs">
-          <span aria-hidden className={`size-1.5 rounded-full ${tasksOn ? 'bg-ok' : 'bg-dim'}`} />
-          <span>Agents may change code: {tasksOn ? 'On' : 'Off'}</span>
-          <span className="text-muted">· the switch and its caps live in</span>
-          <Link to="/ops/tasks" className="font-medium hover:underline">
-            Ops › Tasks
-          </Link>
-        </p>
-      ) : null}
       {dialogs}
     </>
   )
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const focusOf = (value: string): ScopeFocus => {
   const repo = value.startsWith('repo:') ? parseRepoKey(value.slice(5)) : undefined

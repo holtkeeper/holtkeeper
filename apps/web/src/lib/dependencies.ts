@@ -1,7 +1,6 @@
 import type {
   DependencyApiChange,
   DependencyDetail,
-  DependencyMergeRequest,
   DependencyRepo,
   DependencyRow,
   UpgradeImpact,
@@ -23,22 +22,14 @@ export const apiChangeLabel: Record<DependencyApiChange['change'] | 'added', str
   deprecated: 'Deprecated',
 }
 
-/** Words of an update merge request's state. */
-export const mergeRequestStatusLabel: Record<DependencyMergeRequest['status'], string> = {
-  broken: 'Broken',
-  open: 'Open',
-  draft: 'Draft',
-}
-
 /** Which libraries to show: `all` is every third-party library, `internal` the organization's own. */
-export type DependencyFilter = 'all' | 'behind' | 'advisories' | 'updates' | 'internal'
+export type DependencyFilter = 'all' | 'behind' | 'advisories' | 'internal'
 
 /** The segments of the Libraries table, in order. */
 export const dependencyFilters: readonly { id: DependencyFilter; label: string }[] = [
   { id: 'all', label: 'Third-party' },
   { id: 'behind', label: 'Behind a major' },
   { id: 'advisories', label: 'Advisories' },
-  { id: 'updates', label: 'Update MRs' },
   { id: 'internal', label: 'Internal' },
 ]
 
@@ -76,7 +67,6 @@ export type LibrariesSortKey =
   | 'latest'
   | 'behind'
   | 'advisories'
-  | 'updates'
 
 const librariesSortKeys: readonly LibrariesSortKey[] = [
   'name',
@@ -86,7 +76,6 @@ const librariesSortKeys: readonly LibrariesSortKey[] = [
   'latest',
   'behind',
   'advisories',
-  'updates',
 ]
 
 /** Search parameters of `/supply/libraries`; omitted keys are the defaults. */
@@ -182,7 +171,7 @@ export function parseLibraryKey(
 /**
  * The row as the accepted repositories see it: their uses, the versions they are on with
  * per-version repository counts, and the behind figures recomputed. `undefined` when none of
- * them uses the library. Advisories, licenses and Renovate state stay library-wide.
+ * them uses the library. Advisories and licenses stay library-wide.
  */
 export function narrowRow<T extends DependencyRow>(
   row: T,
@@ -220,8 +209,7 @@ const matchesFilter = (row: DependencyRow, filter: DependencyFilter): boolean =>
     : !row.internal &&
       (filter === 'all' ||
         (filter === 'behind' && row.majorsBehind > 0) ||
-        (filter === 'advisories' && row.advisories.count > 0) ||
-        (filter === 'updates' && row.renovate !== 'none'))
+        (filter === 'advisories' && row.advisories.count > 0))
 
 function narrowTo<T extends DependencyRow>(
   rows: readonly T[],
@@ -264,7 +252,6 @@ export function filterCounts(
     all: 0,
     behind: 0,
     advisories: 0,
-    updates: 0,
     internal: 0,
   }
   const ecosystems: Record<LibraryEcosystem, number> = { npm: 0, Go: 0 }
@@ -320,20 +307,14 @@ export function libraryTotals(rows: readonly DependencyRow[]): {
   repos: number
   behindMajor: number
   withAdvisories: number
-  renovateOpen: number
-  renovateBroken: number
 } {
   return {
     libraries: rows.length,
     repos: new Set(rows.flatMap((row) => row.usedBy.map((used) => used.repo))).size,
     behindMajor: rows.filter((row) => row.majorsBehind > 0).length,
     withAdvisories: rows.filter((row) => row.advisories.count > 0).length,
-    renovateOpen: rows.filter((row) => row.renovate === 'open').length,
-    renovateBroken: rows.filter((row) => row.renovate === 'broken').length,
   }
 }
-
-const renovateRank: Record<DependencyRow['renovate'], number> = { none: 0, open: 1, broken: 2 }
 
 const librarySortValues: Record<LibrariesSortKey, (row: DependencyRow) => SortValue> = {
   name: (row) => row.name,
@@ -343,7 +324,6 @@ const librarySortValues: Record<LibrariesSortKey, (row: DependencyRow) => SortVa
   latest: (row) => row.latest,
   behind: (row) => (row.latest ? row.majorsBehind * 10_000 + row.reposBehind : undefined),
   advisories: (row) => row.advisories.count,
-  updates: (row) => renovateRank[row.renovate],
 }
 
 /** Rows sorted by a Libraries column; without a sort the order is kept. */
@@ -360,7 +340,7 @@ const csvCell = (value: string | number): string => {
 
 /**
  * The rows as CSV with a header line, one library per line: versions in use with their
- * repository counts, latest, breaking releases behind, advisories, update MRs and licenses.
+ * repository counts, latest, breaking releases behind, advisories and licenses.
  * Cells a spreadsheet would run as a formula are prefixed with `'`.
  */
 export function toCsv(rows: readonly DependencyRow[]): string {
@@ -375,7 +355,6 @@ export function toCsv(rows: readonly DependencyRow[]): string {
     'Repositories behind',
     'Advisories',
     'Worst severity',
-    'Update MRs',
     'Licenses',
   ]
   const lines = rows.map((row) => [
@@ -389,7 +368,6 @@ export function toCsv(rows: readonly DependencyRow[]): string {
     row.latest ? row.reposBehind : '',
     row.advisories.count,
     row.advisories.severity ?? '',
-    row.renovate === 'none' ? '' : row.renovate,
     row.licenses.join('; '),
   ])
   return [header, ...lines].map((line) => line.map(csvCell).join(',')).join('\r\n') + '\r\n'

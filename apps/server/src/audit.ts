@@ -205,7 +205,7 @@ const outcomeOf = (status: number): AuditOutcome =>
   status === 401 || status === 403 ? 'denied' : status >= 400 ? 'error' : 'ok'
 
 /** How a request reached the server: `webhook`, `ui` (a browser) or `api`. */
-export function viaOf(c: AppContext, path: string): AuditVia {
+function viaOf(c: AppContext, path: string): AuditVia {
   if (path.startsWith('/api/webhooks')) return 'webhook'
   return c.req.header('sec-fetch-site') !== undefined ? 'ui' : 'api'
 }

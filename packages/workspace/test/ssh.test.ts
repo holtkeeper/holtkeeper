@@ -21,7 +21,7 @@ const git = (cwd: string, ...args: string[]) =>
   runChecked(localRunner, ['git', ...args], { cwd, env: isolated })
 
 // Stands in for OpenSSH: checks the arguments and key files git passes, then runs the requested
-// git-upload-pack / git-receive-pack against a local directory instead of a remote host.
+// git-upload-pack against a local directory instead of a remote host.
 const fakeSsh = `#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_SSH_LOG"
 key=""; known=""; strict=""; only=""
@@ -50,14 +50,12 @@ eval "set -- $2"
 exec "$1" "$FAKE_SSH_ROOT/$2"
 `
 
-const tools = ['git', 'ssh-keygen'].every((tool) => Bun.which(tool))
+const tools = Boolean(Bun.which('git'))
 
 describe.skipIf(!tools)('checkout over SSH with real git', () => {
   let root: string
-  let served: string
   let runner: CommandRunner
   const log = () => join(root, 'ssh.log')
-  const signer = generateKeyPair({ type: 'ed25519', comment: 'bot@example.test' })
   const hostKey = generateKeyPair({ type: 'ed25519' })
   const ssh = {
     privateKey: generateKeyPair({ type: 'ed25519' }).privateKey,
@@ -75,9 +73,8 @@ describe.skipIf(!tools)('checkout over SSH with real git', () => {
     await git(work, 'init', '-q', '-b', 'main')
     await git(work, 'add', '.')
     await git(work, 'commit', '-q', '-m', 'init')
-    served = join(root, 'srv', 'games', 'a.git')
     await mkdir(join(root, 'srv', 'games'), { recursive: true })
-    await git(root, 'clone', '-q', '--bare', work, served)
+    await git(root, 'clone', '-q', '--bare', work, join(root, 'srv', 'games', 'a.git'))
     const env = {
       ...isolated,
       PATH: `${bin}:${process.env['PATH'] ?? ''}`,
@@ -94,121 +91,32 @@ describe.skipIf(!tools)('checkout over SSH with real git', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  test('clones, commits signed, and pushes over the SSH command', async () => {
-    const tree = await checkout({
+  test('clones and fetches over the SSH command', async () => {
+    const options = {
       cloneUrl: 'https://example.test/games/a.git',
       ssh,
-      signing: {
-        privateKey: signer.privateKey,
-        publicKey: signer.publicKey,
-        name: 'Holtkeeper Bot',
-        email: 'bot@example.test',
-      },
       cacheDir: join(root, 'cache'),
       workDir: root,
       runner,
-    })
+    }
+    const tree = await checkout(options)
     try {
       expect(tree.ref).toBe('main')
-      const calls = (await Bun.file(log()).text()).trim().split('\n')
-      expect(calls[0]).toContain('git@example.test')
-      expect(calls[0]).toContain("git-upload-pack 'games/a.git'")
-
-      expect(await tree.commit({ message: 'nothing' })).toBeUndefined()
-      await Bun.write(join(tree.dir, 'a.txt'), 'two\n')
-      await Bun.write(join(tree.dir, 'b.txt'), 'new\n')
-      const commit = await tree.commit({ message: 'chore: update', paths: ['a.txt', 'b.txt'] })
-      expect(commit?.sha).toMatch(/^[0-9a-f]{40}$/)
-
-      expect(await tree.push({ branch: 'holtkeeper/update' })).toEqual({
-        pushed: true,
-        sha: commit!.sha,
-      })
-      const pushedHead = (
-        await git(served, 'rev-parse', 'refs/heads/holtkeeper/update')
-      ).stdout.trim()
-      expect(pushedHead).toBe(commit!.sha)
-      expect((await Bun.file(log()).text()).includes('git-receive-pack')).toBeTrue()
-      expect(await tree.push({ branch: 'holtkeeper/update' })).toEqual({
-        pushed: false,
-        sha: commit!.sha,
-      })
-
-      const raw = (await git(served, 'cat-file', 'commit', pushedHead)).stdout
-      const lines = raw.split('\n')
-      const start = lines.findIndex((line) => line.startsWith('gpgsig '))
-      expect(start).toBeGreaterThan(0)
-      let end = start + 1
-      while (lines[end]?.startsWith(' ')) end++
-      const signature = [
-        lines[start]!.slice('gpgsig '.length),
-        ...lines.slice(start + 1, end).map((l) => l.slice(1)),
-      ].join('\n')
-      const payload = [...lines.slice(0, start), ...lines.slice(end)].join('\n')
-      expect(raw).toContain('author Holtkeeper Bot <bot@example.test>')
-
-      const verify = join(root, 'verify')
-      await mkdir(verify, { recursive: true })
-      await Bun.write(join(verify, 'allowed'), `bot@example.test ${signer.publicKey}\n`)
-      await Bun.write(join(verify, 'sig'), `${signature}\n`)
-      await Bun.write(join(verify, 'payload'), payload)
-      const process = Bun.spawn(
-        [
-          'ssh-keygen',
-          '-Y',
-          'verify',
-          '-f',
-          join(verify, 'allowed'),
-          '-I',
-          'bot@example.test',
-          '-n',
-          'git',
-          '-s',
-          join(verify, 'sig'),
-        ],
-        { stdin: Bun.file(join(verify, 'payload')), stdout: 'pipe', stderr: 'pipe' },
-      )
-      const [stdout, code] = await Promise.all([
-        new Response(process.stdout).text(),
-        process.exited,
-      ])
-      expect(stdout).toContain('Good "git" signature for bot@example.test')
-      expect(code).toBe(0)
+      expect(await Bun.file(join(tree.dir, 'a.txt')).text()).toBe('one\n')
     } finally {
       await tree.cleanup()
+    }
+    const again = await checkout(options)
+    await again.cleanup()
+    const calls = (await Bun.file(log()).text()).trim().split('\n')
+    expect(calls).toHaveLength(2)
+    for (const call of calls) {
+      expect(call).toContain('git@example.test')
+      expect(call).toContain("git-upload-pack 'games/a.git'")
     }
     const leftovers = await Array.fromAsync(
       new Bun.Glob('holtkeeper-key-*').scan({ cwd: root, onlyFiles: false }),
     )
     expect(leftovers).toEqual([])
-  })
-
-  test('refuses to overwrite a branch that moved since the fetch', async () => {
-    const tree = await checkout({
-      cloneUrl: 'https://example.test/games/a.git',
-      ssh,
-      author: { name: 'Bot', email: 'bot@example.test' },
-      cacheDir: join(root, 'cache'),
-      workDir: root,
-      runner,
-    })
-    try {
-      await git(
-        served,
-        'update-ref',
-        'refs/heads/holtkeeper/update',
-        (await git(served, 'rev-parse', 'main')).stdout.trim(),
-      )
-      await Bun.write(join(tree.dir, 'c.txt'), 'c\n')
-      await tree.commit({ message: 'chore: c' })
-      const error = await tree.push({ branch: 'holtkeeper/update' }).then(
-        () => undefined,
-        (reason: unknown) => reason,
-      )
-      expect(error).toBeInstanceOf(Error)
-      expect(String(error)).toContain('stale info')
-    } finally {
-      await tree.cleanup()
-    }
   })
 })

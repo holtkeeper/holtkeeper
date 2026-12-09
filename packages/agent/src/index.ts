@@ -1,7 +1,6 @@
 export * from './ai-sdk.ts'
 export * from './catalog.ts'
 export * from './claude.ts'
-export { commandAllowed } from './commands.ts'
 export * from './errors.ts'
 export * from './factory.ts'
 export * from './fallback.ts'

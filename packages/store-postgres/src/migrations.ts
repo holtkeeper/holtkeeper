@@ -862,6 +862,196 @@ export const migrations: readonly Migration[] = [
       WHERE j.id = u.job_id AND j.analyzer = 'review' AND u.phase IS NULL;
     `,
   },
+  {
+    version: 36,
+    sql: `
+      DROP TABLE agent_tasks;
+      DROP TABLE agent_task_groups;
+      DELETE FROM jobs WHERE analyzer IN ('write-task', 'propagate');
+      DELETE FROM analyses WHERE kind IN ('write-task', 'propagate');
+    `,
+  },
+  {
+    version: 37,
+    sql: `
+      DELETE FROM jobs WHERE analyzer IN ('bundle', 'coverage', 'browserslist');
+      DELETE FROM analyses WHERE kind IN ('bundle', 'coverage', 'browserslist');
+      DELETE FROM settings
+        WHERE key IN ('analyzers.bundle', 'analyzers.coverage', 'analyzers.browserslist');
+    `,
+  },
+  {
+    version: 38,
+    sql: `
+      DELETE FROM jobs WHERE analyzer = 'renovate' OR trigger = 'vuln-index';
+      DELETE FROM analyses WHERE kind = 'renovate';
+      DELETE FROM settings WHERE key IN ('analyzers.renovate', 'audit.fix', 'audit.upgrade');
+      UPDATE settings SET value = value - 'fix' - 'upgrade'
+        WHERE key = 'analyzers.audit' AND NOT secret AND jsonb_typeof(value) = 'object'
+          AND (value ? 'fix' OR value ? 'upgrade');
+      CREATE TEMP TABLE retired_analyzer_config ON COMMIT DROP AS
+        SELECT type, id, COALESCE(
+          data->>'analyzer' IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate')
+          OR (jsonb_typeof(data->'analyzers') = 'array'
+            AND jsonb_array_length(data->'analyzers') > 0
+            AND NOT EXISTS (
+              SELECT 1 FROM jsonb_array_elements_text(data->'analyzers') AS kind
+              WHERE kind NOT IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate'))), false) AS dead
+        FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND (
+          data->>'analyzer' IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate')
+          OR (jsonb_typeof(data->'analyzers') = 'array'
+            AND data->'analyzers' ?| array['bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate'])
+          OR (jsonb_typeof(data->'options') = 'object'
+            AND data->'options' ?| array['bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate']));
+      DELETE FROM config_history WHERE (type, id) IN (SELECT type, id FROM retired_analyzer_config WHERE dead);
+      DELETE FROM config_documents WHERE (type, id) IN (SELECT type, id FROM retired_analyzer_config WHERE dead);
+      INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
+        SELECT type, id, version, data, updated_at, updated_by FROM config_documents
+        WHERE (type, id) IN (SELECT type, id FROM retired_analyzer_config WHERE NOT dead);
+      UPDATE config_documents SET
+        data = (CASE WHEN jsonb_typeof(data->'analyzers') = 'array'
+          THEN jsonb_set(data, '{analyzers}', COALESCE((
+            SELECT jsonb_agg(kind ORDER BY ord)
+            FROM jsonb_array_elements(data->'analyzers') WITH ORDINALITY AS item(kind, ord)
+            WHERE kind #>> '{}' NOT IN ('bundle', 'coverage', 'browserslist', 'write-task', 'propagate', 'renovate')), '[]'::jsonb))
+          ELSE data END)
+          #- '{options,bundle}' #- '{options,coverage}' #- '{options,browserslist}'
+          #- '{options,write-task}' #- '{options,propagate}' #- '{options,renovate}',
+        version = version + 1,
+        updated_at = now(),
+        updated_by = 'system'
+        WHERE (type, id) IN (SELECT type, id FROM retired_analyzer_config WHERE NOT dead);
+      UPDATE users SET grants = COALESCE((
+          SELECT jsonb_agg(jsonb_set(g, '{actions}', kept.a) ORDER BY ord)
+          FROM jsonb_array_elements(users.grants) WITH ORDINALITY AS item(g, ord),
+            LATERAL (SELECT COALESCE(jsonb_agg(x ORDER BY xo), '[]'::jsonb) AS a
+              FROM jsonb_array_elements(g->'actions') WITH ORDINALITY AS act(x, xo)
+              WHERE x <> '"tasks:run"'::jsonb) AS kept
+          WHERE jsonb_array_length(kept.a) > 0), '[]'::jsonb)
+        WHERE grants @> '[{"actions": ["tasks:run"]}]';
+      UPDATE kv SET value = jsonb_set(value, '{principal,grants}', COALESCE((
+          SELECT jsonb_agg(jsonb_set(g, '{actions}', kept.a) ORDER BY ord)
+          FROM jsonb_array_elements(kv.value->'principal'->'grants') WITH ORDINALITY AS item(g, ord),
+            LATERAL (SELECT COALESCE(jsonb_agg(x ORDER BY xo), '[]'::jsonb) AS a
+              FROM jsonb_array_elements(g->'actions') WITH ORDINALITY AS act(x, xo)
+              WHERE x <> '"tasks:run"'::jsonb) AS kept
+          WHERE jsonb_array_length(kept.a) > 0), '[]'::jsonb))
+        WHERE key LIKE 'mcp:token:%'
+          AND value->'principal'->'grants' @> '[{"actions": ["tasks:run"]}]';
+      UPDATE kv SET value = jsonb_set(value, '{scopes}', COALESCE((
+          SELECT jsonb_agg(sc ORDER BY so) FROM jsonb_array_elements(kv.value->'scopes') WITH ORDINALITY AS scope(sc, so)
+          WHERE sc <> '"tasks"'::jsonb), '[]'::jsonb))
+        WHERE key LIKE 'mcp:token:%' AND value->'scopes' @> '["tasks"]';
+      UPDATE kv SET value = (
+          SELECT jsonb_agg(CASE WHEN t->'scopes' @> '["tasks"]'
+            THEN jsonb_set(t, '{scopes}', COALESCE((
+          SELECT jsonb_agg(sc ORDER BY so) FROM jsonb_array_elements(t->'scopes') WITH ORDINALITY AS scope(sc, so)
+          WHERE sc <> '"tasks"'::jsonb), '[]'::jsonb))
+            ELSE t END ORDER BY tord)
+          FROM jsonb_array_elements(kv.value) WITH ORDINALITY AS token(t, tord))
+        WHERE key LIKE 'mcp:tokens:%' AND jsonb_typeof(value) = 'array'
+          AND value @> '[{"scopes": ["tasks"]}]';
+    `,
+  },
+  {
+    version: 39,
+    sql: `
+      DROP TABLE ci_jobs;
+      DELETE FROM jobs WHERE analyzer IN ('testids', 'assets', 'ci-jobs');
+      DELETE FROM analyses WHERE kind IN ('testids', 'assets', 'ci-jobs');
+      DELETE FROM settings WHERE key IN (
+        'analyzers.testids', 'analyzers.assets', 'analyzers.ci-jobs', 'assets.policy', 'releases.notify');
+      UPDATE settings SET value = CASE jsonb_typeof(value #> '{includeChecks}')
+          WHEN 'array' THEN jsonb_set(value, '{includeChecks}', COALESCE((
+            SELECT jsonb_agg(c ORDER BY co) FROM jsonb_array_elements(value #> '{includeChecks}') WITH ORDINALITY AS chk(c, co)
+            WHERE c <> '"testids"'::jsonb), '[]'::jsonb))
+          WHEN 'string' THEN jsonb_set(value, '{includeChecks}', to_jsonb(btrim(replace(',' || replace(value #>> '{includeChecks}', ' ', '') || ',', ',testids,', ','), ',')))
+          ELSE value END
+        WHERE key = 'analyzers.review' AND NOT secret
+          AND jsonb_typeof(value->'includeChecks') IN ('array', 'string');
+      UPDATE jobs SET options = CASE jsonb_typeof(options #> '{includeChecks}')
+          WHEN 'array' THEN jsonb_set(options, '{includeChecks}', COALESCE((
+            SELECT jsonb_agg(c ORDER BY co) FROM jsonb_array_elements(options #> '{includeChecks}') WITH ORDINALITY AS chk(c, co)
+            WHERE c <> '"testids"'::jsonb), '[]'::jsonb))
+          WHEN 'string' THEN jsonb_set(options, '{includeChecks}', to_jsonb(btrim(replace(',' || replace(options #>> '{includeChecks}', ' ', '') || ',', ',testids,', ','), ',')))
+          ELSE options END
+        WHERE analyzer = 'review' AND jsonb_typeof(options->'includeChecks') IN ('array', 'string');
+      UPDATE settings SET value = value - 'acceptance' - 'changelogFile' - 'mergeRequest' - 'gates'
+        WHERE key = 'releases' AND NOT secret AND jsonb_typeof(value) = 'object';
+      UPDATE settings SET value = jsonb_set(value, '{deploy,environments}', COALESCE((
+          SELECT jsonb_agg(CASE WHEN jsonb_typeof(e) = 'object' THEN e - 'after' - 'confirm' ELSE e END ORDER BY eo)
+          FROM jsonb_array_elements(settings.value #> '{deploy,environments}') WITH ORDINALITY AS env(e, eo)), '[]'::jsonb))
+        WHERE key = 'releases' AND NOT secret
+          AND jsonb_typeof(value #> '{deploy,environments}') = 'array';
+      UPDATE settings SET value = (
+          SELECT jsonb_agg(CASE WHEN jsonb_typeof(p->'actions') = 'array'
+            THEN jsonb_set(p, '{actions}', COALESCE((
+              SELECT jsonb_agg(a ORDER BY ao) FROM jsonb_array_elements(p->'actions') WITH ORDINALITY AS act(a, ao)
+              WHERE a->>'type' IS DISTINCT FROM 'merge'), '[]'::jsonb))
+            ELSE p END ORDER BY po)
+          FROM jsonb_array_elements(settings.value) WITH ORDINALITY AS pol(p, po))
+        WHERE key = 'mergeRequests.policies' AND NOT secret AND jsonb_typeof(value) = 'array'
+          AND value @> '[{"actions": [{"type": "merge"}]}]';
+      DELETE FROM kv WHERE key LIKE 'release:acceptance:%' OR key LIKE 'release:edits:%'
+        OR key LIKE 'release:history:%' OR key LIKE 'release:dismissal:%'
+        OR key LIKE 'release:confirm:%' OR key LIKE 'chat:live-deploys:%';
+      UPDATE kv SET value = jsonb_set(value, '{principal,grants}', COALESCE((
+          SELECT jsonb_agg(jsonb_set(g, '{actions}', kept.a) ORDER BY ord)
+          FROM jsonb_array_elements(kv.value->'principal'->'grants') WITH ORDINALITY AS item(g, ord),
+            LATERAL (SELECT COALESCE(jsonb_agg(x ORDER BY xo), '[]'::jsonb) AS a
+              FROM jsonb_array_elements(g->'actions') WITH ORDINALITY AS act(x, xo)
+              WHERE x <> '"releases:run"'::jsonb) AS kept
+          WHERE jsonb_array_length(kept.a) > 0), '[]'::jsonb))
+        WHERE key LIKE 'mcp:token:%' AND jsonb_typeof(value->'principal'->'grants') = 'array'
+          AND value->'principal'->'grants' @> '[{"actions": ["releases:run"]}]';
+      UPDATE kv SET value = (value - 'scopes') #- '{toolsets,assets}'
+        WHERE key LIKE 'mcp:token:%' AND jsonb_typeof(value) = 'object'
+          AND (value ? 'scopes' OR value #> '{toolsets,assets}' IS NOT NULL);
+      UPDATE kv SET value = (
+          SELECT jsonb_agg(CASE WHEN jsonb_typeof(t) = 'object' THEN (t - 'scopes') #- '{toolsets,assets}' ELSE t END ORDER BY tord)
+          FROM jsonb_array_elements(kv.value) WITH ORDINALITY AS token(t, tord))
+        WHERE key LIKE 'mcp:tokens:%' AND jsonb_typeof(value) = 'array' AND jsonb_array_length(value) > 0;
+      CREATE TEMP TABLE retired_stage5_config ON COMMIT DROP AS
+        SELECT type, id, COALESCE(
+          data->>'analyzer' IN ('testids', 'assets', 'ci-jobs')
+          OR (jsonb_typeof(data->'analyzers') = 'array'
+            AND jsonb_array_length(data->'analyzers') > 0
+            AND NOT EXISTS (
+              SELECT 1 FROM jsonb_array_elements_text(data->'analyzers') AS kind
+              WHERE kind NOT IN ('testids', 'assets', 'ci-jobs'))), false) AS dead
+        FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND (
+          data->>'analyzer' IN ('testids', 'assets', 'ci-jobs')
+          OR (jsonb_typeof(data->'analyzers') = 'array' AND data->'analyzers' ?| array['testids', 'assets', 'ci-jobs'])
+          OR (jsonb_typeof(data->'options') = 'object' AND data->'options' ?| array['testids', 'assets', 'ci-jobs'])
+          OR position('testids' in COALESCE(data #>> '{options,review,includeChecks}', '')) > 0);
+      DELETE FROM config_history WHERE (type, id) IN (SELECT type, id FROM retired_stage5_config WHERE dead);
+      DELETE FROM config_documents WHERE (type, id) IN (SELECT type, id FROM retired_stage5_config WHERE dead);
+      INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
+        SELECT type, id, version, data, updated_at, updated_by FROM config_documents
+        WHERE (type, id) IN (SELECT type, id FROM retired_stage5_config WHERE NOT dead);
+      UPDATE config_documents SET
+        data = (CASE WHEN jsonb_typeof(data->'analyzers') = 'array'
+          THEN jsonb_set(data, '{analyzers}', COALESCE((
+            SELECT jsonb_agg(kind ORDER BY ord)
+            FROM jsonb_array_elements(data->'analyzers') WITH ORDINALITY AS item(kind, ord)
+            WHERE kind #>> '{}' NOT IN ('testids', 'assets', 'ci-jobs')), '[]'::jsonb))
+          ELSE data END)
+          #- '{options,testids}' #- '{options,assets}' #- '{options,ci-jobs}',
+        version = version + 1,
+        updated_at = now(),
+        updated_by = 'system'
+        WHERE (type, id) IN (SELECT type, id FROM retired_stage5_config WHERE NOT dead);
+      UPDATE config_documents SET data = CASE jsonb_typeof(data #> '{options,review,includeChecks}')
+          WHEN 'array' THEN jsonb_set(data, '{options,review,includeChecks}', COALESCE((
+            SELECT jsonb_agg(c ORDER BY co) FROM jsonb_array_elements(data #> '{options,review,includeChecks}') WITH ORDINALITY AS chk(c, co)
+            WHERE c <> '"testids"'::jsonb), '[]'::jsonb))
+          WHEN 'string' THEN jsonb_set(data, '{options,review,includeChecks}', to_jsonb(btrim(replace(',' || replace(data #>> '{options,review,includeChecks}', ' ', '') || ',', ',testids,', ','), ',')))
+          ELSE data END
+        WHERE (type, id) IN (SELECT type, id FROM retired_stage5_config WHERE NOT dead);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

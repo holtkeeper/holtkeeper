@@ -93,8 +93,6 @@ describe('caps and tools', () => {
   })
 
   test('names who gets a tool', () => {
-    expect(toolUsers(['review', 'write-task', 'mcp', 'lint'])).toBe(
-      'Reviews, Agent tasks, MCP clients, lint',
-    )
+    expect(toolUsers(['review', 'chat', 'mcp', 'lint'])).toBe('Reviews, Chat, MCP clients, lint')
   })
 })

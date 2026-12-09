@@ -71,9 +71,6 @@ const ingestAudit = async (path: string, findings: Finding[]) => {
     findings,
     ignored: [],
     expired: [],
-    fixes: [],
-    resolved: [],
-    changedFiles: [],
   }
   const repo = { forge: 'work', path }
   await add(

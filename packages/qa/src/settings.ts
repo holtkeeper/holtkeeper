@@ -89,7 +89,7 @@ const help = `Releases › QA lists the tasks whose changes landed recently, rea
 - **Branches**: by default the branches of the release flow when releases are on (\`releases\` › flow: the source branch, then the target branch; the target alone in trunk mode), else the default branch. List branches here when a team works on others, the branch work lands on first.
 - **Placeholder keys**: changes are grouped by the ticket keys in commit messages, merge request titles and branch names. Keys matching one of \`catchAllKeys\` (whole key, case-sensitive) are ignored, so a key used for years as "no task" does not become one huge task. The default \`${DEFAULT_CATCH_ALL_KEY}\` covers \`ABC-0\`, \`ABC-000\`; a team value replaces the default, so keep it in the list.
 - Changes without any other key are left out of the list for now.
-- **Language**: AI test notes are written in \`language\`; by default in the review language (\`analyzers.review\` › \`language\`), else English. Test attribute values and established technical terms stay as they are.`
+- **Language**: AI test notes are written in \`language\`; by default in the review language (\`analyzers.review\` › \`language\`), else English. Established technical terms stay as they are.`
 
 /** The `qa` setting for the settings registry. */
 export const qaSettingsDefinition = {

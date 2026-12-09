@@ -9,7 +9,6 @@ import {
 } from '@anthropic-ai/claude-agent-sdk'
 import { resolveSecret, type Secret } from '@holtkeeper/forge'
 
-import { commandAllowed } from './commands.ts'
 import { BudgetExceededError, budgetExceededFrom } from './errors.ts'
 import { toMcpServer, mcpToolName, toolsetGuidance } from './mcp.ts'
 import { parseAgentOutput, validateAgentOutput } from './output.ts'
@@ -79,8 +78,6 @@ export interface ClaudeAgentDependencies {
 export const CAPABILITY_TOOLS: Readonly<Record<AgentCapability, readonly string[]>> = {
   read: ['Read', 'Glob'],
   search: ['Grep'],
-  run: ['Bash'],
-  edit: ['Edit', 'Write'],
 }
 
 const DEFAULT_CAPABILITIES: readonly AgentCapability[] = ['read', 'search']
@@ -136,29 +133,18 @@ export function modelFor(
 
 /**
  * Allows only the granted tools (and tools of the given MCP server prefixes), only on paths
- * inside `dir`, and with `commands` only those Bash commands.
+ * inside `dir`.
  */
 function permissionGate(
   dir: string,
   tools: readonly string[],
   prefixes: readonly string[] = [],
-  commands?: readonly string[],
   external?: ExternalFiles,
 ): CanUseTool {
   const allowed = new Set(tools)
   return async (toolName, input) => {
     if (!allowed.has(toolName) && !prefixes.some((prefix) => toolName.startsWith(prefix)))
       return { behavior: 'deny', message: `${toolName} is not available for this task` }
-    const command = input['command']
-    if (
-      toolName === 'Bash' &&
-      commands &&
-      (typeof command !== 'string' || !commandAllowed(command, commands))
-    )
-      return {
-        behavior: 'deny',
-        message: `Only these commands may run, with plain arguments: ${commands.join(', ')}`,
-      }
     if (external && FILE_TOOLS.has(toolName)) {
       const base = typeof input['path'] === 'string' ? input['path'] : ''
       const hint = (FILE_TOOL_PATHS[toolName] ?? [])
@@ -214,7 +200,7 @@ export function systemPromptFor(
       extraTools.length
         ? 'Prefer the mcp__ tools over reading whole files: outline a file or search before reading, then read only the line ranges you need. Their results are already trimmed; narrow the query instead of asking for more.'
         : '',
-      tools.includes('Edit') ? '' : 'Do not modify files.',
+      'Do not modify files.',
     ]
       .filter(Boolean)
       .join('\n'),
@@ -311,13 +297,7 @@ export function claudeOptionsFor(
     effort: task.effort ?? TIERS[tier].effort,
     tools,
     allowedTools: [...mcpTools],
-    canUseTool: permissionGate(
-      dir,
-      [...tools, ...mcpTools],
-      prefixes,
-      task.commands,
-      task.externalFiles,
-    ),
+    canUseTool: permissionGate(dir, [...tools, ...mcpTools], prefixes, task.externalFiles),
     permissionMode: 'default',
     systemPrompt: {
       type: 'preset',
@@ -330,15 +310,12 @@ export function claudeOptionsFor(
     mcpServers: { ...external, ...(mounted ? { [mounted.name]: mounted.server } : {}) },
     strictMcpConfig: true,
     persistSession: false,
-    env: { ...task.env, ...claudeEnv(options) },
+    env: claudeEnv(options),
     abortController,
     ...(maxTurns !== undefined ? { maxTurns } : {}),
     ...(task.maxCostUsd !== undefined ? { maxBudgetUsd: task.maxCostUsd } : {}),
     ...(options.pathToClaudeCodeExecutable
       ? { pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable }
-      : {}),
-    ...(capabilities.includes('run')
-      ? { sandbox: { enabled: true, allowUnsandboxedCommands: false } }
       : {}),
   }
 }
@@ -540,7 +517,7 @@ export function createClaudeAgent(
  * An `Agent` backed by Claude Code through the Claude Agent SDK. It works only inside
  * `task.dir`, gets only the tools its capabilities map to (`CAPABILITY_TOOLS`) plus the task's
  * toolsets and MCP servers, runs without host settings or MCP servers, runs `task.tier`'s model
- * (then `modelMap`) at the tier's effort, and sandboxes shell commands when `run` is granted. The
+ * (then `modelMap`) at the tier's effort. The
  * secret is resolved per task and passed to the Claude Code process only, as the variables of
  * `options.connection` (see `claudeEnv`); its subprocesses do not inherit it.
  */

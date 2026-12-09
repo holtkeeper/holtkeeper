@@ -58,7 +58,6 @@ export const MERGE_REQUEST_EVENTS = [
 /** What each built-in action does, for its block header. */
 export const ACTION_HINTS: Record<string, string> = {
   approve: 'Approve the merge request.',
-  merge: 'Merge now, or when the pipeline succeeds.',
   label: 'Add or remove labels.',
   comment: 'Post a comment; supports placeholders such as {author}.',
   assignReviewers: 'Request reviews from these users.',

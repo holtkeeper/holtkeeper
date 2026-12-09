@@ -120,11 +120,11 @@ The key is sealed when you save it and never sent back to the browser. To change
 
 There is no model setting. Holtkeeper asks for a **tier** and runs the newest model of that tier the provider lists:
 
-| Tier   | Model                | Effort | Used for                                                |
-| ------ | -------------------- | ------ | ------------------------------------------------------- |
-| `fast` | newest Claude Haiku  | low    | summaries, release notes, classification, one-shots     |
-| `main` | newest Claude Sonnet | medium | reviews, thread replies, chat, agent tasks; the default |
-| `deep` | newest Claude Opus   | high   | reviews whose depth setting asks for deep               |
+| Tier   | Model                | Effort | Used for                                            |
+| ------ | -------------------- | ------ | --------------------------------------------------- |
+| `fast` | newest Claude Haiku  | low    | summaries, release notes, classification, one-shots |
+| `main` | newest Claude Sonnet | medium | reviews, thread replies, chat; the default          |
+| `deep` | newest Claude Opus   | high   | reviews whose depth setting asks for deep           |
 
 <Ui>Models</Ui> on a card lists what the provider offers. When it lists no model of a tier's family,
 that tier runs on the nearest tier that has one; when the listing fails, tiers fall back to fixed
@@ -155,8 +155,7 @@ The **Budgets** block (needs `ai:read`) shows the broadest budget you may read: 
     <Meter value={42} label={'$63.40 of $150 · warn at 80%'} />
     <Facts
       items={[
-        ['Reviews', '$31.20'],
-        ['Agent tasks', '$14.80'],
+        ['Reviews', '$46.00'],
         ['Chat', '$9.10'],
         ['Learnings', '$6.30'],
         ['Release notes', '$2.00'],
@@ -178,8 +177,7 @@ A budget entry scoped to teams or path patterns is a **cap**: a weekly limit for
 | ------------- | ------- | --- | ------ | -------------------- | ----------------------------- |
 | Gizmo         | Team    | $60 | $31.10 | <Meter value={52} /> | <Tag tone="ok">On track</Tag> |
 | `acme/kit/**` | Paths   | $10 | $9.80  | <Meter value={98} /> | <Tag tone="warn">Close</Tag>  |
-| Reviews       | Feature | —   | $31.20 | 49% of the budget    | —                             |
-| Agent tasks   | Feature | —   | $14.80 | 23% of the budget    | —                             |
+| Reviews       | Feature | —   | $46.00 | 73% of the budget    | —                             |
 
   </Scroll>
 </Screen>
@@ -192,7 +190,7 @@ Features have no caps of their own; their rows show spend and share only. A **Pr
 
 ## Agent tools
 
-**Advanced: agent tools** lists every tool agents can call, read only: its toolset, who gets it (Reviews, Chat, Agent tasks, MCP clients) and whether it writes. Tools cannot be switched off.
+**Advanced: agent tools** lists every tool agents can call, read only: its toolset, who gets it (Reviews, Chat, MCP clients) and whether it writes. Tools cannot be switched off.
 
 ## Who sees this section
 

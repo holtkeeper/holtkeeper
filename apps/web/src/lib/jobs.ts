@@ -63,7 +63,6 @@ const triggerLabels: Record<JobTrigger, string> = {
   poll: 'Poll',
   'new-repo': 'New repository',
   freshness: 'Freshness',
-  'vuln-index': 'Vulnerability index',
 }
 
 /** Every trigger, for the trigger filter. */
@@ -77,7 +76,6 @@ export const jobTriggers = [
   'poll',
   'new-repo',
   'freshness',
-  'vuln-index',
 ] as const satisfies readonly JobTrigger[]
 
 /** Whether `value` is a known trigger, for parsing search params. */
@@ -338,16 +336,6 @@ export const workerStateText = (worker: Pick<JobWorkerView, 'running'>): string 
 /** Cost of a run for the Cost column: `—` without recorded agent runs. */
 export const runCostText = (costUsd: number | undefined): string =>
   costUsd === undefined ? '—' : formatUsd(costUsd)
-
-/** What a run spent against its cap, e.g. `$0.42 of $2.00 cap`; the cost alone without one. */
-export const costCapText = (costUsd: number, capUsd?: number): string =>
-  capUsd === undefined ? formatUsd(costUsd) : `${formatUsd(costUsd)} of ${formatUsd(capUsd)} cap`
-
-/** Share of the cap spent in percent, 0 to 100; `undefined` without a positive cap. */
-export const costCapShare = (costUsd: number, capUsd?: number): number | undefined =>
-  capUsd === undefined || capUsd <= 0
-    ? undefined
-    : Math.min(100, Math.max(0, (costUsd / capUsd) * 100))
 
 /** Milliseconds from a run becoming due to its claim; `undefined` before it started. */
 export function claimDelay(job: Pick<JobSummary, 'runAfter' | 'startedAt'>): number | undefined {

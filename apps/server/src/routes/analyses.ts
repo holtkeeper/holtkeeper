@@ -8,7 +8,7 @@ import type {
   ApplyChangesResult,
 } from '@holtkeeper/api'
 import { artifactId } from '@holtkeeper/artifacts'
-import { openMergeRequest, planChanges, unifiedDiff } from '@holtkeeper/changes'
+import { planChanges, unifiedDiff } from '@holtkeeper/changes'
 import type { GitForge } from '@holtkeeper/forge'
 import type { AnalysisKind } from '@holtkeeper/report'
 import type { AnalysisRecord, Job } from '@holtkeeper/store'
@@ -36,7 +36,7 @@ import { peopleOf } from './avatars.ts'
 import { jobTarget } from './jobs.ts'
 
 /** The fields of a job a record page or sheet shows about the job that produced a record. */
-export const jobSummary = (job: Job): AnalysisJobSummary => ({
+const jobSummary = (job: Job): AnalysisJobSummary => ({
   id: job.id,
   status: job.status,
   trigger: job.trigger,
@@ -48,8 +48,6 @@ export const jobSummary = (job: Job): AnalysisJobSummary => ({
 
 const applySchema = z.object({
   ids: z.array(z.string().min(1)).min(1),
-  mode: z.enum(['patch', 'merge-request']),
-  title: z.string().min(1).optional(),
 })
 
 const ingestSchema = z.object({
@@ -76,13 +74,12 @@ const ingestSchema = z.object({
 })
 
 /**
- * Results of every analysis kind (changelog, bundle sizes, dependency graph, ...), rendered into
+ * Results of every analysis kind (changelog, licenses, dependency graph, ...), rendered into
  * universal reports. Routes know only the `AnalysisKind` contract; kinds come from `ServerDeps`.
  * `GET /analyses/:id` also names the job that produced the record when the caller may read it.
  */
 export function analysisRoutes(deps: ServerDeps) {
   const { store, config } = deps
-  const resolveArtifact = async (id: string) => (await deps.artifacts?.get(id))?.data
   const kinds = new Map(deps.analyses.map((kind) => [kind.kind, kind]))
   const app = new Hono<Env>()
 
@@ -182,11 +179,6 @@ export function analysisRoutes(deps: ServerDeps) {
     if (missing.length)
       throw new HTTPException(400, { message: `unknown changes: ${missing.join(', ')}` })
 
-    const title =
-      input.title ??
-      (selected.length === 1
-        ? (selected[0]?.title ?? 'Holtkeeper changes')
-        : `Holtkeeper: ${selected.length} suggested changes`)
     const byTarget = Map.groupBy(selected, (change) => {
       const target = change.target ?? record.repo
       return `${target.forge}:${target.path}`
@@ -207,9 +199,9 @@ export function analysisRoutes(deps: ServerDeps) {
       ),
     )
 
-    const result: ApplyChangesResult = { applied: [], conflicts: [] }
+    const applied: string[] = []
+    const conflicts: ApplyChangesResult['conflicts'] = []
     const patches: string[] = []
-    const mergeRequests: { id: number; url: string }[] = []
 
     for (const [key, branch, changes] of groups) {
       const separator = key.indexOf(':')
@@ -217,79 +209,42 @@ export function analysisRoutes(deps: ServerDeps) {
       const repo = key.slice(separator + 1)
       const forge = forgeFor(forgeId)
 
-      if (input.mode === 'patch') {
-        const base = branch ?? (await forge.getRepository(repo)).defaultBranch
-        const before = new Map<string, string | undefined>()
-        const plan = await planChanges(
-          changes,
-          {
-            read: async (file) => {
-              const content = await forge.readFile(repo, file, base)
-              before.set(file, content)
-              return content
-            },
-            ...(forge.readFileBytes
-              ? {
-                  readBytes: async (file: string) => {
-                    const bytes = await forge.readFileBytes?.(repo, file, base)
-                    before.set(file, bytes && '')
-                    return bytes
-                  },
-                }
-              : {}),
-          },
-          { resolveArtifact },
-        )
-        result.applied.push(...plan.applied)
-        result.conflicts.push(...plan.conflicts)
-        if (plan.files.length) {
-          const header = groups.length > 1 ? `# ${key}${branch ? ` (${branch})` : ''}\n` : ''
-          patches.push(
-            header +
-              unifiedDiff(
-                plan.files.map(({ file, content, bytes }) => ({
-                  file,
-                  before: before.get(file),
-                  after: content,
-                  ...(bytes ? { bytes } : {}),
-                })),
-              ),
-          )
-        }
-        continue
-      }
-
-      const outcome = await openMergeRequest({
-        forge,
-        repo,
-        changes,
-        title,
-        resolveArtifact,
-        ...(branch ? { base: branch } : {}),
+      const base = branch ?? (await forge.getRepository(repo)).defaultBranch
+      const before = new Map<string, string | undefined>()
+      const plan = await planChanges(changes, {
+        read: async (file) => {
+          const content = await forge.readFile(repo, file, base)
+          before.set(file, content)
+          return content
+        },
       })
-      result.applied.push(...outcome.plan.applied)
-      result.conflicts.push(...outcome.plan.conflicts)
-      if (outcome.mergeRequest) {
-        mergeRequests.push({ id: outcome.mergeRequest.id, url: outcome.mergeRequest.webUrl })
+      applied.push(...plan.applied)
+      conflicts.push(...plan.conflicts)
+      if (plan.files.length) {
+        const header = groups.length > 1 ? `# ${key}${branch ? ` (${branch})` : ''}\n` : ''
+        patches.push(
+          header +
+            unifiedDiff(
+              plan.files.map(({ file, content }) => ({
+                file,
+                before: before.get(file),
+                after: content,
+              })),
+            ),
+        )
       }
     }
 
     c.set('audit', {
-      action: input.mode === 'patch' ? 'analysis.patch' : 'analysis.merge_request',
+      action: 'analysis.patch',
       target: {
         type: 'analysis',
         id: record.id,
         repo: `${record.repo.forge}:${record.repo.path}`,
       },
-      details: {
-        changes: result.applied,
-        ...(mergeRequests.length && { mergeRequests: mergeRequests.map((mr) => mr.url) }),
-      },
+      details: { changes: applied },
     })
-    if (input.mode === 'patch') result.patch = patches.join('\n')
-    if (mergeRequests[0]) result.mergeRequest = mergeRequests[0]
-    if (mergeRequests.length > 1) result.mergeRequests = mergeRequests
-    return c.json<ApplyChangesResult>(result)
+    return c.json<ApplyChangesResult>({ applied, conflicts, patch: patches.join('\n') })
   })
 
   app.post('/analyses', async (c) => {

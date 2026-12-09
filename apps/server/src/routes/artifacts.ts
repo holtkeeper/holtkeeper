@@ -14,8 +14,7 @@ const zipSchema = z.object({
   name: z.string().min(1).max(200).optional(),
 }) satisfies z.ZodType<ArtifactZipInput>
 
-export const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error)
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** `attachment` disposition with an ASCII fallback and the UTF-8 name. */
 function attachment(filename: string): string {
@@ -25,7 +24,7 @@ function attachment(filename: string): string {
 }
 
 /** Headers of every download: never rendered by the browser on our origin. */
-export const downloadHeaders = (contentType: string, filename: string) => ({
+const downloadHeaders = (contentType: string, filename: string) => ({
   'content-type': contentType,
   'content-disposition': attachment(filename),
   'x-content-type-options': 'nosniff',

@@ -5,7 +5,6 @@ import { postgresExternalAccounts } from './accounts.ts'
 import { postgresAiUsage } from './ai-usage.ts'
 import { postgresAudit } from './audit.ts'
 import { postgresChat } from './chat.ts'
-import { postgresCiJobs } from './ci-jobs.ts'
 import { postgresConfig, postgresKv } from './config.ts'
 import { postgresDatabase } from './database.ts'
 import { postgresJobs } from './jobs.ts'
@@ -31,7 +30,6 @@ import {
 import { postgresRules } from './rules.ts'
 import { postgresSlackMessages } from './slack.ts'
 import { type Db, tables } from './tables.ts'
-import { postgresTasks } from './tasks.ts'
 
 /** TLS for the connection: an SSL mode, `true` for `require`, or Bun's TLS options (CA, certs). */
 export type PostgresSsl =
@@ -113,9 +111,7 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     jobs: postgresJobs(db),
     rules: postgresRules(db, schema),
     learnings: postgresLearnings(db),
-    tasks: postgresTasks(db),
     aiUsage: postgresAiUsage(db),
-    ciJobs: postgresCiJobs(db),
     chat: postgresChat(db),
     config: postgresConfig(db, schema),
     kv: postgresKv(db),

@@ -21,7 +21,7 @@ const content = (extra: Partial<SecurityAlertContent> = {}): SecurityAlertConten
   reason: 'Runs attacker code & reads secrets.',
   repos: [
     { label: 'g/app', url: 'https://git.test/g/app', versions: ['1.2.0'] },
-    { label: 'g/shop', versions: ['1.1.0', '1.2.0'], fixing: true },
+    { label: 'g/shop', versions: ['1.1.0', '1.2.0'] },
   ],
   moreUrl: 'https://holtkeeper.test/supply/security',
   ...extra,
@@ -44,7 +44,7 @@ describe('securityAlertMessage', () => {
     expect(blocks).toContain('Runs attacker code &amp; reads secrets.')
     expect(blocks).toContain('Affected repositories (2)')
     expect(blocks).toContain('• <https://git.test/g/app|g/app> — `1.2.0`')
-    expect(blocks).toContain('• g/shop — `1.1.0`, `1.2.0` _(upgrade in progress)_')
+    expect(blocks).toContain('• g/shop — `1.1.0`, `1.2.0`')
     expect(blocks).toContain('<https://holtkeeper.test/supply/security|All findings>')
   })
 

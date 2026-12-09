@@ -128,7 +128,7 @@ const quality = {
   type: 'object',
   properties: {
     examples: { default: 3, type: 'integer', minimum: 0 },
-    coverage: { default: 'run', type: 'string', enum: ['run', 'skip'] },
+    widgets: { default: 'run', type: 'string', enum: ['run', 'skip'] },
   },
 }
 

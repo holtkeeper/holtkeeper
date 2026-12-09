@@ -44,7 +44,7 @@ const findingSchema = z.object({
   category: z.enum(categories),
   title: z.string(),
   body: z.string(),
-  /** `agent` or the quality check that found it, e.g. `gitleaks`, `testids`. */
+  /** `agent` or the quality check that found it, e.g. `gitleaks`. */
   source: z.string(),
   suggestion: suggestionSchema.optional(),
   /** Code the agent read to back the finding; only paths that exist in the checkout are kept. */

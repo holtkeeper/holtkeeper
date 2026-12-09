@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Holtkeeper reads its environment in two places. The `holtkeeper serve` command reads the process flags (role, concurrency, pools) itself. Everything else is read by the config file, so the variables below exist because the starting configs in the repository — `deploy/holtkeeper.config.ts` and the chart's `files/holtkeeper.config.ts` — read them. A config of your own may read other names.
+Holtkeeper reads its environment in two places. The `holtkeeper serve` command reads the process flags (role, concurrency, claim delay) itself. Everything else is read by the config file, so the variables below exist because the starting configs in the repository — `deploy/holtkeeper.config.ts` and the chart's `files/holtkeeper.config.ts` — read them. A config of your own may read other names.
 
 Secret values belong in an env file or a Kubernetes Secret (`existingSecret`), never in values files or the config. Generate secrets with `openssl rand -hex 32`.
 
@@ -67,7 +67,6 @@ Read by `holtkeeper serve`; each matches a command-line flag, and the flag wins.
 | `HOLTKEEPER_ROLE`          | `--role`          | `all`              | `web`, `worker`, `scheduler` or `all`; combine with commas (`web,scheduler`). |
 | `HOLTKEEPER_CONCURRENCY`   | `--concurrency`   | `jobs.concurrency` | Jobs this worker runs at once.                                                |
 | `HOLTKEEPER_CLAIM_DELAY`   | `--claim-delay`   | —                  | Take only jobs queued at least this long, e.g. `15s`.                         |
-| `HOLTKEEPER_WORKER_POOL`   | `--pool`          | `default`          | Worker pools served, comma-separated, e.g. `write` or `default,write`.        |
 | `HOLTKEEPER_MAX_JOBS`      | `--max-jobs`      | —                  | Exit 0 after this many jobs, for a fresh container or pod per job.            |
 | `HOLTKEEPER_DRAIN_TIMEOUT` | `--drain-timeout` | `30s`              | How long running jobs may finish on `SIGTERM` before they are requeued.       |
 

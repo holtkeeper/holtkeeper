@@ -22,7 +22,6 @@ import { DEFAULT_DEEP_FROM_MINUTES, DEFAULT_REVIEW_DEPTH, reviewDepths } from '.
 import { GO_GUIDELINES_TAG, type GoGuidelineSet } from './go-guidelines/schema.ts'
 import { bundledGoGuidelines } from './go-guidelines/snapshot.ts'
 import { readCheckoutRules } from './guidelines.ts'
-import type { MediaReviewer } from './media.ts'
 import { type ReviewMessages, englishReviewMessages, reviewMessageCatalog } from './messages.ts'
 import { withPhase } from './phase.ts'
 import {
@@ -70,7 +69,7 @@ export const reviewOptionsSchema = z.object({
   mode: z.enum(['auto', 'full', 'incremental']).default('auto'),
   maxComments: z.coerce.number().int().min(0).default(15),
   minSeverity: z.enum(severities).default('minor'),
-  includeChecks: z.union([flag, list(z.enum(reviewCheckNames))]).default(['testids']),
+  includeChecks: z.union([flag, list(z.enum(reviewCheckNames))]).default([]),
   approve: z.enum(['never', 'when-clean']).default('never'),
   resolveSummary: z.enum(['when-clean', 'always', 'never']).default('when-clean'),
   depth: z
@@ -116,9 +115,7 @@ export const reviewOptionsSchema = z.object({
       'How comments show the rules they cite: link (the citation links to the rule, its title as tooltip), details (also the rule text in a collapsed block) or off (not shown).',
     ),
   replies: flag.default(false),
-  media: flag.default(true),
   releaseBranches: list(z.string().regex(/^[^:]+:[^:]+$/)).default([...DEFAULT_RELEASE_BRANCHES]),
-  reviewOwn: flag.default(false),
   force: flag.default(false),
   progressNote: z
     .enum(['first', 'always', 'never'])
@@ -225,7 +222,6 @@ export interface ReviewAnalyzerDeps {
    * names; without it, or without a tracker for the repository, reviews get no ticket context.
    */
   issueTrackerFor?: (repo: RepoRef) => Promise<IssueTracker | undefined>
-  mediaReviewer?: MediaReviewer
   /**
    * The modern Go guidelines, for an optional pinned tag (falling back to another set when that
    * tag is not available). Default: the bundled snapshot.
@@ -401,7 +397,7 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
       {
         flag: 'checks',
         option: 'includeChecks',
-        description: 'true or a list: secrets,testids',
+        description: 'true or a list: secrets',
       },
       { flag: 'approve', option: 'approve', description: 'never or when-clean (default never)' },
       {
@@ -420,14 +416,9 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
       const skip =
         options.replies || options.force
           ? undefined
-          : skipReason(
-              mr,
-              {
-                releaseBranches: options.releaseBranches ?? DEFAULT_RELEASE_BRANCHES,
-                reviewOwn: options.reviewOwn ?? false,
-              },
-              botUsername,
-            )
+          : skipReason(mr, {
+              releaseBranches: options.releaseBranches ?? DEFAULT_RELEASE_BRANCHES,
+            })
       if (skip) {
         context.log?.(`not reviewing: ${skip}`)
         return { data: skippedReview(mr, skip), ref: reviewRef(mr.id) }
@@ -590,7 +581,6 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
           }),
           ...(!tests && { tests: false as const }),
           ...(botUsername ? { botUsername } : {}),
-          ...(deps.mediaReviewer ? { mediaReviewer: deps.mediaReviewer } : {}),
           goGuidelines: deps.goGuidelines ?? (() => bundledGoGuidelines()),
           ...(deps.steps ? { steps: deps.steps } : {}),
           ...(context.log ? { log: context.log } : {}),

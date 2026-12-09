@@ -4,9 +4,7 @@ import { join } from 'node:path'
 
 import { sqliteStore } from '@holtkeeper/store-sqlite'
 import { runAudit } from '@holtkeeper/vuln'
-import { goFixer } from '@holtkeeper/vuln-go'
-import { jsFixer } from '@holtkeeper/vuln-js'
-import { osvFixer, osvScanner } from '@holtkeeper/vuln-osv'
+import { osvScanner } from '@holtkeeper/vuln-osv'
 
 const fixtures = join(import.meta.dir, '../../fixtures')
 const store = sqliteStore({ path: join(import.meta.dir, 'holtkeeper.db') })
@@ -30,9 +28,9 @@ for (const team of ['games', 'tools'])
 
 /** Real audits of the fixtures, stored as `audit` records of made-up repositories over the past days. */
 const repos = [
-  { path: 'games/app-x', layout: { web: 'npm', server: 'go' }, fix: false },
-  { path: 'games/adventure', layout: { '.': 'npm' }, fix: true },
-  { path: 'tools/deployer', layout: { '.': 'go' }, fix: false },
+  { path: 'games/app-x', layout: { web: 'npm', server: 'go' } },
+  { path: 'games/adventure', layout: { '.': 'npm' } },
+  { path: 'tools/deployer', layout: { '.': 'go' } },
 ]
 
 for (const [index, repo] of repos.entries()) {
@@ -41,12 +39,10 @@ for (const [index, repo] of repos.entries()) {
     await cp(join(fixtures, fixture), join(dir, target), { recursive: true })
   }
   for (const daysAgo of [6, 3, 0]) {
-    const fix = repo.fix && daysAgo === 0
     const startedAt = new Date(Date.now() - daysAgo * 86_400_000 - index * 3_600_000)
     const report = await runAudit({
       dir,
       scanner,
-      fixers: fix ? [osvFixer(), jsFixer(), goFixer()] : [],
       allowlist:
         repo.path === 'games/app-x'
           ? [
@@ -73,7 +69,7 @@ for (const [index, repo] of repos.entries()) {
       data: report,
     })
     console.log(
-      `${repo.path} -${daysAgo}d: ${report.findings.length} active, ${report.resolved.length} fixed`,
+      `${repo.path} -${daysAgo}d: ${report.findings.length} active, ${report.ignored.length} allowlisted`,
     )
   }
   await rm(dir, { recursive: true, force: true })

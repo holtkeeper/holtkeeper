@@ -1,5 +1,3 @@
-import { Link } from '@tanstack/react-router'
-
 import type { RuleRef } from '../../lib/automation-flow.ts'
 import { normalizePolicies } from '../../lib/policies.ts'
 import { FreshnessAnalyzers, FreshnessTeams, SweepLimitsNote } from './freshness.tsx'
@@ -34,7 +32,7 @@ export function ruleId(ref: RuleRef): string | undefined {
 
 /**
  * The form of one rule: a trigger, schedule or policy form, the freshness override of `team`
- * (every repository when absent), or a note on the release assistant.
+ * (every repository when absent).
  */
 export function RuleEditor({
   rule,
@@ -83,7 +81,7 @@ export function RuleEditor({
         />
       ) : null
     }
-    case 'freshness':
+    default:
       return (
         <div className="flex flex-col gap-4">
           <FreshnessTeams
@@ -97,14 +95,4 @@ export function RuleEditor({
         </div>
       )
   }
-  return (
-    <p className="text-[13px]">
-      Tags, pushes and merge requests of repositories with releases on move their release along:
-      release merge requests, tags and deploys. Its steps are set per repository on{' '}
-      <Link to="/releases" className="text-accent hover:underline">
-        Releases
-      </Link>
-      .
-    </p>
-  )
 }

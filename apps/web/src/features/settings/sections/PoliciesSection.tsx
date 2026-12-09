@@ -634,7 +634,7 @@ function RepoTestsPolicy({ bound }: { bound: Bound }) {
     <div className="flex flex-col gap-3">
       <Switch
         label="Repositories have tests"
-        description="Off: coverage is skipped and agents neither write nor ask for tests. A repository can turn tests back on in the Resolver."
+        description="Off: agents neither write nor ask for tests. A repository can turn tests back on in the Resolver."
         isSelected={expected}
         isDisabled={!bound.writable}
         onChange={(next) => write({ expected: next, reason })}
@@ -789,25 +789,14 @@ const cards = [
     page: { label: 'Security', to: '/supply/security' },
   },
   {
-    key: 'audit.fix',
-    title: 'Vulnerability fixes',
-    page: { label: 'Security', to: '/supply/security' },
-  },
-  {
     key: 'analyzers.stack',
     title: 'Stack conventions',
     page: { label: 'Stack', to: '/supply/stack' },
   },
-  { key: 'assets.policy', title: 'Asset policy', page: { label: 'Assets', to: '/quality/assets' } },
   { key: 'commits.conventions', title: 'Commit conventions' },
-  { key: TESTS, title: 'Tests', page: { label: 'Coverage', to: '/quality/coverage' } },
+  { key: TESTS, title: 'Tests' },
   { key: ANALYZERS_OFF, title: 'Analyzers off' },
   { key: MR_COMMENTS, title: 'Merge request reviews' },
-  {
-    key: 'analyzers.testids',
-    title: 'Test ids',
-    page: { label: 'Reviews', to: '/quality/reviews' },
-  },
   {
     key: LEARNING_DELAY,
     title: 'Learnings',
@@ -818,7 +807,6 @@ const cards = [
 const CARD_KEYS: Readonly<Record<string, readonly string[]>> = {
   [ALLOWLIST_RULES]: [ALLOWLIST_RULES, ALLOWLIST],
   [LEARNING_DELAY]: [LEARNING_DELAY, LEARNING_EXPIRY],
-  'audit.fix': ['audit.fix', 'audit.upgrade'],
 }
 
 function PoliciesBody({ data }: { data: SettingList }) {
@@ -1027,36 +1015,6 @@ function PoliciesBody({ data }: { data: SettingList }) {
               <MergeRequestCommentsPolicy key={resetKey} bound={bound} />
             </PolicyCard>
           )
-        if (card.key === 'audit.fix') {
-          const upgrade = definitionOf('audit.upgrade')
-          const upgradeBound = upgrade ? bind(upgrade) : undefined
-          return (
-            <PolicyCard key={card.key} {...common}>
-              <div className="flex flex-wrap items-end gap-6">
-                <Switch
-                  label="Open merge requests that fix vulnerabilities"
-                  isSelected={bound.value === true}
-                  isDisabled={!writable}
-                  onChange={bound.onChange}
-                />
-                {upgradeBound ? (
-                  <Select
-                    label="Largest upgrade"
-                    options={[
-                      { id: 'patch', label: 'Patch' },
-                      { id: 'minor', label: 'Minor' },
-                      { id: 'major', label: 'Major' },
-                    ]}
-                    value={typeof upgradeBound.value === 'string' ? upgradeBound.value : 'major'}
-                    isDisabled={!writable}
-                    onChange={upgradeBound.onChange}
-                    className="w-40"
-                  />
-                ) : null}
-              </div>
-            </PolicyCard>
-          )
-        }
         return (
           <PolicyCard key={card.key} {...common}>
             <SchemaPolicy bound={bound} resetKey={resetKey} />
@@ -1077,7 +1035,7 @@ function PoliciesBody({ data }: { data: SettingList }) {
  * Settings › Policies: the rules analyzers check against (license policy, security allowlist and
  * its rules, vulnerability fixes, stack conventions, asset policy, commit conventions, whether
  * repositories have tests (`repo.tests`), analyzers turned off (`repo.analyzers`), merge request
- * reviews (`mergeRequests.comments`), test ids) and how long learnings wait and live
+ * reviews (`mergeRequests.comments`)) and how long learnings wait and live
  * (`learnings.approvalDelayDays`, `learnings.expiryDays`, one card), for the organization or one
  * team. Edits gather into one draft over several keys, saved at once
  * through `POST /api/settings/draft`; their pages keep editing the same entries.

@@ -11,7 +11,6 @@ import { memoryStore } from '@holtkeeper/store/memory'
 import { HEAD, addedFile, fakeAgent, fakeForge } from '../test/fakes.ts'
 import { type OpenThread, findingMarker, openThreads } from './dedupe.ts'
 import { summaryMarker } from './format.ts'
-import type { MediaReviewer } from './media.ts'
 import {
   type ReviewOptions,
   type ReviewRun,
@@ -33,7 +32,6 @@ const options: ReviewOptions = {
   approve: 'never',
   ignore: [...DEFAULT_IGNORE],
   maxDiffLines: 3000,
-  media: true,
 }
 
 const priceLines = [
@@ -975,79 +973,6 @@ describe('reviewMergeRequest', () => {
     expect(compared).toEqual([['old', HEAD]])
   })
 
-  test('merges media findings and appends the images summary', async () => {
-    const svg = {
-      oldPath: 'logo.svg',
-      newPath: 'logo.svg',
-      status: 'added' as const,
-      diff: addedFile(['<svg>', '<path d="M0 0"/>', '</svg>']),
-    }
-    const png = {
-      oldPath: 'hero.png',
-      newPath: 'hero.png',
-      status: 'added' as const,
-      diff: '',
-      binary: true,
-    }
-    const usage = {
-      oldPath: 'index.html',
-      newPath: 'index.html',
-      status: 'modified' as const,
-      diff: '@@ -1 +1,2 @@\n <body>\n+<img src="hero.png">\n',
-    }
-    const { forge, submissions } = fakeForge({
-      files: [svg, png, usage],
-      discussions: [],
-      contents: { 'logo.svg': '<svg>\n<path d="M0 0"/>\n</svg>' },
-      bytes: { 'hero.png': new Uint8Array([1, 2, 3]) },
-    })
-    const seen: Parameters<MediaReviewer['review']>[0][] = []
-    const mediaReviewer: MediaReviewer = {
-      async review(input) {
-        seen.push(input)
-        return {
-          comments: [
-            {
-              path: 'index.html',
-              line: 2,
-              body: 'Serve AVIF with <picture>\n\nSaves 80%.',
-              suggestion: {
-                replacement:
-                  '<picture><source srcset="hero.avif" type="image/avif"><img src="hero.png"></picture>',
-              },
-            },
-          ],
-          summary: '| Image | Saved |\n| --- | --- |\n| hero.png | 80% |',
-        }
-      },
-    }
-    const data = await reviewMergeRequest(
-      runOf({ forge: requireReviewForge(forge), mediaReviewer }),
-    )
-    expect(seen[0]?.files.map((f) => [f.path, f.text !== undefined, f.bytes?.length])).toEqual([
-      ['logo.svg', true, undefined],
-      ['hero.png', false, 3],
-    ])
-    expect(seen[0]?.usages).toEqual([{ path: 'index.html', line: 2, text: '<img src="hero.png">' }])
-    expect(data.comments.map((c) => [c.source, c.severity, c.category, c.title])).toEqual([
-      ['media', 'minor', 'performance', 'Serve AVIF with <picture>'],
-    ])
-    expect(data.comments[0]?.suggestion?.original).toBe('<img src="hero.png">')
-    expect(data.summary).toContain('#### Images')
-    expect(submissions[0]?.summary).toContain('hero.png | 80%')
-
-    const off = fakeForge({ files: [svg, png, usage], discussions: [] })
-    const quiet = await reviewMergeRequest(
-      runOf({
-        forge: requireReviewForge(off.forge),
-        mediaReviewer,
-        options: { ...options, media: false },
-      }),
-    )
-    expect(quiet.comments).toEqual([])
-    expect(seen).toHaveLength(1)
-  })
-
   test('replaced steps are used', async () => {
     const { forge, submissions } = fakeForge({ files, discussions: [] })
     const data = await reviewMergeRequest(
@@ -1076,43 +1001,6 @@ describe('reviewMergeRequest', () => {
     expect(submissions).toHaveLength(1)
   })
 
-  test('hands testids findings to the agent, which keeps the ones it comments on', async () => {
-    let requested: number[] = []
-    const { forge } = fakeForge({ files, discussions: [] })
-    const data = await reviewMergeRequest(
-      runOf({
-        forge: requireReviewForge(forge),
-        agent: {} as never,
-        steps: {
-          deterministic: async () => ({
-            candidates: [finding(1, 'testids'), finding(3, 'testids'), finding(4, 'oxlint')],
-            checks: [],
-          }),
-          agentReview: async (_run, _loaded, _plan, _usage, requests) => {
-            requested = (requests ?? []).map((r) => r.line)
-            return {
-              candidates: [
-                {
-                  ...finding(1, 'agent'),
-                  suggestion: { replacement: 'export function price(a, b) { // data-test' },
-                },
-              ],
-              summary: 's',
-              verdict: 'looks-good',
-            }
-          },
-        },
-      }),
-    )
-    expect(requested).toEqual([1, 3])
-    expect(
-      data.comments.map((c) => [c.source, c.line]).toSorted((a, b) => Number(a[1]) - Number(b[1])),
-    ).toEqual([
-      ['agent', 1],
-      ['oxlint', 4],
-    ])
-  })
-
   test('without tests by design the prompt skips tests and agent test findings are dropped', async () => {
     const { forge } = fakeForge({ files, discussions: [] })
     const { agent, tasks } = fakeAgent({
@@ -1132,35 +1020,6 @@ describe('reviewMergeRequest', () => {
     )
     expect(tasks[0]?.system).toContain('surrounding code and callers instead')
     expect(data.comments.map((c) => [c.line, c.category])).toEqual([[1, 'bug']])
-  })
-
-  test('without tests by design the flagged test-id lines still get their comments', async () => {
-    const { forge } = fakeForge({ files, discussions: [] })
-    const { agent, tasks } = fakeAgent({
-      review: [
-        review([
-          {
-            ...finding(1, 'agent'),
-            suggestion: { replacement: 'export function price(a, b) { // data-test' },
-          },
-          { ...finding(2, 'agent'), title: 'Add a test' },
-        ]),
-      ],
-    })
-    const data = await reviewMergeRequest(
-      runOf({
-        forge: requireReviewForge(forge),
-        agent,
-        tests: false,
-        steps: {
-          deterministic: async () => ({ candidates: [finding(1, 'testids')], checks: [] }),
-        },
-      }),
-    )
-    expect(tasks[0]?.system).not.toContain('missing tests')
-    expect(tasks[0]?.system).toContain('Use `tests` only for the lines the checks flagged with it.')
-    expect(tasks[0]?.system).toMatch(/Categories: [^\n]*\btests\b/)
-    expect(data.comments.map((c) => [c.line, c.category])).toEqual([[1, 'tests']])
   })
 
   test('requireReviewForge names missing methods', () => {

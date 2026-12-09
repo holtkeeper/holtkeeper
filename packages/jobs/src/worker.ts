@@ -22,8 +22,7 @@ export interface WorkerOptions {
   /** Jobs run at the same time. Default 2. */
   concurrency?: number
   /**
-   * Express slots on top of `concurrency` that only jobs of `Analyzer.interactive` kinds of the
-   * served pools may take: when every regular slot is busy the worker still claims up to this many
+   * Express slots on top of `concurrency` that only jobs of `Analyzer.interactive` kinds may take: when every regular slot is busy the worker still claims up to this many
    * such jobs. They take a free regular slot first like any job (and are claimed before other
    * kinds); other jobs never take an express slot. 0 turns the lane off. Default 1.
    */
@@ -33,11 +32,6 @@ export interface WorkerOptions {
    * (`ClaimRules.delayMs`). Keep it above their `pollMs`. Default 0.
    */
   claimDelayMs?: number
-  /**
-   * Worker pools this worker serves (see `Analyzer.pool`); it never claims jobs of other pools.
-   * Default `[DEFAULT_POOL]`.
-   */
-  pools?: string[]
   /** A run is aborted after this long. Default 30 minutes. */
   timeoutMs?: number
   now?: () => Date
@@ -178,6 +172,9 @@ interface Ticket {
   express: boolean
 }
 
+/** A worker that went idle collects garbage at most this often. */
+const IDLE_GC_INTERVAL_MS = 60_000
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** Settles with `promise`, or rejects with the signal's reason as soon as it aborts. */
@@ -215,7 +212,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 export function createWorker(options: WorkerOptions): Worker {
   const { store, contextFor } = options
   const analyzers = new Map(options.analyzers.map((analyzer) => [analyzer.kind, analyzer]))
-  const rules = claimRulesOf(options.analyzers, options.claimDelayMs, options.pools)
+  const rules = claimRulesOf(options.analyzers, options.claimDelayMs)
   const now = options.now ?? (() => new Date())
   const at = () => now().toISOString()
   const workerId = options.workerId ?? `worker-${crypto.randomUUID().slice(0, 8)}`
@@ -224,6 +221,13 @@ export function createWorker(options: WorkerOptions): Worker {
   const heartbeatMs = options.heartbeatMs ?? 15_000
   const staleMs = options.staleMs ?? 120_000
   const retryDelayMs = options.retryDelayMs ?? exponentialBackoff
+  let collectedAt = Number.NEGATIVE_INFINITY
+  const collectIdle = () => {
+    const ms = now().getTime()
+    if (ms - collectedAt < IDLE_GC_INTERVAL_MS) return
+    collectedAt = ms
+    Bun.gc(true)
+  }
   const say = options.log ?? (() => {})
   const logs = options.logs ?? memoryArtifactStore()
   const admission = options.admission
@@ -233,10 +237,7 @@ export function createWorker(options: WorkerOptions): Worker {
     : Infinity
 
   const prioritySlots = Math.max(0, options.prioritySlots ?? 1)
-  const urgentKinds = (rules.priority ?? []).filter((kind) =>
-    rules.only ? rules.only.includes(kind) : !(rules.except ?? []).includes(kind),
-  )
-  const expressRules = { ...rules, only: urgentKinds }
+  const expressRules = { ...rules, only: rules.priority ?? [] }
 
   const maxJobs = options.maxJobs ?? Infinity
   const active = new Set<Promise<Job | undefined>>()
@@ -565,6 +566,7 @@ export function createWorker(options: WorkerOptions): Worker {
         if (queue.length) void pump()
       } else waiting--
       active.delete(run)
+      if (active.size === 0) collectIdle()
       if (claimed >= maxJobs && active.size === 0) exhausted.resolve()
       if (refill) void fill()
     })
@@ -607,7 +609,7 @@ export function createWorker(options: WorkerOptions): Worker {
         void track(job, true, true)
         await claimExpress()
       }
-      if ((await claimNext()) && urgentKinds.length > 0) await claimExpress()
+      if ((await claimNext()) && expressRules.only.length > 0) await claimExpress()
     } catch (error) {
       say(`claiming jobs failed: ${messageOf(error)}`)
     } finally {

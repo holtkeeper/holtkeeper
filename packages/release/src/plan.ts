@@ -1,46 +1,23 @@
-import { isoDate } from './dates.ts'
-import { checkGates } from './gates.ts'
 import type { ChangelogLinks } from './links.ts'
 import { buildEntries, digestSummary, renderChangelog, suggestBump } from './notes.ts'
 import type { ReleaseSettings } from './settings.ts'
-import type { GateResult, ReleaseEdits, ReleaseFacts, ReleasePlan } from './types.ts'
-import { isValidVersion, nextVersion, tagName } from './version.ts'
-
-/** Hidden marker in descriptions of merge requests Holtkeeper opened as release candidates. */
-export const releaseMarker = '<!-- holtkeeper:release -->'
-
-const tagGate = (message: string): GateResult => ({
-  id: 'tag-exists',
-  ok: false,
-  severity: 'block',
-  message,
-})
-
-const tidy = (text: string) => text.replace(/\n{3,}/gu, '\n\n').trim()
+import type { ReleaseFacts, ReleasePlan } from './types.ts'
+import { nextVersion, tagName } from './version.ts'
 
 export interface PlanOptions {
   step: 'propose' | 'version'
   facts: ReleaseFacts
   settings: ReleaseSettings
-  edits?: ReleaseEdits
   links?: ChangelogLinks
   now: Date
 }
 
 /**
- * What a step would do now: the changes of its range as changelog entries, the suggested and the
- * chosen version, summary, title and body (fixed layouts, see the package docs), and the gates. `propose`
- * covers the source branch's commits not on the target; `version` the target's commits since
- * the latest version. A person's `edits` win over suggestions.
+ * What waits for the next release, read only: the changes of a range as changelog entries, the
+ * suggested next version and the notes. `propose` covers the source branch's commits not on the
+ * target; `version` the target's commits since the latest version.
  */
-export function planRelease({
-  step,
-  facts,
-  settings,
-  edits = {},
-  links,
-  now,
-}: PlanOptions): ReleasePlan {
+export function planRelease({ step, facts, settings, links, now }: PlanOptions): ReleasePlan {
   const propose = step === 'propose'
   const commits = propose ? facts.ahead : facts.unreleased
   const range = propose
@@ -55,66 +32,17 @@ export function planRelease({
         to: facts.target.sha,
         toLabel: facts.target.name,
       }
-  const entries = buildEntries(commits, settings.changelog, edits)
+  const entries = buildEntries(commits, settings.changelog)
   const suggestedBump = suggestBump(entries, facts.latest ? { current: facts.latest.version } : {})
-  const suggestedVersion = nextVersion(
+  const version = nextVersion(
     settings,
     facts.latest?.version,
     suggestedBump.bump,
     facts.versions,
     now,
   )
-  const version = edits.version ?? suggestedVersion
   const tag = version ? tagName(settings.version.tagFormat, version) : undefined
   const compareUrl = range.from && links ? links.compare(range.from, range.to) : undefined
-  const changelog = renderChangelog(entries, links)
-  const summary =
-    edits.summary !== undefined
-      ? { markdown: edits.summary.markdown, source: edits.summary.source }
-      : { markdown: digestSummary(entries), source: 'changelog' as const }
-  const notes = tidy(`${summary.markdown}\n\n${changelog}`)
-  const title = propose ? (edits.title ?? `Release candidate ${isoDate(now)}`) : (tag ?? '')
-  const body = propose
-    ? `${tidy(`${notes}\n\nNext version if released now: **${version ?? 'none'}**`)}\n\n${releaseMarker}`
-    : notes
-
-  const gates: GateResult[] = checkGates(step, settings, facts)
-  const included = entries.filter((entry) => entry.included)
-  if (commits.length === 0)
-    gates.unshift({ id: 'empty', ok: false, severity: 'block', message: 'nothing to release' })
-  else if (included.length === 0)
-    gates.unshift({
-      id: 'empty',
-      ok: false,
-      severity: 'block',
-      message: 'every change is left out',
-    })
-  else {
-    const untyped = included.filter((entry) => entry.type === undefined).length
-    gates.push(
-      untyped === 0
-        ? {
-            id: 'changelog',
-            ok: true,
-            severity: 'warn',
-            message: `changelog ready: ${included.length} entries`,
-          }
-        : {
-            id: 'changelog',
-            ok: false,
-            severity: 'warn',
-            message: `${untyped} of ${included.length} entries are not conventional commits`,
-          },
-    )
-  }
-  if (!propose) {
-    if (!version) gates.push(tagGate('no version chosen'))
-    else if (!isValidVersion(settings, version))
-      gates.push(tagGate(`${version} is not a valid version`))
-    else if (facts.versions.some((existing) => existing.tag === tag))
-      gates.push(tagGate(`tag ${tag} already exists`))
-  }
-
   return {
     step,
     range,
@@ -125,28 +53,12 @@ export function planRelease({
     ...(facts.latest ? { current: facts.latest } : {}),
     suggested: {
       bump: suggestedBump.bump,
-      ...(suggestedVersion ? { version: suggestedVersion } : {}),
+      ...(version ? { version } : {}),
       reasons: suggestedBump.reasons,
     },
     ...(version ? { version } : {}),
     ...(tag ? { tag } : {}),
-    summary,
-    changelog,
-    title,
-    body,
-    gates,
-    edits,
+    summary: digestSummary(entries),
+    changelog: renderChangelog(entries, links),
   }
 }
-
-/** Gates a step may never override: an empty release or an unusable version. */
-export const hardGates = new Set<GateResult['id']>(['empty', 'tag-exists'])
-
-/**
- * Failing gates that block the step: every failing `block` one without `force`, the hard ones
- * always. Failing `warn` and `info` gates never block.
- */
-export const blockingGates = (gates: readonly GateResult[], force: boolean) =>
-  gates.filter(
-    (gate) => !gate.ok && gate.severity === 'block' && (!force || hardGates.has(gate.id)),
-  )

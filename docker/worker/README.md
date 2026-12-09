@@ -40,7 +40,7 @@ Then set `jobs.execution: { mode: 'container' }` (the default image is `holtkeep
 What a job container gets from `containerRunner`:
 
 - **One container per job**, removed when the job ends. Commands are `docker exec`s into it; nothing is shared with other jobs except the tool cache.
-- **No network** by default (`network: 'install'`): tools are installed in a separate short-lived container that has network but no checkout, so repository code (install scripts, mise config, build files) never runs while the network is open. `network: 'none'` also closes the install step (tools must be cached); `full` opens the job container too.
+- **No network** by default (`network: 'install'`): tools are installed in a separate short-lived container that has network but no checkout, so nothing from the repository (its mise config included) is read while the network is open. Jobs never run repository code: dependency installs and lockfile updates run with lifecycle scripts off. `network: 'none'` also closes the install step (tools must be cached); `full` opens the job container too.
 - **Read-only root filesystem**; writable are only `/tmp` (tmpfs, size-limited), the checkout and the cache volume.
 - **No privileges**: non-root user, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--init` for signal handling and zombie reaping.
 - **Limits**: CPUs, memory and process count (`jobs.execution.limits`).

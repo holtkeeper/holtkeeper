@@ -17,7 +17,7 @@ Run `bun run check` before considering a change done.
 ## Layout
 
 - `apps/*` — runnable entry points (CLI, server, web)
-- `packages/*` — libraries: contracts (`core`, `forge`, `exec`, `vuln`) and their implementations (forge adapters, scanners, fixers, ...)
+- `packages/*` — libraries: contracts (`core`, `forge`, `exec`, `vuln`) and their implementations (forge adapters, scanners, analyzers, ...)
 - `docs/` — project-wide docs; every module also has its own `docs/` folder
 - `fixtures/` — small vulnerable projects for integration tests; tests copy them to a temp dir before changing anything
 

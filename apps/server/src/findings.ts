@@ -11,7 +11,7 @@ import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { RepoRef } from '@holtkeeper/forge'
 import type { AnalysisKind } from '@holtkeeper/report'
 import { analyzerOff, repoAnalyzersKey } from '@holtkeeper/settings'
-import type { AgentTask, AgentTaskStatus, Store } from '@holtkeeper/store'
+import type { Store } from '@holtkeeper/store'
 import { type Severity, compareSeverity } from '@holtkeeper/vuln'
 
 import { latestHeadsWithMetrics } from './analyses.ts'
@@ -19,8 +19,6 @@ import { repoKey, repoTarget } from './context.ts'
 import type { FleetCache } from './fleet-cache.ts'
 import { findingUrgencies } from './security-alert-state.ts'
 import { canSee } from './visibility.ts'
-
-const FIXING: readonly AgentTaskStatus[] = ['approved', 'queued', 'running', 'mr-open']
 
 const urgent = (group: FindingGroup) => group.urgency?.urgent === true
 
@@ -30,7 +28,7 @@ const severityOrder: Severity[] = ['critical', 'high', 'medium', 'low', 'unknown
 export interface FindingsDeps {
   config: HoltkeeperConfig
   /** With `kv`, groups carry the urgency verdicts of the security alerts. */
-  store: Pick<Store, 'analyses' | 'tasks' | 'settings' | 'kv'>
+  store: Pick<Store, 'analyses' | 'settings' | 'kv'>
   /** Analysis kinds by name, to fill in metrics of records stored without them. */
   // oxlint-disable-next-line typescript/no-explicit-any -- kinds differ in their data type
   kinds: ReadonlyMap<string, AnalysisKind<any, any>>
@@ -93,32 +91,22 @@ const groupStored = (
   return [...groups.values()]
 }
 
-const matchesTask = (task: AgentTask, repo: string, metric: AuditFindingMetric) =>
-  task.repo === repo &&
-  task.source.type === 'dependency-upgrade' &&
-  task.source.package === metric.package &&
-  task.source.ecosystem.toLowerCase() === metric.ecosystem.toLowerCase()
+const rank: Record<FindingStatus, number> = { open: 0, allowlisted: 1 }
 
-const rank: Record<FindingStatus, number> = { open: 0, fixing: 1, allowlisted: 2 }
-
-const settle = (stored: StoredGroup, tasks: readonly AgentTask[], today: string): FindingGroup => {
+const settle = (stored: StoredGroup, today: string): FindingGroup => {
   const { first } = stored
   const repos: FindingRepo[] = stored.repos.map((entry) => {
     const allowlisted = entry.rows.every(({ metric }) => {
       const until = metric.allowlisted?.until
       return !!metric.allowlisted && (until === undefined || until >= today)
     })
-    const task = allowlisted
-      ? undefined
-      : tasks.find((candidate) => matchesTask(candidate, entry.repo, first))
-    const status: FindingStatus = allowlisted ? 'allowlisted' : task ? 'fixing' : 'open'
+    const status: FindingStatus = allowlisted ? 'allowlisted' : 'open'
     return {
       repo: entry.repo,
       teams: entry.teams,
       versions: union(entry.rows.map(({ metric }) => [metric.version])),
       sources: union(entry.rows.map(({ metric }) => [metric.source])),
       status,
-      ...(task && { taskId: task.id }),
     }
   })
   repos.sort((a, b) => rank[a.status] - rank[b.status] || a.repo.localeCompare(b.repo))
@@ -138,7 +126,6 @@ const settle = (stored: StoredGroup, tasks: readonly AgentTask[], today: string)
     fixedIn: first.fixedIn,
     repos,
     status: lead?.status ?? 'open',
-    ...(lead?.taskId && { taskId: lead.taskId }),
     firstSeenAt: rows
       .map((row) => row.firstSeenAt)
       .reduce((earliest, next) => (next < earliest ? next : earliest)),
@@ -150,8 +137,7 @@ const settle = (stored: StoredGroup, tasks: readonly AgentTask[], today: string)
  * (`audits:read`) whose audit `repo.analyzers` does not turn off, narrowed by `filter`, one group
  * per advisory and package, as `GET /api/audits/findings` answers. Read from stored metrics only,
  * never from records' data (except metrics `latestHeadsWithMetrics` computes once for records
- * stored without any). A group or repository is `fixing` while an approved or running agent task
- * upgrades that package in that repository, and `allowlisted` while every finding there was hidden
+ * stored without any). A group or repository is `allowlisted` while every finding there was hidden
  * by an allowlist entry that has not expired since. `firstSeenAt` is the record time where no
  * first-seen time was stored. Groups carry their urgency verdict (`findingUrgencies`) and urgent
  * ones come first.
@@ -177,19 +163,18 @@ export async function readFindings(
   })
   const repos = heads.map((head) => repoKey(head.repo))
   const load = async () => groupStored(config, heads)
-  const [stored, tasks, urgencyOf] = await Promise.all([
+  const [stored, urgencyOf] = await Promise.all([
     deps.cache
       ? deps.cache.read(
           { endpoint: 'audits/findings', analysisIds: heads.map((head) => head.id), repos },
           load,
         )
       : load(),
-    repos.length ? store.tasks.list({ repos, status: FIXING }) : [],
     findingUrgencies(store.kv),
   ])
   const groups = stored
     .map((group) => {
-      const settled = settle(group, tasks, deps.today)
+      const settled = settle(group, deps.today)
       const urgency = urgencyOf(settled)
       return urgency ? { ...settled, urgency } : settled
     })

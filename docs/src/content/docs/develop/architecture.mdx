@@ -26,7 +26,7 @@ flowchart LR
 | Role        | Does                                                |
 | ----------- | --------------------------------------------------- |
 | `web`       | API, panel, webhooks, MCP endpoint, probes, metrics |
-| `worker`    | Runs jobs: checkouts, analyzers, agent tasks        |
+| `worker`    | Runs jobs: checkouts and analyzers                  |
 | `scheduler` | Schedules and sweeps, under a leader lease          |
 | `all`       | Everything in one process (single container)        |
 
@@ -43,11 +43,11 @@ Modules depend on interfaces from contract packages, never on each other's imple
 | `CommandRunner` | [@holtkeeper/exec](/modules/exec/)         | local process, [exec-container](/modules/exec-container/)                          |
 | `Analyzer`      | [@holtkeeper/analyzer](/modules/analyzer/) | [analyzers](/modules/analyzers/) and the analysis packages                         |
 | Auth            | [@holtkeeper/auth](/modules/auth/)         | auth-users (passkeys), auth-password, auth-header, auth-none                       |
-| Vulnerabilities | [@holtkeeper/vuln](/modules/vuln/)         | vuln-osv, vuln-js, vuln-go                                                         |
+| Vulnerabilities | [@holtkeeper/vuln](/modules/vuln/)         | vuln-osv, vuln-triage, vuln-index                                                  |
 
 `GitForge` covers what analyzers need — repositories, branches, merge requests, line comments with suggestions, pipelines, tags and normalized webhook events — and hides the differences between providers inside adapters.
 
-## From a webhook to a merge request
+## From a webhook to a review
 
 ```mermaid
 sequenceDiagram
@@ -61,11 +61,6 @@ sequenceDiagram
   Q->>K: claim job
   K->>F: read diff, post findings with suggestions
   K->>Q: record run
-  Note over K,P: an upgrade or fix runs as a task
-  K->>F: open merge request per repository
-  W->>P: Inbox: approve the wave
-  P->>W: approve
-  W->>F: merge
 ```
 
 ## Configuration split

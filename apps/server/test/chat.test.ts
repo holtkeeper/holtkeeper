@@ -21,7 +21,6 @@ import type {
 } from '@holtkeeper/api'
 import { type ArtifactStore, memoryArtifactStore } from '@holtkeeper/artifacts'
 import { headerAuth } from '@holtkeeper/auth-header'
-import { taskCard, taskSteps } from '@holtkeeper/chat'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { releaseSettingsDefinition } from '@holtkeeper/release'
@@ -101,7 +100,7 @@ beforeEach(async () => {
         admin: [
           {
             scope: { all: true },
-            actions: ['repos:read', 'releases:read', 'releases:run', 'ai:read', 'tasks:run'],
+            actions: ['repos:read', 'releases:read', 'releases:run', 'ai:read'],
           },
         ],
         games: [{ scope: { teams: ['games'] }, actions: ['repos:read', 'releases:read'] }],
@@ -124,7 +123,6 @@ beforeEach(async () => {
       minute += 1
       return now()
     },
-    releasePollMs: 1,
     onBackground: (work) => void background.push(work),
     chatAgentFor: async (target, run) => {
       if (!withAgent) return undefined
@@ -264,7 +262,7 @@ describe('team chat threads', () => {
     ).toBe(409)
   })
 
-  test('slash commands answer with cards in the thread and deploy cards change in place', async () => {
+  test('slash commands answer with cards in the thread', async () => {
     const thread = await createThread({ title: 'Arcade', repo: 'work:g/app' })
     const first = await post(thread.id, '/release')
     expect(first.replying).toBe(false)
@@ -277,17 +275,6 @@ describe('team chat threads', () => {
       ),
     ).toEqual(['release', 'help'])
 
-    fake.addPipeline('v1.0.0', 'manual', [{ name: 'deploy:preprod', status: 'manual' }])
-    await post(thread.id, '/release deploy preprod tag=v1.0.0 --yes')
-    const deploy = (await messages(thread.id)).messages.at(-1)
-    expect(deploy?.card?.title).toBe('Deploy v1.0.0 · g/app')
-    const since = (await messages(thread.id)).serverTime
-    fake.jobs.get(1)![0]!.status = 'success'
-    await settle()
-    const poll = await messages(thread.id, asAdmin, `?after=${deploy?.seq}&changedSince=${since}`)
-    expect(poll.messages.map((message) => message.id)).toEqual([deploy!.id])
-    expect(poll.messages[0]?.updatedAt).toBeDefined()
-    expect(JSON.stringify(poll.messages[0]?.card)).toContain('"status":"done"')
     expect(calls).toEqual([])
   })
 
@@ -296,7 +283,7 @@ describe('team chat threads', () => {
     expect((await post(thread.id, 'Just talking among ourselves.')).replying).toBe(false)
     expect(calls).toEqual([])
 
-    respond = async (task) => {
+    respond = async () => {
       const transcript = createTranscript()
       transcript.write({
         type: 'assistant',
@@ -310,15 +297,6 @@ describe('team chat threads', () => {
         repo: 'work:g/app',
         taskKind: 'chat',
       })
-      const chat = task.toolsets?.find((toolset) => toolset.name === 'chat')
-      await chat?.tools[0]?.run(
-        {
-          repos: ['work:g/app', 'work:g/lib'],
-          title: 'Rename the widget prop',
-          summary: 'Rename the widget prop.',
-        },
-        { dir: task.dir, signal: new AbortController().signal },
-      )
       return { text: 'Use the shared widget. [rule:3]', turns: 3, costUsd: 0.07, transcriptRef }
     }
     const asked = await post(thread.id, '@Holtkeeper which widget should we use?', asMember)
@@ -351,28 +329,6 @@ describe('team chat threads', () => {
         { tool: 'package_usage', calls: 1 },
       ],
     })
-    const card = page.messages.at(-1)?.card
-    const [group] = await store.tasks.listGroups()
-    expect(group).toMatchObject({
-      kind: 'chat',
-      title: 'Rename the widget prop',
-      proposedBy: 'header:omar',
-      source: { type: 'chat', threadId: thread.id, messageId: page.messages.at(-1)?.id },
-    })
-    expect(card?.blocks).toEqual([
-      {
-        type: 'task',
-        repos: ['work:g/app', 'work:g/lib'],
-        summary: 'Rename the widget prop.',
-        status: 'proposed',
-        groupId: group!.id,
-        budgetUsd: 3,
-        steps: [
-          { label: 'work:g/app', status: 'waiting', detail: 'Waiting for approval' },
-          { label: 'work:g/lib', status: 'waiting', detail: 'Waiting for approval' },
-        ],
-      },
-    ])
     expect(page.thread.replying).toBe(false)
 
     const transcript = await json<AgentTranscriptView>(
@@ -421,13 +377,16 @@ describe('team chat threads', () => {
 
   test('health in agent answers leaves out cells the asker cannot read', async () => {
     serverDefaults = true
-    await addMetrics('coverage', { percent: 75, delta: 0.5, target: 60, files: 4, untested: 0 })
+    await addMetrics('licenses', {
+      packages: 5,
+      verdicts: { allowed: 4, denied: 1, unknown: 0, unlisted: 0 },
+      violations: 1,
+    })
     await addMetrics('audit', {
       findings: 1,
       severities: { critical: 1, high: 0, medium: 0, low: 0, unknown: 0 },
       ignored: 0,
       expired: 0,
-      resolved: 0,
     })
     respond = async (task) => {
       const tool = task.toolsets
@@ -445,7 +404,7 @@ describe('team chat threads', () => {
       (message) => message.authorType === 'agent',
     )
     expect(answer?.body).toContain('# Health of work:g/app')
-    expect(answer?.body).toContain('- coverage: 75% (+0.5 pt) · ok')
+    expect(answer?.body).toContain('- licenses: 1 denied (1 violation) · bad')
     expect(answer?.body).not.toContain('security')
     expect(answer?.body).not.toContain('critical')
   })
@@ -852,25 +811,6 @@ const threadList = async (headers: Record<string, string>, query = '') =>
 const context = async (id: string, headers = asAdmin) =>
   json<ChatThreadContextView>(await call('GET', `/chat/threads/${id}/context`, headers))
 
-const failedTaskCard = (repos: string[]) =>
-  taskCard(repos, 'Bump some-lib to 4.2.', {
-    status: 'failed',
-    steps: taskSteps(
-      repos.map((repo) => ({
-        repo,
-        status: 'failed' as const,
-        error: `boom in ${repo}`,
-        mergeRequest: { id: 7, url: `https://forge.test/${repo}/-/mr/7`, draft: false },
-      })),
-    ),
-    mergeRequests: repos.map((repo) => ({
-      repo,
-      id: 7,
-      url: `https://forge.test/${repo}/-/mr/7`,
-      draft: false,
-    })),
-  })
-
 describe('thread context, refs, mute and export', () => {
   test('context repositories are stored and patched; repositories a viewer cannot read never show', async () => {
     const team = await createThread({
@@ -998,38 +938,6 @@ describe('thread context, refs, mute and export', () => {
     ])
   })
 
-  test('task cards leave out repositories the viewer cannot read, in messages and export', async () => {
-    const team = await createThread({ title: 'Widget bump' })
-    for (const [index, repos] of [['work:g/app', 'work:p/box'], ['work:p/box']].entries())
-      // oxlint-disable-next-line no-await-in-loop -- messages keep their order
-      await store.chat.addMessage({
-        id: `task-${index}`,
-        threadId: team.id,
-        authorType: 'agent',
-        body: '',
-        card: failedTaskCard(repos),
-        mentions: [],
-        refs: [],
-        createdAt: now().toISOString(),
-      })
-
-    const seen = (await messages(team.id, asMember)).messages
-    expect(JSON.stringify(seen)).not.toContain('p/box')
-    expect(seen[0]?.card).toMatchObject({
-      subtitle: 'work:g/app',
-      blocks: [{ type: 'task', repos: ['work:g/app'], steps: [{ label: 'work:g/app' }] }],
-    })
-    expect(seen[1]?.card?.blocks).toEqual([
-      { type: 'text', text: 'A change in repositories you cannot see.' },
-    ])
-    expect(JSON.stringify((await messages(team.id)).messages)).toContain('boom in work:p/box')
-
-    const exported = await (await call('GET', `/chat/threads/${team.id}/export`, asMember)).text()
-    expect(exported).toContain('boom in work:g/app')
-    expect(exported).not.toContain('p/box')
-    expect(exported).toContain('A change in repositories you cannot see.')
-  })
-
   test('mute is per viewer and keeps the thread out of the unread badge', async () => {
     const thread = await createThread({ title: 'Arcade', repo: 'work:g/app' })
     await post(thread.id, 'Ping', asMember)
@@ -1071,36 +979,5 @@ describe('thread context, refs, mute and export', () => {
     expect(text).toContain('**Holtkeeper (system)**')
     expect(text).toContain('#### ')
     expect((await call('GET', `/chat/threads/${thread.id}/export`, asOutsider)).status).toBe(404)
-  })
-
-  test('task cards update step by step, cancel from the card and never carry an approve action', async () => {
-    respond = async (task) => {
-      const chat = task.toolsets?.find((toolset) => toolset.name === 'chat')
-      await chat?.tools[0]?.run(
-        { repos: ['work:g/app'], title: 'Bump some-lib', summary: 'Bump some-lib to 4.2.' },
-        { dir: task.dir, signal: new AbortController().signal },
-      )
-      return { text: 'Proposed.', turns: 1, costUsd: 0.01 }
-    }
-    const thread = await createThread({ title: 'Arcade', repo: 'work:g/app' })
-    await post(thread.id, '@holtkeeper bump it', asMember)
-    const [group] = await store.tasks.listGroups()
-    const cardMessage = (await messages(thread.id)).messages.at(-1)
-    expect(cardMessage?.refs).toEqual([
-      { kind: 'task', id: group!.id },
-      { kind: 'repo', repo: 'work:g/app' },
-    ])
-    expect(cardMessage?.card?.blocks.map((block) => block.type)).toEqual(['task'])
-
-    await json(await call('POST', `/task-groups/${group!.id}/cancel`, asAdmin))
-    const updated = (await messages(thread.id)).messages.find((m) => m.id === cardMessage?.id)
-    expect(updated?.card?.title).toBe('Change cancelled')
-    expect(updated?.card?.blocks[0]).toMatchObject({
-      type: 'task',
-      status: 'cancelled',
-      steps: [{ label: 'work:g/app', status: 'skipped', detail: 'Cancelled' }],
-    })
-    expect(updated?.updatedAt).toBeDefined()
-    expect(JSON.stringify(updated?.card)).not.toContain('approve')
   })
 })

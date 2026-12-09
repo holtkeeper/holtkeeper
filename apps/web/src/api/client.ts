@@ -103,23 +103,6 @@ export async function mcpRequest<T>(method: string, params?: unknown): Promise<T
   )
 }
 
-/** Sends a JSON request like `request` and returns the response body as a file download. */
-export async function requestBlob(
-  method: 'GET' | 'POST',
-  path: string,
-  options: { body?: unknown; query?: Query } = {},
-): Promise<Blob> {
-  const response = await fetch(withQuery(path, options.query), {
-    method,
-    credentials: 'same-origin',
-    ...(options.body === undefined
-      ? {}
-      : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(options.body) }),
-  })
-  if (!response.ok) throw await errorOf(response)
-  return response.blob()
-}
-
 /** A same-origin URL with query parameters, for links and downloads. */
 export const urlOf = (path: string, query?: Query): string => withQuery(path, query)
 

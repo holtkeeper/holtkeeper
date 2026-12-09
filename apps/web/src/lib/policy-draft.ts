@@ -52,7 +52,7 @@ export function draftValue(
 /**
  * Keys the server flagged as ignored (`unknownKeys`) on the entries `keys` show at the focus: the
  * focus's own entry, else (for a team) the organization's; entries the draft removes are skipped.
- * Each key is prefixed with its setting, e.g. `assets.policy › legacy`.
+ * Each key is prefixed with its setting, e.g. `analyzers.audit › legacy`.
  */
 export function focusUnknownKeys(
   entries: readonly SettingView[],

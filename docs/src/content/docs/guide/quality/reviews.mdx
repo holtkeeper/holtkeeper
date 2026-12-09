@@ -132,10 +132,9 @@ Reviews write in the language of the merge request description unless the **lang
 Some merge requests are stored as **skipped** instead of reviewed:
 
 - merges between release branches, such as `develop` into `main`, `release/*` into `main` or back-merges of `main` into `develop`; their code was reviewed on the way in, and nothing is posted;
-- merge requests authored by Holtkeeper itself (dependency updates, propagation), recognized by the forge's bot username set in the panel; nothing is posted;
 - diffs over the size limit, which get one note saying why until the merge request is small enough.
 
-<Ui>Review again</Ui> reviews release merges and Holtkeeper's own merge requests anyway.
+<Ui>Review again</Ui> reviews release merges anyway.
 
 ## What the table shows
 
@@ -342,10 +341,8 @@ Nothing is posted when the repository has merge request reviews turned off or no
 | `maxDiffLines`    | 3000                                          | Skip larger diffs.                                                                                                                    |
 | `language`        | the description's language                    | Language of comments, summary and replies.                                                                                            |
 | `instructions`    | —                                             | Extra rules appended after the rules block.                                                                                           |
-| `includeChecks`   | test ids                                      | Deterministic checks run alongside the AI: `secrets`, `testids`.                                                                      |
-| `media`           | on                                            | Review images the merge request adds or changes.                                                                                      |
+| `includeChecks`   | none                                          | Deterministic checks run alongside the AI: `secrets`.                                                                                 |
 | `releaseBranches` | release and back-merge pairs                  | `source:target` branch globs that are not reviewed; an empty list reviews them all.                                                   |
-| `reviewOwn`       | off                                           | Review Holtkeeper's own merge requests.                                                                                               |
 | `goGuidelines`    | on                                            | Modern Go guidelines for merge requests that change Go code; `{ "enabled": false }` turns them off, `tag` pins a release.             |
 
 ```json title="analyzers.review · one team"

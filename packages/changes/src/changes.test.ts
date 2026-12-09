@@ -1,11 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, expect, test } from 'bun:test'
 
 import { applyReplacements, offsetOf, planChanges } from './apply.ts'
 import { changeDiff, unifiedDiff } from './diff.ts'
-import { applyToDisk } from './disk.ts'
 import type { CodeChange } from './types.ts'
 
 const source = 'const maxRetries = 3\nexport function load() {\n  return maxRetries\n}\n'
@@ -122,36 +118,5 @@ describe('diffs', () => {
       '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,4 +1,4 @@\n-const maxRetries = 3\n+const maxRetries = 5',
     )
     expect(patch).toContain('new file mode 100644\n--- /dev/null\n+++ b/src/new.ts')
-  })
-})
-
-describe('applyToDisk', () => {
-  let dir: string
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'holtkeeper-changes-'))
-    await Bun.write(join(dir, 'src/a.ts'), source)
-  })
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true })
-  })
-
-  test('keeps a byte order mark', async () => {
-    await Bun.write(join(dir, 'src/a.ts'), `\uFEFF${source}`)
-    await applyToDisk(dir, [rename])
-    const bytes = new Uint8Array(await Bun.file(join(dir, 'src/a.ts')).arrayBuffer())
-    expect(Array.from(bytes.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf])
-    expect(await Bun.file(join(dir, 'src/a.ts')).text()).toContain('MAX_RETRIES')
-  })
-
-  test('writes applied changes and refuses paths outside the checkout', async () => {
-    const plan = await applyToDisk(dir, [rename, createTest])
-    expect(plan.conflicts).toEqual([])
-    expect(await Bun.file(join(dir, 'src/a.ts')).text()).toContain('return MAX_RETRIES')
-    expect(await Bun.file(join(dir, 'src/a.test.ts')).exists()).toBe(true)
-    expect(
-      applyToDisk(dir, [
-        { ...createTest, edits: [{ kind: 'create', file: '../evil.ts', newText: '' }] },
-      ]),
-    ).rejects.toThrow('escapes')
   })
 })

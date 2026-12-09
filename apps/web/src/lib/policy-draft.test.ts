@@ -29,7 +29,7 @@ const entries: SettingView[] = [
   entry('lic-org', 'analyzers.licenses', { all: true }, { allow: ['MIT'] }),
   entry('lic-web', 'analyzers.licenses', { teams: ['web'] }, { allow: ['MIT', 'ISC'] }),
   entry('lic-shared', 'analyzers.licenses', { teams: ['web', 'pay'] }, { allow: [] }),
-  entry('fix-org', 'audit.fix', { all: true }, true),
+  entry('widgets-org', 'widgets.enabled', { all: true }, true),
 ]
 
 const org: PolicyFocus = { kind: 'org' }
@@ -49,7 +49,7 @@ test('the focus reads its own entry, else the organization, else the fallback', 
     inherited: true,
     edited: false,
   })
-  expect(draftValue(entries, {}, 'audit.upgrade', org, 'major')).toEqual({
+  expect(draftValue(entries, {}, 'widgets.level', org, 'major')).toEqual({
     value: 'major',
     inherited: true,
     edited: false,
@@ -58,17 +58,17 @@ test('the focus reads its own entry, else the organization, else the fallback', 
 
 test('edits, resets and the changes they save at the focus', () => {
   let draft = withEdit(entries, {}, 'analyzers.licenses', web, { allow: ['MIT', 'ISC', '0BSD'] })
-  draft = withEdit(entries, draft, 'audit.fix', pay, false)
+  draft = withEdit(entries, draft, 'widgets.enabled', pay, false)
   draft = withReset(entries, draft, 'analyzers.licenses', web)
   expect(draftCount(draft)).toBe(2)
   expect(draftValue(entries, draft, 'analyzers.licenses', web, {}).value).toEqual({
     allow: ['MIT'],
   })
   expect(draftChanges(entries, draft, web)).toEqual([
-    { op: 'put', key: 'audit.fix', scope: { teams: ['web'] }, value: false },
+    { op: 'put', key: 'widgets.enabled', scope: { teams: ['web'] }, value: false },
     { op: 'remove', id: 'lic-web' },
   ])
-  expect(withEdit(entries, { 'audit.fix': false }, 'audit.fix', org, true)).toEqual({})
+  expect(withEdit(entries, { 'widgets.enabled': false }, 'widgets.enabled', org, true)).toEqual({})
   expect(withReset(entries, {}, 'analyzers.licenses', pay)).toEqual({})
   expect(draftChanges(entries, { 'analyzers.licenses': { allow: [] } }, org)).toEqual([
     {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { GitForge, Repository } from '@holtkeeper/forge'
+import type { GitForge, MergeRequest, Repository } from '@holtkeeper/forge'
 
 import { gitlab, GitLabApiError } from '../src/index.ts'
 import { FakeGitLab, type FakeGitLabOptions } from './fake-gitlab.ts'
@@ -164,122 +164,21 @@ describe('repositories', () => {
     expect(error).toBeInstanceOf(GitLabApiError)
     expect((error as GitLabApiError).status).toBe(404)
   })
-
-  test('binary round trip: base64 commit, then readFileBytes returns the same bytes', async () => {
-    const { server, definition } = setup()
-    const forge = definition.create() as Required<GitForge>
-    server.addProject('g/a')
-    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0x80])
-    const content = Buffer.from(png).toString('base64')
-    await forge.commit('g/a', {
-      branch: 'main',
-      message: 'add logo',
-      changes: [
-        { action: 'create', path: 'logo.png', content, encoding: 'base64' },
-        { action: 'create', path: 'a.txt', content: 'plain', encoding: 'text' },
-      ],
-    })
-    expect(server.calls.at(-1)?.body).toEqual({
-      branch: 'main',
-      commit_message: 'add logo',
-      actions: [
-        { action: 'create', file_path: 'logo.png', content, encoding: 'base64' },
-        { action: 'create', file_path: 'a.txt', content: 'plain' },
-      ],
-    })
-    expect(await forge.readFileBytes('g/a', 'logo.png')).toEqual(png)
-    expect(await forge.readFileBytes('g/a', 'a.txt', 'main')).toEqual(
-      new TextEncoder().encode('plain'),
-    )
-    expect(server.calls.at(-1)?.url).toBe(
-      'https://gitlab.example.com/api/v4/projects/g%2Fa/repository/files/a.txt/raw?ref=main',
-    )
-    expect(await forge.readFileBytes('g/a', 'missing.png')).toBeUndefined()
-    const error = await errorOf(forge.readFileBytes('g/missing', 'x'))
-    expect((error as GitLabApiError).status).toBe(404)
-  })
 })
 
-describe('branches and commits', () => {
-  test('commit on a new branch, then readFile reflects it', async () => {
-    const { server, forge } = setup()
-    server.addProject('g/a', { files: { 'a.txt': 'old', 'gone.txt': 'x' } })
-
-    const commit = await forge.commit('g/a', {
-      branch: 'holtkeeper/update',
-      startBranch: 'main',
-      message: 'chore: update',
-      changes: [
-        { action: 'update', path: 'a.txt', content: 'new' },
-        { action: 'create', path: 'dir/b.txt', content: 'b' },
-        { action: 'delete', path: 'gone.txt' },
-      ],
-    })
-    expect(commit.sha).toMatch(/^[0-9a-f]{40}$/)
-    expect(commit.webUrl).toBe(`https://gitlab.example.com/g/a/-/commit/${commit.sha}`)
-
-    const post = server.calls.find((c) => c.method === 'POST')
-    expect(post?.url).toBe('https://gitlab.example.com/api/v4/projects/g%2Fa/repository/commits')
-    expect(post?.headers['Content-Type']).toBe('application/json')
-    expect(post?.body).toEqual({
-      branch: 'holtkeeper/update',
-      start_branch: 'main',
-      commit_message: 'chore: update',
-      actions: [
-        { action: 'update', file_path: 'a.txt', content: 'new' },
-        { action: 'create', file_path: 'dir/b.txt', content: 'b' },
-        { action: 'delete', file_path: 'gone.txt' },
-      ],
-    })
-
-    expect(await forge.readFile('g/a', 'a.txt', 'holtkeeper/update')).toBe('new')
-    expect(await forge.readFile('g/a', 'dir/b.txt', 'holtkeeper/update')).toBe('b')
-    expect(await forge.readFile('g/a', 'gone.txt', 'holtkeeper/update')).toBeUndefined()
-    expect(await forge.readFile('g/a', 'a.txt')).toBe('old')
-  })
-
-  test('omits start_branch when the branch already exists', async () => {
-    const { server, forge } = setup()
-    server.addProject('g/a', { files: { 'a.txt': '1' } })
-    await forge.createBranch('g/a', 'feature', 'main')
-    expect(server.calls[0]?.body).toEqual({ branch: 'feature', ref: 'main' })
-
-    await forge.commit('g/a', {
-      branch: 'feature',
-      startBranch: 'main',
-      message: 'm',
-      changes: [{ action: 'update', path: 'a.txt', content: '2' }],
-    })
-    expect(server.calls.at(-1)?.body).not.toHaveProperty('start_branch')
-    expect(await forge.readFile('g/a', 'a.txt', 'feature')).toBe('2')
-  })
-
-  test('deletes a branch', async () => {
-    const { server, forge } = setup()
-    server.addProject('g/a')
-    await forge.createBranch('g/a', 'feat/x', 'main')
-    await forge.deleteBranch('g/a', 'feat/x')
-    expect(server.calls.at(-1)).toMatchObject({
-      method: 'DELETE',
-      url: 'https://gitlab.example.com/api/v4/projects/g%2Fa/repository/branches/feat%2Fx',
-    })
-    expect(server.projects.get('g/a')?.branches.has('feat/x')).toBe(false)
-  })
-
+describe('errors', () => {
   test('maps GitLab errors with status and message', async () => {
-    const { server, forge } = setup()
-    server.addProject('g/a', { files: { 'a.txt': '1' } })
-    const error = await errorOf(
-      forge.commit('g/a', {
-        branch: 'main',
-        message: 'm',
-        changes: [{ action: 'create', path: 'a.txt', content: '2' }],
-      }),
-    )
+    const forge = gitlab({
+      url: 'https://g.example',
+      token: 'glpat-test',
+      fetch: async () =>
+        new Response(JSON.stringify({ message: 'Something is off' }), { status: 400 }),
+    }).create()
+    const error = await errorOf(forge.getRepository('g/a'))
     expect(error).toBeInstanceOf(GitLabApiError)
     expect((error as GitLabApiError).status).toBe(400)
     expect(error.message).toBe(
-      'GitLab POST /api/v4/projects/g%2Fa/repository/commits failed with 400: A file with this name already exists',
+      'GitLab GET /api/v4/projects/g%2Fa failed with 400: Something is off',
     )
   })
 
@@ -331,23 +230,16 @@ describe('rate limiting', () => {
 })
 
 describe('merge requests', () => {
-  test('lifecycle: create, find, update, comment, merge', async () => {
+  test('lifecycle: find, update, comment', async () => {
     const { server, forge } = setup()
     const project = server.addProject('g/a')
-    const alice = server.addUser('alice')
-    const bob = server.addUser('bob')
-    await forge.createBranch('g/a', 'fix', 'main')
-
-    const created = await forge.createMergeRequest('g/a', {
-      sourceBranch: 'fix',
-      targetBranch: 'main',
-      title: 'fix: deps',
+    server.addMergeRequest(project, {
+      title: 'Draft: fix: deps',
       description: 'body',
+      source_branch: 'fix',
       labels: ['deps', 'security'],
-      reviewers: ['alice', 'bob'],
-      draft: true,
     })
-    expect(created).toEqual({
+    const created = {
       id: 1,
       title: 'Draft: fix: deps',
       description: 'body',
@@ -356,21 +248,9 @@ describe('merge requests', () => {
       state: 'open',
       draft: true,
       labels: ['deps', 'security'],
-      author: 'holtkeeper-bot',
+      author: 'dev',
       webUrl: 'https://gitlab.example.com/g/a/-/merge_requests/1',
-    })
-    expect(
-      server.calls.some((c) => c.url === 'https://gitlab.example.com/api/v4/users?username=alice'),
-    ).toBe(true)
-    const post = server.calls.find((c) => c.method === 'POST' && c.url.endsWith('/merge_requests'))
-    expect(post?.body).toEqual({
-      source_branch: 'fix',
-      target_branch: 'main',
-      title: 'Draft: fix: deps',
-      description: 'body',
-      labels: 'deps,security',
-      reviewer_ids: [alice, bob],
-    })
+    } satisfies MergeRequest
 
     expect(await forge.findMergeRequest('g/a', { sourceBranch: 'fix', state: 'open' })).toEqual(
       created,
@@ -401,47 +281,11 @@ describe('merge requests', () => {
     expect(server.calls.at(-1)?.url).toBe(
       'https://gitlab.example.com/api/v4/projects/g%2Fa/merge_requests/1/notes',
     )
-
-    await forge.mergeMergeRequest('g/a', 1, { squash: true, removeSourceBranch: true })
-    expect(server.calls.at(-1)).toMatchObject({
-      method: 'PUT',
-      url: 'https://gitlab.example.com/api/v4/projects/g%2Fa/merge_requests/1/merge',
-      body: { squash: true, should_remove_source_branch: true },
-    })
-    expect((await forge.findMergeRequest('g/a', { sourceBranch: 'fix' }))?.state).toBe('merged')
-  })
-
-  test('merge when pipeline succeeds sends both flags', async () => {
-    const { server, forge } = setup()
-    server.addProject('g/a')
-    await forge.createBranch('g/a', 'fix', 'main')
-    await forge.createMergeRequest('g/a', { sourceBranch: 'fix', targetBranch: 'main', title: 't' })
-    await forge.mergeMergeRequest('g/a', 1, { whenPipelineSucceeds: true })
-    expect(server.calls.at(-1)?.body).toEqual({
-      merge_when_pipeline_succeeds: true,
-      auto_merge: true,
-    })
-  })
-
-  test('fails on unknown reviewers before creating anything', async () => {
-    const { server, forge } = setup()
-    const project = server.addProject('g/a')
-    await forge.createBranch('g/a', 'fix', 'main')
-    const error = await errorOf(
-      forge.createMergeRequest('g/a', {
-        sourceBranch: 'fix',
-        targetBranch: 'main',
-        title: 't',
-        reviewers: ['ghost'],
-      }),
-    )
-    expect(error.message).toContain('ghost')
-    expect(project.mergeRequests).toHaveLength(0)
   })
 })
 
 describe('pipelines, jobs and tags', () => {
-  test('lists pipelines and jobs with normalized statuses, plays and retries jobs', async () => {
+  test('lists pipelines and jobs with normalized statuses', async () => {
     const { server, forge } = setup({ perPage: 2 })
     const project = server.addProject('g/a')
     server.addPipeline(project, 'main', 'success', [])
@@ -475,28 +319,6 @@ describe('pipelines, jobs and tags', () => {
       ['notify', 'deploy', 'pending'],
       ['lint', 'test', 'canceled'],
     ])
-
-    const deploy = jobs[2]!
-    const played = await forge.playJob('g/a', deploy.id)
-    expect(played.status).toBe('pending')
-    expect(server.calls.at(-1)).toMatchObject({
-      method: 'POST',
-      url: `https://gitlab.example.com/api/v4/projects/g%2Fa/jobs/${deploy.id}/play`,
-    })
-
-    const retried = await forge.retryJob('g/a', jobs[0]!.id)
-    expect(retried.id).not.toBe(jobs[0]!.id)
-    expect(retried.name).toBe('build')
-
-    expect(((await errorOf(forge.playJob('g/a', jobs[0]!.id))) as GitLabApiError).status).toBe(400)
-  })
-
-  test('creates a tag', async () => {
-    const { server, forge } = setup()
-    const project = server.addProject('g/a')
-    const tag = await forge.createTag('g/a', { name: 'v1.0.0', ref: 'main', message: 'Release' })
-    expect(tag).toEqual({ name: 'v1.0.0', sha: project.branches.get('main')!.sha })
-    expect(server.calls[0]?.body).toEqual({ tag_name: 'v1.0.0', ref: 'main', message: 'Release' })
   })
 
   test('lists commits of a range, newest first, up to the limit', async () => {
@@ -561,28 +383,6 @@ describe('pipelines, jobs and tags', () => {
     expect(await forge.getPushRules!('g/b')).toBeUndefined()
     expect(await forge.getPushRules!('g/c')).toBeUndefined()
   })
-
-  test('creates, reads and updates releases', async () => {
-    const { server, forge } = setup()
-    const project = server.addProject('g/a')
-    await forge.createTag('g/a', { name: 'v1.0.0', ref: 'main' })
-    expect(await forge.getRelease!('g/a', 'v1.0.0')).toBeUndefined()
-    const created = await forge.createRelease!('g/a', {
-      tag: 'v1.0.0',
-      name: 'v1.0.0',
-      description: 'Notes',
-    })
-    expect(created).toEqual({
-      tag: 'v1.0.0',
-      name: 'v1.0.0',
-      description: 'Notes',
-      webUrl: 'https://gitlab.example.com/g/a/-/releases/v1.0.0',
-    })
-    const updated = await forge.updateRelease!('g/a', { tag: 'v1.0.0', description: 'Better' })
-    expect(updated.description).toBe('Better')
-    expect(project.releases.get('v1.0.0')?.name).toBe('v1.0.0')
-    expect((await forge.getRelease!('g/a', 'v1.0.0'))?.description).toBe('Better')
-  })
 })
 
 describe('git credentials', () => {
@@ -640,54 +440,14 @@ describe('insight reads', () => {
     expect(server.calls[0]?.url).toContain('per_page=1')
   })
 
-  test('lists pipeline runs with timing from the single-pipeline endpoint', async () => {
-    const { server, forge } = setup()
-    const project = server.addProject('g/a')
-    server.addPipeline(project, 'main', 'success', [], {
-      created_at: '2026-01-01T00:00:00Z',
-    })
-    server.addPipeline(project, 'main', 'failed', [], {
-      created_at: '2026-02-01T10:00:00Z',
-      started_at: '2026-02-01T10:01:00Z',
-      finished_at: '2026-02-01T10:11:00Z',
-      duration: 600,
-      queued_duration: 60.5,
-      source: 'merge_request_event',
-    })
-    server.addPipeline(project, 'main', 'running', [], { created_at: '2026-02-02T00:00:00Z' })
-
-    const runs = await forge.listPipelineRuns?.('g/a', {
-      ref: 'main',
-      after: '2026-02-01T00:00:00Z',
-    })
-    expect(runs?.map((run) => run.status)).toEqual(['running', 'failed'])
-    expect(runs?.[1]).toMatchObject({
-      createdAt: '2026-02-01T10:00:00Z',
-      startedAt: '2026-02-01T10:01:00Z',
-      finishedAt: '2026-02-01T10:11:00Z',
-      durationSeconds: 600,
-      queuedSeconds: 60.5,
-      source: 'merge_request_event',
-    })
-    expect(runs?.[0]?.durationSeconds).toBeUndefined()
-    expect(server.calls[0]?.url).toContain('created_after=2026-02-01T00%3A00%3A00Z')
-    expect(server.calls.filter((c) => /\/pipelines\/\d+$/.test(c.url))).toHaveLength(2)
-
-    expect(await forge.listPipelineRuns?.('g/a', { limit: 1 })).toHaveLength(1)
-  })
-
   test('lists job runs including retried attempts', async () => {
     const { server, forge } = setup()
     const project = server.addProject('g/a')
     const pipeline = server.addPipeline(project, 'main', 'success', [
       ['test', 'test', 'failed', { duration: 30, queued_duration: 2 }],
       ['lint', 'test', 'failed', { allow_failure: true }],
+      ['test', 'test', 'success'],
     ])
-    const first = project.jobs[0]
-    if (!first) throw new Error('missing job')
-    const retried = await forge.retryJob('g/a', first.id)
-    const retriedJob = project.jobs.find((j) => j.id === retried.id)
-    if (retriedJob) retriedJob.status = 'success'
 
     const jobs = await forge.listJobRuns?.('g/a', pipeline.id)
     expect(jobs?.map((j) => [j.name, j.status, j.retried, j.allowFailure])).toEqual([
@@ -701,54 +461,6 @@ describe('insight reads', () => {
       queuedSeconds: 2,
     })
     expect(server.calls.at(-1)?.url).toContain('include_retried=true')
-  })
-
-  test('lists project job runs newest first until the first job older than after', async () => {
-    const { server, forge } = setup()
-    const project = server.addProject('g/a')
-    server.addPipeline(
-      project,
-      'main',
-      'success',
-      [['old', 'test', 'success', { created_at: '2026-01-01T00:00:00Z' }]],
-      { sha: 'aaa' },
-    )
-    const pipeline = server.addPipeline(
-      project,
-      'main',
-      'success',
-      [
-        ['test', 'test', 'failed', { created_at: '2026-02-02T00:00:00Z', duration: 30 }],
-        ['build', 'build', 'success', { created_at: '2026-02-02T00:00:00Z' }],
-      ],
-      { sha: 'bbb' },
-    )
-    const first = project.jobs.find((j) => j.name === 'test')
-    if (!first) throw new Error('missing job')
-    await forge.retryJob('g/a', first.id)
-    const retry = project.jobs.at(-1)
-    if (retry) Object.assign(retry, { status: 'success', created_at: '2026-02-02T00:10:00Z' })
-
-    const jobs = await forge.listProjectJobRuns?.('g/a', { after: '2026-02-01T00:00:00Z' })
-    expect(jobs?.map((j) => [j.name, j.status, j.retried])).toEqual([
-      ['test', 'success', false],
-      ['build', 'success', false],
-      ['test', 'failed', true],
-    ])
-    expect(jobs?.[2]).toMatchObject({
-      pipelineId: pipeline.id,
-      ref: 'main',
-      sha: 'bbb',
-      durationSeconds: 30,
-    })
-    expect(await forge.listProjectJobRuns?.('g/a', { limit: 2 })).toHaveLength(2)
-    expect(jobs?.some((j) => j.tag)).toBe(false)
-
-    server.addPipeline(project, 'v1.0.0', 'success', [
-      ['release', 'deploy', 'success', { created_at: '2026-02-03T00:00:00Z' }],
-    ])
-    const [tagged] = (await forge.listProjectJobRuns?.('g/a', { limit: 1 })) ?? []
-    expect(tagged).toMatchObject({ name: 'release', ref: 'v1.0.0', tag: true })
   })
 
   test('reads the project avatar, else the nearest group avatar', async () => {

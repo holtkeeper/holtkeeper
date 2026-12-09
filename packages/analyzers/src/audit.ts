@@ -8,9 +8,7 @@ import {
   auditReportSchema,
   runAudit,
 } from '@holtkeeper/vuln'
-import { goFixer } from '@holtkeeper/vuln-go'
-import { jsFixer } from '@holtkeeper/vuln-js'
-import { osvFixer, osvScanner } from '@holtkeeper/vuln-osv'
+import { osvScanner } from '@holtkeeper/vuln-osv'
 import { z } from 'zod'
 
 const severities: Severity[] = ['critical', 'high', 'medium', 'low', 'unknown']
@@ -45,9 +43,6 @@ const summarizeAudit = (report: AuditReport): Metric[] => [
     tone: report.findings.length ? 'bad' : 'good',
   },
   { id: 'ignored', label: 'Allowlisted', value: report.ignored.length, unit: 'count' },
-  ...(report.fixes.length
-    ? [{ id: 'resolved', label: 'Fixed', value: report.resolved.length, unit: 'count' as const }]
-    : []),
 ]
 
 /** One finding of an `audit` record as its metrics keep it, for fleet tables. */
@@ -72,7 +67,7 @@ export interface AuditFindingMetric {
 
 /** Stored headline numbers of one `audit` record. */
 export interface AuditMetrics {
-  /** Active advisories: present after fixing and not allowlisted. */
+  /** Active advisories: present and not allowlisted. */
   findings: number
   /** Active advisories per severity; every severity is present. */
   severities: Record<Severity, number>
@@ -80,8 +75,6 @@ export interface AuditMetrics {
   ignored: number
   /** Allowlist entries past their expiry. */
   expired: number
-  /** Advisories fixing removed during the run. */
-  resolved: number
   /** Active and allowlisted findings, in report order. */
   advisories: AuditFindingMetric[]
   /**
@@ -147,7 +140,6 @@ export function auditMetrics(
     },
     ignored: report.ignored.length,
     expired: report.expired.length,
-    resolved: report.resolved.length,
     advisories,
     firstSeen,
   }
@@ -212,14 +204,12 @@ export const auditAnalyzer = defineAnalyzer({
   analysis: auditAnalysis,
   scope: 'repo',
   // No `refresh`: the server's vulnerability index audits npm and Go repositories without a
-  // checkout and queues this analyzer when it finds something to fix.
+  // checkout; this analyzer scans a checkout when someone runs it.
   needs: { checkout: true },
   // Security shows the newest record; the one before feeds "up/down from" and `firstSeen`.
   keepRecords: 3,
   options: z.object({
-    fix: z.boolean().default(false),
     allowlist: allowlistSchema.default([]),
-    upgrade: z.enum(['major', 'minor', 'patch']).optional(),
     traits: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
   }),
   async run({ dir, ref, runner, options, signal }) {
@@ -227,13 +217,6 @@ export const auditAnalyzer = defineAnalyzer({
     const data = await runAudit({
       dir,
       scanner: osvScanner({ runner }),
-      fixers: options.fix
-        ? [
-            osvFixer({ runner, ...(options.upgrade ? { upgrade: options.upgrade } : {}) }),
-            jsFixer({ runner }),
-            goFixer({ runner }),
-          ]
-        : [],
       allowlist: options.allowlist,
       traits: options.traits,
       ...(signal ? { signal } : {}),

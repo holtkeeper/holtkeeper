@@ -60,9 +60,6 @@ const report = (findings: Finding[]): AuditReport => ({
   findings,
   ignored: [],
   expired: [],
-  fixes: [],
-  resolved: [],
-  changedFiles: [],
 })
 
 const pkg = (
@@ -200,7 +197,7 @@ describe('security_findings', () => {
     expect(groupLines(await run('security_findings', 'admin', { severity: 'critical' }))).toEqual([
       'GHSA-2 other-lib',
     ])
-    expect(await run('security_findings', 'admin', { status: 'fixing' })).toContain(
+    expect(await run('security_findings', 'admin', { status: 'allowlisted' })).toContain(
       'No finding matches.',
     )
   })

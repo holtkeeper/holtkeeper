@@ -2,10 +2,10 @@ import { environmentSummaries } from './deploy.ts'
 import { releaseStage } from './facts.ts'
 import { planRelease } from './plan.ts'
 import type { ReleaseSettings } from './settings.ts'
-import type { DeployState, ReleaseBoardRow, ReleaseEdits, ReleaseFacts } from './types.ts'
+import type { DeployState, ReleaseBoardRow, ReleaseFacts } from './types.ts'
 
 /**
- * The step whose plan the board shows: `version` while the target branch has unreleased changes,
+ * The range whose plan the board shows: `version` while the target branch has unreleased changes,
  * `propose` while only the source branch is ahead (merge request flow), else none.
  */
 export function pendingStep(
@@ -22,26 +22,22 @@ export function pendingStep(
 export interface BoardRowOptions {
   /** Deploy state of the latest version. */
   deploy?: DeployState
-  /** A person's edits of the pending step's plan (`pendingStep`). */
-  edits?: ReleaseEdits
 }
 
 /**
- * The board row of a repository: its stage, the plan of the pending step (next version, why,
- * tasks, changes left out, failing gates), counts, the open candidate, acceptance, pipelines and,
- * when given, the deploy state of the latest version with what runs on each environment.
+ * The board row of a repository: its stage, what waits for the next release (suggested version,
+ * why, tasks, changes left out), counts, the open candidate, pipelines and, when given, the deploy
+ * state of the latest version with what runs on each environment.
  */
 export function boardRow(
   settings: ReleaseSettings,
   facts: ReleaseFacts,
   now: Date,
-  { deploy, edits }: BoardRowOptions = {},
+  { deploy }: BoardRowOptions = {},
 ): ReleaseBoardRow {
   const stage = releaseStage(settings, facts)
   const step = pendingStep(settings, facts)
-  const plan = step
-    ? planRelease({ step, facts, settings, ...(edits ? { edits } : {}), now })
-    : undefined
+  const plan = step ? planRelease({ step, facts, settings, now }) : undefined
   const included = plan?.entries.filter((entry) => entry.included) ?? []
   const tickets = [...new Set(included.flatMap((entry) => entry.tickets))]
   const next = plan?.version
@@ -72,12 +68,7 @@ export function boardRow(
         }
       : {}),
     pipelines: facts.pipelines,
-    ...(facts.acceptance?.sha === facts.target.sha ? { acceptance: facts.acceptance } : {}),
     ...(stage === 'awaiting-version' && waitingSince ? { waitingSince } : {}),
-    blockers: (plan?.gates ?? [])
-      .filter((gate) => !gate.ok && gate.severity === 'block' && gate.id !== 'acceptance')
-      .map((gate) => gate.message),
-    acceptanceRequired: settings.flow.mode !== 'external' && settings.acceptance !== 'none',
     reasons: plan?.suggested.reasons.map((reason) => reason.because) ?? [],
     leftOut: plan ? plan.entries.length - included.length : 0,
     tasks: tickets.length,

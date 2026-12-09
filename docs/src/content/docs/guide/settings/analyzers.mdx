@@ -48,16 +48,15 @@ See every analyzer with where and when it runs, how its last week went and which
   />
   <Scroll>
 
-| Analyzer                                               | State                                    | Scope · runs when                            | Last 7 days                          | Overrides |
-| ------------------------------------------------------ | ---------------------------------------- | -------------------------------------------- | ------------------------------------ | --------- |
-| **Supply chain**                                       |                                          |                                              |                                      |           |
-| **Dependency graph** · `depgraph`                      | <Tag tone="ok">On</Tag>                  | Every repository · on change, 30m            | 312 runs, all fine                   | —         |
-| **Vulnerability audit** · `audit`                      | <Tag tone="ok">On</Tag>                  | Every repository · every 12h · Nightly audit | <Tag tone="bad">7 of 14 failed</Tag> | 1         |
-| **Quality**                                            |                                          |                                              |                                      |           |
-| **Bundle size** · `bundle`                             | <Tag tone="warn">Some repositories</Tag> | Widgets · Bundle backfill                    | 4 runs, all fine                     | 2         |
-| **Review** · `review` <Tag tone="acc">AI</Tag>         | <Tag tone="ok">On</Tag>                  | Every repository · Merge request opened      | 2 stopped by budget                  | 1         |
-| **Releases and knowledge**                             |                                          |                                              |                                      |           |
-| **Rule miner** · `rule-miner` <Tag tone="acc">AI</Tag> | <Tag tone="ok">On</Tag>                  | Every repository · on change, 14d            | 9 runs, all fine                     | —         |
+| Analyzer                                               | State                   | Scope · runs when                            | Last 7 days                          | Overrides |
+| ------------------------------------------------------ | ----------------------- | -------------------------------------------- | ------------------------------------ | --------- |
+| **Supply chain**                                       |                         |                                              |                                      |           |
+| **Dependency graph** · `depgraph`                      | <Tag tone="ok">On</Tag> | Every repository · on change, 30m            | 312 runs, all fine                   | —         |
+| **Vulnerability audit** · `audit`                      | <Tag tone="ok">On</Tag> | Every repository · every 12h · Nightly audit | <Tag tone="bad">7 of 14 failed</Tag> | 1         |
+| **Quality**                                            |                         |                                              |                                      |           |
+| **Review** · `review` <Tag tone="acc">AI</Tag>         | <Tag tone="ok">On</Tag> | Every repository · Merge request opened      | 2 stopped by budget                  | 1         |
+| **Releases and knowledge**                             |                         |                                              |                                      |           |
+| **Rule miner** · `rule-miner` <Tag tone="acc">AI</Tag> | <Tag tone="ok">On</Tag> | Every repository · on change, 14d            | 9 runs, all fine                     | —         |
 
   </Scroll>
 </Screen>
@@ -94,8 +93,8 @@ The state tabs, the search over name and kind, **Area** and **Uses AI** narrow i
 
 Click a row, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the state, where and when it runs, and the week's health with the median duration.
 
-<Screen title="Settings › Analyzers › bundle">
-  <Sheet id="bundle" title="Bundle size" position="3 of 24">
+<Screen title="Settings › Analyzers › licenses">
+  <Sheet id="licenses" title="Licenses" position="3 of 24">
     <Tag tone="warn" slot="tags">
       Some repositories
     </Tag>
@@ -103,14 +102,14 @@ Click a row, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the state
     <Button slot="actions">⋯</Button>
     <Facts
       items={[
-        ['Runs', 'Widgets · Bundle backfill, Sat at 03:00'],
+        ['Runs', 'Gizmo · Office hours licenses, every hour'],
         ['Last 7 days', '4 runs, all fine · median 3 min 12 s'],
       ]}
     />
     <Tabs items={['Runs', 'Options', 'Overrides:2']} active={1} />
     <Fields>
       <Field label="Scope" value="Organization" />
-      <Field label="Budgets" value="checkout-web: 180000 · admin-*: 205000" mono wide />
+      <Field label="Exclude" value="fixtures/** · legacy/**" mono wide />
     </Fields>
   </Sheet>
 </Screen>

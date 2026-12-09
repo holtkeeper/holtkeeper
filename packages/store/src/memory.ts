@@ -2,7 +2,6 @@ import { memoryExternalAccounts } from './accounts.ts'
 import { memoryAiUsage } from './ai-usage.ts'
 import { memoryAudit } from './audit.ts'
 import { memoryChat } from './chat.ts'
-import { memoryCiJobs } from './ci-jobs.ts'
 import { memoryConfig, memoryKv } from './config.ts'
 import {
   claimDueBy,
@@ -16,7 +15,6 @@ import { memoryLearnings } from './learnings.ts'
 import { memoryLibraries } from './libraries.ts'
 import { memoryRules } from './rules.ts'
 import { memorySlackMessages } from './slack.ts'
-import { memoryTasks } from './tasks.ts'
 import type {
   AnalysisQuery,
   AnalysisRecord,
@@ -35,8 +33,6 @@ import type {
   StoredCredential,
   User,
 } from './types.ts'
-
-export { memoryCiJobs }
 
 const later = (a: string | undefined, b: string | undefined) =>
   a === undefined ? b : b === undefined || a >= b ? a : b
@@ -188,9 +184,7 @@ export function memoryStore(): Store {
     rules: memoryRules(),
     learnings: memoryLearnings(),
     aiUsage: memoryAiUsage(),
-    ciJobs: memoryCiJobs(),
     chat: memoryChat(),
-    tasks: memoryTasks(),
     config: memoryConfig(),
     kv: memoryKv(),
     audit: memoryAudit(),

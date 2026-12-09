@@ -65,23 +65,19 @@ describe('tabs', () => {
       'public-api',
     ])
     expect(visibleTabs(supplySections, only('audits:read')).map((s) => s.id)).toEqual(['security'])
-    expect(qualitySections.map((s) => s.id)).toEqual([
-      'coverage',
-      'bundles',
-      'assets',
-      'ci',
-      'branches',
-      'reviews',
-    ])
-    expect(pickTab(qualitySections, 'assets')).toBe('assets')
-    expect(pickTab(qualitySections, 'nope')).toBe('coverage')
+    expect(qualitySections.map((s) => s.id)).toEqual(['branches', 'reviews'])
+    expect(pickTab(qualitySections, 'reviews')).toBe('reviews')
+    expect(pickTab(qualitySections, 'nope')).toBe('branches')
   })
 
   test('hub links leave the default tab and empty sections out', () => {
     expect(hubSearch('overview')).toEqual({})
     expect(hubSearch('settings', 'updates')).toEqual({ tab: 'settings', section: 'updates' })
     expect(hubSearch('quality', '')).toEqual({ tab: 'quality' })
-    expect(cardTarget({ key: 'ci', section: 'quality' })).toEqual({ tab: 'quality', section: 'ci' })
+    expect(cardTarget({ key: 'branches', section: 'quality' })).toEqual({
+      tab: 'quality',
+      section: 'branches',
+    })
     expect(cardTarget({ key: 'security', section: 'supply' })).toEqual({
       tab: 'supply',
       section: 'security',
@@ -98,7 +94,7 @@ describe('freshness', () => {
         head,
         analyses: [
           record('licenses', '2026-11-10T00:00:00.000Z', head.sha),
-          record('coverage', '2026-11-10T00:00:00.000Z', 'a'.repeat(40)),
+          record('assets', '2026-11-10T00:00:00.000Z', 'a'.repeat(40)),
           record('branches', '2026-09-01T00:00:00.000Z'),
         ],
       },
@@ -106,7 +102,7 @@ describe('freshness', () => {
     )
     expect(rows.map((row) => [row.record.kind, row.freshness])).toEqual([
       ['branches', 'stale'],
-      ['coverage', 'behind'],
+      ['assets', 'behind'],
       ['licenses', 'current'],
     ])
     expect(freshnessTally(rows)).toEqual({ current: 1, behind: 1, aging: 0, bad: 1 })
@@ -120,7 +116,7 @@ describe('delivery cards', () => {
   const base = {
     cells: {},
     reviews30d: { reviews: 0, posted: 0, resolved: 0, up: 0, down: 0, costUsd: 0 },
-    work: { runs: 0, failed: 0, awaitingApproval: 0, costUsd: 0 },
+    work: { runs: 0, failed: 0, costUsd: 0 },
   }
 
   test('quiet repository without releases or knowledge access', () => {
@@ -131,7 +127,7 @@ describe('delivery cards', () => {
     expect(deliveryCards(base, true, now)[0]).toMatchObject({ key: 'releases', status: 'Off' })
   })
 
-  test('runs without task or spend access leave those lines out', () => {
+  test('runs without spend access leave the spend line out', () => {
     const work = deliveryCards({ ...base, work: { runs: 3, failed: 1 } }, false, now)[1]
     expect(work).toMatchObject({ status: '1 failed', lines: ['1 failed'] })
   })
@@ -150,7 +146,7 @@ describe('delivery cards', () => {
           deployed: { environment: 'production', at: '2026-11-11T10:00:00.000Z' },
         },
         reviews30d: { reviews: 20, posted: 57, resolved: 41, up: 6, down: 1, costUsd: 3.4 },
-        work: { runs: 23, failed: 0, awaitingApproval: 1, costUsd: 6.4 },
+        work: { runs: 23, failed: 0, costUsd: 6.4 },
         knowledge: { rules: 14, learnings: 3, pending: 0 },
       },
       true,
@@ -159,7 +155,7 @@ describe('delivery cards', () => {
     expect(cards.map((card) => [card.key, card.tone, card.status, card.value])).toEqual([
       ['releases', 'warn', 'Waiting', 'v2.13.2'],
       ['reviews', 'ok', '86% helpful', '20'],
-      ['work', 'warn', '1 needs approval', '23'],
+      ['work', 'ok', 'OK', '23'],
       ['knowledge', 'ok', 'In use', '14'],
     ])
     expect(cards[0]?.lines).toEqual(['Next 2.14.0 · minor', 'production deploy 2 hours ago'])
@@ -219,21 +215,12 @@ describe('header and facts', () => {
   })
 
   test('access in words', () => {
-    expect(accessText({ readOnly: true, reason: 'Code freeze', writeTasks: false })).toBe(
-      'Read-only · Code freeze',
+    expect(accessText({ readOnly: true, reason: 'Code freeze' })).toBe('Read-only · Code freeze')
+    expect(accessText({ readOnly: false })).toBe('Read and write')
+    expect(accessText({ readOnly: false, lifted: true, reason: 'Reviewed lib' })).toBe(
+      'Read and write · Writable here: Reviewed lib',
     )
-    expect(accessText({ readOnly: false, writeTasks: true })).toBe(
-      'Read and write · agents may open merge requests',
-    )
-    expect(accessText({ readOnly: false, writeTasks: false })).toBe(
-      'Read and write · write tasks off',
-    )
-    expect(
-      accessText({ readOnly: false, lifted: true, reason: 'Reviewed lib', writeTasks: true }),
-    ).toBe('Read and write · Writable here: Reviewed lib · agents may open merge requests')
-    expect(accessText({ readOnly: false, lifted: true, writeTasks: false })).toBe(
-      'Read and write · Writable here · write tasks off',
-    )
+    expect(accessText({ readOnly: false, lifted: true })).toBe('Read and write · Writable here')
   })
 })
 

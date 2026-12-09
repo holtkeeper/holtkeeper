@@ -33,32 +33,3 @@ export interface Scanner {
   readonly name: string
   scan(dir: string, options?: ScanOptions): Promise<Finding[]>
 }
-
-export interface FixRequest {
-  /** Project checkout the source path is relative to. */
-  dir: string
-  /** Source file the findings belong to; every finding has this `source`. */
-  source: string
-  findings: Finding[]
-  signal?: AbortSignal
-}
-
-export interface FixResult {
-  /** Files written by the fixer, relative to `dir`. */
-  changedFiles: string[]
-  /** Ids of findings the fixer expects to be gone. A rescan has the final say. */
-  fixed: string[]
-  /** Human-readable remarks for the report, such as why something was skipped. */
-  notes: string[]
-}
-
-/**
- * Changes a project so that some findings go away. Fixers are tried in order for each source
- * file; findings one fixer leaves unfixed are offered to the next fixer that supports the file.
- */
-export interface Fixer {
-  readonly name: string
-  /** Whether this fixer can handle the given source file (a path relative to the project). */
-  supports(source: string): boolean
-  fix(request: FixRequest): Promise<FixResult>
-}

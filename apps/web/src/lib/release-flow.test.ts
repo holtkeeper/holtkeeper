@@ -22,20 +22,12 @@ const settings = (extra: Partial<ReleaseSettings> = {}): ReleaseSettings => ({
   enabled: false,
   flow: { mode: 'merge-request', source: 'development' },
   version: { scheme: 'semver', tagFormat: 'v{version}', prerelease: false },
-  acceptance: 'none',
-  changelogFile: false,
   changelog: { excludeTypes: [] },
-  mergeRequest: { labels: [] },
   deploy: { environments: [] },
-  gates: { pipeline: true, blockingLabels: [] },
   ...extra,
 })
 
-const env = (name: string, after?: string) => ({
-  name,
-  confirm: true,
-  ...(after ? { after } : {}),
-})
+const env = (name: string) => ({ name })
 
 const share = (value: number, sampled: number, where: string) => ({
   share: value,
@@ -49,12 +41,10 @@ const detection = (extra: Partial<FlowDetection> = {}): FlowDetection => ({
   settings: {
     flow: { mode: 'merge-request', source: 'develop' },
     version: { scheme: 'semver', tagFormat: 'v{version}' },
-    mergeRequest: { labels: ['release'] },
-    changelogFile: true,
     deploy: {
       environments: [
-        { name: 'staging', job: 'deploy-staging', confirm: true },
-        { name: 'production', job: 'deploy-production', after: 'staging', confirm: true },
+        { name: 'staging', job: 'deploy-staging' },
+        { name: 'production', job: 'deploy-production' },
       ],
     },
   },
@@ -90,8 +80,6 @@ const detection = (extra: Partial<FlowDetection> = {}): FlowDetection => ({
     'flow.source': { kind: 'merge-request', value: '!12', where: 'main' },
     'version.scheme': { kind: 'tag', value: 'v1.2.0', where: 'tags' },
     'version.tagFormat': { kind: 'tag', value: 'v1.2.0', where: 'tags' },
-    'mergeRequest.labels': { kind: 'label', value: 'release', where: '!12' },
-    changelogFile: { kind: 'file', value: 'CHANGELOG.md', where: 'main' },
     'deploy.environments': {
       kind: 'pipeline-job',
       value: 'deploy-staging, deploy-production',
@@ -112,10 +100,8 @@ test('the tag example follows scheme, format and release candidates', () => {
 
 test('paths belong to the step that edits them', () => {
   expect(stepOfPath('flow.source')).toBe('flow')
-  expect(stepOfPath('gates.blockingLabels')).toBe('flow')
-  expect(stepOfPath('acceptance')).toBe('flow')
   expect(stepOfPath('version.tagFormat')).toBe('versions')
-  expect(stepOfPath('changelogFile')).toBe('versions')
+  expect(stepOfPath('changelog.excludeTypes')).toBe('versions')
   expect(stepOfPath('deploy.environments.1.name')).toBe('deploy')
 })
 
@@ -124,15 +110,13 @@ describe('applyDetection', () => {
     const base = settings({
       flow: { mode: 'trunk', source: 'dev', target: 'stable' },
       version: { scheme: 'calver', tagFormat: '{version}', prerelease: true },
-      gates: { pipeline: false, blockingLabels: ['hold'] },
+      changelog: { excludeTypes: ['ci'] },
     })
     const next = applyDetection(base, detection())
     expect(next.flow).toEqual({ mode: 'merge-request', source: 'develop' })
     expect(next.version).toEqual({ scheme: 'semver', tagFormat: 'v{version}', prerelease: true })
-    expect(next.mergeRequest.labels).toEqual(['release'])
-    expect(next.changelogFile).toBe(true)
     expect(next.deploy.environments.map((e) => e.name)).toEqual(['staging', 'production'])
-    expect(next.gates).toEqual(base.gates)
+    expect(next.changelog).toEqual(base.changelog)
   })
 
   test('suggestions of the wrong shape are ignored', () => {
@@ -140,13 +124,11 @@ describe('applyDetection', () => {
     const next = applyDetection(base, {
       settings: {
         version: { scheme: 'roman', tagFormat: 3 },
-        acceptance: 'vote',
-        mergeRequest: { labels: [1] },
         deploy: { environments: [{ job: 'x' }, { name: 'qa' }] },
       },
     })
     expect({ ...next, deploy: base.deploy }).toEqual(base)
-    expect(next.deploy.environments).toEqual([{ name: 'qa', confirm: true }])
+    expect(next.deploy.environments).toEqual([{ name: 'qa' }])
   })
 
   test('a trunk suggestion keeps the current source branch', () => {
@@ -164,12 +146,12 @@ describe('fieldSource', () => {
     const context = { draft, start, detection: found, configured: false }
     expect(fieldSource('flow.source', context)).toBe('detected')
     expect(fieldSource('deploy.environments', context)).toBe('detected')
-    expect(fieldSource('gates.pipeline', context)).toBe('default')
+    expect(fieldSource('changelog.excludeTypes', context)).toBe('default')
   })
 
   test('a changed value is edited, an untouched one saved or default', () => {
-    const draft = { ...start, acceptance: 'manual' as const }
-    expect(fieldSource('acceptance', { draft, start, configured: true })).toBe('edited')
+    const draft = { ...start, changelog: { excludeTypes: ['ci'] } }
+    expect(fieldSource('changelog.excludeTypes', { draft, start, configured: true })).toBe('edited')
     expect(fieldSource('flow.source', { draft, start, configured: true })).toBe('saved')
     expect(fieldSource('flow.source', { draft, start, configured: false })).toBe('default')
     const changed = {
@@ -214,15 +196,14 @@ describe('draft checks', () => {
     expect(draftErrors({ ...same, flow: { mode: 'trunk', source: '' } })).toEqual({})
   })
 
-  test('saving trims and drops empty optional fields and dangling afters', () => {
+  test('saving trims and drops empty optional fields', () => {
     const draft = settings({
       flow: { mode: 'merge-request', source: ' develop ', target: '  ' },
       changelog: { excludeTypes: ['ci'], ticketUrl: ' ' },
       deploy: {
         environments: [
-          { name: ' staging ', job: ' ', confirm: true },
-          { name: 'production', job: 'ship', after: 'gone', confirm: false },
-          { name: 'dr', after: 'production', confirm: true },
+          { name: ' staging ', job: ' ' },
+          { name: 'production', job: 'ship' },
         ],
       },
     })
@@ -230,41 +211,40 @@ describe('draft checks', () => {
     expect(clean.flow).toEqual({ mode: 'merge-request', source: 'develop' })
     expect(clean.changelog).toEqual({ excludeTypes: ['ci'] })
     expect(clean.deploy.environments).toEqual([
-      { name: 'staging', confirm: true },
-      { name: 'production', job: 'ship', confirm: false },
-      { name: 'dr', after: 'production', confirm: true },
+      { name: 'staging' },
+      { name: 'production', job: 'ship' },
     ])
   })
 })
 
 describe('environment edits', () => {
   const three = settings({
-    deploy: { environments: [env('staging'), env('prod', 'staging'), env('dr', 'prod')] },
+    deploy: { environments: [env('staging'), env('prod'), env('dr')] },
   })
 
-  test('renaming carries over to the environments deployed after it', () => {
-    const next = withEnvironment(three, 0, env('qa'))
-    expect(next.deploy.environments).toEqual([env('qa'), env('prod', 'qa'), env('dr', 'prod')])
-  })
-
-  test('removing drops the afters that named it', () => {
-    const next = withEnvironment(three, 1, undefined)
-    expect(next.deploy.environments).toEqual([env('staging'), env('dr')])
+  test('replaces or removes one environment', () => {
+    expect(withEnvironment(three, 0, env('qa')).deploy.environments).toEqual([
+      env('qa'),
+      env('prod'),
+      env('dr'),
+    ])
+    expect(withEnvironment(three, 1, undefined).deploy.environments).toEqual([
+      env('staging'),
+      env('dr'),
+    ])
     expect(withEnvironment(three, 9, undefined)).toBe(three)
   })
 
-  test('adding names the common environments first and deploys after the last', () => {
+  test('adding names the common environments first', () => {
     const one = addEnvironment(settings())
     expect(one.deploy.environments).toEqual([env('staging')])
     const two = addEnvironment(one)
-    expect(two.deploy.environments.at(-1)).toEqual(env('production', 'staging'))
+    expect(two.deploy.environments.at(-1)).toEqual(env('production'))
     expect(addEnvironment(two).deploy.environments.at(-1)?.name).toBe('environment-3')
     const gap = settings({
       deploy: { environments: [env('staging'), env('production'), env('environment-4')] },
     })
-    expect(addEnvironment(gap).deploy.environments.at(-1)).toEqual(
-      env('environment-5', 'environment-4'),
-    )
+    expect(addEnvironment(gap).deploy.environments.at(-1)).toEqual(env('environment-5'))
   })
 })
 
@@ -275,15 +255,7 @@ describe('flowStrip', () => {
   test('merge request mode shows source, release MR and target, then the tag and environments', () => {
     const groups = flowStrip(
       settings({
-        mergeRequest: { labels: ['release'] },
-        acceptance: 'merge',
-        gates: { pipeline: true, blockingLabels: ['hold'] },
-        deploy: {
-          environments: [
-            { name: 'staging', job: 'deploy-staging', confirm: false },
-            env('prod', 'staging'),
-          ],
-        },
+        deploy: { environments: [{ name: 'staging', job: 'deploy-staging' }, env('prod')] },
       }),
       'main',
     )
@@ -295,26 +267,21 @@ describe('flowStrip', () => {
     const [branches, tags, environments] = groups
     expect(branches?.items.map((item) => item.detail)).toEqual([
       'source',
-      'label release · accepted by merging',
-      'target · 2 gates',
+      'opened and merged on the forge',
+      'target',
     ])
     expect(tags?.items[0]).toMatchObject({ step: 'versions', detail: 'semantic · v{version}' })
-    expect(environments?.items.map((item) => item.detail)).toEqual([
-      'deploy-staging · right after the tag',
-      'prod · after staging · asks first',
-    ])
+    expect(environments?.items.map((item) => item.detail)).toEqual(['deploy-staging', 'prod'])
   })
 
   test('trunk mode starts at the target, external mode has no tag', () => {
     const trunk = flowStrip(
       settings({
         flow: { mode: 'trunk', source: 'development', target: 'trunk' },
-        acceptance: 'manual',
-        gates: { pipeline: false, blockingLabels: [] },
       }),
     )
     expect(shape(trunk)).toEqual(['Branches: trunk', 'Tags: v1.4.0', 'Environments: '])
-    expect(trunk[0]?.items[0]?.detail).toBe('trunk · accepted by a person · 0 gates')
+    expect(trunk[0]?.items[0]?.detail).toBe('trunk')
     const external = flowStrip(settings({ flow: { mode: 'external', source: 'development' } }))
     expect(shape(external)).toEqual(['Branches: External tool', 'Environments: '])
   })
@@ -325,8 +292,8 @@ test('signal rows list every piece of evidence with what it suggests', () => {
   expect(rows.map((row) => [row.kind, row.what, row.where, row.suggests])).toEqual([
     ['tag', 'v1.2.0', 'tags', ['Scheme: semantic', 'Tag format: v{version}']],
     ['merge-request', '!12', 'main', ['Flow: Release merge request', 'Source branch: develop']],
-    ['label', 'release', 'labels', ['Release MR labels: release']],
-    ['file', 'CHANGELOG.md', 'main', ['CHANGELOG.md: prepend the notes']],
+    ['label', 'release', 'labels', []],
+    ['file', 'CHANGELOG.md', 'files', []],
     ['commits', '96%', 'commits on main', []],
     ['commits', '71%', 'merged merge requests', []],
     ['pipeline-job', 'deploy-staging', 'v1.2.0', ['Environment: staging']],
@@ -345,16 +312,11 @@ test('commit share evidence backs the scheme when no tags exist', () => {
     provenance: {
       'flow.mode': { kind: 'branch', value: 'main', where: 'branches' },
       'version.scheme': { kind: 'commits', value: '96%', where: 'commits on main' },
-      'gates.pipeline': { kind: 'branch', value: 'main', where: 'branches' },
     },
   })
-  found.settings['gates'] = { pipeline: true }
   const rows = signalRows(found)
   expect(rows.find((row) => row.kind === 'commits')?.suggests).toEqual(['Scheme: semantic'])
-  expect(rows.find((row) => row.kind === 'branch')?.suggests).toEqual([
-    'Flow: Trunk',
-    'Pipeline gate: a failed pipeline blocks',
-  ])
+  expect(rows.find((row) => row.kind === 'branch')?.suggests).toEqual(['Flow: Trunk'])
 })
 
 const entry = (id: string, scope: SettingView['scope'], key = 'releases'): SettingView => ({

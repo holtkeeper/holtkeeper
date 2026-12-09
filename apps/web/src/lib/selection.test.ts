@@ -2,14 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { ChangeItem } from '@holtkeeper/api'
 
-import {
-  conflictsByChange,
-  mergeRequestTitle,
-  safeIds,
-  selectAllSafe,
-  selectedIds,
-  toggle,
-} from './selection.ts'
+import { conflictsByChange, safeIds, selectAllSafe, selectedIds, toggle } from './selection.ts'
 
 const item = (id: string, confidence: 'safe' | 'review', source = 'oxlint'): ChangeItem => ({
   change: { id, title: `Fix ${id}`, confidence, source, edits: [] },
@@ -31,11 +24,5 @@ describe('selection', () => {
     expect(safeIds(items, conflicts)).toEqual(['a'])
     expect(selectedIds(selectAllSafe(new Set(['b']), items), items)).toEqual(['a', 'b', 'c'])
     expect(conflicts.get('c')?.[0]?.file).toBe('x.ts')
-  })
-
-  test('merge request titles', () => {
-    expect(mergeRequestTitle(items, ['a'])).toBe('Fix a')
-    expect(mergeRequestTitle(items, ['a', 'b'])).toBe('Apply 2 suggested changes from oxlint')
-    expect(mergeRequestTitle(items, ['a', 'c'])).toBe('Apply 2 suggested changes')
   })
 })

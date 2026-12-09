@@ -2,11 +2,9 @@
 
 The contract between analyzers and the runner that runs them (the task engine of `@holtkeeper/jobs`). An `Analyzer` declares its kind, scope (`repo`, or `group`: every repository of one team at once), options schema and what it `needs` (checkout, forge, agent, history); runners provide exactly that in an `AnalyzerContext` (plus `jobId`, the id of the job inside the task engine) and store what `run` returns. `run` returns `{ data, ref?, sha?, at?, artifacts? }`: `sha` is the commit the data describes; runners fall back to the commit of the job's checkout, so analyzers without one set it to the forge head they read.
 
-`keepRecords: n` makes runners delete the analyzer's older records of a repository after storing a new one, keeping the newest `n`; for snapshot analyzers whose history lives elsewhere or that only the newest record matters for (`ci-jobs`, `depgraph` and `audit` keep 3). The server's `POST /api/analyses` prunes the same way.
+`keepRecords: n` makes runners delete the analyzer's older records of a repository after storing a new one, keeping the newest `n`; for snapshot analyzers whose history lives elsewhere or that only the newest record matters for (`depgraph` and `audit` keep 3). The server's `POST /api/analyses` prunes the same way.
 
 `dailyLimit: n` caps the automatic jobs (triggers and schedules) whose `runAfter` falls on one UTC day; the queue moves the rest to the next days with room (`enqueueUnique` of `@holtkeeper/jobs`), so an expensive analyzer queued for a whole fleet spreads its cost (`knowledge-bootstrap` allows 10).
-
-`pool: '<name>'` puts the analyzer's jobs in a worker pool: only workers started for that pool claim them (`DEFAULT_POOL`, `default`, is the pool of analyzers that name none). The `write-task` analyzer uses `write`, so code-changing agents run only on dedicated workers.
 
 `interactive: true` marks an analyzer a person waits on right now (`review`, which also answers replies in its threads). Its jobs become `ClaimRules.priority` kinds: the queue claims them before every other due job however long the queue is, claim delays never hold them back, and workers keep express slots (`prioritySlots`) for them while their regular slots are busy. Every other claim rule still applies.
 
@@ -28,7 +26,7 @@ The metrics functions wrap `AnalysisKind.metrics` (see [`@holtkeeper/report`](..
 - `{ on: 'time', cadence, heavy? }`: the data changes without commits (advisories, registries, end-of-life dates, CI history), so it reruns once `cadence` passed since the latest record. Group analyzers use this, having no commit of their own.
 - `heavy: true` holds runs to the night window.
 
-Without `refresh` the analyzer never runs automatically: only on events, schedules people create and demand (merge request review, write tasks). Analyzers that may call an LLM (`needs.agent`) are only refreshed from records that name a commit and within the weekly budget for automatic work; keep their `minInterval` at a day or more.
+Without `refresh` the analyzer never runs automatically: only on events, schedules people create and demand (merge request review). Analyzers that may call an LLM (`needs.agent`) are only refreshed from records that name a commit and within the weekly budget for automatic work; keep their `minInterval` at a day or more.
 
 Analyzers without a checkout report the commit they read: `defaultBranchHead(forge, repo)` reads the default-branch head (`GitForge.headCommit`, else the newest commit of the default branch; `undefined` on failure), and `withDefaultBranchHead(analyzer)` wraps an analyzer so a default-branch run without its own `sha` records the head read before the run.
 
@@ -48,8 +46,8 @@ Building blocks, combinable:
 
 ```ts
 defineAnalyzer({
-  kind: 'browserslist',
-  appliesTo: lockfileHasPackage('caniuse-lite'),
+  kind: 'widgets',
+  appliesTo: lockfileHasPackage('some-lib'),
   // ...
 })
 ```
@@ -60,10 +58,10 @@ defineAnalyzer({
 
 ## Forge access
 
-`needs.forgeAccess` gives `context.forgeAccess` (`ForgeAccess`): the forge's `kind`, base `url` and API `token`, its `fetch` with the per-token rate limits (send the tool's API calls through it), the forge's SSH signing key with its identity when it has one, and `readOnly` for repositories Holtkeeper must not change. It is for analyzers that hand the forge to an external tool, such as [@holtkeeper/renovate](../../renovate/docs/README.md); everything else uses `context.forge`. Pass the token to the tool through its environment, never in files or logs, and push nothing when `readOnly` is set.
+`needs.forgeAccess` gives `context.forgeAccess` (`ForgeAccess`): the forge's `kind`, base `url` and API `token`, its `fetch` with the per-token rate limits (send the tool's API calls through it), the forge's SSH signing key with its identity when it has one, and `readOnly` for repositories Holtkeeper must not change. It is for analyzers that hand the forge to an external tool; everything else uses `context.forge`. Pass the token to the tool through its environment, never in files or logs, and push nothing when `readOnly` is set.
 
 `context.step(name, run)`, present when the task engine runs the analyzer, marks a part of the run as a named step of the job's log: start and end with the duration, the lines logged meanwhile belong to it, and a step that throws becomes the attempt's failing step (the error is rethrown). Call `run` directly when it is absent.
 
 ## Panel editor
 
-`editor` names a dedicated panel editor for the analyzer's `analyzers.<kind>` setting (`renovate`), instead of the form generated from `options`.
+`editor` names a dedicated panel editor for the analyzer's `analyzers.<kind>` setting (for example `trackers`), instead of the form generated from `options`.

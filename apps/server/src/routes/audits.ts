@@ -1,17 +1,10 @@
 import type { Principal } from '@holtkeeper/access'
-import type {
-  AuditFixesResponse,
-  AuditRepoFixes,
-  FindingsResponse,
-  SettingView,
-} from '@holtkeeper/api'
-import { analyzerOff, repoAnalyzersKey } from '@holtkeeper/settings'
-import { allowlistSchema, auditReportSchema } from '@holtkeeper/vuln'
+import type { FindingsResponse, SettingView } from '@holtkeeper/api'
+import { allowlistSchema } from '@holtkeeper/vuln'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
-import { mainLineHeads } from '../analyses.ts'
 import { diffChanges } from '../audit.ts'
 import {
   type Env,
@@ -21,11 +14,9 @@ import {
   principalOf,
   readBody,
   repoKey,
-  repoTarget,
 } from '../context.ts'
 import { allowlistEntryProblem, allowlistPolicyFor } from '../setting-rules.ts'
 import type { SupplyToolsAccess } from '../tools/repos.ts'
-import { canSee } from '../visibility.ts'
 
 const renewSchema = z.object({
   settingId: z.string().min(1).max(200),
@@ -35,18 +26,9 @@ const renewSchema = z.object({
   reason: z.string().trim().min(1).max(1000).optional(),
 })
 
-/** Distinct non-empty items of a comma-separated query value. */
-const commaSet = (value: string | undefined) =>
-  new Set(
-    (value ?? '')
-      .split(',')
-      .map((part) => part.trim())
-      .filter(Boolean),
-  )
-
 /**
  * `GET /api/audits/findings` (`supplyFor(caller).findings`,
- * optionally one `repo`), `GET /api/audits/fixes` (`AuditFixesResponse`) and `POST /api/audits/allowlist/renew`, which moves the expiry of one
+ * optionally one `repo`) and `POST /api/audits/allowlist/renew`, which moves the expiry of one
  * `audit.allowlist` entry (and replaces its reason when one is given): `settings:write` on the
  * setting's scope, the `audit.allowlistPolicy` covering that scope (`maxDays`, `requireReason`),
  * last write wins, audited as `allowlist.renew`.
@@ -55,7 +37,7 @@ export function auditRoutes(
   deps: ServerDeps,
   supplyFor: (principal: Principal) => SupplyToolsAccess,
 ) {
-  const { config, store } = deps
+  const { store } = deps
   const app = new Hono<Env>()
 
   app.get('/audits/findings', async (c) => {
@@ -64,40 +46,6 @@ export function auditRoutes(
       repo ? { repos: [repoKey(repo)] } : {},
     )
     return c.json<FindingsResponse>(findings)
-  })
-
-  app.get('/audits/fixes', async (c) => {
-    const principal = principalOf(c)
-    const ids = commaSet(c.req.query('ids'))
-    const wanted = commaSet(c.req.query('repos'))
-    if (!ids.size) throw new HTTPException(400, { message: 'ids is required' })
-    const [heads, switches] = await Promise.all([
-      mainLineHeads(store.analyses, { kind: 'audit' }),
-      store.settings.list(repoAnalyzersKey),
-    ])
-    const readable = heads.filter((head) => {
-      const target = repoTarget(config, head.repo)
-      return (
-        (!wanted.size || wanted.has(repoKey(head.repo))) &&
-        canSee(principal, 'audits:read', target) &&
-        !analyzerOff(switches, target, 'audit')
-      )
-    })
-    const repos = await Promise.all(
-      readable.map(async (head): Promise<AuditRepoFixes[]> => {
-        const record = await store.analyses.get(head.id)
-        const report = auditReportSchema.safeParse(record?.data).data
-        const fixes = (report?.fixes ?? []).filter((fix) =>
-          fix.requested.some((requested) => ids.has(requested)),
-        )
-        return fixes.length
-          ? [{ repo: repoKey(head.repo), analysisId: head.id, createdAt: head.createdAt, fixes }]
-          : []
-      }),
-    )
-    return c.json<AuditFixesResponse>({
-      repos: repos.flat().toSorted((a, b) => a.repo.localeCompare(b.repo)),
-    })
   })
 
   app.post('/audits/allowlist/renew', async (c) => {

@@ -6,7 +6,6 @@ export const mcpToolsetNames = [
   'packages',
   'knowledge',
   'rules',
-  'assets',
   'reviews',
   'qa',
   'releases',
@@ -48,15 +47,8 @@ export const mcpToolsetCatalog: readonly McpToolsetInfo[] = [
   {
     name: 'rules',
     label: 'Repository rules',
-    description:
-      'The rules agents follow in a repository, with commit, release, asset and test id conventions.',
+    description: 'The rules agents follow in a repository, with commit and release conventions.',
     defaultOn: true,
-  },
-  {
-    name: 'assets',
-    label: 'Assets',
-    description: 'Files of a repository that break its asset policy or could be smaller.',
-    defaultOn: false,
   },
   {
     name: 'reviews',
@@ -67,8 +59,7 @@ export const mcpToolsetCatalog: readonly McpToolsetInfo[] = [
   {
     name: 'qa',
     label: 'QA tasks',
-    description:
-      'Tasks of Releases › QA: their changes, test attribute changes and stored test notes.',
+    description: 'Tasks of Releases › QA: their changes and stored test notes.',
     defaultOn: false,
   },
   {

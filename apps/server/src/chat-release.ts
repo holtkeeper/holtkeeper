@@ -1,36 +1,24 @@
 import type { ReleaseRepoView } from '@holtkeeper/api'
 import {
   type Card,
-  type CardAction,
   type CardStep,
   type ChatCommandContext,
   ChatUserError,
-  type PostedMessage,
   type StepStatus,
   defineCommand,
 } from '@holtkeeper/chat'
 import type { RepoRef } from '@holtkeeper/forge'
-import {
-  type DeployState,
-  type DeployStatus,
-  GateError,
-  type ReleaseBoardRow,
-  actorLabel,
-} from '@holtkeeper/release'
+import type { DeployState, DeployStatus, ReleaseBoardRow } from '@holtkeeper/release'
 import { z } from 'zod'
 
 import type { ServerDeps } from './context.ts'
-import { previewReleaseStep } from './release-steps.ts'
 import { releaseServiceFor } from './releases.ts'
-import { nextReleaseSteps, stageText } from './tools/releases.ts'
-
-const repoKeyOf = (repo: RepoRef) => `${repo.forge}:${repo.path}`
+import { stageText } from './tools/releases.ts'
 
 const deployStatuses: Record<DeployStatus, { status: StepStatus; text: string }> = {
   'no-pipeline': { status: 'pending', text: 'no tag pipeline yet' },
   missing: { status: 'skipped', text: 'no deploy job' },
-  waiting: { status: 'waiting', text: 'waits for an earlier environment' },
-  ready: { status: 'pending', text: 'ready to deploy' },
+  ready: { status: 'pending', text: 'manual job not started' },
   pending: { status: 'running', text: 'queued' },
   running: { status: 'running', text: 'deploying' },
   success: { status: 'done', text: 'deployed' },
@@ -51,25 +39,6 @@ function deploySteps(state: DeployState): CardStep[] {
       ...(url && { url, urlLabel: 'View job' }),
     }
   })
-}
-
-/** The card of a running or finished deploy of `state.tag`. */
-export function deployCard(repo: RepoRef, state: DeployState, url?: string): Card {
-  const steps = deploySteps(state)
-  const failed = steps.some((step) => step.status === 'failed')
-  const busy = steps.some((step) => step.status === 'running')
-  const done = steps.filter((step) => step.status === 'done').length
-  return {
-    title: `Deploy ${state.tag} · ${repo.path}`,
-    subtitle: failed
-      ? 'A deploy failed'
-      : busy
-        ? `Deploying · ${done} of ${steps.length} environments done`
-        : `${done} of ${steps.length} environments deployed`,
-    tone: failed ? 'bad' : busy ? 'info' : 'good',
-    ...(url && { url }),
-    blocks: [{ type: 'steps', steps }],
-  }
 }
 
 const deployOverall = (state: DeployState | undefined): StepStatus => {
@@ -94,15 +63,13 @@ function releaseFlow(row: ReleaseBoardRow, deploy?: DeployState): CardStep[] {
     { id: 'deploy', label: 'Deploy' },
   ]
   const current =
-    row.stage === 'candidate'
+    row.stage === 'candidate' || row.stage === 'proposed'
       ? 'candidate'
-      : row.stage === 'proposed'
-        ? 'candidate'
-        : row.stage === 'awaiting-version'
-          ? 'version'
-          : row.stage === 'released'
-            ? 'deploy'
-            : undefined
+      : row.stage === 'awaiting-version'
+        ? 'version'
+        : row.stage === 'released'
+          ? 'deploy'
+          : undefined
   const at = current ? stages.findIndex((stage) => stage.id === current) : -1
   return stages.map((stage, index) => ({
     label: stage.label,
@@ -119,56 +86,23 @@ function releaseFlow(row: ReleaseBoardRow, deploy?: DeployState): CardStep[] {
   }))
 }
 
-/** A live card that follows the deploys of one version. */
-export interface LiveDeploy {
-  posted: PostedMessage
-  repo: RepoRef
-  tag: string
-}
-
 interface ReleaseCommandDeps {
   deps: ServerDeps
   /** The panel page of a repository's releases, when the public URL is known. */
   pageOf: (repo: RepoRef) => string | undefined
-  /** Remembers a posted deploy card so release events update it. */
-  follow: (live: LiveDeploy) => Promise<void>
 }
 
 const options = z.object({
-  step: z.enum(['status', 'propose', 'accept', 'version', 'deploy']).default('status'),
-  environment: z.string().min(1).optional(),
   repo: z
     .string()
     .regex(/^[a-z0-9][\w-]*:.+$/, 'expected <forge>:<path>')
     .optional(),
-  tag: z.string().min(1).optional(),
-  note: z.string().optional(),
-  yes: z.preprocess((value) => value === true || value === 'true', z.boolean()),
 })
 
 type Options = z.infer<typeof options>
 
-/** Step failures as answers: failing gates as a card, other errors with their message. */
-const stepFailure = (error: unknown): never => {
-  if (error instanceof GateError)
-    throw new ChatUserError(error.message, {
-      title: 'Release gates failed',
-      tone: 'bad',
-      blocks: [
-        {
-          type: 'list',
-          items: error.gates
-            .filter((gate) => !gate.ok)
-            .map((gate) => ({ text: gate.message, tone: 'bad' as const })),
-        },
-      ],
-    })
-  if (error instanceof Error) throw new ChatUserError(error.message)
-  throw error
-}
-
-/** The `release` command: the release state of a repository and its steps, with confirmations. */
-export function releaseCommand({ deps, pageOf, follow }: ReleaseCommandDeps) {
+/** The `release` command: where a repository is in its release flow, read only. */
+export function releaseCommand({ deps, pageOf }: ReleaseCommandDeps) {
   const releases = releaseServiceFor(deps)
 
   const targetOf = (context: ChatCommandContext<Options>): RepoRef => {
@@ -183,18 +117,7 @@ export function releaseCommand({ deps, pageOf, follow }: ReleaseCommandDeps) {
     )
   }
 
-  /** The command line of a step, with the repository unless the conversation is about it. */
-  const line = (context: ChatCommandContext<Options>, repo: RepoRef, ...words: string[]) => {
-    const here = context.message.repo
-    const sameRepo = here?.forge === repo.forge && here.path === repo.path
-    return ['release', ...words, ...(sameRepo ? [] : [`repo=${repoKeyOf(repo)}`])].join(' ')
-  }
-
-  const statusCard = (
-    context: ChatCommandContext<Options>,
-    repo: RepoRef,
-    view: ReleaseRepoView,
-  ): Card => {
+  const statusCard = (repo: RepoRef, view: ReleaseRepoView): Card => {
     const { row } = view
     const page = pageOf(repo)
     const fields = [
@@ -211,77 +134,17 @@ export function releaseCommand({ deps, pageOf, follow }: ReleaseCommandDeps) {
       ...(row.request
         ? [{ label: 'Candidate', value: `[!${row.request.id}](${row.request.webUrl})` }]
         : []),
-      ...(row.acceptance
-        ? [
-            {
-              label: 'Accepted by',
-              value: actorLabel({
-                actor: row.acceptance.by,
-                actorName: row.acceptance.name ?? view.people[row.acceptance.by]?.name,
-                channel: row.acceptance.channel,
-              }),
-            },
-          ]
-        : []),
     ]
-    const failing = [...(view.proposal?.gates ?? []), ...(view.version?.gates ?? [])].filter(
-      (gate) => !gate.ok && gate.severity === 'block' && !row.blockers.includes(gate.message),
-    )
-    const actions: CardAction[] =
-      view.can.run && !view.readOnly
-        ? nextReleaseSteps(view).map((step) => ({
-            label: step.label,
-            command: line(
-              context,
-              repo,
-              step.action,
-              ...(step.environment ? [step.environment, `tag=${step.tag}`] : []),
-            ),
-            ...(step.action === 'version'
-              ? { style: 'primary' as const }
-              : step.action === 'deploy'
-                ? { style: 'danger' as const }
-                : {}),
-          }))
-        : []
     const flow = releaseFlow(row, view.deploy)
     return {
       title: `Release · ${repo.path}`,
       subtitle: stageText(row),
-      tone: row.error ? 'bad' : failing.length || row.blockers.length ? 'warning' : 'info',
+      tone: row.error ? 'bad' : 'info',
       ...(page && { url: page }),
       blocks: [
         ...(row.error ? [{ type: 'text' as const, text: row.error }] : []),
         ...(flow.length ? [{ type: 'steps' as const, steps: flow, layout: 'flow' as const }] : []),
         { type: 'fields', fields },
-        ...(failing.length
-          ? [
-              {
-                type: 'heading' as const,
-                text: 'Gates',
-                detail: `${failing.length} failing`,
-                tone: 'bad' as const,
-              },
-              {
-                type: 'list' as const,
-                items: failing.map((gate) => ({ text: gate.message, tone: 'bad' as const })),
-              },
-            ]
-          : []),
-        ...(row.blockers.length
-          ? [
-              {
-                type: 'heading' as const,
-                text: 'Blockers',
-                detail: String(row.blockers.length),
-                tone: 'bad' as const,
-              },
-              {
-                type: 'list' as const,
-                items: row.blockers.map((text) => ({ text, tone: 'bad' as const })),
-              },
-            ]
-          : []),
         ...(row.environments.length
           ? [
               {
@@ -299,175 +162,22 @@ export function releaseCommand({ deps, pageOf, follow }: ReleaseCommandDeps) {
               { type: 'steps' as const, steps: deploySteps(view.deploy) },
             ]
           : []),
-        ...(actions.length ? [{ type: 'actions' as const, actions }] : []),
-        ...(view.dryRun
-          ? [{ type: 'context' as const, text: 'Dry run: steps change nothing.' }]
-          : []),
       ],
     }
   }
 
   return defineCommand<Options>({
     name: 'release',
-    summary: 'Shows where a repository is in its release flow and runs its steps.',
-    usage: '[status|propose|accept|version|deploy <environment>] [repo=<forge>:<path>] [tag=<tag>]',
-    positional: ['step', 'environment'],
+    summary: 'Shows where a repository is in its release flow.',
+    usage: '[repo=<forge>:<path>]',
     options,
     async run(context) {
       const repo = targetOf(context)
-      const { step } = context.options
-      const page = pageOf(repo)
-
-      if (step === 'status') {
-        const principal = await context.require('releases:read', repo)
-        const view = await releases.view(principal, repo).catch(stepFailure)
-        await context.reply(statusCard(context, repo, view))
-        return
-      }
-
-      const principal = await context.require('releases:run', repo)
-      if (await releases.isReadOnly(repo))
-        throw new ChatUserError(`${repo.path} is read-only for Holtkeeper.`)
-      const actor = {
-        id: principal.id,
-        name: principal.name,
-        channel: context.message.surface,
-      }
-
-      if (step === 'propose') {
-        const result = await releases.propose(repo, actor).catch(stepFailure)
-        await context.reply({
-          title: `Release candidate · ${repo.path}`,
-          tone: 'good',
-          ...(result.url && { url: result.url }),
-          blocks: [{ type: 'text', text: result.detail }],
-        })
-        return
-      }
-
-      if (step === 'accept') {
-        const view = await releases.view(principal, repo).catch(stepFailure)
-        const preview = previewReleaseStep(view, { action: 'accept' })
-        if (preview.blocked) throw new ChatUserError(preview.blocked)
-        const result = await releases.accept(repo, actor, context.options.note).catch(stepFailure)
-        await context.reply({
-          title: `Accepted · ${repo.path}`,
-          tone: 'good',
-          blocks: [
-            {
-              type: 'fields',
-              fields: [
-                {
-                  label: 'Accepted by',
-                  value: actorLabel({
-                    actor: actor.id,
-                    actorName: actor.name,
-                    channel: actor.channel,
-                  }),
-                },
-                ...(context.options.note ? [{ label: 'Note', value: context.options.note }] : []),
-              ],
-            },
-            { type: 'text', text: result.detail },
-          ],
-        })
-        return
-      }
-
-      if (step === 'version') {
-        if (!context.options.yes) {
-          const view = await releases.view(principal, repo).catch(stepFailure)
-          const preview = previewReleaseStep(view, { action: 'version' })
-          if (preview.blocked) throw new ChatUserError(preview.blocked)
-          await context.reply({
-            title: preview.title,
-            tone: preview.failing.length ? 'warning' : 'info',
-            ...(page && { url: page }),
-            blocks: [
-              { type: 'fields', fields: preview.fields },
-              ...(preview.failing.length
-                ? [
-                    {
-                      type: 'list' as const,
-                      items: preview.failing.map((gate) => ({
-                        text: gate.message,
-                        tone: 'bad' as const,
-                      })),
-                    },
-                  ]
-                : []),
-              {
-                type: 'actions',
-                actions: [
-                  {
-                    label: `Create ${view.version?.tag ?? 'the version'}`,
-                    command: line(context, repo, 'version', '--yes'),
-                    style: 'primary',
-                  },
-                ],
-              },
-            ],
-          })
-          return
-        }
-        const result = await releases.version(repo, actor).catch(stepFailure)
-        const posted = await context.reply({
-          title: `${result.tag ?? 'Version'} · ${repo.path}`,
-          tone: 'good',
-          ...(result.url && { url: result.url }),
-          blocks: [{ type: 'text', text: result.detail }],
-        })
-        if (result.tag && !result.dryRun)
-          await follow({ posted: posted.posted, repo, tag: result.tag })
-        return
-      }
-
-      const environment = context.options.environment
-      if (!environment)
-        throw new ChatUserError(
-          `Name the environment: \`/${context.prefix} release deploy <environment>\`.`,
-        )
-      const tag =
-        context.options.tag ?? (await releases.view(principal, repo).catch(stepFailure)).deploy?.tag
-      if (!tag) throw new ChatUserError(`${repo.path} has no version to deploy yet.`)
-      if (!context.options.yes) {
-        await context.reply({
-          title: `Deploy ${tag} of ${repo.path} to ${environment}?`,
-          tone: 'warning',
-          ...(page && { url: page }),
-          blocks: [
-            {
-              type: 'actions',
-              actions: [
-                {
-                  label: `Deploy to ${environment}`,
-                  command: line(context, repo, 'deploy', environment, `tag=${tag}`, '--yes'),
-                  style: 'danger',
-                },
-              ],
-            },
-          ],
-        })
-        return
-      }
-      const result = await releases.deploy(repo, { tag, environment }, actor).catch(stepFailure)
-      if (result.dryRun) {
-        await context.reply({
-          title: `Deploy ${tag} · ${repo.path}`,
-          blocks: [{ type: 'text', text: result.detail }],
-        })
-        return
-      }
-      const state = await releases.deployOf(repo, tag).catch(() => undefined)
-      const posted = await context.reply(
-        state
-          ? deployCard(repo, state, page)
-          : {
-              title: `Deploy ${tag} · ${repo.path}`,
-              blocks: [{ type: 'text', text: result.detail }],
-            },
-      )
-      await follow({ posted: posted.posted, repo, tag })
+      const principal = await context.require('releases:read', repo)
+      const view = await releases.view(principal, repo).catch((error: unknown) => {
+        throw new ChatUserError(error instanceof Error ? error.message : String(error))
+      })
+      await context.reply(statusCard(repo, view))
     },
   })
 }

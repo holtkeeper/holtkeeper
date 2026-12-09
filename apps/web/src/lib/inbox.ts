@@ -16,9 +16,7 @@ type SectionId = (typeof inboxSections)[number]['id']
 
 /** Kinds in segment order: plural label for the segment, singular for a row's tag. */
 export const inboxKinds: readonly { id: InboxKind; label: string; singular: string }[] = [
-  { id: 'task', label: 'Task proposals', singular: 'Task proposal' },
   { id: 'learning', label: 'Learnings', singular: 'Learning' },
-  { id: 'release', label: 'Releases', singular: 'Release' },
   { id: 'allowlist', label: 'Allowlist', singular: 'Allowlist entry' },
   { id: 'budget', label: 'Budget', singular: 'Budget warning' },
 ]
@@ -41,29 +39,17 @@ export function shortItemId(id: string): string {
 
 /** What the positive decision is called for an item: Approve, Accept or Renew. */
 export const approveLabel = (item: InboxItem): string =>
-  item.kind === 'task' || item.kind === 'learning'
-    ? 'Approve'
-    : item.kind === 'allowlist'
-      ? 'Renew'
-      : 'Accept'
+  item.kind === 'learning' ? 'Approve' : item.kind === 'allowlist' ? 'Renew' : 'Accept'
 
-/**
- * Whether the viewer can take the positive decision; a release offers Accept only with
- * `can.accept`, a budget warning has nothing to decide.
- */
-export const canApprove = (item: InboxItem): boolean =>
-  item.kind === 'release' ? item.can.accept : item.kind !== 'budget'
+/** Whether the viewer can take the positive decision; a budget warning has nothing to decide. */
+export const canApprove = (item: InboxItem): boolean => item.kind !== 'budget'
 
 /**
  * Whether the item can be rejected; an allowlist entry can only be renewed or left to lapse, a
  * budget warning only acknowledged.
  */
 export const canReject = (item: InboxItem): boolean =>
-  item.kind === 'allowlist' || item.kind === 'budget'
-    ? false
-    : item.kind === 'release'
-      ? item.can.run
-      : true
+  item.kind !== 'allowlist' && item.kind !== 'budget'
 
 /** Row order inside an Inbox section; `oldest` (the server's order) is the default. */
 export type InboxSort = 'oldest' | 'newest' | 'due'
@@ -165,9 +151,7 @@ export function kindCounts(feed: InboxFeed, tab: InboxTab): Record<InboxKindFilt
   const count = (kind: InboxKind) => items.filter((item) => item.kind === kind).length
   return {
     all: items.length,
-    task: count('task'),
     learning: count('learning'),
-    release: count('release'),
     allowlist: count('allowlist'),
     budget: count('budget'),
   }
