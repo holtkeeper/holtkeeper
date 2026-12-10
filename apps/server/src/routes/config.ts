@@ -13,7 +13,6 @@ import type {
   RepoAccessBatchInput,
   RepoAccessResult,
   RepoAccessStatus,
-  SchedulePreview,
 } from '@holtkeeper/api'
 import { ConfigError, type HoltkeeperConfig, fleetPatterns } from '@holtkeeper/core'
 import type { CredentialView } from '@holtkeeper/credentials'
@@ -26,7 +25,7 @@ import {
   forgeErrorStatus,
   webhookEvents,
 } from '@holtkeeper/forge'
-import { nextRuns, staticPrefix, systemTimeZone } from '@holtkeeper/jobs'
+import { staticPrefix } from '@holtkeeper/jobs'
 import {
   type ConfigSource,
   type EffectiveConfig,
@@ -696,20 +695,6 @@ export function configRoutes(deps: ServerDeps) {
       bytes: bytes.byteLength,
     })
     return c.json<ForgeAccountView>(await accountView(id, forge))
-  })
-
-  app.get('/schedules/:id/preview', (c) => {
-    authorize(c, 'settings:read', GLOBAL)
-    const id = c.req.param('id')
-    const schedule = deps.config.jobs.schedules.find((s) => s.name === id)
-    if (!schedule) throw new HTTPException(404, { message: `schedule ${id} not found` })
-    const count = Math.min(Math.max(Number(c.req.query('count')) || 10, 1), 100)
-    const timezone = schedule.timezone ?? systemTimeZone()
-    return c.json<SchedulePreview>({
-      id,
-      timezone,
-      runs: nextRuns(schedule, deps.now(), count, { timezone }).map((run) => run.toISOString()),
-    })
   })
 
   return app

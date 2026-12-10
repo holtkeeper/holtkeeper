@@ -502,7 +502,7 @@ const offCard = (from: RepoOverviewCard, reason: string | undefined): RepoOvervi
 })
 
 /**
- * Supply chain cards, then Quality cards; Security only with `audits:read`. A card whose analyzers
+ * Security and Libraries cards, then stale branches; Security only with `audits:read`. A card whose analyzers
  * `repo.analyzers` turns off reads `Off` with the reason.
  */
 function overviewCards(inputs: CardInputs): RepoOverviewCard[] {

@@ -6,7 +6,7 @@ import { type Env, principalOf } from '../context.ts'
 import type { SupplyToolsAccess } from '../tools/repos.ts'
 
 /**
- * Supply › Licenses: `GET /licenses` answers `LicensesOverview` over the newest license scan of
+ * Security › Licenses: `GET /licenses` answers `LicensesOverview` over the newest license scan of
  * every repository the caller may read analyses of (`analyses:read`), from `supplyFor`, which MCP
  * and chat share. Reads stored metrics only.
  */

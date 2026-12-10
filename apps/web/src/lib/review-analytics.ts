@@ -17,7 +17,7 @@ export const analyticsPhases: readonly ReviewAnalyticsPhase[] = [
   'other',
 ]
 
-/** How each phase is named and colored on Ops › Review analytics. */
+/** How each phase is named and colored on Reviews › Statistics. */
 export const phaseInfo: Record<
   ReviewAnalyticsPhase,
   { label: string; tone: StatusTone; description: string }

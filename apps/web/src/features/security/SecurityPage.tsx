@@ -152,7 +152,7 @@ export function SecurityPage() {
   )
 }
 
-/** The Security body narrowed to one repository, for the repository hub's Supply chain tab. */
+/** The Security body narrowed to one repository, for the repository hub's Security tab. */
 export function RepoSecurity({ repo }: { repo: RepoRef }) {
   const [search, setSearch] = useState<SecuritySearch>({})
   const update = (patch: Partial<SecuritySearch>) =>

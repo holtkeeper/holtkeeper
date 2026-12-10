@@ -354,7 +354,7 @@ function BudgetsBody({ overview, writable }: { overview: AiBudgetOverview; writa
             budget={budget}
           />
           <p className="text-xs text-muted">
-            Past Warn at, people who may change the budget get one Inbox item that week.
+            Past Warn at, Home and AI spend show the budget as close to the limit.
             {overview.budgetChanged
               ? ` Changed ${formatDate(overview.budgetChanged.at)}.`
               : ' The defaults apply until it is saved.'}

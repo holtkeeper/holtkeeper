@@ -3,14 +3,12 @@ import {
   Button,
   Comment,
   Diff,
-  Meter,
   SlackContext,
   SlackHeader,
   SlackMessage,
   SlackWindow,
   Strip,
   Tag,
-  Ticks,
   Toolbar,
 } from '../ui/index.ts'
 import RailIcon from '../RailIcon.astro'
@@ -26,7 +24,7 @@ const slides = [
   { label: 'Releases', caption: 'Releases: the next version with its changelog and gates, ready to ship.' },
   { label: 'Agents', caption: 'Agents: your coding agent reads the fleet over MCP before it edits.' },
 ]
-const rail: RailIconName[] = ['home', 'repos', 'chat', 'supply', 'quality', 'releases', 'knowledge', 'ops']
+const rail: RailIconName[] = ['home', 'repos', 'reviews', 'security', 'libraries', 'releases', 'chat', 'ops']
 ---
 
 <section class="l-tour hk-ui-root" aria-roledescription="carousel" aria-label="Product tour" data-tour>
@@ -59,28 +57,22 @@ const rail: RailIconName[] = ['home', 'repos', 'chat', 'supply', 'quality', 'rel
       </div>
       <div class="l-panel-main">
         <Toolbar title="Overview" crumbs={['Home']}>
-          <Tag>All I can see · 64</Tag>
-          <Button primary>Review inbox 7</Button>
+          <Tag>All I can access · 64</Tag>
         </Toolbar>
         <Strip
           items={[
-            { value: 64, label: 'repositories' },
-            { value: 52, label: 'healthy', tone: 'ok' },
-            { value: 8, label: 'warnings', tone: 'warn' },
-            { value: 3, label: 'failing', tone: 'bad' },
+            { value: 2, label: 'critical', tone: 'bad' },
+            { value: 14, label: 'high', tone: 'warn' },
+            { value: 3, label: 'reviews running' },
+            { value: 41, label: 'reviews this week', tone: 'ok' },
           ]}
-          end="next sweep 18:00"
+          end="$63 of $150 this week"
         />
-        <div class="l-pad">
-          <div class="l-row-sm"><b>Fleet health</b><span class="hk-sp"></span><span class="hk-mut">64 repositories</span></div>
-          <Ticks healthy={52} warnings={8} failing={3} none={1} />
-        </div>
         <div class="l-list">
-          <div><Tag tone="bad">Critical</Tag><span class="l-grow">Advisory in <code>some-lib 2.4.1</code> — 7 repositories affected</span><span class="hk-mono hk-mut">acme/checkout-web</span></div>
+          <div><Tag tone="bad">Critical</Tag><span class="l-grow">Advisory in <code>some-lib 2.4.1</code> — 7 repositories affected</span><span class="hk-mono hk-mut">fix available</span></div>
           <div><Tag tone="warn">Review</Tag><span class="l-grow">2 REVIEW.md suggestions: render widgets through <code>ShapeBase</code></span><span class="hk-mono hk-mut">acme/checkout-web</span></div>
-          <div><Tag tone="info">Agent</Tag><span class="l-grow">Review answered 3 threads, 1 suggestion left</span><span class="hk-mono hk-mut">!1824</span></div>
-          <div><Tag>Budget</Tag><span class="l-grow">Asset over budget by 6.2 kB</span><span class="hk-mono hk-mut">acme/admin-ui</span></div>
-          <div><Tag tone="ok">Released</Tag><span class="l-grow"><code>@acme/widget-kit</code> 5.0.0 announced in #releases</span><span class="hk-mono hk-mut">14:20</span></div>
+          <div><Tag tone="warn">Setup</Tag><span class="l-grow">3 repositories without automatic review set up</span><span class="hk-mono hk-mut">Repos</span></div>
+          <div><Tag>Allowlist</Tag><span class="l-grow">1 allowlist entry expires in 5 days</span><span class="hk-mono hk-mut">acme/admin-ui</span></div>
         </div>
       </div>
     </div>
@@ -143,7 +135,7 @@ const rail: RailIconName[] = ['home', 'repos', 'chat', 'supply', 'quality', 'rel
     </div>
 
     <div class="l-slide l-frame" id="tour-slide-4" role="tabpanel" aria-labelledby="tour-tab-4" hidden>
-      <Toolbar title="Security" crumbs={['Supply chain']}><Button primary>Run audit</Button></Toolbar>
+      <Toolbar title="Vulnerabilities" crumbs={['Security']}><Button primary>Run audit</Button></Toolbar>
       <Strip
         items={[
           { value: 2, label: 'critical', tone: 'bad' },

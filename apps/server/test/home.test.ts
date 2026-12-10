@@ -339,7 +339,12 @@ describe('vulnerabilitySummary', () => {
           fixAvailable: true,
           href: '/security?severity=critical&finding=GHSA-1%3Asome-lib',
         },
-        expect.objectContaining({ advisory: 'GHSA-4', repos: 1, fixAvailable: false }),
+        expect.objectContaining({
+          advisory: 'GHSA-4',
+          repos: 1,
+          fixAvailable: false,
+          href: '/security?urgent=only&finding=GHSA-4%3Asome-lib',
+        }),
       ],
     })
     expect(result.other).toEqual({

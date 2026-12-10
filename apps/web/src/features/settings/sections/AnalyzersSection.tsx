@@ -48,11 +48,10 @@ import { SettingEntries } from '../SettingEntries.tsx'
 
 const stateTone: Record<AnalyzerState, 'success' | 'info' | 'default'> = {
   on: 'success',
-  some: 'info',
   off: 'default',
 }
 
-const stateIds: readonly (AnalyzerState | 'all')[] = ['all', 'on', 'some', 'off']
+const stateIds: readonly (AnalyzerState | 'all')[] = ['all', 'on', 'off']
 
 const sheetTabs = [
   { id: 'runs', label: 'Runs' },
@@ -129,12 +128,7 @@ function AnalyzerOptions({
 }) {
   const [definition] = definitionsOf(data.definitions, [analyzerSettingKey(kind)])
   if (!definition)
-    return (
-      <EmptyState
-        title="No options"
-        description="This analyzer has no options; what it runs on is set in Automation."
-      />
-    )
+    return <EmptyState title="No options" description="This analyzer has no options." />
   const entries = data.settings.filter(
     (entry) => entry.key === definition.key && (!overridesOnly || isOverride(entry)),
   )
@@ -350,7 +344,7 @@ const areaOptions = analyzerAreas.map((area) => ({ id: area.id, label: area.labe
 
 /**
  * Settings › Analyzers: every analyzer grouped by the workspace it feeds, with its state read from
- * Automation, where and when it runs, how its runs went over seven days and how many narrower
+ * freshness, where and when it runs, how its runs went over seven days and how many narrower
  * entries override its options. A row opens a sheet with Runs, Options (the page drawers' editor
  * for `analyzers.<kind>`) and Overrides; `?item=<kind>&tab=` keep it in the URL.
  */
@@ -417,7 +411,6 @@ export function AnalyzersSection() {
           items={[
             { id: 'all', label: `All ${counts.all}` },
             { id: 'on', label: `On ${counts.on}` },
-            { id: 'some', label: `Some repositories ${counts.some}` },
             { id: 'off', label: `Off ${counts.off}` },
           ]}
         />

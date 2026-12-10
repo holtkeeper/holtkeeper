@@ -6,7 +6,6 @@ import type {
   ForgeRepositoryList,
   ForgeWebhookResult,
   RepoAccessBatch,
-  SchedulePreview,
 } from '@holtkeeper/api'
 import { noAuth } from '@holtkeeper/auth-none'
 import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
@@ -176,7 +175,7 @@ describe('config routes', () => {
     expect(actions).toContain('forge.create forge:cloud')
   })
 
-  test('schedules, previews and triggers', async () => {
+  test('schedules and triggers', async () => {
     const put = await call('PUT', '/config/schedules/office', {
       name: 'Office hours',
       every: '1h',
@@ -185,15 +184,6 @@ describe('config routes', () => {
       analyzers: ['snapshot'],
     })
     expect(put.status).toBe(200)
-    const preview = (await (
-      await call('GET', '/schedules/office/preview?count=3')
-    ).json()) as SchedulePreview
-    expect(preview).toEqual({
-      id: 'office',
-      timezone: 'UTC',
-      runs: ['2026-10-30T13:00:00.000Z', '2026-10-30T14:00:00.000Z', '2026-11-06T13:00:00.000Z'],
-    })
-    expect((await call('GET', '/schedules/none/preview')).status).toBe(404)
     expect(
       (
         await call('PUT', '/config/schedules/bad', {

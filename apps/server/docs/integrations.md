@@ -2,7 +2,7 @@
 
 Part of the [@holtkeeper/server](README.md) docs.
 
-Server side of Settings › AI and Settings › Integrations: forges, credentials and what uses them, the weekly budget with its spend per feature and scoped caps, the agent tool registry and the budget warning in the Inbox. Contracts live in `@holtkeeper/api` (`settings-ai.ts`, `CredentialView`, `InboxBudgetItem`).
+Server side of Settings › AI and Settings › Integrations: forges, credentials and what uses them, the weekly budget with its spend per feature and scoped caps and the agent tool registry. Contracts live in `@holtkeeper/api` (`settings-ai.ts`, `CredentialView`).
 
 ## Credentials
 

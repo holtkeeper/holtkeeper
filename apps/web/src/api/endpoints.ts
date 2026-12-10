@@ -9,7 +9,6 @@ import type {
   ReviewList,
   ReviewQuery,
   AgentTranscriptView,
-  ReactionTotalsList,
   ReviewDraftBody,
   ReviewDraftState,
   ReviewLink,
@@ -474,10 +473,6 @@ export const api = {
     request<ReviewDraftState>('POST', '/api/review-rules/draft', { body: input }),
   applyReviewDraft: (input: ReviewRulesApplyBody) =>
     request<VirtualReviewFile>('POST', '/api/review-rules/apply', { body: input }),
-  reactions: (repo?: RepoRef) =>
-    request<ReactionTotalsList>('GET', '/api/reviews/reactions', {
-      query: { repo: repo ? repoKey(repo) : undefined },
-    }),
 
   forges: () => request<ConfigEntryList<'forge'>>('GET', '/api/config/forges'),
   putForge: (forgeId: string, data: PutConfigInput['forge']) =>

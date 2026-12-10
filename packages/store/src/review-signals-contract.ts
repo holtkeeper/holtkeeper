@@ -30,14 +30,6 @@ export function reviewSignalStoreTests(store: () => Store): void {
     await signals.putReactions({ ...signal, noteId: '51', category: 'bug', up: 3, down: 0 })
     await signals.putReactions({ ...signal, repo: 'work:games/puzzle', noteId: '9', up: 1 })
 
-    expect(await signals.reactionTotals()).toEqual([
-      { category: 'bug', comments: 1, up: 3, down: 0 },
-      { category: 'style', comments: 2, up: 1, down: 3 },
-    ])
-    expect(await signals.reactionTotals({ repos: ['work:games/arcade'] })).toEqual([
-      { category: 'bug', comments: 1, up: 3, down: 0 },
-      { category: 'style', comments: 1, up: 0, down: 2 },
-    ])
     await signals.putReactions({ ...signal, mergeRequest: 8, noteId: '60', up: 2, down: 0 })
     expect(
       (await signals.reactions({ repo: 'work:games/arcade' })).map((s) => [

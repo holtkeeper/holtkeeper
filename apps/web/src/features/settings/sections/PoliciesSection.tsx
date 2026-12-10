@@ -591,7 +591,7 @@ function SecurityAllowlist({
       )}
       {writable ? <AllowlistEntryForm onAdd={(row) => list.onChange([...rows, row])} /> : null}
       <p className="text-xs text-muted">
-        The limits apply to entries added, changed or renewed from now on, here and in the Inbox.
+        The limits apply to entries added, changed or renewed from now on, here and from Home.
       </p>
     </>
   )

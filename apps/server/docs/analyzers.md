@@ -15,7 +15,7 @@ Any signed-in principal may call it; without `analyses:read` anywhere every coun
 
 ## Options
 
-Options are the `analyzers.<kind>` settings, written through `PUT /api/settings` or `POST /api/settings/draft` (see [policies.md](policies.md)) like every other setting. What makes an analyzer run (freshness, triggers, schedules, merge request policies) stays in Automation; the section reads it, the server has no enabled flag per analyzer.
+Options are the `analyzers.<kind>` settings, written through `PUT /api/settings` or `POST /api/settings/draft` (see [policies.md](policies.md)) like every other setting. What makes an analyzer run (freshness, built-in triggers, merge request policies) is set elsewhere; the section reads freshness, the server has no enabled flag per analyzer.
 
 ## Tests
 

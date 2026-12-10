@@ -57,7 +57,6 @@ test('state comes from freshness; overrides from narrower entries', () => {
   expect(analyzerCounts(rows)).toEqual({
     all: 4,
     on: 1,
-    some: 0,
     off: 3,
     overrides: 2,
     ai: 1,

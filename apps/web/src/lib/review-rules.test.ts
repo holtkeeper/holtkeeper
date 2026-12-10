@@ -6,7 +6,6 @@ import {
   assetsFormOf,
   assetsValueOf,
   draftStep,
-  helpfulShare,
   linkSourceLabel,
   linkSourceOf,
   ownSourceOf,
@@ -16,7 +15,6 @@ import {
   reviewSourceText,
   proposalCounts,
   pushRulesLabel,
-  reactionSum,
   reviewMdMode,
 } from './review-rules.ts'
 
@@ -165,15 +163,4 @@ test('changed paths split on commas, spaces and lines', () => {
     'src/b.ts',
     'docs/c.md',
   ])
-})
-
-test('reactions sum over categories with a helpful share', () => {
-  expect(helpfulShare({ up: 3, down: 1 })).toBe(75)
-  expect(helpfulShare({ up: 0, down: 0 })).toBeUndefined()
-  expect(
-    reactionSum([
-      { category: 'bug', comments: 2, up: 3, down: 1 },
-      { category: 'style', comments: 1, up: 0, down: 2 },
-    ]),
-  ).toEqual({ comments: 3, up: 3, down: 3 })
 })

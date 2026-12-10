@@ -234,11 +234,11 @@ const allowed = (item: NavItem, principal: Principal, catalogReach: CatalogReach
 export const visibleNav = (principal: Principal, catalogReach: CatalogReach): NavItem[] =>
   navItems.filter((item) => allowed(item, principal, catalogReach))
 
-/** `items` grouped under their workspaces in rail order; workspaces left without items are dropped. */
 /** The entries the palette lists as pages; Settings sections come from the settings index instead. */
 export const paletteNav = (items: readonly NavItem[]): NavItem[] =>
   items.filter((item) => !item.section)
 
+/** `items` grouped under their workspaces in rail order; workspaces left without items are dropped. */
 export const groupByWorkspace = (
   items: readonly NavItem[],
 ): { workspace: Workspace; items: NavItem[] }[] =>

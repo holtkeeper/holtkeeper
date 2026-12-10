@@ -1159,6 +1159,42 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     expect(await store.reviewRules.getFile('work:acme/a')).toBeUndefined()
     await store.close()
   })
+
+  test('migration 46 drops stored MCP token tool choices and keeps the rest', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 45),
+    )
+    const exec = (query: string, params: unknown[] = []) =>
+      admin!.unsafe(query.replaceAll('$schema', schema), params)
+    const kv = (key: string, value: unknown) =>
+      exec(`INSERT INTO $schema.kv (key, value) VALUES ($1, ${json(value)})`, [key])
+    const token = { id: 't1', name: 'laptop', secretReports: 'off', toolsets: { qa: true } }
+    await kv('mcp:token:abc', { ...token, hash: 'abc' })
+    await kv('mcp:tokens:u1', [token, { id: 't2', name: 'desk' }])
+    await kv('mcp:tokens:u2', [{ id: 't3' }])
+    await kv('other', { toolsets: 1 })
+
+    expect(await migrate(admin!, schema)).toContain(46)
+    const value = async (key: string) =>
+      (
+        (await exec('SELECT value FROM $schema.kv WHERE key = $1', [key])) as { value: unknown }[]
+      )[0]?.value
+    expect(await value('mcp:token:abc')).toEqual({
+      id: 't1',
+      name: 'laptop',
+      secretReports: 'off',
+      hash: 'abc',
+    })
+    expect(await value('mcp:tokens:u1')).toEqual([
+      { id: 't1', name: 'laptop', secretReports: 'off' },
+      { id: 't2', name: 'desk' },
+    ])
+    expect(await value('mcp:tokens:u2')).toEqual([{ id: 't3' }])
+    expect(await value('other')).toEqual({ toolsets: 1 })
+  })
 })
 
 describe('postgres store without a database', () => {

@@ -1,6 +1,5 @@
 import type {
   MergeRequestReviewMode,
-  ReactionTotals,
   RepoReviewSettings,
   ReviewAssetsView,
   ReviewDraftState,
@@ -220,18 +219,3 @@ export const parseFiles = (text: string): string[] => [
       .filter(Boolean),
   ),
 ]
-
-/** Share of 👍 among reactions, in percent; undefined without reactions. */
-export const helpfulShare = (row: Pick<ReactionTotals, 'up' | 'down'>): number | undefined =>
-  row.up + row.down ? Math.round((row.up / (row.up + row.down)) * 100) : undefined
-
-/** Reaction totals summed over categories. */
-export const reactionSum = (rows: readonly ReactionTotals[]) =>
-  rows.reduce(
-    (sum, row) => ({
-      comments: sum.comments + row.comments,
-      up: sum.up + row.up,
-      down: sum.down + row.down,
-    }),
-    { comments: 0, up: 0, down: 0 },
-  )

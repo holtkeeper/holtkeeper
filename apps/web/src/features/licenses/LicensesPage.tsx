@@ -552,7 +552,7 @@ function LicensesBody({
           <h2 className="text-[13px] font-semibold">
             By repository{' '}
             <span className="font-normal text-muted">
-              · newest scan per repository; rows open its Supply chain tab
+              · newest scan per repository; rows open its Security tab
             </span>
           </h2>
           <FleetTable<LicensesRepoRow>
@@ -644,7 +644,7 @@ export function LicensesPage() {
   )
 }
 
-/** The Licenses body narrowed to one repository, for the repository hub's Supply chain tab. */
+/** The Licenses body narrowed to one repository, for the repository hub's Security tab. */
 export function RepoLicenses({ repo }: { repo: RepoRef }) {
   const [search, setSearch] = useState<LicensesSearch>({})
   return (

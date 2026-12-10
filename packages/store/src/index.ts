@@ -16,7 +16,7 @@ export {
   matchesProposalFilter,
   sameLinkSource,
 } from './review-rules.ts'
-export { reactionKey, reactionsOf, sumReactions } from './review-signals.ts'
+export { reactionKey, reactionsOf } from './review-signals.ts'
 export {
   aggregateAiUsage,
   aggregateFilter,

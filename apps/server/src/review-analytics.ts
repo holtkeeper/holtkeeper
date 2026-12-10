@@ -1,3 +1,4 @@
+import { scopeCoversRepo } from '@holtkeeper/access'
 import { type PeriodKind, featureTaskKinds } from '@holtkeeper/ai-usage'
 import type {
   ReviewAnalytics,
@@ -164,13 +165,17 @@ export async function reviewAnalytics(
     return allowed
   }
 
+  const costReadable = (repo: RepoRef) =>
+    query.access !== undefined &&
+    (!query.access.scopes || query.access.scopes.some((scope) => scopeCoversRepo(scope, repo)))
+
   const usage = (groupBy: AiUsageDimension[]) =>
     usageSpend ? source.aiUsage.aggregate({ ...span, groupBy, filter }) : Promise.resolve([])
   const [byPhase, byDay, byRequest, records, signals, jobs] = await Promise.all([
     usage(['phase']),
     usage(['day', 'phase']),
     usage(['repo', 'mergeRequest', 'phase']),
-    reviewRecords(source.analyses, readable, query.from, query.to, query.authors),
+    reviewRecords(source.analyses, readable, costReadable, query.from, query.to, query.authors),
     source.reviewSignals ? source.reviewSignals.reactions() : Promise.resolve([]),
     source.jobs && !query.authors
       ? reviewJobs(source.jobs, readable, query.from, query.to)
@@ -396,6 +401,7 @@ async function reviewJobs(
 async function reviewRecords(
   analyses: Pick<AnalysisStore, 'heads'>,
   readable: (repo: RepoRef) => boolean,
+  costReadable: (repo: RepoRef) => boolean,
   from: string,
   to: string,
   authors?: ReadonlySet<string>,
@@ -447,7 +453,8 @@ async function reviewRecords(
       const repo = `${head.repo.forge}:${head.repo.path}`
       const id = `${repo}!${metrics.mergeRequest}`
       requests.add(id)
-      if (metrics.costUsd !== undefined) {
+      const costUsd = costReadable(head.repo) ? metrics.costUsd : undefined
+      if (costUsd !== undefined) {
         const cost = costByRequest.get(id) ?? {
           repo,
           mergeRequest: metrics.mergeRequest,
@@ -455,11 +462,11 @@ async function reviewRecords(
           runs: 0,
           phases: {},
         }
-        cost.costUsd += metrics.costUsd
+        cost.costUsd += costUsd
         cost.runs += 1
         costByRequest.set(id, cost)
         const day = head.createdAt.slice(0, 10)
-        costByDay.set(day, (costByDay.get(day) ?? 0) + metrics.costUsd)
+        costByDay.set(day, (costByDay.get(day) ?? 0) + costUsd)
       }
       const inRepo = byRepo.get(repo) ?? { posted: 0, mergeRequests: new Set<number>() }
       inRepo.mergeRequests.add(metrics.mergeRequest)
@@ -488,7 +495,7 @@ async function reviewRecords(
         if (size) {
           size.reviews += 1
           size.comments += metrics.comments
-          if (metrics.costUsd !== undefined) size.cost.push(metrics.costUsd)
+          if (costUsd !== undefined) size.cost.push(costUsd)
           if (metrics.durationMs !== undefined) size.duration.push(metrics.durationMs)
         }
       }

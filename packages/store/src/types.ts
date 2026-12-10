@@ -697,14 +697,6 @@ export interface ReactionSignal {
   humanReplies?: number
 }
 
-/** Reaction counts summed over comments of one category. */
-export interface ReactionTotals {
-  category: string
-  comments: number
-  up: number
-  down: number
-}
-
 /** Review status of a merge request as a Slack message shows it, from in progress to done. */
 export type SlackReviewStatus = 'reviewing' | 'clean' | 'minor' | 'changes' | 'skipped'
 
@@ -795,8 +787,6 @@ export interface ReviewSignalStore {
   release(key: string): Promise<void>
   /** Creates or replaces the counts of one comment (by repo, merge request and note). */
   putReactions(signal: ReactionSignal): Promise<void>
-  /** Counts per category, sorted by category; `repos` limits them to those repositories. */
-  reactionTotals(filter?: { repos?: readonly string[] }): Promise<ReactionTotals[]>
   /**
    * The signals of every comment on `repo`'s merge requests, only those of `mergeRequests` when
    * given; of every repository when `repo` is absent.

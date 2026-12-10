@@ -1,9 +1,9 @@
 ---
 const steps = [
-  ['Trigger', 'Webhook or schedule', 'A push, a merge request or a cron line from Automation queues work.'],
+  ['Trigger', 'Webhook or freshness', 'A push, a merge request or data going stale queues work.'],
   ['Analyze', 'Analyzers run', 'Workers check out the repository with its own tool versions and record findings.'],
   ['Know', 'Knowledge for everyone', 'Results reach the panel, Chat and coding agents over MCP, with their sources.'],
-  ['Approve', 'Inbox', 'Allowlist renewals and budget warnings that need a person land in their inbox.'],
+  ['Approve', 'Needs action', 'Allowlist renewals and stopped runs that need a person show up on Home.'],
   ['Ship', 'Merge and release', 'Merged changes roll into the next release and its changelog.'],
 ] as const
 ---

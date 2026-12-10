@@ -38,16 +38,14 @@ const areas: Readonly<Record<string, AnalyzerArea>> = {
 export const analyzerArea = (kind: string): AnalyzerArea => areas[kind] ?? 'other'
 
 /**
- * Whether an analyzer runs on its own, read from Automation: `on` when freshness or an enabled
- * rule covers every repository, `some` when enabled rules cover some repositories only, `off` when it
- * runs only when someone starts it. There is no separate switch.
+ * Whether an analyzer runs on its own: `on` when freshness refreshes it, `off` when it runs only
+ * when an event or someone starts it. There is no separate switch.
  */
-export type AnalyzerState = 'on' | 'some' | 'off'
+export type AnalyzerState = 'on' | 'off'
 
 /** Words of a state. */
 export const analyzerStateLabel: Readonly<Record<AnalyzerState, string>> = {
   on: 'On',
-  some: 'Some repositories',
   off: 'Off',
 }
 
@@ -60,7 +58,7 @@ export interface AnalyzerRow {
   /** It may call an LLM. */
   ai: boolean
   state: AnalyzerState
-  /** Where it runs on its own: "Every repository", "Some repositories" or "Only when started". */
+  /** Where it runs on its own: "Every repository" or "Only when started". */
   where: string
   /** What makes it run: freshness and the titles of the rules that queue it. */
   when: string[]
@@ -179,7 +177,6 @@ export function analyzerCounts(rows: readonly AnalyzerRow[]) {
   return {
     all: rows.length,
     on: rows.filter((row) => row.state === 'on').length,
-    some: rows.filter((row) => row.state === 'some').length,
     off: rows.filter((row) => row.state === 'off').length,
     overrides: rows.reduce((sum, row) => sum + row.overrides, 0),
     ai: rows.filter((row) => row.ai).length,

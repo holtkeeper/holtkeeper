@@ -62,6 +62,8 @@ defineAnalyzer({
 
 `context.step(name, run)`, present when the task engine runs the analyzer, marks a part of the run as a named step of the job's log: start and end with the duration, the lines logged meanwhile belong to it, and a step that throws becomes the attempt's failing step (the error is rethrown). Call `run` directly when it is absent.
 
+`context.progress(progress)`, present when the task engine runs the analyzer, reports what the run is doing for live views (`JobProgress` of `@holtkeeper/store` without `updatedAt`). It is fire-and-forget: the engine keeps the latest report, writes it at most every few seconds (at once when the running step changes) and drops reports after the run.
+
 ## Panel editor
 
 `editor` names a dedicated panel editor for the analyzer's `analyzers.<kind>` setting (for example `trackers`), instead of the form generated from `options`.

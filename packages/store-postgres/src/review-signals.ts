@@ -1,5 +1,5 @@
 import type { ReactionSignal, ReviewSignalStore } from '@holtkeeper/store'
-import { reactionsOf, sumReactions } from '@holtkeeper/store'
+import { reactionsOf } from '@holtkeeper/store'
 
 import type { Db } from './tables.ts'
 
@@ -26,14 +26,6 @@ export function postgresReviewSignals(db: () => Promise<Db>): ReviewSignalStore 
         INSERT INTO ${t.reviewReactions} (repo, merge_request, note_id, data)
         VALUES (${signal.repo}, ${signal.mergeRequest}, ${signal.noteId}, ${sql.json(signal)})
         ON CONFLICT (repo, merge_request, note_id) DO UPDATE SET data = excluded.data`
-    },
-    async reactionTotals(filter) {
-      const { sql, t } = await db()
-      const rows: { data: ReactionSignal }[] = await sql`SELECT data FROM ${t.reviewReactions}`
-      return sumReactions(
-        rows.map((row) => row.data),
-        filter?.repos,
-      )
     },
     async reactions(filter) {
       const { sql, t } = await db()

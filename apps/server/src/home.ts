@@ -286,7 +286,7 @@ export function vulnerabilitySummary(
         repos: openRepos.length,
         fixAvailable: group.fixedIn.length > 0,
         href: webPaths.security({
-          severity: 'critical',
+          ...(group.severity === 'critical' ? { severity: 'critical' } : { urgent: 'only' }),
           finding: `${group.advisory}:${group.package}`,
         }),
       })

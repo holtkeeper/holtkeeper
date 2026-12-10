@@ -37,7 +37,6 @@ import type {
   ReviewLinkSource,
   ReviewProposal,
   VirtualReviewFile,
-  ReactionTotals,
   AuditVerification,
   CredentialCapabilities,
   ConfigDocumentType,
@@ -2293,9 +2292,10 @@ export interface RepoAccessSummary {
 
 /**
  * `GET /api/repos/overview?repo=` — what the repository hub's header and Overview show, from stored
- * records only: the health strip (`health`, `cells`, the same as `GET /api/repos`), the Supply chain
- * and Quality cards, the newest record of every analysis kind (reviews left out) for the freshness
- * table, the default-branch head freshness last saw, and the Delivery cards' data. Needs
+ * records only: the health strip (`health`, `cells`, the same as `GET /api/repos`), the Security,
+ * Libraries and stale branches cards, the newest record of every analysis kind (reviews left out)
+ * for the freshness table, the default-branch head freshness last saw, reviews, REVIEW.md status
+ * and the review setup. Needs
  * `analyses:read`; every part behind another permission is absent without it (cells and cards
  * included), never empty. It never carries the head commit's title.
  */
@@ -2303,7 +2303,7 @@ export interface RepoOverview {
   repo: RepoRef
   health: RepoHealthStatus
   cells: RepoHealthCells
-  /** Supply chain cards, then Quality cards, in display order. */
+  /** Security and Libraries cards, then stale branches, in display order. */
   cards: RepoOverviewCard[]
   /** The default-branch head freshness last saw; records on another sha are behind it. */
   head?: { sha: string; at: Timestamp }
@@ -3046,14 +3046,6 @@ export interface ReviewRulesApplyBody {
 /** Origins of proposals, for filters. */
 export type ReviewProposalOrigin = ProposalOrigin
 
-/**
- * `GET /api/reviews/reactions?repo=` — 👍/👎 on Holtkeeper's review comments per finding
- * category, over the repositories the caller can read.
- */
-export interface ReactionTotalsList {
-  totals: ReactionTotals[]
-}
-
 /** `POST /api/artifacts/zip` — downloads stored artifacts as one ZIP archive. */
 export interface ArtifactZipInput {
   files: { id: string; path: string }[]
@@ -3548,13 +3540,6 @@ export interface ForgeAccountView {
   webUrl?: string
   manageUrl?: string
   canSetAvatar: boolean
-}
-
-/** `GET /api/schedules/:id/preview?count=10`: upcoming run times. */
-export interface SchedulePreview {
-  id: string
-  timezone: string
-  runs: Timestamp[]
 }
 
 /**

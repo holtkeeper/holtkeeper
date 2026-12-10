@@ -103,7 +103,7 @@ const canReadAnalyses = (principal: Principal) => (repo: RepoRef) =>
   canSee(principal, 'analyses:read', repo)
 
 /**
- * The Supply › Libraries API: `GET /dependencies` (library table, cached while the records it
+ * The Libraries API: `GET /dependencies` (library table, cached while the records it
  * reads stay the newest), `GET /dependencies/search`, `GET /dependencies/library` (Overview and
  * Docs of one library, internal packages only the API catalog knows included), `GET
  * /dependencies/api` (API tab), `GET /dependencies/upgrade` (Upgrade tab, loaded on demand) and

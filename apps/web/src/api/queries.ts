@@ -512,7 +512,7 @@ export const useReviewDraft = (repo: RepoRef, enabled = true) =>
     refetchInterval: (query) => (query.state.data?.status === 'running' ? 2000 : false),
   })
 
-/** Every write of the Rules tab; each refreshes the repository's rules queries, Home and Inbox. */
+/** Every write of the Rules tab; each refreshes the repository's rules queries, and Home. */
 export function useReviewRuleMutations(repo: RepoRef) {
   const client = useQueryClient()
   const onSuccess = () =>

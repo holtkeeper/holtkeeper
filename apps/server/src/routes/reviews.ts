@@ -2,7 +2,6 @@ import type { Principal } from '@holtkeeper/access'
 import { periodKinds, periodSpans } from '@holtkeeper/ai-usage'
 import type {
   LiveReviews,
-  ReactionTotalsList,
   ReviewAnalytics,
   ReviewDetail,
   ReviewList,
@@ -100,9 +99,8 @@ async function reviewScopeOf(
  * (`LiveReviews`), `GET /reviews/analytics` what reviews cost and achieved over a period
  * (`ReviewAnalytics`), each narrowed by `scope`; `GET /reviews/:id` is one run with its findings,
  * 404 when the record is not a review or its repository is hidden from the caller.
- * `GET /reviews/reactions` sums 👍/👎 on review comments per finding category, of one `repo` or,
- * with a global `analyses:read`, of all. Everything needs `analyses:read` on the repositories it
- * shows; none of them asks the forge or a model.
+ * Everything needs `analyses:read` on the repositories it shows; none of them asks the forge or
+ * a model.
  */
 export function reviewRoutes(deps: ServerDeps) {
   const { store } = deps
@@ -178,19 +176,6 @@ export function reviewRoutes(deps: ServerDeps) {
       },
     )
     return c.json<ReviewAnalytics>({ ...analytics, ...(scoped.hint && { hint: scoped.hint }) })
-  })
-
-  app.get('/reviews/reactions', async (c) => {
-    const repo = parseRepo(c.req.query('repo'))
-    if (!repo) {
-      authorize(c, 'analyses:read', { kind: 'global' })
-      return c.json<ReactionTotalsList>({ totals: await store.reviewSignals.reactionTotals() })
-    }
-    authorize(c, 'analyses:read', { kind: 'repo', repo })
-    const totals = await store.reviewSignals.reactionTotals({
-      repos: [`${repo.forge}:${repo.path}`],
-    })
-    return c.json<ReactionTotalsList>({ totals })
   })
 
   app.get('/reviews/:id', async (c) => {

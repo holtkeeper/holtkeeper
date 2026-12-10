@@ -32,7 +32,7 @@ See every analyzer with where and when it runs, how its last week went and which
     <Button primary>Run analyzer…</Button>
   </Toolbar>
   <Toolbar>
-    <Segmented slot="start" items={['All:24', 'On:19', 'Some repositories:3', 'Off:2']} />
+    <Segmented slot="start" items={['All:24', 'On:21', 'Off:3']} />
     <Tag>Search</Tag>
     <Tag>Area</Tag>
     <Tag>Uses AI</Tag>
@@ -77,7 +77,7 @@ To slow or stop refreshing, change the `freshness` setting under **Settings › 
 | Column            | Meaning                                                                                                        |
 | ----------------- | -------------------------------------------------------------------------------------------------------------- |
 | Analyzer          | Name, kind, and an **AI** tag when it calls a model.                                                           |
-| State             | On, Some repositories or Off.                                                                                  |
+| State             | On or Off.                                                                                                     |
 | Scope · runs when | _Every repository_, the paths, or _Only when started_, over the freshness cadence and the rules that queue it. |
 | Last 7 days       | _No runs_, _4 runs, all fine_, _1 of 4 failed_ (red when at least half failed) or _2 stopped by budget_.       |
 | Overrides         | Options entries narrower than the organization's.                                                              |
@@ -90,14 +90,14 @@ Click a row, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the state
 
 <Screen title="Settings › Analyzers › licenses">
   <Sheet id="licenses" title="Licenses" position="3 of 24">
-    <Tag tone="warn" slot="tags">
-      Some repositories
+    <Tag tone="ok" slot="tags">
+      On
     </Tag>
     <Button slot="actions">Run now</Button>
     <Button slot="actions">⋯</Button>
     <Facts
       items={[
-        ['Runs', 'acme/square/* · Office hours licenses, every hour'],
+        ['Runs', 'Every repository · Freshness every 1d'],
         ['Last 7 days', '4 runs, all fine · median 3 min 12 s'],
       ]}
     />

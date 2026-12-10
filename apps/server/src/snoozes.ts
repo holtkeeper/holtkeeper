@@ -39,7 +39,7 @@ export async function listSnoozes(
   return kv ? live(await kv.get(keyOf(principalId)), now) : []
 }
 
-/** Ids the principal snoozed that have not run out at `now`; Home and Inbox mark them `snoozed`. */
+/** Ids the principal snoozed that have not run out at `now`; Home marks them `snoozed`. */
 export async function snoozedIds(
   kv: Pick<KvStore, 'get'> | undefined,
   principalId: string,

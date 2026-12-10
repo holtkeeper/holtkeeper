@@ -30,13 +30,13 @@ const freshnessSchema = z.object({
   factor: z.number().min(1).max(20).default(3),
 })
 
-/** Setting `freshness` (section `Automation`): an override of automatic refreshes for some repositories. */
+/** Setting `freshness` (section `Analyzers`): an override of automatic refreshes for some repositories. */
 export const freshnessSetting = defineSetting({
   key: 'freshness',
   label: 'Freshness',
   description:
     'Whether analyses of these repositories refresh on their own when the default branch moves or their data ages: on (default), off, or slower by a factor.',
-  section: 'Automation',
+  section: 'Analyzers',
   help: `Every analyzer declares when its data goes stale: after the default branch moved (at most once per its minimum interval), or after a cadence for data that changes without commits (advisories, registries, CI history). A leader process checks every few minutes and queues what is stale.
 
 - **mode** \`on\` (default) refreshes as the analyzers declare, \`off\` never refreshes automatically (events, schedules and runs by hand still work), \`slower\` stretches every interval and cadence by **factor** (default 3).
@@ -60,13 +60,13 @@ const sweepSchema = z.object({
 /** A `freshness.sweep` value with defaults applied. */
 type FreshnessSweepConfig = z.infer<typeof sweepSchema>
 
-/** Setting `freshness.sweep` (global, section `Automation`): limits of the freshness sweeper. */
+/** Setting `freshness.sweep` (global, section `Analyzers`): limits of the freshness sweeper. */
 export const freshnessSweepSetting = defineSetting({
   key: 'freshness.sweep',
   label: 'Freshness limits',
   description:
     'How many jobs freshness may queue per hour, the night window heavy analyzers wait for, and how often default-branch heads are read.',
-  section: 'Automation',
+  section: 'Analyzers',
   global: true,
   help: `- **maxJobsPerHour** (default 10): jobs freshness queues in any hour, so the first sweep after an upgrade (every record without a commit counts as stale) and bursts of merges spread out. 0 stops freshness.
 - **maxAiJobsPerHour** (default 2): of those, jobs of analyzers that may call an LLM. They also stop once automatic work reached the weekly budget minus its reserve.
@@ -101,7 +101,7 @@ const summarySchema = z.object({
   ),
 })
 
-/** What the last sweep decided per analyzer and target, kept for Ops › Automation. */
+/** What the last sweep decided per analyzer and target. */
 type SweepSummary = z.infer<typeof summarySchema>
 
 const headKey = (repo: RepoRef) => `freshness:head:${repoKey(repo)}`

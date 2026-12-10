@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite'
 
 import type { ReactionSignal, ReviewSignalStore } from '@holtkeeper/store'
-import { reactionsOf, sumReactions } from '@holtkeeper/store'
+import { reactionsOf } from '@holtkeeper/store'
 
 interface DataRow {
   data: string
@@ -34,8 +34,6 @@ export function sqliteReviewSignals(db: Database): ReviewSignalStore {
     async putReactions(signal) {
       sql.putReactions.run(signal.repo, signal.mergeRequest, signal.noteId, JSON.stringify(signal))
     },
-    reactionTotals: async (filter) =>
-      sumReactions(sql.reactions.all().map(toSignal), filter?.repos),
     reactions: async (filter) =>
       reactionsOf(
         (filter?.repo === undefined

@@ -128,7 +128,7 @@ describe('403 body', () => {
       [
         'spender',
         'analyses:read',
-        (repo) => ({ path: `/api/reviews/reactions?repo=${repo}` }),
+        (repo) => ({ path: `/api/reviews/live?repo=${repo}` }),
         'missing permission analyses:read',
       ],
     ]

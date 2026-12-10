@@ -12,7 +12,13 @@ import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 
 import { createApp } from '../src/app.ts'
-import { daysBetween, latencyOf, sizeClass, spread } from '../src/review-analytics.ts'
+import {
+  daysBetween,
+  latencyOf,
+  reviewAnalytics,
+  sizeClass,
+  spread,
+} from '../src/review-analytics.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
@@ -383,6 +389,38 @@ describe('GET /api/reviews/analytics', () => {
     expect(body.hint).toBe('no-gitlab-identity')
     expect(body.runs.full).toBe(0)
     expect(body.outcomes.comments).toBe(0)
+  })
+
+  test('mine counts the author merge requests and keeps their costs to ai:read', async () => {
+    await store.analyses.add({
+      repo: { forge: 'work', path: 'colors/red' },
+      kind: 'review',
+      ref: '!7',
+      createdAt: daysAgo(1),
+      data: review(7, { usage: { costUsd: 10, turns: 2 } }),
+      metrics: reviewMetrics(review(7, { usage: { costUsd: 10, turns: 2 } })),
+    })
+    const body = await reviewAnalytics(
+      {
+        aiUsage: store.aiUsage,
+        analyses: store.analyses,
+        reviewSignals: store.reviewSignals,
+        targetOf: (repo) => repo,
+        canRead: () => true,
+      },
+      {
+        kind: '30d',
+        from: daysAgo(30),
+        to: now.toISOString(),
+        access: { scopes: [{ repos: ['work:shapes/*'] }] },
+        authors: new Set(['alex']),
+      },
+    )
+    expect(body.runs.full).toBe(5)
+    expect(body).not.toHaveProperty('phases')
+    expect(body.mergeRequests?.top.map((entry) => entry.repo)).toEqual(['work:shapes/circle'])
+    expect(body.mergeRequests?.costUsd).toBe(3)
+    expect(body.repos.find((row) => row.repo === 'work:colors/red')?.costUsd).toBe(0)
   })
 
   test('the week holds only this week, every phase present even without spend', async () => {

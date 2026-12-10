@@ -1,30 +1,8 @@
-import type { ReactionSignal, ReactionTotals, ReviewSignalStore } from './types.ts'
+import type { ReactionSignal, ReviewSignalStore } from './types.ts'
 
 const clone = <T>(value: T): T => structuredClone(value)
 
 const binary = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-
-/** Sums `signals` per category, sorted by category; `repos` keeps only those repositories. */
-export function sumReactions(
-  signals: Iterable<ReactionSignal>,
-  repos?: readonly string[],
-): ReactionTotals[] {
-  const totals = new Map<string, ReactionTotals>()
-  for (const signal of signals) {
-    if (repos && !repos.includes(signal.repo)) continue
-    const total = totals.get(signal.category) ?? {
-      category: signal.category,
-      comments: 0,
-      up: 0,
-      down: 0,
-    }
-    total.comments++
-    total.up += signal.up
-    total.down += signal.down
-    totals.set(signal.category, total)
-  }
-  return [...totals.values()].toSorted((a, b) => binary(a.category, b.category))
-}
 
 /**
  * Signals of `filter.repo` (of every repository without it), only those of `filter.mergeRequests`
@@ -66,7 +44,6 @@ export function memoryReviewSignals(): ReviewSignalStore {
     async putReactions(signal) {
       reactions.set(reactionKey(signal), clone(signal))
     },
-    reactionTotals: async (filter) => sumReactions(reactions.values(), filter?.repos),
     reactions: async (filter) => reactionsOf(reactions.values(), filter).map(clone),
   }
 }

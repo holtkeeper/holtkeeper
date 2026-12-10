@@ -99,7 +99,6 @@ export type {
   ProposalEvidence,
   ProposalOrigin,
   ProposalStatus,
-  ReactionTotals,
   ReviewFileRevision,
   ReviewLink,
   ReviewLinkSource,

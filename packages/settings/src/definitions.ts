@@ -133,7 +133,7 @@ export const llmBudget = defineSetting({
 - **reserveUsd** (default 25) is kept for work a person started (a click in the panel, chat, a command on a merge request). Automatic work (schedules, triggers, webhooks) stops at \`weeklyUsd - reserveUsd\`.
 - A run is refused when this week's spend plus its expected cost would go over its limit, and a running agent stops once it spends what is left.
 - **block** (default) refuses and stops runs; refused jobs show as blocked by budget. **warn** only records the overrun.
-- **warnPercent** (default 80) is the share of \`weeklyUsd\` at which the budget shows as close to the limit. People who may change the budget then get one Inbox item for that week; it never blocks.
+- **warnPercent** (default 80) is the share of \`weeklyUsd\` at which the budget shows as close to the limit. Home and AI spend then show it as close to the limit; it never blocks.
 - Without a global budget the defaults apply to everything. The most specific repository budget applies on top of the global one.`,
   default: { weeklyUsd: 150, reserveUsd: 25, action: 'block', warnPercent: 80 },
   schema: z.object({
@@ -363,9 +363,9 @@ export function repoAnalyzersSetting(analyzers: readonly SwitchableAnalyzer[]) {
 Set it for everything, a folder or a repository pattern. The most specific entry wins as a whole, so repeat kinds a narrower entry should keep off.
 
 For an analyzer that is off:
-- It is never queued automatically (events, triggers, schedules, freshness, new repositories) and counts as skipped in Ops › Automation; a manual run still goes ahead.
+- It is never queued automatically (events, triggers, schedules, freshness, new repositories); a manual run still goes ahead.
 - Repository health and the repository overview show "Off" instead of a result, and its stale records leave repository freshness.
-- An audit that is off leaves Supply › Security (findings, latest runs, the fleet figures), the advisories of Supply › Libraries and of the MCP tool \`evaluate_dependency\`, and Needs attention on Home; other analyzers leave the stale-analysis items there.`,
+- An audit that is off leaves Security (findings, latest runs, the fleet figures), the advisories of Libraries and of the MCP tool \`evaluate_dependency\`, and the vulnerability summaries on Home.`,
     default: { off: [] },
     schema: repoAnalyzersSchema.extend({
       off: z.array(kind).max(100).default([]),
