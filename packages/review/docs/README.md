@@ -194,7 +194,7 @@ Every row of buttons the bot posts goes through `buttonRow(buttons, below?)` (`b
 
 `summaryNote(data, messages?, extras?)` lays the summary out as the approved mockups, top to bottom:
 
-1. the title, `### Review of `<sha7>`: 2 findings, 1 suggestion` (`summaryTitle`; findings are Must fix and Should fix, suggestions the info ones; `no findings`, `not reviewed`);
+1. the title, `### Review of `<sha7>`: 2 findings, 1 suggestion` (`summaryTitle`; findings are Must fix and Should fix, suggestions the info ones, image findings of the first review counted by their label (`imageFindingsOf`); `no findings`, `not reviewed`);
 2. the live status image linked to the live progress (`extras.live`);
 3. the human review summary (`extras.human`, first review only), else the review time callout; advice to split stays under the human summary;
 4. the agent's summary (one or two sentences: the verdict and the main problems);
@@ -209,7 +209,7 @@ The rules list (`rulesNotice`) has one item per REVIEW.md the review read, linke
 
 ## Image checks
 
-With `reviewAssets`, the plan step lists the images the diff adds or changes (`changedImagePaths`, minus `ignore` and the setting's `ignore` globs), reads their headers from the checkout and runs `recommendImageOptimizations` of [@holtkeeper/assets](../../assets/docs/README.md) with the setting's limits (`checkImages`). The results carry the measured `bytes`, `width`, `height`, `format` and the `limit` they break. They go into the prompt (`assetsSection`); the agent answers `assets` with `keep` and a note per item. `judgeAssets` applies the verdicts (without any, errors and warnings are kept) and the record stores them as `assets`, with `assetsChecked` (how many images were checked) for the counter cards. On a forge with `imageComments` (GitLab) each kept image with known dimensions gets a comment on the image file itself (`imageFindingBody`: the label, a bold sentence on the measured problem, a Size / Dimensions / Format table with what the suggestion would make of it, the agent's note, the image check settings button); the rest are lines in the summary (`assetSummaryLines`).
+With `reviewAssets`, the plan step lists the images the diff adds or changes (`changedImagePaths`, minus `ignore` and the setting's `ignore` globs), reads their headers from the checkout and runs `recommendImageOptimizations` of [@holtkeeper/assets](../../assets/docs/README.md) with the setting's limits (`checkImages`). The results carry the measured `bytes`, `width`, `height`, `format` and the `limit` they break. They go into the prompt (`assetsSection`); the agent answers `assets` with `keep` and a note per item. `judgeAssets` applies the verdicts (without any, errors and warnings are kept) and the record stores them as `assets`, with `assetsChecked` (how many images were checked) for the counter cards. On a forge with `imageComments` (GitLab) each kept image with known dimensions gets a comment on the image file itself (`imageFindingBody`: the label (`Must fix` for errors, `Should fix` for warnings, `Suggestion` otherwise), one bold sentence with the measured format, size and dimensions followed by what each check found, a Size / Dimensions / Format table with what the suggestion would make of it, the agent's note, the image check settings button); the rest are lines in the summary (`assetSummaryLines`).
 
 ## Dismissals
 

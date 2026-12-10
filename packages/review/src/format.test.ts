@@ -153,6 +153,34 @@ test('summaryTitle counts findings and suggestions with real plurals', () => {
   expect(summaryTitle({ ...base, mode: 'skipped' })).toBe('### Review of `aaaaaaa`: not reviewed')
 })
 
+const flagged = (path: string, severity: 'error' | 'warning' | 'info') => ({
+  path,
+  rule: 'oversized' as const,
+  severity,
+  message: 'big',
+  kept: true,
+})
+
+test('summaryNote counts flagged images as findings unless this review did not post them', () => {
+  const data = {
+    ...base,
+    comments: [posted('1', 'major')],
+    assets: [
+      flagged('img/a.png', 'warning'),
+      flagged('img/a.png', 'info'),
+      flagged('img/b.png', 'info'),
+      { ...flagged('img/c.png', 'error'), kept: false },
+    ],
+    assetsChecked: 3,
+  }
+  const note = summaryNote(data)
+  expect(note).toStartWith('### Review of `aaaaaaa`: 2 findings, 1 suggestion')
+  expect(note).toContain('**Must fix** 1 · **Should fix** 1 · **Images checked** 3')
+  expect(summaryNote(data, undefined, { imageFindings: false })).toStartWith(
+    '### Review of `aaaaaaa`: 1 finding\n',
+  )
+})
+
 test('isSummaryNote recognizes the summary note only, older titles included', () => {
   const summary = summaryNote(base)
   expect(isSummaryNote(summary)).toBe(true)
@@ -346,7 +374,10 @@ test('imageFindingBody measures the image and says what the suggestion would mak
   )
   const parts = body.split('\n\n')
   expect(parts[0]).toBe('**Must fix**')
-  expect(parts[1]).toContain('**This image is 1.8 MB at 3000×2000.**')
+  expect(parts[1]).toStartWith(
+    '**This PNG image is 1.8 MB at 3000×2000.** It is above the limit of 500 kB. A modern format',
+  )
+  expect(parts[1]?.match(/\*\*This/g)).toHaveLength(1)
   expect(parts[2]).toBe(
     '| Size | Dimensions | Format |\n| --- | --- | --- |\n| 1.8 MB → ~600 kB | 3000×2000 | PNG → WebP |',
   )
@@ -366,7 +397,7 @@ test('offNote says why automatic review is off, how to ask and keeps its buttons
     actions: '[Start](https://panel.test/act/x)',
   })
   expect(note).toStartWith(
-    '**Automatic review is off for this repository.** Reason: Generated widgets Anyone can start one:',
+    '**Automatic review is off for this repository.** Reason: Generated widgets. Anyone can start one:',
   )
   expect(note).toContain(ACTIONS_START)
   expect(note.endsWith(REVIEW_OFF_MARKER)).toBe(true)

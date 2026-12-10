@@ -62,7 +62,7 @@ describe('bot message routes', () => {
               .slice(1)
               .map((item) => [
                 item.key,
-                `RU ${item.text.replace(/ other \{/g, ' few {#} many {#} other {')}`,
+                `RU ${item.text.replace(/=1 \{/g, 'one {').replace(/ other \{/g, ' few {#} many {#} other {')}`,
               ]),
           ),
       },

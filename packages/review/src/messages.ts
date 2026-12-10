@@ -259,10 +259,6 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Count on the View suggestions button: open REVIEW.md suggestions.',
       translate: false,
     },
-    'finding.suggestionsAbout': {
-      text: '{count, plural, one {# of them is} other {# of them are}} about {file}.',
-      note: 'Under the View suggestions button of a dismissed finding. {file} is a REVIEW.md path.',
-    },
     'finding.fixedIn': {
       text: 'Fixed in `{head}`',
       note: 'Replaces the buttons of a finding comment once a later push fixed it; {head} is a short commit sha.',
@@ -501,11 +497,6 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Reason of a reading order row when the agent gave none: a new file.',
     },
     'why.deleted': { text: 'deleted', note: 'Reason of a reading order row: a deleted file.' },
-    'why.tests': { text: 'tests', note: 'Reason of a reading order row: test files.' },
-    'why.config': {
-      text: 'config and dependencies',
-      note: 'Reason of a reading order row: configuration files.',
-    },
     'why.styles': { text: 'styles', note: 'Reason of a reading order row: style sheets.' },
     'why.docs': { text: 'docs', note: 'Reason of a reading order row: documentation.' },
     'area.code': { text: 'Code', note: 'Kind of changed file.', translate: false },
@@ -647,14 +638,6 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'release.envVarBare': { text: 'New env variable {name}', note: 'Changes outside code.' },
     'release.migration': { text: 'Migration {path}', note: 'Changes outside code.' },
-    'release.migrationWhat': {
-      text: 'Migration {path}: {what}',
-      note: 'Changes outside code. {what} says what the migration does.',
-    },
-    'release.apiChange': {
-      text: 'Public API: {change}',
-      note: 'Changes outside code. {change} names an exported symbol or route that changed.',
-    },
     'release.nothingOutside': {
       text: 'Nothing found outside code: no dependency, env variable, migration or public API changes.',
       note: 'Changes outside code when there are none.',
@@ -726,7 +709,7 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'approve.condition.pipeline': { text: 'Pipeline passed', note: 'A condition that held.' },
     'approve.condition.reviewed': {
-      text: '{count, plural, one {The MR inside was reviewed} other {All # MRs inside were reviewed}}, {findings, plural, one {# open finding} other {# open findings}}',
+      text: '{count, plural, =1 {The MR inside was reviewed} other {All # MRs inside were reviewed}}, {findings, plural, one {# open finding} other {# open findings}}',
       note: 'A condition that held.',
     },
     'approve.condition.findings': {
@@ -834,21 +817,29 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Column of the image finding table.',
       translate: false,
     },
+    'assets.measured': {
+      text: '**This {format} image is {size} at {dimensions}.**',
+      note: 'First sentence of an image finding. {format} such as "PNG", {size} such as "1.8 MB", {dimensions} such as "3200×1200".',
+    },
+    'assets.measuredSize': {
+      text: '**This {format} image is {size}.**',
+      note: 'First sentence of an image finding when its dimensions are unknown.',
+    },
     'assets.oversized': {
-      text: '**This image is {size} at {dimensions}.** It is above the limit of {limit}.',
-      note: 'Image finding. {size} such as "1.8 MB", {dimensions} such as "3200×1200", {limit} such as "1000 kB".',
+      text: 'It is above the limit of {limit}.',
+      note: 'Image finding, after the measured sentence. {limit} such as "1000 kB".',
     },
     'assets.dimensionsTooLarge': {
-      text: '**This image is {dimensions} at {size}.** It is larger than the limit of {limit} px on its longest side.',
-      note: 'Image finding.',
+      text: 'It is larger than the limit of {limit} px on its longest side.',
+      note: 'Image finding, after the measured sentence.',
     },
     'assets.legacyFormat': {
-      text: '**This {format} image is {size} at {dimensions}.** A modern format such as {suggested} is usually much smaller.',
-      note: 'Image finding. {format} such as "PNG", {suggested} such as "WebP".',
+      text: 'A modern format such as {suggested} is usually much smaller.',
+      note: 'Image finding, after the measured sentence. {suggested} such as "WebP".',
     },
     'assets.couldBeSvg': {
-      text: '**This image is {dimensions} with few colors.** It could be an SVG.',
-      note: 'Image finding.',
+      text: 'It has few colors and could be an SVG.',
+      note: 'Image finding, after the measured sentence.',
     },
     'assets.saving': {
       text: 'Saving it as suggested would likely bring it to about {size}.',

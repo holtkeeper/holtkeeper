@@ -1,11 +1,14 @@
 import {
   commentFinding,
+  countByGroup,
   dismissedFindingBody,
   englishReviewMessages,
   findingTitle,
+  imageFindingsOf,
   isOurNote,
   markerOf,
   replaceActions,
+  type ReviewData,
   reviewDataSchema,
 } from '@holtkeeper/review'
 import {
@@ -101,6 +104,15 @@ const svg = (body: string, cache: string) =>
  * review language; a `?lang=` left on images posted by older versions is ignored. The action page
  * speaks the review language. Tokens are signed with the server's action secret.
  */
+/** Must fix and Should fix findings a finished review posted, image findings of a first review included. */
+const findingCount = (data: ReviewData) => {
+  const counts = countByGroup([
+    ...data.comments.filter((each) => each.posted),
+    ...(data.previousHead ? [] : imageFindingsOf(data.assets)),
+  ])
+  return counts.mustFix + counts.shouldFix
+}
+
 export function reviewActionRoutes(deps: ServerDeps) {
   const { store, config, now } = deps
   const app = new Hono<Env>()
@@ -192,7 +204,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const findings = running
       ? (job.progress?.findings ?? 0)
       : data.success
-        ? data.data.comments.filter((each) => each.posted).length
+        ? findingCount(data.data)
         : 0
     const agents = running
       ? job.progress?.agents

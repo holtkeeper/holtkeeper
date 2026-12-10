@@ -266,11 +266,7 @@ export function imageFindingBody(
   const { t } = messages
   const [first] = results
   if (!first) return ''
-  const severity = results.some((r) => r.severity === 'error')
-    ? 'major'
-    : results.some((r) => r.severity === 'warning')
-      ? 'minor'
-      : 'info'
+  const severity = imageSeverity(results)
   const bytes = first.bytes
   const format = formatName(first.format ?? first.path.slice(first.path.lastIndexOf('.') + 1))
   const dims = first.width && first.height ? `${first.width}×${first.height}` : ''
@@ -288,11 +284,13 @@ export function imageFindingBody(
   const after =
     bytes && (scale < 1 || saving) ? Math.round((bytes - (saving ?? 0)) * scale * scale) : undefined
   const size = bytes ? formatBytes(bytes) : ''
+  const measured = size
+    ? dims
+      ? t('assets.measured', { format, size, dimensions: dims })
+      : t('assets.measuredSize', { format, size })
+    : ''
   const sentences = results.map((result) => {
     const params = {
-      size: size || '?',
-      dimensions: dims || '?',
-      format,
       suggested: formatName(result.suggestedFormat ?? 'webp'),
       limit:
         result.rule === 'oversized' && result.limit
@@ -306,6 +304,7 @@ export function imageFindingBody(
     return t('assets.couldBeSvg', params)
   })
   const lead = [
+    measured,
     ...new Set(sentences),
     after !== undefined ? t('assets.saving', { size: formatBytes(after) }) : '',
   ]
@@ -332,6 +331,27 @@ export function imageFindingBody(
   ]
     .filter(Boolean)
     .join('\n\n')
+}
+
+/** The finding severity of one image's check results: errors → major, warnings → minor, else info. */
+const imageSeverity = (results: readonly Pick<AssetResult, 'severity'>[]): ReviewSeverity =>
+  results.some((r) => r.severity === 'error')
+    ? 'major'
+    : results.some((r) => r.severity === 'warning')
+      ? 'minor'
+      : 'info'
+
+/**
+ * One finding per image the image check flagged (its kept results), with the severity its comment
+ * shows, so titles, counters and badges count image findings like the agent's.
+ */
+export function imageFindingsOf(
+  assets: readonly AssetResult[] | undefined,
+): Pick<ReviewFinding, 'severity'>[] {
+  const byPath = new Map<string, AssetResult[]>()
+  for (const asset of assets ?? [])
+    if (asset.kept) byPath.set(asset.path, [...(byPath.get(asset.path) ?? []), asset])
+  return [...byPath.values()].map((results) => ({ severity: imageSeverity(results) }))
 }
 
 /** `bytes` as an image size: `1.8 MB`, `190 kB`. */
@@ -405,7 +425,9 @@ export function offNote(
     input.level === 'personal'
       ? `**${t('off.personal')}** ${t('off.personalReason')}`
       : `**${input.level === 'merge-request' ? t('off.mergeRequest') : t('off.repository')}**`
-  const reason = input.reason ? ` ${t('off.reason', { reason: input.reason.trim() })}` : ''
+  const reason = input.reason
+    ? ` ${sentence(t('off.reason', { reason: input.reason.trim() }))}`
+    : ''
   const command = `\`${reviewCommand(input.bot)}\``
   return [
     `${heading}${reason}${block ? ` ${t('off.howTo')}` : ''}`,
@@ -600,14 +622,16 @@ export function countByGroup(findings: readonly Pick<ReviewFinding, 'severity'>[
 /**
  * The bold title of a summary: `Review of `<sha>`: 2 findings, 1 suggestion` (7-character sha;
  * findings are Must fix and Should fix, suggestions the optional remarks), `no findings` when
- * nothing was posted, `not reviewed` for a skipped run. Always English.
+ * nothing was posted, `not reviewed` for a skipped run; `images` are image findings counted with
+ * them. Always English.
  */
 export function summaryTitle(
   data: Pick<ReviewData, 'head' | 'mode' | 'comments'>,
   messages: ReviewMessages = englishReviewMessages,
+  images: readonly Pick<ReviewFinding, 'severity'>[] = [],
 ): string {
   const { t } = messages
-  const counts = countByGroup(data.comments.filter((c) => c.posted))
+  const counts = countByGroup([...data.comments.filter((c) => c.posted), ...images])
   const findings = counts.mustFix + counts.shouldFix
   const parts =
     data.mode === 'skipped'
@@ -737,17 +761,23 @@ export function summaryNote(
     counters?: string
     /** Lines about image findings posted nowhere else. */
     images?: string
+    /**
+     * Whether this review posted the kept image check results (`data.assets`) as findings, which
+     * the title and counters then count; default true.
+     */
+    imageFindings?: boolean
   } = {},
 ): string {
   const { t } = messages
-  const posted = data.comments.filter((c) => c.posted)
+  const images = extras.imageFindings === false ? [] : imageFindingsOf(data.assets)
+  const posted = [...data.comments.filter((c) => c.posted), ...images]
   const callout =
     extras.human && (!data.size || data.size.level === 'ok')
       ? ''
       : sizeCallout(data.size, data.mode, messages, data.effort)
   const counts = countByGroup(posted)
   const lines = [
-    summaryTitle(data, messages),
+    summaryTitle(data, messages, images),
     extras.live ?? '',
     extras.human ?? '',
     callout,

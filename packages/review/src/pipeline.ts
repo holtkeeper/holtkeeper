@@ -62,8 +62,10 @@ import {
   type ReviewIntro,
   assetSummaryLines,
   commentBody,
+  countByGroup,
   fixedFindingBody,
   imageFindingBody,
+  imageFindingsOf,
   introBlock,
   introButtons,
   isSummaryNote,
@@ -957,7 +959,7 @@ const post: ReviewSteps['post'] = async (run, loaded, data) => {
     summary: summaryNote(
       run.options.showCost === false ? { ...data, usage: undefined, durationMs: undefined } : data,
       run.messages,
-      summaryExtras(run, loaded, data, images.inSummary),
+      { ...summaryExtras(run, loaded, data, images.inSummary), imageFindings: !loaded.previous },
     ),
     event: approve ? 'approve' : 'comment',
   })
@@ -1018,13 +1020,16 @@ function summaryExtras(
         ? `[${badge}](${intro.liveProgress})`
         : badge
       : ''
-  const posted = data.comments.filter((comment) => comment.posted)
+  const counts = countByGroup([
+    ...data.comments.filter((comment) => comment.posted),
+    ...(loaded.previous ? [] : imageFindingsOf(data.assets)),
+  ])
   const counters =
     data.mode === 'skipped'
       ? undefined
       : intro?.countersBadge?.({
-          mustFix: posted.filter((c) => c.severity === 'critical' || c.severity === 'major').length,
-          shouldFix: posted.filter((c) => c.severity === 'minor').length,
+          mustFix: counts.mustFix,
+          shouldFix: counts.shouldFix,
           ...(data.assetsChecked && { images: data.assetsChecked }),
         })
   const images = inSummary.length
