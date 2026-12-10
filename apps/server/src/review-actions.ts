@@ -10,16 +10,25 @@ import {
   type ReleaseImages,
   type ReviewMessageKey,
   type ReviewMessages,
+  type SeverityGroup,
   boxSteps,
   buttonMarkdown,
   buttonRow,
   englishReviewMessages,
+  formatDuration,
+  hintedButton,
   liveBadgeMarkdown,
   liveSteps,
   reviewCommand,
   stepsAlt,
 } from '@holtkeeper/review'
-import { type Action, type ButtonIcon, type ButtonTone, signAction } from '@holtkeeper/review-ui'
+import {
+  type Action,
+  type ButtonIcon,
+  type ButtonTone,
+  type ChipTone,
+  signAction,
+} from '@holtkeeper/review-ui'
 import type { JobProgressStep } from '@holtkeeper/store'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
 import { z } from 'zod'
@@ -137,19 +146,20 @@ export const repoTabUrl = (
 export const timeBadgeUrl = (publicUrl: string, estimate: { minutes: number; band: string }) =>
   webUrl(publicUrl, `/badge/time/${Math.max(0, Math.round(estimate.minutes))}-${estimate.band}.svg`)
 
-/** A static button: its English label key, icon, tone and, for buttons drawn with one, its hint. */
+/** A static button: its English label key, icon, tone and, for buttons with one, its hint. */
 interface ButtonSpec {
   label: ReviewMessageKey
   icon: ButtonIcon
   tone: ButtonTone
-  /** The hint drawn next to the button, in the review language; `{command}` for Start review. */
+  /** The hint under the button, in the review language; `{command}` for Start review. */
   hint?: ReviewMessageKey
 }
 
 /**
- * Static buttons served at `/badge/button/<name>.svg` and, with their hint drawn in the review
- * language, at `/badge/hint/<locale>/<name>.svg`; chips (`auto-review-off`, `approved`) are
- * buttons that show a state. `live-progress` stays for notes posted by older versions.
+ * Static buttons served at `/badge/button/<name>.svg`. Notes put a button's hint under it as text;
+ * `/badge/hint/<locale>/<name>.svg` (the button with its hint drawn beside it), the button-styled
+ * chips (`auto-review-off`, `auto-review-off-here`, `approved`) and `live-progress` stay for notes
+ * posted by older versions.
  */
 export const BUTTONS = {
   'start-review': {
@@ -187,12 +197,7 @@ export const BUTTONS = {
   'auto-approve-rules': { label: 'button.autoApproveRules', icon: 'shield-check', tone: 'default' },
   'revoke-approval': { label: 'button.revokeApproval', icon: 'undo', tone: 'danger' },
   'edit-approval-rules': { label: 'button.editApprovalRules', icon: 'edit-file', tone: 'default' },
-  'set-up-auto-approve': {
-    label: 'button.setUpAutoApprove',
-    icon: 'settings',
-    tone: 'violet',
-    hint: 'banner.autoApproveNote',
-  },
+  'set-up-auto-approve': { label: 'button.setUpAutoApprove', icon: 'settings', tone: 'violet' },
   'hide-banner': { label: 'button.hideBanner', icon: 'eye-off', tone: 'default' },
   approved: { label: 'approve.lead', icon: 'check', tone: 'success' },
 } as const satisfies Record<string, ButtonSpec>
@@ -210,9 +215,8 @@ const specOf = (name: ButtonName): ButtonSpec => BUTTONS[name]
 
 /**
  * The static button `name` linking to `href`, labeled in English like its image. With `messages`
- * a button that has a hint is drawn with it, in the review language
- * (`/badge/hint/<locale>/<name>.svg`, plus `/<bot>` for Start review), and its alt text is
- * "label: hint".
+ * a button that has a hint carries it in the review language (`hintedButton` puts it under the
+ * button); Start review's hint names `bot` in its command.
  */
 export function staticButton(
   publicUrl: string,
@@ -223,19 +227,93 @@ export function staticButton(
 ): NoteButton {
   const spec = specOf(name)
   const label = englishReviewMessages.t(spec.label)
-  if (!messages || !spec.hint || !LOCALE.test(messages.locale))
-    return { label, image: webUrl(publicUrl, `/badge/button/${name}.svg`), href }
+  const image = webUrl(publicUrl, `/badge/button/${name}.svg`)
+  if (!messages || !spec.hint) return { label, image, href }
   const bot = options.bot && BOT_NAME.test(options.bot) ? options.bot : undefined
-  const hint = messages.t(spec.hint, { command: `\`${reviewCommand(bot)}\`` })
   return {
-    label: `${label}: ${hint.replace(/`/g, '')}`,
-    image: webUrl(
-      publicUrl,
-      `/badge/hint/${messages.locale}/${name}${bot && name === 'start-review' ? `/${bot}` : ''}.svg`,
-    ),
+    label,
+    image,
     href,
+    hint: messages.t(spec.hint, { command: `\`${reviewCommand(bot)}\`` }),
   }
 }
+
+/** A state chip: what it says (in the review language for prose) and its tone. */
+interface ChipSpec {
+  label: ReviewMessageKey
+  tone: ChipTone
+}
+
+/**
+ * State and tag chips served at `/badge/chip/<locale>/<name>.svg`, drawn unlike buttons: states
+ * (auto-review off, approved, suggestion hidden, auto-approve on), the severity labels that lead
+ * a finding and the reading hints of the reading order. `revoked` takes the time as
+ * `/badge/chip/<locale>/revoked/<HHMM>.svg`.
+ */
+export const CHIPS = {
+  'auto-review-off': { label: 'button.autoReviewOff', tone: 'off' },
+  'auto-review-off-here': { label: 'button.autoReviewOffHere', tone: 'off' },
+  approved: { label: 'approve.lead', tone: 'green' },
+  'banner-hidden': { label: 'chip.bannerHidden', tone: 'off' },
+  'auto-approve-on': { label: 'chip.autoApproveOn', tone: 'green' },
+  revoked: { label: 'chip.revoked', tone: 'neutral' },
+  must: { label: 'label.mustFix', tone: 'red' },
+  should: { label: 'label.shouldFix', tone: 'amber' },
+  suggestion: { label: 'label.suggestion', tone: 'blue' },
+  'look-closely': { label: 'hint.lookClosely', tone: 'red' },
+  'new-code': { label: 'hint.newCode', tone: 'amber' },
+  skim: { label: 'hint.skim', tone: 'neutral' },
+} as const satisfies Record<string, ChipSpec>
+
+/** Name of a chip. */
+export type ChipName = keyof typeof CHIPS
+
+/** Whether `name` names a chip. */
+export const isChip = (name: string): name is ChipName => Object.hasOwn(CHIPS, name)
+
+const localeOf = (messages: ReviewMessages | undefined) =>
+  messages && LOCALE.test(messages.locale) ? messages.locale : 'en'
+
+/** Public URL of chip `name` in `messages`' language; `time` (`HHMM`) for `revoked`. */
+export const chipUrl = (
+  publicUrl: string,
+  name: ChipName,
+  messages?: ReviewMessages,
+  time?: string,
+) =>
+  webUrl(
+    publicUrl,
+    `/badge/chip/${localeOf(messages)}/${name}${name === 'revoked' && time ? `/${time}` : ''}.svg`,
+  )
+
+/** Chip `name` linking to `href`, its alt text the chip's words in `messages`' language. */
+export function stateChip(
+  publicUrl: string,
+  name: ChipName,
+  href: string,
+  messages: ReviewMessages = englishReviewMessages,
+  time?: string,
+): NoteButton {
+  const spec: ChipSpec = CHIPS[name]
+  const label = messages.t(spec.label, {
+    time: time ? `${time.slice(0, 2)}:${time.slice(2)} UTC` : '',
+  })
+  return { label, image: chipUrl(publicUrl, name, messages, time), href }
+}
+
+const SEVERITY_CHIPS: Record<SeverityGroup, ChipName> = {
+  must: 'must',
+  should: 'should',
+  suggestion: 'suggestion',
+}
+
+/** The chip that leads a finding comment of `group`, linking to `href`. */
+export const severityChip = (
+  publicUrl: string,
+  group: SeverityGroup,
+  href: string,
+  messages?: ReviewMessages,
+) => stateChip(publicUrl, SEVERITY_CHIPS[group], href, messages)
 
 /** The signed `/act/<token>` link of a review action on merge request `mergeRequest`. */
 export function actionLink(input: {
@@ -257,8 +335,8 @@ export function actionLink(input: {
 }
 
 /**
- * The action block under a finding: the signed Dismiss button (calm blue tint) with its hint drawn
- * in the same image, then the note on explaining why, between `ACTIONS_START` and `ACTIONS_END`.
+ * The action block under a finding: the signed Dismiss button (calm blue tint) with its hint on
+ * the line under it, then the note on explaining why, between `ACTIONS_START` and `ACTIONS_END`.
  */
 export function dismissFooter(input: {
   publicUrl: string
@@ -287,7 +365,7 @@ export function dismissFooter(input: {
   )
   return [
     ACTIONS_START,
-    buttonMarkdown(button),
+    hintedButton(button),
     `<sub>${messages.t('finding.dismissNote', { bot: input.bot ? `\`@${input.bot}\`` : 'Holtkeeper' })}</sub>`,
     ACTIONS_END,
   ].join('\n\n')
@@ -332,88 +410,140 @@ export interface ReviewActionContext {
   messages?: ReviewMessages
 }
 
-/** Turn back on (signed `resume`) with the Auto-review off chip before it. */
-function offButtons(context: ReviewActionContext): NoteButton[] {
+/** The signed Turn back on button (`resume`). */
+const turnBackOn = (context: ReviewActionContext) =>
+  staticButton(
+    context.publicUrl,
+    'turn-back-on',
+    actionLink({ ...context, action: 'resume', issuedAt: context.now.getTime() }),
+  )
+
+/**
+ * The Auto-review off for this MR chip, linked to `chipHref` (the off note that explains it) or
+ * the repository's automatic review settings, then Turn back on.
+ */
+function offButtons(context: ReviewActionContext, chipHref?: string): NoteButton[] {
   return [
-    staticButton(
+    stateChip(
       context.publicUrl,
       'auto-review-off',
-      repoTabUrl(context.publicUrl, context.repo, 'automatic-review'),
+      chipHref ?? repoTabUrl(context.publicUrl, context.repo, 'automatic-review'),
+      context.messages,
     ),
-    staticButton(
-      context.publicUrl,
-      'turn-back-on',
-      actionLink({ ...context, action: 'resume', issuedAt: context.now.getTime() }),
-    ),
+    turnBackOn(context),
   ]
 }
 
-/**
- * The buttons of an off note: Start review with "or write `@bot review` in a comment" drawn in its
- * image; then, for a merge request turned off alone (`optedOut`), the Auto-review off chip with
- * Turn back on, else Change my preference (when the author's preference turned it off) and
- * Repository settings.
- */
-export function startReviewActions(
-  context: ReviewActionContext & { personal?: boolean; bot?: string; optedOut?: boolean },
-): string {
-  const start = staticButton(
+/** The signed Start review button with "or write `@bot review` in a comment" as its hint. */
+const startButton = (context: ReviewActionContext & { bot?: string }) =>
+  staticButton(
     context.publicUrl,
     'start-review',
     actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() }),
     context.messages ?? englishReviewMessages,
     { ...(context.bot && { bot: context.bot }) },
   )
-  const settings = context.optedOut
-    ? offButtons(context)
-    : [
-        ...(context.personal
-          ? [
-              staticButton(
-                context.publicUrl,
-                'change-preference',
-                webUrl(context.publicUrl, webPaths.account('reviews')),
-              ),
-            ]
-          : []),
-        staticButton(
-          context.publicUrl,
-          'repo-settings',
-          repoTabUrl(context.publicUrl, context.repo, 'automatic-review'),
-        ),
-      ]
-  return [buttonMarkdown(start), buttonRow(settings)].join('\n\n')
+
+/** How automatic review is off for a merge request, for the buttons that change it. */
+export interface OffState {
+  /** Turned off for this merge request alone (No auto-review for this MR, Cancel review). */
+  optedOut?: boolean
+  /** Turned off by the author's preference. */
+  personal?: boolean
 }
 
-/** A token naming one merge request for its live review status badge. */
-function reviewBadgeToken(secret: string, repo: RepoRef, mergeRequest: number): string {
-  const body = Buffer.from(`${repoKey(repo)}!${mergeRequest}`).toString('base64url')
+/**
+ * The settings row of an off note, whose heading already says why it is off: for a merge request
+ * turned off alone (`optedOut`), Turn back on, else Change my preference (when the author's
+ * preference turned it off) and Repository settings.
+ */
+function offRow(context: ReviewActionContext & OffState): NoteButton[] {
+  if (context.optedOut) return [turnBackOn(context)]
+  return [
+    ...(context.personal
+      ? [
+          staticButton(
+            context.publicUrl,
+            'change-preference',
+            webUrl(context.publicUrl, webPaths.account('reviews')),
+          ),
+        ]
+      : []),
+    staticButton(
+      context.publicUrl,
+      'repo-settings',
+      repoTabUrl(context.publicUrl, context.repo, 'automatic-review'),
+    ),
+  ]
+}
+
+/**
+ * The buttons of an off note, whose heading already says why it is off: Start review with "or
+ * write `@bot review` in a comment" on the line under it, then Turn back on for a merge request
+ * turned off alone (`optedOut`), else Change my preference (when the author's preference turned it
+ * off) and Repository settings.
+ */
+export function startReviewActions(
+  context: ReviewActionContext & OffState & { bot?: string },
+): string {
+  return [hintedButton(startButton(context)), buttonRow(offRow(context))].join('\n\n')
+}
+
+/**
+ * The buttons of an off note after Turn back on, when automatic review is on again: Start review
+ * (with its hint) and the signed No auto-review for this MR.
+ */
+export function resumedActions(context: ReviewActionContext & { bot?: string }): string {
+  return [
+    (context.messages ?? englishReviewMessages).t('off.resumed'),
+    hintedButton(startButton(context)),
+    buttonRow([noAutoReviewButton(context)]),
+  ].join('\n\n')
+}
+
+/** A token naming one merge request, and with `head` one reviewed commit, for its status badge. */
+function reviewBadgeToken(
+  secret: string,
+  repo: RepoRef,
+  mergeRequest: number,
+  head?: string,
+): string {
+  const at = head && /^[0-9a-f]{7,64}$/.test(head) ? `@${head}` : ''
+  const body = Buffer.from(`${repoKey(repo)}!${mergeRequest}${at}`).toString('base64url')
   return `${body}.${mac(secret, `review:${body}`)}`
 }
 
-/** Public URL of the live status image of merge request `mergeRequest`'s newest review. */
+/**
+ * Public URL of the live status image of merge request `mergeRequest`: of its newest review,
+ * following whatever runs next, or with `head` of the review of that commit alone, so a note about
+ * one run keeps showing that run.
+ */
 export const reviewBadgeUrl = (
   publicUrl: string,
   secret: string,
   repo: RepoRef,
   mergeRequest: number,
-) => webUrl(publicUrl, `/badge/review/${reviewBadgeToken(secret, repo, mergeRequest)}.svg`)
+  head?: string,
+) => webUrl(publicUrl, `/badge/review/${reviewBadgeToken(secret, repo, mergeRequest, head)}.svg`)
 
-/** The merge request a review badge token names, or `undefined` when it was not signed with `secret`. */
+/**
+ * The merge request (and reviewed commit) a review badge token names, or `undefined` when it was
+ * not signed with `secret`.
+ */
 export function verifyReviewBadgeToken(
   secret: string,
   token: string,
-): { repo: string; mergeRequest: number } | undefined {
+): { repo: string; mergeRequest: number; head?: string } | undefined {
   const [body, signature, ...rest] = token.split('.')
   if (!body || !signature || rest.length || token.length > 512) return undefined
   const expected = Buffer.from(mac(secret, `review:${body}`))
   const given = Buffer.from(signature)
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return undefined
-  const text = Buffer.from(body, 'base64url').toString()
-  const at = text.lastIndexOf('!')
-  const mergeRequest = Number(text.slice(at + 1))
-  if (at < 0 || !Number.isInteger(mergeRequest) || mergeRequest <= 0) return undefined
-  return { repo: text.slice(0, at), mergeRequest }
+  const decoded = Buffer.from(body, 'base64url').toString()
+  const match = /^(.+)!(\d+)(?:@([0-9a-f]{7,64}))?$/.exec(decoded)
+  const mergeRequest = Number(match?.[2])
+  if (!match?.[1] || !Number.isInteger(mergeRequest) || mergeRequest <= 0) return undefined
+  return { repo: match[1], mergeRequest, ...(match[3] && { head: match[3] }) }
 }
 
 /** What a review card token names: the review of `head` on a merge request, drawn in `locale`. */
@@ -457,8 +587,11 @@ export function verifyCardToken(secret: string, token: string): CardTarget | und
   }
 }
 
-/** Cards drawn from a stored review: the MCP suggestion and the "no review rules" callout. */
-export type CardKind = 'mcp' | 'no-rules'
+/**
+ * Images drawn from a stored review: the MCP suggestion, the "no review rules" callout and the
+ * "Where the time goes" bar.
+ */
+export type CardKind = 'mcp' | 'no-rules' | 'split'
 
 /** Public URL of the `kind` card of the review a `cardToken` names. */
 export const cardUrl = (
@@ -489,14 +622,14 @@ export const STATE_OF_CODE: Readonly<Record<string, BoxState>> = {
 
 /**
  * Public URL of the step panel image of `steps` (as `liveSteps` gives them) with `minutesLeft`,
- * or ended (`end`); the state travels in the path, so the image is cacheable like other badges:
- * `/badge/steps/<one letter per box>[-<done>of<parts>|-<n>f][~<minutes>].svg`, e.g.
- * `dr-2of5ppp~6.svg`.
+ * or ended (`end`), drawn in `locale`; the state travels in the path, so the image is cacheable
+ * like other badges: `/badge/steps/<locale>/<one letter per box>[-<done>of<parts>|-<n>f][~<minutes>].svg`,
+ * e.g. `en/dr-2of5ppp~6.svg`.
  */
 export function stepsBadgeUrl(
   publicUrl: string,
   steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
-  options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled' } = {},
+  options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled'; locale?: string } = {},
 ): string {
   const boxes = boxSteps(steps, options.end)
   const code = boxes
@@ -511,31 +644,42 @@ export function stepsBadgeUrl(
     options.minutesLeft !== undefined && !options.end
       ? `~${Math.max(1, Math.min(999, Math.round(options.minutesLeft)))}`
       : ''
-  return webUrl(publicUrl, `/badge/steps/${code}${left}.svg`)
+  const locale = options.locale && LOCALE.test(options.locale) ? options.locale : 'en'
+  return webUrl(publicUrl, `/badge/steps/${locale}/${code}${left}.svg`)
 }
 
-/** The step panel of `steps` as markdown: the image, its alt text the step row. */
+/** "~6 min left" in `messages`' words, for the step panel and its alt text. */
+const minutesLeftText = (minutes: number, messages: ReviewMessages) =>
+  messages.t('progress.left', { time: formatDuration(Math.max(1, Math.round(minutes)), messages) })
+
+/** The step panel of `steps` as markdown: the image linked to `href`, its alt text the step row. */
 const stepsImage = (
-  publicUrl: string,
+  context: ReviewActionContext,
   steps: readonly JobProgressStep[],
   options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled' } = {},
 ) => {
+  const messages = context.messages ?? englishReviewMessages
   const left =
     options.minutesLeft !== undefined && !options.end
-      ? `~${Math.max(1, Math.round(options.minutesLeft))} min left`
+      ? minutesLeftText(options.minutesLeft, messages)
       : undefined
   const alt = stepsAlt(steps, {
+    messages,
     ...(options.end && { end: options.end }),
     ...(left && { left }),
   })
-  return `![${alt}](${stepsBadgeUrl(publicUrl, steps, options)})`
+  const image = `![${alt}](${stepsBadgeUrl(context.publicUrl, steps, { ...options, locale: messages.locale })})`
+  return `[${image}](${liveProgressUrl(context.publicUrl, context.repo, context.mergeRequest)})`
 }
 
 /** `HH:MM UTC` of `date`, as the edited notes say it. */
 const clockOf = (date: Date) => `${date.toISOString().slice(11, 16)} UTC`
 
-/** The live status image of the merge request's newest review, linked to its live progress. */
-function liveBadge(context: ReviewActionContext, state: string): string {
+/**
+ * The live status image of the merge request's newest review (or with `head` of that commit's
+ * review), linked to its live progress.
+ */
+function liveBadge(context: ReviewActionContext, state: string, head?: string): string {
   return liveBadgeMarkdown(
     {
       liveStatus: reviewBadgeUrl(
@@ -543,6 +687,7 @@ function liveBadge(context: ReviewActionContext, state: string): string {
         context.secret,
         context.repo,
         context.mergeRequest,
+        head,
       ),
       liveProgress: liveProgressUrl(context.publicUrl, context.repo, context.mergeRequest),
     },
@@ -562,7 +707,7 @@ export type BannerCard = 'mcp-compact' | 'auto-approve'
 export const cardBannerUrl = (publicUrl: string, locale: string, card: BannerCard) =>
   webUrl(publicUrl, `/badge/card/${LOCALE.test(locale) ? locale : 'en'}/${card}.svg`)
 
-/** The Cancel review button, its hint drawn in the image, for a review of merge request `mergeRequest`. */
+/** The Cancel review button, its hint under it, for a review of merge request `mergeRequest`. */
 export const cancelButton = (context: ReviewActionContext) =>
   staticButton(
     context.publicUrl,
@@ -573,9 +718,10 @@ export const cancelButton = (context: ReviewActionContext) =>
 
 /**
  * The block that replaces an off note once a review started: who started it and when (bold), the
- * linked live status image, the step panel (`steps`, which the note is edited with as stages
- * finish; Prepare running before any progress), the Cancel button with its hint drawn in the image
- * and, when `mcpUrl` is set, the compact MCP banner image linked to it.
+ * linked live status image, the step panel linked to live progress (`steps`, which the note is
+ * edited with as stages finish; Prepare running before any progress, the time left in the running
+ * step), the Cancel button with its hint under it and, when `mcpUrl` is set, the compact MCP
+ * banner image linked to it.
  */
 export function startedActions(
   context: ReviewActionContext & {
@@ -596,10 +742,10 @@ export function startedActions(
   return [
     line,
     liveBadge(context, context.steps ? 'review running' : 'starting'),
-    stepsImage(context.publicUrl, steps, {
+    stepsImage(context, steps, {
       ...(context.minutesLeft !== undefined && { minutesLeft: context.minutesLeft }),
     }),
-    buttonMarkdown(cancelButton(context)),
+    hintedButton(cancelButton(context)),
     context.mcpUrl
       ? `[![${t('mcp.compact')} ${t('button.connectMcp')} ›](${cardBannerUrl(context.publicUrl, messages.locale, 'mcp-compact')})](${context.mcpUrl})`
       : '',
@@ -612,13 +758,21 @@ export function startedActions(
 export type ReviewEnd = 'done' | 'failed' | 'canceled'
 
 /**
- * The block that replaces a started note once its review ended: when (bold), the linked live
- * status image (which now shows the result), the step panel in its final state (every step checked
- * when it finished; the step it stopped at marked failed or canceled, from the job's last
- * `steps`) and, unless it finished, the Start review button.
+ * The block that replaces a started note once its review ended: when (bold), the live status
+ * image of that run (`head`) linked to live progress, the step panel in its final state (every
+ * step checked when it finished; the step it stopped at marked failed or canceled, from the job's
+ * last `steps`), then the buttons of the merge request's off state (the note's heading already
+ * says it is off): Start review (with its hint) and, for one turned off alone, Turn back on, else
+ * Change my preference (personal) and Repository settings.
  */
 export function finishedActions(
-  context: ReviewActionContext & { end: ReviewEnd; steps?: readonly JobProgressStep[] },
+  context: ReviewActionContext &
+    OffState & {
+      end: ReviewEnd
+      steps?: readonly JobProgressStep[]
+      head?: string
+      bot?: string
+    },
 ): string {
   const { t } = context.messages ?? englishReviewMessages
   const time = clockOf(context.now)
@@ -628,75 +782,72 @@ export function finishedActions(
       : context.end === 'failed'
         ? t('started.failed', { time })
         : t('started.canceled', { time })
-  const start =
-    context.end === 'done'
-      ? undefined
-      : staticButton(
-          context.publicUrl,
-          'start-review',
-          actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() }),
-        )
   return [
     line,
-    liveBadge(context, context.end),
-    stepsImage(context.publicUrl, context.steps ?? [], { end: context.end }),
-    start ? buttonMarkdown(start) : '',
+    liveBadge(context, context.end, context.head),
+    stepsImage(context, context.steps ?? [], { end: context.end }),
+    hintedButton(startButton(context)),
+    buttonRow(offRow(context)),
   ]
     .filter(Boolean)
     .join('\n\n')
 }
 
 /**
- * The block that replaces the buttons once someone canceled a running review via link: when, the
- * linked live status image, the step panel with the step it stopped at canceled, then Start review,
- * the Auto-review off chip and Turn back on.
+ * The block that replaces the buttons once someone canceled a running review via link: when and
+ * that auto-review stays off (bold line), the live status image of that run (`head`), the step
+ * panel with the step it stopped at canceled, then Start review (with its hint) and Turn back on.
  */
 export function canceledActions(
-  context: ReviewActionContext & { steps?: readonly JobProgressStep[] },
+  context: ReviewActionContext & {
+    steps?: readonly JobProgressStep[]
+    head?: string
+    bot?: string
+  },
 ): string {
   const { t } = context.messages ?? englishReviewMessages
-  const start = staticButton(
-    context.publicUrl,
-    'start-review',
-    actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() }),
-  )
   return [
     t('canceled.link', { time: clockOf(context.now) }),
-    liveBadge(context, 'canceled'),
-    stepsImage(context.publicUrl, context.steps ?? [], { end: 'canceled' }),
-    buttonRow([start, ...offButtons(context)]),
+    liveBadge(context, 'canceled', context.head),
+    stepsImage(context, context.steps ?? [], { end: 'canceled' }),
+    hintedButton(startButton(context)),
+    buttonRow([turnBackOn(context)]),
   ].join('\n\n')
 }
 
 /**
- * The first message's buttons after Edit REVIEW.md, in the approved order: Repository settings,
- * My review preferences, then with a signing secret the signed No auto-review for this MR while
- * automatic review is on (or, once used, the Auto-review off chip and Turn back on), and Auto-approve
- * rules. Live progress has no button: the linked live status badge opens it.
+ * The first message's buttons after Edit REVIEW.md: Repository settings and, with a signing
+ * secret, the signed No auto-review for this MR while automatic review is on (`buttons`); My
+ * review preferences and Auto-approve rules, which the summary keeps collapsed (`more`). Live
+ * progress has no button: the linked live status badge opens it.
  */
 export function introButtonsFor(context: {
   publicUrl: string
   repo: RepoRef
   mergeRequest: number
   noAutoReview?: { secret: string; now: Date }
-}): NoteButton[] {
+}): { buttons: NoteButton[]; more: NoteButton[] } {
   const { publicUrl, repo, mergeRequest } = context
-  return [
-    staticButton(publicUrl, 'repo-settings', repoTabUrl(publicUrl, repo, 'automatic-review')),
-    staticButton(publicUrl, 'my-preferences', webUrl(publicUrl, webPaths.account('reviews'))),
-    ...(context.noAutoReview
-      ? [
-          noAutoReviewButton({
-            publicUrl,
-            secret: context.noAutoReview.secret,
-            repo,
-            mergeRequest,
-            now: context.noAutoReview.now,
-          }),
-        ]
-      : []),
-    staticButton(publicUrl, 'auto-approve-rules', repoTabUrl(publicUrl, repo, 'auto-approve')),
-  ]
+  return {
+    buttons: [
+      staticButton(publicUrl, 'repo-settings', repoTabUrl(publicUrl, repo, 'automatic-review')),
+      ...(context.noAutoReview
+        ? [
+            noAutoReviewButton({
+              publicUrl,
+              secret: context.noAutoReview.secret,
+              repo,
+              mergeRequest,
+              now: context.noAutoReview.now,
+            }),
+          ]
+        : []),
+    ],
+    more: [
+      staticButton(publicUrl, 'my-preferences', webUrl(publicUrl, webPaths.account('reviews'))),
+      staticButton(publicUrl, 'auto-approve-rules', repoTabUrl(publicUrl, repo, 'auto-approve')),
+    ],
+  }
 }
 
 /** The signed No auto-review for this MR button. */
@@ -709,46 +860,73 @@ const noAutoReviewButton = (context: ReviewActionContext) =>
 
 const NO_AUTO_REVIEW = /\[!\[[^\]]*\]\([^)\s]*\/badge\/button\/no-auto-review\.svg\)\]\([^)\s]*\)/
 const AUTO_OFF =
-  /\[!\[[^\]]*\]\([^)\s]*\/badge\/button\/auto-review-off\.svg\)\]\([^)\s]*\)(?:&nbsp; )?\[!\[[^\]]*\]\([^)\s]*\/badge\/button\/turn-back-on\.svg\)\]\([^)\s]*\)/
+  /\[!\[[^\]]*\]\([^)\s]*\/badge\/(?:button|chip\/[\w-]+)\/auto-review-off\.svg\)\]\([^)\s]*\)(?:&nbsp; )?\[!\[[^\]]*\]\([^)\s]*\/badge\/button\/turn-back-on\.svg\)\]\([^)\s]*\)/
 
 /**
  * A summary note with its No auto-review for this MR button swapped for the Auto-review off chip
- * and Turn back on (`off`), or back (`on`); `undefined` when the note has no such button to swap.
+ * (linked to `chipHref`, the off note) and Turn back on (`off`), or back (`on`); `undefined` when
+ * the note has no such button to swap.
  */
 export function withAutoReviewState(
   body: string,
   state: 'on' | 'off',
   context: ReviewActionContext,
+  chipHref?: string,
 ): string | undefined {
   const [from, to] =
     state === 'off'
-      ? [NO_AUTO_REVIEW, buttonRow(offButtons(context))]
+      ? [NO_AUTO_REVIEW, buttonRow(offButtons(context, chipHref))]
       : [AUTO_OFF, buttonMarkdown(noAutoReviewButton(context))]
   return from.test(body) ? body.replace(from, () => to) : undefined
 }
 
-/** Public URL of the counter cards image of a review summary; always English. */
+/**
+ * Public URL of the counter cards image of a review summary:
+ * `/badge/counts/<must>-<should>-<suggestions>-<images>.svg`; labels are always English.
+ */
 export const countersBadgeUrl = (
   publicUrl: string,
-  counts: { mustFix: number; shouldFix: number; images?: number },
+  counts: { mustFix: number; shouldFix: number; suggestions: number; images?: number },
 ) =>
   webUrl(
     publicUrl,
-    `/badge/counts/${[counts.mustFix, counts.shouldFix, ...(counts.images ? [counts.images] : [])]
-      .map((n) => Math.max(0, Math.round(n)))
+    `/badge/counts/${[counts.mustFix, counts.shouldFix, counts.suggestions, counts.images ?? 0]
+      .map((n) => Math.max(0, Math.min(9999, Math.round(n))))
       .join('-')}.svg`,
   )
 
+const pathNumber = (value: number | undefined) => String(Math.max(0, Math.round(value ?? 0)))
+const pathWord = (value: string | undefined) =>
+  value && /^[a-z0-9]{1,8}$/.test(value.toLowerCase()) ? value.toLowerCase() : '_'
+
 /**
- * Public URLs of the release overview's summary badge and Create tag button (its hint, naming the
- * branch, drawn in `locale`).
+ * Public URL of the Size / Dimensions / Format cards of an image finding, drawn in `locale`:
+ * `/badge/image/<locale>/<bytes>-<after>/<w>x<h>-<tw>x<th>/<format>-<suggested>.svg`, `0` and `_`
+ * for unknown parts. Only measured numbers and format names travel in the path.
  */
-export const releaseImages = (publicUrl: string, locale = 'en'): ReleaseImages => ({
+export function imageStatsUrl(
+  publicUrl: string,
+  locale: string,
+  stats: {
+    bytes: number
+    after?: number
+    width?: number
+    height?: number
+    targetWidth?: number
+    targetHeight?: number
+    format: string
+    suggested?: string
+  },
+): string {
+  return webUrl(
+    publicUrl,
+    `/badge/image/${LOCALE.test(locale) ? locale : 'en'}/${pathNumber(stats.bytes)}-${pathNumber(stats.after)}/${pathNumber(stats.width)}x${pathNumber(stats.height)}-${pathNumber(stats.targetWidth)}x${pathNumber(stats.targetHeight)}/${pathWord(stats.format)}-${pathWord(stats.suggested)}.svg`,
+  )
+}
+
+/** Public URLs of the release overview's summary badge and Create tag button. */
+export const releaseImages = (publicUrl: string): ReleaseImages => ({
   badge: ({ version, mergeRequests, tasks, reviewed }) =>
     webUrl(publicUrl, `/badge/release/${version}/${mergeRequests}-${tasks}-${reviewed}.svg`),
-  tagButton: (tag, branch) =>
-    webUrl(
-      publicUrl,
-      `/badge/tag/${LOCALE.test(locale) ? locale : 'en'}/${Buffer.from(branch).toString('base64url')}/${encodeURIComponent(tag)}.svg`,
-    ),
+  tagButton: (tag) => webUrl(publicUrl, `/badge/tag/${encodeURIComponent(tag)}.svg`),
 })

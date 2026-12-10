@@ -6,6 +6,7 @@ import {
   type MessageStore,
   agentTranslator,
   detectLocale,
+  localeLabel,
   normalizeLocale,
   resolveMessages,
 } from '@holtkeeper/messages'
@@ -513,7 +514,12 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
       const mr = await forge.getMergeRequest(repo.path, options.mergeRequest)
       const subject = { title: mr.title, author: mr.author, url: mr.webUrl }
       const live = context.progress
-        ? liveProgress({ report: context.progress, subject, verify: options.verify !== false })
+        ? liveProgress({
+            report: context.progress,
+            subject,
+            verify: options.verify !== false,
+            ...(context.signal && { signal: context.signal }),
+          })
         : undefined
       const botUsername =
         typeof deps.botUsername === 'function' ? deps.botUsername(repo) : deps.botUsername
@@ -602,7 +608,7 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
               return fixed.messages
             },
             ...(botUsername ? { botUsername } : {}),
-            ...(options.language ? { language: options.language } : {}),
+            language: options.language ?? localeLabel(reviewLocale(undefined, mr.description)),
             usage,
             ...(context.log ? { log: context.log } : {}),
             ...(context.signal ? { signal: context.signal } : {}),
@@ -821,6 +827,7 @@ async function releaseRun(
       ...(texts && { texts }),
       messages,
       ...(images && { images }),
+      ...(mr.webUrl && { mergeRequestUrl: mr.webUrl }),
       now: new Date(),
     }),
     RELEASE_MARKER,

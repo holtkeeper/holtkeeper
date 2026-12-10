@@ -1,19 +1,19 @@
 import { kvMessageStore, resolveMessages } from '@holtkeeper/messages'
 import {
-  APPROVAL_BANNER_MARKER,
   type ReviewData,
   type ReviewMessageKey,
   type ReviewMessages,
-  approvalBannerState,
-  boxSteps,
   commentFinding,
   countByGroup,
   dismissedFindingBody,
   englishReviewMessages,
   findingTitle,
+  formatDuration,
   imageFindingsOf,
   isOurNote,
+  imageStatsCells,
   isSummaryNote,
+  localBoxes,
   markerOf,
   mcpToolCalls,
   noRulesBody,
@@ -23,7 +23,11 @@ import {
   reviewMessageCatalog,
   reviewRef,
   ruleOfComment,
+  stepDetailText,
+  stepStateWords,
   strikeFinding,
+  timeAreaDetail,
+  timeAreaRows,
 } from '@holtkeeper/review'
 import {
   type Action,
@@ -34,10 +38,12 @@ import {
   bannerBadge,
   buttonBadge,
   cardBadge,
+  chipBadge,
   countButtonBadge,
   countersBadge,
   hintButtonBadge,
   releaseBadge,
+  splitBadge,
   statusBadge,
   stepsBadge,
   timeBadge,
@@ -47,18 +53,18 @@ import type { Job } from '@holtkeeper/store'
 import { Hono } from 'hono'
 
 import { setBannerHidden } from '../approvals.ts'
-import { revokeApproval } from '../auto-approve.ts'
+import { revokeApproval, syncApprovalBanners } from '../auto-approve.ts'
 import { type Env, type ServerDeps, publicUrlOf } from '../context.ts'
 import {
   BOT_NAME,
   BUTTONS,
+  CHIPS,
   LOCALE,
   STATE_OF_CODE,
   actionSecret,
   dismissedBlock,
+  isChip,
   opaqueId,
-  repoTabUrl,
-  staticButton,
   verifyBadgeTarget,
   verifyCardToken,
   verifyReviewBadgeToken,
@@ -69,7 +75,7 @@ import { addProposal } from '../review-proposals.ts'
 import { repoRefOf } from '../review-rules.ts'
 import { mcpToolNames } from '../tools/registry.ts'
 
-const COUNTS_FILE = /^(\d{1,4})-(\d{1,4})(?:-(\d{1,4}))?\.svg$/
+const COUNTS_FILE = /^(\d{1,4})-(\d{1,4})(?:-(\d{1,4}))?(?:-(\d{1,4}))?\.svg$/
 const RULE_LINE = /^Rule: (.+)$/m
 const RELEASE_FILE = /^(\d{1,4})-(\d{1,4})-(\d{1,4})\.svg$/
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
@@ -179,20 +185,22 @@ const svg = (body: string, cache: string) =>
 
 /**
  * Public routes the bot's merge request comments link to, outside `/api` and without sign-in.
- * Images: `GET /badge/button/<name>.svg` (static buttons and state chips, English),
- * `GET /badge/hint/<locale>/<name>.svg` (a button with its hint drawn in the review language;
- * `/badge/hint/<locale>/start-review/<bot>.svg` names the bot in the command),
- * `GET /badge/steps/<boxes>[~<minutes>].svg` (the step panel; the state is in the path),
- * `GET /badge/card/<locale>/<mcp-compact|auto-approve>.svg` (catalog-only cards),
- * `GET /badge/card/<mcp|no-rules>/<token>.svg` (cards drawn from the stored review the signed token
- * names; no user text travels in the URL), `GET /badge/time/<minutes>-<band>.svg`,
- * `GET /badge/counts/<must>-<should>[-<images>].svg`,
- * `GET /badge/release/<version>/<mrs>-<tasks>-<reviewed>.svg`,
- * `GET /badge/tag/<locale>/<branch>/<tag>.svg` (Create tag with its hint),
- * `GET /badge/review/<token>.svg` (live status of the merge request's newest review, never
- * cached; Starting while the job has no progress yet) and `GET /badge/suggestions/<token>.svg`
- * (open REVIEW.md suggestions, never cached). Labels are always English, hints and cards speak the
- * review language from stored translations. Actions: `GET /act/<token>` shows a page that posts
+ * Images: `GET /badge/button/<name>.svg` (static buttons, English),
+ * `GET /badge/chip/<locale>/<name>.svg` (state and tag chips; `revoked/<HHMM>.svg` with the
+ * time), `GET /badge/steps/<locale>/<boxes>[~<minutes>].svg` (the step panel in the review
+ * language; the state is in the path), `GET /badge/card/<locale>/<mcp-compact|auto-approve>.svg`
+ * (catalog-only cards), `GET /badge/card/<mcp|no-rules|split>/<token>.svg` (cards and the "Where
+ * the time goes" bar drawn from the stored review the signed token names; no user text travels in
+ * the URL), `GET /badge/image/<locale>/<bytes>-<after>/<w>x<h>-<tw>x<th>/<format>-<suggested>.svg`
+ * (the cards of an image finding), `GET /badge/time/<minutes>-<band>.svg`,
+ * `GET /badge/counts/<must>-<should>-<suggestions>-<images>.svg`,
+ * `GET /badge/release/<version>/<mrs>-<tasks>-<reviewed>.svg`, `GET /badge/tag/<tag>.svg`,
+ * `GET /badge/review/<token>.svg` (live status of the merge request's newest review, or of the
+ * review of the commit the token names; never cached; Starting while the job has no progress yet)
+ * and `GET /badge/suggestions/<token>.svg` (open REVIEW.md suggestions, never cached). Routes kept
+ * for notes posted by older versions: `/badge/hint/<locale>/<name>.svg`,
+ * `/badge/steps/<boxes>.svg`, `/badge/tag/<locale>/<branch>/<tag>.svg`. Button labels are always
+ * English; chips, steps and cards speak the review language from stored translations. Actions: `GET /act/<token>` shows a page that posts
  * the token (GET never acts) and `POST /act` runs it, answering `{ result: 'done' | 'already' }`:
  * `dismiss` resolves the finding's thread, replaces its buttons with the dismissed note, strikes
  * it in the summary and adds a REVIEW.md suggestion, once per finding; `review` requests a review
@@ -210,6 +218,48 @@ const findingCount = (data: ReviewData) => {
   ])
   return counts.mustFix + counts.shouldFix
 }
+
+/** The step panel a `/badge/steps/…` file name describes, drawn in `messages`' words. */
+const stepsSvg = (file: string, messages: ReviewMessages) => {
+  const match = STEPS_FILE.exec(file)
+  if (!match?.[1]) return undefined
+  const codes = [...match[1].matchAll(STEP_BOX)]
+  const steps = codes.map((box) => ({
+    id: '',
+    label: '',
+    status: STATE_OF_CODE[box[1] ?? ''] ?? 'pending',
+    ...(box[2]
+      ? { detail: `${box[2]} of ${box[3]} parts` }
+      : box[4]
+        ? { detail: `${box[4]} ${box[4] === '1' ? 'finding' : 'findings'}` }
+        : {}),
+  }))
+  const boxes = localBoxes([], undefined, messages).map((box, index) => {
+    const step = steps[index]
+    const state: StepState = step?.status ?? 'pending'
+    return {
+      label: box.label,
+      state,
+      ...(step?.detail && { detail: stepDetailText(step.detail, messages) }),
+    }
+  })
+  const left = match[2]
+    ? messages.t('progress.left', { time: formatDuration(Number(match[2]), messages) })
+    : undefined
+  return stepsBadge({
+    steps: boxes,
+    ...(left && { left }),
+    words: stepStateWords(messages),
+    title: messages.t('steps.title'),
+  })
+}
+
+/** A number in a badge path; `0` means unknown. */
+const pathNumber = (value: string | undefined) => Number(value ?? 0) || undefined
+/** A word in a badge path; `_` means unknown. */
+const pathWord = (value: string | undefined) => (value && value !== '_' ? value : undefined)
+const toneOf = (count: number, color: 'red' | 'amber' | 'violet' | 'green') =>
+  count ? color : ('neutral' as const)
 
 export function reviewActionRoutes(deps: ServerDeps) {
   const { store, config, now } = deps
@@ -260,20 +310,75 @@ export function reviewActionRoutes(deps: ServerDeps) {
   })
 
   app.get('/badge/steps/:file', (c) => {
-    const match = STEPS_FILE.exec(c.req.param('file'))
-    if (!match?.[1]) return c.text('not found', 404)
-    const labels = boxSteps([]).map((box) => box.label)
-    const steps = [...match[1].matchAll(STEP_BOX)].map((box, index) => {
-      const state: StepState = STATE_OF_CODE[box[1] ?? ''] ?? 'pending'
-      const detail = box[2]
-        ? `${box[2]} of ${box[3]} parts`
-        : box[4]
-          ? `${box[4]} ${box[4] === '1' ? 'finding' : 'findings'}`
-          : undefined
-      return { label: labels[index] ?? '', state, ...(detail && { detail }) }
+    const drawn = stepsSvg(c.req.param('file'), englishReviewMessages)
+    return drawn ? svg(drawn, STATIC_CACHE) : c.text('not found', 404)
+  })
+
+  app.get('/badge/steps/:locale/:file', async (c) => {
+    const locale = c.req.param('locale')
+    if (!LOCALE.test(locale)) return c.text('not found', 404)
+    const drawn = stepsSvg(c.req.param('file'), await messagesIn(locale))
+    return drawn ? svg(drawn, TRANSLATED_CACHE) : c.text('not found', 404)
+  })
+
+  const chip = async (locale: string, name: string, time?: string) => {
+    if (!LOCALE.test(locale) || !isChip(name)) return undefined
+    if ((name === 'revoked') !== (time !== undefined)) return undefined
+    if (time !== undefined && !/^(?:[01]\d|2[0-3])[0-5]\d$/.test(time)) return undefined
+    const spec = CHIPS[name]
+    const messages = await messagesIn(locale)
+    const label = messages.t(spec.label, {
+      time: time ? `${time.slice(0, 2)}:${time.slice(2)} UTC` : '',
     })
-    const left = match[2] ? t('progress.left', { time: `~${Number(match[2])} min` }) : undefined
-    return svg(stepsBadge({ steps, ...(left && { left }) }), STATIC_CACHE)
+    return svg(chipBadge({ label, tone: spec.tone }), TRANSLATED_CACHE)
+  }
+
+  app.get('/badge/chip/:locale/:file', async (c) => {
+    const drawn = await chip(c.req.param('locale'), c.req.param('file').replace(/\.svg$/, ''))
+    return drawn ?? c.text('not found', 404)
+  })
+
+  app.get('/badge/chip/:locale/:name/:file', async (c) => {
+    const drawn = await chip(
+      c.req.param('locale'),
+      c.req.param('name'),
+      c.req.param('file').replace(/\.svg$/, ''),
+    )
+    return drawn ?? c.text('not found', 404)
+  })
+
+  app.get('/badge/image/:locale/:sizes/:dims/:file', async (c) => {
+    const locale = c.req.param('locale')
+    const sizes = /^(\d{1,10})-(\d{1,10})$/.exec(c.req.param('sizes'))
+    const dims = /^(\d{1,5})x(\d{1,5})-(\d{1,5})x(\d{1,5})$/.exec(c.req.param('dims'))
+    const formats = /^([a-z0-9]{1,8}|_)-([a-z0-9]{1,8}|_)\.svg$/.exec(c.req.param('file'))
+    if (!LOCALE.test(locale) || !sizes || !dims || !formats) return c.text('not found', 404)
+    const messages = await messagesIn(locale)
+    const bytes = pathNumber(sizes[1]) ?? 0
+    const after = pathNumber(sizes[2])
+    const width = pathNumber(dims[1])
+    const height = pathNumber(dims[2])
+    const targetWidth = pathNumber(dims[3])
+    const targetHeight = pathNumber(dims[4])
+    const suggested = pathWord(formats[2])
+    const cells = imageStatsCells(
+      {
+        bytes,
+        ...(after && { after }),
+        ...(width && height && { width, height }),
+        ...(targetWidth && targetHeight && { targetWidth, targetHeight }),
+        format: pathWord(formats[1]) ?? 'image',
+        ...(suggested && { suggested }),
+      },
+      messages,
+    )
+    return svg(
+      countersBadge({
+        counters: cells.map((cell) => ({ label: cell.label, count: cell.value, tone: 'neutral' })),
+        width: 520,
+      }),
+      TRANSLATED_CACHE,
+    )
   })
 
   /** The newest stored review of the merge request a card token names, when it reviewed `head`. */
@@ -297,7 +402,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
   app.get('/badge/card/:kind/:file', async (c) => {
     const kind = c.req.param('kind')
     const file = c.req.param('file').replace(/\.svg$/, '')
-    if (kind !== 'mcp' && kind !== 'no-rules') {
+    if (kind !== 'mcp' && kind !== 'no-rules' && kind !== 'split') {
       if (!LOCALE.test(kind)) return c.text('not found', 404)
       const messages = await messagesIn(kind)
       if (file === 'mcp-compact')
@@ -314,9 +419,10 @@ export function reviewActionRoutes(deps: ServerDeps) {
         return svg(
           cardBadge({
             tone: 'violet',
-            icon: 'sparkle',
+            icon: 'shield-check',
             lead: messages.t('banner.autoApproveLead'),
             body: messages.t('banner.autoApprove'),
+            button: { label: t('button.setUpAutoApprove'), icon: 'settings' },
           }),
           TRANSLATED_CACHE,
         )
@@ -329,37 +435,52 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const messages = await messagesIn(target.locale)
     const data = await reviewOf(repo, target.mergeRequest, target.head)
     const cache = data ? TRANSLATED_CACHE : NO_CACHE
+    if (kind === 'split') {
+      const rows = data?.human ? timeAreaRows(data.human, data.brief, messages) : []
+      if (!rows.length) return c.text('not found', 404)
+      return svg(
+        splitBadge({
+          rows: rows.map((row) => ({
+            name: row.name,
+            minutes: row.minutes,
+            detail: timeAreaDetail(row, messages),
+          })),
+        }),
+        cache,
+      )
+    }
     if (kind === 'no-rules')
       return svg(
         cardBadge({
           tone: 'amber',
           icon: 'warning',
-          lead: t('rules.noneTitle'),
+          title: true,
+          lead: messages.t('rules.noneTitle'),
           body: noRulesBody(data?.ruleSources ?? [], messages),
+          button: { label: t('button.writeReview'), icon: 'plus' },
         }),
         cache,
       )
     const used = mcpToolCalls(mcpToolNames(), data?.usage?.toolCalls)
     const total = used.reduce((sum, item) => sum + item.count, 0)
     const example = data?.brief?.mcpExample?.replace(/\s+/g, ' ').trim()
-    const button = { label: t('button.setupMcp'), icon: 'link' as const }
+    const action = `${t('button.setupMcp')} ›`
+    const tools = used.map(({ tool, count }) => `\`${tool}\` ×${count}`).join(' · ')
     return svg(
       used.length
-        ? cardBadge({
+        ? bannerBadge({
             tone: 'violet',
             icon: 'sparkle',
-            lead: messages.t('mcp.statsTitle', { count: total }),
-            body: messages.t('mcp.statsBody'),
-            chips: used.map(({ tool, count }) => ({ name: tool, count })),
-            ...(example && { note: messages.t('mcp.example', { example }) }),
-            button,
+            text: messages.t('mcp.statsTitle', { count: total }),
+            strong: true,
+            note: example ? messages.t('mcp.example', { example }) : tools,
+            action,
           })
-        : cardBadge({
+        : bannerBadge({
             tone: 'violet',
             icon: 'sparkle',
-            lead: messages.t('mcp.promoLead'),
-            body: messages.t('mcp.promoBody'),
-            button,
+            text: messages.t('mcp.promoLead'),
+            action,
           }),
       cache,
     )
@@ -397,7 +518,6 @@ export function reviewActionRoutes(deps: ServerDeps) {
       hintButtonBadge({
         label: t('release.createTag', { tag }),
         icon: 'tag',
-        tone: 'accent',
         hint: messages.t('release.createTagHint', { branch }),
       }),
       TRANSLATED_CACHE,
@@ -407,28 +527,34 @@ export function reviewActionRoutes(deps: ServerDeps) {
   app.get('/badge/tag/:file', (c) => {
     const tag = c.req.param('file').replace(/\.svg$/, '')
     if (!TAG.test(tag)) return c.text('not found', 404)
-    return svg(
-      buttonBadge({ label: t('release.createTag', { tag }), icon: 'tag', tone: 'accent' }),
-      STATIC_CACHE,
-    )
+    return svg(buttonBadge({ label: t('release.createTag', { tag }), icon: 'tag' }), STATIC_CACHE)
   })
 
   app.get('/badge/counts/:file', (c) => {
     const match = COUNTS_FILE.exec(c.req.param('file'))
     if (!match) return c.text('not found', 404)
-    const images = match[3] === undefined ? 0 : Number(match[3])
-    return svg(
-      countersBadge({
-        counters: [
-          { label: t('label.mustFix'), count: Number(match[1]), tone: 'red' },
-          { label: t('label.shouldFix'), count: Number(match[2]), tone: 'amber' },
-          ...(images
-            ? [{ label: t('label.imagesChecked'), count: images, tone: 'green' as const }]
-            : []),
-        ],
-      }),
-      STATIC_CACHE,
-    )
+    const current = match[4] !== undefined
+    const mustFix = Number(match[1])
+    const shouldFix = Number(match[2])
+    const suggestions = current ? Number(match[3]) : 0
+    const images = current ? Number(match[4]) : Number(match[3] ?? 0)
+    const counters = [
+      { label: t('label.mustFix'), count: mustFix, tone: toneOf(mustFix, 'red') },
+      { label: t('label.shouldFix'), count: shouldFix, tone: toneOf(shouldFix, 'amber') },
+      ...(suggestions || !images
+        ? [
+            {
+              label: t('label.suggestions'),
+              count: suggestions,
+              tone: toneOf(suggestions, 'violet'),
+            },
+          ]
+        : []),
+      ...(images
+        ? [{ label: t('label.imagesChecked'), count: images, tone: toneOf(images, 'green') }]
+        : []),
+    ]
+    return svg(countersBadge({ counters }), STATIC_CACHE)
   })
 
   app.get('/badge/time/:file', (c) => {
@@ -445,9 +571,27 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const repo = target && repoRefOf(target.repo)
     if (!target || !repo) return c.text('not found', 404)
     const jobs = await store.jobs.list({ repo, analyzer: reviewAnalyzerOf(config), limit: 100 })
-    const job = jobs.find(
+    const ofMergeRequest = jobs.filter(
       (each) => each.options.mergeRequest === target.mergeRequest && each.options.replies !== true,
     )
+    const head = target.head
+    const job = head
+      ? (ofMergeRequest.find((each) => each.status === 'succeeded' && each.ref === head) ??
+        ofMergeRequest.find((each) => each.ref === head))
+      : ofMergeRequest[0]
+    const stored = head && !job ? await reviewOf(repo, target.mergeRequest, head) : undefined
+    if (stored)
+      return svg(
+        statusBadge({
+          state: 'done',
+          agentsRunning: 0,
+          agentsTotal: stored.agents ?? 0,
+          elapsedMs: stored.durationMs ?? 0,
+          findings: findingCount(stored),
+          ...(stored.assetsChecked && { images: stored.assetsChecked }),
+        }),
+        NO_CACHE,
+      )
     const started = job?.startedAt ? Date.parse(job.startedAt) : undefined
     const ended = job?.finishedAt ? Date.parse(job.finishedAt) : now().getTime()
     const record = job?.analysisId ? await store.analyses.get(job.analysisId) : undefined
@@ -552,44 +696,13 @@ export function reviewActionRoutes(deps: ServerDeps) {
     }
   }
 
-  /** Hides the auto-approve banner of `repo` and edits it on merge request `mergeRequest`. */
+  /**
+   * Hides the auto-approve banner of `repo` and edits it on merge request `mergeRequest` and every
+   * other release merge request that shows it.
+   */
   const hideBanner = async (repo: { forge: string; path: string }, mergeRequest: number) => {
-    const forge = config.forges[repo.forge]?.create()
-    const bot = config.jobs.botUsernames?.[repo.forge]
-    const discussions =
-      (await forge?.listDiscussions?.(repo.path, mergeRequest).catch(() => [])) ?? []
-    const banner = discussions
-      .flatMap((discussion) => discussion.notes)
-      .find(
-        (each) =>
-          each.body.includes(APPROVAL_BANNER_MARKER) && (bot === undefined || each.author === bot),
-      )
-    const mr = await forge?.getMergeRequest?.(repo.path, mergeRequest).catch(() => undefined)
-    const messages = await serverReviewMessages(deps, repo, mr?.description ?? '')
-    const already = banner?.body.includes(messages.t('banner.hidden')) ?? false
     await setBannerHidden(deps, repo, true)
-    const publicUrl = config.server?.publicUrl?.replace(/\/+$/, '')
-    if (!already && banner && typeof banner.id === 'number' && forge?.updateMergeRequestNote)
-      await forge
-        .updateMergeRequestNote(
-          repo.path,
-          mergeRequest,
-          banner.id,
-          approvalBannerState({
-            state: 'hidden',
-            messages,
-            ...(publicUrl && {
-              buttons: [
-                staticButton(
-                  publicUrl,
-                  'set-up-auto-approve',
-                  repoTabUrl(publicUrl, repo, 'auto-approve'),
-                ),
-              ],
-            }),
-          }),
-        )
-        .catch(() => undefined)
+    const already = await syncApprovalBanners(deps, repo, 'hidden', mergeRequest)
     await store.audit?.append({
       at: now().toISOString(),
       actor: { id: ACTOR, name: ACTOR, provider: 'link' },

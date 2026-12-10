@@ -21,8 +21,10 @@ import {
   bannerHidden,
   effectiveApprovals,
   forgetRepoApprovals,
+  isConfigured,
   setBannerHidden,
 } from '../approvals.ts'
+import { syncApprovalBanners } from '../auto-approve.ts'
 import {
   type AppContext,
   type Env,
@@ -162,6 +164,8 @@ export function approvalRoutes(deps: ServerDeps) {
       throw error
     }
     await forgetRepoApprovals(deps, repo)
+    if (isConfigured({ source: 'virtual', text: file.text, config: body.config }))
+      deps.onBackground?.(syncApprovalBanners(deps, repo, 'set-up').then(() => undefined))
     c.set('audit', {
       action: 'approvals.update',
       target: { type: 'approvals', id: repoKey(repo), repo: repoKey(repo) },
@@ -182,6 +186,8 @@ export function approvalRoutes(deps: ServerDeps) {
     const body: ApprovalsBannerBody = await readBody(c, bannerSchema)
     const repo = manager(c, body.repo)
     await setBannerHidden(deps, repo, body.hidden)
+    if (body.hidden)
+      deps.onBackground?.(syncApprovalBanners(deps, repo, 'hidden').then(() => undefined))
     c.set('audit', {
       action: 'approvals.banner',
       target: { type: 'approvals', id: repoKey(repo), repo: repoKey(repo) },

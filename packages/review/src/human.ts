@@ -6,7 +6,6 @@ import {
   type ReviewHistory,
   classifyFile,
   estimateReview,
-  formatMinutes,
 } from '@holtkeeper/review-ui'
 
 import { parseHunks } from './diff.ts'
@@ -152,6 +151,8 @@ interface Row {
   label?: string
 }
 
+const cell = (text: string) => text.replace(/\|/g, '\\|')
+
 /**
  * The reading order folded into rows: files of one folder that share a name (`Widget.tsx` and
  * `widget.css`) share a row, and test and config files come last as one row ("Tests (3 files)
@@ -217,16 +218,21 @@ const reasonOf = (row: Row, notes: ReadonlyMap<string, string>, messages: Review
 
 const HINT_RANK = { 'look-closely': 0, 'new-code': 1, skim: 2 } as const
 
+/** How closely to read a row of the reading order. */
+export type ReadingHintName = 'look-closely' | 'new-code' | 'skim'
+
 /**
- * The "Read in this order" list: one numbered item per row (`readingRows`), each with the file
- * links into the merge request's Changes tab (plain code without `mergeRequestUrl`), the reason
- * when there is one, the changed lines and the reading hint. Never an empty column.
+ * The "Read in this order" table: one numbered row per `readingRows` row, with the file links into
+ * the merge request's Changes tab (plain code without `mergeRequestUrl`) and the reason when there
+ * is one, the added and removed lines in GitLab's green and red inline diff, and the reading hint
+ * (the `hintChip` image, else text). Never an empty column.
  */
 function readingList(
   estimate: HumanEstimate,
   brief: HumanBrief | undefined,
   messages: ReviewMessages,
   mergeRequestUrl?: string,
+  hintChip?: (hint: ReadingHintName) => string,
 ): string {
   const { t } = messages
   const notes = new Map(
@@ -246,29 +252,58 @@ function readingList(
     const why = reasonOf(row, notes, messages)
     const added = row.steps.reduce((sum, step) => sum + step.additions, 0)
     const removed = row.steps.reduce((sum, step) => sum + step.deletions, 0)
-    const lines = removed ? `+${added} −${removed}` : `+${added}`
+    const lines = [added ? `{+ +${added} +}` : '', removed ? `[- −${removed} -]` : '']
+      .filter(Boolean)
+      .join(' ')
     const hint =
       row.steps.map((step) => step.why).toSorted((a, b) => HINT_RANK[a] - HINT_RANK[b])[0] ?? 'skim'
-    const hintText = hint === 'look-closely' ? `**${t(hintKey[hint])}**` : `_${t(hintKey[hint])}_`
-    return `${index + 1}. ${head}${why ? ` · ${why}` : ''} — \`${lines}\` · ${hintText}`
+    const first = row.named[0]?.path ?? row.steps[0]?.path
+    const target =
+      mergeRequestUrl && first
+        ? `${mergeRequestUrl.replace(/\/+$/, '')}/diffs#${diffAnchor(first)}`
+        : undefined
+    const chip = hintChip ? `![${t(hintKey[hint])}](${hintChip(hint)})` : ''
+    const hintText = chip
+      ? target
+        ? `[${chip}](${target})`
+        : chip
+      : hint === 'look-closely'
+        ? `**${t(hintKey[hint])}**`
+        : `_${t(hintKey[hint])}_`
+    return `| ${index + 1} | ${cell(head)}${why ? ` · ${cell(why)}` : ''} | ${lines || '—'} | ${hintText} |`
   })
-  return section(t('human.readOrder'), items.join('\n'))
+  if (!items.length) return ''
+  return section(
+    t('human.readOrder'),
+    [
+      `| # | ${t('human.col.file')} | ${t('human.col.lines')} | ${t('human.col.hint')} |`,
+      '| ---: | --- | --- | --- |',
+      ...items,
+    ].join('\n'),
+  )
+}
+
+/** One row of "Where the time goes": an area, its minutes and how many files it covers. */
+export interface TimeAreaRow {
+  name: string
+  minutes: number
+  files: number
 }
 
 /**
- * "Where the time goes": the agent's areas named for this merge request (files matched like
- * reading notes), each with the summed minutes of its files from the estimate, files no area names
- * grouped by kind; without areas, the kinds of files. `''` when only one area would be listed,
- * since a single line says nothing.
+ * The rows of "Where the time goes", most minutes first: the agent's areas named for this merge
+ * request (files matched like reading notes), each with the summed minutes of its files from the
+ * estimate, files no area names grouped by kind; without areas, the kinds of files. `[]` when only
+ * one area would be listed, since a single line says nothing.
  */
-function timeAreas(
+export function timeAreaRows(
   estimate: HumanEstimate,
   brief: HumanBrief | undefined,
-  messages: ReviewMessages,
-): string {
+  messages: ReviewMessages = englishReviewMessages,
+): TimeAreaRow[] {
   const { t } = messages
   const perFile = estimate.order.every((step) => step.minutes !== undefined)
-  const rows: { name: string; minutes: number; files: number }[] = []
+  const rows: TimeAreaRow[] = []
   if (perFile && brief?.areas?.length) {
     const left = new Map(estimate.order.map((step) => [normalizePath(step.path), step] as const))
     for (const area of brief.areas) {
@@ -303,16 +338,38 @@ function timeAreas(
         files: area.files,
       })),
     )
-  if (rows.length < 2) return ''
+  if (rows.length < 2) return []
+  return rows.toSorted((a, b) => b.minutes - a.minutes)
+}
+
+/** A row's minutes and files as "Where the time goes" says them: `12 min · 3 files`. */
+export const timeAreaDetail = (
+  row: TimeAreaRow,
+  messages: ReviewMessages = englishReviewMessages,
+) =>
+  messages.t('human.areaTime', { minutes: Math.max(1, Math.round(row.minutes)), files: row.files })
+
+/** "Where the time goes" as the `image` (its alt text the rows, linked to `href`) or, without one, a list. */
+function timeAreas(
+  estimate: HumanEstimate,
+  brief: HumanBrief | undefined,
+  messages: ReviewMessages,
+  image?: string,
+  href?: string,
+): string {
+  const rows = timeAreaRows(estimate, brief, messages)
+  if (!rows.length) return ''
+  const heading = messages.t('human.whereTimeGoes')
+  if (image) {
+    const alt = rows
+      .map((row) => `${row.name} ${timeAreaDetail(row, messages)}`)
+      .join(', ')
+      .replace(/[[\]]/g, '')
+    return section(heading, href ? `[![${alt}](${image})](${href})` : `![${alt}](${image})`)
+  }
   return section(
-    t('human.whereTimeGoes'),
-    rows
-      .toSorted((a, b) => b.minutes - a.minutes)
-      .map(
-        (row) =>
-          `- **${row.name}** · ${t('human.areaTime', { minutes: Math.max(1, Math.round(row.minutes)), files: row.files })}`,
-      )
-      .join('\n'),
+    heading,
+    rows.map((row) => `- **${row.name}** · ${timeAreaDetail(row, messages)}`).join('\n'),
   )
 }
 
@@ -322,16 +379,20 @@ export interface HumanSummaryOptions {
   timeBadge?: string
   /** The merge request's web URL; reading order files link into its Changes tab. */
   mergeRequestUrl?: string
+  /** The "Where the time goes" bar image; without it a list. */
+  timeSplit?: string
+  /** The chip image of a reading hint; without it the hint is text. */
+  hintChip?: (hint: ReadingHintName) => string
 }
 
 /**
- * The human review summary of the first review message as one collapsed block whose one-line
- * summary gives the review time and band ("~25 min to review · Medium: where the time goes, read
- * in this order"). Inside: the review time (the `timeBadge` image, else bold text) with its band,
- * lines to read and left out on the same line, what the merge request does, where the time goes,
- * the reading order, places worth a human look, changes outside code and, last, how the estimate
- * is made. Parts the agent did not write and sections with nothing to show are left out; the
- * numbers always come from `estimate`.
+ * The human review summary of the first review message as one collapsed block, "Where the time
+ * goes, read in this order". Inside: the review time (the `timeBadge` image, else bold text) with
+ * its band and, on the line under it, the lines to read and left out; what the merge request does,
+ * where the time goes (the `timeSplit` bar, else a list), the reading order table, places worth a
+ * human look, changes outside code and, collapsed on its own, how the estimate is made. Parts the
+ * agent did not write and sections with nothing to show are left out; the numbers always come from
+ * `estimate`.
  */
 export function humanSummaryBlock(
   estimate: HumanEstimate,
@@ -341,8 +402,16 @@ export function humanSummaryBlock(
 ): string {
   const { t } = messages
   const texts = humanTimeTexts(estimate, messages)
-  const time = options.timeBadge
+  const diffs = options.mergeRequestUrl
+    ? `${options.mergeRequestUrl.replace(/\/+$/, '')}/diffs`
+    : undefined
+  const badge = options.timeBadge
     ? `![${texts.headline} · ${texts.band}](${options.timeBadge})`
+    : undefined
+  const time = badge
+    ? diffs
+      ? `[${badge}](${diffs})`
+      : badge
     : `**${texts.headline}** · ${texts.band}`
   const lines = [
     t('human.linesToRead', { lines: estimate.readableLines, files: estimate.files }),
@@ -354,24 +423,27 @@ export function humanSummaryBlock(
       : '',
   ]
   const order = estimate.order.length
-    ? readingList(estimate, brief, messages, options.mergeRequestUrl)
+    ? readingList(estimate, brief, messages, options.mergeRequestUrl, options.hintChip)
     : ''
-  const body = [
-    `${time} &nbsp; ${lines.filter(Boolean).join(' · ')}`,
-    section(t('human.whatItDoes'), oneLine(brief?.does ?? '')),
-    timeAreas(estimate, brief, messages),
-    order,
-    section(t('human.worthLook'), list(brief?.worthALook)),
-    section(t('human.outsideCode'), list(brief?.outsideCode)),
-    `<sub>**${t('human.howEstimate')}:** ${t('human.howEstimateBody', {
+  const how = `<details><summary>${t('human.howEstimate')}</summary>\n\n${t(
+    'human.howEstimateBody',
+    {
       quick: t('band.quick'),
       medium: t('band.medium'),
       long: t('band.long'),
       split: t('band.split'),
-    })}</sub>`,
+    },
+  )}\n\n</details>`
+  const body = [
+    `${time}<br>\n${lines.filter(Boolean).join(' · ')}`,
+    section(t('human.whatItDoes'), oneLine(brief?.does ?? '')),
+    timeAreas(estimate, brief, messages, options.timeSplit, diffs),
+    order,
+    section(t('human.worthLook'), list(brief?.worthALook)),
+    section(t('human.outsideCode'), list(brief?.outsideCode)),
+    how,
   ]
     .filter(Boolean)
     .join('\n\n')
-  const summary = t('details.human', { time: formatMinutes(estimate.minutes), band: texts.band })
-  return `<details><summary>${summary}</summary>\n\n${body}\n\n</details>`
+  return `<details><summary>${t('details.human')}</summary>\n\n${body}\n\n</details>`
 }

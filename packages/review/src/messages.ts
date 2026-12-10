@@ -6,9 +6,10 @@ import {
 } from '@holtkeeper/messages'
 
 /**
- * The fixed texts the review posts on merge requests, in English. Only prose is translated:
- * titles, labels (`Must fix`, `Should fix`, `Suggestion`), buttons, table headers and badge texts
- * are marked `translate: false` and stay English. Counted texts use plural blocks
+ * The fixed texts the review posts on merge requests, in English. Prose, headings, collapsed
+ * summaries and step names follow the review language; the summary title, labels (`Must fix`,
+ * `Should fix`, `Suggestion`), button labels and the fixed terms on badges are marked
+ * `translate: false` and stay English. Counted texts use plural blocks
  * (`{count, plural, one {# file} other {# files}}`), never "(s)".
  */
 export const reviewMessageCatalog = defineCatalog({
@@ -24,19 +25,65 @@ export const reviewMessageCatalog = defineCatalog({
       text: '{time} left',
       note: 'After the step row of the progress note. {time} is a duration such as "~5 min".',
     },
-    'step.prepare': { text: 'Prepare', note: 'Step of the review step row.', translate: false },
-    'step.review': { text: 'Review', note: 'Step of the review step row.', translate: false },
+    'step.prepare': { text: 'Prepare', note: 'Step of the review step row.' },
+    'step.review': { text: 'Review', note: 'Step of the review step row.' },
     'step.cross': {
       text: 'Cross-check',
       note: 'Step of the review step row: a pass over the whole merge request after a split review.',
-      translate: false,
     },
     'step.verify': {
       text: 'Verify',
       note: 'Step of the review step row: a second reviewer tries to disprove each finding.',
-      translate: false,
     },
-    'step.post': { text: 'Post', note: 'Step of the review step row.', translate: false },
+    'step.post': { text: 'Post', note: 'Step of the review step row.' },
+    'steps.title': { text: 'Review steps', note: 'Start of the alt text of the step panel image.' },
+    'steps.parts': {
+      text: '{done} of {parts} parts',
+      note: 'Under the running Review step of the step panel when the review is split into parts.',
+    },
+    'steps.findings': {
+      text: '{count, plural, one {# finding} other {# findings}}',
+      note: 'Under the running Verify step of the step panel: findings being verified.',
+    },
+    'steps.state.done': { text: 'done', note: 'State of a step in the step panel alt text.' },
+    'steps.state.running': { text: 'running', note: 'State of a step in the step panel alt text.' },
+    'steps.state.pending': { text: 'to do', note: 'State of a step in the step panel alt text.' },
+    'steps.state.failed': { text: 'failed', note: 'State of a step in the step panel alt text.' },
+    'steps.state.canceled': {
+      text: 'canceled',
+      note: 'State of a step in the step panel alt text.',
+    },
+    'steps.state.skipped': { text: 'skipped', note: 'State of a step in the step panel alt text.' },
+    'details.findingsIn': {
+      text: '{counts} in {files, plural, one {# file} other {# files}}',
+      note: 'Summary line of the collapsed list of findings by file; {counts} such as "4 findings, 2 suggestions".',
+    },
+    'details.settings': {
+      text: 'Settings: my review preferences, auto-approve rules',
+      note: 'Summary line of the collapsed block with the less used settings buttons of a review summary.',
+    },
+    'human.col.file': { text: 'File', note: 'Header of the reading order table.' },
+    'human.col.lines': { text: 'Lines', note: 'Header of the reading order table.' },
+    'human.col.hint': {
+      text: 'How',
+      note: 'Header of the reading order table: how closely to read.',
+    },
+    'chip.bannerHidden': {
+      text: 'Suggestion hidden',
+      note: 'State chip that replaces the auto-approve suggestion after a maintainer hid it.',
+    },
+    'chip.autoApproveOn': {
+      text: 'Auto-approve on',
+      note: 'State chip that replaces the auto-approve suggestion once auto-approve was set up.',
+    },
+    'chip.revoked': {
+      text: 'Approval revoked {time}',
+      note: 'State chip of the approval comment after the approval was taken back; {time} such as "14:02 UTC".',
+    },
+    'release.beforeMergeClear': {
+      text: 'Before you merge: all checks pass',
+      note: 'Summary line of the collapsed "Before you merge" list when nothing needs attention.',
+    },
     'progress.done': {
       text: '✅ The automatic review has finished; see its summary.',
       note: 'Replaces the progress note when the forge cannot delete it.',
@@ -85,6 +132,11 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Severity label of optional remarks.',
       translate: false,
     },
+    'label.suggestions': {
+      text: 'Suggestions',
+      note: 'Counter card of the summary: how many optional remarks.',
+      translate: false,
+    },
     'label.imagesChecked': {
       text: 'Images checked',
       note: 'Counter of the summary: images the review checked.',
@@ -118,77 +170,66 @@ export const reviewMessageCatalog = defineCatalog({
     'details.findings': {
       text: '{count, plural, one {# finding} other {# findings}} in {files, plural, one {# file} other {# files}}',
       note: 'Summary line of the collapsed list of findings by file.',
-      translate: false,
     },
     'details.line': {
       text: 'line {line}',
       note: 'Where a finding sits, in the list of findings by file.',
-      translate: false,
+    },
+    'details.image': {
+      text: 'image',
+      note: 'Where an image finding sits, in the list of findings by file: on the image itself.',
     },
     'details.more': {
       text: 'More',
       note: 'Summary line of the collapsed rest of a long verdict.',
-      translate: false,
     },
     'details.cost': {
       text: 'Cost: {time}, ${cost}',
       note: 'Summary line of the collapsed review cost.',
-      translate: false,
     },
     'details.images': {
       text: 'Images: {count, plural, one {# more image} other {# more images}}',
       note: 'Summary line of the collapsed list of images that got no comment of their own.',
-      translate: false,
     },
     'details.rules': {
       text: 'Rules used: {names}',
       note: 'Summary line of the collapsed rules list.',
-      translate: false,
     },
     'details.rulesMore': {
       text: '{names} + {count} more',
       note: 'Rule file names in details.rules when there are more than two.',
-      translate: false,
     },
     'details.notReviewed': {
       text: 'Not reviewed: {items}',
       note: 'Summary line of the collapsed list of what was not reviewed.',
-      translate: false,
     },
     'details.files': {
       text: '{count, plural, one {# file} other {# files}}',
       note: 'Count in details.notReviewed.',
-      translate: false,
     },
     'details.below': {
       text: '{count, plural, one {# finding} other {# findings}} below the threshold',
       note: 'Count in details.notReviewed.',
-      translate: false,
     },
     'details.overLimit': {
       text: '{count, plural, one {# finding} other {# findings}} over the limit',
       note: 'Count in details.notReviewed.',
-      translate: false,
     },
     'details.checks': {
       text: '{count, plural, one {# check} other {# checks}} failed',
       note: 'Count in details.notReviewed.',
-      translate: false,
     },
     'details.rejected': {
       text: '{count, plural, one {# comment} other {# comments}} rejected',
       note: 'Count in details.notReviewed.',
-      translate: false,
     },
     'details.human': {
-      text: '{time} to review · {band}: where the time goes, read in this order',
-      note: 'Summary line of the collapsed human review summary; {time} such as "~25 min", {band} a band name.',
-      translate: false,
+      text: 'Where the time goes, read in this order',
+      note: 'Summary line of the collapsed human review summary.',
     },
     'details.walkthrough': {
       text: 'Walkthrough',
       note: 'Heading inside the collapsed Details section.',
-      translate: false,
     },
     'notReviewed.ignored': { text: 'ignored path', note: 'Why a file was not reviewed.' },
     'notReviewed.binary': { text: 'binary', note: 'Why a file was not reviewed.' },
@@ -237,47 +278,38 @@ export const reviewMessageCatalog = defineCatalog({
     'rules.kind.review': {
       text: 'repository',
       note: 'Kind of a rules file: the REVIEW.md committed to the repository.',
-      translate: false,
     },
     'rules.kind.virtual': {
       text: 'virtual, edited in Holtkeeper',
       note: 'Kind of a rules file: the REVIEW.md kept in Holtkeeper.',
-      translate: false,
     },
     'rules.kind.nested': {
       text: 'nested, for touched files',
       note: 'Kind of a rules file: a REVIEW.md of a folder the merge request touches.',
-      translate: false,
     },
     'rules.kind.context': {
       text: 'context',
       note: 'Kind of a rules file: AGENTS.md, CLAUDE.md, editor rules.',
-      translate: false,
     },
     'rules.kind.include': {
       text: 'included',
       note: 'Kind of a rules source: a file the rules page includes.',
-      translate: false,
     },
     'rules.kind.linked': {
       text: 'from another repository',
       note: 'Kind of a rules source read from another repository.',
-      translate: false,
     },
     'rules.linked': {
       text: 'Linked:',
       note: 'Before the label of a linked rules file.',
-      translate: false,
     },
     'rules.count': {
       text: '{count, plural, one {# rule} other {# rules}}',
       note: 'Rule count of a rules file.',
-      translate: false,
     },
     'rules.noneTitle': {
       text: 'No review rules for this repository',
       note: 'Bold heading of the callout shown instead of the rules list when no review rule was read.',
-      translate: false,
     },
     'rules.noneBody': {
       text: 'Holtkeeper reviewed with general practices and {files} only. Add a `REVIEW.md` to the repository, or write one in Holtkeeper without a commit.',
@@ -290,7 +322,6 @@ export const reviewMessageCatalog = defineCatalog({
     'finding.rule': {
       text: 'Rule',
       note: 'Label before the REVIEW.md rule a comment applies.',
-      translate: false,
     },
     'finding.dismiss': {
       text: 'Not relevant, dismiss',
@@ -503,47 +534,38 @@ export const reviewMessageCatalog = defineCatalog({
     'human.whatItDoes': {
       text: 'What this MR does',
       note: 'Heading of the human review summary.',
-      translate: false,
     },
     'human.whereTimeGoes': {
       text: 'Where the time goes',
       note: 'Heading: review time split by kind of file.',
-      translate: false,
     },
     'human.areaTime': {
       text: '{minutes} min · {files, plural, one {# file} other {# files}}',
       note: 'Time spent on one kind of file.',
-      translate: false,
     },
     'human.readOrder': {
       text: 'Read in this order',
       note: 'Heading of the reading order table.',
-      translate: false,
     },
     'human.group': {
       text: '{label} ({count, plural, one {# file} other {# files}})',
       note: 'A row of the reading order that groups files of one kind, e.g. "Tests (3 files)".',
-      translate: false,
     },
     'human.and': {
       text: '{first} and {second}',
       note: 'Joins two groups of one reading order row.',
-      translate: false,
     },
     'human.worthLook': {
       text: 'Worth a human look',
       note: 'Heading of a short list.',
-      translate: false,
     },
     'human.outsideCode': {
       text: 'Changes outside code',
       note: 'Heading: dependencies, environment variables, migrations, public API.',
-      translate: false,
     },
     'human.howEstimate': {
       text: 'How the estimate is made',
       note: 'Collapsed section title.',
-      translate: false,
     },
     'human.howEstimateBody': {
       text: 'Lines a person has to read (generated files, lockfiles and snapshots left out), how many places they are spread over, and new files versus edits. Calibrated on how long reviews in this repository took, once there are enough of them. Bands: {quick} under 10 min, {medium} 10–30, {long} 30–60, {split} over 60.',
@@ -560,17 +582,14 @@ export const reviewMessageCatalog = defineCatalog({
     'hint.lookClosely': {
       text: 'look closely',
       note: 'How to read a file of the reading order.',
-      translate: false,
     },
     'hint.newCode': {
       text: 'new code',
       note: 'How to read a file of the reading order.',
-      translate: false,
     },
     'hint.skim': {
       text: 'skim',
       note: 'How to read a file of the reading order.',
-      translate: false,
     },
     'why.new': {
       text: 'new',
@@ -579,11 +598,11 @@ export const reviewMessageCatalog = defineCatalog({
     'why.deleted': { text: 'deleted', note: 'Reason of a reading order row: a deleted file.' },
     'why.styles': { text: 'styles', note: 'Reason of a reading order row: style sheets.' },
     'why.docs': { text: 'docs', note: 'Reason of a reading order row: documentation.' },
-    'area.code': { text: 'Code', note: 'Kind of changed file.', translate: false },
-    'area.tests': { text: 'Tests', note: 'Kind of changed file.', translate: false },
-    'area.config': { text: 'Config, deps', note: 'Kind of changed file.', translate: false },
-    'area.styles': { text: 'Styles', note: 'Kind of changed file.', translate: false },
-    'area.docs': { text: 'Docs', note: 'Kind of changed file.', translate: false },
+    'area.code': { text: 'Code', note: 'Kind of changed file.' },
+    'area.tests': { text: 'Tests', note: 'Kind of changed file.' },
+    'area.config': { text: 'Config, deps', note: 'Kind of changed file.' },
+    'area.styles': { text: 'Styles', note: 'Kind of changed file.' },
+    'area.docs': { text: 'Docs', note: 'Kind of changed file.' },
     'leftOut.lockfile': { text: 'lockfile', note: 'Kind of file a person does not read.' },
     'leftOut.snapshots': { text: 'snapshots', note: 'Kind of file a person does not read.' },
     'leftOut.generated': { text: 'generated code', note: 'Kind of file a person does not read.' },
@@ -738,46 +757,39 @@ export const reviewMessageCatalog = defineCatalog({
     'release.tasksSummary': {
       text: '{features, plural, one {# feature} other {# features}}, {fixes, plural, one {# fix} other {# fixes}}, {internal} internal',
       note: 'Summary line of the collapsed list of tasks and merge requests.',
-      translate: false,
     },
     'release.migrationTables': {
       text: 'Migration {name} adds {tables}',
       note: 'Changes outside code; {tables} lists table names.',
     },
     'release.apiChange': {
-      text: 'Public API: {change}',
-      note: 'Changes outside code; {change} is a public API change such as `GET /widgets/:id` added.',
+      text: 'Package API: {change}',
+      note: 'Changes outside code; {change} is a change of a package export other repositories import, such as added `makeWidget` in `@acme/widgets`.',
     },
     'release.forUsers': {
       text: 'What changes for users',
       note: 'Release overview heading.',
-      translate: false,
     },
     'release.tasks': {
       text: 'Tasks and merge requests',
       note: 'Release overview heading.',
-      translate: false,
     },
     'release.group.features': {
       text: 'Features',
       note: 'Group of merge requests.',
-      translate: false,
     },
-    'release.group.fixes': { text: 'Fixes', note: 'Group of merge requests.', translate: false },
+    'release.group.fixes': { text: 'Fixes', note: 'Group of merge requests.' },
     'release.group.internal': {
       text: 'Internal',
       note: 'Group of merge requests.',
-      translate: false,
     },
     'release.noTask': {
       text: 'no task',
       note: 'Release table: the merge request names no tracker task.',
-      translate: false,
     },
     'release.breaking': {
       text: 'breaking',
       note: 'Marks a breaking change in the release table.',
-      translate: false,
     },
     'release.noMergeRequests': {
       text: 'No merged merge requests were found between {source} and {target}.',
@@ -790,7 +802,6 @@ export const reviewMessageCatalog = defineCatalog({
     'release.outsideCode': {
       text: 'Changes outside code',
       note: 'Release overview heading.',
-      translate: false,
     },
     'release.dependencyUpdated': {
       text: 'Dependency updated: {name} {from} → {to}',
@@ -817,7 +828,6 @@ export const reviewMessageCatalog = defineCatalog({
     'release.beforeMerge': {
       text: 'Before you merge',
       note: 'Release overview heading.',
-      translate: false,
     },
     'release.reviewedAll': {
       text: 'All {count, plural, one {# MR was} other {# MRs were}} reviewed by Holtkeeper; {findings, plural, one {# open finding} other {# open findings}}',
@@ -851,10 +861,9 @@ export const reviewMessageCatalog = defineCatalog({
     'release.draftNotes': {
       text: 'Draft release notes',
       note: 'Collapsed block title.',
-      translate: false,
     },
     'release.draftNotesHint': {
-      text: 'Copy-ready notes for the changelog and chat.',
+      text: 'Copy the block into the changelog.',
       note: 'First line inside the collapsed release notes.',
     },
     'approve.lead': {
@@ -868,7 +877,6 @@ export const reviewMessageCatalog = defineCatalog({
     'approve.virtual': {
       text: 'virtual',
       note: 'After APPROVALS.md when the file lives only in Holtkeeper.',
-      translate: false,
     },
     'approve.releaseRule': {
       text: 'Release MRs',
@@ -956,10 +964,6 @@ export const reviewMessageCatalog = defineCatalog({
     'banner.autoApprove': {
       text: 'Every MR in this release was already reviewed, the pipeline passed and nothing touches protected paths. A maintainer can turn on auto-approve for release MRs, and for other MRs that match simple rules, such as dependency-only updates.',
       note: 'After banner.autoApproveLead.',
-    },
-    'banner.autoApproveNote': {
-      text: 'Shown to maintainers only (they are the ones who can turn it on), once per repository until they set it up or hide it.',
-      note: 'Next to the Set up auto-approve button, inside its image.',
     },
     'banner.hidden': {
       text: '**The auto-approve suggestion is hidden for this repository.** It can be set up any time on the Auto-approve tab.',

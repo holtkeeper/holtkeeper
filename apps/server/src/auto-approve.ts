@@ -13,12 +13,14 @@ import {
   APPROVAL_MARKER,
   type ApprovalNoteCondition,
   type AutoApproveInput,
+  type BannerState,
   type NoteButton,
   type ReviewAnalyzerDeps,
   type ReviewMessages,
   approvalBanner,
   approvalBannerState,
   approvalNote,
+  bannerStateOf,
   matchApprovalRules,
   openFindingsOf,
   revokedApprovalNote,
@@ -28,7 +30,13 @@ import { signAction } from '@holtkeeper/review-ui'
 import type { ApprovalDecision, ApprovalOutcome } from '@holtkeeper/store'
 import { webUrl } from '@holtkeeper/web-paths'
 
-import { bannerHidden, effectiveApprovals, isConfigured } from './approvals.ts'
+import {
+  bannerHidden,
+  bannerMergeRequests,
+  effectiveApprovals,
+  isConfigured,
+  rememberBannerMergeRequest,
+} from './approvals.ts'
 import { appendAudit } from './audit.ts'
 import { type ServerDeps, repoKey } from './context.ts'
 import { readFindings } from './findings.ts'
@@ -38,6 +46,7 @@ import {
   publicUrlOfConfig,
   repoTabUrl,
   signingSecretOf,
+  stateChip,
   staticButton,
 } from './review-actions.ts'
 import { serverReviewMessages } from './review-gate.ts'
@@ -214,7 +223,12 @@ async function approve(
       buttons: await approvalButtons(deps, repo, mr.id, messages, true),
       messages,
       ...(publicUrlOfConfig(deps) && {
-        chip: webUrl(publicUrlOfConfig(deps) ?? '', '/badge/button/approved.svg'),
+        chip: stateChip(
+          publicUrlOfConfig(deps) ?? '',
+          'approved',
+          fileUrl ?? repoTabUrl(publicUrlOfConfig(deps) ?? '', repo, 'auto-approve'),
+          messages,
+        ),
       }),
     }),
     APPROVAL_MARKER,
@@ -240,8 +254,9 @@ function approvalsFileUrl(
 
 /**
  * Posts the "Set up auto-approve" banner on a release merge request when it is due: the violet card
- * linked to the Auto-approve tab, Set up auto-approve (who sees the banner drawn in its image) and,
- * with a signing secret, the signed Hide button.
+ * with Set up auto-approve drawn inside, linked to the Auto-approve tab, and, with a signing
+ * secret, the signed Hide button. The merge request is remembered, so hiding the banner or setting
+ * auto-approve up edits it (`syncApprovalBanners`).
  */
 async function postBanner(deps: Deps, forge: GitForge, input: AutoApproveInput): Promise<void> {
   const { repo, mergeRequest: mr, messages } = input
@@ -266,58 +281,92 @@ async function postBanner(deps: Deps, forge: GitForge, input: AutoApproveInput):
         ),
       ]
     : []
+  const bot = deps.config.jobs.botUsernames?.[repo.forge]
+  const discussions = (await forge.listDiscussions?.(repo.path, mr.id).catch(() => [])) ?? []
+  const existing = discussions
+    .flatMap((discussion) => discussion.notes)
+    .find(
+      (note) =>
+        note.body.includes(APPROVAL_BANNER_MARKER) && (bot === undefined || note.author === bot),
+    )
+  if (existing && bannerStateOf(existing.body)) return
   await upsertMarkedNote(
     forge,
     repo.path,
     mr.id,
     approvalBanner({
-      buttons: [staticButton(publicUrl, 'set-up-auto-approve', setUp, messages), ...hide],
+      buttons: hide,
       messages,
       card: cardBannerUrl(publicUrl, messages.locale, 'auto-approve'),
       cardUrl: setUp,
     }),
     APPROVAL_BANNER_MARKER,
-    deps.config.jobs.botUsernames?.[repo.forge],
+    bot,
   )
+  await rememberBannerMergeRequest(deps, repo, mr.id)
 }
 
 /**
- * Edits the "Set up auto-approve" banner of a release merge request, when it has one, to the line
- * that says auto-approve is set up now, with Edit approval rules.
+ * Edits the "Set up auto-approve" banner of every release merge request of `repo` that got one
+ * (and of `mergeRequest`, when given) to `state`: "Suggestion hidden" with Set up auto-approve, or
+ * "Auto-approve on" with Edit approval rules. A banner already in that state stays; a set-up
+ * banner is not turned back to hidden. Failures are ignored. Returns whether a banner already
+ * showed `state`.
  */
-async function markBannerSetUp(deps: Deps, forge: GitForge, input: AutoApproveInput) {
-  const { repo, mergeRequest: mr, messages } = input
+export async function syncApprovalBanners(
+  deps: Pick<ServerDeps, 'store' | 'config'> &
+    Partial<Pick<ServerDeps, 'now' | 'automaticAgentFor' | 'onBackground'>>,
+  repo: RepoRef,
+  state: BannerState,
+  mergeRequest?: number,
+): Promise<boolean> {
+  const forge = forgeOf(deps, repo)
+  if (!forge?.listDiscussions || !forge.updateMergeRequestNote) return false
   const bot = deps.config.jobs.botUsernames?.[repo.forge]
-  const discussions = (await forge.listDiscussions?.(repo.path, mr.id)) ?? []
-  const pending = discussions
-    .flatMap((discussion) => discussion.notes)
-    .find(
-      (note) =>
-        note.body.includes(APPROVAL_BANNER_MARKER) &&
-        !note.body.includes(messages.t('banner.setUp')) &&
-        !note.body.includes(messages.t('banner.hidden')) &&
-        (bot === undefined || note.author === bot),
-    )
-  if (!pending || typeof pending.id !== 'number' || !forge.updateMergeRequestNote) return
   const publicUrl = publicUrlOfConfig(deps)
-  await forge.updateMergeRequestNote(
-    repo.path,
-    mr.id,
-    pending.id,
-    approvalBannerState({
-      state: 'set-up',
+  const known = await bannerMergeRequests(deps, repo)
+  const targets = [...new Set([...(mergeRequest ? [mergeRequest] : []), ...known])]
+  let already = false
+  for (const iid of targets) {
+    const discussions = await forge.listDiscussions(repo.path, iid).catch(() => [])
+    const banner = discussions
+      .flatMap((discussion) => discussion.notes)
+      .find(
+        (note) =>
+          note.body.includes(APPROVAL_BANNER_MARKER) && (bot === undefined || note.author === bot),
+      )
+    if (!banner || typeof banner.id !== 'number') continue
+    const current = bannerStateOf(banner.body)
+    if (current === state || (current === 'set-up' && state === 'hidden')) {
+      if (iid === mergeRequest) already = true
+      continue
+    }
+    const mr = await forge.getMergeRequest?.(repo.path, iid).catch(() => undefined)
+    const messages = await serverReviewMessages(deps, repo, mr?.description ?? '')
+    const rules = publicUrl ? repoTabUrl(publicUrl, repo, 'auto-approve') : undefined
+    const body = approvalBannerState({
+      state,
       messages,
-      ...(publicUrl && {
-        buttons: [
-          staticButton(
+      ...(publicUrl &&
+        rules && {
+          chip: stateChip(
             publicUrl,
-            'edit-approval-rules',
-            repoTabUrl(publicUrl, repo, 'auto-approve'),
+            state === 'hidden' ? 'banner-hidden' : 'auto-approve-on',
+            rules,
+            messages,
           ),
-        ],
-      }),
-    }),
-  )
+          buttons: [
+            staticButton(
+              publicUrl,
+              state === 'hidden' ? 'set-up-auto-approve' : 'edit-approval-rules',
+              rules,
+            ),
+          ],
+        }),
+    })
+    await forge.updateMergeRequestNote(repo.path, iid, banner.id, body).catch(() => undefined)
+  }
+  return already
 }
 
 /**
@@ -376,7 +425,7 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
           ),
         )
       if (isConfigured(approvals))
-        await markBannerSetUp(deps, forge, input).catch((error: unknown) =>
+        await syncApprovalBanners(deps, repo, 'set-up', mr.id).catch((error: unknown) =>
           input.log?.(
             `banner not updated: ${error instanceof Error ? error.message : String(error)}`,
           ),
@@ -547,6 +596,15 @@ export async function revokeApproval(
       time: clockOf(deps.now()),
       buttons: await approvalButtons(deps, repo, mergeRequest, messages, false),
       messages,
+      ...(publicUrlOfConfig(deps) && {
+        chip: stateChip(
+          publicUrlOfConfig(deps) ?? '',
+          'revoked',
+          repoTabUrl(publicUrlOfConfig(deps) ?? '', repo, 'auto-approve'),
+          messages,
+          deps.now().toISOString().slice(11, 16).replace(':', ''),
+        ),
+      }),
     }),
     APPROVAL_MARKER,
     deps.config.jobs.botUsernames?.[repo.forge],

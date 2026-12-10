@@ -297,9 +297,10 @@ describe('progressText', () => {
       stepsBadge: (steps: readonly { id: string; status: string }[], minutes?: number) =>
         `https://hk.example/badge/steps/${steps.map((step) => step.status[0]).join('')}~${minutes}.svg`,
       cancel: {
-        label: 'Cancel review: Stops the agents now.',
+        label: 'Cancel review',
         href: 'https://hk.example/act/c',
-        image: 'https://hk.example/badge/hint/en/cancel-review.svg',
+        image: 'https://hk.example/badge/button/cancel-review.svg',
+        hint: 'Stops the agents now.',
       },
     }
     const text = progressText(
@@ -312,8 +313,8 @@ describe('progressText', () => {
     expect(text.split('\n\n')).toEqual([
       '**Holtkeeper is reviewing this merge request.** Its comments and the summary appear here when it finishes.',
       '[![Live status: review running](https://hk.example/badge/review/t.svg)](https://hk.example/reviews?mr=x)',
-      '![Review steps: Prepare done, Review running (1 of 3 parts), Cross-check pending, Verify pending, Post pending, ~6 min left](https://hk.example/badge/steps/drppp~6.svg)',
-      '[![Cancel review: Stops the agents now.](https://hk.example/badge/hint/en/cancel-review.svg)](https://hk.example/act/c)',
+      '[![Review steps: Prepare done, Review running (1 of 3 parts, ~6 min left), Cross-check to do, Verify to do, Post to do](https://hk.example/badge/steps/drppp~6.svg)](https://hk.example/reviews?mr=x)',
+      '[![Cancel review](https://hk.example/badge/button/cancel-review.svg)](https://hk.example/act/c)<br>\n<sub>Stops the agents now.</sub>',
     ])
   })
 })
@@ -347,8 +348,15 @@ describe('boxSteps and stepsAlt', () => {
       'done',
     ])
     expect(stepsAlt(single, { end: 'canceled' })).toBe(
-      'Review steps: Prepare done, Review canceled, Cross-check skipped, Verify skipped, Post pending',
+      'Review steps: Prepare done, Review canceled, Cross-check to do, Verify to do, Post to do',
     )
+    expect(boxSteps(single, 'failed').map((box) => box.state)).toEqual([
+      'done',
+      'failed',
+      'pending',
+      'pending',
+      'pending',
+    ])
   })
 })
 

@@ -14,13 +14,16 @@ import {
   badgeToken,
   canceledActions,
   cardToken,
+  chipUrl,
   countersBadgeUrl,
   dismissFooter,
   dismissedBlock,
   finishedActions,
+  imageStatsUrl,
   introButtonsFor,
   opaqueId,
   releaseImages,
+  resumedActions,
   reviewBadgeUrl,
   startReviewActions,
   startedActions,
@@ -29,6 +32,7 @@ import {
   verifyBadgeTarget,
   verifyBadgeToken,
   verifyCardToken,
+  verifyReviewBadgeToken,
   withAutoReviewState,
 } from './review-actions.ts'
 
@@ -46,7 +50,7 @@ describe('badge tokens', () => {
 })
 
 describe('dismiss footer', () => {
-  test('carries one signed Dismiss button with its hint drawn in and the reply note', () => {
+  test('carries one signed Dismiss button with its hint under it and the reply note', () => {
     const footer = dismissFooter({
       publicUrl: 'https://hk.example/',
       secret,
@@ -58,11 +62,12 @@ describe('dismiss footer', () => {
     })
     expect(footer.startsWith(ACTIONS_START)).toBe(true)
     expect(footer.endsWith(ACTIONS_END)).toBe(true)
-    expect(footer).toContain('(https://hk.example/badge/hint/en/dismiss.svg)')
+    expect(footer).toContain('(https://hk.example/badge/button/dismiss.svg)')
     expect(footer).toContain('`@holtkeeper-bot`')
     expect(footer).toContain(
-      '[![Not relevant, dismiss: Resolves the thread and suggests a REVIEW.md change to maintainers.]',
+      ')<br>\n<sub>Resolves the thread and suggests a REVIEW.md change to maintainers.</sub>',
     )
+    expect(footer).not.toContain('/badge/hint/')
     expect(footer.match(/\/act\//g)).toHaveLength(1)
     const token = /\/act\/([\w.-]+)\)/.exec(footer)?.[1] ?? ''
     const verified = verifyAction(secret, token, now.getTime())
@@ -109,7 +114,7 @@ const german: ReviewMessages = {
 describe('review buttons', () => {
   const context = { publicUrl: 'https://hk.example', secret, repo, mergeRequest: 7, now }
 
-  test('badge and button images carry no query; hints name their locale in the path', () => {
+  test('badge and button images carry no query; translated images name their locale in the path', () => {
     const urls = [
       timeBadgeUrl('https://hk.example', { minutes: 25, band: 'medium' }),
       reviewBadgeUrl('https://hk.example', secret, repo, 7),
@@ -119,19 +124,45 @@ describe('review buttons', () => {
         tasks: 2,
         reviewed: 3,
       }),
-      releaseImages('https://hk.example', 'de').tagButton('v1.2.0', 'main'),
-      countersBadgeUrl('https://hk.example', { mustFix: 1, shouldFix: 2, images: 3 }),
+      releaseImages('https://hk.example').tagButton('v1.2.0'),
+      countersBadgeUrl('https://hk.example', {
+        mustFix: 1,
+        shouldFix: 2,
+        suggestions: 0,
+        images: 3,
+      }),
       stepsBadgeUrl('https://hk.example', [], { minutesLeft: 4 }),
-      ...introButtonsFor({ ...context, noAutoReview: { secret, now } }).map(
-        (button) => button.image ?? '',
-      ),
+      chipUrl('https://hk.example', 'approved', german),
+      chipUrl('https://hk.example', 'revoked', german, '1402'),
+      imageStatsUrl('https://hk.example', 'de', {
+        bytes: 2_000_000,
+        after: 400_000,
+        width: 4000,
+        height: 3000,
+        targetWidth: 1600,
+        targetHeight: 1200,
+        format: 'png',
+        suggested: 'webp',
+      }),
+      ...Object.values(introButtonsFor({ ...context, noAutoReview: { secret, now } }))
+        .flat()
+        .map((button) => button.image ?? ''),
     ]
     for (const url of urls) {
       expect(url).toStartWith('https://hk.example/badge/')
       expect(url).not.toContain('?')
     }
-    expect(releaseImages('https://hk.example', 'de').tagButton('v1.2.0', 'main')).toBe(
-      'https://hk.example/badge/tag/de/bWFpbg/v1.2.0.svg',
+    expect(releaseImages('https://hk.example').tagButton('v1.2.0')).toBe(
+      'https://hk.example/badge/tag/v1.2.0.svg',
+    )
+    expect(chipUrl('https://hk.example', 'revoked', german, '1402')).toBe(
+      'https://hk.example/badge/chip/de/revoked/1402.svg',
+    )
+    expect(imageStatsUrl('https://hk.example', 'de', { bytes: 2_000_000, format: 'png' })).toBe(
+      'https://hk.example/badge/image/de/2000000-0/0x0-0x0/png-_.svg',
+    )
+    expect(stepsBadgeUrl('https://hk.example', [], { locale: 'de' })).toBe(
+      'https://hk.example/badge/steps/de/ppppp.svg',
     )
     const notes = [
       startReviewActions({ ...context, messages: german, personal: true }),
@@ -139,41 +170,43 @@ describe('review buttons', () => {
       dismissFooter({ ...context, finding: 'f1', messages: german }),
       dismissedBlock({ ...context, messages: german }),
     ]
-    for (const note of notes) expect(note).not.toContain('lang=')
-    expect(startReviewActions({ ...context, messages: german })).toContain('/badge/hint/de/')
+    for (const note of notes) {
+      expect(note).not.toContain('lang=')
+      expect(note).not.toContain('/badge/hint/')
+    }
+    expect(startReviewActions({ ...context, messages: german })).toContain('<br>\n<sub>DE or write')
   })
 
   test('the first message buttons come in the approved order, without Live progress', () => {
-    expect(introButtonsFor(context).map((button) => button.label)).toEqual([
-      'Repository settings',
+    const plain = introButtonsFor(context)
+    expect(plain.buttons.map((button) => button.label)).toEqual(['Repository settings'])
+    expect(plain.more.map((button) => button.label)).toEqual([
       'My review preferences',
       'Auto-approve rules',
     ])
     expect(
-      introButtonsFor({ ...context, noAutoReview: { secret, now } }).map((b) => b.label),
-    ).toEqual([
-      'Repository settings',
-      'My review preferences',
-      'No auto-review for this MR',
-      'Auto-approve rules',
-    ])
-    expect(countersBadgeUrl('https://hk.example', { mustFix: 1, shouldFix: 0 })).toBe(
-      'https://hk.example/badge/counts/1-0.svg',
-    )
+      introButtonsFor({ ...context, noAutoReview: { secret, now } }).buttons.map((b) => b.label),
+    ).toEqual(['Repository settings', 'No auto-review for this MR'])
+    expect(
+      countersBadgeUrl('https://hk.example', { mustFix: 1, shouldFix: 0, suggestions: 2 }),
+    ).toBe('https://hk.example/badge/counts/1-0-2-0.svg')
   })
 
-  test('the off note draws the command into Start review and puts the settings in a second row', () => {
+  test('the off note puts the command under Start review and the settings in a second row', () => {
     const actions = startReviewActions({ ...context, bot: 'shape-bot', personal: true })
     const [first, second] = actions.split('\n\n')
     expect(first).toMatch(
-      /^\[!\[Start review: or write @shape-bot review in a comment\]\(https:\/\/hk\.example\/badge\/hint\/en\/start-review\/shape-bot\.svg\)\]\([^)]+\)$/,
+      /^\[!\[Start review\]\(https:\/\/hk\.example\/badge\/button\/start-review\.svg\)\]\([^)]+\)<br>\n<sub>or write `@shape-bot review` in a comment<\/sub>$/,
     )
     expect(second).toContain('[![Change my preference]')
     expect(second).toContain('[![Repository settings]')
     expect(second).not.toContain('<sub>')
     const optedOut = startReviewActions({ ...context, optedOut: true })
-    expect(optedOut).toContain('/badge/button/auto-review-off.svg')
+    expect(optedOut).not.toContain('auto-review-off.svg')
     expect(optedOut).toContain('/badge/button/turn-back-on.svg')
+    const resumed = resumedActions({ ...context, bot: 'shape-bot' })
+    expect(resumed).toContain('[![Start review]')
+    expect(resumed).toContain('/badge/button/no-auto-review.svg')
   })
 
   test('the started, finished and canceled blocks link the live badge and show the step panel', () => {
@@ -186,19 +219,35 @@ describe('review buttons', () => {
       /^\[!\[Live status: starting\]\(https:\/\/hk\.example\/badge\/review\/.+\)\]\(https:\/\/hk\.example\/reviews/,
     )
     expect(blocks[2]).toBe(
-      '![Review steps: Prepare running, Review pending, Cross-check pending, Verify pending, Post pending](https://hk.example/badge/steps/rpppp.svg)',
+      '[![Review steps: Prepare running, Review to do, Cross-check to do, Verify to do, Post to do](https://hk.example/badge/steps/en/rpppp.svg)](https://hk.example/reviews?mr=work%3Ashapes%2Fcircle%217)',
     )
-    expect(blocks[3]).toContain(
-      '[![Cancel review, no auto-review for this MR: Stops the agents now',
-    )
-    expect(blocks[3]).toContain('/badge/hint/en/cancel-review.svg')
+    expect(blocks[3]).toContain('[![Cancel review, no auto-review for this MR]')
+    expect(blocks[3]).toContain('/badge/button/cancel-review.svg')
+    expect(blocks[3]).toContain('<br>\n<sub>Stops the agents now')
     expect(blocks[4]).toContain('/badge/card/en/mcp-compact.svg)](https://hk.example/agents)')
-    expect(started).not.toContain('<sub>')
     expect(started).not.toContain('Live progress')
-    const done = finishedActions({ ...context, end: 'done' })
+    const ticking = startedActions({
+      ...context,
+      steps: [{ id: 'review', label: 'Review', status: 'running' }],
+      minutesLeft: 7,
+    })
+    expect(ticking).toContain('~7.svg')
+    expect(ticking).toContain('~7 min left')
+    const done = finishedActions({ ...context, end: 'done', head: 'abc1234', personal: true })
     expect(done).toStartWith('**Review finished at 10:00 UTC.**')
-    expect(done).toContain('/badge/steps/ddddd.svg')
-    expect(done).not.toContain('Start review]')
+    expect(done).toContain('/badge/steps/en/ddddd.svg')
+    expect(done).toContain('[![Start review]')
+    expect(done).toContain('[![Change my preference]')
+    expect(done).toContain('[![Repository settings]')
+    const doneBadge = /\/badge\/review\/([\w.-]+)\.svg/.exec(done)?.[1] ?? ''
+    expect(verifyReviewBadgeToken(secret, doneBadge)).toEqual({
+      repo: 'work:shapes/circle',
+      mergeRequest: 7,
+      head: 'abc1234',
+    })
+    const optedOutDone = finishedActions({ ...context, end: 'done', optedOut: true })
+    expect(optedOutDone).not.toContain('/auto-review-off.svg')
+    expect(optedOutDone).toContain('/badge/button/turn-back-on.svg')
     expect(finishedActions({ ...context, end: 'failed' })).toContain('[![Start review]')
     expect(
       finishedActions({
@@ -209,18 +258,18 @@ describe('review buttons', () => {
           { id: 'review', label: 'Review', status: 'running', detail: '2 of 5 parts' },
         ],
       }),
-    ).toContain('/badge/steps/df-2of5sss.svg')
+    ).toContain('/badge/steps/en/df-2of5ppp.svg')
     const canceled = canceledActions(context)
     expect(canceled).toStartWith('**Review canceled at 10:00 UTC via link.**')
     expect(canceled).toContain('/badge/button/turn-back-on.svg')
-    expect(canceled).toContain('[![Auto-review off for this MR]')
+    expect(canceled).not.toContain('auto-review-off')
   })
 
   test('the summary swaps No auto-review for the off chip and back', () => {
     const row = introButtonsFor({ ...context, noAutoReview: { secret, now } })
-    const body = `### Review\n\n${row.map((button) => `[![${button.label}](${button.image})](${button.href})`).join('&nbsp; ')}`
-    const off = withAutoReviewState(body, 'off', context) ?? ''
-    expect(off).toContain('/badge/button/auto-review-off.svg')
+    const body = `### Review\n\n${[...row.buttons, ...row.more].map((button) => `[![${button.label}](${button.image})](${button.href})`).join('&nbsp; ')}`
+    const off = withAutoReviewState(body, 'off', context, 'https://forge.test/mr/7#note_5') ?? ''
+    expect(off).toContain('/badge/chip/en/auto-review-off.svg)](https://forge.test/mr/7#note_5)')
     expect(off).not.toContain('no-auto-review.svg')
     expect(withAutoReviewState(off, 'off', context)).toBeUndefined()
     const on = withAutoReviewState(off, 'on', context) ?? ''
@@ -237,7 +286,7 @@ describe('review buttons', () => {
       { id: 'post', label: 'Post', status: 'pending' as const },
     ]
     expect(stepsBadgeUrl('https://hk.example', steps, { minutesLeft: 6 })).toBe(
-      'https://hk.example/badge/steps/dr-2of5ppp~6.svg',
+      'https://hk.example/badge/steps/en/dr-2of5ppp~6.svg',
     )
     expect(STATE_OF_CODE['s']).toBe('skipped')
   })

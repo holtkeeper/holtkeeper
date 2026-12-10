@@ -5,6 +5,7 @@ import {
   escapeXml,
   textWidth,
   wrapRuns,
+  wrapText,
 } from './text.ts'
 
 /** Icons {@link buttonBadge} can draw. */
@@ -145,14 +146,14 @@ const TONES: Record<ButtonTone, readonly Rule[]> = {
   ],
 }
 
-/** Width of the panel images (counter cards, step row, cards), about a comment's text column. */
-export const PANEL_WIDTH = 720
+/**
+ * Width of the panel images (counter cards, step row, cards): narrower than a merge request
+ * note's text column with the sidebar open, so GitLab rarely scales them down.
+ */
+export const PANEL_WIDTH = 640
 
-/** Fill and stroke of the opaque box behind texts that sit outside a button. */
-const CAPTION_RULES: readonly Rule[] = [
-  ['.cb', 'fill:#f7f7f9;stroke:#e1e1e6', 'fill:#19181e;stroke:#3a3a42'],
-  ['.ct', 'fill:#5b5b64', 'fill:#a9a9b1'],
-]
+/** A mid gray that reads on white and on GitLab's dark comment background alike. */
+const CAPTION_RULES: readonly Rule[] = [['.ct', 'fill:#7b7b84', 'fill:#8f8f98']]
 
 const BUTTON_HEIGHT = 28
 const BUTTON_RADIUS = 7
@@ -213,41 +214,38 @@ export function buttonBadge(input: ButtonBadge): string {
 /** Input of {@link hintButtonBadge}: a button and the hint that explains it. */
 export interface HintButtonBadge extends ButtonBadge {
   hint: string
-  /** Widest the image may be; the hint wraps to fit. Default {@link PANEL_WIDTH}. */
+  /** Widest the image may be; the hint wraps to fit. Default 420, for diff threads. */
   maxWidth?: number
 }
 
 const HINT_SIZE = 12
 const HINT_LINE = 16
-const HINT_GAP = 8
-const HINT_PADDING = 10
+const HINT_GAP = 10
 
 /**
- * A {@link buttonBadge} with its hint beside it, both vertically centered, as one standalone SVG
- * document: GitLab sanitizes `style` and `align`, so text next to an inline image always sits on
- * its baseline. The hint sits in its own opaque, bordered box so it stays readable on light and
- * dark comment backgrounds whatever the system theme, and wraps (with {@link textWidth}) to keep
- * the image within `maxWidth`. `aria-label` and `<title>` read "label: hint".
+ * A {@link buttonBadge} with its hint beside it as plain dim text (no box, so it never reads as a
+ * second control), both vertically centered, as one standalone SVG document; the hint wraps (with
+ * {@link textWidth}) to keep the image within `maxWidth`. Kept for notes posted by older versions:
+ * new notes put the hint under the button as text, outside the button's link. `aria-label` and
+ * `<title>` read "label: hint".
  */
 export function hintButtonBadge(input: HintButtonBadge): string {
   const button = buttonWidth(input.label)
-  const maxWidth = input.maxWidth ?? PANEL_WIDTH
-  const boxX = button + HINT_GAP
-  const textMax = Math.max(80, maxWidth - boxX - 2 * HINT_PADDING)
+  const maxWidth = input.maxWidth ?? 420
+  const textX = button + HINT_GAP
+  const textMax = Math.max(80, maxWidth - textX)
   const lines = wrapRuns([{ text: input.hint }], textMax, HINT_SIZE)
   const textWidest = Math.max(0, ...lines.map((line) => line.width))
-  const height = Math.max(BUTTON_HEIGHT, lines.length * HINT_LINE + 12)
+  const height = Math.max(BUTTON_HEIGHT, lines.length * HINT_LINE + 4)
   const buttonY = (height - BUTTON_HEIGHT) / 2
-  const boxWidth = Math.ceil(textWidest + 2 * HINT_PADDING)
-  const width = Math.ceil(boxX + boxWidth)
+  const width = Math.ceil(textX + textWidest + 2)
   const firstBaseline = (height - lines.length * HINT_LINE) / 2 + 12
   const body =
     `<g transform="translate(0 ${num(buttonY)})">${rect(button, BUTTON_HEIGHT, BUTTON_RADIUS, 'bg')}${buttonIcon(input.icon)}${buttonLabel(input.label)}</g>` +
-    `<rect class="cb" x="${num(boxX + 0.5)}" y=".5" width="${num(boxWidth - 1)}" height="${height - 1}" rx="${BUTTON_RADIUS}"/>` +
     lines
       .map((line, index) =>
         text(
-          boxX + HINT_PADDING,
+          textX,
           firstBaseline + index * HINT_LINE,
           line.runs.map((run) => run.text).join(''),
           'ct',
@@ -262,6 +260,74 @@ export function hintButtonBadge(input: HintButtonBadge): string {
     [...TONES[input.tone ?? 'default'], ...CAPTION_RULES],
     body,
   )
+}
+
+/** Color schemes of {@link chipBadge}. */
+export type ChipTone = 'neutral' | 'red' | 'amber' | 'green' | 'violet' | 'blue' | 'off'
+
+const CHIP_TONES: Record<ChipTone, readonly [light: string, dark: string]> = {
+  neutral: [
+    'fill:#f1f1f4;stroke:#d0d0d7|#45454d|#8a8a93',
+    'fill:#26262c;stroke:#45454f|#d4d4da|#8a8a93',
+  ],
+  red: [
+    'fill:#fdeceb;stroke:#efb4b0|#a32a22|#d93a31',
+    'fill:#2e1a1b;stroke:#7a3532|#f59e99|#f2665f',
+  ],
+  amber: [
+    'fill:#fdf3e1;stroke:#ebc98f|#8a5300|#d99a1e',
+    'fill:#2c2416;stroke:#7a5a2a|#f5c27a|#f0b03a',
+  ],
+  green: [
+    'fill:#e8f6ee;stroke:#a3d9bc|#146c43|#1f9d63',
+    'fill:#16271f;stroke:#2c6b4c|#7fe0b2|#3ecf8e',
+  ],
+  violet: [
+    'fill:#f1eeff;stroke:#c6bcf5|#4b37b8|#6b55e0',
+    'fill:#211c38;stroke:#4a3f8c|#cfc6ff|#9d8cff',
+  ],
+  blue: [
+    'fill:#eaf1ff;stroke:#a9c3f0|#1d4fa8|#2f6fe0',
+    'fill:#17203a;stroke:#34508c|#a9c7ff|#6aa2ff',
+  ],
+  off: [
+    'fill:#f4f4f6;stroke:#9a9aa3|#45454d|#8a8a93',
+    'fill:#222227;stroke:#6a6a73|#c2c2c8|#93939b',
+  ],
+}
+
+/** Input of {@link chipBadge}: a state or a tag, never an action. */
+export interface ChipBadge {
+  label: string
+  tone: ChipTone
+}
+
+const CHIP_HEIGHT = 22
+const CHIP_SIZE = 11.5
+
+/**
+ * A small fully rounded chip with a colored dot and a label, for a state ("Auto-review off for
+ * this MR", "Approval revoked 14:02 UTC") or a tag ("must fix", "look closely"), as a standalone
+ * SVG document. It looks unlike a {@link buttonBadge} on purpose: shorter, pill shaped, a dot
+ * instead of an icon, and the `off` tone's dashed border marks a switched-off state. Opaque fills
+ * keep it readable on light and dark comment backgrounds in both `prefers-color-scheme` palettes.
+ */
+export function chipBadge(input: ChipBadge): string {
+  const [light, dark] = CHIP_TONES[input.tone]
+  const [lightBox, lightText, lightDot] = light.split('|')
+  const [darkBox, darkText, darkDot] = dark.split('|')
+  const rules: Rule[] = [
+    ['.cp', lightBox ?? '', darkBox ?? ''],
+    ['.cpt', `fill:${lightText}`, `fill:${darkText}`],
+    ['.cpd', `fill:${lightDot}`, `fill:${darkDot}`],
+  ]
+  const width = Math.ceil(22 + textWidth(input.label, { size: CHIP_SIZE, weight: 600 }) + 10)
+  const dash = input.tone === 'off' ? ' stroke-dasharray="3 2"' : ''
+  const body =
+    `<rect class="cp" x=".5" y=".5" width="${width - 1}" height="${CHIP_HEIGHT - 1}" rx="${(CHIP_HEIGHT - 1) / 2}"${dash}/>` +
+    `<circle class="cpd" cx="12" cy="11" r="3.5"/>` +
+    text(22, 15, input.label, 'cpt', CHIP_SIZE, { weight: 600 })
+  return svg(width, CHIP_HEIGHT, input.label, rules, body)
 }
 
 const PILL_SIZE = 11
@@ -495,8 +561,9 @@ export function statusBadge(input: StatusBadge): string {
         ? textWidth(segment.value, { size: 12, mono: true })
         : textWidth(segment.value, { size: 12.5 }))
   }
-  const width = Math.ceil(x + 32)
-  body += text(width - 20, 19.5, '›', 'lb', 13, { anchor: 'end' })
+  const chevron = x + 14
+  const width = Math.ceil(chevron + textWidth('›', { size: 13 }) + 14)
+  body += text(chevron, 19.5, '›', 'lb', 13)
   const aria = `Review status: ${[label.toLowerCase(), ...segments.map((s) => s.value)].join(', ')}`
   return svg(width, height, aria, statusRules(input.state), rect(width, height, 8, 'bg') + body)
 }
@@ -623,33 +690,47 @@ export function releaseBadge(input: ReleaseBadge): string {
   )
 }
 
-/** Input of {@link countersBadge}: the counter cards of a review summary, in order. */
-export interface CountersBadge {
-  counters: readonly { label: string; count: number; tone: 'red' | 'amber' | 'green' }[]
+const clip = (value: string, max: number, font: { size: number; weight?: 600 }) => {
+  if (textWidth(value, font) <= max) return value
+  let cut = value
+  while (cut && textWidth(`${cut}…`, font) > max) cut = cut.slice(0, -1)
+  return `${cut.trimEnd()}…`
 }
 
-const COUNTER_TONES: Record<CountersBadge['counters'][number]['tone'], readonly [string, string]> =
-  {
-    red: ['#c9362d', '#f2665f'],
-    amber: ['#a86400', '#f0b03a'],
-    green: ['#0f8a5a', '#3ecf8e'],
-  }
+/** Tones of a counter card's value; `neutral` for zeros and plain values. */
+export type CounterTone = 'red' | 'amber' | 'green' | 'violet' | 'neutral'
 
-const CARD_HEIGHT = 52
+/** Input of {@link countersBadge}: the counter cards of a review summary, in order. */
+export interface CountersBadge {
+  /** A card's value is a count or a short text such as `1.8 MB → ~200 kB`. */
+  counters: readonly { label: string; count: number | string; tone: CounterTone }[]
+  /** Default {@link PANEL_WIDTH}. */
+  width?: number
+}
+
+const COUNTER_TONES: Record<CounterTone, readonly [string, string]> = {
+  red: ['#c9362d', '#f2665f'],
+  amber: ['#a86400', '#f0b03a'],
+  green: ['#0f8a5a', '#3ecf8e'],
+  violet: ['#5a43d6', '#a796ff'],
+  neutral: ['#6b6b75', '#a9a9b1'],
+}
+
+const CARD_HEIGHT = 46
 const CARD_PADDING = 12
 const CARD_GAP = 8
-/** Width of one counter card: three side by side span {@link PANEL_WIDTH}. */
-const CARD_WIDTH = (PANEL_WIDTH - 2 * CARD_GAP) / 3
 
 /**
- * Counter cards side by side ("Must fix 1", "Should fix 1", "Images checked 3"): each a rounded
- * card with a small label over a large number colored by its tone, as one standalone SVG document.
- * Cards share one width, so three of them span {@link PANEL_WIDTH} like the other panels; a label
- * too long for it widens its card. Opaque, bordered cards stay distinct on light and dark comment
- * backgrounds. `aria-label` and `<title>` read "Must fix 1 · Should fix 1 · …". Light and dark
- * palettes follow `prefers-color-scheme`. The same input always gives the same string.
+ * Counter cards side by side ("Must fix 1", "Should fix 1", "Suggestions 2"): each a rounded card
+ * with a small label over a large value colored by its tone, as one standalone SVG document
+ * `width` wide. The cards share the width equally, so the row always spans the panel like the
+ * other panels; a text value too wide for its card is drawn smaller. Opaque, bordered cards stay
+ * distinct on light and dark comment backgrounds. `aria-label` and `<title>` read
+ * "Must fix 1 · Should fix 1 · …". Light and dark palettes follow `prefers-color-scheme`. The same
+ * input always gives the same string.
  */
 export function countersBadge(input: CountersBadge): string {
+  const width = input.width ?? PANEL_WIDTH
   const rules: Rule[] = [
     ['.cd', 'fill:#fafafb;stroke:#d9d9df', 'fill:#1b1a20;stroke:#3a3a42'],
     ['.cl', 'fill:#5b5b64', 'fill:#a9a9b1'],
@@ -659,26 +740,31 @@ export function countersBadge(input: CountersBadge): string {
       `fill:${dark}`,
     ]),
   ]
-  let x = 0
+  const count = Math.max(1, input.counters.length)
+  const card = (width - (count - 1) * CARD_GAP) / count
   let body = ''
-  for (const counter of input.counters) {
+  input.counters.forEach((counter, index) => {
+    const x = index * (card + CARD_GAP)
     const value = String(counter.count)
-    const width = Math.max(
-      CARD_WIDTH,
-      Math.ceil(
-        Math.max(
-          textWidth(counter.label, { size: 11 }),
-          textWidth(value, { size: 20, weight: 600 }),
-        ) +
-          2 * CARD_PADDING,
-      ),
+    const numeric = typeof counter.count === 'number'
+    const room = card - 2 * CARD_PADDING
+    const size = numeric
+      ? 19
+      : ([15, 13, 12, 11].find((each) => textWidth(value, { size: each, weight: 600 }) <= room) ??
+        11)
+    body += `<rect class="cd" x="${num(x + 0.5)}" y=".5" width="${num(card - 1)}" height="${CARD_HEIGHT - 1}" rx="8"/>`
+    body += text(x + CARD_PADDING, 18, clip(counter.label, room, { size: 11 }), 'cl', 11)
+    body += text(
+      x + CARD_PADDING,
+      38,
+      clip(value, room, { size, weight: 600 }),
+      `n-${counter.tone}`,
+      size,
+      {
+        weight: 600,
+      },
     )
-    body += `<rect class="cd" x="${num(x + 0.5)}" y=".5" width="${num(width - 1)}" height="${CARD_HEIGHT - 1}" rx="8"/>`
-    body += text(x + CARD_PADDING, 21, counter.label, 'cl', 11)
-    body += text(x + CARD_PADDING, 42, value, `n-${counter.tone}`, 20, { weight: 600 })
-    x += width + CARD_GAP
-  }
-  const width = Math.max(1, x - CARD_GAP)
+  })
   const label = input.counters.map((counter) => `${counter.label} ${counter.count}`).join(' · ')
   return svg(width, CARD_HEIGHT, label, rules, body)
 }
@@ -689,39 +775,35 @@ export type StepState = 'done' | 'running' | 'pending' | 'failed' | 'canceled' |
 /** Input of {@link stepsBadge}: the review steps in order and the time left. */
 export interface StepsBadge {
   steps: readonly { label: string; state: StepState; detail?: string }[]
-  /** Time left, e.g. `~5 min left`, drawn in its own box after the steps. */
+  /** Time left, e.g. `~5 min left`, drawn as one more line in the running step's box. */
   left?: string
   /** Default {@link PANEL_WIDTH}. */
   width?: number
+  /** Words for the states in `aria-label`; English by default. */
+  words?: Partial<Record<StepState, string>>
+  /** Start of `aria-label`; default `Review steps`. */
+  title?: string
 }
 
 const STEP_RULES: readonly Rule[] = [
   ['.s-done', 'fill:#e9f7ef;stroke:#a8dcc0', 'fill:#15261e;stroke:#2c6b4c'],
   ['.t-done', 'fill:#146c43', 'fill:#7fe0b2'],
+  ['.g-done', 'stroke:#146c43', 'stroke:#7fe0b2'],
   ['.s-running', 'fill:#eaf1ff;stroke:#a9c3f0', 'fill:#17203a;stroke:#34508c'],
   ['.t-running', 'fill:#1d4fa8', 'fill:#a9c7ff'],
+  ['.g-running', 'fill:#2f6fe0', 'fill:#6aa2ff'],
   ['.s-pending', 'fill:#f6f6f8;stroke:#dcdce2', 'fill:#19181e;stroke:#3a3a42'],
   ['.t-pending', 'fill:#5b5b64', 'fill:#a9a9b1'],
   ['.s-failed', 'fill:#fdeeed;stroke:#eaa9a5', 'fill:#2a1718;stroke:#7a3532'],
   ['.t-failed', 'fill:#a32a22', 'fill:#f59e99'],
-  ['.s-canceled', 'fill:#f4f4f6;stroke:#d6d6dc', 'fill:#1d1d22;stroke:#3a3a42'],
-  ['.t-canceled', 'fill:#5b5b64', 'fill:#a9a9b1'],
+  ['.g-failed', 'stroke:#a32a22', 'stroke:#f59e99'],
+  ['.s-canceled', 'fill:#fbf1e4;stroke:#d9b98c', 'fill:#2a2219;stroke:#7a6243'],
+  ['.t-canceled', 'fill:#7a4e12', 'fill:#e8c393'],
+  ['.g-canceled', 'fill:#9a6a2a', 'fill:#e0b57a'],
   ['.s-skipped', 'fill:#f6f6f8;stroke:#e1e1e6', 'fill:#19181e;stroke:#36363e'],
   ['.t-skipped', 'fill:#8a8a93', 'fill:#7d7d86'],
   ['.l-skipped', 'stroke:#8a8a93', 'stroke:#7d7d86'],
-  ['.s-left', 'fill:#ffffff;stroke:#d6d6dc', 'fill:#1d1d22;stroke:#3a3a42'],
-  ['.t-left', 'fill:#2b2b31', 'fill:#dcdce0'],
-  ['.i-left', 'stroke:#5b5b64', 'stroke:#a9a9b1'],
 ]
-
-const STEP_GLYPH: Record<StepState, string> = {
-  done: '✓ ',
-  running: '● ',
-  pending: '',
-  failed: '✕ ',
-  canceled: '',
-  skipped: '',
-}
 
 const STEP_WORD: Record<StepState, string> = {
   done: 'done',
@@ -735,67 +817,89 @@ const STEP_WORD: Record<StepState, string> = {
 const STEP_GAP = 6
 const STEP_SIZE = 12
 const DETAIL_SIZE = 11
+const DETAIL_LINE = 15
+const GLYPH_SPACE = 15
 
-const clip = (value: string, max: number, font: { size: number; weight?: 600 }) => {
-  if (textWidth(value, font) <= max) return value
-  let cut = value
-  while (cut && textWidth(`${cut}…`, font) > max) cut = cut.slice(0, -1)
-  return `${cut.trimEnd()}…`
+/** The state marker drawn before a step's label, centered on `(x, y)`. */
+const stepGlyph = (state: StepState, x: number, y: number) => {
+  const at = (path: string, cls: string, extra = '') =>
+    `<path class="${cls}" transform="translate(${num(x)} ${num(y)})" d="${path}"${extra}/>`
+  if (state === 'done')
+    return at(
+      'M-4 0l2.8 2.8L4.2-3',
+      'g-done',
+      ' fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"',
+    )
+  if (state === 'failed')
+    return at(
+      'M-3.2-3.2l6.4 6.4M3.2-3.2l-6.4 6.4',
+      'g-failed',
+      ' fill="none" stroke-width="1.8" stroke-linecap="round"',
+    )
+  if (state === 'running') return `<circle class="g-running" cx="${num(x)}" cy="${num(y)}" r="4"/>`
+  if (state === 'canceled')
+    return `<rect class="g-canceled" x="${num(x - 3.5)}" y="${num(y - 3.5)}" width="7" height="7" rx="1.5"/>`
+  return ''
 }
 
 /**
- * The review's steps as a row of equal boxes, `done` green with a check, `running` blue with a
- * dot and its detail ("2 of 5 parts", "4 findings") under the label, `pending` neutral, `failed`
- * red, `canceled` gray, `skipped` dimmed and struck through, then the time left in a box of its
- * own, as one standalone SVG document `width` wide. Opaque, bordered boxes stay readable on light
+ * The review's steps as a row of equal boxes spanning `width`: `done` green with a check,
+ * `running` blue with a dot, its detail ("2 of 5 parts", "4 findings") and the time left as lines
+ * under the label, `pending` neutral, `failed` red with a cross, `canceled` amber-gray with a stop
+ * square, `skipped` dimmed and struck through, as one standalone SVG document. Labels of boxes
+ * without lines under them are centered vertically. Opaque, bordered boxes stay readable on light
  * and dark comment backgrounds. `aria-label` and `<title>` read the steps with their states.
  */
 export function stepsBadge(input: StepsBadge): string {
   const width = input.width ?? PANEL_WIDTH
-  const detailed = input.steps.some((step) => step.detail)
-  const height = detailed ? 44 : 32
-  const leftWidth = input.left ? Math.ceil(textWidth(input.left, { size: STEP_SIZE }) + 38) : 0
   const count = Math.max(1, input.steps.length)
-  const room = width - (input.left ? leftWidth + STEP_GAP : 0)
-  const box = (room - (count - 1) * STEP_GAP) / count
-  const labelY = detailed ? 19 : 20.5
+  const box = (width - (count - 1) * STEP_GAP) / count
+  const room = box - 18 - GLYPH_SPACE
+  const linesOf = (step: StepsBadge['steps'][number]) => [
+    ...(step.detail ? [step.detail] : []),
+    ...(step.state === 'running' && input.left ? [input.left] : []),
+  ]
+  const drawnLines = (step: StepsBadge['steps'][number]) =>
+    linesOf(step)
+      .flatMap((line) => wrapText(line, room, { size: DETAIL_SIZE }))
+      .slice(0, 3)
+  const most = Math.max(0, ...input.steps.map((step) => drawnLines(step).length))
+  const height = most ? 30 + most * DETAIL_LINE : 32
   let body = ''
   input.steps.forEach((step, index) => {
     const x = index * (box + STEP_GAP)
-    const label = clip(`${STEP_GLYPH[step.state]}${step.label}`, box - 18, {
-      size: STEP_SIZE,
-      weight: 600,
-    })
+    const lines = drawnLines(step)
+    const labelY = lines.length ? 19 : height / 2 + 4.5
+    const glyph = stepGlyph(step.state, x + 15, labelY - 4.2)
+    const textX = x + (glyph ? 10 + GLYPH_SPACE : 10)
+    const label = clip(step.label, x + box - 8 - textX, { size: STEP_SIZE, weight: 600 })
     body += `<rect class="s-${step.state}" x="${num(x + 0.5)}" y=".5" width="${num(box - 1)}" height="${height - 1}" rx="7"/>`
-    body += text(x + 10, labelY, label, `t-${step.state}`, STEP_SIZE, {
+    body += glyph
+    body += text(textX, labelY, label, `t-${step.state}`, STEP_SIZE, {
       weight: step.state === 'running' ? 600 : 500,
     })
     if (step.state === 'skipped') {
       const lineWidth = textWidth(label, { size: STEP_SIZE, weight: 500 }) * 0.94
-      body += `<path class="l-skipped" d="M${num(x + 10)} ${labelY - 4}h${num(lineWidth)}"/>`
+      body += `<path class="l-skipped" d="M${num(textX)} ${labelY - 4}h${num(lineWidth)}"/>`
     }
-    if (step.detail)
+    lines.forEach((line, at) => {
       body += text(
-        x + 10,
-        35,
-        clip(step.detail, box - 18, { size: DETAIL_SIZE }),
+        textX,
+        labelY + 15 + at * DETAIL_LINE,
+        clip(line, x + box - 8 - textX, { size: DETAIL_SIZE }),
         `t-${step.state}`,
         DETAIL_SIZE,
       )
+    })
   })
-  if (input.left) {
-    const x = width - leftWidth
-    body += `<rect class="s-left" x="${num(x + 0.5)}" y=".5" width="${num(leftWidth - 1)}" height="${height - 1}" rx="7"/>`
-    body += `<g class="i-left" fill="none" stroke-width="1.5" stroke-linecap="round" transform="translate(${num(x + 11)} ${num(height / 2 - 7)})">${CLOCK_ICON}</g>`
-    body += text(x + 30, height / 2 + 4.5, input.left, 't-left', STEP_SIZE)
-  }
-  const aria = [
-    ...input.steps.map(
-      (step) => `${step.label} ${STEP_WORD[step.state]}${step.detail ? ` (${step.detail})` : ''}`,
-    ),
-    ...(input.left ? [input.left] : []),
-  ].join(', ')
-  return svg(width, height, `Review steps: ${aria}`, STEP_RULES, body)
+  const words = { ...STEP_WORD, ...input.words }
+  const aria = input.steps
+    .map((step) => {
+      const lines = linesOf(step)
+      return `${step.label} ${words[step.state]}${lines.length ? ` (${lines.join(', ')})` : ''}`
+    })
+    .join(', ')
+  return svg(width, height, `${input.title ?? 'Review steps'}: ${aria}`, STEP_RULES, body)
 }
 
 /** Color schemes of {@link cardBadge}. */
@@ -805,15 +909,20 @@ export type CardTone = 'violet' | 'amber'
 export interface CardBadge {
   tone: CardTone
   icon: ButtonIcon
-  /** Bold start of the first paragraph. */
+  /** Bold start of the first paragraph, or its own title line with `title`. */
   lead: string
+  /** Draw `lead` as a title line of its own, `body` under it. */
+  title?: boolean
   /** The rest of the first paragraph; `` `code` `` spans are drawn monospaced. */
   body?: string
   /** Tool chips with call counts, e.g. `package_usage ×4`. */
   chips?: readonly { name: string; count: number }[]
   /** A dimmer last paragraph, e.g. an example; `` `code` `` spans are drawn monospaced. */
   note?: string
-  /** A button drawn inside the card, in the card's tone. */
+  /**
+   * A button drawn inside the card, in the card's tone: after the chips when it fits on their row,
+   * else on a row of its own.
+   */
   button?: { label: string; icon: ButtonIcon }
   /** Default {@link PANEL_WIDTH}. */
   width?: number
@@ -873,67 +982,92 @@ const runsText = (runs: readonly TextRun[], x: number, y: number, cls: string, s
     .join('')}</text>`
 
 const CARD_TEXT = 13
-const CARD_LINE = 19
+const CARD_LINE = 18
 const CARD_NOTE = 12.5
-const CARD_NOTE_LINE = 18
-const CHIP_HEIGHT = 24
+const CARD_NOTE_LINE = 17
+const TAG_HEIGHT = 24
+
+const cardButton = (label: string, iconName: ButtonIcon, x: number, y: number) =>
+  `<g transform="translate(${num(x)} ${num(y)})">${rect(buttonWidth(label), BUTTON_HEIGHT, BUTTON_RADIUS, 'bg')}${buttonIcon(iconName)}${buttonLabel(label)}</g>`
 
 /**
  * A callout drawn as one standalone SVG document `width` wide, for boxes markdown cannot draw: a
  * tinted, bordered card (violet for suggestions, amber for warnings) with an icon, a paragraph
- * starting with a bold `lead`, optional tool chips with call counts, a dimmer `note` and a button
- * in the card's tone. Texts wrap with {@link wrapRuns}, so translated texts fit; the card grows
- * downwards. `aria-label` and `<title>` carry the whole text. Opaque fills and borders keep it
- * readable on light and dark comment backgrounds in both `prefers-color-scheme` palettes.
+ * starting with a bold `lead` (or `lead` as a title line and `body` under it), optional tool chips
+ * with call counts, a dimmer `note` and a button in the card's tone. Texts wrap with
+ * {@link wrapRuns}, so translated texts fit; the card grows downwards. `aria-label` and `<title>`
+ * carry the whole text. Opaque fills and borders keep it readable on light and dark comment
+ * backgrounds in both `prefers-color-scheme` palettes.
  */
 export function cardBadge(input: CardBadge): string {
   const width = input.width ?? PANEL_WIDTH
-  const left = 44
-  const max = width - left - 16
-  let y = 14
-  let body = `<g class="ki" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(16 15) scale(0.75)">${ICON_PATHS[input.icon]}</g>`
-  const paragraph = [
-    ...codeRuns(input.lead, 600),
-    ...(input.body ? [{ text: ' ' }, ...codeRuns(input.body)] : []),
-  ]
-  for (const line of wrapRuns(paragraph, max, CARD_TEXT)) {
-    body += runsText(line.runs, left, y + 14, 'kt', CARD_TEXT)
-    y += CARD_LINE
-  }
+  const left = 40
+  const right = width - 14
+  const max = right - left
+  let y = 12
+  let body = `<g class="ki" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(14 ${input.title ? 13 : 14}) scale(0.75)">${ICON_PATHS[input.icon]}</g>`
+  const paragraphs: TextRun[][] = input.title
+    ? [codeRuns(input.lead, 600), ...(input.body ? [codeRuns(input.body)] : [])]
+    : [
+        [
+          ...codeRuns(input.lead, 600),
+          ...(input.body ? [{ text: ' ' }, ...codeRuns(input.body)] : []),
+        ],
+      ]
+  paragraphs.forEach((paragraph, index) => {
+    if (index) y += 4
+    for (const line of wrapRuns(paragraph, max, CARD_TEXT)) {
+      body += runsText(line.runs, left, y + 13, index === 0 && input.title ? 'kl' : 'kt', CARD_TEXT)
+      y += CARD_LINE
+    }
+  })
+  const button = input.button
+  const buttonW = button ? buttonWidth(button.label) : 0
+  let buttonPlaced = false
   if (input.chips?.length) {
-    y += 8
+    y += 7
     let x = left
+    const rowHeight = button ? BUTTON_HEIGHT : TAG_HEIGHT
+    const chipY = () => y + (rowHeight - TAG_HEIGHT) / 2
     for (const chip of input.chips) {
       const count = `×${chip.count}`
       const nameWidth = textWidth(chip.name, { size: 12, mono: true })
       const chipWidth = Math.ceil(nameWidth + 6 + textWidth(count, { size: 11, weight: 600 }) + 18)
-      if (x > left && x + chipWidth > width - 16) {
+      if (x > left && x + chipWidth > right) {
         x = left
-        y += CHIP_HEIGHT + 6
+        y += rowHeight + 6
       }
-      body += `<rect class="kc" x="${num(x + 0.5)}" y="${num(y + 0.5)}" width="${chipWidth - 1}" height="${CHIP_HEIGHT - 1}" rx="6"/>`
-      body += `<text class="kcn" x="${num(x + 9)}" y="${num(y + 16)}" font-family="${BADGE_MONO_FONT}" font-size="12">${escapeXml(chip.name)}</text>`
-      body += `<text class="kcc" x="${num(x + 9 + nameWidth + 6)}" y="${num(y + 16)}" font-family="${BADGE_FONT}" font-size="11" font-weight="600">${escapeXml(count)}</text>`
+      const top = chipY()
+      body += `<rect class="kc" x="${num(x + 0.5)}" y="${num(top + 0.5)}" width="${chipWidth - 1}" height="${TAG_HEIGHT - 1}" rx="6"/>`
+      body += `<text class="kcn" x="${num(x + 9)}" y="${num(top + 16)}" font-family="${BADGE_MONO_FONT}" font-size="12">${escapeXml(chip.name)}</text>`
+      body += `<text class="kcc" x="${num(x + 9 + nameWidth + 6)}" y="${num(top + 16)}" font-family="${BADGE_FONT}" font-size="11" font-weight="600">${escapeXml(count)}</text>`
       x += chipWidth + 6
     }
-    y += CHIP_HEIGHT
+    if (button && x + 6 + buttonW <= right) {
+      body += cardButton(button.label, button.icon, right - buttonW, y)
+      buttonPlaced = true
+    }
+    y += rowHeight
   }
   if (input.note) {
-    y += 8
+    y += 7
     for (const line of wrapRuns(codeRuns(input.note), max, CARD_NOTE)) {
-      body += runsText(line.runs, left, y + 13, 'kn', CARD_NOTE)
+      body += runsText(line.runs, left, y + 12, 'kn', CARD_NOTE)
       y += CARD_NOTE_LINE
     }
   }
-  if (input.button) {
-    y += 10
-    const buttonX = left
-    body += `<g transform="translate(${buttonX} ${y})">${rect(buttonWidth(input.button.label), BUTTON_HEIGHT, BUTTON_RADIUS, 'bg')}${buttonIcon(input.button.icon)}${buttonLabel(input.button.label)}</g>`
+  if (button && !buttonPlaced) {
+    y += 9
+    body += cardButton(button.label, button.icon, left, y)
     y += BUTTON_HEIGHT
   }
-  const height = Math.ceil(y + 14)
+  const height = Math.ceil(y + 12)
   const label = [
-    `${plainOf(input.lead)}${input.body ? ` ${plainOf(input.body)}` : ''}`,
+    input.title
+      ? input.body
+        ? `${plainOf(input.lead)}${/[.!?:…]$/.test(input.lead) ? '' : '.'} ${plainOf(input.body)}`
+        : plainOf(input.lead)
+      : `${plainOf(input.lead)}${input.body ? ` ${plainOf(input.body)}` : ''}`,
     input.chips?.length ? input.chips.map((chip) => `${chip.name} ×${chip.count}`).join(', ') : '',
     input.note ? plainOf(input.note) : '',
     input.button?.label ?? '',
@@ -954,6 +1088,10 @@ export interface BannerBadge {
   tone: CardTone
   icon: ButtonIcon
   text: string
+  /** Draw `text` bold. */
+  strong?: boolean
+  /** A dimmer second line, cut to one line; `` `code` `` spans are drawn monospaced. */
+  note?: string
   /** Bold label at the right end, e.g. `Connect MCP ›`. */
   action: string
   /** Default {@link PANEL_WIDTH}. */
@@ -961,25 +1099,113 @@ export interface BannerBadge {
 }
 
 /**
- * A compact one-line callout in a {@link cardBadge} palette: icon, text (wrapped onto more lines
- * when it does not fit) and a bold action label at the right, as one standalone SVG document.
- * `aria-label` and `<title>` read the text and the action.
+ * A compact callout in a {@link cardBadge} palette: icon, text (wrapped onto more lines when it
+ * does not fit), an optional dimmer note line and a bold action label at the right, as one
+ * standalone SVG document. `aria-label` and `<title>` read the text, the note and the action.
  */
 export function bannerBadge(input: BannerBadge): string {
   const width = input.width ?? PANEL_WIDTH
   const actionWidth = textWidth(input.action, { size: 12.5, weight: 600 })
   const max = width - 38 - actionWidth - 28
-  const lines = wrapRuns([{ text: input.text }], max, 12.5)
-  const height = Math.max(36, lines.length * 17 + 18)
+  const lines = wrapRuns([{ text: input.text, ...(input.strong && { weight: 600 }) }], max, 12.5)
+  const noteLines = input.note ? wrapRuns(codeRuns(input.note), max - 12, 12) : []
+  const note = noteLines
+    .slice(0, 1)
+    .map((line) => (noteLines.length > 1 ? { ...line, runs: [...line.runs, { text: '…' }] } : line))
+  const rows = lines.length + note.length
+  const height = Math.max(36, rows * 17 + 18)
   let body = `<rect class="k" x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="8"/>`
   body += `<g class="ki" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(13 ${num(height / 2 - 7.5)}) scale(0.625)">${ICON_PATHS[input.icon]}</g>`
-  const first = (height - lines.length * 17) / 2 + 12.5
+  const first = (height - rows * 17) / 2 + 12.5
   lines.forEach((line, index) => {
     body += runsText(line.runs, 38, first + index * 17, 'fg', 12.5)
+  })
+  note.forEach((line) => {
+    body += runsText(line.runs, 38, first + lines.length * 17, 'kn', 12)
   })
   body += text(width - 14, height / 2 + 4.5, input.action, 'fg', 12.5, {
     weight: 600,
     anchor: 'end',
   })
-  return svg(width, height, `${input.text} ${input.action}`, CARD_TONES[input.tone], body)
+  const label = [input.text, input.note && plainOf(input.note), input.action]
+    .filter(Boolean)
+    .join(' ')
+  return svg(width, height, label, CARD_TONES[input.tone], body)
+}
+
+/** Input of {@link splitBadge}: where a review's time goes, largest share first. */
+export interface SplitBadge {
+  rows: readonly { name: string; minutes: number; detail: string }[]
+  /** Default {@link PANEL_WIDTH}. */
+  width?: number
+}
+
+const SPLIT_COLORS: readonly (readonly [light: string, dark: string])[] = [
+  ['#2f6fe0', '#6aa2ff'],
+  ['#6b55e0', '#9d8cff'],
+  ['#1f9d63', '#3ecf8e'],
+  ['#8a8a93', '#93939b'],
+  ['#d99a1e', '#f0b03a'],
+  ['#d93a31', '#f2665f'],
+]
+
+const SPLIT_COLUMNS = 4
+
+/**
+ * Where a review's time goes as one standalone SVG document `width` wide: a stacked bar with one
+ * colored segment per row, sized by its minutes, and a legend under it (a dot in the segment's
+ * color, the name and the detail such as `12 min · 3 files`), four columns to a line. Names wrap
+ * into the column with {@link textWidth}-based clipping. `aria-label` and `<title>` list the rows.
+ * Opaque, bordered background; light and dark palettes follow `prefers-color-scheme`.
+ */
+export function splitBadge(input: SplitBadge): string {
+  const width = input.width ?? PANEL_WIDTH
+  const rows = input.rows.filter((row) => row.minutes > 0)
+  const total = rows.reduce((sum, row) => sum + row.minutes, 0) || 1
+  const rules: Rule[] = [
+    ['.sb', 'fill:#fafafb;stroke:#d9d9df', 'fill:#1b1a20;stroke:#3a3a42'],
+    ['.sn', 'fill:#2b2b31', 'fill:#ededef'],
+    ['.sd', 'fill:#6b6b75', 'fill:#a9a9b1'],
+    ...SPLIT_COLORS.map(([light, dark], index): Rule => [
+      `.c${index}`,
+      `fill:${light}`,
+      `fill:${dark}`,
+    ]),
+  ]
+  const inner = width - 28
+  let body = ''
+  let x = 14
+  rows.forEach((row, index) => {
+    const segment = Math.max(3, (row.minutes / total) * inner - 2)
+    body += `<rect class="c${index % SPLIT_COLORS.length}" x="${num(x)}" y="14" width="${num(segment)}" height="10" rx="3"/>`
+    x += segment + 2
+  })
+  const column = inner / SPLIT_COLUMNS
+  const lines = Math.ceil(rows.length / SPLIT_COLUMNS)
+  rows.forEach((row, index) => {
+    const col = index % SPLIT_COLUMNS
+    const top = 38 + Math.floor(index / SPLIT_COLUMNS) * 38
+    const left = 14 + col * column
+    body += `<circle class="c${index % SPLIT_COLORS.length}" cx="${num(left + 4)}" cy="${top + 4}" r="4"/>`
+    body += text(
+      left + 13,
+      top + 8.5,
+      clip(row.name, column - 18, { size: 12, weight: 600 }),
+      'sn',
+      12,
+      {
+        weight: 600,
+      },
+    )
+    body += text(left + 13, top + 24, clip(row.detail, column - 18, { size: 11 }), 'sd', 11)
+  })
+  const height = 38 + lines * 38
+  const label = rows.map((row) => `${row.name} ${row.detail}`).join(', ')
+  return svg(
+    width,
+    height,
+    label,
+    rules,
+    `<rect class="sb" x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="9"/>${body}`,
+  )
 }

@@ -12,14 +12,18 @@ import type { ServerDeps } from './context.ts'
 import {
   cancelButton,
   cardUrl,
+  chipUrl,
   countersBadgeUrl,
+  imageStatsUrl,
   introButtonsFor,
   liveProgressUrl,
   publicUrlOfConfig,
   repoTabUrl,
   reviewBadgeUrl,
   rulesPageUrl,
+  severityChip,
   signingSecretOf,
+  stateChip,
   staticButton,
   stepsBadgeUrl,
   timeBadgeUrl,
@@ -66,18 +70,17 @@ export async function mcpPromoUrl(
   return webUrl(publicUrl, webPaths.account('agents'))
 }
 
-/** Panel page the "How to write one" button opens until the docs site is deployed. */
-const howToWriteUrl = (publicUrl: string, repo: RepoRef) => rulesPageUrl(publicUrl, repo)
-
 /**
- * The review analyzer's `introFor`: the first message's buttons in the approved order (Edit
- * REVIEW.md, Repository settings, My review preferences, the signed No auto-review for this MR
- * while automatic review is on, Auto-approve rules), the amber "no review rules" card with its
- * buttons, the violet MCP card (drawn from the stored review, so only a signed token travels in its
- * URL) linked to the setup page, the linked live status image, the step panel and Cancel review
- * button of the progress note, the time badge and counter cards, the image check settings button
- * (its hint drawn in the review language) and, when automatic review is off, the requested-review
- * chip. Static buttons need only the panel address; without one only the requested-review line.
+ * The review analyzer's `introFor`: the first message's buttons (Edit REVIEW.md, Repository
+ * settings, the signed No auto-review for this MR while automatic review is on) and, collapsed, My
+ * review preferences and Auto-approve rules; the amber "no review rules" card with Write REVIEW.md
+ * drawn inside, the violet MCP card and the "Where the time goes" bar (drawn from the stored
+ * review, so only a signed token travels in their URLs); the live status image (of the reviewed
+ * head in the summary), the step panel and Cancel review button of the progress note, the time
+ * badge, reading hint chips, counter cards, severity chips (linked to live progress), the image
+ * finding cards and the image check settings button (its hint in the review language) and, when
+ * automatic review is off, the requested-review chip linked to the off note. Static buttons need
+ * only the panel address; without one only the requested-review line.
  */
 export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps['introFor']> {
   return async ({ repo, mergeRequest, request, messages }) => {
@@ -94,6 +97,16 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
     const forge = deps.config.forges[repo.forge]?.create()
     const rulesPage = rulesPageUrl(publicUrl, repo)
     const settingsPage = repoTabUrl(publicUrl, repo, 'automatic-review')
+    const live = liveProgressUrl(publicUrl, repo, mergeRequest.id)
+    const gate = off ? await deps.store.reviewGates.get(repo, mergeRequest.id) : undefined
+    const offNote =
+      gate?.noteId && mergeRequest.webUrl ? `${mergeRequest.webUrl}#note_${gate.noteId}` : undefined
+    const buttons = introButtonsFor({
+      publicUrl,
+      repo,
+      mergeRequest: mergeRequest.id,
+      ...(mode.mode === 'automatic' && secret && { noAutoReview: { secret, now: deps.now() } }),
+    })
     const card = (head: string) => ({
       repo,
       mergeRequest: mergeRequest.id,
@@ -116,19 +129,12 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
             forge.fileEditUrl?.(repo.path, path, mergeRequest.targetBranch),
         }),
       },
-      buttons: introButtonsFor({
-        publicUrl,
-        repo,
-        mergeRequest: mergeRequest.id,
-        ...(mode.mode === 'automatic' && secret && { noAutoReview: { secret, now: deps.now() } }),
-      }),
-      noRules: [
-        staticButton(publicUrl, 'write-review', rulesPage),
-        staticButton(publicUrl, 'how-to-review', howToWriteUrl(publicUrl, repo)),
-      ],
-      rulesPageUrl: rulesPage,
+      buttons: buttons.buttons,
+      moreButtons: buttons.more,
+      noRules: [staticButton(publicUrl, 'write-review', rulesPage)],
       ...(secret && {
         noRulesCard: (head: string) => cardUrl(publicUrl, secret, 'no-rules', card(head)),
+        timeSplit: (head: string) => cardUrl(publicUrl, secret, 'split', card(head)),
       }),
       ...(promo && {
         mcpPromo: {
@@ -142,13 +148,21 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
       }),
       ...(context && {
         liveStatus: reviewBadgeUrl(publicUrl, context.secret, repo, mergeRequest.id),
-        liveProgress: liveProgressUrl(publicUrl, repo, mergeRequest.id),
+        liveStatusFor: (head: string) =>
+          reviewBadgeUrl(publicUrl, context.secret, repo, mergeRequest.id, head),
+        liveProgress: live,
         cancel: cancelButton(context),
       }),
       stepsBadge: (steps, minutesLeft) =>
-        stepsBadgeUrl(publicUrl, steps, { ...(minutesLeft !== undefined && { minutesLeft }) }),
+        stepsBadgeUrl(publicUrl, steps, {
+          locale: messages.locale,
+          ...(minutesLeft !== undefined && { minutesLeft }),
+        }),
       timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate),
+      hintChip: (hint) => chipUrl(publicUrl, hint, messages),
       countersBadge: (counts) => countersBadgeUrl(publicUrl, counts),
+      severityChip: (group) => severityChip(publicUrl, group, live, messages),
+      imageStats: (stats) => imageStatsUrl(publicUrl, messages.locale, stats),
       imageSettings: staticButton(
         publicUrl,
         'image-settings',
@@ -158,7 +172,7 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
       ...(off && {
         requested: {
           ...(bot && { bot }),
-          chip: staticButton(publicUrl, 'auto-review-off-here', settingsPage),
+          chip: stateChip(publicUrl, 'auto-review-off-here', offNote ?? settingsPage, messages),
         },
       }),
     }

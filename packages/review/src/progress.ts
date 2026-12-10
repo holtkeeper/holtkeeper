@@ -1,6 +1,6 @@
 import type { GitForge } from '@holtkeeper/forge'
 
-import { buttonMarkdown } from './buttons.ts'
+import { hintedButton } from './buttons.ts'
 import { MARKER_PREFIX } from './dedupe.ts'
 import type { ReviewIntro } from './format.ts'
 import { liveSteps, stepRow, stepsAlt } from './live.ts'
@@ -47,9 +47,10 @@ export function liveBadgeMarkdown(
 
 /**
  * The progress note's text for `stage`, `elapsed` minutes after it started: the bold line, then
- * the linked live status image, the step panel image (Prepare, Review, Cross-check, Verify, Post
- * with the time left, its alt text the step row) and the Cancel review button when `decor` has
- * them; without the step panel the step row (`stepRow` of `liveSteps`) with the time left as text.
+ * the linked live status image, the step panel image linked to live progress (Prepare, Review,
+ * Cross-check, Verify, Post with the time left in the running step, its alt text the step row in
+ * the review language) and the Cancel review button with its hint under it when `decor` has them;
+ * without the step panel the step row (`stepRow` of `liveSteps`) with the time left as text.
  */
 export function progressText(
   stage: ReviewStage,
@@ -62,16 +63,19 @@ export function progressText(
   const split = 'parts' in stage && stage.parts > 1
   const steps = liveSteps(stage, { verify, split })
   const minutes = minutesLeft(stage, elapsed, verify)
-  const left = t('progress.left', { time: formatDuration(minutes, messages) })
+  const left = t('progress.left', {
+    time: formatDuration(Math.max(1, Math.round(minutes)), messages),
+  })
   const row = `${stepRow(steps)} · ${left}`
-  const panel = decor?.stepsBadge
-    ? `![${stepsAlt(steps, { left: `~${Math.max(1, Math.round(minutes))} min left` })}](${decor.stepsBadge(steps, minutes)})`
-    : row
+  const image = decor?.stepsBadge
+    ? `![${stepsAlt(steps, { left, messages })}](${decor.stepsBadge(steps, minutes)})`
+    : ''
+  const panel = image ? (decor?.liveProgress ? `[${image}](${decor.liveProgress})` : image) : row
   return [
     t('progress.running'),
     liveBadgeMarkdown(decor, messages, 'review running'),
     panel,
-    decor?.cancel ? buttonMarkdown(decor.cancel) : '',
+    decor?.cancel ? hintedButton(decor.cancel) : '',
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -134,7 +138,7 @@ export async function startProgress(options: {
           [
             messages.t('progress.running'),
             liveBadgeMarkdown(options.intro, messages, 'starting'),
-            options.intro?.cancel ? buttonMarkdown(options.intro.cancel) : '',
+            options.intro?.cancel ? hintedButton(options.intro.cancel) : '',
           ]
             .filter(Boolean)
             .join('\n\n'),

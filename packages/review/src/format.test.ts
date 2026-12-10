@@ -176,7 +176,11 @@ test('summaryNote counts flagged images as findings unless this review did not p
   }
   const note = summaryNote(data)
   expect(note).toStartWith('### Review of `aaaaaaa`: 2 findings, 1 suggestion')
-  expect(note).toContain('**Must fix** 1 · **Should fix** 1 · **Images checked** 3')
+  expect(note).toContain(
+    '**Must fix** 1 · **Should fix** 1 · **Suggestions** 1 · **Images checked** 3',
+  )
+  expect(note).toContain('<summary>2 findings, 1 suggestion in 3 files</summary>')
+  expect(note).toContain('- **Should fix** · big · image')
   expect(summaryNote(data, undefined, { imageFindings: false })).toStartWith(
     '### Review of `aaaaaaa`: 1 finding\n',
   )
@@ -451,7 +455,7 @@ test('rulesNotice lists the page sources in order and leaves out blocks and unto
   expect(notice.split('\n')).toEqual([
     '<details><summary>Rules used: REVIEW.md, docs/style.md + 3 more</summary>',
     '',
-    '- [`REVIEW.md`](https://hk.example/r) · virtual, edited in Holtkeeper · 2 rules',
+    '- `REVIEW.md` · virtual, edited in Holtkeeper · 2 rules',
     '- `docs/style.md` · included · 3 rules',
     '- `shapes/widget-core › REVIEW.md` · from another repository',
     '- `shapes/gone › REVIEW.md` · from another repository · skipped: cycle',
@@ -616,7 +620,7 @@ test('introBlock and requestedFooter render only what the intro carries', () => 
     'abc1234',
   )
   expect(card).toMatch(
-    /^\[!\[Your coding agent can ask Holtkeeper too\. [^\]]+ Set up MCP in 2 minutes\]\(https:\/\/p\/card\/abc1234-false\.svg\)\]\(https:\/\/panel\.test\/agents\)$/,
+    /^\[!\[Your coding agent can ask Holtkeeper too\. Set up MCP in 2 minutes\]\(https:\/\/p\/card\/abc1234-false\.svg\)\]\(https:\/\/panel\.test\/agents\)$/,
   )
   const tools = ['package_api', 'find_packages']
   const counted = introBlock(
@@ -634,16 +638,16 @@ test('introBlock and requestedFooter render only what the intro carries', () => 
     'code.search': 9,
   })
   expect(few).not.toContain('asked Holtkeeper')
-  expect(requestedFooter({})).toBe('')
-  expect(requestedFooter({ requested: { bot: 'shape-bot' } })).toContain('mention @shape-bot again')
+  expect(requestedFooter({})).toBeUndefined()
+  expect(requestedFooter({ requested: { bot: 'shape-bot' } })?.line).toContain(
+    'mention `@shape-bot` again',
+  )
   expect(
     requestedFooter({
       requested: {
         bot: 'shape-bot',
         chip: { label: 'Auto-review off here', href: 'https://p/s', image: 'https://p/chip.svg' },
       },
-    }),
-  ).toBe(
-    '[![Automatic review is off here: mention @shape-bot again to review new commits.](https://p/chip.svg)](https://p/s)',
-  )
+    })?.chip,
+  ).toBe('[![Auto-review off here](https://p/chip.svg)](https://p/s)')
 })

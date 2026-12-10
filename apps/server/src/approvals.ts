@@ -123,3 +123,32 @@ export async function setBannerHidden(
   if (hidden) await deps.store.kv?.set(bannerKey(repo), true, BANNER_TTL_SECONDS)
   else await deps.store.kv?.delete(bannerKey(repo))
 }
+
+const bannerNotesKey = (repo: RepoRef) => `approvals:banner-notes:${repoKey(repo)}`
+const MAX_BANNER_NOTES = 50
+
+/** Merge requests of `repo` that got the "Set up auto-approve" banner, newest first. */
+export async function bannerMergeRequests(
+  deps: { store: Partial<Pick<Store, 'kv'>> },
+  repo: RepoRef,
+): Promise<number[]> {
+  const stored = await deps.store.kv?.get(bannerNotesKey(repo))
+  return Array.isArray(stored)
+    ? stored.filter((each): each is number => Number.isInteger(each) && each > 0)
+    : []
+}
+
+/** Remembers that merge request `mergeRequest` of `repo` got the banner, so it can be edited later. */
+export async function rememberBannerMergeRequest(
+  deps: { store: Partial<Pick<Store, 'kv'>> },
+  repo: RepoRef,
+  mergeRequest: number,
+): Promise<void> {
+  const known = await bannerMergeRequests(deps, repo)
+  if (known[0] === mergeRequest) return
+  const next = [mergeRequest, ...known.filter((each) => each !== mergeRequest)].slice(
+    0,
+    MAX_BANNER_NOTES,
+  )
+  await deps.store.kv?.set(bannerNotesKey(repo), next, BANNER_TTL_SECONDS)
+}

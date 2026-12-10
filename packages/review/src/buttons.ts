@@ -1,8 +1,12 @@
-/** A linked button of a bot note: label, image (absent: a bold plain link) and target. */
+/**
+ * A linked button of a bot note: label, image (absent: a bold plain link) and target, and the
+ * hint that explains it, which `hintedButton` puts under the button as plain text.
+ */
 export interface NoteButton {
   label: string
   href: string
   image?: string
+  hint?: string
 }
 
 /**
@@ -33,3 +37,11 @@ export function buttonRow(
     .filter(Boolean)
     .join('<br>\n')
 }
+
+/**
+ * One button with its hint on its own line right under it, as small plain text outside the
+ * button's link: GitLab cannot center text next to an inline image, and only the button itself
+ * should start its action. Without a hint, just the button.
+ */
+export const hintedButton = (button: NoteButton) =>
+  buttonRow([button], button.hint ? [`<sub>${button.hint}</sub>`] : [])

@@ -16,7 +16,7 @@ import type { AnalysisStore } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { runTracked } from './agent.ts'
-import { buttonMarkdown } from './buttons.ts'
+import { hintedButton } from './buttons.ts'
 import { isOurNote, markerOf } from './dedupe.ts'
 import { collapsed } from './format.ts'
 import { isDismissedFinding, isFixedFinding } from './format.ts'
@@ -317,11 +317,18 @@ export async function releaseTexts(options: {
 export interface ReleaseImages {
   /** The summary badge. */
   badge(input: { version: string; mergeRequests: number; tasks: number; reviewed: number }): string
-  /** The Create tag button for `tag` on `branch`, its hint drawn in the image. */
-  tagButton(tag: string, branch: string): string
+  /** The Create tag button for `tag`. */
+  tagButton(tag: string): string
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+/** `text` in a code block of `language` whose fence is longer than any backtick run inside. */
+const fence = (text: string, language: string) => {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length))
+  const ticks = '`'.repeat(longest + 1)
+  return `${ticks}${language}\n${text}\n${ticks}`
+}
 
 const daysSince = (at: string | undefined, now: Date) =>
   at ? Math.max(0, Math.floor((now.getTime() - Date.parse(at)) / 86_400_000)) : undefined
@@ -344,12 +351,14 @@ export const taskCount = (overview: ReleaseOverview) =>
   new Set(overview.mergeRequests.flatMap((item) => item.tickets)).size
 
 /**
- * The release overview note, short: summary badge (or its text) with the branches, last tag and
- * pipeline on the same line, why the version with the Create tag button under it (its hint, naming
- * the target branch, drawn in the image), what changes for users and what to check before merging.
- * Collapsed: the tasks and merge requests by group (task links when the tracker gave them, the
- * merge request and its size), the changes outside code (dependencies, env variables, migrations
- * with the tables they add, public API changes) and the draft notes. Every fixed text comes from
+ * The release overview note, short: summary badge (or its text, linked to the merge request's
+ * commits when `mergeRequestUrl` is given) with the branches, last tag and pipeline on the line
+ * under it, why the version with the Create tag button under it (its hint, naming the target
+ * branch, on the line under the button), what changes for users and what to check before merging
+ * (collapsed to "all checks pass" when nothing needs attention). Collapsed: the tasks and merge
+ * requests by group (task links when the tracker gave them, the merge request and its size), the
+ * changes outside code (dependencies, env variables, migrations with the tables they add, package
+ * API changes) and the draft notes as a markdown code block to copy. Every fixed text comes from
  * `messages`. Starts with `RELEASE_MARKER`.
  */
 export function releaseOverviewNote(input: {
@@ -357,6 +366,7 @@ export function releaseOverviewNote(input: {
   texts?: ReleaseTexts
   messages: ReviewMessages
   images?: ReleaseImages
+  mergeRequestUrl?: string
   now: Date
 }): string {
   const { overview, messages, images } = input
@@ -390,12 +400,13 @@ export function releaseOverviewNote(input: {
   const tagHint = t('release.createTagHint', { branch: overview.target })
   const tag = overview.tagUrl
     ? {
-        label: `${tagLabel}: ${tagHint}`,
+        label: tagLabel,
         href: overview.tagUrl,
-        ...(images && { image: images.tagButton(overview.tag, overview.target) }),
+        hint: tagHint,
+        ...(images && { image: images.tagButton(overview.tag) }),
       }
     : undefined
-  const bumpRow = tag ? `${why}<br>\n${buttonMarkdown(tag)}` : why
+  const bumpRow = tag ? `${why}\n\n${hintedButton(tag)}` : why
   const groups = (['features', 'fixes', 'internal'] as const).flatMap((group) => {
     const items = overview.mergeRequests.filter((item) => item.group === group)
     if (!items.length) return []
@@ -478,18 +489,28 @@ export function releaseOverviewNote(input: {
         : t('release.setEnvBare', { name: `\`${env.name}\`` }),
     ),
   ]
+  const attention =
+    missing.length > 0 ||
+    (overview.criticalVulnerabilities ?? 1) > 0 ||
+    overview.blockedPaths.length > 0 ||
+    overview.outside.envVars.length > 0
+  const beforeList = before.map((line) => `- ${line}`).join('\n')
   const notes = input.texts?.notes ?? fallbackNotes(overview, messages)
+  const badge = images
+    ? `![${summary}](${images.badge({ version: overview.version, mergeRequests: total, tasks, reviewed })})`
+    : `**${summary}**`
+  const commits =
+    input.mergeRequestUrl && /^https?:\/\//.test(input.mergeRequestUrl)
+      ? `${input.mergeRequestUrl.replace(/\/+$/, '')}/commits`
+      : undefined
   return [
     RELEASE_MARKER,
-    `${
-      images
-        ? `![${summary}](${images.badge({ version: overview.version, mergeRequests: total, tasks, reviewed })})`
-        : `**${summary}**`
-    } &nbsp; ${meta}`,
+    `${images && commits ? `[${badge}](${commits})` : badge}<br>\n<sub>${meta}</sub>`,
     bumpRow,
     input.texts ? `#### ${t('release.forUsers')}\n\n${input.texts.users}` : '',
-    `#### ${t('release.beforeMerge')}`,
-    before.map((line) => `- ${line}`).join('\n'),
+    attention
+      ? `#### ${t('release.beforeMerge')}\n\n${beforeList}`
+      : collapsed(t('release.beforeMergeClear'), beforeList),
     groups.length
       ? collapsed(
           `${t('release.tasks')}: ${t('release.tasksSummary', {
@@ -515,7 +536,7 @@ export function releaseOverviewNote(input: {
         )
       : `<sub>${t('release.nothingOutside')}</sub>`,
     notes
-      ? `<details><summary>${t('release.draftNotes')}</summary>\n\n_${t('release.draftNotesHint')}_\n\n${notes}\n\n</details>`
+      ? `<details><summary>${t('release.draftNotes')}</summary>\n\n<sub>${t('release.draftNotesHint')}</sub>\n\n${fence(notes, 'markdown')}\n\n</details>`
       : '',
   ]
     .filter(Boolean)

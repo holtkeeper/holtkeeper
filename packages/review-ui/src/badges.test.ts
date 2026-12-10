@@ -13,9 +13,11 @@ import {
   formatElapsed,
   formatMinutes,
   cardBadge,
+  chipBadge,
   countersBadge,
   hintButtonBadge,
   releaseBadge,
+  splitBadge,
   statusBadge,
   stepsBadge,
   timeBadge,
@@ -413,9 +415,12 @@ describe('stepsBadge', () => {
     })
     expectAccessible(
       svg,
-      'Review steps: Prepare done, Review running (2 of 5 parts), Cross-check to do, Verify to do, Post to do, ~5 min left',
+      'Review steps: Prepare done, Review running (2 of 5 parts, ~5 min left), Cross-check to do, Verify to do, Post to do',
     )
     expect(widthOf(svg)).toBe(PANEL_WIDTH)
+    expect(svg.match(/<rect class="s-/g)).toHaveLength(5)
+    expect(svg).toContain('>~5 min left</text>')
+    expect(svg).toContain('<circle class="g-running"')
     const widths = [
       ...svg.matchAll(/class="s-(?:done|running|pending)" x="[\d.]+" y=".5" width="([\d.]+)"/g),
     ].map((m) => m[1])
@@ -434,8 +439,56 @@ describe('stepsBadge', () => {
       ],
     })
     expect(svg).toContain('class="l-skipped"')
-    expect(svg).toContain('✕ Verify')
+    expect(svg).toContain('class="g-failed"')
+    expect(svg).toContain('<rect class="g-canceled"')
+    expect(svg).toContain('.s-canceled{fill:#fbf1e4')
     expect(Number(/ height="(\d+)"/.exec(svg)?.[1])).toBe(32)
+    const label = /<text class="t-done" x="[\d.]+" y="([\d.]+)"/.exec(svg)?.[1]
+    expect(Number(label)).toBe(32 / 2 + 4.5)
+  })
+
+  test('speaks the words and title it is given', () => {
+    const svg = stepsBadge({
+      steps: [{ label: 'Préparer', state: 'canceled' }],
+      words: {
+        done: 'fait',
+        running: 'en cours',
+        pending: 'à faire',
+        failed: 'échoué',
+        canceled: 'annulé',
+        skipped: 'sauté',
+      },
+      title: 'Étapes',
+    })
+    expectAccessible(svg, 'Étapes: Préparer annulé')
+  })
+})
+
+describe('chipBadge', () => {
+  test('is a pill with a dot, unlike a button, and dashed when off', () => {
+    const svg = chipBadge({ label: 'Gadget mode off', tone: 'off' })
+    expectAccessible(svg, 'Gadget mode off')
+    expect(Number(/ height="(\d+)"/.exec(svg)?.[1])).toBe(22)
+    expect(svg).toContain('stroke-dasharray')
+    expect(svg).toContain('<circle')
+    const on = chipBadge({ label: 'Gadget mode on', tone: 'green' })
+    expect(on).not.toContain('stroke-dasharray')
+    expect(on).toMatchSnapshot()
+  })
+})
+
+describe('splitBadge', () => {
+  test('draws one bar segment and one legend entry per row', () => {
+    const svg = splitBadge({
+      rows: [
+        { name: 'Widgets', minutes: 6, detail: '6 min · 3 files' },
+        { name: 'Shapes', minutes: 3, detail: '3 min · 2 files' },
+        { name: 'Tests', minutes: 1, detail: '1 min · 1 file' },
+      ],
+    })
+    expectAccessible(svg, 'Widgets 6 min · 3 files, Shapes 3 min · 2 files, Tests 1 min · 1 file')
+    expect(widthOf(svg)).toBe(PANEL_WIDTH)
+    expect(svg).toContain('>Widgets<')
   })
 })
 
