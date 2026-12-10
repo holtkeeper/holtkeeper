@@ -151,24 +151,24 @@ function Kpis({ data }: { data: HomeView }) {
     )
   }
   if (kpis.spend && spend) {
-    const tone = budgetTone(spend)
+    const delta = kpiDelta(kpis.spend, 'percent', 'down')
     tiles.push(
       <KpiTile
         key="spend"
         label="AI spend"
-        value={spend.spentUsd}
+        value={kpis.spend.value}
         format={formatUsd}
-        unit={`of ${formatUsd(spend.weeklyUsd)}`}
+        unit="in 7 days"
         tone="code"
         points={sparkPoints(kpis.spend.series)}
         pointFormat={formatUsd}
         footer={
           <>
-            <span className={budgetText[tone]}>
+            <DeltaLine delta={delta} rest="vs last week" /> ·{' '}
+            <span className={budgetText[budgetTone(spend)]}>
               {spend.weeklyUsd > 0 ? percent(spend.spentUsd / spend.weeklyUsd) : '—'}
             </span>{' '}
-            of the weekly cap,{' '}
-            {tone === 'success' ? 'on track' : `on pace for ${formatUsd(spend.forecastUsd)}`}
+            of the weekly cap
           </>
         }
       />,

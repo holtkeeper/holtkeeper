@@ -273,8 +273,8 @@ export async function rulesStatuses(
 }
 
 /**
- * The repositories (`forge:path`) among `repos` without any review rules: no saved rules page (or
- * an empty one), no includes, and an index that saw no REVIEW.md or other rules files. A
+ * The repositories (`forge:path`) among `repos` without any review rules: no stored rules page or
+ * virtual REVIEW.md with text, no includes, and an index that saw no REVIEW.md or other rules files. A
  * repository never indexed is left out, since its files are unknown.
  */
 export async function reposWithoutRules(
@@ -290,7 +290,7 @@ export async function reposWithoutRules(
         readRulesIndex(store.kv, key),
       ])
       const empty =
-        (file?.kind !== 'page' || !file.text.trim()) &&
+        !file?.text.trim() &&
         !links.length &&
         indexed !== undefined &&
         !indexed.reviewMd &&

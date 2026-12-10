@@ -8,25 +8,30 @@ export interface Segment {
 
 /**
  * Segmented progress: one bar per segment, sized by `value`. With `total` above the sum, the
- * remainder shows as an empty track. The accessible name lists every non-empty segment.
+ * remainder shows as an empty track; past it, the segments share the bar in proportion. The
+ * accessible name lists every non-empty segment with its value through `format`.
  */
 export function SegmentBar({
   segments,
   total,
+  format = String,
   className = '',
 }: {
   segments: readonly Segment[]
   total?: number
+  format?: (value: number) => string
   className?: string
 }) {
   const filled = segments.filter((s) => s.value > 0)
   const sum = filled.reduce((acc, s) => acc + s.value, 0)
   const rest = total !== undefined && total > sum ? total - sum : 0
-  const label = filled.length ? filled.map((s) => `${s.value} ${s.label}`).join(', ') : 'Empty'
+  const label = filled.length
+    ? filled.map((s) => `${format(s.value)} ${s.label}`).join(', ')
+    : 'Empty'
   return (
     <div
       role="img"
-      aria-label={total === undefined ? label : `${label} of ${total}`}
+      aria-label={total === undefined ? label : `${label} of ${format(total)}`}
       className={`flex h-1.5 w-full gap-0.5 ${className}`}
     >
       {filled.map((segment, index) => (

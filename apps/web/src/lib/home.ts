@@ -169,21 +169,20 @@ export function repoHealth(repos: readonly RepoSummary[]): RankedRepo[] {
     )
 }
 
-/** One feature on the spend meter, colored on a monochrome scale. */
+/** One feature on the spend meter with the status tone it is drawn in. */
 export interface SpendSegment {
   label: string
   costUsd: number
   runs: number
-  color: string
+  tone: StatusTone
 }
 
-const spendShades = [88, 64, 44, 28] as const
-
-const shade = (percent: number) => `color-mix(in oklab, var(--fg) ${percent}%, var(--raise))`
+const spendTones = ['code', 'info', 'accent', 'success'] as const satisfies readonly StatusTone[]
 
 /**
  * The spend meter: spend summed per product feature (`featureOf`), the `top` largest (at most
- * four) darkest first, then the rest and spend no feature claims as one lightest Other segment.
+ * four) first in the code, info, accent and success tones, then the rest and spend no feature
+ * claims as one Other segment in the default tone.
  */
 export function spendSegments(spend: Pick<HomeSpend, 'byFeature'>, top = 4): SpendSegment[] {
   const sums = new Map<AiFeature, { costUsd: number; runs: number }>()
@@ -197,12 +196,12 @@ export function spendSegments(spend: Pick<HomeSpend, 'byFeature'>, top = 4): Spe
   const ranked = [...sums]
     .filter(([feature]) => feature !== 'other')
     .toSorted(([, a], [, b]) => b.costUsd - a.costUsd || b.runs - a.runs)
-  const count = Math.min(top, spendShades.length)
+  const count = Math.min(top, spendTones.length)
   const head = ranked.slice(0, count).map(([feature, sum], index) => ({
     label: featureLabel[feature],
     costUsd: sum.costUsd,
     runs: sum.runs,
-    color: shade(spendShades[index]!),
+    tone: spendTones[index]!,
   }))
   const rest = [
     ...ranked.slice(count).map(([, sum]) => sum),
@@ -216,19 +215,10 @@ export function spendSegments(spend: Pick<HomeSpend, 'byFeature'>, top = 4): Spe
       label: featureLabel.other,
       costUsd: restCost,
       runs: rest.reduce((sum, entry) => sum + entry.runs, 0),
-      color: shade(14),
+      tone: 'default' as const,
     },
   ]
 }
-
-/** The Other vulnerabilities bar: open high, medium and low findings. */
-export const otherVulnSegments = (
-  severities: NonNullable<HomeView['vulnerabilities']>['other']['severities'],
-) => [
-  { value: severities.high, tone: 'danger' as const, label: 'high' },
-  { value: severities.medium, tone: 'warning' as const, label: 'medium' },
-  { value: severities.low, tone: 'info' as const, label: 'low' },
-]
 
 /** "+2 high since the audits before", "-1 high …", or "No change …"; `undefined` without a delta. */
 export function deltaHighText(delta: number | undefined): string | undefined {

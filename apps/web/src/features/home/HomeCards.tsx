@@ -25,7 +25,7 @@ import {
   weekdayInitial,
 } from '../../lib/home.ts'
 import { parseRepoKey } from '../../lib/repo.ts'
-import { Donut, Legend, LinkButton, Tag } from '../../ui/index.ts'
+import { Donut, Legend, LinkButton, SegmentBar, Table, Tag, Td, Th, Tr } from '../../ui/index.ts'
 import { Sparkline } from '../../ui/Sparkline.tsx'
 import { RepoAvatar } from '../repos/RepoAvatar.tsx'
 import { HrefLink, RepoName, Section, percent, repoPath } from './parts.tsx'
@@ -275,19 +275,18 @@ export function VulnerabilitiesCard({ data }: { data: Vulnerabilities }) {
       <div className="flex flex-col gap-3 px-3.5 py-3">
         <div className="flex items-center gap-5">
           <Donut slices={slices} label="Open vulnerabilities by severity" caption="open" />
-          <ul className="flex min-w-0 flex-1 flex-col gap-1.5 text-[12.5px]">
-            {slices.map((slice) => (
-              <li key={slice.label} className="flex items-center gap-2">
-                <span
-                  aria-hidden
-                  className="size-2 shrink-0 rounded-[2px]"
-                  style={{ background: slice.color }}
-                />
-                <span className="text-muted">{slice.label}</span>
-                <span className="mono ms-auto tabular">{slice.value}</span>
-              </li>
-            ))}
-          </ul>
+          <Legend
+            label="Open vulnerabilities by severity"
+            className="min-w-0 flex-1"
+            items={slices.map((slice) => ({
+              color: slice.color,
+              label: (
+                <>
+                  {slice.label} <span className="mono text-foreground">{slice.value}</span>
+                </>
+              ),
+            }))}
+          />
         </div>
         {data.critical.top.length ? (
           <ul className="flex flex-col">
@@ -326,21 +325,9 @@ export function VulnerabilitiesCard({ data }: { data: Vulnerabilities }) {
   )
 }
 
-const spendColors = [
-  'var(--code)',
-  'var(--info)',
-  'var(--brand)',
-  'var(--ok)',
-  'var(--dim)',
-] as const
-
 /** This week's AI spend by feature against the weekly cap. */
 export function SpendCard({ spend }: { spend: HomeSpend }) {
-  const segments = spendSegments(spend).map((segment, index) =>
-    Object.assign(segment, { color: spendColors[Math.min(index, spendColors.length - 1)]! }),
-  )
-  const share = (cost: number) =>
-    spend.weeklyUsd > 0 ? Math.min(100, (cost / spend.weeklyUsd) * 100) : 0
+  const segments = spendSegments(spend)
   return (
     <Section
       title="AI spend this week"
@@ -357,23 +344,19 @@ export function SpendCard({ spend }: { spend: HomeSpend }) {
       }
     >
       <div className="flex flex-col gap-2.5 px-3.5 py-3">
-        <div
-          role="img"
-          aria-label={`Spent ${formatUsd(spend.spentUsd)} of ${formatUsd(spend.weeklyUsd)}: ${segments.map((segment) => `${segment.label} ${formatUsd(segment.costUsd)}`).join(', ')}`}
-          className="flex h-2 gap-px overflow-hidden rounded-[4px] bg-raise shadow-[inset_0_0_0_1px_var(--line)]"
-        >
-          {segments.map((segment) => (
-            <span
-              key={segment.label}
-              className="block h-full"
-              style={{ width: `${share(segment.costUsd)}%`, background: segment.color }}
-            />
-          ))}
-        </div>
+        <SegmentBar
+          segments={segments.map((segment) => ({
+            value: segment.costUsd,
+            tone: segment.tone,
+            label: segment.label,
+          }))}
+          total={spend.weeklyUsd}
+          format={formatUsd}
+        />
         <Legend
           label="Spend by feature"
           items={segments.map((segment) => ({
-            color: segment.color,
+            tone: segment.tone,
             label: (
               <>
                 {segment.label}{' '}
@@ -402,50 +385,43 @@ export function ReposCard({ rows, total }: { rows: HomeRepoRow[]; total: number 
         </LinkButton>
       }
     >
-      <div className="overflow-x-auto">
-        <div
-          role="table"
-          aria-label="Your repositories"
-          className="flex min-w-[40rem] flex-col px-3.5 pb-1"
-        >
-          <div
-            role="row"
-            className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_4.5rem_5rem_8rem] gap-3 py-2 text-[11px] font-medium tracking-wide text-dim uppercase"
-          >
-            <span role="columnheader">Repository</span>
-            <span role="columnheader">Reviews</span>
-            <span role="columnheader">Critical</span>
-            <span role="columnheader">Findings</span>
-            <span role="columnheader">Reviews · 4 weeks</span>
-          </div>
+      <Table label="Your repositories">
+        <thead>
+          <tr>
+            <Th>Repository</Th>
+            <Th>Reviews</Th>
+            <Th align="right">Critical</Th>
+            <Th align="right">Findings</Th>
+            <Th>Reviews · 4 weeks</Th>
+          </tr>
+        </thead>
+        <tbody>
           {rows.map((row) => {
             const mode = reviewModeTag(row.review)
             const ref = parseRepoKey(row.repo)
             return (
-              <div
-                role="row"
-                key={row.repo}
-                className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_4.5rem_5rem_8rem] items-center gap-3 border-t border-line py-2 text-[12.5px]"
-              >
-                <span role="cell" className="flex min-w-0 items-center gap-2">
-                  {ref ? <RepoAvatar repo={ref} size="sm" /> : null}
-                  <RepoName repo={row.repo} />
-                </span>
-                <span role="cell" className="min-w-0">
+              <Tr key={row.repo}>
+                <Td>
+                  <span className="flex min-w-0 items-center gap-2">
+                    {ref ? <RepoAvatar repo={ref} size="sm" /> : null}
+                    <RepoName repo={row.repo} />
+                  </span>
+                </Td>
+                <Td>
                   <Tag tone={mode.tone} dot>
                     {mode.label}
                   </Tag>
-                </span>
-                <span
-                  role="cell"
+                </Td>
+                <Td
+                  align="right"
                   className={`mono tabular ${row.critical ? 'font-semibold text-danger' : 'text-dim'}`}
                 >
                   {row.critical === undefined || row.critical === 0 ? '—' : row.critical}
-                </span>
-                <span role="cell" className="mono tabular text-muted">
+                </Td>
+                <Td align="right" className="mono tabular text-muted">
                   {row.findings === undefined ? '—' : row.findings}
-                </span>
-                <span role="cell">
+                </Td>
+                <Td className="w-32">
                   {row.weeks ? (
                     <Sparkline
                       points={row.weeks.map((value, index) => ({
@@ -460,12 +436,12 @@ export function ReposCard({ rows, total }: { rows: HomeRepoRow[]; total: number 
                   ) : (
                     <span className="text-dim">—</span>
                   )}
-                </span>
-              </div>
+                </Td>
+              </Tr>
             )
           })}
-        </div>
-      </div>
+        </tbody>
+      </Table>
     </Section>
   )
 }

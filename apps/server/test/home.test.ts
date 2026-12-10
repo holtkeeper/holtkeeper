@@ -792,6 +792,16 @@ describe('GET /api/home', () => {
       repos: [{ repo: 'work:shapes/circle' }],
     })
     expect((await read(asShapes)).actions.map((each) => each.kind)).not.toContain('rules-missing')
+    await store.reviewRules.putFile({
+      repo: 'work:shapes/circle',
+      text: '- Name widgets after their shape.',
+      useVirtual: false,
+      at: hoursAgo(1),
+      by: 'u1',
+    })
+    expect((await read({}, app(noAuth()))).actions.map((each) => each.kind)).not.toContain(
+      'rules-missing',
+    )
   })
 
   test('answers stay cached per principal for half a minute', async () => {

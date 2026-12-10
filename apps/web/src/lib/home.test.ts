@@ -12,7 +12,6 @@ import {
   kpiDelta,
   mergeRequestTag,
   minutesText,
-  otherVulnSegments,
   releaseChanges,
   repoHealth,
   reviewModeTag,
@@ -93,8 +92,7 @@ describe('repoHealth', () => {
 })
 
 describe('vulnerability cards', () => {
-  test('the other bar runs high to low and the delta reads in words', () => {
-    expect(otherVulnSegments({ high: 2, medium: 1, low: 0 }).map((s) => s.value)).toEqual([2, 1, 0])
+  test('the change in high findings reads in words', () => {
     expect(deltaHighText(undefined)).toBeUndefined()
     expect(deltaHighText(0)).toBe('No change in high findings since the audits before')
     expect(deltaHighText(2)).toBe('+2 high since the audits before')
@@ -103,7 +101,7 @@ describe('vulnerability cards', () => {
 })
 
 describe('spendSegments', () => {
-  test('sums task kinds per feature, the largest darkest first, then the rest as Other', () => {
+  test('sums task kinds per feature, the largest first in their tones, then the rest as Other', () => {
     const segments = spendSegments(
       {
         byFeature: [
@@ -122,11 +120,7 @@ describe('spendSegments', () => {
       { label: 'Reviews', costUsd: 3, runs: 2 },
       { label: 'Other', costUsd: 1.75, runs: 8 },
     ])
-    expect(segments.map((segment) => segment.color)).toEqual([
-      'color-mix(in oklab, var(--fg) 88%, var(--raise))',
-      'color-mix(in oklab, var(--fg) 64%, var(--raise))',
-      'color-mix(in oklab, var(--fg) 14%, var(--raise))',
-    ])
+    expect(segments.map((segment) => segment.tone)).toEqual(['code', 'info', 'default'])
   })
 })
 
