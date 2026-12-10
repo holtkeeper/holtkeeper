@@ -1,4 +1,4 @@
-import { type Action, scopeCoversRepo } from '@holtkeeper/access'
+import type { Action } from '@holtkeeper/access'
 import { metricsOf } from '@holtkeeper/analyzer'
 import { auditAnalysis } from '@holtkeeper/analyzers'
 import type {
@@ -10,7 +10,6 @@ import type {
   RepoCardSegment,
   RepoHealthCell,
   RepoHealthCells,
-  RepoKnowledgeSummary,
   RepoOverview,
   RepoOverviewCard,
   RepoReleaseSummary,
@@ -50,6 +49,7 @@ import {
   repoHealth,
   securitySummary,
 } from './repo-health.ts'
+import { rulesSummaryOf } from './review-rules.ts'
 import { findingUrgencies } from './security-alert-state.ts'
 import { repoDependencies, stackFleetViews } from './stack.ts'
 
@@ -185,7 +185,7 @@ async function reviewTallies(
     return data ? [{ record, data }] : []
   })
   const signals = parsed.length
-    ? await store.learnings.reactions({
+    ? await store.reviewSignals.reactions({
         repo: repoKey(repo),
         mergeRequests: [...new Set(parsed.map(({ data }) => data.mergeRequest.id))],
       })
@@ -249,20 +249,6 @@ async function workSummary(
         .filter((record) => record.jobId !== undefined)
         .reduce((sum, record) => sum + record.costUsd, 0),
     }),
-  }
-}
-
-/** Panel rules, active and pending learnings whose scope covers the repository. */
-async function knowledgeSummary(store: Store, repo: RepoRef): Promise<RepoKnowledgeSummary> {
-  const [rules, learnings] = await Promise.all([
-    store.rules.list(),
-    store.learnings.list({ status: ['pending', 'active'] }),
-  ])
-  const covering = learnings.filter((learning) => scopeCoversRepo(learning.scope, repo))
-  return {
-    rules: rules.filter((rule) => scopeCoversRepo(rule.scope, repo)).length,
-    learnings: covering.filter((learning) => learning.status === 'active').length,
-    pending: covering.filter((learning) => learning.status === 'pending').length,
   }
 }
 
@@ -595,8 +581,7 @@ const defaultBranchOf = (records: readonly AnalysisRecord[]) => {
 /**
  * What the repository hub's header and Overview show; stored records only, nothing from the forge
  * or a model. `access` says which permissions the caller holds on the repository: cells and cards
- * behind a missing one, the audit (also its record summary) without `audits:read`, `knowledge`
- * without `knowledge:read`, `release` without `releases:read` and AI spend without `ai:read` or `ai:admin` are left out. The caller has
+ * behind a missing one, the audit (also its record summary) without `audits:read`, `release` without `releases:read` and AI spend without `ai:read` or `ai:admin` are left out. The caller has
  * checked `analyses:read`.
  */
 export async function repoOverview(
@@ -625,7 +610,7 @@ export async function repoOverview(
     toolchain,
     reviews30d,
     work,
-    knowledge,
+    rulesSummary,
     access,
     urgencyOf,
   ] = await Promise.all([
@@ -641,7 +626,7 @@ export async function repoOverview(
     repoStack(store.analyses, ref),
     reviewTotals(store, ref, now),
     workSummary(store, ref, now, { spend: may('ai:read') || may('ai:admin') }),
-    may('knowledge:read') ? knowledgeSummary(store, repo) : undefined,
+    rulesSummaryOf(store, repo),
     accessSummary(store, repo, now),
     may('audits:read') ? findingUrgencies(store.kv) : undefined,
   ])
@@ -693,7 +678,7 @@ export async function repoOverview(
     toolchain: toolchain.toolchain,
     reviews30d,
     work,
-    ...(knowledge ? { knowledge } : {}),
+    rulesSummary,
     ...(release ? { release: releaseSummary(release) } : {}),
     access,
   }

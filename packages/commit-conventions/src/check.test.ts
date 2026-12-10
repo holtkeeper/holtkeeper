@@ -15,9 +15,9 @@ const commits: Ruleset<CommitRules> = {
     body: 'none',
   },
   sources: {
-    conventional: 'setting',
-    types: 'commitlint',
-    ticket: 'setting',
+    conventional: 'push-rules',
+    types: 'push-rules',
+    ticket: 'push-rules',
     maxLength: 'history',
     subjectCase: 'history',
     noTrailingPeriod: 'history',
@@ -74,7 +74,7 @@ describe('checkBranchName', () => {
       ticket: { pattern: 'ABC-\\d+', required: true },
       case: 'kebab',
     },
-    sources: { prefixes: 'history', ticket: 'setting', case: 'history' },
+    sources: { prefixes: 'history', ticket: 'push-rules', case: 'history' },
     patterns: [{ source: 'push-rules', pattern: '^(feat|fix)/' }],
     examples: [],
   }
@@ -98,7 +98,7 @@ describe('checkConventions', () => {
   test('checks the texts given, message first, naming the rule each problem breaks', () => {
     const branch: Ruleset<BranchRules> = {
       rules: { prefixes: ['feature'] },
-      sources: { prefixes: 'setting' },
+      sources: { prefixes: 'push-rules' },
       patterns: [],
       examples: [],
     }
@@ -112,7 +112,7 @@ describe('checkConventions', () => {
       {
         message: 'Start with one of `feature/`',
         rule: 'prefixes',
-        source: 'setting',
+        source: 'push-rules',
         severity: 'error',
       },
     ])

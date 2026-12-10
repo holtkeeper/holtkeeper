@@ -1,13 +1,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
-import type { Action } from '@holtkeeper/access'
 import type { Agent, AgentTask, ClaudeQuery, ModelCatalog } from '@holtkeeper/agent'
 import { RESULT_CAPS } from '@holtkeeper/agent-tools'
 import { BudgetDeniedError } from '@holtkeeper/ai-usage'
 import { memoryArtifactStore } from '@holtkeeper/artifacts'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
-import type { RuleInput, Store } from '@holtkeeper/store'
+import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 import { simulateStreamingMiddleware, wrapLanguageModel } from 'ai'
@@ -80,17 +79,6 @@ const query: ClaudeQuery = async function* ({ options }) {
   calls.push(options ?? {})
   yield success(cost)
 }
-
-const rule = (overrides: Partial<RuleInput> = {}): RuleInput => ({
-  id: 'r1',
-  title: 'Use the chess engine facade',
-  body: 'Never import the engine directly.',
-  scope: { repos: ['work:games/*'] },
-  author: 'u1',
-  createdAt: '2026-10-01T00:00:00.000Z',
-  updatedAt: '2026-10-01T00:00:00.000Z',
-  ...overrides,
-})
 
 async function setting(key: string, value: unknown, secret = false) {
   await store.settings.put({
@@ -165,12 +153,8 @@ describe('settingsAgentFor', () => {
     expect(await agentFor()(repo)).toBeUndefined()
   })
 
-  test('Anthropic API with the default toolsets, rules context and recorded usage', async () => {
+  test('Anthropic API with the default toolsets and recorded usage', async () => {
     await anthropic('sk-anthropic')
-    await store.rules.put(rule())
-    await store.rules.put(
-      rule({ id: 'r2', title: 'Other group', scope: { repos: ['work:tools/*'] } }),
-    )
 
     const agent = await agentFor()(repo, { jobId: 'j1', analyzer: 'review' })
     const result = await agent?.run({ dir: '/r', prompt: 'p', taskKind: 'review' })
@@ -185,12 +169,9 @@ describe('settingsAgentFor', () => {
     expect(options?.allowedTools).not.toContain('mcp__holtkeeper__docs_package')
     expect(options?.allowedTools).not.toContain('mcp__holtkeeper__code_read')
     expect(options?.allowedTools).toContain('mcp__holtkeeper__code_imports')
-    expect(options?.allowedTools).toContain('mcp__holtkeeper__search_knowledge')
+    expect(options?.allowedTools).not.toContain('mcp__holtkeeper__search_knowledge')
     expect(options?.allowedTools).toContain('mcp__holtkeeper__package_usage')
     expect(options?.allowedTools).toContain('mcp__holtkeeper__evaluate_dependency')
-    const append = appendOf(options ?? {})
-    expect(append).toContain('### Use the chess engine facade [rule:r1]')
-    expect(append).not.toContain('Other group')
 
     const [record] = await store.aiUsage.list()
     expect(record).toMatchObject({
@@ -473,48 +454,13 @@ describe('settingsAgentFor', () => {
     expect(Object.keys(calls[0]?.mcpServers ?? {})).toEqual(['holtkeeper'])
   })
 
-  test('rules for the task kind come before learned rules; a task with its own context keeps it', async () => {
+  test('a task brings its own context; without one the run starts with none', async () => {
     await anthropic('sk')
-    await store.rules.put(
-      rule({ id: 'all', title: 'Language', body: 'Answer in English.', scope: { all: true } }),
-    )
-    await store.rules.put(
-      rule({ id: 'sql', title: 'SQL', body: 'Flag raw SQL.', agents: ['review'] }),
-    )
-    await store.rules.put(
-      rule({ id: 'api', title: 'APIs', body: 'Keep public APIs.', agents: ['release'] }),
-    )
-    await store.learnings.put({
-      id: 'l1',
-      text: 'Prefer the board helper.',
-      key: 'prefer the board helper',
-      scope: { repos: ['work:games/chess'] },
-      origin: 'reply',
-      status: 'active',
-      sources: [],
-      createdAt: '2026-10-01T00:00:00.000Z',
-      updatedAt: '2026-10-01T00:00:00.000Z',
-      activeAt: '2026-10-01T00:00:00.000Z',
-      lastReinforcedAt: '2026-10-29T00:00:00.000Z',
-      uses: 0,
-      actedOn: 0,
-      votesUp: 0,
-      votesDown: 0,
-    })
     const agent = await agentFor()(repo)
-    await agent?.run({ dir: '/r', prompt: 'p', taskKind: 'review' })
-    const append = appendOf(calls[0] ?? {})
-    expect(append).toContain('Answer in English.')
-    expect(append).toContain('Flag raw SQL.')
-    expect(append).not.toContain('Keep public APIs.')
-    expect(append.indexOf('Answer in English.')).toBeLessThan(append.indexOf('Flag raw SQL.'))
-    expect(append.indexOf('Flag raw SQL.')).toBeLessThan(append.indexOf('[learn:l1]'))
-
     await agent?.run({ dir: '/r', prompt: 'p', taskKind: 'review', context: 'Own rules' })
-    const own = appendOf(calls[1] ?? {})
-    expect(own).toContain('Own rules')
-    expect(own).not.toContain('Flag raw SQL.')
-    expect(own).not.toContain('[learn:l1]')
+    expect(appendOf(calls[0] ?? {})).toContain('Own rules')
+    await agent?.run({ dir: '/r', prompt: 'p', taskKind: 'chat' })
+    expect(appendOf(calls[1] ?? {})).not.toContain('Own rules')
   })
 })
 
@@ -647,7 +593,7 @@ describe('withServerDefaults', () => {
       'boom',
     )
 
-    expect(seen[0]?.toolsets?.map((toolset) => toolset.name)).toEqual(['docs', 'knowledge', 'code'])
+    expect(seen[0]?.toolsets?.map((toolset) => toolset.name)).toEqual(['docs', 'code'])
     expect(seen[0]?.toolsets?.at(-1)).toEqual(mine)
     expect(seen[0]?.mcpServers).toBeUndefined()
     expect(
@@ -755,18 +701,12 @@ describe('withServerDefaults', () => {
     const [review, triage] = seen.map((task) => task.toolsets ?? [])
     expect(review?.map((toolset) => toolset.name)).toEqual([
       'code',
-      'knowledge',
       'packages',
       'git',
       'stack',
       'gadgets',
     ])
-    expect(triage?.map((toolset) => toolset.name)).toEqual([
-      'code',
-      'docs',
-      'knowledge',
-      'packages',
-    ])
+    expect(triage?.map((toolset) => toolset.name)).toEqual(['code', 'docs', 'packages'])
     expect(
       review?.find((toolset) => toolset.name === 'code')?.tools.map((tool) => tool.name),
     ).toEqual(['code.search', 'code.outline', 'code.symbol', 'code.imports'])
@@ -789,69 +729,6 @@ describe('withServerDefaults', () => {
     const dumped = await review?.at(-1)?.tools[0]?.run({}, { dir: '/r', signal })
     expect(dumped?.length).toBeLessThan(RESULT_CAPS.maxChars + 100)
     expect(dumped).toContain('output cut at about 4000 tokens')
-  })
-
-  test('propose_learning stores a pending learning of the task repository', async () => {
-    const seen: AgentTask[] = []
-    const inner: Agent = {
-      name: 'fake',
-      async run(task) {
-        seen.push(task)
-        return { text: 'ok', turns: 1 }
-      },
-    }
-    const agent = withServerDefaults(inner, { repo: target, store, config, now })
-    await agent.run({ dir: '/r', prompt: 'p', taskKind: 'tests' })
-    const propose = seen[0]?.toolsets
-      ?.find((toolset) => toolset.name === 'knowledge')
-      ?.tools.find((tool) => tool.name === 'propose_learning')
-    expect(
-      await propose?.run(
-        { text: 'Retry flaky board tests once.' },
-        { dir: '/r', signal: new AbortController().signal },
-      ),
-    ).toContain('(pending)')
-    const [learning] = await store.learnings.list()
-    expect(learning).toMatchObject({
-      status: 'pending',
-      origin: 'agent',
-      scope: { repos: ['work:games/chess'] },
-    })
-  })
-
-  test('runs for a person search knowledge only with their knowledge:read and never propose', async () => {
-    const seen: AgentTask[] = []
-    const inner: Agent = {
-      name: 'fake',
-      async run(task) {
-        seen.push(task)
-        return { text: 'ok', turns: 1 }
-      },
-    }
-    const person = (actions: Action[]) =>
-      withServerDefaults(inner, {
-        repo: target,
-        store,
-        config,
-        now,
-        requester: {
-          id: 'header:kim',
-          name: 'Kim',
-          provider: 'header',
-          grants: [{ scope: { all: true }, actions }],
-        },
-      })
-    await person(['repos:read', 'knowledge:read']).run({
-      dir: '/r',
-      prompt: 'p',
-      taskKind: 'tests',
-    })
-    await person(['repos:read']).run({ dir: '/r', prompt: 'p', taskKind: 'tests' })
-    const [reader, outsider] = seen.map((task) =>
-      task.toolsets?.find((toolset) => toolset.name === 'knowledge')?.tools.map((t) => t.name),
-    )
-    expect(reader).toEqual(['search_knowledge'])
-    expect(outsider).toBeUndefined()
   })
 
   test('findProviderCredential prefers ids, then names, and skips other kinds and scopes', () => {

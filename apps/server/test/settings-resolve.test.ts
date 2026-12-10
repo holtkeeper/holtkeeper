@@ -5,13 +5,17 @@ import type { ResolvedSettings, SettingList } from '@holtkeeper/api'
 import type { AuthProvider } from '@holtkeeper/auth'
 import { noAuth } from '@holtkeeper/auth-none'
 import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
-import { commitConventionsSetting } from '@holtkeeper/commit-conventions'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { limitsCredentialsSetting } from '@holtkeeper/limits'
 import { mergeRequestPoliciesSetting } from '@holtkeeper/mr-policies'
 import { releaseSettingsDefinition } from '@holtkeeper/release'
-import { type SettingDefinition, builtinSettings, defineSetting } from '@holtkeeper/settings'
+import {
+  type SettingDefinition,
+  builtinSettings,
+  defaultReviewAssets,
+  defineSetting,
+} from '@holtkeeper/settings'
 import type { SettingEntry, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { trackersSetting } from '@holtkeeper/tracker'
@@ -31,7 +35,6 @@ const registered: SettingDefinition[] = [
   pollingSetting,
   trackersSetting,
   releaseSettingsDefinition,
-  commitConventionsSetting,
   librariesSetting,
   freshnessSetting,
   freshnessSweepSetting,
@@ -135,12 +138,12 @@ describe('GET /api/settings/resolve', () => {
       overrides: 2,
     })
 
-    const delay = body.rows.find((row) => row.key === 'learnings.approvalDelayDays')
-    expect(delay).toEqual({
-      key: 'learnings.approvalDelayDays',
+    const assets = body.rows.find((row) => row.key === 'review.assets')
+    expect(assets).toEqual({
+      key: 'review.assets',
       label: expect.any(String),
       section: expect.any(String),
-      value: 3,
+      value: defaultReviewAssets,
       source: { layer: 'default' },
       overrides: 0,
     })

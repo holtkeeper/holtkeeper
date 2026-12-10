@@ -26,11 +26,12 @@ Edits carry the text they expect to replace. Applying a suggestion to a file tha
 
 ## Applying
 
-| Function                        | Does                                                                                                                                              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `planChanges(changes, files)`   | Computes new contents through any `FileAccess` (`read(file)`); applies what applies cleanly, reports the rest as `conflicts`. Nothing is written. |
-| `unifiedDiff(files)`            | A patch for `git apply` from before/after contents.                                                                                               |
-| `changeDiff(change)`            | Per-file hunks from the change's own snippets, for rendering without repository access.                                                           |
-| `applyReplacements`, `offsetOf` | Text helpers: apply `replace` edits to one file, offset of a 1-based position.                                                                    |
+| Function                                     | Does                                                                                                                                                              |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `planChanges(changes, files)`                | Computes new contents through any `FileAccess` (`read(file)`); applies what applies cleanly, reports the rest as `conflicts`. Nothing is written.                 |
+| `unifiedDiff(files)`                         | A patch for `git apply` from before/after contents.                                                                                                               |
+| `changeDiff(change)`                         | Per-file hunks from the change's own snippets, for rendering without repository access.                                                                           |
+| `textDiff(file, before, after, context = 3)` | A `FileDiff` between two versions of one text (status `added`, `deleted` or `modified`); equal texts give no hunks. The Rules tab shows REVIEW.md drafts with it. |
+| `applyReplacements`, `offsetOf`              | Text helpers: apply `replace` edits to one file, offset of a 1-based position.                                                                                    |
 
 The server exposes this as `POST /api/analyses/:id/changes { ids }`, which answers `{ applied, conflicts, patch }`. Changes are grouped by `target` and `base`; each group's patch is computed against `base` (default: the default branch) from files read through the forge.

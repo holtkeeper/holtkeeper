@@ -32,7 +32,6 @@ import { egressRoutes } from './routes/egress.ts'
 import { homeRoutes, invalidateHome } from './routes/home.ts'
 import { inboxRoutes } from './routes/inbox.ts'
 import { jobRoutes } from './routes/jobs.ts'
-import { learningRoutes } from './routes/learnings.ts'
 import { libraryIndexRoutes } from './routes/library-index.ts'
 import { licensesRoutes } from './routes/licenses.ts'
 import { limitRoutes } from './routes/limits.ts'
@@ -43,8 +42,9 @@ import { releaseRoutes } from './routes/releases.ts'
 import { repoAvatarRoutes } from './routes/repo-avatars.ts'
 import { repoPageRoutes } from './routes/repo-page.ts'
 import { repoRoutes } from './routes/repos.ts'
+import { reviewActionRoutes } from './routes/review-actions.ts'
+import { reviewRuleRoutes } from './routes/review-rules.ts'
 import { reviewRoutes } from './routes/reviews.ts'
-import { ruleRoutes } from './routes/rules.ts'
 import { scheduleRoutes } from './routes/schedules.ts'
 import { secretReportRoutes } from './routes/secret-reports.ts'
 import { settingRoutes } from './routes/settings.ts'
@@ -62,7 +62,8 @@ import { catalogReachPolicy } from './visibility.ts'
 
 /**
  * The HTTP application: `/api/*` for the UI and clients (`/api/auth/*` served by the active auth
- * provider), `/mcp` for agents. Static UI files are added by `serveWeb`.
+ * provider), `/mcp` for agents, `/badge/*` and `/act/*` for the buttons in the bot's merge request
+ * comments. Static UI files are added by `serveWeb`.
  */
 export function createApp(deps: ServerDeps) {
   const app = new Hono<Env>()
@@ -108,6 +109,7 @@ export function createApp(deps: ServerDeps) {
   })
 
   app.all('/mcp', apiSurface.mcp)
+  app.route('/', reviewActionRoutes(deps))
 
   const api = new Hono<Env>()
   const version = releaseVersion(deps.version)
@@ -153,8 +155,7 @@ export function createApp(deps: ServerDeps) {
   api.route('/', branchRoutes(deps))
   api.route('/', repoPageRoutes(deps))
   api.route('/', backfillRoutes(deps))
-  api.route('/', ruleRoutes(deps))
-  api.route('/', learningRoutes(deps))
+  api.route('/', reviewRuleRoutes(deps))
   api.route('/', secretReportRoutes(apiSurface.secretReports))
   const dispatch = createEventDispatcher(deps)
   const hooks = deps.store.kv ? repoHooks(deps.store.kv, deps.vault) : undefined

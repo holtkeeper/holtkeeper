@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { ReviewComment } from './evidence.ts'
 
 /** Bumped whenever the prompt or the output handling changes; stored with every run. */
-export const MINER_VERSION = 1
+export const MINER_VERSION = 2
 
 /** The system prompt of a rule miner call. */
 export const MINER_SYSTEM = [
@@ -14,7 +14,7 @@ export const MINER_SYSTEM = [
   '- Every rule follows from the comments and cites the ids of every comment that supports it in `comments`.',
   '- Prefer rules that several comments, ideally across different merge requests, support; a rule backed by one comment must be a clear, reusable convention.',
   '- Skip one-off fixes, typos, questions, praise and generic advice ("write tests", "keep functions small", "add comments").',
-  '- Skip rules an existing learning already states.',
+  '- Skip rules the existing REVIEW.md rules or open suggestions already state.',
   '- People are named by role only; never put names, usernames or merge request numbers in a rule.',
   '- `reason`, optional, says in one short sentence why the rule holds, from the comments.',
   'Answer with JSON only: {"rules": [{"text", "reason"?, "comments": ["c1", ...]}]}.',
@@ -22,7 +22,7 @@ export const MINER_SYSTEM = [
 
 /** The task context of a rule miner call, so the server adds no rules block of its own. */
 export const MINER_CONTEXT =
-  'Rule miner: the review comments and the existing learnings follow in the prompt.'
+  'Rule miner: the review comments and the existing REVIEW.md rules follow in the prompt.'
 
 /** The model's answer: rules with the comment ids that support them. */
 export const minerOutput = z.object({
@@ -47,13 +47,13 @@ export interface MinerPromptInput {
   since: string
   maxRules: number
   comments: readonly ReviewComment[]
-  /** Texts of the learnings that already apply to the repository. */
+  /** Lines of the effective REVIEW.md and texts of open proposals of the repository. */
   existing: readonly string[]
   /** One-off extra request of the run. */
   extra?: string
 }
 
-/** Most characters of the existing learnings block. */
+/** Most characters of the existing rules block. */
 export const EXISTING_CHARS = 6_000
 
 const signalWords = {
@@ -80,8 +80,8 @@ export function minerPrompt(input: MinerPromptInput): string {
         `## [${comment.id}] !${comment.mergeRequest.id} (${signalWords[comment.signal]})\n${comment.text}`,
     ),
     existing.length
-      ? `# Existing learnings\n${existing.join('\n')}`
-      : '# Existing learnings\nNone.',
+      ? `# Existing rules (REVIEW.md and open suggestions)\n${existing.join('\n')}`
+      : '# Existing rules (REVIEW.md and open suggestions)\nNone.',
     input.extra?.trim() ? `# Extra request for this run\n${input.extra.trim()}` : '',
   ]
     .filter(Boolean)

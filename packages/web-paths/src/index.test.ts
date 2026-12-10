@@ -26,16 +26,9 @@ describe('webPaths', () => {
     expect(webPaths.automation('nightly')).toBe('/ops/automation?job=nightly')
   })
 
-  test('knowledge tabs take an optional repository, rule and learning', () => {
-    expect(webPaths.knowledge('rules')).toBe('/knowledge/rules')
-    expect(webPaths.knowledge('learnings', { repo: 'gitlab:acme/widget-kit' })).toBe(
-      '/knowledge/learnings?repo=gitlab%3Aacme%2Fwidget-kit',
-    )
-    expect(webPaths.knowledge('rules', { repo: 'work:acme/web', rule: 'r-1' })).toBe(
-      '/knowledge/rules?repo=work%3Aacme%2Fweb&rule=r-1',
-    )
-    expect(webPaths.knowledge('learnings', { learning: 'l-1', repo: '' })).toBe(
-      '/knowledge/learnings?learning=l-1',
+  test('the rules tab opens a section', () => {
+    expect(webPaths.repo('work:acme/web', { tab: 'rules', section: 'suggestions' })).toBe(
+      '/repos/work/acme/web?tab=rules&section=suggestions',
     )
   })
 

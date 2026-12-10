@@ -3,7 +3,6 @@ import type { RepoRef } from '@holtkeeper/forge'
 
 import { type ServerDeps } from './context.ts'
 import { releaseServiceFor } from './releases.ts'
-import { createRulesResolver } from './rules.ts'
 import type { ReleaseToolsAccess } from './tools/releases.ts'
 import { canSee } from './visibility.ts'
 
@@ -17,16 +16,14 @@ export interface ReleaseToolsAccessOptions {
 
 /**
  * What the `releases` toolset reads for one caller, over the server's release service: settings,
- * the repository's rules for release notes, status and changes of the repositories `canRead` lets
- * it read. Read only.
+ * status and changes of the repositories `canRead` lets it read. Read only.
  */
 export function releaseToolsAccess(
   deps: ServerDeps,
   options: ReleaseToolsAccessOptions,
 ): ReleaseToolsAccess {
-  const { config, store } = deps
+  const { config } = deps
   const releases = releaseServiceFor(deps)
-  const resolveRules = createRulesResolver({ store, config, now: deps.now })
   const { principal } = options
 
   const repoOf = (value: string): RepoRef | undefined => {
@@ -40,7 +37,6 @@ export function releaseToolsAccess(
   return {
     repoOf,
     settings: (repo) => releases.settingsOf(repo),
-    rules: async (repo) => (await resolveRules({ repo: repo, agent: 'release' })).text.trim(),
     status: (repo) => releases.view(principal, repo),
     changes: (repo, range) => releases.changesWithDependencies(repo, range, { publicApi: true }),
   }

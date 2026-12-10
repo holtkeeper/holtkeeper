@@ -4,6 +4,7 @@ import {
   commentBody,
   commentFinding,
   isSummaryNote,
+  rulesNotice,
   sizeAdviceBlock,
   sizeCallout,
   summaryNote,
@@ -101,7 +102,7 @@ test('summaryNote takes fixed texts from the messages and ends reviews with the 
     checks: [],
   }
   const english = summaryNote(data)
-  expect(english).toContain('Holtkeeper learns from your answers')
+  expect(english).toContain('Holtkeeper turns such answers into suggested REVIEW.md changes')
   expect(english).toContain('| Severity | Findings |')
   const marked = summaryNote(data, {
     locale: 'xx',
@@ -114,7 +115,7 @@ test('summaryNote takes fixed texts from the messages and ends reviews with the 
   expect(marked).toContain('«summary.feedback»')
   expect(isSummaryNote(marked)).toBe(true)
   expect(summaryNote({ ...data, mode: 'skipped', verdict: 'skipped' })).not.toContain(
-    'learns from your answers',
+    'turns such answers into suggested REVIEW.md changes',
   )
 })
 
@@ -200,4 +201,39 @@ test('sizeCallout quotes the advice to split under an emoji of its level', () =>
   expect(sizeCallout({ ...size, level: 'large' }, 'full')).toStartWith('> ⚠️ **')
   expect(sizeCallout(undefined, 'full')).toBe('')
   expect(sizeCallout({ ...size, minutes: 0 }, 'full')).toBe('')
+})
+
+test('rulesNotice lists the sources and warns without a REVIEW.md', () => {
+  expect(
+    rulesNotice({
+      sources: [
+        { label: 'REVIEW.md', targetBranch: true },
+        { label: 'AGENTS.md' },
+        { label: 'linked: gitlab:acme/shared REVIEW.md', status: 'unreadable' },
+      ],
+      reviewMd: 'repo',
+    }),
+  ).toBe(
+    '<sub>Rules: `REVIEW.md` (changed in this merge request, target branch version used) · `AGENTS.md` · `linked: gitlab:acme/shared REVIEW.md` (skipped: unreadable)</sub>',
+  )
+  expect(
+    rulesNotice({ sources: [], reviewMd: 'none', rulesPageUrl: 'https://hk.example/r' }),
+  ).toContain('[in Holtkeeper](https://hk.example/r)')
+})
+
+test('commentBody adds the rule line and a footer before the marker', () => {
+  const body = commentBody(
+    {
+      id: 'f1',
+      severity: 'minor',
+      category: 'bug',
+      title: 'T',
+      body: 'B',
+      source: 'agent',
+      rule: { source: 'REVIEW.md', section: 'Errors' },
+    },
+    { footer: '[Dismiss](https://hk.example/act/x)' },
+  )
+  expect(body).toContain('Rule: REVIEW.md › Errors\n\n[Dismiss](https://hk.example/act/x)')
+  expect(commentFinding(body)?.findingId).toBe('f1')
 })

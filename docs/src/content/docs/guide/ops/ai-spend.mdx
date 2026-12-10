@@ -67,7 +67,7 @@ See what models cost this week against the weekly budget, who and what spent it,
 
 ## Read the week
 
-The page shows what agent runs cost: reviews, chat, learnings and release notes. Everything is limited to the repositories you may read.
+The page shows what agent runs cost: reviews, chat, review rules and release notes. Everything is limited to the repositories you may read.
 
 - **Period.** _This week_ is the budget week, from Monday 00:00 in the instance's time zone. _This month_ and _Last 30 days_ widen the strip, the breakdowns and the runs. The budget card and the daily chart always show the budget week.
 - **Repository filter.** _My activity_ counts only the repositories you worked in over its period.
@@ -157,7 +157,7 @@ Three breakdowns follow, each narrowed like the rest of the page:
       <Rows>
         <Row title="Reviews" sub={'$46.00 · 73%'} />
         <Row title="Chat" sub={'$9.10 · 14%'} />
-        <Row title="Learnings" sub={'$6.30 · 10%'} />
+        <Row title="Review rules" sub={'$6.30 · 10%'} />
         <Row title="Release notes" sub={'$2.00 · 3%'} />
       </Rows>
     </Stack>
@@ -172,7 +172,7 @@ Three breakdowns follow, each narrowed like the rest of the page:
   </Split>
 </Screen>
 
-- **By feature**: Reviews (reviews and triage), Chat, Learnings (review replies and the rule miner), Release notes, Vulnerability triage (urgency checks of critical and unknown advisories), and Other for anything else.
+- **By feature**: Reviews (reviews and triage), Chat, Review rules (the rule miner and REVIEW.md drafts), Release notes, Vulnerability triage (urgency checks of critical and unknown advisories), and Other for anything else.
 - **By repository**: the top eight, each linking to its [repository hub](/guide/repos/repository-hub/), the rest in one row.
 - **By model**: model, provider and runs. Models without a price say so and link to [Settings › AI](/guide/settings/ai/).
 
@@ -208,11 +208,11 @@ Last on the page, and never narrowed by the filters, a table shows how people us
   </Toolbar>
   <Scroll>
 
-| Person  | Tokens | Calls | Top tools                            | Errors | Last call |
-| ------- | ------ | ----- | ------------------------------------ | ------ | --------- |
-| Mira K. | 2      | 1,284 | `find_packages`, `package_api`       | 0.4%   | 2 min ago |
-| Jon D.  | 1      | 412   | `repo_rules`, `check_commit_message` | 1.2%   | 1 h ago   |
-| Ana P.  | 1      | 37    | `code_review`, `search_knowledge`    | 0%     | yesterday |
+| Person  | Tokens | Calls | Top tools                             | Errors | Last call |
+| ------- | ------ | ----- | ------------------------------------- | ------ | --------- |
+| Mira K. | 2      | 1,284 | `find_packages`, `package_api`        | 0.4%   | 2 min ago |
+| Jon D.  | 1      | 412   | `check_commit_message`, `package_api` | 1.2%   | 1 h ago   |
+| Ana P.  | 1      | 37    | `code_review`, `find_packages`        | 0%     | yesterday |
 
   </Scroll>
 </Screen>

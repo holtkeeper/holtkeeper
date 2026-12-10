@@ -227,16 +227,16 @@ beforeEach(async () => {
     },
   )
 
-  await store.learnings.putReactions(
+  await store.reviewSignals.putReactions(
     signal({ noteId: '1', up: 1, humanReplies: 2, severity: 'major' }),
   )
-  await store.learnings.putReactions(
+  await store.reviewSignals.putReactions(
     signal({ noteId: '2', outcome: 'ignored', down: 1, severity: 'minor', category: 'style' }),
   )
-  await store.learnings.putReactions(signal({ noteId: '3', outcome: 'resolved' }))
-  await store.learnings.putReactions(signal({ noteId: '4', mergeRequestState: 'closed' }))
-  await store.learnings.putReactions(signal({ noteId: '5', updatedAt: daysAgo(45) }))
-  await store.learnings.putReactions(signal({ noteId: '6', repo: 'work:colors/red' }))
+  await store.reviewSignals.putReactions(signal({ noteId: '3', outcome: 'resolved' }))
+  await store.reviewSignals.putReactions(signal({ noteId: '4', mergeRequestState: 'closed' }))
+  await store.reviewSignals.putReactions(signal({ noteId: '5', updatedAt: daysAgo(45) }))
+  await store.reviewSignals.putReactions(signal({ noteId: '6', repo: 'work:colors/red' }))
 })
 
 const analytics = async (query: string, group = 'admin') => {

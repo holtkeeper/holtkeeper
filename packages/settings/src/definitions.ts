@@ -164,35 +164,6 @@ export const llmBudget = defineSetting({
   ],
 })
 
-export const learningsApprovalDelayDays = defineSetting({
-  key: 'learnings.approvalDelayDays',
-  label: 'Learning approval delay',
-  description:
-    'Days a learned rule waits before agents use it (default 3); people may approve or reject it earlier.',
-  section: 'Knowledge',
-  help: `Holtkeeper learns short rules from replies to review comments, from merged merge requests and from agents. A new learning waits this many days in the Inbox and in Knowledge › Learnings, then reaches prompts by itself.
-
-- People with \`knowledge:write\` over the repository may approve or reject it earlier.
-- \`0\` activates new learnings at once.
-- A learning someone writes in the panel is active at once whatever this says.
-- The entry that applies to the learning's repository decides; learnings of everything use the entry for all repositories.`,
-  default: 3,
-  schema: z.number().int().min(0).max(365),
-})
-
-export const learningsExpiryDays = defineSetting({
-  key: 'learnings.expiryDays',
-  label: 'Learning expiry',
-  description:
-    'Days an active learned rule lives without being confirmed again before it expires (default 90).',
-  section: 'Knowledge',
-  help: `A learning is confirmed again when a review comment citing it gets fixed, when someone reacts 👍 to such a comment, or when the same rule is learned once more. An active learning that goes this many days without any of that expires and leaves the prompts; confirming it later brings it back.
-
-The entry that applies to the learning's repository decides; learnings of everything use the entry for all repositories.`,
-  default: 90,
-  schema: z.number().int().min(1).max(3650),
-})
-
 export const auditAllowlist = defineSetting({
   key: 'audit.allowlist',
   label: 'Allowlist',
@@ -283,38 +254,68 @@ Set it for everything to make Holtkeeper a pure analytics tool, or for a folder 
     .default({ frozen: true, reason: '' }),
 })
 
+/** One image check of `review.assets` that only has a switch. */
+const assetRuleSchema = z.object({ enabled: z.boolean().default(true) })
+
 /**
- * Value of `repo.tests`: whether the repository is meant to have tests and, when it is not, why.
- * The most specific entry wins, so a repository entry can turn tests back on under a folder.
+ * Value of `review.assets`: the deterministic image checks a merge request review runs on changed
+ * image files, each with a switch and its thresholds. Fields left out take their defaults.
  */
-export const repoTestsSchema = z.object({
-  expected: z.boolean().default(true),
-  reason: z.string().trim().min(1).max(500).optional(),
+export const reviewAssetsSchema = z.object({
+  enabled: z.boolean().default(true),
+  ignore: z.array(z.string().trim().min(1).max(300)).max(100).default([]),
+  oversized: z
+    .object({
+      enabled: z.boolean().default(true),
+      warnKb: z.number().int().min(1).max(100_000).default(500),
+      errorKb: z.number().int().min(1).max(100_000).default(1000),
+    })
+    .refine((value) => value.errorKb >= value.warnKb, {
+      message: 'errorKb must not be below warnKb',
+      path: ['errorKb'],
+    })
+    .default({ enabled: true, warnKb: 500, errorKb: 1000 }),
+  dimensions: z
+    .object({
+      enabled: z.boolean().default(true),
+      maxPx: z.number().int().min(16).max(100_000).default(2560),
+    })
+    .default({ enabled: true, maxPx: 2560 }),
+  legacyFormat: z
+    .object({
+      enabled: z.boolean().default(true),
+      minSavingPct: z.number().min(0).max(100).default(5),
+      minBytes: z.number().int().min(0).max(100_000_000).default(8192),
+    })
+    .default({ enabled: true, minSavingPct: 5, minBytes: 8192 }),
+  couldBeSvg: assetRuleSchema.default({ enabled: true }),
 })
 
-/** A parsed `repo.tests` value; `expected` is always set, `reason` only when given. */
-export type RepoTests = z.infer<typeof repoTestsSchema>
+/** A parsed `review.assets` value with every field set. */
+export type ReviewAssets = z.infer<typeof reviewAssetsSchema>
 
-/** Per-repository `repo.tests` setting: the most specific entry wins; tests are expected by default. */
-export const repoTests = defineSetting({
-  key: 'repo.tests',
-  label: 'Tests',
+/** `review.assets` when no entry applies. */
+export const defaultReviewAssets: ReviewAssets = reviewAssetsSchema.parse({})
+
+/** Per-repository `review.assets` setting: the most specific entry wins. */
+export const reviewAssets = defineSetting({
+  key: 'review.assets',
+  label: 'Image checks',
   description:
-    'Whether repositories are meant to have tests. Off marks them as having no tests by design: agents neither write nor ask for tests.',
-  section: 'Repositories',
-  help: `Turn tests off for repositories that have no tests by design: configuration, documentation, prototypes, generated code.
+    'Checks of changed image files in merge request reviews: size, dimensions, legacy formats, images that could be SVG.',
+  section: 'Reviews',
+  help: `Merge request reviews check every added or changed image file and hand the results to the AI reviewer, which keeps the ones that matter in the summary note.
 
-- **expected** (default on): off marks the covered repositories as having no tests by design.
-- **reason** says why; the panel shows it wherever it says "No tests by design".
+- **enabled** (default on): off skips the image checks.
+- **ignore**: path globs of images never checked, e.g. \`fixtures/**\`.
+- **oversized**: warn above \`warnKb\`, error above \`errorKb\`.
+- **dimensions**: flag images wider or taller than \`maxPx\`.
+- **legacyFormat**: suggest WebP or AVIF for PNG, JPEG, GIF and BMP files of at least \`minBytes\` when the expected saving reaches \`minSavingPct\`.
+- **couldBeSvg**: flag small palette images and icons or logos that could be SVG.
 
-Set it for everything, a folder or a repository pattern. The most specific entry wins, so a repository entry with tests on lifts a folder entry with tests off.
-
-When tests are off:
-- The repository list shows "No tests by design".
-- Agents are told not to add or run tests.
-- AI reviews never ask for tests.`,
-  default: { expected: true },
-  schema: repoTestsSchema,
+Set it for everything or per repository from the repository's Rules tab; the most specific entry wins.`,
+  default: defaultReviewAssets,
+  schema: reviewAssetsSchema,
 })
 
 /**
@@ -478,12 +479,10 @@ export const builtinSettings: SettingDefinition[] = [
   llmProvider,
   llmTiers,
   llmBudget,
-  learningsApprovalDelayDays,
-  learningsExpiryDays,
   auditAllowlist,
   auditAllowlistPolicy,
   repoFreeze,
-  repoTests,
+  reviewAssets,
   mergeRequestComments,
   accessCatalogReach,
   mcpAsk,

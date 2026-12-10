@@ -153,23 +153,12 @@ describe('releases toolset over MCP', () => {
     expect(plain.client.getInstructions()).toContain('call release_rules and release_status')
   })
 
-  test('release_rules explains the flow with the repository rules for release notes', async () => {
-    await store.rules.put({
-      id: 'r-release',
-      title: 'Release notes',
-      body: 'Release notes name the shapes that changed.',
-      scope: { repos: ['work:g/app'] },
-      agents: ['release'],
-      author: 'header:jane',
-      createdAt: '2026-11-01T08:00:00.000Z',
-      updatedAt: '2026-11-01T08:00:00.000Z',
-    })
+  test('release_rules explains the flow', async () => {
     const { call } = await connect(reader)
     const { text } = await call('release_rules', { repo })
     expect(text).toContain('# How `work:g/app` releases')
     expect(text).toContain('Changes land on `the default branch` directly')
     expect(text).toContain('`feat` is minor')
-    expect(text).toContain('Release notes name the shapes that changed.')
     expect((await call('release_rules', { repo: 'work:t/kite' })).isError).toBe(true)
   })
 

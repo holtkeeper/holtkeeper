@@ -43,7 +43,7 @@ export function checkCommitMessage(ruleset: Ruleset<CommitRules>, message: strin
   const { rules, sources } = ruleset
   const problems = patternProblems(ruleset.patterns, message, 'The message')
   const add = (field: keyof CommitRules, text: string) => {
-    const source = sources[field] ?? 'setting'
+    const source = sources[field] ?? 'history'
     problems.push({ message: text, rule: field, source, severity: severity(source) })
   }
   const headline = message.split('\n')[0]?.trim() ?? ''
@@ -84,7 +84,7 @@ export function checkBranchName(ruleset: Ruleset<BranchRules>, name: string): Pr
   const { rules, sources } = ruleset
   const problems = patternProblems(ruleset.patterns, name, 'The branch name')
   const add = (field: keyof BranchRules, text: string) => {
-    const source = sources[field] ?? 'setting'
+    const source = sources[field] ?? 'history'
     problems.push({ message: text, rule: field, source, severity: severity(source) })
   }
   const slash = name.indexOf('/')

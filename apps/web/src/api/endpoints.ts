@@ -1,17 +1,6 @@
 import type {
   ActivityPeriod,
   MyActivity,
-  EffectiveRules,
-  LearningCreateBody,
-  LearningCreateResult,
-  LearningOrigin,
-  LearningPatch,
-  LearningView,
-  RuleAgent,
-  RuleDetail,
-  RuleInputBody,
-  RuleList,
-  RuleView,
   QaSummaryView,
   QaTaskList,
   QaTaskView,
@@ -20,9 +9,23 @@ import type {
   ReviewList,
   ReviewQuery,
   AgentTranscriptView,
-  LearningList,
-  LearningStatus,
   ReactionTotalsList,
+  ReviewDraftBody,
+  ReviewDraftState,
+  ReviewLink,
+  ReviewProposal,
+  ReviewProposalList,
+  ReviewProposalStatusBody,
+  ReviewRulesApplyBody,
+  ReviewRulesBulkLinkBody,
+  ReviewRulesBulkLinkResult,
+  ReviewRulesEffective,
+  ReviewRulesHistory,
+  ReviewRulesLinkBody,
+  ReviewRulesModeBody,
+  ReviewRulesView,
+  ReviewRulesVirtualBody,
+  VirtualReviewFile,
   ReviewQuality,
   ReviewQualityQuery,
   AnalysisBackfillInput,
@@ -184,20 +187,6 @@ import type { ScopeFocus } from '../lib/scope.ts'
 import { mcpRequest, request, uploadFile, urlOf } from './client.ts'
 
 const id = (value: string) => encodeURIComponent(value)
-
-/** Filters of the rule list: a repository and free text. */
-export interface RuleQuery {
-  repo?: RepoRef
-  text?: string
-}
-
-/** Filters of the learning list. */
-export interface LearningQuery {
-  status?: readonly LearningStatus[]
-  origin?: readonly LearningOrigin[]
-  repo?: RepoRef
-  text?: string
-}
 
 /** Filters of the job list; `repos` are `forge:path` keys, `repo` wins over them. */
 export interface JobQuery {
@@ -445,42 +434,42 @@ export const api = {
       query: { repo: repoKey(focus.repo) },
     }),
 
-  rules: (query: RuleQuery = {}) =>
-    request<RuleList>('GET', '/api/rules', {
-      query: {
-        repo: query.repo ? repoKey(query.repo) : undefined,
-        text: query.text?.trim() || undefined,
-      },
+  reviewRules: (repo: RepoRef) =>
+    request<ReviewRulesView>('GET', '/api/review-rules', { query: { repo: repoKey(repo) } }),
+  effectiveReviewRules: (repo: RepoRef, files: readonly string[] = []) =>
+    request<ReviewRulesEffective>('GET', '/api/review-rules/effective', {
+      query: { repo: repoKey(repo), files: files.length ? files.join(',') : undefined },
     }),
-  rule: (ruleId: string) => request<RuleDetail>('GET', `/api/rules/${id(ruleId)}`),
-  createRule: (input: RuleInputBody) => request<RuleView>('POST', '/api/rules', { body: input }),
-  updateRule: (ruleId: string, input: RuleInputBody) =>
-    request<RuleView>('PUT', `/api/rules/${id(ruleId)}`, { body: input }),
-  deleteRule: (ruleId: string) => request<void>('DELETE', `/api/rules/${id(ruleId)}`),
-  effectiveRules: (repo: RepoRef, agent: RuleAgent, files: readonly string[] = []) =>
-    request<EffectiveRules>('GET', '/api/rules/effective', {
-      query: { repo: repoKey(repo), agent, files: files.length ? files.join(',') : undefined },
+  putVirtualReview: (input: ReviewRulesVirtualBody) =>
+    request<VirtualReviewFile>('PUT', '/api/review-rules/virtual', { body: input }),
+  setReviewMode: (input: ReviewRulesModeBody) =>
+    request<VirtualReviewFile>('PUT', '/api/review-rules/mode', { body: input }),
+  reviewHistory: (repo: RepoRef) =>
+    request<ReviewRulesHistory>('GET', '/api/review-rules/history', {
+      query: { repo: repoKey(repo) },
     }),
-
-  learnings: (query: LearningQuery = {}) =>
-    request<LearningList>('GET', '/api/learnings', {
-      query: {
-        status: query.status?.length ? query.status.join(',') : undefined,
-        origin: query.origin?.length ? query.origin.join(',') : undefined,
-        repo: query.repo ? repoKey(query.repo) : undefined,
-        text: query.text?.trim() || undefined,
-      },
+  addReviewLink: (input: ReviewRulesLinkBody) =>
+    request<ReviewLink>('POST', '/api/review-rules/links', { body: input }),
+  bulkReviewLink: (input: ReviewRulesBulkLinkBody) =>
+    request<ReviewRulesBulkLinkResult>('POST', '/api/review-rules/links/bulk', { body: input }),
+  removeReviewLink: (repo: RepoRef, linkId: string) =>
+    request<void>('DELETE', `/api/review-rules/links/${id(linkId)}`, {
+      query: { repo: repoKey(repo) },
     }),
-  createLearning: (input: LearningCreateBody) =>
-    request<LearningCreateResult>('POST', '/api/learnings', { body: input }),
-  editLearning: (learningId: string, input: LearningPatch) =>
-    request<LearningView>('PATCH', `/api/learnings/${id(learningId)}`, { body: input }),
-  decideLearning: (learningId: string, decision: 'approve' | 'reject') =>
-    request<LearningView>('POST', `/api/learnings/${id(learningId)}/${decision}`),
-  deleteLearning: (learningId: string) =>
-    request<void>('DELETE', `/api/learnings/${id(learningId)}`),
+  reviewProposals: (repo: RepoRef, status: ReviewProposal['status'] = 'open') =>
+    request<ReviewProposalList>('GET', '/api/review-rules/proposals', {
+      query: { repo: repoKey(repo), status },
+    }),
+  setProposalStatus: (input: ReviewProposalStatusBody) =>
+    request<{ count: number }>('POST', '/api/review-rules/proposals/status', { body: input }),
+  reviewDraft: (repo: RepoRef) =>
+    request<ReviewDraftState>('GET', '/api/review-rules/draft', { query: { repo: repoKey(repo) } }),
+  startReviewDraft: (input: ReviewDraftBody) =>
+    request<ReviewDraftState>('POST', '/api/review-rules/draft', { body: input }),
+  applyReviewDraft: (input: ReviewRulesApplyBody) =>
+    request<VirtualReviewFile>('POST', '/api/review-rules/apply', { body: input }),
   reactions: (repo?: RepoRef) =>
-    request<ReactionTotalsList>('GET', '/api/learnings/reactions', {
+    request<ReactionTotalsList>('GET', '/api/reviews/reactions', {
       query: { repo: repo ? repoKey(repo) : undefined },
     }),
 

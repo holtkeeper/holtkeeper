@@ -16,12 +16,12 @@ import {
 import { Dot, EmptyState, notify, Page, SegmentedTabs } from '../../ui/index.ts'
 import { useRunJob } from '../jobs/RunJobDialog.tsx'
 import { RepoActivityTab } from '../repo/tabs/RepoActivityTab.tsx'
-import { RepoKnowledgeTab } from '../repo/tabs/RepoKnowledgeTab.tsx'
 import { RepoOverviewTab } from '../repo/tabs/RepoOverviewTab.tsx'
 import { RepoQualityTab } from '../repo/tabs/RepoQualityTab.tsx'
 import { RepoReleasesTab } from '../repo/tabs/RepoReleasesTab.tsx'
 import { RepoSettingsTab } from '../repo/tabs/RepoSettingsTab.tsx'
 import { RepoSupplyTab } from '../repo/tabs/RepoSupplyTab.tsx'
+import { RulesTab } from '../review-rules/RulesTab.tsx'
 import { RepoNotFound } from '../shell/NotFound.tsx'
 import { useSession } from '../shell/session.ts'
 import { RepoAvatarEditor } from './RepoAvatar.tsx'
@@ -158,7 +158,13 @@ function Hub({ repo, search }: { repo: RepoRef; search: RepoHubSearch }) {
       ) : null}
       {tab === 'releases' ? <RepoReleasesTab repo={repo} /> : null}
       {tab === 'activity' ? <RepoActivityTab repo={repo} /> : null}
-      {tab === 'knowledge' ? <RepoKnowledgeTab repo={repo} /> : null}
+      {tab === 'rules' ? (
+        <RulesTab
+          repo={repo}
+          {...(search.section ? { section: search.section } : {})}
+          onSection={(section) => go('rules', section)}
+        />
+      ) : null}
       {tab === 'settings' ? (
         <RepoSettingsTab repo={repo} {...(search.section ? { section: search.section } : {})} />
       ) : null}
@@ -169,7 +175,7 @@ function Hub({ repo, search }: { repo: RepoRef; search: RepoHubSearch }) {
 
 /**
  * The repository hub: header with avatar, path, forge, default branch and the Updates tag,
- * the health strip, then the tabs Overview, Supply chain, Quality, Releases, Activity, Knowledge and
+ * the health strip, then the tabs Overview, Supply chain, Quality, Releases, Activity, Rules and
  * Settings as the `tab`, `section`, `file` and `ref` search parameters choose. The overview behind
  * the strip and the first three tabs is read only with `analyses:read`.
  */

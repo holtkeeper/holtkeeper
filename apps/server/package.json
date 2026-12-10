@@ -47,6 +47,7 @@
     "@holtkeeper/release": "workspace:*",
     "@holtkeeper/report": "workspace:*",
     "@holtkeeper/review": "workspace:*",
+    "@holtkeeper/review-ui": "workspace:*",
     "@holtkeeper/rule-miner": "workspace:*",
     "@holtkeeper/rules": "workspace:*",
     "@holtkeeper/secret-reports": "workspace:*",

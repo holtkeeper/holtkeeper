@@ -23,8 +23,6 @@ export interface ReleaseToolsAccess {
   /** The repository named `forge:path` when the caller may read its releases; else `undefined`. */
   repoOf(value: string): RepoRef | undefined
   settings(repo: RepoRef): Promise<ReleaseSettings>
-  /** The repository's resolved rules for release notes; empty when none. */
-  rules(repo: RepoRef): Promise<string>
   status(repo: RepoRef): Promise<ReleaseRepoView>
   /** Changes of a range; with `dependencies` when the access reads them too. */
   changes(
@@ -74,7 +72,7 @@ const modes: Record<ReleaseSettings['flow']['mode'], string> = {
 }
 
 /** The release flow of a repository in plain language. */
-function renderReleaseRules(repo: string, settings: ReleaseSettings, rules: string): string {
+function renderReleaseRules(repo: string, settings: ReleaseSettings): string {
   const { flow, version, deploy } = settings
   const target = flow.target ?? 'the default branch'
   const lines = [
@@ -107,12 +105,7 @@ function renderReleaseRules(repo: string, settings: ReleaseSettings, rules: stri
           .join(', ')}.`
       : '- No deploy environments are configured.',
   ]
-  return [
-    lines.join('\n'),
-    rules
-      ? `## Repository rules for release notes\n\n${rules}`
-      : 'No repository rules for release notes yet.',
-  ].join('\n\n')
+  return lines.join('\n')
 }
 
 /** What runs on an environment, e.g. `staging v1.2.0 (success)`. */
@@ -224,29 +217,17 @@ function renderReleaseChanges(
   ].join('\n\n')
 }
 
-/** What `release_rules` reads: a readable repository, its release settings and its rules. */
-export type ReleaseRulesAccess = Pick<ReleaseToolsAccess, 'repoOf' | 'settings' | 'rules'>
+/** What `release_rules` reads: a readable repository and its release settings. */
+type ReleaseRulesAccess = Pick<ReleaseToolsAccess, 'repoOf' | 'settings'>
 
 /**
- * How a repository the caller may read releases, from its release settings and the rules it
- * resolves for release notes, as Markdown. With `repoRules: false` the rules are left out and the
- * answer says where to read them (a caller that lists them already). Throws a `ToolError` for a
- * repository they may not read.
+ * How a repository the caller may read releases, from its release settings, as Markdown. Throws
+ * a `ToolError` for a repository they may not read.
  */
-export async function releaseRules(
-  access: ReleaseRulesAccess,
-  repo: string,
-  options: { repoRules?: boolean } = {},
-): Promise<string> {
+async function releaseRules(access: ReleaseRulesAccess, repo: string): Promise<string> {
   const target = access.repoOf(repo)
   if (!target) throw noRepo(repo)
-  if (options.repoRules === false)
-    return renderReleaseRules(repo, await access.settings(target), '').replace(
-      'No repository rules for release notes yet.',
-      "Repository rules for release notes: repo_rules with `agent: 'release'`.",
-    )
-  const [settings, rules] = await Promise.all([access.settings(target), access.rules(target)])
-  return renderReleaseRules(repo, settings, rules)
+  return renderReleaseRules(repo, await access.settings(target))
 }
 
 /** `release_rules` of the `releases` toolset: `releaseRules` as a tool. */
@@ -254,7 +235,7 @@ function releaseRulesTool(access: ReleaseRulesAccess): RegistryTool {
   return defineTool({
     name: 'release_rules',
     description:
-      "How a repository releases, in plain language: branches, merge request or trunk flow, tag format and version scheme, how the bump is derived from commit conventions, environments in order, and the repository's rules for release notes.",
+      'How a repository releases, in plain language: branches, merge request or trunk flow, tag format and version scheme, how the bump is derived from commit conventions, and environments in order.',
     input: z.object({ repo: repoArg }),
     run: ({ repo }) => releaseRules(access, repo),
     subject: ({ repo }) => repo,

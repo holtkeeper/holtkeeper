@@ -1,35 +1,41 @@
 # @holtkeeper/rules
 
-The rules every agent run follows on a repository, and the rules Holtkeeper learns. It follows the shape the AI review and coding-agent tools settled on: people write Markdown rules, scoped by paths; learned rules are kept apart, labelled, ranked below the written ones, and expire when nothing confirms them.
+What the review bot follows on a merge request. People write the rules in Markdown: a root `REVIEW.md` in the repository (or a virtual one kept in Holtkeeper), nested `REVIEW.md` files for folders, files linked from other repositories, and the context files agents already read (`AGENTS.md`, `CLAUDE.md`, editor rules). Nothing is learned behind people's backs: suggestions from dismissed and down-voted findings wait in a queue until a maintainer edits REVIEW.md (see [apps/server](../../../apps/server/docs/README.md#review-rules)).
 
 ## Sources
 
-- **Repository rules files** (`readRepoRules`, `parseRuleFile`, `ruleFilePaths`), read-only:
-  - root `REVIEW.md`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md` (`ROOT_RULE_FILES`, in that order): always apply;
-  - a nested `AGENTS.md` or `CLAUDE.md`: applies to files under its folder;
-  - `.github/instructions/**/*.instructions.md`: `applyTo` globs, `excludeAgent` (`code-review` keeps it out of reviews, `coding-agent` out of tasks);
-  - `.cursor/rules/**/*.mdc`, `.continue/rules/*.md`: `alwaysApply`, `globs`, `description`;
+`readRepoRules` (with `ruleFilePaths`, `parseRuleFile`) reads a repository's rules files, read-only. Each `RepoRuleFile` has a `kind` and an `activation`:
+
+- `review` files: the root `REVIEW.md` (always) and nested `REVIEW.md` files (for files under their folder).
+- `context` files:
+  - root `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md` (`ROOT_RULE_FILES` order): always;
+  - nested `AGENTS.md` or `CLAUDE.md`: files under their folder;
+  - `.cursor/rules/**/*.mdc`, `.agents/rules/*.md` and `.continue/rules/*.md`: `alwaysApply`, `globs`;
   - `.claude/rules/*.md`: `paths`, otherwise always;
-  - `.windsurf/rules/*.md`: `trigger` (`always_on`, `glob`, `model_decision`; `manual` is skipped).
+  - `.windsurf/rules/*.md`: `trigger` (`always_on`, `glob`);
+  - `.github/instructions/**/*.instructions.md`: `applyTo` globs; `excludeAgent: code-review` keeps the file out.
 
-  Files under `node_modules`, `vendor`, `dist`, `build` are ignored; at most `MAX_RULE_FILES` are read. A file with only a `description` is offered to agents (`requested`) instead of injected.
+Files under `node_modules`, `vendor`, `dist`, `build` are ignored; at most `MAX_RULE_FILES` are read. A file that applies only on request or by hand, or whose body is blank, is skipped: the review bot has no tool to fetch it.
 
-- **Rules** (`Rule` in [@holtkeeper/store](../../store/docs/README.md)): written in the panel for every repository or repository patterns. `files` globs make a rule apply only when the task touches a matching file, `agents` limits it to reviews, tasks, chat or release notes, and a rule with only a `description` is offered instead of injected (`ruleActivation`).
-- **Learnings** (`Learning`): one-sentence rules learned from replies to review comments, mined from merged merge requests, proposed by agents, or written by a person.
-- **Policies** (`policiesFor`): settings rendered as plain facts — no tests by design (reviews and tasks), commit conventions (release notes, tasks, chat).
+## REVIEW.md sections
 
-## Learning lifecycle
+- `## Paths` (or `## Path instructions`): ``- `glob`: rule`` bullets for files matching the glob (`pathInstructionsInReviewMd`). Indented lines continue a bullet.
+- `## Ignore` (or `## Skip`): globs the review leaves alone (`ignoredInReviewMd`).
 
-`newLearning` makes a learning `pending` for `approvalDelayDays` (default 3), after which `settleLearning` makes it `active`; a person may approve or reject it earlier (`decideLearning`). A delay of 0, or a learning a person wrote, is active at once. An active learning not reinforced for `expiryDays` (default 90) becomes `expired`. `reinforceLearning` counts a citation as a use; a new source, a citation whose finding was fixed or an up vote reinforce it and bring an expired one back. `findDuplicateLearning` matches the same normalized text (`learningKey`) or a word overlap of at least 0.8, rejected learnings included, so callers merge instead of adding. `byLearningRank` orders by `learningScore` (fixed citations, uses, votes, sources), then recency.
+A nested REVIEW.md prefixes its globs with its folder. `sectionsOf` lists headings outside code fences and `lineOfSection` finds the line of one, for citation links.
 
 ## Resolver
 
-`resolveRules(input)` is pure and deterministic. Blocks, strongest first:
+`resolveReviewRules(input)` is pure and deterministic. Blocks, strongest first:
 
-1. panel rules that always apply, broadest scope first (all, then repository patterns);
-2. root repository rules files;
-3. file-scoped panel rules, then nested and file-scoped repository files, that match the touched `files` (without `files`, all of them, each titled with the paths it applies to);
-4. policies;
-5. active learnings that apply, under `LEARNED_HEADER`, best ranked first. With `files`, learned rules are ordered first by how much they are about the touched files (scoped by `files` globs, then how many path words and words of the file kinds they mention: `.tsx` brings component, react, props, ...) and only then by score.
+1. the effective root REVIEW.md: the virtual one when `useVirtual` is set, or when the repository has none and the virtual text is not blank; otherwise the repository's own (`reviewMd` is `repo`, `virtual` or `none`);
+2. linked files in link order, each with its read `status` (`ok`, `missing`, `unreadable`) — unreadable ones only add a warning;
+3. nested REVIEW.md files of touched folders (all of them without `files`);
+4. root context files;
+5. nested and scoped context files that match the touched files.
 
-The text starts with `RULES_HEADER`; agents cite `[rule:<id>]` and `[learn:<id>]`. `DEFAULT_RULE_BUDGET`: 12 000 characters in all, rules files at most 4 800 together (cut at a line break with `[… truncated, see <file>]`), learnings at most 3 000 and dropped whole (the cut warning says how many and that `search_knowledge` finds them by topic). A block with less than 200 characters of room is left out. Every cut adds a warning. The result lists every block with `chars`, `fullChars` and `cut` (the effective-prompt view), and the `requested` rules.
+Every block is wrapped in `<rules source="…">` with a stable label (`REVIEW.md`, `virtual REVIEW.md`, `linked: work:acme/base docs/review.md`, `src/api/REVIEW.md`, `AGENTS.md`) under `REVIEW_RULES_HEADER`. The model cites a rule as `rule: { source, section }`; the review package turns that into a link.
+
+`DEFAULT_REVIEW_RULES_BUDGET`: 16 000 characters in all, REVIEW-kind sources (root, virtual, linked, nested) share up to 11 000, context files fill what is left. A block that does not fit is cut at a line break (`cutText`), or left out with less than 200 characters of room, and marked `cut` with a warning. `sources` lists every block read with its `kind`, `chars` and `cut`.
+
+When a merge request changes a REVIEW.md, callers pass the target branch's version (`targetBranch: true`), so a merge request cannot loosen the rules it is reviewed by.

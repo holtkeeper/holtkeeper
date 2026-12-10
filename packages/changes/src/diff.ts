@@ -56,6 +56,18 @@ export function changeDiff(change: CodeChange, context = 2): FileDiff[] {
   return [...diffs.values()]
 }
 
+/**
+ * The diff between two versions of one text file, with `context` unchanged lines around each
+ * hunk; equal texts give no hunks.
+ */
+export function textDiff(file: string, before: string, after: string, context = 3): FileDiff {
+  return {
+    file,
+    status: before ? (after ? 'modified' : 'deleted') : after ? 'added' : 'modified',
+    hunks: before === after ? [] : hunksBetween(file, before, after, context),
+  }
+}
+
 /** One file of `unifiedDiff`: text before and after. */
 export interface DiffInput {
   file: string

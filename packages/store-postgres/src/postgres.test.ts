@@ -722,7 +722,13 @@ describe.skipIf(!url || !admin)('postgres store', () => {
       `INSERT INTO ${schema}.learning_claims (key, at) VALUES ('work:a!1#2', $1)`,
       [at],
     )
-    expect(await migrate(admin!, schema)).toContain(33)
+    expect(
+      await migrate(
+        admin!,
+        schema,
+        migrations.filter((step) => step.version <= 33),
+      ),
+    ).toContain(33)
     const tables = (await admin!`
       SELECT table_name FROM information_schema.tables WHERE table_schema = ${schema}`) as {
       table_name: string
@@ -741,10 +747,6 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     expect(names).toEqual(
       expect.arrayContaining(['rules', 'rule_history', 'learnings', 'learning_claims']),
     )
-    const store = postgresStore({ url: url!, schema })
-    expect(await store.learnings.claim('work:a!1#2', at)).toBe(false)
-    expect(await store.learnings.list()).toEqual([])
-    await store.close()
   })
 
   test('migration 31 deletes slack.reviews entries and keeps other settings', async () => {
@@ -838,41 +840,6 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     })
     expect(stored.createdAt).toBe('2026-10-01T00:30:00.000Z')
     expect((await store.analyses.list())[0]?.createdAt).toBe('2026-10-01T00:30:00.000Z')
-    await store.close()
-  })
-
-  test('search folds accents and survives hostile input', async () => {
-    const store = postgresStore({ url: url!, schema: nextSchema() })
-    const at = '2026-10-01T00:00:00.000Z'
-    await store.rules.put({
-      id: 'k',
-      title: 'Café menus',
-      body: "Backslash \\ and quote ' are fine",
-      scope: { all: true },
-      author: 'jane',
-      createdAt: at,
-      updatedAt: at,
-    })
-    expect((await store.rules.search('cafe')).map((hit) => hit.rule.id)).toEqual(['k'])
-    expect((await store.rules.search("\\ ' '' :* & | ! <->")).length).toBe(0)
-    await store.learnings.put({
-      id: 'l',
-      text: 'Déjà vu is fine.',
-      key: 'deja vu is fine',
-      scope: { all: true },
-      origin: 'person',
-      status: 'active',
-      sources: [],
-      createdAt: at,
-      updatedAt: at,
-      activeAt: at,
-      lastReinforcedAt: at,
-      uses: 0,
-      actedOn: 0,
-      votesUp: 0,
-      votesDown: 0,
-    })
-    expect((await store.learnings.search('deja')).map((hit) => hit.learning.id)).toEqual(['l'])
     await store.close()
   })
 
@@ -989,7 +956,13 @@ describe.skipIf(!url || !admin)('postgres store', () => {
       [at],
     )
 
-    expect(await migrate(admin!, schema)).toEqual([42])
+    expect(
+      await migrate(
+        admin!,
+        schema,
+        migrations.filter((step) => step.version <= 42),
+      ),
+    ).toEqual([42])
     const one = async <T>(query: string) => ((await exec(query)) as T[])[0]
     const ids = async (query: string) =>
       ((await exec(query)) as { id: string }[]).map((row) => row.id)
@@ -1085,6 +1058,111 @@ describe.skipIf(!url || !admin)('postgres store', () => {
       ).map((row) => row.column_name)
     expect(await columns('jobs')).not.toContain('group_name')
     expect(await columns('ai_usage')).not.toContain('teams')
+  })
+  test('migration 43 replaces panel rules and learnings with REVIEW.md tables', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 42),
+    )
+    const at = '2026-12-01T00:00:00.000Z'
+    const exec = (query: string, params: unknown[] = []) =>
+      admin!.unsafe(query.replaceAll('$schema', schema), params)
+    await exec(
+      `INSERT INTO $schema.rules (id, title, body, scope, author, created_at, updated_at, version)
+       VALUES ('r1', 'Round corners', 'Use the radius token.', '{"all":true}', 'jane', $1, $1, 1)`,
+      [at],
+    )
+    await exec(
+      `INSERT INTO $schema.learnings (id, key, text, status, origin, created_at, updated_at, data)
+       VALUES ('l1', 'k', 'Be brief.', 'active', 'reply', $1, $1, '{}')`,
+      [at],
+    )
+    await exec(`INSERT INTO $schema.learning_claims (key, at) VALUES ('work:a!1#2', $1)`, [at])
+    for (const [id, key] of [
+      ['s1', 'learnings.approvalDelayDays'],
+      ['s2', 'learnings.expiryDays'],
+      ['s3', 'repo.tests'],
+      ['s4', 'commits.conventions'],
+      ['s5', 'analyzers.review'],
+    ])
+      await exec(
+        `INSERT INTO $schema.settings (id, key, scope, value, secret, updated_at)
+         VALUES ($1, $2, '{"all":true}', '1', false, $3)`,
+        [id, key, at],
+      )
+    const grants = [
+      { scope: { all: true }, actions: ['repos:read', 'knowledge:read'] },
+      { scope: { repos: ['acme/**'] }, actions: ['knowledge:write'] },
+    ]
+    await exec(
+      `INSERT INTO $schema.users (id, name, grants, disabled, session_version, created_at)
+       VALUES ('u1', 'Kim', ${json(grants)}, false, 1, $1)`,
+      [at],
+    )
+    const kv = (key: string, value: unknown) =>
+      exec(`INSERT INTO $schema.kv (key, value) VALUES ($1, ${json(value)})`, [key])
+    await kv('mcp:token:h1', {
+      id: 't1',
+      toolsets: { rules: false, knowledge: true, packages: true },
+      principal: { id: 'u1', grants },
+    })
+    await kv('mcp:token:h2', { id: 't2', principal: { id: 'u1', grants: [] } })
+    await kv('mcp:tokens:u1', [
+      { id: 't1', toolsets: { rules: false, knowledge: true, packages: true } },
+      { id: 't2' },
+    ])
+    await kv('rules:repo-files:work:acme/a:abc', { files: [] })
+
+    expect(await migrate(admin!, schema)).toContain(43)
+    const tables = (await admin!`
+      SELECT table_name FROM information_schema.tables WHERE table_schema = ${schema}`) as {
+      table_name: string
+    }[]
+    const names = tables.map((row) => row.table_name)
+    for (const gone of ['rules', 'rule_history', 'learnings', 'learning_claims'])
+      expect(names).not.toContain(gone)
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'review_files',
+        'review_file_history',
+        'review_links',
+        'review_proposals',
+        'review_claims',
+        'review_reactions',
+      ]),
+    )
+    const rows = async <T>(query: string) => (await exec(query)) as T[]
+    expect(
+      (await rows<{ key: string }>('SELECT key FROM $schema.settings ORDER BY key')).map(
+        (row) => row.key,
+      ),
+    ).toEqual(['analyzers.review'])
+    const cleaned = [{ scope: { all: true }, actions: ['repos:read'] }]
+    expect(
+      (await rows<{ grants: unknown }>("SELECT grants FROM $schema.users WHERE id = 'u1'"))[0]
+        ?.grants,
+    ).toEqual(cleaned)
+    const kvValue = async (key: string) =>
+      (await rows<{ value: unknown }>(`SELECT value FROM $schema.kv WHERE key = '${key}'`))[0]
+        ?.value
+    expect(await kvValue('mcp:token:h1')).toEqual({
+      id: 't1',
+      toolsets: { packages: true, commits: false },
+      principal: { id: 'u1', grants: cleaned },
+    })
+    expect(await kvValue('mcp:token:h2')).toEqual({ id: 't2', principal: { id: 'u1', grants: [] } })
+    expect(await kvValue('mcp:tokens:u1')).toEqual([
+      { id: 't1', toolsets: { packages: true, commits: false } },
+      { id: 't2' },
+    ])
+    expect(await kvValue('rules:repo-files:work:acme/a:abc')).toBeUndefined()
+
+    const store = postgresStore({ url: url!, schema })
+    expect(await store.reviewSignals.claim('work:a!1#2', at)).toBe(false)
+    expect(await store.reviewRules.getFile('work:acme/a')).toBeUndefined()
+    await store.close()
   })
 })
 

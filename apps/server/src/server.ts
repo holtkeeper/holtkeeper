@@ -16,7 +16,6 @@ import {
   fsArtifactStore,
   s3ArtifactStore,
 } from '@holtkeeper/artifacts'
-import { commitConventionsSetting } from '@holtkeeper/commit-conventions'
 import type { HoltkeeperFileConfig } from '@holtkeeper/core'
 import {
   type TokenRotator,
@@ -40,12 +39,7 @@ import { mergeRequestPoliciesSetting } from '@holtkeeper/mr-policies'
 import { qaSettingsDefinition } from '@holtkeeper/qa'
 import { releaseAnnounceDefinition, releaseSettingsDefinition } from '@holtkeeper/release'
 import type { AnalysisKind } from '@holtkeeper/report'
-import {
-  type CitedRuleInfo,
-  citationKey,
-  createReviewAnalyzer,
-  reviewGuideOf,
-} from '@holtkeeper/review'
+import { createReviewAnalyzer } from '@holtkeeper/review'
 import { createRuleMinerAnalyzer } from '@holtkeeper/rule-miner'
 import { secretReportsDefinition } from '@holtkeeper/secret-reports'
 import {
@@ -102,10 +96,11 @@ import { agentReleaseAccess } from './release-access.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
 import { releaseServiceFor } from './releases.ts'
 import { repoCleanupDuty } from './repo-cleanup.ts'
-import { testsExpectedFor } from './repo-tests.ts'
+import { actionSecret, dismissFooter, rulesPageUrl } from './review-actions.ts'
 import { reviewApiChanges } from './review-api-changes.ts'
+import { addProposal } from './review-proposals.ts'
+import { reviewAssetsOf, reviewRulesService } from './review-rules.ts'
 import { type Role, roleDuties } from './roles.ts'
-import { createRulesResolver, learningPolicyFor, settleLearnings } from './rules.ts'
 import { secretReportsEnabled } from './secret-reports.ts'
 import { createSecurityAlerts } from './security-alerts.ts'
 import { slackMarksDefinition } from './slack/marks.ts'
@@ -113,7 +108,6 @@ import { createSlackReviews } from './slack/service.ts'
 import { forgeGitKeys } from './ssh-keys.ts'
 import { startStorageReports } from './storage-reports.ts'
 import { databaseStorage, recordStorageSnapshot, storageOverview } from './storage.ts'
-import { knowledgeAccessOf } from './tools/knowledge.ts'
 import { type SupplyToolsAccess, supplyToolsAccess } from './tools/repos.ts'
 import { serverPoller } from './updates.ts'
 import { upgradeCheckInputs } from './upgrade-check.ts'
@@ -283,23 +277,18 @@ export async function startServer(
   // Everything below reads the effective config through this live view.
   const config = liveConfig(managed.source)
   const artifacts = options.artifacts ?? artifactStoreFor(server)
-  const resolveRules = createRulesResolver({ store, config, now: () => new Date(), log })
-  const knowledge = knowledgeAccessOf({
-    store,
-    config,
-    canReadScope: () => true,
-    repoOf: (value) => {
-      const separator = value.indexOf(':')
-      if (separator < 1 || separator === value.length - 1) return undefined
-      return {
-        forge: value.slice(0, separator),
-        path: value.slice(separator + 1),
-      }
-    },
-    actor: 'agent:review',
-    now: () => new Date(),
+  const reviewRules = reviewRulesService({ store, config, now: () => new Date() })
+  const proposals = {
+    add: (repo: RepoRef, input: Parameters<typeof addProposal>[2]) =>
+      addProposal({ store, now: () => new Date() }, repo, input),
+  }
+  const signingSecret = await actionSecret({ store, vault })().catch((error: unknown) => {
+    log(
+      `review links: no signing secret: ${error instanceof Error ? error.message : String(error)}`,
+    )
+    return undefined
   })
-  const testsExpected = testsExpectedFor(store)
+  const panelUrl = () => server.publicUrl?.replace(/\/+$/, '')
   const review = createReviewAnalyzer({
     checks: reviewChecks(),
     issueTrackerFor: issueTrackerFor({ store, credentials }),
@@ -307,55 +296,29 @@ export async function startServer(
       usages: createUsageIndex({ analyses: store.analyses }),
       runner: localRunner,
     }),
-    testsExpected,
     goGuidelines: goGuidelinesSource(store.kv),
     ...(store.kv && { messages: kvMessageStore(store.kv) }),
     botUsername: (repo) => config.jobs.botUsernames?.[repo.forge],
-    knowledge: { access: knowledge },
-    async citedRulesFor(_repo, cited) {
-      const panel = server.publicUrl?.replace(/\/+$/, '')
-      const found = await Promise.all(
-        cited.map(async (item): Promise<[string, CitedRuleInfo] | undefined> => {
-          if (item.kind === 'rule') {
-            const rule = await store.rules.get(item.id)
-            return (
-              rule && [
-                citationKey(item),
-                {
-                  title: rule.title,
-                  text: rule.body,
-                  ...(panel && {
-                    url: `${panel}/knowledge/rules?rule=${encodeURIComponent(rule.id)}`,
-                  }),
-                },
-              ]
-            )
-          }
-          const learning = await store.learnings.get(item.id)
-          return (
-            learning && [
-              citationKey(item),
-              {
-                title: learning.text,
-                text: learning.reason ? `${learning.text}\n\n${learning.reason}` : learning.text,
-                ...(panel && {
-                  url: `${panel}/knowledge/learnings?learning=${encodeURIComponent(learning.id)}`,
-                }),
-              },
-            ]
-          )
-        }),
-      )
-      return new Map(found.filter((entry) => entry !== undefined))
+    guideFor: (repo, request) => reviewRules.resolveForReview(repo, request),
+    proposals,
+    rulesPageUrl: (repo, section) => {
+      const panel = panelUrl()
+      return panel ? rulesPageUrl(panel, repo, section) : undefined
     },
-    async guideFor(repo, { repoFiles, files }) {
-      const resolved = await resolveRules({
-        repo: repo,
-        agent: 'review',
-        repoFiles,
-        ...(files && { files }),
+    reviewAssets: async (repo) => (await reviewAssetsOf(store, repo)).assets,
+    findingFooter: (repo, mergeRequest, finding) => {
+      const panel = panelUrl()
+      if (!panel || !signingSecret) return undefined
+      const bot = config.jobs.botUsernames?.[repo.forge]
+      return dismissFooter({
+        publicUrl: panel,
+        secret: signingSecret,
+        repo,
+        mergeRequest,
+        finding: finding.id,
+        now: new Date(),
+        ...(bot && { bot }),
       })
-      return resolved.text ? reviewGuideOf(resolved) : undefined
     },
   })
   const documentDeps = { config, store, credentials }
@@ -368,7 +331,23 @@ export async function startServer(
   const ruleMiner = createRuleMinerAnalyzer({
     store,
     botUsername: (repo: RepoRef) => config.jobs.botUsernames?.[repo.forge],
-    policy: async (repo: RepoRef) => learningPolicyFor(await store.settings.list(), repo),
+    proposals: {
+      add: (repo, input) => proposals.add(repo, input),
+      existing: async (repo) => {
+        const [root, open] = await Promise.all([
+          reviewRules.effectiveRoot(repo),
+          store.reviewRules.proposals({
+            repo: `${repo.forge}:${repo.path}`,
+            status: ['open'],
+          }),
+        ])
+        const lines = root.text
+          .split('\n')
+          .map((line) => line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '').trim())
+          .filter((line) => line.length > 8 && !line.startsWith('#'))
+        return [...lines, ...open.map((proposal) => proposal.text)]
+      },
+    },
     now: () => new Date(),
   })
   const upgradeCheck = createUpgradeCheckAnalyzer({ inputsFor: upgradeCheckInputs(() => deps) })
@@ -441,7 +420,6 @@ export async function startServer(
       securityAlertsDefinition,
       slackMarksDefinition,
       ...(secretReportsEnabled(config) ? [secretReportsDefinition] : []),
-      commitConventionsSetting,
       librariesSetting,
       freshnessSetting,
       freshnessSweepSetting,
@@ -597,10 +575,6 @@ export async function startServer(
         log,
       }),
       () => releaseServiceFor(deps).startBoardRefresh(),
-      periodicDuty('learnings', () => settleLearnings({ store, config, now: deps.now }), {
-        intervalMs: 3_600_000,
-        log,
-      }),
     ],
   })
   metrics = ops.metrics

@@ -171,7 +171,7 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd> and press <Kbd>↵</Kbd>.
         ['Author', 'Mira K.'],
       ]}
     />
-    <Tabs items={['Findings:4', 'Summary', 'Learnings:1']} />
+    <Tabs items={['Findings:4', 'Summary']} />
     <Stack>
       <Comment severity="major" where="src/cart/totals.ts:43 · correctness">
 
@@ -186,7 +186,7 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd> and press <Kbd>↵</Kbd>.
         ['Model', 'claude-sonnet'],
         ['Tokens', '48.2k in · 3.1k out'],
         ['Cost', '$0.41 · 1m 52s'],
-        ['Rules', '4 rules · REVIEW.md · AGENTS.md · 3 learned'],
+        ['Rules', 'REVIEW.md · AGENTS.md'],
         ['Record', 'Open as page'],
       ]}
     />
@@ -194,13 +194,12 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd> and press <Kbd>↵</Kbd>.
   </Sheet>
 </Screen>
 
-| Tab       | What it shows                                                                                                                                                                              |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Findings  | One card per finding: `path:line` linking to the comment, category, severity, title, body, the suggested replacement as a diff, whether the forge accepted it and why not, and its source. |
-| Summary   | The summary as posted.                                                                                                                                                                     |
-| Learnings | Learnings drawn from replies on this merge request, with their status and a link to them in [Knowledge › Learnings](/guide/knowledge/learnings/).                                          |
+| Tab      | What it shows                                                                                                                                                                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Findings | One card per finding: `path:line` linking to the comment, category, severity, title, body, the suggested replacement as a diff, whether the forge accepted it and why not, and its source. Below it, the REVIEW.md rule it applies, with a link. |
+| Summary  | The summary as posted, with an Images block when image checks kept results.                                                                                                                                                                      |
 
-Under both Findings and Summary sit the run's facts: mode, reviewed commit, model, tokens, cost, duration, the [rules](/guide/knowledge/rules/) it read (blocks and what was cut) and the analysis record. The copy button next to the `!` number copies the merge request link. <Ui>Open as page</Ui> opens the [analysis record](/guide/quality/analysis-record/).
+Under both Findings and Summary sit the run's facts: mode, reviewed commit, model, tokens, cost, duration, whether REVIEW.md came from the repository or the [Rules tab](/guide/repos/review-rules/), the sources it read and the analysis record. The copy button next to the `!` number copies the merge request link. <Ui>Open as page</Ui> opens the [analysis record](/guide/quality/analysis-record/).
 
 ## Request a review by hand
 
@@ -248,7 +247,7 @@ Under the table, **Reactions by finding category** counts 👍 and 👎 on revie
   </Scroll>
 </Screen>
 
-A category people keep turning down is a hint to add a rule. Replies to review comments become learnings in [Knowledge › Learnings](/guide/knowledge/learnings/), linked from the block. Across the fleet the block needs `knowledge:read` for every repository; narrowed to one repository it shows that repository's reactions. It stays hidden until there are reactions.
+A category people keep turning down is a hint to add a rule. A 👎 on a finding left as it was becomes a suggestion on the repository's [Rules tab](/guide/repos/review-rules/#suggestions). Across the fleet the block needs `analyses:read` for every repository; narrowed to one repository it shows that repository's reactions. It stays hidden until there are reactions.
 
 ## Review status in Slack
 
@@ -354,7 +353,7 @@ Nothing is posted when the repository has merge request reviews turned off or is
 }
 ```
 
-Rules about what to flag belong in the repository's own `REVIEW.md` or `AGENTS.md`, or in a panel [rule](/guide/knowledge/rules/) limited to reviews; every review reads them first, see the [effective prompt](/guide/knowledge/rules/#check-the-effective-prompt).
+Rules about what to flag belong in the repository's `REVIEW.md`, in the repository or virtual on its [Rules tab](/guide/repos/review-rules/); every review reads it first.
 
 ### Modern Go guidelines
 
@@ -391,8 +390,7 @@ The repository hub's **Quality › Reviews** shows the same table, sheet and rea
 
 ## Related
 
-- [Knowledge › Learnings](/guide/knowledge/learnings/) — rules learned from replies to review comments.
-- [Rules](/guide/knowledge/rules/) — the rules every review reads, and the effective prompt.
+- [Review rules](/guide/repos/review-rules/) — REVIEW.md, linked files, suggestions and image checks.
 - [Slack settings](/guide/settings/slack/) — the Slack app, channels and status emoji.
 - [AI spend](/guide/ops/ai-spend/) — what reviews cost against the weekly budget.
 - [Review analyzer](/modules/review/) — the review flow step by step.

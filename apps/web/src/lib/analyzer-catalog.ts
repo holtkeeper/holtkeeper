@@ -12,8 +12,8 @@ export const analyzerAreas: readonly { id: AnalyzerArea; label: string; feeds: s
     label: 'Supply chain',
     feeds: 'Libraries, Security, Licenses, Stack, Public API',
   },
-  { id: 'quality', label: 'Quality', feeds: 'Branches, Reviews' },
-  { id: 'releases', label: 'Releases and knowledge', feeds: 'Releases, Learnings' },
+  { id: 'quality', label: 'Quality', feeds: 'Branches, Reviews, REVIEW.md suggestions' },
+  { id: 'releases', label: 'Releases', feeds: 'Releases' },
   { id: 'other', label: 'Other', feeds: 'Analyses' },
 ]
 
@@ -27,7 +27,7 @@ const areas: Readonly<Record<string, AnalyzerArea>> = {
   branches: 'quality',
   review: 'quality',
   release: 'releases',
-  'rule-miner': 'releases',
+  'rule-miner': 'quality',
   tracker: 'releases',
   'upgrade-check': 'releases',
 }

@@ -100,7 +100,7 @@ const attentionIcons: Record<HomeAttentionKind, LucideIcon> = {
   allowlist: Clock,
   'allowlist-expiring': Clock,
   release: Rocket,
-  learnings: Lightbulb,
+  'review-suggestions': Lightbulb,
   'stale-analyses': History,
   'not-analysed': CircleDashed,
 }

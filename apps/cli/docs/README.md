@@ -41,7 +41,7 @@ ANTHROPIC_API_KEY=sk-... bunx holtkeeper review-eval --repeat 3
 ```
 
 - The golden half reviews every invented case in a temporary checkout with the real pipeline and prints precision, recall, f1, clean changes that still drew a comment, cost, and the missed problems and false positives. The model comes from `ANTHROPIC_API_KEY` (and `ANTHROPIC_BASE_URL` for an Anthropic-compatible endpoint); the cases cost real tokens. `--case <id>` limits it (repeatable), `--repeat <n>` reviews each case n times, `--concurrency <n>` sets how many run at once (default 3).
-- The acceptance half reads the outcomes stored when merge requests were merged (see [@holtkeeper/server](../../server/docs/README.md#review-learnings)). `--by category|severity|model|promptVersion|source` groups it, `--days <n>` limits it to comments updated in the last n days (default 90). It is skipped with a note when the config file does not exist.
+- The acceptance half reads the outcomes stored when merge requests were merged (see [@holtkeeper/server](../../server/docs/README.md#review-rules)). `--by category|severity|model|promptVersion|source` groups it, `--days <n>` limits it to comments updated in the last n days (default 90). It is skipped with a note when the config file does not exist.
 - `--no-golden` prints only the acceptance, `--no-acceptance` only the golden set, `--json` prints both as JSON. The exit code is 1 when a golden run failed.
 
 ### `serve`

@@ -50,7 +50,7 @@ export const outcomeGroups = [
 /** A grouping of the outcomes card. */
 type OutcomeGroup = (typeof outcomeGroups)[number]['id']
 
-const reviewSheetTabs = ['findings', 'summary', 'learnings'] as const
+const reviewSheetTabs = ['findings', 'summary'] as const
 
 /** A tab of the review sheet. */
 export type ReviewSheetTab = (typeof reviewSheetTabs)[number]

@@ -6,7 +6,7 @@ The tools are plain `AgentTool`s grouped in `Toolset`s (contract in `@holtkeeper
 
 ```ts
 import { claudeAgent } from '@holtkeeper/agent'
-import { codeTools, docsTools, knowledgeTools } from '@holtkeeper/agent-tools'
+import { codeTools, docsTools } from '@holtkeeper/agent-tools'
 
 const result = await agent.run({
   dir,
@@ -106,15 +106,6 @@ Read-only history of the task checkout, so a review can answer "check commit 7d6
 - `readme`: the intro and a section list with line numbers; `heading` returns one section.
 - `api`: an outline of the `.d.ts` entry (`types`, `typings` or `exports['.'].types`) and of the files it re-exports from (one level); `heading` filters by name.
 - Go (needs a `CommandRunner`): `api` runs `go doc -short <pkg>` or `go doc <pkg> <heading>`; other views locate the module with `go list -m -f {{.Dir}}|{{.Version}}` and read its Markdown files the same way.
-
-### `knowledge` — `knowledgeTools({ access, repo, taskKind, actor, budget? })`
-
-Rules people wrote and rules Holtkeeper learned, for one repository. `KnowledgeAccess` is injected (implemented by the server over its rules and learnings):
-
-- `search(query, { repo, taskKind, limit? })` → `{ id, title, body, score }[]`, `id` in citation form (`rule:<id>`, `learn:<id>`)
-- `propose({ text, reason?, files? }, { actor, repo, taskKind })` → `{ id, status, duplicateOf? }`
-
-`search_knowledge { query, limit? (default 5) }` (`SEARCH_KNOWLEDGE_TOOL`) prints `[rule:<id>] title (score)` or `[learn:<id>] …` with each body trimmed to its share of the budget. `propose_learning { text, reason?, files? }` (`PROPOSE_LEARNING_TOOL`) returns `proposed [learn:<id>] (<status>)` or the learning it repeats. The MCP endpoint serves tools of the same names.
 
 Third-party library docs have no toolset here: the server's `packages` toolset (`apps/server/src/tools/packages.ts`) serves them together with the organization's own packages, to internal tasks and MCP clients alike.
 

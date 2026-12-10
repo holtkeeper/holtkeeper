@@ -49,7 +49,7 @@ export const attentionKindLabel: Record<HomeAttentionKind, string> = {
   allowlist: 'Allowlist',
   'allowlist-expiring': 'Allowlist',
   release: 'Release',
-  learnings: 'Learnings',
+  'review-suggestions': 'Review suggestions',
   'stale-analyses': 'Stale analysis',
   'not-analysed': 'Not analysed',
 }

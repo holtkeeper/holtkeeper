@@ -32,18 +32,11 @@ interface SecuritySearch {
 }
 
 /** Tabs of the repository hub; `overview` is the default. */
-type RepoHubTab =
-  | 'overview'
-  | 'supply'
-  | 'quality'
-  | 'releases'
-  | 'activity'
-  | 'knowledge'
-  | 'settings'
+type RepoHubTab = 'overview' | 'supply' | 'quality' | 'releases' | 'activity' | 'rules' | 'settings'
 
 /**
- * What a repository hub link opens: a tab, an area of it (`section`, e.g. `assets` on Quality or
- * `updates` on Settings), and a file at a ref for areas that show one.
+ * What a repository hub link opens: a tab, an area of it (`section`, e.g. `assets` on Quality,
+ * `suggestions` on Rules or `updates` on Settings), and a file at a ref for areas that show one.
  */
 interface RepoHubSearch {
   tab?: RepoHubTab
@@ -60,21 +53,8 @@ const repoHubPath = (repo: string) => {
   return `/repos/${[forge, ...path.split('/')].map(segment).join('/')}`
 }
 
-/** Tabs of the Knowledge workspace: panel rules, learned rules, a repository's effective prompt. */
-type KnowledgeSection = 'rules' | 'learnings' | 'effective'
-
-/**
- * What a Knowledge link opens: a repository (`forge:path`) the lists are filtered to or whose
- * effective prompt is shown, a rule or a learning by id.
- */
-interface KnowledgeSearch {
-  repo?: string
-  rule?: string
-  learning?: string
-}
-
 /** Kinds of Inbox items, as the Inbox's kind filter names them. */
-type InboxKindFilter = 'learning' | 'release' | 'allowlist' | 'budget'
+type InboxKindFilter = 'release' | 'allowlist' | 'budget'
 
 /** What an Inbox link opens: an item by its id, a kind filter, the Snoozed tab. */
 interface InboxSearch {
@@ -105,8 +85,6 @@ export const webPaths = {
   security: (search: SecuritySearch = {}) => withSearch('/supply/security', { ...search }),
   secretReports: (report?: string) => withSearch('/supply/secret-reports', { report }),
   releaseTimeline: (repo: string) => withSearch('/releases/timeline', { repo }),
-  knowledge: (tab: KnowledgeSection, search: KnowledgeSearch = {}) =>
-    withSearch(`/knowledge/${tab}`, { ...search }),
   chat: (thread?: string) => withSearch('/chat', { thread }),
   runs: (search: RunsSearch = {}) => withSearch('/ops/runs', { ...search }),
   automation: (job?: string) => withSearch('/ops/automation', { job }),

@@ -45,12 +45,12 @@ import { type ServerDeps } from './context.ts'
 import { signInProviderFor } from './forge-actors.ts'
 import { noteDefaultBranchPush } from './freshness.ts'
 import { automaticJobReady } from './jobs.ts'
-import { captureReplyLearning, harvestReviewSignals } from './learnings.ts'
 import { commentsOffFor, isReviewAnalyzer } from './mr-comments.ts'
 import { noteMergeRequestChange, noteReviewJob } from './mr-status.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
 import { releaseServiceFor } from './releases.ts'
 import { analyzerOffFor } from './repo-analyzers.ts'
+import { harvestReviewSignals } from './review-signals.ts'
 import { RUN_ONLY_ANALYZERS } from './routes/jobs.ts'
 
 /** Every note Holtkeeper posts carries this marker. */
@@ -92,6 +92,12 @@ interface EventSource {
 export type EventDispatcher = (event: ForgeEvent, source: EventSource) => Promise<EventOutcome>
 
 const ignore = (reason: string): EventOutcome => ({ enqueued: [], ignored: reason })
+
+const mentions = (body: string, username: string) =>
+  body
+    .toLowerCase()
+    .split(/[^\w@.-]+/)
+    .some((word) => word.replace(/[.]+$/, '') === `@${username.toLowerCase()}`)
 
 /** The policy event for a merge request change, or `undefined` for actions policies do not see. */
 export function mergeRequestAction(
@@ -162,14 +168,14 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  *   `verify`, `help`) answer in the merge request; a reply in a review thread Holtkeeper started
  *   queues `review` with `{ mergeRequest, replies: true }` to run `REPLY_DELAY_MS` later, so the
  *   replies a person writes one after another are answered by one run: a reply arriving while
- *   such a job waits queues nothing, one arriving while it runs queues the next. The note gets
- *   the `seen` mark, and in the background is looked at for a lasting rule
- *   (`captureReplyLearning`).
+ *   such a job waits queues nothing, one arriving while it runs queues the next. Only a reply
+ *   that mentions the bot (`@<bot username>`) is answered, so developers can discuss a finding
+ *   among themselves; with no bot username configured every reply is.
  * - Every merge request change and note, whatever else it does, tells `deps.mergeRequestStatus`
  *   (`noteMergeRequestChange`), since resolved or answered threads change the status it shows.
  * - A merge request seen closed or merged that Holtkeeper reviewed has what became of its review
  *   comments read in the background (`harvestReviewSignals`): 👍/👎, whether the commented lines
- *   changed afterwards, the thread's state.
+ *   changed afterwards, the thread's state; a 👎 on unchanged lines becomes a REVIEW.md proposal.
  * - Finished merge request pipelines for the head run policies as `update`, so deferred approvals
  *   and merges happen; only `enqueue` intents are queued.
  *
@@ -184,7 +190,7 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  * tags also to the release announcements (`releaseAnnouncerFor`).
  * Where `mergeRequests.comments` is off, `review` is never queued, policies run with `commentsOff`
  * (their comment and label actions are skipped), and notes queue only policy intents: commands
- * and thread replies get no answer (replies to Holtkeeper's threads are still learned from).
+ * and thread replies get no answer.
  * Events of repositories `deps.readOnly` marks read-only are ignored, except tags and pushes. Events by
  * the forge's bot username or carrying Holtkeeper's note marker are ignored. A job already
  * queued or running with the same ref and options is not queued again, so the same change seen
@@ -463,7 +469,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       if (mr.state === 'closed' || mr.state === 'merged') {
         const bot = botUsername(repo)
         inBackground(
-          'learnings: reading review signals failed',
+          'review signals: reading failed',
           harvestReviewSignals(deps, config.forges[repo.forge]?.create(), repo, mr.id, {
             state: mr.state,
             ...(mr.headSha ? { headSha: mr.headSha } : {}),
@@ -663,7 +669,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       const forge = config.forges[repo.forge]?.create()
       const thread = await ourThread(forge, repo, iid, discussionId)
       if (!thread) return ignore('thread was not started by Holtkeeper')
-      inBackground('learnings: capture failed', captureReplyLearning(deps, forge, event, thread))
+      if (bot && !mentions(event.body, bot)) return ignore('reply does not mention the bot')
       if (await commentsOffFor(store, config, repo)) return ignore('merge request comments are off')
       const analyzer = config.jobs?.commands?.review?.analyzer ?? 'review'
       if (await analyzerOffFor(store, config, repo, analyzer))

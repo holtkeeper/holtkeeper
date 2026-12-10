@@ -33,8 +33,10 @@ Columns that are queried or filtered are real columns; nested data is JSON text.
 | `forge_activity` (v42)         | `(forge, repo_path, day, user_id)`, `username`, `commits`, `merge_requests`, `reviews`, `comments`, `last_at`; indexes `(forge, user_id, day)`, `(day)` |                                                            |
 | `repo_access` (v41)            | `(user_id, forge, path)`, `level`, `source`, `synced_at`; index `(forge, path)`                                                                         |                                                            |
 | `link_tokens`                  | `token_hash`, `user_id`, `purpose`, `expires_at`, `used_at`, `created_by`                                                                               |                                                            |
-| `rules` (v34)                  | `seq`, `id`, `title`, `body`, `description`, `always_apply` (0/1, `NULL` when absent), `author`, `version`, timestamps (index on `lower(title), id`)    | `scope`, `files`, `agents` (`NULL` when absent)            |
-| `rule_history` (v34)           | `(rule_id, version)`, `edited_by`, `edited_at`; cascades when the rule goes                                                                             | `content` (`RuleContent`)                                  |
+| `review_files` (v44)           | `repo`, `text`, `use_virtual` (0/1), `version`, `updated_at`, `updated_by`                                                                              |                                                            |
+| `review_file_history` (v44)    | `(repo, version)`, `text`, `use_virtual`, `author`, `at`, `note`                                                                                        |                                                            |
+| `review_links` (v44)           | `id`, `repo`, `source_repo`, `source_kind`, `source_path`, `created_at`, `created_by` (unique per repository and source)                                |                                                            |
+| `review_proposals` (v44)       | `id`, `repo`, `key`, `status`, `origin`, `text`, `count`, timestamps (index on `repo, status, updated_at`)                                              | `data` (evidence and decision)                             |
 | `ai_usage`                     | every field of the record, `transcript_ref` (v17), index on `job_id` (v17), `interactive` (0/1) and `subject` with an index on `(actor, at)` (v24)      |                                                            |
 | `audit_events` (v8)            | `seq`, `id`, `at`, `actor_id`, `via`, `action`, `target_type`, `target_id`, `target_repo`, `outcome`, `prev_hash`, `hash`                               | `event` (the whole event, the source of truth for hashing) |
 | `audit_chain` (v8)             | one row: `head_seq`, `head_hash`, `swept_through`                                                                                                       |                                                            |
@@ -43,8 +45,7 @@ Columns that are queried or filtered are real columns; nested data is JSON text.
 | `library_chunks` (v11)         | `seq`, `id`, `ecosystem`, `name`, `source`, `path`, `position`, `heading_text`, `anchor`, `text`, `url`                                                 | `headings`                                                 |
 | `library_chunk_versions` (v11) | `(chunk_id, version)`, cascades when the chunk goes                                                                                                     |                                                            |
 | `library_issues` (v11)         | `seq`, `id`, `ecosystem`, `name`, `state`, `updated_at`, `title`, `digest_text`, `body_text`                                                            | `data` (the whole issue)                                   |
-| `learnings` (v34)              | `seq`, `id`, `key`, `text`, `status`, `origin`, `created_at`, `updated_at` (indexes on `key`, `updated_at` and `status`)                                | `data` (the whole learning)                                |
-| `learning_claims` (v16)        | `key`, `at`                                                                                                                                             |                                                            |
+| `review_claims` (v16, v44)     | `key`, `at` (`learning_claims` before v44)                                                                                                              |                                                            |
 | `review_reactions` (v16)       | `(repo, merge_request, note_id)`                                                                                                                        | `data` (the counts)                                        |
 | `chat_threads` (v18)           | `id`, `updated_at`, `archived` (index on `archived, updated_at`)                                                                                        | `data` (the thread), `context_repos` (v26, `[]` for older) |
 | `chat_messages` (v18)          | `seq` (the cursor), `id` unique, `thread_id`, `author_id`, `created_at`, `updated_at` (indexes on `thread_id, seq` and changed messages)                | `data` (the message), `refs` (v26, `[]` for older)         |
@@ -54,12 +55,6 @@ Columns that are queried or filtered are real columns; nested data is JSON text.
 | `slack_replies` (v29)          | `(channel, ts)`, `created_at` (index)                                                                                                                   | `data` (the whole status reply)                            |
 
 Indexes: settings by `key`, users by `email_lower`, and `user_id` on the child tables. Timestamps are ISO 8601 strings, which sort correctly as text. Every table also has an internal `seq` (or natural key) that keeps insertion order stable for ties.
-
-## Rule and learning search
-
-Migration 34 adds `rules_fts` (`title`, `description`, `body`) and `learnings_fts` (`text`), FTS5 external-content tables over `rules` and `learnings` kept in sync by insert, update and delete triggers. The tokenizer is `unicode61` with diacritics removed, so `cafe` finds `café`.
-
-`search` turns the text into a query that cannot fail to parse (`ftsQuery`): every word becomes a quoted prefix term and terms are OR-ed — `react "migr` becomes `"react"* OR "migr"*`, and `AND`, `NEAR(`, `-`, `col:` are plain words. Results are ordered by `bm25`, for rules with column weights title 5, description 3, body 1; the returned `score` is `-bm25`, so higher is better. Learning filters run inside the same query, so `limit` applies after filtering.
 
 Migration 23 adds the JSON column `analyses.metrics`. Existing records keep it `NULL` (no backfill): servers compute metrics of the newest records from their data when they read them, until the next run stores them.
 
@@ -71,7 +66,7 @@ Migration 30 renamed `ai_usage.groups` to `ai_usage.teams`; migration 43 drops t
 
 Migration 32 deletes the settings rows of the retired `slack.reviews` key (no schema change); other settings stay.
 
-Migration 34 drops the notes (`knowledge`, `knowledge_history`, `knowledge_fts` and its triggers), the Guide (`guides`, `guide_history`, `guide_generated`), `families`, `embeddings` and the old `learnings` candidates, and creates `rules`, `rule_history`, `learnings` and their search tables. Nothing is carried over; `learning_claims` and `review_reactions` stay as they are.
+Migration 34 drops the notes (`knowledge`, `knowledge_history`, `knowledge_fts` and its triggers), the Guide (`guides`, `guide_history`, `guide_generated`), `families`, `embeddings` and the old `learnings` candidates, and creates `rules`, `rule_history`, `learnings` and their search tables. Nothing is carried over; `learning_claims` and `review_reactions` stay as they are. Migration 44 drops them again.
 
 Migration 37 drops `agent_task_groups` and `agent_tasks` (write tasks are gone) and deletes the jobs and analysis records of the retired `write-task` and `propagate` analyzers.
 
@@ -84,6 +79,8 @@ Migration 41 replaces passkeys and external accounts with GitLab sign-in: it dro
 Migration 42 creates `forge_activity` (one row per forge user, repository and UTC day; primary key `(forge, repo_path, day, user_id)`, indexes `(forge, user_id, day)` and `(day)`) for `ActivityStore`.
 
 Migration 43 removes teams, keeping what they covered: it snapshots every team document into kv `conversion:teams-removed`; folds each team's `owns` and `consumes` into the `include` of the matching forge documents (bare patterns to every forge, `forge:`-prefixed ones only to that forge), so the fleet stays the same; replaces `teams` in schedules and triggers (one whose teams own nothing and that names no repositories is deleted, since an empty list would now mean every repository), settings, user grants, credential scopes (the secret is never read) and MCP token principals with the teams' `owns` patterns (team `exclude` is lost, so converted scopes can only be broader; a setting whose scope ends up empty is deleted and duplicates keep the newest); converts tracker sources with `teams` the same way (dropping a source whose teams own nothing); renames `access.crossTeam` to `access.catalogReach`; drops `homeTeams` from preferences; archives team chat threads and drops their `group`; deletes team-keyed `stack` and `tracker` jobs and records and drops `jobs.group_name` and `ai_usage.teams`; and deletes the team documents and their history. Rules, learnings and merge request policies keep their stored team names.
+
+Migration 44 replaces panel rules and learnings with REVIEW.md storage: it drops `rules`, `rule_history`, `learnings` and their FTS tables and triggers, renames `learning_claims` to `review_claims`, creates `review_files`, `review_file_history`, `review_links` and `review_proposals`, deletes the settings rows of `learnings.approvalDelayDays`, `learnings.expiryDays`, `repo.tests` and `commits.conventions` and the cached rules files in kv, and removes `knowledge:read` and `knowledge:write` from user grants and MCP token principals.
 
 ## Backup
 

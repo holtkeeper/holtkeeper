@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { AUDIT_GENESIS_HASH, auditHash } from './audit.ts'
 import { chatStoreTests } from './chat-contract.ts'
-import { learningStoreTests } from './learnings-contract.ts'
-import { ruleStoreTests } from './rules-contract.ts'
+import { reviewRulesStoreTests } from './review-rules-contract.ts'
+import { reviewSignalStoreTests } from './review-signals-contract.ts'
 import { slackMessageStoreTests } from './slack-contract.ts'
 import type {
   RepoActivityDay,
@@ -206,8 +206,8 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       await store.close()
     })
 
-    ruleStoreTests(() => store)
-    learningStoreTests(() => store)
+    reviewRulesStoreTests(() => store)
+    reviewSignalStoreTests(() => store)
     chatStoreTests(() => store)
     slackMessageStoreTests(() => store)
 

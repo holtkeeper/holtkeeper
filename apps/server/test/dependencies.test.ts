@@ -34,7 +34,7 @@ const config = parseConfig({
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    games: [{ scope: { repos: ['work:games/*'] }, actions: ['analyses:read', 'knowledge:read'] }],
+    games: [{ scope: { repos: ['work:games/*'] }, actions: ['analyses:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }

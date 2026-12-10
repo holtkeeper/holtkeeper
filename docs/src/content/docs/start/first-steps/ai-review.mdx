@@ -112,7 +112,7 @@ Choose <Button ghost>Configure</Button> on **Quality › Reviews** to edit the `
 | Ignore           | generated files, lockfiles, ... | Add paths the reviewer should skip.                                 |
 | Language         | the merge request description's | Comments in another language; code and suggestions stay in English. |
 
-Rules for what to look for belong in the repository, not in options. A `REVIEW.md` at the root goes first into the reviewer's context; its `## Ignore` section lists globs to skip and its `## Paths` section gives rules for matching files. `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md`, nested `AGENTS.md` files and Copilot or Cursor rules scoped to the changed files are read too, along with the [rules](/guide/knowledge/rules/) written in Holtkeeper.
+Rules for what to look for belong in the repository, not in options. A `REVIEW.md` at the root goes first into the reviewer's context; its `## Ignore` section lists globs to skip and its `## Paths` section gives rules for matching files. `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md`, nested `AGENTS.md` files and Copilot or Cursor rules scoped to the changed files are read too. A repository that cannot carry the file keeps a virtual `REVIEW.md` on its [Rules tab](/guide/repos/review-rules/).
 
 ```md title="REVIEW.md"
 ## Paths
@@ -125,7 +125,7 @@ Rules for what to look for belong in the repository, not in options. A `REVIEW.m
 - `src/generated/**`
 ```
 
-When authors reply to a finding with a lasting rule ("we always do X here"), Holtkeeper proposes it as a learning in the Inbox, so the next review knows it.
+When authors reply to a finding with a lasting rule ("we always do X here"), Holtkeeper adds a suggestion for REVIEW.md on the repository's Rules tab; once someone puts it in, the next review knows it.
 
 ## Switch reviews off
 

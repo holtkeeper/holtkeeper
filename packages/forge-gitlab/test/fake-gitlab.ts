@@ -293,7 +293,7 @@ export class FakeGitLab {
     this.ciVariables.set(`${kind}:${path}`, variables)
   }
 
-  /** Push rules by project path, as `GET /projects/:id/push_rule` returns them; missing answers 404. */
+  /** Push rules by project path, as `GET /projects/:id/push_rule` returns them; missing answers 404, `{ forbidden: true }` 403. */
   readonly pushRules = new Map<string, Record<string, unknown> | null>()
 
   /** Container registry repositories by project path, as `GET /projects/:id/registry/repositories?tags=true` lists them. */
@@ -710,6 +710,7 @@ export class FakeGitLab {
       return this.listCommits(project, url)
     if (method === 'GET' && rest.join('/') === 'push_rule') {
       const rule = this.pushRules.get(project.path)
+      if (rule && rule.forbidden === true) return json(403, { message: '403 Forbidden' })
       return rule === undefined ? json(404, { message: '404 Not Found' }) : json(200, rule)
     }
     if (rest[0] === 'merge_requests') return this.mergeRequests(project, method, rest, url, body)

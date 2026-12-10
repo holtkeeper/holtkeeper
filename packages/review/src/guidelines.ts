@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 
 import type { CommandRunner } from '@holtkeeper/exec'
-import { ROOT_RULE_FILES, type RepoRuleFile, readRepoRules } from '@holtkeeper/rules'
+import type { GitForge } from '@holtkeeper/forge'
+import { ROOT_RULE_FILES, type RepoRuleFile, parseRuleFile, readRepoRules } from '@holtkeeper/rules'
 
 async function checkoutPaths(
   runner: CommandRunner,
@@ -37,50 +38,28 @@ export async function readCheckoutRules(
   })
 }
 
-/** Review rules for files matching `glob`, from REVIEW.md. */
-export interface PathInstruction {
-  glob: string
-  text: string
-}
-
 /**
- * Rules listed under a `## Paths` (or `## Path instructions`) heading of REVIEW.md, one per bullet
- * as `` - `glob`: rule ``; indented lines below a bullet continue its rule.
+ * `files` with every REVIEW-kind file that `changed` touches replaced by its target-branch version
+ * (marked `targetBranch`), so a merge request cannot weaken its own review. A file the target
+ * branch lacks is dropped; when the forge read fails the checkout version stays.
  */
-export function pathInstructionsInReviewMd(text: string): PathInstruction[] {
-  const rules: PathInstruction[] = []
-  let inSection = false
-  for (const line of text.split('\n')) {
-    const heading = /^#{1,6}\s+(.*)$/.exec(line.trim())
-    if (heading) {
-      inSection = /^paths?\b/i.test(heading[1] ?? '')
-      continue
-    }
-    if (!inSection) continue
-    const bullet = /^[-*]\s+`?([^`\s:]+)`?\s*:\s*(.*)$/.exec(line)
-    const last = rules.at(-1)
-    if (bullet?.[1]) rules.push({ glob: bullet[1], text: bullet[2]?.trim() ?? '' })
-    else if (last && /^\s+\S/.test(line)) last.text = `${last.text} ${line.trim()}`.trim()
-  }
-  return rules.filter((rule) => rule.text)
-}
-
-/**
- * Path globs listed under a `## Ignore` (or `## Skip`) heading of REVIEW.md, one per bullet, with
- * or without backticks. Added to the review's `ignore` option.
- */
-export function ignoredInReviewMd(text: string): string[] {
-  const globs: string[] = []
-  let inSection = false
-  for (const line of text.split('\n')) {
-    const heading = /^#{1,6}\s+(.*)$/.exec(line.trim())
-    if (heading) {
-      inSection = /^(ignore|skip)\b/i.test(heading[1] ?? '')
-      continue
-    }
-    if (!inSection) continue
-    const bullet = /^\s*[-*]\s+`?([^`\s]+)`?/.exec(line)
-    if (bullet?.[1]) globs.push(bullet[1])
-  }
-  return globs
+export async function withTargetBranchReviewFiles(
+  files: readonly RepoRuleFile[],
+  changed: readonly string[],
+  read: Pick<GitForge, 'readFile'> & { repo: string; ref: string },
+): Promise<RepoRuleFile[]> {
+  const touched = new Set(changed)
+  const out = await Promise.all(
+    files.map(async (file): Promise<RepoRuleFile | undefined> => {
+      if (file.kind !== 'review' || !touched.has(file.path)) return file
+      const text = await read.readFile(read.repo, file.path, read.ref).then(
+        (value) => value ?? '',
+        () => undefined,
+      )
+      if (text === undefined) return file
+      const parsed = text.trim() ? parseRuleFile(file.path, text) : undefined
+      return parsed && { ...parsed, targetBranch: true }
+    }),
+  )
+  return out.filter((file) => file !== undefined)
 }

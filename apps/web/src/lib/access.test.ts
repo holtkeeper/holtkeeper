@@ -56,8 +56,8 @@ describe('summarizeGrants', () => {
     ).toBe('2 grants, 2 actions')
   })
 
-  test('lists all nineteen actions', () => {
-    expect(actions).toHaveLength(19)
+  test('lists all seventeen actions', () => {
+    expect(actions).toHaveLength(17)
   })
 })
 

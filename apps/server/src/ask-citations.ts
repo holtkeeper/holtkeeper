@@ -1,5 +1,5 @@
 /** What a citation points at. */
-type CitationKind = 'rule' | 'learn' | 'pkg' | 'file' | 'doc' | 'url'
+type CitationKind = 'pkg' | 'file' | 'doc' | 'url'
 
 /** A source an answer names as `[kind:value]`. */
 export interface Citation {
@@ -20,7 +20,7 @@ export interface CheckedAnswer {
   dropped: Citation[]
 }
 
-const CITATION = /\[(rule|learn|pkg|file|doc|url):\s*([^\]\n]+?)\s*\]/g
+const CITATION = /\[(pkg|file|doc|url):\s*([^\]\n]+?)\s*\]/g
 
 /** The `[kind:value]` citations of `text` in order, repeats included. */
 export function citationsIn(text: string): Citation[] {
@@ -110,15 +110,12 @@ function atomBacked(atom: string, lines: readonly EvidenceLine[]): boolean {
 }
 
 /**
- * Whether `evidence` (the texts the answering run read) backs `citation`: a rule or learned rule
- * by its `rule:<id>` or `learn:<id>` form, anything else by every space-separated part of its
- * value (see `atomBacked`), all as whole tokens. One-line results back nothing (see
+ * Whether `evidence` (the texts the answering run read) backs `citation` by every space-separated
+ * part of its value (see `atomBacked`), all as whole tokens. One-line results back nothing (see
  * `evidenceLines`). A citation is never backed by the answer itself.
  */
 export function citationBacked(citation: Citation, evidence: readonly string[]): boolean {
   const lines = evidenceLines(evidence)
-  if (citation.kind === 'rule' || citation.kind === 'learn')
-    return lines.some((line) => hasToken(line.text, `${citation.kind}:${citation.value}`))
   const atoms = citation.value.split(/\s+/).filter(Boolean)
   return atoms.length > 0 && atoms.every((atom) => atomBacked(atom, lines))
 }

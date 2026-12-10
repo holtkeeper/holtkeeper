@@ -496,155 +496,136 @@ export interface JobStore {
   targets(): Promise<JobTarget[]>
 }
 
-/** Which kind of agent run reads a rule: reviews, agent tasks, chat or release notes. */
-export type RuleAgent = 'review' | 'task' | 'chat' | 'release'
-
-/** The editable content of a rule. */
-export interface RuleContent {
-  title: string
-  /** Markdown, short imperative lines. */
-  body: string
-  /** Repositories the rule applies to, and its authority: `knowledge:write` over it edits it. */
-  scope: Scope
-  /**
-   * Repository-relative path globs: the rule reaches a prompt only when the task touches a
-   * matching file. Absent: always within `scope`.
-   */
-  files?: string[]
-  /** Agent runs that read the rule; absent: every one. */
-  agents?: RuleAgent[]
-  /**
-   * When to use the rule, for agents that pick rules themselves. A rule with a description and
-   * neither `files` nor an `alwaysApply` meaning is offered to agents instead of injected.
-   */
-  description?: string
-  /** `true` keeps a rule with a `description` injected anyway. */
-  alwaysApply?: boolean
-}
-
-/** A rule people wrote in the panel for an organization or set of repositories. */
-export interface Rule extends RuleContent {
-  id: string
-  author: string
-  createdAt: Timestamp
-  updatedAt: Timestamp
-  updatedBy?: string
-  /** Starts at 1, grows by one with every `put`. */
-  version: number
-}
-
-/** A previous version of a rule. */
-export interface RuleRevision extends RuleContent {
-  version: number
-  editedBy: string
-  editedAt: Timestamp
-}
-
-/** What `RuleStore.put` takes: the rule without the version the store assigns. */
-export type RuleInput = Omit<Rule, 'version'>
-
-/** A search result; higher `score` is more relevant. */
-export interface RuleHit {
-  rule: Rule
-  score: number
-}
-
-/** Rules people wrote, each with every previous version. */
-export interface RuleStore {
-  /**
-   * Creates or replaces by id and returns the stored rule; replacing keeps the previous version
-   * in the history and bumps `version`. With `expectedVersion`, throws `RuleVersionConflictError`
-   * unless the stored version (0 for a new rule) equals it, and writes nothing.
-   */
-  put(rule: RuleInput, expectedVersion?: number): Promise<Rule>
-  get(id: string): Promise<Rule | undefined>
-  /** Sorted by title. */
-  list(): Promise<Rule[]>
-  /** Previous versions, newest first; empty for unknown ids. */
-  history(id: string): Promise<RuleRevision[]>
-  /** Removes the rule and its history. */
-  remove(id: string): Promise<void>
-  /**
-   * Rules matching any word of `text` (prefixes: `migr` finds `migration`), best first; title
-   * matches weigh more than body matches. Any text is safe. Blank text returns nothing. `limit`
-   * defaults to 20.
-   */
-  search(text: string, limit?: number): Promise<RuleHit[]>
-}
-
-/** One place a learning came from: a merge request note, or a direct proposal. */
-export interface LearningSource {
+/** A repository's virtual REVIEW.md, edited in the panel. */
+export interface VirtualReviewFile {
   /** `forge:path`. */
-  repo?: string
-  mergeRequest?: number
-  discussionId?: string
-  noteId?: string
-  /** Forge username or principal id; shown next to the learning, never put into its text. */
-  author?: string
-  at: Timestamp
-  /** Link to the note or merge request, when known. */
-  url?: string
+  repo: string
+  /** Markdown; may be empty. */
+  text: string
+  /** Read instead of the repository's own root REVIEW.md. */
+  useVirtual: boolean
+  /** Starts at 1, grows by one with every `putFile`. */
+  version: number
+  updatedAt: Timestamp
+  updatedBy: string
 }
 
-/**
- * `pending` waits for the approval delay (a person may approve or reject it earlier), `active`
- * reaches prompts, `expired` went without reinforcement for too long, `rejected` was turned down.
- */
-export type LearningStatus = 'pending' | 'active' | 'rejected' | 'expired'
-
-/** How a learning was made: from replies to review comments, mined from merged merge requests, proposed by an agent or written by a person. */
-export type LearningOrigin = 'reply' | 'miner' | 'agent' | 'person'
-
-/**
- * A short rule Holtkeeper learned, kept apart from the rules people wrote and ranked below them.
- * Counters only grow; `lastReinforcedAt` moves when the learning is confirmed again.
- */
-export interface Learning {
-  id: string
-  /** One imperative sentence, without personal names. */
+/** One stored version of a virtual REVIEW.md. */
+export interface ReviewFileRevision {
+  repo: string
+  version: number
   text: string
-  /** `text` normalized; at most one learning per key. */
+  useVirtual: boolean
+  author: string
+  at: Timestamp
+  note?: string
+}
+
+/** What `ReviewRulesStore.putFile` takes. */
+export interface VirtualReviewFileInput {
+  repo: string
+  text: string
+  useVirtual: boolean
+  at: Timestamp
+  by: string
+  /** Kept on the revision. */
+  note?: string
+}
+
+/** Where a linked review file lives: a file of another repository, or its virtual REVIEW.md. */
+export interface ReviewLinkSource {
+  /** `forge:path`. */
+  repo: string
+  kind: 'file' | 'virtual'
+  /** Repository-relative path for `file`. */
+  path?: string
+}
+
+/** An extra review file an admin linked to a repository. */
+export interface ReviewLink {
+  id: string
+  /** `forge:path` of the repository that reads the file. */
+  repo: string
+  source: ReviewLinkSource
+  createdAt: Timestamp
+  createdBy: string
+}
+
+/** `open` waits in the queue; `dropped` was turned down; `applied` went into a REVIEW.md. */
+export type ProposalStatus = 'open' | 'dropped' | 'applied'
+
+/** Where a proposal came from: a dismissed finding, a down-voted finding, or the rule miner. */
+export type ProposalOrigin = 'dismissal' | 'downvote' | 'miner'
+
+/** One event behind a proposal; never names people. */
+export interface ProposalEvidence {
+  mergeRequest?: number
+  noteUrl?: string
+  findingTitle?: string
+  category?: string
+  path?: string
+  excerpt?: string
+  at: Timestamp
+}
+
+/** A suggested change to a repository's REVIEW.md. */
+export interface ReviewProposal {
+  id: string
+  repo: string
+  /** Normalized text; the service dedupes on it. */
   key: string
-  /** Why the rule holds, when known. */
-  reason?: string
-  /** Repositories it applies to; a learning from one repository starts as `{ repos: [forge:path] }`. */
-  scope: Scope
-  /** Repository-relative path globs it is about; absent: the whole repository. */
-  files?: string[]
-  agents?: RuleAgent[]
-  origin: LearningOrigin
-  status: LearningStatus
-  /** Every place that taught it, oldest first. */
-  sources: LearningSource[]
-  /** Model that extracted it and what that cost, for learned ones. */
-  model?: string
-  costUsd?: number
+  status: ProposalStatus
+  origin: ProposalOrigin
+  /** One imperative sentence. */
+  text: string
+  category?: string
+  /** How many times it came up. */
+  count: number
+  /** Latest events, oldest first. */
+  evidence: ProposalEvidence[]
   createdAt: Timestamp
   updatedAt: Timestamp
-  /** When a `pending` learning becomes active by itself. */
-  activeAt: Timestamp
-  lastReinforcedAt: Timestamp
-  /** Review comments that cited it. */
-  uses: number
-  /** Of those, comments whose finding was fixed. */
-  actedOn: number
-  votesUp: number
-  votesDown: number
-  /** Who approved, rejected or edited it and when. */
-  decidedBy?: string
   decidedAt?: Timestamp
-  editedBy?: string
+  decidedBy?: string
 }
 
-export interface LearningFilter {
-  status?: readonly LearningStatus[]
-  origin?: readonly LearningOrigin[]
+export interface ProposalFilter {
+  repo?: string
+  status?: readonly ProposalStatus[]
+  limit?: number
 }
 
-/** A search result; higher `score` is more relevant. */
-export interface LearningHit {
-  learning: Learning
-  score: number
+/** Virtual REVIEW.md files with their history, linked review files and REVIEW.md proposals. */
+export interface ReviewRulesStore {
+  getFile(repo: string): Promise<VirtualReviewFile | undefined>
+  /**
+   * Writes the virtual file and a revision of it, bumping `version`. With `expectedVersion`,
+   * throws `ReviewFileVersionConflictError` unless the stored version (0 for none) equals it, and
+   * writes nothing.
+   */
+  putFile(input: VirtualReviewFileInput, expectedVersion?: number): Promise<VirtualReviewFile>
+  /** Revisions, newest first; `limit` defaults to 50. */
+  history(repo: string, limit?: number): Promise<ReviewFileRevision[]>
+  /** Links of a repository, oldest first. */
+  links(repo: string): Promise<ReviewLink[]>
+  /** Links that point at `source`, oldest first. */
+  linkedTo(source: ReviewLinkSource): Promise<ReviewLink[]>
+  /** Adds a link; an existing link of the same repository and source is returned unchanged. */
+  addLink(link: ReviewLink): Promise<ReviewLink>
+  /** Whether a link was removed. */
+  removeLink(id: string): Promise<boolean>
+  /** Most recently updated first; `limit` defaults to 200. */
+  proposals(filter: ProposalFilter): Promise<ReviewProposal[]>
+  getProposal(id: string): Promise<ReviewProposal | undefined>
+  /** Creates or replaces by id. */
+  putProposal(proposal: ReviewProposal): Promise<ReviewProposal>
+  /** Sets the status of the proposals with those ids; returns how many changed. */
+  setProposalStatus(
+    ids: readonly string[],
+    status: ProposalStatus,
+    by: string,
+    at: Timestamp,
+  ): Promise<number>
 }
 
 /**
@@ -778,21 +759,8 @@ export interface SlackMessageStore {
   prune(before: Timestamp): Promise<number>
 }
 
-/** Learnings, the reply notes already looked at, and reaction counts of review comments. */
-export interface LearningStore {
-  get(id: string): Promise<Learning | undefined>
-  /** Most recently updated first. */
-  list(filter?: LearningFilter): Promise<Learning[]>
-  /** The learning whose `key` matches. */
-  find(key: string): Promise<Learning | undefined>
-  /** Creates or replaces by id. */
-  put(learning: Learning): Promise<void>
-  remove(id: string): Promise<void>
-  /**
-   * Learnings whose text matches any word of `text` (prefixes), best first. Any text is safe;
-   * blank text returns nothing. `limit` defaults to 20.
-   */
-  search(text: string, filter?: LearningFilter, limit?: number): Promise<LearningHit[]>
+/** The reply notes already looked at, and reaction counts and outcomes of review comments. */
+export interface ReviewSignalStore {
   /**
    * Marks a source as handled; `true` only for the first caller of `key`, atomically across
    * processes sharing the store.
@@ -1984,10 +1952,10 @@ export interface Store {
   settings: SettingStore
   users: UserStore
   jobs: JobStore
-  /** Rules people wrote in the panel. */
-  rules: RuleStore
-  /** Rules Holtkeeper learned, plus reply claims and reaction counts of review comments. */
-  learnings: LearningStore
+  /** Virtual REVIEW.md files, linked review files and REVIEW.md proposals. */
+  reviewRules: ReviewRulesStore
+  /** Reply claims and reaction counts of review comments. */
+  reviewSignals: ReviewSignalStore
   aiUsage: AiUsageStore
   chat: ChatStore
   /** Panel-managed configuration; servers without it have no forges or triggers. */

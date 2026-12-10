@@ -6,7 +6,7 @@ Route `/settings/analyzers`, body `features/settings/sections/AnalyzersSection.t
 
 ## Table
 
-Every analyzer `GET /api/jobs/analyzers` lists, grouped by the workspace its records feed (`analyzerAreas`: Supply chain, Quality, Releases and knowledge, Other for kinds the panel does not know), sorted by label inside a group. Columns:
+Every analyzer `GET /api/jobs/analyzers` lists, grouped by the workspace its records feed (`analyzerAreas`: Supply chain, Quality, Releases, Other for kinds the panel does not know), sorted by label inside a group. Columns:
 
 - **Analyzer**: label, `kind` in mono, an AI tag when it needs an agent.
 - **State**, read from Automation, never a separate switch (`analyzerRows`): **On** when freshness refreshes it (it has `refresh` and the every-repository freshness entry is not `off`) or an enabled trigger, schedule or merge request policy queues it for every repository; **Some repositories** when enabled rules queue it for some paths only; **Off** when it runs only when someone starts it. Rules that only react to new repositories do not count.

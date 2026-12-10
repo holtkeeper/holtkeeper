@@ -36,7 +36,7 @@ export interface ReviewEvalServices {
   /** Reviews the golden set; default the Anthropic API with `ANTHROPIC_API_KEY`. */
   agent?: Agent
   /** Replaces the store the config names, for the acceptance half. */
-  store?: Pick<Store, 'learnings' | 'close'>
+  store?: Pick<Store, 'reviewSignals' | 'close'>
   env?: Record<string, string | undefined>
   now?: () => Date
 }
@@ -124,7 +124,7 @@ export async function reviewEvalCommand(
         const since = new Date(
           (services.now?.() ?? new Date()).getTime() - days * DAY,
         ).toISOString()
-        const signals = (await store.learnings.reactions()).filter(
+        const signals = (await store.reviewSignals.reactions()).filter(
           (signal) => signal.updatedAt >= since,
         )
         const { rows, total } = qualityRows(signals, by)

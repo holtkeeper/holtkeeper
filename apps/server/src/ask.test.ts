@@ -39,7 +39,6 @@ function setup(
     setting?: unknown
     spentUsd?: number
     provider?: boolean
-    rules?: boolean
   } = {},
 ) {
   const kv = new Map<string, unknown>()
@@ -86,15 +85,14 @@ function setup(
       return agent
     },
     canReadRepo: (_principal, repo) => repo === 'gitlab:acme/shop',
-    canReadRules: () => options.rules ?? true,
     now: () => new Date('2026-01-07T10:00:00Z'),
   }
   return { service: askService(deps), kv, tasks, jobs, targets }
 }
 
 const rule: AgentEvidence = {
-  source: 'search_knowledge',
-  text: '### [rule:r1] Widget sizes\nKeep widget sizes in WidgetSize.',
+  source: 'package_api',
+  text: '# @acme/widgets@2.1.0\n### WidgetSize (type)\nSource: `src/size.ts:3`',
 }
 
 describe('mcpAskOf', () => {
@@ -127,20 +125,22 @@ describe('buildAskPrompt', () => {
 describe('renderAnswer', () => {
   test('lists backed sources and counts the dropped ones', () => {
     const rendered = renderAnswer(
-      'Sizes live in WidgetSize [rule:r1]. Since 3.0 [pkg:some-lib@3.0.0].',
+      'Sizes live in WidgetSize [pkg:@acme/widgets@2.1.0 WidgetSize]. Since 3.0 [pkg:some-lib@3.0.0].',
       [rule],
     )
     expect(rendered.grounded).toBe(true)
-    expect(rendered.text).toContain('Sizes live in WidgetSize [rule:r1]. Since 3.0 [unverified].')
-    expect(rendered.text).toContain('Sources:\n- [rule:r1]')
+    expect(rendered.text).toContain(
+      'Sizes live in WidgetSize [pkg:@acme/widgets@2.1.0 WidgetSize]. Since 3.0 [unverified].',
+    )
+    expect(rendered.text).toContain('Sources:\n- [pkg:@acme/widgets@2.1.0 WidgetSize]')
     expect(rendered.text).toContain('1 source named in the answer was not in anything it read')
   })
 
   test('refuses an answer no source backs and says what was read', () => {
-    const rendered = renderAnswer('It is fine [rule:zz].', [rule, rule])
+    const rendered = renderAnswer('It is fine [pkg:some-lib@9.0.0].', [rule, rule])
     expect(rendered.grounded).toBe(false)
     expect(rendered.text).toContain('No grounded answer')
-    expect(rendered.text).toContain('search_knowledge ×2')
+    expect(rendered.text).toContain('package_api ×2')
     expect(rendered.text).not.toContain('It is fine')
   })
 })
@@ -154,15 +154,15 @@ describe('askService', () => {
   test('answers as an interactive read-only run of the asker and reuses the answer', async () => {
     const { service, tasks, jobs, kv } = setup({
       evidence: [rule],
-      text: 'Keep sizes in WidgetSize [rule:r1].',
+      text: 'Keep sizes in WidgetSize [pkg:@acme/widgets@2.1.0 WidgetSize].',
     })
     const access = await service.accessFor(principal)
     const progress: string[] = []
     const input = { question: 'Where do widget sizes live?', repo: 'gitlab:acme/shop' }
     const text = await access?.ask(input, { ...ctx(), progress: (line) => progress.push(line) })
-    expect(text).toContain('Keep sizes in WidgetSize [rule:r1].')
-    expect(text).toContain('Sources:\n- [rule:r1]')
-    expect(progress).toEqual(['read search_knowledge'])
+    expect(text).toContain('Keep sizes in WidgetSize [pkg:@acme/widgets@2.1.0 WidgetSize].')
+    expect(text).toContain('Sources:\n- [pkg:@acme/widgets@2.1.0 WidgetSize]')
+    expect(progress).toEqual(['read package_api'])
     expect(jobs[0]).toMatchObject({ actor: 'u1', interactive: true, requester: principal })
     expect(tasks[0]).toMatchObject({
       taskKind: 'ask',
@@ -197,7 +197,7 @@ describe('askService', () => {
 
   test('stops at the daily count and the weekly spend', async () => {
     const daily = setup(
-      { evidence: [rule], text: 'Yes [rule:r1].' },
+      { evidence: [rule], text: 'Yes [pkg:@acme/widgets@2.1.0 WidgetSize].' },
       { setting: { enabled: true, perPersonPerDay: 1 } },
     )
     const first = await daily.service.accessFor(principal)
@@ -224,22 +224,18 @@ describe('askService', () => {
   })
 
   test('a question without a repository runs on a stand-in target', async () => {
-    const { service, targets } = setup({ evidence: [rule], text: 'Yes [rule:r1].' })
+    const { service, targets } = setup({
+      evidence: [rule],
+      text: 'Yes [pkg:@acme/widgets@2.1.0 WidgetSize].',
+    })
     const access = await service.accessFor(principal)
     await access?.ask({ question: 'Where do widget sizes live?' }, ctx())
     expect(targets[0]).toEqual({ forge: 'mcp', path: 'ask' })
   })
 
-  test('an asker who may not read the rules of the repository gets a run without them', async () => {
-    const { service, tasks } = setup({ evidence: [rule], text: 'Yes [rule:r1].' }, { rules: false })
-    const access = await service.accessFor(principal)
-    await access?.ask({ question: 'Where do widget sizes live?', repo: 'gitlab:acme/shop' }, ctx())
-    expect(tasks[0]?.context).toContain('may not read the rules')
-  })
-
   test('parallel questions cannot pass the daily count together', async () => {
     const { service, tasks } = setup(
-      { evidence: [rule], text: 'Yes [rule:r1].' },
+      { evidence: [rule], text: 'Yes [pkg:@acme/widgets@2.1.0 WidgetSize].' },
       { setting: { enabled: true, perPersonPerDay: 2 } },
     )
     const access = await service.accessFor(principal)

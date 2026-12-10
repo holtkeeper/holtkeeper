@@ -16,6 +16,7 @@ import {
   answerSchema,
   codeAround,
   postThreadAnswer,
+  proposalOf,
   replyToThread,
   reviewThreadsState,
   threadConversation,
@@ -183,6 +184,8 @@ export interface ReplyOutcome {
   resolved: boolean
   /** The status note of `fixed` and `open`, or why the reply was skipped. */
   reason?: string
+  /** A REVIEW.md suggestion from a concession or an accepted decline (`proposalOf`). */
+  proposal?: string
 }
 
 export interface AnswerRepliesOptions {
@@ -198,8 +201,6 @@ export interface AnswerRepliesOptions {
   messages?: () => Promise<ReviewMessages>
   botUsername?: string
   language?: string
-  /** Shows the rule citations of an answer in words before it is posted (`citationRenderer`). */
-  cite?: (text: string) => Promise<string>
   usage: ReviewUsage
   log?: (line: string) => void
   signal?: AbortSignal
@@ -222,7 +223,7 @@ export async function answerReplies(options: AnswerRepliesOptions): Promise<Repl
   const outcomes = new Map<string, ReplyOutcome>()
   const record = (
     item: PendingReply,
-    outcome: Pick<ReplyOutcome, 'action' | 'replied' | 'resolved' | 'reason'>,
+    outcome: Pick<ReplyOutcome, 'action' | 'replied' | 'resolved' | 'reason' | 'proposal'>,
   ) => {
     const position = item.discussion.position
     outcomes.set(item.discussion.id, {
@@ -289,7 +290,6 @@ export async function answerReplies(options: AnswerRepliesOptions): Promise<Repl
       ...(options.botUsername ? { botUsername: options.botUsername } : {}),
       ...(options.language ? { language: options.language } : {}),
       usage: options.usage,
-      ...(options.cite ? { cite: options.cite } : {}),
       ...(reviewState && { reviewState }),
       head: mr.headSha,
       messages,
@@ -303,6 +303,7 @@ export async function answerReplies(options: AnswerRepliesOptions): Promise<Repl
       replied: result.replied,
       resolved: result.resolved,
       ...(result.reason ? { reason: result.reason } : {}),
+      ...(result.proposal ? { proposal: result.proposal } : {}),
     })
   }
 
@@ -357,7 +358,6 @@ export async function answerReplies(options: AnswerRepliesOptions): Promise<Repl
           forge,
           repo,
           mr: mr.id,
-          ...(options.cite ? { cite: options.cite } : {}),
           head: mr.headSha,
           messages,
         },
@@ -366,7 +366,13 @@ export async function answerReplies(options: AnswerRepliesOptions): Promise<Repl
       )
       // oxlint-disable-next-line no-await-in-loop
       await unmark(item)
-      record(item, { action: answer.action, replied: true, resolved })
+      const proposal = resolved ? proposalOf(answer) : undefined
+      record(item, {
+        action: answer.action,
+        replied: true,
+        resolved,
+        ...(proposal && { proposal }),
+      })
     }
   }
 

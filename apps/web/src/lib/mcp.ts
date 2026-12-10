@@ -111,13 +111,10 @@ const packageTools = new Set([
   'package_source',
   'evaluate_dependency',
 ])
-const knowledgeTools = new Set(['search_knowledge', 'propose_learning'])
-
-type ToolGroup = 'packages' | 'repository' | 'knowledge' | 'ask' | 'qa'
+type ToolGroup = 'packages' | 'repository' | 'ask' | 'qa'
 
 const groupOf = (name: string): ToolGroup => {
   if (packageTools.has(name)) return 'packages'
-  if (knowledgeTools.has(name)) return 'knowledge'
   if (name === 'ask') return 'ask'
   if (name.startsWith('qa_')) return 'qa'
   return 'repository'
@@ -125,7 +122,7 @@ const groupOf = (name: string): ToolGroup => {
 
 /**
  * `tools` split into packages (the organization's own and third-party ones), what applies to one
- * repository, the knowledge base, `ask` and QA tasks; empty groups are left out.
+ * repository, `ask` and QA tasks; empty groups are left out.
  */
 export const groupTools = (tools: readonly McpTool[]) =>
   (
@@ -140,13 +137,7 @@ export const groupTools = (tools: readonly McpTool[]) =>
         id: 'repository',
         label: 'Repository',
         description:
-          'Rules and conventions agents follow in a repository, its assets, and code reviews of its merge requests.',
-      },
-      {
-        id: 'knowledge',
-        label: 'Knowledge',
-        description:
-          'Search repository rules and the learnings Holtkeeper picked up, read one in full; proposed learnings wait in Knowledge › Learnings.',
+          'Commit message and branch checks, test ids, and code reviews of merge requests.',
       },
       {
         id: 'ask',

@@ -22,7 +22,7 @@ import type {
   VersionTag,
 } from '@holtkeeper/release'
 import type { Metric, Report } from '@holtkeeper/report'
-import type { ResolvedRules } from '@holtkeeper/rules'
+import type { LinkStatus, ResolvedReviewRules } from '@holtkeeper/rules'
 import type {
   AiUsageBucket,
   AiUsageDimension,
@@ -30,12 +30,13 @@ import type {
   AiUsageTotals,
   AuditEvent,
   ChatMessageRef,
-  Learning,
-  LearningOrigin,
-  Rule,
-  RuleAgent,
-  RuleContent,
-  RuleRevision,
+  ProposalOrigin,
+  ProposalStatus,
+  ReviewFileRevision,
+  ReviewLink,
+  ReviewLinkSource,
+  ReviewProposal,
+  VirtualReviewFile,
   ReactionTotals,
   AuditVerification,
   CredentialCapabilities,
@@ -476,8 +477,6 @@ export interface RepoSummary {
   updates?: RepoUpdatesSummary
   /** The newest audit's numbers, when the caller holds `audits:read` and there is one. */
   latestAudit?: SecuritySummary
-  /** Set when `repo.tests` says the repository has no tests by design. */
-  noTests?: { reason?: string }
 }
 
 /**
@@ -2223,14 +2222,14 @@ export interface RepoWorkSummary {
   costUsd?: number
 }
 
-/** Rules and learnings that apply to the repository, as the Knowledge card counts them. */
-export interface RepoKnowledgeSummary {
-  /** Panel rules whose scope covers the repository. */
-  rules: number
-  /** Active learnings whose scope covers it. */
-  learnings: number
-  /** Pending learnings whose scope covers it, waiting for the approval delay or a person. */
-  pending: number
+/** What the review bot reads for the repository, as the Rules card counts it. */
+export interface RepoRulesSummary {
+  /** Where the root REVIEW.md the review bot reads comes from. */
+  reviewMd: 'repo' | 'virtual' | 'none'
+  /** Linked review files. */
+  links: number
+  /** REVIEW.md proposals waiting for maintainers. */
+  openProposals: number
 }
 
 /** The repository's release state from the Releases snapshot. */
@@ -2287,8 +2286,7 @@ export interface RepoOverview {
   toolchain: RepoToolchainEntry[]
   reviews30d: RepoReviewTotals
   work: RepoWorkSummary
-  /** Absent without `knowledge:read`. */
-  knowledge?: RepoKnowledgeSummary
+  rulesSummary: RepoRulesSummary
   /** Absent without `releases:read` or while releases are off for the repository. */
   release?: RepoReleaseSummary
   access: RepoAccessSummary
@@ -2613,6 +2611,10 @@ export interface ReviewDetail {
   sourceBranch: string
   targetBranch: string
   findings: ReviewFindingView[]
+  /** Where the root REVIEW.md of the run came from; absent on runs before REVIEW.md rules. */
+  reviewMd?: 'repo' | 'virtual' | 'none'
+  /** Image check results of the run. */
+  assets?: ReviewAssetResultView[]
   /** Tokens the run used, when stored. */
   usage?: { inputTokens?: number; outputTokens?: number; turns: number }
 }
@@ -2634,6 +2636,19 @@ export interface ReviewFindingView {
   error?: string
   href?: string
   suggestion?: { replacement: string; original?: string }
+  /** The REVIEW.md rule the finding applies, with a link to it when known. */
+  rule?: { source: string; section?: string; line?: number; href?: string }
+}
+
+/** One image check result of a review run. */
+export interface ReviewAssetResultView {
+  path: string
+  rule: 'oversized' | 'dimensions' | 'legacy-format' | 'could-be-svg'
+  severity: 'error' | 'warning' | 'info'
+  message: string
+  /** Shown in the summary note. */
+  kept: boolean
+  note?: string
 }
 
 /** Why a branch is worth deleting. */
@@ -2807,99 +2822,166 @@ export interface DeleteEgressCacheResult {
   bytes: number
 }
 
-/** A panel rule as the API answers it, with whether the caller may edit or delete it. */
-export interface RuleView extends Rule {
-  /** `knowledge:write` over the rule's scope. */
-  canEdit: boolean
+/** A repository file the review reads, with its forge link. */
+export interface ReviewRulesFileRef {
+  path: string
+  url?: string
 }
 
-/**
- * `GET /api/rules?repo=&text=` — panel rules the caller may read (`knowledge:read` over their
- * scope), sorted by title; with `text`, best match first. `repo` (`forge:path`) keeps rules whose scope covers that repository.
- */
-export interface RuleList {
-  rules: RuleView[]
-  /** Whether the caller may create a rule for some scope. */
-  canCreate: boolean
+/** A linked review file with whether it could be read. */
+export interface ReviewRulesLinkView extends ReviewLink {
+  label: string
+  status: LinkStatus
+  /** Forge link of a linked real file. */
+  url?: string
 }
 
-/** `GET /api/rules/:id` — the rule with its previous versions, newest first. */
-export interface RuleDetail {
-  rule: RuleView
-  history: RuleRevision[]
+/** Image check limits of one repository (`review.assets`), every field set. */
+export interface ReviewAssetsView {
+  enabled: boolean
+  ignore: string[]
+  oversized: { enabled: boolean; warnKb: number; errorKb: number }
+  dimensions: { enabled: boolean; maxPx: number }
+  legacyFormat: { enabled: boolean; minSavingPct: number; minBytes: number }
+  couldBeSvg: { enabled: boolean }
 }
 
-/**
- * `POST /api/rules` and `PUT /api/rules/:id` — the rule's content. On `PUT`, `version` is the
- * version the editor started from: 409 when the rule changed since. Needs `knowledge:write` over
- * the scope (both the old and the new one on `PUT`).
- */
-export interface RuleInputBody extends RuleContent {
-  version?: number
-}
-
-/** A learning as the API answers it. */
-export interface LearningView extends Learning {
-  /** `knowledge:write` over the learning's scope: may approve, reject, edit and delete it. */
-  canEdit: boolean
-  /** When an active learning expires unless something reinforces it before. */
-  expiresAt?: Timestamp
-}
-
-/**
- * `GET /api/learnings?status=&origin=&repo=&text=` — learnings the caller may read, with their
- * status brought up to now; most recently updated first, with `text` best match first. `status`
- * and `origin` are comma-separated lists; `repo` (`forge:path`) keeps learnings whose scope covers
- * it.
- */
-export interface LearningList {
-  learnings: LearningView[]
-  /** Names and avatars of the people who decided or edited them. */
-  people: Record<string, PersonView>
-}
-
-/**
- * `POST /api/learnings` — a learning a person writes; it is active at once (origin `person`). A
- * text the fleet already has reinforces that learning instead (`merged`).
- */
-export interface LearningCreateBody {
+/** Commit conventions derived from history and push rules, as the Rules tab shows them. */
+export interface ReviewRulesConventions {
+  /** Rendered Markdown. */
   text: string
-  reason?: string
-  scope: Scope
-  files?: string[]
-  agents?: RuleAgent[]
-}
-
-/** Answer of `POST /api/learnings`. */
-export interface LearningCreateResult {
-  status: 'added' | 'merged'
-  learning: LearningView
-}
-
-/** `PATCH /api/learnings/:id` — edits a learning; absent fields stay, `null` clears `reason`, `files` or `agents`. */
-export interface LearningPatch {
-  text?: string
-  reason?: string | null
-  scope?: Scope
-  files?: string[] | null
-  agents?: RuleAgent[] | null
+  pushRules: 'read' | 'none' | 'denied' | 'unknown'
+  /** Commits of the default branch the history part was derived from. */
+  historyCommits?: number
 }
 
 /**
- * `GET /api/rules/effective?repo=&agent=&files=` — the rules block an agent run on the repository
- * gets, with every block considered (included, cut or left out), the rules offered by description
- * and warnings; the same resolver reviews, tasks, chat, release notes and MCP use. `files` is a
- * comma-separated list of touched paths; without it file-scoped rules are listed with their paths.
+ * `GET /api/review-rules?repo=` — what the review bot reads for a repository and what a person
+ * can change: the real and virtual REVIEW.md, nested REVIEW.md and context files, links, proposal
+ * count, image checks and derived commit conventions. Needs `repos:read`; `canManage` is
+ * `settings:write` on the repository.
  */
-export interface EffectiveRules extends ResolvedRules {
-  /** `forge:path`. */
+export interface ReviewRulesView {
   repo: string
-  agent: RuleAgent
+  canManage: boolean
+  reviewMd: 'repo' | 'virtual' | 'none'
+  /** The repository's own root REVIEW.md at the default branch. */
+  realFile?: { path: string; text: string; url?: string }
+  virtual?: VirtualReviewFile
+  useVirtual: boolean
+  nested: ReviewRulesFileRef[]
+  context: ReviewRulesFileRef[]
+  links: ReviewRulesLinkView[]
+  /** Repositories that link this repository's real or virtual REVIEW.md. */
+  linkedBy: ReviewLink[]
+  openProposals: number
+  assets: ReviewAssetsView
+  /** No entry for this repository: the organization default applies. */
+  assetsInherited: boolean
+  /** The `review.assets` entry scoped to exactly this repository; deleting it resets to the default. */
+  assetsSettingId?: string
+  conventions?: ReviewRulesConventions
+}
+
+/** `GET /api/review-rules/effective?repo=&files=` — the rules block the review bot gets. */
+export type ReviewRulesEffective = Pick<
+  ResolvedReviewRules,
+  'text' | 'sources' | 'reviewMd' | 'warnings'
+>
+
+/** `PUT /api/review-rules/virtual` — 409 when `expectedVersion` is not the stored version. */
+export interface ReviewRulesVirtualBody {
+  repo: string
+  text: string
+  expectedVersion?: number
+}
+
+/** `PUT /api/review-rules/mode` — `seedFromRepo` copies the real REVIEW.md into the virtual one. */
+export interface ReviewRulesModeBody {
+  repo: string
+  useVirtual: boolean
+  seedFromRepo?: boolean
+}
+
+/** `GET /api/review-rules/history?repo=` — virtual REVIEW.md versions, newest first. */
+export interface ReviewRulesHistory {
+  revisions: ReviewFileRevision[]
+}
+
+/** `POST /api/review-rules/links` — needs `repos:read` on the source repository. */
+export interface ReviewRulesLinkBody {
+  repo: string
+  source: ReviewLinkSource
+}
+
+/** `POST /api/review-rules/links/bulk` — links `source` to each repository the caller manages. */
+export interface ReviewRulesBulkLinkBody {
+  source: ReviewLinkSource
+  repos: string[]
+}
+
+/** Answer of `POST /api/review-rules/links/bulk`. */
+export interface ReviewRulesBulkLinkResult {
+  linked: ReviewLink[]
+  skipped: { repo: string; reason: string }[]
+}
+
+/** `GET /api/review-rules/proposals?repo=&status=` — newest first. */
+export interface ReviewProposalList {
+  proposals: ReviewProposal[]
+}
+
+/** `POST /api/review-rules/proposals/status`. */
+export interface ReviewProposalStatusBody {
+  repo: string
+  ids: string[]
+  status: ProposalStatus
+}
+
+/** One change of an AI draft of REVIEW.md. */
+export interface ReviewDraftChange {
+  kind: 'add' | 'edit' | 'remove'
+  summary: string
+  proposalIds: string[]
+}
+
+/** `GET`/`POST /api/review-rules/draft` — the AI draft of a repository's REVIEW.md. */
+export type ReviewDraftState =
+  | { status: 'none' }
+  | { status: 'running'; startedAt: string }
+  | { status: 'failed'; error: string }
+  | {
+      status: 'done'
+      text: string
+      changes: ReviewDraftChange[]
+      proposalIds: string[]
+      /** Version of the virtual file, or head sha of the real one, the draft started from. */
+      base: { kind: 'virtual'; version: number } | { kind: 'repo'; sha?: string }
+    }
+
+/** `POST /api/review-rules/draft`. */
+export interface ReviewDraftBody {
+  repo: string
+  proposalIds: string[]
 }
 
 /**
- * `GET /api/learnings/reactions?repo=` — 👍/👎 on Holtkeeper's review comments per finding
- * category, over the repositories the caller has `knowledge:read` on.
+ * `POST /api/review-rules/apply` — writes `text` as the virtual REVIEW.md and marks the proposals
+ * applied; 409 in real-file mode or when `baseVersion` is stale.
+ */
+export interface ReviewRulesApplyBody {
+  repo: string
+  text: string
+  proposalIds: string[]
+  baseVersion?: number
+}
+
+/** Origins of proposals, for filters. */
+export type ReviewProposalOrigin = ProposalOrigin
+
+/**
+ * `GET /api/reviews/reactions?repo=` — 👍/👎 on Holtkeeper's review comments per finding
+ * category, over the repositories the caller can read.
  */
 export interface ReactionTotalsList {
   totals: ReactionTotals[]
@@ -4245,7 +4327,7 @@ export type HomeAttentionKind =
   | 'allowlist'
   | 'allowlist-expiring'
   | 'release'
-  | 'learnings'
+  | 'review-suggestions'
   | 'stale-analyses'
   | 'not-analysed'
 
@@ -4332,8 +4414,8 @@ export interface HomeSpend {
 /**
  * `GET /api/home`: the Home page in one read, built from stored data only (no forge calls) and
  * filtered by the caller's permissions: job items and analyses need `analyses:read`, vulnerability
- * items `audits:read`, release items `releases:read`, pending learnings
- * `knowledge:write` where they would be decided, changes what History shows the caller, spend
+ * items `audits:read`, release items `releases:read`, open REVIEW.md suggestions
+ * `settings:write` on their repository, changes what History shows the caller, spend
  * `ai:read`, allowlist entries `settings:write` on their scope. Filtering by the viewer's activity is
  * left to the client: every row names its repositories. Repository health lives
  * in `/api/repos`, not here.
@@ -4351,7 +4433,7 @@ export interface HomeView {
 }
 
 /** What an Inbox item asks a person to decide. */
-export type InboxKind = 'learning' | 'allowlist' | 'budget'
+export type InboxKind = 'allowlist' | 'budget'
 
 /** What every Inbox item carries, whatever its kind. */
 interface InboxItemBase {
@@ -4374,18 +4456,6 @@ interface InboxItemBase {
   snoozed: boolean
   /** When the decision lapses on its own (an allowlist entry expiring); absent when it never does. */
   dueAt?: Timestamp
-}
-
-/**
- * A pending learning a person may approve or reject before its approval delay activates it
- * (`activeAt`).
- */
-export interface InboxLearningItem extends InboxItemBase {
-  kind: 'learning'
-  learningId: string
-  origin: LearningOrigin
-  /** When it becomes active by itself. */
-  activeAt: Timestamp
 }
 
 /** An `audit.allowlist` entry that expires within 7 days or has expired. */
@@ -4416,7 +4486,7 @@ export interface InboxBudgetItem extends InboxItemBase {
 }
 
 /** One decision waiting in the Inbox. */
-export type InboxItem = InboxLearningItem | InboxAllowlistItem | InboxBudgetItem
+export type InboxItem = InboxAllowlistItem | InboxBudgetItem
 
 /**
  * `GET /api/inbox`: every decision the caller may make, oldest first. Snoozed items are included
@@ -4596,3 +4666,13 @@ export interface SecretReportsLicense {
   name: string
   text: string
 }
+
+export type {
+  ProposalEvidence,
+  ProposalStatus,
+  ReviewFileRevision,
+  ReviewLink,
+  ReviewLinkSource,
+  ReviewProposal,
+  VirtualReviewFile,
+} from '@holtkeeper/store'

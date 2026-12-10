@@ -23,7 +23,6 @@ import {
 } from '../home.ts'
 import { releaseServiceFor } from '../releases.ts'
 import { principalHealthAccess, securitySummary } from '../repo-health.ts'
-import { liveLearnings } from '../rules.ts'
 import { snoozedIds } from '../snoozes.ts'
 import { canSee } from '../visibility.ts'
 import { aiReadScopes, canReadAiScope } from './ai.ts'
@@ -157,7 +156,7 @@ async function sourcesOf(deps: ServerDeps, principal: Principal): Promise<HomeSo
     blockedJobs,
     recentJobs,
     cards,
-    learnings,
+    proposals,
     heads,
     allowlists,
     switches,
@@ -167,7 +166,7 @@ async function sourcesOf(deps: ServerDeps, principal: Principal): Promise<HomeSo
     store.jobs.list({ status: 'blocked', ...scoped, limit: 100 }),
     store.jobs.list({ ...scoped, limit: 500 }),
     releases.snapshot(principal),
-    liveLearnings({ store, config, now: () => now }),
+    store.reviewRules.proposals({ status: ['open'], limit: 5000 }),
     latestHeadsWithMetrics(store.analyses, kinds),
     store.settings.list('audit.allowlist'),
     store.settings.list(repoAnalyzersKey),
@@ -228,11 +227,10 @@ async function sourcesOf(deps: ServerDeps, principal: Principal): Promise<HomeSo
       (group) => group.urgency?.urgent && group.status !== 'allowlisted',
     ),
     releases: cards,
-    learnings: learnings.filter(
-      (learning) =>
-        learning.status === 'pending' &&
-        onScope(learning.scope, 'knowledge:read', 'knowledge:write'),
-    ),
+    suggestions: proposals.filter((proposal) => {
+      const repo = parseRepo(proposal.repo)
+      return repo !== undefined && sees('settings:write', repo)
+    }),
     analyses,
     allowlists: allowlists.filter((entry) =>
       onScope(entry.scope, 'settings:read', 'settings:write'),

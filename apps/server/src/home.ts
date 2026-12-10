@@ -11,7 +11,7 @@ import type {
   SecuritySummary,
 } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import type { AnalysisHead, AuditEvent, Job, Learning, SettingEntry } from '@holtkeeper/store'
+import type { AnalysisHead, AuditEvent, Job, ReviewProposal, SettingEntry } from '@holtkeeper/store'
 import { webPaths } from '@holtkeeper/web-paths'
 
 import { parseRepo } from './context.ts'
@@ -48,8 +48,8 @@ export interface HomeSources {
   /** Finding groups judged urgent that some repository has not allowlisted; none when absent. */
   urgentFindings?: readonly FindingGroup[]
   releases: readonly ReleaseCard[]
-  /** Pending learnings the caller may decide. */
-  learnings: readonly Learning[]
+  /** Open REVIEW.md suggestions of repositories whose settings the caller may change. */
+  suggestions: readonly ReviewProposal[]
   /**
    * The newest record head per repository and kind, of analyzers that still exist, with metrics
    * (computed at read time for records stored without).
@@ -297,46 +297,27 @@ export function releaseItems(sources: HomeSources): HomeAttentionItem[] {
   })
 }
 
-const oldestOf = <T extends { id: string; createdAt: string }>(list: readonly T[]) =>
-  list.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0]!
-
 const newestUpdate = (list: readonly { updatedAt: string }[]) =>
   list
     .map((each) => each.updatedAt)
     .toSorted()
     .at(-1)!
 
-/** The one repository a learning's scope names exactly, `forge:path`; `undefined` for wider scopes. */
-const learningRepoKey = (learning: Learning): string | undefined => {
-  const { scope } = learning
-  if (scope.all || scope.repos?.length !== 1) return undefined
-  const only = scope.repos[0] ?? ''
-  return /[*?[\]{}]/.test(only) || !parseRepo(only) ? undefined : only
-}
-
-/**
- * Pending learnings per repository they are scoped to, and those of wider scopes as one item;
- * each opens the oldest of its learnings in the Inbox.
- */
-function reviewItems(sources: HomeSources): HomeAttentionItem[] {
-  const groups = new Map<string, Learning[]>()
-  for (const learning of sources.learnings) {
-    const key = learningRepoKey(learning) ?? ''
-    groups.set(key, [...(groups.get(key) ?? []), learning])
-  }
-  return [...groups.entries()].map(([repo, learnings]): HomeAttentionItem => {
-    const href = webPaths.inbox({
-      item: `learning:${oldestOf(learnings).id}`,
-      kind: 'learning',
-    })
+/** Open REVIEW.md suggestions per repository; each opens the repository's suggestion queue. */
+function suggestionItems(sources: HomeSources): HomeAttentionItem[] {
+  const groups = new Map<string, ReviewProposal[]>()
+  for (const proposal of sources.suggestions)
+    groups.set(proposal.repo, [...(groups.get(proposal.repo) ?? []), proposal])
+  return [...groups.entries()].map(([repo, proposals]): HomeAttentionItem => {
+    const href = webPaths.repo(repo, { tab: 'rules', section: 'suggestions' })
     return {
-      id: repo ? `learnings:${repo}` : 'learnings',
-      kind: 'learnings',
+      id: `review-suggestions:${repo}`,
+      kind: 'review-suggestions',
       severity: 'low',
-      title: `${plural(learnings.length, 'learned rule')} ${learnings.length === 1 ? 'waits' : 'wait'} for review`,
-      repos: repo ? [repoRef(repo)] : [],
-      count: learnings.length,
-      at: newestUpdate(learnings),
+      title: `${plural(proposals.length, 'REVIEW.md suggestion')} ${proposals.length === 1 ? 'waits' : 'wait'} for review`,
+      repos: [repoRef(repo)],
+      count: proposals.length,
+      at: newestUpdate(proposals),
       href,
       action: review(href),
     }
@@ -412,7 +393,7 @@ export function attentionItems(sources: HomeSources): HomeAttentionItem[] {
     ...auditItems(sources),
     ...allowlistItems(sources),
     ...releaseItems(sources),
-    ...reviewItems(sources),
+    ...suggestionItems(sources),
     ...staleItems(sources),
     ...notAnalysedItems(sources),
   ].toSorted(
@@ -455,16 +436,13 @@ const verb = (event: AuditEvent) => event.action.slice(event.action.indexOf('.')
 
 const forRepo = (path: string | undefined) => (path ? ` for ${path}` : '')
 
-const ruleVerbs: Record<string, string> = {
-  create: 'Added',
-  update: 'Edited',
-  delete: 'Deleted',
-}
-
-const learningTexts: Record<string, string> = {
-  create: 'Wrote a learned rule',
-  approve: 'Approved a learned rule',
-  reject: 'Rejected a learned rule',
+const reviewRulesTexts: Record<string, string> = {
+  'virtual.update': 'Edited REVIEW.md',
+  mode: 'Switched the REVIEW.md source',
+  'link.add': 'Linked review rules',
+  'link.remove': 'Removed a review rules link',
+  'proposal.applied': 'Applied REVIEW.md suggestions',
+  'proposal.dropped': 'Dropped REVIEW.md suggestions',
 }
 
 const credentialVerbs: Record<string, string> = {
@@ -521,21 +499,12 @@ const changeRules: ChangeRule[] = [
   },
   {
     kind: 'knowledge',
-    ...exactly('rule.create', 'rule.update', 'rule.delete'),
-    line: (event) => ({
-      text: `${ruleVerbs[verb(event)]!} a rule`,
-      href: webPaths.knowledge(
-        'rules',
-        verb(event) !== 'delete' && event.target.id ? { rule: event.target.id } : {},
-      ),
-    }),
-  },
-  {
-    kind: 'knowledge',
-    ...exactly('learning.create', 'learning.approve', 'learning.reject'),
+    ...exactly(...Object.keys(reviewRulesTexts).map((action) => `review-rules.${action}`)),
     line: (event, path) => ({
-      text: `${learningTexts[verb(event)]!}${forRepo(path)}`,
-      href: webPaths.knowledge('learnings', event.target.id ? { learning: event.target.id } : {}),
+      text: `${reviewRulesTexts[verb(event)]!}${forRepo(path)}`,
+      href: event.target.repo
+        ? webPaths.repo(event.target.repo, { tab: 'rules' })
+        : webPaths.repos(),
     }),
   },
   {

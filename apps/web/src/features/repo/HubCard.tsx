@@ -36,7 +36,7 @@ const cardIcons: Record<RepoCardKey | DeliveryCard['key'], LucideIcon> = {
   releases: TagIcon,
   reviews: MessageSquareCode,
   work: Bot,
-  knowledge: BookOpen,
+  rules: BookOpen,
 }
 
 /** Classes of the quiet "Open →" links of the hub. */

@@ -29,11 +29,11 @@ const home: Pick<HomeView, 'attention' | 'changes'> = {
   attention: [
     attention('a'),
     attention('b', {
-      kind: 'learnings',
+      kind: 'review-suggestions',
       severity: 'low',
-      title: '1 pending learning',
+      title: '1 REVIEW.md suggestion',
       repos: [],
-      href: '/inbox?kind=learning',
+      href: '/repos/work/shapes/circle?tab=rules&section=suggestions',
     }),
   ],
   changes: [
@@ -185,7 +185,7 @@ describe('groupAttention', () => {
   const items = [
     attention('a', { severity: 'medium', repos: [{ repo: 'work:shapes/square' }] }),
     attention('b', { severity: 'critical', kind: 'vulnerabilities' }),
-    attention('c', { severity: 'low', kind: 'learnings', repos: [] }),
+    attention('c', { severity: 'low', kind: 'review-suggestions', repos: [] }),
     attention('d', { severity: 'critical', snoozed: true }),
   ]
 
@@ -213,7 +213,7 @@ describe('groupAttention', () => {
     expect(groupAttention(items, 'kind').map((group) => group.label)).toEqual([
       'Job failure',
       'Vulnerability',
-      'Learnings',
+      'Review suggestions',
     ])
     expect(groupAttention(items, 'repo').map((group) => group.label)).toEqual([
       'shapes/circle',

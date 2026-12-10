@@ -139,8 +139,50 @@ export const reviewMessageCatalog = defineCatalog({
       note: '{time} is a duration such as "~8 min"; {cost} is a USD amount such as 1.84, keep the $ sign before it.',
     },
     'summary.feedback': {
-      text: '_Holtkeeper learns from your answers. If a comment is wrong or misses the point, reply in its thread and explain how it should be: future reviews take such replies into account. 👍 or 👎 on a comment help too._',
+      text: '_A comment is wrong or misses the point? Dismiss it or reply in its thread with the reason: Holtkeeper turns such answers into suggested REVIEW.md changes for the maintainers. 👍 or 👎 on a comment help too._',
       note: 'Last line of every review summary.',
+    },
+    'rules.used': {
+      text: 'Rules: {sources}',
+      note: 'Top of the first review summary; {sources} lists file names such as "REVIEW.md · AGENTS.md".',
+    },
+    'rules.targetBranch': {
+      text: '{label} (changed in this merge request, target branch version used)',
+      note: 'One entry of rules.used.',
+    },
+    'rules.skipped': {
+      text: '{label} (skipped: {reason})',
+      note: 'One entry of rules.used for a linked file that could not be read; {reason} stays in English.',
+    },
+    'rules.none': {
+      text: '⚠️ No REVIEW.md: add one to the repository or edit the virtual REVIEW.md [in Holtkeeper]({url}).',
+      note: 'Shown when the repository has no review rules; {url} is a link to the panel.',
+    },
+    'rules.noneNoLink': {
+      text: '⚠️ No REVIEW.md: add one to the repository or write a virtual REVIEW.md in Holtkeeper.',
+      note: 'As rules.none, when the panel address is unknown.',
+    },
+    'finding.rule': { text: 'Rule', note: 'Label before the REVIEW.md rule a comment applies.' },
+    'finding.dismiss': {
+      text: 'Not relevant, dismiss',
+      note: 'Link text of the Dismiss button under a finding.',
+    },
+    'finding.dismissNote': {
+      text: "Want to explain why? Reply in this thread: Holtkeeper won't answer here, so the thread stays yours, but your words are used when it suggests REVIEW.md changes. Need the bot? Mention {bot}.",
+      note: 'Under the Dismiss button; {bot} is the bot mention such as @holtkeeper-bot.',
+    },
+    'finding.dismissed': {
+      text: 'Dismissed via link. A suggestion to adjust REVIEW.md is waiting for maintainers.',
+      note: 'Replaces the buttons of a finding comment after Dismiss.',
+    },
+    'finding.viewSuggestions': {
+      text: 'View suggestions',
+      note: 'Link to the REVIEW.md suggestions of the repository.',
+    },
+    'assets.title': { text: 'Images', note: 'Heading of the image checks block of the summary.' },
+    'assets.configure': {
+      text: 'Configure image checks',
+      note: 'Link to the image check settings of the repository.',
     },
     'thread.resolved': {
       text: 'Resolved at `{head}`: {note}',

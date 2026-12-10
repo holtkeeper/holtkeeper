@@ -1,0 +1,63 @@
+---
+title: Review rules
+description: Tell the review bot what matters in a repository with REVIEW.md, link shared files from other repositories, turn suggestions from reviewers into rules, and set image checks.
+panel: Repos › a repository › Rules
+route: /repos/<forge>/<path>?tab=rules
+permission: repos:read
+sidebar:
+  order: 4
+---
+
+The **Rules** tab of a repository shows everything the review bot reads before it reviews a merge request, and lets people who may change the repository's settings edit it.
+
+## REVIEW.md
+
+`REVIEW.md` is the main instruction file for reviews. Write it for a reviewer: what matters in this codebase, what not to flag, how tests should look. Name each concern under a `##` heading, so a finding can point at the section it applies:
+
+```md title="REVIEW.md"
+## Money
+
+- Amounts are integers in minor units; never use floats for money.
+
+## Ignore
+
+- `src/generated/**`
+
+## Paths
+
+- `migrations/**`: every migration must be reversible.
+```
+
+The file can live in two places:
+
+- **In the repository.** Holtkeeper reads it from the review's checkout. A merge request that changes REVIEW.md is reviewed with the target branch's version, so it cannot loosen its own rules.
+- **Virtual.** Kept in Holtkeeper and edited on this tab, with history and restore. Use it when the repository cannot carry the file, or while you try rules out. When the repository has its own REVIEW.md, the tab says which one the review reads; **Use a virtual file instead** can copy the real text in first.
+
+A repository without any REVIEW.md still gets reviews; the first summary on each merge request says so and links this tab.
+
+## Other sources
+
+Besides REVIEW.md the review reads, weakest last:
+
+- **Linked files**: files of other repositories (a shared `REVIEW.md` of the platform team, say) or another repository's virtual REVIEW.md. Add them under **Links**; **Link to many repositories** adds one file to several at once.
+- **Nested REVIEW.md** files in folders the merge request touches.
+- **Context files** the repository already has: `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md` and the rule folders of Copilot, Cursor, Claude, Windsurf and Continue.
+
+All of it shares a budget of 16,000 characters, REVIEW files up to 11,000. **Other sources** previews exactly what a review touching given files would get, with what was cut. The first summary on a merge request lists the sources it read.
+
+## Suggestions
+
+Holtkeeper never changes the rules by itself. It collects suggestions instead:
+
+- the rule miner reads review threads of merged merge requests and suggests rules reviewers kept asking for;
+- a reply that explains why a finding does not apply, a **Dismiss** link under a finding, or a 👎 on a finding that was left as it was suggests a rule that would have avoided it.
+
+Similar suggestions are merged and counted, each with links to the comments behind it. Select some and choose **Update file**: an AI draft of REVIEW.md with them worked in opens as a diff you can edit. A virtual REVIEW.md is updated in place; for a file in the repository, copy or download the text and open a merge request, then mark the suggestions applied.
+
+## Image checks
+
+Reviews check the images a merge request adds or changes: file size, dimensions, legacy formats that WebP would shrink, and flat artwork that could be SVG. The AI reviewer keeps what matters in the summary's **Images** block. Set the limits, turn checks off or ignore paths here for this repository; **Reset** goes back to the inherited value (`review.assets`).
+
+## Commit conventions
+
+How the repository names commits and branches, worked out from its history and the forge's push rules, with a box to check a message. Nothing to configure: agents and `check_commit_message` read the same conventions.

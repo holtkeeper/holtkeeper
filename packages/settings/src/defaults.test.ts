@@ -63,9 +63,9 @@ describe('seedDefaultSettings', () => {
     const store = memoryStore()
     const entry = {
       id: 'mine',
-      key: 'learnings.expiryDays',
+      key: 'review.assets',
       scope: { all: true },
-      value: 30,
+      value: { enabled: false },
       secret: false,
       updatedAt: '2026-10-01T00:00:00Z',
     }
@@ -100,11 +100,11 @@ describe('seedDefaultSettings', () => {
       definitions: builtinSettings,
       defaults: [
         { key: 'nope', value: 1 },
-        { key: 'learnings.expiryDays', value: 0 },
-        { key: 'learnings.approvalDelayDays', value: 5 },
+        { key: 'review.assets', value: { enabled: 'yes' } },
+        { key: 'mcp.ask', value: { enabled: true } },
       ],
       now,
     })
-    expect(keys).toEqual(['learnings.approvalDelayDays'])
+    expect(keys).toEqual(['mcp.ask'])
   })
 })

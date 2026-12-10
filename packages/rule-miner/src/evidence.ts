@@ -1,5 +1,4 @@
 import type { DiffFile, Discussion, GitForge, MergeRequestRecord, RepoRef } from '@holtkeeper/forge'
-import type { LearningSource } from '@holtkeeper/store'
 
 /** Most characters of all review comments together. */
 export const COMMENTS_CHARS = 24_000
@@ -29,7 +28,19 @@ export interface MergeRequestRef {
   webUrl: string
 }
 
-/** A reviewer's comment that led to a change, ready for the prompt and as a learning source. */
+/** Where a reviewer's comment lives; `author` is used only to keep names out of rules. */
+export interface CommentSource {
+  /** `forge:path`. */
+  repo: string
+  mergeRequest: number
+  discussionId: string
+  noteId: string
+  author: string
+  at: string
+  url?: string
+}
+
+/** A reviewer's comment that led to a change, ready for the prompt and as proposal evidence. */
 export interface ReviewComment {
   /** `c1`, `c2`, ... in prompt order; what the model cites. */
   id: string
@@ -40,7 +51,7 @@ export interface ReviewComment {
   /** The thread, people named by role only (`author`, `reviewer 1`, ...). */
   text: string
   /** The comment's first note, with its real author. */
-  source: LearningSource
+  source: CommentSource
 }
 
 /** What `collectReviewComments` reads. */

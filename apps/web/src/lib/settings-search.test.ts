@@ -30,18 +30,6 @@ const definitions = [
   definition('analyzers.widget', 'Widget analyzer', 'Analyzers'),
   definition('analyzers.review', 'Code review', 'Analyzers', 'Options for the review analyzer'),
   definition('analyzers.rule-miner', 'Rule miner', 'Analyzers', 'Options for the rule miner'),
-  definition(
-    'learnings.approvalDelayDays',
-    'Learning approval delay',
-    'Knowledge',
-    'Days a learned rule waits before agents use it',
-  ),
-  definition(
-    'learnings.expiryDays',
-    'Learning expiry',
-    'Knowledge',
-    'Days an active learned rule lives without being confirmed again',
-  ),
 ]
 
 const everything = settingsIndex(definitions, settingsSectionIds)
@@ -58,26 +46,11 @@ test('settings edited on other pages say where they live and link there', () => 
   expect(branches).toMatchObject({ where: 'Quality › Branches', link: { to: '/quality/branches' } })
 })
 
-test('knowledge and review settings are found where they are edited, not in System', () => {
-  const [delay] = searchSettings(everything, 'approval delay')
-  expect(delay).toMatchObject({
-    key: 'learnings.approvalDelayDays',
-    where: 'Settings › Policies',
-    link: {
-      to: '/settings/$section',
-      params: { section: 'policies' },
-      hash: 'setting-learnings.approvalDelayDays',
-    },
-  })
-  expect(searchSettings(everything, 'learning expiry')[0]).toMatchObject({
-    key: 'learnings.expiryDays',
-    where: 'Settings › Policies',
-    link: { hash: 'setting-learnings.expiryDays' },
-  })
+test('review settings are found where they are edited, not in System', () => {
   const [review] = searchSettings(everything, 'analyzers.review')
   expect(review).toMatchObject({ where: 'Quality › Reviews', link: { to: '/quality/reviews' } })
   const [miner] = searchSettings(everything, 'analyzers.rule-miner')
-  expect(miner).toMatchObject({ where: 'Knowledge › Rules', link: { to: '/knowledge/rules' } })
+  expect(miner).toMatchObject({ where: 'Quality › Reviews', link: { to: '/quality/reviews' } })
 })
 
 test('settings in a section link to their entries there; unclaimed ones live in System', () => {

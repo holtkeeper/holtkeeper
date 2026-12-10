@@ -51,6 +51,7 @@ import { z } from 'zod'
 import { aiLanguageOf } from './ai-language.ts'
 import { type ServerDeps } from './context.ts'
 import { issueTrackerFor } from './issues.ts'
+import { kvTasks } from './kv-tasks.ts'
 import { knownRepos } from './new-repos.ts'
 import {
   type ApiRangeEnd,
@@ -58,7 +59,6 @@ import {
   backfillRefs,
   publicApiBetween,
 } from './release-api.ts'
-import { summaryTasks } from './summary-tasks.ts'
 
 const BOARD_CONCURRENCY = 4
 const BOARD_REFRESH_MS = 30 * 60_000
@@ -1141,8 +1141,9 @@ function createReleaseService(deps: ServerDeps) {
     return { summary: { markdown, code: withCode, cached: false }, final }
   }
 
-  const tasks = summaryTasks({
+  const tasks = kvTasks({
     kv,
+    schema: z.object({ markdown: z.string(), code: z.boolean(), cached: z.boolean() }),
     now: deps.now,
     ...(deps.onBackground ? { onBackground: deps.onBackground } : {}),
   })
@@ -1207,7 +1208,10 @@ function createReleaseService(deps: ServerDeps) {
     const taskKey = summaryTaskKey(repoKeyOf(repo), shas.fromSha, shas.toSha, wantsCode, language)
     const run = async () => {
       const { summary, final } = await describeRange(repo, input, agent, language)
-      return { summary, keepSeconds: final ? COMPARE_CACHE_SECONDS : PARTIAL_SUMMARY_SECONDS }
+      return {
+        result: summary,
+        keepSeconds: final ? COMPARE_CACHE_SECONDS : PARTIAL_SUMMARY_SECONDS,
+      }
     }
     const current = await summaryTaskState(repo, input, shas, code, language, false)
     const remember = () =>

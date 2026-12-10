@@ -8,7 +8,6 @@ export type InboxKindFilter = InboxKind | 'all'
 
 /** Kinds in segment order: plural label for the segment, singular for a row's tag. */
 export const inboxKinds: readonly { id: InboxKind; label: string; singular: string }[] = [
-  { id: 'learning', label: 'Learnings', singular: 'Learning' },
   { id: 'allowlist', label: 'Allowlist', singular: 'Allowlist entry' },
   { id: 'budget', label: 'Budget', singular: 'Budget warning' },
 ]
@@ -29,9 +28,9 @@ export function shortItemId(id: string): string {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rest) ? rest.slice(0, 8) : rest
 }
 
-/** What the positive decision is called for an item: Approve, Accept or Renew. */
+/** What the positive decision is called for an item: Accept or Renew. */
 export const approveLabel = (item: InboxItem): string =>
-  item.kind === 'learning' ? 'Approve' : item.kind === 'allowlist' ? 'Renew' : 'Accept'
+  item.kind === 'allowlist' ? 'Renew' : 'Accept'
 
 /** Whether the viewer can take the positive decision; a budget warning has nothing to decide. */
 export const canApprove = (item: InboxItem): boolean => item.kind !== 'budget'
@@ -127,7 +126,6 @@ export function kindCounts(feed: InboxFeed, tab: InboxTab): Record<InboxKindFilt
   const count = (kind: InboxKind) => items.filter((item) => item.kind === kind).length
   return {
     all: items.length,
-    learning: count('learning'),
     allowlist: count('allowlist'),
     budget: count('budget'),
   }

@@ -1,4 +1,4 @@
-import { type Principal, can, scopeCoversRepo } from '@holtkeeper/access'
+import { type Principal, scopeCoversRepo } from '@holtkeeper/access'
 import {
   type Agent,
   type AgentResult,
@@ -35,9 +35,7 @@ import {
   capToolsets,
   codeTools,
   docsTools,
-  SEARCH_KNOWLEDGE_TOOL,
   gitTools,
-  knowledgeTools,
   mountToolsets,
 } from '@holtkeeper/agent-tools'
 import {
@@ -59,7 +57,7 @@ import {
   resolveGlobalSetting,
   resolveSetting,
 } from '@holtkeeper/settings'
-import type { RuleAgent, SettingEntry, Store, StoredCredential } from '@holtkeeper/store'
+import type { SettingEntry, Store, StoredCredential } from '@holtkeeper/store'
 import type { Vault } from '@holtkeeper/vault'
 import { z } from 'zod'
 
@@ -74,20 +72,11 @@ import {
   ownPackageSource,
   serverLibraryDocs,
 } from './libraries.ts'
-import { type RulesResolver, createRulesResolver, readForgeRuleFiles } from './rules.ts'
-import { knowledgeAccessOf } from './tools/knowledge.ts'
 import { type OpsToolsAccess, opsToolset } from './tools/ops.ts'
 import { type PackageToolsContext, packagesToolset } from './tools/packages.ts'
-import {
-  agentCatalogContext,
-  agentRulesAccess,
-  dependenciesMissing,
-  knowledgeSearchOnly,
-  taskToolsets,
-} from './tools/registry.ts'
+import { agentCatalogContext, dependenciesMissing, taskToolsets } from './tools/registry.ts'
 import { type ReleaseToolsAccess, releasesToolset } from './tools/releases.ts'
 import type { SupplyToolsAccess } from './tools/repos.ts'
-import { type RulesAccess, rulesToolset } from './tools/rules.ts'
 import { stackToolset } from './tools/stack.ts'
 import { storeTranscript } from './transcripts.ts'
 import { catalogReachOf } from './visibility.ts'
@@ -98,17 +87,8 @@ import { catalogReachOf } from './visibility.ts'
  */
 const OWN_FILE_TOOLS = ['read', 'search'] as const
 
-/** `taskKind` used for rules and reporting when a task sets none. */
+/** `taskKind` used for reporting when a task sets none. */
 const DEFAULT_TASK_KIND = 'agent'
-
-/** The rule agent a task kind reads rules as: reviews, chat, release notes, or tasks. */
-function ruleAgentOf(taskKind: string): RuleAgent {
-  if (taskKind === 'review' || taskKind.startsWith('review-')) return 'review'
-  if (taskKind === 'chat' || taskKind.startsWith('chat-') || taskKind === 'ask') return 'chat'
-  if (taskKind === 'release-notes' || taskKind.startsWith('release')) return 'release'
-  if (taskKind === 'upgrade-plan' || taskKind === 'upgrade-check') return 'release'
-  return 'task'
-}
 
 /** Who and what runs of a wrapped agent are for, beyond the repository. */
 interface AgentRunOrigin {
@@ -159,11 +139,9 @@ type OnAgentRun = (info: AgentRunInfo) => void | Promise<void>
 
 export interface ServerDefaultsOptions {
   repo: RepoRef
-  store: Pick<Store, 'rules' | 'learnings' | 'settings'> & Partial<Pick<Store, 'audit' | 'kv'>>
+  store: Pick<Store, 'settings'> & Partial<Pick<Store, 'audit' | 'kv'>>
   config: HoltkeeperConfig
   now: () => Date
-  /** The rules resolver tasks without their own `context` get their rules from. Default: one over `store`. */
-  resolveRules?: RulesResolver
   /** Provider label for `onRun` when the result names none; default the provider kind. */
   provider?: string
   /** Provider kind for `onRun`; default the agent's. */
@@ -179,16 +157,11 @@ export interface ServerDefaultsOptions {
    * toolset (and `stack` with `packages.stack`) for task kinds that mount them.
    */
   packages?: PackageToolsContext
-  /** Other repositories' rules; adds the `rules` toolset for task kinds that mount it. */
-  rules?: RulesAccess
   /** Release state of the repository; adds the read-only `releases` toolset for task kinds that mount it. */
   releases?: ReleaseToolsAccess
   /** Jobs, logs and budgets of the repository; adds the read-only `ops` toolset for task kinds that mount it. */
   ops?: OpsToolsAccess
-  /**
-   * The person the runs answer (chat): knowledge tools are then search-only, and offered only
-   * with their `knowledge:read` on `repo`; rules and learnings found are those they may read.
-   */
+  /** The person the runs answer (chat). */
   requester?: Principal
   /**
    * Checked before every run with `origin.interactive`; a denial throws `BudgetDeniedError` (and
@@ -201,7 +174,7 @@ export interface ServerDefaultsOptions {
   /** Receives errors thrown by `onRun`. */
   onRunError?: (error: unknown) => void
   /**
-   * Hears every text the model of a run is given beyond the prompt: the rules context the run
+   * Hears every text the model of a run is given beyond the prompt: the context the run
    * starts with and each result a mounted tool returns, as capped. For callers that check an
    * answer against what the run actually read.
    */
@@ -215,12 +188,11 @@ const merge = (ours: Toolset[], theirs: readonly Toolset[] = []): Toolset[] => {
 
 /**
  * `agent` with what server tasks get: the toolsets `taskToolsets` names for the task kind out of
- * `code`, `docs`, `knowledge`, `packages` (when `packages` is given), `rules` (when `rules` is given), `releases` (when `releases` is given), and `ops` (when `ops` is given), then the task's own toolsets (one of the same name wins); every tool result
+ * `code`, `docs`, `packages` (when `packages` is given), `releases` (when `releases` is given), and `ops` (when `ops` is given), then the task's own toolsets (one of the same name wins); every tool result
  * stays within `RESULT_CAPS`. Review tasks that mount `packages` also get `externalFiles` over it:
  * their checkouts have no dependencies installed, so reads of them are answered from the package
- * index. Other tasks install dependencies and read them from disk. A task without its own `context` gets the repository's resolved
- * rules for its task kind (`ruleAgentOf`) as `context`; a task that brings a `context` (the
- * review, which resolves rules with the files of its checkout) keeps it as is. No external MCP server is added. `budgets` may deny a run before it starts and caps the cost of the runs it allows
+ * index. Other tasks install dependencies and read them from disk. Only the review bot reads
+ * repository rules, and it brings them as its own `context`. No external MCP server is added. `budgets` may deny a run before it starts and caps the cost of the runs it allows
  * (`maxCostUsd`). With `artifacts`, every run that reached the provider stores its JSONL
  * transcript there and reports it as `transcriptRef` (on the result and to `onRun`); a failing
  * store is reported to `onRunError` and never fails the run. `onRun` hears about every run:
@@ -230,19 +202,7 @@ export function withServerDefaults(
   agent: Agent | ProviderAgent | RoutedAgent,
   options: ServerDefaultsOptions,
 ): Agent {
-  const { repo, store, now, requester } = options
-  const access = knowledgeAccessOf({
-    store,
-    config: options.config,
-    canReadScope: (scope) =>
-      scopeCoversRepo(scope, repo) &&
-      (!requester || can(requester, 'knowledge:read', { kind: 'scope', scope })),
-    repoOf: (value) => (value === `${repo.forge}:${repo.path}` ? repo : undefined),
-    actor: 'agent',
-    now,
-  })
-  const resolveRules =
-    options.resolveRules ?? createRulesResolver({ store, config: options.config, now })
+  const { repo, now } = options
   const providerKind = options.providerKind ?? ('provider' in agent ? agent.provider : agent.name)
   const provider = options.provider ?? providerKind
   const modelOf = (task: AgentTask) => {
@@ -250,17 +210,6 @@ export function withServerDefaults(
     return 'modelFor' in agent ? agent.modelFor(task.tier) : ''
   }
   const onRunError = options.onRunError ?? ((error: unknown) => console.error(error))
-  const rules = options.rules && rulesToolset(options.rules)
-  const knowledgeOf = (taskKind: string): Toolset[] => {
-    const knowledge = knowledgeTools({ access, repo, taskKind, actor: `agent:${taskKind}` })
-    const searchOnly = {
-      ...knowledge,
-      tools: knowledge.tools.filter((tool) => tool.name === SEARCH_KNOWLEDGE_TOOL),
-    }
-    if (!requester) return [knowledgeSearchOnly(taskKind) ? searchOnly : knowledge]
-    if (!can(requester, 'knowledge:read', { kind: 'repo', repo })) return []
-    return [searchOnly]
-  }
 
   return {
     name: agent.name,
@@ -320,8 +269,7 @@ export function withServerDefaults(
       }
       let prepared: AgentTask<Output>
       try {
-        const own = task.context?.trim()
-        const context = own || (await resolveRules({ repo, agent: ruleAgentOf(taskKind) })).text
+        const context = task.context?.trim() ?? ''
         const available = [
           codeTools({
             budget: { maxHits: RESULT_CAPS.maxSnippets },
@@ -331,10 +279,8 @@ export function withServerDefaults(
           }),
           docsTools(options.runner ? { runner: options.runner } : {}),
           gitTools({ runner: options.runner ?? localRunner }),
-          ...knowledgeOf(taskKind),
           ...(options.packages ? [packagesToolset(options.packages)] : []),
           ...(options.packages?.stack ? [stackToolset(options.packages.stack)] : []),
-          ...(rules ? [rules] : []),
           ...(options.releases ? [releasesToolset(options.releases)] : []),
           ...(options.ops ? [opsToolset(options.ops, now)] : []),
         ]
@@ -510,7 +456,7 @@ export interface AgentJob extends AgentRunOrigin {
 export type ServerAgentFor = (repo: RepoRef, job?: AgentJob) => Promise<Agent | undefined>
 
 /**
- * The agent for a repository from settings, wrapped with `withServerDefaults` (tools, knowledge,
+ * The agent for a repository from settings, wrapped with `withServerDefaults` (tools,
  * budgets, usage recording). The global `llm.provider` names an AI provider credential (id or
  * name, scope covering the repository), opened with the vault. Tasks run on their model tier,
  * resolved against the credential's model listing (`resolveTierModels`). Unset, no agent —
@@ -529,14 +475,6 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
   const routeHealth: RouteHealth = new Map()
   const apiCatalog = createApiCatalog({ analyses: store.analyses })
   const usageIndex = createUsageIndex({ analyses: store.analyses })
-  const resolveRules = createRulesResolver({ store, config, now, log })
-  const configuredTarget = (value: string) => {
-    const separator = value.indexOf(':')
-    if (separator < 1 || separator === value.length - 1) return undefined
-    const forge = value.slice(0, separator)
-    if (!config.forges[forge]) return undefined
-    return { forge, path: value.slice(separator + 1) }
-  }
   const catalog =
     options.models ??
     modelCatalog({
@@ -780,7 +718,6 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
       store,
       config,
       now,
-      resolveRules,
       provider,
       providerKind: credential.kind,
       origin,
@@ -792,24 +729,6 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
       ...(ops && { ops }),
       ...(requester && { requester }),
       ...(job?.onEvidence && { onEvidence: job.onEvidence }),
-      rules: agentRulesAccess({
-        store,
-        repo: target,
-        ...(requester && { requester }),
-        targetOf: configuredTarget,
-        resolve: resolveRules,
-        repoFiles: async (other) => {
-          const forge = config.forges[other.forge]?.create()
-          return forge
-            ? readForgeRuleFiles({
-                forge,
-                forgeId: other.forge,
-                repo: other.path,
-                ...(store.kv && { kv: store.kv }),
-              })
-            : []
-        },
-      }),
       packages:
         libraries && catalogContext.library
           ? { ...catalogContext, library: { ...catalogContext.library, docs: libraries } }

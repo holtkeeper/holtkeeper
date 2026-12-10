@@ -2,7 +2,7 @@
 
 Part of the web app's [Settings](README.md#settings) docs.
 
-Route `/settings/policies`, body `features/settings/sections/PoliciesSection.tsx`, draft logic in `lib/policy-draft.ts`, endpoints and hooks in `api/settings-analyzers.ts`. The pages that own these keys (Licenses, Security, Stack, Assets, Reviews) keep editing the same entries; `knowledge.autoAccept` has no page and lives only here.
+Route `/settings/policies`, body `features/settings/sections/PoliciesSection.tsx`, draft logic in `lib/policy-draft.ts`, endpoints and hooks in `api/settings-analyzers.ts`. The pages that own these keys (Licenses, Security, Stack, Reviews) keep editing the same entries.
 
 ## Editing for a scope
 
@@ -14,14 +14,11 @@ Edits gather into one draft over every card (`PolicyDraft`: key → new value, o
 
 - **License policy** (`analyzers.licenses`): preset picker, three columns Allowed / Needs review / Denied (`allow`, `review`, `deny`), unknown licenses as Needs review or Denied (`unknown: warn | violation`), dev-only dependencies Checked too or Ignored (`devDependencies`), the repository license file switch, ignored packages, and an exceptions table (package, version, license, reason, approved by, until) with an inline form; new exceptions are approved by the signed-in person.
 - **Security allowlist** (`audit.allowlistPolicy` and `audit.allowlist`): the longest an entry may last (`maxDays`, empty for no limit) and whether a reason is required, then the entries at the scope with Extend (expiry 30 days from today, or `maxDays` when shorter) and remove, and a form to add one. Entries added or changed in the draft show the problem the server would refuse them for (`allowlistRowProblem`, the same rule as the server).
-- **Stack conventions** (`analyzers.stack`) and **Commit conventions** (`commits.conventions`): the setting's own editor (`ValueEditor`, as in the entry dialog).
-- **Tests** (`repo.tests`, homed here): a **Repositories have tests** switch and, while it is off, a reason field; it writes `{ expected }` or `{ expected: false, reason }` at the scope. A repository turns tests back on in the Resolver.
+- **Stack conventions** (`analyzers.stack`): the setting's own editor (`ValueEditor`, as in the entry dialog).
 - **Analyzers off** (`repo.analyzers`, homed here: `settingsSections.policies.keys`; `AnalyzersOffPolicy`): toggles of the analyzers the definition's `off` enum offers, labelled from its `x-labels` (`analyzerOptions`), and, while one is off, a reason field; it writes `{ off }` or `{ off, reason }` (`analyzersOffValue`), keeping only offered kinds, so a stored kind the server no longer offers drops out on the next save instead of failing it. Off analyzers are never queued automatically and read **Off** in repository health and the hub overview. A repository turns them back on in the Resolver, where the generic form shows the same labelled toggles.
 - **Merge request reviews** (`mergeRequests.comments`, homed here: `settingsSections.policies.keys`; `MergeRequestCommentsPolicy`): a **Review and comment on merge requests** switch and, while it is off, a reason field; it writes `{ enabled }` or `{ enabled: false, reason }`. Off: no AI review is queued and Holtkeeper posts nothing on the repositories' merge requests; nothing else in the panel changes (no badge or label), the repositories simply get no reviews. A repository turns it back on in the Resolver, where the generic form shows the same fields.
-- **Learnings** (`learnings.approvalDelayDays` and `learnings.expiryDays`, homed here: `settingsSections.policies.keys`): two number fields, the days a new learning waits before it activates by itself and the days an active learning lives without being confirmed again. Reset clears both at the scope. Links to Knowledge › Learnings.
 - A card whose entries at the scope carry keys the server flags as ignored (`unknownKeys`, see [@holtkeeper/server](../../server/docs/README.md#stale-option-keys)) shows a warning line under its header (`UnknownKeys`, text from `unknownKeysWarning`) naming each key as `<setting> › <key>` and where a moved one lives now, e.g. `analyzers.audit › allowlist (moved to audit.allowlist)`. Keys come from `focusUnknownKeys`, over every key the card edits; nothing is migrated.
 - Cards carry `setting-<key>` anchors (`settingAnchor`), so settings search and the resolver land on them.
-- Commit conventions add **Try a title**: a repository of the scope and a title, checked against the saved conventions by `POST /api/commit-conventions/check`, listing each broken rule as Fails (error) or Unusual (history only).
 
 ## Tests
 

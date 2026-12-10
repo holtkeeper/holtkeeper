@@ -22,6 +22,10 @@ export const retiredSettingKeys: ReadonlySet<string> = new Set([
   'knowledge.embeddings',
   'learnings.autoAccept',
   'guide.autoAccept',
+  'learnings.approvalDelayDays',
+  'learnings.expiryDays',
+  'repo.tests',
+  'commits.conventions',
 ])
 
 /** Whether `key` is in `retiredSettingKeys`. */

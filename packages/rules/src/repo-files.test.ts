@@ -7,6 +7,8 @@ describe('ruleFilePaths', () => {
     expect(
       ruleFilePaths([
         'src/widgets/AGENTS.md',
+        'src/widgets/REVIEW.md',
+        '.agents/rules/style.md',
         'CONTRIBUTING.md',
         'AGENTS.md',
         'REVIEW.md',
@@ -20,6 +22,8 @@ describe('ruleFilePaths', () => {
       'REVIEW.md',
       'AGENTS.md',
       'CONTRIBUTING.md',
+      'src/widgets/REVIEW.md',
+      '.agents/rules/style.md',
       '.cursor/rules/forms.mdc',
       '.github/instructions/api.instructions.md',
       'src/widgets/AGENTS.md',
@@ -32,62 +36,90 @@ describe('parseRuleFile', () => {
     expect(parseRuleFile('AGENTS.md', '# Rules\n- Use tabs.')).toEqual({
       path: 'AGENTS.md',
       text: '# Rules\n- Use tabs.',
-      kind: 'always',
+      kind: 'context',
+      activation: 'always',
       globs: [],
+    })
+    expect(parseRuleFile('REVIEW.md', '- Check sizes.')).toMatchObject({
+      kind: 'review',
+      activation: 'always',
+    })
+  })
+
+  test('nested REVIEW.md is a folder-scoped review file', () => {
+    expect(parseRuleFile('src/api/REVIEW.md', '- Validate input.')).toMatchObject({
+      kind: 'review',
+      activation: 'files',
+      globs: ['src/api/**'],
+    })
+  })
+
+  test('.agents/rules follow the directory format', () => {
+    expect(parseRuleFile('.agents/rules/a.md', '---\nalwaysApply: true\n---\nA')).toMatchObject({
+      kind: 'context',
+      activation: 'always',
+    })
+    expect(parseRuleFile('.agents/rules/b.mdc', '---\nglobs: web/**\n---\nB')).toMatchObject({
+      activation: 'files',
+      globs: ['web/**'],
     })
   })
 
   test('nested AGENTS.md applies under its folder', () => {
     expect(parseRuleFile('pkg/widgets/AGENTS.md', '- Keep shapes pure.')).toMatchObject({
-      kind: 'files',
+      activation: 'files',
       globs: ['pkg/widgets/**'],
     })
   })
 
-  test('Copilot instructions follow applyTo and excludeAgent', () => {
+  test('Copilot instructions follow applyTo; code-review exclusion skips the file', () => {
     expect(
       parseRuleFile(
         '.github/instructions/api.instructions.md',
-        '---\napplyTo: "api/**/*.ts,lib/**"\nexcludeAgent: "code-review"\n---\nValidate input.',
+        '---\napplyTo: "api/**/*.ts,lib/**"\nexcludeAgent: "coding-agent"\n---\nValidate input.',
       ),
-    ).toMatchObject({
-      kind: 'files',
-      globs: ['api/**/*.ts', 'lib/**'],
-      agents: ['task', 'chat', 'release'],
-    })
+    ).toMatchObject({ activation: 'files', globs: ['api/**/*.ts', 'lib/**'] })
+    expect(
+      parseRuleFile(
+        '.github/instructions/api.instructions.md',
+        '---\napplyTo: "api/**"\nexcludeAgent: "code-review"\n---\nValidate input.',
+      ),
+    ).toBeUndefined()
     expect(
       parseRuleFile(
         '.github/instructions/all.instructions.md',
         '---\napplyTo: "**"\n---\nBe brief.',
       ),
-    ).toMatchObject({ kind: 'always' })
+    ).toMatchObject({ activation: 'always' })
   })
 
-  test('Cursor rules: always, globs, description, manual', () => {
+  test('Cursor rules: always, globs; description-only and manual are skipped', () => {
     expect(parseRuleFile('.cursor/rules/a.mdc', '---\nalwaysApply: true\n---\nA')).toMatchObject({
-      kind: 'always',
+      activation: 'always',
     })
     expect(parseRuleFile('.cursor/rules/b.mdc', '---\nglobs: src/*.ts\n---\nB')).toMatchObject({
-      kind: 'files',
+      activation: 'files',
       globs: ['src/*.ts'],
     })
     expect(
       parseRuleFile('.cursor/rules/c.mdc', '---\ndescription: Shape math\n---\nC'),
-    ).toMatchObject({ kind: 'requested', description: 'Shape math' })
+    ).toBeUndefined()
     expect(parseRuleFile('.cursor/rules/d.mdc', '---\nalwaysApply: false\n---\nD')).toBeUndefined()
   })
 
   test('Claude Code rules follow paths and otherwise always apply', () => {
     expect(
       parseRuleFile('.claude/rules/ui.md', '---\npaths:\n  - "web/**"\n---\nUse tokens.'),
-    ).toMatchObject({ kind: 'files', globs: ['web/**'] })
-    expect(parseRuleFile('.claude/rules/general.md', 'Be brief.')).toMatchObject({ kind: 'always' })
+    ).toMatchObject({ activation: 'files', globs: ['web/**'] })
+    expect(parseRuleFile('.claude/rules/general.md', 'Be brief.')).toMatchObject({
+      activation: 'always',
+    })
   })
 
   test('Windsurf triggers', () => {
     expect(
       parseRuleFile('.windsurf/rules/a.md', '---\ntrigger: glob\nglobs: "*.go"\n---\nA'),
-    ).toMatchObject({ kind: 'files', globs: ['*.go'] })
+    ).toMatchObject({ activation: 'files', globs: ['*.go'] })
     expect(parseRuleFile('.windsurf/rules/b.md', '---\ntrigger: manual\n---\nB')).toBeUndefined()
   })
 

@@ -30,7 +30,7 @@ export const repoTabs = [
   { id: 'quality', label: 'Quality', requires: ['analyses:read'] },
   { id: 'releases', label: 'Releases', requires: ['releases:read'] },
   { id: 'activity', label: 'Activity', requires: ['repos:read', 'audit:read'] },
-  { id: 'knowledge', label: 'Knowledge', requires: ['knowledge:read'] },
+  { id: 'rules', label: 'Rules', requires: ['repos:read'] },
   { id: 'settings', label: 'Settings', requires: ['settings:read'] },
 ] as const satisfies readonly PageTab<RepoHubTab>[]
 
@@ -113,7 +113,7 @@ export const stripCells: readonly { key: RepoHealthCellKey; label: string }[] = 
 
 /** A card of the Overview's "Delivery and activity" row. */
 export interface DeliveryCard {
-  key: 'releases' | 'reviews' | 'work' | 'knowledge'
+  key: 'releases' | 'reviews' | 'work' | 'rules'
   label: string
   tone: HealthTone
   status: string
@@ -128,11 +128,11 @@ const shareOf = (part: number, whole: number) => Math.round((part / whole) * 100
 /**
  * The Delivery and activity cards of an overview: Releases (with `releases:read`; `Off` while
  * releases are off), AI reviews of 30 days, this week's runs (spend only when the overview
- * carries it), and Knowledge (with
- * `knowledge:read`, which the overview reflects by carrying `knowledge`).
+ * carries it), and Rules (when the overview carries `rulesSummary`).
  */
 export function deliveryCards(
-  overview: Pick<RepoOverview, 'release' | 'cells' | 'reviews30d' | 'work' | 'knowledge'>,
+  overview: Pick<RepoOverview, 'release' | 'cells' | 'reviews30d' | 'work'> &
+    Partial<Pick<RepoOverview, 'rulesSummary'>>,
   canReleases: boolean,
   now: Date = new Date(),
 ): DeliveryCard[] {
@@ -217,19 +217,19 @@ export function deliveryCards(
       ...(work.costUsd === undefined ? [] : [`AI spend this week ${formatUsd(work.costUsd)}`]),
     ],
   })
-  const { knowledge } = overview
-  if (knowledge)
+  const rules = overview.rulesSummary
+  if (rules)
     cards.push({
-      key: 'knowledge',
-      label: 'Knowledge',
-      ...(knowledge.pending
-        ? { tone: 'warn' as const, status: `${knowledge.pending} pending` }
-        : knowledge.rules || knowledge.learnings
-          ? { tone: 'ok' as const, status: 'In use' }
-          : { tone: 'none' as const, status: 'No rules' }),
-      value: String(knowledge.rules),
-      unit: knowledge.rules === 1 ? 'rule' : 'rules',
-      lines: [`${plural(knowledge.learnings, 'active learning')} · ${knowledge.pending} pending`],
+      key: 'rules',
+      label: 'Rules',
+      ...(rules.openProposals
+        ? { tone: 'warn' as const, status: plural(rules.openProposals, 'suggestion') }
+        : rules.reviewMd === 'none'
+          ? { tone: 'none' as const, status: 'No REVIEW.md' }
+          : { tone: 'ok' as const, status: 'In use' }),
+      value: rules.reviewMd === 'repo' ? 'Repo' : rules.reviewMd === 'virtual' ? 'Virtual' : 'None',
+      unit: 'REVIEW.md',
+      lines: [`${plural(rules.links, 'linked file')} · ${rules.openProposals} waiting`],
     })
   return cards
 }

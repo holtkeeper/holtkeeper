@@ -20,7 +20,7 @@ const slides = [
   { label: 'Panel', caption: 'Home: what needs you across the whole fleet, at a glance.' },
   { label: 'Review', caption: 'AI review: findings on the line, with a suggestion you apply in one click.' },
   { label: 'Slack', caption: 'Slack: every new version announced with what it breaks and where.' },
-  { label: 'Inbox', caption: 'Inbox: approve a learned rule before every agent relies on it.' },
+  { label: 'Rules', caption: "Rules: turn reviewers' comments into REVIEW.md rules." },
   { label: 'Security', caption: 'Security: advisories across the fleet, with every affected repository.' },
   { label: 'Libraries', caption: 'Libraries: who uses what at which version, and what an upgrade breaks.' },
   { label: 'Releases', caption: 'Releases: the next version with its changelog and gates, ready to ship.' },
@@ -77,7 +77,7 @@ const rail: RailIconName[] = ['home', 'repos', 'chat', 'supply', 'quality', 'rel
         </div>
         <div class="l-list">
           <div><Tag tone="bad">Critical</Tag><span class="l-grow">Advisory in <code>some-lib 2.4.1</code> — 7 repositories affected</span><span class="hk-mono hk-mut">acme/checkout-web</span></div>
-          <div><Tag tone="warn">Approve</Tag><span class="l-grow">Learned rule: render widgets through <code>ShapeBase</code></span><span class="hk-mono hk-mut">learn:4c81e0</span></div>
+          <div><Tag tone="warn">Review</Tag><span class="l-grow">2 REVIEW.md suggestions: render widgets through <code>ShapeBase</code></span><span class="hk-mono hk-mut">acme/checkout-web</span></div>
           <div><Tag tone="info">Agent</Tag><span class="l-grow">Review answered 3 threads, 1 suggestion left</span><span class="hk-mono hk-mut">!1824</span></div>
           <div><Tag>Budget</Tag><span class="l-grow">Asset over budget by 6.2 kB</span><span class="hk-mono hk-mut">acme/admin-ui</span></div>
           <div><Tag tone="ok">Released</Tag><span class="l-grow"><code>@acme/widget-kit</code> 5.0.0 announced in #releases</span><span class="hk-mono hk-mut">14:20</span></div>
@@ -128,17 +128,17 @@ const rail: RailIconName[] = ['home', 'repos', 'chat', 'supply', 'quality', 'rel
     </div>
 
     <div class="l-slide l-frame" id="tour-slide-3" role="tabpanel" aria-labelledby="tour-tab-3" hidden>
-      <Toolbar title="Inbox" crumbs={['Home']}><span class="hk-mono hk-mut">learn:4c81e0 · 2 of 7</span></Toolbar>
+      <Toolbar title="Rules" crumbs={['acme/checkout-web']}><span class="hk-mono hk-mut">Suggestions · 2 open</span></Toolbar>
       <div class="l-stack">
-        <div class="l-row-sm"><Tag tone="warn">Pending</Tag><Tag>Learning</Tag><span class="hk-sp"></span><span class="hk-mut">from review replies · 12 min ago</span></div>
+        <div class="l-row-sm"><Tag tone="warn">Open</Tag><Tag>Suggestion</Tag><span class="hk-sp"></span><span class="hk-mut">from reviewers' comments · 12 min ago</span></div>
         <b class="l-h">Render widgets through <code>ShapeBase</code></b>
-        <p class="hk-mut">Three merged merge requests moved widgets off hand-rolled drawing after a review thread. Once approved, reviews, Chat and coding agents follow it.</p>
+        <p class="hk-mut">Three merged merge requests moved widgets off hand-rolled drawing after a review thread. Put it into REVIEW.md and every later review follows it.</p>
         <div class="l-list l-boxed">
           <div><span class="l-grow hk-mono">acme/checkout-web</span><span class="hk-mono hk-mut">!2210</span><Tag tone="ok">fixed after review</Tag></div>
           <div><span class="l-grow hk-mono">acme/admin-ui</span><span class="hk-mono hk-mut">!981</span><Tag tone="ok">fixed after review</Tag></div>
           <div><span class="l-grow hk-mono">acme/storefront</span><span class="hk-mono hk-mut">!3302</span><Tag tone="ok">fixed after review</Tag></div>
         </div>
-        <div class="l-row-sm"><Button primary>Approve</Button><Button>Reject</Button><span class="hk-sp"></span><kbd class="hk-kbd">A</kbd><span class="hk-mut">approve</span></div>
+        <div class="l-row-sm"><Button primary>Update file</Button><Button>Drop</Button></div>
       </div>
     </div>
 
@@ -215,8 +215,6 @@ const rail: RailIconName[] = ['home', 'repos', 'chat', 'supply', 'quality', 'rel
         <p>● <b>holtkeeper</b> · package_changes(package: "@acme/widget-kit", from: "4.6.0", to: "5.0.0")</p>
         <p class="r">3 uses break: WidgetTheme in src/theme.ts:12, src/App.tsx:4, src/App.tsx:31</p>
         <p class="r">Migration: set --widget-* variables instead of WidgetTheme</p>
-        <p>● <b>holtkeeper</b> · repo_rules(repo: "gitlab:acme/checkout-web")</p>
-        <p class="r">Commits: feat(scope): … · tests next to code</p>
         <p>● Edited 2 files, ran the tests</p>
         <p class="r ok">✓ 148 passed</p>
         <p>● <b>holtkeeper</b> · check_commit_message("feat(theme): move to widget-kit 5")</p>

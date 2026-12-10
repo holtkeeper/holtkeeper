@@ -5,7 +5,7 @@ export type AiFeature = 'reviews' | 'chat' | 'knowledge' | 'releases' | 'securit
 export const featureLabel: Record<AiFeature, string> = {
   reviews: 'Reviews',
   chat: 'Chat',
-  knowledge: 'Rules and learnings',
+  knowledge: 'Review rules',
   releases: 'Releases and QA',
   security: 'Vulnerability triage',
   other: 'Other',
@@ -18,7 +18,7 @@ export type FilterableFeature = Exclude<AiFeature, 'other'>
 export const featureTaskKinds: Readonly<Record<FilterableFeature, readonly string[]>> = {
   reviews: ['review', 'review-plan', 'review-verify', 'review-split', 'triage', 'translate'],
   chat: ['chat', 'chat-summary', 'ask'],
-  knowledge: ['learning', 'library-digest', 'rule-miner'],
+  knowledge: ['review-rules-draft', 'library-digest', 'rule-miner'],
   releases: ['release-notes', 'qa-notes', 'upgrade-plan', 'upgrade-check'],
   security: ['security-triage'],
 }

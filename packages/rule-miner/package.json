@@ -7,12 +7,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@holtkeeper/access": "workspace:*",
     "@holtkeeper/agent": "workspace:*",
     "@holtkeeper/analyzer": "workspace:*",
     "@holtkeeper/forge": "workspace:*",
     "@holtkeeper/report": "workspace:*",
-    "@holtkeeper/rules": "workspace:*",
     "@holtkeeper/store": "workspace:*",
     "zod": "^4.6.7"
   },

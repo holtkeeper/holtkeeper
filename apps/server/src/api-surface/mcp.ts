@@ -178,10 +178,19 @@ const RETIRED_TOOLS: Readonly<Record<string, string>> = {
   read_library_doc: 'package_docs with `path`',
   search_library_issues: 'package_docs with `issues: true`',
   library_source: 'package_source',
-  commit_conventions: 'repo_rules with `topics: ["commits"]`',
-  release_rules: 'repo_rules with `topics: ["releases"]`',
-  get_rule: 'search_knowledge with `id`',
+  commit_conventions: 'check_commit_message without `message` and `branch`',
   review_status: 'code_review',
+}
+
+const RULES_REMOVED =
+  'Removed: rules are read by the review bot only; read REVIEW.md / AGENTS.md in the repository.'
+
+/** Tools this server no longer offers and that nothing replaces, with what to do instead. */
+const REMOVED_TOOLS: Readonly<Record<string, string>> = {
+  repo_rules: RULES_REMOVED,
+  get_rule: RULES_REMOVED,
+  search_knowledge: RULES_REMOVED,
+  propose_learning: RULES_REMOVED,
 }
 
 const toolCall = z.object({
@@ -207,10 +216,11 @@ function unknownToolResponse(
   toolsets: readonly RegistryToolset[],
 ): Response {
   const instead = RETIRED_TOOLS[call.name]
+  const removed = REMOVED_TOOLS[call.name]
   const names = toolsets.flatMap((toolset) => toolset.tools.map((tool) => tool.name))
   const message = [
-    `${call.name} is not a tool of this server${instead ? ' any more' : ''}.`,
-    instead ? `Call ${instead} instead.` : `Its tools are: ${names.join(', ')}.`,
+    `${call.name} is not a tool of this server${instead || removed ? ' any more' : ''}.`,
+    removed ?? (instead ? `Call ${instead} instead.` : `Its tools are: ${names.join(', ')}.`),
     'Your client still has an old tool list: reconnect the Holtkeeper MCP server (in Claude Code, /mcp) to load the current one.',
   ].join(' ')
   return Response.json({
@@ -226,7 +236,7 @@ function unknownToolResponse(
  * progress reaches the client while the tool runs, with a keep-alive comment every few seconds.
  * A request the client aborts closes the server, which aborts the signal of its running tools. A
  * call of a tool `toolsets` does not offer is answered with what to call instead and a hint to
- * reload the tool list (`RETIRED_TOOLS`).
+ * reload the tool list (`RETIRED_TOOLS`, `REMOVED_TOOLS`).
  */
 export async function serveToolsets(
   request: Request,

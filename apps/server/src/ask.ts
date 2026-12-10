@@ -35,11 +35,10 @@ const CACHE_SIZE = 200
 
 /** System prompt of `ask` runs. */
 const ASK_SYSTEM = [
-  'You answer one question from a developer’s coding agent about this organization’s packages, third-party libraries, repositories, stacks, rules and conventions.',
+  'You answer one question from a developer’s coding agent about this organization’s packages, third-party libraries, repositories and stacks.',
   'Look everything up with the tools; never answer from memory. You cannot read a working tree or run code: only what the tools return exists.',
   'Answer concisely in Markdown, for an agent that will act on it: facts, versions, names and code, no preamble.',
   'Every statement of fact must end with its source in square brackets, copied from a tool result:',
-  '- [rule:<id>] or [learn:<id>] for a rule people wrote or a learned rule;',
   '- [pkg:<name>@<version>] for a package’s API, changes or usage, with the export after a space when it is about one, e.g. [pkg:some-lib@2.1.0 fooUtil];',
   '- [file:<forge:path> <file>:<line>] for code in a repository, or [file:<name>@<version> <file>:<line>] for package source;',
   '- [doc:<name>@<version> <path>] for a document of a library;',
@@ -72,8 +71,6 @@ export interface AskDeps {
   agentFor?: AskAgentFor
   /** Whether the asker may read `repo` (`forge:path`) of a configured forge. */
   canReadRepo: (principal: Principal, repo: string) => boolean
-  /** Whether the asker may read the rules of `repo`; without it the run starts without them. */
-  canReadRules: (principal: Principal, repo: RepoRef) => boolean
   now: () => Date
   log?: (line: string) => void
 }
@@ -130,10 +127,6 @@ export function renderAnswer(
   }
 }
 
-/** Context of a run for an asker who may not read the repository's rules, in place of them. */
-const NO_RULES_CONTEXT =
-  'The asker may not read the rules of this repository, so none are given here.'
-
 const DAY_KEY_TTL_SECONDS = 2 * 24 * 60 * 60
 
 /**
@@ -171,7 +164,7 @@ const parseRepo = (value: string) => {
  * `mcp.ask` setting is on, an AI provider is set (`llm.provider`) and an agent can be had, else
  * `undefined`. An answer runs as task kind
  * `ask` on the asked repository (or a stand-in target), interactive and read-only with the
- * asker's reach (rules only where the asker may read them), capped at `perAnswerUsd` and 50 seconds; its sources are
+ * asker's reach, capped at `perAnswerUsd` and 50 seconds; its sources are
  * checked against what the run read (`renderAnswer`). Each person gets `perPersonPerDay` answers
  * a day, `ask` as a whole `weeklyUsd` a week; grounded answers are reused for ten minutes per
  * person without counting.
@@ -217,7 +210,6 @@ export function askService(deps: AskDeps) {
     }
 
     const target: RepoRef = input.repo ? parseRepo(input.repo) : { forge: 'mcp', path: 'ask' }
-    const rulesReadable = !input.repo || deps.canReadRules(principal, target)
     const evidence: AgentEvidence[] = []
     const agent = await agentFor(target, {
       actor: principal.id,
@@ -242,7 +234,6 @@ export function askService(deps: AskDeps) {
         dir,
         system: ASK_SYSTEM,
         prompt: buildAskPrompt(input),
-        ...(!rulesReadable && { context: NO_RULES_CONTEXT }),
         taskKind: 'ask',
         capabilities: [],
         ...ASK_LIMITS,

@@ -33,7 +33,6 @@ const all = [
   'analyzers.branches',
   'some.plugin',
   'mergeRequests.policies',
-  'commits.conventions',
   'access.catalogReach',
 ].map(definition)
 
@@ -59,9 +58,6 @@ const sharedKeys = (section: 'analyzers' | 'policies') =>
         'audit.allowlist',
         'analyzers.review',
         'analyzers.rule-miner',
-        'learnings.approvalDelayDays',
-        'learnings.expiryDays',
-        'repo.tests',
         'repo.analyzers',
       ].map(definition),
     ],
@@ -76,16 +72,11 @@ test('Analyzers and Policies show keys their pages keep as home', () => {
     'analyzers.rule-miner',
   ])
   expect(sharedKeys('policies')).toEqual([
-    'learnings.approvalDelayDays',
-    'learnings.expiryDays',
-    'repo.tests',
     'repo.analyzers',
-    'commits.conventions',
     'analyzers.licenses',
     'audit.allowlist',
   ])
   expect(settingHome('analyzers.branches')).toEqual({ page: 'branches' })
-  expect(settingHome('repo.tests')).toEqual({ section: 'policies' })
   expect(settingHome('repo.analyzers')).toEqual({ section: 'policies' })
   expect(settingHome('mergeRequests.comments')).toEqual({ section: 'policies' })
   expect(settingHome('audit.allowlistPolicy')).toEqual({ page: 'audits' })
@@ -115,11 +106,10 @@ test('System also takes every setting no page or section claims', () => {
 test('analyzer options and policies live on the pages that own them', () => {
   expect(settingHome('analyzers.branches')).toEqual({ page: 'branches' })
   expect(settingHome('audit.allowlist')).toEqual({ page: 'audits' })
-  expect(settingHome('commits.conventions')).toEqual({ page: 'knowledge' })
-  expect(settingHome('learnings.expiryDays')).toEqual({ section: 'policies' })
+  expect(settingHome('mergeRequests.comments')).toEqual({ section: 'policies' })
   expect(settingHome('analyzers.review')).toEqual({ page: 'reviews' })
-  expect(settingHome('analyzers.rule-miner')).toEqual({ page: 'knowledge' })
-  expect(settingsPageHomes.knowledge.to).toBe('/knowledge/rules')
+  expect(settingHome('analyzers.rule-miner')).toEqual({ page: 'reviews' })
+  expect(settingHome('review.assets')).toEqual({ page: 'reviews' })
   expect(settingsPageHomes.reviews.to).toBe('/quality/reviews')
   expect(settingHome('mergeRequests.policies')).toEqual({ page: 'automation' })
   expect(settingHome('llm.budget')).toEqual({ section: 'ai' })

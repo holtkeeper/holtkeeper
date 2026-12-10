@@ -1,5 +1,4 @@
 import type {
-  CommitConventionsCheckResult,
   SettingDefinitionView,
   SettingList,
   SettingView,
@@ -10,8 +9,8 @@ import { Plus, RotateCcw, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
 import { messageOf } from '../../../api/client.ts'
-import { useRepos, useSettings } from '../../../api/queries.ts'
-import { useCheckCommitConventions, useSavePolicyDraft } from '../../../api/settings-analyzers.ts'
+import { useSettings } from '../../../api/queries.ts'
+import { useSavePolicyDraft } from '../../../api/settings-analyzers.ts'
 import { analyzerOptions, analyzersOffValue, readAnalyzersOff } from '../../../lib/analyzers-off.ts'
 import { isoDay } from '../../../lib/format.ts'
 import {
@@ -40,7 +39,6 @@ import {
   Placeholder,
   MultiToggle,
   Segmented,
-  Select,
   Switch,
   Table,
   Tag,
@@ -57,13 +55,10 @@ import { UnknownKeys } from '../UnknownKeys.tsx'
 import { ValueEditor } from '../ValueEditor.tsx'
 
 const LICENSES = 'analyzers.licenses'
-const TESTS = 'repo.tests'
 const ANALYZERS_OFF = 'repo.analyzers'
 const MR_COMMENTS = 'mergeRequests.comments'
 const ALLOWLIST = 'audit.allowlist'
 const ALLOWLIST_RULES = 'audit.allowlistPolicy'
-const LEARNING_DELAY = 'learnings.approvalDelayDays'
-const LEARNING_EXPIRY = 'learnings.expiryDays'
 
 /** What every policy card gets: the value at the focus and how to change it. */
 interface Bound {
@@ -619,39 +614,6 @@ function SchemaPolicy({ bound, resetKey }: { bound: Bound; resetKey: string }) {
   )
 }
 
-function RepoTestsPolicy({ bound }: { bound: Bound }) {
-  const value = recordOf(bound.value)
-  const expected = value.expected !== false
-  const reason = typeof value.reason === 'string' ? value.reason : ''
-  const write = (next: { expected: boolean; reason: string }) =>
-    bound.onChange(
-      next.expected || !next.reason.trim()
-        ? { expected: next.expected }
-        : { expected: false, reason: next.reason },
-    )
-  return (
-    <div className="flex flex-col gap-3">
-      <Switch
-        label="Repositories have tests"
-        description="Off: agents neither write nor ask for tests. A repository can turn tests back on in the Resolver."
-        isSelected={expected}
-        isDisabled={!bound.writable}
-        onChange={(next) => write({ expected: next, reason })}
-      />
-      {expected ? null : (
-        <TextField
-          label="Reason"
-          value={reason}
-          onChange={(next) => write({ expected: false, reason: next })}
-          placeholder="Configuration only"
-          isDisabled={!bound.writable}
-          className="max-w-md"
-        />
-      )}
-    </div>
-  )
-}
-
 function AnalyzersOffPolicy({ bound }: { bound: Bound }) {
   const options = analyzerOptions(bound.definition.schema)
   const read = readAnalyzersOff(bound.value)
@@ -718,68 +680,6 @@ function MergeRequestCommentsPolicy({ bound }: { bound: Bound }) {
   )
 }
 
-function TryTitle({ repos }: { repos: readonly string[] }) {
-  const [repo, setRepo] = useState<string>()
-  const [message, setMessage] = useState('')
-  const check = useCheckCommitConventions()
-  const target = repo ?? repos[0]
-  const result: CommitConventionsCheckResult | undefined = check.data
-  if (!repos.length) return null
-  return (
-    <div className="flex flex-col gap-2 rounded-lg border border-line px-3 py-2.5">
-      <div className="flex flex-wrap items-end gap-2">
-        <Select
-          label="Repository"
-          options={repos.map((key) => ({ id: key, label: key }))}
-          value={target}
-          onChange={(next) => {
-            setRepo(next)
-            check.reset()
-          }}
-          className="w-64"
-        />
-        <TextField
-          label="Try a title"
-          value={message}
-          onChange={(next) => {
-            setMessage(next)
-            check.reset()
-          }}
-          mono
-          placeholder="feat(cart): [ABC-123] add the summary"
-          className="min-w-64 flex-1"
-        />
-        <Button
-          size="sm"
-          isDisabled={!target || !message.trim() || check.isPending}
-          onPress={() => target && check.mutate({ repo: target, message })}
-        >
-          Check
-        </Button>
-      </div>
-      {check.isError ? <span className="text-xs text-danger">{messageOf(check.error)}</span> : null}
-      {result ? (
-        result.problems.length ? (
-          <ul className="flex flex-col gap-0.5 text-xs">
-            {result.problems.map((problem) => (
-              <li key={`${problem.target}:${problem.rule}:${problem.message}`}>
-                <Tag tone={problem.severity === 'error' ? 'danger' : 'warning'}>
-                  {problem.severity === 'error' ? 'Fails' : 'Unusual'}
-                </Tag>{' '}
-                {problem.message}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <span className="text-xs text-success">Passes every known rule.</span>
-        )
-      ) : (
-        <span className="text-xs text-muted">Checks against the saved conventions.</span>
-      )}
-    </div>
-  )
-}
-
 const cards = [
   { key: LICENSES, title: 'License policy', page: { label: 'Licenses', to: '/supply/licenses' } },
   {
@@ -792,25 +692,16 @@ const cards = [
     title: 'Stack conventions',
     page: { label: 'Stack', to: '/supply/stack' },
   },
-  { key: 'commits.conventions', title: 'Commit conventions' },
-  { key: TESTS, title: 'Tests' },
   { key: ANALYZERS_OFF, title: 'Analyzers off' },
   { key: MR_COMMENTS, title: 'Merge request reviews' },
-  {
-    key: LEARNING_DELAY,
-    title: 'Learnings',
-    page: { label: 'Knowledge', to: '/knowledge/learnings' },
-  },
 ] as const
 
 const CARD_KEYS: Readonly<Record<string, readonly string[]>> = {
   [ALLOWLIST_RULES]: [ALLOWLIST_RULES, ALLOWLIST],
-  [LEARNING_DELAY]: [LEARNING_DELAY, LEARNING_EXPIRY],
 }
 
 function PoliciesBody({ data }: { data: SettingList }) {
-  const { can, canGlobal, principal } = useSession()
-  const repos = useRepos(can('repos:read'))
+  const { canGlobal, principal } = useSession()
   const save = useSavePolicyDraft()
   const focus: PolicyFocus = { kind: 'org' }
   const [draft, setDraft] = useState<PolicyDraft>({})
@@ -858,7 +749,6 @@ function PoliciesBody({ data }: { data: SettingList }) {
     )
 
   const storedAllowlist = allowlistRows(focusEntry(entries, ALLOWLIST, focus)?.value)
-  const focusRepos = (repos.data?.repos ?? []).map((repo) => `${repo.repo.forge}:${repo.repo.path}`)
 
   return (
     <div className="flex flex-col gap-5">
@@ -940,38 +830,6 @@ function PoliciesBody({ data }: { data: SettingList }) {
             </PolicyCard>
           )
         }
-        if (card.key === LEARNING_DELAY) {
-          const expiryDefinition = definitionOf(LEARNING_EXPIRY)
-          const expiry = expiryDefinition ? bind(expiryDefinition) : undefined
-          const combined = {
-            ...bound,
-            edited: bound.edited || Boolean(expiry?.edited),
-            inherited: bound.inherited && (expiry?.inherited ?? true),
-            onReset: () => {
-              setDraft((current) =>
-                [LEARNING_DELAY, LEARNING_EXPIRY].reduce(
-                  (next, key) => withReset(entries, next, key, focus),
-                  current,
-                ),
-              )
-              setGeneration((n) => n + 1)
-            },
-          }
-          return (
-            <PolicyCard key={card.key} {...common} bound={combined}>
-              <div className="flex flex-wrap gap-6">
-                <SchemaPolicy bound={bound} resetKey={resetKey} />
-                {expiry ? <SchemaPolicy bound={expiry} resetKey={resetKey} /> : null}
-              </div>
-            </PolicyCard>
-          )
-        }
-        if (card.key === TESTS)
-          return (
-            <PolicyCard key={card.key} {...common}>
-              <RepoTestsPolicy key={resetKey} bound={bound} />
-            </PolicyCard>
-          )
         if (card.key === ANALYZERS_OFF)
           return (
             <PolicyCard key={card.key} {...common}>
@@ -987,7 +845,6 @@ function PoliciesBody({ data }: { data: SettingList }) {
         return (
           <PolicyCard key={card.key} {...common}>
             <SchemaPolicy bound={bound} resetKey={resetKey} />
-            {card.key === 'commits.conventions' ? <TryTitle repos={focusRepos} /> : null}
           </PolicyCard>
         )
       })}
@@ -1002,10 +859,8 @@ function PoliciesBody({ data }: { data: SettingList }) {
 
 /**
  * Settings › Policies: the rules analyzers check against (license policy, security allowlist and
- * its rules, vulnerability fixes, stack conventions, asset policy, commit conventions, whether
- * repositories have tests (`repo.tests`), analyzers turned off (`repo.analyzers`), merge request
- * reviews (`mergeRequests.comments`)) and how long learnings wait and live
- * (`learnings.approvalDelayDays`, `learnings.expiryDays`, one card), for the organization. Edits gather into one draft over several keys, saved at once
+ * its rules, stack conventions, analyzers turned off (`repo.analyzers`) and merge request reviews
+ * (`mergeRequests.comments`)) for the organization. Edits gather into one draft over several keys, saved at once
  * through `POST /api/settings/draft`; their pages keep editing the same entries.
  */
 export function PoliciesSection() {

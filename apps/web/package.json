@@ -16,6 +16,7 @@
     "@holtkeeper/ai-usage": "workspace:*",
     "@holtkeeper/api": "workspace:*",
     "@holtkeeper/brand": "workspace:*",
+    "@holtkeeper/changes": "workspace:*",
     "@internationalized/date": "^3.12.4",
     "@react-aria/ssr": "^3.10.1",
     "@react-aria/utils": "^3.34.1",

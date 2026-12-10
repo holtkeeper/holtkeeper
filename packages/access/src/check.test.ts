@@ -113,7 +113,7 @@ describe('catalog:read', () => {
       [['analyses:read'], true],
       [['catalog:read'], true],
       [['repos:read'], false],
-      [['audits:read', 'releases:read', 'knowledge:read'], false],
+      [['audits:read', 'releases:read', 'settings:read'], false],
     ]
     for (const [actions, expected] of cases)
       expect(

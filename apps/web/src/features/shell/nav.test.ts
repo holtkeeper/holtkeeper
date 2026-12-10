@@ -33,7 +33,7 @@ const withGrant = (scope: Scope, ...actions: (Action | '*')[]) => ({
 const workspaceOf = (p: Principal, id: string, catalogReach: 'off' | 'snippets' = 'snippets') =>
   groupByWorkspace(visibleNav(p, catalogReach)).find((g) => g.workspace.id === id)
 
-test('the rail holds the eight workspaces in order, with Settings at the bottom', () => {
+test('the rail holds the seven workspaces in order, with Settings at the bottom', () => {
   const everything = withGrant({ all: true }, '*')
   const groups = groupByWorkspace(visibleNav(everything, 'snippets'))
   expect(groups.map((g) => [g.workspace.label, g.workspace.bottom === true])).toEqual([
@@ -43,7 +43,6 @@ test('the rail holds the eight workspaces in order, with Settings at the bottom'
     ['Supply', false],
     ['Quality', false],
     ['Releases', false],
-    ['Knowledge', false],
     ['Ops', false],
     ['Settings', true],
   ])
@@ -67,7 +66,6 @@ test('the rail holds the eight workspaces in order, with Settings at the bottom'
       'releases',
       ['/releases', '/releases/timeline', '/releases/compare', '/releases/qa', '/releases/setup'],
     ],
-    ['knowledge', ['/knowledge/rules', '/knowledge/learnings']],
     ['ops', ['/ops/runs', '/ops/automation', '/ops/spend', '/ops/reviews']],
     [
       'settings',
@@ -226,7 +224,7 @@ test('the active entry is the longest path prefix', () => {
   expect(activeNav('/releases/qa/ABC-1')?.label).toBe('QA')
   expect(activeNav('/releases/setup')?.workspace).toBe('releases')
   expect(activeNav('/releases/timeline/')?.label).toBe('Timeline')
-  expect(activeNav('/knowledge/learnings')?.label).toBe('Learnings')
+  expect(activeNav('/knowledge/learnings')).toBeUndefined()
   expect(activeNav('/ops/runs/j1')?.label).toBe('Runs')
   expect(activeNav('/ops/spend')?.label).toBe('AI spend')
   expect(activeNav('/ops/history')).toBeUndefined()

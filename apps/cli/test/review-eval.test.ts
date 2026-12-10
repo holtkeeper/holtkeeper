@@ -91,7 +91,7 @@ test('prints acceptance of real comments from the store', async () => {
       mergeRequestState: 'merged',
     },
   ] as const
-  for (const signal of signals) await store.learnings.putReactions(signal)
+  for (const signal of signals) await store.reviewSignals.putReactions(signal)
   const { out } = await run({ 'no-golden': true, days: '30' }, { store, now: () => now })
   expect(out).toContain('last 30 days')
   expect(out).toMatch(/bug\s+2\s+1\s+0\s+1\s+0\s+50%\s+50%/)

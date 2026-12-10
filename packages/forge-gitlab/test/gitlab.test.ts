@@ -376,12 +376,28 @@ describe('pipelines, jobs and tags', () => {
       branch_name_regex: '^(feat|fix)/',
     })
     server.pushRules.set('g/b', { commit_message_regex: null })
+    server.pushRules.set('g/d', null)
     expect(await forge.getPushRules!('g/a')).toEqual({
-      commitMessage: '^(feat|fix): ',
-      branchName: '^(feat|fix)/',
+      status: 'read',
+      rules: { commitMessage: '^(feat|fix): ', branchName: '^(feat|fix)/' },
     })
-    expect(await forge.getPushRules!('g/b')).toBeUndefined()
-    expect(await forge.getPushRules!('g/c')).toBeUndefined()
+    expect(await forge.getPushRules!('g/b')).toEqual({ status: 'read', rules: {} })
+    expect(await forge.getPushRules!('g/c')).toEqual({ status: 'none' })
+    server.addProject('g/d')
+    expect(await forge.getPushRules!('g/d')).toEqual({ status: 'none' })
+    server.addProject('g/e')
+    server.pushRules.set('g/e', { forbidden: true })
+    expect(await forge.getPushRules!('g/e')).toEqual({ status: 'denied' })
+  })
+
+  test('links files in the web UI', () => {
+    const { forge } = setup({ url: 'https://gitlab.test/' })
+    expect(forge.fileWebUrl!('acme/shop-web', 'src/api/REVIEW.md', 'main', 12)).toBe(
+      'https://gitlab.test/acme/shop-web/-/blob/main/src/api/REVIEW.md#L12',
+    )
+    expect(forge.fileWebUrl!('acme/shop-web', 'docs/a b.md', 'abc123')).toBe(
+      'https://gitlab.test/acme/shop-web/-/blob/abc123/docs/a%20b.md',
+    )
   })
 })
 

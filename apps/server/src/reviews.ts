@@ -13,7 +13,12 @@ import {
   reviewMetrics,
   reviewMetricsSchema,
 } from '@holtkeeper/review'
-import type { AnalysisHead, AnalysisRecord, AnalysisStore, LearningStore } from '@holtkeeper/store'
+import type {
+  AnalysisHead,
+  AnalysisRecord,
+  AnalysisStore,
+  ReviewSignalStore,
+} from '@holtkeeper/store'
 
 const repoKey = (repo: RepoRef) => `${repo.forge}:${repo.path}`
 
@@ -44,7 +49,7 @@ function reviewRowOf(head: Pick<AnalysisHead, 'id' | 'repo' | 'createdAt' | 'met
     resolved: metrics.resolved,
     ...(metrics.model ? { model: metrics.model } : {}),
     ...(metrics.durationMs === undefined ? {} : { durationMs: metrics.durationMs }),
-    ruleSources: metrics.ruleSources ?? [],
+    ruleSources: (metrics.ruleSources ?? []).map((source) => source.label),
     ...(metrics.costUsd === undefined ? {} : { costUsd: metrics.costUsd }),
   }
   return row
@@ -197,7 +202,10 @@ export function reviewDetail(
       ...(finding.error ? { error: finding.error } : {}),
       ...(finding.href ? { href: finding.href } : {}),
       ...(finding.suggestion ? { suggestion: finding.suggestion } : {}),
+      ...(finding.rule ? { rule: finding.rule } : {}),
     })),
+    ...(data.reviewMd ? { reviewMd: data.reviewMd } : {}),
+    ...(data.assets?.length ? { assets: data.assets } : {}),
     ...(data.usage
       ? {
           usage: {
@@ -230,7 +238,7 @@ export interface ReviewQualityFilter {
  */
 export async function reviewQuality(
   source: {
-    learnings: Pick<LearningStore, 'reactions'>
+    reviewSignals: Pick<ReviewSignalStore, 'reactions'>
     targetOf: (repo: RepoRef) => RepoRef
   },
   canRead: (target: RepoRef) => boolean,
@@ -246,7 +254,7 @@ export async function reviewQuality(
     return canRead(target)
   }
   const signals = (
-    await source.learnings.reactions(
+    await source.reviewSignals.reactions(
       filter.repo ? { repo: `${filter.repo.forge}:${filter.repo.path}` } : {},
     )
   ).filter(

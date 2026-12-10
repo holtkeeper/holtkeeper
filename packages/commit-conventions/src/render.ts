@@ -10,10 +10,15 @@ import type {
 } from './types.ts'
 
 const sourceLabels: Record<RuleSource, string> = {
-  setting: 'Holtkeeper setting',
   'push-rules': 'push rule, enforced by the forge',
-  commitlint: 'commitlint',
   history: 'history',
+}
+
+const pushRulesNote: Record<CommitConventions['pushRules'], string> = {
+  read: 'push rules read',
+  none: 'no push rules',
+  denied: 'push rules not readable with the bot token (needs Maintainer)',
+  unknown: 'push rules unknown',
 }
 
 const placements: Record<TicketPlacement, string> = {
@@ -123,7 +128,7 @@ function section(title: string, template: string | undefined, lines: string[], e
   ]
 }
 
-/** Markdown for agents: templates, rules with their sources, examples and notes. */
+/** Markdown for agents: templates, rules with their sources and examples. */
 export function renderCommitConventions(conventions: CommitConventions): string {
   const { commit, branch } = conventions
   const body = [
@@ -134,7 +139,6 @@ export function renderCommitConventions(conventions: CommitConventions): string 
       [...branchLines(branch.rules, branch.sources), ...patternLines(branch.patterns, 'The name')],
       branch.examples,
     ),
-    ...(conventions.notes ? ['## Team notes', '', conventions.notes, ''] : []),
   ]
   const consulted = conventions.consulted.map((item) => item.detail).join(', ')
   return [
@@ -142,11 +146,8 @@ export function renderCommitConventions(conventions: CommitConventions): string 
     '',
     ...(body.length
       ? body
-      : [
-          'No rules found: no setting, push rules or commitlint config, and too little history.',
-          '',
-        ]),
-    `Sources: ${consulted || 'none'}. Rules from history are what at least 80% of recent commits or branches do. Merge request titles usually follow the commit title rules. Call check_commit_message before committing.`,
+      : [`No rules found: ${pushRulesNote[conventions.pushRules]}, and too little history.`, '']),
+    `Sources: ${consulted || 'none'}; ${pushRulesNote[conventions.pushRules]}. Rules from history are what at least 80% of recent commits or branches do. Merge request titles usually follow the commit title rules. Call check_commit_message before committing.`,
   ].join('\n')
 }
 
@@ -157,7 +158,7 @@ export function renderProblems(
   return results
     .map(({ what, problems, unchecked }) =>
       unchecked
-        ? `${what}: not checked. No rule is known for this repository (no Holtkeeper setting, push rule, commitlint config or clear history); follow its repository rules from repo_rules and the examples of its recent history.`
+        ? `${what}: not checked. No rule is known for this repository (no push rule and no clear history); follow AGENTS.md or CONTRIBUTING.md of the repository and the examples of its recent history.`
         : problems.length
           ? [
               `${what}: ${problems.some((p) => p.severity === 'error') ? 'breaks rules' : 'unusual for this repository'}`,

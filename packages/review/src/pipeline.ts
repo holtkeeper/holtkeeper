@@ -13,7 +13,13 @@ import type {
 } from '@holtkeeper/forge'
 import { type IssueDetails, issueKeysIn } from '@holtkeeper/issues'
 import type { QualityCheck } from '@holtkeeper/quality'
-import { type RepoRuleFile, type ResolvedRules, resolveRules } from '@holtkeeper/rules'
+import {
+  type PathInstruction,
+  type RepoRuleFile,
+  type ResolvedReviewRules,
+  type RuleSourceRef,
+  resolveReviewRules,
+} from '@holtkeeper/rules'
 import type { AnalysisStore } from '@holtkeeper/store'
 
 import {
@@ -24,13 +30,13 @@ import {
   reviewPromptVersion,
   runAgentReview,
 } from './agent.ts'
+import { assetsSection, checkImages, judgeAssets, type ReviewAssetsConfig } from './assets.ts'
 import {
   type ReviewCheckName,
   deterministicFindings,
   findingId,
   reviewCheckNames,
 } from './checks.ts'
-import type { CitationStyle } from './cite.ts'
 import {
   type OpenThread,
   dedupe,
@@ -41,19 +47,15 @@ import {
 } from './dedupe.ts'
 import { dependencySection } from './dependencies.ts'
 import { DEFAULT_REVIEW_DEPTH, type ReviewDepth, resolveReviewDepth } from './depth.ts'
-import { commentBody, isSummaryNote, summaryNote, threadNote } from './format.ts'
+import { commentBody, isSummaryNote, rulesNotice, summaryNote, threadNote } from './format.ts'
 import { changedGoModules, goGuidelinesSection } from './go-guidelines/prompt.ts'
 import type { GoGuidelineSet } from './go-guidelines/schema.ts'
-import {
-  type PathInstruction,
-  ignoredInReviewMd,
-  pathInstructionsInReviewMd,
-  readCheckoutRules,
-} from './guidelines.ts'
+import { readCheckoutRules, withTargetBranchReviewFiles } from './guidelines.ts'
 import { impactSection } from './impact.ts'
 import { type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { withPhase } from './phase.ts'
 import type { ReviewStage } from './progress.ts'
+import { type RuleRefContext, resolveRuleRef } from './rule-refs.ts'
 import {
   type ReviewData,
   type ReviewFinding,
@@ -124,8 +126,6 @@ export interface ReviewOptions {
   maxDiffLines: number
   language?: string
   instructions?: string
-  /** How posted notes show the rules and learnings they cite; `link` unless set. */
-  citations?: CitationStyle
   /** Answer the replies people left in our threads instead of reviewing. */
   replies?: boolean
   /** `source:target` branch globs of release merge requests the analyzer does not review. */
@@ -180,21 +180,8 @@ export function requireReviewForge(forge: GitForge): ReviewForge {
   )
 }
 
-/** The rules a review follows: the resolved text and where its included blocks come from, in order. */
-export interface ReviewGuide {
-  text: string
-  sources: string[]
-}
-
-/** A `ReviewGuide` from resolved rules: their text and the sources of the blocks that made it in. */
-export function reviewGuideOf(resolved: Pick<ResolvedRules, 'text' | 'blocks'>): ReviewGuide {
-  return {
-    text: resolved.text,
-    sources: [
-      ...new Set(resolved.blocks.filter((block) => block.text).map((block) => block.source)),
-    ],
-  }
-}
+/** The rules a review follows: REVIEW.md, linked and context files, resolved for its files. */
+export type ReviewGuide = ResolvedReviewRules
 
 /** Everything one review run uses. */
 export interface ReviewRun {
@@ -207,15 +194,22 @@ export interface ReviewRun {
   analyses?: AnalysisStore
   options: ReviewOptions
   /**
-   * Shows the rule citations of a note before it is posted (`citationRenderer`); stored records
-   * keep the text as the agent wrote it. Without it notes are posted as written.
+   * Markdown placed under each posted finding, e.g. its Dismiss button; stored records keep the
+   * finding without it.
    */
-  cite?: (text: string) => Promise<string>
+  findingFooter?: (finding: ReviewFinding) => string
+  /**
+   * The panel URL of a repository's rules page, at `section` (`review-md`, `assets`, ...); the
+   * notice, rule links of virtual files and the image checks link point there.
+   */
+  rulesPageUrl?: (repo: RepoRef, section?: string) => string | undefined
+  /** The `review.assets` setting of the repository; without it images are not checked. */
+  assets?: ReviewAssetsConfig
   checks?: Partial<Record<ReviewCheckName, QualityCheck>>
   /**
-   * Resolves the rules of the review from the checkout's rules files and the changed files in
-   * scope (panel rules, learnings and policies on top). Without it, or when it fails, the review
-   * follows the repository's rules files alone.
+   * Resolves the rules of the review from the checkout's rules files and the changed files (the
+   * virtual REVIEW.md and linked files on top). Without it, or when it fails, the review follows
+   * the repository's rules files alone.
    */
   guide?: (
     repoFiles: readonly RepoRuleFile[],
@@ -240,11 +234,6 @@ export interface ReviewRun {
    * fails or reads none, the prompt says nothing about tickets.
    */
   tickets?: (keys: readonly string[]) => Promise<IssueDetails[]>
-  /**
-   * `false` for a repository with no tests by design: the agent is not asked about tests and its
-   * findings of category `tests` are dropped.
-   */
-  tests?: false
   botUsername?: string
   /**
    * The modern Go guidelines to use, for an optional pinned tag; without it the prompt never gets
@@ -291,9 +280,11 @@ export interface ReviewPlan {
   fullScope?: ReviewScope
   /** Files changed since `previousHead`, when incremental. */
   since?: DiffFile[]
-  /** The checkout's rules files. */
+  /** The checkout's rules files, MR-changed REVIEW files at their target-branch version. */
   ruleFiles: RepoRuleFile[]
-  /** Rules for paths from REVIEW.md's `## Paths` section. */
+  /** The resolved rules of the review. */
+  guide?: ReviewGuide
+  /** Rules for paths from the `## Paths` sections of every REVIEW file. */
   pathInstructions?: PathInstruction[]
 }
 
@@ -306,7 +297,9 @@ export interface AgentOutcome {
   /** The agent's estimate of a careful human review of the diff it saw, in minutes. */
   reviewMinutes?: number
   /** Where the rules that reached the agent come from, in prompt order. */
-  ruleSources?: string[]
+  ruleSources?: RuleSourceRef[]
+  /** Image check results with the agent's verdicts. */
+  assets?: ReviewData['assets']
   /** `reviewPromptVersion()` of the prompts that were sent. */
   promptVersion?: string
   /** Whether the review ran on the `deep` tier. */
@@ -429,10 +422,30 @@ export async function withFreshThreads(
   }
 }
 
+async function guideFor(
+  run: ReviewRun,
+  ruleFiles: readonly RepoRuleFile[],
+  files: readonly string[],
+): Promise<ReviewGuide> {
+  const resolved = run.guide
+    ? await run.guide(ruleFiles, files).catch((error: unknown) => {
+        run.log?.(`rules lookup failed: ${errorText(error)}`)
+        return undefined
+      })
+    : undefined
+  return resolved ?? resolveReviewRules({ files, repoFiles: ruleFiles, useVirtual: false })
+}
+
 const plan: ReviewSteps['plan'] = async (run, loaded) => {
-  const ruleFiles = run.dir ? await readCheckoutRules(run.runner, run.dir, run.signal) : []
-  const reviewMd = ruleFiles.find((file) => file.path === 'REVIEW.md')
-  const ignore = [...run.options.ignore, ...(reviewMd ? ignoredInReviewMd(reviewMd.text) : [])]
+  const changed = loaded.diff.files.map((file) => file.newPath)
+  const checkout = run.dir ? await readCheckoutRules(run.runner, run.dir, run.signal) : []
+  const ruleFiles = await withTargetBranchReviewFiles(checkout, changed, {
+    readFile: (repo, path, ref) => run.forge.readFile(repo, path, ref),
+    repo: run.repo.path,
+    ref: loaded.mr.targetBranch,
+  })
+  const guide = await guideFor(run, ruleFiles, changed)
+  const ignore = [...run.options.ignore, ...guide.ignore]
   const head = loaded.diff.refs.headSha
   const last = loaded.previous?.head
 
@@ -465,7 +478,8 @@ const plan: ReviewSteps['plan'] = async (run, loaded) => {
     scope: scopeDiff(loaded.diff.files, { ignore, ...(since ? { since } : {}) }),
     ...(since ? { fullScope: scopeDiff(loaded.diff.files, { ignore }) } : {}),
     ruleFiles,
-    ...(reviewMd ? { pathInstructions: pathInstructionsInReviewMd(reviewMd.text) } : {}),
+    guide,
+    ...(guide.pathInstructions.length ? { pathInstructions: guide.pathInstructions } : {}),
   }
 }
 
@@ -595,25 +609,25 @@ const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usa
   const apiChanges = await apiChangesFor(run, loaded, planned.scope.files)
   const tickets = await ticketsFor(run, loaded)
   const instructions = run.options.instructions?.trim()
-  const changedPaths = planned.scope.files.map((f) => f.path)
-  const resolved = run.guide
-    ? await run.guide(planned.ruleFiles, changedPaths).catch((error: unknown) => {
-        run.log?.(`rules lookup failed: ${error instanceof Error ? error.message : String(error)}`)
-        return undefined
-      })
-    : undefined
   const guide =
-    resolved ??
-    reviewGuideOf(
-      resolveRules({
-        repo: { forge: run.repo.forge, path: run.repo.path },
-        agent: 'review',
-        files: changedPaths,
-        rules: [],
-        repoFiles: planned.ruleFiles,
-        learnings: [],
-      }),
-    )
+    planned.guide ??
+    (await guideFor(
+      run,
+      planned.ruleFiles,
+      planned.scope.files.map((f) => f.path),
+    ))
+  const images = run.assets
+    ? await checkImages({
+        dir,
+        files: loaded.diff.files,
+        ignore: run.options.ignore,
+        config: run.assets,
+      }).catch((error: unknown) => {
+        run.log?.(`image checks skipped: ${errorText(error)}`)
+        return []
+      })
+    : []
+  const assets = assetsSection(images)
   const pathRules = (planned.pathInstructions ?? []).flatMap((rule) => {
     const files = planned.scope.files
       .map((f) => f.path)
@@ -645,7 +659,6 @@ const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usa
       files: planned.scope.files,
       mode: planned.mode,
       ...(planned.previousHead ? { previousHead: planned.previousHead } : {}),
-      ...(run.tests === false && { tests: false as const }),
       ...(guide.text ? { guide: guide.text } : {}),
       ...(instructions ? { instructions } : {}),
       ...(pathRules.length ? { pathInstructions: pathRules } : {}),
@@ -656,6 +669,7 @@ const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usa
       ...(goGuidelines ? { goGuidelines } : {}),
       ...(dependencies ? { dependencies } : {}),
       ...(apiChanges ? { apiChanges } : {}),
+      ...(assets ? { assets } : {}),
     },
     ...(depth.deep ? { deep: true } : {}),
     ...(run.options.impact === false
@@ -670,14 +684,14 @@ const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usa
     }),
     ...(run.signal ? { signal: run.signal } : {}),
   })
+  const { assets: verdicts, ...rest } = outcome
   const versioned = {
-    ...outcome,
+    ...rest,
     promptVersion: reviewPromptVersion(),
     ...(depth.deep ? { deep: true } : {}),
+    ...(images.length ? { assets: judgeAssets(images, verdicts) } : {}),
   }
-  return guide.text && guide.sources.length
-    ? { ...versioned, ruleSources: guide.sources }
-    : versioned
+  return guide.sources.length ? { ...versioned, ruleSources: guide.sources } : versioned
 }
 
 const verify: ReviewSteps['verify'] = async (run, loaded, candidates, usage) => {
@@ -802,20 +816,22 @@ const recheck: ReviewSteps['recheck'] = async (run, loaded, planned, usage) => {
 }
 
 const post: ReviewSteps['post'] = async (run, loaded, data) => {
-  const toPost = data.comments
-  const cite = run.cite ?? (async (text: string) => text)
-  const comments: ReviewComment[] = await Promise.all(
-    toPost.map(async (finding) => ({
+  const comments: ReviewComment[] = data.comments.map((finding) => {
+    const footer = run.findingFooter?.(finding)
+    return {
       path: finding.path,
       line: finding.line,
       ...(finding.startLine ? { startLine: finding.startLine } : {}),
       side: 'new' as const,
-      body: await cite(commentBody(finding)),
+      body: commentBody(finding, {
+        ...(footer && { footer }),
+        ...(run.messages && { messages: run.messages }),
+      }),
       ...(finding.suggestion
         ? { suggestion: { replacement: finding.suggestion.replacement } }
         : {}),
-    })),
-  )
+    }
+  })
   const approve = data.approved
   const worthPosting =
     data.mode === 'full' ||
@@ -827,13 +843,10 @@ const post: ReviewSteps['post'] = async (run, loaded, data) => {
   const outcome = await run.forge.submitReview(run.repo.path, loaded.mr.id, {
     refs: loaded.diff.refs,
     comments,
-    summary: await cite(
-      summaryNote(
-        run.options.showCost === false
-          ? { ...data, usage: undefined, durationMs: undefined }
-          : data,
-        run.messages,
-      ),
+    summary: summaryNote(
+      run.options.showCost === false ? { ...data, usage: undefined, durationMs: undefined } : data,
+      run.messages,
+      summaryExtras(run, loaded, data),
     ),
     event: approve ? 'approve' : 'comment',
   })
@@ -845,6 +858,61 @@ const post: ReviewSteps['post'] = async (run, loaded, data) => {
       const error = comment ? failed.get(comment) : undefined
       return error === undefined ? finding : { ...finding, posted: false, error }
     }),
+  }
+}
+
+function summaryExtras(
+  run: ReviewRun,
+  loaded: LoadedReview,
+  data: ReviewData,
+): { notice?: string; assetsUrl?: string } {
+  const assetsUrl = data.assets?.some((asset) => asset.kept)
+    ? run.rulesPageUrl?.(run.repo, 'assets')
+    : undefined
+  const first = !loaded.previous && data.mode !== 'skipped'
+  const rulesPageUrl = run.rulesPageUrl?.(run.repo, 'review-md')
+  const notice =
+    first && data.reviewMd
+      ? rulesNotice(
+          {
+            sources: data.ruleSources ?? [],
+            reviewMd: data.reviewMd,
+            ...(rulesPageUrl && { rulesPageUrl }),
+          },
+          run.messages,
+        )
+      : ''
+  return { ...(notice && { notice }), ...(assetsUrl && { assetsUrl }) }
+}
+
+function ruleRefContext(
+  run: ReviewRun,
+  loaded: LoadedReview,
+  planned: ReviewPlan,
+  guide: ReviewGuide,
+): RuleRefContext {
+  const texts = new Map(planned.ruleFiles.map((file) => [file.path, file.text]))
+  const head = loaded.diff.refs.headSha
+  return {
+    sources: guide.sources,
+    textOf: (source) => (source.kind === 'linked' ? undefined : texts.get(source.path ?? '')),
+    fileUrl: (source, line) => {
+      if (!run.forge.fileWebUrl || !source.path) return undefined
+      if (source.kind === 'linked') {
+        const [forge, ...rest] = (source.repo ?? '').split(':')
+        if (forge !== run.repo.forge || !rest.length) return undefined
+        return run.forge.fileWebUrl(rest.join(':'), source.path, 'HEAD', line)
+      }
+      const ref = source.targetBranch ? loaded.mr.targetBranch : head
+      return run.forge.fileWebUrl(run.repo.path, source.path, ref, line)
+    },
+    rulesPageUrl: (source) => {
+      if (source.kind !== 'linked') return run.rulesPageUrl?.(run.repo, 'review-md')
+      const [forge, ...rest] = (source.repo ?? '').split(':')
+      return forge && rest.length
+        ? run.rulesPageUrl?.({ forge, path: rest.join(':') }, 'review-md')
+        : undefined
+    },
   }
 }
 
@@ -1081,11 +1149,7 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
       return valid ? [valid] : []
     })
   const deterministicValid = validate(found.candidates)
-  const agentValid = validate(
-    (agentOutcome?.candidates ?? []).filter(
-      (candidate) => run.tests !== false || candidate.category !== 'tests',
-    ),
-  )
+  const agentValid = validate(agentOutcome?.candidates ?? [])
 
   // The agent takes minutes, and replies resolve threads meanwhile.
   if (agentOutcome) loaded = await withFreshThreads(run, loaded)
@@ -1149,6 +1213,12 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
     (r) => severityRank(r.candidate.severity) >= severityRank('major'),
   )
 
+  const guide = planned.guide
+  const ruleOf = (candidate: Candidate) => {
+    const rule =
+      guide && resolveRuleRef(candidate.rule, ruleRefContext(run, loaded, planned, guide))
+    return rule ? { rule } : {}
+  }
   const comments: ReviewFinding[] = verification.kept.map((candidate) => ({
     id: findingId(candidate),
     path: candidate.path,
@@ -1161,6 +1231,7 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
     source: candidate.source,
     ...(candidate.suggestion ? { suggestion: candidate.suggestion } : {}),
     ...(candidate.evidence?.length ? { evidence: candidate.evidence } : {}),
+    ...ruleOf(candidate),
     posted: true,
     href: `${loaded.mr.webUrl}/diffs`,
   }))
@@ -1183,8 +1254,10 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
     ...(agentOutcome?.walkthrough ? { walkthrough: agentOutcome.walkthrough } : {}),
     ...(agentOutcome?.effort ? { effort: agentOutcome.effort } : {}),
     ...(size ? { size } : {}),
-    ...(agentOutcome?.ruleSources?.length ? { ruleSources: agentOutcome.ruleSources } : {}),
+    ...(planned.guide?.sources.length ? { ruleSources: planned.guide.sources } : {}),
+    ...(planned.guide ? { reviewMd: planned.guide.reviewMd } : {}),
     ...(agentOutcome?.promptVersion ? { promptVersion: agentOutcome.promptVersion } : {}),
+    ...(agentOutcome?.assets?.length ? { assets: agentOutcome.assets } : {}),
     comments,
     ...(verification.refuted.length
       ? {

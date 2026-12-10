@@ -3,14 +3,13 @@ import { isExactPattern, splitPattern } from '@holtkeeper/access/paths'
 import { budgetKey, budgetStatuses } from '@holtkeeper/ai-usage'
 import type { AiBudgetStatus, HomeRepoRef, InboxCount, InboxFeed, InboxItem } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import type { Learning, SettingEntry } from '@holtkeeper/store'
+import type { SettingEntry } from '@holtkeeper/store'
 import { type AllowlistEntry, allowlistSchema, isExpired } from '@holtkeeper/vuln'
 import { webPaths } from '@holtkeeper/web-paths'
 
 import type { ServerDeps } from './context.ts'
 import { canReadAiScope } from './routes/ai.ts'
 import { peopleOf } from './routes/avatars.ts'
-import { liveLearnings } from './rules.ts'
 import { snoozedIds } from './snoozes.ts'
 
 /** How long the raw Inbox sources are reused between requests. */
@@ -25,8 +24,6 @@ const budgetSeenKey = (budget: string, week: string) => `inbox:budget:${budget}:
 
 /** Everything Inbox items come from, before any permission check; shared by every caller. */
 interface InboxSources {
-  /** Learnings still pending once settled to now. */
-  learnings: Learning[]
   /** `audit.allowlist` setting entries. */
   allowlists: SettingEntry[]
   /** Budgets whose spend this week reached their `warnPercent`, with when that was first seen. */
@@ -130,14 +127,12 @@ async function warnedBudgets(deps: ServerDeps): Promise<InboxSources['budgets']>
 
 async function loadSources(deps: ServerDeps): Promise<InboxSources> {
   const { store } = deps
-  const [live, allowlists, budgets] = await Promise.all([
-    liveLearnings({ store, config: deps.config, now: deps.now }),
+  const [allowlists, budgets] = await Promise.all([
     store.settings.list('audit.allowlist'),
     warnedBudgets(deps),
   ])
 
   return {
-    learnings: live.filter((learning) => learning.status === 'pending'),
     allowlists,
     budgets,
   }
@@ -160,8 +155,7 @@ const scopeRepos = (scope: Scope) =>
   })
 
 /**
- * The Inbox items `principal` may decide, from shared sources: pending learnings it may read and decide (`knowledge:read` and
- * `knowledge:write` over their scope), allowlist entries expiring within `ALLOWLIST_NOTICE_DAYS` (or expired) whose
+ * The Inbox items `principal` may decide, from shared sources: allowlist entries expiring within `ALLOWLIST_NOTICE_DAYS` (or expired) whose
  * setting it may read and write (`settings:read` and `settings:write`), and budgets at or over their
  * `warnPercent` this week whose scope it may read AI usage in and change settings of (`ai:read`
  * and `settings:write`).
@@ -171,30 +165,6 @@ function inboxItems(principal: Principal, sources: InboxSources, now: Date): Inb
     can(principal, read, { kind: 'scope', scope }) &&
     can(principal, write, { kind: 'scope', scope })
   const placed: InboxItem[] = []
-
-  for (const learning of sources.learnings) {
-    if (!mayEditScope('knowledge:read', 'knowledge:write', learning.scope)) continue
-    const proposer =
-      learning.origin === 'agent' || learning.origin === 'person'
-        ? learning.sources[0]?.author
-        : undefined
-    placed.push({
-      id: `learning:${learning.id}`,
-      kind: 'learning',
-      title: learning.text,
-      scope: scopeText(learning.scope),
-      repos: scopeRepos(learning.scope),
-      ...(learning.reason && { detail: firstLine(learning.reason) }),
-      href: webPaths.knowledge('learnings', { learning: learning.id }),
-      createdAt: learning.createdAt,
-      ...(proposer && { proposedBy: proposer }),
-      snoozed: false,
-      dueAt: learning.activeAt,
-      learningId: learning.id,
-      origin: learning.origin,
-      activeAt: learning.activeAt,
-    })
-  }
 
   for (const setting of sources.allowlists) {
     if (!mayEditScope('settings:read', 'settings:write', setting.scope)) continue

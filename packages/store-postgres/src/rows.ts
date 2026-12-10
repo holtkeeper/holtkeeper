@@ -6,9 +6,6 @@ import type {
   JobAttempt,
   LinkToken,
   RepoAccess,
-  Rule,
-  RuleContent,
-  RuleRevision,
   SettingEntry,
   StoredCredential,
   User,
@@ -256,52 +253,6 @@ export const toJob = (r: JobRow): Job => {
     ...(r.reason !== null && { reason: r.reason }),
   }
 }
-
-export interface RuleRow {
-  id: string
-  title: string
-  body: string
-  description: string | null
-  scope: Rule['scope']
-  files: string[] | null
-  agents: Rule['agents'] | null
-  always_apply: boolean | null
-  author: string
-  created_at: PgTimestamp
-  updated_at: PgTimestamp
-  updated_by: string | null
-  version: number
-}
-
-export const toRule = (r: RuleRow): Rule => ({
-  id: r.id,
-  title: r.title,
-  body: r.body,
-  scope: r.scope,
-  ...(r.files !== null && { files: r.files }),
-  ...(r.agents !== null && { agents: r.agents }),
-  ...(r.description !== null && { description: r.description }),
-  ...(r.always_apply !== null && { alwaysApply: r.always_apply }),
-  author: r.author,
-  createdAt: iso(r.created_at),
-  updatedAt: iso(r.updated_at),
-  ...(r.updated_by !== null && { updatedBy: r.updated_by }),
-  version: num(r.version),
-})
-
-export interface RuleHistoryRow {
-  version: number
-  content: RuleContent
-  edited_by: string
-  edited_at: PgTimestamp
-}
-
-export const toRuleRevision = (r: RuleHistoryRow): RuleRevision => ({
-  ...r.content,
-  version: num(r.version),
-  editedBy: r.edited_by,
-  editedAt: iso(r.edited_at),
-})
 
 export interface AiUsageRow {
   id: string

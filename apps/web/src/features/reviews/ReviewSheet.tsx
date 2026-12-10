@@ -1,13 +1,12 @@
-import type { LearningView, ReviewDetail, ReviewFindingView, ReviewRow } from '@holtkeeper/api'
+import type { RepoRef, ReviewDetail, ReviewFindingView, ReviewRow } from '@holtkeeper/api'
 import { Link } from '@tanstack/react-router'
 import { ExternalLink, RotateCcw } from 'lucide-react'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
-import { useLearnings, useReview } from '../../api/queries.ts'
+import { useReview } from '../../api/queries.ts'
 import { formatUsd } from '../../lib/ai-usage.ts'
 import { formatDuration, formatRelative, shortSha } from '../../lib/format.ts'
-import { learningStatusOf } from '../../lib/learnings.ts'
-import { repoKey, repoSplat } from '../../lib/repo.ts'
+import { repoSplat } from '../../lib/repo.ts'
 import {
   type ReviewSheetTab,
   modeLabel,
@@ -70,6 +69,23 @@ function Finding({ finding }: { finding: ReviewFindingView }) {
         <p className="m-0 font-medium">{finding.title}</p>
         {finding.body ? <Markdown text={finding.body} className="text-[12.5px]" /> : null}
         {finding.suggestion ? <Suggestion suggestion={finding.suggestion} /> : null}
+        {finding.rule ? (
+          <p className="m-0 text-xs text-muted">
+            Rule:{' '}
+            {finding.rule.href ? (
+              <a
+                href={finding.rule.href}
+                target="_blank"
+                rel="noreferrer"
+                className="hover:underline"
+              >
+                {ruleRefLabel(finding.rule)}
+              </a>
+            ) : (
+              ruleRefLabel(finding.rule)
+            )}
+          </p>
+        ) : null}
       </div>
       <footer className="flex flex-wrap items-center gap-2.5 border-t border-line px-3 py-1.5 text-xs text-muted">
         {finding.posted ? (
@@ -86,6 +102,43 @@ function Finding({ finding }: { finding: ReviewFindingView }) {
         <span>{finding.source === 'agent' ? 'Agent' : finding.source}</span>
       </footer>
     </article>
+  )
+}
+
+const ruleRefLabel = (rule: NonNullable<ReviewFindingView['rule']>) =>
+  `${rule.source}${rule.section ? ` › ${rule.section}` : ''}`
+
+const reviewMdLabel = { repo: 'repository file', virtual: 'virtual file', none: 'none' } as const
+
+function Images({ assets }: { assets: NonNullable<ReviewDetail['assets']> }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="m-0 text-[11.5px] font-medium text-muted">Images</h3>
+      <ul className="flex flex-col divide-y divide-line rounded-[10px] border border-line">
+        {assets.map((asset) => (
+          <li
+            key={`${asset.path}:${asset.rule}`}
+            className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12.5px]"
+          >
+            <span className="mono min-w-0 truncate text-xs">{asset.path}</span>
+            <span className="min-w-0 flex-1 text-muted">{asset.note ?? asset.message}</span>
+            <Tag
+              tone={
+                !asset.kept
+                  ? undefined
+                  : asset.severity === 'error'
+                    ? 'danger'
+                    : asset.severity === 'warning'
+                      ? 'warning'
+                      : 'info'
+              }
+            >
+              {asset.kept ? asset.severity : 'dropped'}
+            </Tag>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -122,12 +175,11 @@ function RunFacts({ detail }: { detail: ReviewDetail }) {
           },
           {
             label: 'Rules used',
-            value: review.ruleSources.length ? (
-              <Link to="/knowledge/rules" className="hover:underline">
-                {review.ruleSources.join(' · ')}
-              </Link>
-            ) : (
-              <span className="text-muted">None</span>
+            value: (
+              <RulesLink repo={review.repo}>
+                {review.ruleSources.length ? review.ruleSources.join(' · ') : 'None'}
+                {detail.reviewMd ? ` (REVIEW.md: ${reviewMdLabel[detail.reviewMd]})` : ''}
+              </RulesLink>
             ),
           },
           {
@@ -151,41 +203,16 @@ function RunFacts({ detail }: { detail: ReviewDetail }) {
   )
 }
 
-function ReviewLearnings({ candidates }: { candidates: readonly LearningView[] }) {
-  if (!candidates.length)
-    return (
-      <p className="text-xs text-muted">
-        No reply to this review became a learning.{' '}
-        <Link to="/knowledge/learnings" className="text-foreground hover:underline">
-          Knowledge › Learnings
-        </Link>
-      </p>
-    )
+function RulesLink({ repo, children }: { repo: RepoRef; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-2">
-      <ul className="flex flex-col divide-y divide-line rounded-[10px] border border-line">
-        {candidates.map((candidate) => (
-          <li key={candidate.id} className="flex items-start gap-2 px-3 py-2 text-[12.5px]">
-            <Link
-              to="/knowledge/learnings"
-              search={{ learning: candidate.id }}
-              className="min-w-0 flex-1 hover:underline"
-            >
-              {candidate.text}
-            </Link>
-            <Tag tone={learningStatusOf(candidate.status).tone}>
-              {learningStatusOf(candidate.status).label}
-            </Tag>
-          </li>
-        ))}
-      </ul>
-      <Link
-        to="/knowledge/learnings"
-        className="self-start text-xs text-muted hover:text-foreground"
-      >
-        Decide in Knowledge › Learnings
-      </Link>
-    </div>
+    <Link
+      to="/repos/$"
+      params={{ _splat: repoSplat(repo) }}
+      search={{ tab: 'rules' }}
+      className="hover:underline"
+    >
+      {children}
+    </Link>
   )
 }
 
@@ -207,6 +234,7 @@ function ReviewBody({ detail, tab }: { detail: ReviewDetail; tab: ReviewSheetTab
       ) : (
         <p className="text-xs text-muted">No findings: nothing worth a comment.</p>
       )}
+      {tab === 'summary' && detail.assets?.length ? <Images assets={detail.assets} /> : null}
       <RunFacts detail={detail} />
     </div>
   )
@@ -236,16 +264,10 @@ export function ReviewSheet({
   onNext?: () => void
 }) {
   const detail = useReview(row?.analysisId)
-  const learnings = useLearnings(row ? { repo: row.repo } : {}, row !== undefined)
   const canReview = useCanReview()
   const [isAgain, setAgain] = useState(false)
   if (!row) return null
   const current = tab ?? 'findings'
-  const candidates = (learnings.data?.learnings ?? []).filter((candidate) =>
-    candidate.sources.some(
-      (source) => source.repo === repoKey(row.repo) && source.mergeRequest === row.mergeRequest.iid,
-    ),
-  )
   const url = httpUrl(row.mergeRequest.url)
   const open = url
     ? {
@@ -280,14 +302,9 @@ export function ReviewSheet({
           items: [
             { id: 'findings', label: 'Findings', badge: row.findings },
             { id: 'summary', label: 'Summary' },
-            {
-              id: 'learnings',
-              label: 'Learnings',
-              ...(candidates.length ? { badge: candidates.length } : {}),
-            },
           ],
           selected: current,
-          onSelect: (id) => onTab(id === 'summary' || id === 'learnings' ? id : 'findings'),
+          onSelect: (id) => onTab(id === 'summary' ? id : 'findings'),
           'aria-label': 'Review details',
         }}
       >
@@ -319,15 +336,7 @@ export function ReviewSheet({
               </>
             ) : null}
           </div>
-          {current === 'learnings' ? (
-            learnings.isPending ? (
-              <Placeholder className="h-32" />
-            ) : learnings.isError ? (
-              <ErrorState error={learnings.error} />
-            ) : (
-              <ReviewLearnings candidates={candidates} />
-            )
-          ) : detail.isPending ? (
+          {detail.isPending ? (
             <Placeholder className="h-64" />
           ) : detail.isError ? (
             <ErrorState error={detail.error} />

@@ -214,9 +214,9 @@ function ToolReference() {
           <>
             <p className="text-xs text-muted">
               They answer only about repositories you can read and only read, except that agents can
-              propose knowledge entries for review and, as each token's choice allows, report
-              exposed secrets to administrators. Agents pick them on their own; name a package,
-              symbol or error and they call the right ones.
+              request code reviews and, as each token's choice allows, report exposed secrets to
+              administrators. Agents pick them on their own; name a package, symbol or error and
+              they call the right ones.
             </p>
             {groups.length ? (
               groups.map((group) => (

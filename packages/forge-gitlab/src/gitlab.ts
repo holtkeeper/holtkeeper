@@ -997,17 +997,25 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       try {
         rule = await client.json('GET', `${project(repo)}/push_rule`, pushRuleSchema)
       } catch (error) {
-        if (isDenied(error)) return undefined
+        if (error instanceof GitLabApiError && error.status === 404) return { status: 'none' }
+        if (isDenied(error)) return { status: 'denied' }
         throw error
       }
+      if (!rule) return { status: 'none' }
       const rules = {
-        ...(rule?.commit_message_regex ? { commitMessage: rule.commit_message_regex } : {}),
-        ...(rule?.commit_message_negative_regex
+        ...(rule.commit_message_regex ? { commitMessage: rule.commit_message_regex } : {}),
+        ...(rule.commit_message_negative_regex
           ? { commitMessageNegative: rule.commit_message_negative_regex }
           : {}),
-        ...(rule?.branch_name_regex ? { branchName: rule.branch_name_regex } : {}),
+        ...(rule.branch_name_regex ? { branchName: rule.branch_name_regex } : {}),
       }
-      return Object.keys(rules).length ? rules : undefined
+      return { status: 'read', rules }
+    },
+
+    fileWebUrl(repo, path, ref, line) {
+      const file = path.split('/').map(encodeURIComponent).join('/')
+      const base = `${options.url.replace(/\/+$/, '')}/${repo}/-/blob/${encodeURIComponent(ref)}/${file}`
+      return line ? `${base}#L${line}` : base
     },
 
     async listCiVariables(scope) {

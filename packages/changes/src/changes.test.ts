@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { applyReplacements, offsetOf, planChanges } from './apply.ts'
-import { changeDiff, unifiedDiff } from './diff.ts'
+import { changeDiff, textDiff, unifiedDiff } from './diff.ts'
 import type { CodeChange } from './types.ts'
 
 const source = 'const maxRetries = 3\nexport function load() {\n  return maxRetries\n}\n'
@@ -118,5 +118,33 @@ describe('diffs', () => {
       '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,4 +1,4 @@\n-const maxRetries = 3\n+const maxRetries = 5',
     )
     expect(patch).toContain('new file mode 100644\n--- /dev/null\n+++ b/src/new.ts')
+  })
+})
+
+describe('textDiff', () => {
+  test('one file before and after, with line numbers of both sides', () => {
+    const diff = textDiff('REVIEW.md', '- a\n- b\n- c\n', '- a\n- B\n- c\n- d\n', 1)
+    expect(diff.status).toBe('modified')
+    expect(diff.hunks).toEqual([
+      {
+        oldStart: 1,
+        oldLines: 3,
+        newStart: 1,
+        newLines: 4,
+        lines: [
+          { kind: 'context', text: '- a' },
+          { kind: 'remove', text: '- b' },
+          { kind: 'add', text: '- B' },
+          { kind: 'context', text: '- c' },
+          { kind: 'add', text: '- d' },
+        ],
+      },
+    ])
+  })
+
+  test('equal texts give no hunks, an empty side is an added or deleted file', () => {
+    expect(textDiff('a.md', 'x\n', 'x\n').hunks).toEqual([])
+    expect(textDiff('a.md', '', 'x\n').status).toBe('added')
+    expect(textDiff('a.md', 'x\n', '').status).toBe('deleted')
   })
 })

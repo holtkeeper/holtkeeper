@@ -105,8 +105,8 @@ An interface of "give the agent a checkout, a task and tools, get back a report"
 ### 1. Code review
 
 - Triggers: MR opened/updated, `/holtkeeper review` command.
-- Context: the diff, full content of touched files, and one rules block ([packages/rules](../packages/rules/docs/README.md)): panel rules (everything, path patterns), the repository's rules files (`REVIEW.md`, `AGENTS.md`, `CLAUDE.md`, Copilot and Cursor rules, nested ones for the changed files), policies, then learned rules.
-- Learnings: replies to bot threads and the `rule-miner` analyzer (merged MR threads that led to changes) produce one-sentence learnings; they activate after an approval delay, expire without reinforcement, and are ranked below written rules.
+- Context: the diff, full content of touched files, and one rules block ([packages/rules](../packages/rules/docs/README.md)): REVIEW.md (in the repository, or virtual in the panel), linked files of other repositories, nested REVIEW.md files of touched folders, then context files (`AGENTS.md`, `CLAUDE.md`, Copilot and Cursor rules). Findings cite the REVIEW.md section they apply.
+- Suggestions: dismissed and down-voted findings, thread replies with a general reason and the `rule-miner` analyzer (merged MR threads that led to changes) add REVIEW.md suggestions; nothing reaches a review until a person puts it into REVIEW.md from the repository's Rules tab.
 - Output: line threads with suggestions, a summary comment, optional approve/request changes.
 - On re-push: incremental review of the new diff only, no duplicates; the bot resolves its own threads once the issue is fixed.
 - Replies to bot threads continue the conversation in the thread.
@@ -152,7 +152,7 @@ Ideas next: fleet drift (library versions and shared configs across repositories
 ## Interfaces
 
 - **Web panel** — the primary interface for people. _Started: Home, audit reports, repositories, credentials, settings, users, history, automation, releases._
-- **MCP** — the interface for developers' AI agents: package APIs, usages, library docs, knowledge, repository rules and commit conventions, and the review state of their merge requests (`POST /mcp`, see [apps/server](../apps/server/docs/README.md)); see [MCP for developers](#mcp-for-developers) for open points.
+- **MCP** — the interface for developers' AI agents: package APIs, usages, library docs, commit conventions, and the review state of their merge requests (`POST /mcp`, see [apps/server](../apps/server/docs/README.md)); see [MCP for developers](#mcp-for-developers) for open points.
 - **CLI** — only the server's entrypoint: `holtkeeper serve` (the Helm chart's command) and `holtkeeper users` for operator account tasks such as an agent's login link ([agent-access.md](agent-access.md)).
 - **Server** — webhook intake, scheduler, queue, API for the web app and bot. _Started: API for audits, repositories, credentials, settings and history; audit ingestion; credential rotation._
 - **Chat bot** — notifications, confirmation buttons (release, allowlist), commands (`/holtkeeper release games/app-x`), replies in threads. Slack first, the rest through Chat SDK adapters. _Started: [@holtkeeper/chat](../packages/chat/docs/README.md) with commands, cards, forms and the merge request surface; `release` and `jobs.commands` run through it, acting as the Holtkeeper user who signed in with the note author's GitLab account; the Slack integration was removed for now and will come back differently: its stored app credential and the Block Kit rendering in [@holtkeeper/chat-slack](../packages/chat-slack/docs/README.md) remain, and the Slack app marks merge request links in every channel it is in with a review status emoji ([Slack review status](../apps/server/docs/slack.md))._
@@ -165,7 +165,7 @@ Sign-in is a replaceable `AuthProvider`; permissions are the same everywhere:
 1. `usersAuth()` with `gitlabSignIn()` — people sign in with one GitLab. Their repository access follows their GitLab roles (guest and up read, the manage role and up manage), read at each sign-in and synced every 6 hours. Super admins are GitLab usernames in the config; they make admins. Agent accounts (no GitLab) sign in with single-use login links.
 2. `noAuth()` — no sign-in, one root user; local development and tests only.
 
-Repositories keep the forge's own folder tree (`acme/round/web`); access comes from people's GitLab roles, and repository lists filter by each person's own activity read from the forge ([activity.md](activity.md)). Credentials (forge accounts, API keys), grants, knowledge and settings (models, keys, review rules, audit policy) are scoped to everything or path patterns (optionally forge-qualified, `work:acme/**`); the most specific entry wins. The scope chain, broad to narrow: everything → path pattern (the deeper folder first) → repository ([path patterns](../packages/access/docs/README.md#path-patterns)). GitLab tokens rotate automatically before they expire.
+Repositories keep the forge's own folder tree (`acme/round/web`); access comes from people's GitLab roles, and repository lists filter by each person's own activity read from the forge ([activity.md](activity.md)). Credentials (forge accounts, API keys), grants and settings (models, keys, audit policy) are scoped to everything or path patterns (optionally forge-qualified, `work:acme/**`); the most specific entry wins. The scope chain, broad to narrow: everything → path pattern (the deeper folder first) → repository ([path patterns](../packages/access/docs/README.md#path-patterns)). GitLab tokens rotate automatically before they expire.
 
 ## Milestones
 
@@ -209,10 +209,10 @@ Releases › QA lists only changes that name a real ticket key; changes without 
 
 ### MCP for developers
 
-The MCP endpoint serves developers at work in one repository: read tools (`repo_rules`, `search_knowledge` over rules and learnings, the `packages` tools, ...), `ask` for whole questions where `mcp.ask` is on, plus two writes: `propose_learning` (a pending learning people may reject before it activates) and `code_review`, which asks for a review of their merge request (at most one per head) and reads its findings. Open points:
+The MCP endpoint serves developers at work in one repository: read tools (the `packages` tools, `check_commit_message`, ...), `ask` for whole questions where `mcp.ask` is on, plus `code_review`, which asks for a review of their merge request (at most one per head) and reads its findings. Open points:
 
 - **Token scope `release`.** The API still accepts it and old tokens keep it, but no MCP tool uses it and Account › Connect agents no longer offers it. Remove it from `McpTokenScope`, the stored tokens and the docs, or keep it in case write tools come back.
-- **Agents in review threads.** Let a developer's agent answer Holtkeeper's review threads (explain why a finding is wrong, or say it is fixed) and get Holtkeeper's answer. Open: whether the agent posts through the developer's own forge access (honest authorship, Holtkeeper already answers replies) or through a Holtkeeper write tool (posts as the bot, which Holtkeeper ignores today); how agent-written replies are marked so 👍/👎 counts, review quality and review learnings keep measuring people; and how an agent waits for a review (`wait` on `code_review`, an MCP prompt) since MCP cannot wake it.
+- **Agents in review threads.** Let a developer's agent answer Holtkeeper's review threads (explain why a finding is wrong, or say it is fixed) and get Holtkeeper's answer. Open: whether the agent posts through the developer's own forge access (honest authorship, Holtkeeper already answers replies) or through a Holtkeeper write tool (posts as the bot, which Holtkeeper ignores today); how agent-written replies are marked so 👍/👎 counts, and review quality keep measuring people; and how an agent waits for a review (`wait` on `code_review`, an MCP prompt) since MCP cannot wake it.
 
 ### Faster split reviews
 

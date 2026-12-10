@@ -48,7 +48,6 @@ import {
 } from '../api-surface/usages.ts'
 import { repoKey } from '../context.ts'
 import { evaluateDependency } from './dependency.ts'
-import type { KnowledgeToolsContext } from './knowledge.ts'
 import { type SupplyToolsAccess, readableRepo, supplyTools } from './repos.ts'
 import type { StackToolsContext } from './stack.ts'
 import { packageUsers } from './who-uses.ts'
@@ -66,8 +65,6 @@ export interface PackageToolsContext {
   usages: UsageIndex
   /** Stored analyses (audits included) that `evaluate_dependency` reads. */
   store: Pick<Store, 'analyses'>
-  /** Rules and learnings `evaluate_dependency` quotes. */
-  knowledge: KnowledgeToolsContext
   /** Repositories whose API, usages and stored analyses the caller may read (catalog reach). */
   canRead: RepoFilter
   /** Repositories whose usage snippets the caller may read; default `canRead`. */
@@ -1356,7 +1353,7 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
       defineTool({
         name: 'evaluate_dependency',
         description:
-          'Everything the organization knows about a dependency before you add or upgrade it: which repositories use it at which versions (and whether it is an internal package), deprecations, advisories from the newest audits with fixed versions, licenses with each repository’s verdict (and the verdict under `repo`’s policy), what the published npm package weighs (gzip of its own JS and CSS, unpacked size), and repository rules and learned rules that mention it. Reads stored analyses and the library index only.',
+          'Everything the organization knows about a dependency before you add or upgrade it: which repositories use it at which versions (and whether it is an internal package), deprecations, advisories from the newest audits with fixed versions, licenses with each repository’s verdict (and the verdict under `repo`’s policy) and what the published npm package weighs (gzip of its own JS and CSS, unpacked size). Reads stored analyses and the library index only.',
         input: z.object({
           package: z
             .string()
@@ -1385,7 +1382,6 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
               canReadAnalyses: context.canReadAnalyses,
               canReadAudits: context.canReadAudits,
               ...(context.auditOff ? { auditOff: context.auditOff } : {}),
-              knowledge: context.knowledge,
               ...(context.latest ? { latest: context.latest } : {}),
               ...(library ? { libraries: library.store } : {}),
             },

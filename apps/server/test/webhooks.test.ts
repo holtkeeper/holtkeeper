@@ -173,7 +173,14 @@ const ourThread = (id: string): Discussion => ({
 })
 
 const replyHook = (discussion: string, id: number) =>
-  hook('Note Hook', noteEvent('Why?', { type: 'DiffNote', discussion_id: discussion, id }))
+  hook(
+    'Note Hook',
+    noteEvent('Why is this a bug, @holtkeeper?', {
+      type: 'DiffNote',
+      discussion_id: discussion,
+      id,
+    }),
+  )
 
 const jobs = async () =>
   (await store.jobs.list()).map((j) => ({
@@ -453,7 +460,13 @@ describe('note events', () => {
         ],
       },
     ]
-    const response = await hook('Note Hook', noteEvent('Why?', { type: 'DiffNote' }))
+    expect(await ignored(await hook('Note Hook', noteEvent('Why?', { type: 'DiffNote' })))).toBe(
+      'reply does not mention the bot',
+    )
+    const response = await hook(
+      'Note Hook',
+      noteEvent('Why is this a bug, @holtkeeper?', { type: 'DiffNote' }),
+    )
     expect(response.status).toBe(202)
     expect(await jobs()).toEqual([
       {
@@ -562,7 +575,7 @@ describe('note events', () => {
       },
     ]
     expect(
-      await ignored(await hook('Note Hook', noteEvent('Why?', { type: 'DiffNote' }))),
+      await ignored(await hook('Note Hook', noteEvent('Why, @holtkeeper?', { type: 'DiffNote' }))),
     ).toContain('turned off')
     expect(await jobs()).toEqual([])
   })

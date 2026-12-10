@@ -130,7 +130,11 @@ describe('jobs.onNewRepo', () => {
     })
     const p = poller(configWith({ onNewRepo: {} }), [
       analyzer('quality'),
-      createRuleMinerAnalyzer({ store, now: () => new Date(at) }),
+      createRuleMinerAnalyzer({
+        store,
+        proposals: { add: () => Promise.reject(new Error('unused')), existing: async () => [] },
+        now: () => new Date(at),
+      }),
     ])
     listed = ['games/a', 'games/b']
     await p.listFleet('work')

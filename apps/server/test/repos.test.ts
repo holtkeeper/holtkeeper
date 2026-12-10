@@ -127,23 +127,6 @@ describe('GET /api/repos', () => {
     expect(circle?.updates).toEqual({ via: 'off' })
   })
 
-  test('marks repositories with no tests by design', async () => {
-    await store.settings.put({
-      id: 'tests',
-      key: 'repo.tests',
-      scope: { repos: ['work:shapes/*'] },
-      value: { expected: false, reason: 'Config only' },
-      secret: false,
-      updatedAt: hoursAgo(3),
-    })
-    const repos = await list('admin')
-    expect(repos.map((r) => [r.repo.path, r.noTests])).toEqual([
-      ['colors/red', undefined],
-      ['shapes/circle', { reason: 'Config only' }],
-      ['shapes/square', { reason: 'Config only' }],
-    ])
-  })
-
   test('omits cells, freshness and updates the caller may not read', async () => {
     await licenses('shapes/circle', 'failing')
     await audit('shapes/circle', 2)

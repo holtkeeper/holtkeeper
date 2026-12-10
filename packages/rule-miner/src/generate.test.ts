@@ -14,6 +14,7 @@ const comment = (id: string, mergeRequest: number, author = 'dev-two'): ReviewCo
   source: {
     repo: 'gitlab:acme/widgets',
     mergeRequest,
+    discussionId: `d-${id}`,
     noteId: id,
     author,
     at: '2026-10-05T00:00:00.000Z',
@@ -87,16 +88,18 @@ describe('mineRules', () => {
       context: MINER_CONTEXT,
     })
     expect(tasks[0]?.prompt).toContain('## [c1] !11 (lines changed after the comment)')
-    expect(tasks[0]?.prompt).toContain('# Existing learnings\n- Use tabs.')
+    expect(tasks[0]?.prompt).toContain(
+      '# Existing rules (REVIEW.md and open suggestions)\n- Use tabs.',
+    )
     expect(result.rules).toHaveLength(1)
     expect(result.call).toMatchObject({ tier: 'main', model: 'model-main', costUsd: 0.05 })
     expect(lines[0]).toStartWith('budget: estimate $')
   })
 
-  test('estimate and prompt without existing learnings', () => {
+  test('estimate and prompt without existing rules', () => {
     expect(estimateMinerCost(40_000, 'main', 10).usd).toBeGreaterThan(0.03)
     expect(
       minerPrompt({ repo: 'r', since: 's', maxRules: 1, comments: [], existing: [] }),
-    ).toContain('# Existing learnings\nNone.')
+    ).toContain('# Existing rules (REVIEW.md and open suggestions)\nNone.')
   })
 })

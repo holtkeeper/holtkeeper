@@ -7,7 +7,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@holtkeeper/forge": "workspace:*",
-    "zod": "^4.6.7"
+    "@holtkeeper/forge": "workspace:*"
   }
 }

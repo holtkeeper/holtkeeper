@@ -1,19 +1,18 @@
 import type { RepoRef } from '@holtkeeper/api'
-import { Link } from '@tanstack/react-router'
 
 import { useReactionTotals } from '../../api/queries.ts'
-import { helpfulShare, reactionSum } from '../../lib/learnings.ts'
+import { helpfulShare, reactionSum } from '../../lib/review-rules.ts'
 import { Legend, SegmentBar, Tag } from '../../ui/index.ts'
 import { useSession } from '../shell/session.ts'
 
 /**
- * 👍/👎 on Holtkeeper's review comments per finding category (`GET /api/learnings/reactions`),
- * for one repository or, with a global `knowledge:read` grant, every one. Renders nothing
+ * 👍/👎 on Holtkeeper's review comments per finding category (`GET /api/reviews/reactions`),
+ * for one repository or, with a global `analyses:read` grant, every one. Renders nothing
  * without reactions or rights.
  */
 export function ReviewReactions({ repo }: { repo?: RepoRef }) {
   const { can, canGlobal } = useSession()
-  const allowed = repo ? can('knowledge:read') : canGlobal('knowledge:read')
+  const allowed = repo ? can('analyses:read') : canGlobal('analyses:read')
   const totals = useReactionTotals(repo, allowed)
   const rows = totals.data?.totals ?? []
   if (!allowed || !rows.length) return null
@@ -43,9 +42,6 @@ export function ReviewReactions({ repo }: { repo?: RepoRef }) {
             { label: 'not helpful', tone: 'warning' },
           ]}
         />
-        <Link to="/knowledge/learnings" className="text-xs hover:underline">
-          Learnings
-        </Link>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {rows.map((row) => {

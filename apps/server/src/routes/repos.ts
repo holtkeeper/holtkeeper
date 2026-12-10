@@ -1,7 +1,7 @@
 import type { Action } from '@holtkeeper/access'
 import type { ReleaseCard, RepoList, RepoSummary } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import { analyzerOff, resolveRepoTests } from '@holtkeeper/settings'
+import { analyzerOff } from '@holtkeeper/settings'
 import { Hono } from 'hono'
 
 import { type Env, type ServerDeps, principalOf, repoKey } from '../context.ts'
@@ -28,7 +28,7 @@ export interface FleetReader {
  * Every fleet repository (from the stored listings plus exact include paths) that
  * `reader` holds a listing permission on, sorted by `forge:path`, with the health cells, freshness,
  * updates and newest audit numbers it may read; whatever it may not read is absent. Repositories
- * without any record are listed as `not-analysed`; `noTests` marks those `repo.tests` turns off.
+ * without any record are listed as `not-analysed`.
  * A repository whose audit `repo.analyzers` turns off has no `latestAudit`.
  */
 export async function repoSummaries(deps: FleetDeps, reader: FleetReader): Promise<RepoSummary[]> {
@@ -69,16 +69,12 @@ export async function repoSummaries(deps: FleetDeps, reader: FleetReader): Promi
         ? securitySummary(indexed.heads.get(key)?.get('audit'))
         : undefined
     const updated = updates?.get(key)
-    const tests = resolveRepoTests(sources.settings, target)
     return {
       repo: { forge: target.forge, path: target.path },
       ...(reader.can('settings:write', target) && { configurable: true as const }),
       ...health,
       ...(updated && { updates: updated }),
       ...(audit && { latestAudit: audit }),
-      ...(!tests.expected && {
-        noTests: tests.reason === undefined ? {} : { reason: tests.reason },
-      }),
     }
   })
 }

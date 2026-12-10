@@ -19,7 +19,7 @@ import type {
   AnalysisStore,
   Job,
   JobStore,
-  LearningStore,
+  ReviewSignalStore,
   ReactionSignal,
 } from '@holtkeeper/store'
 
@@ -108,7 +108,7 @@ export interface ReviewAnalyticsSource {
   analyses: Pick<AnalysisStore, 'heads'>
   /** Review jobs, for how long reviews took; without it `speed` has no latencies. */
   jobs?: Pick<JobStore, 'list'>
-  learnings?: Pick<LearningStore, 'reactions'>
+  reviewSignals?: Pick<ReviewSignalStore, 'reactions'>
   targetOf: (repo: RepoRef) => RepoRef
   /** Whether the caller may read the review records and comments of a repository. */
   canRead: (target: RepoRef) => boolean
@@ -160,7 +160,7 @@ export async function reviewAnalytics(
     source.aiUsage.aggregate({ ...span, groupBy: ['day', 'phase'], filter }),
     source.aiUsage.aggregate({ ...span, groupBy: ['repo', 'mergeRequest', 'phase'], filter }),
     reviewRecords(source.analyses, readable, query.from, query.to),
-    source.learnings ? source.learnings.reactions() : Promise.resolve([]),
+    source.reviewSignals ? source.reviewSignals.reactions() : Promise.resolve([]),
     source.jobs ? reviewJobs(source.jobs, readable, query.from, query.to) : Promise.resolve([]),
   ])
 

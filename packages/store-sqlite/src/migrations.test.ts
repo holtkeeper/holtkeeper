@@ -695,7 +695,10 @@ describe('migrate', () => {
       [at],
     )
     db.run(`INSERT INTO learning_claims (key, at) VALUES ('work:a!1#2', ?)`, [at])
-    migrate(db)
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 34),
+    )
     expect(versions(db)).toContain(34)
     const tables = db
       .query<{ name: string }, []>(
@@ -727,20 +730,6 @@ describe('migrate', () => {
       ]),
     )
     db.close()
-
-    const { rules, learnings } = sqliteStore({ path })
-    expect(await learnings.list()).toEqual([])
-    expect(await learnings.claim('work:a!1#2', at)).toBe(false)
-    await rules.put({
-      id: 'r1',
-      title: 'Round corners',
-      body: 'Use the radius token.',
-      scope: { repos: ['shapes/**'] },
-      author: 'jane',
-      createdAt: at,
-      updatedAt: at,
-    })
-    expect((await rules.search('radius')).map((hit) => hit.rule.id)).toEqual(['r1'])
   })
 
   test('v36 fills merge request and phase of earlier review spend', () => {
@@ -980,7 +969,10 @@ describe('migrate', () => {
       [at],
     )
 
-    migrate(db)
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 43),
+    )
     expect(versions(db)).toContain(43)
     const json = (sql: string) => JSON.parse(db.query<{ v: string }, []>(sql).get()?.v ?? 'null')
     const ids = (sql: string) =>
@@ -1083,5 +1075,117 @@ describe('migrate', () => {
     expect(columns('jobs')).not.toContain('group_name')
     expect(columns('ai_usage')).not.toContain('teams')
     db.close()
+  })
+
+  test('v44 replaces panel rules and learnings with REVIEW.md tables', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hk-sqlite-')), 'store.db')
+    const db = new Database(path, { create: true })
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 43),
+    )
+    const at = '2026-11-01T00:00:00.000Z'
+    db.run(
+      `INSERT INTO rules (id, title, body, scope, author, created_at, updated_at, version)
+       VALUES ('r1', 'Round corners', 'Use the radius token.', '{"all":true}', 'jane', ?1, ?1, 1)`,
+      [at],
+    )
+    db.run(
+      `INSERT INTO learnings (id, key, text, status, origin, created_at, updated_at, data)
+       VALUES ('l1', 'k', 'Be brief.', 'active', 'reply', ?1, ?1, '{}')`,
+      [at],
+    )
+    db.run(`INSERT INTO learning_claims (key, at) VALUES ('work:a!1#2', ?)`, [at])
+    const setting = (id: string, key: string) =>
+      db.run(
+        `INSERT INTO settings (id, key, scope, value, secret, updated_at) VALUES (?, ?, '{"all":true}', '1', 0, ?)`,
+        [id, key, at],
+      )
+    setting('s1', 'learnings.approvalDelayDays')
+    setting('s2', 'learnings.expiryDays')
+    setting('s3', 'repo.tests')
+    setting('s4', 'commits.conventions')
+    setting('s5', 'analyzers.review')
+    const grants = [
+      { scope: { all: true }, actions: ['repos:read', 'knowledge:read'] },
+      { scope: { repos: ['acme/**'] }, actions: ['knowledge:write'] },
+    ]
+    db.run(
+      `INSERT INTO users (id, name, grants, disabled, session_version, created_at)
+       VALUES ('u1', 'Kim', ?, 0, 1, ?)`,
+      [JSON.stringify(grants), at],
+    )
+    const kv = (key: string, value: unknown) =>
+      db.run('INSERT INTO kv (key, value) VALUES (?, ?)', [key, JSON.stringify(value)])
+    kv('mcp:token:h1', {
+      id: 't1',
+      toolsets: { rules: false, knowledge: true, packages: true },
+      principal: { id: 'u1', grants },
+    })
+    kv('mcp:token:h2', { id: 't2', principal: { id: 'u1', grants: [] } })
+    kv('mcp:tokens:u1', [
+      { id: 't1', toolsets: { rules: false, knowledge: true, packages: true } },
+      { id: 't2' },
+    ])
+    kv('rules:repo-files:work:acme/a:abc', { files: [] })
+
+    migrate(db)
+    expect(versions(db)).toContain(44)
+    const tables = db
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger', 'index')",
+      )
+      .all()
+      .map((row) => row.name)
+    for (const gone of [
+      'rules',
+      'rule_history',
+      'rules_fts',
+      'rules_fts_insert',
+      'learnings',
+      'learnings_fts',
+      'learnings_fts_update',
+      'learning_claims',
+    ])
+      expect(tables).not.toContain(gone)
+    expect(tables).toEqual(
+      expect.arrayContaining([
+        'review_files',
+        'review_file_history',
+        'review_links',
+        'review_links_source',
+        'review_proposals',
+        'review_claims',
+        'review_reactions',
+      ]),
+    )
+    const json = (sql: string) => JSON.parse(db.query<{ v: string }, []>(sql).get()?.v ?? 'null')
+    expect(
+      db
+        .query<{ key: string }, []>('SELECT key FROM settings ORDER BY key')
+        .all()
+        .map((row) => row.key),
+    ).toEqual(['analyzers.review'])
+    const cleaned = [{ scope: { all: true }, actions: ['repos:read'] }]
+    expect(json("SELECT grants AS v FROM users WHERE id = 'u1'")).toEqual(cleaned)
+    expect(json("SELECT value AS v FROM kv WHERE key = 'mcp:token:h1'")).toEqual({
+      id: 't1',
+      toolsets: { packages: true, commits: false },
+      principal: { id: 'u1', grants: cleaned },
+    })
+    expect(json("SELECT value AS v FROM kv WHERE key = 'mcp:token:h2'")).toEqual({
+      id: 't2',
+      principal: { id: 'u1', grants: [] },
+    })
+    expect(json("SELECT value AS v FROM kv WHERE key = 'mcp:tokens:u1'")).toEqual([
+      { id: 't1', toolsets: { packages: true, commits: false } },
+      { id: 't2' },
+    ])
+    expect(json("SELECT value AS v FROM kv WHERE key LIKE 'rules:repo-files:%'")).toBeNull()
+    db.close()
+
+    const { reviewSignals, reviewRules } = sqliteStore({ path })
+    expect(await reviewSignals.claim('work:a!1#2', at)).toBe(false)
+    expect(await reviewRules.getFile('work:acme/a')).toBeUndefined()
   })
 })

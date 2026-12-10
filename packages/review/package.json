@@ -11,6 +11,7 @@
     "@holtkeeper/agent": "workspace:*",
     "@holtkeeper/agent-tools": "workspace:*",
     "@holtkeeper/analyzer": "workspace:*",
+    "@holtkeeper/assets": "workspace:*",
     "@holtkeeper/changes": "workspace:*",
     "@holtkeeper/depgraph-js": "workspace:*",
     "@holtkeeper/exec": "workspace:*",

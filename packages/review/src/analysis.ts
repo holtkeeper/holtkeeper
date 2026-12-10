@@ -17,6 +17,7 @@ import {
   type ReviewFinding,
   type ReviewSeverity,
   reviewDataSchema,
+  storedRuleSourcesSchema,
 } from './schema.ts'
 import { formatDuration } from './size.ts'
 
@@ -193,7 +194,7 @@ export const reviewMetricsSchema = z.object({
   model: z.string().optional(),
   durationMs: z.number().optional(),
   /** As `ReviewData.ruleSources`; absent when the run named none. */
-  ruleSources: z.array(z.string()).optional(),
+  ruleSources: storedRuleSourcesSchema.optional(),
   /** As `ReviewData.promptVersion`. */
   promptVersion: z.string().optional(),
   /** As `ReviewData.size.minutes`: estimated human review time of the whole merge request. */

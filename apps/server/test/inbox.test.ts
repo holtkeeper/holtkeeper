@@ -7,7 +7,7 @@ import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { type ReleaseBoardRow, releaseSettingsDefinition } from '@holtkeeper/release'
 import { builtinSettings } from '@holtkeeper/settings'
-import type { Learning, Store } from '@holtkeeper/store'
+import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 
@@ -32,10 +32,6 @@ const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
     lead: [{ scope: { repos: ['work:acme/web-*', 'work:acme/pay-*'] }, actions: ['*'] }],
-    writer: [
-      { scope: { repos: ['work:acme/web-*'] }, actions: ['knowledge:read', 'knowledge:write'] },
-    ],
-    scribbler: [{ scope: { repos: ['work:acme/web-*'] }, actions: ['knowledge:write'] }],
     releaser: [
       { scope: { repos: ['work:acme/web-*'] }, actions: ['releases:read', 'releases:run'] },
     ],
@@ -44,7 +40,7 @@ const auth = headerAuth({
       { scope: { repos: ['work:acme/web-*'] }, actions: ['settings:read', 'settings:write'] },
     ],
     tweaker: [{ scope: { repos: ['work:acme/web-*'] }, actions: ['settings:write'] }],
-    reader: [{ scope: { all: true }, actions: ['repos:read', 'knowledge:read'] }],
+    reader: [{ scope: { all: true }, actions: ['repos:read'] }],
   },
 })
 const as = (role: string) => ({ 'x-forwarded-user': role, 'x-forwarded-groups': role })
@@ -70,26 +66,6 @@ const ids = (items: InboxItem[]) => items.map((item) => item.id).toSorted()
 
 const open = (items: InboxItem[]) => items.filter((item) => !item.snoozed).length
 
-const learning = (id: string, scope: Scope, overrides: Partial<Learning> = {}): Learning => ({
-  id,
-  text: `Name widgets after their shape (${id}).`,
-  key: `name widgets ${id}`,
-  reason: 'Seen in three reviews.',
-  scope,
-  origin: 'agent',
-  status: 'pending',
-  sources: [{ author: 'header:lead', at: '2026-10-31T10:00:00.000Z' }],
-  createdAt: '2026-10-31T10:00:00.000Z',
-  updatedAt: '2026-10-31T10:00:00.000Z',
-  activeAt: '2026-11-08T10:00:00.000Z',
-  lastReinforcedAt: '2026-10-31T10:00:00.000Z',
-  uses: 0,
-  actedOn: 0,
-  votesUp: 0,
-  votesDown: 0,
-  ...overrides,
-})
-
 const row = (path: string): ReleaseBoardRow => ({
   repo: { forge: 'work', path },
   stage: 'awaiting-version',
@@ -109,12 +85,6 @@ const row = (path: string): ReleaseBoardRow => ({
 })
 
 async function seed() {
-  for (const [id, scope] of [
-    ['l-web', { repos: ['work:acme/web-shop'] }],
-    ['l-pay', { repos: ['work:acme/pay-api'] }],
-    ['l-all', { all: true }],
-  ] satisfies [string, Scope][])
-    await store.learnings.put(learning(id, scope))
   await store.kv!.set('release:board:index', {
     repos: [
       { forge: 'work', path: 'acme/web-shop' },
@@ -181,23 +151,10 @@ beforeEach(async () => {
   })
 })
 
+const soon = (feed: InboxFeed) => feed.items.find((item) => item.id === 'allowlist:a-web:GHSA-soon')
+
 describe('GET /api/inbox', () => {
   test('a narrow grant sees only the kinds it may decide, only where it may decide them', async () => {
-    const writer = await feedOf('writer')
-    expect(ids(writer.items)).toEqual(['learning:l-web'])
-    expect(writer.items.find((item) => item.kind === 'learning')).toMatchObject({
-      learningId: 'l-web',
-      origin: 'agent',
-      activeAt: '2026-11-08T10:00:00.000Z',
-      dueAt: '2026-11-08T10:00:00.000Z',
-      scope: 'acme/web-shop',
-      detail: 'Seen in three reviews.',
-      proposedBy: 'header:lead',
-      href: '/knowledge/learnings?learning=l-web',
-      repos: [{ repo: 'work:acme/web-shop' }],
-      snoozed: false,
-    })
-
     const releaser = await feedOf('releaser')
     expect(releaser.items).toEqual([])
     const watcher = await feedOf('watcher')
@@ -226,86 +183,55 @@ describe('GET /api/inbox', () => {
     expect(forgeCalls).toBe(0)
   })
 
-  test('a write grant without the matching read sees no learnings or allowlist entries', async () => {
-    for (const role of ['scribbler', 'tweaker']) {
-      const feed = await feedOf(role)
-      expect(feed.items).toEqual([])
-    }
+  test('a write grant without the matching read sees no allowlist entries', async () => {
+    expect((await feedOf('tweaker')).items).toEqual([])
   })
 
   test('every item the caller may decide, oldest first', async () => {
     const feed = await feedOf('admin')
-    expect(new Set(feed.items.map((item) => item.kind))).toEqual(new Set(['learning', 'allowlist']))
-    expect(feed.items).toHaveLength(7)
+    expect(new Set(feed.items.map((item) => item.kind))).toEqual(new Set(['allowlist']))
+    expect(feed.items).toHaveLength(4)
     const times = feed.items.map((item) => item.createdAt)
     expect(times).toEqual(times.toSorted())
-    expect(Object.keys(feed.people)).toEqual(['header:lead'])
-    expect(feed.people['header:lead']?.name).toBe('Mira K.')
-  })
-
-  test('a learning names exact repositories by path and patterns as written', async () => {
-    await store.learnings.put(learning('l-docs', { repos: ['work:docs/*'] }))
-    await store.learnings.put(learning('l-both', { repos: ['work:docs/guide', 'work:acme/pay-*'] }))
-    const items = (await feedOf('admin')).items
-    expect(items.find((item) => item.id === 'learning:l-docs')).toMatchObject({
-      scope: 'work:docs/*',
-      repos: [],
-    })
-    expect(items.find((item) => item.id === 'learning:l-both')).toMatchObject({
-      scope: 'docs/guide, work:acme/pay-*',
-      repos: [{ repo: 'work:docs/guide' }],
-    })
-  })
-
-  test('active learnings leave the Inbox', async () => {
-    await store.learnings.put(
-      learning('l-web', { repos: ['work:acme/web-shop'] }, { status: 'active' }),
-    )
-    await store.learnings.put(
-      learning('l-pay', { repos: ['work:acme/pay-api'] }, { activeAt: '2026-11-02T00:00:00.000Z' }),
-    )
-    const feed = await feedOf('admin')
-    expect(ids(feed.items)).not.toContain('learning:l-web')
-    expect(ids(feed.items)).not.toContain('learning:l-pay')
-    expect(ids(feed.items)).toContain('learning:l-all')
   })
 
   test('the 30 second cache keeps raw sources only: callers never see each other’s items', async () => {
-    const first = await feedOf('writer')
-    const second = await feedOf('configurer')
-    const again = await feedOf('writer')
-    expect(ids(first.items)).toEqual(['learning:l-web'])
-    expect(ids(second.items)).toEqual([
+    const first = await feedOf('configurer')
+    const second = await feedOf('watcher')
+    const again = await feedOf('configurer')
+    expect(ids(first.items)).toEqual([
       'allowlist:a-web:GHSA-past:some-lib',
       'allowlist:a-web:GHSA-soon',
     ])
+    expect(second.items).toEqual([])
     expect(again).toEqual(first)
 
-    await store.learnings.put(learning('l-new', { repos: ['work:acme/web-*'] }))
+    await store.settings.put({
+      id: 'a-new',
+      key: 'audit.allowlist',
+      scope: { repos: ['work:acme/web-*'] },
+      value: [{ id: 'GHSA-new', reason: 'Fresh.', expires: '2026-11-05' }],
+      secret: false,
+      updatedAt: '2026-11-03T12:00:00.000Z',
+    })
     clock += 20_000
-    expect(ids((await feedOf('writer')).items)).not.toContain('learning:l-new')
+    expect(ids((await feedOf('configurer')).items)).not.toContain('allowlist:a-new:GHSA-new')
     clock += 11_000
-    expect(ids((await feedOf('writer')).items)).toContain('learning:l-new')
-  })
-
-  test('a decision made through the API is seen at once', async () => {
-    await feedOf('admin')
-    expect((await call('POST', '/learnings/l-web/reject', as('admin'))).status).toBe(200)
-    expect(ids((await feedOf('admin')).items)).not.toContain('learning:l-web')
+    expect(ids((await feedOf('configurer')).items)).toContain('allowlist:a-new:GHSA-new')
   })
 
   test('snoozed items stay in the list, marked', async () => {
     expect(
       (
-        await call('POST', '/me/snoozes', as('writer'), {
-          id: 'learning:l-web',
+        await call('POST', '/me/snoozes', as('configurer'), {
+          id: 'allowlist:a-web:GHSA-soon',
           until: '2026-11-04T12:00:00.000Z',
         })
       ).status,
     ).toBe(200)
-    expect((await feedOf('writer')).items[0]).toMatchObject({ id: 'learning:l-web', snoozed: true })
+    expect(soon(await feedOf('configurer'))).toMatchObject({ snoozed: true })
     clock = Date.parse('2026-11-04T12:00:01.000Z')
-    expect((await feedOf('writer')).items[0]?.snoozed).toBe(false)
+    expect(soon(await feedOf('configurer'))?.snoozed).toBe(false)
   })
 })
 
@@ -313,28 +239,28 @@ describe('GET /api/inbox/count', () => {
   test('counts items without snoozed ones from stored data, with an ETag', async () => {
     const response = await call('GET', '/inbox/count', as('lead'))
     expect(response.status).toBe(200)
-    expect((await response.json()) as InboxCount).toEqual({ total: 6 })
+    expect((await response.json()) as InboxCount).toEqual({ total: 4 })
     const etag = response.headers.get('etag')
-    expect(etag).toBe('"inbox-6"')
+    expect(etag).toBe('"inbox-4"')
 
     const unchanged = await call('GET', '/inbox/count', { ...as('lead'), 'if-none-match': etag! })
     expect(unchanged.status).toBe(304)
     expect(unchanged.headers.get('etag')).toBe(etag)
 
     await call('POST', '/me/snoozes', as('lead'), {
-      id: 'learning:l-pay',
+      id: 'allowlist:a-pay:GHSA-soon',
       until: '2026-11-10T00:00:00.000Z',
     })
     const after = await call('GET', '/inbox/count', { ...as('lead'), 'if-none-match': etag! })
     expect(after.status).toBe(200)
-    expect((await after.json()) as InboxCount).toEqual({ total: 5 })
+    expect((await after.json()) as InboxCount).toEqual({ total: 3 })
     expect(forgeCalls).toBe(0)
   })
 
   test('total equals the rows of the feed that are not snoozed, for the same caller', async () => {
-    for (const id of ['learning:l-web', 'learning:l-pay'])
+    for (const id of ['allowlist:a-web:GHSA-soon', 'allowlist:a-pay:GHSA-soon'])
       await call('POST', '/me/snoozes', as('lead'), { id, until: '2026-11-10T00:00:00.000Z' })
-    for (const role of ['lead', 'admin', 'writer', 'configurer', 'watcher']) {
+    for (const role of ['lead', 'admin', 'configurer', 'watcher']) {
       const feed = await feedOf(role)
       const count = (await (await call('GET', '/inbox/count', as(role))).json()) as InboxCount
       expect(count).toEqual({ total: open(feed.items) })

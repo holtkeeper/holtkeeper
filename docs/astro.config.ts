@@ -137,7 +137,6 @@ export default defineConfig({
               group('Supply chain', 'guide/supply-chain', true),
               group('Quality', 'guide/quality', true),
               group('Releases', 'guide/releases', true),
-              group('Knowledge', 'guide/knowledge', true),
               group('Ops', 'guide/ops', true),
               group('Settings', 'guide/settings', true),
               group('Account', 'guide/account', true),

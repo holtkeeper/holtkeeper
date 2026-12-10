@@ -10,14 +10,13 @@ export {
 } from './jobs.ts'
 export { byActivityRow, checkActivityRows } from './activity.ts'
 export { searchWords } from './search.ts'
-export { RuleVersionConflictError, ruleContent } from './rules.ts'
 export {
-  byLearningUpdate,
-  matchesLearningFilter,
-  reactionKey,
-  reactionsOf,
-  sumReactions,
-} from './learnings.ts'
+  ReviewFileVersionConflictError,
+  byProposalUpdate,
+  matchesProposalFilter,
+  sameLinkSource,
+} from './review-rules.ts'
+export { reactionKey, reactionsOf, sumReactions } from './review-signals.ts'
 export {
   aggregateAiUsage,
   aggregateFilter,

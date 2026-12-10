@@ -21,10 +21,11 @@ const domainOf: Record<string, DatabaseDomain> = {
   audit_state: 'audit',
   audit_chain: 'audit',
   ai_usage: 'ai',
-  rules: 'knowledge',
-  rule_history: 'knowledge',
-  learnings: 'knowledge',
-  learning_claims: 'knowledge',
+  review_files: 'knowledge',
+  review_file_history: 'knowledge',
+  review_links: 'knowledge',
+  review_proposals: 'knowledge',
+  review_claims: 'knowledge',
   review_reactions: 'knowledge',
   chat_threads: 'chat',
   chat_messages: 'chat',
@@ -44,12 +45,10 @@ const domainOf: Record<string, DatabaseDomain> = {
 }
 
 /**
- * The domain of a table of the SQLite or Postgres store. Search side tables (`rules_fts`,
- * `learnings_fts_data`, `library_chunks_fts_data`, …) belong to the table they index; unknown
- * tables are `other`.
+ * The domain of a table of the SQLite or Postgres store. Search side tables
+ * (`library_chunks_fts_data`, …) belong to the table they index; unknown tables are `other`.
  */
 export function tableDomain(table: string): DatabaseDomain {
   if (table.startsWith('librar')) return 'libraries'
-  if (table.startsWith('rules_fts') || table.startsWith('learnings_fts')) return 'knowledge'
   return domainOf[table] ?? 'other'
 }

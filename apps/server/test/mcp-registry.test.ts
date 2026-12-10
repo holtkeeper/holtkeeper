@@ -2,8 +2,6 @@ import { describe, expect, test } from 'bun:test'
 
 import { type RegistryToolset, ToolError, defineTool } from '@holtkeeper/agent-tools'
 import { parseConfig } from '@holtkeeper/core'
-import type { RepoRef } from '@holtkeeper/forge'
-import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -14,53 +12,15 @@ import { registryServer } from '../src/api-surface/mcp.ts'
 import { repoArgResolver } from '../src/api-surface/repo-arg.ts'
 import type { McpCall } from '../src/api-surface/usage.ts'
 import { createUsageIndex } from '../src/api-surface/usages.ts'
-import { createRulesResolver, readForgeRuleFiles } from '../src/rules.ts'
-import { knowledgeToolset } from '../src/tools/knowledge.ts'
 import { type QaToolsAccess, qaToolset } from '../src/tools/qa.ts'
-import {
-  agentRulesAccess,
-  mcpToolsets,
-  repoRulesAccess,
-  taskToolsets,
-} from '../src/tools/registry.ts'
-import { type RulesAccess, type RulesToolsetOptions, rulesToolset } from '../src/tools/rules.ts'
+import { mcpToolsets, taskToolsets } from '../src/tools/registry.ts'
 
 const now = () => new Date('2026-11-01T10:00:00.000Z')
 const principal = { id: 'header:sam', name: 'Sam', provider: 'header', grants: [] }
 
-const kiteFiles: Record<string, string> = {
-  'AGENTS.md': 'Kites are drawn with the shared canvas.',
-  'src/tails/AGENTS.md': 'Tails are always optional.',
-  '.cursor/rules/colors.mdc':
-    '---\ndescription: How kite colors are named\n---\nColors come from the palette module.',
-}
-
 const forgeConfig = parseConfig({
-  forges: {
-    work: {
-      kind: 'fake',
-      url: 'https://forge.test',
-      create: () =>
-        ({
-          listFiles: async (repo: string) =>
-            repo === 'toys/kite'
-              ? Object.keys(kiteFiles).map((path) => ({ path, type: 'file' }))
-              : [],
-          readFile: async (repo: string, path: string) =>
-            repo === 'toys/kite' ? kiteFiles[path] : undefined,
-        }) as never,
-    },
-  },
-  fleet: { work: { include: ['toys/*', 'barns/*'], exclude: [] } },
-})
-
-const knowledgeOf = (store: Store) => ({
-  store,
-  config: forgeConfig,
-  canReadScope: () => true,
-  repoOf: () => undefined,
-  actor: 'header:sam',
-  now,
+  forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
+  fleet: { work: { include: ['toys/*'], exclude: [] } },
 })
 
 const widgets = {
@@ -101,8 +61,6 @@ async function connect(calls: McpCall[], toolsets: readonly RegistryToolset[] = 
   await client.connect(clientSide)
   return client
 }
-
-const none = async () => undefined
 
 const textOf = (result: Awaited<ReturnType<Client['callTool']>>) =>
   (result.content as { text: string }[])[0]?.text ?? ''
@@ -193,73 +151,26 @@ describe('mcpToolsets', () => {
     catalog: createApiCatalog({ analyses: store.analyses }),
     usages: createUsageIndex({ analyses: store.analyses }),
     store,
-    knowledge: knowledgeOf(store),
     canRead: () => true,
     canReadAnalyses: () => true,
     canReadAudits: () => true,
   }
 
-  test('serves packages and knowledge, and rules only with a rules part', () => {
-    expect(mcpToolsets(base).map((toolset) => toolset.name)).toEqual(['packages', 'knowledge'])
-    const withRules = mcpToolsets({ ...base, commits: { conventions: async () => undefined } })
-    expect(withRules.map((toolset) => toolset.name)).toEqual(['packages', 'knowledge', 'rules'])
-    expect(withRules.flatMap((toolset) => toolset.tools.map((tool) => tool.name))).toEqual([
+  test('serves packages, and commits only with a commits part', () => {
+    expect(mcpToolsets(base).map((toolset) => toolset.name)).toEqual(['packages'])
+    const withCommits = mcpToolsets({ ...base, commits: { conventions: async () => undefined } })
+    expect(withCommits.map((toolset) => toolset.name)).toEqual(['packages', 'commits'])
+    expect(withCommits.flatMap((toolset) => toolset.tools.map((tool) => tool.name))).toEqual([
       'find_packages',
       'package_api',
       'package_changes',
       'package_usage',
       'evaluate_dependency',
-      'search_knowledge',
-      'propose_learning',
-      'repo_rules',
       'check_commit_message',
     ])
-  })
-
-  test('rules fold conventions into repo_rules topics and leave reading a rule to search_knowledge', () => {
-    const toolsets = mcpToolsets({
-      ...base,
-      rules: { resolve: none, rule: none, learning: none, repoFile: none },
-      commits: { conventions: async () => undefined },
-    })
-    const rules = toolsets.find((toolset) => toolset.name === 'rules')
-    expect(rules?.tools.map((tool) => [tool.name, tool.readOnly ?? true])).toEqual([
-      ['repo_rules', true],
-      ['check_commit_message', true],
-    ])
-    expect(rules?.instructions).toStartWith('Call repo_rules')
-    expect(rules?.instructions).toContain('`topics`')
-    expect(rules?.instructions).not.toContain('get_rule')
-    const repoRules = rules?.tools.find((tool) => tool.name === 'repo_rules')
-    expect(repoRules?.description).toContain('search_knowledge (pass `id`)')
     expect(
-      repoRules?.input.safeParse({ repo: 'work:toys/kite', topics: ['commits'] }).success,
-    ).toBe(true)
-    expect(
-      repoRules?.input.safeParse({ repo: 'work:toys/kite', topics: ['releases'] }).success,
-    ).toBe(false)
-    const search = toolsets
-      .find((toolset) => toolset.name === 'knowledge')
-      ?.tools.find((tool) => tool.name === 'search_knowledge')
-    expect(Object.keys(search?.input.shape ?? {})).toEqual(['query', 'id', 'repo', 'limit'])
-  })
-
-  test('a token without knowledge keeps get_rule, so on-demand rules stay readable', () => {
-    const context = {
-      ...base,
-      rules: { resolve: none, rule: none, learning: none, repoFile: none },
-    }
-    const rulesOf = (toolsets: ('packages' | 'rules' | 'knowledge')[]) =>
-      mcpToolsets({ ...context, toolsets }).find((toolset) => toolset.name === 'rules')
-    const alone = rulesOf(['packages', 'rules'])
-    expect(alone?.tools.map((tool) => tool.name)).toEqual(['repo_rules', 'get_rule'])
-    expect(alone?.instructions).toContain('get_rule')
-    const description = alone?.tools.find((tool) => tool.name === 'repo_rules')?.description
-    expect(description).toContain('on demand with get_rule')
-    expect(description).not.toContain('search_knowledge')
-    const served = rulesOf(['packages', 'rules', 'knowledge'])
-    expect(served?.tools.map((tool) => tool.name)).toEqual(['repo_rules'])
-    expect(served?.tools[0]?.description).toContain('search_knowledge (pass `id`)')
+      mcpToolsets({ ...base, commits: { conventions: async () => undefined }, toolsets: [] }),
+    ).toEqual([])
   })
 
   test('a repository repoExists does not know is refused before the tool runs; secret reports never are', async () => {
@@ -350,18 +261,10 @@ describe('mcpToolsets', () => {
     expect(seen).toHaveLength(3)
   })
 
-  test('without a rules reader search_knowledge takes no id', () => {
-    const search = mcpToolsets(base)
-      .find((toolset) => toolset.name === 'knowledge')
-      ?.tools.find((tool) => tool.name === 'search_knowledge')
-    expect(Object.keys(search?.input.shape ?? {})).toEqual(['query', 'repo', 'limit'])
-  })
-
   test('ask is offered only with an ask access and to tokens that kept it on', () => {
     const ask = { ask: async () => 'answer' }
     expect(mcpToolsets({ ...base, ask }).map((toolset) => toolset.name)).toEqual([
       'packages',
-      'knowledge',
       'ask',
     ])
     expect(
@@ -369,14 +272,12 @@ describe('mcpToolsets', () => {
     ).toEqual(['packages'])
   })
 
-  test('offers no write tools besides learning proposals, read-only release tools, and no fleet or ops state', () => {
+  test('offers no write tools besides review requests, read-only release tools, and no fleet or ops state', () => {
     const toolsets = mcpToolsets({
       ...base,
-      rules: { resolve: none, rule: none, learning: none, repoFile: none },
       releases: {
         repoOf: () => undefined,
         settings: async () => ({}),
-        rules: async () => '',
         status: async () => ({}),
         changes: async () => ({}),
         steps: { preview: async () => ({}), run: async () => ({}) },
@@ -386,16 +287,9 @@ describe('mcpToolsets', () => {
       ops: {},
       tasks: {},
     } as never)
-    expect(toolsets.map((toolset) => toolset.name)).toEqual([
-      'packages',
-      'knowledge',
-      'rules',
-      'reviews',
-      'releases',
-    ])
+    expect(toolsets.map((toolset) => toolset.name)).toEqual(['packages', 'reviews', 'releases'])
     const tools = toolsets.flatMap((toolset) => toolset.tools)
     expect(tools.filter((tool) => tool.readOnly === false).map((tool) => tool.name)).toEqual([
-      'propose_learning',
       'code_review',
     ])
     expect(
@@ -404,34 +298,31 @@ describe('mcpToolsets', () => {
     const names = tools.map((tool) => tool.name)
     expect(names).not.toContain('repo_stack')
     expect(names).toContain('code_review')
-    expect(
-      toolsets
-        .find((toolset) => toolset.name === 'rules')
-        ?.tools.find((tool) => tool.name === 'repo_rules')
-        ?.input.safeParse({ repo: 'work:toys/kite', topics: ['releases'] }).success,
-    ).toBe(true)
-    for (const name of ['get_rule', 'stack_usage', 'release_step', 'start_task', 'jobs'])
+    for (const name of [
+      'repo_rules',
+      'search_knowledge',
+      'propose_learning',
+      'get_rule',
+      'stack_usage',
+      'release_step',
+      'start_task',
+      'jobs',
+    ])
       expect(names).not.toContain(name)
   })
 
   test('internal tasks mount packages everywhere but one-shots, a checkout-free set for chat and ask', () => {
-    expect(taskToolsets('review')).toEqual(['code', 'knowledge', 'packages', 'git', 'stack'])
+    expect(taskToolsets('review')).toEqual(['code', 'packages', 'git', 'stack'])
     expect(taskToolsets('rule-miner')).toEqual([])
     expect(taskToolsets('release-notes')).toEqual([])
     expect(taskToolsets('upgrade-plan')).toEqual([])
-    expect(taskToolsets('upgrade-check')).toEqual(['code', 'knowledge', 'packages', 'git'])
+    expect(taskToolsets('upgrade-check')).toEqual(['code', 'packages', 'git'])
     expect(taskToolsets('library-digest')).toEqual([])
-    expect(taskToolsets('chat')).toEqual([
-      'knowledge',
-      'packages',
-      'stack',
-      'rules',
-      'releases',
-      'ops',
-    ])
-    expect(taskToolsets('ask')).toEqual(['knowledge', 'packages', 'stack', 'rules'])
+    expect(taskToolsets('chat')).toEqual(['packages', 'stack', 'releases', 'ops'])
+    expect(taskToolsets('ask')).toEqual(['packages', 'stack'])
+    expect(taskToolsets('review-rules-draft')).toEqual([])
     expect(taskToolsets('chat-summary')).toEqual([])
-    expect(taskToolsets('triage')).toEqual(['code', 'docs', 'knowledge', 'packages'])
+    expect(taskToolsets('triage')).toEqual(['code', 'docs', 'packages'])
     expect(taskToolsets('agent')).not.toContain('stack')
   })
 })
@@ -531,17 +422,12 @@ describe('qa toolset', () => {
       catalog: createApiCatalog({ analyses: memoryStore().analyses }),
       usages: createUsageIndex({ analyses: memoryStore().analyses }),
       store: memoryStore(),
-      knowledge: knowledgeOf(memoryStore()),
       canRead: () => true,
       canReadAnalyses: () => true,
       canReadAudits: () => true,
       qa: qaAccess,
     }
-    expect(mcpToolsets(base).map((toolset) => toolset.name)).toEqual([
-      'packages',
-      'knowledge',
-      'qa',
-    ])
+    expect(mcpToolsets(base).map((toolset) => toolset.name)).toEqual(['packages', 'qa'])
     expect(mcpToolsets({ ...base, toolsets: ['qa'] }).map((toolset) => toolset.name)).toEqual([
       'qa',
     ])
@@ -572,333 +458,5 @@ describe('qa toolset', () => {
     expect(Promise.resolve(run('qa_task', { key: 'ABC-9' }))).rejects.toThrow(
       'No change names ABC-9.',
     )
-  })
-})
-
-const target = (value: string): RepoRef | undefined =>
-  value.startsWith('work:toys/') ? { forge: 'work', path: value.slice('work:'.length) } : undefined
-
-async function setup(options: RulesToolsetOptions = {}) {
-  const store = memoryStore()
-  await store.rules.put({
-    id: 'r-fetch',
-    title: 'Data fetching',
-    body: 'Widgets never fetch data themselves.',
-    scope: { repos: ['work:toys/*'] },
-    author: 'sam',
-    createdAt: '2026-10-31T08:00:00.000Z',
-    updatedAt: '2026-10-31T08:00:00.000Z',
-  })
-  const resolve = createRulesResolver({ store, config: forgeConfig, now })
-  const repoFiles = (repo: RepoRef) =>
-    readForgeRuleFiles({
-      forge: forgeConfig.forges.work!.create(),
-      forgeId: repo.forge,
-      repo: repo.path,
-    })
-  const access: RulesAccess = {
-    rules: repoRulesAccess({
-      store,
-      resolve,
-      repoFiles,
-      readable: target,
-      canReadScope: (scope) => !scope.repos?.includes('work:sheds/*'),
-    }),
-  }
-  const rules = rulesToolset(access, options)
-  if (!rules) throw new Error('no rules toolset')
-  const knowledge = knowledgeToolset(
-    {
-      ...knowledgeOf(store),
-      repoOf: target,
-      canReadScope: (scope) => !scope.repos?.includes('work:sheds/*'),
-    },
-    options.reader === false ? access.rules : undefined,
-  )
-  const calls: McpCall[] = []
-  return {
-    store,
-    client: await connect(calls, [rules, knowledge]),
-    calls,
-    resolve,
-    repoFiles,
-    access,
-  }
-}
-
-describe('rules toolset', () => {
-  test('repo_rules resolves panel rules, nested rules files and requested rules of readable repositories only', async () => {
-    const { client } = await setup()
-    expect(client.getInstructions()).toContain('Call repo_rules')
-    const all = textOf(
-      await client.callTool({ name: 'repo_rules', arguments: { repo: 'work:toys/kite' } }),
-    )
-    expect(all).toStartWith('# Rules for `work:toys/kite`')
-    expect(all).toContain('### Data fetching [rule:r-fetch]\nWidgets never fetch data themselves.')
-    expect(all).toContain('Kites are drawn with the shared canvas.')
-    expect(all).toContain('Tails are always optional.')
-    expect(all).toContain('- `.cursor/rules/colors.mdc`: How kite colors are named')
-    expect(all).toContain('Blocks, strongest first:')
-    const scoped = textOf(
-      await client.callTool({
-        name: 'repo_rules',
-        arguments: { repo: 'work:toys/kite', files: ['src/kite.ts'] },
-      }),
-    )
-    expect(scoped).not.toContain('Tails are always optional.')
-    const denied = await client.callTool({
-      name: 'repo_rules',
-      arguments: { repo: 'work:other/app' },
-    })
-    expect(denied.isError).toBe(true)
-    expect(textOf(denied)).toContain('No readable repository work:other/app')
-  })
-
-  test('get_rule reads a rule, a learning and a requested rules file', async () => {
-    const { store, client } = await setup()
-    expect(
-      textOf(await client.callTool({ name: 'get_rule', arguments: { id: '[rule:r-fetch]' } })),
-    ).toContain('# [rule:r-fetch] Data fetching')
-    expect(
-      textOf(
-        await client.callTool({
-          name: 'get_rule',
-          arguments: { id: '.cursor/rules/colors.mdc', repo: 'work:toys/kite' },
-        }),
-      ),
-    ).toContain('Colors come from the palette module.')
-    await client.callTool({
-      name: 'propose_learning',
-      arguments: { repo: 'work:toys/kite', text: 'Keep spool sizes in SpoolSize.' },
-    })
-    const [learning] = await store.learnings.list()
-    expect(
-      textOf(
-        await client.callTool({ name: 'get_rule', arguments: { id: `learn:${learning?.id}` } }),
-      ),
-    ).toContain('Keep spool sizes in SpoolSize.')
-    expect((await client.callTool({ name: 'get_rule', arguments: { id: 'nope' } })).isError).toBe(
-      true,
-    )
-  })
-
-  test('propose_learning stores a pending learning once and merges repeats', async () => {
-    const { store, client } = await setup()
-    const args = {
-      repo: 'work:toys/kite',
-      text: 'Put handles on list rows, not on their wrappers.',
-      reason: 'Row selectors broke twice.',
-    }
-    expect(textOf(await client.callTool({ name: 'propose_learning', arguments: args }))).toMatch(
-      /^Proposed \[learn:[\w-]+\] for `work:toys\/kite`\. Agents use it from 2026-11-04/,
-    )
-    expect(
-      textOf(await client.callTool({ name: 'propose_learning', arguments: args })),
-    ).toStartWith('Not added: [learn:')
-    expect(await store.learnings.list()).toMatchObject([
-      {
-        status: 'pending',
-        origin: 'agent',
-        scope: { repos: ['work:toys/kite'] },
-        reason: 'Row selectors broke twice.',
-      },
-    ])
-    expect(await store.rules.list()).toHaveLength(1)
-    const denied = await client.callTool({
-      name: 'propose_learning',
-      arguments: { ...args, repo: 'work:sheds/vault' },
-    })
-    expect(denied.isError).toBe(true)
-  })
-
-  test('search_knowledge finds readable rules and active learnings only', async () => {
-    const { store, client } = await setup()
-    await store.rules.put({
-      id: 'r-sheds',
-      title: 'Shed widgets',
-      body: 'Shed widgets are hidden.',
-      scope: { repos: ['work:sheds/*'] },
-      author: 'sam',
-      createdAt: '2026-10-31T08:00:00.000Z',
-      updatedAt: '2026-10-31T08:00:00.000Z',
-    })
-    const found = textOf(
-      await client.callTool({
-        name: 'search_knowledge',
-        arguments: { query: 'widgets', repo: 'work:toys/kite' },
-      }),
-    )
-    expect(found).toContain('[rule:r-fetch] Data fetching')
-    expect(found).not.toContain('r-sheds')
-  })
-
-  test('search_knowledge keeps only hits that mention a word of the question, stems included', async () => {
-    const { store } = await setup()
-    await store.rules.put({
-      id: 'r-store',
-      title: 'Widget store',
-      body: 'Keep one store per widget.',
-      scope: { repos: ['work:toys/*'] },
-      author: 'sam',
-      createdAt: '2026-10-31T08:00:00.000Z',
-      updatedAt: '2026-10-31T08:00:00.000Z',
-    })
-    const all = await store.rules.list()
-    const loose = {
-      ...store,
-      rules: { ...store.rules, search: async () => all.map((rule) => ({ rule, score: 1 })) },
-    }
-    const toolset = knowledgeToolset({ ...knowledgeOf(loose), repoOf: target })
-    const search = toolset.tools.find((tool) => tool.name === 'search_knowledge')!
-    const ctx = { dir: '.', signal: new AbortController().signal }
-    const kafka = await search.run({ query: 'Kafka consumer', repo: 'work:toys/kite' }, ctx)
-    expect(kafka).toContain('No rule or learned rule matches')
-    const stores = await search.run({ query: 'stores', repo: 'work:toys/kite' }, ctx)
-    expect(stores).toContain('[rule:r-store]')
-    expect(stores).not.toContain('[rule:r-fetch]')
-  })
-
-  test('repo_rules lists the rules of a repository', async () => {
-    const { client } = await setup()
-    const { tools } = await client.listTools()
-    expect(tools.map((tool) => tool.name)).toEqual([
-      'repo_rules',
-      'get_rule',
-      'search_knowledge',
-      'propose_learning',
-    ])
-    const plain = textOf(
-      await client.callTool({ name: 'repo_rules', arguments: { repo: 'work:toys/kite' } }),
-    )
-    expect(plain).toStartWith('# Rules for `work:toys/kite`')
-  })
-
-  test('without a reader search_knowledge reads a rule, a learning and a rules file by id', async () => {
-    const { store, client } = await setup({ reader: false })
-    const { tools } = await client.listTools()
-    expect(tools.map((tool) => tool.name)).not.toContain('get_rule')
-    expect(client.getInstructions()).not.toContain('get_rule')
-    expect(
-      textOf(await client.callTool({ name: 'repo_rules', arguments: { repo: 'work:toys/kite' } })),
-    ).toContain('Rules to read with search_knowledge (pass `id`) when they fit the work:')
-    expect(
-      textOf(
-        await client.callTool({ name: 'search_knowledge', arguments: { id: '[rule:r-fetch]' } }),
-      ),
-    ).toContain('# [rule:r-fetch] Data fetching')
-    expect(
-      textOf(
-        await client.callTool({
-          name: 'search_knowledge',
-          arguments: { id: '.cursor/rules/colors.mdc', repo: 'work:toys/kite' },
-        }),
-      ),
-    ).toContain('Colors come from the palette module.')
-    await client.callTool({
-      name: 'propose_learning',
-      arguments: { repo: 'work:toys/kite', text: 'Keep spool sizes in SpoolSize.' },
-    })
-    const [learning] = await store.learnings.list()
-    expect(
-      textOf(
-        await client.callTool({
-          name: 'search_knowledge',
-          arguments: { id: `learn:${learning?.id}` },
-        }),
-      ),
-    ).toContain('Keep spool sizes in SpoolSize.')
-    expect(
-      textOf(
-        await client.callTool({
-          name: 'search_knowledge',
-          arguments: { query: 'widgets', repo: 'work:toys/kite' },
-        }),
-      ),
-    ).toContain('[rule:r-fetch] Data fetching')
-    const empty = await client.callTool({ name: 'search_knowledge', arguments: {} })
-    expect(empty.isError).toBe(true)
-    expect(textOf(empty)).toBe('Pass `query` to search or `id` to read.')
-    expect(
-      (await client.callTool({ name: 'search_knowledge', arguments: { id: 'nope' } })).isError,
-    ).toBe(true)
-  })
-
-  test('an on-demand panel rule is listed as rule:<id> and read by its bare id with repo', async () => {
-    const { store, client } = await setup({ reader: false })
-    await store.rules.put({
-      id: 'r-colors',
-      title: 'Color names',
-      description: 'When naming or adding colors',
-      body: 'Name colors after what they mark, never after their hue.',
-      scope: { repos: ['work:toys/*'] },
-      author: 'sam',
-      createdAt: '2026-10-31T08:00:00.000Z',
-      updatedAt: '2026-10-31T08:00:00.000Z',
-    })
-    const rules = textOf(
-      await client.callTool({ name: 'repo_rules', arguments: { repo: 'work:toys/kite' } }),
-    )
-    expect(rules).toContain('- `rule:r-colors` Color names')
-    expect(rules).toContain('- `.cursor/rules/colors.mdc`: How kite colors are named')
-    for (const id of ['r-colors', 'rule:r-colors'])
-      expect(
-        textOf(
-          await client.callTool({
-            name: 'search_knowledge',
-            arguments: { id, repo: 'work:toys/kite' },
-          }),
-        ),
-      ).toContain('# [rule:r-colors] Color names')
-    expect(
-      textOf(
-        await client.callTool({
-          name: 'search_knowledge',
-          arguments: { id: '.cursor/rules/colors.mdc', repo: 'work:toys/kite' },
-        }),
-      ),
-    ).toContain('Colors come from the palette module.')
-    const missing = await client.callTool({
-      name: 'search_knowledge',
-      arguments: { id: 'r-none', repo: 'work:toys/kite' },
-    })
-    expect(missing.isError).toBe(true)
-  })
-
-  test('internal agents read other repositories through rules, never their own rules again', async () => {
-    const { store, resolve, repoFiles } = await setup()
-    await store.rules.put({
-      id: 'r-barns',
-      title: 'Doors',
-      body: 'Barn doors swing outward.',
-      scope: { repos: ['work:barns/*'] },
-      author: 'sam',
-      createdAt: '2026-10-31T08:00:00.000Z',
-      updatedAt: '2026-10-31T08:00:00.000Z',
-    })
-    const access = agentRulesAccess({
-      store,
-      repo: { forge: 'work', path: 'toys/kite' },
-      targetOf: (value) =>
-        value === 'work:sheds/vault'
-          ? { forge: 'work', path: 'sheds/vault' }
-          : value === 'work:barns/kite-shop'
-            ? { forge: 'work', path: 'barns/kite-shop' }
-            : target(value),
-      resolve,
-      repoFiles,
-    })
-    expect(await access.rules?.resolve('work:sheds/vault', { agent: 'task' })).toBeDefined()
-    expect(
-      (await access.rules?.resolve('work:barns/kite-shop', { agent: 'task' }))?.text,
-    ).toContain('Barn doors swing outward.')
-    const refused = await access.rules
-      ?.resolve('work:toys/kite', { agent: 'task' })
-      .catch((error: unknown) => error)
-    expect(refused).toBeInstanceOf(ToolError)
-    expect(refused instanceof Error && refused.message).toContain('already in your context')
-    expect((await access.rules?.resolve('work:toys/boat', { agent: 'task' }))?.text).toContain(
-      'Widgets never fetch data themselves.',
-    )
-    expect(await access.rules?.resolve('work:other/app', { agent: 'task' })).toBeUndefined()
   })
 })

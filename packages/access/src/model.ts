@@ -14,8 +14,6 @@ export const actions = [
   'settings:write',
   'credentials:read',
   'credentials:write',
-  'knowledge:read',
-  'knowledge:write',
   'ai:read',
   'ai:admin',
   'users:read',

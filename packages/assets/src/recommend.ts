@@ -25,7 +25,7 @@ export interface ImageRecommendation {
   estimatedSaving?: number
 }
 
-/** The fixed limits the recommendations use. */
+/** The default limits the recommendations use. */
 export const imageLimits = {
   warnBytes: 500_000,
   errorBytes: 1_000_000,
@@ -45,6 +45,35 @@ const webpRatios: Readonly<Record<string, number>> = {
   tiff: 0.1,
 }
 
+/** Limits and switches of the rules; fields left out take `imageLimits`, rules are on unless disabled. */
+export interface ImageCheckConfig {
+  oversized?: { enabled?: boolean; warnKb?: number; errorKb?: number }
+  dimensions?: { enabled?: boolean; maxPx?: number }
+  legacyFormat?: { enabled?: boolean; minSavingPct?: number; minBytes?: number }
+  couldBeSvg?: { enabled?: boolean }
+}
+
+interface Limits {
+  oversized: false | { warnBytes: number; errorBytes: number }
+  dimensions: false | number
+  legacy: false | { minBytes: number; minSavingPct: number }
+  couldBeSvg: boolean
+}
+
+const limitsOf = (config: ImageCheckConfig = {}): Limits => ({
+  oversized: config.oversized?.enabled !== false && {
+    warnBytes: (config.oversized?.warnKb ?? imageLimits.warnBytes / 1000) * 1000,
+    errorBytes: (config.oversized?.errorKb ?? imageLimits.errorBytes / 1000) * 1000,
+  },
+  dimensions:
+    config.dimensions?.enabled !== false && (config.dimensions?.maxPx ?? imageLimits.maxDimension),
+  legacy: config.legacyFormat?.enabled !== false && {
+    minBytes: config.legacyFormat?.minBytes ?? imageLimits.legacyMinBytes,
+    minSavingPct: config.legacyFormat?.minSavingPct ?? imageLimits.minSaving.pct,
+  },
+  couldBeSvg: config.couldBeSvg?.enabled !== false,
+})
+
 const rasterFormats = new Set([...Object.keys(webpRatios), 'webp', 'avif'])
 
 const formatOf = (image: ChangedImage) =>
@@ -53,32 +82,33 @@ const formatOf = (image: ChangedImage) =>
 const kb = (bytes: number) =>
   bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.round(bytes / 1000)} kB`
 
-const worthSaving = (bytes: number, saving: number) =>
-  saving >= imageLimits.minSaving.bytes && saving * 100 >= bytes * imageLimits.minSaving.pct
+const worthSaving = (bytes: number, saving: number, pct: number) =>
+  saving >= imageLimits.minSaving.bytes && saving * 100 >= bytes * pct
 
-function recommendOne(image: ChangedImage): ImageRecommendation[] {
+function recommendOne(image: ChangedImage, limits: Limits): ImageRecommendation[] {
   const format = formatOf(image)
   const out: ImageRecommendation[] = []
   const { path, bytes } = image
-  if (bytes > imageLimits.warnBytes)
+  const { oversized, dimensions, legacy } = limits
+  if (oversized && bytes > oversized.warnBytes)
     out.push({
       path,
       rule: 'oversized',
-      severity: bytes > imageLimits.errorBytes ? 'error' : 'warning',
-      message: `${kb(bytes)} is above ${kb(bytes > imageLimits.errorBytes ? imageLimits.errorBytes : imageLimits.warnBytes)}.`,
+      severity: bytes > oversized.errorBytes ? 'error' : 'warning',
+      message: `${kb(bytes)} is above ${kb(bytes > oversized.errorBytes ? oversized.errorBytes : oversized.warnBytes)}.`,
     })
   const largest = Math.max(image.width ?? 0, image.height ?? 0)
-  if (format !== 'svg' && largest > imageLimits.maxDimension)
+  if (dimensions && format !== 'svg' && largest > dimensions)
     out.push({
       path,
       rule: 'dimensions',
       severity: 'warning',
-      message: `${image.width ?? '?'} × ${image.height ?? '?'} px is larger than ${imageLimits.maxDimension} px; scale it down or ship sized variants.`,
+      message: `${image.width ?? '?'} × ${image.height ?? '?'} px is larger than ${dimensions} px; scale it down or ship sized variants.`,
     })
   const ratio = webpRatios[format]
-  if (ratio !== undefined && bytes >= imageLimits.legacyMinBytes) {
+  if (legacy && ratio !== undefined && bytes >= legacy.minBytes) {
     const saving = Math.round(bytes * (1 - ratio))
-    if (worthSaving(bytes, saving))
+    if (worthSaving(bytes, saving, legacy.minSavingPct))
       out.push({
         path,
         rule: 'legacy-format',
@@ -88,7 +118,7 @@ function recommendOne(image: ChangedImage): ImageRecommendation[] {
         estimatedSaving: saving,
       })
   }
-  if (image.vectorLike && rasterFormats.has(format))
+  if (limits.couldBeSvg && image.vectorLike && rasterFormats.has(format))
     out.push({
       path,
       rule: 'could-be-svg',
@@ -101,12 +131,15 @@ function recommendOne(image: ChangedImage): ImageRecommendation[] {
 
 /**
  * Static recommendations for changed images: above the size limits, larger than the dimension
- * limit, a legacy format a WebP would shrink (saving estimated from fixed ratios, at least 5% and
- * 1 kB), or flat artwork that could be SVG. Deterministic, reads no files and runs no encoder;
- * results keep the input order, then the order of the rules above.
+ * limit, a legacy format a WebP would shrink (saving estimated from fixed ratios, by default at
+ * least 5% and 1 kB), or flat artwork that could be SVG. `config` changes the limits and turns
+ * rules off. Deterministic, reads no files and runs no encoder; results keep the input order, then
+ * the order of the rules above.
  */
 export function recommendImageOptimizations(
   images: readonly ChangedImage[],
+  config?: ImageCheckConfig,
 ): ImageRecommendation[] {
-  return images.flatMap(recommendOne)
+  const limits = limitsOf(config)
+  return images.flatMap((image) => recommendOne(image, limits))
 }

@@ -1,149 +1,48 @@
 ---
 title: Inbox
-description: Every decision waiting for you in one list — pending learnings, allowlist renewals and budget warnings — with approve, reject and snooze.
+description: Every decision waiting for you in one list — allowlist renewals and budget warnings — with renew, acknowledge and snooze.
 panel: Home › Inbox
 route: /inbox
 sidebar:
   order: 2
 ---
 
-import {
-  Button,
-  Facts,
-  Kbd,
-  Meter,
-  Screen,
-  Scroll,
-  Segmented,
-  Sheet,
-  Stack,
-  Strip,
-  Tabs,
-  Tag,
-  Toolbar,
-  Ui,
-} from '@ui'
+import { Button, Facts, Kbd, Screen, Sheet, Tag, Ui } from '@ui'
 
-Every decision waiting for you in one list — pending learnings, allowlist renewals and budget warnings — with approve, reject and snooze. The Inbox is the second tab of Home and open to every role; it lists only what you may decide.
-
-<Screen title="Home › Inbox" caption="Everything you may decide, oldest first.">
-  <Toolbar title="Inbox">
-    <Tabs slot="start" items={['Open:5', 'Snoozed:1']} />
-    <Tag>Sort: oldest first</Tag>
-  </Toolbar>
-  <Strip
-    items={[
-      { value: 5, label: 'waiting' },
-      { value: 1, label: 'expired', tone: 'bad' },
-      { value: 2, label: 'expiring within 7 days', tone: 'warn' },
-      { value: '6d', label: 'oldest wait' },
-      { value: 1, label: 'snoozed' },
-    ]}
-  />
-  <Stack>
-    <Segmented items={['All:5', 'Learnings:3', 'Releases:1', 'Allowlist:1', 'Budget:0']} />
-
-**Waiting for you**
-
-  </Stack>
-  <Scroll>
-
-| Item                                                   | Kind                             | Scope               | Waiting | Decision                                                       |
-| ------------------------------------------------------ | -------------------------------- | ------------------- | ------- | -------------------------------------------------------------- |
-| **Prefer `Intl.NumberFormat` over manual formatting**  | <Tag>Learning</Tag>              | `acme/admin-ui`     | 2d      | <Button primary>Approve</Button> <Button ghost>Reject</Button> |
-| **`GHSA-xxxx-1234` in `some-lib`** · expires in 2 days | <Tag tone="warn">Allowlist</Tag> | `acme/widget-kit`   | 2d      | <Button primary>Renew</Button>                                 |
-| **Release `v8.3.0`** · 14 unreleased commits           | <Tag>Release</Tag>               | `acme/checkout-web` | 1d      | <Button primary>Accept</Button> <Button ghost>Reject</Button>  |
-
-  </Scroll>
-  <Stack>
-
-**Your teams can also decide**
-
-  </Stack>
-  <Scroll>
-
-| Item                                              | Kind                | Scope           | Waiting | Decision                                                       |
-| ------------------------------------------------- | ------------------- | --------------- | ------- | -------------------------------------------------------------- |
-| **Render widgets through `ShapeBase`** · learning | <Tag>Learning</Tag> | `acme/round/**` | 1d      | <Button primary>Approve</Button> <Button ghost>Reject</Button> |
-
-  </Scroll>
-</Screen>
+Every decision waiting for you in one list — allowlist renewals and budget warnings — with renew, acknowledge and snooze. The Inbox is the second tab of Home and open to every role; it lists only what you may decide.
 
 ## What lands here
 
 | Kind      | The decision                                                                                                                        |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Learnings | **Approve** a pending learning so agents use it now, or **Reject** it. Left alone, it activates by itself after the approval delay. |
 | Allowlist | **Renew** an allowlist entry by 30 days past its last day or today. It has no Reject.                                               |
 | Budget    | **Acknowledge** a weekly AI budget warning, shown to people who may change that budget. It snoozes the warning until the week ends. |
 
-Proposing, tagging and deploying a release are not Inbox decisions; they stay on the [Releases](/guide/releases/overview/) page.
+Proposing, tagging and deploying a release stay on the [Releases](/guide/releases/overview/) page. REVIEW.md suggestions wait on each repository's [Rules tab](/guide/repos/review-rules/#suggestions); Home's Needs attention links them.
 
 ## Find the right items
 
 - The kind segments narrow the list to one kind, each with its count.
 - **Sort** picks oldest first (the default), newest first or soonest to lapse.
-- The search in the header matches the title, scope, detail, repositories and who proposed it.
+- The search in the header matches the title, scope, detail and repositories.
 
 The view lives in the URL, so a link opens the same filter and, with an item selected, the same sheet.
 
 :::note
-The count on the rail's Home icon and on the Inbox tab is the number of open items, snoozed ones left out. It is the same number the rows add up to.
+The count on the rail's Home icon and on the Inbox tab is the number of open items, snoozed ones left out.
 :::
 
 ## Decide one item
 
 1. Click a row, or press <Kbd>J</Kbd> to open the first one. A side sheet opens.
-2. Read the details: the rule, the release or the entry that would change.
-3. Press <Kbd>A</Kbd> to approve or accept, <Kbd>R</Kbd> to reject, or <Kbd>S</Kbd> to snooze.
+2. Read the details of the entry or the budget.
+3. Renew or acknowledge, or press <Kbd>S</Kbd> to snooze.
 4. Move on with <Kbd>J</Kbd> and <Kbd>K</Kbd>.
-
-<Screen title="Home › Inbox › Prefer Intl.NumberFormat over manual formatting">
-  <Sheet
-    id="learn:4c81e0"
-    title="Prefer Intl.NumberFormat over manual formatting"
-    position="1 of 5"
-  >
-    <Tag slot="tags">Learning</Tag>
-    <Tag tone="warn" slot="tags">
-      Pending
-    </Tag>
-    <Tag mono slot="tags">
-      acme/admin-ui
-    </Tag>
-    <Button primary slot="actions">
-      Approve
-    </Button>
-    <Button slot="actions">Reject</Button>
-    <Button ghost slot="actions">
-      ⋯
-    </Button>
-    <Facts
-      items={[
-        ['Rule', 'Format numbers and currencies with Intl.NumberFormat, not string concatenation'],
-        ['Reason', 'Two review threads fixed hand-rolled thousands separators'],
-        ['Files', 'src/**/*.ts'],
-        ['Activates by itself', 'in 5 days'],
-      ]}
-    />
-  </Sheet>
-</Screen>
-
-What the sheet shows depends on the kind:
-
-| Kind      | In the sheet                                                                        |
-| --------- | ----------------------------------------------------------------------------------- |
-| Learning  | The rule, its reason, scope and files, its sources and when it activates by itself. |
-| Release   | The release card with the next version and what it contains.                        |
-| Allowlist | A renewal form with the new last day and its reason.                                |
-| Budget    | The week's spend against the budget.                                                |
-
-The <Ui>⋯</Ui> menu snoozes the item or opens it where it lives. The short id in the header copies on click.
 
 ### Renew an allowlist entry
 
 <Screen title="Home › Inbox › GHSA-xxxx-1234">
-  <Sheet id="allow:GHSA-xxxx-1234" title="some-lib · GHSA-xxxx-1234" position="2 of 5">
+  <Sheet id="allow:GHSA-xxxx-1234" title="some-lib · GHSA-xxxx-1234" position="1 of 2">
     <Tag tone="warn" slot="tags">
       Expires in 2 days
     </Tag>
@@ -163,21 +62,15 @@ The <Ui>⋯</Ui> menu snoozes the item or opens it where it lives. The short id 
 
 The new last day starts 30 days out. The server refuses a date further away than the allowlist policy allows, or a blank reason when the policy asks for one, and the notice says which rule it broke.
 
-## Decide several at once
-
-Select rows with their checkboxes, then use <Ui>Approve selected</Ui>, <Ui>Reject selected</Ui> or <Ui>Snooze 1 day</Ui>. Items are sent one after another; rows that fail stay selected with their error under the title.
-
 ## Snooze
 
 Snooze an item for a day or a week from the sheet, the <Ui>⋯</Ui> menu or with <Kbd>S</Kbd>. It moves to the **Snoozed** tab and comes back on its own. Snoozing is private and decides nothing.
 
 :::note
-Decisions are made by people only. No MCP tool approves or rejects a learning or renews an allowlist entry.
+Decisions are made by people only. No MCP tool renews an allowlist entry.
 :::
 
 ## Related
 
-- [Overview](/guide/home/overview/) — Needs attention links its Review and Renew items here.
-- [Learnings](/guide/knowledge/learnings/) — where learnings live after the Inbox.
-- [The Inbox](/start/concepts/inbox/) — why agents propose and people decide.
-- [Keyboard shortcuts](/reference/shortcuts/)
+- [Overview](/guide/home/overview/) — Needs attention links its Renew items here.
+- [The Inbox](/start/concepts/inbox/) — what waits for a person.

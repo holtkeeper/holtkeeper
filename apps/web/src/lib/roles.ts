@@ -23,10 +23,9 @@ const viewer: readonly Action[] = [
   'analyses:read',
   'audits:read',
   'releases:read',
-  'knowledge:read',
   'settings:read',
 ]
-const developer: readonly Action[] = [...viewer, 'analyses:run', 'audits:run', 'knowledge:write']
+const developer: readonly Action[] = [...viewer, 'analyses:run', 'audits:run']
 const maintainer: readonly Action[] = [...developer, 'releases:run', 'settings:write']
 
 /** What each preset allows; a preset applies to one scope, except Admin, which is org-wide. */
@@ -34,19 +33,20 @@ export const rolePresets: Readonly<Record<RolePresetId, RolePreset>> = {
   viewer: {
     label: 'Viewer',
     summary: 'Read only',
-    description: 'Reads health, libraries, releases, knowledge and settings in its scope.',
+    description: 'Reads health, libraries, releases and settings in its scope.',
     actions: viewer,
   },
   developer: {
     label: 'Developer',
-    summary: 'Run analyzers, write rules',
-    description: 'Viewer, plus runs analyzers and audits and writes rules.',
+    summary: 'Run analyzers',
+    description: 'Viewer, plus runs analyzers and audits.',
     actions: developer,
   },
   maintainer: {
     label: 'Maintainer',
     summary: 'Run release steps, edit settings in scope',
-    description: 'Developer, plus runs release steps and edits settings in its scope.',
+    description:
+      'Developer, plus runs release steps and edits settings and REVIEW.md in its scope.',
     actions: maintainer,
   },
   admin: {

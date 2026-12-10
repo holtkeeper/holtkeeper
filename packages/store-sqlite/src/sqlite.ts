@@ -29,10 +29,10 @@ import { sqliteAudit } from './audit.ts'
 import { sqliteChat } from './chat.ts'
 import { sqliteConfig, sqliteKv } from './config.ts'
 import { sqliteDatabase } from './database.ts'
-import { sqliteLearnings } from './learnings.ts'
 import { sqliteLibraries } from './libraries.ts'
 import { migrate } from './migrations.ts'
-import { sqliteRules } from './rules.ts'
+import { sqliteReviewRules } from './review-rules.ts'
+import { sqliteReviewSignals } from './review-signals.ts'
 import { sqliteSlackMessages } from './slack.ts'
 
 /** Options for `sqliteStore`. */
@@ -575,8 +575,8 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
       },
     },
     jobs: sqliteJobs(db),
-    rules: sqliteRules(db),
-    learnings: sqliteLearnings(db),
+    reviewRules: sqliteReviewRules(db),
+    reviewSignals: sqliteReviewSignals(db),
     aiUsage: sqliteAiUsage(db),
     chat: sqliteChat(db),
     config: sqliteConfig(db),

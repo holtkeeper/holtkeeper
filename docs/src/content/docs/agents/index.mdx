@@ -12,22 +12,21 @@ Holtkeeper gives coding agents (Claude Code, Cursor or any MCP client) what a de
 
 ## What an agent gets
 
-| Area                     | What the agent can answer                                                                                         |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| Your packages            | Every export of every internal package with its doc comment, per released version, and what changed between them. |
-| Usage across the fleet   | Who uses a package, which exports, props and members, the code of those uses and what an upgrade would break.     |
-| Third-party libraries    | Version-exact docs, changelogs, migration notes, known issues and source of the npm and Go libraries in use.      |
-| Dependencies             | What the organization knows about a dependency before adding it: users, advisories, licenses and package size.    |
-| Team rules and knowledge | The repository's rules and rules files, learnings, commit and release conventions.                                |
-| Reviews                  | Ask for Holtkeeper's review of a merge request and read it: what to fix and which threads are still open.         |
-| Whole questions          | Where `ask` is turned on: one question answered over all of the above, every statement with a checked source.     |
+| Area                   | What the agent can answer                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Your packages          | Every export of every internal package with its doc comment, per released version, and what changed between them. |
+| Usage across the fleet | Who uses a package, which exports, props and members, the code of those uses and what an upgrade would break.     |
+| Third-party libraries  | Version-exact docs, changelogs, migration notes, known issues and source of the npm and Go libraries in use.      |
+| Dependencies           | What the organization knows about a dependency before adding it: users, advisories, licenses and package size.    |
+| Conventions            | Commit and release conventions of each repository.                                                                |
+| Reviews                | Ask for Holtkeeper's review of a merge request and read it: what to fix and which threads are still open.         |
+| Whole questions        | Where `ask` is turned on: one question answered over all of the above, every statement with a checked source.     |
 
 ## How it fits together
 
 1. **A person creates a token** in **Account › Connect agents**. The token acts as that person, cut down to reading: it never sees more than its owner may.
-2. **The agent reads over MCP.** Before it edits a repository it calls `repo_rules`; before it adds a dependency, `evaluate_dependency`; before it commits, `repo_rules` with the `commits` topic. The server tells clients when to use which tool, so most agents pick the right one without prompting.
+2. **The agent reads over MCP.** Before it adds a dependency it calls `evaluate_dependency`; before it commits, `check_commit_message`. The server tells clients when to use which tool, so most agents pick the right one without prompting.
 3. **Code changes stay with the agent and its person.** Holtkeeper never changes code: your agent edits the repository in front of it, and can ask for Holtkeeper's review of its merge request with `code_review`. No MCP tool runs a release step.
-4. **Lessons come back as proposals.** Agents propose learnings; they wait in **Knowledge › Learnings** for the approval delay, and people may reject them before any agent relies on them.
 
 :::note
 Nothing an agent does over MCP is a decision on behalf of a person. No tool runs a release step, approves a learning, or renews an allowlist entry; those stay in the panel and in Chat.
@@ -45,8 +44,8 @@ Nothing an agent does over MCP is a decision on behalf of a person. No tool runs
   <Card title="What agents can ask" href="/agents/tools/" icon="book">
     A walkthrough of the tools with example questions and answers.
   </Card>
-  <Card title="Rules and knowledge" href="/agents/rules-and-knowledge/" icon="knowledge">
-    Rules, learnings and commit conventions.
+  <Card title="Commit conventions" href="/agents/commit-conventions/" icon="knowledge">
+    How commits and branches are named, and checking a message before a push.
   </Card>
   <Card title="The review agent" href="/agents/review-agent/" icon="quality">
     How Holtkeeper reviews merge requests, answers in its threads, and how your agent asks for a

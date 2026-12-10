@@ -1,0 +1,30 @@
+---
+title: Commit conventions
+description: How agents learn the way a repository names commits and branches, and check a message before they push.
+sidebar:
+  order: 5
+---
+
+Holtkeeper works out how each repository names commits, branches and merge request titles from two sources, strongest first:
+
+1. **Push rules** of the forge (GitLab Premium): the patterns GitLab enforces on commit messages and new branch names. Breaking one is an error. Reading them needs a Maintainer token; without it the conventions say the push rules could not be read.
+2. **History**: the last 100 commits of the default branch and the work branches: Conventional Commits types and scopes, ticket keys and where they go, title length, branch prefixes. Differing from history is only a warning.
+
+There is nothing to configure.
+
+## check_commit_message
+
+`check_commit_message` takes a `repo` and a `message`, a `branch` or both, and lists every rule they break. Without `message` and `branch` it returns the conventions themselves, with real examples from the repository. A text no known rule covers is reported as not checked rather than passing.
+
+Before an agent writes a commit message, branch name or merge request title, it should call it. The server tells MCP clients so in its instructions.
+
+The same conventions show on a repository's [Rules tab](/guide/repos/review-rules/#commit-conventions), with a box to try a message.
+
+## REVIEW.md is for reviews
+
+`REVIEW.md` and the other sources on the Rules tab are what the review bot follows. They are not served over MCP: coding agents read the repository's own `AGENTS.md` or `CLAUDE.md` from the checkout as usual.
+
+## Related
+
+- [Review rules](/guide/repos/review-rules/) — REVIEW.md, linked files and suggestions.
+- [Tools](/agents/tools/) — every MCP tool.

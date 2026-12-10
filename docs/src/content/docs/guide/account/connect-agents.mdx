@@ -78,7 +78,7 @@ Use one token per machine or agent, so you can revoke one without breaking the o
   </Sheet>
 </Screen>
 
-A token acts as you with read access to repositories, analyses, audits, knowledge and releases, and can propose learnings, which people may reject before they activate. It cannot run release steps: those start in Chat and the Releases screen. It never gets more than your own grants. The **Allows** column shows **Read** for every token, including older ones issued with the former release scope, which now work as read tokens. With Holtkeeper's own accounts it follows your current grants, and disabling your account or signing out everywhere revokes it.
+A token acts as you with read access to repositories, analyses, audits and releases. It cannot run release steps: those start in Chat and the Releases screen. It never gets more than your own grants. The **Allows** column shows **Read** for every token, including older ones issued with the former release scope, which now work as read tokens. With Holtkeeper's own accounts it follows your current grants, and disabling your account or signing out everywhere revokes it.
 
 :::caution
 A token authenticates only the MCP endpoint and the read-only catalog API. It cannot issue or revoke tokens. Revoke a token you no longer use from its row.
@@ -172,7 +172,7 @@ The **curl check** tab is a `curl` command that asks the endpoint for its tool l
 
 <Meter value={100} label="find_packages · 402" tone="ok" />
 <Meter value={61} label="package_api · 246" tone="ok" />
-<Meter value={33} label="repo_rules · 131" tone="ok" />
+<Meter value={33} label="check_commit_message · 131" tone="ok" />
 
     </Stack>
     <Stack>
@@ -196,7 +196,7 @@ A daily chart shows answered over failed calls. Tool calls do not call a model, 
 
 ## Browse the tool reference
 
-**Tool reference** is read live from the endpoint, so it lists exactly the tools you get. Tools are split into **Packages** (API, docs, source, versions, changes and usages of your own packages and of third-party libraries at the version each repository uses), **Repository** (rules and conventions, code review, release rules, status and changes), **Knowledge**, **Ask** (where the `mcp.ask` setting is on) and **QA tasks**. The **QA tasks** and **Releases** toolsets are off for new tokens until you turn them on in the token's tools. Each tool shows its description and arguments, and the list can be filtered.
+**Tool reference** is read live from the endpoint, so it lists exactly the tools you get. Tools are split into **Packages** (API, docs, source, versions, changes and usages of your own packages and of third-party libraries at the version each repository uses), **Repository** (commit conventions, code review, release rules, status and changes), **Ask** (where the `mcp.ask` setting is on) and **QA tasks**. The **QA tasks** and **Releases** toolsets are off for new tokens until you turn them on in the token's tools. Each tool shows its description and arguments, and the list can be filtered.
 
 <Screen title="Account › Connect agents › Tool reference">
   <Stack>
@@ -207,14 +207,14 @@ A daily chart shows answered over failed calls. Tool calls do not call a model, 
           'evaluate_dependency',
           'What the organization knows about a dependency before adding or upgrading it',
         ],
-        ['search_knowledge', 'Search rules and learnings · query, repo'],
+        ['check_commit_message', 'Check a commit message or branch name · repo, message, branch'],
       ]}
     />
   </Stack>
 </Screen>
 
 :::note
-Agents can propose learnings, and people may reject them in Knowledge › Learnings before they activate. No MCP tool runs release steps or makes other [Inbox](/guide/home/inbox/) decisions. Agents can ask for Holtkeeper's review of a merge request and read it with `code_review`; it queues at most one review per commit.
+No MCP tool runs release steps or makes other [Inbox](/guide/home/inbox/) decisions. Agents can ask for Holtkeeper's review of a merge request and read it with `code_review`; it queues at most one review per commit.
 :::
 
 ## Related

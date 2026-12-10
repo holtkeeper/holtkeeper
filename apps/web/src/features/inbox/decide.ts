@@ -17,13 +17,7 @@ export type Decide = (
 ) => void
 
 const doneText = (item: InboxItem, decision: InboxDecision) =>
-  decision === 'reject'
-    ? 'Rejected'
-    : item.kind === 'allowlist'
-      ? 'Renewed'
-      : item.kind === 'learning'
-        ? 'Approved'
-        : 'Accepted'
+  decision === 'reject' ? 'Rejected' : item.kind === 'allowlist' ? 'Renewed' : 'Accepted'
 
 /** `Decide` backed by `useInboxDecisions`; `onDone` runs after each decision that went through. */
 export function useDecide(onDone: (item: InboxItem) => void): { decide: Decide; pending: boolean } {

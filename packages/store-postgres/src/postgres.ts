@@ -8,9 +8,10 @@ import { postgresChat } from './chat.ts'
 import { postgresConfig, postgresKv } from './config.ts'
 import { postgresDatabase } from './database.ts'
 import { postgresJobs } from './jobs.ts'
-import { postgresLearnings } from './learnings.ts'
 import { postgresLibraries } from './libraries.ts'
 import { checkSchemaName, migrate } from './migrations.ts'
+import { postgresReviewRules } from './review-rules.ts'
+import { postgresReviewSignals } from './review-signals.ts'
 import {
   type AnalysisRow,
   type CredentialRow,
@@ -27,7 +28,6 @@ import {
   toSetting,
   toUser,
 } from './rows.ts'
-import { postgresRules } from './rules.ts'
 import { postgresSlackMessages } from './slack.ts'
 import { type Db, tables } from './tables.ts'
 
@@ -109,8 +109,8 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
   return {
     ...coreStores(db),
     jobs: postgresJobs(db),
-    rules: postgresRules(db, schema),
-    learnings: postgresLearnings(db),
+    reviewRules: postgresReviewRules(db, schema),
+    reviewSignals: postgresReviewSignals(db),
     aiUsage: postgresAiUsage(db),
     chat: postgresChat(db),
     config: postgresConfig(db, schema),

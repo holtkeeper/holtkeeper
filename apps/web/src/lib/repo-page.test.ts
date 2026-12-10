@@ -42,9 +42,11 @@ describe('tabs', () => {
       'quality',
     ])
     expect(visibleTabs(repoTabs, only('audits:read')).map((t) => t.id)).toEqual(['supply'])
-    expect(
-      visibleTabs(repoTabs, only('repos:read', 'knowledge:read', 'settings:read')).map((t) => t.id),
-    ).toEqual(['activity', 'knowledge', 'settings'])
+    expect(visibleTabs(repoTabs, only('repos:read', 'settings:read')).map((t) => t.id)).toEqual([
+      'activity',
+      'rules',
+      'settings',
+    ])
     expect(visibleTabs(repoTabs, only('releases:read')).map((t) => t.id)).toEqual(['releases'])
     expect(visibleTabs(repoTabs, only())).toEqual([])
   })
@@ -119,7 +121,7 @@ describe('delivery cards', () => {
     work: { runs: 0, failed: 0, costUsd: 0 },
   }
 
-  test('quiet repository without releases or knowledge access', () => {
+  test('quiet repository without releases or a rules summary', () => {
     expect(deliveryCards(base, false, now).map((card) => [card.key, card.status])).toEqual([
       ['reviews', 'No reviews'],
       ['work', 'Quiet'],
@@ -132,7 +134,7 @@ describe('delivery cards', () => {
     expect(work).toMatchObject({ status: '1 failed', lines: ['1 failed'] })
   })
 
-  test('release, reviews, work and knowledge', () => {
+  test('release, reviews, work and rules', () => {
     const cards = deliveryCards(
       {
         cells: { release: { value: 'Waiting', sub: '', tone: 'warn' } },
@@ -147,7 +149,7 @@ describe('delivery cards', () => {
         },
         reviews30d: { reviews: 20, posted: 57, resolved: 41, up: 6, down: 1, costUsd: 3.4 },
         work: { runs: 23, failed: 0, costUsd: 6.4 },
-        knowledge: { rules: 14, learnings: 3, pending: 0 },
+        rulesSummary: { reviewMd: 'virtual', links: 2, openProposals: 0 },
       },
       true,
       now,
@@ -156,7 +158,7 @@ describe('delivery cards', () => {
       ['releases', 'warn', 'Waiting', 'v2.13.2'],
       ['reviews', 'ok', '86% helpful', '20'],
       ['work', 'ok', 'OK', '23'],
-      ['knowledge', 'ok', 'In use', '14'],
+      ['rules', 'ok', 'In use', 'Virtual'],
     ])
     expect(cards[0]?.lines).toEqual(['Next 2.14.0 · minor', 'production deploy 2 hours ago'])
     expect(cards[1]?.segments).toEqual([
@@ -164,7 +166,14 @@ describe('delivery cards', () => {
       { tone: 'bad', share: 0.143 },
     ])
     expect(cards[1]?.lines).toEqual(['57 comments posted · 41 resolved', 'Spend $3.40'])
-    expect(cards[3]?.lines).toEqual(['3 active learnings · 0 pending'])
+    expect(cards[3]?.lines).toEqual(['2 linked files · 0 waiting'])
+    expect(
+      deliveryCards(
+        { ...base, rulesSummary: { reviewMd: 'none', links: 0, openProposals: 3 } },
+        false,
+        now,
+      )[2],
+    ).toMatchObject({ key: 'rules', tone: 'warn', status: '3 suggestions', value: 'None' })
   })
 })
 

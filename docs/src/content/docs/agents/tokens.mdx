@@ -9,19 +9,18 @@ sidebar:
 
 import { Button, Screen, Scroll, Tag, Toolbar, Ui } from '@ui'
 
-An MCP token is a personal access token: it acts as the person who created it, cut down to reading. It never reaches further than its owner. Besides reading, it can only propose learnings, which people may reject before they activate, ask for a review of a merge request (at most one per commit) and report exposed secrets. It cannot start tasks, run release steps or approve anything.
+An MCP token is a personal access token: it acts as the person who created it, cut down to reading. It never reaches further than its owner. Besides reading, it can only ask for a review of a merge request (at most one per commit) and report exposed secrets. It cannot start tasks, run release steps or approve anything.
 
 ## What a token can see
 
 A token carries its owner's grants, limited to these permissions:
 
-| Permission       | What the agent can read with it                    |
-| ---------------- | -------------------------------------------------- |
-| `repos:read`     | Repositories, their health and analysis freshness. |
-| `analyses:read`  | Analysis records: public API, usages, stack, jobs. |
-| `audits:read`    | Vulnerability findings from audits.                |
-| `knowledge:read` | Rules and learnings.                               |
-| `releases:read`  | Release rules, status and changes.                 |
+| Permission      | What the agent can read with it                    |
+| --------------- | -------------------------------------------------- |
+| `repos:read`    | Repositories, their health and analysis freshness. |
+| `analyses:read` | Analysis records: public API, usages, stack, jobs. |
+| `audits:read`   | Vulnerability findings from audits.                |
+| `releases:read` | Release rules, status and changes.                 |
 
 So a developer of the storefront team gets an agent that sees the storefront's repositories, and other repositories only as far as the **Reach** setting (`access.catalogReach`) lets everyone read their catalog. An admin's token reads everything, but still cannot write anything a read-only token cannot.
 
@@ -32,14 +31,6 @@ A token follows your **current** access: when your GitLab roles change and the n
 :::
 
 ## What a token can propose
-
-One tool writes knowledge:
-
-| Tool               | What it leaves                                                                                                             |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `propose_learning` | A pending learning in **Knowledge › Learnings**; it activates after the approval delay unless a person rejects it earlier. |
-
-See [Rules and knowledge](/agents/rules-and-knowledge/).
 
 Everything else that changes something stays with people:
 
@@ -105,7 +96,7 @@ Every tool call except anonymous secret reports is recorded with the tool, what 
 
 | Tools           | Calls | Packages           | Calls | Clients     | Calls |
 | --------------- | ----- | ------------------ | ----- | ----------- | ----- |
-| `repo_rules`    | 96    | `@acme/widget-kit` | 71    | claude-code | 402   |
+| `package_api`   | 96    | `@acme/widget-kit` | 71    | claude-code | 402   |
 | `package_usage` | 71    | `date-fns`         | 18    | cursor      | 80    |
 | `find_packages` | 54    | `@acme/forms`      | 12    | curl        | 3     |
 

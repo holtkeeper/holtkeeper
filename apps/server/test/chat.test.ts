@@ -825,14 +825,10 @@ describe('thread context, refs, mute and export', () => {
     expect(asked.hiddenRepoCount).toBe(1)
     expect(JSON.stringify(asked)).not.toContain('p/box')
     const page = await messages(planning.id, asMember)
-    expect(page.messages[0]?.refs).toEqual([
-      { kind: 'repo', repo: 'work:g/app' },
-      { kind: 'note', id: 'learn:7' },
-    ])
+    expect(page.messages[0]?.refs).toEqual([{ kind: 'repo', repo: 'work:g/app' }])
     expect((await messages(planning.id)).messages[0]?.refs).toEqual([
       { kind: 'repo', repo: 'work:p/box' },
       { kind: 'repo', repo: 'work:g/app' },
-      { kind: 'note', id: 'learn:7' },
     ])
     expect((await context(planning.id)).repos).toEqual(['work:g/lib', 'work:p/box', 'work:g/app'])
     expect((await call('GET', `/chat/threads/${planning.id}/context`, asNobody)).status).toBe(403)
@@ -867,10 +863,7 @@ describe('thread context, refs, mute and export', () => {
     expect(plain).not.toHaveProperty('costUsd')
     const reply = (await messages(thread.id, asMember)).messages.at(-1)
     expect(reply).not.toHaveProperty('costUsd')
-    expect(reply?.refs).toEqual([
-      { kind: 'repo', repo: 'work:g/app' },
-      { kind: 'note', id: 'rule:3' },
-    ])
+    expect(reply?.refs).toEqual([{ kind: 'repo', repo: 'work:g/app' }])
     expect((await messages(thread.id)).messages.at(-1)?.costUsd).toBe(0.05)
     expect((await context(thread.id, asMixed)).costUsd).toBe(0.05)
     const planning = await createThread({ title: 'Lobby', autoReply: true }, asMixed)

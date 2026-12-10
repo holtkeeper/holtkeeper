@@ -65,16 +65,10 @@ import { qaToolsAccess } from '../qa.ts'
 import { releaseToolsAccess } from '../release-access.ts'
 import { analyzerOffFilter } from '../repo-analyzers.ts'
 import { reviewToolsAccess } from '../review-status.ts'
-import { createRulesResolver, readForgeRuleFiles } from '../rules.ts'
 import { secretReportsFor } from '../secret-reports.ts'
-import type { KnowledgeToolsContext } from '../tools/knowledge.ts'
+import { type CommitConventionsAccess, commitConventionsReader } from '../tools/commits.ts'
 import type { LibraryIndex, PackageToolsContext } from '../tools/packages.ts'
-import { repoRulesAccess, storedStackTools } from '../tools/registry.ts'
-import {
-  type CommitConventionsAccess,
-  type RulesAccess,
-  commitConventionsReader,
-} from '../tools/rules.ts'
+import { storedStackTools } from '../tools/registry.ts'
 import { canSee, catalogReach } from '../visibility.ts'
 import { dependencyRoutes } from './dependencies.ts'
 import { releaseCompareRoutes } from './release-compare.ts'
@@ -191,7 +185,6 @@ export function createApiSurface(deps: ServerDeps) {
 
   const conventions = commitConventionsReader({
     forgeOf: (forge) => forgeFor(config, forge),
-    settings: store.settings,
     now: deps.now,
   })
   const commitContext = (principal: Principal): CommitConventionsAccess => ({
@@ -238,44 +231,6 @@ export function createApiSurface(deps: ServerDeps) {
     return { docs, api: libraryApi({ store: libraries, artifacts }), store: libraries }
   }
 
-  const knowledgeContext = (principal: Principal): KnowledgeToolsContext => ({
-    store,
-    config,
-    canReadScope: (scope) => can(principal, 'knowledge:read', { kind: 'scope', scope }),
-    repoOf: (value) => {
-      const separator = value.indexOf(':')
-      if (separator < 1 || separator === value.length - 1) return undefined
-      const target = {
-        forge: value.slice(0, separator),
-        path: value.slice(separator + 1),
-      }
-      return canSee(principal, 'knowledge:read', target) ? target : undefined
-    },
-    actor: principal.id,
-    audit: {
-      actor: { id: principal.id, name: principal.name, provider: principal.provider },
-      via: 'api',
-    },
-    now: deps.now,
-  })
-
-  const resolveRules = createRulesResolver({ store, config, now: deps.now })
-  const rulesContext = (knowledge: KnowledgeToolsContext): Omit<RulesAccess, 'commits'> => ({
-    rules: repoRulesAccess({
-      store,
-      resolve: resolveRules,
-      repoFiles: (target) =>
-        readForgeRuleFiles({
-          forge: forgeFor(config, target.forge),
-          forgeId: target.forge,
-          repo: target.path,
-          ...(store.kv && { kv: store.kv }),
-        }),
-      readable: knowledge.repoOf,
-      canReadScope: knowledge.canReadScope,
-    }),
-  })
-
   /** The `packages` tools context of one caller, as `/mcp` builds it, without the stack tools. */
   const packageContext = async (principal: Principal): Promise<PackageToolsContext> => {
     const scope = await reach(principal)
@@ -284,7 +239,6 @@ export function createApiSurface(deps: ServerDeps) {
       catalog,
       usages,
       store,
-      knowledge: knowledgeContext(principal),
       canRead: scope.catalog,
       canReadSnippets: scope.snippets,
       canReadAnalyses: analysesOf(principal),
@@ -521,8 +475,6 @@ export function createApiSurface(deps: ServerDeps) {
     ...(store.kv && { kv: store.kv }),
     ...(deps.askAgentFor && { agentFor: deps.askAgentFor }),
     canReadRepo: (principal, repo) => canReadRepo(config, principal, repo),
-    canReadRules: (principal, target) =>
-      can(principal, 'knowledge:read', { kind: 'repo', repo: target }),
     now: deps.now,
   })
 
@@ -576,7 +528,6 @@ export function createApiSurface(deps: ServerDeps) {
     const token = fromToken.get(principal)
     const scope = await reach(principal)
     const library = libraryContext(principal, scope.catalog)
-    const knowledge = knowledgeContext(principal)
     // Signed-in browsers (the tool reference) have no token and see the default choice.
     const reporting = reportingOf.get(principal) ?? DEFAULT_REPORTING_MODE
     const reports = secretReports?.accessFor(principal, reporting)
@@ -596,9 +547,7 @@ export function createApiSurface(deps: ServerDeps) {
       usages,
       usage,
       store,
-      knowledge,
-      commits: commitContext(principal),
-      ...rulesContext(knowledge),
+      ...(!toolsets || toolsets.includes('commits') ? { commits: commitContext(principal) } : {}),
       releases: releaseToolsAccess(deps, {
         principal,
         canRead: (target) => canSee(principal, 'releases:read', target),

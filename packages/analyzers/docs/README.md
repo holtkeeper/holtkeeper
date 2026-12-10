@@ -15,7 +15,7 @@ import { builtinAnalyzers } from '@holtkeeper/analyzers'
 | `branches`      | repo  | branches to clean up: merged, closed unmerged or stale, per author        |
 | `i18n`          | repo  | translation gaps per locale                                               |
 | `review`        | repo  | AI review of a merge request                                              |
-| `rule-miner`    | repo  | learnings mined from merged merge requests' review comments               |
+| `rule-miner`    | repo  | REVIEW.md suggestions mined from merged merge requests' review comments   |
 | `tracker`       | fleet | declared entities tracked across repositories and documents               |
 | `audit`         | repo  | vulnerability audit with osv-scanner (data is an `AuditReport`)           |
 | `upgrade-check` | repo  | AI check of what breaks when upgrading from one version to another        |

@@ -1254,6 +1254,99 @@ export const migrations: readonly Migration[] = [
       DROP FUNCTION pg_temp.without_teams(jsonb);
     `,
   },
+  {
+    version: 43,
+    sql: `
+      DROP TABLE IF EXISTS rule_history CASCADE;
+      DROP TABLE IF EXISTS rules CASCADE;
+      DROP TABLE IF EXISTS learnings CASCADE;
+      ALTER TABLE learning_claims RENAME TO review_claims;
+      CREATE TABLE review_files (
+        repo text PRIMARY KEY,
+        text text NOT NULL DEFAULT '',
+        use_virtual boolean NOT NULL DEFAULT false,
+        version integer NOT NULL,
+        updated_at timestamptz NOT NULL,
+        updated_by text NOT NULL
+      );
+      CREATE TABLE review_file_history (
+        repo text NOT NULL,
+        version integer NOT NULL,
+        text text NOT NULL,
+        use_virtual boolean NOT NULL,
+        author text NOT NULL,
+        at timestamptz NOT NULL,
+        note text,
+        PRIMARY KEY (repo, version)
+      );
+      CREATE TABLE review_links (
+        id text PRIMARY KEY,
+        repo text NOT NULL,
+        source_repo text NOT NULL,
+        source_kind text NOT NULL CHECK (source_kind IN ('file', 'virtual')),
+        source_path text NOT NULL DEFAULT '',
+        created_at timestamptz NOT NULL,
+        created_by text NOT NULL,
+        UNIQUE (repo, source_repo, source_kind, source_path)
+      );
+      CREATE INDEX review_links_source ON review_links (source_repo, source_kind, source_path);
+      CREATE TABLE review_proposals (
+        id text PRIMARY KEY,
+        repo text NOT NULL,
+        key text NOT NULL,
+        status text NOT NULL,
+        origin text NOT NULL,
+        text text NOT NULL,
+        count integer NOT NULL DEFAULT 1,
+        created_at text NOT NULL,
+        updated_at text NOT NULL,
+        data jsonb NOT NULL DEFAULT '{}'::jsonb
+      );
+      CREATE INDEX review_proposals_repo ON review_proposals (repo, status, updated_at COLLATE "C");
+      DELETE FROM settings WHERE key IN (
+        'learnings.approvalDelayDays', 'learnings.expiryDays', 'repo.tests', 'commits.conventions');
+      DELETE FROM kv WHERE key LIKE 'rules:repo-files:%';
+
+      CREATE FUNCTION pg_temp.grants_without_knowledge(grants jsonb) RETURNS jsonb LANGUAGE sql AS $fn$
+        SELECT COALESCE(jsonb_agg(jsonb_set(g, '{actions}', kept.a) ORDER BY ord), '[]'::jsonb)
+        FROM jsonb_array_elements(grants) WITH ORDINALITY AS item(g, ord),
+          LATERAL (SELECT COALESCE(jsonb_agg(x ORDER BY xo), '[]'::jsonb) AS a
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(g->'actions') = 'array'
+              THEN g->'actions' ELSE '[]'::jsonb END) WITH ORDINALITY AS act(x, xo)
+            WHERE x #>> '{}' NOT IN ('knowledge:read', 'knowledge:write')) AS kept
+        WHERE jsonb_array_length(kept.a) > 0
+      $fn$;
+      CREATE FUNCTION pg_temp.has_knowledge_grant(grants jsonb) RETURNS boolean LANGUAGE sql AS $fn$
+        SELECT jsonb_typeof(grants) = 'array'
+          AND (grants @> '[{"actions": ["knowledge:read"]}]' OR grants @> '[{"actions": ["knowledge:write"]}]')
+      $fn$;
+      CREATE FUNCTION pg_temp.renamed_toolsets(token jsonb) RETURNS jsonb LANGUAGE sql AS $fn$
+        SELECT CASE WHEN jsonb_typeof(token->'toolsets') = 'object'
+          THEN (CASE WHEN token->'toolsets' ? 'rules'
+              THEN jsonb_set(token, '{toolsets,commits}', token #> '{toolsets,rules}') ELSE token END)
+            #- '{toolsets,rules}' #- '{toolsets,knowledge}'
+          ELSE token END
+      $fn$;
+      UPDATE users SET grants = pg_temp.grants_without_knowledge(grants)
+        WHERE pg_temp.has_knowledge_grant(grants);
+      UPDATE kv SET value = jsonb_set(value, '{principal,grants}',
+          pg_temp.grants_without_knowledge(value->'principal'->'grants'))
+        WHERE key LIKE 'mcp:token:%' AND pg_temp.has_knowledge_grant(value->'principal'->'grants');
+      UPDATE kv SET value = pg_temp.renamed_toolsets(value)
+        WHERE key LIKE 'mcp:token:%' AND jsonb_typeof(value->'toolsets') = 'object'
+          AND (value->'toolsets' ? 'rules' OR value->'toolsets' ? 'knowledge');
+      UPDATE kv SET value = (
+          SELECT jsonb_agg(pg_temp.renamed_toolsets(t) ORDER BY tord)
+          FROM jsonb_array_elements(kv.value) WITH ORDINALITY AS token(t, tord))
+        WHERE key LIKE 'mcp:tokens:%' AND jsonb_typeof(value) = 'array'
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(kv.value) t
+            WHERE jsonb_typeof(t->'toolsets') = 'object'
+              AND (t->'toolsets' ? 'rules' OR t->'toolsets' ? 'knowledge'));
+      DROP FUNCTION pg_temp.renamed_toolsets(jsonb);
+      DROP FUNCTION pg_temp.has_knowledge_grant(jsonb);
+      DROP FUNCTION pg_temp.grants_without_knowledge(jsonb);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

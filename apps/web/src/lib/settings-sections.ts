@@ -17,8 +17,7 @@ export type SettingsSectionId = (typeof settingsSectionIds)[number]
 
 /**
  * Label, summary and the setting keys each Settings section is the home of, in display order.
- * Analyzers homes no key and Policies only the learning lifecycle (`learnings.approvalDelayDays`,
- * `learnings.expiryDays`), `repo.tests`, `repo.analyzers` and `mergeRequests.comments`: otherwise they are a
+ * Analyzers homes no key and Policies only `repo.analyzers` and `mergeRequests.comments`: otherwise they are a
  * second way into keys their pages own (see `sharedSectionKeys`).
  */
 export const settingsSections: Readonly<
@@ -56,14 +55,8 @@ export const settingsSections: Readonly<
   policies: {
     label: 'Policies',
     description:
-      'License policy, the security allowlist, commit conventions, how long learnings wait and live and other rules repositories are judged by',
-    keys: [
-      'learnings.approvalDelayDays',
-      'learnings.expiryDays',
-      'repo.tests',
-      'repo.analyzers',
-      'mergeRequests.comments',
-    ],
+      'License policy, the security allowlist and other rules repositories are judged by',
+    keys: ['repo.analyzers', 'mergeRequests.comments'],
   },
   system: {
     label: 'System',
@@ -81,7 +74,6 @@ const policyKeys: ReadonlySet<string> = new Set([
   'analyzers.licenses',
   'audit.allowlist',
   'audit.allowlistPolicy',
-  'commits.conventions',
   'analyzers.stack',
 ])
 
@@ -132,7 +124,6 @@ const settingsPages = [
   'branches',
   'releases',
   'reviews',
-  'knowledge',
   'automation',
 ] as const
 
@@ -148,8 +139,7 @@ export const pageSettingKeys: Readonly<Record<SettingsPage, readonly string[]>> 
   licenses: ['analyzers.licenses'],
   branches: ['analyzers.branches'],
   releases: ['releases'],
-  reviews: ['analyzers.review'],
-  knowledge: ['analyzers.rule-miner', 'commits.conventions'],
+  reviews: ['analyzers.review', 'analyzers.rule-miner', 'review.assets'],
   automation: [...automationSettingKeys],
 }
 
@@ -163,7 +153,6 @@ export const settingsPageHomes = {
   branches: { label: 'Quality › Branches', to: '/quality/branches' },
   releases: { label: 'Releases', to: '/releases' },
   reviews: { label: 'Quality › Reviews', to: '/quality/reviews' },
-  knowledge: { label: 'Knowledge › Rules', to: '/knowledge/rules' },
   automation: { label: 'Ops › Automation', to: '/ops/automation' },
 } as const satisfies Record<SettingsPage, { label: string; to: string }>
 

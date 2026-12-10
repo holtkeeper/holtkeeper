@@ -128,17 +128,15 @@ describe('chat prompt', () => {
     ).toStartWith('New messages')
   })
 
-  test('refs come from citations and configured repository keys, in order, once each', () => {
+  test('refs come from configured repository keys, in order, once each', () => {
     expect(
       textRefs(
-        'See [rule:12] for work:acme/widget-kit and work:acme/storefront. rule:12 again, work:acme/widget-kit too; other:acme/x, https://forge.test/acme/y and learn:a-3.',
+        'See work:acme/widget-kit and work:acme/storefront. Again work:acme/widget-kit; other:acme/x and https://forge.test/acme/y.',
         isForge,
       ),
     ).toEqual([
-      { kind: 'note', id: 'rule:12' },
       { kind: 'repo', repo: 'work:acme/widget-kit' },
       { kind: 'repo', repo: 'work:acme/storefront' },
-      { kind: 'note', id: 'learn:a-3' },
     ])
     expect(textRefs('nothing here', isForge)).toEqual([])
     expect(

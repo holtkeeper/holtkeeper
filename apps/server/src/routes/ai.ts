@@ -1,5 +1,5 @@
 import { type Principal, type Scope, can, scopeCoversRepo } from '@holtkeeper/access'
-import { codeTools, docsTools, knowledgeTools } from '@holtkeeper/agent-tools'
+import { codeTools, docsTools } from '@holtkeeper/agent-tools'
 import {
   type PeriodKind,
   type PeriodRange,
@@ -55,7 +55,6 @@ import { opsToolset } from '../tools/ops.ts'
 import { packagesToolset } from '../tools/packages.ts'
 import { mcpToolsets, taskToolsets } from '../tools/registry.ts'
 import { releasesToolset } from '../tools/releases.ts'
-import { rulesToolset } from '../tools/rules.ts'
 import { stackToolset } from '../tools/stack.ts'
 import { canSee } from '../visibility.ts'
 import { peopleOf } from './avatars.ts'
@@ -213,10 +212,8 @@ function agentToolRegistry(): AgentToolView[] {
   const internal = [
     codeTools(),
     docsTools(),
-    knowledgeTools({ access: inert, repo: inert, taskKind: 'review', actor: 'registry' }),
     packagesToolset(inert),
     stackToolset(inert),
-    rulesToolset(inert),
     releasesToolset(inert),
     opsToolset(inert, () => new Date(0)),
   ].filter((toolset) => toolset !== undefined)
@@ -421,7 +418,7 @@ export function aiRoutes(deps: ServerDeps) {
           aiUsage: store.aiUsage,
           analyses: store.analyses,
           jobs: store.jobs,
-          ...(store.learnings && { learnings: store.learnings }),
+          reviewSignals: store.reviewSignals,
           targetOf: (repo) => repo,
           canRead: (target) => canSee(principal, 'analyses:read', target),
         },

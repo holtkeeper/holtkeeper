@@ -40,7 +40,7 @@ const setup = (auth: AuthProvider = noAuth(), at = '2026-11-16T00:00:00.000Z') =
 const roles = headerAuth({
   roles: {
     'games-ai': [{ scope: { repos: ['work:games/*'] }, actions: ['ai:read'] }],
-    'games-knowledge': [{ scope: { repos: ['work:games/*'] }, actions: ['knowledge:read'] }],
+    'games-knowledge': [{ scope: { repos: ['work:games/*'] }, actions: ['repos:read'] }],
     'tools-ai': [{ scope: { repos: ['work:tools/*'] }, actions: ['ai:read'] }],
     'people-reader': [
       { scope: { repos: ['work:tools/*'] }, actions: ['ai:read'] },

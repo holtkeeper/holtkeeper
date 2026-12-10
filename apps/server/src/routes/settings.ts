@@ -30,7 +30,7 @@ import {
 } from '../context.ts'
 import { putSettingSchema } from '../schemas.ts'
 import { allowlistPolicyFor, allowlistProblem, cascadeFor } from '../setting-rules.ts'
-import { commitConventionsReader } from '../tools/rules.ts'
+import { commitConventionsReader } from '../tools/commits.ts'
 import { peopleOf } from './avatars.ts'
 
 const ALLOWLIST = 'audit.allowlist'
@@ -338,7 +338,6 @@ export function settingRoutes(deps: ServerDeps) {
 
   const conventions = commitConventionsReader({
     forgeOf: (forge) => forgeFor(config, forge),
-    settings: store.settings,
     now: deps.now,
   })
 

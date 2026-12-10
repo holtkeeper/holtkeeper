@@ -1,6 +1,8 @@
 import { findingMarker, MARKER_PREFIX, markerOf } from './dedupe.ts'
 import { type ReviewMessageKey, type ReviewMessages, englishReviewMessages } from './messages.ts'
+import { ruleLine } from './rule-refs.ts'
 import {
+  type AssetResult,
   type ReviewCategory,
   type ReviewData,
   type ReviewFinding,
@@ -8,6 +10,7 @@ import {
   type ReviewSize,
   type ReviewWalkthrough,
   type SkippedFile,
+  type StoredRuleSource,
   type ThreadAction,
   categories,
   severities,
@@ -30,16 +33,78 @@ const skipLabel: Record<SkippedFile['reason'], ReviewMessageKey> = {
   'too-large': 'notReviewed.tooLarge',
 }
 
-/** The note body of one inline finding, with the marker later runs recognize. */
+/**
+ * The note body of one inline finding, with the marker later runs recognize: the finding, the
+ * REVIEW.md rule it applies when it names one, then `footer` (e.g. action buttons) when given.
+ */
 export function commentBody(
-  finding: Pick<ReviewFinding, 'id' | 'severity' | 'category' | 'title' | 'body' | 'source'>,
+  finding: Pick<ReviewFinding, 'id' | 'severity' | 'category' | 'title' | 'body' | 'source'> &
+    Partial<Pick<ReviewFinding, 'rule'>>,
+  options: { footer?: string; messages?: ReviewMessages } = {},
 ): string {
   const source = finding.source === 'agent' ? '' : ` · ${finding.source}`
+  const messages = options.messages ?? englishReviewMessages
   return [
     `**${severityLabel[finding.severity]}** · ${finding.category}${source} — **${finding.title}**`,
     finding.body.trim(),
+    finding.rule ? ruleLine(finding.rule, messages.t('finding.rule')) : '',
+    options.footer?.trim() ?? '',
     findingMarker(finding.id),
-  ].join('\n\n')
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/**
+ * The short rules line at the top of the first review summary: every source the review read
+ * ("Rules: REVIEW.md · src/api/REVIEW.md · AGENTS.md"), MR-changed REVIEW files and unreadable
+ * links marked; with no REVIEW.md, a warning pointing at the panel's rules page.
+ */
+export function rulesNotice(
+  input: {
+    sources: readonly StoredRuleSource[]
+    reviewMd: 'repo' | 'virtual' | 'none'
+    rulesPageUrl?: string
+  },
+  messages: ReviewMessages = englishReviewMessages,
+): string {
+  const { t } = messages
+  const labels = input.sources.map((source) => {
+    const label = `\`${source.label.replace(/`/g, '')}\``
+    if (source.status === 'missing' || source.status === 'unreadable')
+      return t('rules.skipped', { label, reason: source.status })
+    return source.targetBranch ? t('rules.targetBranch', { label }) : label
+  })
+  const used = labels.length ? `<sub>${t('rules.used', { sources: labels.join(' · ') })}</sub>` : ''
+  const none =
+    input.reviewMd === 'none'
+      ? input.rulesPageUrl
+        ? t('rules.none', { url: input.rulesPageUrl })
+        : t('rules.noneNoLink')
+      : ''
+  return [none, used].filter(Boolean).join('\n\n')
+}
+
+/**
+ * The "Images" block of the summary: image check results the review kept, each with its
+ * message, and a link to the image check settings.
+ */
+export function assetsBlock(
+  assets: readonly AssetResult[] | undefined,
+  options: { configureUrl?: string; messages?: ReviewMessages } = {},
+): string {
+  const kept = (assets ?? []).filter((asset) => asset.kept)
+  if (!kept.length) return ''
+  const { t } = options.messages ?? englishReviewMessages
+  const icon = { error: '🛑', warning: '⚠️', info: 'ℹ️' } as const
+  const rows = kept.map(
+    (asset) =>
+      `- ${icon[asset.severity]} \`${asset.path}\`: ${asset.message}${asset.note ? ` ${asset.note}` : ''}`,
+  )
+  const link = options.configureUrl
+    ? `\n\n<sub>[${t('assets.configure')}](${options.configureUrl})</sub>`
+    : ''
+  return `**${t('assets.title')}**\n\n${rows.join('\n')}${link}`
 }
 
 /**
@@ -161,8 +226,9 @@ export function summaryNote(
     | 'stats'
     | 'checks'
   > &
-    Partial<Pick<ReviewData, 'usage' | 'durationMs'>>,
+    Partial<Pick<ReviewData, 'usage' | 'durationMs' | 'assets'>>,
   messages: ReviewMessages = englishReviewMessages,
+  extras: { notice?: string; assetsUrl?: string } = {},
 ): string {
   const { t } = messages
   const posted = data.comments.filter((c) => c.posted)
@@ -186,9 +252,14 @@ export function summaryNote(
   ]
   const lines = [
     `${SUMMARY_HEADING} ${verdict}`,
+    extras.notice ?? '',
     callout,
     data.summary.trim(),
     stats.filter(Boolean).join(' '),
+    assetsBlock(data.assets, {
+      messages,
+      ...(extras.assetsUrl && { configureUrl: extras.assetsUrl }),
+    }),
   ]
   if (data.walkthrough?.length)
     lines.push(

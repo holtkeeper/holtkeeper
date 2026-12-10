@@ -38,6 +38,26 @@ const teamsCoverNothing = (target: string) =>
 const hasTeamGrant = (grants: string) =>
   `EXISTS (SELECT 1 FROM json_each(${grants}) g WHERE json_type(g.value, '$.scope.teams') IS NOT NULL)`
 
+const KNOWLEDGE_ACTIONS = "('knowledge:read', 'knowledge:write')"
+
+/** `grants` (a JSON array expression) without `knowledge:*` actions, grants left empty dropped. */
+const grantsWithoutKnowledge = (grants: string) => `(
+  SELECT json_group_array(json(cleaned)) FROM (
+    SELECT json_set(g.value, '$.actions', json((
+      SELECT json_group_array(a.value) FROM json_each(g.value, '$.actions') a
+      WHERE a.value NOT IN ${KNOWLEDGE_ACTIONS}))) AS cleaned
+    FROM json_each(${grants}) g ORDER BY g.key)
+  WHERE json_array_length(cleaned, '$.actions') > 0)`
+
+const hasKnowledgeGrant = (grants: string) =>
+  `EXISTS (SELECT 1 FROM json_each(${grants}) g, json_each(g.value, '$.actions') a WHERE a.value IN ${KNOWLEDGE_ACTIONS})`
+
+/** A stored MCP token (a JSON text expression) with toolset `rules` renamed `commits` and `knowledge` dropped. */
+const tokenToolsetsRenamed = (token: string) => `json_remove(
+  CASE WHEN json_type(${token}, '$.toolsets.rules') IS NOT NULL
+    THEN json_set(${token}, '$.toolsets.commits', json(${token} -> '$.toolsets.rules')) ELSE json(${token}) END,
+  '$.toolsets.rules', '$.toolsets.knowledge')`
+
 export const migrations: readonly Migration[] = [
   {
     version: 1,
@@ -1274,6 +1294,85 @@ export const migrations: readonly Migration[] = [
       DROP TABLE fleet_add;
       DROP TABLE team_targets;
       DROP TABLE team_settings;
+    `,
+  },
+  {
+    version: 44,
+    sql: `
+      DROP TRIGGER IF EXISTS rules_fts_insert;
+      DROP TRIGGER IF EXISTS rules_fts_delete;
+      DROP TRIGGER IF EXISTS rules_fts_update;
+      DROP TRIGGER IF EXISTS learnings_fts_insert;
+      DROP TRIGGER IF EXISTS learnings_fts_delete;
+      DROP TRIGGER IF EXISTS learnings_fts_update;
+      DROP TABLE IF EXISTS rules_fts;
+      DROP TABLE IF EXISTS rule_history;
+      DROP TABLE IF EXISTS rules;
+      DROP TABLE IF EXISTS learnings_fts;
+      DROP TABLE IF EXISTS learnings;
+      ALTER TABLE learning_claims RENAME TO review_claims;
+      CREATE TABLE review_files (
+        repo TEXT PRIMARY KEY,
+        text TEXT NOT NULL DEFAULT '',
+        use_virtual INTEGER NOT NULL DEFAULT 0,
+        version INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      );
+      CREATE TABLE review_file_history (
+        repo TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        use_virtual INTEGER NOT NULL,
+        author TEXT NOT NULL,
+        at TEXT NOT NULL,
+        note TEXT,
+        PRIMARY KEY (repo, version)
+      );
+      CREATE TABLE review_links (
+        id TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        source_repo TEXT NOT NULL,
+        source_kind TEXT NOT NULL CHECK (source_kind IN ('file', 'virtual')),
+        source_path TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        UNIQUE (repo, source_repo, source_kind, source_path)
+      );
+      CREATE INDEX review_links_source ON review_links (source_repo, source_kind, source_path);
+      CREATE TABLE review_proposals (
+        id TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        key TEXT NOT NULL,
+        status TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        text TEXT NOT NULL,
+        count INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE INDEX review_proposals_repo ON review_proposals (repo, status, updated_at);
+      DELETE FROM settings WHERE key IN (
+        'learnings.approvalDelayDays', 'learnings.expiryDays', 'repo.tests', 'commits.conventions');
+      DELETE FROM kv WHERE key LIKE 'rules:repo-files:%';
+      UPDATE users SET grants = ${grantsWithoutKnowledge('users.grants')}
+        WHERE ${hasKnowledgeGrant('users.grants')};
+      UPDATE kv SET value = json_set(value, '$.principal.grants',
+          json(${grantsWithoutKnowledge("json_extract(kv.value, '$.principal.grants')")}))
+        WHERE key LIKE 'mcp:token:%' AND json_valid(value)
+          AND json_type(value, '$.principal.grants') = 'array'
+          AND ${hasKnowledgeGrant("json_extract(kv.value, '$.principal.grants')")};
+      UPDATE kv SET value = ${tokenToolsetsRenamed('kv.value')}
+        WHERE key LIKE 'mcp:token:%' AND json_valid(value)
+          AND (json_type(value, '$.toolsets.rules') IS NOT NULL
+            OR json_type(value, '$.toolsets.knowledge') IS NOT NULL);
+      UPDATE kv SET value = (
+          SELECT json_group_array(json(${tokenToolsetsRenamed('t.value')})) FROM json_each(kv.value) t)
+        WHERE key LIKE 'mcp:tokens:%' AND json_valid(value) AND json_type(value) = 'array'
+          AND EXISTS (SELECT 1 FROM json_each(kv.value) t
+            WHERE json_type(t.value, '$.toolsets.rules') IS NOT NULL
+              OR json_type(t.value, '$.toolsets.knowledge') IS NOT NULL);
     `,
   },
 ]

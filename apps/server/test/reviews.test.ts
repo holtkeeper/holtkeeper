@@ -82,7 +82,7 @@ const review = (iid: number, overrides: Partial<ReviewData> = {}): ReviewData =>
   approved: false,
   checks: [],
   usage: { turns: 4, costUsd: 0.25, inputTokens: 9000, outputTokens: 800, model: 'model-a' },
-  ruleSources: ['All repositories', 'work:shapes/*'],
+  ruleSources: [{ label: 'REVIEW.md' }, { label: 'AGENTS.md' }],
   durationMs: 64_000,
   ...overrides,
 })
@@ -173,7 +173,7 @@ describe('GET /api/reviews', () => {
       resolved: 1,
       model: 'model-a',
       durationMs: 64_000,
-      ruleSources: ['All repositories', 'work:shapes/*'],
+      ruleSources: ['REVIEW.md', 'AGENTS.md'],
       costUsd: 0.25,
     })
     expect(result.totals).toEqual({ reviews: 2, findings: 1, resolved: 2, costUsd: 0.3 })
@@ -374,14 +374,14 @@ describe('GET /api/reviews/quality', () => {
   }
 
   beforeEach(async () => {
-    await store.learnings.putReactions(signal({ noteId: '1' }))
-    await store.learnings.putReactions(signal({ noteId: '2', outcome: 'ignored', down: 1 }))
-    await store.learnings.putReactions(
+    await store.reviewSignals.putReactions(signal({ noteId: '1' }))
+    await store.reviewSignals.putReactions(signal({ noteId: '2', outcome: 'ignored', down: 1 }))
+    await store.reviewSignals.putReactions(
       signal({ noteId: '3', category: 'style', outcome: 'resolved', promptVersion: 'p-2' }),
     )
-    await store.learnings.putReactions(signal({ noteId: '4', mergeRequestState: 'closed' }))
-    await store.learnings.putReactions(signal({ noteId: '5', updatedAt: daysAgo(200) }))
-    await store.learnings.putReactions(
+    await store.reviewSignals.putReactions(signal({ noteId: '4', mergeRequestState: 'closed' }))
+    await store.reviewSignals.putReactions(signal({ noteId: '5', updatedAt: daysAgo(200) }))
+    await store.reviewSignals.putReactions(
       signal({ repo: 'work:colors/red', noteId: '6', outcome: 'fixed' }),
     )
   })

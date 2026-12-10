@@ -8,7 +8,7 @@ import { auditActionLabel } from './audit-labels.ts'
 export const historyAreas = [
   { id: 'release', label: 'Releases' },
   { id: 'setting', label: 'Settings' },
-  { id: 'knowledge', label: 'Knowledge' },
+  { id: 'review-rules', label: 'Review rules' },
   { id: 'user', label: 'Access' },
   { id: 'credential', label: 'Credentials' },
   { id: 'repo', label: 'Repositories' },

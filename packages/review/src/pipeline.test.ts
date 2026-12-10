@@ -8,7 +8,7 @@ import type { DiffFile, Discussion } from '@holtkeeper/forge'
 import type { QualityCheck } from '@holtkeeper/quality'
 import { memoryStore } from '@holtkeeper/store/memory'
 
-import { HEAD, addedFile, fakeAgent, fakeForge } from '../test/fakes.ts'
+import { HEAD, addedFile, fakeAgent, fakeForge, guideOf } from '../test/fakes.ts'
 import { type OpenThread, findingMarker, openThreads } from './dedupe.ts'
 import { summaryMarker } from './format.ts'
 import {
@@ -67,16 +67,6 @@ const citedFinding = (line: number, severity: 'major' | 'minor', title: string) 
   title,
   body: 'b',
   evidence: [{ path: 'src/missing.ts', line: 3, note: 'made up' }],
-})
-
-const finding = (line: number, source: string) => ({
-  path: 'src/price.ts',
-  line,
-  severity: 'minor' as const,
-  category: 'tests' as const,
-  title: `${source}: rule`,
-  body: `found on ${line}`,
-  source,
 })
 
 const depManifest = (deps: Record<string, string>) =>
@@ -176,10 +166,8 @@ describe('reviewMergeRequest', () => {
       runOf({
         forge: requireReviewForge(forge),
         agent,
-        guide: async (repoFiles) => ({
-          text: `Rules with ${repoFiles.length} files. Check money.`,
-          sources: ['All repositories', 'acme/web/**'],
-        }),
+        guide: async (repoFiles) =>
+          guideOf(`Rules with ${repoFiles.length} files. Check money.`, ['REVIEW.md', 'AGENTS.md']),
         onProgress: (stage) => stages.push(stage),
       }),
     )
@@ -214,7 +202,7 @@ describe('reviewMergeRequest', () => {
     expect(tasks[1]).toMatchObject({ taskKind: 'review-verify', tier: 'deep' })
     expect(tasks[1]?.prompt).toContain('Rounding missing')
     expect(data.usage).toMatchObject({ turns: 4, inputTokens: 200, model: 'fake-main' })
-    expect(data.ruleSources).toEqual(['All repositories', 'acme/web/**'])
+    expect(data.ruleSources?.map((source) => source.label)).toEqual(['REVIEW.md', 'AGENTS.md'])
     expect(data.durationMs).toBeGreaterThanOrEqual(0)
 
     const [submission] = submissions
@@ -241,31 +229,87 @@ describe('reviewMergeRequest', () => {
     expect(submissions[0]?.summary).not.toContain('The review took')
   })
 
-  test('posted notes show citations through cite, the stored record keeps them as written', async () => {
+  test('findings cite REVIEW.md sections with a link; unknown sources are dropped', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'review-cite-'))
+    try {
+      await writeFile(join(dir, 'REVIEW.md'), '# Rules\n\n## Money\n\nPrices are integer cents.\n')
+      const { forge, submissions } = fakeForge({ files, discussions: [] })
+      const linking = requireReviewForge({
+        ...forge,
+        fileWebUrl: (repoPath: string, path: string, ref: string, line?: number) =>
+          `https://git.example/${repoPath}/-/blob/${ref}/${path}#L${line}`,
+      })
+      const { agent } = fakeAgent({
+        review: [
+          review([
+            {
+              ...citedFinding(2, 'major', 'Rounding missing'),
+              evidence: [],
+              rule: { source: 'REVIEW.md', section: 'Money' },
+            },
+            {
+              ...citedFinding(1, 'major', 'Invented'),
+              evidence: [],
+              rule: { source: 'team handbook' },
+            },
+          ]),
+        ],
+      })
+      const data = await reviewMergeRequest(runOf({ forge: linking, agent, dir }))
+      const cited = data.comments.find((c) => c.title === 'Rounding missing')
+      expect(cited?.rule).toEqual({
+        source: 'REVIEW.md',
+        section: 'Money',
+        line: 3,
+        href: `https://git.example/games/a/-/blob/${HEAD}/REVIEW.md#L3`,
+      })
+      expect(data.comments.find((c) => c.title === 'Invented')?.rule).toBeUndefined()
+      expect(submissions[0]?.comments.map((c) => c.body).join('\n')).toContain(
+        `Rule: [REVIEW.md › Money](https://git.example/games/a/-/blob/${HEAD}/REVIEW.md#L3)`,
+      )
+      expect(submissions[0]?.summary).toContain('<sub>Rules: `REVIEW.md`</sub>')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a REVIEW.md the merge request changes is read from the target branch', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'review-target-'))
+    try {
+      await writeFile(join(dir, 'REVIEW.md'), '# Rules\n\nAnything goes.\n')
+      const changed = [
+        ...files,
+        { oldPath: 'REVIEW.md', newPath: 'REVIEW.md', status: 'modified' as const, diff: '' },
+      ]
+      const { forge } = fakeForge({
+        files: changed,
+        discussions: [],
+        contents: { 'REVIEW.md': '# Rules\n\nPrices are integer cents.\n' },
+      })
+      const { agent, tasks } = fakeAgent({ review: [review([])] })
+      const data = await reviewMergeRequest(runOf({ forge: requireReviewForge(forge), agent, dir }))
+      expect(tasks[0]?.context).toContain('Prices are integer cents.')
+      expect(tasks[0]?.context).not.toContain('Anything goes.')
+      expect(data.ruleSources?.[0]).toMatchObject({ label: 'REVIEW.md', targetBranch: true })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('the first review warns when there is no REVIEW.md, with a link to the rules page', async () => {
     const { forge, submissions } = fakeForge({ files, discussions: [] })
-    const { agent } = fakeAgent({
-      review: [
-        review([
-          {
-            path: 'src/price.ts',
-            line: 2,
-            severity: 'major',
-            category: 'bug',
-            title: 'Rounding missing',
-            body: 'Money must be rounded to cents [rule:r1].',
-          },
-        ]),
-      ],
-    })
-    const data = await reviewMergeRequest(
+    const { agent } = fakeAgent({ review: [review([])] })
+    await reviewMergeRequest(
       runOf({
         forge: requireReviewForge(forge),
         agent,
-        cite: async (text) => text.replace('[rule:r1]', '(cited)'),
+        rulesPageUrl: (target, section) =>
+          `https://hk.example/repos/${target.path}/rules#${section}`,
       }),
     )
-    expect(submissions[0]?.comments[0]?.body).toContain('rounded to cents (cited).')
-    expect(data.comments[0]?.body).toBe('Money must be rounded to cents [rule:r1].')
+    expect(submissions[0]?.summary).toContain(
+      'No REVIEW.md: add one to the repository or edit the virtual REVIEW.md [in Holtkeeper](https://hk.example/repos/games/a/rules#review-md).',
+    )
   })
 
   test('applies REVIEW.md path rules and posts the walkthrough and effort', async () => {
@@ -290,11 +334,10 @@ describe('reviewMergeRequest', () => {
           forge: requireReviewForge(forge),
           agent,
           dir,
-          guide: async () => ({ text: 'Plain rules.', sources: [] }),
         }),
       )
-      expect(tasks[0]?.context).toContain('Plain rules.')
-      expect(data.ruleSources).toBeUndefined()
+      expect(tasks[0]?.context).toContain('<rules source="REVIEW.md"')
+      expect(data.ruleSources?.map((source) => source.label)).toEqual(['REVIEW.md'])
 
       expect(tasks[0]?.prompt).toContain('- `src/**` (src/price.ts): money is integer cents.')
       expect(tasks[0]?.prompt).not.toContain('reversible only')
@@ -999,27 +1042,6 @@ describe('reviewMergeRequest', () => {
     expect(data.comments.map((c) => c.source)).toEqual(['custom'])
     expect(data.verdict).toBe('needs-changes')
     expect(submissions).toHaveLength(1)
-  })
-
-  test('without tests by design the prompt skips tests and agent test findings are dropped', async () => {
-    const { forge } = fakeForge({ files, discussions: [] })
-    const { agent, tasks } = fakeAgent({
-      review: [
-        review([
-          { ...finding(2, 'agent'), severity: 'major', title: 'Add a test', body: 'x' },
-          { ...finding(1, 'agent'), severity: 'major', category: 'bug', body: 'y' },
-        ]),
-      ],
-    })
-    const data = await reviewMergeRequest(
-      runOf({ forge: requireReviewForge(forge), agent, tests: false }),
-    )
-    expect(tasks[0]?.system).not.toContain('missing tests')
-    expect(tasks[0]?.system).toContain(
-      'Categories: bug, security, performance, maintainability, style, docs.',
-    )
-    expect(tasks[0]?.system).toContain('surrounding code and callers instead')
-    expect(data.comments.map((c) => [c.line, c.category])).toEqual([[1, 'bug']])
   })
 
   test('requireReviewForge names missing methods', () => {

@@ -21,8 +21,8 @@ Part of the web app's [Ops](README.md#ai-spend) docs.
 | Feature              | Task kinds                                                                      |
 | -------------------- | ------------------------------------------------------------------------------- |
 | Reviews              | `review`, `review-plan`, `review-verify`, `review-split`, `triage`, `translate` |
-| Chat                 | `chat`, `chat-summary`                                                          |
-| Guide and learnings  | `guide`, `learning`, `library-digest`                                           |
+| Chat                 | `chat`, `chat-summary`, `ask`                                                   |
+| Review rules         | `review-rules-draft`, `library-digest`, `rule-miner`                            |
 | Releases and QA      | `release-notes`, `qa-notes`, `upgrade-plan`, `upgrade-check`                    |
 | Vulnerability triage | `security-triage`                                                               |
 | Other                | everything else, e.g. `agent`, and runs without a kind                          |

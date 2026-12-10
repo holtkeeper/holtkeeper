@@ -4,7 +4,7 @@ import type { Discussion } from '@holtkeeper/forge'
 
 import { fakeAgent, fakeForge } from '../test/fakes.ts'
 import { findingMarker } from './dedupe.ts'
-import { replyToThread, suggestionMarkdown } from './thread.ts'
+import { proposalOf, replyToThread, suggestionMarkdown } from './thread.ts'
 
 const repo = { forge: 'work', path: 'games/a' }
 
@@ -103,4 +103,17 @@ describe('replyToThread', () => {
 
 test('suggestionMarkdown', () => {
   expect(suggestionMarkdown('a\n')).toBe('```suggestion:-0+0\na\n```')
+})
+
+test('proposalOf takes suggestions only from resolved concessions and accepted declines', () => {
+  const answer = {
+    body: 'Fine, left to you.',
+    resolve: true,
+    proposal: '  Allow   floats in chart scaling code. ',
+  }
+  expect(proposalOf({ ...answer, action: 'explain' })).toBe('Allow floats in chart scaling code.')
+  expect(proposalOf({ ...answer, action: 'concede' })).toBe('Allow floats in chart scaling code.')
+  expect(proposalOf({ ...answer, action: 'explain', resolve: false })).toBeUndefined()
+  expect(proposalOf({ ...answer, action: 'fixed' })).toBeUndefined()
+  expect(proposalOf({ ...answer, action: 'concede', proposal: undefined })).toBeUndefined()
 })

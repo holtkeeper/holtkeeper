@@ -1,5 +1,5 @@
 import { nearestLine } from './diff.ts'
-import type { Evidence, ReviewCategory, ReviewSeverity } from './schema.ts'
+import type { Evidence, ReviewCategory, ReviewSeverity, RuleRef } from './schema.ts'
 import type { FileScope } from './scope.ts'
 
 /** A finding before it is validated, deduplicated and posted. */
@@ -18,6 +18,8 @@ export interface Candidate {
   evidence?: Evidence[]
   /** A suspicion the agent could not confirm: kept only when the verification confirms it. */
   unverified?: boolean
+  /** The rule the finding applies, as the agent named it; checked by `resolveRuleRefs`. */
+  rule?: RuleRef
 }
 
 /** How far a comment may be moved to reach a line of the diff. */

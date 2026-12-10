@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 
 import { type Agent, type AgentTask, BudgetExceededError } from '@holtkeeper/agent'
 import { createFakeRunner } from '@holtkeeper/exec/testing'
-import type { Learning } from '@holtkeeper/store'
 
 import {
   type RuleMinerOptions,
@@ -15,8 +14,8 @@ import type { MinerOutput } from './prompt.ts'
 import {
   at,
   fakeForge,
+  fakeProposals,
   fakeStore,
-  learning,
   mergeRequest,
   note,
   replacing,
@@ -86,12 +85,13 @@ const forgeWith = (records = [mergeRequest(11), mergeRequest(12), mergeRequest(1
     replacing(10, 'src/widgets/a.ts', 'src/widgets/b.ts', 'src/widgets/c.ts'),
   )
 
-function setup(initial: Learning[] = [], now = NOW) {
-  const fakes = fakeStore(initial)
+function setup(existing: string[] = [], now = NOW) {
+  const fakes = fakeStore()
+  const queue = fakeProposals(existing)
   const analyzer = createRuleMinerAnalyzer({
     store: fakes.store,
+    proposals: queue.deps,
     botUsername: () => 'holt',
-    policy: async () => ({ approvalDelayDays: 3, expiryDays: 90 }),
     now: () => new Date(now),
   })
   const run = (
@@ -110,7 +110,7 @@ function setup(initial: Learning[] = [], now = NOW) {
       ...(extra.lines && { log: (line: string) => extra.lines?.push(line) }),
       options: {
         months: 6,
-        maxLearnings: 10,
+        maxProposals: 10,
         maxMergeRequests: 80,
         discussionMergeRequests: 40,
         minComments: 3,
@@ -119,7 +119,7 @@ function setup(initial: Learning[] = [], now = NOW) {
         ...options,
       },
     })
-  return { ...fakes, analyzer, run }
+  return { ...fakes, proposals: queue.proposals, analyzer, run }
 }
 
 describe('sourceFolderGlob', () => {
@@ -133,8 +133,8 @@ describe('sourceFolderGlob', () => {
 })
 
 describe('rule-miner analyzer', () => {
-  test('creates pending learnings with sources, scope and files, and marks the repository', async () => {
-    const { run, learnings, values, events } = setup()
+  test('suggests REVIEW.md rules with evidence and marks the repository', async () => {
+    const { run, proposals, values, events } = setup()
     const { agent, tasks } = fakeAgent()
     const lines: string[] = []
     const { data, sha } = await run(agent, {}, { lines })
@@ -147,38 +147,24 @@ describe('rule-miner analyzer', () => {
       outcome: 'mined',
       firstRun: true,
       window: { since: '2026-05-13T10:00:00.000Z', mergeRequests: 3, threads: 4, comments: 4 },
-      version: 1,
+      version: 2,
     })
     expect(data.rules.map((rule) => [rule.text, rule.outcome])).toEqual([
       ['Nothing backs this rule.', 'dropped'],
       [SIZE_RULE, 'created'],
       [CHANGELOG_RULE, 'created'],
     ])
-    const stored = [...learnings.values()]
-    const size = stored.find((item) => item.text === SIZE_RULE)
-    expect(size).toMatchObject({
-      origin: 'miner',
-      status: 'pending',
-      scope: { repos: ['gitlab:acme/widgets'] },
-      files: ['src/widgets/**'],
-      reason: 'Reviewers asked for it three times.',
-      model: 'model-main',
-      costUsd: 0.05,
-      createdAt: NOW,
-      activeAt: '2026-11-16T10:00:00.000Z',
-    })
-    expect(size?.decidedBy).toBeUndefined()
-    expect(
-      size?.sources.map((source) => [source.mergeRequest, source.noteId, source.author]),
-    ).toEqual([
-      [13, 'n13', 'dev-two'],
-      [12, 'n12', 'dev-three'],
-      [11, 'n11', 'dev-two'],
+    const size = proposals.find((item) => item.text === SIZE_RULE)
+    expect(size?.evidence.map((item) => [item.mergeRequest, item.path])).toEqual([
+      [13, 'src/widgets/a.ts'],
+      [12, 'src/widgets/b.ts'],
+      [11, 'src/widgets/c.ts'],
     ])
-    expect(size?.sources[0]?.url).toBe(
+    expect(size?.evidence[0]?.noteUrl).toBe(
       'https://forge.test/acme/widgets/-/merge_requests/13#note_n13',
     )
-    expect(stored.find((item) => item.text === CHANGELOG_RULE)?.files).toBeUndefined()
+    expect(JSON.stringify(size)).not.toContain('dev-two')
+    expect(data.rules.find((rule) => rule.text === SIZE_RULE)?.files).toEqual(['src/widgets/**'])
     expect(values.get(minerMarker(repo))).toEqual({
       at: NOW,
       jobId: 'job-1',
@@ -187,8 +173,8 @@ describe('rule-miner analyzer', () => {
       created: 2,
     })
     expect(events.map((event) => [event.action, event.actor.id, event.target.repo])).toEqual([
-      ['learning.create', 'agent:rule-miner', 'gitlab:acme/widgets'],
-      ['learning.create', 'agent:rule-miner', 'gitlab:acme/widgets'],
+      ['review-rules.proposal.add', 'agent:rule-miner', 'gitlab:acme/widgets'],
+      ['review-rules.proposal.add', 'agent:rule-miner', 'gitlab:acme/widgets'],
     ])
     expect(lines).toContain('dropped "Nothing backs this rule." — cites no known comment')
     expect(ruleMinerAnalysis.schema.parse(data)).toEqual(data)
@@ -202,43 +188,36 @@ describe('rule-miner analyzer', () => {
     expect(report.subtitle).toStartWith('model-main, $0.1000 (estimated $')
   })
 
-  test('merges a near-duplicate into the existing learning instead of creating one', async () => {
-    const existing = learning({
-      id: 'l-size',
-      text: 'Validate widget sizes with the shared size guard before rendering',
+  test('a rule the queue already has is merged into it and does not count', async () => {
+    const { run, proposals } = setup()
+    await run(fakeAgent().agent)
+    const second = setup()
+    second.proposals.push({
+      id: 'p-size',
+      text: SIZE_RULE,
       key: 'validate widget sizes with the shared size guard before rendering',
-      scope: { repos: ['gitlab:acme/gadgets'] },
-      status: 'expired',
+      evidence: [],
     })
-    const { run, learnings, events } = setup([existing])
-    const { agent, tasks } = fakeAgent()
-    const { data } = await run(agent)
-    expect(tasks[0]?.prompt).toContain('# Existing learnings\nNone.')
-    const record = data.rules.find((rule) => rule.text === SIZE_RULE)
-    expect(record).toMatchObject({ outcome: 'duplicate', learningId: 'l-size', added: 3 })
-    const merged = learnings.get('l-size')
-    expect(merged?.sources).toHaveLength(3)
-    expect(merged?.status).toBe('active')
-    expect(merged?.lastReinforcedAt).toBe(NOW)
-    expect(merged?.scope.repos).toEqual(['gitlab:acme/gadgets', 'gitlab:acme/widgets'])
-    expect(learnings.size).toBe(2)
-    expect(events.map((event) => event.action)).toEqual(['learning.reinforce', 'learning.create'])
+    const { data } = await second.run(fakeAgent().agent, { force: true })
+    expect(data.rules.find((rule) => rule.text === SIZE_RULE)).toMatchObject({
+      outcome: 'duplicate',
+      proposalId: 'p-size',
+      added: 3,
+    })
+    expect(proposals).toHaveLength(2)
   })
 
-  test('lists learnings of the repository in the prompt and caps new ones', async () => {
-    const existing = learning({
-      id: 'l-own',
-      text: 'Prefer named exports.',
-      key: 'prefer named exports',
-    })
-    const { run, learnings } = setup([existing])
+  test('lists the effective REVIEW.md in the prompt and caps new suggestions', async () => {
+    const { run, proposals } = setup(['- Prefer named exports.'])
     const { agent, tasks } = fakeAgent()
-    const { data } = await run(agent, { maxLearnings: 1 })
-    expect(tasks[0]?.prompt).toContain('# Existing learnings\n- Prefer named exports.')
+    const { data } = await run(agent, { maxProposals: 1 })
+    expect(tasks[0]?.prompt).toContain(
+      '# Existing rules (REVIEW.md and open suggestions)\n- - Prefer named exports.',
+    )
     expect(tasks[0]?.prompt).toContain('Write at most 1 rules')
     expect(data.rules.map((rule) => rule.outcome)).toEqual(['dropped', 'created', 'skipped'])
-    expect(data.rules[2]?.why).toBe('over the limit of 1 new learnings')
-    expect(learnings.size).toBe(2)
+    expect(data.rules[2]?.why).toBe('over the limit of 1 new suggestions')
+    expect(proposals).toHaveLength(1)
   })
 
   test('runs once per 14 days; the next run reads from the last one and creates at most 5', async () => {

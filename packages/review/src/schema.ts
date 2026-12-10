@@ -34,6 +34,52 @@ export const evidenceSchema = z.object({
 
 export type Evidence = z.infer<typeof evidenceSchema>
 
+/** The rule a finding applies: a source label of the prompt, its section, and where it lives. */
+export const ruleRefSchema = z.object({
+  source: z.string(),
+  section: z.string().optional(),
+  line: z.number().int().positive().optional(),
+  href: z.url({ protocol: /^https?$/ }).optional(),
+})
+
+export type RuleRef = z.infer<typeof ruleRefSchema>
+
+const ruleSourceSchema = z.object({
+  label: z.string(),
+  kind: z.enum(['review', 'nested-review', 'virtual', 'linked', 'context']).optional(),
+  path: z.string().optional(),
+  repo: z.string().optional(),
+  linkKind: z.enum(['file', 'virtual']).optional(),
+  chars: z.number().optional(),
+  cut: z.boolean().optional(),
+  status: z.enum(['ok', 'missing', 'unreadable']).optional(),
+  targetBranch: z.boolean().optional(),
+})
+
+/** A rules source as records keep it; records before REVIEW.md sources stored plain labels. */
+export const storedRuleSourcesSchema = z.preprocess(
+  (value) =>
+    Array.isArray(value)
+      ? value.map((entry) => (typeof entry === 'string' ? { label: entry } : entry))
+      : value,
+  z.array(ruleSourceSchema),
+)
+
+export type StoredRuleSource = z.infer<typeof ruleSourceSchema>
+
+/** One image check result of a review, as the summary note and the Reviews page show it. */
+export const assetResultSchema = z.object({
+  path: z.string(),
+  rule: z.enum(['oversized', 'dimensions', 'legacy-format', 'could-be-svg']),
+  severity: z.enum(['error', 'warning', 'info']),
+  message: z.string(),
+  /** The agent kept it (or no agent judged it and it is an error or warning). */
+  kept: z.boolean(),
+  note: z.string().optional(),
+})
+
+export type AssetResult = z.infer<typeof assetResultSchema>
+
 const findingSchema = z.object({
   /** Stable for the same problem at the same place across runs. */
   id: z.string(),
@@ -49,6 +95,7 @@ const findingSchema = z.object({
   suggestion: suggestionSchema.optional(),
   /** Code the agent read to back the finding; only paths that exist in the checkout are kept. */
   evidence: z.array(evidenceSchema).optional(),
+  rule: ruleRefSchema.optional(),
   /** Whether the forge accepted it; `false` with `error` when it rejected the comment. */
   posted: z.boolean(),
   error: z.string().optional(),
@@ -201,8 +248,12 @@ export const reviewDataSchema = z.object({
       model: z.string().optional(),
     })
     .optional(),
-  /** Where the rules that reached the agent come from, in prompt order, e.g. `All repositories`, `AGENTS.md`. */
-  ruleSources: z.array(z.string()).optional(),
+  /** Where the rules that reached the agent come from, in prompt order, e.g. `REVIEW.md`, `AGENTS.md`. */
+  ruleSources: storedRuleSourcesSchema.optional(),
+  /** Where the root REVIEW.md of the review came from. */
+  reviewMd: z.enum(['repo', 'virtual', 'none']).optional(),
+  /** Image check results of the changed images. */
+  assets: z.array(assetResultSchema).optional(),
   /** `reviewPromptVersion()` of the run that asked the agent; absent without an agent review. */
   promptVersion: z.string().optional(),
   /** Wall time of the run, posting included. */
@@ -238,8 +289,21 @@ export const agentReviewSchema = z.object({
        * when the verification confirms it.
        */
       unverified: z.boolean().optional(),
+      /** The rule this finding applies: a source label from the rules block and its section heading. */
+      rule: z.object({ source: z.string(), section: z.string().optional() }).optional(),
     }),
   ),
+  /** Image check verdicts: which deterministic image results matter for this merge request. */
+  assets: z
+    .array(
+      z.object({
+        path: z.string(),
+        rule: z.string(),
+        keep: z.boolean(),
+        note: z.string().optional(),
+      }),
+    )
+    .optional(),
   summary: z.string(),
   walkthrough: walkthroughSchema.optional(),
   effort: effortSchema.optional(),

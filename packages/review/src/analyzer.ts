@@ -1,5 +1,4 @@
 import type { Toolset } from '@holtkeeper/agent'
-import { type KnowledgeAccess, knowledgeTools } from '@holtkeeper/agent-tools'
 import { type AnalyzerContext, defineAnalyzer } from '@holtkeeper/analyzer'
 import type { GitForge, RepoRef } from '@holtkeeper/forge'
 import { type IssueTracker, issueDetails } from '@holtkeeper/issues'
@@ -11,13 +10,13 @@ import {
   resolveMessages,
 } from '@holtkeeper/messages'
 import type { QualityCheck } from '@holtkeeper/quality'
-import type { RepoRuleFile } from '@holtkeeper/rules'
+import type { RepoRuleFile, RuleSourceRef } from '@holtkeeper/rules'
+import type { ProposalEvidence, ProposalOrigin } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { reviewAnalysis } from './analysis.ts'
+import type { ReviewAssetsConfig } from './assets.ts'
 import { type ReviewCheckName, reviewCheckNames } from './checks.ts'
-import type { CitedRule } from './citations.ts'
-import { type CitedRuleInfo, citationRenderer, citationStyles } from './cite.ts'
 import { DEFAULT_DEEP_FROM_MINUTES, DEFAULT_REVIEW_DEPTH, reviewDepths } from './depth.ts'
 import { GO_GUIDELINES_TAG, type GoGuidelineSet } from './go-guidelines/schema.ts'
 import { bundledGoGuidelines } from './go-guidelines/snapshot.ts'
@@ -108,12 +107,6 @@ export const reviewOptionsSchema = z.object({
   maxDiffLines: z.coerce.number().int().positive().default(3000),
   language: z.string().min(1).optional(),
   instructions: z.string().optional(),
-  citations: z
-    .enum(citationStyles)
-    .default('link')
-    .describe(
-      'How comments show the rules they cite: link (the citation links to the rule, its title as tooltip), details (also the rule text in a collapsed block) or off (not shown).',
-    ),
   replies: flag.default(false),
   releaseBranches: list(z.string().regex(/^[^:]+:[^:]+$/)).default([...DEFAULT_RELEASE_BRANCHES]),
   force: flag.default(false),
@@ -177,35 +170,42 @@ export interface ReviewAnalyzerDeps {
    * falls back to `checks`.
    */
   checksFor?: (repo: RepoRef) => Promise<Partial<Record<ReviewCheckName, QualityCheck>>>
-  /** Whether the repository is meant to have tests (`repo.tests`); without it, always. */
-  testsExpected?: (repo: RepoRef) => Promise<boolean>
   /**
-   * The rules of a review or thread reply, from the repository's rules files (read from the
-   * checkout) and the merge request's changed files (absent for thread replies: every file-scoped
-   * rule may apply); they become the agent's stable context, and their sources are stored with the
-   * review as `ruleSources`. Without it the review follows the rules files alone.
+   * The rules of a review or thread reply (`resolveReviewRules` with the virtual REVIEW.md and
+   * linked files), from the repository's rules files (read from the checkout) and the merge
+   * request's changed files (absent for thread replies: every scoped file may apply); they become
+   * the agent's stable context, and their sources are stored with the review as `ruleSources`.
+   * Without it the review follows the repository's rules files alone.
    */
-  /**
-   * What notes show for the rules and learnings they cite, keyed by `citationKey`: title, text
-   * and where people edit it. Ids it does not know are left out. Without it, and with
-   * `citations: 'off'`, citations are not shown.
-   */
-  citedRulesFor?: (
-    repo: RepoRef,
-    cited: readonly CitedRule[],
-  ) => Promise<ReadonlyMap<string, CitedRuleInfo>>
   guideFor?: (
     repo: RepoRef,
     request: { repoFiles: readonly RepoRuleFile[]; files?: readonly string[] },
   ) => Promise<ReviewGuide | undefined>
   /**
-   * Rules and learnings for the agent to search and propose to: the `knowledge` toolset is
-   * mounted.
+   * Takes REVIEW.md suggestions: a thread reply that conceded or accepted a decline with a reason
+   * that holds for other merge requests. Failures are logged and never fail the run.
    */
-  knowledge?: { access: KnowledgeAccess }
+  proposals?: {
+    add(
+      repo: RepoRef,
+      proposal: { origin: ProposalOrigin; text: string; evidence: ProposalEvidence },
+    ): Promise<unknown>
+  }
+  /** Panel URL of a repository's rules page at `section`; links of the notice and image checks. */
+  rulesPageUrl?: (repo: RepoRef, section?: string) => string | undefined
+  /** The `review.assets` setting of a repository; without it images are not checked. */
+  reviewAssets?: (repo: RepoRef) => Promise<ReviewAssetsConfig | undefined>
   /**
-   * Review-specific agent tool sets; default: the `knowledge` toolset when configured. The host
-   * attaches the shared code tools to every agent itself.
+   * Markdown under each posted finding of a merge request, e.g. its signed Dismiss button.
+   */
+  findingFooter?: (
+    repo: RepoRef,
+    mergeRequest: number,
+    finding: ReviewData['comments'][number],
+  ) => string | undefined
+  /**
+   * Review-specific agent tool sets. The host attaches the shared code tools to every agent
+   * itself.
    */
   toolsetsFor?: (context: { repo: RepoRef; dir: string }) => readonly Toolset[]
   /**
@@ -427,28 +427,9 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
       const texts = options.replies
         ? undefined
         : await startTexts(context, deps, forge, mr, botUsername)
-      // A failed run must not leave the progress note saying the review is running.
-      const { citedRulesFor } = deps
-      const cite = citationRenderer(
-        options.citations ?? 'link',
-        citedRulesFor && ((cited) => citedRulesFor(repo, cited)),
-      )
       const workspaceAt = async () => {
         const dir = await headCheckout(context, mr.headSha)
-        const knowledge = deps.knowledge
-        const toolsets =
-          dir && deps.toolsetsFor
-            ? deps.toolsetsFor({ repo, dir })
-            : knowledge
-              ? [
-                  knowledgeTools({
-                    access: knowledge.access,
-                    repo,
-                    taskKind: 'review',
-                    actor: 'agent:review',
-                  }),
-                ]
-              : undefined
+        const toolsets = dir && deps.toolsetsFor ? deps.toolsetsFor({ repo, dir }) : undefined
         return { dir, toolsets }
       }
       const reviewOrReply = async () => {
@@ -462,7 +443,7 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
             mr: mr.id,
             ...(botUsername ? { botUsername } : {}),
           })
-          let ruleSources: string[] = []
+          let ruleSources: RuleSourceRef[] = []
           const outcomes = await answerReplies({
             forge,
             repo,
@@ -501,11 +482,11 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
             },
             ...(botUsername ? { botUsername } : {}),
             ...(options.language ? { language: options.language } : {}),
-            cite,
             usage,
             ...(context.log ? { log: context.log } : {}),
             ...(context.signal ? { signal: context.signal } : {}),
           })
+          await addProposals(deps, context, repo, mr, outcomes)
           const data: ReviewData = {
             mergeRequest: {
               id: mr.id,
@@ -558,8 +539,10 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
               return deps.checks
             })
           : deps.checks
-        const tests = deps.testsExpected ? await deps.testsExpected(repo) : true
-        const { apiChangesFor, issueTrackerFor } = deps
+        const assets = deps.reviewAssets
+          ? await deps.reviewAssets(repo).catch(() => undefined)
+          : undefined
+        const { apiChangesFor, issueTrackerFor, findingFooter, rulesPageUrl } = deps
         const data = await reviewMergeRequest({
           repo,
           forge,
@@ -568,8 +551,13 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
           ...(context.agent ? { agent: context.agent } : {}),
           ...(context.history ? { analyses: context.history.analyses } : {}),
           options,
-          cite,
           ...(checks ? { checks } : {}),
+          ...(assets && { assets }),
+          ...(rulesPageUrl && { rulesPageUrl }),
+          ...(findingFooter && {
+            findingFooter: (finding: ReviewData['comments'][number]) =>
+              findingFooter(repo, mr.id, finding) ?? '',
+          }),
           ...(guideFor
             ? { guide: (repoFiles, files) => guideFor(repo, { repoFiles, files }) }
             : {}),
@@ -578,7 +566,6 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
           ...(issueTrackerFor && {
             tickets: async (keys) => issueDetails(await issueTrackerFor(repo), keys),
           }),
-          ...(!tests && { tests: false as const }),
           ...(botUsername ? { botUsername } : {}),
           goGuidelines: deps.goGuidelines ?? (() => bundledGoGuidelines()),
           ...(deps.steps ? { steps: deps.steps } : {}),
@@ -602,5 +589,35 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
   })
 }
 
-/** The `review` analyzer without checks, panel rules or learnings. */
+async function addProposals(
+  deps: ReviewAnalyzerDeps,
+  context: { log?: (line: string) => void },
+  repo: RepoRef,
+  mr: { id: number; webUrl: string },
+  outcomes: readonly ReplyOutcome[],
+) {
+  if (!deps.proposals) return
+  for (const outcome of outcomes) {
+    if (!outcome.proposal) continue
+    // oxlint-disable-next-line no-await-in-loop -- a run has a handful of answers
+    await deps.proposals
+      .add(repo, {
+        origin: 'dismissal',
+        text: outcome.proposal,
+        evidence: {
+          mergeRequest: mr.id,
+          noteUrl: `${mr.webUrl}#note_${outcome.discussionId}`,
+          ...(outcome.path && { path: outcome.path }),
+          at: new Date().toISOString(),
+        },
+      })
+      .catch((error: unknown) =>
+        context.log?.(
+          `REVIEW.md suggestion not stored: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
+  }
+}
+
+/** The `review` analyzer without checks, linked rules or proposals. */
 export const reviewAnalyzer = createReviewAnalyzer()

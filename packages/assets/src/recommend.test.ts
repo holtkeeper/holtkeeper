@@ -73,4 +73,39 @@ describe('recommendImageOptimizations', () => {
       ['a.webp', 'oversized'],
     ])
   })
+
+  test('config changes limits and turns rules off', () => {
+    const image = {
+      path: 'icons/big.png',
+      bytes: 300_000,
+      width: 3000,
+      height: 100,
+      vectorLike: true,
+    }
+    expect(recommendImageOptimizations([image]).map((r) => r.rule)).toEqual([
+      'dimensions',
+      'legacy-format',
+      'could-be-svg',
+    ])
+    expect(
+      recommendImageOptimizations([image], {
+        oversized: { warnKb: 200, errorKb: 250 },
+        dimensions: { maxPx: 4000 },
+        legacyFormat: { enabled: false },
+        couldBeSvg: { enabled: false },
+      }),
+    ).toEqual([
+      {
+        path: 'icons/big.png',
+        rule: 'oversized',
+        severity: 'error',
+        message: '300 kB is above 250 kB.',
+      },
+    ])
+    expect(
+      recommendImageOptimizations([{ path: 'a.png', bytes: 100_000 }], {
+        legacyFormat: { minSavingPct: 30 },
+      }),
+    ).toEqual([])
+  })
 })

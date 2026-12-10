@@ -1,5 +1,4 @@
 import type { ReleaseSettings } from '@holtkeeper/api'
-import { Link } from '@tanstack/react-router'
 import {
   ArrowRight,
   GitBranch,
@@ -229,12 +228,6 @@ export function VersionFields({ draft, onChange, sourceOf, errors }: FlowFormPro
         values={changelog.excludeTypes}
         onChange={(excludeTypes) => setChangelog({ excludeTypes })}
       />
-      <p className="text-xs text-dim">
-        The release notes style is a rule for Release notes in Knowledge, not a field here.{' '}
-        <Link to="/knowledge/rules" className="underline">
-          Open the rules
-        </Link>
-      </p>
     </div>
   )
 }

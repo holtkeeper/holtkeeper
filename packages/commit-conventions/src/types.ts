@@ -1,8 +1,11 @@
+/** Where a rule comes from: the forge's push rules, or what the recent history shows. */
+export type RuleSource = 'push-rules' | 'history'
+
 /**
- * Where a rule comes from, strongest first: the `commits.conventions` setting, the forge's push
- * rules, the repository's commitlint config, or what the recent history shows.
+ * Whether the push rules of the repository were read (`read`), it has none (`none`), the token
+ * may not read them (`denied`), or the forge offers none or the read failed (`unknown`).
  */
-export type RuleSource = 'setting' | 'push-rules' | 'commitlint' | 'history'
+export type PushRulesStatus = 'read' | 'none' | 'denied' | 'unknown'
 
 /** Where a ticket key sits in a commit title. */
 export type TicketPlacement = 'lead' | 'bracket' | 'prefix' | 'scope' | 'suffix' | 'anywhere'
@@ -93,7 +96,7 @@ export interface HistoryStats {
 /** A source that was found and read, for the reader to judge the rules. */
 export interface Consulted {
   source: RuleSource
-  /** E.g. `commitlint.config.ts` or `last 100 commits on main`. */
+  /** E.g. `last 100 commits on main`. */
   detail: string
 }
 
@@ -103,9 +106,8 @@ export interface CommitConventions {
   repo: string
   commit: Ruleset<CommitRules>
   branch: Ruleset<BranchRules>
-  /** Free-form guidance from the setting, in Markdown. */
-  notes?: string
   history?: HistoryStats
+  pushRules: PushRulesStatus
   consulted: Consulted[]
 }
 
@@ -115,6 +117,6 @@ export interface Problem {
   /** The rule field it breaks (`types`, `ticket`, `maxLength`, ...) or `pattern` for a forge pattern. */
   rule?: string
   source: RuleSource
-  /** Rules seen in history only are `warning`; configured and enforced rules are `error`. */
+  /** Rules seen in history only are `warning`; push rules are `error`. */
   severity: 'error' | 'warning'
 }

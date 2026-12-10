@@ -2,15 +2,7 @@
  * Toolsets of the MCP endpoint a token can turn on or off, in the order clients list them.
  * Secret reports are not among them: each token's reporting choice governs that toolset.
  */
-export const mcpToolsetNames = [
-  'packages',
-  'knowledge',
-  'rules',
-  'reviews',
-  'qa',
-  'releases',
-  'ask',
-] as const
+export const mcpToolsetNames = ['packages', 'commits', 'reviews', 'qa', 'releases', 'ask'] as const
 
 /** A toolset of the MCP endpoint a token can turn on or off. */
 export type McpToolsetName = (typeof mcpToolsetNames)[number]
@@ -39,15 +31,10 @@ export const mcpToolsetCatalog: readonly McpToolsetInfo[] = [
     defaultOn: true,
   },
   {
-    name: 'knowledge',
-    label: 'Knowledge',
-    description: 'Search panel rules and learned rules, propose learned rules.',
-    defaultOn: true,
-  },
-  {
-    name: 'rules',
-    label: 'Repository rules',
-    description: 'The rules agents follow in a repository, with commit and release conventions.',
+    name: 'commits',
+    label: 'Commit conventions',
+    description:
+      'Checks commit messages, branch names and merge request titles against conventions derived from history and GitLab push rules.',
     defaultOn: true,
   },
   {

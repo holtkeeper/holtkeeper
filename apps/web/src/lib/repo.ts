@@ -32,7 +32,7 @@ const repoHubTabs = [
   'quality',
   'releases',
   'activity',
-  'knowledge',
+  'rules',
   'settings',
 ] as const
 

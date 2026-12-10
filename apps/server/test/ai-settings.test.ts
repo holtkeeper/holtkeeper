@@ -24,7 +24,7 @@ const auth = headerAuth({
     'web-owner': [
       { scope: { repos: ['work:acme/*-web'] }, actions: ['ai:read', 'settings:write'] },
     ],
-    'web-docs': [{ scope: { repos: ['work:acme/*-web'] }, actions: ['knowledge:read'] }],
+    'web-docs': [{ scope: { repos: ['work:acme/*-web'] }, actions: ['repos:read'] }],
   },
 })
 const as = (role: string) => ({ 'x-forwarded-user': role, 'x-forwarded-groups': role })
@@ -154,7 +154,8 @@ describe('GET /api/ai/tools', () => {
     expect(byName.get('code_review')?.usedBy).toEqual(['mcp'])
     expect(byName.has('start_task')).toBeFalse()
     expect(byName.has('release_step')).toBeFalse()
-    expect(byName.get('repo_rules')?.usedBy).toContain('chat')
+    expect(byName.has('repo_rules')).toBeFalse()
+    expect(byName.get('check_commit_message')?.usedBy).toEqual(['mcp'])
     expect(tools.every((tool) => tool.description.length > 0)).toBeTrue()
     expect(tools.map((tool) => `${tool.toolset}/${tool.name}`)).toEqual(
       tools.map((tool) => `${tool.toolset}/${tool.name}`).toSorted(),

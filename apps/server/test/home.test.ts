@@ -8,7 +8,7 @@ import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { builtinSettings } from '@holtkeeper/settings'
-import type { AuditEvent, Job, Learning, SettingEntry, Store } from '@holtkeeper/store'
+import type { AuditEvent, Job, ReviewProposal, SettingEntry, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 import { z } from 'zod'
@@ -92,29 +92,24 @@ const sources = (patch: Partial<HomeSources> = {}): HomeSources => ({
   blockedJobs: [],
   audits: [],
   releases: [],
-  learnings: [],
+  suggestions: [],
   analyses: [],
   allowlists: [],
   repos: [],
   ...patch,
 })
 
-const learning = (id: string, repo: string | undefined, createdAt: string): Learning => ({
+const suggestion = (id: string, repo: string, updatedAt: string): ReviewProposal => ({
   id,
-  text: 'Prefer widgets over gadgets',
+  repo,
   key: id,
-  scope: repo ? { repos: [repo] } : { all: true },
-  origin: 'reply',
-  status: 'pending',
-  sources: [],
-  createdAt,
-  updatedAt: createdAt,
-  activeAt: createdAt,
-  lastReinforcedAt: createdAt,
-  uses: 0,
-  actedOn: 0,
-  votesUp: 0,
-  votesDown: 0,
+  status: 'open',
+  origin: 'dismissal',
+  text: 'Do not flag widget sizes',
+  count: 1,
+  evidence: [],
+  createdAt: updatedAt,
+  updatedAt,
 })
 
 const allowlist = (id: string, value: unknown, scope: SettingEntry['scope'] = { all: true }) => ({
@@ -410,20 +405,20 @@ describe('Needs attention rules', () => {
     })
   })
 
-  test('learnings open the oldest proposal of the repository in the Inbox', () => {
+  test('open REVIEW.md suggestions are one item per repository', () => {
     const items = attentionItems(
       sources({
-        learnings: [
-          learning('l2', 'work:shapes/circle', hoursAgo(2)),
-          learning('l1', 'work:shapes/circle', hoursAgo(5)),
+        suggestions: [
+          suggestion('p2', 'work:shapes/circle', hoursAgo(2)),
+          suggestion('p1', 'work:shapes/circle', hoursAgo(5)),
         ],
       }),
     )
-    const href = '/inbox?item=learning%3Al1&kind=learning'
+    const href = '/repos/work/shapes/circle?tab=rules&section=suggestions'
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({
-      id: 'learnings:work:shapes/circle',
-      title: '2 learned rules wait for review',
+      id: 'review-suggestions:work:shapes/circle',
+      title: '2 REVIEW.md suggestions wait for review',
       at: hoursAgo(2),
       href,
       action: { type: 'review', label: 'Review', href },
@@ -505,22 +500,21 @@ describe('Needs attention rules', () => {
           },
         ],
         repos: ['work:colors/teal'],
-        learnings: [learning('k1', undefined, hoursAgo(4))],
+        suggestions: [suggestion('k1', 'work:colors/blue', hoursAgo(4))],
       }),
     )
     expect(items.map((item) => item.kind)).toEqual([
       'vulnerabilities',
       'budget-blocked',
       'job-failures',
-      'learnings',
+      'review-suggestions',
       'not-analysed',
     ])
     expect(items[1]?.href).toBe('/ops/runs?status=blocked')
     expect(items[3]).toMatchObject({
-      repos: [],
-      title: '1 learned rule waits for review',
-      href: '/inbox?item=learning%3Ak1&kind=learning',
-      action: { type: 'review', href: '/inbox?item=learning%3Ak1&kind=learning' },
+      repos: [{ repo: 'work:colors/blue' }],
+      title: '1 REVIEW.md suggestion waits for review',
+      href: '/repos/work/colors/blue?tab=rules&section=suggestions',
     })
   })
 })
@@ -534,7 +528,7 @@ describe('summarizeChanges', () => {
       event('user.preferences', hoursAgo(1)),
       event('user.login', hoursAgo(1)),
       event('job.create', hoursAgo(1), 'work:shapes/circle'),
-      { ...event('rule.update', hoursAgo(1)), outcome: 'denied' },
+      { ...event('review-rules.mode', hoursAgo(1)), outcome: 'denied' },
     ])
     expect(changes).toEqual([
       {
@@ -579,22 +573,16 @@ describe('summarizeChanges', () => {
     ])
   })
 
-  test('learning decisions and rule edits are changes', () => {
+  test('review rules edits are changes', () => {
     const changes = summarizeChanges([
-      {
-        ...event('learning.approve', hoursAgo(1), 'work:shapes/circle'),
-        target: { type: 'learning', id: 'l-1', repo: 'work:shapes/circle' },
-      },
-      { ...event('learning.reject', hoursAgo(2)), target: { type: 'learning', id: 'l-2' } },
-      { ...event('learning.update', hoursAgo(2)), target: { type: 'learning', id: 'l-3' } },
-      { ...event('rule.update', hoursAgo(3)), target: { type: 'rule', id: 'r-1' } },
-      { ...event('rule.delete', hoursAgo(4)), target: { type: 'rule', id: 'r-2' } },
+      event('review-rules.virtual.update', hoursAgo(1), 'work:shapes/circle'),
+      event('review-rules.link.add', hoursAgo(2), 'work:shapes/circle'),
+      event('review-rules.proposal.dropped', hoursAgo(3)),
     ])
     expect(changes.map((change) => [change.text, change.href])).toEqual([
-      ['Approved a learned rule for shapes/circle', '/knowledge/learnings?learning=l-1'],
-      ['Rejected a learned rule', '/knowledge/learnings?learning=l-2'],
-      ['Edited a rule', '/knowledge/rules?rule=r-1'],
-      ['Deleted a rule', '/knowledge/rules'],
+      ['Edited REVIEW.md for shapes/circle', '/repos/work/shapes/circle?tab=rules'],
+      ['Linked review rules for shapes/circle', '/repos/work/shapes/circle?tab=rules'],
+      ['Dropped REVIEW.md suggestions', '/repos'],
     ])
   })
 

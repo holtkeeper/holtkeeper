@@ -10,10 +10,11 @@ export interface Tables {
   linkTokens: SQL.Query<unknown>
   jobs: SQL.Query<unknown>
   knowledgeFold: SQL.Query<unknown>
-  rules: SQL.Query<unknown>
-  ruleHistory: SQL.Query<unknown>
-  learnings: SQL.Query<unknown>
-  learningClaims: SQL.Query<unknown>
+  reviewFiles: SQL.Query<unknown>
+  reviewFileHistory: SQL.Query<unknown>
+  reviewLinks: SQL.Query<unknown>
+  reviewProposals: SQL.Query<unknown>
+  reviewClaims: SQL.Query<unknown>
   reviewReactions: SQL.Query<unknown>
   aiUsage: SQL.Query<unknown>
   chatThreads: SQL.Query<unknown>
@@ -48,10 +49,11 @@ export function tables(sql: SQL, schema: string): Tables {
     linkTokens: name('link_tokens'),
     jobs: name('jobs'),
     knowledgeFold: name('knowledge_fold'),
-    rules: name('rules'),
-    ruleHistory: name('rule_history'),
-    learnings: name('learnings'),
-    learningClaims: name('learning_claims'),
+    reviewFiles: name('review_files'),
+    reviewFileHistory: name('review_file_history'),
+    reviewLinks: name('review_links'),
+    reviewProposals: name('review_proposals'),
+    reviewClaims: name('review_claims'),
     reviewReactions: name('review_reactions'),
     aiUsage: name('ai_usage'),
     chatThreads: name('chat_threads'),

@@ -1,4 +1,4 @@
-import type { ReviewDetail, ReviewList, ReviewQuality } from '@holtkeeper/api'
+import type { ReactionTotalsList, ReviewDetail, ReviewList, ReviewQuality } from '@holtkeeper/api'
 import { qualityGroups, reviewDataSchema } from '@holtkeeper/review'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -44,8 +44,9 @@ const querySchema = z.object({
  * metrics; `GET /reviews/:id` is one run with its findings, 404 when the record is not a review or
  * its repository is hidden from the caller. `GET /reviews/quality` says how the comments fared
  * (`ReviewQuality`): per category, severity, model, prompt version or source, how many ended in
- * changed code, a resolved or an ignored thread, over the last 90 days by default. None of them
- * asks the forge or a model.
+ * changed code, a resolved or an ignored thread, over the last 90 days by default.
+ * `GET /reviews/reactions` sums 👍/👎 on review comments per finding category, of one `repo` or,
+ * with a global `analyses:read`, of all. None of them asks the forge or a model.
  */
 export function reviewRoutes(deps: ServerDeps) {
   const { store } = deps
@@ -73,6 +74,19 @@ export function reviewRoutes(deps: ServerDeps) {
     )
   })
 
+  app.get('/reviews/reactions', async (c) => {
+    const repo = parseRepo(c.req.query('repo'))
+    if (!repo) {
+      authorize(c, 'analyses:read', { kind: 'global' })
+      return c.json<ReactionTotalsList>({ totals: await store.reviewSignals.reactionTotals() })
+    }
+    authorize(c, 'analyses:read', { kind: 'repo', repo })
+    const totals = await store.reviewSignals.reactionTotals({
+      repos: [`${repo.forge}:${repo.path}`],
+    })
+    return c.json<ReactionTotalsList>({ totals })
+  })
+
   app.get('/reviews/quality', async (c) => {
     const query = readQuery(c, qualityQuerySchema)
     const repo = parseRepo(c.req.query('repo'))
@@ -81,7 +95,7 @@ export function reviewRoutes(deps: ServerDeps) {
     const repos = await activityRepos(deps, principal, query.activity)
     return c.json<ReviewQuality>(
       await reviewQuality(
-        { learnings: store.learnings, targetOf: sameRepo },
+        { reviewSignals: store.reviewSignals, targetOf: sameRepo },
         (target) => canSee(principal, 'analyses:read', target),
         {
           by: query.by,

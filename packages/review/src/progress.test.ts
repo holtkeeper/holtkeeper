@@ -186,9 +186,11 @@ describe('review analyzer texts', () => {
     const { forge, events, submissions, notes } = noteForge()
     await run(forge)
     // The note says it is posting, then goes away.
-    expect(events).toEqual(['post', 'update', 'review', 'delete'])
+    expect(events).toEqual(['post', 'review', 'update', 'delete'])
     expect(notes.size).toBe(0)
-    expect(submissions[0]?.summary).toContain('Holtkeeper learns from your answers')
+    expect(submissions[0]?.summary).toContain(
+      'Holtkeeper turns such answers into suggested REVIEW.md changes',
+    )
   })
 
   test('progressNote never posts no progress note', async () => {
@@ -248,7 +250,7 @@ describe('review analyzer texts', () => {
       { translate: [{ items: translation }] },
     )
     expect(tasks.map((task) => task.taskKind)).toEqual(['translate'])
-    expect(submissions[0]?.summary).toContain('RU _Holtkeeper learns from your answers')
+    expect(submissions[0]?.summary).toContain('RU _A comment is wrong or misses the point?')
     expect(notes.size).toBe(0)
     expect(result.data.usage?.turns).toBe(2)
     expect(await store.locales('review')).toEqual(['ru'])

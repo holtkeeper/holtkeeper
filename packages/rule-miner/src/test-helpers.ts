@@ -1,11 +1,8 @@
 import type { DiffFile, Discussion, GitForge, MergeRequestRecord } from '@holtkeeper/forge'
-import type {
-  AuditEventInput,
-  AuditStore,
-  KvStore,
-  Learning,
-  LearningStore,
-} from '@holtkeeper/store'
+import type { AuditEventInput, AuditStore, KvStore, ProposalEvidence } from '@holtkeeper/store'
+
+import type { RuleMinerDeps } from './analyzer.ts'
+import { ruleKey } from './generate.ts'
 
 export const mergeRequest = (
   id: number,
@@ -92,18 +89,34 @@ export function fakeForge(
   return { forge, calls }
 }
 
-export function fakeStore(initial: Learning[] = []) {
-  const learnings = new Map(initial.map((learning) => [learning.id, structuredClone(learning)]))
+/** An in-memory proposal queue as the server keeps it: one open proposal per rule text. */
+export function fakeProposals(existing: string[] = []) {
+  const proposals: { id: string; text: string; key: string; evidence: ProposalEvidence[] }[] = []
+  const deps: RuleMinerDeps['proposals'] = {
+    add: async (_repo, input) => {
+      const key = ruleKey(input.text)
+      const same = proposals.find((proposal) => proposal.key === key)
+      if (same) {
+        same.evidence.push(...input.evidence)
+        return { status: 'merged', proposal: same, added: input.evidence.length }
+      }
+      const proposal = {
+        id: `p-${proposals.length + 1}`,
+        text: input.text,
+        key,
+        evidence: [...input.evidence],
+      }
+      proposals.push(proposal)
+      return { status: 'added', proposal, added: input.evidence.length }
+    },
+    existing: async () => [...existing, ...proposals.map((proposal) => proposal.text)],
+  }
+  return { deps, proposals }
+}
+
+export function fakeStore() {
   const values = new Map<string, unknown>()
   const events: AuditEventInput[] = []
-  const learningStore: Partial<LearningStore> = {
-    get: async (id) => structuredClone(learnings.get(id)),
-    list: async () => [...learnings.values()].map((learning) => structuredClone(learning)),
-    find: async (key) => [...learnings.values()].find((learning) => learning.key === key),
-    put: async (learning) => {
-      learnings.set(learning.id, structuredClone(learning))
-    },
-  }
   const kv: Partial<KvStore> = {
     get: async (key) => values.get(key),
     set: async (key, value) => {
@@ -119,33 +132,11 @@ export function fakeStore(initial: Learning[] = []) {
   return {
     store: {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the methods the miner calls
-      learnings: learningStore as LearningStore,
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above
       kv: kv as KvStore,
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above
       audit: audit as AuditStore,
     },
-    learnings,
     values,
     events,
   }
 }
-
-export const learning = (overrides: Partial<Learning>): Learning => ({
-  id: 'l-1',
-  text: 'Some rule.',
-  key: 'some rule',
-  scope: { repos: ['gitlab:acme/widgets'] },
-  origin: 'reply',
-  status: 'active',
-  sources: [],
-  createdAt: '2026-09-01T00:00:00.000Z',
-  updatedAt: '2026-09-01T00:00:00.000Z',
-  activeAt: '2026-09-01T00:00:00.000Z',
-  lastReinforcedAt: '2026-09-01T00:00:00.000Z',
-  uses: 0,
-  actedOn: 0,
-  votesUp: 0,
-  votesDown: 0,
-  ...overrides,
-})

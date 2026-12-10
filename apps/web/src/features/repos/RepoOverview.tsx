@@ -64,7 +64,7 @@ function deliveryLink(repo: RepoRef, key: DeliveryCard['key']): ReactNode {
       ? hubSearch('releases')
       : key === 'reviews'
         ? hubSearch('quality', 'reviews')
-        : hubSearch('knowledge')
+        : hubSearch('rules')
   return (
     <HubLink repo={repo} search={search}>
       Open
@@ -368,7 +368,7 @@ export function RepoOverview({ repo, overview }: { repo: RepoRef; overview: Over
       >
         {cards('quality')}
       </Block>
-      <Block title="Delivery and activity" hint="Releases, reviews, agent work and knowledge">
+      <Block title="Delivery and activity" hint="Releases, reviews, agent work and review rules">
         {deliveryCards(overview, can('releases:read')).map((card) => (
           <HubCard key={card.key} card={card} open={deliveryLink(repo, card.key)} />
         ))}

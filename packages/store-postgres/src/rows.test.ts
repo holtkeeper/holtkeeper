@@ -4,7 +4,6 @@ import {
   type AiUsageRow,
   type AnalysisRow,
   type JobRow,
-  type RuleRow,
   iso,
   num,
   toAiUsage,
@@ -12,8 +11,6 @@ import {
   toCredential,
   toIdentity,
   toJob,
-  toRule,
-  toRuleRevision,
 } from './rows.ts'
 
 const at = new Date('2026-10-30T10:00:00.000Z')
@@ -147,45 +144,6 @@ describe('row mapping', () => {
       userId: 'u',
       username: 'jdoe',
       updatedAt: iso(at),
-    })
-  })
-
-  test('rules and revisions round-trip, absent fields stay absent', () => {
-    const row: RuleRow = {
-      id: 'r',
-      title: 't',
-      body: 'b',
-      description: null,
-      scope: { repos: ['games/**'] },
-      files: null,
-      agents: null,
-      always_apply: null,
-      author: 'jane',
-      created_at: at,
-      updated_at: at,
-      updated_by: null,
-      version: 2,
-    }
-    const rule = toRule(row)
-    expect(rule).toEqual({
-      id: 'r',
-      title: 't',
-      body: 'b',
-      scope: { repos: ['games/**'] },
-      author: 'jane',
-      createdAt: iso(at),
-      updatedAt: iso(at),
-      version: 2,
-    })
-    expect(
-      toRule({ ...row, files: ['src/**'], agents: ['review'], always_apply: false }),
-    ).toMatchObject({ files: ['src/**'], agents: ['review'], alwaysApply: false })
-    const content = { title: 't', body: 'b', scope: { all: true }, description: 'd' }
-    expect(toRuleRevision({ version: 1, content, edited_by: 'bob', edited_at: at })).toEqual({
-      ...content,
-      version: 1,
-      editedBy: 'bob',
-      editedAt: iso(at),
     })
   })
 

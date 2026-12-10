@@ -24,13 +24,6 @@ export const cascadeFor = (
     (entry) => !definition.global || entry.scope.all === true,
   )
 
-/** The entry of `definition` that applies to `target`, per `cascadeFor`. */
-export const applyingEntry = (
-  entries: readonly SettingEntry[],
-  definition: Pick<SettingDefinition, 'key' | 'global'>,
-  target: RepoRef,
-): SettingEntry | undefined => cascadeFor(entries, definition, target)[0]
-
 /** The organization's entry of `key`: the newest one scoped `{ all: true }`, never a secret. */
 export const orgEntry = (entries: readonly SettingEntry[], key: string): SettingEntry | undefined =>
   resolveGlobalSetting(

@@ -22,7 +22,7 @@ import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { builtinSettings } from '@holtkeeper/settings'
-import type { LibraryPackageSize, RuleInput, Store } from '@holtkeeper/store'
+import type { LibraryPackageSize, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import type { UsagesData } from '@holtkeeper/usages'
 import { aesVault } from '@holtkeeper/vault'
@@ -58,12 +58,10 @@ const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
     games: [{ scope: { repos: ['work:games/a'] }, actions: ['analyses:read', 'analyses:run'] }],
-    readers: [{ scope: { repos: ['work:games/a'] }, actions: ['knowledge:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
 const asGames = { 'x-forwarded-user': 'bob', 'x-forwarded-groups': 'games' }
-const asReader = { 'x-forwarded-user': 'ann', 'x-forwarded-groups': 'readers' }
 
 const ui = (version: string, names: string[]): ApiPackage => ({
   name: '@acme/ui',
@@ -694,9 +692,6 @@ describe('MCP endpoint', () => {
       'package_changes',
       'package_usage',
       'evaluate_dependency',
-      'search_knowledge',
-      'propose_learning',
-      'repo_rules',
       'check_commit_message',
       'code_review',
       'report_secret_exposure',
@@ -712,13 +707,7 @@ describe('MCP endpoint', () => {
     expect(hidden.isError).toBe(true)
     const rules = await callTool('repo_rules', { repo: 'work:games/a' }, bearer)
     expect(rules.isError).toBe(true)
-    const proposal = await callTool(
-      'propose_rule_change',
-      { repo: 'work:games/a', section: 'general', rule: 'Name scenes after levels.', reason: 'x' },
-      bearer,
-    )
-    expect(proposal.isError).toBe(true)
-    expect(await store.learnings.list()).toEqual([])
+    expect(rules.content[0]?.text).toContain('rules are read by the review bot only')
 
     const tokens = await get<McpTokenList>('/api/api-surface/mcp/tokens', bearer)
     expect(tokens.tokens.map((t) => t.name)).toEqual(['laptop'])
@@ -767,16 +756,11 @@ describe('MCP endpoint', () => {
       (await releaseToolsOf({ authorization: `Bearer ${chosen.secret}` })).map((tool) => tool.name),
     ).toEqual(['release_rules', 'release_status', 'release_changes'])
     const rules = await callTool(
-      'repo_rules',
-      { repo: 'work:games/a', topics: ['releases'] },
-      bearer,
+      'release_rules',
+      { repo: 'work:games/a' },
+      { authorization: `Bearer ${chosen.secret}` },
     )
     expect(rules.content[0]?.text).toContain('# How `work:games/a` releases')
-    expect(rules.content[0]?.text).not.toContain('# Release rules of')
-    expect(rules.content[0]?.text).toContain(
-      "Repository rules for release notes: repo_rules with `agent: 'release'`.",
-    )
-    expect(rules.content[0]?.text).not.toContain('## Repository rules for release notes')
   })
 
   test('tokens serve the toolsets their owner picks, QA tasks off unless turned on', async () => {
@@ -1202,113 +1186,6 @@ describe('usage routes and tools', () => {
   })
 })
 
-const entry = (id: string, fields: Partial<RuleInput>) =>
-  store.rules.put({
-    id,
-    title: `Rule ${id}`,
-    body: 'Body.',
-    scope: { all: true },
-    author: 'header:jane',
-    createdAt: '2026-10-01T00:00:00.000Z',
-    updatedAt: '2026-10-01T00:00:00.000Z',
-    ...fields,
-  })
-
-describe('knowledge tools', () => {
-  beforeEach(async () => {
-    await entry('dates', {
-      title: 'Use date-fns instead of moment',
-      body: 'moment is frozen; new code formats dates with date-fns.',
-      scope: { repos: ['work:games/a'] },
-    })
-    await entry('tokens', {
-      title: 'Design tokens instead of moment colors',
-      body: 'Never hardcode colors.',
-      scope: { repos: ['work:libs/ui'] },
-    })
-  })
-
-  test('search rules and active learnings, by repository', async () => {
-    const found = await callTool('search_knowledge', { query: 'moment' }, asAdmin)
-    expect(found.content[0]?.text).toContain('### [rule:dates] Use date-fns instead of moment')
-    expect(found.content[0]?.text).toContain('[rule:tokens]')
-
-    const forGames = await callTool(
-      'search_knowledge',
-      { query: 'moment', repo: 'work:games/a' },
-      asAdmin,
-    )
-    expect(forGames.content[0]?.text).toContain('[rule:dates]')
-    expect(forGames.content[0]?.text).not.toContain('[rule:tokens]')
-
-    const reader = await callTool('search_knowledge', { query: 'moment' }, asReader)
-    expect(reader.content[0]?.text).toContain('[rule:dates]')
-    expect(reader.content[0]?.text).not.toContain('[rule:tokens]')
-
-    const denied = await callTool(
-      'search_knowledge',
-      { query: 'moment', repo: 'work:games/a' },
-      asGames,
-    )
-    expect(denied.isError).toBe(true)
-  })
-
-  test('proposed learnings wait for the approval delay, are audited and repeats merge', async () => {
-    const proposed = await callTool(
-      'propose_learning',
-      {
-        text: 'Scenes unload their textures before switching levels.',
-        reason: 'Textures leaked in two merge requests.',
-        repo: 'work:games/a',
-      },
-      asAdmin,
-    )
-    expect(proposed.content[0]?.text).toContain('for `work:games/a`')
-    const [stored] = await store.learnings.list()
-    expect(stored).toMatchObject({
-      origin: 'agent',
-      status: 'pending',
-      scope: { repos: ['work:games/a'] },
-      sources: [{ repo: 'work:games/a', author: 'header:jane' }],
-    })
-    const events = await store.audit.list({ action: 'learning.create' })
-    expect(events.events.map((event) => [event.target.id, event.target.repo])).toEqual([
-      [stored?.id, 'work:games/a'],
-    ])
-
-    const again = await callTool(
-      'propose_learning',
-      { text: 'Scenes unload their textures before switching levels', repo: 'work:games/a' },
-      asReader,
-    )
-    expect(again.content[0]?.text).toStartWith(`Not added: [learn:${stored?.id}] (pending)`)
-    expect(await store.learnings.list()).toHaveLength(1)
-
-    const denied = await callTool(
-      'propose_learning',
-      { text: 'Anything goes.', repo: 'work:games/a' },
-      asGames,
-    )
-    expect(denied.isError).toBe(true)
-  })
-})
-
-describe('rules tools', () => {
-  test('repo_rules resolves panel rules and search_knowledge reads one by id', async () => {
-    await entry('assets', {
-      title: 'Scene assets',
-      body: 'Scenes own their assets.',
-      scope: { repos: ['work:games/a'] },
-    })
-    const rules = await callTool('repo_rules', { repo: 'work:games/a' }, asAdmin)
-    expect(rules.content[0]?.text).toContain('Scenes own their assets.')
-    const rule = await callTool('search_knowledge', { id: 'rule:assets' }, asReader)
-    expect(rule.content[0]?.text).toContain('# [rule:assets] Scene assets')
-    expect((await callTool('get_rule', { id: 'rule:assets' }, asReader)).isError).toBe(true)
-    expect((await callTool('repo_rules', { repo: 'work:games/a' }, asGames)).isError).toBe(true)
-  })
-})
-
 describe('evaluate_dependency', () => {
   beforeEach(async () => {
     const moment = {
@@ -1374,10 +1251,9 @@ describe('evaluate_dependency', () => {
       createdAt: '2026-10-20T00:00:00.000Z',
       data: { tool: { name: 'osv-scanner' }, policy: { ...policy, deny: ['MIT'] }, packages: [] },
     })
-    await entry('dates', { title: 'Use date-fns instead of moment' })
   })
 
-  test('joins uses, advisories, licenses and repository rules', async () => {
+  test('joins uses, advisories and licenses', async () => {
     const result = await callTool(
       'evaluate_dependency',
       { package: 'moment', version: '2.29.1', repo: 'work:libs/ui' },
@@ -1391,7 +1267,7 @@ describe('evaluate_dependency', () => {
     expect(text).toContain('- 2.29.1: MIT — allowed in `work:games/a`')
     expect(text).toContain('- Under the license policy of `work:libs/ui`: denied (MIT).')
     expect(text).not.toContain('## Package size')
-    expect(text).toContain('[rule:dates] Use date-fns instead of moment')
+    expect(text).not.toContain('Repository rules')
   })
 
   test('advisories need audits:read', async () => {
@@ -1499,39 +1375,24 @@ describe('API catalog index', () => {
 })
 
 describe('commit conventions', () => {
-  test('combine the setting with history and check messages', async () => {
-    await store.settings.put({
-      id: 'conventions',
-      key: 'commits.conventions',
-      scope: { repos: ['work:games/a'] },
-      value: { commit: { maxLength: 50 }, notes: 'Squash merge requests.' },
-      secret: false,
-      updatedAt: now.toISOString(),
-    })
-    const listed = await callTool(
-      'repo_rules',
-      { repo: 'work:games/a', topics: ['commits'] },
-      asGames,
-    )
+  test('are derived from history and push rules and check messages', async () => {
+    const listed = await callTool('check_commit_message', { repo: 'work:games/a' }, asGames)
     const text = listed.content[0]?.text ?? ''
     expect(text).toContain('# Commit conventions of work:games/a')
     expect(text.match(/# Commit conventions of/g)).toHaveLength(1)
     expect(text).toContain('Template: `<type>(<scope>): [<TICKET>] <subject>`')
-    expect(text).toContain('- Title at most 50 characters _(Holtkeeper setting)_')
     expect(text).toContain('`feat(scene): [GAME-0] add level 0`')
-    expect(text).toContain('Squash merge requests.')
 
     const checked = await callTool(
       'check_commit_message',
       { repo: 'work:games/a', message: 'Add level', branch: 'levels' },
       asGames,
     )
-    expect(checked.content[0]?.text).toContain('error: The branch name must match `^(feat|fix)/`')
     expect(checked.content[0]?.text).toContain('warning: The title must look like')
+    expect(checked.content[0]?.text).toContain('Branch: not checked.')
 
     expect(
-      (await callTool('repo_rules', { repo: 'work:libs/ui', topics: ['commits'] }, asGames))
-        .isError,
+      (await callTool('check_commit_message', { repo: 'work:libs/ui' }, asGames)).isError,
     ).toBe(true)
   })
 })

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import { type RegistryToolset, defineTool } from '@holtkeeper/agent-tools'
-import type { Action, ForbiddenError, RuleView } from '@holtkeeper/api'
+import type { Action, ForbiddenError } from '@holtkeeper/api'
 import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
@@ -26,9 +26,6 @@ const auth = headerAuth({
   roles: {
     reader: [{ scope: { repos: ['work:acme/*'] }, actions: ['repos:read'] }],
     spender: [{ scope: { repos: ['work:acme/*'] }, actions: ['ai:read'] }],
-    writer: [
-      { scope: { repos: ['work:other/*'] }, actions: ['knowledge:write', 'knowledge:read'] },
-    ],
     admin: [{ scope: { all: true }, actions: ['*'] }],
   },
 })
@@ -124,15 +121,15 @@ describe('403 body', () => {
       ],
       [
         'spender',
-        'knowledge:read',
-        (repo) => ({ path: `/api/rules/effective?repo=${repo}` }),
-        'missing permission knowledge:read',
+        'repos:read',
+        (repo) => ({ path: `/api/review-rules/effective?repo=${repo}` }),
+        'missing permission repos:read',
       ],
       [
         'spender',
-        'knowledge:read',
-        (repo) => ({ path: `/api/learnings/reactions?repo=${repo}` }),
-        'missing permission knowledge:read',
+        'analyses:read',
+        (repo) => ({ path: `/api/reviews/reactions?repo=${repo}` }),
+        'missing permission analyses:read',
       ],
     ]
     for (const [role, action, request, error] of pairs) {
@@ -145,27 +142,6 @@ describe('403 body', () => {
         })
       }
     }
-  })
-
-  test('a rule of another repository names only the action', async () => {
-    const app = setup()
-    const created = await app.request('/api/rules', {
-      method: 'POST',
-      headers: { ...as('admin'), 'content-type': 'application/json' },
-      body: JSON.stringify({
-        title: 'Prefer round widgets',
-        body: 'Round widgets roll.',
-        scope: { repos: ['work:other/*'] },
-      }),
-    })
-    expect(created.status).toBe(201)
-    const rule = (await created.json()) as RuleView
-    expect(await denied(app, `/api/rules/${rule.id}`, 'reader')).toEqual({
-      error: 'missing permission knowledge:read',
-      missing: { action: 'knowledge:read' },
-    })
-    const missing = await app.request('/api/rules/nope', { headers: as('reader') })
-    expect(missing.status).toBe(404)
   })
 
   test('records of a hidden repository name only the action', async () => {
@@ -184,27 +160,9 @@ describe('403 body', () => {
       createdAt: '2026-11-15T10:00:00.000Z',
       data: {},
     })
-    await store.learnings.put({
-      id: 'l1',
-      text: 'Prefer round widgets.',
-      key: 'prefer round widgets',
-      scope: { repos: ['work:other/secret'] },
-      origin: 'reply',
-      status: 'pending',
-      sources: [],
-      createdAt: '2026-11-15T10:00:00.000Z',
-      updatedAt: '2026-11-15T10:00:00.000Z',
-      activeAt: '2026-11-18T10:00:00.000Z',
-      lastReinforcedAt: '2026-11-15T10:00:00.000Z',
-      uses: 0,
-      actedOn: 0,
-      votesUp: 0,
-      votesDown: 0,
-    })
     const cases: [string, Action, { method?: string; body?: unknown }][] = [
       [`/api/jobs/${job.id}`, 'analyses:read', {}],
       [`/api/analyses/${analysis.id}`, 'analyses:read', {}],
-      ['/api/learnings/l1/reject', 'knowledge:write', { method: 'POST', body: {} }],
     ]
     for (const [path, action, init] of cases) {
       // oxlint-disable-next-line no-await-in-loop -- a handful of sequential requests
@@ -212,23 +170,6 @@ describe('403 body', () => {
       expect(answer.missing).toEqual({ action })
       expect(JSON.stringify(answer)).not.toContain('other/secret')
     }
-  })
-
-  test('a rule written outside the caller scope names the action only', async () => {
-    const app = setup()
-    expect(
-      await denied(app, '/api/rules', 'writer', {
-        method: 'POST',
-        body: {
-          title: 'Round',
-          body: 'Use round widgets.',
-          scope: { repos: ['work:acme/gadget'] },
-        },
-      }),
-    ).toEqual({
-      error: 'missing permission knowledge:write',
-      missing: { action: 'knowledge:write' },
-    })
   })
 })
 

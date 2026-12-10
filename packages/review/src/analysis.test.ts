@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { createFakeRunner } from '@holtkeeper/exec/testing'
 import { memoryStore } from '@holtkeeper/store/memory'
 
-import { HEAD, addedFile, fakeAgent, fakeForge } from '../test/fakes.ts'
+import { HEAD, addedFile, fakeAgent, fakeForge, guideOf } from '../test/fakes.ts'
 import { reviewAnalysis, reviewMetrics, reviewMetricsSchema } from './analysis.ts'
 import { createReviewAnalyzer, reviewOptionsSchema } from './analyzer.ts'
 import { requireReviewForge } from './pipeline.ts'
@@ -104,6 +104,22 @@ const reviewWith = async (
   return { data: result.data, submissions, tasks, calls }
 }
 
+const declineThread = (id: string) => ({
+  id,
+  resolvable: true,
+  resolved: false,
+  notes: [
+    {
+      id: 1,
+      author: 'bot',
+      body: 'x <!-- holtkeeper:review id=f -->',
+      createdAt: '',
+      system: false,
+    },
+    { id: 2, author: 'jane', body: 'Floats are fine in charts.', createdAt: '', system: false },
+  ],
+})
+
 describe('reviewAnalysis', () => {
   test('validates its data', () => {
     expect(reviewAnalysis.schema.safeParse(data()).success).toBe(true)
@@ -178,7 +194,7 @@ describe('review analyzer', () => {
     const analyzer = createReviewAnalyzer({
       guideFor: async (target, request) => {
         asked.push({ target, request })
-        return { text: '# Repository rules\n\nFolder rule.', sources: [] }
+        return guideOf('# Repository rules\n\nFolder rule.')
       },
     })
     const { agent, tasks } = fakeAgent({
@@ -267,6 +283,56 @@ describe('review analyzer', () => {
     expect(submissions).toEqual([])
   })
 
+  test('an accepted decline with a reason becomes a REVIEW.md suggestion; a first pushback does not', async () => {
+    const { forge } = fakeForge({
+      files: [],
+      discussions: [declineThread('d1'), declineThread('d2')],
+    })
+    const { agent } = fakeAgent({
+      review: [
+        {
+          answers: [
+            {
+              id: 'd1',
+              action: 'explain',
+              body: 'Left to you.',
+              resolve: true,
+              proposal: 'Allow floats in chart scaling code.',
+            },
+            {
+              id: 'd2',
+              action: 'explain',
+              body: 'The risk is rounding drift.',
+              resolve: false,
+              proposal: 'Ignore rounding.',
+            },
+          ],
+        },
+      ],
+    })
+    const added: unknown[] = []
+    const analyzer = createReviewAnalyzer({
+      proposals: { add: async (target, proposal) => added.push({ target, proposal }) },
+    })
+    await analyzer.run({
+      repo,
+      forge,
+      agent,
+      runner: createFakeRunner().runner,
+      options: reviewOptionsSchema.parse({ mergeRequest: 7, replies: true }),
+    })
+    expect(added).toEqual([
+      {
+        target: repo,
+        proposal: expect.objectContaining({
+          origin: 'dismissal',
+          text: 'Allow floats in chart scaling code.',
+          evidence: expect.objectContaining({ mergeRequest: 7 }),
+        }),
+      },
+    ])
+  })
+
   test('replies are answered with the Guide as context', async () => {
     const { forge } = fakeForge({
       files: [],
@@ -292,10 +358,7 @@ describe('review analyzer', () => {
       review: [{ action: 'concede', body: 'Right.', resolve: false }],
     })
     const analyzer = createReviewAnalyzer({
-      guideFor: async () => ({
-        text: 'Prices are integer cents.',
-        sources: ['All repositories', 'acme/web/**'],
-      }),
+      guideFor: async () => guideOf('Prices are integer cents.', ['REVIEW.md', 'AGENTS.md']),
     })
     const result = await analyzer.run({
       repo,
@@ -306,7 +369,10 @@ describe('review analyzer', () => {
     })
     expect(tasks.at(-1)?.context).toBe('Prices are integer cents.')
     expect(result.data.summary).toBe('Replies in 1 thread: 1 answered.')
-    expect(result.data.ruleSources).toEqual(['All repositories', 'acme/web/**'])
+    expect(result.data.ruleSources?.map((source) => source.label)).toEqual([
+      'REVIEW.md',
+      'AGENTS.md',
+    ])
     expect(result.data.usage?.model).toBe('fake-main')
     expect(result.data.durationMs).toBeGreaterThanOrEqual(0)
   })
@@ -335,15 +401,20 @@ test('review metrics carry the model, wall time and Guide scopes of newer runs',
     data({
       usage: { turns: 2, model: 'model-a' },
       durationMs: 4200,
-      ruleSources: ['All repositories', 'AGENTS.md'],
+      ruleSources: [{ label: 'REVIEW.md' }, { label: 'AGENTS.md' }],
     }),
   )
   expect(metrics).toMatchObject({
     model: 'model-a',
     durationMs: 4200,
-    ruleSources: ['All repositories', 'AGENTS.md'],
+    ruleSources: [{ label: 'REVIEW.md' }, { label: 'AGENTS.md' }],
   })
   expect(reviewMetricsSchema.parse(metrics)).toEqual(metrics)
+})
+
+test('stored records with plain rule source labels still parse', () => {
+  const parsed = reviewDataSchema.parse({ ...data(), ruleSources: ['All repositories'] })
+  expect(parsed.ruleSources).toEqual([{ label: 'All repositories' }])
 })
 
 test('review metrics carry refuted findings and how a reply answered', () => {

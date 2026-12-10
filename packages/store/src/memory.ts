@@ -11,9 +11,9 @@ import {
   matchesJobSearch,
   STALE_JOB_ERROR,
 } from './jobs.ts'
-import { memoryLearnings } from './learnings.ts'
 import { memoryLibraries } from './libraries.ts'
-import { memoryRules } from './rules.ts'
+import { memoryReviewRules } from './review-rules.ts'
+import { memoryReviewSignals } from './review-signals.ts'
 import { memorySlackMessages } from './slack.ts'
 import type {
   AnalysisQuery,
@@ -207,8 +207,8 @@ export function memoryStore(): Store {
       },
     },
     jobs,
-    rules: memoryRules(),
-    learnings: memoryLearnings(),
+    reviewRules: memoryReviewRules(),
+    reviewSignals: memoryReviewSignals(),
     aiUsage: memoryAiUsage(),
     chat: memoryChat(),
     config: memoryConfig(),

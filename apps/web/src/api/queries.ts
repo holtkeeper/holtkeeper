@@ -1,9 +1,5 @@
 import type {
   ActivityPeriod,
-  LearningCreateBody,
-  LearningPatch,
-  RuleAgent,
-  RuleInputBody,
   QaTaskView,
   AllowlistRenewInput,
   InboxItem,
@@ -30,6 +26,8 @@ import type {
   PutConfigInput,
   PutSettingInput,
   RepoRef,
+  ReviewLinkSource,
+  ReviewProposal,
   ReviewQualityQuery,
   ReviewQuery,
   Scope,
@@ -59,10 +57,8 @@ import {
   type ConfigCollections,
   type HistoryQuery,
   type JobQuery,
-  type LearningQuery,
   type PublicApiSearchQuery,
   type PublicApiSymbolQuery,
-  type RuleQuery,
   api,
 } from './endpoints.ts'
 
@@ -85,11 +81,7 @@ export const keys = {
   credentials: ['credentials'] as const,
   settings: ['settings'] as const,
   resolved: (focus: ScopeFocus) => ['settings', 'resolve', repoKey(focus.repo)] as const,
-  rules: ['rules'] as const,
-  rule: (ruleId: string) => ['rules', 'detail', ruleId] as const,
-  effectiveRules: (repo: RepoRef, agent: RuleAgent, files: readonly string[]) =>
-    ['rules', 'effective', repoKey(repo), agent, files.join(',')] as const,
-  learnings: ['learnings'] as const,
+  reviewRules: (repo: RepoRef) => ['review-rules', repoKey(repo)] as const,
   config: ['config'] as const,
   jobs: ['jobs'] as const,
   ai: ['ai'] as const,
@@ -210,8 +202,6 @@ function decideInbox(
 ): Promise<unknown> {
   const approve = decision === 'approve'
   switch (item.kind) {
-    case 'learning':
-      return api.decideLearning(item.learningId, decision)
     case 'budget':
       return Promise.reject(new Error('a budget warning has nothing to decide'))
     default: {
@@ -230,7 +220,6 @@ function decideInbox(
 }
 
 const areaKeys: Record<InboxItem['kind'], readonly (readonly string[])[]> = {
-  learning: [keys.learnings, keys.rules],
   allowlist: [keys.settings, ['findings']],
   budget: [keys.ai],
 }
@@ -244,7 +233,7 @@ export const decisionQueryKeys = (kinds: readonly InboxItem['kind'][]): (readonl
 /**
  * Decisions on Inbox items, one at a time or in bulk. Bulk runs the rows one after another on
  * the client and reports errors per row. Every decision refreshes Inbox, Home and the queries of
- * the item's own area (learnings, rules, releases, settings).
+ * the item's own area (releases, settings, AI).
  */
 export function useInboxDecisions() {
   const client = useQueryClient()
@@ -552,111 +541,101 @@ export function useSettingMutations() {
   }
 }
 
-/** Panel rules the caller may read, sorted by title; filtered by repository and text. */
-export const useRules = (query: RuleQuery = {}, enabled = true) =>
+/** What the review bot reads for `repo` and what a person may change there. */
+export const useReviewRules = (repo: RepoRef) =>
+  useQuery({ queryKey: keys.reviewRules(repo), queryFn: () => api.reviewRules(repo) })
+
+/** The rules block the review bot gets on `repo` for changes touching `files`. */
+export const useEffectiveReviewRules = (repo: RepoRef, files: readonly string[] = []) =>
   useQuery({
-    queryKey: [
-      ...keys.rules,
-      'list',
-      query.repo ? repoKey(query.repo) : '*',
-      query.text?.trim() ?? '',
-    ],
-    queryFn: () => api.rules(query),
+    queryKey: [...keys.reviewRules(repo), 'effective', files.join(',')],
+    queryFn: () => api.effectiveReviewRules(repo, files),
     placeholderData: keepPreviousData,
+  })
+
+/** Versions of the virtual REVIEW.md of `repo`, newest first. */
+export const useReviewHistory = (repo: RepoRef, enabled = true) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'history'],
+    queryFn: () => api.reviewHistory(repo),
     enabled,
   })
 
-/** One rule with its previous versions; off while `ruleId` is unknown. */
-export const useRule = (ruleId: string | undefined) =>
+/** REVIEW.md proposals of `repo` with one status, newest first. */
+export const useReviewProposals = (repo: RepoRef, status: ReviewProposal['status'] = 'open') =>
   useQuery({
-    queryKey: keys.rule(ruleId ?? ''),
-    queryFn: () => api.rule(ruleId!),
-    enabled: ruleId !== undefined,
-  })
-
-/** The rules block an `agent` run on `repo` gets, touching `files`; off without `repo`. */
-export const useEffectiveRules = (
-  repo: RepoRef | undefined,
-  agent: RuleAgent,
-  files: readonly string[] = [],
-) =>
-  useQuery({
-    queryKey: repo ? keys.effectiveRules(repo, agent, files) : ['rules', 'effective', 'none'],
-    queryFn: () => api.effectiveRules(repo!, agent, files),
+    queryKey: [...keys.reviewRules(repo), 'proposals', status],
+    queryFn: () => api.reviewProposals(repo, status),
     placeholderData: keepPreviousData,
-    enabled: repo !== undefined,
   })
 
-/** Create, edit and delete rules; each refreshes every rules query, effective prompts included. */
-export function useRuleMutations() {
+/** The AI draft of `repo`'s REVIEW.md, polled while it runs. */
+export const useReviewDraft = (repo: RepoRef, enabled = true) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'draft'],
+    queryFn: () => api.reviewDraft(repo),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.status === 'running' ? 2000 : false),
+  })
+
+/** Every write of the Rules tab; each refreshes the repository's rules queries, Home and Inbox. */
+export function useReviewRuleMutations(repo: RepoRef) {
   const client = useQueryClient()
-  const onSuccess = () => client.invalidateQueries({ queryKey: keys.rules })
+  const onSuccess = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: keys.reviewRules(repo) }),
+      refreshDecisions(client),
+    ])
+  const target = repoKey(repo)
   return {
-    create: useMutation({ mutationFn: (input: RuleInputBody) => api.createRule(input), onSuccess }),
-    update: useMutation({
-      mutationFn: ({ id, input }: { id: string; input: RuleInputBody }) =>
-        api.updateRule(id, input),
+    putVirtual: useMutation({
+      mutationFn: (input: { text: string; expectedVersion?: number }) =>
+        api.putVirtualReview({ repo: target, ...input }),
       onSuccess,
     }),
-    remove: useMutation({ mutationFn: (id: string) => api.deleteRule(id), onSuccess }),
+    setMode: useMutation({
+      mutationFn: (input: { useVirtual: boolean; seedFromRepo?: boolean }) =>
+        api.setReviewMode({ repo: target, ...input }),
+      onSuccess,
+    }),
+    addLink: useMutation({
+      mutationFn: (source: ReviewLinkSource) => api.addReviewLink({ repo: target, source }),
+      onSuccess,
+    }),
+    bulkLink: useMutation({
+      mutationFn: (input: { source: ReviewLinkSource; repos: string[] }) =>
+        api.bulkReviewLink(input),
+      onSuccess,
+    }),
+    removeLink: useMutation({
+      mutationFn: (linkId: string) => api.removeReviewLink(repo, linkId),
+      onSuccess,
+    }),
+    setStatus: useMutation({
+      mutationFn: (input: { ids: string[]; status: ReviewProposal['status'] }) =>
+        api.setProposalStatus({ repo: target, ...input }),
+      onSuccess,
+    }),
+    startDraft: useMutation({
+      mutationFn: (proposalIds: string[]) => api.startReviewDraft({ repo: target, proposalIds }),
+      onSuccess,
+    }),
+    apply: useMutation({
+      mutationFn: (input: { text: string; proposalIds: string[]; baseVersion?: number }) =>
+        api.applyReviewDraft({ repo: target, ...input }),
+      onSuccess,
+    }),
   }
 }
 
-/** Learnings the caller may read, most recently updated first. */
-export const useLearnings = (query: LearningQuery = {}, enabled = true) =>
-  useQuery({
-    queryKey: [
-      ...keys.learnings,
-      'list',
-      (query.status ?? []).join(','),
-      (query.origin ?? []).join(','),
-      query.repo ? repoKey(query.repo) : '*',
-      query.text?.trim() ?? '',
-    ],
-    queryFn: () => api.learnings(query),
-    placeholderData: keepPreviousData,
-    enabled,
-  })
-
-/** 👍/👎 totals per finding category; without `repo` it needs a global `knowledge:read` grant. */
+/** 👍/👎 totals per finding category; without `repo` it needs a global `analyses:read` grant. */
 export const useReactionTotals = (repo: RepoRef | undefined, enabled = true) =>
   useQuery({
-    queryKey: [...keys.learnings, 'reactions', repo ? repoKey(repo) : '*'],
+    queryKey: ['reviews', 'reactions', repo ? repoKey(repo) : '*'],
     queryFn: () => api.reactions(repo),
     enabled,
     retry: false,
   })
-
-/**
- * Create, edit, approve, reject and delete learnings; each refreshes learnings, effective
- * prompts, Inbox and Home.
- */
-export function useLearningMutations() {
-  const client = useQueryClient()
-  const onSuccess = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: keys.learnings }),
-      client.invalidateQueries({ queryKey: keys.rules }),
-      refreshDecisions(client),
-    ])
-  return {
-    create: useMutation({
-      mutationFn: (input: LearningCreateBody) => api.createLearning(input),
-      onSuccess,
-    }),
-    edit: useMutation({
-      mutationFn: ({ id, input }: { id: string; input: LearningPatch }) =>
-        api.editLearning(id, input),
-      onSuccess,
-    }),
-    decide: useMutation({
-      mutationFn: ({ id, decision }: { id: string; decision: 'approve' | 'reject' }) =>
-        api.decideLearning(id, decision),
-      onSuccess,
-    }),
-    remove: useMutation({ mutationFn: (id: string) => api.deleteLearning(id), onSuccess }),
-  }
-}
 
 /** Forges of the effective config; needs global `settings:read`. */
 export const useForges = (enabled = true) =>

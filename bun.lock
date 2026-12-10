@@ -78,6 +78,7 @@
         "@holtkeeper/release": "workspace:*",
         "@holtkeeper/report": "workspace:*",
         "@holtkeeper/review": "workspace:*",
+        "@holtkeeper/review-ui": "workspace:*",
         "@holtkeeper/rule-miner": "workspace:*",
         "@holtkeeper/rules": "workspace:*",
         "@holtkeeper/secret-reports": "workspace:*",
@@ -117,6 +118,7 @@
         "@holtkeeper/ai-usage": "workspace:*",
         "@holtkeeper/api": "workspace:*",
         "@holtkeeper/brand": "workspace:*",
+        "@holtkeeper/changes": "workspace:*",
         "@internationalized/date": "^3.12.4",
         "@react-aria/ssr": "^3.10.1",
         "@react-aria/utils": "^3.34.1",
@@ -411,7 +413,6 @@
       "version": "0.0.0",
       "dependencies": {
         "@holtkeeper/forge": "workspace:*",
-        "zod": "^4.6.7",
       },
     },
     "packages/confluence": {
@@ -686,6 +687,7 @@
         "@holtkeeper/agent": "workspace:*",
         "@holtkeeper/agent-tools": "workspace:*",
         "@holtkeeper/analyzer": "workspace:*",
+        "@holtkeeper/assets": "workspace:*",
         "@holtkeeper/changes": "workspace:*",
         "@holtkeeper/depgraph-js": "workspace:*",
         "@holtkeeper/exec": "workspace:*",
@@ -708,12 +710,10 @@
       "name": "@holtkeeper/rule-miner",
       "version": "0.0.0",
       "dependencies": {
-        "@holtkeeper/access": "workspace:*",
         "@holtkeeper/agent": "workspace:*",
         "@holtkeeper/analyzer": "workspace:*",
         "@holtkeeper/forge": "workspace:*",
         "@holtkeeper/report": "workspace:*",
-        "@holtkeeper/rules": "workspace:*",
         "@holtkeeper/store": "workspace:*",
         "zod": "^4.6.7",
       },
@@ -726,10 +726,6 @@
       "version": "0.0.0",
       "dependencies": {
         "@holtkeeper/access": "workspace:*",
-        "@holtkeeper/commit-conventions": "workspace:*",
-        "@holtkeeper/forge": "workspace:*",
-        "@holtkeeper/settings": "workspace:*",
-        "@holtkeeper/store": "workspace:*",
       },
     },
     "packages/secret-reports": {

@@ -34,7 +34,6 @@ export const READ_ACTIONS: readonly Action[] = [
   'analyses:read',
   'audits:read',
   'releases:read',
-  'knowledge:read',
   'settings:read',
 ]
 
@@ -43,7 +42,6 @@ export const MANAGE_ACTIONS: readonly Action[] = [
   ...READ_ACTIONS,
   'analyses:run',
   'audits:run',
-  'knowledge:write',
   'releases:run',
   'settings:write',
   'ai:read',

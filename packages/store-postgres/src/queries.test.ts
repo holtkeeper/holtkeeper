@@ -5,21 +5,9 @@ import { SQL } from 'bun'
 import { coveredRepos, dimensionFlags, toBucket } from './ai-usage.ts'
 import { isUniqueViolation, statusList } from './jobs.ts'
 import { checkSchemaName, migrationLockKey, migrations, pendingMigrations } from './migrations.ts'
-import { RANK_WEIGHTS, searchTerms } from './search.ts'
+import { RANK_WEIGHTS } from './search.ts'
 
 describe('query building', () => {
-  test('search terms are distinct lowercase words without operators or quotes', () => {
-    expect(searchTerms('React "migr* AND react NEAR(x)')).toEqual([
-      'react',
-      'migr',
-      'and',
-      'near',
-      'x',
-    ])
-    expect(searchTerms(`'' :* & | ! <-> \\`)).toEqual([])
-    expect(searchTerms('   ')).toEqual([])
-  })
-
   test('rank weights put A over B over C over D', () => {
     const [d, c, b, a] = RANK_WEIGHTS
     expect(a).toBeGreaterThan(b)

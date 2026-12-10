@@ -1,5 +1,4 @@
 import type { Agent } from '@holtkeeper/agent'
-import { learningKey } from '@holtkeeper/rules'
 
 import type { ReviewComment } from './evidence.ts'
 import {
@@ -62,7 +61,7 @@ const NAME_MIN = 3
 /**
  * The deterministic check of the model's answer: comment ids the prompt did not list are ignored
  * and a rule left with none is dropped, so is a rule naming a comment's author; rules with the
- * same `learningKey` are merged. The rest is ordered by recurrence: distinct merge requests, then
+ * same `ruleKey` are merged. The rest is ordered by recurrence: distinct merge requests, then
  * comments, then the model's order. Nothing is capped here.
  */
 export function acceptRules(
@@ -93,7 +92,7 @@ export function acceptRules(
       dropped.push({ text, reason: 'names a person' })
       continue
     }
-    const key = learningKey(text)
+    const key = ruleKey(text)
     const same = byKey.get(key)
     if (same) {
       for (const comment of cited) if (!same.comments.includes(comment)) same.comments.push(comment)
@@ -177,3 +176,11 @@ export async function mineRules(
     },
   }
 }
+
+/** A rule's text folded for comparison: lowercase words without punctuation. */
+export const ruleKey = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()

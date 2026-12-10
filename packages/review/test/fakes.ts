@@ -142,3 +142,13 @@ export function fakeAgent(outputs: Record<string, unknown[]>) {
 /** A unified diff body adding `lines` at `start` of a new file. */
 export const addedFile = (lines: string[], start = 1) =>
   `@@ -0,0 +${start},${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}\n`
+
+/** A resolved guide with `text` and context sources named `labels`, for `guideFor` fakes. */
+export const guideOf = (text: string, labels: readonly string[] = []) => ({
+  text,
+  sources: labels.map((label) => ({ label, kind: 'context' as const, chars: 1 })),
+  reviewMd: 'none' as const,
+  pathInstructions: [],
+  ignore: [],
+  warnings: [],
+})

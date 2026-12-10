@@ -29,7 +29,7 @@ function Roles() {
   return (
     <SettingsSection
       title={<span id="roles">Roles</span>}
-      description="Members reach the repositories their GitLab roles allow: Guest and up read, the manage role and up also run analyzers, write knowledge, run release steps and change settings there."
+      description="Members reach the repositories their GitLab roles allow: Guest and up read, the manage role and up also run analyzers, run release steps and change settings there."
     >
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {roleIds.map((id) => (

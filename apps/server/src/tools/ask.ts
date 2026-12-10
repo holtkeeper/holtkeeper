@@ -38,7 +38,7 @@ export function askToolset(access: AskAccess): RegistryToolset {
       defineTool({
         name: ASK_TOOL,
         description:
-          'Answers a question about the organization’s packages, third-party libraries, repositories, stacks, rules and conventions. An agent reads them with your reach and answers in Markdown; every statement ends with its source ([rule:<id>], [learn:<id>], [pkg:<name>@<version> <export>], [file:<repo> <path>:<line>], [doc:<name>@<version> <path>], [url:<link>]) and the sources are listed at the end. A source nothing it read backs is replaced by [unverified]; with no backed source at all it says so instead of answering. Ask one specific question and pass `repo`. It cannot read a repository’s working tree, only what Holtkeeper indexed. Takes up to a minute; limited per person per day.',
+          'Answers a question about the organization’s packages, third-party libraries, repositories and stacks. An agent reads them with your reach and answers in Markdown; every statement ends with its source ([pkg:<name>@<version> <export>], [file:<repo> <path>:<line>], [doc:<name>@<version> <path>], [url:<link>]) and the sources are listed at the end. A source nothing it read backs is replaced by [unverified]; with no backed source at all it says so instead of answering. Ask one specific question and pass `repo`. It cannot read a repository’s working tree, only what Holtkeeper indexed. Takes up to a minute; limited per person per day.',
         input: z.object({
           question: z
             .string()
@@ -49,7 +49,7 @@ export function askToolset(access: AskAccess): RegistryToolset {
             .string()
             .min(1)
             .optional()
-            .describe('The repository you work in, as forge:path: its rules and versions apply'),
+            .describe('The repository you work in, as forge:path: its versions apply'),
           files: z
             .array(z.string().min(1))
             .max(50)

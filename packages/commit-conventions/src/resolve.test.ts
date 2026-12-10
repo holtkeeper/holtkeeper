@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { BranchRecord, CommitRecord, PushRules } from '@holtkeeper/forge'
+import type { BranchRecord, CommitRecord, PushRulesResult } from '@holtkeeper/forge'
 
 import { renderCommitConventions, renderProblems } from './render.ts'
 import { type ConventionsForge, commitConventions } from './resolve.ts'
@@ -37,12 +37,7 @@ const titles = [
   'Docs(core): [ABC-10] Describe the contract.',
 ]
 
-function fakeForge(options: {
-  files?: Record<string, string>
-  pushRules?: PushRules
-  listFiles?: boolean
-}): ConventionsForge {
-  const files = options.files ?? {}
+function fakeForge(options: { pushRules?: PushRulesResult }): ConventionsForge {
   return {
     getRepository: async (path) => ({
       path,
@@ -52,13 +47,6 @@ function fakeForge(options: {
       cloneUrl: '',
       archived: false,
     }),
-    readFile: async (_repo, file) => files[file],
-    ...(options.listFiles === false
-      ? {}
-      : {
-          listFiles: async () =>
-            Object.keys(files).map((path) => ({ path, type: 'file' as const })),
-        }),
     listCommits: async (_repo, query) => titles.map(record).slice(0, query.limit),
     listBranches: async () => [
       { ...branch('main', 30), default: true, protected: true },
@@ -68,32 +56,26 @@ function fakeForge(options: {
       branch('fix/ABC-4-scroll', 26),
       branch('feat/Wrong_Name', 25),
     ],
-    getPushRules: async () => options.pushRules,
+    getPushRules: async () => options.pushRules ?? { status: 'none' },
   }
 }
 
 describe('commitConventions', () => {
-  test('combines the setting, push rules, commitlint and history by strength', async () => {
+  test('combines push rules and history', async () => {
     const conventions = await commitConventions({
       forge: fakeForge({
-        files: {
-          'commitlint.config.ts': `export default { extends: ['@commitlint/config-conventional'] }`,
+        pushRules: {
+          status: 'read',
+          rules: { commitMessage: '^(feat|fix|chore|refactor|docs)', branchName: '^(feat|fix)/' },
         },
-        pushRules: { commitMessage: '^(feat|fix|chore|refactor|docs)', branchName: '^(feat|fix)/' },
       }),
       repo: 'g/app',
       label: 'gitlab:g/app',
-      setting: {
-        history: true,
-        commit: { maxLength: 60, examples: ['feat(web): [ABC-42] configured example'] },
-        notes: 'Squash before merging.',
-      },
     })
 
+    expect(conventions.pushRules).toBe('read')
     expect(conventions.commit.sources).toMatchObject({
-      maxLength: 'setting',
-      conventional: 'commitlint',
-      types: 'commitlint',
+      conventional: 'history',
       ticket: 'history',
       subjectCase: 'history',
     })
@@ -101,7 +83,6 @@ describe('commitConventions', () => {
     expect(conventions.commit.patterns).toEqual([
       { source: 'push-rules', pattern: '^(feat|fix|chore|refactor|docs)' },
     ])
-    expect(conventions.commit.examples[0]).toBe('feat(web): [ABC-42] configured example')
     expect(conventions.commit.examples).not.toContain(titles[9])
     expect(conventions.branch.examples).toEqual([
       'feat/ABC-1-board',
@@ -110,9 +91,7 @@ describe('commitConventions', () => {
       'fix/ABC-4-scroll',
     ])
     expect(conventions.consulted.map((item) => item.detail)).toEqual([
-      'commits.conventions setting',
       'push rules of the forge',
-      'commitlint.config.ts',
       'last 10 commits on main',
       '5 branches',
     ])
@@ -120,29 +99,34 @@ describe('commitConventions', () => {
     const text = renderCommitConventions(conventions)
     expect(text).toContain('# Commit conventions of gitlab:g/app')
     expect(text).toContain('Template: `<type>(<scope>): [<TICKET>] <subject>`')
-    expect(text).toContain('- Title at most 60 characters _(Holtkeeper setting)_')
     expect(text).toContain(
       '- The whole message must match `^(feat|fix|chore|refactor|docs)` _(push rule, enforced by the forge)_',
     )
-    expect(text).toContain('## Team notes\n\nSquash before merging.')
+    expect(text).toContain('push rules read')
   })
 
-  test('skips history when the setting turns it off and reads package.json without a listing', async () => {
-    const conventions = await commitConventions({
-      forge: fakeForge({
-        listFiles: false,
-        files: {
-          'package.json': JSON.stringify({
-            commitlint: { rules: { 'header-max-length': [2, 'always', 80] } },
-          }),
-        },
-      }),
+  test('says when push rules are absent or not readable', async () => {
+    const none = await commitConventions({ forge: fakeForge({}), repo: 'g/app' })
+    expect(none.pushRules).toBe('none')
+    expect(none.commit.patterns).toEqual([])
+    const denied = await commitConventions({
+      forge: fakeForge({ pushRules: { status: 'denied' } }),
       repo: 'g/app',
-      setting: { history: false },
     })
-    expect(conventions.history).toBeUndefined()
-    expect(conventions.commit.rules).toEqual({ maxLength: 80 })
-    expect(conventions.commit.examples).toEqual([])
+    expect(denied.pushRules).toBe('denied')
+    expect(renderCommitConventions(denied)).toContain('needs Maintainer')
+    const failing = await commitConventions({
+      forge: {
+        ...fakeForge({}),
+        getPushRules: async () => {
+          throw new Error('down')
+        },
+      },
+      repo: 'g/app',
+    })
+    expect(failing.pushRules).toBe('unknown')
+    const { getPushRules: _, ...without } = fakeForge({})
+    expect((await commitConventions({ forge: without, repo: 'g/app' })).pushRules).toBe('unknown')
   })
 
   test('renders an empty result and check verdicts', async () => {

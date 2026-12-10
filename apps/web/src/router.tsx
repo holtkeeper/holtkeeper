@@ -21,7 +21,6 @@ import { parsePublicApiSearch } from './lib/public-api.ts'
 import { parseRepoHubSearch } from './lib/repo.ts'
 import { parseReposSearch } from './lib/repos.ts'
 import { parseReviewsSearch } from './lib/reviews.ts'
-import { knowledgeSearch } from './lib/rules.ts'
 import { parseSecretReportsSearch } from './lib/secret-reports.ts'
 import { parseSecuritySearch } from './lib/security.ts'
 import { parseSettingsSearch } from './lib/settings-sections.ts'
@@ -113,10 +112,6 @@ const AnalysisPage = lazyRouteComponent(
   'AnalysisPage',
 )
 const RepoPage = lazyRouteComponent(() => import('./features/repos/RepoPage.tsx'), 'RepoPage')
-const KnowledgePage = lazyRouteComponent(
-  () => import('./features/knowledge/KnowledgePage.tsx'),
-  'KnowledgePage',
-)
 const AiSpendPage = lazyRouteComponent(() => import('./features/ai/AiSpendPage.tsx'), 'AiSpendPage')
 const ReviewAnalyticsPage = lazyRouteComponent(
   () => import('./features/ai/ReviewAnalyticsPage.tsx'),
@@ -277,23 +272,6 @@ const settingsSectionRoute = createRoute({
   validateSearch: parseSettingsSearch,
 })
 
-const knowledgePage = <P extends string>(path: P) =>
-  createRoute({
-    getParentRoute: () => appRoute,
-    path,
-    component: KnowledgePage,
-    validateSearch: knowledgeSearch,
-  })
-
-const knowledgeRedirect = <P extends string>(path: P) =>
-  createRoute({
-    getParentRoute: () => appRoute,
-    path,
-    beforeLoad: () => {
-      throw redirect({ to: '/knowledge/rules', replace: true })
-    },
-  })
-
 const analysisRoute = createRoute({
   getParentRoute: () => appRoute,
   path: 'analyses/$id',
@@ -322,9 +300,6 @@ const routeTree = rootRoute.addChildren([
     releaseCompareRoute,
     page('releases/qa', QaTasksPage),
     page('releases/qa/$key', QaTaskPage),
-    knowledgePage('knowledge/rules'),
-    knowledgePage('knowledge/learnings'),
-    knowledgeRedirect('knowledge/$'),
     runsRoute,
     page('ops/runs/$jobId', JobPage),
     automationRoute,

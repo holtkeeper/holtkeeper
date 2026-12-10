@@ -25,16 +25,20 @@ const base = {
   snoozed: false,
 }
 
+const entry = (id: string) => ({ id, reason: 'Not reachable.', expires: '2026-12-30' })
+
 const proposal = (id: string, createdAt: string, snoozed = false): InboxItem => ({
   ...base,
-  id: `learning:${id}`,
-  kind: 'learning',
+  id: `allowlist:${id}`,
+  kind: 'allowlist',
   title: `Prefer some-lib ${id}`,
   createdAt,
   proposedBy: 'u:mira',
-  learningId: id,
-  origin: 'reply',
-  activeAt: '2026-11-20T10:00:00.000Z',
+  settingId: id,
+  settingScope: { all: true },
+  entry: entry(id),
+  expires: '2026-12-30',
+  expired: false,
   snoozed,
 })
 
@@ -60,15 +64,17 @@ const allowlist: InboxItem = {
 
 const learning: InboxItem = {
   ...base,
-  id: 'learning:l-1',
-  kind: 'learning',
+  id: 'allowlist:l-1',
+  kind: 'allowlist',
   title: 'Name widgets after their shape',
   scope: 'acme/shape-lib',
   repos: [{ repo: 'work:acme/shape-lib' }],
   createdAt: '2026-11-01T10:00:00.000Z',
-  learningId: 'l-1',
-  origin: 'reply',
-  activeAt: '2026-11-04T10:00:00.000Z',
+  settingId: 'l-1',
+  settingScope: { all: true },
+  entry: entry('l-1'),
+  expires: '2026-12-30',
+  expired: false,
 }
 
 const feed: InboxFeed = {
@@ -96,32 +102,29 @@ const ids = (items: readonly InboxItem[]) => items.map((item) => item.id)
 
 test('lists rows in order per tab, kind and query', () => {
   expect(ids(filterInbox(feed, { tab: 'open', kind: 'all' }))).toEqual([
-    'learning:g-1',
-    'learning:g-4',
+    'allowlist:g-1',
+    'allowlist:g-4',
     'allowlist:a-1:ABC-123',
-    'learning:l-1',
-    'learning:g-3',
+    'allowlist:l-1',
+    'allowlist:g-3',
   ])
-  expect(ids(filterInbox(feed, { tab: 'snoozed', kind: 'all' }))).toEqual(['learning:g-2'])
-  expect(ids(filterInbox(feed, { tab: 'open', kind: 'allowlist' }))).toEqual([
-    'allowlist:a-1:ABC-123',
-  ])
+  expect(ids(filterInbox(feed, { tab: 'snoozed', kind: 'all' }))).toEqual(['allowlist:g-2'])
+  expect(ids(filterInbox(feed, { tab: 'open', kind: 'budget' }))).toEqual([])
   expect(ids(filterInbox(feed, { tab: 'open', kind: 'all', query: 'shape-lib' }))).toEqual([
-    'learning:l-1',
+    'allowlist:l-1',
   ])
   expect(ids(filterInbox(feed, { tab: 'open', kind: 'all', query: 'mira g-3' }))).toEqual([
-    'learning:g-3',
+    'allowlist:g-3',
   ])
 })
 
 test('counts each kind segment in the chosen tab', () => {
   expect(kindCounts(feed, 'open')).toEqual({
     all: 5,
-    learning: 4,
-    allowlist: 1,
+    allowlist: 5,
     budget: 0,
   })
-  expect(kindCounts(feed, 'snoozed')).toMatchObject({ all: 1, learning: 1 })
+  expect(kindCounts(feed, 'snoozed')).toMatchObject({ all: 1, allowlist: 1 })
 })
 
 test('summarises open items for the strip', () => {
@@ -147,18 +150,18 @@ test('summarises open items for the strip', () => {
 })
 
 test('names and offers decisions per kind', () => {
-  expect(approveLabel(feed.items[0]!)).toBe('Approve')
   expect(approveLabel(allowlist)).toBe('Renew')
-  expect(approveLabel(learning)).toBe('Approve')
+  expect(approveLabel(budget)).toBe('Accept')
   expect(canApprove(waiting)).toBe(true)
+  expect(canApprove(budget)).toBe(false)
   expect(canReject(allowlist)).toBe(false)
-  expect(canReject(learning)).toBe(true)
+  expect(canReject(budget)).toBe(false)
 })
 
 test('reads the search of /inbox', () => {
-  expect(parseInboxSearch({ item: 'learning:g-1', kind: 'learning', tab: 'snoozed' })).toEqual({
-    item: 'learning:g-1',
-    kind: 'learning',
+  expect(parseInboxSearch({ item: 'allowlist:g-1', kind: 'budget', tab: 'snoozed' })).toEqual({
+    item: 'allowlist:g-1',
+    kind: 'budget',
     tab: 'snoozed',
   })
   expect(parseInboxSearch({ item: '', kind: 'widget', tab: 'open' })).toEqual({})
@@ -178,13 +181,13 @@ test('bulk decisions run one by one and collect errors per row', async () => {
   const batch = feed.items.slice(0, 4)
   const result = await runBulk(batch, async (item) => {
     seen.push(item.id)
-    if (item.id === 'learning:g-4') throw new Error('acme/widget-kit moved to def45678 since')
+    if (item.id === 'allowlist:g-4') throw new Error('acme/widget-kit moved to def45678 since')
   })
   expect(seen).toEqual(ids(batch))
-  expect(result.done).toEqual(['learning:g-1', 'learning:g-2', 'allowlist:a-1:ABC-123'])
+  expect(result.done).toEqual(['allowlist:g-1', 'allowlist:g-2', 'allowlist:a-1:ABC-123'])
   expect(result.failed).toEqual([
     {
-      id: 'learning:g-4',
+      id: 'allowlist:g-4',
       title: 'Prefer some-lib for widget-kit 1.3.0',
       error: 'acme/widget-kit moved to def45678 since',
     },
@@ -225,18 +228,18 @@ const sortedIds = (sort: 'newest' | 'due') =>
 test('sorts rows', () => {
   expect(sortedIds('newest')).toEqual([
     'budget:2026-11-09',
-    'learning:g-3',
+    'allowlist:g-3',
     'allowlist:a-1:ABC-123',
-    'learning:g-4',
-    'learning:l-1',
-    'learning:g-1',
+    'allowlist:g-4',
+    'allowlist:l-1',
+    'allowlist:g-1',
   ])
   expect(sortedIds('due')).toEqual([
     'allowlist:a-1:ABC-123',
-    'learning:g-1',
-    'learning:g-4',
-    'learning:l-1',
-    'learning:g-3',
+    'allowlist:g-1',
+    'allowlist:g-4',
+    'allowlist:l-1',
+    'allowlist:g-3',
     'budget:2026-11-09',
   ])
   expect(parseInboxSearch({ sort: 'due' })).toEqual({ sort: 'due' })

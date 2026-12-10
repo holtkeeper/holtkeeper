@@ -1,6 +1,6 @@
 import type { InboxFeed, InboxItem, InboxKind } from '@holtkeeper/api'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { Check, Clock, Gauge, Inbox, Lightbulb, X, type LucideIcon } from 'lucide-react'
+import { Check, Clock, Gauge, Inbox, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useEffectEvent, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
@@ -58,7 +58,6 @@ import { type Decide, useDecide } from './decide.ts'
 import { InboxSheetBody } from './InboxSheetBody.tsx'
 
 const kindIcons: Record<InboxKind, LucideIcon> = {
-  learning: Lightbulb,
   allowlist: Clock,
   budget: Gauge,
 }
@@ -584,7 +583,7 @@ export function InboxPage() {
             description={
               tab === 'snoozed'
                 ? 'Snoozed items come back on their own when the snooze ends.'
-                : 'Pending learnings, expiring allowlist entries and budget warnings show up here.'
+                : 'Expiring allowlist entries and budget warnings show up here.'
             }
           />
         ) : (
@@ -622,8 +621,7 @@ export function InboxPage() {
         )}
         <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3.5 py-2.5 text-xs text-muted">
           <span>
-            {kpis ? `${kpis.total} open` : ''} · decisions made here also show in Learnings and
-            Security
+            {kpis ? `${kpis.total} open` : ''} · decisions made here also show in Security
           </span>
           <span className="flex-1" />
           <span className="flex items-center gap-1.5">

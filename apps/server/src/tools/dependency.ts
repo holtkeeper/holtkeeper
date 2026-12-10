@@ -24,7 +24,6 @@ import {
   newestAuditFindings,
 } from '../dependencies.ts'
 import { fleetLibraryUses } from '../libraries.ts'
-import { type KnowledgeToolsContext, searchKnowledge } from './knowledge.ts'
 
 /** What `evaluateDependency` reads, limited to what one caller may see. */
 export interface DependencyContext {
@@ -38,7 +37,6 @@ export interface DependencyContext {
   canReadAudits: RepoFilter
   /** Repositories whose audit `repo.analyzers` turns off; their audits are left out. */
   auditOff?: () => Promise<RepoFilter>
-  knowledge: KnowledgeToolsContext
   libraries?: Pick<LibraryStore, 'getLibrary' | 'listVersions'>
   /** Latest registry versions, the source of "behind". */
   latest?: Pick<LatestVersions, 'all'>
@@ -231,9 +229,8 @@ async function sizeSection(context: DependencyContext, query: Resolved) {
 /**
  * What the organization knows about a dependency before it is added or upgraded, as Markdown:
  * who uses it at which versions, open advisories from the newest audits, licenses with the
- * verdicts of each repository's policy, what the published package weighs and the repository
- * rules and learned rules that mention it. Only stored analyses and the library index are read; nothing
- * is fetched from registries.
+ * verdicts of each repository's policy and what the published package weighs. Only stored
+ * analyses and the library index are read; nothing is fetched from registries.
  */
 export async function evaluateDependency(
   context: DependencyContext,
@@ -245,16 +242,11 @@ export async function evaluateDependency(
     version: input.version ?? '',
     repo: input.repo ?? '',
   }
-  const [fleet, vulnerabilities, licenses, size, knowledge] = await Promise.all([
+  const [fleet, vulnerabilities, licenses, size] = await Promise.all([
     fleetSection(context, query),
     vulnerabilitySection(context, query),
     licenseSection(context, query),
     sizeSection(context, query),
-    searchKnowledge(context.knowledge, {
-      query: query.package,
-      limit: 5,
-      ...(query.repo && context.knowledge.repoOf(query.repo) ? { repo: query.repo } : {}),
-    }),
   ])
   return [
     `# ${query.package}${query.version ? `@${query.version}` : ''} (${query.ecosystem})`,
@@ -274,6 +266,5 @@ export async function evaluateDependency(
           ].join('\n'),
         ]
       : []),
-    `## Repository rules\n\n${knowledge}`,
   ].join('\n\n')
 }

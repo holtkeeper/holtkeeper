@@ -66,7 +66,7 @@ export interface ReviewPromptInput {
   files: readonly FileScope[]
   mode: 'full' | 'incremental'
   previousHead?: string
-  /** The resolved rules (panel rules, repository rules files, policies, learnings). */
+  /** The resolved review rules (REVIEW.md, linked and context files), each block naming its source. */
   guide?: string
   instructions?: string
   /** REVIEW.md path rules that match files in scope, with those files. */
@@ -102,8 +102,8 @@ export interface ReviewPromptInput {
     scenarios?: readonly ReviewScenario[]
   }
   language?: string
-  /** `false` for a repository with no tests by design: the prompt does not ask about tests. */
-  tests?: false
+  /** The image checks section (`assetsSection`), placed before the diff; the agent answers `assets`. */
+  assets?: string
   /** The modern Go guidelines section (`goGuidelinesSection`), placed before the diff. */
   goGuidelines?: string
   /** The computed dependency section (`dependencySection`), placed before the diff. */
@@ -120,11 +120,11 @@ export interface ReviewPromptInput {
   impact?: string
 }
 
-const severityGuide = (tests: boolean) =>
+const severityGuide = () =>
   [
     '- critical: security holes, data loss, crashes in common paths.',
     '- major: wrong behavior, broken edge cases, race conditions, missing error handling that will bite.',
-    `- minor: maintainability problems, ${tests ? 'missing tests for new logic, ' : ''}misleading names, small inefficiencies.`,
+    '- minor: maintainability problems, missing tests for new logic, misleading names, small inefficiencies.',
     '- info: optional remarks; use sparingly.',
     'Category: `bug` for anything that makes the program do the wrong thing or leave out what it should do (a missing call, event, log record, check or request), `maintainability` only for code that works but is hard to read or change. Over the comment limit, findings about behavior are kept before tests, maintainability, docs and style.',
   ].join('\n')
@@ -152,10 +152,8 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
       ? `Write titles, bodies, the summary and the walkthrough in ${input.language}.`
       : 'Write titles, bodies, the summary and the walkthrough in the language of the merge request description (English when it has none).'
   } ${KEEP_ENGLISH}`
-  const tests = input.tests !== false
-  const listed = tests ? categories : categories.filter((name) => name !== 'tests')
   const parts = [
-    `You review merge request !${input.mergeRequest.id} of ${input.repo}. The checkout is at the merge request head; use the read and search tools to look at surrounding code${tests ? ', callers and tests' : ' and callers'} instead of guessing.`,
+    `You review merge request !${input.mergeRequest.id} of ${input.repo}. The checkout is at the merge request head; use the read and search tools to look at surrounding code, callers and tests instead of guessing.`,
     `Dependencies are usually not installed (node_modules or the module cache may be missing). Check how the change uses a dependency with the package tools you have before saying it cannot be checked: the organization’s own packages and third-party libraries answer through the same tools (find_packages by export name, then package_api with \`symbol\` or \`query\`; versions default to what this repository uses, from ${dependencySources(input)}); package_docs has the docs of third-party libraries and package_source reads the code of both, so read the implementation when the behavior matters, not only the declaration. Packages defined in this checkout: read their source here; the package tools show indexed versions, not this merge request.`,
     [
       'Rules:',
@@ -163,13 +161,14 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
       '- `line` (and `startLine` for a range) are new-side line numbers exactly as listed in the diff. Comment only on lines marked `+`; lines marked `~` were reviewed before.',
       '- A `suggestion.replacement` replaces exactly the full lines `startLine..line` (or just `line`): include their complete new text with indentation, and nothing from the lines around them. Suggest only when you are sure the replacement is correct.',
       `- At most ${input.maxComments} comments; when there are more, keep the most severe.`,
-      `- Categories: ${listed.join(', ')}.`,
+      `- Categories: ${categories.join(', ')}.`,
       '- Do not repeat open threads listed in the prompt, and do not raise again the resolved threads listed there: they were fixed, withdrawn after discussion or left to the author.',
       '- `summary`: what the change does and the problems you report in this answer. Do not restate open or resolved threads in it; the review counts earlier threads itself.',
       '- Ground findings in code you read. A claim about code outside the diff (a caller, a guard that does or does not exist, another method relying on a value, a test that is missing) should come from reading that code with the tools: list what you read in `evidence` (path, line, what it shows).',
       '- Do not drop a suspicion because you could not prove it. When something looks wrong but a premise is still open after you looked (you ran out of turns, the code path is too indirect), report it with `unverified: true`: a second reviewer checks every such finding against the code and posts it only when it holds, so a missed bug costs more than a suspicion that turns out wrong. Write its title and body as the problem it would be (what breaks, when), and say in `evidence` what you read; do not write that you did not check something. Leave `unverified` out for findings you confirmed.',
       '- Before calling a flag, field or return value wrong, find every place that reads and writes it (code.symbol with `references: true`) and make sure your fix would not break one of them.',
       '- Lockfiles (package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock, go.sum) are usually left out of the diff and too large for the search tools, so a search that finds nothing in them proves nothing. Never claim that a lockfile lacks a package, has a wrong entry or must be updated unless the computed dependency section or lockfiles.resolve says so; when the section says a lockfile is consistent, do not ask to update it.',
+      '- When a finding applies one of the review rules in the context, set `rule`: `source` is the exact `source` attribute of its `<rules>` block and `section` the heading of the rule in that file (leave it out when the rule has no heading). Leave `rule` out for findings no rule names; never invent a source.',
       '- verdict is `needs-changes` when any major or critical problem remains, `looks-good` otherwise.',
       '- `walkthrough`: the changes in scope grouped by logical change, most important first; each entry lists its files and says in one or two sentences what changed and why. Group related files instead of listing each one.',
       '- `effort`: how hard this change is for a human to review, 1 (trivial) to 5 (large or subtle, needs a careful look).',
@@ -178,18 +177,14 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
     ].join('\n'),
     [
       'How to review:',
-      ...(tests
-        ? [
-            '- Before saying tests are missing, look for them: the files in scope of the merge request (other parts of a split review included) and the test files of the checkout (`__tests__/`, `*.test.*`, `*.spec.*`, the computed impact section). Name the test file you looked at in `evidence`.',
-          ]
-        : []),
+      '- Before saying tests are missing, look for them: the files in scope of the merge request (other parts of a split review included) and the test files of the checkout (`__tests__/`, `*.test.*`, `*.spec.*`, the computed impact section). Name the test file you looked at in `evidence`. When the review rules say the repository has no tests, do not ask for them.',
       `- Go through every changed file in the diff. Before judging a change, open the code around it, its callers and the code paths it touches with the tools; the larger the diff, the more you read.`,
       '- Check error paths, retries and idempotency, edge cases (empty, missing, boundary values), concurrency and ordering, and the contract with callers (types, return values, side effects).',
       '- Investigate every suspicious pattern instead of explaining it away: a flag reset in one path but not another, state kept across calls, a case the old code handled and the new one does not, an early return, an ordering assumption. When in doubt, look closer and report.',
       '- Report every distinct problem you find, up to the comment limit; do not stop after the first one. A single comment on a large change is right only when the rest really is clean.',
     ].join('\n'),
     packageRules(input),
-    `Severity:\n${severityGuide(tests)}`,
+    `Severity:\n${severityGuide()}`,
   ]
   return parts.join('\n\n')
 }
@@ -284,6 +279,7 @@ export function reviewPrompt(input: ReviewPromptInput): string {
     input.apiChanges?.trim() ?? '',
     input.impact?.trim() ?? '',
     input.goGuidelines?.trim() ?? '',
+    input.part ? '' : (input.assets?.trim() ?? ''),
     input.crossPart ? onDemandDiff(input.files, input.mode) : `Diff:\n\n${diff}`,
   ]
     .filter(Boolean)
@@ -653,13 +649,13 @@ export function reviewPromptVersion(): string {
       dependencies: 'Dependencies',
       apiChanges: 'API changes',
       impact: 'Impact',
+      assets: 'Assets',
     })
     const hasher = new Bun.CryptoHasher('sha256')
     for (const text of [
       reviewSystemPrompt(sampleInput('src/a.ts')),
-      reviewSystemPrompt(sampleInput('src/a.ts', { tests: false })),
       reviewSystemPrompt(sampleInput('main.go')),
-      reviewSystemPrompt(sampleInput('main.go', { tests: false, language: 'English' })),
+      reviewSystemPrompt(sampleInput('main.go', { language: 'English' })),
       reviewContext(everything),
       reviewPrompt(everything),
       scenarioPrompt(everything),
@@ -851,7 +847,14 @@ export async function planScenarios(options: AgentReviewOptions): Promise<Review
 
 type ReviewPass = Pick<
   AgentReview,
-  'summary' | 'verdict' | 'walkthrough' | 'effort' | 'reviewMinutes' | 'duplicates' | 'scenarios'
+  | 'summary'
+  | 'verdict'
+  | 'walkthrough'
+  | 'effort'
+  | 'reviewMinutes'
+  | 'duplicates'
+  | 'scenarios'
+  | 'assets'
 > & {
   candidates: Candidate[]
 }
@@ -928,6 +931,7 @@ async function reviewPass(
     ...(review.reviewMinutes ? { reviewMinutes: review.reviewMinutes } : {}),
     ...(review.duplicates?.length ? { duplicates: review.duplicates } : {}),
     ...(review.scenarios?.length ? { scenarios: review.scenarios } : {}),
+    ...(review.assets?.length ? { assets: review.assets } : {}),
   } satisfies ReviewPass
 }
 
@@ -1015,6 +1019,7 @@ async function crossPartPass(
       verdict: pass.verdict,
       ...(pass.walkthrough?.length ? { walkthrough: pass.walkthrough } : {}),
       ...(pass.duplicates?.length ? { duplicates: pass.duplicates } : {}),
+      ...(pass.assets?.length ? { assets: pass.assets } : {}),
     }
   } catch (error) {
     options.signal?.throwIfAborted()
@@ -1157,6 +1162,7 @@ export async function runAgentReview(options: AgentReviewOptions): Promise<Revie
     ...(walkthrough.length ? { walkthrough } : {}),
     ...(effort ? { effort } : {}),
     ...(reviewMinutes ? { reviewMinutes } : {}),
+    ...(cross?.assets?.length ? { assets: cross.assets } : {}),
   }
 }
 

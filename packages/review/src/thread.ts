@@ -7,7 +7,6 @@ import type { Discussion, GitForge, RepoRef } from '@holtkeeper/forge'
 import { z } from 'zod'
 
 import { KEEP_ENGLISH, runTracked } from './agent.ts'
-import { plainCitations } from './cite.ts'
 import { isOurNote } from './dedupe.ts'
 import { replyBody, threadNote } from './format.ts'
 import type { ReviewMessages } from './messages.ts'
@@ -31,6 +30,11 @@ export const answerSchema = z.object({
     .optional(),
   /** Whether the thread can be resolved after this answer. */
   resolve: z.boolean(),
+  /**
+   * One imperative sentence for the repository's REVIEW.md, when the reply gives a reason that
+   * holds for other merge requests (a convention, an accepted trade-off, a false-positive pattern).
+   */
+  proposal: z.string().optional(),
 })
 
 export type ThreadAnswer = z.infer<typeof answerSchema>
@@ -57,8 +61,6 @@ export interface ReplyToThreadOptions {
    * so the answer is dropped instead of posted next to it.
    */
   stillPending?: () => Promise<boolean>
-  /** Shows the rule citations of the answer before it is posted (`citationRenderer`). */
-  cite?: (text: string) => Promise<string>
   /** `reviewThreadsState` of the merge request, shown with a general thread. */
   reviewState?: string
   /** The merge request head that `fixed` and `open` notes name; without it they are plain answers. */
@@ -96,6 +98,8 @@ export interface ThreadReplyResult {
   replied: boolean
   resolved: boolean
   reason?: string
+  /** A REVIEW.md suggestion from an accepted decline or a concession that resolved the thread. */
+  proposal?: string
 }
 
 /**
@@ -119,6 +123,7 @@ export const ANSWER_RULES = [
   '4. Thanks, agreement or a promise to change the code later, with no question: `none`; nothing is posted. A decline or a fix claim is never `none`.',
   '5. Otherwise: `explain` to clarify your comment with evidence from the code, `concede` when the author is right (resolve true), or `update` when a different fix fits better (give `suggestion` with new-side `line`, and `startLine`, and the full replacement of exactly those lines).',
   'In a general thread, take the state of your review threads from the list in the prompt: resolved threads are settled, never present them as open or blocking.',
+  "When you `concede`, or accept a decline under rule 1, and the reply gives a reason that holds for other merge requests of this repository (a convention, an accepted trade-off, a false-positive pattern), set `proposal` to one imperative sentence for the repository's REVIEW.md that would have avoided the comment. Never name people. Leave `proposal` out otherwise.",
   'Be short and concrete. Never be defensive.',
 ]
 
@@ -130,7 +135,7 @@ export function threadConversation(
   return notes
     .map(
       (note) =>
-        `**${isOurNote(note, botUsername) ? 'reviewer (you)' : note.author}**:\n${plainCitations(note.body.replace(/<!--[\s\S]*?-->/g, '')).trim()}`,
+        `**${isOurNote(note, botUsername) ? 'reviewer (you)' : note.author}**:\n${note.body.replace(/<!--[\s\S]*?-->/g, '').trim()}`,
     )
     .join('\n\n')
 }
@@ -235,7 +240,27 @@ export async function replyToThread(options: ReplyToThreadOptions): Promise<Thre
   if (options.stillPending && !(await options.stillPending()))
     return skipped('the thread changed while answering')
   const { resolved } = await postThreadAnswer(options, discussion, answer)
-  return { discussionId, action: answer.action, replied: true, resolved }
+  const proposal = resolved ? proposalOf(answer) : undefined
+  return {
+    discussionId,
+    action: answer.action,
+    replied: true,
+    resolved,
+    ...(proposal && { proposal }),
+  }
+}
+
+const PROPOSAL_MAX = 300
+
+/**
+ * The REVIEW.md suggestion of an answer: only from a concession or an explained decline the thread
+ * is resolved with (rule 1), trimmed to one line; `undefined` otherwise.
+ */
+export function proposalOf(answer: ThreadAnswer): string | undefined {
+  if (answer.action !== 'concede' && answer.action !== 'explain') return undefined
+  if (!answer.resolve) return undefined
+  const text = answer.proposal?.replace(/\s+/g, ' ').trim()
+  return text ? text.slice(0, PROPOSAL_MAX) : undefined
 }
 
 /**
@@ -244,7 +269,7 @@ export async function replyToThread(options: ReplyToThreadOptions): Promise<Thre
  * for other answers when they say so, when the forge can. `none` posts nothing.
  */
 export async function postThreadAnswer(
-  options: Pick<ReplyToThreadOptions, 'forge' | 'repo' | 'mr' | 'cite' | 'head' | 'messages'>,
+  options: Pick<ReplyToThreadOptions, 'forge' | 'repo' | 'mr' | 'head' | 'messages'>,
   discussion: Discussion,
   answer: ThreadAnswer,
 ): Promise<{ resolved: boolean }> {
@@ -252,7 +277,7 @@ export async function postThreadAnswer(
   if (answer.action === 'none') return { resolved: false }
   if (!forge.replyToDiscussion) throw new Error(`forge ${forge.kind} cannot reply to discussions`)
   const position = discussion.position
-  let body = options.cite ? await options.cite(answer.body.trim()) : answer.body.trim()
+  let body = answer.body.trim()
   const status = answer.action === 'fixed' || answer.action === 'open'
   if (status && options.head) {
     await forge.replyToDiscussion(

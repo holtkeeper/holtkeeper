@@ -17,7 +17,6 @@ Whoever signs in, and however they sign in, ends up with a set of **grants**. A 
 | `analyses:read`, `analyses:run`         | Read analysis results and runs; run analyzers.            |
 | `audits:read`, `audits:run`             | Read and run security audits.                             |
 | `releases:read`, `releases:run`         | See release state; start AI release comparisons.          |
-| `knowledge:read`, `knowledge:write`     | Read and edit rules and learnings.                        |
 | `settings:read`, `settings:write`       | Read and change settings in the scope.                    |
 | `credentials:read`, `credentials:write` | See and manage credentials such as forge tokens.          |
 | `ai:read`, `ai:admin`                   | See AI spend; manage AI usage.                            |
@@ -32,10 +31,10 @@ Some objects belong to the whole instance rather than to repositories: forges, A
 
 Most access comes from GitLab. Everyone signs in with GitLab, and each tracked repository they hold a GitLab role in gives them grants on exactly that repository:
 
-| GitLab role            | On that repository                                                                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------- |
-| Guest and up           | Read repositories, analyses, audits, releases, knowledge and settings.                            |
-| The manage role and up | Also run analyzers, audits and releases, write knowledge, change settings and see AI spend there. |
+| GitLab role            | On that repository                                                               |
+| ---------------------- | -------------------------------------------------------------------------------- |
+| Guest and up           | Read repositories, analyses, audits, releases and settings.                      |
+| The manage role and up | Also run analyzers, audits and releases, change settings and see AI spend there. |
 
 The manage role is `developer` unless the server config says otherwise. Holtkeeper reads the roles at each sign-in and every 6 hours.
 

@@ -242,6 +242,12 @@ export interface PushRules {
   branchName?: string
 }
 
+/** What `GitForge.getPushRules` found. */
+export type PushRulesResult =
+  | { status: 'read'; rules: PushRules }
+  | { status: 'none' }
+  | { status: 'denied' }
+
 /** A branch with its head commit, for branch hygiene. Times are ISO 8601. */
 export interface BranchRecord {
   name: string
@@ -463,10 +469,12 @@ export interface GitForge {
    */
   headCommit?(repo: string): Promise<string | undefined>
   /**
-   * The push rules of the repository; `undefined` when it has none or the forge, its edition or the
-   * token cannot read them.
+   * The push rules of the repository: `read` with the rules (possibly none set), `none` when the
+   * repository or the forge edition has no push rules, `denied` when the token may not read them.
    */
-  getPushRules?(repo: string): Promise<PushRules | undefined>
+  getPushRules?(repo: string): Promise<PushRulesResult>
+  /** Link to a file of the repository at `ref` in the forge's web UI, at `line` when given. */
+  fileWebUrl?(repo: string, path: string, ref: string, line?: number): string
 
   // Code review. Optional so forges can add them one by one.
 

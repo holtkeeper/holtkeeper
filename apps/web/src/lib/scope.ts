@@ -69,7 +69,7 @@ export const reposMatching = <T extends { repo: RepoRef }>(
   repos: readonly T[],
 ): T[] => repos.filter((r) => patternMatches(pattern.trim(), r.repo.forge, r.repo.path))
 
-/** What a repository page edits settings and knowledge for. */
+/** What a repository page edits settings for. */
 export interface ScopeFocus {
   kind: 'repo'
   repo: RepoRef

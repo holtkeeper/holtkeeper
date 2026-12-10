@@ -1,7 +1,6 @@
 import type { Action, CatalogReach, Principal } from '@holtkeeper/api'
 import type { LinkProps } from '@tanstack/react-router'
 import {
-  BookOpen,
   Bot,
   ChartColumn,
   ClipboardCheck,
@@ -19,7 +18,6 @@ import {
   Library,
   Inbox,
   KeyRound,
-  Lightbulb,
   ListChecks,
   ListTree,
   type LucideIcon,
@@ -48,16 +46,7 @@ import {
 
 /** A group of pages that share one set of segmented tabs in the page header. */
 export interface Workspace {
-  id:
-    | 'home'
-    | 'repos'
-    | 'chat'
-    | 'supply'
-    | 'quality'
-    | 'releases'
-    | 'knowledge'
-    | 'ops'
-    | 'settings'
+  id: 'home' | 'repos' | 'chat' | 'supply' | 'quality' | 'releases' | 'ops' | 'settings'
   /** Short name under the rail icon, also the tabs' accessible name. */
   label: string
   /** Name in page titles and crumbs when it differs from `label`. */
@@ -75,7 +64,6 @@ const workspaces: readonly Workspace[] = [
   { id: 'supply', label: 'Supply', title: 'Supply chain', icon: Package },
   { id: 'quality', label: 'Quality', icon: ChartColumn },
   { id: 'releases', label: 'Releases', icon: Rocket },
-  { id: 'knowledge', label: 'Knowledge', icon: BookOpen },
   { id: 'ops', label: 'Ops', icon: Bot },
   { id: 'settings', label: 'Settings', icon: Settings2, bottom: true },
 ]
@@ -100,8 +88,6 @@ export interface NavItem {
     | '/releases/compare'
     | '/releases/qa'
     | '/releases/setup'
-    | '/knowledge/rules'
-    | '/knowledge/learnings'
     | '/ops/runs'
     | '/ops/automation'
     | '/ops/spend'
@@ -250,20 +236,6 @@ const navItems: readonly NavItem[] = [
     requires: 'releases:read',
   },
   {
-    workspace: 'knowledge',
-    to: '/knowledge/rules',
-    label: 'Rules',
-    icon: BookOpen,
-    requires: 'knowledge:read',
-  },
-  {
-    workspace: 'knowledge',
-    to: '/knowledge/learnings',
-    label: 'Learnings',
-    icon: Lightbulb,
-    requires: 'knowledge:read',
-  },
-  {
     workspace: 'ops',
     to: '/ops/runs',
     label: 'Runs',
@@ -372,7 +344,6 @@ const workspaceGuides: Record<string, string> = {
   supply: 'supply-chain/libraries',
   quality: 'quality/branches',
   releases: 'releases/overview',
-  knowledge: 'knowledge/rules',
   ops: 'ops/runs',
   settings: 'settings/people',
 }

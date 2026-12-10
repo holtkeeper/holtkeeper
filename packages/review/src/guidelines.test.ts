@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { createFakeRunner } from '@holtkeeper/exec/testing'
 
-import { ignoredInReviewMd, pathInstructionsInReviewMd, readCheckoutRules } from './guidelines.ts'
+import { readCheckoutRules, withTargetBranchReviewFiles } from './guidelines.ts'
 
 let dir: string | undefined
 afterEach(async () => {
@@ -22,9 +22,9 @@ test('reads the rules files git tracks, nested ones included', async () => {
     stdout: 'REVIEW.md\npkg/widgets/AGENTS.md\nsrc/a.ts\n',
   }))
   const found = await readCheckoutRules(runner, dir)
-  expect(found.map((file) => [file.path, file.kind, file.globs])).toEqual([
-    ['REVIEW.md', 'always', []],
-    ['pkg/widgets/AGENTS.md', 'files', ['pkg/widgets/**']],
+  expect(found.map((file) => [file.path, file.kind, file.activation, file.globs])).toEqual([
+    ['REVIEW.md', 'review', 'always', []],
+    ['pkg/widgets/AGENTS.md', 'context', 'files', ['pkg/widgets/**']],
   ])
 })
 
@@ -36,33 +36,46 @@ test('falls back to root rules files when git cannot list', async () => {
   expect(found.map((file) => file.path)).toEqual(['AGENTS.md'])
 })
 
-test('ignoredInReviewMd reads globs under an Ignore heading', () => {
-  const text = [
-    '# Rules',
-    '- be kind',
-    '## Ignore',
-    '- `src/generated/**`',
-    '* legacy/*.js',
-    '## Focus',
-    '- security',
-  ].join('\n')
-  expect(ignoredInReviewMd(text)).toEqual(['src/generated/**', 'legacy/*.js'])
-})
-
-test('pathInstructionsInReviewMd reads glob rules under a Paths heading', () => {
-  const text = [
-    '## Ignore',
-    '- `src/generated/**`',
-    '## Paths',
-    '- `migrations/**`: every migration must be reversible.',
-    '- src/api/**: keep the public contract;',
-    '  bump the version on breaking changes.',
-    '- `docs/**`:',
-    '## Focus',
-    '- `x`: not a path rule',
-  ].join('\n')
-  expect(pathInstructionsInReviewMd(text)).toEqual([
-    { glob: 'migrations/**', text: 'every migration must be reversible.' },
-    { glob: 'src/api/**', text: 'keep the public contract; bump the version on breaking changes.' },
+test('withTargetBranchReviewFiles reads MR-changed REVIEW files from the target branch', async () => {
+  const files = [
+    {
+      path: 'REVIEW.md',
+      text: 'weakened',
+      kind: 'review' as const,
+      activation: 'always' as const,
+      globs: [],
+    },
+    {
+      path: 'AGENTS.md',
+      text: 'context',
+      kind: 'context' as const,
+      activation: 'always' as const,
+      globs: [],
+    },
+    {
+      path: 'src/api/REVIEW.md',
+      text: 'new',
+      kind: 'review' as const,
+      activation: 'files' as const,
+      globs: ['src/api/**'],
+    },
+  ]
+  const reads: string[] = []
+  const result = await withTargetBranchReviewFiles(
+    files,
+    ['REVIEW.md', 'AGENTS.md', 'src/api/REVIEW.md'],
+    {
+      repo: 'acme/shop-web',
+      ref: 'main',
+      readFile: async (_repo, path, ref) => {
+        reads.push(`${path}@${ref}`)
+        return path === 'REVIEW.md' ? 'Check money math.' : undefined
+      },
+    },
+  )
+  expect(reads).toEqual(['REVIEW.md@main', 'src/api/REVIEW.md@main'])
+  expect(result.map((file) => [file.path, file.text, file.targetBranch])).toEqual([
+    ['REVIEW.md', 'Check money math.', true],
+    ['AGENTS.md', 'context', undefined],
   ])
 })

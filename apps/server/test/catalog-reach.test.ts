@@ -32,7 +32,7 @@ const auth = headerAuth({
     shapes: [
       {
         scope: { repos: ['work:shapes/*'] },
-        actions: ['analyses:read', 'knowledge:read', 'repos:read'],
+        actions: ['analyses:read', 'repos:read'],
       },
     ],
     outsider: [{ scope: { repos: ['work:shapes/*'] }, actions: ['ai:read'] }],
@@ -515,7 +515,7 @@ describe('repository fields', () => {
     expect(overview.cards.map((card) => card.key)).not.toContain('security')
     expect(overview).not.toHaveProperty('audit')
     expect(overview).not.toHaveProperty('release')
-    expect(overview.knowledge).toEqual({ rules: 0, learnings: 0, pending: 0 })
+    expect(overview.rulesSummary).toEqual({ reviewMd: 'none', links: 0, openProposals: 0 })
     expect(overview.analyses.map((record) => record.kind)).not.toContain('audit')
     expect(overview.work).not.toHaveProperty('costUsd')
 
