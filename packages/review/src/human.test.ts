@@ -87,15 +87,16 @@ describe('humanSummaryBlock', () => {
       },
     )
     expect(block).toStartWith(
-      '![~4 min to review · Quick](https://hk.example/badge/time/4-quick.svg) &nbsp; 40 lines to read in 1 file · 10 lines left out: lockfile',
+      '<details><summary>~4 min to review · Quick: where the time goes, read in this order</summary>\n\n![~4 min to review · Quick](https://hk.example/badge/time/4-quick.svg) &nbsp; 40 lines to read in 1 file · 10 lines left out: lockfile',
     )
+    expect(block).toEndWith('</sub>\n\n</details>')
     expect(block).toContain('**What this MR does**\n\nAdds a widget registry.')
     expect(block).toContain(
       `1. [\`src/widget.ts\`](https://forge.test/acme/widgets/-/merge_requests/7/diffs#${diffAnchor('src/widget.ts')}) · new registry — \`+40\``,
     )
     expect(block).toContain('**Worth a human look**\n\n- Registry is global state.')
     expect(block).toContain('**Changes outside code**\n\n- No new dependencies.')
-    expect(block).toContain('<details><summary>How the estimate is made</summary>')
+    expect(block).toContain('<sub>**How the estimate is made:**')
     expect(block).not.toContain('(s)')
   })
 
@@ -114,7 +115,7 @@ describe('humanSummaryBlock', () => {
 
   test('without prose only the deterministic parts are shown', () => {
     const block = humanSummaryBlock(estimate, undefined)
-    expect(block).toStartWith('**~4 min to review** · Quick &nbsp; ')
+    expect(block).toContain('\n\n**~4 min to review** · Quick &nbsp; ')
     expect(block).not.toContain('What this MR does')
     expect(block).not.toContain('Worth a human look')
   })

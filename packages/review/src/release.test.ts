@@ -209,7 +209,7 @@ describe('release overview', () => {
     )
     expect(note).toContain('Minor bump: 1 feature, 1 fix, no breaking changes.')
     expect(note).toContain(
-      `[![Create tag v2.14.0](https://hk.example/badge/tag.svg)](${web}/-/tags/new?ref=main&tag_name=v2.14.0)`,
+      `[![Create tag v2.14.0: Opens GitLab's new-tag form with the name and the branch main filled in.](https://hk.example/badge/tag.svg)](${web}/-/tags/new?ref=main&tag_name=v2.14.0)`,
     )
     expect(note).toContain(
       `**Features · 1**\n\n- ABC-2 feat: widget | sharing · [!2](${web}/-/merge_requests/2) \`+2 −1\``,
@@ -221,8 +221,12 @@ describe('release overview', () => {
     expect(note).not.toContain('(s)')
     expect(note).toContain('Set `WIDGET_TTL` in production if `30d` is not right')
     expect(note).toContain('<details><summary>Draft release notes</summary>')
-    expect(note.indexOf('#### Changes outside code')).toBeLessThan(
-      note.indexOf('#### Before you merge'),
+    expect(note).toContain(
+      '<details><summary>Tasks and merge requests: 1 feature, 1 fix, 0 internal</summary>',
+    )
+    expect(note).toContain('<details><summary>Changes outside code: 1</summary>')
+    expect(note.indexOf('#### Before you merge')).toBeLessThan(
+      note.indexOf('<summary>Tasks and merge requests'),
     )
   })
 
@@ -332,8 +336,17 @@ describe('approval notes', () => {
     expect(note).toContain(
       '[![Revoke approval](https://hk.example/b.svg)](https://hk.example/act/t)',
     )
-    expect(note).toContain(
-      '<sub>[Revoke approval](https://hk.example/act/t) · [Edit approval rules](https://hk.example/rules)</sub>',
+    expect(note).not.toContain('<sub>[Revoke approval]')
+    const chipped = approvalNote({
+      rule: 'Release MRs',
+      virtual: false,
+      conditions: [],
+      buttons: [],
+      messages: englishReviewMessages,
+      chip: 'https://hk.example/badge/button/approved.svg',
+    })
+    expect(chipped).toContain(
+      '![Approved automatically](https://hk.example/badge/button/approved.svg)<br>\nby the rule “Release MRs”',
     )
     expect(
       revokedApprovalNote({

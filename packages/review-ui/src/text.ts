@@ -1,5 +1,5 @@
 /** Weights {@link textWidth} has advance widths for. */
-type Weight = 400 | 500 | 600 | 700
+export type Weight = 400 | 500 | 600 | 700
 
 /**
  * Font stack of every badge label. An SVG shown through `<img>` cannot load web fonts, so GitLab
@@ -62,8 +62,40 @@ const isWide = (code: number) =>
   (code >= 0xff00 && code <= 0xff60) ||
   code >= 0x1f300
 
+// Cyrillic letters (U+0400–U+04FF) measure as the Latin letter of the same or a slightly larger
+// width in the same weight: close to San Francisco and Arial, never narrower.
+const CYRILLIC_UPPER = 'EEDFECIIJWWHKIUDABBFDEWBNNKNMHOHPCTYOXHUWWDMBCWR'
+const CYRILLIC_LOWER = 'aoncoemcuuknwnonpcnymxdummomoemu'
+const CYRILLIC_EXTRA: Record<string, string> = {
+  ё: 'e',
+  ђ: 'h',
+  ѓ: 'r',
+  є: 'e',
+  ѕ: 's',
+  і: 'i',
+  ї: 'i',
+  ј: 'j',
+  љ: 'm',
+  њ: 'm',
+  ћ: 'h',
+  ќ: 'k',
+  ў: 'y',
+  џ: 'u',
+  ґ: 'r',
+  Ґ: 'F',
+}
+
+const cyrillicTwin = (char: string): string | undefined => {
+  const code = char.codePointAt(0) ?? 0
+  if (code < 0x400 || code > 0x4ff) return undefined
+  if (code <= 0x40f) return CYRILLIC_UPPER[code - 0x400]
+  if (code <= 0x42f) return CYRILLIC_UPPER[code - 0x410 + 16]
+  if (code <= 0x44f) return CYRILLIC_LOWER[code - 0x430]
+  return CYRILLIC_EXTRA[char] ?? (code % 2 === 0 ? 'W' : 'm')
+}
+
 const advanceOf = (char: string, table: readonly number[]): number => {
-  const at = CHARS.indexOf(char)
+  const at = CHARS.indexOf(cyrillicTwin(char) ?? char)
   if (at >= 0) return (table[at] ?? 0) / 1000
   const base = char.normalize('NFD')[0] ?? ''
   const baseAt = base && base !== char ? CHARS.indexOf(base) : -1
@@ -83,7 +115,8 @@ export interface TextStyle {
  * Rendered width in pixels of `text` in {@link BADGE_FONT} (or {@link BADGE_MONO_FONT}), rounded
  * up to a tenth of a pixel. For Latin text it is at least the width San Francisco and Arial give
  * and only a few percent wider than the wider of them, so a box sized from it hugs its label without
- * clipping it. Other scripts get a generous estimate. The width only grows as characters are added.
+ * clipping it. Cyrillic letters measure like the Latin letter of the same width; other scripts get a
+ generous estimate. The width only grows as characters are added.
  */
 export function textWidth(text: string, style: TextStyle): number {
   const table = ADVANCES[style.weight ?? 400]
@@ -93,6 +126,89 @@ export function textWidth(text: string, style: TextStyle): number {
     em += style.mono ? (isWide(code) ? 2 * MONO_ADVANCE : MONO_ADVANCE) : advanceOf(char, table)
   }
   return Math.ceil(em * style.size * 10) / 10
+}
+
+/** A piece of text in one face, for {@link wrapRuns}. */
+export interface TextRun {
+  text: string
+  weight?: Weight
+  mono?: boolean
+}
+
+/** One wrapped line of {@link wrapRuns}: its runs and their measured width. */
+export interface RunLine {
+  runs: TextRun[]
+  width: number
+}
+
+const runStyle = (run: TextRun, size: number): TextStyle => ({
+  size,
+  ...(run.weight && { weight: run.weight }),
+  ...(run.mono && { mono: true }),
+})
+
+/**
+ * `runs` broken into lines no wider than `maxWidth` at font `size`, measured with
+ * {@link textWidth}: breaks fall between words (runs keep their face across lines, a space at a
+ * break is dropped), and a word wider than a whole line is cut between characters. Every character
+ * but the dropped spaces appears once, in order.
+ */
+export function wrapRuns(runs: readonly TextRun[], maxWidth: number, size: number): RunLine[] {
+  const lines: RunLine[] = []
+  let line: TextRun[] = []
+  let width = 0
+  const push = (piece: TextRun) => {
+    const last = line.at(-1)
+    if (last && last.weight === piece.weight && last.mono === piece.mono) last.text += piece.text
+    else line.push({ ...piece })
+    width += textWidth(piece.text, runStyle(piece, size))
+  }
+  const breakLine = () => {
+    const last = line.at(-1)
+    if (last) {
+      const trimmed = last.text.replace(/ +$/, '')
+      width -= textWidth(last.text, runStyle(last, size)) - textWidth(trimmed, runStyle(last, size))
+      last.text = trimmed
+      if (!trimmed) line.pop()
+    }
+    if (line.length) lines.push({ runs: line, width: Math.max(0, width) })
+    line = []
+    width = 0
+  }
+  for (const run of runs) {
+    for (const word of run.text.split(/(?<= )/)) {
+      if (!word) continue
+      const piece = { ...run, text: word }
+      const wordWidth = textWidth(word.trimEnd(), runStyle(piece, size))
+      if (width > 0 && width + wordWidth > maxWidth) breakLine()
+      if (wordWidth <= maxWidth || width > 0) {
+        if (width === 0) piece.text = piece.text.replace(/^ +/, '')
+        if (piece.text) push(piece)
+        continue
+      }
+      let chunk = ''
+      for (const char of word) {
+        if (chunk && textWidth(chunk + char, runStyle(piece, size)) > maxWidth) {
+          push({ ...run, text: chunk })
+          breakLine()
+          chunk = ''
+        }
+        chunk += char
+      }
+      if (chunk) push({ ...run, text: chunk })
+    }
+  }
+  breakLine()
+  return lines
+}
+
+/** `text` in one face broken into lines no wider than `maxWidth`, as {@link wrapRuns} does. */
+export function wrapText(text: string, maxWidth: number, style: TextStyle): string[] {
+  return wrapRuns(
+    [{ text, ...(style.weight && { weight: style.weight }), ...(style.mono && { mono: true }) }],
+    maxWidth,
+    style.size,
+  ).map((line) => line.runs.map((run) => run.text).join(''))
 }
 
 const XML_ESCAPES: Record<string, string> = {

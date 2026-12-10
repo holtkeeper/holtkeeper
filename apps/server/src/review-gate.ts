@@ -3,6 +3,8 @@ import { agentTranslator, kvMessageStore, resolveMessages } from '@holtkeeper/me
 import {
   type ReviewMessages,
   englishReviewMessages,
+  isOurNote,
+  isSummaryNote,
   offNote,
   reviewLocale,
   reviewMessageCatalog,
@@ -32,6 +34,7 @@ import {
   startReviewActions,
   signingSecretOf,
   startedActions,
+  withAutoReviewState,
 } from './review-actions.ts'
 import { mcpPromoUrl } from './review-intro.ts'
 import { type ReviewMode, levelText, reviewAnalyzerOf, reviewModeFor } from './review-mode.ts'
@@ -390,9 +393,39 @@ export async function requestReview(
 }
 
 /**
- * Turns automatic review off for merge request `iid` alone (the "No auto-review" / "Cancel
- * review" button): records the opt-out, cancels its queued and running reviews and edits the off
- * note to say so, posting one when the merge request has none. Start review still works.
+ * The summary notes of merge request `iid` with their No auto-review for this MR button swapped
+ * for the Auto-review off chip and Turn back on (`off`) or back (`on`). Failures are ignored.
+ */
+async function syncSummaryButtons(
+  deps: ServerDeps,
+  repo: RepoRef,
+  iid: number,
+  state: 'on' | 'off',
+  context: ReviewActionContext | undefined,
+): Promise<void> {
+  const forge = deps.config.forges[repo.forge]?.create()
+  if (!context || !forge?.listDiscussions || !forge.updateMergeRequestNote) return
+  const bot = botOf(deps, repo)
+  const discussions = await forge.listDiscussions(repo.path, iid).catch(() => [])
+  for (const note of discussions.flatMap((discussion) => discussion.notes)) {
+    if (!isSummaryNote(note.body) || !isOurNote(note, bot) || typeof note.id !== 'number') continue
+    const body = withAutoReviewState(note.body, state, context)
+    if (body)
+      // oxlint-disable-next-line no-await-in-loop -- a merge request has one summary or two
+      await forge.updateMergeRequestNote(repo.path, iid, note.id, body).catch(() => undefined)
+  }
+}
+
+/** The step list of a canceled job, for the step panel of the note that says so. */
+const stepsOf = (job: Job | undefined) => job?.progress?.steps ?? []
+
+/**
+ * Turns automatic review off for merge request `iid` alone (No auto-review for this MR, and Cancel
+ * review, which says so in its hint): records the opt-out, cancels its queued and running reviews,
+ * swaps the No auto-review button of its summary for the Auto-review off chip with Turn back on,
+ * and edits the off note (posting one when the merge request has none): the canceled note with the
+ * step panel stopped where the review was when something was canceled, else the off note with
+ * Start review, the chip and Turn back on. Start review still works.
  */
 export async function cancelReview(
   deps: ServerDeps,
@@ -415,7 +448,8 @@ export async function cancelReview(
     limit: 500,
   })
   const canceled: string[] = []
-  for (const job of active.filter((each) => isActiveReviewOf(each, iid))) {
+  const running = active.filter((each) => isActiveReviewOf(each, iid))
+  for (const job of running) {
     // oxlint-disable-next-line no-await-in-loop -- a merge request has a job or two
     await deps.store.jobs.cancel(job.id, at)
     canceled.push(job.id)
@@ -427,11 +461,25 @@ export async function cancelReview(
   const messages = await serverReviewMessages(deps, repo, mr?.description ?? '')
   const context = await actionContext(deps, repo, iid, messages)
   const bot = botOf(deps, repo)
+  const steps = stepsOf(running.find((job) => job.status === 'running') ?? running[0])
   const body = offNote(
     {
       level: 'merge-request',
       ...(bot && { bot }),
-      ...(context && { actions: { kind: 'review' as const, markdown: canceledActions(context) } }),
+      ...(context &&
+        (canceled.length
+          ? {
+              actions: {
+                kind: 'review' as const,
+                markdown: canceledActions({ ...context, steps }),
+              },
+            }
+          : {
+              actions: {
+                kind: 'start' as const,
+                markdown: startReviewActions({ ...context, optedOut: true, ...(bot && { bot }) }),
+              },
+            })),
     },
     messages,
   )
@@ -444,6 +492,7 @@ export async function cancelReview(
         current.noteId ? undefined : { ...current, noteId: String(posted.noteId) },
       )
   }
+  if (!already) await syncSummaryButtons(deps, repo, iid, 'off', context)
   await appendAudit(deps.store, {
     at,
     actor: { id: 'review-link', name: 'review-link', provider: 'link' },
@@ -457,10 +506,96 @@ export async function cancelReview(
 }
 
 /**
+ * Turns automatic review back on for merge request `iid` (Turn back on): clears the opt-out, puts
+ * the No auto-review button back into its summary and edits the off note to say new commits start
+ * a review again, or, when the repository or the author's preference still keeps automatic review
+ * off, to the off note with Start review. `already` when it was not turned off.
+ */
+export async function resumeReview(
+  deps: ServerDeps,
+  repo: RepoRef,
+  iid: number,
+): Promise<{ already: boolean }> {
+  const current = await deps.store.reviewGates.get(repo, iid)
+  if (!current?.optedOutAt) return { already: true }
+  const gate = await updateGate(deps, repo, iid, (each) => {
+    if (!each.optedOutAt) return undefined
+    const { optedOutAt: _off, ...rest } = each
+    return rest
+  })
+  if (!gate) throw new Error('the change could not be recorded')
+  const forge = deps.config.forges[repo.forge]?.create()
+  const mr = await forge?.getMergeRequest?.(repo.path, iid).catch(() => undefined)
+  const messages = await serverReviewMessages(deps, repo, mr?.description ?? '')
+  const context = await actionContext(deps, repo, iid, messages)
+  if (gate.noteId && forge?.updateMergeRequestNote) {
+    const mode = await reviewModeFor(deps, repo, { id: iid, authorId: mr?.authorId })
+    const bot = botOf(deps, repo)
+    const body =
+      mode.mode === 'off' && gate.level !== 'merge-request'
+        ? offNote(
+            {
+              level: offLevel(gate),
+              ...(mode.reason && { reason: mode.reason }),
+              ...(bot && { bot }),
+              ...(context && {
+                actions: {
+                  kind: 'start' as const,
+                  markdown: startReviewActions({
+                    ...context,
+                    personal: gate.level === 'personal',
+                    ...(bot && { bot }),
+                  }),
+                },
+              }),
+            },
+            messages,
+          )
+        : offNote(
+            {
+              level: 'merge-request',
+              actions: { kind: 'review', markdown: messages.t('off.resumed') },
+            },
+            messages,
+          )
+    await forge.updateMergeRequestNote(repo.path, iid, Number(gate.noteId), body).catch(() => {})
+  }
+  await syncSummaryButtons(deps, repo, iid, 'on', context)
+  await appendAudit(deps.store, {
+    at: deps.now().toISOString(),
+    actor: { id: 'review-link', name: 'review-link', provider: 'link' },
+    via: 'api',
+    action: 'review.resume',
+    target: { type: 'merge_request', id: String(iid), repo: repoKey(repo) },
+    outcome: 'ok',
+  })
+  return { already: false }
+}
+
+/**
+ * Whether the off note of `gate` follows job `job`: it was requested after the note was posted and
+ * after any opt-out, so a review started with Start review once automatic review was turned off
+ * still edits the note it started from.
+ */
+const followsJob = (
+  gate: ReviewGate | undefined,
+  job: Job,
+): gate is ReviewGate & {
+  noteId: string
+  requestedAt: string
+} =>
+  Boolean(
+    gate?.noteId &&
+    gate.requestedAt &&
+    gate.requestedAt <= job.createdAt &&
+    (!gate.optedOutAt || gate.optedOutAt < gate.requestedAt),
+  )
+
+/**
  * Edits the started note of a requested review once job `job` ended: says when it finished,
- * failed or was stopped, keeps the live status image and offers Start review again unless it
- * finished. Only for review jobs requested after the merge request's off note was posted; a
- * failure to edit is ignored.
+ * failed or was stopped, keeps the linked live status image, shows the step panel in its final
+ * state and offers Start review again unless it finished. Only for review jobs requested after the
+ * merge request's off note was posted and after any opt-out; a failure to edit is ignored.
  */
 export async function noteReviewEnded(deps: ServerDeps, job: Job): Promise<void> {
   if (job.analyzer !== reviewAnalyzerOf(deps.config) || job.options.replies === true) return
@@ -477,8 +612,7 @@ export async function noteReviewEnded(deps: ServerDeps, job: Job): Promise<void>
           : undefined
   if (!end) return
   const gate = await deps.store.reviewGates.get(job.repo, iid)
-  if (!gate?.noteId || gate.optedOutAt || !gate.requestedAt || gate.requestedAt > job.createdAt)
-    return
+  if (!followsJob(gate, job)) return
   const forge = deps.config.forges[job.repo.forge]?.create()
   if (!forge?.updateMergeRequestNote) return
   const mr = await forge.getMergeRequest?.(job.repo.path, iid).catch(() => undefined)
@@ -490,7 +624,10 @@ export async function noteReviewEnded(deps: ServerDeps, job: Job): Promise<void>
     {
       level: offLevel(gate),
       ...(bot && { bot }),
-      actions: { kind: 'review', markdown: finishedActions({ ...context, end }) },
+      actions: {
+        kind: 'review',
+        markdown: finishedActions({ ...context, end, steps: stepsOf(job) }),
+      },
     },
     messages,
   )
@@ -502,9 +639,9 @@ export async function noteReviewEnded(deps: ServerDeps, job: Job): Promise<void>
 const shownSteps = new Map<string, string>()
 
 /**
- * Edits the started note of a requested review as its job moves through its stages: the step row
- * follows `progress.steps`, the rest of the note stays as `requestReview` wrote it. Only when the
- * running step changed; failures are ignored.
+ * Edits the started note of a requested review as its job moves through its stages: the step
+ * panel follows `progress.steps`, the rest of the note stays as `requestReview` wrote it. Only when
+ * the running step changed; failures are ignored.
  */
 export async function noteReviewProgress(
   deps: ServerDeps,
@@ -520,8 +657,7 @@ export async function noteReviewProgress(
   shownSteps.set(job.id, row)
   if (shownSteps.size > 200) shownSteps.delete(shownSteps.keys().next().value ?? '')
   const gate = await deps.store.reviewGates.get(job.repo, iid)
-  if (!gate?.noteId || gate.optedOutAt || !gate.requestedAt || gate.requestedAt > job.createdAt)
-    return
+  if (!followsJob(gate, job)) return
   const forge = deps.config.forges[job.repo.forge]?.create()
   if (!forge?.updateMergeRequestNote) return
   const mr = await forge.getMergeRequest?.(job.repo.path, iid).catch(() => undefined)
@@ -541,7 +677,8 @@ export async function noteReviewProgress(
           at: new Date(gate.requestedAt),
           ...(via !== 'button' && by && { by }),
           ...(mcpUrl && { mcpUrl }),
-          steps: row,
+          steps: progress.steps,
+          ...(progress.minutesLeft !== undefined && { minutesLeft: progress.minutesLeft }),
         }),
       },
     },

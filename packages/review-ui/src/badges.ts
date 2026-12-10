@@ -1,4 +1,11 @@
-import { BADGE_FONT, BADGE_MONO_FONT, escapeXml, textWidth } from './text.ts'
+import {
+  BADGE_FONT,
+  BADGE_MONO_FONT,
+  type TextRun,
+  escapeXml,
+  textWidth,
+  wrapRuns,
+} from './text.ts'
 
 /** Icons {@link buttonBadge} can draw. */
 export const BUTTON_ICONS = [
@@ -16,13 +23,22 @@ export const BUTTON_ICONS = [
   'tag',
   'check',
   'undo',
+  'shield-check',
+  'link',
+  'sparkle',
+  'warning',
+  'eye-off',
 ] as const
 
 /** One of {@link BUTTON_ICONS}. */
 export type ButtonIcon = (typeof BUTTON_ICONS)[number]
 
-/** Color scheme of a button: neutral, amber call to action, or red for destructive actions. */
-export type ButtonTone = 'default' | 'accent' | 'danger'
+/**
+ * Color scheme of a button: neutral, amber call to action, red for destructive actions, a calm
+ * blue tint (`soft`) that stands out without alarming, violet for the MCP and auto-approve
+ * suggestions, and the green and gray state chips (`success`, `muted`).
+ */
+export type ButtonTone = 'default' | 'accent' | 'danger' | 'soft' | 'violet' | 'success' | 'muted'
 
 const ICON_PATHS: Record<ButtonIcon, string> = {
   'edit-file':
@@ -41,6 +57,13 @@ const ICON_PATHS: Record<ButtonIcon, string> = {
   check: '<path d="M4 12l5 5L20 6"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
   doc: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
+  'shield-check': '<path d="M12 3l7 3v6c0 4-3 7.5-7 9-4-1.5-7-5-7-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  link: '<path d="M9 7H6a4 4 0 0 0 0 8h3M15 7h3a4 4 0 0 1 0 8h-3M8 11h8"/>',
+  sparkle:
+    '<path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/>',
+  warning: '<path d="M12 3 2 21h20z"/><path d="M12 10v5M12 18h.01"/>',
+  'eye-off':
+    '<path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-2.6 3.2M6.6 6.6C4.2 8.2 3 12 3 12s4 6 9 6a8.8 8.8 0 0 0 4.4-1.2"/>',
 }
 
 type Rule = readonly [selector: string, light: string, dark: string]
@@ -100,7 +123,36 @@ const TONES: Record<ButtonTone, readonly Rule[]> = {
     ['.fg', 'fill:#a32a22', 'fill:#f59e99'],
     ['.ic', 'stroke:#a32a22', 'stroke:#f59e99'],
   ],
+  soft: [
+    ['.bg', 'fill:#eef2fb;stroke:#b8c6e6', 'fill:#1b2233;stroke:#3b4f7a'],
+    ['.fg', 'fill:#34548a', 'fill:#b3c7ef'],
+    ['.ic', 'stroke:#34548a', 'stroke:#b3c7ef'],
+  ],
+  violet: [
+    ['.bg', 'fill:#f6f4ff;stroke:#b9adf0', 'fill:#1f1b33;stroke:#5d50a8'],
+    ['.fg', 'fill:#4b37b8', 'fill:#cfc6ff'],
+    ['.ic', 'stroke:#4b37b8', 'stroke:#cfc6ff'],
+  ],
+  success: [
+    ['.bg', 'fill:#ecf8f1;stroke:#9fd8b9', 'fill:#16241d;stroke:#2c6b4c'],
+    ['.fg', 'fill:#146c43', 'fill:#7fe0b2'],
+    ['.ic', 'stroke:#146c43', 'stroke:#7fe0b2'],
+  ],
+  muted: [
+    ['.bg', 'fill:#f4f4f6;stroke:#d6d6dc', 'fill:#1d1d22;stroke:#3a3a42'],
+    ['.fg', 'fill:#45454d', 'fill:#c2c2c8'],
+    ['.ic', 'stroke:#45454d', 'stroke:#c2c2c8'],
+  ],
 }
+
+/** Width of the panel images (counter cards, step row, cards), about a comment's text column. */
+export const PANEL_WIDTH = 720
+
+/** Fill and stroke of the opaque box behind texts that sit outside a button. */
+const CAPTION_RULES: readonly Rule[] = [
+  ['.cb', 'fill:#f7f7f9;stroke:#e1e1e6', 'fill:#19181e;stroke:#3a3a42'],
+  ['.ct', 'fill:#5b5b64', 'fill:#a9a9b1'],
+]
 
 const BUTTON_HEIGHT = 28
 const BUTTON_RADIUS = 7
@@ -156,6 +208,60 @@ export function buttonBadge(input: ButtonBadge): string {
     buttonIcon(input.icon) +
     buttonLabel(input.label)
   return svg(width, BUTTON_HEIGHT, input.label, TONES[input.tone ?? 'default'], body)
+}
+
+/** Input of {@link hintButtonBadge}: a button and the hint that explains it. */
+export interface HintButtonBadge extends ButtonBadge {
+  hint: string
+  /** Widest the image may be; the hint wraps to fit. Default {@link PANEL_WIDTH}. */
+  maxWidth?: number
+}
+
+const HINT_SIZE = 12
+const HINT_LINE = 16
+const HINT_GAP = 8
+const HINT_PADDING = 10
+
+/**
+ * A {@link buttonBadge} with its hint beside it, both vertically centered, as one standalone SVG
+ * document: GitLab sanitizes `style` and `align`, so text next to an inline image always sits on
+ * its baseline. The hint sits in its own opaque, bordered box so it stays readable on light and
+ * dark comment backgrounds whatever the system theme, and wraps (with {@link textWidth}) to keep
+ * the image within `maxWidth`. `aria-label` and `<title>` read "label: hint".
+ */
+export function hintButtonBadge(input: HintButtonBadge): string {
+  const button = buttonWidth(input.label)
+  const maxWidth = input.maxWidth ?? PANEL_WIDTH
+  const boxX = button + HINT_GAP
+  const textMax = Math.max(80, maxWidth - boxX - 2 * HINT_PADDING)
+  const lines = wrapRuns([{ text: input.hint }], textMax, HINT_SIZE)
+  const textWidest = Math.max(0, ...lines.map((line) => line.width))
+  const height = Math.max(BUTTON_HEIGHT, lines.length * HINT_LINE + 12)
+  const buttonY = (height - BUTTON_HEIGHT) / 2
+  const boxWidth = Math.ceil(textWidest + 2 * HINT_PADDING)
+  const width = Math.ceil(boxX + boxWidth)
+  const firstBaseline = (height - lines.length * HINT_LINE) / 2 + 12
+  const body =
+    `<g transform="translate(0 ${num(buttonY)})">${rect(button, BUTTON_HEIGHT, BUTTON_RADIUS, 'bg')}${buttonIcon(input.icon)}${buttonLabel(input.label)}</g>` +
+    `<rect class="cb" x="${num(boxX + 0.5)}" y=".5" width="${num(boxWidth - 1)}" height="${height - 1}" rx="${BUTTON_RADIUS}"/>` +
+    lines
+      .map((line, index) =>
+        text(
+          boxX + HINT_PADDING,
+          firstBaseline + index * HINT_LINE,
+          line.runs.map((run) => run.text).join(''),
+          'ct',
+          HINT_SIZE,
+        ),
+      )
+      .join('')
+  return svg(
+    width,
+    height,
+    `${input.label}: ${input.hint}`,
+    [...TONES[input.tone ?? 'default'], ...CAPTION_RULES],
+    body,
+  )
 }
 
 const PILL_SIZE = 11
@@ -218,9 +324,13 @@ export function countButtonBadge(input: CountButtonBadge): string {
   return svg(layout.width, BUTTON_HEIGHT, `${input.label}, ${pillText}`, rules, body)
 }
 
-/** Stages of a review run, in order, plus its three end states. */
+/**
+ * Stages of a review run, in order, plus its three end states; `starting` is a review whose job
+ * is not known yet or reported nothing so far.
+ */
 export type ReviewState =
   | 'queued'
+  | 'starting'
   | 'preparing'
   | 'reviewing'
   | 'verifying'
@@ -241,6 +351,7 @@ export interface StatusBadge {
 
 const STATE_LABELS: Record<ReviewState, string> = {
   queued: 'Queued',
+  starting: 'Starting',
   preparing: 'Preparing',
   reviewing: 'Reviewing',
   verifying: 'Verifying',
@@ -285,6 +396,7 @@ const PALETTES: Record<'gray' | 'purple' | 'blue' | 'green' | 'red', readonly [P
 
 const STATE_PALETTE: Record<ReviewState, keyof typeof PALETTES> = {
   queued: 'gray',
+  starting: 'purple',
   preparing: 'purple',
   reviewing: 'blue',
   verifying: 'blue',
@@ -294,7 +406,13 @@ const STATE_PALETTE: Record<ReviewState, keyof typeof PALETTES> = {
   canceled: 'gray',
 }
 
-const ACTIVE: ReadonlySet<ReviewState> = new Set(['preparing', 'reviewing', 'verifying', 'posting'])
+const ACTIVE: ReadonlySet<ReviewState> = new Set([
+  'starting',
+  'preparing',
+  'reviewing',
+  'verifying',
+  'posting',
+])
 
 const statusRules = (state: ReviewState): Rule[] => {
   const [light, dark] = PALETTES[STATE_PALETTE[state]]
@@ -520,19 +638,21 @@ const COUNTER_TONES: Record<CountersBadge['counters'][number]['tone'], readonly 
 const CARD_HEIGHT = 52
 const CARD_PADDING = 12
 const CARD_GAP = 8
-const CARD_MIN = 92
+/** Width of one counter card: three side by side span {@link PANEL_WIDTH}. */
+const CARD_WIDTH = (PANEL_WIDTH - 2 * CARD_GAP) / 3
 
 /**
  * Counter cards side by side ("Must fix 1", "Should fix 1", "Images checked 3"): each a rounded
- * card with a small label over a large number colored by its tone, as one standalone SVG document
- * whose width fits the cards. `aria-label` and `<title>` read "Must fix 1 · Should fix 1 · …".
- * Light and dark palettes follow `prefers-color-scheme`. The same input always gives the same
- * string.
+ * card with a small label over a large number colored by its tone, as one standalone SVG document.
+ * Cards share one width, so three of them span {@link PANEL_WIDTH} like the other panels; a label
+ * too long for it widens its card. Opaque, bordered cards stay distinct on light and dark comment
+ * backgrounds. `aria-label` and `<title>` read "Must fix 1 · Should fix 1 · …". Light and dark
+ * palettes follow `prefers-color-scheme`. The same input always gives the same string.
  */
 export function countersBadge(input: CountersBadge): string {
   const rules: Rule[] = [
-    ['.cd', 'fill:#fafafb;stroke:#e1e1e6', 'fill:#19181e;stroke:#2c2b33'],
-    ['.cl', 'fill:#6b6b75', 'fill:#93939b'],
+    ['.cd', 'fill:#fafafb;stroke:#d9d9df', 'fill:#1b1a20;stroke:#3a3a42'],
+    ['.cl', 'fill:#5b5b64', 'fill:#a9a9b1'],
     ...Object.entries(COUNTER_TONES).map(([tone, [light, dark]]): Rule => [
       `.n-${tone}`,
       `fill:${light}`,
@@ -544,7 +664,7 @@ export function countersBadge(input: CountersBadge): string {
   for (const counter of input.counters) {
     const value = String(counter.count)
     const width = Math.max(
-      CARD_MIN,
+      CARD_WIDTH,
       Math.ceil(
         Math.max(
           textWidth(counter.label, { size: 11 }),
@@ -561,4 +681,305 @@ export function countersBadge(input: CountersBadge): string {
   const width = Math.max(1, x - CARD_GAP)
   const label = input.counters.map((counter) => `${counter.label} ${counter.count}`).join(' · ')
   return svg(width, CARD_HEIGHT, label, rules, body)
+}
+
+/** States of one step of {@link stepsBadge}. */
+export type StepState = 'done' | 'running' | 'pending' | 'failed' | 'canceled' | 'skipped'
+
+/** Input of {@link stepsBadge}: the review steps in order and the time left. */
+export interface StepsBadge {
+  steps: readonly { label: string; state: StepState; detail?: string }[]
+  /** Time left, e.g. `~5 min left`, drawn in its own box after the steps. */
+  left?: string
+  /** Default {@link PANEL_WIDTH}. */
+  width?: number
+}
+
+const STEP_RULES: readonly Rule[] = [
+  ['.s-done', 'fill:#e9f7ef;stroke:#a8dcc0', 'fill:#15261e;stroke:#2c6b4c'],
+  ['.t-done', 'fill:#146c43', 'fill:#7fe0b2'],
+  ['.s-running', 'fill:#eaf1ff;stroke:#a9c3f0', 'fill:#17203a;stroke:#34508c'],
+  ['.t-running', 'fill:#1d4fa8', 'fill:#a9c7ff'],
+  ['.s-pending', 'fill:#f6f6f8;stroke:#dcdce2', 'fill:#19181e;stroke:#3a3a42'],
+  ['.t-pending', 'fill:#5b5b64', 'fill:#a9a9b1'],
+  ['.s-failed', 'fill:#fdeeed;stroke:#eaa9a5', 'fill:#2a1718;stroke:#7a3532'],
+  ['.t-failed', 'fill:#a32a22', 'fill:#f59e99'],
+  ['.s-canceled', 'fill:#f4f4f6;stroke:#d6d6dc', 'fill:#1d1d22;stroke:#3a3a42'],
+  ['.t-canceled', 'fill:#5b5b64', 'fill:#a9a9b1'],
+  ['.s-skipped', 'fill:#f6f6f8;stroke:#e1e1e6', 'fill:#19181e;stroke:#36363e'],
+  ['.t-skipped', 'fill:#8a8a93', 'fill:#7d7d86'],
+  ['.l-skipped', 'stroke:#8a8a93', 'stroke:#7d7d86'],
+  ['.s-left', 'fill:#ffffff;stroke:#d6d6dc', 'fill:#1d1d22;stroke:#3a3a42'],
+  ['.t-left', 'fill:#2b2b31', 'fill:#dcdce0'],
+  ['.i-left', 'stroke:#5b5b64', 'stroke:#a9a9b1'],
+]
+
+const STEP_GLYPH: Record<StepState, string> = {
+  done: '✓ ',
+  running: '● ',
+  pending: '',
+  failed: '✕ ',
+  canceled: '',
+  skipped: '',
+}
+
+const STEP_WORD: Record<StepState, string> = {
+  done: 'done',
+  running: 'running',
+  pending: 'to do',
+  failed: 'failed',
+  canceled: 'canceled',
+  skipped: 'skipped',
+}
+
+const STEP_GAP = 6
+const STEP_SIZE = 12
+const DETAIL_SIZE = 11
+
+const clip = (value: string, max: number, font: { size: number; weight?: 600 }) => {
+  if (textWidth(value, font) <= max) return value
+  let cut = value
+  while (cut && textWidth(`${cut}…`, font) > max) cut = cut.slice(0, -1)
+  return `${cut.trimEnd()}…`
+}
+
+/**
+ * The review's steps as a row of equal boxes, `done` green with a check, `running` blue with a
+ * dot and its detail ("2 of 5 parts", "4 findings") under the label, `pending` neutral, `failed`
+ * red, `canceled` gray, `skipped` dimmed and struck through, then the time left in a box of its
+ * own, as one standalone SVG document `width` wide. Opaque, bordered boxes stay readable on light
+ * and dark comment backgrounds. `aria-label` and `<title>` read the steps with their states.
+ */
+export function stepsBadge(input: StepsBadge): string {
+  const width = input.width ?? PANEL_WIDTH
+  const detailed = input.steps.some((step) => step.detail)
+  const height = detailed ? 44 : 32
+  const leftWidth = input.left ? Math.ceil(textWidth(input.left, { size: STEP_SIZE }) + 38) : 0
+  const count = Math.max(1, input.steps.length)
+  const room = width - (input.left ? leftWidth + STEP_GAP : 0)
+  const box = (room - (count - 1) * STEP_GAP) / count
+  const labelY = detailed ? 19 : 20.5
+  let body = ''
+  input.steps.forEach((step, index) => {
+    const x = index * (box + STEP_GAP)
+    const label = clip(`${STEP_GLYPH[step.state]}${step.label}`, box - 18, {
+      size: STEP_SIZE,
+      weight: 600,
+    })
+    body += `<rect class="s-${step.state}" x="${num(x + 0.5)}" y=".5" width="${num(box - 1)}" height="${height - 1}" rx="7"/>`
+    body += text(x + 10, labelY, label, `t-${step.state}`, STEP_SIZE, {
+      weight: step.state === 'running' ? 600 : 500,
+    })
+    if (step.state === 'skipped') {
+      const lineWidth = textWidth(label, { size: STEP_SIZE, weight: 500 }) * 0.94
+      body += `<path class="l-skipped" d="M${num(x + 10)} ${labelY - 4}h${num(lineWidth)}"/>`
+    }
+    if (step.detail)
+      body += text(
+        x + 10,
+        35,
+        clip(step.detail, box - 18, { size: DETAIL_SIZE }),
+        `t-${step.state}`,
+        DETAIL_SIZE,
+      )
+  })
+  if (input.left) {
+    const x = width - leftWidth
+    body += `<rect class="s-left" x="${num(x + 0.5)}" y=".5" width="${num(leftWidth - 1)}" height="${height - 1}" rx="7"/>`
+    body += `<g class="i-left" fill="none" stroke-width="1.5" stroke-linecap="round" transform="translate(${num(x + 11)} ${num(height / 2 - 7)})">${CLOCK_ICON}</g>`
+    body += text(x + 30, height / 2 + 4.5, input.left, 't-left', STEP_SIZE)
+  }
+  const aria = [
+    ...input.steps.map(
+      (step) => `${step.label} ${STEP_WORD[step.state]}${step.detail ? ` (${step.detail})` : ''}`,
+    ),
+    ...(input.left ? [input.left] : []),
+  ].join(', ')
+  return svg(width, height, `Review steps: ${aria}`, STEP_RULES, body)
+}
+
+/** Color schemes of {@link cardBadge}. */
+export type CardTone = 'violet' | 'amber'
+
+/** Input of {@link cardBadge}: a callout drawn as one image. */
+export interface CardBadge {
+  tone: CardTone
+  icon: ButtonIcon
+  /** Bold start of the first paragraph. */
+  lead: string
+  /** The rest of the first paragraph; `` `code` `` spans are drawn monospaced. */
+  body?: string
+  /** Tool chips with call counts, e.g. `package_usage ×4`. */
+  chips?: readonly { name: string; count: number }[]
+  /** A dimmer last paragraph, e.g. an example; `` `code` `` spans are drawn monospaced. */
+  note?: string
+  /** A button drawn inside the card, in the card's tone. */
+  button?: { label: string; icon: ButtonIcon }
+  /** Default {@link PANEL_WIDTH}. */
+  width?: number
+}
+
+const CARD_TONES: Record<CardTone, readonly Rule[]> = {
+  violet: [
+    ['.k', 'fill:#f6f4ff;stroke:#cfc6f5', 'fill:#1c1a26;stroke:#4a3f8c'],
+    ['.kl', 'fill:#2e2a45', 'fill:#ededef'],
+    ['.kt', 'fill:#45405e', 'fill:#cfcfd6'],
+    ['.kn', 'fill:#5d5875', 'fill:#a9a9b1'],
+    ['.ki', 'stroke:#6b55e0', 'stroke:#b9adff'],
+    ['.kc', 'fill:#ffffff;stroke:#cfc6f5', 'fill:#1b1a24;stroke:#4a3f8c'],
+    ['.kcn', 'fill:#3d2fa0', 'fill:#d9d2ff'],
+    ['.kcc', 'fill:#6b55e0', 'fill:#b9adff'],
+    ['.bg', 'fill:#ffffff;stroke:#b9adf0', 'fill:#1f1b33;stroke:#5d50a8'],
+    ['.fg', 'fill:#4b37b8', 'fill:#cfc6ff'],
+    ['.ic', 'stroke:#4b37b8', 'stroke:#cfc6ff'],
+  ],
+  amber: [
+    ['.k', 'fill:#fdf7ec;stroke:#e7c48a', 'fill:#221d14;stroke:#6b5226'],
+    ['.kl', 'fill:#8a5300', 'fill:#f5c27a'],
+    ['.kt', 'fill:#4a3f2e', 'fill:#d8d0c2'],
+    ['.kn', 'fill:#6b5f4c', 'fill:#b3a991'],
+    ['.ki', 'stroke:#c27c0e', 'stroke:#f0b03a'],
+    ['.kc', 'fill:#ffffff;stroke:#e7c48a', 'fill:#2a2318;stroke:#7a5a2a'],
+    ['.kcn', 'fill:#8a5300', 'fill:#f5c27a'],
+    ['.kcc', 'fill:#8a5300', 'fill:#f5c27a'],
+    ['.bg', 'fill:#fdf3e3;stroke:#e7c48a', 'fill:#2a2318;stroke:#7a5a2a'],
+    ['.fg', 'fill:#8a5300', 'fill:#f5c27a'],
+    ['.ic', 'stroke:#8a5300', 'stroke:#f5c27a'],
+  ],
+}
+
+/** `text` with `` `code` `` spans as monospaced runs. */
+const codeRuns = (value: string, weight?: 600): TextRun[] =>
+  value
+    .split(/(`[^`]+`)/)
+    .filter(Boolean)
+    .map((part) =>
+      part.startsWith('`') && part.endsWith('`') && part.length > 2
+        ? { text: part.slice(1, -1), mono: true }
+        : { text: part, ...(weight && { weight }) },
+    )
+
+const plainOf = (value: string) => value.replace(/`([^`]+)`/g, '$1')
+
+const runsText = (runs: readonly TextRun[], x: number, y: number, cls: string, size: number) =>
+  `<text class="${cls}" x="${num(x)}" y="${y}" font-family="${BADGE_FONT}" font-size="${size}">${runs
+    .map((run) =>
+      run.mono
+        ? `<tspan font-family="${BADGE_MONO_FONT}" font-size="${size - 1}">${escapeXml(run.text)}</tspan>`
+        : run.weight
+          ? `<tspan class="kl" font-weight="${run.weight}">${escapeXml(run.text)}</tspan>`
+          : escapeXml(run.text),
+    )
+    .join('')}</text>`
+
+const CARD_TEXT = 13
+const CARD_LINE = 19
+const CARD_NOTE = 12.5
+const CARD_NOTE_LINE = 18
+const CHIP_HEIGHT = 24
+
+/**
+ * A callout drawn as one standalone SVG document `width` wide, for boxes markdown cannot draw: a
+ * tinted, bordered card (violet for suggestions, amber for warnings) with an icon, a paragraph
+ * starting with a bold `lead`, optional tool chips with call counts, a dimmer `note` and a button
+ * in the card's tone. Texts wrap with {@link wrapRuns}, so translated texts fit; the card grows
+ * downwards. `aria-label` and `<title>` carry the whole text. Opaque fills and borders keep it
+ * readable on light and dark comment backgrounds in both `prefers-color-scheme` palettes.
+ */
+export function cardBadge(input: CardBadge): string {
+  const width = input.width ?? PANEL_WIDTH
+  const left = 44
+  const max = width - left - 16
+  let y = 14
+  let body = `<g class="ki" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(16 15) scale(0.75)">${ICON_PATHS[input.icon]}</g>`
+  const paragraph = [
+    ...codeRuns(input.lead, 600),
+    ...(input.body ? [{ text: ' ' }, ...codeRuns(input.body)] : []),
+  ]
+  for (const line of wrapRuns(paragraph, max, CARD_TEXT)) {
+    body += runsText(line.runs, left, y + 14, 'kt', CARD_TEXT)
+    y += CARD_LINE
+  }
+  if (input.chips?.length) {
+    y += 8
+    let x = left
+    for (const chip of input.chips) {
+      const count = `×${chip.count}`
+      const nameWidth = textWidth(chip.name, { size: 12, mono: true })
+      const chipWidth = Math.ceil(nameWidth + 6 + textWidth(count, { size: 11, weight: 600 }) + 18)
+      if (x > left && x + chipWidth > width - 16) {
+        x = left
+        y += CHIP_HEIGHT + 6
+      }
+      body += `<rect class="kc" x="${num(x + 0.5)}" y="${num(y + 0.5)}" width="${chipWidth - 1}" height="${CHIP_HEIGHT - 1}" rx="6"/>`
+      body += `<text class="kcn" x="${num(x + 9)}" y="${num(y + 16)}" font-family="${BADGE_MONO_FONT}" font-size="12">${escapeXml(chip.name)}</text>`
+      body += `<text class="kcc" x="${num(x + 9 + nameWidth + 6)}" y="${num(y + 16)}" font-family="${BADGE_FONT}" font-size="11" font-weight="600">${escapeXml(count)}</text>`
+      x += chipWidth + 6
+    }
+    y += CHIP_HEIGHT
+  }
+  if (input.note) {
+    y += 8
+    for (const line of wrapRuns(codeRuns(input.note), max, CARD_NOTE)) {
+      body += runsText(line.runs, left, y + 13, 'kn', CARD_NOTE)
+      y += CARD_NOTE_LINE
+    }
+  }
+  if (input.button) {
+    y += 10
+    const buttonX = left
+    body += `<g transform="translate(${buttonX} ${y})">${rect(buttonWidth(input.button.label), BUTTON_HEIGHT, BUTTON_RADIUS, 'bg')}${buttonIcon(input.button.icon)}${buttonLabel(input.button.label)}</g>`
+    y += BUTTON_HEIGHT
+  }
+  const height = Math.ceil(y + 14)
+  const label = [
+    `${plainOf(input.lead)}${input.body ? ` ${plainOf(input.body)}` : ''}`,
+    input.chips?.length ? input.chips.map((chip) => `${chip.name} ×${chip.count}`).join(', ') : '',
+    input.note ? plainOf(input.note) : '',
+    input.button?.label ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return svg(
+    width,
+    height,
+    label,
+    CARD_TONES[input.tone],
+    `<rect class="k" x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="9"/>${body}`,
+  )
+}
+
+/** Input of {@link bannerBadge}: a one-line callout with a link label on the right. */
+export interface BannerBadge {
+  tone: CardTone
+  icon: ButtonIcon
+  text: string
+  /** Bold label at the right end, e.g. `Connect MCP ›`. */
+  action: string
+  /** Default {@link PANEL_WIDTH}. */
+  width?: number
+}
+
+/**
+ * A compact one-line callout in a {@link cardBadge} palette: icon, text (wrapped onto more lines
+ * when it does not fit) and a bold action label at the right, as one standalone SVG document.
+ * `aria-label` and `<title>` read the text and the action.
+ */
+export function bannerBadge(input: BannerBadge): string {
+  const width = input.width ?? PANEL_WIDTH
+  const actionWidth = textWidth(input.action, { size: 12.5, weight: 600 })
+  const max = width - 38 - actionWidth - 28
+  const lines = wrapRuns([{ text: input.text }], max, 12.5)
+  const height = Math.max(36, lines.length * 17 + 18)
+  let body = `<rect class="k" x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="8"/>`
+  body += `<g class="ki" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(13 ${num(height / 2 - 7.5)}) scale(0.625)">${ICON_PATHS[input.icon]}</g>`
+  const first = (height - lines.length * 17) / 2 + 12.5
+  lines.forEach((line, index) => {
+    body += runsText(line.runs, 38, first + index * 17, 'fg', 12.5)
+  })
+  body += text(width - 14, height / 2 + 4.5, input.action, 'fg', 12.5, {
+    weight: 600,
+    anchor: 'end',
+  })
+  return svg(width, height, `${input.text} ${input.action}`, CARD_TONES[input.tone], body)
 }

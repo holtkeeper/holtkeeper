@@ -10,14 +10,18 @@ import { webPaths, webUrl } from '@holtkeeper/web-paths'
 import { mcpTokens } from './api-surface/tokens.ts'
 import type { ServerDeps } from './context.ts'
 import {
+  cancelButton,
+  cardUrl,
   countersBadgeUrl,
   introButtonsFor,
   liveProgressUrl,
   publicUrlOfConfig,
+  repoTabUrl,
   reviewBadgeUrl,
   rulesPageUrl,
   signingSecretOf,
   staticButton,
+  stepsBadgeUrl,
   timeBadgeUrl,
 } from './review-actions.ts'
 import { linkedUserOf, reviewModeFor } from './review-mode.ts'
@@ -67,29 +71,44 @@ const howToWriteUrl = (publicUrl: string, repo: RepoRef) => rulesPageUrl(publicU
 
 /**
  * The review analyzer's `introFor`: the first message's buttons in the approved order (Edit
- * REVIEW.md, Repository settings, My review preferences, Live progress, and the signed No
- * auto-review for this MR while automatic review is on), the "no review rules" callout buttons,
- * the MCP suggestion with the public MCP tool names whose calls it lists and its setup button, the
- * linked live status image, the time badge and counter cards (badges are always English), the image
- * check settings button, and the requested-review line when automatic review is off. Static
- * buttons need only the panel address; without one only the requested-review line.
+ * REVIEW.md, Repository settings, My review preferences, the signed No auto-review for this MR
+ * while automatic review is on, Auto-approve rules), the amber "no review rules" card with its
+ * buttons, the violet MCP card (drawn from the stored review, so only a signed token travels in its
+ * URL) linked to the setup page, the linked live status image, the step panel and Cancel review
+ * button of the progress note, the time badge and counter cards, the image check settings button
+ * (its hint drawn in the review language) and, when automatic review is off, the requested-review
+ * chip. Static buttons need only the panel address; without one only the requested-review line.
  */
 export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps['introFor']> {
-  return async ({ repo, mergeRequest, request }) => {
+  return async ({ repo, mergeRequest, request, messages }) => {
     const mode = await reviewModeFor(deps, repo, {
       id: mergeRequest.id,
       authorId: mergeRequest.authorId,
     })
     const bot = deps.config.jobs.botUsernames?.[repo.forge]
-    const requested = request && mode.mode !== 'automatic' ? { requested: bot ? { bot } : {} } : {}
+    const off = request !== undefined && mode.mode !== 'automatic'
     const publicUrl = publicUrlOfConfig(deps)
-    if (!publicUrl) return Object.keys(requested).length ? requested : undefined
+    if (!publicUrl) return off ? { requested: bot ? { bot } : {} } : undefined
     const secret = await signingSecretOf(deps)
     const promo = await mcpPromoUrl(deps, repo, mergeRequest).catch(() => undefined)
     const forge = deps.config.forges[repo.forge]?.create()
     const rulesPage = rulesPageUrl(publicUrl, repo)
+    const settingsPage = repoTabUrl(publicUrl, repo, 'automatic-review')
+    const card = (head: string) => ({
+      repo,
+      mergeRequest: mergeRequest.id,
+      head,
+      locale: messages.locale,
+    })
+    const context = secret && {
+      publicUrl,
+      secret,
+      repo,
+      mergeRequest: mergeRequest.id,
+      now: deps.now(),
+      messages,
+    }
     const intro: ReviewIntro = {
-      preferencesUrl: webUrl(publicUrl, webPaths.account('reviews')),
       editReview: {
         ...staticButton(publicUrl, 'edit-review', rulesPage),
         ...(forge?.fileEditUrl && {
@@ -107,25 +126,41 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
         staticButton(publicUrl, 'write-review', rulesPage),
         staticButton(publicUrl, 'how-to-review', howToWriteUrl(publicUrl, repo)),
       ],
+      rulesPageUrl: rulesPage,
+      ...(secret && {
+        noRulesCard: (head: string) => cardUrl(publicUrl, secret, 'no-rules', card(head)),
+      }),
       ...(promo && {
         mcpPromo: {
           url: promo,
           tools: mcpToolNames(),
           button: staticButton(publicUrl, 'setup-mcp', promo),
+          ...(secret && {
+            card: ({ head }: { head: string }) => cardUrl(publicUrl, secret, 'mcp', card(head)),
+          }),
         },
       }),
-      ...(secret && {
-        liveStatus: reviewBadgeUrl(publicUrl, secret, repo, mergeRequest.id),
+      ...(context && {
+        liveStatus: reviewBadgeUrl(publicUrl, context.secret, repo, mergeRequest.id),
         liveProgress: liveProgressUrl(publicUrl, repo, mergeRequest.id),
+        cancel: cancelButton(context),
       }),
+      stepsBadge: (steps, minutesLeft) =>
+        stepsBadgeUrl(publicUrl, steps, { ...(minutesLeft !== undefined && { minutesLeft }) }),
       timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate),
       countersBadge: (counts) => countersBadgeUrl(publicUrl, counts),
       imageSettings: staticButton(
         publicUrl,
         'image-settings',
         rulesPageUrl(publicUrl, repo, 'image-checks'),
+        messages,
       ),
-      ...requested,
+      ...(off && {
+        requested: {
+          ...(bot && { bot }),
+          chip: staticButton(publicUrl, 'auto-review-off-here', settingsPage),
+        },
+      }),
     }
     return intro
   }

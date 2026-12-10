@@ -6,6 +6,7 @@ import {
   type ReviewHistory,
   classifyFile,
   estimateReview,
+  formatMinutes,
 } from '@holtkeeper/review-ui'
 
 import { parseHunks } from './diff.ts'
@@ -324,11 +325,13 @@ export interface HumanSummaryOptions {
 }
 
 /**
- * The human review summary at the top of the first review message: the review time (the
- * `timeBadge` image, else bold text) with its band, lines to read and left out on the same line,
- * what the merge request does, where the time goes, the reading order, places worth a human look,
- * changes outside code and the collapsed note on how the estimate is made. Parts the agent did not
- * write and sections with nothing to show are left out; the numbers always come from `estimate`.
+ * The human review summary of the first review message as one collapsed block whose one-line
+ * summary gives the review time and band ("~25 min to review · Medium: where the time goes, read
+ * in this order"). Inside: the review time (the `timeBadge` image, else bold text) with its band,
+ * lines to read and left out on the same line, what the merge request does, where the time goes,
+ * the reading order, places worth a human look, changes outside code and, last, how the estimate
+ * is made. Parts the agent did not write and sections with nothing to show are left out; the
+ * numbers always come from `estimate`.
  */
 export function humanSummaryBlock(
   estimate: HumanEstimate,
@@ -353,20 +356,22 @@ export function humanSummaryBlock(
   const order = estimate.order.length
     ? readingList(estimate, brief, messages, options.mergeRequestUrl)
     : ''
-  return [
+  const body = [
     `${time} &nbsp; ${lines.filter(Boolean).join(' · ')}`,
     section(t('human.whatItDoes'), oneLine(brief?.does ?? '')),
     timeAreas(estimate, brief, messages),
     order,
     section(t('human.worthLook'), list(brief?.worthALook)),
     section(t('human.outsideCode'), list(brief?.outsideCode)),
-    `<details><summary>${t('human.howEstimate')}</summary>\n\n${t('human.howEstimateBody', {
+    `<sub>**${t('human.howEstimate')}:** ${t('human.howEstimateBody', {
       quick: t('band.quick'),
       medium: t('band.medium'),
       long: t('band.long'),
       split: t('band.split'),
-    })}\n\n</details>`,
+    })}</sub>`,
   ]
     .filter(Boolean)
     .join('\n\n')
+  const summary = t('details.human', { time: formatMinutes(estimate.minutes), band: texts.band })
+  return `<details><summary>${summary}</summary>\n\n${body}\n\n</details>`
 }

@@ -1,4 +1,4 @@
-import { type NoteButton, buttonRow, linkLine } from './buttons.ts'
+import { type NoteButton, buttonRow } from './buttons.ts'
 import type { ReviewMessages } from './messages.ts'
 
 /** Marks Holtkeeper's auto-approve note on a merge request. */
@@ -15,9 +15,6 @@ export type ApprovalNoteCondition =
   | {
       id: 'pipeline' | 'findings' | 'vulnerabilities' | 'paths' | 'hours' | 'reviewClean' | 'notBot'
     }
-
-const buttonsWithLinks = (buttons: readonly NoteButton[], extra = '') =>
-  buttonRow(buttons, [linkLine(buttons), extra])
 
 const conditionText = (condition: ApprovalNoteCondition, { t }: ReviewMessages) => {
   switch (condition.id) {
@@ -41,10 +38,10 @@ const conditionText = (condition: ApprovalNoteCondition, { t }: ReviewMessages) 
 }
 
 /**
- * The note Holtkeeper posts when it approved a merge request: bold "Approved automatically", the
- * rule and the APPROVALS.md it is kept in (linked to `fileUrl` when given; `virtual` adds
- * "(virtual)"), each condition that held, the footer and the Revoke approval and Edit approval
- * rules buttons. Starts with `APPROVAL_MARKER`.
+ * The note Holtkeeper posts when it approved a merge request: "Approved automatically" (the green
+ * `chip` image, else bold text), the rule and the APPROVALS.md it is kept in (linked to `fileUrl`
+ * when given; `virtual` adds "(virtual)"), each condition that held, the footer and the Revoke
+ * approval and Edit approval rules buttons. Starts with `APPROVAL_MARKER`.
  */
 export function approvalNote(input: {
   rule: string
@@ -53,6 +50,8 @@ export function approvalNote(input: {
   conditions: readonly ApprovalNoteCondition[]
   buttons: readonly NoteButton[]
   messages: ReviewMessages
+  /** The green "Approved automatically" state chip image. */
+  chip?: string
 }): string {
   const { t } = input.messages
   const name = '`APPROVALS.md`'
@@ -60,12 +59,14 @@ export function approvalNote(input: {
   const file = `${linked}${input.virtual ? ` (${t('approve.virtual')})` : ''}`
   return [
     APPROVAL_MARKER,
-    `✅ **${t('approve.lead')}** ${t('approve.byRule', { rule: input.rule, file })}`,
+    input.chip
+      ? `![${t('approve.lead')}](${input.chip})<br>\n${t('approve.byRule', { rule: input.rule, file })}`
+      : `✅ **${t('approve.lead')}** ${t('approve.byRule', { rule: input.rule, file })}`,
     input.conditions
       .map((condition) => `- ✓ ${conditionText(condition, input.messages)}`)
       .join('\n'),
     `<sub>${t('approve.footer')}</sub>`,
-    buttonsWithLinks(input.buttons),
+    buttonRow(input.buttons),
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -85,7 +86,7 @@ export function revokedApprovalNote(input: {
   return [
     APPROVAL_MARKER,
     `_${input.why === 'push' ? t('approve.revokedPush', { time: input.time }) : t('approve.revokedLink', { time: input.time })}_`,
-    buttonsWithLinks(input.buttons),
+    buttonRow(input.buttons),
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -93,18 +94,40 @@ export function revokedApprovalNote(input: {
 
 /**
  * The banner on release merge requests of repositories without auto-approve, posted only when the
- * release meets the release conditions: the bold lead, the facts and what a maintainer can turn
- * on, the Set up auto-approve button and who sees it.
+ * release meets the release conditions: the bold lead and what a maintainer can turn on (the violet
+ * `card` image linked to `cardUrl`, its alt text the whole text, else a quote), then `buttons` (Set
+ * up auto-approve with who sees the banner drawn in its image, and Hide).
  */
 export function approvalBanner(input: {
   buttons: readonly NoteButton[]
+  messages: ReviewMessages
+  card?: string
+  cardUrl?: string
+}): string {
+  const { t } = input.messages
+  const text = `${t('banner.autoApproveLead')} ${t('banner.autoApprove')}`
+  const card = input.card
+    ? input.cardUrl
+      ? `[![${text}](${input.card})](${input.cardUrl})`
+      : `![${text}](${input.card})`
+    : `> 💡 **${t('banner.autoApproveLead')}** ${t('banner.autoApprove')}`
+  return [APPROVAL_BANNER_MARKER, card, buttonRow(input.buttons)].filter(Boolean).join('\n\n')
+}
+
+/**
+ * What replaces the auto-approve banner once a maintainer hid it (`hidden`) or set auto-approve up
+ * (`set-up`): one line, with `buttons` (e.g. Edit approval rules) under it. Keeps the banner marker.
+ */
+export function approvalBannerState(input: {
+  state: 'hidden' | 'set-up'
+  buttons?: readonly NoteButton[]
   messages: ReviewMessages
 }): string {
   const { t } = input.messages
   return [
     APPROVAL_BANNER_MARKER,
-    `💡 **${t('banner.autoApproveLead')}** ${t('banner.autoApprove')}`,
-    buttonsWithLinks(input.buttons, `<sub>${t('banner.autoApproveNote')}</sub>`),
+    t(input.state === 'hidden' ? 'banner.hidden' : 'banner.setUp'),
+    buttonRow(input.buttons ?? []),
   ]
     .filter(Boolean)
     .join('\n\n')

@@ -253,6 +253,9 @@ describe('auto-approve', () => {
     await autoApproveFor(deps)(releaseInput())
     expect(notes.filter((note) => note.includes('A maintainer can turn on'))).toHaveLength(2)
     expect(discussions).toHaveLength(1)
+    expect(notes.at(-1)).toContain('/badge/card/en/auto-approve.svg)](https://hk.example/repos/')
+    expect(notes.at(-1)).toContain('/badge/hint/en/set-up-auto-approve.svg')
+    expect(notes.at(-1)).toContain('/badge/button/hide-banner.svg)](https://hk.example/act/')
     expect(approved).toEqual([])
     const decisions = await store.approvals.decisions({ repo })
     expect(decisions[0]).toMatchObject({ outcome: 'would-approve', kind: 'release' })
@@ -263,7 +266,9 @@ describe('auto-approve', () => {
     await autoApproveFor(deps)(releaseInput())
     expect(approved).toEqual(['9@h1'])
     const note = notes.at(-1) ?? ''
-    expect(note).toContain('✅ **Approved automatically** by the rule')
+    expect(note).toContain(
+      '![Approved automatically](https://hk.example/badge/button/approved.svg)<br>\nby the rule',
+    )
     expect(note).toContain(
       '[`APPROVALS.md`](https://hk.example/repos/work/shapes/circle?tab=auto-approve) (virtual)',
     )

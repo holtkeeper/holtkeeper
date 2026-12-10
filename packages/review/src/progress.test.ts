@@ -8,6 +8,7 @@ import { memoryStore } from '@holtkeeper/store/memory'
 
 import { addedFile, fakeAgent, fakeForge } from '../test/fakes.ts'
 import { createReviewAnalyzer, reviewLocale, reviewOptionsSchema } from './analyzer.ts'
+import { boxSteps, stepsAlt } from './live.ts'
 import { englishReviewMessages, reviewMessageCatalog } from './messages.ts'
 import {
   PROGRESS_MARKER,
@@ -287,6 +288,67 @@ describe('progressText', () => {
     )
     expect(text).not.toContain('Cross-check')
     expect(text).not.toContain('Verify')
+  })
+
+  test('with decor it shows the linked live badge, the step panel and Cancel review', () => {
+    const decor = {
+      liveStatus: 'https://hk.example/badge/review/t.svg',
+      liveProgress: 'https://hk.example/reviews?mr=x',
+      stepsBadge: (steps: readonly { id: string; status: string }[], minutes?: number) =>
+        `https://hk.example/badge/steps/${steps.map((step) => step.status[0]).join('')}~${minutes}.svg`,
+      cancel: {
+        label: 'Cancel review: Stops the agents now.',
+        href: 'https://hk.example/act/c',
+        image: 'https://hk.example/badge/hint/en/cancel-review.svg',
+      },
+    }
+    const text = progressText(
+      { stage: 'review', parts: 3, done: 1, deep: true },
+      1,
+      englishReviewMessages,
+      true,
+      decor,
+    )
+    expect(text.split('\n\n')).toEqual([
+      '**Holtkeeper is reviewing this merge request.** Its comments and the summary appear here when it finishes.',
+      '[![Live status: review running](https://hk.example/badge/review/t.svg)](https://hk.example/reviews?mr=x)',
+      '![Review steps: Prepare done, Review running (1 of 3 parts), Cross-check pending, Verify pending, Post pending, ~6 min left](https://hk.example/badge/steps/drppp~6.svg)',
+      '[![Cancel review: Stops the agents now.](https://hk.example/badge/hint/en/cancel-review.svg)](https://hk.example/act/c)',
+    ])
+  })
+})
+
+describe('boxSteps and stepsAlt', () => {
+  test('always five boxes; missing steps pending before the review, skipped after', () => {
+    expect(boxSteps([]).map((box) => box.state)).toEqual([
+      'pending',
+      'pending',
+      'pending',
+      'pending',
+      'pending',
+    ])
+    const single = [
+      { id: 'prepare', label: 'Prepare', status: 'done' as const },
+      { id: 'review', label: 'Review', status: 'running' as const },
+      { id: 'post', label: 'Post', status: 'pending' as const },
+    ]
+    expect(boxSteps(single).map((box) => box.state)).toEqual([
+      'done',
+      'running',
+      'skipped',
+      'skipped',
+      'pending',
+    ])
+    expect(boxSteps(single, 'done').map((box) => box.state)).toEqual([
+      'done',
+      'done',
+      'skipped',
+      'skipped',
+      'done',
+    ])
+    expect(stepsAlt(single, { end: 'canceled' })).toBe(
+      'Review steps: Prepare done, Review canceled, Cross-check skipped, Verify skipped, Post pending',
+    )
   })
 })
 

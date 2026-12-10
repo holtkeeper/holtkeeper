@@ -12,6 +12,7 @@ export type {
   Action,
   ActionError,
   ActionPageOptions,
+  ActionPageText,
   ActionPayload,
   VerifyOptions,
   VerifyResult,
@@ -19,28 +20,39 @@ export type {
 export {
   BUTTON_GEOMETRY,
   BUTTON_ICONS,
+  PANEL_WIDTH,
   PILL_PADDING,
+  bannerBadge,
   buttonBadge,
   buttonWidth,
   countButtonBadge,
   countButtonLayout,
+  cardBadge,
   countersBadge,
   formatElapsed,
   formatMinutes,
   releaseBadge,
+  hintButtonBadge,
   statusBadge,
+  stepsBadge,
   timeBadge,
 } from './badges.ts'
 export type {
+  BannerBadge,
   ButtonBadge,
   ButtonIcon,
   ButtonTone,
+  CardBadge,
+  CardTone,
   CountButtonBadge,
   CountersBadge,
+  HintButtonBadge,
   PillLayout,
   ReleaseBadge,
   ReviewState,
   StatusBadge,
+  StepState,
+  StepsBadge,
   TimeBadge,
   TimeBand,
 } from './badges.ts'
@@ -56,8 +68,8 @@ export type {
   ReviewEstimate,
   ReviewHistory,
 } from './estimate.ts'
-export { BADGE_FONT, BADGE_MONO_FONT, escapeXml, textWidth } from './text.ts'
-export type { TextStyle } from './text.ts'
+export { BADGE_FONT, BADGE_MONO_FONT, escapeXml, textWidth, wrapRuns, wrapText } from './text.ts'
+export type { RunLine, TextRun, TextStyle, Weight } from './text.ts'
 export {
   CATALOG_VERSION,
   MESSAGES,

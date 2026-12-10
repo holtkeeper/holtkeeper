@@ -1,10 +1,11 @@
 /**
  * Where a running review is, as the progress note shows it: the agent passes (`parts` is 1 for a
- * diff reviewed in one pass, `deep` when that pass runs on the deep tier), the cross-part pass of
+ * diff reviewed in one pass, `deep` when that pass runs on the deep tier, `findings` the candidate
+ * findings of the passes that finished), the cross-part pass of
  * a split review, the verification of `findings` findings, and posting.
  */
 export type ReviewStage =
-  | { stage: 'review'; parts: number; done: number; deep: boolean }
+  | { stage: 'review'; parts: number; done: number; deep: boolean; findings?: number }
   | { stage: 'cross'; parts: number; deep: boolean }
   | { stage: 'verify'; findings: number }
   | { stage: 'post' }

@@ -515,10 +515,10 @@ describe('runAgentReview', () => {
     // Both parts are mostly logic, so each gets a second pass.
     expect(events).toEqual([
       { stage: 'review', parts: 4, done: 0 },
-      { stage: 'review', parts: 4, done: 1 },
-      { stage: 'review', parts: 4, done: 2 },
-      { stage: 'review', parts: 4, done: 3 },
-      { stage: 'review', parts: 4, done: 4 },
+      { stage: 'review', parts: 4, done: 1, findings: 3 },
+      { stage: 'review', parts: 4, done: 2, findings: 3 },
+      { stage: 'review', parts: 4, done: 3, findings: 3 },
+      { stage: 'review', parts: 4, done: 4, findings: 3 },
       { stage: 'cross', parts: 2 },
     ])
   })

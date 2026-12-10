@@ -45,7 +45,7 @@ import {
   judgeAssets,
   type ReviewAssetsConfig,
 } from './assets.ts'
-import { buttonRow, linkLine } from './buttons.ts'
+import { buttonMarkdown, buttonRow } from './buttons.ts'
 import {
   type ReviewCheckName,
   deterministicFindings,
@@ -66,6 +66,7 @@ import { DEFAULT_REVIEW_DEPTH, type ReviewDepth, resolveReviewDepth } from './de
 import {
   type ReviewIntro,
   assetSummaryLines,
+  collapsed,
   commentBody,
   countByGroup,
   fixedFindingBody,
@@ -86,7 +87,7 @@ import { humanEstimate, humanSummaryBlock } from './human.ts'
 import { impactSection } from './impact.ts'
 import { type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { withPhase } from './phase.ts'
-import type { ReviewStage } from './progress.ts'
+import { type ReviewStage, liveBadgeMarkdown } from './progress.ts'
 import { type RuleRefContext, resolveRuleRef, sourceHref } from './rule-refs.ts'
 import {
   type AssetResult,
@@ -953,12 +954,7 @@ function imageFindings(
     })
   })
   const button = run.intro?.imageSettings
-  const footer = button
-    ? [
-        buttonRow([button], `<sub>${messages.t('assets.settingsHint')}</sub>`),
-        linkLine([button]),
-      ].join('\n\n')
-    : ''
+  const footer = button ? buttonMarkdown(button) : ''
   const comments = main.map((results, index): ReviewComment => {
     const [first] = results
     return {
@@ -1046,14 +1042,16 @@ function summaryExtras(
             ...(data.hasRules !== undefined && { hasRules: data.hasRules }),
             ...(data.reviewMd && { reviewMd: data.reviewMd }),
             ...(intro?.noRules && { noRules: intro.noRules }),
+            ...(intro?.noRulesCard && { noRulesCard: intro.noRulesCard(data.head) }),
+            ...(intro?.rulesPageUrl && { rulesPageUrl: intro.rulesPageUrl }),
           },
           messages,
         )
       : ''
   const row = first ? introButtons(intro, data) : []
-  const buttons = row.length ? buttonRow(row, linkLine(row)) : ''
+  const buttons = row.length ? buttonRow(row) : ''
   const mcp = first
-    ? introBlock(intro, messages, data.usage?.toolCalls, data.brief?.mcpExample)
+    ? introBlock(intro, messages, data.usage?.toolCalls, data.brief?.mcpExample, data.head)
     : ''
   const footer = data.mode === 'skipped' ? '' : requestedFooter(intro, messages)
   const human =
@@ -1063,19 +1061,19 @@ function summaryExtras(
           mergeRequestUrl: data.mergeRequest.webUrl,
         })
       : ''
-  const badge = intro?.liveStatus
-    ? `![${messages.t('button.liveStatus')}](${intro.liveStatus})`
-    : ''
-  const live =
-    !loaded.previous && badge
-      ? intro?.liveProgress
-        ? `[${badge}](${intro.liveProgress})`
-        : badge
-      : ''
   const counts = countByGroup([
     ...data.comments.filter((comment) => comment.posted),
     ...(loaded.previous ? [] : imageFindingsOf(data.assets)),
   ])
+  const found = counts.mustFix + counts.shouldFix
+  const live =
+    data.mode === 'skipped'
+      ? ''
+      : liveBadgeMarkdown(
+          intro,
+          messages,
+          `done, ${found ? `${found} ${found === 1 ? 'finding' : 'findings'}` : 'no findings'}`,
+        )
   const counters =
     data.mode === 'skipped'
       ? undefined
@@ -1085,7 +1083,10 @@ function summaryExtras(
           ...(data.assetsChecked && { images: data.assetsChecked }),
         })
   const images = inSummary.length
-    ? `**${messages.t('assets.title')}**\n\n${assetSummaryLines(inSummary, messages)}`
+    ? collapsed(
+        messages.t('details.images', { count: inSummary.length }),
+        assetSummaryLines(inSummary, messages),
+      )
     : ''
   return {
     ...(live && { live }),
@@ -1096,6 +1097,7 @@ function summaryExtras(
     ...(buttons && { buttons }),
     ...(mcp && { intro: mcp }),
     ...(footer && { footer }),
+    mergeRequestUrl: data.mergeRequest.webUrl,
   }
 }
 

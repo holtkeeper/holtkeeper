@@ -1,4 +1,11 @@
+import { kvMessageStore, resolveMessages } from '@holtkeeper/messages'
 import {
+  APPROVAL_BANNER_MARKER,
+  type ReviewData,
+  type ReviewMessageKey,
+  type ReviewMessages,
+  approvalBannerState,
+  boxSteps,
   commentFinding,
   countByGroup,
   dismissedFindingBody,
@@ -6,40 +13,61 @@ import {
   findingTitle,
   imageFindingsOf,
   isOurNote,
+  isSummaryNote,
   markerOf,
+  mcpToolCalls,
+  noRulesBody,
   replaceActions,
-  type ReviewData,
+  reviewCommand,
   reviewDataSchema,
+  reviewMessageCatalog,
+  reviewRef,
   ruleOfComment,
+  strikeFinding,
 } from '@holtkeeper/review'
 import {
+  type Action,
   type ReviewState,
+  type StepState,
   type TimeBand,
   actionPage,
+  bannerBadge,
   buttonBadge,
+  cardBadge,
   countButtonBadge,
   countersBadge,
+  hintButtonBadge,
   releaseBadge,
   statusBadge,
+  stepsBadge,
   timeBadge,
   verifyAction,
 } from '@holtkeeper/review-ui'
 import type { Job } from '@holtkeeper/store'
 import { Hono } from 'hono'
 
+import { setBannerHidden } from '../approvals.ts'
 import { revokeApproval } from '../auto-approve.ts'
 import { type Env, type ServerDeps, publicUrlOf } from '../context.ts'
 import {
+  BOT_NAME,
   BUTTONS,
+  LOCALE,
+  STATE_OF_CODE,
   actionSecret,
   dismissedBlock,
-  verifyBadgeToken,
+  opaqueId,
+  repoTabUrl,
+  staticButton,
+  verifyBadgeTarget,
+  verifyCardToken,
   verifyReviewBadgeToken,
 } from '../review-actions.ts'
-import { cancelReview, requestReview, serverReviewMessages } from '../review-gate.ts'
+import { cancelReview, requestReview, resumeReview, serverReviewMessages } from '../review-gate.ts'
 import { reviewAnalyzerOf } from '../review-mode.ts'
 import { addProposal } from '../review-proposals.ts'
 import { repoRefOf } from '../review-rules.ts'
+import { mcpToolNames } from '../tools/registry.ts'
 
 const COUNTS_FILE = /^(\d{1,4})-(\d{1,4})(?:-(\d{1,4}))?\.svg$/
 const RULE_LINE = /^Rule: (.+)$/m
@@ -47,6 +75,61 @@ const RELEASE_FILE = /^(\d{1,4})-(\d{1,4})-(\d{1,4})\.svg$/
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
 const TAG = /^[\w.\-/@+]{1,64}$/
 const ACTOR = 'review-link'
+
+type ButtonSpec = (typeof BUTTONS)[keyof typeof BUTTONS] & { hint?: ReviewMessageKey }
+
+/** The texts of the page an action link opens, by action. */
+const PAGE_TEXTS: Record<
+  Action,
+  {
+    label: ReviewMessageKey
+    done: ReviewMessageKey
+    doneDetail?: ReviewMessageKey
+    already: ReviewMessageKey
+  }
+> = {
+  review: {
+    label: 'button.startReview',
+    done: 'action.review.done',
+    doneDetail: 'action.review.doneDetail',
+    already: 'action.review.already',
+  },
+  dismiss: {
+    label: 'finding.dismiss',
+    done: 'action.dismiss.done',
+    doneDetail: 'action.dismiss.doneDetail',
+    already: 'action.dismiss.already',
+  },
+  cancel: {
+    label: 'button.noAutoReview',
+    done: 'action.cancel.done',
+    doneDetail: 'action.cancel.doneDetail',
+    already: 'action.cancel.already',
+  },
+  stop: {
+    label: 'button.cancelReview',
+    done: 'action.stop.done',
+    doneDetail: 'action.cancel.doneDetail',
+    already: 'action.stop.already',
+  },
+  resume: {
+    label: 'button.turnBackOn',
+    done: 'action.resume.done',
+    doneDetail: 'action.resume.doneDetail',
+    already: 'action.resume.already',
+  },
+  unapprove: {
+    label: 'button.revokeApproval',
+    done: 'action.unapprove.done',
+    already: 'action.unapprove.already',
+  },
+  'hide-banner': {
+    label: 'button.hideBanner',
+    done: 'action.hideBanner.done',
+    doneDetail: 'action.hideBanner.doneDetail',
+    already: 'action.hideBanner.already',
+  },
+}
 
 const isButton = (name: string): name is keyof typeof BUTTONS => Object.hasOwn(BUTTONS, name)
 
@@ -64,9 +147,11 @@ const runningState = (job: Job): ReviewState =>
 
 const stateOf = (job: Job | undefined): ReviewState =>
   !job
-    ? 'queued'
+    ? 'starting'
     : job.status === 'running'
-      ? runningState(job)
+      ? job.progress?.steps.length
+        ? runningState(job)
+        : 'starting'
       : job.status === 'succeeded'
         ? 'done'
         : job.status === 'canceled'
@@ -81,6 +166,11 @@ const isBand = (value: string): value is TimeBand =>
   value === 'quick' || value === 'medium' || value === 'long' || value === 'split'
 
 const STATIC_CACHE = 'public, max-age=86400'
+/** Images drawn from stored translations, which may still be missing on the first request. */
+const TRANSLATED_CACHE = 'public, max-age=3600'
+const NO_CACHE = 'no-cache, no-store, must-revalidate'
+const STEPS_FILE = /^((?:[drpfcs](?:-\d{1,3}of\d{1,3}|-\d{1,4}f)?){5})(?:~(\d{1,3}))?\.svg$/
+const STEP_BOX = /([drpfcs])(?:-(\d{1,3})of(\d{1,3})|-(\d{1,4})f)?/g
 
 const svg = (body: string, cache: string) =>
   new Response(body, {
@@ -88,22 +178,29 @@ const svg = (body: string, cache: string) =>
   })
 
 /**
- * Public routes the bot's merge request comments link to, outside `/api` and without sign-in:
- * `GET /badge/dismiss.svg` (static button), `GET /badge/suggestions/<token>.svg` (open REVIEW.md
- * suggestions of the one repository the signed token names, never cached), `GET /act/<token>`
- * (a page that posts the token; GET never acts) and `POST /act` (runs a signed action: `dismiss`
- * resolves the finding's thread, replaces its buttons with the dismissed note and adds a REVIEW.md
- * suggestion, once per finding; `review` requests a review of the merge request (`requestReview`,
- * capped per merge request); `cancel` turns automatic review off for the merge request and cancels
- * its running review (`cancelReview`); `unapprove` takes back Holtkeeper's auto-approval
- * (`revokeApproval`)). `GET /badge/button/<name>.svg` draws the static review
- * buttons, `GET /badge/time/<minutes>-<band>.svg` the time badge of the human review summary,
- * `GET /badge/release/<version>/<mrs>-<tasks>-<reviewed>.svg` the release overview summary,
- * `GET /badge/tag/<tag>.svg` the Create tag button,
- * `GET /badge/review/<token>.svg` the live status of the merge request's newest review with its
- * agents and findings (never cached). Every badge and button is drawn in English whatever the
- * review language; a `?lang=` left on images posted by older versions is ignored. The action page
- * speaks the review language. Tokens are signed with the server's action secret.
+ * Public routes the bot's merge request comments link to, outside `/api` and without sign-in.
+ * Images: `GET /badge/button/<name>.svg` (static buttons and state chips, English),
+ * `GET /badge/hint/<locale>/<name>.svg` (a button with its hint drawn in the review language;
+ * `/badge/hint/<locale>/start-review/<bot>.svg` names the bot in the command),
+ * `GET /badge/steps/<boxes>[~<minutes>].svg` (the step panel; the state is in the path),
+ * `GET /badge/card/<locale>/<mcp-compact|auto-approve>.svg` (catalog-only cards),
+ * `GET /badge/card/<mcp|no-rules>/<token>.svg` (cards drawn from the stored review the signed token
+ * names; no user text travels in the URL), `GET /badge/time/<minutes>-<band>.svg`,
+ * `GET /badge/counts/<must>-<should>[-<images>].svg`,
+ * `GET /badge/release/<version>/<mrs>-<tasks>-<reviewed>.svg`,
+ * `GET /badge/tag/<locale>/<branch>/<tag>.svg` (Create tag with its hint),
+ * `GET /badge/review/<token>.svg` (live status of the merge request's newest review, never
+ * cached; Starting while the job has no progress yet) and `GET /badge/suggestions/<token>.svg`
+ * (open REVIEW.md suggestions, never cached). Labels are always English, hints and cards speak the
+ * review language from stored translations. Actions: `GET /act/<token>` shows a page that posts
+ * the token (GET never acts) and `POST /act` runs it, answering `{ result: 'done' | 'already' }`:
+ * `dismiss` resolves the finding's thread, replaces its buttons with the dismissed note, strikes
+ * it in the summary and adds a REVIEW.md suggestion, once per finding; `review` requests a review
+ * (`requestReview`, capped per merge request); `cancel` (No auto-review for this MR) and `stop`
+ * (Cancel review) turn automatic review off for the merge request and cancel its running review
+ * (`cancelReview`); `resume` turns it back on (`resumeReview`); `unapprove` takes back the
+ * auto-approval (`revokeApproval`); `hide-banner` hides the auto-approve banner of the repository.
+ * Tokens are signed with the server's action secret.
  */
 /** Must fix and Should fix findings a finished review posted, image findings of a first review included. */
 const findingCount = (data: ReviewData) => {
@@ -131,6 +228,143 @@ export function reviewActionRoutes(deps: ServerDeps) {
     return svg(buttonBadge({ label: t(label), icon, tone }), STATIC_CACHE)
   })
 
+  /** Stored review texts in `locale`, English while its translation is missing. */
+  const messagesIn = (locale: string): Promise<ReviewMessages> =>
+    locale === 'en' || !store.kv
+      ? Promise.resolve(englishReviewMessages)
+      : resolveMessages({ catalog: reviewMessageCatalog, locale, store: kvMessageStore(store.kv) })
+
+  const hintButton = async (locale: string, name: string, bot?: string) => {
+    if (!LOCALE.test(locale) || !isButton(name)) return undefined
+    const spec: ButtonSpec = BUTTONS[name]
+    if (!spec.hint) return undefined
+    const messages = await messagesIn(locale)
+    const hint = messages.t(spec.hint, { command: reviewCommand(bot) })
+    return svg(
+      hintButtonBadge({ label: t(spec.label), icon: spec.icon, tone: spec.tone, hint }),
+      TRANSLATED_CACHE,
+    )
+  }
+
+  app.get('/badge/hint/:locale/:file', async (c) => {
+    const drawn = await hintButton(c.req.param('locale'), c.req.param('file').replace(/\.svg$/, ''))
+    return drawn ?? c.text('not found', 404)
+  })
+
+  app.get('/badge/hint/:locale/:name/:file', async (c) => {
+    const bot = c.req.param('file').replace(/\.svg$/, '')
+    if (c.req.param('name') !== 'start-review' || !BOT_NAME.test(bot))
+      return c.text('not found', 404)
+    const drawn = await hintButton(c.req.param('locale'), 'start-review', bot)
+    return drawn ?? c.text('not found', 404)
+  })
+
+  app.get('/badge/steps/:file', (c) => {
+    const match = STEPS_FILE.exec(c.req.param('file'))
+    if (!match?.[1]) return c.text('not found', 404)
+    const labels = boxSteps([]).map((box) => box.label)
+    const steps = [...match[1].matchAll(STEP_BOX)].map((box, index) => {
+      const state: StepState = STATE_OF_CODE[box[1] ?? ''] ?? 'pending'
+      const detail = box[2]
+        ? `${box[2]} of ${box[3]} parts`
+        : box[4]
+          ? `${box[4]} ${box[4] === '1' ? 'finding' : 'findings'}`
+          : undefined
+      return { label: labels[index] ?? '', state, ...(detail && { detail }) }
+    })
+    const left = match[2] ? t('progress.left', { time: `~${Number(match[2])} min` }) : undefined
+    return svg(stepsBadge({ steps, ...(left && { left }) }), STATIC_CACHE)
+  })
+
+  /** The newest stored review of the merge request a card token names, when it reviewed `head`. */
+  const reviewOf = async (
+    repo: { forge: string; path: string },
+    mergeRequest: number,
+    head: string,
+  ) => {
+    const heads = await store.analyses.heads({ repo, kind: 'review', limit: 100 })
+    for (const each of heads
+      .filter((record) => record.ref === reviewRef(mergeRequest))
+      .slice(0, 5)) {
+      // oxlint-disable-next-line no-await-in-loop -- the newest few records of one merge request
+      const record = await store.analyses.get(each.id)
+      const data = reviewDataSchema.safeParse(record?.data)
+      if (data.success && data.data.head === head) return data.data
+    }
+    return undefined
+  }
+
+  app.get('/badge/card/:kind/:file', async (c) => {
+    const kind = c.req.param('kind')
+    const file = c.req.param('file').replace(/\.svg$/, '')
+    if (kind !== 'mcp' && kind !== 'no-rules') {
+      if (!LOCALE.test(kind)) return c.text('not found', 404)
+      const messages = await messagesIn(kind)
+      if (file === 'mcp-compact')
+        return svg(
+          bannerBadge({
+            tone: 'violet',
+            icon: 'link',
+            text: messages.t('mcp.compact'),
+            action: `${t('button.connectMcp')} ›`,
+          }),
+          TRANSLATED_CACHE,
+        )
+      if (file === 'auto-approve')
+        return svg(
+          cardBadge({
+            tone: 'violet',
+            icon: 'sparkle',
+            lead: messages.t('banner.autoApproveLead'),
+            body: messages.t('banner.autoApprove'),
+          }),
+          TRANSLATED_CACHE,
+        )
+      return c.text('not found', 404)
+    }
+    const secret = await secretOf()
+    const target = secret ? verifyCardToken(secret, file) : undefined
+    const repo = target && repoRefOf(target.repo)
+    if (!target || !repo) return c.text('not found', 404)
+    const messages = await messagesIn(target.locale)
+    const data = await reviewOf(repo, target.mergeRequest, target.head)
+    const cache = data ? TRANSLATED_CACHE : NO_CACHE
+    if (kind === 'no-rules')
+      return svg(
+        cardBadge({
+          tone: 'amber',
+          icon: 'warning',
+          lead: t('rules.noneTitle'),
+          body: noRulesBody(data?.ruleSources ?? [], messages),
+        }),
+        cache,
+      )
+    const used = mcpToolCalls(mcpToolNames(), data?.usage?.toolCalls)
+    const total = used.reduce((sum, item) => sum + item.count, 0)
+    const example = data?.brief?.mcpExample?.replace(/\s+/g, ' ').trim()
+    const button = { label: t('button.setupMcp'), icon: 'link' as const }
+    return svg(
+      used.length
+        ? cardBadge({
+            tone: 'violet',
+            icon: 'sparkle',
+            lead: messages.t('mcp.statsTitle', { count: total }),
+            body: messages.t('mcp.statsBody'),
+            chips: used.map(({ tool, count }) => ({ name: tool, count })),
+            ...(example && { note: messages.t('mcp.example', { example }) }),
+            button,
+          })
+        : cardBadge({
+            tone: 'violet',
+            icon: 'sparkle',
+            lead: messages.t('mcp.promoLead'),
+            body: messages.t('mcp.promoBody'),
+            button,
+          }),
+      cache,
+    )
+  })
+
   app.get('/badge/release/:version/:file', (c) => {
     const version = c.req.param('version')
     const match = RELEASE_FILE.exec(c.req.param('file'))
@@ -150,6 +384,23 @@ export function reviewActionRoutes(deps: ServerDeps) {
         ok,
       }),
       STATIC_CACHE,
+    )
+  })
+
+  app.get('/badge/tag/:locale/:branch/:file', async (c) => {
+    const tag = decodeURIComponent(c.req.param('file').replace(/\.svg$/, ''))
+    const locale = c.req.param('locale')
+    const branch = Buffer.from(c.req.param('branch'), 'base64url').toString()
+    if (!TAG.test(tag) || !LOCALE.test(locale) || !TAG.test(branch)) return c.text('not found', 404)
+    const messages = await messagesIn(locale)
+    return svg(
+      hintButtonBadge({
+        label: t('release.createTag', { tag }),
+        icon: 'tag',
+        tone: 'accent',
+        hint: messages.t('release.createTagHint', { branch }),
+      }),
+      TRANSLATED_CACHE,
     )
   })
 
@@ -222,23 +473,38 @@ export function reviewActionRoutes(deps: ServerDeps) {
         findings,
         ...(images && { images }),
       }),
-      'no-cache, no-store, must-revalidate',
+      NO_CACHE,
     )
   })
 
   app.get('/badge/suggestions/:file', async (c) => {
     const secret = await secretOf()
     const token = c.req.param('file').replace(/\.svg$/, '')
-    const repo = secret ? verifyBadgeToken(secret, token) : undefined
-    if (!repo) return c.text('not found', 404)
-    const open = await store.reviewRules.proposals({ repo, status: ['open'], limit: 1000 })
+    const target = secret ? verifyBadgeTarget(secret, token) : undefined
+    if (!target) return c.text('not found', 404)
+    const open = await store.reviewRules.proposals({
+      repo: target.repo,
+      status: ['open'],
+      limit: 1000,
+    })
+    const file = target.source
+      ? open.filter((proposal) =>
+          proposal.evidence.some(
+            (each) => each.rule !== undefined && opaqueId(each.rule.source) === target.source,
+          ),
+        ).length
+      : undefined
+    const label = t('finding.viewSuggestions')
     return svg(
       countButtonBadge({
-        label: t('finding.viewSuggestions'),
+        label,
         count: open.length,
-        countLabel: t('finding.waiting', { count: open.length }),
+        countLabel:
+          file !== undefined && file !== open.length
+            ? t('finding.waitingFor', { count: open.length, matching: file, file: 'REVIEW.md' })
+            : t('finding.waiting', { count: open.length }),
       }),
-      'no-cache, no-store, must-revalidate',
+      NO_CACHE,
     )
   })
 
@@ -262,6 +528,83 @@ export function reviewActionRoutes(deps: ServerDeps) {
     return gate?.noteId ? Number(gate.noteId) : undefined
   }
 
+  /** Strikes the finding titled `title` in the merge request's summary notes. */
+  const strikeInSummary = async (
+    repo: { forge: string; path: string },
+    mergeRequest: number,
+    title: string,
+    discussions: readonly {
+      notes: readonly { id: number | string; body: string; author?: string; system?: boolean }[]
+    }[],
+  ) => {
+    const forge = config.forges[repo.forge]?.create()
+    if (!forge?.updateMergeRequestNote) return
+    const bot = config.jobs.botUsernames?.[repo.forge]
+    for (const note of discussions.flatMap((discussion) => discussion.notes)) {
+      if (typeof note.id !== 'number' || !isSummaryNote(note.body)) continue
+      if (bot && note.author !== bot) continue
+      const body = strikeFinding(note.body, title)
+      if (body !== note.body)
+        // oxlint-disable-next-line no-await-in-loop -- one summary or two
+        await forge
+          .updateMergeRequestNote(repo.path, mergeRequest, note.id, body)
+          .catch(() => undefined)
+    }
+  }
+
+  /** Hides the auto-approve banner of `repo` and edits it on merge request `mergeRequest`. */
+  const hideBanner = async (repo: { forge: string; path: string }, mergeRequest: number) => {
+    const forge = config.forges[repo.forge]?.create()
+    const bot = config.jobs.botUsernames?.[repo.forge]
+    const discussions =
+      (await forge?.listDiscussions?.(repo.path, mergeRequest).catch(() => [])) ?? []
+    const banner = discussions
+      .flatMap((discussion) => discussion.notes)
+      .find(
+        (each) =>
+          each.body.includes(APPROVAL_BANNER_MARKER) && (bot === undefined || each.author === bot),
+      )
+    const mr = await forge?.getMergeRequest?.(repo.path, mergeRequest).catch(() => undefined)
+    const messages = await serverReviewMessages(deps, repo, mr?.description ?? '')
+    const already = banner?.body.includes(messages.t('banner.hidden')) ?? false
+    await setBannerHidden(deps, repo, true)
+    const publicUrl = config.server?.publicUrl?.replace(/\/+$/, '')
+    if (!already && banner && typeof banner.id === 'number' && forge?.updateMergeRequestNote)
+      await forge
+        .updateMergeRequestNote(
+          repo.path,
+          mergeRequest,
+          banner.id,
+          approvalBannerState({
+            state: 'hidden',
+            messages,
+            ...(publicUrl && {
+              buttons: [
+                staticButton(
+                  publicUrl,
+                  'set-up-auto-approve',
+                  repoTabUrl(publicUrl, repo, 'auto-approve'),
+                ),
+              ],
+            }),
+          }),
+        )
+        .catch(() => undefined)
+    await store.audit?.append({
+      at: now().toISOString(),
+      actor: { id: ACTOR, name: ACTOR, provider: 'link' },
+      via: 'api',
+      action: 'approvals.banner',
+      target: {
+        type: 'repo',
+        id: `${repo.forge}:${repo.path}`,
+        repo: `${repo.forge}:${repo.path}`,
+      },
+      outcome: 'ok',
+    })
+    return already
+  }
+
   app.get('/act/:token', async (c) => {
     const secret = await secretOf()
     const token = c.req.param('token')
@@ -279,32 +622,24 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const messages = await serverReviewMessages(deps, repo, mergeRequest?.description ?? '')
     c.header('cache-control', 'no-store')
     c.header('x-robots-tag', 'noindex')
-    const texts =
-      payload.action === 'review'
-        ? {
-            label: messages.t('button.startReview'),
-            successText: messages.t('action.reviewStarted'),
-          }
-        : payload.action === 'cancel'
-          ? {
-              label: messages.t('button.noAutoReview'),
-              successText: messages.t('action.autoReviewOff'),
-            }
-          : payload.action === 'unapprove'
-            ? {
-                label: messages.t('button.revokeApproval'),
-                successText: messages.t('action.approvalRevoked'),
-              }
-            : { label: messages.t('finding.dismiss'), successText: messages.t('action.dismissed') }
+    const texts = PAGE_TEXTS[payload.action]
+    const { t: tr } = messages
     return c.html(
       actionPage({
         token,
         postUrl: '/act',
         returnUrl,
         ...(note !== undefined && Number.isInteger(note) && { note }),
-        ...texts,
-        failedText: messages.t('action.failed'),
-        backLabel: messages.t('action.back'),
+        label: t(texts.label),
+        pending: tr('action.pending'),
+        done: {
+          title: tr(texts.done),
+          ...(texts.doneDetail && { detail: tr(texts.doneDetail) }),
+        },
+        already: { title: tr(texts.already) },
+        failed: { title: tr('action.failed'), detail: tr('action.failedDetail') },
+        hint: tr('action.hint'),
+        backLabel: tr('action.back'),
         lang: messages.locale,
       }),
     )
@@ -317,34 +652,48 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const verified = secret ? verifyAction(secret, token, now().getTime()) : undefined
     if (!verified?.ok) return c.json({ error: 'invalid or expired link' }, 400)
     const { payload } = verified
-    if (payload.action === 'review' || payload.action === 'cancel') {
+    if (payload.action !== 'dismiss') {
       const target = repoRefOf(`${payload.forge}:${payload.repo}`)
       if (!target || !(target.forge in config.forges))
         return c.json({ error: 'unknown repository' }, 404)
-      if (payload.action === 'cancel') {
+      if (payload.action === 'cancel' || payload.action === 'stop') {
         const done = await cancelReview(deps, target, payload.mr)
-        return c.json({ status: done.already ? 'already off' : 'canceled', jobs: done.canceled })
+        const already =
+          payload.action === 'stop' ? done.canceled.length === 0 && done.already : done.already
+        return c.json({
+          result: already ? 'already' : 'done',
+          status: done.already ? 'already off' : 'canceled',
+          jobs: done.canceled,
+        })
+      }
+      if (payload.action === 'resume') {
+        const done = await resumeReview(deps, target, payload.mr)
+        return c.json({ result: done.already ? 'already' : 'done' })
+      }
+      if (payload.action === 'hide-banner') {
+        const already = await hideBanner(target, payload.mr)
+        return c.json({ result: already ? 'already' : 'done' })
+      }
+      if (payload.action === 'unapprove') {
+        const revoked = await revokeApproval(deps, target, payload.mr, 'link', {
+          approvedBy: payload.issuedAt,
+        })
+        return c.json({
+          result: revoked ? 'done' : 'already',
+          status: revoked ? 'revoked' : 'not approved',
+        })
       }
       const outcome = await requestReview(deps, target, payload.mr, { via: 'button', by: 'link' })
       if (outcome.status === 'capped')
         return c.json({ error: 'too many requested reviews today' }, 429)
       if (outcome.status === 'refused') return c.json({ error: outcome.reason }, 409)
       return c.json({
+        result: outcome.status === 'already' ? 'already' : 'done',
         status: outcome.status,
         ...(outcome.status === 'queued' && { jobs: outcome.jobs }),
       })
     }
-    if (payload.action === 'unapprove') {
-      const target = repoRefOf(`${payload.forge}:${payload.repo}`)
-      if (!target || !(target.forge in config.forges))
-        return c.json({ error: 'unknown repository' }, 404)
-      const revoked = await revokeApproval(deps, target, payload.mr, 'link', {
-        approvedBy: payload.issuedAt,
-      })
-      return c.json({ status: revoked ? 'revoked' : 'not approved' })
-    }
-    if (payload.action !== 'dismiss' || !payload.finding)
-      return c.json({ error: 'unsupported action' }, 400)
+    if (!payload.finding) return c.json({ error: 'unsupported action' }, 400)
     const repo = repoRefOf(`${payload.forge}:${payload.repo}`)
     const forge = repo && config.forges[repo.forge]?.create()
     if (!repo || !forge?.listDiscussions) return c.json({ error: 'unknown repository' }, 404)
@@ -356,7 +705,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
     if (!thread || !note) return c.json({ error: 'finding not found' }, 404)
     const key = `review-dismiss:${payload.forge}:${payload.repo}!${payload.mr}#${payload.finding}`
     const first = await store.reviewSignals.claim(key, now().toISOString())
-    if (!first) return c.json({ status: 'already dismissed' })
+    if (!first) return c.json({ result: 'already', status: 'already dismissed' })
     try {
       if (!thread.resolved) await forge.resolveDiscussion?.(repo.path, payload.mr, thread.id, true)
       const mergeRequest = await forge
@@ -366,7 +715,15 @@ export function reviewActionRoutes(deps: ServerDeps) {
       if (publicUrl && secret && typeof note.id === 'number') {
         const messages = await serverReviewMessages(deps, repo, mergeRequest?.description ?? '')
         const rule = RULE_LINE.exec(note.body)?.[1]?.trim()
-        const block = dismissedBlock({ publicUrl, secret, repo, messages, ...(rule && { rule }) })
+        const source = ruleOfComment(note.body)?.source
+        const block = dismissedBlock({
+          publicUrl,
+          secret,
+          repo,
+          messages,
+          ...(rule && { rule }),
+          ...(source && { source }),
+        })
         await forge.updateMergeRequestNote?.(
           repo.path,
           payload.mr,
@@ -378,6 +735,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
       }
       const title = findingTitle(note.body)
       const found = commentFinding(note.body)
+      if (title) await strikeInSummary(repo, payload.mr, title, discussions)
       const bot = config.jobs.botUsernames?.[repo.forge]
       const replies = thread.notes
         .slice(1)
@@ -420,7 +778,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
       await store.reviewSignals.release(key)
       throw error
     }
-    return c.json({ status: 'dismissed' })
+    return c.json({ result: 'done', status: 'dismissed' })
   })
 
   return app

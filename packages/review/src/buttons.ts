@@ -18,10 +18,11 @@ export const buttonMarkdown = (button: NoteButton) =>
     : `**[${button.label}](${button.href})**`
 
 /**
- * `buttons` side by side as one markdown paragraph, followed by the `below` lines (small print
- * such as `linkLine`) in the same paragraph after `<br>`, so they sit right under the buttons
- * instead of a paragraph margin away. Separate the row from other blocks with a blank line.
- * `''` when there is nothing to show.
+ * `buttons` side by side as one markdown paragraph, followed by the `below` lines (small print) in
+ * the same paragraph after `<br>`, so they sit right under the buttons instead of a paragraph
+ * margin away. Separate the row from other blocks with a blank line. The image's alt text inside
+ * each link already gives email clients and screen readers a clickable label, so no plain-link
+ * copy of the row is needed. `''` when there is nothing to show.
  */
 export function buttonRow(
   buttons: readonly NoteButton[],
@@ -32,9 +33,3 @@ export function buttonRow(
     .filter(Boolean)
     .join('<br>\n')
 }
-
-/** The buttons as plain links in one `<sub>` line, for email, notifications and screen readers. */
-export const linkLine = (buttons: readonly NoteButton[]) =>
-  buttons.length
-    ? `<sub>${buttons.map((button) => `[${button.label}](${button.href})`).join(' · ')}</sub>`
-    : ''

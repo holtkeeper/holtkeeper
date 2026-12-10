@@ -1,5 +1,8 @@
-import { type NoteButton, buttonRow, linkLine } from './buttons.ts'
+import type { JobProgressStep } from '@holtkeeper/store'
+
+import { BUTTON_SEPARATOR, type NoteButton, buttonRow } from './buttons.ts'
 import { findingMarker, findingMeta, MARKER_PREFIX, markerOf } from './dedupe.ts'
+import { diffAnchor } from './human.ts'
 import { type ReviewMessageKey, type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { ruleLine } from './rule-refs.ts'
 import {
@@ -106,8 +109,9 @@ const sentence = (text: string) => {
 }
 
 /**
- * The note body of one inline finding: its label (`Must fix`, `Should fix`, `Suggestion`), the
- * bold title running into the body, the REVIEW.md rule it applies when it names one, then `footer`
+ * The note body of one inline finding: its bold label (`Must fix`, `Should fix`, `Suggestion`)
+ * and the bold title running into the body on one line, the REVIEW.md rule it applies when it
+ * names one, then `footer`
  * (e.g. action buttons) when given, and the marker later runs recognize, which also carries the
  * severity, category and source.
  */
@@ -118,8 +122,7 @@ export function commentBody(
 ): string {
   const messages = options.messages ?? englishReviewMessages
   return [
-    `**${severityLabel(finding.severity, messages)}**`,
-    `**${sentence(finding.title)}** ${finding.body.trim()}`.trim(),
+    `**${severityLabel(finding.severity, messages)}** · **${sentence(finding.title)}** ${finding.body.trim()}`.trim(),
     finding.rule ? ruleLine(finding.rule, messages.t('finding.rule')) : '',
     options.footer?.trim() ?? '',
     findingMarker(finding.id, {
@@ -137,7 +140,9 @@ export function findingTitle(body: string): string | undefined {
   const legacy = /— \*\*(.+?)\*\*/.exec(body)?.[1]
   if (legacy) return legacy.trim()
   const paragraphs = body.trimStart().split(/\n\s*\n/)
-  const title = /^\*\*(.+?)\*\*/.exec(paragraphs[1] ?? '')?.[1]
+  const title =
+    /^\*\*[^*]+\*\* · \*\*(.+?)\*\*/.exec(paragraphs[0] ?? '')?.[1] ??
+    /^\*\*(.+?)\*\*/.exec(paragraphs[1] ?? '')?.[1]
   return title?.trim().replace(/\.$/, '') || undefined
 }
 
@@ -159,24 +164,32 @@ const isContextSource = (source: StoredRuleSource) =>
 const isOtherRepoSource = (source: StoredRuleSource) =>
   source.kind === 'linked' || source.otherRepo === true
 
-/** The pieces of a rules list entry a source becomes. */
-const ruleLabel = (source: StoredRuleSource) => {
-  const name =
-    source.kind === 'virtual'
-      ? 'REVIEW.md'
-      : source.kind === 'linked'
-        ? (source.path ?? source.label)
-        : source.label
-  const label = `\`${name.replace(/`/g, '')}\``
-  return source.href ? `[${label}](${source.href})` : label
+/** `widget-shop/design-kit` → `design-kit`, from a `forge:path` or a plain path. */
+const repoName = (repo: string) => repo.slice(repo.lastIndexOf('/') + 1).replace(/^.*:/, '')
+
+/** The name a rules list entry shows for a source. */
+const ruleName = (source: StoredRuleSource) => {
+  if (source.kind === 'virtual' || source.kind === 'page') return 'REVIEW.md'
+  if (isOtherRepoSource(source) && source.repo) {
+    const path = source.path ?? source.label
+    return `${repoName(source.repo)}/${path}`
+  }
+  return source.kind === 'linked' ? (source.path ?? source.label) : source.label
+}
+
+/** A rules list entry's name as a code span, linked to the source or, for Holtkeeper's own text, the rules page. */
+const ruleLabel = (source: StoredRuleSource, rulesPageUrl?: string) => {
+  const label = `\`${ruleName(source).replace(/`/g, '')}\``
+  const href =
+    source.href ?? (source.kind === 'page' || source.kind === 'virtual' ? rulesPageUrl : undefined)
+  return href ? `[${label}](${href})` : label
 }
 
 const ruleKindOf = (source: StoredRuleSource): ReviewMessageKey | undefined => {
   if (isOtherRepoSource(source)) return 'rules.kind.linked'
   if (source.kind === 'review') return 'rules.kind.review'
   if (source.kind === 'nested-review') return 'rules.kind.nested'
-  if (source.kind === 'virtual') return 'rules.kind.virtual'
-  if (source.kind === 'page') return 'rules.kind.page'
+  if (source.kind === 'virtual' || source.kind === 'page') return 'rules.kind.virtual'
   if (source.kind === 'include') return 'rules.kind.include'
   return undefined
 }
@@ -204,15 +217,17 @@ const ruleExtras = (source: StoredRuleSource, messages: ReviewMessages) => {
 }
 
 /**
- * The "Rules used" block of the first review message, in the order the bot read them: one list
- * item per review source (the rules page text, included files, REVIEW.md files of the repository
- * and nested ones, sources of other repositories), each linked with its kind, rule count and first
- * topics, then the context files on one line, then links of older records; MR-changed REVIEW files
- * and includes that could not be read are marked. The Holtkeeper defaults and image checks blocks
- * and files scoped to untouched folders are left out. When no review rule reached the prompt
- * (`hasRules`; older records only have `reviewMd`), an amber callout instead: no review rules, the
- * context files that were used, and `noRules` buttons (write rules in Holtkeeper, how to write
- * them) with their plain links. `''` when there is nothing to say.
+ * The rules used by the first review message, in the order the bot read them, as one collapsed
+ * block whose summary names the first two sources ("Rules used: `REVIEW.md`, … + 3 more"): one
+ * list item per review source (Holtkeeper's own text as `REVIEW.md`, virtual, linked to
+ * `rulesPageUrl`; included files, REVIEW.md files of the repository and nested ones, sources of
+ * other repositories as `repo/path`), each linked with its kind, rule count and first topics, then
+ * the context files on one line, then links of older records; MR-changed REVIEW files and includes
+ * that could not be read are marked. The Holtkeeper defaults and image checks blocks and files
+ * scoped to untouched folders are left out. When no review rule reached the prompt (`hasRules`;
+ * older records only have `reviewMd`), a visible callout instead: no review rules and the context
+ * files that were used, drawn as the amber `noRulesCard` image (its alt text says it all) or as a
+ * quote without one, and the `noRules` buttons under it. `''` when there is nothing to say.
  */
 export function rulesNotice(
   input: {
@@ -221,6 +236,10 @@ export function rulesNotice(
     hasRules?: boolean
     reviewMd?: 'repo' | 'virtual' | 'none'
     noRules?: readonly NoteButton[]
+    /** The amber "no review rules" card image. */
+    noRulesCard?: string
+    /** Where Holtkeeper's own rules text links. */
+    rulesPageUrl?: string
   },
   messages: ReviewMessages = englishReviewMessages,
 ): string {
@@ -232,36 +251,39 @@ export function rulesNotice(
     seen.add(source.label)
     return true
   })
+  const label = (source: StoredRuleSource) => ruleLabel(source, input.rulesPageUrl)
   const context = shown.filter(isContextSource)
   const review = shown.filter((source) => !isContextSource(source) && source.kind !== 'linked')
   const linked = shown.filter((source) => !isContextSource(source) && source.kind === 'linked')
-  const contextNames = context.map(ruleLabel).join(', ')
+  const contextNames = context.map(label).join(', ')
   const noRules =
     input.hasRules === undefined
       ? input.reviewMd === 'none' && !linked.length && !review.length
       : !input.hasRules
   if (noRules) {
-    const body = context.length
-      ? t('rules.noneBody', { files: contextNames })
-      : t('rules.noneBodyBare')
+    const body = noRulesBody(input.sources, messages)
     const buttons = input.noRules ?? []
-    return quoted([
-      `⚠️ **${t('rules.noneTitle')}**`,
-      body,
-      buttons.length ? buttonRow(buttons, linkLine(buttons)) : '',
-    ])
+    const row = buttons.length ? buttonRow(buttons) : ''
+    if (input.noRulesCard)
+      return [
+        `![${`${t('rules.noneTitle')}. ${body}`.replace(/[[\]`]/g, '')}](${input.noRulesCard})`,
+        row,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    return quoted([`⚠️ **${t('rules.noneTitle')}**`, body, row])
   }
   const items = [
     ...review.map((source) => {
       const kind = ruleKindOf(source)
-      return [ruleLabel(source), kind ? t(kind) : '', ...ruleExtras(source, messages)]
+      return [label(source), kind ? t(kind) : '', ...ruleExtras(source, messages)]
         .filter(Boolean)
         .join(' · ')
     }),
     contextNames ? `${contextNames} · ${t('rules.kind.context')}` : '',
     ...linked.map((source) =>
       [
-        `${t('rules.linked')} ${ruleLabel(source)}`,
+        `${t('rules.linked')} ${label(source)}`,
         t('rules.kind.linked'),
         ...ruleExtras(source, messages),
       ]
@@ -269,10 +291,23 @@ export function rulesNotice(
         .join(' · '),
     ),
   ].filter(Boolean)
-  return items.length
-    ? `**${t('rules.title')}**\n\n${items.map((item) => `- ${item}`).join('\n')}`
-    : ''
+  if (!items.length) return ''
+  const names = [...review, ...context, ...linked].map(ruleName)
+  const listed =
+    names.length > 2
+      ? t('details.rulesMore', { names: names.slice(0, 2).join(', '), count: names.length - 2 })
+      : names.join(', ')
+  return collapsed(
+    t('details.rules', { names: listed }),
+    items.map((item) => `- ${item}`).join('\n'),
+  )
 }
+
+/** A collapsed block with a one-line plain-text `summary`; `''` without a body. */
+export const collapsed = (summary: string, body: string) =>
+  body.trim()
+    ? `<details><summary>${summary.replace(/[<>]/g, '')}</summary>\n\n${body.trim()}\n\n</details>`
+    : ''
 
 const cellOf = (from: string, to: string) => (from && to ? `${from} → ${to}` : from || '—')
 
@@ -280,9 +315,10 @@ const formatName = (format: string) =>
   format.toLowerCase() === 'webp' ? 'WebP' : format.toUpperCase()
 
 /**
- * Image check results of one image as the finding comment on that image says them: its label
- * (`Must fix` for errors, `Should fix` for warnings, `Suggestion` for info), a bold sentence on
- * the measured problem, a Size / Dimensions / Format table with the measured value and what the
+ * Image check results of one image as the finding comment on that image says them, short: its
+ * label (`Must fix` for errors, `Should fix` for warnings, `Suggestion` for info) and a bold
+ * sentence on what was measured on one line, the limit it is over in one sentence and one
+ * recommendation with the likely size, a Size / Dimensions / Format table with the measured value and what the
  * suggestion would make of it, the agent's note, `also` (lines about other small images), and
  * `footer` (e.g. the image check settings button). Texts come from the catalog, so they follow
  * the review language; the table headers stay English.
@@ -323,27 +359,48 @@ export function imageFindingBody(
       ? t('assets.measured', { format, size, dimensions: dims })
       : t('assets.measuredSize', { format, size })
     : ''
-  const sentences = results.map((result) => {
-    const params = {
-      suggested: formatName(result.suggestedFormat ?? 'webp'),
-      limit:
-        result.rule === 'oversized' && result.limit
-          ? formatBytes(result.limit)
-          : String(result.limit ?? ''),
-    }
-    if (!result.bytes) return result.message
-    if (result.rule === 'oversized') return t('assets.oversized', params)
-    if (result.rule === 'dimensions') return t('assets.dimensionsTooLarge', params)
-    if (result.rule === 'legacy-format') return t('assets.legacyFormat', params)
-    return t('assets.couldBeSvg', params)
-  })
-  const lead = [
-    measured,
-    ...new Set(sentences),
-    after !== undefined ? t('assets.saving', { size: formatBytes(after) }) : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
+  const oversized = results.find((r) => r.rule === 'oversized')?.limit
+  const sizeLimit = oversized ? formatBytes(oversized) : ''
+  const pixelLimit = dimensionRule?.limit ? String(dimensionRule.limit) : ''
+  const limit =
+    sizeLimit && pixelLimit
+      ? t('assets.limitBoth', { size: sizeLimit, dimensions: pixelLimit })
+      : sizeLimit
+        ? t('assets.limitSize', { size: sizeLimit })
+        : pixelLimit
+          ? t('assets.limitDimensions', { dimensions: pixelLimit })
+          : ''
+  const suggestedName = suggested ? formatName(suggested) : ''
+  const fix =
+    after === undefined
+      ? ''
+      : target && suggestedName
+        ? t('assets.fixScaleFormat', {
+            dimensions: target,
+            format: suggestedName,
+            size: formatBytes(after),
+          })
+        : target
+          ? t('assets.fixScale', { dimensions: target, size: formatBytes(after) })
+          : suggestedName
+            ? t('assets.fixFormat', { format: suggestedName, size: formatBytes(after) })
+            : t('assets.saving', { size: formatBytes(after) })
+  const others = results
+    .filter(
+      (result) =>
+        !result.bytes ||
+        (result.rule !== 'oversized' &&
+          result.rule !== 'dimensions' &&
+          !(result.rule === 'legacy-format' && fix)),
+    )
+    .map((result) =>
+      result.bytes
+        ? result.rule === 'legacy-format'
+          ? t('assets.legacyFormat', { suggested: formatName(result.suggestedFormat ?? 'webp') })
+          : t('assets.couldBeSvg')
+        : result.message,
+    )
+  const lead = [measured, limit, ...new Set(others), fix].filter(Boolean).join(' ')
   const table = bytes
     ? [
         `| ${t('assets.size')} | ${t('assets.dimensions')} | ${t('assets.format')} |`,
@@ -353,8 +410,7 @@ export function imageFindingBody(
     : ''
   const notes = [...new Set(results.map((r) => r.note?.trim()).filter(Boolean))].join(' ')
   return [
-    `**${severityLabel(severity, messages)}**`,
-    lead,
+    `**${severityLabel(severity, messages)}** · ${lead}`,
     table,
     notes,
     ...(options.also ?? []),
@@ -407,7 +463,10 @@ export function assetSummaryLines(
       (asset) =>
         `- ${messages.t('assets.inSummary', {
           path: `\`${asset.path}\``,
-          message: imageFindingBody([asset], { messages }).split('\n\n')[1] ?? asset.message,
+          message:
+            imageFindingBody([asset], { messages })
+              .split('\n\n')[0]
+              ?.replace(/^\*\*[^*]+\*\* · /, '') || asset.message,
         })}`,
     )
     .join('\n')
@@ -477,16 +536,13 @@ export function offNote(
 export const reviewCommand = (bot?: string) => (bot ? `@${bot} review` : '/holtkeeper review')
 
 /**
- * What the first review message of a merge request adds after the rules: the button row in the
- * mockup order (Edit REVIEW.md, Repository settings, My review preferences, Live progress, No
- * auto-review for this MR) with the same actions as plain links under it, and the MCP banner.
- * Every review uses `liveStatus` / `liveProgress` for the linked status badge, `timeBadge` and
- * `countersBadge` for the images, and `requested` for the line under a review someone asked for
- * while automatic review is off.
+ * What a review summary adds besides the review itself: on the first review the button row in the
+ * mockup order (Edit REVIEW.md, Repository settings, My review preferences, No auto-review for
+ * this MR, Auto-approve rules) and the MCP card; on every review the linked live status badge
+ * (`liveStatus` / `liveProgress`), the `countersBadge` image and, for a review someone asked for
+ * while automatic review is off, the `requested` state chip.
  */
 export interface ReviewIntro {
-  /** The panel page of the author's review preferences, for the "Shown because…" line. */
-  preferencesUrl?: string
   /** Buttons after Edit REVIEW.md, in order. */
   buttons?: readonly NoteButton[]
   /**
@@ -494,25 +550,42 @@ export interface ReviewIntro {
    * repository's REVIEW.md, `editFileUrl` replaces its target with the forge's edit page of it.
    */
   editReview?: NoteButton & { editFileUrl?: (path: string) => string | undefined }
-  /** The buttons of the "no review rules" callout: write rules in Holtkeeper, how to write them. */
+  /** The buttons of the "no review rules" callout: write REVIEW.md in Holtkeeper, how to write one. */
   noRules?: readonly NoteButton[]
+  /** The amber "no review rules" card image of the review of `head`. */
+  noRulesCard?: (head: string) => string
+  /** Where Holtkeeper's own rules text links in the rules list. */
+  rulesPageUrl?: string
   /**
    * The MCP suggestion. `tools` names the public MCP tools; the review lists how often its agents
-   * called them when that adds up to at least 3. `button` is the image button to `url`.
+   * called them when that adds up to at least 3. `card` is the image of the whole suggestion for
+   * the review of `head` (`stats`: with the calls), linked to `url`.
    */
-  mcpPromo?: { url: string; tools?: readonly string[]; button?: NoteButton }
+  mcpPromo?: {
+    url: string
+    tools?: readonly string[]
+    button?: NoteButton
+    card?: (input: { head: string; stats: boolean }) => string
+  }
   /** The live status image of the merge request's newest review, under the title. */
   liveStatus?: string
   /** Where the live status image links: the review's live progress in the panel. */
   liveProgress?: string
+  /** The step panel image of `steps` with the minutes left, for the progress note. */
+  stepsBadge?: (steps: readonly JobProgressStep[], minutesLeft?: number) => string
+  /** The Cancel review button of the progress note, its hint drawn in the image. */
+  cancel?: NoteButton
   /** The time badge image of the human review summary for a review time and band. */
   timeBadge?: (estimate: { minutes: number; band: string }) => string
   /** The counter cards image for the posted findings and checked images. */
   countersBadge?: (counts: { mustFix: number; shouldFix: number; images?: number }) => string
-  /** The image check settings button under image findings. */
+  /** The image check settings button under image findings, its hint drawn in the image. */
   imageSettings?: NoteButton
-  /** The review was requested and automatic review is off: say how to review new commits. */
-  requested?: { bot?: string }
+  /**
+   * The review was requested and automatic review is off: the state chip (`chip`, an image
+   * button whose alt text says how to review new commits) or, without one, a small line.
+   */
+  requested?: { bot?: string; chip?: NoteButton }
 }
 
 const MCP_CALLS_SHOWN = 3
@@ -527,6 +600,12 @@ const mcpCalls = (
   return used.reduce((sum, item) => sum + item.count, 0) >= MCP_CALLS_SHOWN ? used : []
 }
 
+/**
+ * The public MCP tools the review's agents called, most used first, when they add up to at least
+ * 3 calls; `[]` otherwise. `tools` names the public MCP tools.
+ */
+export const mcpToolCalls = mcpCalls
+
 const quoted = (lines: readonly string[]) =>
   lines
     .filter(Boolean)
@@ -536,9 +615,15 @@ const quoted = (lines: readonly string[]) =>
     })
     .join('\n')
 
+const altText = (text: string) =>
+  text
+    .replace(/\*\*|`/g, '')
+    .replace(/[[\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
 /**
- * The first message's buttons as one row with their plain links under it; `editReview` comes
- * first and points at the rules page, or at the forge's edit page of `REVIEW.md` when that file
+ * The first message's buttons as one row; `editReview` comes first and points at the rules page, or at the forge's edit page of `REVIEW.md` when that file
  * is all the page reads (no page text, no other include; nested and context files aside).
  * Without review rules it is left out (the rules callout has its own buttons).
  */
@@ -571,48 +656,77 @@ export function introButtons(
 }
 
 /**
- * The MCP banner of the first summary note and the "Shown because…" line; `''` without a
- * suggestion. `toolCalls` are the review's calls per tool name: when the public MCP tools
- * (`ReviewIntro.mcpPromo.tools`) add up to at least 3 calls, the banner says how often the review
- * asked Holtkeeper, lists the tools with their counts (most used first) and `example`, the agent's
- * line on what they answered; otherwise a bold lead and the plain suggestion. Both end with the
- * setup button and its plain link.
+ * The MCP suggestion of the first summary note of the review of `head`; `''` without one.
+ * `toolCalls` are the review's calls per tool name: when the public MCP tools
+ * (`ReviewIntro.mcpPromo.tools`) add up to at least 3 calls, it says how often the review asked
+ * Holtkeeper, lists the tools with their counts (most used first) and `example`, the agent's line
+ * on what they answered; otherwise a bold lead and the plain suggestion. With `mcpPromo.card` it
+ * is that one card image linked to the setup page, its alt text the whole suggestion; without one,
+ * a quote with the setup button.
  */
 export function introBlock(
   intro: ReviewIntro | undefined,
   messages: ReviewMessages = englishReviewMessages,
   toolCalls?: Readonly<Record<string, number>>,
   example?: string,
+  head?: string,
 ): string {
   if (!intro?.mcpPromo) return ''
   const { t } = messages
   const promo = intro.mcpPromo
   const button: NoteButton = promo.button ?? { label: t('button.setupMcp'), href: promo.url }
-  const row = buttonRow([button], linkLine([button]))
   const used = mcpCalls(promo.tools, toolCalls)
   const total = used.reduce((sum, item) => sum + item.count, 0)
-  const banner = used.length
-    ? quoted([
-        `💡 **${t('mcp.statsTitle', { count: total })}** ${t('mcp.statsBody')}`,
-        used.map(({ tool, count }) => `\`${tool} ×${count}\``).join(' '),
-        example?.trim() ? t('mcp.example', { example: example.replace(/\s+/g, ' ').trim() }) : '',
-        row,
-      ])
-    : quoted([`💡 **${t('mcp.promoLead')}** ${t('mcp.promoBody')}`, row])
-  const why = intro.preferencesUrl
-    ? `<sub>${t('mcp.whyShown', { url: intro.preferencesUrl })}</sub>`
+  const exampleText = example?.trim()
+    ? t('mcp.example', { example: example.replace(/\s+/g, ' ').trim() })
     : ''
-  return [banner, why].filter(Boolean).join('\n\n')
+  const lines = used.length
+    ? [
+        `**${t('mcp.statsTitle', { count: total })}** ${t('mcp.statsBody')}`,
+        used.map(({ tool, count }) => `\`${tool} ×${count}\``).join(' '),
+        exampleText,
+      ]
+    : [`**${t('mcp.promoLead')}** ${t('mcp.promoBody')}`]
+  if (promo.card && head) {
+    const alt = altText([...lines, t('button.setupMcp')].filter(Boolean).join(' '))
+    return `[![${alt}](${promo.card({ head, stats: used.length > 0 })})](${promo.url})`
+  }
+  return quoted([...lines.map((line, index) => (index ? line : `💡 ${line}`)), buttonRow([button])])
 }
 
-/** The last line of a requested review's summary while automatic review is off. */
+/**
+ * What a requested review's summary shows while automatic review is off: the `requested.chip`
+ * state chip, its alt text saying how to review new commits, or that sentence as a small line.
+ */
 export function requestedFooter(
   intro: ReviewIntro | undefined,
   messages: ReviewMessages = englishReviewMessages,
 ): string {
   if (!intro?.requested) return ''
   const bot = intro.requested.bot ? `@${intro.requested.bot}` : 'Holtkeeper'
-  return `<sub>${messages.t('requested.footer', { bot })}</sub>`
+  const text = messages.t('requested.footer', { bot })
+  const chip = intro.requested.chip
+  return chip?.image ? `[![${text}](${chip.image})](${chip.href})` : `<sub>${text}</sub>`
+}
+
+/**
+ * The body of the "no review rules" callout for a review that read `sources`: general practices
+ * and the context files it used (`AGENTS.md`, …), and how to add a REVIEW.md.
+ */
+export function noRulesBody(
+  sources: readonly StoredRuleSource[],
+  messages: ReviewMessages = englishReviewMessages,
+): string {
+  const names = [
+    ...new Set(
+      sources
+        .filter((source) => !source.skipped && isContextSource(source))
+        .map((source) => `\`${ruleName(source)}\``),
+    ),
+  ]
+  return names.length
+    ? messages.t('rules.noneBody', { files: names.join(', ') })
+    : messages.t('rules.noneBodyBare')
 }
 
 /**
@@ -763,17 +877,97 @@ export function sizeCallout(
     .join('\n')
 }
 
+/** Splits `text` after its first `count` sentences, never inside a code span. */
+export function clampSentences(text: string, count: number): { head: string; rest: string } {
+  const trimmed = text.trim()
+  let inCode = false
+  let found = 0
+  for (let i = 0; i < trimmed.length; i++) {
+    const char = trimmed[i]
+    if (char === '`') inCode = !inCode
+    if (inCode || !char || !'.!?…'.includes(char)) continue
+    const next = trimmed.slice(i + 1)
+    if (next && !/^["'”»)]*\s+\S/.test(next)) continue
+    found++
+    if (found === count) {
+      const end = i + 1 + (/^["'”»)]*/.exec(next)?.[0].length ?? 0)
+      return { head: trimmed.slice(0, end).trim(), rest: trimmed.slice(end).trim() }
+    }
+  }
+  return { head: trimmed, rest: '' }
+}
+
+/** Sentences the verdict of a summary shows; the rest goes into a collapsed block. */
+const VERDICT_SENTENCES = 2
+
 /**
- * The summary note, in the order of the approved layout: the bold title (`summaryTitle`), the live
- * status badge linked to live progress (`extras.live`), the human review summary (`extras.human`)
- * or, when that is missing or the merge request should be split, the review time callout, the
- * agent's summary, the counter cards (`extras.counters`), what happened to earlier threads, image
- * findings that could not be posted on their image (`extras.images`), the rules used
- * (`extras.notice`), the buttons (`extras.buttons`), the MCP banner (`extras.intro`), the
- * requested-review line (`extras.footer`), and one collapsed Details section with the walkthrough
- * (when there is no human summary), what was not reviewed and, when `durationMs` and
- * `usage.costUsd` are set, how long the review took and what it cost. Fixed texts come from
- * `messages` (English by default); labels and markers never change.
+ * The posted findings as one collapsed block, "15 findings in 3 files": grouped by file, each with
+ * its label, title (linked to the file's diff when `mergeRequestUrl` is known) and line, the
+ * dismissed ones (`dismissed` titles) struck through. `''` without findings.
+ */
+export function findingsDetails(
+  findings: readonly Pick<ReviewFinding, 'path' | 'line' | 'severity' | 'title' | 'posted'>[],
+  messages: ReviewMessages = englishReviewMessages,
+  options: { mergeRequestUrl?: string; lead?: string } = {},
+): string {
+  const { t } = messages
+  const posted = findings.filter((finding) => finding.posted)
+  const byPath = new Map<string, typeof posted>()
+  for (const finding of posted)
+    byPath.set(finding.path, [...(byPath.get(finding.path) ?? []), finding])
+  const base = options.mergeRequestUrl?.replace(/\/+$/, '')
+  const groups = [...byPath.entries()].map(([path, items]) => {
+    const lines = items
+      .toSorted((a, b) => a.line - b.line)
+      .map((finding) => {
+        const title = finding.title.trim().replace(/\.$/, '').replace(/[[\]]/g, '')
+        const linked = base ? `[${title}](${base}/diffs#${diffAnchor(path)})` : title
+        return `- ${findingListItem(severityLabel(finding.severity, messages), linked, t('details.line', { line: finding.line }))}`
+      })
+    return `\`${path}\`\n\n${lines.join('\n')}`
+  })
+  if (!groups.length && !options.lead) return ''
+  return collapsed(
+    groups.length
+      ? t('details.findings', { count: posted.length, files: byPath.size })
+      : t('details.more'),
+    [options.lead ?? '', ...groups].filter(Boolean).join('\n\n'),
+  )
+}
+
+const findingListItem = (label: string, title: string, line: string) =>
+  `**${label}** · ${title} · ${line}`
+
+/**
+ * A summary note edited after the finding titled `title` was dismissed: its item in the findings
+ * list is struck through. `body` unchanged when it lists no such finding or it is struck already.
+ */
+export function strikeFinding(body: string, title: string): string {
+  const plain = title.trim().replace(/\.$/, '').replace(/[[\]]/g, '')
+  return body
+    .split('\n')
+    .map((line) => {
+      if (!line.startsWith('- **') || line.startsWith('- ~~')) return line
+      const at = line.indexOf(' · ')
+      const rest = line.slice(at + 3)
+      const named = rest.startsWith(`[${plain}](`) || rest.startsWith(`${plain} · `)
+      return at > 0 && named ? `- ~~${line.slice(2)}~~` : line
+    })
+    .join('\n')
+}
+
+/**
+ * The summary note, short and scannable. Visible: the bold title (`summaryTitle`), the live status
+ * badge linked to live progress (`extras.live`), the review time callout when the merge request
+ * should be split (or no human summary exists), the verdict cut to its first two sentences, the
+ * counter cards (`extras.counters`), what happened to earlier threads, a "no review rules" callout
+ * (`extras.notice` when it is not collapsed), the buttons (`extras.buttons`, the requested-review
+ * chip `extras.footer` among them) and the MCP card (`extras.intro`). Everything else sits in
+ * collapsed blocks with one-line summaries: the human review summary (`extras.human`), the findings
+ * by file (with the rest of the verdict), the rules used, images posted nowhere else
+ * (`extras.images`), the walkthrough (without a human summary), what was not reviewed and, when
+ * `durationMs` and `usage.costUsd` are set, how long the review took and what it cost. Fixed texts
+ * come from `messages` (English by default); labels and markers never change.
  */
 export function summaryNote(
   data: Pick<
@@ -802,14 +996,16 @@ export function summaryNote(
     /** The linked live status image line, right under the title. */
     live?: string
     /**
-     * The human review summary (`humanSummaryBlock`), first under the live status; it replaces
-     * the review time callout unless that advises splitting the merge request.
+     * The human review summary (`humanSummaryBlock`), collapsed; it replaces the review time
+     * callout unless that advises splitting the merge request.
      */
     human?: string
     /** The counter cards image; without it the counts are bold text. */
     counters?: string
-    /** Lines about image findings posted nowhere else. */
+    /** The collapsed block of image findings posted nowhere else. */
     images?: string
+    /** Where finding titles link: the merge request, whose diff anchors name the files. */
+    mergeRequestUrl?: string
     /**
      * Whether this review posted the kept image check results (`data.assets`) as findings, which
      * the title and counters then count; default true.
@@ -825,12 +1021,16 @@ export function summaryNote(
       ? ''
       : sizeCallout(data.size, data.mode, messages, data.effort)
   const counts = countByGroup(posted)
-  const lines = [
+  const verdict = clampSentences(data.summary, VERDICT_SENTENCES)
+  const resolved = data.threads.filter((thread) => thread.action === 'resolved').length
+  const open = data.threads.length - resolved
+  const collapsedNotice = extras.notice?.startsWith('<details>') ? extras.notice : ''
+  const buttons = [extras.buttons ?? '', extras.footer ?? ''].filter(Boolean)
+  const visible = [
     summaryTitle(data, messages, images),
     extras.live ?? '',
-    extras.human ?? '',
     callout,
-    data.summary.trim(),
+    verdict.head,
     data.mode === 'skipped'
       ? ''
       : countersLine(
@@ -842,48 +1042,66 @@ export function summaryNote(
           messages,
           extras.counters,
         ),
+    resolved || open ? t('threads.earlier', { resolved, open }) : '',
+    collapsedNotice ? '' : (extras.notice ?? ''),
+    buttons.join(BUTTON_SEPARATOR),
+    extras.intro ?? '',
   ]
-  const resolved = data.threads.filter((thread) => thread.action === 'resolved').length
-  const open = data.threads.length - resolved
-  if (resolved || open) lines.push(t('threads.earlier', { resolved, open }))
-  if (extras.images) lines.push(extras.images)
-  if (extras.notice) lines.push(extras.notice)
-  if (extras.buttons) lines.push(extras.buttons)
-  if (extras.intro) lines.push(extras.intro)
-  if (extras.footer) lines.push(extras.footer)
 
-  const notReviewed: string[] = data.skipped
-    .filter((s) => s.reason !== 'unchanged')
-    .map((s) => `- \`${s.path}\` — ${t(skipLabel[s.reason])}`)
+  const skippedFiles = data.skipped.filter((s) => s.reason !== 'unchanged')
+  const notReviewed: string[] = skippedFiles.map(
+    (s) => `- \`${s.path}\` — ${t(skipLabel[s.reason])}`,
+  )
   const { belowSeverity, overLimit } = data.stats.dropped
   if (belowSeverity)
     notReviewed.push(`- ${t('notReviewed.belowSeverity', { count: belowSeverity })}`)
   if (overLimit) notReviewed.push(`- ${t('notReviewed.overLimit', { count: overLimit })}`)
-  for (const check of data.checks.filter((c) => !c.ok))
+  const failedChecks = data.checks.filter((c) => !c.ok)
+  for (const check of failedChecks)
     notReviewed.push(
       `- ${t('notReviewed.checkFailed', { name: check.name, error: check.error ?? 'unknown error' })}`,
     )
   const failed = data.comments.filter((c) => !c.posted).length
   if (failed) notReviewed.push(`- ${t('notReviewed.rejected', { count: failed })}`)
+  const notReviewedSummary = [
+    skippedFiles.length ? t('details.files', { count: skippedFiles.length }) : '',
+    belowSeverity ? t('details.below', { count: belowSeverity }) : '',
+    overLimit ? t('details.overLimit', { count: overLimit }) : '',
+    failedChecks.length ? t('details.checks', { count: failedChecks.length }) : '',
+    failed ? t('details.rejected', { count: failed }) : '',
+  ]
+    .filter(Boolean)
+    .join(', ')
   const cost = data.usage?.costUsd
+  const time =
+    data.durationMs === undefined
+      ? ''
+      : formatDuration(Math.max(1, Math.round(data.durationMs / 60_000)), messages)
+  const costLine =
+    data.mode !== 'skipped' && cost !== undefined && time
+      ? t('summary.cost', { time, cost: cost.toFixed(2) })
+      : ''
   const details = [
+    extras.human ?? '',
+    findingsDetails(data.comments, messages, {
+      ...(extras.mergeRequestUrl && { mergeRequestUrl: extras.mergeRequestUrl }),
+      ...(verdict.rest && { lead: verdict.rest }),
+    }),
+    collapsedNotice,
+    extras.images ?? '',
     !extras.human && data.walkthrough?.length
-      ? `**${t('details.walkthrough')}**\n\n${walkthroughTable(data.walkthrough)}`
+      ? collapsed(t('details.walkthrough'), walkthroughTable(data.walkthrough))
       : '',
-    notReviewed.length ? `**${t('notReviewed.title')}**\n\n${notReviewed.join('\n')}` : '',
-    data.mode !== 'skipped' && cost !== undefined && data.durationMs !== undefined
-      ? t('summary.cost', {
-          time: formatDuration(Math.max(1, Math.round(data.durationMs / 60_000)), messages),
-          cost: cost.toFixed(2),
-        })
-      : '',
-  ].filter(Boolean)
-  if (details.length)
-    lines.push(
-      `<details><summary>${t('details.title')}</summary>\n\n${details.join('\n\n')}\n\n</details>`,
-    )
-  lines.push(summaryMarker(data.head))
-  return lines.filter(Boolean).join('\n\n')
+    notReviewed.length
+      ? collapsed(
+          t('details.notReviewed', { items: notReviewedSummary }),
+          [notReviewed.join('\n'), costLine].filter(Boolean).join('\n\n'),
+        )
+      : costLine
+        ? collapsed(t('details.cost', { time, cost: (cost ?? 0).toFixed(2) }), costLine)
+        : '',
+  ]
+  return [...visible, ...details, summaryMarker(data.head)].filter(Boolean).join('\n\n')
 }
 
 /** Body of a reply to a thread, with our marker so it is not answered again. */

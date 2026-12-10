@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { BUTTON_SEPARATOR, buttonMarkdown, buttonRow, linkLine } from './buttons.ts'
+import { BUTTON_SEPARATOR, buttonMarkdown, buttonRow } from './buttons.ts'
 
 const open = {
   label: 'Open widget',
@@ -22,10 +22,9 @@ test('buttons sit in one paragraph about 8 px apart, wrapping after the separato
 })
 
 test('the lines under a row stay in its paragraph after <br>', () => {
-  const row = buttonRow([open, sync], [linkLine([open, sync]), '', '<sub>Shown once.</sub>'])
+  const row = buttonRow([open, sync], ['', '<sub>Shown once.</sub>'])
   expect(row.split('<br>\n')).toEqual([
     `${buttonMarkdown(open)}${BUTTON_SEPARATOR}${buttonMarkdown(sync)}`,
-    '<sub>[Open widget](https://panel.test/w) · [Sync shapes](https://panel.test/s)</sub>',
     '<sub>Shown once.</sub>',
   ])
   expect(row).not.toContain('\n\n')
@@ -36,6 +35,5 @@ test('a button without an image is a bold link; nothing to show is empty', () =>
     '**[Go](https://panel.test/go)**',
   )
   expect(buttonRow([])).toBe('')
-  expect(linkLine([])).toBe('')
   expect(buttonRow([], '<sub>Only this.</sub>')).toBe('<sub>Only this.</sub>')
 })

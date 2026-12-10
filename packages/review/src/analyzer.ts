@@ -409,11 +409,26 @@ async function startTexts(
   context: AnalyzerContext<ReviewOptions & { progressNote?: 'first' | 'always' | 'never' }>,
   deps: ReviewAnalyzerDeps,
   forge: GitForge,
-  mr: { id: number; description: string },
+  mr: MergeRequest,
   botUsername: string | undefined,
 ) {
   const { options, repo } = context
   const { messages, usage } = await reviewTexts(context, deps, mr)
+  const intro = deps.introFor
+    ? await deps
+        .introFor({
+          repo,
+          mergeRequest: mr,
+          ...(options.request && { request: options.request }),
+          messages,
+        })
+        .catch((error: unknown) => {
+          context.log?.(
+            `review intro failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+          return undefined
+        })
+    : undefined
   const policy = options.progressNote ?? 'first'
   const first =
     policy !== 'first' ||
@@ -428,11 +443,12 @@ async function startTexts(
           mergeRequest: mr.id,
           messages,
           verify: options.verify !== false,
+          ...(intro && { intro }),
           ...(owner && { owner }),
           ...(context.log && { log: context.log }),
         })
       : undefined
-  return { messages, usage, progress }
+  return { messages, usage, progress, intro }
 }
 
 /** One line on what a replies run did, for the stored record. */
@@ -651,21 +667,7 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
         const reviewHistory = deps.reviewHistoryFor
           ? await deps.reviewHistoryFor(repo).catch(() => undefined)
           : undefined
-        const intro = deps.introFor
-          ? await deps
-              .introFor({
-                repo,
-                mergeRequest: mr,
-                ...(options.request && { request: options.request }),
-                messages: texts?.messages ?? englishReviewMessages,
-              })
-              .catch((error: unknown) => {
-                context.log?.(
-                  `review intro failed: ${error instanceof Error ? error.message : String(error)}`,
-                )
-                return undefined
-              })
-          : undefined
+        const intro = texts?.intro
         const data = await reviewMergeRequest({
           repo,
           forge,
@@ -768,6 +770,8 @@ async function releaseRun(
   if (mr.targetBranch !== repository.defaultBranch || mr.sourceBranch === repository.defaultBranch)
     return undefined
   const { messages, usage } = await reviewTexts(context, deps, mr)
+  const { apiChangesFor } = deps
+  const dir = context.dir
   const { overview, descriptions } = await buildReleaseOverview({
     forge,
     repo,
@@ -780,6 +784,16 @@ async function releaseRun(
     ...(release.criticalVulnerabilities && {
       criticalVulnerabilities: () => release.criticalVulnerabilities!(repo),
     }),
+    ...(dir &&
+      apiChangesFor && {
+        apiChanges: (baseSha: string, files: readonly string[]) =>
+          apiChangesFor(repo, {
+            dir,
+            baseSha,
+            files,
+            ...(context.signal && { signal: context.signal }),
+          }),
+      }),
     ...(context.log && { log: context.log }),
   })
   const linked = await ticketLinks(deps, repo, overview).catch(() => overview)

@@ -147,15 +147,23 @@ const scriptOf = (html: string) => {
 const dataOf = (html: string) => {
   const data: Record<string, string> = {}
   const main = /<main ([^>]*)>/.exec(html)?.[1] ?? ''
-  for (const [, key, value] of main.matchAll(/data-(\w+)="([^"]*)"/g)) {
-    if (key && value !== undefined) data[key] = value.replaceAll('&amp;', '&')
+  for (const [, key, value] of main.matchAll(/data-([\w-]+)="([^"]*)"/g)) {
+    if (key && value !== undefined)
+      data[key.replace(/-(\w)/g, (_, c: string) => c.toUpperCase())] = value.replaceAll(
+        '&amp;',
+        '&',
+      )
   }
   return data
 }
 
-const runPage = async (html: string, response: Promise<{ ok: boolean; status: number }>) => {
-  const main = { dataset: dataOf(html), className: '' }
-  const status = { textContent: '' }
+type Answer = { ok: boolean; status: number; json?: () => Promise<unknown> }
+
+const runPage = async (html: string, response: Promise<Answer>) => {
+  const main = { dataset: dataOf(html), className: 'pending' }
+  const title = { textContent: '', focused: 0, focus: () => title.focused++ }
+  const detail = { textContent: '', hidden: true }
+  const hint = { hidden: true }
   const back = { hidden: true }
   const calls: { fetch: [string, RequestInit][]; closed: number; replaced: string[] } = {
     fetch: [],
@@ -163,10 +171,16 @@ const runPage = async (html: string, response: Promise<{ ok: boolean; status: nu
     replaced: [],
   }
   const timers: (() => void)[] = []
-  const elements: Record<string, object> = { act: main, status, back }
+  const listeners: Record<string, (event: object) => void> = {}
+  const elements: Record<string, object> = { act: main, title, detail, hint, back }
   runInNewContext(scriptOf(html), {
     URLSearchParams,
-    document: { getElementById: (id: string) => elements[id] },
+    document: {
+      getElementById: (id: string) => elements[id],
+      addEventListener: (type: string, listener: (event: object) => void) => {
+        listeners[type] = listener
+      },
+    },
     fetch: (url: string, init: RequestInit) => {
       calls.fetch.push([url, init])
       return response
@@ -179,56 +193,114 @@ const runPage = async (html: string, response: Promise<{ ok: boolean; status: nu
     },
     location: { replace: (url: string) => calls.replaced.push(url) },
   })
-  await Promise.resolve(response).catch(() => undefined)
-  await new Promise((resolve) => setImmediate(resolve))
-  return { main, status, back, calls, timers }
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve))
+  const click = (target: object = { tagName: 'MAIN', parentElement: null }) =>
+    listeners.click?.({ target })
+  const key = (value: string) => listeners.keydown?.({ key: value })
+  return { main, title, detail, hint, back, calls, timers, click, key }
 }
 
+const answer = (body: unknown): Answer => ({
+  ok: true,
+  status: 200,
+  json: () => Promise.resolve(body),
+})
+
 describe('actionPage', () => {
-  const base = { token: 'abc.def', postUrl: '/act', returnUrl: MR, note: 345 }
+  const base = {
+    token: 'abc.def',
+    postUrl: '/act',
+    returnUrl: MR,
+    note: 345,
+    pending: 'Starting the review…',
+    done: { title: 'Review started', detail: 'Findings appear as threads on the diff.' },
+    already: { title: 'Already running' },
+    failed: { title: 'Could not start', detail: 'Nothing was changed.' },
+  }
 
   test('keeps a noscript form fallback and no external assets', () => {
     const html = actionPage(base)
     expect(html).toContain(
       '<noscript><form method="post" action="/act">\n<input type="hidden" name="token" value="abc.def">\n<button type="submit">Continue</button>\n</form></noscript>',
     )
-    expect(html).not.toMatch(/src=/)
+    expect(html).not.toMatch(/src=|href="http(?!s:\/\/gitlab)/)
     expect(html).toContain(
       `<a id="back" href="${MR}#note_345" hidden>Back to the merge request</a>`,
     )
+    expect(html).toContain(
+      '<h1 id="title" tabindex="-1" role="status" aria-live="polite">Starting the review…</h1>',
+    )
+    expect(html).toContain('<p id="hint" hidden>Click anywhere to close this tab</p>')
   })
 
-  test('posts with fetch, shows success, closes and falls back to the comment', async () => {
-    const html = actionPage({ ...base, successText: '✓ Review started' })
-    const page = await runPage(html, Promise.resolve({ ok: true, status: 200 }))
+  test('posts with fetch and shows the done state with its detail and the hint', async () => {
+    const page = await runPage(actionPage(base), Promise.resolve(answer({ result: 'done' })))
     const [url, init] = page.calls.fetch[0] ?? []
     expect(url).toBe('/act')
     expect(init?.method).toBe('POST')
     expect(init?.credentials).toBe('omit')
     expect(init?.body instanceof URLSearchParams ? init.body.toString() : '').toBe('token=abc.def')
-    expect(page.status.textContent).toBe('✓ Review started')
     expect(page.main.className).toBe('done')
+    expect(page.title.textContent).toBe('Review started')
+    expect(page.title.focused).toBe(1)
+    expect(page.detail).toEqual({
+      textContent: 'Findings appear as threads on the diff.',
+      hidden: false,
+    })
+    expect(page.hint.hidden).toBe(false)
+    expect(page.back.hidden).toBe(true)
     expect(page.calls.closed).toBe(0)
-    page.timers.shift()?.()
+  })
+
+  test('a click anywhere closes the tab, then falls back to the comment', async () => {
+    const page = await runPage(actionPage(base), Promise.resolve(answer({ result: 'done' })))
+    page.click({ tagName: 'SPAN', parentElement: { tagName: 'A', parentElement: null } })
+    expect(page.calls.closed).toBe(0)
+    page.click()
     expect(page.calls.closed).toBe(1)
     expect(page.calls.replaced).toEqual([])
     page.timers.shift()?.()
     expect(page.calls.replaced).toEqual([`${MR}#note_345`])
+    page.key('Escape')
+    expect(page.calls.closed).toBe(2)
   })
 
-  test('shows the error and the link back when the request fails', async () => {
-    const failedText = 'Could not dismiss.'
+  test('ignores clicks while the action is still being sent', async () => {
+    const page = await runPage(actionPage(base), new Promise<Answer>(() => {}))
+    page.click()
+    expect(page.main.className).toBe('pending')
+    expect(page.calls.closed).toBe(0)
+  })
+
+  test('shows the already state when the server says it was done before', async () => {
+    const page = await runPage(actionPage(base), Promise.resolve(answer({ result: 'already' })))
+    expect(page.main.className).toBe('already')
+    expect(page.title.textContent).toBe('Already running')
+    expect(page.detail.hidden).toBe(true)
+    expect(page.hint.hidden).toBe(false)
+  })
+
+  test('shows the failed state and the link back when the request fails', async () => {
     for (const response of [
       () => Promise.resolve({ ok: false, status: 403 }),
       () => Promise.reject(new Error('offline')),
     ]) {
-      const page = await runPage(actionPage({ ...base, failedText }), response())
-      expect(page.status.textContent).toBe(failedText)
+      const page = await runPage(actionPage(base), response())
       expect(page.main.className).toBe('failed')
+      expect(page.title.textContent).toBe('Could not start')
+      expect(page.detail.textContent).toBe('Nothing was changed.')
       expect(page.back.hidden).toBe(false)
       expect(page.timers).toEqual([])
       expect(page.calls.replaced).toEqual([])
     }
+  })
+
+  test('falls back to done when the answer is not JSON', async () => {
+    const page = await runPage(
+      actionPage(base),
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.reject(new Error('html')) }),
+    )
+    expect(page.main.className).toBe('done')
   })
 
   test('replaces an existing fragment and keeps the url without a note', () => {
@@ -245,8 +317,8 @@ describe('actionPage', () => {
       postUrl: 'https://holtkeeper.example/act?a=1&b="2"',
       returnUrl: MR,
       label: '<b>Go</b>',
-      successText: '<i>ok</i>',
-      failedText: '"bad"',
+      done: { title: '<i>ok</i>' },
+      failed: { title: '"bad"' },
       backLabel: '<u>back</u>',
       lang: 'r"u',
       nonce: 'n"1',
@@ -256,8 +328,8 @@ describe('actionPage', () => {
     expect(html).toContain('data-token="&quot;&gt;&lt;script&gt;x()&lt;/script&gt;"')
     expect(html).toContain('action="https://holtkeeper.example/act?a=1&amp;b=&quot;2&quot;"')
     expect(html).toContain('&lt;b&gt;Go&lt;/b&gt;')
-    expect(html).toContain('data-done="&lt;i&gt;ok&lt;/i&gt;"')
-    expect(html).toContain('data-failed="&quot;bad&quot;"')
+    expect(html).toContain('data-done-title="&lt;i&gt;ok&lt;/i&gt;"')
+    expect(html).toContain('data-failed-title="&quot;bad&quot;"')
     expect(html).toContain('&lt;u&gt;back&lt;/u&gt;')
     expect(html).toContain('<html lang="r&quot;u">')
     expect(html).toContain('<script nonce="n&quot;1">')
@@ -275,7 +347,7 @@ describe('actionPage', () => {
 
   test('uses one script for every page and exposes its CSP hashes', () => {
     const a = actionPage(base)
-    const b = actionPage({ ...base, token: 'x.y', successText: '✓ Dismissed', nonce: 'n' })
+    const b = actionPage({ ...base, token: 'x.y', done: { title: 'Dismissed' }, nonce: 'n' })
     expect(scriptOf(a)).toBe(scriptOf(b))
     expect(ACTION_PAGE_SCRIPT_HASH).toMatch(/^'sha256-[A-Za-z0-9+/]+=*'$/)
     expect(ACTION_PAGE_STYLE_HASH).toMatch(/^'sha256-[A-Za-z0-9+/]+=*'$/)

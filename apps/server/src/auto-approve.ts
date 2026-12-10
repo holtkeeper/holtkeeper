@@ -17,6 +17,7 @@ import {
   type ReviewAnalyzerDeps,
   type ReviewMessages,
   approvalBanner,
+  approvalBannerState,
   approvalNote,
   matchApprovalRules,
   openFindingsOf,
@@ -31,7 +32,14 @@ import { bannerHidden, effectiveApprovals, isConfigured } from './approvals.ts'
 import { appendAudit } from './audit.ts'
 import { type ServerDeps, repoKey } from './context.ts'
 import { readFindings } from './findings.ts'
-import { publicUrlOfConfig, repoTabUrl, signingSecretOf, staticButton } from './review-actions.ts'
+import {
+  actionLink,
+  cardBannerUrl,
+  publicUrlOfConfig,
+  repoTabUrl,
+  signingSecretOf,
+  staticButton,
+} from './review-actions.ts'
 import { serverReviewMessages } from './review-gate.ts'
 import { isBotAuthor } from './review-intro.ts'
 import { quietFor } from './review-mode.ts'
@@ -205,6 +213,9 @@ async function approve(
       conditions: note.conditions,
       buttons: await approvalButtons(deps, repo, mr.id, messages, true),
       messages,
+      ...(publicUrlOfConfig(deps) && {
+        chip: webUrl(publicUrlOfConfig(deps) ?? '', '/badge/button/approved.svg'),
+      }),
     }),
     APPROVAL_MARKER,
     bot,
@@ -227,23 +238,85 @@ function approvalsFileUrl(
   return forge.fileWebUrl?.(repo.path, 'APPROVALS.md', 'HEAD')
 }
 
-/** Posts the "Set up auto-approve" banner on a release merge request when it is due. */
+/**
+ * Posts the "Set up auto-approve" banner on a release merge request when it is due: the violet card
+ * linked to the Auto-approve tab, Set up auto-approve (who sees the banner drawn in its image) and,
+ * with a signing secret, the signed Hide button.
+ */
 async function postBanner(deps: Deps, forge: GitForge, input: AutoApproveInput): Promise<void> {
   const { repo, mergeRequest: mr, messages } = input
   if (await bannerHidden(deps, repo)) return
   const publicUrl = publicUrlOfConfig(deps)
   if (!publicUrl) return
   const setUp = repoTabUrl(publicUrl, repo, 'auto-approve')
+  const secret = await signingSecretOf(deps)
+  const hide = secret
+    ? [
+        staticButton(
+          publicUrl,
+          'hide-banner',
+          actionLink({
+            publicUrl,
+            secret,
+            repo,
+            mergeRequest: mr.id,
+            action: 'hide-banner',
+            issuedAt: deps.now().getTime(),
+          }),
+        ),
+      ]
+    : []
   await upsertMarkedNote(
     forge,
     repo.path,
     mr.id,
     approvalBanner({
-      buttons: [staticButton(publicUrl, 'set-up-auto-approve', setUp)],
+      buttons: [staticButton(publicUrl, 'set-up-auto-approve', setUp, messages), ...hide],
       messages,
+      card: cardBannerUrl(publicUrl, messages.locale, 'auto-approve'),
+      cardUrl: setUp,
     }),
     APPROVAL_BANNER_MARKER,
     deps.config.jobs.botUsernames?.[repo.forge],
+  )
+}
+
+/**
+ * Edits the "Set up auto-approve" banner of a release merge request, when it has one, to the line
+ * that says auto-approve is set up now, with Edit approval rules.
+ */
+async function markBannerSetUp(deps: Deps, forge: GitForge, input: AutoApproveInput) {
+  const { repo, mergeRequest: mr, messages } = input
+  const bot = deps.config.jobs.botUsernames?.[repo.forge]
+  const discussions = (await forge.listDiscussions?.(repo.path, mr.id)) ?? []
+  const pending = discussions
+    .flatMap((discussion) => discussion.notes)
+    .find(
+      (note) =>
+        note.body.includes(APPROVAL_BANNER_MARKER) &&
+        !note.body.includes(messages.t('banner.setUp')) &&
+        !note.body.includes(messages.t('banner.hidden')) &&
+        (bot === undefined || note.author === bot),
+    )
+  if (!pending || typeof pending.id !== 'number' || !forge.updateMergeRequestNote) return
+  const publicUrl = publicUrlOfConfig(deps)
+  await forge.updateMergeRequestNote(
+    repo.path,
+    mr.id,
+    pending.id,
+    approvalBannerState({
+      state: 'set-up',
+      messages,
+      ...(publicUrl && {
+        buttons: [
+          staticButton(
+            publicUrl,
+            'edit-approval-rules',
+            repoTabUrl(publicUrl, repo, 'auto-approve'),
+          ),
+        ],
+      }),
+    }),
   )
 }
 
@@ -300,6 +373,12 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
         await postBanner(deps, forge, input).catch((error: unknown) =>
           input.log?.(
             `banner not posted: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        )
+      if (isConfigured(approvals))
+        await markBannerSetUp(deps, forge, input).catch((error: unknown) =>
+          input.log?.(
+            `banner not updated: ${error instanceof Error ? error.message : String(error)}`,
           ),
         )
       const openFindings = overview.mergeRequests.reduce((sum, item) => sum + item.openFindings, 0)

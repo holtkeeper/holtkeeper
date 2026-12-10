@@ -216,7 +216,7 @@ describe('reviewMergeRequest', () => {
         source: 'agent',
       }),
     )
-    expect(submission?.comments[0]?.body).toStartWith('**Must fix**\n\n**Rounding missing.**')
+    expect(submission?.comments[0]?.body).toStartWith('**Must fix** · **Rounding missing.**')
     expect(submission?.summary).toStartWith('### Review of `')
     expect(submission?.summary).toContain('**Must fix** 1 · **Should fix** 0')
     expect(submission?.summary).toContain('bun.lock')
@@ -275,7 +275,9 @@ describe('reviewMergeRequest', () => {
       expect(submissions[0]?.comments.map((c) => c.body).join('\n')).toContain(
         `Rule: [\`REVIEW.md › Money\`](https://git.example/games/a/-/blob/${HEAD}/REVIEW.md#L3)`,
       )
-      expect(submissions[0]?.summary).toContain('**Rules used**\n\n- [`REVIEW.md`](')
+      expect(submissions[0]?.summary).toContain(
+        '<details><summary>Rules used: REVIEW.md</summary>\n\n- [`REVIEW.md`](',
+      )
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -1283,7 +1285,9 @@ describe('review size', () => {
       intro: { liveStatus: 'https://hk.example/badge/review/abc.svg' },
     })
     const lines = (submissions[0]?.summary ?? '').split('\n\n')
-    expect(lines[1]).toBe('![Live status](https://hk.example/badge/review/abc.svg)')
+    expect(lines[1]).toBe(
+      '![Live status: done, no findings](https://hk.example/badge/review/abc.svg)',
+    )
   })
 
   test("the agent's own estimate is used within the bounds and kept by incremental runs", async () => {
