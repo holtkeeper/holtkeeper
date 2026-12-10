@@ -10,7 +10,7 @@ import type {
 } from '@holtkeeper/api'
 import type { ApiPackage } from '@holtkeeper/api-surface'
 import { type ArtifactStore, memoryArtifactStore } from '@holtkeeper/artifacts'
-import { headerAuth } from '@holtkeeper/auth-header'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { type DepEdge, type DepNode, analyzeLayer } from '@holtkeeper/depgraph'

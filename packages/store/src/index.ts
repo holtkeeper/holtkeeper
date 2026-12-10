@@ -30,7 +30,6 @@ export {
 export { compareConfigDocuments, isKvLease } from './config.ts'
 export { keepKv, updateKv } from './kv.ts'
 export { AUTO_ACCEPT_ACTOR } from './actors.ts'
-export { ExternalAccountConflictError } from './accounts.ts'
 export {
   AUDIT_EXPORT_BATCH,
   AUDIT_GENESIS_HASH,

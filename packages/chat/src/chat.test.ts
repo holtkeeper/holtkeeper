@@ -233,7 +233,7 @@ describe('router', () => {
     })
     const outcome = await router.handle(message('/holtkeeper ship'), surface)
     expect(outcome).toEqual({ status: 'denied', command: 'ship', detail: 'not-linked' })
-    expect(JSON.stringify(posted[0])).toContain('gitlab account is not linked')
+    expect(JSON.stringify(posted[0])).toContain('gitlab account is not a Holtkeeper user yet')
   })
 
   test('shows user errors as they are and hides other failures', async () => {

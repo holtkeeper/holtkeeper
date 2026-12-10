@@ -18,8 +18,8 @@ describe('auditActionLabel', () => {
     expect(auditActionLabel('credential.rotate')).toBe('Rotated a credential')
     expect(auditActionLabel('audit.verify')).toBe('Verified the hash chain')
     expect(auditActionLabel('setting.draft')).toBe('Saved several setting changes')
-    expect(auditActionLabel('user.invite')).toBe('Sent an invite again')
-    expect(auditActionLabel('user.recovery')).toBe('Issued a recovery link')
+    expect(auditActionLabel('user.link_issued')).toBe('Issued a login link')
+    expect(auditActionLabel('access.synced')).toBe('Synced access from GitLab')
   })
 
   test('falls back on the verb and the object', () => {

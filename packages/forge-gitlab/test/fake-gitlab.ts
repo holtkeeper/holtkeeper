@@ -275,6 +275,8 @@ export class FakeGitLab {
 
   /** Avatar bytes of a project or group path, as `GET /projects|groups/:id/avatar` serves them. */
   readonly avatars = new Map<string, Uint8Array>()
+  /** `projects/:id/members/all` answers per project path. */
+  readonly members = new Map<string, Record<string, unknown>[]>()
 
   setAvatar(kind: 'projects' | 'groups', path: string, data: Uint8Array) {
     this.avatars.set(`${kind}:${path}`, data)
@@ -601,6 +603,12 @@ export class FakeGitLab {
 
     if (method === 'GET' && s.length === 1 && s[0] === 'user')
       return json(200, { username: FAKE_USERNAME, name: 'Fake Bot' })
+
+    if (method === 'GET' && s[0] === 'projects' && s[2] === 'members' && s[3] === 'all') {
+      const members = this.members.get(s[1] ?? '')
+      if (!members) return json(404, { message: '404 Project Not Found' })
+      return this.page(url, members)
+    }
 
     if (method === 'GET' && (s[0] === 'projects' || s[0] === 'groups') && s[2] === 'avatar') {
       const avatar = this.avatars.get(`${s[0]}:${s[1] ?? ''}`)

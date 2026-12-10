@@ -4,9 +4,8 @@ import type {
   Identity,
   Job,
   JobAttempt,
-  ExternalAccount,
   LinkToken,
-  Passkey,
+  RepoAccess,
   Rule,
   RuleContent,
   RuleRevision,
@@ -142,43 +141,48 @@ export const toUser = (r: UserRow): User => ({
     r.last_seen_at !== undefined && { lastSeenAt: iso(r.last_seen_at) }),
 })
 
-/** Passkey and link token times are text: they are stored exactly as given. */
-export interface PasskeyRow {
-  id: string
-  user_id: string
-  public_key: string
-  counter: number | string
-  transports: string[] | null
-  label: string | null
-  created_at: string
-  last_used_at: string | null
-}
-
-export const toPasskey = (r: PasskeyRow): Passkey => ({
-  id: r.id,
-  userId: r.user_id,
-  publicKey: r.public_key,
-  counter: num(r.counter),
-  ...(r.transports !== null && { transports: r.transports }),
-  ...(r.label !== null && { label: r.label }),
-  createdAt: r.created_at,
-  ...(r.last_used_at !== null && { lastUsedAt: r.last_used_at }),
-})
-
 export interface IdentityRow {
   provider: string
   subject: string
   user_id: string
   email: string | null
+  username: string | null
+  avatar_url: string | null
+  updated_at: PgTimestamp | null
 }
 
-export const toIdentity = (r: IdentityRow): Identity => ({
-  provider: r.provider,
-  subject: r.subject,
+export const toIdentity = (r: IdentityRow): Identity => {
+  const updatedAt = isoOr(r.updated_at)
+  return {
+    provider: r.provider,
+    subject: r.subject,
+    userId: r.user_id,
+    ...(r.email !== null && { email: r.email }),
+    ...(r.username !== null && { username: r.username }),
+    ...(r.avatar_url !== null && { avatarUrl: r.avatar_url }),
+    ...(updatedAt !== undefined && { updatedAt }),
+  }
+}
+
+export interface RepoAccessRow {
+  user_id: string
+  forge: string
+  path: string
+  level: number
+  source: RepoAccess['source']
+  synced_at: PgTimestamp
+}
+
+export const toRepoAccess = (r: RepoAccessRow): RepoAccess => ({
   userId: r.user_id,
-  ...(r.email !== null && { email: r.email }),
+  forge: r.forge,
+  path: r.path,
+  level: num(r.level),
+  source: r.source,
+  syncedAt: iso(r.synced_at),
 })
 
+/** Link token times are text: they are stored exactly as given. */
 export interface LinkTokenRow {
   token_hash: string
   user_id: string
@@ -359,34 +363,3 @@ export const toAiUsage = (r: AiUsageRow): AiUsageRecord => ({
   ...(r.error !== null && { error: r.error }),
   ...(r.transcript_ref !== null && { transcriptRef: r.transcript_ref }),
 })
-
-export interface ExternalAccountRow {
-  id: string
-  user_id: string
-  provider: string
-  external_id: string
-  username: string | null
-  verification: ExternalAccount['verification']
-  linked_by: string
-  linked_at: PgTimestamp
-  verified_at: PgTimestamp | null
-  challenge: ExternalAccount['challenge'] | null
-  principal: ExternalAccount['principal'] | null
-}
-
-export const toExternalAccount = (r: ExternalAccountRow): ExternalAccount => {
-  const verifiedAt = isoOr(r.verified_at)
-  return {
-    id: r.id,
-    userId: r.user_id,
-    provider: r.provider,
-    externalId: r.external_id,
-    ...(r.username !== null && { username: r.username }),
-    verification: r.verification,
-    linkedBy: r.linked_by,
-    linkedAt: iso(r.linked_at),
-    ...(verifiedAt !== undefined && { verifiedAt }),
-    ...(r.challenge !== null && r.challenge !== undefined && { challenge: r.challenge }),
-    ...(r.principal !== null && r.principal !== undefined && { principal: r.principal }),
-  }
-}

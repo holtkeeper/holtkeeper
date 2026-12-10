@@ -677,3 +677,27 @@ describe('listFiles', () => {
     expect(error).toBeInstanceOf(GitLabApiError)
   })
 })
+
+describe('repository members', () => {
+  test('lists active members across pages with their access level', async () => {
+    const { server, forge } = setup({ perPage: 2 })
+    server.members.set('shapes/circle', [
+      { id: 1, username: 'ann', name: 'Ann', state: 'active', access_level: 30 },
+      { id: 2, username: 'bob', name: 'Bob', state: 'blocked', access_level: 40 },
+      { id: 3, username: 'cid', name: '', state: 'active', access_level: 10 },
+    ])
+    expect(await forge.listRepositoryMembers?.('shapes/circle')).toEqual([
+      { id: '1', username: 'ann', name: 'Ann', level: 30, state: 'active' },
+      { id: '3', username: 'cid', name: 'cid', level: 10, state: 'active' },
+    ])
+    expect(server.calls[0]?.url).toContain('/projects/shapes%2Fcircle/members/all')
+    expect(server.calls).toHaveLength(2)
+  })
+
+  test('a missing repository answers 404', async () => {
+    const { forge } = setup()
+    const error = await errorOf(forge.listRepositoryMembers!('shapes/gone'))
+    expect(error).toBeInstanceOf(GitLabApiError)
+    expect((error as GitLabApiError).status).toBe(404)
+  })
+})

@@ -11,9 +11,9 @@ import type { KvStore, UserStore } from '@holtkeeper/store'
 import { z } from 'zod'
 
 /**
- * What a token may do, whatever its owner may: read the API catalog, audits, release state and
- * rules and learnings (and propose learnings over MCP), nothing else. Cross-team catalog reach follows
- * the `access.crossTeam` policy at request time, like the owner's.
+ * What a token may do, whatever its owner may: read repositories, analyses and the API catalog,
+ * audits, release state and knowledge, nothing else. Cross-team catalog reach follows the
+ * `access.crossTeam` policy at request time, like the owner's.
  */
 const tokenActions: readonly Action[] = [
   'analyses:read',
@@ -142,18 +142,24 @@ const listed = (token: StoredToken) => ownedTokenSchema.parse(token)
 /** Options of `mcpTokens`. */
 export interface McpTokensOptions {
   kv: KvStore
-  /** Users of the `users` auth provider; their tokens follow the current grants and status. */
+  /** Users of the `users` auth provider, for the session version that revokes their tokens. */
   users?: Pick<UserStore, 'getUser'>
+  /**
+   * The owner's current principal (`AuthProvider.principalFor`): tokens of `users` accounts follow
+   * it, including access derived from forge roles; `undefined` revokes the token.
+   */
+  principalFor?: (id: string) => Promise<Principal | undefined>
   now: () => Date
 }
 
 /**
  * Personal access tokens for the MCP endpoint and the API catalog routes. Only a SHA-256 of each
- * secret is stored. A token acts as its owner with read-only grants, plus `releases:run` with the
- * `release` scope: for `users` accounts the owner's current grants, and disabling the user or
- * signing them out everywhere revokes it; for other providers the grants at issue time.
+ * secret is stored. A token acts as its owner with read-only grants: for `users` accounts the
+ * owner's current principal (manual grants and access derived from forge roles), and disabling
+ * the user, signing them out everywhere or losing all access revokes it; for other providers the
+ * grants at issue time.
  */
-export function mcpTokens({ kv, users, now }: McpTokensOptions) {
+export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
   const listOf = async (principalId: string) => {
     const parsed = z.array(ownedTokenSchema).safeParse(await kv.get(ownerKey(principalId)))
     return parsed.success ? parsed.data : []
@@ -301,10 +307,12 @@ export function mcpTokens({ kv, users, now }: McpTokensOptions) {
         if (!user || user.disabled) return undefined
         if (stored.sessionVersion !== undefined && user.sessionVersion !== stored.sessionVersion)
           return undefined
+        const current = principalFor ? await principalFor(user.id) : undefined
+        if (principalFor && !current) return undefined
         principal = {
           ...principal,
           name: user.name,
-          grants: tokenGrants(user.grants),
+          grants: tokenGrants(current?.grants ?? user.grants),
         }
       }
       if (!stored.lastUsedAt || at.getTime() - Date.parse(stored.lastUsedAt) >= touchEveryMs) {

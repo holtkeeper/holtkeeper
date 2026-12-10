@@ -111,35 +111,41 @@ export interface User {
   lastSeenAt?: Timestamp
 }
 
-export interface Passkey {
-  /** WebAuthn credential id, base64url. */
-  id: string
-  userId: string
-  /** COSE public key, base64url. */
-  publicKey: string
-  counter: number
-  transports?: string[]
-  label?: string
-  createdAt: Timestamp
-  lastUsedAt?: Timestamp
-}
-
-/** Links an external identity (OIDC issuer + subject) to a user. */
+/**
+ * The sign-in identity of a user at an OAuth provider: `(provider, subject)` is unique, and a user
+ * has at most one identity per provider.
+ */
 export interface Identity {
+  /** Provider key, e.g. `gitlab`. */
   provider: string
+  /** The provider's stable numeric user id, as a string. */
   subject: string
   userId: string
   email?: string
+  username?: string
+  avatarUrl?: string
+  updatedAt?: Timestamp
 }
 
-/** A one-time link for enrolling a first passkey or recovering access. Only the hash is stored. */
+/** A single-use login link for an agent account. Only the hash is stored. */
 export interface LinkToken {
   tokenHash: string
   userId: string
-  purpose: 'enroll' | 'recover' | 'login'
+  purpose: 'login'
   expiresAt: Timestamp
   usedAt?: Timestamp
   createdBy?: string
+}
+
+/** GitLab-style numeric access level of one person on one repository. */
+export interface RepoAccess {
+  userId: string
+  forge: string
+  path: string
+  level: number
+  /** What wrote the row last: the person's own sign-in or the periodic sweep. */
+  source: 'sign-in' | 'sweep'
+  syncedAt: Timestamp
 }
 
 export interface UserStore {
@@ -147,21 +153,30 @@ export interface UserStore {
   getUser(id: string): Promise<User | undefined>
   findUserByEmail(email: string): Promise<User | undefined>
   putUser(user: User): Promise<void>
+  /** Removes the user with its identities, link tokens and repository access. */
   removeUser(id: string): Promise<void>
   /** Sets `lastSeenAt` to `at` when it is later than the stored value; unknown ids are ignored. */
   touchUser(id: string, at: Timestamp): Promise<void>
 
-  listPasskeys(userId: string): Promise<Passkey[]>
-  getPasskey(id: string): Promise<Passkey | undefined>
-  putPasskey(passkey: Passkey): Promise<void>
-  removePasskey(id: string): Promise<void>
-
   findIdentity(provider: string, subject: string): Promise<Identity | undefined>
+  /** Matches `username` case-insensitively. */
+  findIdentityByUsername(provider: string, username: string): Promise<Identity | undefined>
   listIdentities(userId: string): Promise<Identity[]>
+  listIdentitiesByProvider(provider: string): Promise<Identity[]>
+  /** Creates or replaces by `(provider, subject)`. */
   putIdentity(identity: Identity): Promise<void>
+  removeIdentity(provider: string, subject: string): Promise<void>
 
   putLinkToken(token: LinkToken): Promise<void>
   getLinkToken(tokenHash: string): Promise<LinkToken | undefined>
+
+  /** The user's rows, ordered by forge and path. */
+  listRepoAccess(userId: string): Promise<RepoAccess[]>
+  /** Replaces every row of the user at once with `rows` (their `userId` is ignored). */
+  replaceRepoAccess(userId: string, rows: readonly RepoAccess[]): Promise<void>
+  /** Every user's row on one repository. */
+  listRepoAccessByRepo(forge: string, path: string): Promise<RepoAccess[]>
+  removeRepoAccessForRepo(forge: string, path: string): Promise<void>
 }
 
 /**
@@ -1367,63 +1382,6 @@ export interface AuditStore {
   verifyChain(range?: AuditChainRange): Promise<AuditVerification>
 }
 
-/**
- * How sure Holtkeeper is that an external account belongs to its user: an admin said so, the
- * user signed in through that provider, the user proved control by posting a challenge code, or
- * nobody checked yet.
- */
-export type ExternalVerification = 'admin' | 'oidc' | 'challenge' | 'unverified'
-
-/** A pending verification code; only its hash is stored. */
-export interface ExternalAccountChallenge {
-  hash: string
-  expiresAt: Timestamp
-  /** Wrong codes posted so far. */
-  attempts: number
-}
-
-/**
- * A forge, chat or other external account linked to a Holtkeeper principal. `(provider,
- * externalId)` is unique.
- */
-export interface ExternalAccount {
-  id: string
-  /** Holtkeeper principal id: a user id with the `users` provider, else the provider's principal id. */
-  userId: string
-  /** `gitlab:<forgeId>`, `github:<forgeId>` or free form. */
-  provider: string
-  /** The provider's stable user id (numeric for GitLab and GitHub). */
-  externalId: string
-  username?: string
-  verification: ExternalVerification
-  /** Principal id that created the link. */
-  linkedBy: string
-  linkedAt: Timestamp
-  verifiedAt?: Timestamp
-  challenge?: ExternalAccountChallenge
-  /**
-   * The principal as last seen, for auth providers without stored users (header, password,
-   * none); refreshed whenever that principal manages its links.
-   */
-  principal?: { name: string; provider: string; grants: Grant[] }
-}
-
-/** External accounts linked to principals. */
-export interface ExternalAccountStore {
-  get(id: string): Promise<ExternalAccount | undefined>
-  find(provider: string, externalId: string): Promise<ExternalAccount | undefined>
-  /** Oldest link first. */
-  listByUser(userId: string): Promise<ExternalAccount[]>
-  /** Oldest link first. */
-  list(provider?: string): Promise<ExternalAccount[]>
-  /**
-   * Creates or replaces by id. Rejects with `ExternalAccountConflictError` when another id
-   * already links the same `(provider, externalId)`.
-   */
-  put(account: ExternalAccount): Promise<void>
-  remove(id: string): Promise<void>
-}
-
 /** Package ecosystem of a third-party library, in OSV spelling. */
 export type LibraryEcosystem = 'npm' | 'Go'
 
@@ -2080,8 +2038,6 @@ export interface Store {
   kv?: KvStore
   /** Tamper-evident audit log of who did what; Settings › Audit log reads it. */
   audit: AuditStore
-  /** External accounts linked to principals; servers without it cannot link accounts. */
-  externalAccounts?: ExternalAccountStore
   /** Third-party library docs; servers without it index no libraries. */
   libraries?: LibraryStore
   /** Slack messages that link merge requests; servers without it show no review status in Slack. */

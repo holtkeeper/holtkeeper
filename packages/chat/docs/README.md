@@ -54,11 +54,11 @@ Arguments become options before `options` validates them: `key=value` by name, `
 `createChatRouter({ commands, authorize, prefix = 'holtkeeper', onError })` → `ChatRouter`:
 
 - `parse(text, bare?)` — the `/holtkeeper <name> [args]` of a message, from its first line that has one (`parseCommandLine`); `bare` also takes a message that starts with the name (a direct message, a button). `parseCommandLine(text, { mention })` also takes a line starting with `@<mention> <name> [args]`, the handle matched without case.
-- `handle(message, surface, line?)` — runs the command and answers on the surface. Outcomes: `ignored` (no command, no answer), `done`, `unknown` (answered with the help), `invalid` (the validation errors and the usage), `denied` (what to do about it: link the account, verify it, or that the action is not allowed), `failed` (a `ChatUserError` is shown as it is, any other error as a generic message, passed to `onError`). It never rejects because of a command.
+- `handle(message, surface, line?)` — runs the command and answers on the surface. Outcomes: `ignored` (no command, no answer), `done`, `unknown` (answered with the help), `invalid` (the validation errors and the usage), `denied` (why: the forge account is not a Holtkeeper user yet, the account is disabled or has no access left, or the action is not allowed), `failed` (a `ChatUserError` is shown as it is, any other error as a generic message, passed to `onError`). It never rejects because of a command.
 
 A `help` command listing the commands that are not `hidden` is added unless one is given.
 
-`authorize(actor, action, repo?)` answers `{ allowed: true, principal }` or `{ allowed: false, reason }` with the reasons of `@holtkeeper/identities` (`not-linked`, `unverified`, `no-principal`, `forbidden`).
+`authorize(actor, action, repo?)` answers `{ allowed: true, principal }` or `{ allowed: false, reason }`; the server answers `not-linked` (no Holtkeeper user signed in with this forge account), `no-principal` (disabled or no access left) or `forbidden`. The server resolves the actor through the user whose GitLab identity has the actor's numeric id, only on forges that serve the sign-in GitLab.
 
 ## Messages and surfaces
 

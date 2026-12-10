@@ -1,38 +1,23 @@
 ---
 title: Profile and access
-description: Your own account — profile and avatar, the teams list pages default to, passkeys, linked forge accounts, what your grants allow, and preferences.
+description: Your own account — profile and avatar, the teams list pages default to, the repositories your GitLab roles give you, and preferences.
 panel: Account
 route: /account/profile
 sidebar:
   order: 1
 ---
 
-import {
-  Button,
-  Facts,
-  Field,
-  Fields,
-  Row,
-  Rows,
-  Screen,
-  Scroll,
-  Segmented,
-  Split,
-  Stack,
-  Tag,
-  Toolbar,
-  Ui,
-} from '@ui'
+import { Button, Facts, Row, Rows, Screen, Scroll, Split, Stack, Tag, Toolbar, Ui } from '@ui'
 
-Your own account — profile and avatar, the teams list pages default to, passkeys, linked forge accounts, what your grants allow, and preferences. Open it from your avatar at the bottom of the rail; every signed-in person has one.
+Your own account — profile and avatar, the teams list pages default to, the repositories your GitLab roles give you, and preferences. Open it from your avatar at the bottom of the rail; every signed-in person has one.
 
 <Screen
   title="Account › Profile"
   caption="The header names you and your role; the sections on the left each carry a short count."
 >
   <Toolbar title="Mira K.">
-    <Tag slot="start">Maintainer</Tag>
-    <Tag slot="start">2 passkeys</Tag>
+    <Tag slot="start">Member</Tag>
+    <Tag slot="start">GitLab @mira.k</Tag>
     <Button ghost>Docs</Button>
     <Button>Sign out</Button>
   </Toolbar>
@@ -40,9 +25,7 @@ Your own account — profile and avatar, the teams list pages default to, passke
     <Rows>
       <Row title="Profile" selected />
       <Row title="My teams" sub="2 teams" />
-      <Row title="Sign-in" sub="2 passkeys" />
-      <Row title="Linked accounts" sub="1 to verify" />
-      <Row title="My access" sub="Maintainer" />
+      <Row title="My access" sub="Member" />
       <Row title="Connect agents" sub="3 tokens" />
       <Row title="Preferences" />
     </Rows>
@@ -51,20 +34,22 @@ Your own account — profile and avatar, the teams list pages default to, passke
         items={[
           ['Name', 'Mira K.'],
           ['Email', 'mira@acme.example'],
+          ['GitLab', '@mira.k'],
           ['Member since', 'March 2026'],
           ['User id', 'u_4f2a9c'],
         ]}
       />
+      <Button>Change name</Button>
       <Button>New avatar</Button>
     </Stack>
   </Split>
 </Screen>
 
-The header shows your avatar, email, role, how you sign in and since when you are a member, then <Ui>Docs</Ui> and <Ui>Sign out</Ui>. Admins also get a pointer to Settings.
+The header shows your avatar, email, role, your GitLab account and since when you are a member, then <Ui>Docs</Ui> and <Ui>Sign out</Ui>. Admins also get a pointer to Settings.
 
 ## Profile
 
-With Holtkeeper's own accounts (passkey sign-in), Profile shows your stored name, email, member-since date and user id. <Ui>New avatar</Ui> rolls a new generated avatar. With another sign-in provider, it shows what that provider reports and the avatar cannot be changed.
+Profile shows your name, the email GitLab shares (read-only, updated at each sign-in), your GitLab account, member-since date and user id. <Ui>Change name</Ui> sets the name Holtkeeper shows; <Ui>New avatar</Ui> rolls a new generated avatar.
 
 ## Choose your teams
 
@@ -92,77 +77,27 @@ Picked by you. My teams: 17 of 27 repositories; other teams fold under each list
 2. Check how many repositories _My teams_ now covers, above the table. A repository owned by several teams counts once.
 3. To go back to your memberships, click <Ui>Use my memberships</Ui>.
 
-Until you change them, your home teams are the teams you are a member of plus the teams your grants name. Being in a team is set on [Repos › Teams](/guide/repos/teams/); ticking a team here gives no access.
-
-## Sign-in
-
-Shown when Holtkeeper keeps its own accounts. Each passkey signs you in on its own.
-
-- <Ui>Add a passkey</Ui> asks your browser which device or password manager keeps it. An optional
-  name helps you tell them apart.
-- Rename or remove a passkey from its row. The last one cannot be removed: add another first.
-- Single sign-on identities you used are listed too.
-
-:::tip
-Keep a second passkey on another device. If you lose every passkey, an admin can send you a recovery link.
-:::
-
-## Linked accounts
-
-Link your accounts on forges and chat so bots and merge request commands act as you. A link counts only once it is verified.
-
-<Screen title="Account › Linked accounts">
-  <Scroll>
-
-| Provider        | Account id | Username | Status                            |                         |
-| --------------- | ---------- | -------- | --------------------------------- | ----------------------- |
-| GitLab · `work` | `4817`     | `mira.k` | <Tag tone="ok">Verified</Tag>     |                         |
-| GitLab · `oss`  | `90210`    |          | <Tag tone="warn">Unverified</Tag> | <Button>Verify</Button> |
-
-  </Scroll>
-  <Stack>
-
-**Code** `K7QD-2M9X` · post `/holtkeeper verify K7QD-2M9X` as a comment on a merge request or issue from that account within 30 minutes.
-
-  </Stack>
-</Screen>
-
-### Link and verify a GitLab account
-
-1. Add a link: pick the provider and enter your **numeric GitLab user id**, the stable id the provider assigns to your account. Usernames can change, so they are not used.
-2. The link starts _unverified_. Click <Ui>Verify</Ui> to get a one-time code; it is shown once.
-3. From that GitLab account, post the command shown, such as `/holtkeeper verify K7QD-2M9X`, as a comment on any merge request or issue Holtkeeper watches.
-4. Holtkeeper checks the comment's author and marks the link verified. <Ui>New code</Ui> issues a fresh code if this one expired.
-
-:::caution
-An unverified link never lets a bot act as you, and anyone else may claim the same id until you verify it. Codes last 30 minutes and five wrong tries drop them. Once verified, nobody can take the id over by linking it themselves; an admin must unlink it first.
-:::
+Until you change them, your home teams are the teams you are a member of. Being in a team is set on [Repos › Teams](/guide/repos/teams/); ticking a team here gives no access.
 
 ## My access
 
-**My access** shows your role in words (_Developer_, _Maintainer_, or _Custom_ when your grants match no preset), a summary of your grants, and each grant with where it applies and what it allows, including those your team membership gives. With Holtkeeper's own accounts, **Given by** names who invited you and when.
+**My access** shows your role and, when you signed in with GitLab, every tracked repository your GitLab roles give you: the GitLab role, what it allows here (Manage or Read) and when it was read. Super admins and admins reach everything whatever their GitLab roles; agent accounts see their grants instead.
 
 <Screen title="Account › My access">
-  <Stack>
-    <Facts
-      items={[
-        ['Role', 'Maintainer'],
-        ['Given by', 'Jon D. · 8 months ago'],
-      ]}
-    />
-  </Stack>
+  <Toolbar title="Repositories">
+    <Button>Refresh from GitLab</Button>
+  </Toolbar>
   <Scroll>
 
-| Where          | Allows                                        |
-| -------------- | --------------------------------------------- |
-| Team `widgets` | Everything (maintainer)                       |
-| `acme/kit/**`  | Read repositories and analyses; read releases |
-| Everything     | Read knowledge                                |
+| Repository       | GitLab role | Holtkeeper | Synced         |
+| ---------------- | ----------- | ---------- | -------------- |
+| `acme/round/web` | Developer   | Manage     | Sync · 2 h ago |
+| `acme/kit/icons` | Reporter    | Read       | Sync · 2 h ago |
 
   </Scroll>
 </Screen>
 
-When a page refuses you, it names the permission you are missing and offers <Ui>Copy request</Ui>, a message you can send to an admin. Grants are changed on [Settings › People](/guide/settings/people/).
+Access changes in GitLab show up at your next sign-in and at the sync every 6 hours. <Ui>Refresh from GitLab</Ui> signs you in again to read them now. When a page refuses you, it names the permission you are missing and offers <Ui>Copy request</Ui>, a message you can send to a maintainer of the repository.
 
 ## Preferences
 
@@ -171,6 +106,6 @@ When a page refuses you, it names the permission you are missing and offers <Ui>
 ## Related
 
 - [Connect agents](/guide/account/connect-agents/) — MCP tokens for your coding agents.
-- [People](/guide/settings/people/) — invitations, roles and grants (admins).
-- [Permissions](/start/concepts/permissions/) — roles, grants and scopes.
+- [People](/guide/settings/people/) — roles, agent accounts and access (admins).
+- [Permissions](/start/concepts/permissions/) — roles and repository access.
 - [Permission reference](/reference/permissions/) — every action a grant can allow.

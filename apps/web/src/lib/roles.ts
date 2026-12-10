@@ -1,4 +1,4 @@
-import type { Action, Grant, Scope } from '@holtkeeper/api'
+import type { Action, Grant, Scope, UserRole } from '@holtkeeper/api'
 
 import { normalizeScope } from './scope.ts'
 
@@ -100,90 +100,77 @@ export function roleOf(grants: readonly Grant[]): RoleMatch {
   return { role: preset, scope: mergeScopes(grants.map((grant) => grant.scope)) }
 }
 
-const scopeKey = (scope: Scope) => {
-  const normal = normalizeScope(scope)
-  return JSON.stringify([
-    normal.all === true,
-    (normal.teams ?? []).toSorted(),
-    (normal.repos ?? []).toSorted(),
-  ])
-}
-
-/**
- * Whether two sets of grants give the same access as People reads it: the same preset on the same
- * scope, however the grants are split or their actions ordered; grants matching no preset only
- * when they are identical.
- */
-export function sameAccess(a: readonly Grant[], b: readonly Grant[]): boolean {
-  const left = roleOf(a)
-  const right = roleOf(b)
-  if (left.role !== right.role) return false
-  if ('scope' in left && 'scope' in right) return scopeKey(left.scope) === scopeKey(right.scope)
-  return JSON.stringify(a) === JSON.stringify(b)
-}
-
 /** The grants of a preset on `scope`; Admin ignores the scope and covers every repository. */
 export function grantsForRole(role: RolePresetId, scope: Scope): Grant[] {
   if (role === 'admin') return [{ scope: { all: true }, actions: ['*'] }]
   return [{ scope: normalizeScope(scope), actions: [...rolePresets[role].actions] }]
 }
 
-/** One row of the "What they can do" table. */
-interface RoleAbility {
-  area: string
-  label: string
-  /** Any of these allows the ability. */
-  actions: readonly Action[]
+/** Words for every `UserRole` of People. */
+export const userRoleLabels: Readonly<Record<UserRole, string>> = {
+  'super-admin': 'Super admin',
+  admin: 'Admin',
+  member: 'Member',
+  agent: 'Agent',
 }
 
-/** The abilities People compares roles by, grouped by area in display order. */
-const roleAbilities: readonly RoleAbility[] = [
-  {
-    area: 'Repositories',
-    label: 'See repositories, health and analysis records',
-    actions: ['repos:read'],
-  },
-  {
-    area: 'Repositories',
-    label: 'Run analyzers and audits',
-    actions: ['analyses:run', 'audits:run'],
-  },
-  { area: 'Releases', label: 'See release plans and timelines', actions: ['releases:read'] },
-  { area: 'Releases', label: 'Run release steps', actions: ['releases:run'] },
-  { area: 'Knowledge', label: 'Read knowledge', actions: ['knowledge:read'] },
-  { area: 'Knowledge', label: 'Write rules, approve learnings', actions: ['knowledge:write'] },
-  { area: 'Settings', label: 'Read settings and the effective config', actions: ['settings:read'] },
-  { area: 'Settings', label: 'Change settings in scope', actions: ['settings:write'] },
-  { area: 'AI', label: 'See AI spend', actions: ['ai:read', 'ai:admin'] },
-  { area: 'AI', label: 'Change the AI budget and provider', actions: ['ai:admin'] },
-  { area: 'People', label: 'Invite and edit people', actions: ['users:invite', 'users:write'] },
-  {
-    area: 'Credentials',
-    label: 'Add, rotate or delete credentials',
-    actions: ['credentials:write'],
-  },
-  { area: 'Audit log', label: 'Read the whole audit log', actions: ['audit:read'] },
+/** The tag tone of every `UserRole`. */
+export const userRoleTone = {
+  'super-admin': 'accent',
+  admin: 'info',
+  member: 'default',
+  agent: 'default',
+} as const satisfies Record<UserRole, string>
+
+/** What each `UserRole` means, for Settings › People & access. */
+export const userRoleDescriptions: Readonly<Record<UserRole, string>> = {
+  'super-admin':
+    'Listed in the server config by GitLab username. Everything everywhere, and the only ones who make admins.',
+  admin: 'Everything on every repository: people, credentials, AI budget and integrations.',
+  member: 'Signed in with GitLab. Reads and manages the repositories their GitLab roles allow.',
+  agent: 'An account without GitLab for AI agents and scripts, signing in with login links.',
+}
+
+/** `Manage` or `Read`: what a repository role from GitLab allows in Holtkeeper. */
+export const repoRoleLabel = (role: 'manage' | 'read'): string =>
+  role === 'manage' ? 'Manage' : 'Read'
+
+const forgeLevelNames: Readonly<Record<number, string>> = {
+  10: 'Guest',
+  15: 'Planner',
+  20: 'Reporter',
+  30: 'Developer',
+  40: 'Maintainer',
+  50: 'Owner',
+}
+
+/** The GitLab role of an access level, e.g. `Developer` for 30; the number for unknown levels. */
+export const forgeLevelLabel = (level: number): string => forgeLevelNames[level] ?? `Level ${level}`
+
+/** The presets agent accounts get. */
+export const agentPresets: readonly { id: 'viewer' | 'admin'; label: string; summary: string }[] = [
+  { id: 'viewer', label: 'Viewer', summary: 'Reads every repository, changes nothing' },
+  { id: 'admin', label: 'Admin', summary: 'Everything; only super admins give it' },
 ]
 
-const allows = (grants: readonly Grant[], ability: RoleAbility) =>
-  grants.some(
-    (grant) =>
-      grant.actions.includes('*') ||
-      ability.actions.some((action) => grant.actions.includes(action)),
-  )
+/** The preset an agent's grants match: `admin` for `*` on every repository, else `viewer`. */
+export const agentPresetOf = (grants: readonly Grant[]): 'viewer' | 'admin' =>
+  grants.some((grant) => grant.scope.all && grant.actions.includes('*')) ? 'admin' : 'viewer'
 
-/** Whether an ability is allowed now, gained or lost by a change, or allowed by neither. */
-export type AbilityState = 'allowed' | 'gains' | 'loses' | 'no'
-
-/** Each ability with how `next` grants change it from `current` ones. */
-export function abilityChanges(
-  current: readonly Grant[],
-  next: readonly Grant[],
-): { ability: RoleAbility; state: AbilityState }[] {
-  return roleAbilities.map((ability) => {
-    const before = allows(current, ability)
-    const after = allows(next, ability)
-    const state: AbilityState = after ? (before ? 'allowed' : 'gains') : before ? 'loses' : 'no'
-    return { ability, state }
-  })
+/**
+ * The People role of the signed-in caller with the `users` provider: super admin from config,
+ * admin, member (signed in with GitLab) or agent; `undefined` with other providers.
+ */
+export function callerRoleOf(session: {
+  auth: { provider: string }
+  principal: { grants: readonly Grant[] }
+  superAdmin?: boolean
+  signIn?: unknown
+}): UserRole | undefined {
+  if (session.auth.provider !== 'users') return undefined
+  if (session.superAdmin) return 'super-admin'
+  if (session.signIn === undefined) return 'agent'
+  return session.principal.grants.some((grant) => grant.scope.all && grant.actions.includes('*'))
+    ? 'admin'
+    : 'member'
 }

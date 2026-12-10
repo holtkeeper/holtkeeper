@@ -2,18 +2,15 @@ import { beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
 import type { Principal } from '@holtkeeper/access'
 import type {
-  AccountChallenge,
   HistoryList,
   HistoryScope,
   AuditVerifyResponse,
   CredentialView,
-  ExternalAccountList,
-  ExternalAccountView,
   MeResponse,
 } from '@holtkeeper/api'
 import type { AuthProvider } from '@holtkeeper/auth'
-import { headerAuth } from '@holtkeeper/auth-header'
 import { noAuth } from '@holtkeeper/auth-none'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { builtinSettings, defineSetting } from '@holtkeeper/settings'
@@ -23,8 +20,7 @@ import { aesVault } from '@holtkeeper/vault'
 import { z } from 'zod'
 
 import { createApp } from '../src/app.ts'
-import { REDACTED, appendAudit, deriveAction, diffChanges } from '../src/audit.ts'
-import { identitiesFor } from '../src/routes/accounts.ts'
+import { REDACTED, appendAudit, authRoute, deriveAction, diffChanges } from '../src/audit.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
@@ -140,23 +136,30 @@ describe('audit helpers', () => {
     ).toBe('knowledge.accept')
     expect(derive('POST', '/api/analyses', '/api/analyses').action).toBe('analysis.create')
     expect(
-      derive(
-        'DELETE',
-        '/auth/users/admin/users/:id/passkeys/:passkeyId',
-        '/auth/users/admin/users/u1/passkeys/p1',
-        { id: 'u1', passkeyId: 'p1' },
-      ),
-    ).toEqual({ action: 'passkey.delete', target: { type: 'passkey', id: 'p1' } })
+      derive('PATCH', '/api/auth/admin/users/:id', '/api/auth/admin/users/u1', { id: 'u1' }),
+    ).toEqual({ action: 'user.update', target: { type: 'user', id: 'u1' } })
+    expect(derive('POST', '/api/auth/admin/users', '/api/auth/admin/users').action).toBe(
+      'user.create',
+    )
     expect(
       derive(
         'POST',
-        '/auth/users/admin/users/:id/accounts',
-        '/auth/users/admin/users/u1/accounts',
-        {
-          id: 'u1',
-        },
+        '/api/auth/admin/users/:id/login-link',
+        '/api/auth/admin/users/u1/login-link',
+        { id: 'u1' },
       ),
-    ).toEqual({ action: 'account.create', target: { type: 'user', id: 'u1' } })
+    ).toEqual({ action: 'user.login-link', target: { type: 'user', id: 'u1' } })
+  })
+
+  test('authRoute templates provider paths and redacts link tokens', () => {
+    expect(authRoute('/api/auth/admin/users/u1')).toEqual({
+      route: '/api/auth/admin/users/:id',
+      params: { id: 'u1' },
+    })
+    expect(authRoute('/api/auth/link/secret-token/login')).toEqual({
+      route: '/api/auth/link/:token/login',
+      params: { token: '[redacted]' },
+    })
   })
 
   test('appendAudit records webhook and job events and tolerates a failing log', async () => {
@@ -231,7 +234,7 @@ describe('audit middleware', () => {
 
   test('denied and failed requests are audited with their outcome', async () => {
     const app = setup(games)
-    expect((await send(app, 'POST', '/api/accounts', {})).status).toBe(401)
+    expect((await send(app, 'POST', '/api/access/sync', {})).status).toBe(401)
     expect(
       (
         await send(
@@ -248,7 +251,7 @@ describe('audit middleware', () => {
     )
     const [missing, forbidden, anonymous] = await events()
     expect(anonymous).toMatchObject({
-      actor: { id: 'anonymous', provider: 'header' },
+      actor: { id: 'anonymous', provider: 'test' },
       outcome: 'denied',
       status: 401,
     })
@@ -309,14 +312,13 @@ describe('audit middleware', () => {
       },
     }
     const app = setup(users)
-    await send(app, 'PATCH', '/auth/users/admin/users/u1', { name: 'Anna' })
-    await send(app, 'POST', '/auth/users/passkey/login/verify', {})
+    await send(app, 'PATCH', '/api/auth/admin/users/u1', { name: 'Anna' })
     const [event, ...rest] = await events()
     expect(rest).toEqual([])
     expect(event).toMatchObject({
       action: 'user.update',
       target: { type: 'user', id: 'u1' },
-      request: { route: '/auth/users/admin/users/:id', params: { id: 'u1' } },
+      request: { route: '/api/auth/admin/users/:id', params: { id: 'u1' } },
       changes: [
         { field: 'disabled', before: false, after: true },
         { field: 'name', before: 'Ann', after: 'Anna' },
@@ -535,68 +537,5 @@ describe('avatars', () => {
       action: 'user.avatar',
       changes: [{ field: 'avatarSeed', before: 'lucky 7' }],
     })
-  })
-})
-
-describe('external accounts', () => {
-  test('link, challenge, verify through the service and resolve the actor', async () => {
-    const app = setup()
-    const created = await send(app, 'POST', '/api/accounts', {
-      provider: 'gitlab:work',
-      externalId: '42',
-      username: 'root',
-    })
-    expect(created.status).toBe(201)
-    const account = (await created.json()) as ExternalAccountView
-    expect(account.verification).toBe('unverified')
-    expect(
-      (await send(app, 'POST', '/api/accounts', { provider: 'gitlab:work', externalId: 'x' }))
-        .status,
-    ).toBe(400)
-
-    const challenge = (await (
-      await send(app, 'POST', `/api/accounts/${account.id}/challenge`)
-    ).json()) as AccountChallenge
-    expect(challenge.command).toBe(`/holtkeeper verify ${challenge.code}`)
-    const listed = (await (await app.request('/api/accounts')).json()) as ExternalAccountList
-    expect(listed.accounts[0]?.challengeExpiresAt).toBe(challenge.expiresAt)
-    expect(JSON.stringify(listed)).not.toContain('hash')
-
-    const identities = identitiesFor({ store, now: () => now })
-    expect(
-      await identities?.resolveExternalActor({ provider: 'gitlab:work', externalId: '42' }),
-    ).toBeUndefined()
-    const done = await identities?.completeChallenge({
-      provider: 'gitlab:work',
-      externalId: '42',
-      code: challenge.code,
-    })
-    expect(done?.ok).toBe(true)
-    expect(
-      await identities?.authorizeExternal({
-        provider: 'gitlab:work',
-        externalId: '42',
-        action: 'analyses:run',
-        repo: { forge: 'work', path: 'games/a', teams: ['games'] },
-      }),
-    ).toMatchObject({ allowed: true, principal: { id: 'root', provider: 'none' } })
-
-    expect((await send(app, 'POST', `/api/accounts/${account.id}/challenge`)).status).toBe(409)
-    expect((await send(app, 'DELETE', '/api/accounts/missing')).status).toBe(404)
-    expect((await send(app, 'DELETE', `/api/accounts/${account.id}`)).status).toBe(204)
-    const actions = (await events()).map((e) => e.action)
-    expect(actions).toEqual([
-      'account.unlink',
-      'account.delete',
-      'account.challenge',
-      'account.verify',
-      'account.challenge',
-      'account.create',
-      'account.link',
-    ])
-  })
-
-  test('anonymous callers cannot manage accounts', async () => {
-    expect((await setup(games).request('/api/accounts')).status).toBe(401)
   })
 })

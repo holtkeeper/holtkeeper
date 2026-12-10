@@ -12,15 +12,15 @@ The palette searches everything the signed-in person can open and runs a few act
 
 Data is fetched only while the palette is open, and only what the principal may read:
 
-| Group                 | Source                                                                                                    | Shown when                                 |
-| --------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Repositories          | `GET /api/repos`, with each repository's health and health cells                                          | `repos:read`                               |
-| Libraries and symbols | `GET /api/dependencies/search?q=&limit=10`, and `GET /api/api-surface/search?q=` (two characters or more) | catalog reach (`canCatalog`) and a query   |
-| Pages                 | `visibleNav` without the Settings sections (`paletteNav`), titled `Workspace › Page`                      | always                                     |
-| Settings              | `settingsIndex` from `lib/settings-search.ts`, the same index as the Settings search field                | sections from `visibleSettingsSections`    |
-| Actions               | switch theme, open the documentation, new chat thread (when Chat is visible), sign out (`auth.logoutUrl`) | always                                     |
-| People                | `GET /auth/users/admin/users`, opening the person on Settings › People (`?item=<userId>`)                 | `users:read` and the `users` auth provider |
-| Recent                | pages opened from the palette, kept in `localStorage` per principal                                       | while the viewer can still reach them      |
+| Group                 | Source                                                                                                    | Shown when                                        |
+| --------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Repositories          | `GET /api/repos`, with each repository's health and health cells                                          | `repos:read`                                      |
+| Libraries and symbols | `GET /api/dependencies/search?q=&limit=10`, and `GET /api/api-surface/search?q=` (two characters or more) | catalog reach (`canCatalog`) and a query          |
+| Pages                 | `visibleNav` without the Settings sections (`paletteNav`), titled `Workspace › Page`                      | always                                            |
+| Settings              | `settingsIndex` from `lib/settings-search.ts`, the same index as the Settings search field                | sections from `visibleSettingsSections`           |
+| Actions               | switch theme, open the documentation, new chat thread (when Chat is visible), sign out (`auth.logoutUrl`) | always                                            |
+| People                | `GET /api/auth/admin/users`, opening the person on Settings › People (`?item=<userId>`)                   | global `users:read` and the `users` auth provider |
+| Recent                | pages opened from the palette, kept in `localStorage` per principal                                       | while the viewer can still reach them             |
 
 Remote queries are debounced by 150 ms. A repository result shows its overall tone (Failing, Warnings, Healthy, Not analysed, from `RepoSummary.health`) with the cells that need attention in its subtitle and, while selected, a preview with its owner teams, forge, the health cells it may read and links to the repository page's tabs the principal can see.
 

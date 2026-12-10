@@ -11,8 +11,9 @@
     "@holtkeeper/auth": "workspace:*",
     "@holtkeeper/forge": "workspace:*",
     "@holtkeeper/store": "workspace:*",
-    "@simplewebauthn/server": "^14.0.3",
-    "openid-client": "^6.8.8",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@holtkeeper/auth-gitlab": "workspace:*"
   }
 }

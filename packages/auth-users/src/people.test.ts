@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { User } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 
-import { inviteOf, peopleSummary, rememberInvite, teamsOf, touchLastSeen } from './people.ts'
+import { teamsOf, touchLastSeen } from './people.ts'
 
 const user = (patch: Partial<User> = {}): User => ({
   id: 'u1',
@@ -40,22 +40,6 @@ describe('people views', () => {
     ])
   })
 
-  test('invites need a kv store and a person who never signed in', async () => {
-    const store = memoryStore()
-    const deps = { store: store.users, kv: store.kv, now }
-    await rememberInvite(deps, 'u1', {
-      createdAt: '2026-10-28T12:00:00.000Z',
-      expiresAt: '2026-10-29T12:00:00.000Z',
-    })
-    expect(await inviteOf(deps, user(), false)).toEqual({
-      createdAt: '2026-10-28T12:00:00.000Z',
-      expiresAt: '2026-10-29T12:00:00.000Z',
-      expired: true,
-    })
-    expect(await inviteOf(deps, user(), true)).toBeUndefined()
-    expect(await inviteOf({ store: store.users, now }, user(), false)).toBeUndefined()
-  })
-
   test('a failing lastSeenAt write is swallowed', async () => {
     const store = memoryStore()
     const failing = {
@@ -65,21 +49,5 @@ describe('people views', () => {
       },
     }
     expect(await touchLastSeen({ store: failing, now }, user())).toBeUndefined()
-  })
-
-  test('an admin grant next to other grants still counts as an admin', async () => {
-    const store = memoryStore()
-    const mixed = user({
-      grants: [
-        { scope: { all: true }, actions: ['*'] },
-        { scope: { teams: ['widgets'] }, actions: ['repos:read'] },
-      ],
-    })
-    const summary = await peopleSummary(
-      { store: store.users, now },
-      [mixed, user({ id: 'u2' })],
-      [],
-    )
-    expect(summary.admins).toBe(1)
   })
 })

@@ -7,7 +7,7 @@ import type { CommandLine } from './parse.ts'
 
 /** Who wrote a message, in the terms of the surface: `gitlab:work` user `42`. */
 export interface ChatActor {
-  /** Identity provider id, as `@holtkeeper/identities` names it. */
+  /** Sign-in provider of the account (e.g. `gitlab`), else `forge:<forge id>`. */
   provider: string
   /** The stable id there: e.g. a numeric forge user id. Never a username. */
   externalId: string
@@ -70,8 +70,8 @@ export function liveMessage(surface: ChatSurface, posted: PostedMessage): LiveMe
 }
 
 /**
- * Whether an actor may perform an action. `reason` explains a refusal with the codes of
- * `@holtkeeper/identities` (`not-linked`, `unverified`, `no-principal`, `forbidden`).
+ * Whether an actor may perform an action. `reason` explains a refusal: `not-linked` (no
+ * Holtkeeper user behind the account), `no-principal` (disabled or no access left), `forbidden`.
  */
 export type ChatAuthorization =
   | { allowed: true; principal: Principal }

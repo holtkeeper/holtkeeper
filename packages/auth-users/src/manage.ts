@@ -1,10 +1,19 @@
-import type { Grant } from '@holtkeeper/access'
+import { type Grant, READ_ACTIONS } from '@holtkeeper/access'
 import type { AuditStore, User, UserStore } from '@holtkeeper/store'
 
 import { type IssuedLink, issueLink } from './links.ts'
 
 /** Grants of an administrator: every action on everything. */
 export const adminGrants: Grant[] = [{ scope: { all: true }, actions: ['*'] }]
+
+/** Grants of a viewer agent: every repository read action on everything. */
+export const viewerGrants: Grant[] = [{ scope: { all: true }, actions: [...READ_ACTIONS] }]
+
+/** Grant presets an agent account can hold. */
+export type AgentPreset = 'viewer' | 'admin'
+
+export const presetGrants = (preset: AgentPreset): Grant[] =>
+  structuredClone(preset === 'admin' ? adminGrants : viewerGrants)
 
 export interface ManageOptions {
   store: UserStore
@@ -22,21 +31,22 @@ export async function findUser(store: UserStore, ref: string): Promise<User | un
   return named.length === 1 ? named[0] : undefined
 }
 
+/** Whether the user signs in through a provider (and so is not an agent account). */
+export const hasSignInIdentity = async (store: UserStore, user: User) =>
+  (await store.listIdentities(user.id)).length > 0
+
 /**
- * Creates an enabled user without passkeys, bypassing delegation checks: only for operators with
- * access to the store. Throws when `email` already belongs to someone.
+ * Creates an enabled agent account (no sign-in identity, signs in only through login links),
+ * bypassing permission checks: only for operators with access to the store.
  */
 export async function createUser(
   options: ManageOptions,
-  input: { name: string; email?: string; grants: Grant[] },
+  input: { name: string; grants: Grant[] },
 ): Promise<User> {
   const now = (options.now ?? (() => new Date()))()
-  if (input.email && (await options.store.findUserByEmail(input.email)))
-    throw new Error(`email ${input.email} is already in use`)
   const user: User = {
     id: crypto.randomUUID(),
     name: input.name,
-    ...(input.email ? { email: input.email } : {}),
     grants: input.grants,
     disabled: false,
     sessionVersion: 1,
@@ -48,28 +58,29 @@ export async function createUser(
     at: now.toISOString(),
     actor: { id: options.actor, name: options.actor, provider: 'system' },
     via: 'system',
-    action: 'user.invited',
+    action: 'user.created',
     target: { type: 'user', id: user.id },
     outcome: 'ok',
-    details: { name: user.name, grants: user.grants },
+    details: { name: user.name, grants: user.grants, via: 'agent' },
   })
   return user
 }
 
 /**
- * A single-use link for `user`. `login` opens `/auth/users/link/<token>/login`, which signs the
- * holder in without a passkey, e.g. an AI agent driving the web UI; `enroll` and `recover` open the
- * web UI's passkey registration. `origin` is the public origin of the web UI.
+ * A single-use login link for an agent account: `/api/auth/link/<token>/login` signs the holder
+ * in, e.g. an AI agent driving the web UI. Throws for users with a sign-in identity: a link for a
+ * person would let its holder impersonate them. `origin` is the public origin of the web UI.
  */
 export async function issueUserLink(
   options: ManageOptions,
-  input: { user: User; purpose: 'login' | 'enroll' | 'recover'; origin: string; ttlMs: number },
+  input: { user: User; origin: string; ttlMs: number },
 ): Promise<IssuedLink> {
+  if (await hasSignInIdentity(options.store, input.user))
+    throw new Error(`${input.user.name} signs in with GitLab; login links are for agent accounts`)
   const now = (options.now ?? (() => new Date()))()
   const issued = await issueLink(options.store, {
     origin: input.origin.replace(/\/+$/, ''),
     userId: input.user.id,
-    purpose: input.purpose,
     ttlMs: input.ttlMs,
     now,
     createdBy: options.actor,
@@ -81,7 +92,7 @@ export async function issueUserLink(
     action: 'user.link_issued',
     target: { type: 'user', id: input.user.id },
     outcome: 'ok',
-    details: { purpose: input.purpose, expiresAt: issued.expiresAt },
+    details: { purpose: 'login', expiresAt: issued.expiresAt },
   })
   return issued
 }

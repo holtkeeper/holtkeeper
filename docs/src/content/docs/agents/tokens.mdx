@@ -28,7 +28,7 @@ So a developer of the storefront team gets an agent that sees the storefront's r
 Whatever your grants, a token never gets `settings:write`, `credentials:*`, `users:*` or AI administration, and it cannot create or revoke tokens.
 
 :::note
-With passkey sign-in (`users` accounts) a token follows your **current** grants: when an admin narrows your access, your agents see less at once. Disabling your account or signing out everywhere revokes all your tokens. With other sign-in providers a token keeps the grants you had when you created it.
+A token follows your **current** access: when your GitLab roles change and the next sign-in or sync picks it up, your agents see more or less at once. Disabling your account or signing out everywhere revokes all your tokens.
 :::
 
 ## What a token can propose

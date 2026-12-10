@@ -4,20 +4,16 @@ import {
   type ChatRouter,
   type ChatSurface,
   createChatRouter,
-  defineCommand,
   mergeRequestSurface,
-  textCard,
 } from '@holtkeeper/chat'
 import type { RepoRef } from '@holtkeeper/forge'
-import { parseVerifyCommand } from '@holtkeeper/identities'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
-import { z } from 'zod'
 
 import { releaseCommand } from './chat-release.ts'
 import { type ChatReplies, chatReplies } from './chat-threads.ts'
 import { webSurface } from './chat-web.ts'
 import { type ServerDeps, repoKey, repoTarget } from './context.ts'
-import { identitiesFor } from './routes/accounts.ts'
+import { principalForForgeAccount } from './forge-actors.ts'
 
 /** Hidden marker of every chat note, so events skip them and review replies leave them alone. */
 export const CHAT_MARKER = 'holtkeeper:chat'
@@ -31,7 +27,7 @@ export interface ServerChat {
   /**
    * A router with the built-in commands plus `extra` (e.g. commands that queue analyzers). With
    * `principal` (the panel's signed-in person) actions are checked against its grants; otherwise
-   * the actor's linked account decides.
+   * the Holtkeeper user behind the actor's forge account (matched through the sign-in identity) decides.
    */
   router(extra?: readonly ChatCommand<unknown>[], options?: { principal?: Principal }): ChatRouter
 }
@@ -56,35 +52,6 @@ function createServerChat(deps: ServerDeps): ServerChat {
     return base ? webUrl(base, webPaths.releaseTimeline(repoKey(repo))) : undefined
   }
 
-  const verify = defineCommand({
-    name: 'verify',
-    summary: 'Proves you own this account, with the code from Account → Linked accounts.',
-    usage: '<code>',
-    positional: ['code'],
-    options: z.object({ code: z.string().min(1) }),
-    async run({ options, message, reply }) {
-      const identities = identitiesFor(deps)
-      if (!identities) {
-        await reply(textCard('', 'This server keeps no linked accounts.', 'warning'))
-        return
-      }
-      const code = parseVerifyCommand(`/holtkeeper verify ${options.code}`)
-      const result = code
-        ? await identities.completeChallenge({
-            provider: message.actor.provider,
-            externalId: message.actor.externalId,
-            ...(message.actor.username && { username: message.actor.username }),
-            code,
-          })
-        : { ok: false as const, reason: 'wrong-code' }
-      await reply(
-        result.ok
-          ? textCard('', 'Your account is verified.', 'good')
-          : textCard('', `Verification failed: ${result.reason}.`, 'warning'),
-      )
-    },
-  })
-
   const release = releaseCommand({ deps, pageOf })
 
   const router = (
@@ -92,7 +59,7 @@ function createServerChat(deps: ServerDeps): ServerChat {
     options: { principal?: Principal } = {},
   ) =>
     createChatRouter({
-      commands: [...extra, verify, release],
+      commands: [...extra, release],
       authorize: async (actor, action, repo) => {
         const signedIn = options.principal
         if (signedIn)
@@ -103,22 +70,12 @@ function createServerChat(deps: ServerDeps): ServerChat {
           )
             ? { allowed: true, principal: signedIn }
             : { allowed: false, reason: 'forbidden' }
-        const identities = identitiesFor(deps)
-        if (!identities) return { allowed: false, reason: 'not-linked' }
-        if (repo) {
-          const result = await identities.authorizeExternal({
-            provider: actor.provider,
-            externalId: actor.externalId,
-            action,
-            repo: repoTarget(config, repo),
-          })
-          return result.allowed && result.principal
-            ? { allowed: true, principal: result.principal }
-            : { allowed: false, reason: result.reason }
-        }
-        const principal = await identities.resolveExternalActor(actor)
+        if (!repo || !actor.externalId) return { allowed: false, reason: 'not-linked' }
+        const principal = await principalForForgeAccount(deps, repo.forge, {
+          id: actor.externalId,
+        })
         if (!principal) return { allowed: false, reason: 'not-linked' }
-        return can(principal, action, { kind: 'global' })
+        return can(principal, action, { kind: 'repo', repo: repoTarget(config, repo) })
           ? { allowed: true, principal }
           : { allowed: false, reason: 'forbidden' }
       },

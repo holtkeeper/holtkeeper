@@ -125,11 +125,11 @@ const verbs: Record<string, string> = {
 
 type Segment = { name: string; param: boolean; value: string }
 
-/** Route segments after `/api` or `/auth/<provider>`, params marked. */
+/** Route segments after `/api` (`/api/auth` for the auth provider's routes), params marked. */
 function segmentsOf(route: string, path: string, params: Record<string, string>): Segment[] {
   const routeParts = route.split('/').filter(Boolean)
   const pathParts = path.split('/').filter(Boolean)
-  const skip = routeParts[0] === 'api' ? 1 : 2
+  const skip = routeParts[0] === 'api' && routeParts[1] !== 'auth' ? 1 : 2
   return routeParts.slice(skip).map((part, index) => {
     const param = part.startsWith(':')
     const name = param ? (part.slice(1).split('{')[0] ?? '') : part
@@ -172,9 +172,15 @@ export function deriveAction(
   return { action: `${resource}.${last.name}`, target }
 }
 
-/** Route template and params for provider endpoints, which Hono only sees as `/auth/<name>/*`. */
-function authRoute(path: string): { route: string; params: Record<string, string> } {
+/** Route template and params for provider endpoints, which Hono only sees as `/api/auth/*`. */
+export function authRoute(path: string): { route: string; params: Record<string, string> } {
   const parts = path.split('/')
+  const link = parts.indexOf('link')
+  if (link === 3 && parts[link + 1])
+    return {
+      route: [...parts.slice(0, link + 1), ':token', ...parts.slice(link + 2)].join('/'),
+      params: { token: '[redacted]' },
+    }
   const admin = parts.indexOf('admin')
   const params: Record<string, string> = {}
   const route = parts.map((part, index) => {
@@ -243,22 +249,22 @@ const userFields = (user: User | undefined) =>
 const reportingChoice = /^\/api\/api-surface\/mcp\/tokens\/[^/]+$/
 
 /**
- * Whether a request is audited: mutating methods under `/api` and `/auth/<provider>/admin`,
+ * Whether a request is audited: mutating methods under `/api` (the auth provider's included),
  * except Slack event deliveries, which arrive for every message in the app's channels, and
  * changes of a token's secret reporting choice.
  */
-function isAudited(method: string, path: string, provider: string) {
+function isAudited(method: string, path: string) {
   return (
     mutating.has(method) &&
     path !== '/api/slack/events' &&
     !(method === 'PATCH' && reportingChoice.test(path)) &&
-    (path.startsWith('/api/') || path.startsWith(`/auth/${provider}/admin/`))
+    path.startsWith('/api/')
   )
 }
 
 /**
- * Audits every mutating request under `/api` (but Slack event deliveries) and
- * `/auth/<provider>/admin` once the response is ready: actor, route template and params,
+ * Audits every mutating request under `/api` (but Slack event deliveries) once the response is
+ * ready: actor, route template and params,
  * status, duration and outcome (401/403 are `denied`).
  * Routes enrich the event with `c.set('audit', …)`; user changes made through the `users`
  * provider get field-level `changes` from the stored user before and after. The event names a
@@ -272,10 +278,10 @@ export function auditMiddleware(
   return async (c, next) => {
     const method = c.req.method
     const path = c.req.path
-    if (!isAudited(method, path, deps.auth.name)) return next()
+    if (!isAudited(method, path)) return next()
 
     const started = performance.now()
-    const auth = path.startsWith('/auth/') ? authRoute(path) : undefined
+    const auth = path.startsWith('/api/auth/') ? authRoute(path) : undefined
     const userId =
       auth?.route.endsWith('/admin/users/:id') && method === 'PATCH' ? auth.params.id : undefined
     const userBefore = userId ? await deps.store.users.getUser(userId) : undefined

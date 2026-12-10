@@ -42,7 +42,7 @@ Modules depend on interfaces from contract packages, never on each other's imple
 | `Store`         | [@holtkeeper/store](/modules/store/)       | [store-postgres](/modules/store-postgres/), [store-sqlite](/modules/store-sqlite/) |
 | `CommandRunner` | [@holtkeeper/exec](/modules/exec/)         | local process, [exec-container](/modules/exec-container/)                          |
 | `Analyzer`      | [@holtkeeper/analyzer](/modules/analyzer/) | [analyzers](/modules/analyzers/) and the analysis packages                         |
-| Auth            | [@holtkeeper/auth](/modules/auth/)         | auth-users (passkeys), auth-password, auth-header, auth-none                       |
+| Auth            | [@holtkeeper/auth](/modules/auth/)         | auth-users (GitLab sign-in, access from GitLab roles), auth-gitlab, auth-none      |
 | Vulnerabilities | [@holtkeeper/vuln](/modules/vuln/)         | vuln-osv, vuln-triage, vuln-index                                                  |
 
 `GitForge` covers what analyzers need — repositories, branches, merge requests, line comments with suggestions, pipelines, tags and normalized webhook events — and hides the differences between providers inside adapters.

@@ -8,10 +8,9 @@ import type {
   ReleaseTimelineView,
   ReleaseVersionDetailView,
 } from '@holtkeeper/api'
-import { headerAuth } from '@holtkeeper/auth-header'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
-import { createIdentities } from '@holtkeeper/identities'
 import { releaseSettingsDefinition } from '@holtkeeper/release'
 import { FakeForge } from '@holtkeeper/release/testing'
 import { builtinSettings } from '@holtkeeper/settings'
@@ -22,16 +21,29 @@ import { aesVault } from '@holtkeeper/vault'
 import { createApp } from '../src/app.ts'
 import { createEventDispatcher } from '../src/events.ts'
 
-const auth = headerAuth({
-  roles: {
-    admin: [{ scope: { all: true }, actions: ['releases:read', 'releases:run', 'settings:write'] }],
-    viewer: [{ scope: { all: true }, actions: ['releases:read'] }],
-    configurer: [{ scope: { all: true }, actions: ['releases:read', 'settings:write'] }],
-    games: [{ scope: { teams: ['games'] }, actions: ['releases:read'] }],
-    toys: [{ scope: { repos: ['work:t/*'] }, actions: ['releases:read', 'releases:run'] }],
-    reposOnly: [{ scope: { all: true }, actions: ['repos:read'] }],
-  },
-})
+const jane: Principal = {
+  id: 'jane',
+  name: 'jane',
+  provider: 'users',
+  grants: [{ scope: { all: true }, actions: ['releases:read', 'releases:run'] }],
+}
+
+const auth = {
+  ...headerAuth({
+    roles: {
+      admin: [
+        { scope: { all: true }, actions: ['releases:read', 'releases:run', 'settings:write'] },
+      ],
+      viewer: [{ scope: { all: true }, actions: ['releases:read'] }],
+      configurer: [{ scope: { all: true }, actions: ['releases:read', 'settings:write'] }],
+      games: [{ scope: { teams: ['games'] }, actions: ['releases:read'] }],
+      toys: [{ scope: { repos: ['work:t/*'] }, actions: ['releases:read', 'releases:run'] }],
+      reposOnly: [{ scope: { all: true }, actions: ['repos:read'] }],
+    },
+  }),
+  signIn: { provider: 'gitlab', url: 'https://gitlab.test' },
+  principalFor: async (id: string) => (id === jane.id ? jane : undefined),
+}
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
 const asViewer = { 'x-forwarded-user': 'bob', 'x-forwarded-groups': 'viewer' }
 const as = (role: string) => ({ 'x-forwarded-user': `user-${role}`, 'x-forwarded-groups': role })
@@ -361,18 +373,15 @@ describe('release assistant routes', () => {
 })
 
 const linkJane = async () => {
-  const accounts = store.externalAccounts
-  if (!accounts) throw new Error('the memory store keeps external accounts')
-  const identities = createIdentities({ accounts, now: () => new Date() })
-  const jane: Principal = {
-    id: 'jane',
-    name: 'jane',
-    provider: 'header',
-    grants: [{ scope: { all: true }, actions: ['releases:read', 'releases:run'] }],
-  }
-  const linked = await identities.link(jane, { provider: 'gitlab:work', externalId: '5' })
-  const { code } = await identities.issueChallenge(jane, linked.id)
-  await identities.completeChallenge({ provider: 'gitlab:work', externalId: '5', code })
+  await store.users.putUser({
+    id: jane.id,
+    name: jane.name,
+    grants: [],
+    disabled: false,
+    sessionVersion: 1,
+    createdAt: '2026-10-01T00:00:00.000Z',
+  })
+  await store.users.putIdentity({ provider: 'gitlab', subject: '5', userId: jane.id })
 }
 
 const say = (body: string) =>

@@ -49,7 +49,7 @@ describe('sqlite store files', () => {
     dir = await mkdtemp(join(tmpdir(), 'holtkeeper-sqlite-'))
     const store = sqliteStore({ path: join(dir, 'store.db') })
     const outcome = await store.users
-      .putPasskey({ id: 'pk', userId: 'nobody', publicKey: 'k', counter: 0, createdAt: 'now' })
+      .putIdentity({ provider: 'gitlab', subject: '1', userId: 'nobody' })
       .then(
         () => 'saved',
         () => 'rejected',

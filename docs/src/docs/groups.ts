@@ -31,7 +31,6 @@ const byName: Record<string, GroupLabel> = {
   web: 'Server & UI',
   access: 'Auth & access',
   auth: 'Auth & access',
-  identities: 'Auth & access',
   vault: 'Auth & access',
   credentials: 'Auth & access',
   'ssh-keys': 'Auth & access',

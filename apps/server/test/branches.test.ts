@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from 'bun:test'
 
 import type { BranchesOverview } from '@holtkeeper/api'
-import { headerAuth } from '@holtkeeper/auth-header'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { type BranchCandidate, type BranchesData, branchesMetrics } from '@holtkeeper/branches'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'

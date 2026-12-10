@@ -2,44 +2,49 @@ import type { CrossTeamLevel } from '@holtkeeper/api'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { messageOf } from '../../../api/client.ts'
-import { keys, useSettingMutations, useSettings, useUsers } from '../../../api/queries.ts'
+import { keys, useSettingMutations, useSettings } from '../../../api/queries.ts'
+import { usePeopleSummary } from '../../../api/settings-people.ts'
 import { plural } from '../../../lib/format.ts'
-import { reachLevels, roleCounts } from '../../../lib/people.ts'
-import { rolePresetIds, rolePresets } from '../../../lib/roles.ts'
+import { reachLevels } from '../../../lib/people.ts'
+import { userRoleDescriptions, userRoleLabels } from '../../../lib/roles.ts'
 import { ErrorState, Panel, Placeholder, Tag, notify } from '../../../ui/index.ts'
 import { useSession } from '../../shell/session.ts'
 import { People } from '../../users/People.tsx'
 import { SettingEntries } from '../SettingEntries.tsx'
 import { SettingsSection } from '../SettingsSection.tsx'
 
+const roleIds = ['super-admin', 'admin', 'member', 'agent'] as const
+
 function Roles() {
-  const { auth, can } = useSession()
-  const users = useUsers(auth.provider === 'users' && can('users:read'))
-  const counts = users.data ? roleCounts(users.data.users) : undefined
+  const { auth, canGlobal } = useSession()
+  const summary = usePeopleSummary(auth.provider === 'users' && canGlobal('users:read'))
+  const counts = summary.data
+    ? {
+        'super-admin': summary.data.superAdmins,
+        admin: summary.data.admins,
+        member: summary.data.members,
+        agent: summary.data.agents,
+      }
+    : undefined
   return (
     <SettingsSection
       title={<span id="roles">Roles</span>}
-      description="Four presets. Each person gets one, limited to the teams and paths it applies to; grants matching none show as Custom and stay as they are."
+      description="Members reach the repositories their GitLab roles allow: Guest and up read, the manage role and up also run analyzers, write knowledge, run release steps and change settings there."
     >
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {rolePresetIds.map((id) => (
+        {roleIds.map((id) => (
           <Panel key={id}>
             <div className="flex items-baseline gap-2">
-              <h3 className="text-[13px] font-semibold">{rolePresets[id].label}</h3>
+              <h3 className="text-[13px] font-semibold">{userRoleLabels[id]}</h3>
               <span className="flex-1" />
               {counts ? (
                 <span className="text-xs text-muted">{plural(counts[id], 'person', 'people')}</span>
               ) : null}
             </div>
-            <p className="mt-1 text-xs text-muted">{rolePresets[id].description}</p>
+            <p className="mt-1 text-xs text-muted">{userRoleDescriptions[id]}</p>
           </Panel>
         ))}
       </div>
-      {counts?.custom ? (
-        <p className="text-xs text-muted">
-          {plural(counts.custom, 'person has', 'people have')} custom grants.
-        </p>
-      ) : null}
     </SettingsSection>
   )
 }
@@ -130,13 +135,13 @@ function ReadOnlyRepos() {
   )
 }
 
-/** Settings › People & access: the people, the role presets, Reach and read-only repositories. */
+/** Settings › People & access: the people, the roles, Reach and read-only repositories. */
 export function PeopleSection() {
-  const { can } = useSession()
+  const { can, canGlobal } = useSession()
   return (
     <>
-      {can('users:read') ? <People /> : null}
-      {can('users:read') ? <Roles /> : null}
+      {canGlobal('users:read') ? <People /> : null}
+      {canGlobal('users:read') ? <Roles /> : null}
       {can('settings:read') ? <Reach /> : null}
       <ReadOnlyRepos />
     </>

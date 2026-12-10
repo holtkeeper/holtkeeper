@@ -762,15 +762,61 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     await store.close()
   })
 
-  test('foreign keys reject passkeys of unknown users', async () => {
+  test('foreign keys reject identities of unknown users', async () => {
     const store = postgresStore({ url: url!, schema: nextSchema() })
     const outcome = await store.users
-      .putPasskey({ id: 'pk', userId: 'nobody', publicKey: 'k', counter: 0, createdAt: 'now' })
+      .putIdentity({ provider: 'gitlab', subject: '1', userId: 'nobody' })
       .then(
         () => 'saved',
         () => 'rejected',
       )
     expect(outcome).toBe('rejected')
+    await store.close()
+  })
+
+  test('migration 40 drops passkeys and external accounts, keeps gitlab identities', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 39),
+    )
+    const exec = (query: string) => admin!.unsafe(query.replaceAll('$s', schema))
+    await exec(`INSERT INTO $s.users (id, name, grants, disabled, session_version, created_at)
+      VALUES ('u1', 'Jane', '[]', false, 0, now())`)
+    await exec(`INSERT INTO $s.passkeys (id, user_id, public_key, counter, created_at)
+      VALUES ('p1', 'u1', 'k', 0, 'now')`)
+    await exec(`INSERT INTO $s.external_accounts (id, user_id, provider, external_id, verification, linked_by, linked_at)
+      VALUES ('a1', 'u1', 'gitlab:work', '42', 'admin', 'root', now())`)
+    await exec(`INSERT INTO $s.link_tokens (token_hash, user_id, purpose, expires_at)
+      VALUES ('h1', 'u1', 'enroll', 'later'), ('h2', 'u1', 'recover', 'later'), ('h3', 'u1', 'login', 'later')`)
+    await exec(`INSERT INTO $s.identities (provider, subject, user_id)
+      VALUES ('oidc:corp', 'abc', 'u1'), ('gitlab', '42', 'u1')`)
+    expect(await migrate(admin!, schema)).toContain(40)
+    const tables = (await exec(
+      `SELECT table_name FROM information_schema.tables WHERE table_schema = '$s'`,
+    )) as { table_name: string }[]
+    const names = tables.map((row) => row.table_name)
+    expect(names).not.toContain('passkeys')
+    expect(names).not.toContain('external_accounts')
+    expect(names).toContain('repo_access')
+    expect(await exec(`SELECT token_hash FROM $s.link_tokens`)).toEqual([{ token_hash: 'h3' }])
+    const store = postgresStore({ url: url!, schema })
+    expect(await store.users.listIdentities('u1')).toEqual([
+      { provider: 'gitlab', subject: '42', userId: 'u1' },
+    ])
+    await store.users.replaceRepoAccess('u1', [
+      {
+        userId: 'u1',
+        forge: 'work',
+        path: 'a/b',
+        level: 30,
+        source: 'sweep',
+        syncedAt: '2026-10-30T09:00:00.000Z',
+      },
+    ])
+    await store.users.removeUser('u1')
+    expect(await store.users.listRepoAccessByRepo('work', 'a/b')).toEqual([])
     await store.close()
   })
 

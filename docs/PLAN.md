@@ -74,8 +74,15 @@ The contract lives in [@holtkeeper/analyzer](../packages/analyzer/docs/README.md
 ```ts
 export default defineConfig({
   server: {
-    auth: passwordAuth({ password: env('HOLTKEEPER_PASSWORD'), sessionSecret: env('SESSION') }),
-    store: postgresStore({ url: env('DATABASE_URL') }),
+    auth: usersAuth({
+      store: store.users,
+      kv: store.kv,
+      sessionSecret: env('SESSION'),
+      origin,
+      signIn: gitlabSignIn({ url, clientId, clientSecret }),
+      superAdmins: ['ann.admin'],
+    }),
+    store,
     vaultKey: env('HOLTKEEPER_VAULT_KEY'),
   },
   jobs: { execution: { mode: 'mise' }, concurrency: 2 },
@@ -148,17 +155,15 @@ Ideas next: fleet drift (library versions and shared configs across repositories
 - **MCP** — the interface for developers' AI agents: package APIs, usages, library docs, knowledge, repository rules and commit conventions, and the review state of their merge requests (`POST /mcp`, see [apps/server](../apps/server/docs/README.md)); see [MCP for developers](#mcp-for-developers) for open points.
 - **CLI** — only the server's entrypoint: `holtkeeper serve` (the Helm chart's command) and `holtkeeper users` for operator account tasks such as an agent's login link ([agent-access.md](agent-access.md)).
 - **Server** — webhook intake, scheduler, queue, API for the web app and bot. _Started: API for audits, repositories, credentials, settings and history; audit ingestion; credential rotation._
-- **Chat bot** — notifications, confirmation buttons (release, allowlist), commands (`/holtkeeper release games/app-x`), replies in threads. Slack first, the rest through Chat SDK adapters. _Started: [@holtkeeper/chat](../packages/chat/docs/README.md) with commands, cards, forms and the merge request surface; `release`, `verify` and `jobs.commands` run through it; the Slack integration was removed for now and will come back differently: its stored app credential and the Block Kit rendering in [@holtkeeper/chat-slack](../packages/chat-slack/docs/README.md) remain, and the Slack app marks merge request links in every channel it is in with a review status emoji ([Slack review status](../apps/server/docs/slack.md))._
+- **Chat bot** — notifications, confirmation buttons (release, allowlist), commands (`/holtkeeper release games/app-x`), replies in threads. Slack first, the rest through Chat SDK adapters. _Started: [@holtkeeper/chat](../packages/chat/docs/README.md) with commands, cards, forms and the merge request surface; `release` and `jobs.commands` run through it, acting as the Holtkeeper user who signed in with the note author's GitLab account; the Slack integration was removed for now and will come back differently: its stored app credential and the Block Kit rendering in [@holtkeeper/chat-slack](../packages/chat-slack/docs/README.md) remain, and the Slack app marks merge request links in every channel it is in with a review status emoji ([Slack review status](../apps/server/docs/slack.md))._
 - **Digests** — scheduled summaries of what analyses found (license problems, images to optimize, stale merge requests…) per team, to Slack channels and panel chats. _A first version was removed together with the Slack integration; not started again yet._
 
 ### Access
 
 Sign-in is a replaceable `AuthProvider`; permissions are the same everywhere:
 
-1. `noAuth()` — no sign-in, one root user.
-2. `headerAuth()` — users and grants from a reverse proxy's headers.
-3. `passwordAuth()` — root behind a password.
-4. `usersAuth()` — real users with passkeys only (setup and recovery through one-time links) or OIDC, with scoped grants: e.g. admins of `games/**` who can invite people only within that scope.
+1. `usersAuth()` with `gitlabSignIn()` — people sign in with one GitLab. Their repository access follows their GitLab roles (guest and up read, the manage role and up manage), read at each sign-in and synced every 6 hours. Super admins are GitLab usernames in the config; they make admins. Agent accounts (no GitLab) sign in with single-use login links.
+2. `noAuth()` — no sign-in, one root user; local development and tests only.
 
 Repositories keep the forge's own folder tree (`acme/round/web`); teams own (`owns` minus `exclude`) and consume path patterns, and membership grants access (maintainers everything on the team's repositories, members day-to-day work, consumer teams read). Credentials (forge accounts, API keys), grants, knowledge and settings (models, keys, review rules, audit policy) are scoped to everything, teams or path patterns (optionally forge-qualified, `work:acme/**`); the most specific entry wins. The scope chain, broad to narrow: everything → team → path pattern (the deeper folder first) → repository. See [teams-and-paths.md](teams-and-paths.md). GitLab tokens rotate automatically before they expire.
 

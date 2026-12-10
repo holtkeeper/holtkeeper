@@ -38,10 +38,9 @@ const domainOf: Record<string, DatabaseDomain> = {
   credentials: 'config',
   kv: 'config',
   users: 'accounts',
-  passkeys: 'accounts',
   identities: 'accounts',
   link_tokens: 'accounts',
-  external_accounts: 'accounts',
+  repo_access: 'accounts',
 }
 
 /**

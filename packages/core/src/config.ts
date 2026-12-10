@@ -30,7 +30,7 @@ const forgeSchema = z.custom<ForgeDefinition>(
 const authSchema = z.custom<AuthProvider>(
   (value) =>
     isObject(value) && typeof value.authenticate === 'function' && typeof value.info === 'function',
-  'expected an auth provider, e.g. noAuth() or passwordAuth({ ... })',
+  'expected an auth provider, e.g. noAuth() or usersAuth({ ... })',
 )
 
 const storeSchema = z.custom<Store>(

@@ -1,61 +1,33 @@
-import type { Principal } from '@holtkeeper/access'
-import { type AuthProvider, json } from '@holtkeeper/auth'
+import { type Principal, isManageRole, manageLevels } from '@holtkeeper/access'
+import { type AuthHost, type AuthProvider, json } from '@holtkeeper/auth'
 import { resolveSecret } from '@holtkeeper/forge'
 import { z } from 'zod'
 
+import { createAccess } from './access.ts'
 import {
-  accountLinkSchema,
-  accountProviderFor,
-  linkUserAccount,
-  listUserAccounts,
-  unlinkUserAccount,
-} from './accounts.ts'
-import {
-  inviteSchema,
-  inviteUser,
-  issueRecovery,
+  createAgent,
+  createAgentSchema,
   listUsers,
-  resendInvite,
+  loginLink,
+  loginLinkSchema,
   summarizeUsers,
-  removePasskey,
   updateSchema,
   updateUser,
+  userAccess,
 } from './admin.ts'
-import { bootstrapUsers } from './bootstrap.ts'
 import { type Context, auditLogger } from './context.ts'
 import { signedCookie } from './cookies.ts'
 import { HttpError, readBody } from './errors.ts'
-import { linkInfo, markLinkUsed, openLink } from './links.ts'
-import {
-  addPasskey,
-  addPasskeyOptions,
-  removeOwnPasskey,
-  renamePasskey,
-  renamePasskeySchema,
-  selfUser,
-} from './me.ts'
-import { type OidcClientFactory, openidClient } from './oidc-client.ts'
-import { finishOidcLogin, startOidcLogin } from './oidc.ts'
+import { markLinkUsed, openLink } from './links.ts'
+import { accountView, renameSelf, renameSelfSchema, selfUser } from './me.ts'
 import type { UsersAuthOptions } from './options.ts'
-import {
-  loginBody,
-  loginOptions,
-  registerBody,
-  registrationOptions,
-  verifyLogin,
-  verifyRegistration,
-} from './passkeys.ts'
 import { touchLastSeen } from './people.ts'
 import { type Route, createRouter } from './router.ts'
-import { principalOf, sessionUser, startSession } from './sessions.ts'
-import { type ExternalAccountList, type UserList, toUserView } from './views.ts'
-import { type WebAuthn, simpleWebAuthn } from './webauthn.ts'
+import { sessionUser, startSession } from './sessions.ts'
+import { finishSignIn, startSignIn } from './signin.ts'
+import type { UserList } from './views.ts'
 
-/** Replaceable dependencies; tests swap in fakes. */
-export interface UsersAuthDeps {
-  webauthn?: WebAuthn
-  oidcClient?: OidcClientFactory
-}
+const USERNAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
 
 const withCookies = (response: Response, cookies: string[]) => {
   for (const cookie of cookies) response.headers.append('set-cookie', cookie)
@@ -73,23 +45,33 @@ const signedIn = (principal: Principal | undefined) => {
   return principal
 }
 
-function buildContext(options: UsersAuthOptions, deps: UsersAuthDeps): Context {
+function checkOptions(options: UsersAuthOptions) {
+  if (!options.origin) throw new Error('usersAuth: origin (the public URL) is required')
+  const invalid = (options.superAdmins ?? []).filter((name) => !USERNAME.test(name))
+  if (invalid.length)
+    throw new Error(`usersAuth: invalid super admin usernames: ${invalid.join(', ')}`)
+  if (options.manageRole !== undefined && !isManageRole(options.manageRole))
+    throw new Error(
+      `usersAuth: unknown manageRole ${JSON.stringify(options.manageRole)}; use reporter, developer, maintainer or owner`,
+    )
+}
+
+function buildContext(options: UsersAuthOptions): {
+  ctx: Context
+  attach: (host: AuthHost) => void
+} {
   const url = new URL(options.origin)
-  const origin = url.origin
   const now = options.now ?? (() => new Date())
   const secret = resolveSecret(options.sessionSecret)
   const secure = options.secureCookies ?? url.protocol === 'https:'
   const cookie = { secret, secure, now }
-  const factory = deps.oidcClient ?? openidClient
-
-  return {
+  const manageLevel = manageLevels[options.manageRole ?? 'developer']
+  let host: AuthHost | undefined
+  const ctx: Context = {
     store: options.store,
     ...(options.kv && { kv: options.kv }),
     ...(options.teams && { teams: options.teams }),
-    origin,
-    rpID: url.hostname,
-    rpName: options.rpName ?? 'Holtkeeper',
-    linkTtlMs: (options.linkTtlHours ?? 72) * 3_600_000,
+    origin: url.origin,
     now,
     sessions: signedCookie({
       ...cookie,
@@ -98,75 +80,53 @@ function buildContext(options: UsersAuthOptions, deps: UsersAuthDeps): Context {
       ttlSeconds: (options.sessionTtlHours ?? 12) * 3600,
       schema: z.object({ uid: z.string(), v: z.number() }),
     }),
-    challenges: signedCookie({
+    oauthFlows: signedCookie({
       ...cookie,
-      name: 'hk_webauthn',
-      purpose: 'webauthn',
-      ttlSeconds: 300,
-      schema: z.object({
-        c: z.string(),
-        k: z.enum(['login', 'register', 'add']),
-        t: z.string().optional(),
-      }),
-    }),
-    oidcFlows: signedCookie({
-      ...cookie,
-      name: 'hk_oidc',
-      purpose: 'oidc',
+      name: 'hk_oauth',
+      purpose: 'oauth',
       ttlSeconds: 600,
-      schema: z.object({ p: z.string(), s: z.string(), n: z.string(), v: z.string() }),
+      schema: z.object({ s: z.string(), v: z.string(), r: z.string() }),
     }),
-    webauthn: deps.webauthn ?? simpleWebAuthn(),
-    oidc: new Map((options.oidc ?? []).map((o) => [o.id, { options: o, client: factory(o) }])),
-    ...(options.externalAccounts && { accounts: options.externalAccounts }),
-    accountProviderFor: (id) => {
-      const oidc = options.oidc?.find((o) => o.id === id)
-      return oidc && accountProviderFor(oidc, options.forges)
-    },
-    log: auditLogger(options.audit, options.store, now),
+    signIn: options.signIn,
+    manageLevel,
+    access: createAccess({
+      store: options.store,
+      ...(options.kv && { kv: options.kv }),
+      provider: options.signIn.id,
+      superAdmins: options.superAdmins ?? [],
+      manageLevel,
+      cacheMs: options.accessCacheMs ?? 30_000,
+      now,
+    }),
+    host: () => host,
+    ...auditLogger(options.audit, options.store, now),
   }
+  return { ctx, attach: (next) => void (host = next) }
 }
 
-function routes(ctx: Context, signInMethods: string[]): Route<Principal | undefined>[] {
+function routes(ctx: Context): Route<Principal | undefined>[] {
+  const provider = ctx.signIn.id
   return [
     {
-      method: 'POST',
-      pattern: '/passkey/login/options',
-      async handler() {
-        const { options, cookie } = await loginOptions(ctx)
-        return withCookies(json(options), [cookie])
-      },
-    },
-    {
-      method: 'POST',
-      pattern: '/passkey/login/verify',
+      method: 'GET',
+      pattern: `/${provider}/login`,
       async handler(request) {
-        const { response } = await readBody(request, loginBody)
-        const user = await verifyLogin(ctx, request, response)
-        return noContent(await startSession(ctx, user), ctx.challenges.clear())
+        const { location, cookie } = await startSignIn(ctx, new URL(request.url))
+        return redirect(location, cookie)
       },
     },
     {
       method: 'GET',
-      pattern: '/link/:token',
-      handler: async (_request, { token = '' }) =>
-        json(linkInfo(await openLink(ctx.store, token, ctx.now()))),
-    },
-    {
-      method: 'POST',
-      pattern: '/link/:token/register/options',
-      async handler(_request, { token = '' }) {
-        const { options, cookie } = await registrationOptions(ctx, token)
-        return withCookies(json(options), [cookie])
-      },
-    },
-    {
-      method: 'POST',
-      pattern: '/link/:token/register/verify',
-      async handler(request, { token = '' }) {
-        const body = await readBody(request, registerBody)
-        const user = await verifyRegistration(ctx, request, token, body)
-        return noContent(await startSession(ctx, user), ctx.challenges.clear())
+      pattern: `/${provider}/callback`,
+      async handler(request) {
+        const result = await finishSignIn(ctx, request, new URL(request.url))
+        if ('failure' in result)
+          return redirect(`/?signin=${result.failure}`, ctx.oauthFlows.clear())
+        return redirect(
+          result.returnTo,
+          await startSession(ctx, result.user),
+          ctx.oauthFlows.clear(),
+        )
       },
     },
     {
@@ -174,26 +134,12 @@ function routes(ctx: Context, signInMethods: string[]): Route<Principal | undefi
       pattern: '/link/:token/login',
       async handler(_request, { token = '' }) {
         const now = ctx.now()
-        const { link, user } = await openLink(ctx.store, token, now, ['login'])
-        await markLinkUsed(ctx.store, link, now)
-        await ctx.log(user.id, 'user.login', user.id, { method: 'link' })
-        return redirect('/', await startSession(ctx, user))
-      },
-    },
-    {
-      method: 'GET',
-      pattern: '/oidc/:id/login',
-      async handler(_request, { id = '' }) {
-        const { location, cookie } = await startOidcLogin(ctx, id)
-        return redirect(location, cookie)
-      },
-    },
-    {
-      method: 'GET',
-      pattern: '/oidc/:id/callback',
-      async handler(request, { id = '' }) {
-        const user = await finishOidcLogin(ctx, request, id)
-        return redirect('/', await startSession(ctx, user), ctx.oidcFlows.clear())
+        const opened = await openLink(ctx.store, token, now)
+        if ('problem' in opened)
+          return redirect(`/?signin=${opened.problem === 'used' ? 'link-used' : 'link-expired'}`)
+        await markLinkUsed(ctx.store, opened.link, now)
+        await ctx.log(opened.user.id, 'user.login', opened.user.id, { method: 'link' })
+        return redirect('/', await startSession(ctx, opened.user))
       },
     },
     {
@@ -205,42 +151,14 @@ function routes(ctx: Context, signInMethods: string[]): Route<Principal | undefi
       method: 'GET',
       pattern: '/me',
       handler: async (_request, _params, principal) =>
-        json(await toUserView(ctx, await selfUser(ctx, principal))),
-    },
-    {
-      method: 'POST',
-      pattern: '/me/passkeys/options',
-      async handler(_request, _params, principal) {
-        const { options, cookie } = await addPasskeyOptions(ctx, await selfUser(ctx, principal))
-        return withCookies(json(options), [cookie])
-      },
-    },
-    {
-      method: 'POST',
-      pattern: '/me/passkeys/verify',
-      async handler(request, _params, principal) {
-        const user = await selfUser(ctx, principal)
-        await addPasskey(ctx, request, user, await readBody(request, registerBody))
-        return withCookies(json(await toUserView(ctx, user), { status: 201 }), [
-          ctx.challenges.clear(),
-        ])
-      },
+        json(await accountView(ctx, await selfUser(ctx, principal))),
     },
     {
       method: 'PATCH',
-      pattern: '/me/passkeys/:passkeyId',
-      async handler(request, { passkeyId = '' }, principal) {
+      pattern: '/me',
+      async handler(request, _params, principal) {
         const user = await selfUser(ctx, principal)
-        await renamePasskey(ctx, user, passkeyId, await readBody(request, renamePasskeySchema))
-        return json(await toUserView(ctx, user))
-      },
-    },
-    {
-      method: 'DELETE',
-      pattern: '/me/passkeys/:passkeyId',
-      async handler(_request, { passkeyId = '' }, principal) {
-        await removeOwnPasskey(ctx, await selfUser(ctx, principal), passkeyId)
-        return noContent()
+        return json(await renameSelf(ctx, user, await readBody(request, renameSelfSchema)))
       },
     },
     {
@@ -254,10 +172,16 @@ function routes(ctx: Context, signInMethods: string[]): Route<Principal | undefi
       pattern: '/admin/users',
       async handler(request, _params, principal) {
         const caller = signedIn(principal)
-        return json(await inviteUser(ctx, caller, await readBody(request, inviteSchema)), {
+        return json(await createAgent(ctx, caller, await readBody(request, createAgentSchema)), {
           status: 201,
         })
       },
+    },
+    {
+      method: 'GET',
+      pattern: '/admin/users/:id/access',
+      handler: async (_request, { id = '' }, principal) =>
+        json(await userAccess(ctx, signedIn(principal), id)),
     },
     {
       method: 'PATCH',
@@ -268,73 +192,66 @@ function routes(ctx: Context, signInMethods: string[]): Route<Principal | undefi
       },
     },
     {
+      method: 'POST',
+      pattern: '/admin/users/:id/login-link',
+      async handler(request, { id = '' }, principal) {
+        const caller = signedIn(principal)
+        const text = await request.text()
+        const input = text
+          ? await readBody(
+              new Request(request.url, { method: 'POST', body: text }),
+              loginLinkSchema,
+            )
+          : loginLinkSchema.parse({})
+        return json(await loginLink(ctx, caller, id, input), { status: 201 })
+      },
+    },
+    {
       method: 'GET',
       pattern: '/admin/summary',
       handler: async (_request, _params, principal) =>
-        json(await summarizeUsers(ctx, signedIn(principal), signInMethods)),
-    },
-    {
-      method: 'POST',
-      pattern: '/admin/users/:id/invite',
-      handler: async (_request, { id = '' }, principal) =>
-        json(await resendInvite(ctx, signedIn(principal), id), { status: 201 }),
-    },
-    {
-      method: 'POST',
-      pattern: '/admin/users/:id/recovery',
-      handler: async (_request, { id = '' }, principal) =>
-        json(await issueRecovery(ctx, signedIn(principal), id), { status: 201 }),
-    },
-    {
-      method: 'DELETE',
-      pattern: '/admin/users/:id/passkeys/:passkeyId',
-      async handler(_request, { id = '', passkeyId = '' }, principal) {
-        await removePasskey(ctx, signedIn(principal), id, passkeyId)
-        return noContent()
-      },
-    },
-    {
-      method: 'GET',
-      pattern: '/admin/users/:id/accounts',
-      handler: async (_request, { id = '' }, principal) =>
-        json({
-          accounts: await listUserAccounts(ctx, signedIn(principal), id),
-        } satisfies ExternalAccountList),
-    },
-    {
-      method: 'POST',
-      pattern: '/admin/users/:id/accounts',
-      async handler(request, { id = '' }, principal) {
-        const caller = signedIn(principal)
-        const input = await readBody(request, accountLinkSchema)
-        return json(await linkUserAccount(ctx, caller, id, input), { status: 201 })
-      },
-    },
-    {
-      method: 'DELETE',
-      pattern: '/admin/users/:id/accounts/:accountId',
-      async handler(_request, { id = '', accountId = '' }, principal) {
-        await unlinkUserAccount(ctx, signedIn(principal), id, accountId)
-        return noContent()
-      },
+        json(await summarizeUsers(ctx, signedIn(principal))),
     },
   ]
 }
 
-/** `usersAuth` with injectable WebAuthn and OIDC implementations. */
-export function createUsersAuth(options: UsersAuthOptions, deps: UsersAuthDeps = {}): AuthProvider {
-  const ctx = buildContext(options, deps)
-  const router = createRouter(
-    routes(ctx, ['passkeys', ...(options.oidc ?? []).map((provider) => provider.id)]),
-  )
+/** `usersAuth` with its context exposed, for tests. */
+export function createUsersAuth(options: UsersAuthOptions): AuthProvider & { context: Context } {
+  checkOptions(options)
+  const { ctx, attach } = buildContext(options)
+  const router = createRouter(routes(ctx))
 
   return {
     name: 'users',
+    signIn: { provider: ctx.signIn.id, url: ctx.signIn.url },
+    context: ctx,
     async authenticate(request) {
       const user = await sessionUser(ctx, request)
       if (!user) return undefined
       await touchLastSeen(ctx, user)
-      return principalOf(user)
+      return ctx.access.principalFor(user)
+    },
+    async principalFor(id) {
+      const user = await ctx.store.getUser(id)
+      return user && ctx.access.principalFor(user)
+    },
+    attach,
+    async accountOf(id) {
+      const user = await ctx.store.getUser(id)
+      if (!user) return undefined
+      const identity = (await ctx.store.listIdentities(id)).find(
+        (each) => each.provider === ctx.signIn.id,
+      )
+      return {
+        superAdmin: await ctx.access.isSuperAdmin(user),
+        ...(identity?.username && {
+          signIn: {
+            provider: ctx.signIn.id,
+            username: identity.username,
+            webUrl: `${ctx.signIn.url}/${identity.username}`,
+          },
+        }),
+      }
     },
     async handle(request, path, principal) {
       const sentFrom = request.headers.get('origin')
@@ -343,46 +260,43 @@ export function createUsersAuth(options: UsersAuthOptions, deps: UsersAuthDeps =
         request.method !== 'HEAD' &&
         sentFrom &&
         sentFrom !== ctx.origin
-      ) {
+      )
         return json({ error: 'cross-origin request rejected' }, { status: 403 })
-      }
       return router(request, path, principal)
     },
     info: () => ({
       provider: 'users',
       methods: [
-        { kind: 'passkey' },
-        ...(options.oidc ?? []).map((o) => ({
-          kind: 'oidc' as const,
-          id: o.id,
-          label: o.label,
-          url: `/auth/users/oidc/${encodeURIComponent(o.id)}/login`,
-        })),
+        {
+          kind: 'oauth',
+          id: ctx.signIn.id,
+          label: ctx.signIn.label,
+          url: `/api/auth/${ctx.signIn.id}/login`,
+        },
       ],
-      logoutUrl: '/auth/users/logout',
+      logoutUrl: '/api/auth/logout',
     }),
     async start() {
-      if (!options.bootstrap) return []
-      const issued = await bootstrapUsers({
-        store: options.store,
-        origin: ctx.origin,
-        name: options.bootstrap.name,
-        email: options.bootstrap.email,
-        linkTtlHours: options.linkTtlHours,
-        now: ctx.now,
-      })
-      return issued
-        ? [
-            `No users yet. Set up the first admin passkey: ${issued.link} (expires ${issued.expiresAt})`,
-          ]
-        : []
+      const count = options.superAdmins?.length ?? 0
+      const lines = [
+        `sign-in: ${ctx.signIn.label} ${ctx.signIn.url}, ${count} super admin${count === 1 ? '' : 's'}`,
+      ]
+      const host = ctx.host()
+      if (
+        host?.forgeMatches &&
+        !(await host.forgeMatches({ provider: ctx.signIn.id, url: ctx.signIn.url }))
+      )
+        lines.push(
+          `sign-in: warning: no panel forge serves ${ctx.signIn.url}; only super admins can sign in until one is added`,
+        )
+      return lines
     },
   }
 }
 
 /**
- * Accounts with passkeys and optional OpenID Connect sign-in. Sessions are signed cookies that
- * end when the user is disabled, their grants change or they recover access. Endpoints live under
- * `/auth/users/`; see the module docs for routes and permission rules.
+ * Accounts that sign in through one OAuth provider (GitLab), plus agent accounts with login
+ * links. Access is derived from the person's forge role per tracked repository; super admins
+ * come from `superAdmins`. Endpoints live under `/api/auth/`; see the module docs.
  */
 export const usersAuth = (options: UsersAuthOptions): AuthProvider => createUsersAuth(options)

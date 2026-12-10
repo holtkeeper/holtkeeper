@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 
 import type { ReleaseCompareApi, ReleaseComparePackage } from '@holtkeeper/api'
 import type { ApiPackage, ApiSurfaceData } from '@holtkeeper/api-surface'
-import { headerAuth } from '@holtkeeper/auth-header'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { releaseSettingsDefinition } from '@holtkeeper/release'

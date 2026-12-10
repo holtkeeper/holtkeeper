@@ -4,9 +4,17 @@ Part of the web app's [Account](README.md#account) docs.
 
 Route `/account/$section`, page `features/account/AccountPage.tsx`, sections in `lib/account-sections.ts`. A bare `/account` (the avatar target) redirects to `/account/profile`.
 
+## Sections
+
+Profile, My teams, My access, Connect agents and Preferences, for every provider. The header shows the role (`callerRoleOf` in `lib/roles.ts` with the `users` provider: Super admin, Admin, Member or Agent; otherwise `roleLabel` of the grants) and the GitLab account (`signIn` from `/api/me`) or the provider's name.
+
+## Profile
+
+`features/account/Profile.tsx`: with the `users` provider the name (**Change name**, `PATCH /api/auth/me`), the email from GitLab (read-only, updated at each sign-in), **GitLab @username** linking to the GitLab profile, member since and **New avatar**. Other providers show what the provider reports.
+
 ## My access
 
-`features/account/MyAccess.tsx`: the viewer's role (`roleLabel` from `lib/access.ts`: the People preset from `roleOf` in `lib/roles.ts`, so Account, the header tag and the Forbidden card say _Developer_ or _Maintainer_ where People does, and _Custom_ for grants matching no preset) and every grant with where it applies and what it allows. With the `users` provider, a **Given by** row names the person who invited the viewer and when, from `UserView.creator` of `GET /auth/users/me`; when nobody did (the CLI, the bootstrap admin, a removed user) there is no row.
+`features/account/MyAccess.tsx`: a note for super admins ("from config") and admins, then for people signed in with GitLab **Repositories** from `GET /api/auth/me` (`AccountView.repos`): repository, GitLab role (`forgeLevelLabel`; sign-in levels read "or higher" until the sync stores the exact one), Holtkeeper level (Manage or Read, `repoRoleLabel`), source and sync time. **Refresh from GitLab** signs in again through `/api/auth/gitlab/login?returnTo=/account/access`, which recomputes access. Agents, admins and other providers also see every grant with where it applies and what it allows.
 
 ## Connect agents
 

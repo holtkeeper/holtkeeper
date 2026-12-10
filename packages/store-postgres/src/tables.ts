@@ -6,7 +6,6 @@ export interface Tables {
   credentials: SQL.Query<unknown>
   settings: SQL.Query<unknown>
   users: SQL.Query<unknown>
-  passkeys: SQL.Query<unknown>
   identities: SQL.Query<unknown>
   linkTokens: SQL.Query<unknown>
   jobs: SQL.Query<unknown>
@@ -24,7 +23,7 @@ export interface Tables {
   configDocuments: SQL.Query<unknown>
   configHistory: SQL.Query<unknown>
   kv: SQL.Query<unknown>
-  externalAccounts: SQL.Query<unknown>
+  repoAccess: SQL.Query<unknown>
   auditEvents: SQL.Query<unknown>
   auditState: SQL.Query<unknown>
   libraries: SQL.Query<unknown>
@@ -44,7 +43,6 @@ export function tables(sql: SQL, schema: string): Tables {
     credentials: name('credentials'),
     settings: name('settings'),
     users: name('users'),
-    passkeys: name('passkeys'),
     identities: name('identities'),
     linkTokens: name('link_tokens'),
     jobs: name('jobs'),
@@ -62,7 +60,7 @@ export function tables(sql: SQL, schema: string): Tables {
     configDocuments: name('config_documents'),
     configHistory: name('config_history'),
     kv: name('kv'),
-    externalAccounts: name('external_accounts'),
+    repoAccess: name('repo_access'),
     auditEvents: name('audit_events'),
     auditState: name('audit_state'),
     libraries: name('libraries'),

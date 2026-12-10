@@ -1,30 +1,25 @@
-import type { Grant, LinkResponse, Scope, UserView } from '@holtkeeper/api'
-import { Fingerprint, KeyRound, LifeBuoy, Mail, Pencil, Power, Trash2 } from 'lucide-react'
+import type { UserView } from '@holtkeeper/api'
+import { KeyRound, Pencil, Power, ShieldCheck, ShieldOff } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useTeamTitles, useHistory, useUserMutations } from '../../api/queries.ts'
-import { useResendInvite } from '../../api/settings-people.ts'
+import { useHistory, useTeamTitles, useUserAccess, useUserMutations } from '../../api/queries.ts'
 import { actionLabel, outcomeLabel, outcomeTone, targetLabel } from '../../lib/audit-log.ts'
-import { formatDate, formatDateTime, formatRelative, plural, shortId } from '../../lib/format.ts'
+import { formatDate, formatDateTime, formatRelative, shortId } from '../../lib/format.ts'
 import {
+  accessLabel,
   lastSeenLabel,
-  signInLabel,
-  statusNote,
   userStatusLabels,
   userStatusOf,
   userStatusTone,
 } from '../../lib/people.ts'
 import {
-  type AbilityState,
-  type RoleId,
-  abilityChanges,
-  grantsForRole,
-  roleNames,
-  roleOf,
-  sameAccess,
+  agentPresetOf,
+  forgeLevelLabel,
+  repoRoleLabel,
+  userRoleLabels,
+  userRoleTone,
 } from '../../lib/roles.ts'
-import { isEmptyScope, normalizeScope } from '../../lib/scope.ts'
 import { useNow } from '../../lib/use-now.ts'
 import {
   Avatar,
@@ -33,7 +28,6 @@ import {
   Dialog,
   EmptyState,
   ErrorState,
-  TeamName,
   KeyValue,
   LoadMore,
   Notice,
@@ -41,16 +35,19 @@ import {
   Placeholder,
   quietActionsOf,
   SideSheet,
+  Table,
   Tag,
+  Td,
+  TeamName,
   TextField,
+  Th,
   Tooltip,
 } from '../../ui/index.ts'
-import { GrantsEditor } from '../access/GrantsEditor.tsx'
-import { ScopeBadge, ScopeEditor } from '../access/ScopeEditor.tsx'
 import { useSession } from '../shell/session.ts'
+import { LoginLinkDialog } from './LoginLinkDialog.tsx'
 import { RolePicker } from './RolePicker.tsx'
 
-const sheetTabs = ['role', 'sign-in', 'teams', 'activity'] as const
+const sheetTabs = ['access', 'role', 'teams', 'activity'] as const
 
 export type UserSheetTab = (typeof sheetTabs)[number]
 
@@ -58,252 +55,131 @@ export type UserSheetTab = (typeof sheetTabs)[number]
 export const isUserSheetTab = (value: unknown): value is UserSheetTab =>
   sheetTabs.some((tab) => tab === value)
 
-const abilityText: Readonly<Record<AbilityState, { label: string; className: string }>> = {
-  allowed: { label: 'Allowed', className: 'text-foreground' },
-  gains: { label: 'Gains', className: 'text-ok' },
-  loses: { label: 'Loses', className: 'text-bad' },
-  no: { label: 'Not allowed', className: 'text-dim' },
-}
-
-function RoleTab({ user, canEdit }: { user: UserView; canEdit: boolean }) {
-  const match = roleOf(user.grants)
-  const { update } = useUserMutations()
-  const [role, setRole] = useState<RoleId>(match.role)
-  const [scope, setScope] = useState<Scope>('scope' in match ? match.scope : { teams: [] })
-  const [exact, setExact] = useState<Grant[] | null>(null)
-  const draft: Grant[] =
-    exact ?? (role === 'custom' || role === 'none' ? user.grants : grantsForRole(role, scope))
-  const changed = !sameAccess(draft, user.grants)
-  const problem = draft.some((grant) => grant.actions.length === 0 || isEmptyScope(grant.scope))
-  const first = user.name.split(/\s+/)[0] ?? user.name
-  const gained = abilityChanges(user.grants, draft).filter((row) => row.state === 'gains').length
-
-  const discard = () => {
-    setRole(match.role)
-    setScope('scope' in match ? match.scope : { teams: [] })
-    setExact(null)
-  }
-  const save = () =>
-    update.mutate(
-      {
-        id: user.id,
-        input: { grants: draft.map((g) => ({ ...g, scope: normalizeScope(g.scope) })) },
-      },
-      {
-        onSuccess: () => {
-          notify.success('Access saved', user.name)
-          setExact(null)
-        },
-        onError: (error) => notify.error('Not saved', messageOf(error)),
-      },
-    )
-
-  return (
-    <div className="flex flex-col gap-5">
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center gap-2">
-          <h3 className="text-xs font-medium uppercase tracking-wide text-muted">Role</h3>
-          <span className="flex-1" />
-          {changed ? <Tag tone="warning">Unsaved change</Tag> : null}
-        </div>
-        {match.role === 'custom' && exact === null && role === 'custom' ? (
-          <Notice tone="accent" title="Custom grants">
-            These grants match no role. They stay exactly as they are unless you pick a role or edit
-            the grants.
-          </Notice>
-        ) : null}
-        {exact === null ? (
-          <RolePicker
-            label={`Role of ${user.name}`}
-            value={role}
-            current={match.role}
-            onChange={(next) => {
-              setRole(next)
-              if (role === 'custom' || role === 'none') setScope({ teams: [] })
-            }}
-            isDisabled={!canEdit}
-          />
-        ) : null}
-      </section>
-
-      {exact === null && role !== 'admin' && role !== 'custom' && role !== 'none' ? (
-        <section className="flex flex-col gap-2">
-          {canEdit ? (
-            <ScopeEditor value={scope} onChange={setScope} label="Applies to" />
-          ) : (
-            <>
-              <h3 className="text-xs font-medium uppercase tracking-wide text-muted">Applies to</h3>
-              <ScopeBadge scope={scope} />
-            </>
-          )}
-        </section>
-      ) : null}
-
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center gap-2">
-          <h3 className="text-xs font-medium uppercase tracking-wide text-muted">
-            What {first} can do
-          </h3>
-          <span className="flex-1" />
-          {gained ? (
-            <span className="text-xs text-ok">{plural(gained, 'ability', 'abilities')} gained</span>
-          ) : null}
-        </div>
-        <ul aria-label={`Abilities of ${user.name}`} className="flex flex-col">
-          {abilityChanges(user.grants, draft).map(({ ability, state }, index, rows) => (
-            <li
-              key={ability.label}
-              className="grid grid-cols-[96px_minmax(0,1fr)_auto] items-baseline gap-2 border-b border-line py-1.5 text-[12.5px] last:border-b-0"
-            >
-              <span className="text-xs text-dim">
-                {rows[index - 1]?.ability.area === ability.area ? '' : ability.area}
-              </span>
-              <span className={state === 'no' ? 'text-muted' : ''}>{ability.label}</span>
-              <span className={`text-xs ${abilityText[state].className}`}>
-                {abilityText[state].label}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <details className="group flex flex-col gap-2" open={exact !== null}>
-        <summary className="cursor-pointer text-xs text-muted hover:text-foreground">
-          Grants and action ids · {plural(user.grants.length, 'grant')}
-        </summary>
-        <div className="mt-2 flex flex-col gap-2">
-          {exact === null ? (
-            <>
-              {user.grants.map((grant, i) => (
-                <div key={i} className="flex flex-col gap-1 rounded-lg border border-line p-2">
-                  <ScopeBadge scope={grant.scope} />
-                  <span className="mono text-[11.5px] text-muted">{grant.actions.join(', ')}</span>
-                </div>
-              ))}
-              {canEdit ? (
-                <Button size="sm" variant="ghost" onPress={() => setExact(user.grants)}>
-                  Edit exact grants
-                </Button>
-              ) : null}
-            </>
-          ) : (
-            <GrantsEditor value={exact} onChange={setExact} />
-          )}
-        </div>
-      </details>
-
-      <p className="text-xs text-muted">
-        You can only give access you have yourself. Changing access signs {first} out everywhere.
+function AccessTab({ user }: { user: UserView }) {
+  const access = useUserAccess(user.id, user.role !== 'agent')
+  const now = useNow()
+  if (user.role === 'agent')
+    return (
+      <p className="text-[12.5px] text-muted">
+        Agent accounts have no GitLab account: their preset decides what they reach. See Role.
       </p>
-
-      {canEdit ? (
-        <div className="flex justify-end gap-2 border-t border-line pt-3">
-          <Button variant="ghost" size="sm" isDisabled={!changed} onPress={discard}>
-            Discard
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            isDisabled={!changed || problem}
-            isPending={update.isPending}
-            onPress={save}
-          >
-            Save access
-          </Button>
-        </div>
+    )
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-xs text-muted">
+        Access comes from GitLab roles; change it in GitLab. Holtkeeper reads it at each sign-in and
+        every six hours.
+      </p>
+      {user.role === 'super-admin' || user.role === 'admin' ? (
+        <p className="text-[12.5px] text-muted">
+          As {userRoleLabels[user.role].toLowerCase()} they reach every repository whatever their
+          GitLab roles.
+        </p>
       ) : null}
+      {access.isPending ? (
+        <Placeholder className="h-32" />
+      ) : access.isError ? (
+        <ErrorState error={access.error} />
+      ) : access.data.repos.length === 0 ? (
+        <EmptyState
+          title="No repositories"
+          description="GitLab gives them no tracked repository."
+        />
+      ) : (
+        <Table label={`Repositories of ${user.name}`}>
+          <thead>
+            <tr>
+              <Th>Repository</Th>
+              <Th>GitLab role</Th>
+              <Th>Holtkeeper</Th>
+              <Th>Synced</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {access.data.repos.map((repo) => (
+              <tr key={`${repo.forge}:${repo.path}`}>
+                <Td className="mono text-xs">{repo.path}</Td>
+                <Td className="whitespace-nowrap">
+                  {forgeLevelLabel(repo.level)}
+                  {repo.source === 'sign-in' ? '+' : ''}
+                </Td>
+                <Td>
+                  <Tag tone={repo.role === 'manage' ? 'accent' : 'default'}>
+                    {repoRoleLabel(repo.role)}
+                  </Tag>
+                </Td>
+                <Td className="whitespace-nowrap text-xs text-muted">
+                  <time dateTime={repo.syncedAt} title={formatDateTime(repo.syncedAt)}>
+                    {repo.source === 'sign-in' ? 'Sign-in' : 'Sync'} ·{' '}
+                    {formatRelative(repo.syncedAt, now)}
+                  </time>
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
     </div>
   )
 }
 
-function SignInTab({ user, canEdit }: { user: UserView; canEdit: boolean }) {
-  const { removePasskey } = useUserMutations()
-  const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
-  const now = useNow()
-  if (user.passkeys.length === 0 && user.identities.length === 0)
-    return (
-      <EmptyState
-        icon={<KeyRound />}
-        title="No passkey or single sign-on yet"
-        description={
-          user.invite
-            ? 'They sign in once they open their invite link.'
-            : 'Create a recovery link so they can add a passkey.'
-        }
-      />
+function RoleTab({ user, self }: { user: UserView; self: boolean }) {
+  const { canGlobal, superAdmin } = useSession()
+  const { update } = useUserMutations()
+  const save = (input: { admin?: boolean; preset?: 'viewer' | 'admin' }, done: string) =>
+    update.mutate(
+      { id: user.id, input },
+      {
+        onSuccess: () => notify.success(done, user.name),
+        onError: (error) => notify.error('Not saved', messageOf(error)),
+      },
     )
+  if (user.role === 'super-admin')
+    return (
+      <Notice tone="accent" title="Super admin · from config">
+        The server config names their GitLab username. Only a config change removes them.
+      </Notice>
+    )
+  if (user.role === 'agent') {
+    const preset = agentPresetOf(user.grants)
+    const locked = self || !canGlobal('users:write') || (preset === 'admin' && !superAdmin)
+    return (
+      <div className="flex flex-col gap-2">
+        <RolePicker
+          label={`Preset of ${user.name}`}
+          value={preset}
+          current={preset}
+          isDisabled={locked || update.isPending}
+          {...(superAdmin ? {} : { adminLocked: true })}
+          onChange={(next) => save({ preset: next }, 'Preset saved')}
+        />
+        <p className="text-xs text-muted">Changing the preset signs the agent out everywhere.</p>
+      </div>
+    )
+  }
+  const admin = user.role === 'admin'
   return (
-    <>
-      <ul aria-label={`Sign-in methods of ${user.name}`} className="flex flex-col">
-        {user.passkeys.map((key) => (
-          <li
-            key={key.id}
-            className="flex items-center gap-2 border-b border-line py-2 last:border-b-0"
-          >
-            <Fingerprint className="size-4 text-muted" />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-[12.5px]">Passkey · {key.label ?? 'Unnamed'}</span>
-              <span className="text-xs text-muted">
-                {key.lastUsedAt ? `Used ${formatRelative(key.lastUsedAt, now)}` : 'Never used'} ·
-                added {formatDate(key.createdAt)}
-              </span>
-            </span>
-            {canEdit ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                isIconOnly
-                aria-label={`Remove passkey ${key.label ?? key.id}`}
-                onPress={() => setRemoving({ id: key.id, label: key.label ?? 'Passkey' })}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            ) : null}
-          </li>
-        ))}
-        {user.identities.map((identity) => (
-          <li
-            key={`${identity.provider}-${identity.email ?? ''}`}
-            className="flex items-center gap-2 border-b border-line py-2 last:border-b-0"
-          >
-            <KeyRound className="size-4 text-muted" />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-[12.5px]">
-                SSO · <span className="mono">{identity.provider}</span>
-              </span>
-              {identity.email ? (
-                <span className="mono text-xs text-muted">{identity.email}</span>
-              ) : null}
-            </span>
-            <Tag tone="success" dot>
-              Linked
-            </Tag>
-          </li>
-        ))}
-      </ul>
-      <ConfirmDialog
-        isOpen={removing !== null}
-        onOpenChange={(open) => !open && setRemoving(null)}
-        title={`Remove passkey “${removing?.label ?? ''}”?`}
-        confirmLabel="Remove"
-        isPending={removePasskey.isPending}
-        onConfirm={() =>
-          removing &&
-          removePasskey.mutate(
-            { userId: user.id, passkeyId: removing.id },
-            {
-              onSuccess: () => {
-                notify.success('Passkey removed')
-                setRemoving(null)
-              },
-              onError: (error) => notify.error('Not removed', messageOf(error)),
-            },
-          )
-        }
-      >
-        {user.name} can no longer sign in with it.
-      </ConfirmDialog>
-    </>
+    <div className="flex flex-col gap-3">
+      <KeyValue
+        rows={[
+          { label: 'Role', value: userRoleLabels[user.role] },
+          { label: 'Repositories', value: accessLabel(user) },
+        ]}
+      />
+      {superAdmin && !self ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          isPending={update.isPending}
+          onPress={() => save({ admin: !admin }, admin ? 'Admin removed' : 'Made admin')}
+        >
+          {admin ? <ShieldOff className="size-3.5" /> : <ShieldCheck className="size-3.5" />}
+          {admin ? 'Remove admin' : 'Make admin'}
+        </Button>
+      ) : (
+        <p className="text-xs text-muted">Only super admins make or remove admins.</p>
+      )}
+    </div>
   )
 }
 
@@ -314,7 +190,7 @@ function TeamsTab({ user }: { user: UserView }) {
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted">
         Their home teams, else the teams they are members of or their grants name. Teams decide what
-        “My teams” shows them; access comes only from grants.
+        “My teams” shows them; access comes from GitLab roles.
       </p>
       {teams.length ? (
         <ul className="flex flex-wrap gap-1.5" aria-label={`Teams of ${user.name}`}>
@@ -386,15 +262,14 @@ function ActivityTab({ user }: { user: UserView }) {
   )
 }
 
-function EditProfileDialog({ user, onClose }: { user: UserView; onClose: () => void }) {
+function EditNameDialog({ user, onClose }: { user: UserView; onClose: () => void }) {
   const [name, setName] = useState(user.name)
-  const [email, setEmail] = useState(user.email ?? '')
   const { update } = useUserMutations()
   return (
     <Dialog
       isOpen
       onOpenChange={(open) => !open && onClose()}
-      title={`Edit ${user.name}`}
+      title={`Rename ${user.name}`}
       footer={
         <>
           <Button variant="tertiary" onPress={onClose}>
@@ -405,13 +280,7 @@ function EditProfileDialog({ user, onClose }: { user: UserView; onClose: () => v
             isDisabled={!name.trim()}
             isPending={update.isPending}
             onPress={() =>
-              update.mutate(
-                {
-                  id: user.id,
-                  input: { name: name.trim(), ...(email.trim() ? { email: email.trim() } : {}) },
-                },
-                { onSuccess: onClose },
-              )
+              update.mutate({ id: user.id, input: { name: name.trim() } }, { onSuccess: onClose })
             }
           >
             Save
@@ -425,70 +294,48 @@ function EditProfileDialog({ user, onClose }: { user: UserView; onClose: () => v
         </Notice>
       ) : null}
       <TextField label="Name" value={name} onChange={setName} isRequired autoFocus />
-      <TextField label="Email" type="email" value={email} onChange={setEmail} />
     </Dialog>
   )
 }
 
 /**
- * One person as a side sheet over the People table: status, teams and who added them, quiet
- * actions (recovery or a new invite, disable), and Role, Sign-in, Teams and Activity tabs.
+ * One person as a side sheet over the People table: role, status and teams, quiet actions (an
+ * agent's login link, disable), and Access, Role, Teams and Activity tabs.
  */
 export function UserSheet({
   user,
   tab,
   onTab,
   onClose,
-  onLink,
   ...position
 }: {
   user: UserView
   tab: UserSheetTab
   onTab: (tab: UserSheetTab) => void
   onClose: () => void
-  onLink: (link: LinkResponse) => void
   index?: number
   total?: number
   onPrevious?: () => void
   onNext?: () => void
 }) {
-  const { can, principal } = useSession()
-  const now = useNow()
-  const { update, recovery } = useUserMutations()
-  const resend = useResendInvite()
+  const { canGlobal, principal, superAdmin } = useSession()
+  const { update } = useUserMutations()
   const [editing, setEditing] = useState(false)
   const [disabling, setDisabling] = useState(false)
+  const [issuing, setIssuing] = useState(false)
   const self = user.id === principal.id
-  const canWrite = can('users:write')
+  const canWrite = canGlobal('users:write') && !self && user.role !== 'super-admin'
+  const protectedAdmin =
+    (user.role === 'admin' || (user.role === 'agent' && agentPresetOf(user.grants) === 'admin')) &&
+    !superAdmin
   const status = userStatusOf(user)
-  const note = statusNote(user, now)
-  const signInCount = user.passkeys.length + user.identities.length
 
-  const linkAction = user.invite
-    ? can('users:invite')
-      ? {
-          label: 'Send a new invite',
-          icon: Mail,
-          onPress: () =>
-            resend.mutate(user.id, {
-              onSuccess: onLink,
-              onError: (error) => notify.error('No link created', messageOf(error)),
-            }),
-        }
-      : undefined
-    : canWrite
-      ? {
-          label: 'Create recovery link',
-          icon: LifeBuoy,
-          onPress: () =>
-            recovery.mutate(user.id, {
-              onSuccess: onLink,
-              onError: (error) => notify.error('No link created', messageOf(error)),
-            }),
-        }
+  const linkAction =
+    user.role === 'agent' && canWrite && !user.disabled && !protectedAdmin
+      ? { label: 'Issue login link', icon: KeyRound, onPress: () => setIssuing(true) }
       : undefined
   const toggle =
-    canWrite && !self
+    canWrite && !protectedAdmin
       ? {
           label: user.disabled ? 'Enable' : 'Disable',
           icon: Power,
@@ -512,8 +359,8 @@ export function UserSheet({
       {...position}
       quietActions={quietActionsOf([linkAction, toggle].filter((a) => a !== undefined))}
       more={
-        canWrite
-          ? [{ label: 'Edit name and email', icon: Pencil, onAction: () => setEditing(true) }]
+        canWrite && !protectedAdmin
+          ? [{ label: 'Rename', icon: Pencil, onAction: () => setEditing(true) }]
           : []
       }
       tabs={{
@@ -524,8 +371,8 @@ export function UserSheet({
           if (next) onTab(next)
         },
         items: [
-          { id: 'role', label: 'Role and access' },
-          { id: 'sign-in', label: 'Sign-in', badge: signInCount },
+          { id: 'access', label: 'Access', badge: user.access.manage + user.access.read },
+          { id: 'role', label: 'Role' },
           { id: 'teams', label: 'Teams', badge: user.teams?.length ?? 0 },
           { id: 'activity', label: 'Activity' },
         ],
@@ -539,14 +386,31 @@ export function UserSheet({
               {user.name}
               {self ? <span className="ml-1.5 text-xs font-normal text-muted">you</span> : null}
             </span>
-            <span className="mono truncate text-xs text-muted">{user.email ?? 'no email'}</span>
+            {user.gitlab ? (
+              user.gitlab.webUrl ? (
+                <a
+                  href={user.gitlab.webUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mono truncate text-xs text-muted hover:text-foreground"
+                >
+                  GitLab @{user.gitlab.username}
+                </a>
+              ) : (
+                <span className="mono truncate text-xs text-muted">
+                  GitLab @{user.gitlab.username}
+                </span>
+              )
+            ) : (
+              <span className="text-xs text-muted">Agent account</span>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Tag tone={userStatusTone[status]} dot>
             {userStatusLabels[status]}
           </Tag>
-          <Tag>{roleNames[roleOf(user.grants).role]}</Tag>
+          <Tag tone={userRoleTone[user.role]}>{userRoleLabels[user.role]}</Tag>
           {(user.teams ?? []).map((team) => (
             <Tag key={team}>
               Team <TeamName team={team} />
@@ -557,19 +421,19 @@ export function UserSheet({
             {user.creator ? ` by ${user.creator.name}` : ''}
           </span>
         </div>
-        {note ? <p className="text-xs text-muted">{note}</p> : null}
-        <p className="text-xs text-muted">{signInLabel(user)}</p>
+        {user.email ? <p className="mono text-xs text-muted">{user.email}</p> : null}
       </div>
-      {tab === 'role' ? (
-        <RoleTab key={user.id} user={user} canEdit={canWrite && !self} />
-      ) : tab === 'sign-in' ? (
-        <SignInTab user={user} canEdit={canWrite} />
+      {tab === 'access' ? (
+        <AccessTab user={user} />
+      ) : tab === 'role' ? (
+        <RoleTab key={user.id} user={user} self={self} />
       ) : tab === 'teams' ? (
         <TeamsTab user={user} />
       ) : (
         <ActivityTab user={user} />
       )}
-      {editing ? <EditProfileDialog user={user} onClose={() => setEditing(false)} /> : null}
+      {editing ? <EditNameDialog user={user} onClose={() => setEditing(false)} /> : null}
+      {issuing ? <LoginLinkDialog user={user} onClose={() => setIssuing(false)} /> : null}
       <ConfirmDialog
         isOpen={disabling}
         onOpenChange={setDisabling}

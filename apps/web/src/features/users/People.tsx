@@ -1,30 +1,26 @@
-import type { LinkResponse, UserView } from '@holtkeeper/api'
+import type { LinkResponse, UserRole } from '@holtkeeper/api'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { UserPlus, Users } from 'lucide-react'
+import { Bot, RefreshCw, Users } from 'lucide-react'
 import { useState } from 'react'
 
-import { useTeamTitles, useUsers } from '../../api/queries.ts'
+import { messageOf } from '../../api/client.ts'
+import { useAccessStatus, useSyncAccess, useUsers } from '../../api/queries.ts'
 import { usePeopleSummary } from '../../api/settings-people.ts'
-import { plural } from '../../lib/format.ts'
+import { formatRelative, plural } from '../../lib/format.ts'
 import {
   type PeopleFilter,
-  type SignInKind,
   type UserStatus,
+  accessLabel,
   defaultPeopleFilter,
   lastSeenLabel,
   matchesPeople,
-  scopeLabel,
-  signInKindOf,
-  signInLabel,
-  statusNote,
   teamOptions,
   userStatusLabels,
   userStatusOf,
   userStatusTone,
 } from '../../lib/people.ts'
-import { roleNames, roleOf } from '../../lib/roles.ts'
+import { userRoleLabels, userRoleTone } from '../../lib/roles.ts'
 import { parseSettingsSearch } from '../../lib/settings-sections.ts'
-import { type TeamTitleOf } from '../../lib/team-titles.ts'
 import { useNow } from '../../lib/use-now.ts'
 import {
   Avatar,
@@ -32,9 +28,9 @@ import {
   EmptyState,
   ErrorState,
   FilterButton,
+  Notice,
   Placeholder,
   SearchInput,
-  Segmented,
   Strip,
   type StripCell,
   Table,
@@ -42,77 +38,108 @@ import {
   Td,
   Th,
   Tr,
+  notify,
 } from '../../ui/index.ts'
 import { useSectionHeader } from '../settings/section-header.ts'
 import { useSession } from '../shell/session.ts'
-import { AccessMap } from './AccessMap.tsx'
-import { InviteDialog, LinkDialog } from './InviteDialog.tsx'
+import { AgentDialog } from './AgentDialog.tsx'
+import { LinkDialog } from './LoginLinkDialog.tsx'
 import { type UserSheetTab, UserSheet, isUserSheetTab } from './UserSheet.tsx'
 
-const roleFilter = (['viewer', 'developer', 'maintainer', 'admin', 'custom'] as const).map(
-  (id) => ({ id, label: roleNames[id] }),
-)
-const signInFilter: { id: SignInKind; label: string }[] = [
-  { id: 'passkey', label: 'Passkey' },
-  { id: 'sso', label: 'Single sign-on' },
-  { id: 'both', label: 'Passkey and SSO' },
-  { id: 'none', label: 'Nothing yet' },
-]
+const roleFilter = (['super-admin', 'admin', 'member', 'agent'] as const).map((id) => ({
+  id,
+  label: userRoleLabels[id],
+}))
 const statusFilter: { id: UserStatus; label: string }[] = [
   { id: 'active', label: 'Active' },
-  { id: 'invited', label: 'Invited' },
+  { id: 'no-access', label: 'No access' },
   { id: 'disabled', label: 'Disabled' },
 ]
 
-const appliesTo = (
-  user: UserView,
-  match: ReturnType<typeof roleOf>,
-  titleOf: TeamTitleOf,
-): string => {
-  if ('scope' in match) return scopeLabel(match.scope, titleOf)
-  return user.grants.length ? plural(user.grants.length, 'grant') : 'Nothing'
-}
-
 function PeopleStrip() {
-  const { can } = useSession()
-  const summary = usePeopleSummary(can('users:read'))
+  const { canGlobal } = useSession()
+  const summary = usePeopleSummary()
+  const sync = useSyncAccess()
+  const now = useNow()
   if (!summary.data) return null
   const s = summary.data
+  const last = s.lastSync
   const cells: StripCell[] = [
     { value: s.total, label: s.total === 1 ? 'person' : 'people' },
-    { value: s.active, label: 'active', tone: 'success' },
-    { value: s.invited, label: 'invited', tone: 'info' },
-    { value: s.disabled, label: 'disabled', tone: 'none' },
-    { value: s.admins, label: s.admins === 1 ? 'admin' : 'admins' },
-    ...(s.withoutSignIn
-      ? [{ value: s.withoutSignIn, label: 'without a passkey or SSO', tone: 'warning' as const }]
+    { value: s.superAdmins + s.admins, label: s.superAdmins + s.admins === 1 ? 'admin' : 'admins' },
+    { value: s.members, label: s.members === 1 ? 'member' : 'members' },
+    { value: s.agents, label: s.agents === 1 ? 'agent' : 'agents' },
+    ...(s.noAccess
+      ? [{ value: s.noAccess, label: 'without access', tone: 'warning' as const }]
       : []),
+    ...(s.disabled ? [{ value: s.disabled, label: 'disabled', tone: 'none' as const }] : []),
     {
-      value: s.signIn.join(', '),
-      prefix: 'Sign-in:',
+      prefix: 'Access sync',
+      value: last ? formatRelative(last.at, now) : 'never',
       label: '',
+      ...(last?.failed.length
+        ? {
+            caption: `· ${plural(last.failed.length, 'repository', 'repositories')} kept`,
+            tone: 'warning' as const,
+          }
+        : {}),
       end: true,
     },
   ]
-  return <Strip label="People summary" cells={cells} />
+  return (
+    <div className="flex flex-wrap items-center border-b border-line pr-3.5">
+      <Strip label="People summary" cells={cells} className="min-w-0 flex-1 border-b-0" />
+      {canGlobal('users:write') ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          isPending={sync.isPending}
+          onPress={() =>
+            sync.mutate(undefined, {
+              onSuccess: (status) =>
+                notify.success(
+                  'Access synced',
+                  `${plural(status.users, 'person', 'people')} changed`,
+                ),
+              onError: (error) => notify.error('Access not synced', messageOf(error)),
+            })
+          }
+        >
+          <RefreshCw className="size-3.5" />
+          Sync access now
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+function ForgeWarning() {
+  const status = useAccessStatus()
+  if (!status.data || status.data.forgeMatched || !status.data.signIn) return null
+  return (
+    <div className="border-b border-line p-3.5">
+      <Notice tone="warning" title="No forge serves the sign-in GitLab">
+        People sign in with {status.data.signIn.url}, but no forge in Settings › Integrations points
+        there. Until one does, nobody gets repository access from GitLab roles.
+      </Notice>
+    </div>
+  )
 }
 
 /**
- * Settings › People: the strip, filters, a table of everyone the viewer may see (or the access
- * map), a fold for disabled people, the invite dialog and a side sheet per person.
+ * Settings › People: the strip with the last access sync, filters, a table of everyone, a fold
+ * for disabled people, the agent dialog and a side sheet per person.
  */
 export function People() {
-  const titleOf = useTeamTitles()
-  const { auth, can, principal } = useSession()
+  const { auth, principal, canGlobal } = useSession()
   const enabled = auth.provider === 'users'
-  const users = useUsers(enabled && can('users:read'))
+  const users = useUsers(enabled)
   const now = useNow()
   const [filter, setFilter] = useState<PeopleFilter>(defaultPeopleFilter)
-  const [view, setView] = useState<'table' | 'map'>('table')
   const search = useSearch({ from: '/app/settings/$section' })
   const navigate = useNavigate()
   const openId = search.item ?? null
-  const tab: UserSheetTab = isUserSheetTab(search.tab) ? search.tab : 'role'
+  const tab: UserSheetTab = isUserSheetTab(search.tab) ? search.tab : 'access'
   const go = (patch: { item?: string | undefined; tab?: string | undefined }) =>
     void navigate({
       to: '/settings/$section',
@@ -121,12 +148,12 @@ export function People() {
       replace: true,
     })
   const setOpenId = (id: string | null) => go({ item: id ?? undefined, tab: undefined })
-  const setTab = (next: UserSheetTab) => go({ tab: next === 'role' ? undefined : next })
-  const [inviting, setInviting] = useState(false)
+  const setTab = (next: UserSheetTab) => go({ tab: next === 'access' ? undefined : next })
+  const [adding, setAdding] = useState(false)
   const [link, setLink] = useState<LinkResponse | null>(null)
   useSectionHeader(
-    enabled && can('users:invite')
-      ? { primary: { label: 'Invite people', icon: UserPlus, onPress: () => setInviting(true) } }
+    enabled && canGlobal('users:write')
+      ? { primary: { label: 'Add agent account', icon: Bot, onPress: () => setAdding(true) } }
       : undefined,
   )
 
@@ -153,20 +180,25 @@ export function People() {
       className="flex flex-col overflow-hidden rounded-xl border border-line"
     >
       <PeopleStrip />
+      <ForgeWarning />
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3.5 py-2.5">
         <SearchInput
           aria-label="Search people"
-          placeholder="Name, email or team"
+          placeholder="Name, email, GitLab username or team"
           value={filter.query}
           onChange={(query) => patch({ query })}
-          className="w-60 max-w-full"
+          className="w-64 max-w-full"
         />
         <FilterButton
           label="Role"
           all="All"
           options={roleFilter}
           value={filter.roles}
-          onChange={(roles) => patch({ roles })}
+          onChange={(roles) =>
+            patch({
+              roles: roleFilter.filter((o) => roles.includes(o.id)).map((o): UserRole => o.id),
+            })
+          }
         />
         <FilterButton
           label="Team"
@@ -174,15 +206,6 @@ export function People() {
           options={teamOptions(list).map((team) => ({ id: team, label: team }))}
           value={filter.teams}
           onChange={(teams) => patch({ teams })}
-        />
-        <FilterButton
-          label="Sign-in"
-          all="All"
-          options={signInFilter}
-          value={filter.signIn}
-          onChange={(signIn) =>
-            patch({ signIn: signInFilter.filter((o) => signIn.includes(o.id)).map((o) => o.id) })
-          }
         />
         <FilterButton
           label="Status"
@@ -199,16 +222,6 @@ export function People() {
         <span className="text-xs text-muted">
           {shown.length} of {list.length} shown
         </span>
-        <Segmented
-          aria-label="View"
-          size="sm"
-          options={[
-            { id: 'table', label: 'Table' },
-            { id: 'map', label: 'Access map' },
-          ]}
-          value={view}
-          onChange={setView}
-        />
       </div>
 
       {users.isPending ? (
@@ -217,10 +230,6 @@ export function People() {
         <ErrorState error={users.error} />
       ) : list.length === 0 ? (
         <EmptyState icon={<Users />} title="No people" />
-      ) : view === 'map' ? (
-        <div className="p-3.5">
-          <AccessMap users={shown} onEdit={(user) => setOpenId(user.id)} />
-        </div>
       ) : shown.length === 0 ? (
         <EmptyState icon={<Users />} title="Nobody matches these filters" />
       ) : (
@@ -228,19 +237,16 @@ export function People() {
           <thead>
             <tr>
               <Th>Person</Th>
-              <Th>Teams</Th>
               <Th>Role</Th>
-              <Th>Applies to</Th>
+              <Th>Repositories</Th>
+              <Th>Teams</Th>
               <Th>Last seen</Th>
-              <Th>Sign-in</Th>
               <Th>Status</Th>
             </tr>
           </thead>
           <tbody>
             {shown.map((user) => {
               const status = userStatusOf(user)
-              const note = statusNote(user, now)
-              const match = roleOf(user.grants)
               return (
                 <Tr
                   key={user.id}
@@ -256,24 +262,22 @@ export function People() {
                           <span className="truncate font-medium">{user.name}</span>
                           {user.id === principal.id ? <Tag>you</Tag> : null}
                         </span>
-                        <span className="mono truncate text-xs text-muted">{user.email ?? ''}</span>
+                        <span className="mono truncate text-xs text-muted">
+                          {user.gitlab ? `@${user.gitlab.username}` : 'agent account'}
+                        </span>
                       </span>
                     </span>
                   </Td>
-                  <Td className="text-muted">{(user.teams ?? []).join(', ') || '—'}</Td>
-                  <Td>{roleNames[match.role]}</Td>
-                  <Td className="text-muted">{appliesTo(user, match, titleOf)}</Td>
-                  <Td className="whitespace-nowrap text-muted">{lastSeenLabel(user, now)}</Td>
-                  <Td
-                    className={`whitespace-nowrap ${signInKindOf(user) === 'none' ? 'text-warning' : ''}`}
-                  >
-                    {signInLabel(user)}
+                  <Td>
+                    <Tag tone={userRoleTone[user.role]}>{userRoleLabels[user.role]}</Tag>
                   </Td>
+                  <Td className="whitespace-nowrap text-muted">{accessLabel(user)}</Td>
+                  <Td className="text-muted">{(user.teams ?? []).join(', ') || '—'}</Td>
+                  <Td className="whitespace-nowrap text-muted">{lastSeenLabel(user, now)}</Td>
                   <Td className="whitespace-nowrap">
                     <Tag tone={userStatusTone[status]} dot>
                       {userStatusLabels[status]}
                     </Tag>
-                    {note ? <div className="mt-0.5 text-[11px] text-dim">{note}</div> : null}
                   </Td>
                 </Tr>
               )
@@ -293,7 +297,9 @@ export function People() {
           </Button>
         ) : null}
         <span className="flex-1" />
-        <span className="text-muted">Invite links work once and expire.</span>
+        <span className="text-muted">
+          People sign in with GitLab; their repositories follow their GitLab roles.
+        </span>
       </footer>
 
       {open ? (
@@ -302,13 +308,12 @@ export function People() {
           tab={tab}
           onTab={setTab}
           onClose={() => setOpenId(null)}
-          onLink={setLink}
           {...(openIndex >= 0 ? { index: openIndex, total: shown.length } : {})}
           {...(previous ? { onPrevious: previous } : {})}
           {...(next ? { onNext: next } : {})}
         />
       ) : null}
-      {inviting ? <InviteDialog onClose={() => setInviting(false)} onLink={setLink} /> : null}
+      {adding ? <AgentDialog onClose={() => setAdding(false)} onLink={setLink} /> : null}
       {link ? <LinkDialog link={link} onClose={() => setLink(null)} /> : null}
     </section>
   )

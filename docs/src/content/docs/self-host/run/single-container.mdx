@@ -25,14 +25,17 @@ docker build -t holtkeeper:latest .
 Put the secrets in an env file next to the config. Generate each secret with `openssl rand -hex 32`; they need at least 32 characters.
 
 ```sh title=".env"
-HOLTKEEPER_ROOT_PASSWORD=change-me
 HOLTKEEPER_SESSION_SECRET=
 HOLTKEEPER_VAULT_KEY=
 HOLTKEEPER_WEBHOOK_SECRET=
 HOLTKEEPER_PUBLIC_URL=https://holtkeeper.example.com
+HOLTKEEPER_GITLAB_OAUTH_URL=https://gitlab.example.com
+HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID=
+HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET=
+HOLTKEEPER_SUPER_ADMINS=dana.admin
 ```
 
-`HOLTKEEPER_PUBLIC_URL` is the address people and GitLab use; the webhooks Holtkeeper registers point at it. Every variable is listed in [Environment variables](/reference/environment/).
+`HOLTKEEPER_PUBLIC_URL` is the address people and GitLab use; the webhooks Holtkeeper registers and the GitLab sign-in redirect point at it. The `HOLTKEEPER_GITLAB_OAUTH_*` values come from a GitLab OAuth application, see [Sign-in](/self-host/configure/sign-in/). Every variable is listed in [Environment variables](/reference/environment/).
 
 :::caution
 Store `HOLTKEEPER_VAULT_KEY` somewhere outside the host as well, such as a password manager. It seals every forge token and secret setting; lose it and those values cannot be read again. Never change it once the instance holds credentials.
@@ -56,19 +59,15 @@ docker run -d --name holtkeeper -p 7420:7420 --env-file .env --read-only --tmpfs
 
 The config must sit inside `/app` so its `@holtkeeper/*` imports resolve. The image runs as uid 10001, works with a read-only root filesystem and has a health check on `/healthz`.
 
-Open `http://localhost:7420` (or your public URL) and sign in as `root` with `HOLTKEEPER_ROOT_PASSWORD`. Then add your GitLab forge and its fleet in [Settings › Integrations](/guide/settings/integrations/), and teams on [Repos › Teams](/guide/repos/teams/).
+Open your public URL and sign in with GitLab as a super admin. Then add your GitLab forge and its fleet in [Settings › Integrations](/guide/settings/integrations/), and teams on [Repos › Teams](/guide/repos/teams/).
 
 :::note
-Session cookies are `Secure` by default, so the browser drops them over plain HTTP and sign-in seems to do nothing. Serve the panel over HTTPS, or set `HOLTKEEPER_INSECURE_COOKIES=1` for a local test only.
+Session cookies are `Secure` by default, so the browser drops them over plain HTTP and sign-in ends with _Sign-in took too long_. Serve the panel over HTTPS, or set `HOLTKEEPER_INSECURE_COOKIES=1` for a local test only.
 :::
 
 ## How jobs run here
 
 The starting config sets `jobs.execution.mode` to `mise`: jobs run inside this container with the tool versions each repository asks for, installed into `/mise`. The container is the sandbox; there is no container engine inside it. See [Job execution](/self-host/configure/job-execution/) for the other modes and their trade-offs.
-
-## Passkeys instead of a password
-
-The password config gives one `root` user. For named accounts with passkeys, use the chart's config (`deploy/helm/holtkeeper/files/holtkeeper.config.ts`) instead and set `HOLTKEEPER_AUTH=users`; see [Sign-in](/self-host/configure/sign-in/).
 
 ## When to move on
 

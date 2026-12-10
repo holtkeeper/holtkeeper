@@ -16,7 +16,7 @@ curl -s https://holtkeeper.example.com/readyz
 
 **The config is rejected.** The start stops with a config error that lists every problem by path. Fix each one; a config validates without its secrets, so a missing variable is not the cause here.
 
-**`HOLTKEEPER_AUTH=users needs HOLTKEEPER_PUBLIC_URL`.** Passkey sign-in needs the public origin. Set `HOLTKEEPER_PUBLIC_URL` to the URL people open, such as `https://holtkeeper.example.com`.
+**`HOLTKEEPER_PUBLIC_URL is required`.** GitLab sign-in derives its redirect URI from the public origin. Set `HOLTKEEPER_PUBLIC_URL` to the URL people open, such as `https://holtkeeper.example.com`.
 
 **Pods crash right away in Kubernetes.** The chart's config reads `HOLTKEEPER_VAULT_KEY` and the other secrets from the environment; without `existingSecret` they are missing. `helm install` prints a warning about it. Create the Secret and set `existingSecret`.
 
@@ -24,13 +24,13 @@ curl -s https://holtkeeper.example.com/readyz
 
 ## Sign-in does nothing
 
-The browser drops `Secure` session cookies over plain HTTP, so the login form returns and nothing changes. Serve the panel over HTTPS. For a local test only, set `HOLTKEEPER_INSECURE_COOKIES=1`.
+The browser drops `Secure` cookies over plain HTTP, so every return from GitLab ends with _Sign-in took too long_. Serve the panel over HTTPS. For a local test only, set `HOLTKEEPER_INSECURE_COOKIES=1`.
 
-**Passkeys fail after a move to a new host name.** Passkeys belong to the host name of `HOLTKEEPER_PUBLIC_URL`. Issue recovery links (`holtkeeper users recover-link <user>`) so people register a passkey for the new host.
+**GitLab says the redirect URI is invalid.** The OAuth application's redirect URI must be exactly `HOLTKEEPER_PUBLIC_URL` followed by `/api/auth/gitlab/callback`.
 
-**No setup link in the log.** The link is logged only while no user exists, or the only user has no passkey yet. Look at the web process log, not the workers'. If an admin exists already, issue a link with `holtkeeper users recover-link` ([Sign-in](/self-host/configure/sign-in/#links-from-the-command-line)).
+**_You have no access to any repository Holtkeeper tracks._** The person has no GitLab role in a tracked repository, or no forge in Settings › Integrations has the same origin as `HOLTKEEPER_GITLAB_OAUTH_URL`; the web log warns about the latter at start. Super admins can still sign in and fix it.
 
-**Too many attempts.** The password provider answers `429` for a minute after five failures a minute per process.
+**A super admin is refused as a mismatch.** The username is pinned to the GitLab id that first signed in with it. If the account was recreated, remove the `auth:super-admin:<username>` key from the store's kv table, or list the new username.
 
 ## `/readyz` answers 503
 

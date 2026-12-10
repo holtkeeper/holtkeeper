@@ -5,17 +5,15 @@ import { parseAccountSection, visibleAccountSections } from './account-sections.
 describe('account sections', () => {
   test('only known sections parse', () => {
     expect(parseAccountSection('agents')).toBe('agents')
-    expect(parseAccountSection('sign-in')).toBe('sign-in')
-    expect(parseAccountSection('mcp')).toBeUndefined()
+    expect(parseAccountSection('sign-in')).toBeUndefined()
+    expect(parseAccountSection('linked')).toBeUndefined()
     expect(parseAccountSection(undefined)).toBeUndefined()
   })
 
-  test('Sign-in is there only for the users provider', () => {
-    expect(visibleAccountSections('users')).toContain('sign-in')
-    expect(visibleAccountSections('header')).toEqual([
+  test('every provider gets the same sections', () => {
+    expect(visibleAccountSections()).toEqual([
       'profile',
       'teams',
-      'linked',
       'access',
       'agents',
       'preferences',

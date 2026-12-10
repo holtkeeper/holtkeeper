@@ -17,7 +17,6 @@ import type {
   RepoRef,
   TagPushedEvent,
 } from '@holtkeeper/forge'
-import { forgeProvider } from '@holtkeeper/identities'
 import { selectionCovers } from '@holtkeeper/jobs'
 import {
   type MergeRequestEvent,
@@ -42,6 +41,7 @@ import { z } from 'zod'
 import { appendAudit } from './audit.ts'
 import { CHAT_MARKER, chatFor } from './chat.ts'
 import { type ServerDeps, repoTarget } from './context.ts'
+import { signInProviderFor } from './forge-actors.ts'
 import { noteDefaultBranchPush } from './freshness.ts'
 import { automaticJobReady } from './jobs.ts'
 import { captureReplyLearning, harvestReviewSignals } from './learnings.ts'
@@ -639,13 +639,12 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           return { enqueued: fromPolicies }
         const surface = chat.surface('merge-requests')
         if (!surface) return ignore('no merge request surface')
-        const forgeKind = config.forges[repo.forge]?.kind === 'github' ? 'github' : 'gitlab'
         const outcome = await router.handle(
           {
             surface: surface.id,
             thread: mergeRequestThread(repo, iid, event.inThread ? event.discussionId : undefined),
             actor: {
-              provider: forgeProvider(forgeKind, repo.forge),
+              provider: signInProviderFor(deps, repo.forge) ?? `forge:${repo.forge}`,
               externalId: event.authorId ?? '',
               ...(event.author && { username: event.author }),
             },

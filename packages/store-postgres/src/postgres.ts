@@ -1,7 +1,6 @@
 import type { Store } from '@holtkeeper/store'
 import { SQL } from 'bun'
 
-import { postgresExternalAccounts } from './accounts.ts'
 import { postgresAiUsage } from './ai-usage.ts'
 import { postgresAudit } from './audit.ts'
 import { postgresChat } from './chat.ts'
@@ -16,14 +15,14 @@ import {
   type CredentialRow,
   type IdentityRow,
   type LinkTokenRow,
-  type PasskeyRow,
+  type RepoAccessRow,
   type SettingRow,
   type UserRow,
   toAnalysis,
   toCredential,
   toIdentity,
   toLinkToken,
-  toPasskey,
+  toRepoAccess,
   toSetting,
   toUser,
 } from './rows.ts'
@@ -77,9 +76,9 @@ export function resolveUrl(url: PostgresStoreOptions['url']): string {
  * A `Store` backed by PostgreSQL through Bun's built-in client (`Bun.SQL`), with every table in
  * one schema. Creating it does not connect: the pool opens and pending migrations run on the
  * first call (or `ready()`), and a failed start is retried by the next call. It behaves like
- * `memoryStore` for every contract in `describeStoreContract`. Like SQLite, passkeys, identities
- * and link tokens can only be saved for a user that exists; `removeUser` cascades to them and to
- * the user's external accounts.
+ * `memoryStore` for every contract in `describeStoreContract`. Like SQLite, identities, link
+ * tokens and repository access can only be saved for a user that exists; `removeUser` cascades to
+ * them.
  */
 export function postgresStore(options: PostgresStoreOptions): PostgresStore {
   const schema = checkSchemaName(options.schema ?? 'holtkeeper')
@@ -116,7 +115,6 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     config: postgresConfig(db, schema),
     kv: postgresKv(db),
     audit: postgresAudit(db),
-    externalAccounts: postgresExternalAccounts(db),
     libraries: postgresLibraries(db),
     slackMessages: postgresSlackMessages(db),
     database: postgresDatabase(db, schema),
@@ -341,36 +339,7 @@ function coreStores(db: () => Promise<Db>): CoreStores {
       },
       async removeUser(id) {
         const { sql, t } = await db()
-        await sql.begin(async (tx) => {
-          await tx`DELETE FROM ${t.externalAccounts} WHERE user_id = ${id}`
-          await tx`DELETE FROM ${t.users} WHERE id = ${id}`
-        })
-      },
-      async listPasskeys(userId) {
-        const { sql, t } = await db()
-        const rows: PasskeyRow[] = await sql`
-          SELECT * FROM ${t.passkeys} WHERE user_id = ${userId} ORDER BY seq`
-        return rows.map(toPasskey)
-      },
-      async getPasskey(id) {
-        const { sql, t } = await db()
-        const [row]: PasskeyRow[] = await sql`SELECT * FROM ${t.passkeys} WHERE id = ${id}`
-        return row ? toPasskey(row) : undefined
-      },
-      async putPasskey(p) {
-        const { sql, t } = await db()
-        await sql`
-          INSERT INTO ${t.passkeys} (id, user_id, public_key, counter, transports, label, created_at, last_used_at)
-          VALUES (${p.id}, ${p.userId}, ${p.publicKey}, ${p.counter},
-            ${p.transports ? sql.json(p.transports) : null}, ${orNull(p.label)}, ${p.createdAt},
-            ${orNull(p.lastUsedAt)})
-          ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, public_key = excluded.public_key,
-            counter = excluded.counter, transports = excluded.transports, label = excluded.label,
-            created_at = excluded.created_at, last_used_at = excluded.last_used_at`
-      },
-      async removePasskey(id) {
-        const { sql, t } = await db()
-        await sql`DELETE FROM ${t.passkeys} WHERE id = ${id}`
+        await sql`DELETE FROM ${t.users} WHERE id = ${id}`
       },
       async findIdentity(provider, subject) {
         const { sql, t } = await db()
@@ -384,12 +353,31 @@ function coreStores(db: () => Promise<Db>): CoreStores {
           SELECT * FROM ${t.identities} WHERE user_id = ${userId} ORDER BY provider, subject`
         return rows.map(toIdentity)
       },
+      async findIdentityByUsername(provider, username) {
+        const { sql, t } = await db()
+        const [row]: IdentityRow[] = await sql`
+          SELECT * FROM ${t.identities}
+          WHERE provider = ${provider} AND lower(username) = ${username.toLowerCase()} LIMIT 1`
+        return row ? toIdentity(row) : undefined
+      },
+      async listIdentitiesByProvider(provider) {
+        const { sql, t } = await db()
+        const rows: IdentityRow[] = await sql`
+          SELECT * FROM ${t.identities} WHERE provider = ${provider} ORDER BY subject`
+        return rows.map(toIdentity)
+      },
       async putIdentity(i) {
         const { sql, t } = await db()
         await sql`
-          INSERT INTO ${t.identities} (provider, subject, user_id, email)
-          VALUES (${i.provider}, ${i.subject}, ${i.userId}, ${orNull(i.email)})
-          ON CONFLICT (provider, subject) DO UPDATE SET user_id = excluded.user_id, email = excluded.email`
+          INSERT INTO ${t.identities} (provider, subject, user_id, email, username, avatar_url, updated_at)
+          VALUES (${i.provider}, ${i.subject}, ${i.userId}, ${orNull(i.email)}, ${orNull(i.username)},
+            ${orNull(i.avatarUrl)}, ${orNull(i.updatedAt)})
+          ON CONFLICT (provider, subject) DO UPDATE SET user_id = excluded.user_id, email = excluded.email,
+            username = excluded.username, avatar_url = excluded.avatar_url, updated_at = excluded.updated_at`
+      },
+      async removeIdentity(provider, subject) {
+        const { sql, t } = await db()
+        await sql`DELETE FROM ${t.identities} WHERE provider = ${provider} AND subject = ${subject}`
       },
       async putLinkToken(token) {
         const { sql, t } = await db()
@@ -405,6 +393,36 @@ function coreStores(db: () => Promise<Db>): CoreStores {
         const [row]: LinkTokenRow[] = await sql`
           SELECT * FROM ${t.linkTokens} WHERE token_hash = ${hash}`
         return row ? toLinkToken(row) : undefined
+      },
+      async listRepoAccess(userId) {
+        const { sql, t } = await db()
+        const rows: RepoAccessRow[] = await sql`
+          SELECT * FROM ${t.repoAccess} WHERE user_id = ${userId} ORDER BY forge, path`
+        return rows.map(toRepoAccess)
+      },
+      async replaceRepoAccess(userId, rows) {
+        const { sql, t } = await db()
+        await sql.begin(async (tx) => {
+          await tx`DELETE FROM ${t.repoAccess} WHERE user_id = ${userId}`
+          for (const r of rows) {
+            // oxlint-disable-next-line no-await-in-loop -- one transaction, rows in order
+            await tx`
+              INSERT INTO ${t.repoAccess} (user_id, forge, path, level, source, synced_at)
+              VALUES (${userId}, ${r.forge}, ${r.path}, ${r.level}, ${r.source}, ${r.syncedAt})
+              ON CONFLICT (user_id, forge, path) DO UPDATE SET level = excluded.level,
+                source = excluded.source, synced_at = excluded.synced_at`
+          }
+        })
+      },
+      async listRepoAccessByRepo(forge, path) {
+        const { sql, t } = await db()
+        const rows: RepoAccessRow[] = await sql`
+          SELECT * FROM ${t.repoAccess} WHERE forge = ${forge} AND path = ${path} ORDER BY user_id`
+        return rows.map(toRepoAccess)
+      },
+      async removeRepoAccessForRepo(forge, path) {
+        const { sql, t } = await db()
+        await sql`DELETE FROM ${t.repoAccess} WHERE forge = ${forge} AND path = ${path}`
       },
     },
   }

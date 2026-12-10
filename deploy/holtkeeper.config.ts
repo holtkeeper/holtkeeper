@@ -1,4 +1,6 @@
-import { passwordAuth } from '@holtkeeper/auth-password'
+import type { ManageRole } from '@holtkeeper/access'
+import { gitlabSignIn } from '@holtkeeper/auth-gitlab'
+import { usersAuth } from '@holtkeeper/auth-users'
 import { defineConfig } from '@holtkeeper/core'
 import { env } from '@holtkeeper/forge'
 import { postgresStore } from '@holtkeeper/store-postgres'
@@ -12,25 +14,48 @@ import { sqliteStore } from '@holtkeeper/store-sqlite'
  * - `HOLTKEEPER_DATABASE_URL` set: Postgres (required for more than one process), else SQLite in /data.
  * - `HOLTKEEPER_S3_BUCKET` set: artifacts in any S3-compatible storage (required for more than one process), else /data.
  *   Optional `HOLTKEEPER_S3_QUOTA` (bytes) is the space the bucket offers, shown against usage in Settings › System.
+ * - People sign in with GitLab: `HOLTKEEPER_GITLAB_OAUTH_URL` (default https://gitlab.com),
+ *   `HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID`, `HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET`; redirect URI
+ *   `${HOLTKEEPER_PUBLIC_URL}/api/auth/gitlab/callback`. `HOLTKEEPER_SUPER_ADMINS` lists GitLab
+ *   usernames that administer everything; `HOLTKEEPER_MANAGE_ROLE` (default developer) is the
+ *   GitLab role that manages a repository in Holtkeeper.
  */
 const multiProcess = Boolean(process.env.HOLTKEEPER_DATABASE_URL)
 const port = Number(process.env.HOLTKEEPER_PORT ?? 7420)
+const publicUrl = process.env.HOLTKEEPER_PUBLIC_URL
+if (!publicUrl) throw new Error('GitLab sign-in needs HOLTKEEPER_PUBLIC_URL')
+
+const store = multiProcess
+  ? postgresStore({ url: env('HOLTKEEPER_DATABASE_URL') })
+  : sqliteStore({ path: '/data/holtkeeper.db' })
 
 export default defineConfig({
   server: {
-    auth: passwordAuth({
-      password: env('HOLTKEEPER_ROOT_PASSWORD'),
+    auth: usersAuth({
+      store: store.users,
+      audit: store.audit,
+      kv: store.kv,
       sessionSecret: env('HOLTKEEPER_SESSION_SECRET'),
+      origin: publicUrl,
       secureCookies: process.env.HOLTKEEPER_INSECURE_COOKIES !== '1',
+      signIn: gitlabSignIn({
+        url: process.env.HOLTKEEPER_GITLAB_OAUTH_URL ?? 'https://gitlab.com',
+        clientId: env('HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID'),
+        clientSecret: env('HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET'),
+      }),
+      superAdmins: (process.env.HOLTKEEPER_SUPER_ADMINS ?? '')
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean),
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      manageRole: (process.env.HOLTKEEPER_MANAGE_ROLE ?? 'developer') as ManageRole,
     }),
-    store: multiProcess
-      ? postgresStore({ url: env('HOLTKEEPER_DATABASE_URL') })
-      : sqliteStore({ path: '/data/holtkeeper.db' }),
+    store,
     ...(multiProcess ? {} : { databasePath: '/data/holtkeeper.db' }),
     vaultKey: env('HOLTKEEPER_VAULT_KEY'),
     hostname: '0.0.0.0',
     port,
-    ...(process.env.HOLTKEEPER_PUBLIC_URL ? { publicUrl: process.env.HOLTKEEPER_PUBLIC_URL } : {}),
+    publicUrl,
     artifacts: process.env.HOLTKEEPER_S3_BUCKET
       ? {
           kind: 's3',

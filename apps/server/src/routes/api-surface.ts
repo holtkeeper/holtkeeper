@@ -169,7 +169,14 @@ export function createApiSurface(deps: ServerDeps) {
   const cache = createFleetCache()
   const usage = mcpUsage({ ...(store.kv ? { kv: store.kv } : {}), now: deps.now })
   const tokens: McpTokens | undefined = store.kv
-    ? mcpTokens({ kv: store.kv, users: store.users, now: deps.now })
+    ? mcpTokens({
+        kv: store.kv,
+        users: store.users,
+        ...(deps.auth.principalFor && {
+          principalFor: (id: string) => deps.auth.principalFor!(id),
+        }),
+        now: deps.now,
+      })
     : undefined
   const targetOf = (repo: RepoRef) => repoTarget(config, repo)
   const reach = catalogReach(store.settings, targetOf)

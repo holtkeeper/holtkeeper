@@ -1,4 +1,4 @@
-import type { Action, Grant, Principal, Role, Scope } from '@holtkeeper/access'
+import type { Action, Grant, Principal, Scope } from '@holtkeeper/access'
 import type { TeamMember } from '@holtkeeper/access/teams'
 import type { TranscriptLine } from '@holtkeeper/agent'
 import type { ApiEcosystem, ApiPackage, ApiSymbol, PackageDiff } from '@holtkeeper/api-surface'
@@ -40,7 +40,6 @@ import type {
   ReactionTotals,
   AuditVerification,
   CredentialCapabilities,
-  ExternalVerification,
   ConfigDocumentType,
   ConfigRevision,
   Job as StoredJob,
@@ -108,6 +107,10 @@ export interface MePrincipal extends Principal {
 export interface MeResponse {
   principal: MePrincipal | null
   auth: AuthInfo
+  /** The caller is a super admin from the config file. */
+  superAdmin?: boolean
+  /** The caller's account at the sign-in provider. */
+  signIn?: { provider: string; username: string; webUrl?: string }
   /**
    * The `access.crossTeam` level: unless `off`, any read grant also reaches every team's catalog
    * (Dependencies, Public API, Stack).
@@ -175,43 +178,6 @@ export interface HistoryScope {
 
 /** `GET /api/audit/verify?fromSeq=&toSeq=` */
 export type AuditVerifyResponse = AuditVerification
-
-/** An external account linked to a principal; the challenge hash never leaves the server. */
-export interface ExternalAccountView {
-  id: string
-  userId: string
-  provider: string
-  externalId: string
-  username?: string
-  verification: ExternalVerification
-  linkedBy: string
-  linkedAt: Timestamp
-  verifiedAt?: Timestamp
-  /** When the pending challenge code expires. */
-  challengeExpiresAt?: Timestamp
-}
-
-/** `GET /api/accounts`, `GET /auth/users/admin/users/:id/accounts` */
-export interface ExternalAccountList {
-  accounts: ExternalAccountView[]
-}
-
-/** `POST /api/accounts`, `POST /auth/users/admin/users/:id/accounts` */
-export interface LinkAccountInput {
-  /** `gitlab:<forgeId>`, `github:<forgeId>`, ... */
-  provider: string
-  /** Numeric user id for GitLab and GitHub. */
-  externalId: string
-  username?: string
-}
-
-/** `POST /api/accounts/:id/challenge` — shown once. */
-export interface AccountChallenge {
-  code: string
-  expiresAt: Timestamp
-  /** Post this as a merge request or issue comment, or send it to the bot. */
-  command: string
-}
 
 export type SeverityCounts = Record<Severity, number>
 
@@ -1430,90 +1396,117 @@ export interface PersonView {
   avatarUrl: string
 }
 
-// Users (only with the `users` auth provider), under `/auth/users`.
+// Users (only with the `users` auth provider), under `/api/auth`.
 
-/** A user; `GET /auth/users/me` returns the caller's own. */
+/** How a user reads in the panel: a config super admin, an admin, a GitLab member or an agent account. */
+export type UserRole = 'super-admin' | 'admin' | 'member' | 'agent'
+
+/** A user as `GET /api/auth/admin/users` lists them. */
 export interface UserView {
   id: string
   name: string
   email?: string
+  /** Manual grants only: the admin flag or an agent preset. Repository access is in `access`. */
   grants: Grant[]
   disabled: boolean
   createdAt: Timestamp
-  /** Principal id of who invited the user (`cli`, `bootstrap` for accounts not made by a person). */
+  /** Who created the account: `gitlab` for sign-in, `cli`, or the id of the admin. */
   createdBy?: string
-  /** The person behind `createdBy` when it is a user: the Account page's "Given by". */
+  /** The person behind `createdBy` when it is a user. */
   creator?: PersonView
-  passkeys: {
-    id: string
-    label?: string
-    createdAt: Timestamp
-    lastUsedAt?: Timestamp
-  }[]
-  identities: { provider: string; email?: string }[]
+  /** The user's GitLab account; absent for agent accounts. */
+  gitlab?: { id: string; username: string; webUrl?: string }
+  role: UserRole
+  /** Repositories managed and read through forge roles, and when they were last synced. */
+  access: { manage: number; read: number; syncedAt?: Timestamp }
   avatarUrl: string
   /** When the user last made a signed-in request (recorded at most once a minute). */
   lastSeenAt?: Timestamp
-  /** The newest enrollment link while the user has never signed in. */
-  invite?: UserInviteView
   /** The user's teams: their home teams, else the teams they are members of or their grants name. */
   teams?: string[]
 }
 
-/** An enrollment link a user has not used yet. */
-export interface UserInviteView {
-  createdAt?: Timestamp
-  expiresAt: Timestamp
-  /** The link ran out; a new one has to be sent. */
-  expired: boolean
-  createdBy?: string
+/** One repository a user may reach through their forge role. */
+export interface RepoAccessView {
+  forge: string
+  path: string
+  /** Forge access level: 10 guest, 15 planner, 20 reporter, 30 developer, 40 maintainer, 50 owner. */
+  level: number
+  role: 'manage' | 'read'
+  /** `sign-in`: the person's own sign-in (levels are lower bounds); `sweep`: the periodic sync. */
+  source: 'sign-in' | 'sweep'
+  syncedAt: Timestamp
 }
 
-/** `GET /auth/users/admin/users` */
+/** `GET /api/auth/admin/users/:id/access` */
+export interface UserAccessView {
+  repos: RepoAccessView[]
+  /** The forge level at and above which a repository is managed (`manageRole`). */
+  manageLevel: number
+}
+
+/** `GET /api/auth/me`: the caller's own account with their repository access. */
+export interface AccountView extends UserView, UserAccessView {}
+
+/** `GET /api/auth/admin/users` */
 export interface UserList {
   users: UserView[]
 }
 
-/** `POST /auth/users/admin/users` — invites a user; grants must be within the inviter's. */
-export interface InviteUserInput {
+/** `POST /api/auth/admin/users`: creates an agent account. `admin` needs a super admin. */
+export interface CreateAgentInput {
   name: string
-  email?: string
-  grants: Grant[]
+  preset: 'viewer' | 'admin'
 }
 
-/** A one-time link for setting up a passkey; shown once. */
+/** A login link for an agent account; shown once. */
 export interface LinkResponse {
   user: UserView
   link: string
   expiresAt: Timestamp
 }
 
-/** `PATCH /auth/users/admin/users/:id` */
+/**
+ * `PATCH /api/auth/admin/users/:id`. `admin` (GitLab users) needs a super admin; `preset` is for
+ * agents only. Never on yourself or a config super admin.
+ */
 export interface UpdateUserInput {
   name?: string
-  email?: string
-  grants?: Grant[]
   disabled?: boolean
+  admin?: boolean
+  preset?: 'viewer' | 'admin'
 }
 
-/** The role a link's grants read as (`roleOf` in `@holtkeeper/access`), shown before sign-in. */
-export type LinkRole = Role
-
-/**
- * `GET /auth/users/link/:token` — what a live, unused setup or recovery link is for. `grants`
- * gives only the number of grants and their role, never scopes, team names or who issued it.
- */
-export interface LinkInfo {
-  purpose: 'enroll' | 'recover'
-  userName: string
-  expiresAt: Timestamp
-  grants: { count: number; role: LinkRole }
+/** `POST /api/auth/admin/users/:id/login-link` */
+export interface LoginLinkInput {
+  ttl?: '15m' | '1h' | '24h'
 }
 
-/** The 410 body of a used or expired link: when it was used or when it expired, nothing else. */
-export interface LinkGone extends ApiError {
-  state: 'used' | 'expired'
+/** `PATCH /api/auth/me` */
+export interface RenameSelfInput {
+  name: string
+}
+
+/** The outcome of one access sweep. */
+export interface AccessSyncStatus {
   at: Timestamp
+  /** Tracked repositories whose members were read. */
+  repos: number
+  /** Users whose access changed. */
+  users: number
+  added: number
+  removed: number
+  /** Repositories (or forges, when listing failed) whose access was kept as it was. */
+  failed: { repo: string; error: string }[]
+  /** Whether a panel forge serves the sign-in GitLab. */
+  forgeMatched: boolean
+}
+
+/** `GET /api/access/status` */
+export interface AccessStatusResponse {
+  last?: AccessSyncStatus
+  signIn?: { provider: string; url: string }
+  forgeMatched: boolean
 }
 
 /** `GET /api/jobs/:id` — a background analysis run with its attempts; the log is read apart. */

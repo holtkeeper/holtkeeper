@@ -6,26 +6,26 @@ Route `/settings/people`, body `features/settings/sections/PeopleSection.tsx`, e
 
 ## Users
 
-`features/users/People.tsx`, shown with `users:read` and the `users` auth provider only.
+`features/users/People.tsx`, shown with a global `users:read` and the `users` auth provider only.
 
-- **Strip** — `GET /auth/users/admin/summary` (`usePeopleSummary`): people, active, invited, disabled, admins, without a passkey or SSO, and the sign-in methods on offer.
-- **Toolbar** — search (name, email, team), Role, Team, Sign-in and Status filters (`PeopleFilter`, `matchesPeople` in `lib/people.ts`; Status starts at Active and Invited), "x of y shown", and a Table | Access map switch. **Invite people** (`users:invite`) is the section header's primary action. Disabled people fold into a footer button that adds them to the Status filter.
-- **Table** — person (avatar, name, email, `you`), teams (`UserView.teams`: home teams, else the teams the person is a member of or that the grants name), role, applies to (the preset's scope, else the number of grants), last seen (`UserView.lastSeenAt`), sign-in (`signInLabel`), status with the invite note ("Link expires in 2 days", "Link expired · send a new one"). A row opens the person's sheet; the open person and its tab live in the URL as `?item=<userId>&tab=` (Role is the default tab), so ⌘K and links can open a person directly.
-- **Access map** — `AccessMap.tsx` over the filtered people (`lib/access-map.ts`); clicking a person opens their sheet.
-- **Invite** — `InviteDialog.tsx`: name, email, a role preset with its scope (Admin always covers everything), or exact grants. The one-time link is shown once in `LinkDialog`.
+- **Strip** — `GET /api/auth/admin/summary` (`usePeopleSummary`): people, admins (super admins included), members, agents, members without access, disabled, and when access was last synced (with how many repositories kept their old access after a failure). **Sync access now** (global `users:write`) runs `POST /api/access/sync`.
+- **Forge warning** — when `GET /api/access/status` says no panel forge serves the sign-in GitLab: nobody gets repository access until one does.
+- **Toolbar** — search (name, email, GitLab username, team), Role, Team and Status filters (`PeopleFilter`, `matchesPeople` in `lib/people.ts`; Status starts at Active and No access), "x of y shown". **Add agent account** (global `users:write`) is the section header's primary action. Disabled people fold into a footer button that adds them to the Status filter.
+- **Table** — person (avatar, name, `@username` or "agent account", `you`), role, repositories (`accessLabel`: `12 manage · 30 read`, Everything for admins), teams, last seen (`UserView.lastSeenAt`), status (Active, No access: a member whose GitLab roles reach no tracked repository, Disabled). A row opens the person's sheet; the open person and its tab live in the URL as `?item=<userId>&tab=` (Access is the default tab), so ⌘K and links can open a person directly.
+- **Add agent account** — `AgentDialog.tsx`: name and preset (Viewer, or Admin for super admins). The first login link (15 minutes) is shown once in `LinkDialog`.
 
 ### UserSheet
 
-`features/users/UserSheet.tsx`, a `SideSheet` with J/K through the shown rows. The header shows status, role, teams, "Added … by …" (`UserView.creator`) and the invite note. Quiet actions: **Send a new invite** (`POST /auth/users/admin/users/:id/invite`, `useResendInvite`, with `users:invite`) while the person never signed in, otherwise **Create recovery link** (`users:write`), and **Disable**/**Enable** (never on yourself). The ⋯ menu edits name and email.
+`features/users/UserSheet.tsx`, a `SideSheet` with J/K through the shown rows. The header shows the GitLab account (linked), status, role, teams and "Added … by …". Quiet actions: **Issue login link** for agent accounts (`LoginLinkDialog.tsx`: 15 minutes, 1 hour or 24 hours, shown once) and **Disable**/**Enable**; the ⋯ menu renames. None of them on yourself or a super admin, and on admins only for super admins.
 
-- **Role and access** — the preset picker (`RolePicker.tsx`) marks the current role and the new one, then Applies to (`ScopeEditor`), "What … can do" (`abilityChanges`: Allowed, Gains, Loses, Not allowed), and the raw grants with **Edit exact grants** (`GrantsEditor`). Save writes `PATCH /auth/users/admin/users/:id { grants }`; nothing is written until Save, and grants that match no preset show as Custom and stay untouched unless a preset is picked or the grants are edited. Your own access is read-only here.
-- **Sign-in** — passkeys (remove with `users:write`) and linked single sign-on identities.
+- **Access** — the person's repositories from `GET /api/auth/admin/users/:id/access`: GitLab role, Manage or Read, source and sync time, with "Access comes from GitLab roles; change it in GitLab".
+- **Role** — super admins are locked "from config"; for people **Make admin** / **Remove admin** (super admins only); for agents the preset picker (`RolePicker.tsx`), which signs the agent out everywhere.
 - **Teams** — `UserView.teams`; teams only drive "My teams", never access.
-- **Activity** — last seen, then what the person did from `GET /api/history?actor=<id>` (`useHistory`), so it follows the Audit log's visibility: a global `audit:read` sees everything, `repos:read` only the events of repositories the viewer reads.
+- **Activity** — what the person did from `GET /api/history?actor=<id>` (`useHistory`), so it follows the Audit log's visibility: a global `audit:read` sees everything, `repos:read` only the events of repositories the viewer reads.
 
 ## Roles
 
-`lib/roles.ts`: four presets (Viewer, Developer, Maintainer, Admin), each one grant with the preset's actions on one scope, Admin `*` on everything. `roleOf(grants)` returns the preset and the union of the grants' scopes only when every grant carries exactly a preset's actions (Admin: a single `*` grant on everything); anything else is `custom`, `none` without grants. `grantsForRole(role, scope)` builds the grants a picked preset saves. The Roles block shows each preset with how many enabled people hold it.
+The Roles block explains Super admin, Admin, Member and Agent (`userRoleLabels`, `userRoleDescriptions` in `lib/roles.ts`) with how many people hold each, and how GitLab roles map to Read and Manage.
 
 ## Reach
 

@@ -11,9 +11,8 @@ const usage = `Usage: holtkeeper <command> [options]
 
 Commands:
   serve                     Start the server from the config's \`server\` section
-  users <action>            Manage accounts of \`users\` sign-in in the config's store:
-                            list, add <name>, login-link <user>, enroll-link <user>,
-                            recover-link <user> (user is an id, email or name)
+  users <action>            Manage accounts in the config's store: list, add <name> (an agent
+                            account), login-link <user> (agents only; user is an id, email or name)
   secrets <action>          Secret reports: fingerprint (of the value on stdin),
                             match <fingerprint...> (find it in an OpenBao/Vault KV v2 engine)
   review-eval               Measure Code Review: precision and recall on the golden set (needs
@@ -33,9 +32,8 @@ Serve options:
   --drain-timeout <time>    On SIGTERM, let running jobs finish this long, e.g. 30s (default)
 
 Users options:
-  --admin                   users add: every action on everything (default: no grants)
-  --email <address>         users add: the account's email
-  --ttl <time>              Link lifetime, e.g. 15m or 2h (login 15m, others 72h)
+  --admin                   users add: every action on everything (default: read everything)
+  --ttl <time>              Login link lifetime, e.g. 15m or 2h (default 15m)
   --json                    Print JSON
 
 Secrets options:
@@ -57,8 +55,8 @@ Review-eval options:
   --no-acceptance           Print only the golden set result
   --json                    Print JSON
 
-A login link signs its holder in once, without a passkey: hand it to an AI agent that drives
-the web UI. Treat it like a password until it expires.`
+Login links are for agent accounts (users without GitLab): one signs its holder in once, so an
+AI agent can drive the web UI. Treat it like a password until it expires.`
 
 /** Where the CLI writes; tests capture it. */
 export interface Io {
@@ -94,7 +92,6 @@ export async function cli(argv: string[], io: Io, services: CliServices = {}): P
       'max-jobs': { type: 'string' },
       'drain-timeout': { type: 'string' },
       admin: { type: 'boolean', default: false },
-      email: { type: 'string' },
       ttl: { type: 'string' },
       case: { type: 'string', multiple: true },
       repeat: { type: 'string' },

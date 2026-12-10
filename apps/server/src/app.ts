@@ -3,13 +3,15 @@ import { CredentialInputError, CredentialNotFoundError } from '@holtkeeper/crede
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 
+import { authHostFor } from './access-sync.ts'
 import { auditMiddleware } from './audit.ts'
 import { type Env, ForbiddenException, type ServerDeps, withTeams } from './context.ts'
 import { createEventDispatcher } from './events.ts'
+import { signInAccountOf } from './forge-actors.ts'
 import { releaseVersion } from './health.ts'
 import { inboxServiceFor } from './inbox.ts'
 import { repoHooks } from './repo-hooks.ts'
-import { accountRoutes } from './routes/accounts.ts'
+import { accessRoutes } from './routes/access.ts'
 import { aiCatalogRoutes } from './routes/ai-catalog.ts'
 import { aiRoutes } from './routes/ai.ts'
 import { analysisRoutes } from './routes/analyses.ts'
@@ -58,13 +60,14 @@ import { serverPoller } from './updates.ts'
 import { crossTeamPolicy } from './visibility.ts'
 
 /**
- * The HTTP application: `/api/*` for the UI and clients, `/auth/<provider>/*` for the active auth
- * provider, `/mcp` for agents. Static UI files are added by `serveWeb`.
+ * The HTTP application: `/api/*` for the UI and clients (`/api/auth/*` served by the active auth
+ * provider), `/mcp` for agents. Static UI files are added by `serveWeb`.
  */
 export function createApp(deps: ServerDeps) {
   const app = new Hono<Env>()
   const supply = deps.supply ?? supplyToolsAccess(deps)
   const apiSurface = createApiSurface(deps)
+  deps.auth.attach?.(authHostFor(deps))
 
   app.onError((error, c) => {
     if (error instanceof ForbiddenException) return c.json<ForbiddenError>(error.body(), 403)
@@ -99,11 +102,10 @@ export function createApp(deps: ServerDeps) {
     invalidateHome(deps)
   })
 
-  app.all(`/auth/${deps.auth.name}/*`, async (c) => {
-    const prefix = `/auth/${deps.auth.name}`
+  app.all('/api/auth/*', async (c) => {
     const response = await deps.auth.handle?.(
       c.req.raw,
-      c.req.path.slice(prefix.length) || '/',
+      c.req.path.slice('/api/auth'.length) || '/',
       c.get('principal'),
     )
     return response ?? c.json<ApiError>({ error: 'not found' }, 404)
@@ -122,9 +124,12 @@ export function createApp(deps: ServerDeps) {
       for (const [key, team] of Object.entries(deps.config.teams))
         if (team.title && reach.has(key)) teamTitles[key] = team.title
     }
+    const account =
+      principal?.provider === 'users' ? await signInAccountOf(deps, principal.id) : undefined
     return c.json<MeResponse>({
       principal: await withAvatar(deps, principal),
       auth: deps.auth.info(),
+      ...account,
       crossTeam: await crossTeamPolicy(deps.store.settings),
       ...(version && { version }),
       ...(publicUrl && { publicUrl }),
@@ -136,7 +141,7 @@ export function createApp(deps: ServerDeps) {
   api.route('/', auditLogRoutes(deps))
   api.route('/', homeRoutes(deps))
   api.route('/', inboxRoutes(deps))
-  api.route('/', accountRoutes(deps))
+  api.route('/', accessRoutes(deps))
   api.route('/', auditRoutes(deps, supply))
   api.route('/', repoRoutes(deps))
   api.route('/', analysisRoutes(deps))

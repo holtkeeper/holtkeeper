@@ -18,6 +18,7 @@ describe('current user', () => {
   test('prefers the commit email', async () => {
     const { forge } = setup()
     expect(await forge.getCurrentUser!()).toEqual({
+      id: '7',
       username: 'holtkeeper-bot',
       name: 'Holtkeeper Bot',
       email: 'bot-commits@example.com',

@@ -1,4 +1,4 @@
-import type { Action, CrossTeamLevel, Grant, Principal, Role } from '@holtkeeper/api'
+import type { Action, CrossTeamLevel, Grant, Principal } from '@holtkeeper/api'
 
 import { roleNames, roleOf } from './roles.ts'
 import { type SettingsSectionId, settingsSectionIds } from './settings-sections.ts'
@@ -124,17 +124,6 @@ export const actionLabels: Readonly<Record<Action, string>> = {
   'users:invite': 'invite people',
   'users:write': 'change people and their access',
   'audit:read': 'read the whole audit log',
-}
-
-/**
- * Words for the coarse `Role` the server sends before sign-in (the setup link page), taken from
- * the preset names People uses.
- */
-export const roleLabels: Readonly<Record<Role, string>> = {
-  admin: roleNames.admin,
-  viewer: roleNames.viewer,
-  custom: roleNames.custom,
-  none: roleNames.none,
 }
 
 /**

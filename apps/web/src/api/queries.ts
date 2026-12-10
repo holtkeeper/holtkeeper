@@ -24,10 +24,8 @@ import type {
   UpdateSecretReportInput,
   CreateJobInput,
   ForgeWebhookInput,
-  LinkAccountInput,
   CreateCredentialInput,
   ForgeSshKeyInput,
-  InviteUserInput,
   PutConfigInput,
   PutSettingInput,
   RepoRef,
@@ -37,8 +35,9 @@ import type {
   UpdateCredentialInput,
   UpdateUserInput,
   UserPreferencesInput,
+  CreateAgentInput,
+  LoginLinkInput,
 } from '@holtkeeper/api'
-import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -105,13 +104,11 @@ export const keys = {
   database: ['database'] as const,
   egressCache: ['egress-cache'] as const,
   libraries: ['libraries'] as const,
-  accounts: ['accounts'] as const,
   chat: ['chat'] as const,
   chatContext: (threadId: string) => ['chat', 'context', threadId] as const,
   slack: ['slack'] as const,
   users: ['users'] as const,
   account: ['account'] as const,
-  link: (token: string) => ['link', token] as const,
   qa: ['qa'] as const,
   qaTasks: (days: number) => ['qa', 'tasks', days] as const,
   qaTask: (key: string) => ['qa', 'task', key] as const,
@@ -1412,32 +1409,16 @@ export function useChatMutations() {
   }
 }
 
-export const useAccounts = (enabled = true) =>
-  useQuery({ queryKey: keys.accounts, queryFn: api.accounts, enabled, retry: false })
-
-/** Link, unlink and verify external accounts; each refreshes the list. */
-export function useAccountMutations() {
-  const client = useQueryClient()
-  const onSuccess = () => client.invalidateQueries({ queryKey: keys.accounts })
-  return {
-    link: useMutation({
-      mutationFn: (input: LinkAccountInput) => api.linkAccount(input),
-      onSuccess,
-    }),
-    unlink: useMutation({ mutationFn: (id: string) => api.unlinkAccount(id), onSuccess }),
-    challenge: useMutation({ mutationFn: (id: string) => api.accountChallenge(id), onSuccess }),
-  }
-}
-
 export const useUsers = (enabled = true) =>
   useQuery({ queryKey: keys.users, queryFn: api.users, enabled })
 
+/** Creating agents, changing people, issuing agent login links; each refreshes the user list. */
 export function useUserMutations() {
   const client = useQueryClient()
   const onSuccess = () => client.invalidateQueries({ queryKey: keys.users })
   return {
-    invite: useMutation({
-      mutationFn: (input: InviteUserInput) => api.inviteUser(input),
+    createAgent: useMutation({
+      mutationFn: (input: CreateAgentInput) => api.createAgent(input),
       onSuccess,
     }),
     update: useMutation({
@@ -1445,17 +1426,49 @@ export function useUserMutations() {
         api.updateUser(id, input),
       onSuccess,
     }),
-    recovery: useMutation({ mutationFn: (id: string) => api.recoveryLink(id), onSuccess }),
-    removePasskey: useMutation({
-      mutationFn: ({ userId, passkeyId }: { userId: string; passkeyId: string }) =>
-        api.deletePasskey(userId, passkeyId),
+    loginLink: useMutation({
+      mutationFn: ({ id, input }: { id: string; input: LoginLinkInput }) =>
+        api.loginLink(id, input),
       onSuccess,
     }),
   }
 }
 
-/** The signed-in user's own account, with the `users` provider only. */
+/** A user's repository access from forge roles; needs `users:read`. */
+export const useUserAccess = (userId: string, enabled = true) =>
+  useQuery({
+    queryKey: [...keys.users, 'access', userId],
+    queryFn: () => api.userAccess(userId),
+    enabled,
+  })
+
+/** The last access sweep and whether a panel forge serves the sign-in GitLab. */
+export const useAccessStatus = (enabled = true) =>
+  useQuery({ queryKey: [...keys.users, 'access-status'], queryFn: api.accessStatus, enabled })
+
+/** Runs the access sweep now and refreshes people and the status. */
+export function useSyncAccess() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.syncAccess(),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.users }),
+  })
+}
+
+/** The signed-in user's own account and repository access, with the `users` provider only. */
 export const useAccount = () => useQuery({ queryKey: keys.account, queryFn: api.account })
+
+/** Renames the signed-in user. */
+export function useRenameSelf() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string) => api.renameSelf({ name }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: keys.account })
+      await client.invalidateQueries({ queryKey: keys.me })
+    },
+  })
+}
 
 /** Rerolls the signed-in user's avatar; `null` goes back to the default. */
 export function useSetAvatar() {
@@ -1484,31 +1497,7 @@ export function useSetPreferences() {
   })
 }
 
-/** Adding, renaming and removing the signed-in user's own passkeys. */
-export function useAccountPasskeys() {
-  const client = useQueryClient()
-  const onSuccess = async () => {
-    await client.invalidateQueries({ queryKey: keys.account })
-    await client.invalidateQueries({ queryKey: keys.users })
-  }
-  return {
-    add: useMutation({
-      mutationFn: async (label: string) => {
-        const optionsJSON = await api.addPasskeyOptions()
-        const response = await startRegistration({ optionsJSON })
-        return api.addPasskeyVerify(response, label.trim() || undefined)
-      },
-      onSuccess,
-    }),
-    rename: useMutation({
-      mutationFn: ({ id, label }: { id: string; label: string }) => api.renameOwnPasskey(id, label),
-      onSuccess,
-    }),
-    remove: useMutation({ mutationFn: (id: string) => api.removeOwnPasskey(id), onSuccess }),
-  }
-}
-
-/** Sign-in and sign-out; every one of them refreshes `useMe` and drops cached data. */
+/** Sign-out; it refreshes `useMe` and drops cached data. */
 export function useAuthMutations() {
   const client = useQueryClient()
   const onSuccess = async () => {
@@ -1516,17 +1505,6 @@ export function useAuthMutations() {
     await client.invalidateQueries({ queryKey: keys.me })
   }
   return {
-    password: useMutation({
-      mutationFn: (password: string) => api.passwordLogin(password),
-      onSuccess,
-    }),
-    passkey: useMutation({
-      mutationFn: async () => {
-        const optionsJSON = await api.passkeyLoginOptions()
-        await api.passkeyLoginVerify(await startAuthentication({ optionsJSON }))
-      },
-      onSuccess,
-    }),
     logout: useMutation({
       mutationFn: (url: string) => api.logout(url),
       onSuccess: async () => {
@@ -1535,22 +1513,6 @@ export function useAuthMutations() {
       },
     }),
   }
-}
-
-export const useLinkInfo = (token: string) =>
-  useQuery({ queryKey: keys.link(token), queryFn: () => api.linkInfo(token), retry: false })
-
-/** Registers a passkey through a setup or recovery link, which also signs the user in. */
-export function useRegisterPasskey(token: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: async (label: string) => {
-      const optionsJSON = await api.linkRegisterOptions(token)
-      const response = await startRegistration({ optionsJSON })
-      await api.linkRegisterVerify(token, response, label.trim() || undefined)
-    },
-    onSuccess: () => client.invalidateQueries({ queryKey: keys.me }),
-  })
 }
 
 /** Packages of the API catalog, newest version each; filtered by a substring when `q` is set. */

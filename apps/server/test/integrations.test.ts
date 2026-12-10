@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 
 import type { Scope } from '@holtkeeper/access'
 import type { CredentialList, IntegrationForgeList } from '@holtkeeper/api'
-import { headerAuth } from '@holtkeeper/auth-header'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { type CredentialService, createCredentialService } from '@holtkeeper/credentials'
 import type { GitForge } from '@holtkeeper/forge'

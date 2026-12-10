@@ -1,4 +1,4 @@
-import type { ApiError as ApiErrorBody, ForbiddenError, LinkGone } from '@holtkeeper/api'
+import type { ApiError as ApiErrorBody, ForbiddenError } from '@holtkeeper/api'
 
 /**
  * A non-2xx response. `status` is the HTTP status; `message` the server's `error` text; `body`
@@ -149,14 +149,4 @@ export function missingOf(error: unknown): ForbiddenError['missing'] | undefined
     action: missing.action as ForbiddenError['missing']['action'],
     ...(typeof missing.target === 'string' ? { target: missing.target } : {}),
   }
-}
-
-/** When and how a setup or recovery link stopped working (a 410 `LinkGone`), else `undefined`. */
-export function linkGoneOf(error: unknown): Omit<LinkGone, 'error'> | undefined {
-  if (!(error instanceof ApiError) || error.status !== 410 || !isRecord(error.body))
-    return undefined
-  const { state, at } = error.body
-  return (state === 'used' || state === 'expired') && typeof at === 'string'
-    ? { state, at }
-    : undefined
 }

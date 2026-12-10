@@ -8,7 +8,7 @@ import type {
   JobStatus,
   JobStore,
   LinkToken,
-  Passkey,
+  RepoAccess,
   SettingEntry,
   Store,
   StoredCredential,
@@ -23,7 +23,6 @@ import {
   STALE_JOB_ERROR,
 } from '@holtkeeper/store'
 
-import { sqliteExternalAccounts } from './accounts.ts'
 import { sqliteAiUsage } from './ai-usage.ts'
 import { sqliteAudit } from './audit.ts'
 import { sqliteChat } from './chat.ts'
@@ -151,33 +150,14 @@ const toUser = (r: UserRow): User => ({
   ...(r.last_seen_at !== null && { lastSeenAt: r.last_seen_at }),
 })
 
-interface PasskeyRow {
-  id: string
-  user_id: string
-  public_key: string
-  counter: number
-  transports: string | null
-  label: string | null
-  created_at: string
-  last_used_at: string | null
-}
-
-const toPasskey = (r: PasskeyRow): Passkey => ({
-  id: r.id,
-  userId: r.user_id,
-  publicKey: r.public_key,
-  counter: r.counter,
-  ...(r.transports !== null && { transports: JSON.parse(r.transports) }),
-  ...(r.label !== null && { label: r.label }),
-  createdAt: r.created_at,
-  ...(r.last_used_at !== null && { lastUsedAt: r.last_used_at }),
-})
-
 interface IdentityRow {
   provider: string
   subject: string
   user_id: string
   email: string | null
+  username: string | null
+  avatar_url: string | null
+  updated_at: string | null
 }
 
 const toIdentity = (r: IdentityRow): Identity => ({
@@ -185,6 +165,27 @@ const toIdentity = (r: IdentityRow): Identity => ({
   subject: r.subject,
   userId: r.user_id,
   ...(r.email !== null && { email: r.email }),
+  ...(r.username !== null && { username: r.username }),
+  ...(r.avatar_url !== null && { avatarUrl: r.avatar_url }),
+  ...(r.updated_at !== null && { updatedAt: r.updated_at }),
+})
+
+interface RepoAccessRow {
+  user_id: string
+  forge: string
+  path: string
+  level: number
+  source: RepoAccess['source']
+  synced_at: string
+}
+
+const toRepoAccess = (r: RepoAccessRow): RepoAccess => ({
+  userId: r.user_id,
+  forge: r.forge,
+  path: r.path,
+  level: r.level,
+  source: r.source,
+  syncedAt: r.synced_at,
 })
 
 interface LinkTokenRow {
@@ -208,7 +209,7 @@ const toLinkToken = (r: LinkTokenRow): LinkToken => ({
 /**
  * A `Store` backed by SQLite (`bun:sqlite`). Opens the database in WAL mode with foreign keys on,
  * applies pending schema migrations, and behaves exactly like `memoryStore` for every contract in
- * `describeStoreContract`. One caveat: passkeys, identities and link tokens reference their user,
+ * `describeStoreContract`. One caveat: identities, link tokens and repository access reference their user,
  * so they can only be saved for a user that exists.
  */
 export function sqliteStore({ path }: SqliteStoreOptions): Store {
@@ -314,28 +315,36 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
     userTouch: db.prepare<unknown, [string, string]>(
       'UPDATE users SET last_seen_at = ?1 WHERE id = ?2 AND (last_seen_at IS NULL OR last_seen_at < ?1)',
     ),
-    userAccountsRemove: db.prepare('DELETE FROM external_accounts WHERE user_id = ?'),
-    passkeyList: db.query<PasskeyRow, [string]>(
-      'SELECT * FROM passkeys WHERE user_id = ? ORDER BY seq',
-    ),
-    passkeyGet: db.query<PasskeyRow, [string]>('SELECT * FROM passkeys WHERE id = ?'),
-    passkeyPut: db.prepare(
-      `INSERT INTO passkeys (id, user_id, public_key, counter, transports, label, created_at, last_used_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, public_key = excluded.public_key, counter = excluded.counter,
-         transports = excluded.transports, label = excluded.label, created_at = excluded.created_at,
-         last_used_at = excluded.last_used_at`,
-    ),
-    passkeyRemove: db.prepare('DELETE FROM passkeys WHERE id = ?'),
     identityGet: db.query<IdentityRow, [string, string]>(
       'SELECT * FROM identities WHERE provider = ? AND subject = ?',
     ),
     identityListByUser: db.query<IdentityRow, [string]>(
       'SELECT * FROM identities WHERE user_id = ? ORDER BY provider, subject',
     ),
+    identityByUsername: db.query<IdentityRow, [string, string]>(
+      'SELECT * FROM identities WHERE provider = ? AND username = ? COLLATE NOCASE LIMIT 1',
+    ),
+    identityListByProvider: db.query<IdentityRow, [string]>(
+      'SELECT * FROM identities WHERE provider = ? ORDER BY subject',
+    ),
     identityPut: db.prepare(
-      `INSERT INTO identities (provider, subject, user_id, email) VALUES (?, ?, ?, ?)
-       ON CONFLICT (provider, subject) DO UPDATE SET user_id = excluded.user_id, email = excluded.email`,
+      `INSERT INTO identities (provider, subject, user_id, email, username, avatar_url, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (provider, subject) DO UPDATE SET user_id = excluded.user_id, email = excluded.email,
+         username = excluded.username, avatar_url = excluded.avatar_url, updated_at = excluded.updated_at`,
+    ),
+    identityRemove: db.prepare('DELETE FROM identities WHERE provider = ? AND subject = ?'),
+    accessList: db.query<RepoAccessRow, [string]>(
+      'SELECT * FROM repo_access WHERE user_id = ? ORDER BY forge, path',
+    ),
+    accessByRepo: db.query<RepoAccessRow, [string, string]>(
+      'SELECT * FROM repo_access WHERE forge = ? AND path = ? ORDER BY user_id',
+    ),
+    accessClearUser: db.prepare('DELETE FROM repo_access WHERE user_id = ?'),
+    accessClearRepo: db.prepare('DELETE FROM repo_access WHERE forge = ? AND path = ?'),
+    accessInsert: db.prepare(
+      `INSERT INTO repo_access (user_id, forge, path, level, source, synced_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (user_id, forge, path) DO UPDATE SET level = excluded.level, source = excluded.source,
+         synced_at = excluded.synced_at`,
     ),
     tokenGet: db.query<LinkTokenRow, [string]>('SELECT * FROM link_tokens WHERE token_hash = ?'),
     tokenPut: db.prepare(
@@ -502,32 +511,7 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
         sql.userTouch.run(at, id)
       },
       async removeUser(id) {
-        db.transaction(() => {
-          sql.userRemove.run(id)
-          sql.userAccountsRemove.run(id)
-        })()
-      },
-      async listPasskeys(userId) {
-        return sql.passkeyList.all(userId).map(toPasskey)
-      },
-      async getPasskey(id) {
-        const row = sql.passkeyGet.get(id)
-        return row ? toPasskey(row) : undefined
-      },
-      async putPasskey(p) {
-        sql.passkeyPut.run(
-          p.id,
-          p.userId,
-          p.publicKey,
-          p.counter,
-          p.transports ? json(p.transports) : null,
-          orNull(p.label),
-          p.createdAt,
-          orNull(p.lastUsedAt),
-        )
-      },
-      async removePasskey(id) {
-        sql.passkeyRemove.run(id)
+        sql.userRemove.run(id)
       },
       async findIdentity(provider, subject) {
         const row = sql.identityGet.get(provider, subject)
@@ -536,8 +520,26 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
       async listIdentities(userId) {
         return sql.identityListByUser.all(userId).map(toIdentity)
       },
+      async findIdentityByUsername(provider, username) {
+        const row = sql.identityByUsername.get(provider, username)
+        return row ? toIdentity(row) : undefined
+      },
+      async listIdentitiesByProvider(provider) {
+        return sql.identityListByProvider.all(provider).map(toIdentity)
+      },
       async putIdentity(i) {
-        sql.identityPut.run(i.provider, i.subject, i.userId, orNull(i.email))
+        sql.identityPut.run(
+          i.provider,
+          i.subject,
+          i.userId,
+          orNull(i.email),
+          orNull(i.username),
+          orNull(i.avatarUrl),
+          orNull(i.updatedAt),
+        )
+      },
+      async removeIdentity(provider, subject) {
+        sql.identityRemove.run(provider, subject)
       },
       async putLinkToken(t) {
         sql.tokenPut.run(
@@ -553,6 +555,23 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
         const row = sql.tokenGet.get(hash)
         return row ? toLinkToken(row) : undefined
       },
+      async listRepoAccess(userId) {
+        return sql.accessList.all(userId).map(toRepoAccess)
+      },
+      async replaceRepoAccess(userId, rows) {
+        db.transaction(() => {
+          sql.accessClearUser.run(userId)
+          for (const r of rows) {
+            sql.accessInsert.run(userId, r.forge, r.path, r.level, r.source, r.syncedAt)
+          }
+        })()
+      },
+      async listRepoAccessByRepo(forge, repoPath) {
+        return sql.accessByRepo.all(forge, repoPath).map(toRepoAccess)
+      },
+      async removeRepoAccessForRepo(forge, repoPath) {
+        sql.accessClearRepo.run(forge, repoPath)
+      },
     },
     jobs: sqliteJobs(db),
     rules: sqliteRules(db),
@@ -562,7 +581,6 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
     config: sqliteConfig(db),
     kv: sqliteKv(db),
     audit: sqliteAudit(db),
-    externalAccounts: sqliteExternalAccounts(db),
     libraries: sqliteLibraries(db),
     slackMessages: sqliteSlackMessages(db),
     database: sqliteDatabase(db),

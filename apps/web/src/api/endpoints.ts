@@ -39,7 +39,6 @@ import type {
   SlackConnectInput,
   SlackEmojiInput,
   SlackSettingsView,
-  AccountChallenge,
   AiRunList,
   AiUsageBuckets,
   AiUsageOverview,
@@ -78,8 +77,6 @@ import type {
   PackageUsageView,
   UsageSitesView,
   CreateJobInput,
-  ExternalAccountList,
-  ExternalAccountView,
   ForgeWebhookInput,
   ForgeWebhookResult,
   Job,
@@ -92,7 +89,6 @@ import type {
   JobStats,
   JobTargetList,
   JobWhy,
-  LinkAccountInput,
   RepoOverview,
   ReleaseOverview,
   ReleaseDetectView,
@@ -146,11 +142,9 @@ import type {
   DependencyTable,
   DependencyUpgrade,
   StackOverview,
-  InviteUserInput,
   LibraryIndexStatus,
   LibraryReindexResult,
   LibrarySearchResult,
-  LinkInfo,
   LinkResponse,
   MePrincipal,
   MeResponse,
@@ -173,13 +167,14 @@ import type {
   UserPreferences,
   UserPreferencesInput,
   UserView,
+  AccessStatusResponse,
+  AccessSyncStatus,
+  AccountView,
+  CreateAgentInput,
+  LoginLinkInput,
+  RenameSelfInput,
+  UserAccessView,
 } from '@holtkeeper/api'
-import type {
-  AuthenticationResponseJSON,
-  PublicKeyCredentialCreationOptionsJSON,
-  PublicKeyCredentialRequestOptionsJSON,
-  RegistrationResponseJSON,
-} from '@simplewebauthn/browser'
 
 import type { McpTool } from '../lib/mcp.ts'
 import { repoKey } from '../lib/repo.ts'
@@ -724,59 +719,30 @@ export const api = {
     request<void>('POST', `/api/chat/threads/${id(threadId)}/read`, { body: input }),
   chatUnread: () => request<ChatUnreadView>('GET', '/api/chat/unread'),
 
-  accounts: () => request<ExternalAccountList>('GET', '/api/accounts'),
-  linkAccount: (input: LinkAccountInput) =>
-    request<ExternalAccountView>('POST', '/api/accounts', { body: input }),
-  unlinkAccount: (accountId: string) => request<void>('DELETE', `/api/accounts/${id(accountId)}`),
-  accountChallenge: (accountId: string) =>
-    request<AccountChallenge>('POST', `/api/accounts/${id(accountId)}/challenge`),
-
   artifactUrl: (artifactId: string) => urlOf(`/api/artifacts/${id(artifactId)}`),
 
-  passwordLogin: (password: string) =>
-    request<void>('POST', '/auth/password/login', { body: { password } }),
   logout: (url: string) => request<void>('POST', url),
 
-  passkeyLoginOptions: () =>
-    request<PublicKeyCredentialRequestOptionsJSON>('POST', '/auth/users/passkey/login/options'),
-  passkeyLoginVerify: (response: AuthenticationResponseJSON) =>
-    request<void>('POST', '/auth/users/passkey/login/verify', { body: { response } }),
-
-  linkInfo: (token: string) => request<LinkInfo>('GET', `/auth/users/link/${id(token)}`),
-  linkRegisterOptions: (token: string) =>
-    request<PublicKeyCredentialCreationOptionsJSON>(
-      'POST',
-      `/auth/users/link/${id(token)}/register/options`,
-    ),
-  linkRegisterVerify: (token: string, response: RegistrationResponseJSON, label?: string) =>
-    request<void>('POST', `/auth/users/link/${id(token)}/register/verify`, {
-      body: { response, ...(label ? { label } : {}) },
-    }),
-
-  account: () => request<UserView>('GET', '/auth/users/me'),
+  account: () => request<AccountView>('GET', '/api/auth/me'),
+  renameSelf: (input: RenameSelfInput) =>
+    request<AccountView>('PATCH', '/api/auth/me', { body: input }),
   setAvatar: (seed: string | null) =>
     request<MePrincipal>('PUT', '/api/me/avatar', { body: { seed } satisfies SetAvatarInput }),
   preferences: () => request<UserPreferences>('GET', '/api/me/preferences'),
   setPreferences: (input: UserPreferencesInput) =>
     request<UserPreferences>('PUT', '/api/me/preferences', { body: input }),
-  addPasskeyOptions: () =>
-    request<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/users/me/passkeys/options'),
-  addPasskeyVerify: (response: RegistrationResponseJSON, label?: string) =>
-    request<UserView>('POST', '/auth/users/me/passkeys/verify', {
-      body: { response, ...(label ? { label } : {}) },
-    }),
-  renameOwnPasskey: (passkeyId: string, label: string) =>
-    request<UserView>('PATCH', `/auth/users/me/passkeys/${id(passkeyId)}`, { body: { label } }),
-  removeOwnPasskey: (passkeyId: string) =>
-    request<void>('DELETE', `/auth/users/me/passkeys/${id(passkeyId)}`),
 
-  users: () => request<UserList>('GET', '/auth/users/admin/users'),
-  inviteUser: (input: InviteUserInput) =>
-    request<LinkResponse>('POST', '/auth/users/admin/users', { body: input }),
+  users: () => request<UserList>('GET', '/api/auth/admin/users'),
+  userAccess: (userId: string) =>
+    request<UserAccessView>('GET', `/api/auth/admin/users/${id(userId)}/access`),
+  createAgent: (input: CreateAgentInput) =>
+    request<LinkResponse>('POST', '/api/auth/admin/users', { body: input }),
   updateUser: (userId: string, input: UpdateUserInput) =>
-    request<UserView>('PATCH', `/auth/users/admin/users/${id(userId)}`, { body: input }),
-  recoveryLink: (userId: string) =>
-    request<LinkResponse>('POST', `/auth/users/admin/users/${id(userId)}/recovery`),
-  deletePasskey: (userId: string, passkeyId: string) =>
-    request<void>('DELETE', `/auth/users/admin/users/${id(userId)}/passkeys/${id(passkeyId)}`),
+    request<UserView>('PATCH', `/api/auth/admin/users/${id(userId)}`, { body: input }),
+  loginLink: (userId: string, input: LoginLinkInput) =>
+    request<LinkResponse>('POST', `/api/auth/admin/users/${id(userId)}/login-link`, {
+      body: input,
+    }),
+  accessStatus: () => request<AccessStatusResponse>('GET', '/api/access/status'),
+  syncAccess: () => request<AccessSyncStatus>('POST', '/api/access/sync'),
 }

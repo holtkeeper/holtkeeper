@@ -8,8 +8,8 @@ import type {
   RepoAccessBatch,
   SchedulePreview,
 } from '@holtkeeper/api'
-import { headerAuth } from '@holtkeeper/auth-header'
 import { noAuth } from '@holtkeeper/auth-none'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig, parseConfigFile } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import {

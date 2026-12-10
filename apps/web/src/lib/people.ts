@@ -1,7 +1,6 @@
-import type { CrossTeamLevel, PersonView, Scope, UserView } from '@holtkeeper/api'
+import type { CrossTeamLevel, PersonView, Scope, UserRole, UserView } from '@holtkeeper/api'
 
 import { formatRelative } from './format.ts'
-import { type RoleId, roleOf } from './roles.ts'
 import { type TeamTitleOf, keyAsTitle } from './team-titles.ts'
 
 /** Up to two initials of a name, `?` when it has none. */
@@ -26,53 +25,41 @@ export const personOf = (
   return person ? { ...person, known: true } : { name: id, avatarUrl: avatarOf(id), known: false }
 }
 
-/** Where a person stands: signing in, invited and not signed in yet, or switched off. */
-export type UserStatus = 'active' | 'invited' | 'disabled'
+/**
+ * Where a person stands: signing in, a GitLab member whose repository access is gone (they cannot
+ * sign in until GitLab gives them a tracked repository again), or switched off.
+ */
+export type UserStatus = 'active' | 'no-access' | 'disabled'
 
-/** A person's `UserStatus`: disabled wins over a pending invite. */
+/** A person's `UserStatus`: disabled wins; only GitLab members can lose all access. */
 export const userStatusOf = (user: UserView): UserStatus =>
-  user.disabled ? 'disabled' : user.invite ? 'invited' : 'active'
+  user.disabled
+    ? 'disabled'
+    : user.role === 'member' && user.access.manage + user.access.read === 0
+      ? 'no-access'
+      : 'active'
 
 /** Words for every `UserStatus`. */
 export const userStatusLabels: Readonly<Record<UserStatus, string>> = {
   active: 'Active',
-  invited: 'Invited',
+  'no-access': 'No access',
   disabled: 'Disabled',
 }
 
 /** The tag tone of every `UserStatus`. */
 export const userStatusTone = {
   active: 'success',
-  invited: 'info',
+  'no-access': 'warning',
   disabled: 'default',
 } as const satisfies Record<UserStatus, string>
 
-/** How a person signs in: passkeys, single sign-on, both, or nothing yet. */
-export type SignInKind = 'passkey' | 'sso' | 'both' | 'none'
-
-/** The `SignInKind` of a person's registered passkeys and linked identities. */
-export function signInKindOf(user: UserView): SignInKind {
-  const passkeys = user.passkeys.length > 0
-  const sso = user.identities.length > 0
-  return passkeys && sso ? 'both' : passkeys ? 'passkey' : sso ? 'sso' : 'none'
-}
-
-/** `Passkey · 2`, `SSO · corp`, `Passkey and SSO` or `No passkey yet`. */
-export function signInLabel(user: UserView): string {
-  const kind = signInKindOf(user)
-  if (kind === 'passkey') return `Passkey · ${user.passkeys.length}`
-  if (kind === 'sso')
-    return `SSO · ${[...new Set(user.identities.map((i) => i.provider))].join(', ')}`
-  if (kind === 'both') return 'Passkey and SSO'
-  return 'No passkey yet'
-}
-
-/** The quiet line under a status: when an invite runs out, or that it already did. */
-export function statusNote(user: UserView, now: Date): string | undefined {
-  if (user.disabled || !user.invite) return undefined
-  return user.invite.expired
-    ? 'Link expired · send a new one'
-    : `Link expires ${formatRelative(user.invite.expiresAt, now)}`
+/** `12 manage · 30 read`, `Everything` for admins, `None` without repositories. */
+export function accessLabel(user: UserView): string {
+  if (user.role === 'super-admin' || user.role === 'admin') return 'Everything'
+  const { manage, read } = user.access
+  if (user.role === 'agent' && manage + read === 0) return 'Reads everything'
+  const parts = [manage ? `${manage} manage` : '', read ? `${read} read` : ''].filter(Boolean)
+  return parts.join(' · ') || 'None'
 }
 
 /** `just now`, `3 hours ago` or `Never`. */
@@ -94,33 +81,32 @@ export function scopeLabel(scope: Scope, titleOf: TeamTitleOf = keyAsTitle): str
 /** What the People table filters by; empty lists match everyone. */
 export interface PeopleFilter {
   query: string
-  roles: readonly string[]
+  roles: readonly UserRole[]
   teams: readonly string[]
-  signIn: readonly SignInKind[]
   statuses: readonly UserStatus[]
 }
 
-/** The filter People opens with: everyone who is active or invited. */
+/** The filter People opens with: everyone who is not disabled. */
 export const defaultPeopleFilter: PeopleFilter = {
   query: '',
   roles: [],
   teams: [],
-  signIn: [],
-  statuses: ['active', 'invited'],
+  statuses: ['active', 'no-access'],
 }
 
-/** Whether a person passes the filter; the query matches name, email and teams. */
+/** Whether a person passes the filter; the query matches name, email, GitLab username and teams. */
 export function matchesPeople(user: UserView, filter: PeopleFilter): boolean {
   const query = filter.query.trim().toLowerCase()
   const teams = user.teams ?? []
   if (
     query &&
-    ![user.name, user.email ?? '', ...teams].some((text) => text.toLowerCase().includes(query))
+    ![user.name, user.email ?? '', user.gitlab?.username ?? '', ...teams].some((text) =>
+      text.toLowerCase().includes(query),
+    )
   )
     return false
-  if (filter.roles.length && !filter.roles.includes(roleOf(user.grants).role)) return false
+  if (filter.roles.length && !filter.roles.includes(user.role)) return false
   if (filter.teams.length && !teams.some((team) => filter.teams.includes(team))) return false
-  if (filter.signIn.length && !filter.signIn.includes(signInKindOf(user))) return false
   if (filter.statuses.length && !filter.statuses.includes(userStatusOf(user))) return false
   return true
 }
@@ -128,20 +114,6 @@ export function matchesPeople(user: UserView, filter: PeopleFilter): boolean {
 /** Every team among the people, sorted. */
 export const teamOptions = (users: readonly UserView[]): string[] =>
   [...new Set(users.flatMap((user) => user.teams ?? []))].toSorted((a, b) => a.localeCompare(b))
-
-/** How many people hold each role. */
-export function roleCounts(users: readonly UserView[]): Record<RoleId, number> {
-  const counts: Record<RoleId, number> = {
-    viewer: 0,
-    developer: 0,
-    maintainer: 0,
-    admin: 0,
-    custom: 0,
-    none: 0,
-  }
-  for (const user of users) if (!user.disabled) counts[roleOf(user.grants).role] += 1
-  return counts
-}
 
 /** The `access.crossTeam` levels, narrowest first, with what each one actually lets people read. */
 export const reachLevels: readonly {

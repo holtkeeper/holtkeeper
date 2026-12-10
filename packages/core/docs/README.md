@@ -7,14 +7,29 @@ Configuration and repository resolution. Everything else in Holtkeeper builds on
 A configuration is a TypeScript module whose default export is passed through `defineConfig`. It holds infrastructure only; forges, teams, repository traits, schedules, triggers and every other setting are panel documents and settings in the store ([@holtkeeper/managed-config](../../managed-config/docs/README.md)).
 
 ```ts
-import { passwordAuth } from '@holtkeeper/auth-password'
+import { gitlabSignIn } from '@holtkeeper/auth-gitlab'
+import { usersAuth } from '@holtkeeper/auth-users'
 import { defineConfig, env } from '@holtkeeper/core'
 import { postgresStore } from '@holtkeeper/store-postgres'
 
+const store = postgresStore({ url: env('DATABASE_URL') })
+
 export default defineConfig({
   server: {
-    auth: passwordAuth({ password: env('ROOT_PASSWORD'), sessionSecret: env('SESSION_SECRET') }),
-    store: postgresStore({ url: env('DATABASE_URL') }),
+    auth: usersAuth({
+      store: store.users,
+      audit: store.audit,
+      kv: store.kv,
+      sessionSecret: env('SESSION_SECRET'),
+      origin: 'https://keeper.example.com',
+      signIn: gitlabSignIn({
+        url: 'https://gitlab.example.com',
+        clientId: env('GITLAB_OAUTH_CLIENT_ID'),
+        clientSecret: env('GITLAB_OAUTH_CLIENT_SECRET'),
+      }),
+      superAdmins: ['ann.admin'],
+    }),
+    store,
     vaultKey: env('VAULT_KEY'),
   },
   jobs: { execution: { mode: 'mise' }, concurrency: 2, webhookSecret: env('WEBHOOK_SECRET') },

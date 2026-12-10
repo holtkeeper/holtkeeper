@@ -1084,6 +1084,29 @@ export const migrations: readonly Migration[] = [
       DROP TABLE retired_stage5_config;
     `,
   },
+  {
+    version: 41,
+    sql: `
+      DROP TABLE IF EXISTS passkeys;
+      DROP TABLE IF EXISTS external_accounts;
+      DELETE FROM link_tokens WHERE purpose <> 'login';
+      DELETE FROM identities WHERE provider <> 'gitlab';
+      ALTER TABLE identities ADD COLUMN username TEXT;
+      ALTER TABLE identities ADD COLUMN avatar_url TEXT;
+      ALTER TABLE identities ADD COLUMN updated_at TEXT;
+      CREATE INDEX identities_username ON identities (provider, username COLLATE NOCASE);
+      CREATE TABLE repo_access (
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        forge TEXT NOT NULL,
+        path TEXT NOT NULL,
+        level INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        synced_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, forge, path)
+      );
+      CREATE INDEX repo_access_repo ON repo_access (forge, path);
+    `,
+  },
 ]
 
 /**

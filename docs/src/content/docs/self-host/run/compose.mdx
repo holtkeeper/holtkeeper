@@ -45,7 +45,7 @@ Every Holtkeeper service uses the same image (`HOLTKEEPER_IMAGE`, default `holtk
    docker compose up -d --scale worker=3
    ```
 
-4. Open port `7420`, sign in as `root` with `HOLTKEEPER_ROOT_PASSWORD`, and add your GitLab forge in [Settings › Integrations](/guide/settings/integrations/).
+4. Open the public URL, sign in with GitLab as a super admin ([Sign-in](/self-host/configure/sign-in/)), and add your GitLab forge in [Settings › Integrations](/guide/settings/integrations/).
 
 ```sh title="deploy/.env"
 POSTGRES_PASSWORD=change-me
@@ -55,11 +55,14 @@ S3_REGION=us-east-1
 # S3_QUOTA=107374182400
 S3_ACCESS_KEY_ID=holtkeeper
 S3_SECRET_ACCESS_KEY=change-me
-HOLTKEEPER_ROOT_PASSWORD=change-me
 HOLTKEEPER_SESSION_SECRET=
 HOLTKEEPER_VAULT_KEY=
 HOLTKEEPER_WEBHOOK_SECRET=
 HOLTKEEPER_PUBLIC_URL=https://holtkeeper.example.com
+HOLTKEEPER_GITLAB_OAUTH_URL=https://gitlab.example.com
+HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID=
+HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET=
+HOLTKEEPER_SUPER_ADMINS=dana.admin
 ```
 
 The Compose file turns `POSTGRES_PASSWORD` and the `S3_*` values into `HOLTKEEPER_DATABASE_URL` and `HOLTKEEPER_S3_*` for every Holtkeeper service. The three secrets need at least 32 characters each (`openssl rand -hex 32`). Never commit the filled-in file.

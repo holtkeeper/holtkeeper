@@ -1,4 +1,4 @@
-import type { Action, AuthInfo, CrossTeamLevel, MePrincipal } from '@holtkeeper/api'
+import type { MeResponse, Action, AuthInfo, CrossTeamLevel, MePrincipal } from '@holtkeeper/api'
 import { createContext, use } from 'react'
 
 import { can, canGlobal } from '../../lib/access.ts'
@@ -9,6 +9,10 @@ export interface Session {
   auth: AuthInfo
   /** The `access.crossTeam` level, for what the catalog pages show. */
   crossTeam: CrossTeamLevel
+  /** Whether the caller is a super admin from the server config. */
+  superAdmin?: boolean
+  /** The caller's sign-in account (GitLab), when they have one. */
+  signIn?: MeResponse['signIn']
 }
 
 export const SessionContext = createContext<Session | null>(null)

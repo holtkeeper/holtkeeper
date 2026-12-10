@@ -1,15 +1,6 @@
-import type { Principal } from '@holtkeeper/access'
 import type { User } from '@holtkeeper/store'
 
 import type { Context } from './context.ts'
-
-export const principalOf = (user: User): Principal => ({
-  id: user.id,
-  name: user.name,
-  email: user.email,
-  provider: 'users',
-  grants: user.grants,
-})
 
 /** A `Set-Cookie` value signing `user` in until the session expires or its version is bumped. */
 export const startSession = (ctx: Context, user: User) =>

@@ -1,7 +1,9 @@
-import type { Grant, Role } from '@holtkeeper/access'
-import type { ExternalAccount, Timestamp, User } from '@holtkeeper/store'
+import { type Grant, repoRoleOf } from '@holtkeeper/access'
+import type { RepoAccess, Timestamp, User } from '@holtkeeper/store'
 
-import { type PeopleDeps, creatorOf, hasSignedIn, inviteOf, teamsOf } from './people.ts'
+import { hasAdminGrant } from './access.ts'
+import type { Context } from './context.ts'
+import { creatorOf, teamsOf } from './people.ts'
 
 /** Matches `PersonView` in `@holtkeeper/api`. */
 export interface PersonView {
@@ -9,84 +11,75 @@ export interface PersonView {
   avatarUrl: string
 }
 
-/** Matches `UserInviteView` in `@holtkeeper/api`. */
-export interface UserInviteView {
-  createdAt?: Timestamp
-  expiresAt: Timestamp
-  expired: boolean
-  createdBy?: string
-}
-
-/** Matches `PeopleSummary` in `@holtkeeper/api`. */
-export interface PeopleSummary {
-  total: number
-  active: number
-  invited: number
-  disabled: number
-  admins: number
-  withoutSignIn: number
-  signIn: string[]
-}
+/** Matches `UserRole` in `@holtkeeper/api`. */
+export type UserRole = 'super-admin' | 'admin' | 'member' | 'agent'
 
 /** A user as the admin API returns it; matches `UserView` in `@holtkeeper/api`. */
 export interface UserView {
   id: string
   name: string
   email?: string
+  /** Manual grants only (admin flag, agent presets); repository access is in `access`. */
   grants: Grant[]
   disabled: boolean
   createdAt: Timestamp
   createdBy?: string
-  /** The user behind `createdBy`, when it names one. */
   creator?: PersonView
-  passkeys: { id: string; label?: string; createdAt: Timestamp; lastUsedAt?: Timestamp }[]
-  identities: { provider: string; email?: string }[]
+  gitlab?: { id: string; username: string; webUrl?: string }
+  role: UserRole
+  access: { manage: number; read: number; syncedAt?: Timestamp }
   /** `/api/avatars/<seed>.svg`; the seed is `avatarSeed` or the user id. */
   avatarUrl: string
   lastSeenAt?: Timestamp
-  /** The newest enrollment link while the user has never signed in. */
-  invite?: UserInviteView
-  /** Their home teams, else the teams they are a member of and those their grants name. */
   teams: string[]
 }
 
-/** An external account without its challenge hash; matches `ExternalAccountView` in `@holtkeeper/api`. */
-export interface ExternalAccountView {
-  id: string
-  userId: string
-  provider: string
-  externalId: string
-  username?: string
-  verification: ExternalAccount['verification']
-  linkedBy: string
-  linkedAt: Timestamp
-  verifiedAt?: Timestamp
-  /** When the pending challenge code expires. */
-  challengeExpiresAt?: Timestamp
+/** Matches `RepoAccessView` in `@holtkeeper/api`. */
+export interface RepoAccessView {
+  forge: string
+  path: string
+  level: number
+  role: 'manage' | 'read'
+  source: RepoAccess['source']
+  syncedAt: Timestamp
 }
 
-/** Matches `ExternalAccountList` in `@holtkeeper/api`. */
-export interface ExternalAccountList {
-  accounts: ExternalAccountView[]
+/** Matches `UserAccessView` in `@holtkeeper/api`. */
+export interface UserAccessView {
+  repos: RepoAccessView[]
+  /** The level at and above which a repository is managed. */
+  manageLevel: number
 }
 
-export const toAccountView = (account: ExternalAccount): ExternalAccountView => ({
-  id: account.id,
-  userId: account.userId,
-  provider: account.provider,
-  externalId: account.externalId,
-  ...(account.username !== undefined && { username: account.username }),
-  verification: account.verification,
-  linkedBy: account.linkedBy,
-  linkedAt: account.linkedAt,
-  ...(account.verifiedAt !== undefined && { verifiedAt: account.verifiedAt }),
-  ...(account.challenge && { challengeExpiresAt: account.challenge.expiresAt }),
-})
+/** Matches `AccountView` in `@holtkeeper/api`. */
+export interface AccountView extends UserView {
+  repos: RepoAccessView[]
+  manageLevel: number
+}
 
-/** Where the server renders the avatar for a seed. */
-const avatarUrl = (seed: string) => `/api/avatars/${encodeURIComponent(seed)}.svg`
+/** Matches `AccessSyncStatus` in `@holtkeeper/api`. */
+export interface AccessSyncStatus {
+  at: Timestamp
+  repos: number
+  users: number
+  added: number
+  removed: number
+  failed: { repo: string; error: string }[]
+  forgeMatched: boolean
+}
 
-const avatarOf = (user: User) => avatarUrl(user.avatarSeed ?? user.id)
+/** Matches `PeopleSummary` in `@holtkeeper/api`. */
+export interface PeopleSummary {
+  total: number
+  superAdmins: number
+  admins: number
+  members: number
+  agents: number
+  disabled: number
+  /** Enabled GitLab members without any repository access left. */
+  noAccess: number
+  lastSync?: AccessSyncStatus
+}
 
 /** Matches `LinkResponse` in `@holtkeeper/api`. */
 export interface LinkResponse {
@@ -95,55 +88,74 @@ export interface LinkResponse {
   expiresAt: Timestamp
 }
 
-/** Matches `LinkRole` in `@holtkeeper/api`. */
-export type LinkRole = Role
-
-/** Matches `LinkInfo` in `@holtkeeper/api`. */
-export interface LinkInfo {
-  purpose: 'enroll' | 'recover'
-  userName: string
-  expiresAt: Timestamp
-  grants: { count: number; role: LinkRole }
+/** Matches `UserList` in `@holtkeeper/api`. */
+export interface UserList {
+  users: UserView[]
 }
 
-/** Matches `LinkGone` in `@holtkeeper/api`. */
-export interface LinkGone {
-  error: string
-  state: 'used' | 'expired'
-  at: Timestamp
-}
+const avatarUrl = (seed: string) => `/api/avatars/${encodeURIComponent(seed)}.svg`
 
-export async function toUserView(deps: PeopleDeps, user: User): Promise<UserView> {
-  const { store } = deps
-  const [passkeys, identities, creator, teams, signedIn] = await Promise.all([
-    store.listPasskeys(user.id),
-    store.listIdentities(user.id),
-    creatorOf(store, user.createdBy, avatarOf),
-    teamsOf(deps, user),
-    hasSignedIn(store, user),
+const avatarOf = (user: User) => avatarUrl(user.avatarSeed ?? user.id)
+
+const toRepoAccessView = (row: RepoAccess, manageLevel: number): RepoAccessView => ({
+  forge: row.forge,
+  path: row.path,
+  level: row.level,
+  role: repoRoleOf(row.level, manageLevel) === 'manage' ? 'manage' : 'read',
+  source: row.source,
+  syncedAt: row.syncedAt,
+})
+
+export async function toUserView(ctx: Context, user: User): Promise<UserView> {
+  const [identities, creator, teams, rows, superAdmin] = await Promise.all([
+    ctx.store.listIdentities(user.id),
+    creatorOf(ctx.store, user.createdBy, avatarOf),
+    teamsOf(ctx, user),
+    ctx.store.listRepoAccess(user.id),
+    ctx.access.isSuperAdmin(user),
   ])
-  const invite = await inviteOf(deps, user, signedIn)
+  const identity = identities.find((each) => each.provider === ctx.signIn.id)
+  const role: UserRole = superAdmin
+    ? 'super-admin'
+    : identities.length === 0
+      ? 'agent'
+      : hasAdminGrant(user.grants)
+        ? 'admin'
+        : 'member'
+  const manage = rows.filter((row) => repoRoleOf(row.level, ctx.manageLevel) === 'manage').length
+  const read = rows.filter((row) => repoRoleOf(row.level, ctx.manageLevel) === 'read').length
+  const syncedAt = rows
+    .map((row) => row.syncedAt)
+    .toSorted()
+    .at(-1)
   return {
     id: user.id,
     name: user.name,
-    email: user.email,
+    ...(user.email !== undefined && { email: user.email }),
     grants: user.grants,
     disabled: user.disabled,
     createdAt: user.createdAt,
-    createdBy: user.createdBy,
+    ...(user.createdBy !== undefined && { createdBy: user.createdBy }),
     ...(creator && { creator }),
-    passkeys: passkeys
-      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map(({ id, label, createdAt, lastUsedAt }) => ({ id, label, createdAt, lastUsedAt })),
-    identities: identities.map(({ provider, email }) => ({ provider, email })),
+    ...(identity && {
+      gitlab: {
+        id: identity.subject,
+        username: identity.username ?? identity.subject,
+        ...(identity.username && { webUrl: `${ctx.signIn.url}/${identity.username}` }),
+      },
+    }),
+    role,
+    access: { manage, read, ...(syncedAt && { syncedAt }) },
     avatarUrl: avatarOf(user),
     ...(user.lastSeenAt && { lastSeenAt: user.lastSeenAt }),
-    ...(invite && { invite }),
     teams,
   }
 }
 
-/** Matches `UserList` in `@holtkeeper/api`. */
-export interface UserList {
-  users: UserView[]
+export async function toUserAccessView(ctx: Context, user: User): Promise<UserAccessView> {
+  const rows = await ctx.store.listRepoAccess(user.id)
+  return {
+    repos: rows.map((row) => toRepoAccessView(row, ctx.manageLevel)),
+    manageLevel: ctx.manageLevel,
+  }
 }

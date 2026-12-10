@@ -7,7 +7,6 @@ import {
   redirect,
 } from '@tanstack/react-router'
 
-import { LinkPage } from './features/auth/LinkPage.tsx'
 import { parseCompareSearch } from './features/releases/compare-range.ts'
 import { AuthGate } from './features/shell/AuthGate.tsx'
 import { NotFound } from './features/shell/NotFound.tsx'
@@ -37,12 +36,6 @@ const rootRoute = createRootRoute({
     </>
   ),
   notFoundComponent: NotFound,
-})
-
-const linkRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: 'link/$token',
-  component: LinkPage,
 })
 
 const appRoute = createRoute({
@@ -330,7 +323,6 @@ const analysisRoute = createRoute({
 })
 
 const routeTree = rootRoute.addChildren([
-  linkRoute,
   appRoute.addChildren([
     page('/', HomePage),
     inboxRoute,

@@ -2,7 +2,15 @@ import { describe, expect, test } from 'bun:test'
 
 import type { Grant } from '@holtkeeper/api'
 
-import { abilityChanges, grantsForRole, roleOf, rolePresets, sameAccess } from './roles.ts'
+import {
+  agentPresetOf,
+  callerRoleOf,
+  forgeLevelLabel,
+  grantsForRole,
+  repoRoleLabel,
+  roleOf,
+  rolePresets,
+} from './roles.ts'
 
 const developer = [...rolePresets.developer.actions]
 
@@ -72,38 +80,31 @@ describe('grantsForRole', () => {
   })
 })
 
-describe('abilityChanges', () => {
-  test('marks what a role change gains and loses', () => {
-    const scope = { teams: ['widgets'] }
-    const changes = abilityChanges(
-      grantsForRole('developer', scope),
-      grantsForRole('maintainer', scope),
-    )
-    const state = (label: string) => changes.find((change) => change.ability.label === label)?.state
-    expect(state('Run release steps')).toBe('gains')
-    expect(state('Run analyzers and audits')).toBe('allowed')
-    expect(state('Invite and edit people')).toBe('no')
-    const down = abilityChanges(grantsForRole('maintainer', scope), grantsForRole('viewer', scope))
-    expect(down.find((change) => change.ability.label === 'Run release steps')?.state).toBe('loses')
-  })
-})
-
-describe('sameAccess', () => {
-  test('reads a split preset with reordered actions as the preset it matches', () => {
-    const split = [
-      { scope: { teams: ['widgets'] }, actions: rolePresets.viewer.actions.toReversed() },
-      { scope: { teams: ['gadgets'] }, actions: [...rolePresets.viewer.actions] },
-    ]
-    expect(sameAccess(grantsForRole('viewer', { teams: ['gadgets', 'widgets'] }), split)).toBe(true)
-    expect(sameAccess(grantsForRole('viewer', { teams: ['widgets'] }), split)).toBe(false)
-    expect(sameAccess(grantsForRole('developer', { teams: ['gadgets', 'widgets'] }), split)).toBe(
-      false,
-    )
+describe('People roles', () => {
+  test('GitLab levels and repository roles read as words', () => {
+    expect(forgeLevelLabel(30)).toBe('Developer')
+    expect(forgeLevelLabel(50)).toBe('Owner')
+    expect(forgeLevelLabel(7)).toBe('Level 7')
+    expect(repoRoleLabel('manage')).toBe('Manage')
+    expect(repoRoleLabel('read')).toBe('Read')
   })
 
-  test('custom grants match only themselves', () => {
-    const custom = [{ scope: { teams: ['widgets'] }, actions: ['repos:read' as const] }]
-    expect(sameAccess(custom, [...custom])).toBe(true)
-    expect(sameAccess(custom, [{ ...custom[0]!, scope: { teams: ['gadgets'] } }])).toBe(false)
+  test('agent presets come from their grants', () => {
+    expect(agentPresetOf(grantsForRole('admin', { all: true }))).toBe('admin')
+    expect(agentPresetOf(grantsForRole('viewer', { all: true }))).toBe('viewer')
+  })
+  test('the caller role follows config, grants and the sign-in account', () => {
+    const admin = grantsForRole('admin', { all: true })
+    const users = { provider: 'users' }
+    const signIn = { provider: 'gitlab', username: 'wdev' }
+    expect(
+      callerRoleOf({ auth: users, principal: { grants: admin }, superAdmin: true, signIn }),
+    ).toBe('super-admin')
+    expect(callerRoleOf({ auth: users, principal: { grants: admin }, signIn })).toBe('admin')
+    expect(callerRoleOf({ auth: users, principal: { grants: [] }, signIn })).toBe('member')
+    expect(callerRoleOf({ auth: users, principal: { grants: admin } })).toBe('agent')
+    expect(
+      callerRoleOf({ auth: { provider: 'none' }, principal: { grants: admin } }),
+    ).toBeUndefined()
   })
 })

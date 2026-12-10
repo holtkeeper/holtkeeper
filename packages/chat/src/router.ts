@@ -48,15 +48,11 @@ export interface ChatRouter {
   handle(message: ChatMessage, surface: ChatSurface, line?: CommandLine): Promise<ChatOutcome>
 }
 
-const denialText = (action: Action, reason: string, prefix: string, actor: ChatActor) => {
+const denialText = (action: Action, reason: string, actor: ChatActor) => {
   const where = actor.provider.split(':')[0] ?? actor.provider
   if (reason === 'not-linked')
-    return `Your ${where} account is not linked to Holtkeeper. Link it under **Account → Linked accounts**${
-      actor.externalId ? ` (provider \`${actor.provider}\`, id \`${actor.externalId}\`)` : ''
-    }, then post \`/${prefix} verify <code>\` with the code shown there.`
-  if (reason === 'unverified')
-    return `Your linked ${where} account is not verified yet. Get a code under **Account → Linked accounts** and post \`/${prefix} verify <code>\`.`
-  if (reason === 'no-principal') return 'The Holtkeeper user of your linked account is disabled.'
+    return `Your ${where} account is not a Holtkeeper user yet. Sign in to Holtkeeper with it once, then try again.`
+  if (reason === 'no-principal') return 'Your Holtkeeper account is disabled or has no access left.'
   return `You are not allowed to do this here (\`${action}\`).`
 }
 
@@ -139,11 +135,7 @@ export function createChatRouter(options: ChatRouterOptions): ChatRouter {
     } catch (error) {
       if (error instanceof ChatDeniedError) {
         await say(
-          textCard(
-            'Not allowed',
-            denialText(error.action, error.reason, prefix, message.actor),
-            'warning',
-          ),
+          textCard('Not allowed', denialText(error.action, error.reason, message.actor), 'warning'),
         )
         return { status: 'denied', command: command.name, detail: error.reason }
       }

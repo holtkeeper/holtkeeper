@@ -1,4 +1,3 @@
-import { memoryExternalAccounts } from './accounts.ts'
 import { memoryAiUsage } from './ai-usage.ts'
 import { memoryAudit } from './audit.ts'
 import { memoryChat } from './chat.ts'
@@ -27,7 +26,7 @@ import type {
   JobStore,
   JobTarget,
   LinkToken,
-  Passkey,
+  RepoAccess,
   SettingEntry,
   Store,
   StoredCredential,
@@ -47,11 +46,10 @@ export function memoryStore(): Store {
   const credentials = new Map<string, StoredCredential>()
   const settings = new Map<string, SettingEntry>()
   const users = new Map<string, User>()
-  const passkeys = new Map<string, Passkey>()
+  const repoAccess = new Map<string, RepoAccess[]>()
   const identities = new Map<string, Identity>()
   const tokens = new Map<string, LinkToken>()
   const jobs = memoryJobs()
-  const externalAccounts = memoryExternalAccounts()
 
   const listAnalyses = ({ repo, kind, before, since, limit = 50 }: AnalysisQuery = {}) =>
     newestFirst(
@@ -161,24 +159,51 @@ export function memoryStore(): Store {
       },
       async removeUser(id) {
         users.delete(id)
-        for (const [key, passkey] of passkeys) if (passkey.userId === id) passkeys.delete(key)
         for (const [key, identity] of identities) if (identity.userId === id) identities.delete(key)
         for (const [key, token] of tokens) if (token.userId === id) tokens.delete(key)
-        externalAccounts.removeUser(id)
+        repoAccess.delete(id)
       },
-      listPasskeys: async (userId) =>
-        [...passkeys.values()].filter((p) => p.userId === userId).map(clone),
-      getPasskey: async (id) => clone(passkeys.get(id)),
-      putPasskey: async (passkey) => void passkeys.set(passkey.id, clone(passkey)),
-      removePasskey: async (id) => void passkeys.delete(id),
       findIdentity: async (provider, subject) =>
         clone(identities.get(`${provider}\u0000${subject}`)),
+      findIdentityByUsername: async (provider, username) =>
+        clone(
+          [...identities.values()].find(
+            (i) => i.provider === provider && i.username?.toLowerCase() === username.toLowerCase(),
+          ),
+        ),
       listIdentities: async (userId) =>
         [...identities.values()].filter((i) => i.userId === userId).map(clone),
+      listIdentitiesByProvider: async (provider) =>
+        [...identities.values()].filter((i) => i.provider === provider).map(clone),
       putIdentity: async (identity) =>
         void identities.set(`${identity.provider}\u0000${identity.subject}`, clone(identity)),
+      removeIdentity: async (provider, subject) =>
+        void identities.delete(`${provider}\u0000${subject}`),
       putLinkToken: async (token) => void tokens.set(token.tokenHash, clone(token)),
       getLinkToken: async (hash) => clone(tokens.get(hash)),
+      listRepoAccess: async (userId) => clone(repoAccess.get(userId) ?? []),
+      async replaceRepoAccess(userId, rows) {
+        if (!rows.length) {
+          repoAccess.delete(userId)
+          return
+        }
+        const sorted = rows
+          .map((row) => ({ ...clone(row), userId }))
+          .toSorted((a, b) => a.forge.localeCompare(b.forge) || a.path.localeCompare(b.path))
+        repoAccess.set(userId, sorted)
+      },
+      listRepoAccessByRepo: async (forge, path) =>
+        [...repoAccess.values()]
+          .flat()
+          .filter((row) => row.forge === forge && row.path === path)
+          .map(clone),
+      async removeRepoAccessForRepo(forge, path) {
+        for (const [userId, rows] of repoAccess) {
+          const kept = rows.filter((row) => row.forge !== forge || row.path !== path)
+          if (kept.length) repoAccess.set(userId, kept)
+          else repoAccess.delete(userId)
+        }
+      },
     },
     jobs,
     rules: memoryRules(),
@@ -188,7 +213,6 @@ export function memoryStore(): Store {
     config: memoryConfig(),
     kv: memoryKv(),
     audit: memoryAudit(),
-    externalAccounts,
     libraries: memoryLibraries(),
     slackMessages: memorySlackMessages(),
     close: async () => {},

@@ -18,19 +18,22 @@ Secret values belong in an env file or a Kubernetes Secret (`existingSecret`), n
 | Variable                    | Required     | Secret | Default | Meaning                                                                                       |
 | --------------------------- | ------------ | ------ | ------- | --------------------------------------------------------------------------------------------- |
 | `HOLTKEEPER_VAULT_KEY`      | yes          | yes    | —       | At least 32 characters. Seals credentials and secret settings (`server.vaultKey`).            |
-| `HOLTKEEPER_SESSION_SECRET` | yes          | yes    | —       | At least 32 characters. Signs session cookies for password and passkey sign-in.               |
+| `HOLTKEEPER_SESSION_SECRET` | yes          | yes    | —       | At least 32 characters. Signs session cookies.                                                |
 | `HOLTKEEPER_WEBHOOK_SECRET` | for webhooks | yes    | —       | The secret GitLab webhooks must send (`jobs.webhookSecret`); webhooks are refused without it. |
 
 ## Sign-in
 
-| Variable                      | Required                     | Secret | Default | Meaning                                                                                                                  |
-| ----------------------------- | ---------------------------- | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `HOLTKEEPER_AUTH`             | no                           | no     | —       | `users` selects accounts with passkeys; anything else the `root` password. Chart config only.                            |
-| `HOLTKEEPER_ROOT_PASSWORD`    | with password sign-in        | yes    | —       | The password of the `root` user.                                                                                         |
-| `HOLTKEEPER_PUBLIC_URL`       | with `HOLTKEEPER_AUTH=users` | no     | —       | The address people and GitLab use (`server.publicUrl`): passkey relying party, links, webhook URLs, the Settings footer. |
-| `HOLTKEEPER_ADMIN_NAME`       | no                           | no     | `Admin` | Name of the first admin created on an empty store. Chart config only.                                                    |
-| `HOLTKEEPER_ADMIN_EMAIL`      | no                           | no     | —       | Email of that first admin. Chart config only.                                                                            |
-| `HOLTKEEPER_INSECURE_COOKIES` | no                           | no     | —       | `1` drops the `Secure` flag from session cookies. Plain-HTTP local tests only.                                           |
+The starting configs read these; a config of your own sets the same values in `usersAuth()` and `gitlabSignIn()`.
+
+| Variable                                | Required | Secret | Default              | Meaning                                                                                                    |
+| --------------------------------------- | -------- | ------ | -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `HOLTKEEPER_PUBLIC_URL`                 | yes      | no     | —                    | The address people and GitLab use (`server.publicUrl`): sign-in redirect, links, webhook URLs, the footer. |
+| `HOLTKEEPER_GITLAB_OAUTH_URL`           | no       | no     | `https://gitlab.com` | The GitLab people sign in with.                                                                            |
+| `HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID`     | yes      | yes    | —                    | The OAuth application's id.                                                                                |
+| `HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET` | yes      | yes    | —                    | The OAuth application's secret.                                                                            |
+| `HOLTKEEPER_SUPER_ADMINS`               | no       | no     | —                    | GitLab usernames, comma-separated, who may do everything and make admins.                                  |
+| `HOLTKEEPER_MANAGE_ROLE`                | no       | no     | `developer`          | The GitLab role from which people manage a repository: `reporter`, `developer`, `maintainer` or `owner`.   |
+| `HOLTKEEPER_INSECURE_COOKIES`           | no       | no     | —                    | `1` drops the `Secure` flag from cookies. Plain-HTTP local tests only.                                     |
 
 See [Sign-in](/self-host/configure/sign-in/).
 

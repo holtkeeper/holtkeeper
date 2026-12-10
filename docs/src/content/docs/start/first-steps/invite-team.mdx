@@ -1,130 +1,60 @@
 ---
-title: Invite your team
-description: Switch from the shared admin password to personal accounts with passkeys, then invite people to their team or with a role on the folders they work on.
+title: Let your team sign in
+description: Your team signs in with GitLab; what each person may do follows their GitLab role in the repositories Holtkeeper tracks. There is nothing to invite.
 panel: Settings › People & access
 route: /settings/people
-permission: users:invite
+permission: users:read
 sidebar:
   order: 3
 ---
 
-import { Button, Field, Fields, Screen, Scroll, Segmented, Strip, Tag, Toolbar, Ui } from '@ui'
+import { Button, Screen, Scroll, Strip, Tag, Toolbar } from '@ui'
 
-The quickstart signs in one `root` admin with a password. To give people their own accounts, switch the instance to **users** sign-in: everyone signs in with a passkey (optionally also through single sign-on), and you invite each person with a single-use link and a role on the teams or folders they work on, or add them as members on Repos › Teams.
+There are no invites. Anyone with a role in a repository Holtkeeper tracks can open it and choose **Continue with GitLab**; their account is created on the first sign-in.
 
-## Switch to accounts with passkeys
+## Before your team signs in
 
-The config file picks the sign-in. The Helm chart's config, `deploy/helm/holtkeeper/files/holtkeeper.config.ts`, switches with one variable; mount it instead of `deploy/holtkeeper.config.ts` if you started from the quickstart, or put `usersAuth()` in your own config ([Configuration](/self-host/configure/configuration/)).
+1. Make sure the GitLab forge in [Settings › Integrations](/guide/settings/integrations/) points at the same GitLab people sign in with, and that its fleet includes the team's repositories.
+2. Pick the GitLab role from which people manage a repository (`HOLTKEEPER_MANAGE_ROLE`, default `developer`), see [Sign-in](/self-host/configure/sign-in/).
+3. Share the address. Nothing else to send.
 
-1. Set the public URL people open the panel at, and turn accounts on:
+## What people may do
 
-   ```sh title=".env"
-   HOLTKEEPER_AUTH=users
-   HOLTKEEPER_PUBLIC_URL=https://holtkeeper.example.com
-   # Optional: name the first admin.
-   HOLTKEEPER_ADMIN_NAME=Mira K.
-   HOLTKEEPER_ADMIN_EMAIL=mira@example.com
-   ```
+| GitLab role in a tracked repository | In Holtkeeper on that repository                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Guest and up                        | Read: health, analyses, audits, releases, knowledge and settings.                                     |
+| The manage role and up              | Manage: also run analyzers and audits, write knowledge, run release steps, change settings, AI spend. |
+| No role                             | Nothing; they cannot sign in until GitLab gives them a role somewhere.                                |
 
-   Passkeys are bound to that host name, so use the name people will keep using, over HTTPS.
+Change access in GitLab, not in Holtkeeper. Holtkeeper reads it at each sign-in and every 6 hours.
 
-2. Restart Holtkeeper and read its log. On first start with no accounts it creates the first admin and logs a setup link:
-
-   ```sh
-   docker logs holtkeeper
-   ```
-
-   Until that admin has registered a passkey, every start logs a fresh link, so losing the log never locks you out.
-
-3. Open the link, create a passkey, and you land on Home as an Admin.
-
-<Screen
-  title="Setup link"
-  kind="example"
-  caption="The link page says what you get and when the link expires, never who issued it."
->
-  <Toolbar title="Welcome to Holtkeeper">
-    <Tag>Step 2 of 3</Tag>
-  </Toolbar>
-  <Fields columns={1}>
-    <Field label="You get" value="Admin · 1 grant" />
-    <Field
-      label="Passkey name"
-      placeholder="Work laptop"
-      hint="Optional. The link expires in 3 days."
-    />
-  </Fields>
-  <Button primary>Create passkey</Button>
-</Screen>
-
-:::caution
-`HOLTKEEPER_ROOT_PASSWORD` no longer signs anyone in once accounts are on. Keep `HOLTKEEPER_SESSION_SECRET` and the vault key as they are.
-:::
-
-## Invite people
-
-1. Open **Settings › People & access** and choose <Ui>Invite people</Ui>.
-2. Enter a name and email.
-3. Pick a **role** and the scope it applies to, usually the person's team (`widgets`) or a folder (`acme/round/**`). Adding someone as a member of their team on [Repos › Teams](/guide/repos/teams/) gives the same day-to-day access without a role. Admin always covers everything. For anything unusual, switch on **Exact grants instead of a role**.
-4. Choose **Create invite link** and copy the link. It is shown once and is valid for 72 hours.
-5. Send it to the person yourself, by chat or email. Holtkeeper does not send messages.
-
-<Screen title="Settings › People & access › Invite people">
-  <Toolbar title="Invite people" />
-  <Fields>
-    <Field label="Name" value="Jonah P." />
-    <Field label="Email" value="jonah@example.com" />
-    <Field label="Role" value="Developer" />
-    <Field label="Applies to" value="Team Widgets" />
-  </Fields>
-  <Button primary>Create invite link</Button>
-</Screen>
-
-You can only hand out access you hold yourself: an admin of team `widgets` can invite people to `widgets` or to a folder inside what it owns, such as `acme/round/web`, not to team `gizmo`. See [Roles and permissions](/start/concepts/permissions/).
-
-## Which role to give
-
-| Role       | Give it to                                                                               |
-| ---------- | ---------------------------------------------------------------------------------------- |
-| Viewer     | People who only look: managers, other teams.                                             |
-| Developer  | Engineers of the team: run analyzers and audits on their repositories, write rules.      |
-| Maintainer | Team leads: also run release steps and change the team's settings.                       |
-| Admin      | The few who manage forges, credentials, people and the AI budget for the whole instance. |
+Admins (everything on every repository) are made by super admins, the GitLab usernames listed in the server config.
 
 ## Follow up
 
-The people table shows everyone with their teams, role, last seen and sign-in.
-
 <Screen title="Settings › People & access">
   <Toolbar title="People">
-    <Segmented items={['Table', 'Access map']} />
-    <Button primary>Invite people</Button>
+    <Button primary>Add agent account</Button>
   </Toolbar>
-  <Strip items={[{ value: 6, label: 'people' }, { value: 4, label: 'active' }, { value: 2, label: 'invited' }, { value: 1, label: 'admin' }]} />
+  <Strip items={[{ value: 6, label: 'people' }, { value: 1, label: 'admin' }, { value: 4, label: 'members' }, { value: 1, label: 'agent' }]} />
   <Scroll>
 
-| Person   | Teams   | Role      | Last seen | Status                                              |
-| -------- | ------- | --------- | --------- | --------------------------------------------------- |
-| Mira K.  | `web`   | Admin     | now       | <Tag tone="ok">Active</Tag>                         |
-| Jonah P. | `web`   | Developer | —         | <Tag tone="warn">Link expires in 2 days</Tag>       |
-| Sam R.   | `tools` | Viewer    | —         | <Tag tone="bad">Link expired · send a new one</Tag> |
+| Person              | Role                        | Repositories      | Last seen  | Status                           |
+| ------------------- | --------------------------- | ----------------- | ---------- | -------------------------------- |
+| Mira K. · `@mira`   | <Tag tone="acc">Admin</Tag> | Everything        | now        | <Tag tone="ok">Active</Tag>      |
+| Jonah P. · `@jonah` | Member                      | 4 manage · 9 read | yesterday  | <Tag tone="ok">Active</Tag>      |
+| Sam R. · `@sam`     | Member                      | None              | 3 days ago | <Tag tone="warn">No access</Tag> |
 
   </Scroll>
 </Screen>
 
-- **Link expired?** Open the person and choose **Send a new invite**.
-- **Lost passkey?** **Create recovery link**: it registers a new passkey and ends every other session.
-- **Change access** on the person's **Role and access** tab; it applies on their next request.
-- **Someone leaves?** **Disable** them. Nobody can disable or re-grant themselves.
+- **No access?** The person's GitLab roles reach no tracked repository any more. Give them a role in GitLab; the next sign-in or sync picks it up.
+- **Someone leaves?** Remove them in GitLab, or **Disable** them in Holtkeeper.
 
 Each person then picks their own **teams** in Account › My teams, which only changes what the _My teams_ switch shows on list pages.
-
-## Single sign-on
-
-With `usersAuth()` in your own config you can add OpenID Connect providers, including GitLab itself. Known identities sign in, a verified email links to an existing account, and with sign-up allowed new people from listed email domains get default grants. See [Configuration](/self-host/configure/configuration/).
 
 ## Related
 
 - [People & access](/guide/settings/people/) — the screen in detail.
-- [Roles and permissions](/start/concepts/permissions/) — actions, presets and delegation.
+- [Roles and permissions](/start/concepts/permissions/) — actions and roles.
 - [Turn on AI review](/start/first-steps/ai-review/) — the next step.

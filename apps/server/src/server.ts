@@ -64,6 +64,7 @@ import { aesVault } from '@holtkeeper/vault'
 import { securityAlertsDefinition } from '@holtkeeper/vuln-triage'
 import { mirrorStorage } from '@holtkeeper/workspace'
 
+import { accessSyncDuty } from './access-sync.ts'
 import { settingsAgentFor } from './agent.ts'
 import { builtinAnalyses } from './analyses.ts'
 import { createUsageIndex } from './api-surface/usages.ts'
@@ -553,6 +554,7 @@ export async function startServer(
       () => serverPoller(deps, createEventDispatcher(deps), log)?.start() ?? (() => {}),
       () => startFreshness(deps, log, () => announcer.sweep()) ?? (() => {}),
       () => startWebhookSync(deps, log),
+      accessSyncDuty(deps, log),
       periodicDuty('webhook health', () => checkWebhookHealth(deps, {}, log), {
         intervalMs: 15 * 60_000,
         log,

@@ -1,13 +1,5 @@
 /** The sections of `/account/$section`, in sub-navigation order. */
-const accountSectionIds = [
-  'profile',
-  'teams',
-  'sign-in',
-  'linked',
-  'access',
-  'agents',
-  'preferences',
-] as const
+const accountSectionIds = ['profile', 'teams', 'access', 'agents', 'preferences'] as const
 
 /** One section of the Account page. */
 export type AccountSectionId = (typeof accountSectionIds)[number]
@@ -21,17 +13,10 @@ export const accountSections: Readonly<
     label: 'My teams',
     description: 'What “My teams” shows on every list page. A default view, not a permission.',
   },
-  'sign-in': {
-    label: 'Sign-in',
-    description:
-      'Each passkey signs you in on its own. Keep a second one in case you lose a device.',
+  access: {
+    label: 'My access',
+    description: 'Your role and the repositories your GitLab roles let you read or manage',
   },
-  linked: {
-    label: 'Linked accounts',
-    description:
-      'Your accounts on forges and chat, so bots and merge request commands act as you once a link is verified',
-  },
-  access: { label: 'My access', description: 'What your grants let you do, and where' },
   agents: {
     label: 'Connect agents',
     description:
@@ -44,6 +29,5 @@ export const accountSections: Readonly<
 export const parseAccountSection = (value: unknown): AccountSectionId | undefined =>
   accountSectionIds.find((id) => id === value)
 
-/** The sections a provider offers: passkeys (Sign-in) exist only with the `users` provider. */
-export const visibleAccountSections = (provider: string): AccountSectionId[] =>
-  accountSectionIds.filter((id) => id !== 'sign-in' || provider === 'users')
+/** The sections every provider offers, in order. */
+export const visibleAccountSections = (): readonly AccountSectionId[] => accountSectionIds

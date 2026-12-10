@@ -48,13 +48,19 @@ cp ../holtkeeper/deploy/.env.example .env
 Edit `.env`. For a single container you only need these:
 
 ```sh title=".env"
-HOLTKEEPER_ROOT_PASSWORD=pick-a-long-password
 # At least 32 characters each, e.g. `openssl rand -hex 32`.
 HOLTKEEPER_SESSION_SECRET=
 HOLTKEEPER_VAULT_KEY=
 HOLTKEEPER_WEBHOOK_SECRET=
-# Set it when people reach the panel by a real name.
-# HOLTKEEPER_PUBLIC_URL=https://holtkeeper.example.com
+# The address people open; use the real name once others use it.
+HOLTKEEPER_PUBLIC_URL=http://localhost:7420
+# From a GitLab OAuth application with the redirect URI
+# http://localhost:7420/api/auth/gitlab/callback and the scopes read_user, read_api.
+HOLTKEEPER_GITLAB_OAUTH_URL=https://gitlab.example.com
+HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID=
+HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET=
+# Your GitLab username: you sign in as super admin.
+HOLTKEEPER_SUPER_ADMINS=dana.admin
 # Only for plain-HTTP tests on localhost.
 HOLTKEEPER_INSECURE_COOKIES=1
 ```
@@ -92,26 +98,23 @@ Prefer Compose? `deploy/docker-compose.yml` has the same single container as a c
 
 ## 3. Sign in
 
-The default config signs in one admin, `root`, with the password from `HOLTKEEPER_ROOT_PASSWORD`. Five wrong attempts in a minute lock the form for a minute.
+People sign in with GitLab. You are a super admin because your username is in `HOLTKEEPER_SUPER_ADMINS`; everyone else needs a role in a repository Holtkeeper tracks.
 
 <Screen
   title="Sign in to Holtkeeper"
   kind="example"
-  caption="The password sign-in offers one method: the admin password."
+  caption="One button: GitLab asks you to authorize the application once."
 >
   <Stack>
     <Toolbar title="Sign in to Holtkeeper">
       <Button ghost>Docs</Button>
     </Toolbar>
-    <Fields columns={1}>
-      <Field label="Password" placeholder="••••••••••••" />
-    </Fields>
-    <Button primary>Sign in</Button>
+    <Button primary>Continue with GitLab</Button>
   </Stack>
 </Screen>
 
-:::note[Accounts for a team]
-The password sign-in is one shared admin. For personal accounts with passkeys, invites and roles, switch the instance to the `users` sign-in: on first start it logs a single-use setup link for the first admin. [Invite your team](/start/first-steps/invite-team/) shows both.
+:::note[Your team]
+There are no invites: once the forge below tracks their repositories, your team signs in with GitLab and gets access from their GitLab roles. [Let your team sign in](/start/first-steps/invite-team/) explains it.
 :::
 
 After signing in you land on **Home**. It is empty: no forge, no repositories yet. A fresh install already has sensible defaults stored, such as a weekly AI budget of $150 and polling every five minutes.
@@ -230,8 +233,8 @@ From here on analyses stay current by themselves: polling notices new commits, m
   <Card title="Turn on AI review" href="/start/first-steps/ai-review/" icon="quality">
     Add an AI provider and review every merge request.
   </Card>
-  <Card title="Invite your team" href="/start/first-steps/invite-team/" icon="settings">
-    Personal accounts with passkeys and roles per team.
+  <Card title="Let your team sign in" href="/start/first-steps/invite-team/" icon="settings">
+    GitLab sign-in, access from GitLab roles.
   </Card>
   <Card title="Concepts" href="/start/concepts/fleet/" icon="book">
     Forges, folders, teams, analyzers, the Inbox and policies in a few pages.

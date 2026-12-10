@@ -804,4 +804,54 @@ describe('migrate', () => {
     ])
     db.close()
   })
+
+  test('v41 drops passkeys and external accounts, keeps gitlab identities, adds repo access', () => {
+    const db = new Database(':memory:')
+    db.run('PRAGMA foreign_keys = ON')
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 40),
+    )
+    db.run(
+      `INSERT INTO users (id, name, grants, disabled, session_version, created_at)
+       VALUES ('u1', 'Jane', '[]', 0, 0, 'now')`,
+    )
+    db.run(
+      `INSERT INTO passkeys (id, user_id, public_key, counter, created_at) VALUES ('p1', 'u1', 'k', 0, 'now')`,
+    )
+    db.run(
+      `INSERT INTO external_accounts (id, user_id, provider, external_id, verification, linked_by, linked_at)
+       VALUES ('a1', 'u1', 'gitlab:work', '42', 'admin', 'root', 'now')`,
+    )
+    for (const [hash, purpose] of [
+      ['h1', 'enroll'],
+      ['h2', 'recover'],
+      ['h3', 'login'],
+    ] as const) {
+      db.run(
+        `INSERT INTO link_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, 'u1', ?, 'later')`,
+        [hash, purpose],
+      )
+    }
+    db.run(`INSERT INTO identities (provider, subject, user_id) VALUES ('oidc:corp', 'abc', 'u1')`)
+    db.run(`INSERT INTO identities (provider, subject, user_id) VALUES ('gitlab', '42', 'u1')`)
+    migrate(db)
+    const tables = db
+      .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => row.name)
+    expect(tables).not.toContain('passkeys')
+    expect(tables).not.toContain('external_accounts')
+    expect(tables).toContain('repo_access')
+    expect(db.query('SELECT token_hash FROM link_tokens').all()).toEqual([{ token_hash: 'h3' }])
+    expect(db.query('SELECT provider, subject, username FROM identities').all()).toEqual([
+      { provider: 'gitlab', subject: '42', username: null },
+    ])
+    db.run(
+      `INSERT INTO repo_access (user_id, forge, path, level, source, synced_at) VALUES ('u1', 'work', 'a/b', 30, 'sweep', 'now')`,
+    )
+    db.run(`DELETE FROM users WHERE id = 'u1'`)
+    expect(db.query('SELECT * FROM repo_access').all()).toEqual([])
+    db.close()
+  })
 })

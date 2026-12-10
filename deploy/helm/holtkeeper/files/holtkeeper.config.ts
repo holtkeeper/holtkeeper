@@ -1,5 +1,6 @@
+import type { ManageRole } from '@holtkeeper/access'
 import { waibee } from '@holtkeeper/ai-waibee'
-import { passwordAuth } from '@holtkeeper/auth-password'
+import { gitlabSignIn } from '@holtkeeper/auth-gitlab'
 import { usersAuth } from '@holtkeeper/auth-users'
 import { defineConfig } from '@holtkeeper/core'
 import { env } from '@holtkeeper/forge'
@@ -14,8 +15,12 @@ import { sqliteStore } from '@holtkeeper/store-sqlite'
  * - `HOLTKEEPER_DATABASE_URL` set: Postgres (required for more than one process), else SQLite in /data.
  * - `HOLTKEEPER_S3_BUCKET` set: artifacts in any S3-compatible storage (required for more than one process), else /data.
  *   Optional `HOLTKEEPER_S3_QUOTA` (bytes) is the space the bucket offers, shown against usage in Settings › System.
- * - `HOLTKEEPER_AUTH=users`: accounts with passkeys; the first start logs the admin's setup link.
- *   Needs `HOLTKEEPER_PUBLIC_URL`. Otherwise one `root` password (`HOLTKEEPER_ROOT_PASSWORD`).
+ * - People sign in with GitLab (`HOLTKEEPER_GITLAB_OAUTH_URL`, default https://gitlab.com, plus
+ *   `HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID` and `HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET`); the OAuth
+ *   application's redirect URI is `${HOLTKEEPER_PUBLIC_URL}/api/auth/gitlab/callback`.
+ *   `HOLTKEEPER_SUPER_ADMINS` lists GitLab usernames that administer everything;
+ *   `HOLTKEEPER_MANAGE_ROLE` (reporter, developer, maintainer, owner; default developer) is the
+ *   GitLab role that manages a repository in Holtkeeper.
  * - Waibee Router is available as an AI provider; `WAIBEE_API_KEY` set lists its catalog with that
  *   account's prices, else the bundled snapshot.
  * - `HOLTKEEPER_EGRESS_PROXY` set: job commands reach the network through that proxy, trusting the
@@ -37,25 +42,25 @@ const store = multiProcess
   : sqliteStore({ path: '/data/holtkeeper.db' })
 
 function auth() {
-  if (process.env.HOLTKEEPER_AUTH !== 'users')
-    return passwordAuth({
-      password: env('HOLTKEEPER_ROOT_PASSWORD'),
-      sessionSecret: env('HOLTKEEPER_SESSION_SECRET'),
-      secureCookies,
-    })
-  if (!publicUrl) throw new Error('HOLTKEEPER_AUTH=users needs HOLTKEEPER_PUBLIC_URL')
+  if (!publicUrl) throw new Error('GitLab sign-in needs HOLTKEEPER_PUBLIC_URL')
   return usersAuth({
     store: store.users,
     audit: store.audit,
-    externalAccounts: store.externalAccounts,
     kv: store.kv,
     sessionSecret: env('HOLTKEEPER_SESSION_SECRET'),
     origin: publicUrl,
     secureCookies,
-    bootstrap: {
-      name: process.env.HOLTKEEPER_ADMIN_NAME ?? 'Admin',
-      ...(process.env.HOLTKEEPER_ADMIN_EMAIL ? { email: process.env.HOLTKEEPER_ADMIN_EMAIL } : {}),
-    },
+    signIn: gitlabSignIn({
+      url: process.env.HOLTKEEPER_GITLAB_OAUTH_URL ?? 'https://gitlab.com',
+      clientId: env('HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID'),
+      clientSecret: env('HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET'),
+    }),
+    superAdmins: (process.env.HOLTKEEPER_SUPER_ADMINS ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean),
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    manageRole: (process.env.HOLTKEEPER_MANAGE_ROLE ?? 'developer') as ManageRole,
   })
 }
 

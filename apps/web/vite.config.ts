@@ -12,7 +12,6 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': { target: server, changeOrigin: false },
-      '/auth': { target: server, changeOrigin: false },
       '^/mcp$': { target: server, changeOrigin: false },
     },
   },

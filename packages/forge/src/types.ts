@@ -513,6 +513,11 @@ export interface GitForge {
    * active first, at most `limit` (default 50). `search` matches names and paths.
    */
   listMemberRepositories?(query?: MemberRepositoryQuery): Promise<Repository[]>
+  /**
+   * Every active member of the repository, direct or inherited through groups, with their
+   * effective level. Errors carry the HTTP `status` (404 when the repository is gone).
+   */
+  listRepositoryMembers?(repo: string): Promise<ForgeMember[]>
 
   // CI/CD settings. Optional so forges can add them one by one.
 
@@ -725,6 +730,8 @@ export type ForgeFetch = (input: string, init: RequestInit) => Promise<Response>
 
 /** The forge account behind a token. `email` is the one commits should use to show as verified. */
 export interface ForgeUser {
+  /** The forge's stable numeric user id, as a string, when the forge reports one. */
+  id?: string
   username: string
   name: string
   email?: string
@@ -737,6 +744,17 @@ export interface ForgeUser {
    * and username, which the account's own token cannot. Absent for ordinary users.
    */
   manageUrl?: string
+}
+
+/** One active member of a repository with their effective access level on it. */
+export interface ForgeMember {
+  /** The forge's stable numeric user id, as a string. */
+  id: string
+  username: string
+  name: string
+  /** GitLab-style numeric level: 10 guest, 15 planner, 20 reporter, 30 developer, 40 maintainer, 50 owner. */
+  level: number
+  state: 'active' | 'blocked' | 'other'
 }
 
 /** An image for `setCurrentUserAvatar`. `filename` carries the extension forges check. */

@@ -10,8 +10,8 @@ import {
   toAiUsage,
   toAnalysis,
   toCredential,
+  toIdentity,
   toJob,
-  toPasskey,
   toRule,
   toRuleRevision,
 } from './rows.ts'
@@ -131,19 +131,24 @@ describe('row mapping', () => {
     })
   })
 
-  test('passkey times are text and stay as given; int8 counters become numbers', () => {
+  test('identity times are normalized; absent fields stay absent', () => {
     expect(
-      toPasskey({
-        id: 'p',
+      toIdentity({
+        provider: 'gitlab',
+        subject: '42',
         user_id: 'u',
-        public_key: 'k',
-        counter: '42',
-        transports: null,
-        label: null,
-        created_at: 'now',
-        last_used_at: null,
+        email: null,
+        username: 'jdoe',
+        avatar_url: null,
+        updated_at: at,
       }),
-    ).toEqual({ id: 'p', userId: 'u', publicKey: 'k', counter: 42, createdAt: 'now' })
+    ).toEqual({
+      provider: 'gitlab',
+      subject: '42',
+      userId: 'u',
+      username: 'jdoe',
+      updatedAt: iso(at),
+    })
   })
 
   test('rules and revisions round-trip, absent fields stay absent', () => {

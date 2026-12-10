@@ -13,10 +13,10 @@ import { Facts, Screen, Toolbar } from '@ui'
 
 The container mounts it read-only at `/app/config/holtkeeper.config.ts` and starts with `-c /app/config/holtkeeper.config.ts`. It must stay inside `/app` so its `@holtkeeper/*` imports resolve. Two starting points come with the repository:
 
-| File                                                | Used by         | Sign-in                                                   |
-| --------------------------------------------------- | --------------- | --------------------------------------------------------- |
-| `deploy/holtkeeper.config.ts`                       | Docker, Compose | `root` password                                           |
-| `deploy/helm/holtkeeper/files/holtkeeper.config.ts` | Helm chart      | `root` password, or passkeys with `HOLTKEEPER_AUTH=users` |
+| File                                                | Used by         | Sign-in |
+| --------------------------------------------------- | --------------- | ------- |
+| `deploy/holtkeeper.config.ts`                       | Docker, Compose | GitLab  |
+| `deploy/helm/holtkeeper/files/holtkeeper.config.ts` | Helm chart      | GitLab  |
 
 Both read every secret from the environment, so you change behavior with [environment variables](/reference/environment/) rather than by editing the file. In Kubernetes, replace the file with `config.content` or `config.existingConfigMap`.
 
@@ -25,27 +25,39 @@ Both read every secret from the environment, so you change behavior with [enviro
 This is the shape of the chart's config, shortened:
 
 ```ts title="holtkeeper.config.ts"
-import { passwordAuth } from '@holtkeeper/auth-password'
+import { gitlabSignIn } from '@holtkeeper/auth-gitlab'
+import { usersAuth } from '@holtkeeper/auth-users'
 import { defineConfig } from '@holtkeeper/core'
 import { env } from '@holtkeeper/forge'
 import { postgresStore } from '@holtkeeper/store-postgres'
 import { sqliteStore } from '@holtkeeper/store-sqlite'
 
 const multiProcess = Boolean(process.env.HOLTKEEPER_DATABASE_URL)
+const origin = 'https://holtkeeper.example.com'
+const store = multiProcess
+  ? postgresStore({ url: env('HOLTKEEPER_DATABASE_URL') })
+  : sqliteStore({ path: '/data/holtkeeper.db' })
 
 export default defineConfig({
   server: {
-    auth: passwordAuth({
-      password: env('HOLTKEEPER_ROOT_PASSWORD'),
+    auth: usersAuth({
+      store: store.users,
+      kv: store.kv,
+      origin,
       sessionSecret: env('HOLTKEEPER_SESSION_SECRET'),
+      signIn: gitlabSignIn({
+        url: 'https://gitlab.example.com',
+        clientId: env('HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID'),
+        clientSecret: env('HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET'),
+      }),
+      superAdmins: ['dana.admin'],
+      manageRole: 'developer',
     }),
-    store: multiProcess
-      ? postgresStore({ url: env('HOLTKEEPER_DATABASE_URL') })
-      : sqliteStore({ path: '/data/holtkeeper.db' }),
+    store,
     vaultKey: env('HOLTKEEPER_VAULT_KEY'),
     hostname: '0.0.0.0',
     port: 7420,
-    publicUrl: 'https://holtkeeper.example.com',
+    publicUrl: origin,
     artifacts: { kind: 'fs', dir: '/data/artifacts' },
     retention: { days: 90 },
   },
@@ -65,7 +77,7 @@ export default defineConfig({
 
 | Field                     | Default                         | Meaning                                                                                                                                                           |
 | ------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth`                    | required                        | `usersAuth()`, `passwordAuth()`, `headerAuth()` or `noAuth()`; see [Sign-in](/self-host/configure/sign-in/).                                                      |
+| `auth`                    | required                        | `usersAuth()` with `gitlabSignIn()`, or `noAuth()` for local development; see [Sign-in](/self-host/configure/sign-in/).                                           |
 | `store`                   | required                        | Where everything but artifacts lives; see below.                                                                                                                  |
 | `vaultKey`                | required                        | At least 32 characters. Seals credentials and secret settings.                                                                                                    |
 | `hostname`, `port`        | `127.0.0.1`, `7420`             | Listen on `0.0.0.0` in containers.                                                                                                                                |

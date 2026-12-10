@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import { rootPrincipal } from '@holtkeeper/access'
+import type { AuthProvider } from '@holtkeeper/auth'
 import { noAuth } from '@holtkeeper/auth-none'
 import { commandOptions, parseCommandLine } from '@holtkeeper/chat'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import type { Discussion, GitForge } from '@holtkeeper/forge'
-import { createIdentities } from '@holtkeeper/identities'
 import { builtinSettings } from '@holtkeeper/settings'
 import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
@@ -77,11 +77,16 @@ const analyzers: JobAnalyzerInfo[] = [
   { kind: 'fleet', scope: 'group', options: z.object({}) },
 ]
 
+const principalFor = async (id: string) =>
+  id === 'u-jane' ? { ...rootPrincipal('users'), id } : undefined
+
+let auth: AuthProvider = noAuth()
+
 const setup = () => {
   const vault = aesVault('v'.repeat(32))
   return createApp({
     config,
-    auth: noAuth(),
+    auth,
     store,
     vault,
     credentials: createCredentialService({
@@ -377,22 +382,37 @@ describe('note events', () => {
     expect(notes).toEqual([])
   })
 
-  test('release needs a verified linked account, verify links one', async () => {
+  test('release needs a Holtkeeper user behind the GitLab account', async () => {
     expect(await ignored(await hook('Note Hook', noteEvent('/holtkeeper release')))).toBe(
       'command release denied: not-linked',
     )
-    expect(notes.at(-1)?.body).toContain('account is not linked')
+    expect(notes.at(-1)?.body).toContain('not a Holtkeeper user yet')
+    expect(await ignored(await hook('Note Hook', noteEvent('/holtkeeper verify ABC')))).toContain(
+      'unknown command verify',
+    )
 
-    const accounts = store.externalAccounts
-    if (!accounts) throw new Error('the memory store keeps external accounts')
-    const identities = createIdentities({ accounts, now: () => new Date() })
-    const root = rootPrincipal('none')
-    const linked = await identities.link(root, { provider: 'gitlab:work', externalId: '2' })
-    const { code } = await identities.issueChallenge(root, linked.id)
-    expect((await hook('Note Hook', noteEvent(`/holtkeeper verify ${code}`))).status).toBe(202)
-    expect(notes.at(-1)?.body).toContain('Your account is verified.')
-    expect((await accounts.find('gitlab:work', '2'))?.verification).toBe('challenge')
-    expect(await store.audit.count({ action: 'chat.command' })).toBe(1)
+    await store.users.putUser({
+      id: 'u-jane',
+      name: 'Jane',
+      grants: [],
+      disabled: false,
+      sessionVersion: 1,
+      createdAt: '2026-10-01T00:00:00.000Z',
+    })
+    await store.users.putIdentity({ provider: 'gitlab', subject: '2', userId: 'u-jane' })
+    auth = { ...noAuth(), signIn: { provider: 'gitlab', url: 'https://other.test' }, principalFor }
+    expect(await ignored(await hook('Note Hook', noteEvent('/holtkeeper release')))).toBe(
+      'command release denied: not-linked',
+    )
+    auth = {
+      ...noAuth(),
+      signIn: { provider: 'gitlab', url: 'https://gitlab.test/' },
+      principalFor,
+    }
+    const done = await hook('Note Hook', noteEvent('/holtkeeper release'))
+    expect(JSON.stringify(await done.json())).not.toContain('denied')
+    expect(notes.at(-1)?.body).not.toContain('not a Holtkeeper user')
+    auth = noAuth()
   })
 
   test('replies in chat threads are left alone', async () => {

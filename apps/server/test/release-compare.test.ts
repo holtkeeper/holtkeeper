@@ -5,7 +5,7 @@ import type {
   ReleaseCompareSummaryState,
   ReleaseCompareView,
 } from '@holtkeeper/api'
-import { headerAuth } from '@holtkeeper/auth-header'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import type { DiffFile } from '@holtkeeper/forge'

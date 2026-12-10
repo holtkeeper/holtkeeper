@@ -15,22 +15,36 @@ interface AuthProvider {
   ): Promise<Response | undefined>
   info(): AuthInfo
   start?(): Promise<string[]>
+  signIn?: { provider: string; url: string }
+  attach?(host: AuthHost): void
+  principalFor?(id: string): Promise<Principal | undefined>
+  accountOf?(id: string): Promise<SignInAccount | undefined>
 }
 ```
 
 - The server asks the configured provider who each request comes from. `undefined` means anonymous; the API answers `401` where a principal is needed.
-- `handle` serves the provider's own endpoints under `/auth/<name>/` (login, callbacks, user admin). It uses plain `Request`/`Response`, so providers do not depend on the server framework.
-- `info()` tells the UI which login methods to show (`password`, `passkey`, `oidc` links) and where to log out.
-- `start()` runs once at server start and returns lines to log, e.g. a first-admin setup link.
+- `handle` serves the provider's own endpoints under `/api/auth/*`; `path` is what follows `/api/auth` (`/gitlab/login`, `/me`, `/admin/users`). It uses plain `Request`/`Response`, so providers do not depend on the server framework.
+- `info()` tells the UI which sign-in buttons to show (`{ kind: 'oauth', id, label, url }`) and where to log out.
+- `start()` runs once at server start and returns lines to log.
+- `signIn` names the forge people sign in with (`{ provider: 'gitlab', url }`), so the server can match it against the panel forges.
+- `attach(host)` is called once by the server: `AuthHost.trackedRepos(signIn, paths)` maps forge paths to the tracked repositories they are, and `forgeMatches(signIn)` says whether any panel forge serves the sign-in forge.
+- `principalFor(id)` is the current principal of a stored user (tokens and chat commands act as it); `accountOf(id)` is their sign-in account and whether they are a super admin, for `/api/me`.
+
+## OAuthSignIn
+
+The sign-in half of an OAuth forge, implemented by [`@holtkeeper/auth-gitlab`](../../auth-gitlab/docs/README.md):
+`authorizeUrl({ state, codeChallenge, redirectUri })` and `finish({ code, codeVerifier, redirectUri, levels? })`, which returns the person (`SignInIdentity`: numeric id, username, name, confirmed email, avatar, active and bot flags) and the repositories they are a member of with their access level. The forge token is never stored.
 
 ## Providers
 
-| Package                                                           | Who signs in                                                                  |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| [`@holtkeeper/auth-none`](../../auth-none/docs/README.md)         | Nobody — every request is root                                                |
-| [`@holtkeeper/auth-header`](../../auth-header/docs/README.md)     | Users identified by a reverse proxy through headers, grants from proxy groups |
-| [`@holtkeeper/auth-password`](../../auth-password/docs/README.md) | Root behind one password                                                      |
-| [`@holtkeeper/auth-users`](../../auth-users/docs/README.md)       | Real users: passkeys and OIDC, invites, recovery links, scoped grants         |
+| Package                                                     | Who signs in                                                               |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------- |
+| [`@holtkeeper/auth-none`](../../auth-none/docs/README.md)   | Nobody: every request is root. Local development and tests only            |
+| [`@holtkeeper/auth-users`](../../auth-users/docs/README.md) | People with GitLab, access from their GitLab roles; agent accounts by link |
+
+## Testing
+
+`@holtkeeper/auth/testing` exports `testAuth({ roles, defaultGrants, grants, ... })` for tests: the user comes from `x-forwarded-user` (name, email and groups headers optional) and grants from `roles` by group. It trusts the headers blindly and is never exported from the main entry.
 
 ## Helpers
 

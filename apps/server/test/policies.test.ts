@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import type { CommitConventionsCheckResult, PolicyDraftResult, SettingView } from '@holtkeeper/api'
-import { headerAuth } from '@holtkeeper/auth-header'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { commitConventionsSetting } from '@holtkeeper/commit-conventions'
 import type { ConventionsForge } from '@holtkeeper/commit-conventions'
 import { parseConfig } from '@holtkeeper/core'

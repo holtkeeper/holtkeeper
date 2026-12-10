@@ -4,6 +4,7 @@ import {
   findUser,
   issueUserLink,
   type ManageOptions,
+  viewerGrants,
 } from '@holtkeeper/auth-users'
 import type { HoltkeeperFileConfig } from '@holtkeeper/core'
 import type { User } from '@holtkeeper/store'
@@ -12,18 +13,10 @@ import { UsageError, parseDuration } from './serve.ts'
 
 /** Raw `users` flags as `parseArgs` returns them. */
 export interface UsersFlags {
-  email?: string | undefined
   admin?: boolean | undefined
   ttl?: string | undefined
   json?: boolean | undefined
 }
-
-const linkPurposes = {
-  'login-link': 'login',
-  'enroll-link': 'enroll',
-  'recover-link': 'recover',
-} as const
-const defaultTtl = { login: '15m', enroll: '72h', recover: '72h' } as const
 
 const describe = (user: User) =>
   [
@@ -37,9 +30,9 @@ const describe = (user: User) =>
   ].join('\t')
 
 /**
- * `holtkeeper users <list | add <name> | login-link <user> | enroll-link <user> |
- * recover-link <user>>` against the config's store, as `cli` in the audit log. Links point at
- * `server.publicUrl`; a login link signs its holder in once without a passkey.
+ * `holtkeeper users <list | add <name> | login-link <user>>` against the config's store, as
+ * `cli` in the audit log. `add` creates an agent account (viewer, or admin with `--admin`);
+ * `login-link` signs an agent in once at `server.publicUrl` and refuses GitLab-backed people.
  */
 export async function usersCommand(
   config: HoltkeeperFileConfig,
@@ -64,34 +57,29 @@ export async function usersCommand(
         if (!target) throw new UsageError('users add expects a name, e.g. users add Claude --admin')
         const user = await createUser(manage, {
           name: target,
-          ...(flags.email ? { email: flags.email } : {}),
-          grants: flags.admin ? adminGrants : [],
-        }).catch((error: unknown) => {
-          throw new UsageError(error instanceof Error ? error.message : String(error))
+          grants: flags.admin ? adminGrants : viewerGrants,
         })
         out(flags.json ? JSON.stringify(user, null, 2) : describe(user))
         return 0
       }
-      case 'login-link':
-      case 'enroll-link':
-      case 'recover-link': {
-        if (!target) throw new UsageError(`users ${action} expects a user id, email or name`)
-        if (!server.publicUrl) throw new UsageError(`users ${action} needs server.publicUrl`)
+      case 'login-link': {
+        if (!target) throw new UsageError('users login-link expects a user id, email or name')
+        if (!server.publicUrl) throw new UsageError('users login-link needs server.publicUrl')
         const user = await findUser(store.users, target)
         if (!user) throw new UsageError(`no single user matches "${target}"`)
         if (user.disabled) throw new UsageError(`${user.name} is disabled`)
-        const purpose = linkPurposes[action]
         const issued = await issueUserLink(manage, {
           user,
-          purpose,
           origin: server.publicUrl,
-          ttlMs: parseDuration('ttl', flags.ttl ?? defaultTtl[purpose]),
+          ttlMs: parseDuration('ttl', flags.ttl ?? '15m'),
+        }).catch((error: unknown) => {
+          throw new UsageError(error instanceof Error ? error.message : String(error))
         })
         out(flags.json ? JSON.stringify(issued) : issued.link)
         return 0
       }
       default:
-        throw new UsageError('users expects list, add, login-link, enroll-link or recover-link')
+        throw new UsageError('users expects list, add or login-link')
     }
   } finally {
     await store.close()

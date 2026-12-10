@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from 'bun:test'
 
 import { recordMetrics } from '@holtkeeper/analyzer'
 import type { DependencyTable, FindingsResponse, LicensesOverview } from '@holtkeeper/api'
-import { headerAuth } from '@holtkeeper/auth-header'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { type DepEdge, type DepNode, analyzeLayer } from '@holtkeeper/depgraph'

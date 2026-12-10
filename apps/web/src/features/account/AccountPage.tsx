@@ -2,8 +2,6 @@ import { Link, useParams } from '@tanstack/react-router'
 import {
   BookText,
   Bot,
-  Fingerprint,
-  Link2,
   LogOut,
   Plus,
   ShieldCheck,
@@ -14,13 +12,7 @@ import {
 import { type ComponentType, type ReactNode, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import {
-  useAccount,
-  useAccounts,
-  useAuthMutations,
-  useMcpTokens,
-  usePreferences,
-} from '../../api/queries.ts'
+import { useAccount, useAuthMutations, useMcpTokens, usePreferences } from '../../api/queries.ts'
 import { roleLabel, visibleSettingsSections } from '../../lib/access.ts'
 import {
   type AccountSectionId,
@@ -30,6 +22,7 @@ import {
 } from '../../lib/account-sections.ts'
 import { formatDate } from '../../lib/format.ts'
 import { tokenStatusCounts } from '../../lib/mcp-tokens.ts'
+import { callerRoleOf, userRoleLabels } from '../../lib/roles.ts'
 import {
   Avatar,
   Button,
@@ -44,18 +37,14 @@ import { McpServer } from '../mcp/McpServer.tsx'
 import { docsUrl } from '../shell/nav.ts'
 import { NotFound } from '../shell/NotFound.tsx'
 import { useSession } from '../shell/session.ts'
-import { ExternalAccounts } from './ExternalAccounts.tsx'
 import { HomeTeams } from './HomeTeams.tsx'
 import { MyAccess } from './MyAccess.tsx'
-import { Passkeys } from './Passkeys.tsx'
 import { Preferences } from './Preferences.tsx'
 import { Profile } from './Profile.tsx'
 
 const icons: Record<AccountSectionId, ComponentType<{ className?: string }>> = {
   profile: UserRound,
   teams: UsersRound,
-  'sign-in': Fingerprint,
-  linked: Link2,
   access: ShieldCheck,
   agents: Bot,
   preferences: SlidersHorizontal,
@@ -70,18 +59,21 @@ interface BodyProps {
 const bodies: Record<AccountSectionId, ComponentType<BodyProps>> = {
   profile: Profile,
   teams: HomeTeams,
-  'sign-in': Passkeys,
-  linked: ExternalAccounts,
   access: MyAccess,
   agents: McpServer,
   preferences: Preferences,
 }
 
-/** What the users provider adds to the header: passkeys and single sign-on, member since. */
+/** What the users provider adds to the header: member since. */
 interface UserFacts {
-  passkeys: number
-  identities: readonly string[]
   createdAt: string
+}
+
+/** The caller's role as People names it, else as their grants read. */
+function useRoleLabel() {
+  const session = useSession()
+  const role = callerRoleOf(session)
+  return role ? userRoleLabels[role] : roleLabel(session.principal.grants)
 }
 
 function SignOut() {
@@ -115,28 +107,22 @@ function Header({
   user: UserFacts | undefined
   onNewToken: () => void
 }) {
-  const { principal } = useSession()
+  const { principal, signIn } = useSession()
   const tokens = useMcpTokens()
+  const role = useRoleLabel()
   const chips: ReactNode[] = [
     <Tag key="role" tone="accent">
-      {roleLabel(principal.grants)}
+      {role}
     </Tag>,
-    ...(user
-      ? [
-          ...user.identities.map((provider) => (
-            <Tag key={`sso:${provider}`}>
-              Single sign-on · <span className="mono">{provider}</span>
-            </Tag>
-          )),
-          user.passkeys ? (
-            <Tag key="passkey">{user.passkeys === 1 ? 'Passkey' : `${user.passkeys} passkeys`}</Tag>
-          ) : null,
-        ]
-      : [
-          <Tag key="provider">
-            Signed in via <span className="mono">{principal.provider}</span>
-          </Tag>,
-        ]),
+    signIn ? (
+      <Tag key="gitlab">
+        GitLab <span className="mono">@{signIn.username}</span>
+      </Tag>
+    ) : (
+      <Tag key="provider">
+        Signed in via <span className="mono">{principal.provider}</span>
+      </Tag>
+    ),
   ]
   return (
     <header className="flex flex-col gap-2.5 border-b border-line px-3.5 py-3">
@@ -177,24 +163,20 @@ function Header({
   )
 }
 
-function Nav({ section, passkeys }: { section: AccountSectionId; passkeys: number | undefined }) {
-  const { principal, auth } = useSession()
+function Nav({ section }: { section: AccountSectionId }) {
+  const { principal } = useSession()
   const preferences = usePreferences()
-  const accounts = useAccounts()
   const tokens = useMcpTokens()
-  const unverified = accounts.data?.accounts.filter((a) => a.verification === 'unverified').length
+  const role = useRoleLabel()
   const live = tokens.data?.available
     ? tokens.data.tokens.length - tokenStatusCounts(tokens.data.tokens).expired
     : undefined
   const meta: Partial<Record<AccountSectionId, ReactNode>> = {
     teams: preferences.data?.homeTeams.length || undefined,
-    'sign-in':
-      passkeys === undefined ? undefined : `${passkeys} passkey${passkeys === 1 ? '' : 's'}`,
-    linked: unverified ? `${unverified} to verify` : undefined,
-    access: roleLabel(principal.grants),
+    access: role,
     agents: live === undefined ? undefined : `${live} active`,
   }
-  const items: SubNavItem[] = visibleAccountSections(auth.provider).map((id) => ({
+  const items: SubNavItem[] = visibleAccountSections().map((id) => ({
     id,
     label: accountSections[id].label,
     icon: icons[id],
@@ -235,7 +217,7 @@ function Layout({ section, user }: { section: AccountSectionId; user: UserFacts 
     <div className="flex min-w-0 flex-1 flex-col">
       <Header section={section} user={user} onNewToken={() => setCreating(true)} />
       <div className="flex min-w-0 flex-1 flex-col md:flex-row">
-        <Nav section={section} passkeys={user?.passkeys} />
+        <Nav section={section} />
         <section
           aria-labelledby="account-section"
           className="flex min-w-0 flex-1 flex-col gap-4 p-4"
@@ -255,27 +237,21 @@ function Layout({ section, user }: { section: AccountSectionId; user: UserFacts 
 
 function UsersLayout({ section }: { section: AccountSectionId }) {
   const account = useAccount()
-  const user = account.data
-    ? {
-        passkeys: account.data.passkeys.length,
-        identities: account.data.identities.map((identity) => identity.provider),
-        createdAt: account.data.createdAt,
-      }
-    : undefined
+  const user = account.data ? { createdAt: account.data.createdAt } : undefined
   return <Layout section={section} user={user} />
 }
 
 /**
  * `/account/$section`: the signed-in principal's own account for every auth provider. A header
- * with role, sign-in chips, Docs and Sign out, a left `SubNav` and the section: Profile, My teams,
- * Sign-in (passkeys, `users` provider only), Linked accounts, My access, Connect agents and
- * Preferences. Only the `users` provider triggers `/auth/users/*` requests.
+ * with role, the GitLab account, Docs and Sign out, a left `SubNav` and the section: Profile, My
+ * teams, My access, Connect agents and Preferences. Only the `users` provider triggers
+ * `/api/auth/*` requests.
  */
 export function AccountPage() {
   const { auth } = useSession()
   const params = useParams({ from: '/app/account/$section' })
   const section = parseAccountSection(params.section)
-  if (!section || !visibleAccountSections(auth.provider).includes(section)) return <NotFound />
+  if (!section) return <NotFound />
   return auth.provider === 'users' ? (
     <UsersLayout section={section} />
   ) : (

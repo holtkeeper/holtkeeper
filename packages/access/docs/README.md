@@ -70,7 +70,13 @@ Actions: `repos:read`, `audits:read`, `audits:run`, `analyses:read`, `analyses:r
 
 ## Roles
 
-`roleOf(grants)` reads a set of grants as one coarse `Role` that every surface shows the same way (the setup link page, Account, the Forbidden card): `admin` for `*` on every repository (`scope.all`), `viewer` when every action only reads, `none` without grants and `custom` otherwise. It lives in `@holtkeeper/access/roles` too, so the web app can import it without the schemas.
+`roleOf(grants)` reads a set of grants as one coarse `Role` that every surface shows the same way (Account, the Forbidden card): `admin` for `*` on every repository (`scope.all`), `viewer` when every action only reads, `none` without grants and `custom` otherwise. It lives in `@holtkeeper/access/roles` too, so the web app can import it without the schemas.
+
+## Repository roles
+
+People's repository access comes from their forge role (`src/repo-roles.ts`). `ManageRole` is `reporter`, `developer`, `maintainer` or `owner`; `manageLevels` maps it to GitLab's access level (20, 30, 40, 50) and `forgeAccessLevels` names every level (guest 10 to owner 50). `READ_ACTIONS` are `repos:read`, `analyses:read`, `audits:read`, `releases:read`, `knowledge:read` and `settings:read`; `MANAGE_ACTIONS` add `analyses:run`, `audits:run`, `knowledge:write`, `releases:run`, `settings:write` and `ai:read`.
+
+`accessGrants(rows, manageLevel)` turns `{ forge, path, level }` rows into at most two grants with exact `forge:path` patterns: manage actions for rows at or above `manageLevel`, read actions for rows from guest up. Rows below guest are ignored and the result never has a global scope. `repoRoleOf(level, manageLevel)` answers `manage`, `read` or `none` for one level.
 
 ## Examples
 
@@ -78,6 +84,6 @@ Actions: `repos:read`, `audits:read`, `audits:run`, `analyses:read`, `analyses:r
 - A maintainer of team `gizmo` (owning `acme/round/**`) can write settings scoped to `work:acme/round/web` and invite admins of `acme/round/web/**`, but not of `acme/**`.
 - A member of `gizmo` that consumes `acme/shared/**` reads those repositories but cannot run releases there.
 - A credential scoped to `{ teams: ['games'] }` is visible to anyone with `credentials:read` on a scope covering that team, or on everything.
-- `rootPrincipal(provider)` has `*` on everything; the `none` and `password` providers use it.
+- `rootPrincipal(provider)` has `*` on everything; the `none` provider uses it.
 
 `grantSchema` and `scopeSchema` validate grants and scopes from config, API input or storage; an unknown action fails.

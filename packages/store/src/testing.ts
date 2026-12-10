@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
-import { ExternalAccountConflictError } from './accounts.ts'
 import { AUDIT_GENESIS_HASH, auditHash } from './audit.ts'
 import { chatStoreTests } from './chat-contract.ts'
 import { learningStoreTests } from './learnings-contract.ts'
@@ -8,7 +7,6 @@ import { ruleStoreTests } from './rules-contract.ts'
 import { slackMessageStoreTests } from './slack-contract.ts'
 import type {
   AuditEventInput,
-  ExternalAccount,
   LibraryChunk,
   LibraryChunkFilter,
   LibraryIssue,
@@ -87,20 +85,6 @@ const auditInput = (minute: number, overrides: Partial<AuditEventInput> = {}): A
   ...overrides,
 })
 
-const externalAccount = (
-  id: string,
-  overrides: Partial<ExternalAccount> = {},
-): ExternalAccount => ({
-  id,
-  userId: 'u1',
-  provider: 'gitlab:work',
-  externalId: id.replace(/\D/g, '') || '1',
-  verification: 'admin',
-  linkedBy: 'root',
-  linkedAt: '2026-10-30T09:00:00.000Z',
-  ...overrides,
-})
-
 const reactLib: LibraryRef = { ecosystem: 'npm', name: 'react' }
 const vueLib: LibraryRef = { ecosystem: 'npm', name: 'vue' }
 
@@ -165,6 +149,15 @@ const leaseAt = (seconds: number) =>
  * The behavior every `Store` implementation must have. Call it from the implementation's tests:
  * `describeStoreContract('sqlite', () => sqliteStore({ path: ':memory:' }))`.
  */
+const row = (userId: string, path: string, level: number) => ({
+  userId,
+  forge: 'work',
+  path,
+  level,
+  source: 'sweep' as const,
+  syncedAt: '2026-10-30T09:00:00.000Z',
+})
+
 export function describeStoreContract(name: string, create: () => Store | Promise<Store>) {
   describe(`${name} store contract`, () => {
     let store: Store
@@ -451,55 +444,93 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(await store.settings.get('s1')).toBeUndefined()
     })
 
-    test('users: users, passkeys, identities and link tokens', async () => {
+    test('users: users, identities and link tokens', async () => {
       await store.users.putUser(user('u1', { email: 'Jane@Example.com' }))
       await store.users.putUser(user('u2'))
       expect((await store.users.findUserByEmail('jane@example.com'))?.id).toBe('u1')
       expect((await store.users.listUsers()).map((u) => u.id).toSorted()).toEqual(['u1', 'u2'])
 
-      const passkey = {
-        id: 'pk1',
+      const identity = {
+        provider: 'gitlab',
+        subject: '42',
         userId: 'u1',
-        publicKey: 'pub',
-        counter: 0,
-        transports: ['internal'],
-        createdAt: 'now',
+        email: 'jane@example.com',
+        username: 'Jane.Doe',
+        avatarUrl: 'https://forge.example.com/avatar.png',
+        updatedAt: '2026-10-30T09:00:00.000Z',
       }
-      await store.users.putPasskey(passkey)
-      await store.users.putPasskey({ ...passkey, counter: 5 })
-      expect((await store.users.getPasskey('pk1'))?.counter).toBe(5)
-      expect(await store.users.listPasskeys('u1')).toHaveLength(1)
-
-      await store.users.putIdentity({
-        provider: 'google',
-        subject: 'abc',
-        userId: 'u1',
-      })
-      expect((await store.users.findIdentity('google', 'abc'))?.userId).toBe('u1')
-      expect(await store.users.findIdentity('google', 'other')).toBeUndefined()
-      expect((await store.users.listIdentities('u1')).map((i) => i.subject)).toEqual(['abc'])
-      expect(await store.users.listIdentities('u2')).toEqual([])
+      await store.users.putIdentity(identity)
+      await store.users.putIdentity({ provider: 'gitlab', subject: '43', userId: 'u2' })
+      await store.users.putIdentity({ provider: 'other', subject: '42', userId: 'u2' })
+      expect(await store.users.findIdentity('gitlab', '42')).toEqual(identity)
+      expect(await store.users.findIdentity('gitlab', 'other')).toBeUndefined()
+      expect((await store.users.findIdentityByUsername('gitlab', 'jane.doe'))?.subject).toBe('42')
+      expect(await store.users.findIdentityByUsername('other', 'jane.doe')).toBeUndefined()
+      expect((await store.users.listIdentities('u1')).map((i) => i.subject)).toEqual(['42'])
+      expect(
+        (await store.users.listIdentitiesByProvider('gitlab')).map((i) => i.subject).toSorted(),
+      ).toEqual(['42', '43'])
+      await store.users.putIdentity({ ...identity, username: 'jdoe', updatedAt: undefined })
+      expect(await store.users.findIdentityByUsername('gitlab', 'jane.doe')).toBeUndefined()
+      expect((await store.users.findIdentity('gitlab', '42'))?.username).toBe('jdoe')
+      await store.users.removeIdentity('gitlab', '43')
+      expect(await store.users.findIdentity('gitlab', '43')).toBeUndefined()
 
       await store.users.putLinkToken({
         tokenHash: 'h',
         userId: 'u1',
-        purpose: 'enroll',
+        purpose: 'login',
         expiresAt: 'later',
       })
       await store.users.putLinkToken({
         tokenHash: 'h',
         userId: 'u1',
-        purpose: 'enroll',
+        purpose: 'login',
         expiresAt: 'later',
         usedAt: 'now',
       })
-      expect((await store.users.getLinkToken('h'))?.usedAt).toBe('now')
+      expect(await store.users.getLinkToken('h')).toMatchObject({ purpose: 'login', usedAt: 'now' })
 
       await store.users.removeUser('u1')
       expect(await store.users.getUser('u1')).toBeUndefined()
-      expect(await store.users.listPasskeys('u1')).toEqual([])
-      expect(await store.users.findIdentity('google', 'abc')).toBeUndefined()
+      expect(await store.users.findIdentity('gitlab', '42')).toBeUndefined()
       expect(await store.users.getLinkToken('h')).toBeUndefined()
+    })
+
+    test('users: repository access replaces per user, lists by repository, cascades', async () => {
+      await store.users.putUser(user('u1'))
+      await store.users.putUser(user('u2'))
+      await store.users.replaceRepoAccess('u1', [
+        row('ignored', 'shapes/b', 30),
+        row('u1', 'shapes/a', 20),
+      ])
+      await store.users.replaceRepoAccess('u2', [row('u2', 'shapes/a', 40)])
+      expect(await store.users.listRepoAccess('u1')).toEqual([
+        row('u1', 'shapes/a', 20),
+        row('u1', 'shapes/b', 30),
+      ])
+      expect(
+        (await store.users.listRepoAccessByRepo('work', 'shapes/a'))
+          .map((r) => `${r.userId}:${r.level}`)
+          .toSorted(),
+      ).toEqual(['u1:20', 'u2:40'])
+
+      await store.users.replaceRepoAccess('u1', [
+        { ...row('u1', 'shapes/c', 10), source: 'sign-in' },
+      ])
+      expect(await store.users.listRepoAccess('u1')).toEqual([
+        { ...row('u1', 'shapes/c', 10), source: 'sign-in' },
+      ])
+      await store.users.replaceRepoAccess('u1', [])
+      expect(await store.users.listRepoAccess('u1')).toEqual([])
+
+      await store.users.replaceRepoAccess('u1', [row('u1', 'shapes/a', 20)])
+      await store.users.removeRepoAccessForRepo('work', 'shapes/a')
+      expect(await store.users.listRepoAccessByRepo('work', 'shapes/a')).toEqual([])
+
+      await store.users.replaceRepoAccess('u2', [row('u2', 'shapes/d', 30)])
+      await store.users.removeUser('u2')
+      expect(await store.users.listRepoAccessByRepo('work', 'shapes/d')).toEqual([])
     })
 
     test('jobs: enqueue applies defaults and round-trips fields', async () => {
@@ -1643,69 +1674,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         checked: 1,
         firstSeq: 7,
       })
-    })
-
-    test('external accounts: put, find, list, unique per provider and id, remove', async () => {
-      const accounts = store.externalAccounts
-      if (!accounts) return
-      await store.users.putUser(user('u1'))
-      await store.users.putUser(user('u2'))
-      const a = externalAccount('a1', {
-        username: 'alice',
-        verification: 'unverified',
-        challenge: {
-          hash: 'h',
-          expiresAt: '2026-10-30T10:00:00.000Z',
-          attempts: 1,
-        },
-      })
-      await accounts.put(a)
-      await accounts.put(externalAccount('a2', { provider: 'slack:T1', externalId: 'U2' }))
-      await accounts.put(externalAccount('a3', { userId: 'u2', externalId: '3' }))
-      await accounts.put(
-        externalAccount('a4', {
-          userId: 'header-jane',
-          externalId: '4',
-          principal: { name: 'Jane', provider: 'header', grants: [] },
-        }),
-      )
-
-      expect(await accounts.get('a1')).toEqual(a)
-      expect(await accounts.get('missing')).toBeUndefined()
-      expect(await accounts.find('gitlab:work', '1')).toEqual(a)
-      expect(await accounts.find('gitlab:other', '1')).toBeUndefined()
-      expect((await accounts.listByUser('u1')).map((x) => x.id)).toEqual(['a1', 'a2'])
-      expect((await accounts.list('gitlab:work')).map((x) => x.id)).toEqual(['a1', 'a3', 'a4'])
-      expect((await accounts.list()).map((x) => x.id)).toEqual(['a1', 'a2', 'a3', 'a4'])
-      expect((await accounts.get('a4'))?.principal).toEqual({
-        name: 'Jane',
-        provider: 'header',
-        grants: [],
-      })
-
-      const verified: ExternalAccount = {
-        ...a,
-        verification: 'challenge',
-        verifiedAt: '2026-10-30T09:30:00.000Z',
-      }
-      delete verified.challenge
-      await accounts.put(verified)
-      expect(await accounts.get('a1')).toEqual(verified)
-      expect((await accounts.listByUser('u1')).map((x) => x.id)).toEqual(['a1', 'a2'])
-
-      const conflict = await accounts.put(externalAccount('dupe', { externalId: '1' })).then(
-        () => undefined,
-        (error: unknown) => error,
-      )
-      expect(conflict).toBeInstanceOf(ExternalAccountConflictError)
-
-      await accounts.remove('a2')
-      expect(await accounts.get('a2')).toBeUndefined()
-      await store.users.removeUser('u1')
-      expect(await accounts.get('a1')).toBeUndefined()
-      expect(await accounts.get('a3')).toBeDefined()
-      await accounts.put(externalAccount('again', { userId: 'u2', externalId: '1' }))
-      expect((await accounts.find('gitlab:work', '1'))?.id).toBe('again')
     })
 
     test('libraries: put replaces, get, list by ecosystem then name with a query, remove', async () => {

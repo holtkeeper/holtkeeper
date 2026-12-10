@@ -14,7 +14,7 @@ await store.close()
 
 `sqliteStore({ path })` opens (and creates) the file, sets `journal_mode=WAL`, `foreign_keys=ON` and `busy_timeout=5000`, and applies pending migrations before returning. The parent directory must exist.
 
-Passkeys, identities and link tokens reference their user with a foreign key: saving one for an unknown user fails, and `removeUser` cascades to all three. External accounts have no foreign key (principals of other auth providers have no user row); `removeUser` deletes them in the same transaction. v8 also adds `users.avatar_seed`.
+Identities, link tokens and repository access reference their user with a foreign key: saving one for an unknown user fails, and `removeUser` cascades to all three. v8 also adds `users.avatar_seed`.
 
 `audit.summary` groups days by the first ten characters of `at` (timestamps are stored as UTC ISO strings) and reads actor names from the stored event JSON.
 
@@ -29,15 +29,14 @@ Columns that are queried or filtered are real columns; nested data is JSON text.
 | `credentials`                  | `id`, `name`, `kind`, `url`, `secret`, `expires_at`, `last_rotated_at`, `last_error`, `last_used_at` (v27), timestamps                               | `scope`, `rotation`, `options` (v5), `capabilities` (v17)  |
 | `settings`                     | `id`, `key`, `secret`, `updated_at`, `updated_by`                                                                                                    | `scope`, `value`                                           |
 | `users`                        | `id`, `name`, `email`, `email_lower`, `disabled`, `session_version`, `created_*`, `last_seen_at` (v27)                                               | `grants`                                                   |
-| `passkeys`                     | `id`, `user_id`, `public_key`, `counter`, `label`, timestamps                                                                                        | `transports`                                               |
-| `identities`                   | `(provider, subject)`, `user_id`, `email`                                                                                                            |                                                            |
+| `identities`                   | `(provider, subject)`, `user_id`, `email`, `username` (index `(provider, username COLLATE NOCASE)`), `avatar_url`, `updated_at`                      |                                                            |
+| `repo_access` (v41)            | `(user_id, forge, path)`, `level`, `source`, `synced_at`; index `(forge, path)`                                                                      |                                                            |
 | `link_tokens`                  | `token_hash`, `user_id`, `purpose`, `expires_at`, `used_at`, `created_by`                                                                            |                                                            |
 | `rules` (v34)                  | `seq`, `id`, `title`, `body`, `description`, `always_apply` (0/1, `NULL` when absent), `author`, `version`, timestamps (index on `lower(title), id`) | `scope`, `files`, `agents` (`NULL` when absent)            |
 | `rule_history` (v34)           | `(rule_id, version)`, `edited_by`, `edited_at`; cascades when the rule goes                                                                          | `content` (`RuleContent`)                                  |
 | `ai_usage`                     | every field of the record, `transcript_ref` (v17), index on `job_id` (v17), `interactive` (0/1) and `subject` with an index on `(actor, at)` (v24)   | `teams` (v30; `groups` before)                             |
 | `audit_events` (v8)            | `seq`, `id`, `at`, `actor_id`, `via`, `action`, `target_type`, `target_id`, `target_repo`, `outcome`, `prev_hash`, `hash`                            | `event` (the whole event, the source of truth for hashing) |
 | `audit_chain` (v8)             | one row: `head_seq`, `head_hash`, `swept_through`                                                                                                    |                                                            |
-| `external_accounts` (v8)       | `id`, `user_id`, `(provider, external_id)` unique, `username`, `verification`, `linked_*`, `verified_at`                                             | `challenge`, `principal`                                   |
 | `libraries` (v11)              | `(ecosystem, name)`                                                                                                                                  | `data` (the whole record)                                  |
 | `library_versions` (v11)       | `(ecosystem, name, version)`                                                                                                                         | `data` (the whole record)                                  |
 | `library_chunks` (v11)         | `seq`, `id`, `ecosystem`, `name`, `source`, `path`, `position`, `heading_text`, `anchor`, `text`, `url`                                              | `headings`                                                 |
@@ -78,6 +77,8 @@ Migration 37 drops `agent_task_groups` and `agent_tasks` (write tasks are gone) 
 Migration 38 deletes the jobs, records and settings of the retired `bundle`, `coverage` and `browserslist` analyzers.
 
 Migration 39 deletes the jobs, records and settings of the retired `renovate` analyzer, audit fix runs (trigger `vuln-index`) and the `audit.fix` and `audit.upgrade` settings, strips `fix` and `upgrade` from `analyzers.audit` values, removes the retired analyzers `bundle`, `coverage`, `browserslist`, `write-task`, `propagate` and `renovate` from schedules and triggers (a document naming only those is deleted with its history, others get a new version by `system` with the old one in history), and drops the retired `tasks:run` action from user grants and the `tasks` scope and `tasks:run` grants from stored MCP tokens (`mcp:token:*`, `mcp:tokens:*` in `kv`).
+
+Migration 41 replaces passkeys and external accounts with GitLab sign-in: it drops `passkeys` and `external_accounts`, deletes link tokens other than `login` and identities other than `gitlab`, adds `username`, `avatar_url` and `updated_at` to `identities`, and creates `repo_access`.
 
 ## Backup
 

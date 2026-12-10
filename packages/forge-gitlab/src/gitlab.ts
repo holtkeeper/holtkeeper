@@ -7,6 +7,7 @@ import {
   type DiffRefs,
   type Discussion,
   type ForgeDefinition,
+  type ForgeMember,
   type GitForge,
   type Job,
   type JobRun,
@@ -240,6 +241,7 @@ const pushRuleSchema = z
   })
   .nullish()
 const currentUserSchema = z.object({
+  id: z.number().optional(),
   username: z.string(),
   name: z.string(),
   commit_email: z.string().nullable().optional(),
@@ -247,6 +249,13 @@ const currentUserSchema = z.object({
   avatar_url: z.string().nullable().optional(),
   web_url: z.string().nullable().optional(),
   bot: z.boolean().nullable().optional(),
+})
+const memberSchema = z.object({
+  id: z.number(),
+  username: z.string(),
+  name: z.string().nullish(),
+  state: z.string().nullish(),
+  access_level: z.number(),
 })
 const fullPathSchema = z.object({ full_path: z.string() })
 const projectNamespaceSchema = z.object({ namespace: fullPathSchema })
@@ -640,6 +649,21 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       return (await take(projects, query.limit ?? 50)).map(toRepository)
     },
 
+    async listRepositoryMembers(repo) {
+      const members: ForgeMember[] = []
+      for await (const member of client.paginate(`${project(repo)}/members/all`, memberSchema)) {
+        if (member.state !== 'active') continue
+        members.push({
+          id: String(member.id),
+          username: member.username,
+          name: member.name || member.username,
+          level: member.access_level,
+          state: 'active',
+        })
+      }
+      return members
+    },
+
     async getCurrentUser() {
       const serviceAccountsPage = async () => {
         try {
@@ -664,6 +688,7 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       const user = await client.json('GET', 'user', currentUserSchema)
       const email = user.commit_email || user.email
       return {
+        ...(user.id !== undefined && { id: String(user.id) }),
         username: user.username,
         name: user.name,
         ...(email ? { email } : {}),

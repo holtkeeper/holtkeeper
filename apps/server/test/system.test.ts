@@ -7,8 +7,8 @@ import {
   memoryArtifactStore,
 } from '@holtkeeper/artifacts'
 import type { AuthProvider } from '@holtkeeper/auth'
-import { headerAuth } from '@holtkeeper/auth-header'
 import { noAuth } from '@holtkeeper/auth-none'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { builtinSettings } from '@holtkeeper/settings'

@@ -1,36 +1,120 @@
+import { RefreshCw } from 'lucide-react'
+
 import { useAccount, useDescribeScope } from '../../api/queries.ts'
 import { actionLabels, roleLabel, summarizeGrants } from '../../lib/access.ts'
-import { formatDate } from '../../lib/format.ts'
-import { Avatar, EmptyState, KeyValue, Panel, Table, Tag, Td, Th } from '../../ui/index.ts'
+import { formatDateTime, formatRelative } from '../../lib/format.ts'
+import { callerRoleOf, forgeLevelLabel, repoRoleLabel } from '../../lib/roles.ts'
+import { signInUrl } from '../../lib/signin-errors.ts'
+import { useNow } from '../../lib/use-now.ts'
+import {
+  EmptyState,
+  ErrorState,
+  Notice,
+  Panel,
+  Placeholder,
+  Table,
+  Tag,
+  Td,
+  Th,
+  buttonClass,
+} from '../../ui/index.ts'
 import { useSession } from '../shell/session.ts'
 
-/** "Given by": the person who invited the viewer and when; nothing when no person did. */
-function GivenBy() {
+function RepoAccess() {
   const account = useAccount()
-  const creator = account.data?.creator
-  if (!account.data || !creator) return null
+  const { auth } = useSession()
+  const now = useNow()
+  const login = auth.methods[0]
+  if (account.isPending) return <Placeholder className="h-40" />
+  if (account.isError) return <ErrorState error={account.error} />
+  const { repos } = account.data
   return (
-    <KeyValue
-      rows={[
-        {
-          label: 'Given by',
-          value: (
-            <>
-              <Avatar src={creator.avatarUrl} name={creator.name} size="xs" />
-              <span>{creator.name}</span>
-              <span className="text-muted">on {formatDate(account.data.createdAt)}</span>
-            </>
-          ),
-        },
-      ]}
-    />
+    <Panel
+      title="Repositories"
+      description="From your GitLab roles: the manage role and up manages a repository here, lower roles read it. Holtkeeper reads them at each sign-in and every six hours."
+      actions={
+        login ? (
+          <a
+            href={signInUrl(login.url, '/account/access')}
+            className={buttonClass('secondary', 'sm')}
+          >
+            <RefreshCw className="size-3.5" />
+            Refresh from GitLab
+          </a>
+        ) : null
+      }
+    >
+      {repos.length ? (
+        <Table label="Your repositories">
+          <thead>
+            <tr>
+              <Th>Repository</Th>
+              <Th>GitLab role</Th>
+              <Th>Holtkeeper</Th>
+              <Th>Synced</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {repos.map((repo) => (
+              <tr key={`${repo.forge}:${repo.path}`}>
+                <Td className="mono text-xs">{repo.path}</Td>
+                <Td className="whitespace-nowrap">
+                  {forgeLevelLabel(repo.level)}
+                  {repo.source === 'sign-in' ? ' or higher' : ''}
+                </Td>
+                <Td>
+                  <Tag tone={repo.role === 'manage' ? 'accent' : 'default'}>
+                    {repoRoleLabel(repo.role)}
+                  </Tag>
+                </Td>
+                <Td className="whitespace-nowrap text-xs text-muted">
+                  <time dateTime={repo.syncedAt} title={formatDateTime(repo.syncedAt)}>
+                    {repo.source === 'sign-in' ? 'Sign-in' : 'Sync'} ·{' '}
+                    {formatRelative(repo.syncedAt, now)}
+                  </time>
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      ) : (
+        <EmptyState
+          title="No repositories from GitLab"
+          description="GitLab gives you no role in a repository Holtkeeper tracks."
+        />
+      )}
+    </Panel>
   )
 }
 
-/** Account › My access: the viewer's role and each grant with where it applies and what it allows. */
+/**
+ * Account › My access: the caller's role; for people signed in with GitLab the repositories their
+ * GitLab roles give them, with a refresh that signs in again; for everyone else each grant.
+ */
 export function MyAccess() {
+  const session = useSession()
+  const role = callerRoleOf(session)
+  return (
+    <div className="flex flex-col gap-4">
+      {role === 'super-admin' ? (
+        <Notice tone="accent" title="Super admin · from config">
+          The server config names your GitLab username: you reach everything everywhere.
+        </Notice>
+      ) : role === 'admin' ? (
+        <Notice tone="accent" title="Admin">
+          You reach every repository, whatever your GitLab roles.
+        </Notice>
+      ) : null}
+      {session.signIn ? <RepoAccess /> : null}
+      {role === 'member' ? null : <Grants />}
+    </div>
+  )
+}
+
+/** Each grant with where it applies and what it allows. */
+function Grants() {
   const describeScope = useDescribeScope()
-  const { principal, auth } = useSession()
+  const { principal } = useSession()
   const { grants } = principal
   return (
     <Panel
@@ -42,7 +126,6 @@ export function MyAccess() {
       }
       description="Grants decide what you can open and change; the server checks every request."
     >
-      {auth.provider === 'users' ? <GivenBy /> : null}
       {grants.length ? (
         <Table label="Your grants">
           <thead>
@@ -75,7 +158,7 @@ export function MyAccess() {
           </tbody>
         </Table>
       ) : (
-        <EmptyState title="No grants" description="Ask an admin to give you access." />
+        <EmptyState title="No grants" description="Ask an admin for access." />
       )}
     </Panel>
   )

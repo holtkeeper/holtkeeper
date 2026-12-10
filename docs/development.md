@@ -26,7 +26,7 @@ bun install
 
 `bun run check` runs everything CI runs.
 
-To run a local instance, `bun run dev:seed` creates a SQLite store with sample data and `bun run dev:server` starts it (`holtkeeper serve` with `examples/dev/holtkeeper.config.ts`); `bun run dev:web` serves the web UI with hot reload. On an instance with passkey sign-in, `holtkeeper users login-link` signs an agent in ([agent-access.md](agent-access.md)).
+To run a local instance, `bun run dev:seed` creates a SQLite store with sample data and `bun run dev:server` starts it (`holtkeeper serve` with `examples/dev/holtkeeper.config.ts`); `bun run dev:web` serves the web UI with hot reload. The dev config uses `noAuth()`, so every request is root; on an instance with GitLab sign-in, `holtkeeper users login-link` signs an agent account in ([agent-access.md](agent-access.md)).
 
 A single `tsconfig.json` at the root covers every workspace. TypeScript 7 checks the whole repository in well under a second, so there are no project references.
 

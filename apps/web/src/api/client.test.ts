@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import { ApiError, linkGoneOf, missingOf, request } from './client.ts'
+import { ApiError, missingOf, request } from './client.ts'
 
 const realFetch = globalThis.fetch
 
@@ -51,15 +51,5 @@ describe('api errors', () => {
     expect(missingOf(new ApiError(403, 'no', { error: 'no' }))).toBeUndefined()
     expect(missingOf(new ApiError(404, 'no', body))).toBeUndefined()
     expect(missingOf(new Error('no'))).toBeUndefined()
-  })
-
-  test('a used or expired link reads its state and time from the 410 body', () => {
-    const at = '2026-11-09T10:14:00.000Z'
-    expect(linkGoneOf(new ApiError(410, 'gone', { error: 'gone', state: 'used', at }))).toEqual({
-      state: 'used',
-      at,
-    })
-    expect(linkGoneOf(new ApiError(410, 'gone', { state: 'lost', at }))).toBeUndefined()
-    expect(linkGoneOf(new ApiError(404, 'gone', { state: 'used', at }))).toBeUndefined()
   })
 })
