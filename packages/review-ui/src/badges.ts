@@ -455,8 +455,8 @@ type Palette = readonly [
 const PALETTES: Record<'gray' | 'purple' | 'blue' | 'green' | 'red', readonly [Palette, Palette]> =
   {
     gray: [
-      ['#f4f4f6', '#d6d6dc', '#8a8a93', '#45454d', '#6a6a72', '#2b2b31'],
-      ['#1d1d22', '#3a3a42', '#93939b', '#dcdce0', '#a9a9b1', '#dcdce0'],
+      ['#f4f4f6', '#c4c4cc', '#8a8a93', '#45454d', '#6a6a72', '#2b2b31'],
+      ['#1d1d22', '#4a4a53', '#93939b', '#dcdce0', '#a9a9b1', '#dcdce0'],
     ],
     purple: [
       ['#f3f0ff', '#c6bcf5', '#6b55e0', '#4b37b8', '#5d5680', '#2e2a45'],
@@ -496,6 +496,44 @@ const ACTIVE: ReadonlySet<ReviewState> = new Set([
   'posting',
 ])
 
+const ROW_HEIGHT = 30
+const ROW_RADIUS = 8
+const ROW_SIZE = 12.5
+const ROW_BASELINE = 19.5
+const ROW_PADDING = 12
+const ROW_DOT_X = 16
+const ROW_DOT_RADIUS = 4.5
+const ROW_TEXT_X = 29
+
+/**
+ * Geometry every badge of a summary's badge rows shares (live status, review time, count chips),
+ * exposed for layout checks: the same height, corner radius, 1 px border, font size, text baseline,
+ * right padding, leading dot (or icon) center and radius, and text start.
+ */
+export const ROW_GEOMETRY = {
+  height: ROW_HEIGHT,
+  radius: ROW_RADIUS,
+  border: 1,
+  fontSize: ROW_SIZE,
+  baseline: ROW_BASELINE,
+  padding: ROW_PADDING,
+  dotX: ROW_DOT_X,
+  dotRadius: ROW_DOT_RADIUS,
+  textX: ROW_TEXT_X,
+} as const
+
+const ROW_BOX: readonly Rule[] = [
+  ['.bg', 'fill:#ffffff;stroke:#c4c4cc', 'fill:#26262c;stroke:#4a4a53'],
+  ['.fg', 'fill:#2b2b31', 'fill:#ededef'],
+  ['.ic', 'stroke:#2b2b31', 'stroke:#ededef'],
+]
+
+const rowDot = (cls: string) =>
+  `<circle class="${cls}" cx="${ROW_DOT_X}" cy="${ROW_HEIGHT / 2}" r="${ROW_DOT_RADIUS}"/>`
+
+const rowSvg = (width: number, label: string, rules: readonly Rule[], body: string) =>
+  svg(width, ROW_HEIGHT, label, rules, rect(width, ROW_HEIGHT, ROW_RADIUS, 'bg') + body)
+
 const statusRules = (state: ReviewState): Rule[] => {
   const [light, dark] = PALETTES[STATE_PALETTE[state]]
   const pick = (i: number, prop: string) => [`${prop}:${light[i]}`, `${prop}:${dark[i]}`] as const
@@ -534,7 +572,6 @@ const CLOCK_ICON = '<circle cx="7" cy="7" r="6"/><path d="M7 3.5V7l2.5 1.5"/>'
  * Colors follow the state and `prefers-color-scheme`.
  */
 export function statusBadge(input: StatusBadge): string {
-  const height = 30
   const active = ACTIVE.has(input.state)
   const label = STATE_LABELS[input.state]
   const segments: { icon?: string; value: string; mono?: boolean }[] = []
@@ -555,11 +592,11 @@ export function statusBadge(input: StatusBadge): string {
   if (images > 0) results.push(plural(images, 'image', 'images'))
   if (results.length > 0) segments.push({ value: results.join(' · ') })
 
-  let body = `<circle class="dot" cx="16" cy="15" r="5"/>`
+  let body = rowDot('dot')
   if (active)
-    body += `<circle class="halo" cx="16" cy="15" r="8" fill="none" stroke-opacity=".35"/>`
-  body += text(30, 19.5, label, 'lb', 12.5, { weight: 600 })
-  let x = 30 + textWidth(label, { size: 12.5, weight: 600 })
+    body += `<circle class="halo" cx="${ROW_DOT_X}" cy="${ROW_HEIGHT / 2}" r="${ROW_DOT_RADIUS + 3}" fill="none" stroke-opacity=".35"/>`
+  body += text(ROW_TEXT_X, ROW_BASELINE, label, 'lb', ROW_SIZE, { weight: 600 })
+  let x = ROW_TEXT_X + textWidth(label, { size: ROW_SIZE, weight: 600 })
   for (const segment of segments) {
     const divider = x + 12
     body += `<path class="dv" d="M${num(divider)} 8v14"/>`
@@ -569,19 +606,19 @@ export function statusBadge(input: StatusBadge): string {
       textX = divider + 30
     }
     body += segment.mono
-      ? text(textX, 19.5, segment.value, 'tx', 12, { mono: true })
-      : text(textX, 19.5, segment.value, 'tx', 12.5)
+      ? text(textX, ROW_BASELINE, segment.value, 'tx', 12, { mono: true })
+      : text(textX, ROW_BASELINE, segment.value, 'tx', ROW_SIZE)
     x =
       textX +
       (segment.mono
         ? textWidth(segment.value, { size: 12, mono: true })
-        : textWidth(segment.value, { size: 12.5 }))
+        : textWidth(segment.value, { size: ROW_SIZE }))
   }
   const chevron = x + 14
-  const width = Math.ceil(chevron + textWidth('›', { size: 13 }) + 14)
-  body += text(chevron, 19.5, '›', 'lb', 13)
+  const width = Math.ceil(chevron + textWidth('›', { size: 13 }) + ROW_PADDING)
+  body += text(chevron, ROW_BASELINE, '›', 'lb', 13)
   const aria = `Review status: ${[label.toLowerCase(), ...segments.map((s) => s.value)].join(', ')}`
-  return svg(width, height, aria, statusRules(input.state), rect(width, height, 8, 'bg') + body)
+  return rowSvg(width, aria, statusRules(input.state), body)
 }
 
 /** Review time bands, from a quick look to "split this merge request". */
@@ -622,39 +659,35 @@ export interface TimeBadge {
   band: TimeBand
 }
 
-/** Height of the thin badges a summary puts in one row: live status, review time, count chips. */
-const ROW_HEIGHT = 30
-
 /**
  * "~25 min to review" with a four-step meter filled up to the band and the band's name, sized to
- * fit its text and as tall as the live status badge, so they line up in one row. Colors follow
- * the band and `prefers-color-scheme`.
+ * fit its text and drawn with {@link ROW_GEOMETRY} like the live status badge beside it. Colors
+ * follow the band and `prefers-color-scheme`.
  */
 export function timeBadge(input: TimeBadge): string {
-  const height = ROW_HEIGHT
   const level = BANDS.indexOf(input.band)
   const headline = `${formatMinutes(input.minutes)} to review`
   const bandLabel = BAND_LABELS[input.band]
   const colors = BAND_COLORS[level] ?? BAND_COLORS[0]!
   const rules: Rule[] = [
-    ...TONES.default,
-    ['.se', 'fill:#e4e4e8', 'fill:#2f2f36'],
+    ...ROW_BOX,
+    ['.se', 'fill:#e4e4e8', 'fill:#3a3a42'],
     ['.bl', `fill:${colors[2]}`, `fill:${colors[3]}`],
     ...BAND_COLORS.map(([l, d], i): Rule => [`.s${i}`, `fill:${l}`, `fill:${d}`]),
   ]
   let body =
-    `<g class="ic" fill="none" stroke-width="1.6" stroke-linecap="round" transform="translate(12 7)"><circle cx="8" cy="8" r="7"/><path d="M8 4v4l3 2"/></g>` +
-    text(36, 19.5, headline, 'fg', 12.5, { weight: 600 })
-  let x = 36 + textWidth(headline, { size: 12.5, weight: 600 }) + 12
+    `<g class="ic" fill="none" stroke-width="1.5" stroke-linecap="round"><circle cx="${ROW_DOT_X}" cy="${ROW_HEIGHT / 2}" r="${ROW_DOT_RADIUS + 1}"/><path d="M${ROW_DOT_X} 12.5V15l1.8 1.2"/></g>` +
+    text(ROW_TEXT_X, ROW_BASELINE, headline, 'fg', ROW_SIZE, { weight: 600 })
+  let x = ROW_TEXT_X + textWidth(headline, { size: ROW_SIZE, weight: 600 }) + 12
   for (let i = 0; i < BANDS.length; i++) {
     body += `<rect class="${i <= level ? `s${i}` : 'se'}" x="${num(x)}" y="8" width="12" height="14" rx="3"/>`
     x += 15
   }
   x += 8
-  body += text(x, 19.5, bandLabel, 'bl', 12.5)
-  const width = Math.ceil(x + textWidth(bandLabel, { size: 12.5 }) + 12)
+  body += text(x, ROW_BASELINE, bandLabel, 'bl', ROW_SIZE)
+  const width = Math.ceil(x + textWidth(bandLabel, { size: ROW_SIZE }) + ROW_PADDING)
   const aria = `Review time for a person: ${formatMinutes(input.minutes)}, ${bandLabel.toLowerCase()}`
-  return svg(width, height, aria, rules, rect(width, height, 8, 'bg') + body)
+  return rowSvg(width, aria, rules, body)
 }
 
 /** Input of {@link countChipBadge}: one counter of a review summary. */
@@ -666,28 +699,22 @@ export interface CountChipBadge {
 }
 
 /**
- * A thin counter chip ("● Must fix 3") as tall as the live status badge: a dot and the count in
- * the tone's color after the label, sized to fit, so the counters of a summary sit in the same row
- * as the status and time badges and wrap with them. `aria-label` and `<title>` read
+ * A thin counter chip ("● Must fix 3") drawn with {@link ROW_GEOMETRY} like the live status and
+ * time badges: a dot and the count in the tone's color after the label, sized to fit, for the
+ * summary's counter row under the status row. `aria-label` and `<title>` read
  * "Must fix 3". Light and dark palettes follow `prefers-color-scheme`. The same input always gives
  * the same string.
  */
 export function countChipBadge(input: CountChipBadge): string {
   const [light, dark] = COUNTER_TONES[input.tone]
-  const rules: Rule[] = [...TONES.default, ['.cn', `fill:${light}`, `fill:${dark}`]]
+  const rules: Rule[] = [...ROW_BOX, ['.cn', `fill:${light}`, `fill:${dark}`]]
   const value = String(Math.max(0, Math.round(input.count)))
-  let body = `<circle class="cn" cx="15" cy="15" r="4.5"/>`
-  body += text(27, 19.5, input.label, 'fg', 12.5, { weight: 600 })
-  const countX = 27 + textWidth(input.label, { size: 12.5, weight: 600 }) + 7
-  body += text(countX, 19.5, value, 'cn', 12.5, { weight: 700 })
-  const width = Math.ceil(countX + textWidth(value, { size: 12.5, weight: 700 }) + 12)
-  return svg(
-    width,
-    ROW_HEIGHT,
-    `${input.label} ${value}`,
-    rules,
-    rect(width, ROW_HEIGHT, 8, 'bg') + body,
-  )
+  let body = rowDot('cn')
+  body += text(ROW_TEXT_X, ROW_BASELINE, input.label, 'fg', ROW_SIZE, { weight: 600 })
+  const countX = ROW_TEXT_X + textWidth(input.label, { size: ROW_SIZE, weight: 600 }) + 7
+  body += text(countX, ROW_BASELINE, value, 'cn', ROW_SIZE, { weight: 700 })
+  const width = Math.ceil(countX + textWidth(value, { size: ROW_SIZE, weight: 700 }) + ROW_PADDING)
+  return rowSvg(width, `${input.label} ${value}`, rules, body)
 }
 
 /** Input of {@link releaseBadge}. */
@@ -764,7 +791,7 @@ export interface CountersBadge {
 const COUNTER_TONES: Record<CounterTone, readonly [string, string]> = {
   red: ['#c9362d', '#f2665f'],
   amber: ['#a86400', '#f0b03a'],
-  green: ['#0f8a5a', '#3ecf8e'],
+  green: ['#0e8054', '#3ecf8e'],
   violet: ['#5a43d6', '#a796ff'],
   neutral: ['#6b6b75', '#a9a9b1'],
 }

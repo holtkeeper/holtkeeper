@@ -190,8 +190,9 @@ const svg = (body: string, cache: string) =>
  * (the cards of an image finding), `GET /badge/time/<minutes>-<band>.svg`,
  * `GET /badge/count/<must|should|suggestions|images>/<count>.svg` (thin count chips),
  * `GET /badge/release/<version>/<mrs>-<tasks>-<reviewed>.svg`, `GET /badge/tag/<tag>.svg`,
- * `GET /badge/review/<token>.svg` (live status of the merge request's newest review, or of the
- * review of the commit the token names; never cached; Starting while the job has no progress yet;
+ * `GET /badge/review/<token>.svg` (live status of the merge request's newest review, of the
+ * newest review of the commit the token names, or of the one job the token names, falling back to
+ * its commit once that job is gone; never cached; Starting while the job has no progress yet;
  * the `?v=` notes add while a review runs only changes the URL and is ignored)
  * and `GET /badge/suggestions/<token>.svg` (open REVIEW.md suggestions, never cached). Routes kept
  * for notes posted by older versions: `/badge/hint/<locale>/<name>.svg`,
@@ -529,15 +530,28 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const target = secret ? verifyReviewBadgeToken(secret, token) : undefined
     const repo = target && repoRefOf(target.repo)
     if (!target || !repo) return c.text('not found', 404)
-    const jobs = await store.jobs.list({ repo, analyzer: reviewAnalyzerOf(config), limit: 100 })
-    const ofMergeRequest = jobs.filter(
-      (each) => each.options.mergeRequest === target.mergeRequest && each.options.replies !== true,
-    )
+    const analyzer = reviewAnalyzerOf(config)
+    const own = target.job ? await store.jobs.get(target.job).catch(() => undefined) : undefined
+    const run =
+      own?.analyzer === analyzer &&
+      own.repo.forge === repo.forge &&
+      own.repo.path === repo.path &&
+      own.options.mergeRequest === target.mergeRequest
+        ? own
+        : undefined
     const head = target.head
-    const job = head
-      ? (ofMergeRequest.find((each) => each.status === 'succeeded' && each.ref === head) ??
-        ofMergeRequest.find((each) => each.ref === head))
-      : ofMergeRequest[0]
+    const ofMergeRequest = run
+      ? []
+      : (await store.jobs.list({ repo, analyzer, limit: 100 })).filter(
+          (each) =>
+            each.options.mergeRequest === target.mergeRequest && each.options.replies !== true,
+        )
+    const job =
+      run ??
+      (head
+        ? (ofMergeRequest.find((each) => each.status === 'succeeded' && each.ref === head) ??
+          ofMergeRequest.find((each) => each.ref === head))
+        : ofMergeRequest[0])
     const stored = head && !job ? await reviewOf(repo, target.mergeRequest, head) : undefined
     if (stored)
       return svg(

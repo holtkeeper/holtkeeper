@@ -316,6 +316,16 @@ describe('review buttons', () => {
       mergeRequest: 7,
       head: 'abc1234',
     })
+    const runBadge =
+      /\/badge\/review\/([\w.-]+)\.svg/.exec(
+        finishedActions({ ...context, end: 'done', head: 'abc1234', run: 'job-1', personal: true }),
+      )?.[1] ?? ''
+    expect(verifyReviewBadgeToken(secret, runBadge)).toEqual({
+      repo: 'work:shapes/circle',
+      mergeRequest: 7,
+      head: 'abc1234',
+      job: 'job-1',
+    })
     const optedOutDone = finishedActions({ ...context, end: 'done', optedOut: true })
     expect(optedOutDone).not.toContain('/auto-review-off.svg')
     expect(optedOutDone).toContain('/badge/button/resume-auto-review.svg')

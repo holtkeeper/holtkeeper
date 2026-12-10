@@ -20,7 +20,12 @@ import { z } from 'zod'
 import { mcpTokens } from '../src/api-surface/tokens.ts'
 import { createApp } from '../src/app.ts'
 import type { JobAnalyzerInfo, ServerDeps } from '../src/context.ts'
-import { cardToken, introButtonsFor, signingSecretOf } from '../src/review-actions.ts'
+import {
+  cardToken,
+  introButtonsFor,
+  reviewBadgeUrl,
+  signingSecretOf,
+} from '../src/review-actions.ts'
 import {
   REQUEST_CAP,
   cancelReview,
@@ -717,6 +722,58 @@ describe('review lifecycle', () => {
     expect(svg).toContain('Reviewing')
     expect(svg).toContain('3 of 4 agents')
     expect(svg).toContain('1 finding')
+  })
+
+  test("a summary's badge names its own run, so a later run on the same commit leaves it alone", async () => {
+    const first = await store.jobs.enqueue({
+      analyzer: 'review',
+      repo,
+      ref: HEAD,
+      options: { mergeRequest: 7 },
+      trigger: 'manual',
+      createdAt: '2026-12-10T11:00:00.000Z',
+    })
+    await store.jobs.claim('worker-1', '2026-12-10T11:00:01.000Z')
+    await store.jobs.progress(first.id, 'worker-1', {
+      steps: [{ id: 'review', label: 'Review', status: 'running' }],
+      agents: { running: 2, total: 4 },
+      findings: 15,
+      updatedAt: '2026-12-10T11:05:00.000Z',
+    })
+    await store.jobs.enqueue({
+      analyzer: 'review',
+      repo,
+      ref: HEAD,
+      options: { mergeRequest: 7 },
+      trigger: 'manual',
+      createdAt: '2026-12-10T11:06:00.000Z',
+    })
+    const secret = (await signingSecretOf(deps()))!
+    const app = createApp(deps())
+    const svgOf = async (url: string) =>
+      (await app.request(url.replace('https://hk.example', ''))).text()
+    const ofHead = await svgOf(reviewBadgeUrl('https://hk.example', secret, repo, 7, HEAD))
+    expect(ofHead).toContain('Queued')
+    expect(ofHead).not.toContain('15 findings')
+    const own = await svgOf(reviewBadgeUrl('https://hk.example', secret, repo, 7, HEAD, first.id))
+    expect(own).toContain('Reviewing')
+    expect(own).toContain('15 findings')
+    const other = { forge: 'work', path: 'shapes/other' }
+    const foreign = await svgOf(
+      reviewBadgeUrl('https://hk.example', secret, other, 7, HEAD, first.id),
+    )
+    expect(foreign).not.toContain('15 findings')
+    const gone = await svgOf(
+      reviewBadgeUrl('https://hk.example', secret, repo, 7, HEAD, 'gone-job'),
+    )
+    expect(gone).toBe(ofHead)
+    const intro = await reviewIntroFor(deps())({
+      repo,
+      mergeRequest: await fakeForge.getMergeRequest!('shapes/widget', 7),
+      messages,
+      jobId: first.id,
+    })
+    expect(await svgOf(intro?.liveStatusFor?.(HEAD) ?? '')).toBe(own)
   })
 
   test('badges stay English and ignore a stored translation and ?lang=', async () => {

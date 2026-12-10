@@ -5,6 +5,7 @@ import {
   BUTTON_ICONS,
   PANEL_WIDTH,
   PILL_PADDING,
+  ROW_GEOMETRY,
   bannerBadge,
   buttonBadge,
   buttonWidth,
@@ -271,6 +272,59 @@ describe('countChipBadge', () => {
 
   test('the time badge shares the row height', () => {
     expect(timeBadge({ minutes: 25, band: 'medium' })).toContain('height="30"')
+  })
+})
+
+const ruleColor = (svg: string, cls: string, prop: 'fill' | 'stroke', dark: boolean) => {
+  const css = /<style>(.*)<\/style>/.exec(svg)?.[1] ?? ''
+  const [light, darkCss] = css.split('@media (prefers-color-scheme: dark){')
+  const block = (dark ? darkCss : light) ?? ''
+  const rule = new RegExp(`\\.${cls}\\{([^}]*)\\}`).exec(block)?.[1] ?? ''
+  return new RegExp(`${prop}:(#[0-9a-f]{6})`).exec(rule)?.[1] ?? ''
+}
+
+describe('summary badge rows', () => {
+  const states: ReviewState[] = ['queued', 'starting', 'reviewing', 'done', 'failed', 'canceled']
+  const rowBadges = [
+    ...states.map((state) =>
+      statusBadge({ state, agentsRunning: 1, agentsTotal: 4, elapsedMs: 7000, findings: 15 }),
+    ),
+    ...(['quick', 'medium', 'long', 'split'] as const).map((band) =>
+      timeBadge({ minutes: 25, band }),
+    ),
+    ...(['red', 'amber', 'violet', 'green', 'neutral'] as const).map((tone) =>
+      countChipBadge({ label: 'Must fix', count: 3, tone }),
+    ),
+  ]
+
+  test('every badge of the status and counter rows shares one geometry', () => {
+    const { height, radius, fontSize, baseline, dotX, dotRadius, textX } = ROW_GEOMETRY
+    for (const svg of rowBadges) {
+      expect(svg).toContain(` height="${height}" viewBox="0 0 ${widthOf(svg)} ${height}"`)
+      expect(svg).toContain(`height="${height - 1}" rx="${radius}"/>`)
+      expect(svg).not.toContain('stroke-width="2')
+      expect(svg).toContain(
+        `<text class="${/<text class="(\w+)"/.exec(svg)?.[1]}" x="${textX}" y="${baseline}"`,
+      )
+      expect(svg).toContain(`font-size="${fontSize}" font-weight="600"`)
+      expect(svg).toMatch(
+        new RegExp(`cx="${dotX}" cy="${height / 2}" r="(${dotRadius}|${dotRadius + 1})"`),
+      )
+    }
+  })
+
+  test('texts keep 4.5:1 and borders stand out on white and on the dark comment background', () => {
+    for (const svg of rowBadges) {
+      for (const dark of [false, true]) {
+        const page = dark ? '#1f1e24' : '#ffffff'
+        const box = ruleColor(svg, 'bg', 'fill', dark)
+        expect(contrast(ruleColor(svg, 'bg', 'stroke', dark), page)).toBeGreaterThanOrEqual(1.5)
+        for (const cls of ['fg', 'lb', 'tx', 'cn', 'bl']) {
+          const color = ruleColor(svg, cls, 'fill', dark)
+          if (color) expect(contrast(color, box)).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    }
   })
 })
 

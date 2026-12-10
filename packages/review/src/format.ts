@@ -619,9 +619,9 @@ export const reviewCommand = (bot?: string) => (bot ? `@${bot} review` : '/holtk
 /**
  * What a review summary adds besides the review itself: on the first review the button row (Edit
  * REVIEW.md, then `buttons`) and the compact MCP banner; on every review the linked live status
- * badge (`liveStatusFor` the reviewed head, else `liveStatus`, linked to `liveProgress`), the time
- * badge and the count chips in one row and, for a review someone asked for while automatic review
- * is off, the `requested` state chip.
+ * badge (`liveStatusFor` this run's review of the head, else `liveStatus`, linked to
+ * `liveProgress`) and the time badge in one row, the count chips in the row under it and, for a
+ * review someone asked for while automatic review is off, the `requested` state chip.
  */
 export interface ReviewIntro {
   /** Buttons after Edit REVIEW.md, in order. */
@@ -646,7 +646,10 @@ export interface ReviewIntro {
   }
   /** The live status image of the merge request's newest review: follows whatever runs next. */
   liveStatus?: string
-  /** The live status image of the review of `head` alone, for notes about one run. */
+  /**
+   * The live status image of this run's review of `head` alone, for notes about one run: a later
+   * run on the same commit never changes it.
+   */
   liveStatusFor?: (head: string) => string
   /** Where the live status image links: the review's live progress in the panel. */
   liveProgress?: string
@@ -654,9 +657,9 @@ export interface ReviewIntro {
   stepsBadge?: (steps: readonly JobProgressStep[], minutesLeft?: number) => string
   /** The Cancel review button of the progress note, its hint right after it. */
   cancel?: NoteButton
-  /** The time badge image of a review time and band, in the summary's badge row. */
+  /** The time badge image of a review time and band, in the summary's status row. */
   timeBadge?: (estimate: { minutes: number; band: string }) => string
-  /** The thin count chip image of one counter of the summary's badge row. */
+  /** The thin count chip image of one counter of the summary's counter row. */
   countChip?: (kind: CounterKind, count: number) => string
   /** The label chip that leads a finding comment, by severity group. */
   severityChip?: (group: SeverityGroup) => NoteButton
@@ -884,7 +887,7 @@ const COUNTER_LABELS: Record<CounterKind, ReviewMessageKey> = {
 }
 
 /**
- * The counters of a summary's badge row: Must fix, Should fix, Suggestions, then Images checked
+ * The counters of a summary's counter row: Must fix, Should fix, Suggestions, then Images checked
  * when there are any; each the thin `chip` image of its count (alt text label and count, linked to
  * `href` when given), or without `chip` bold text.
  */
@@ -975,12 +978,15 @@ const verdictLead = (summary: string) => {
 
 const isImageMarkdown = (markdown: string) => /^\[?!\[/.test(markdown)
 
+const badgeRow = (badges: readonly string[]) =>
+  badges.every(isImageMarkdown) ? badges.join(' ') : badges.join(' · ')
+
 /**
- * The summary note, short and scannable. Visible: the bold title (`summaryTitle`); one row of thin
- * badges separated by spaces only, so GitLab wraps them like words: the live status badge linked
- * to live progress (`extras.live`), the review time (`extras.time`) and the counters
- * (`counterBadges`, chips by `extras.countChip`, linked to `extras.countersHref`), bold text joined
- * by ` · ` where an image is missing; "What this MR does" (`data.brief.does`) and "Is it ready to
+ * The summary note, short and scannable. Visible: the bold title (`summaryTitle`); two rows of
+ * thin badges separated by spaces only, so GitLab wraps each like words, with a `<br>` between
+ * them: the live status badge linked to live progress (`extras.live`) and the review time
+ * (`extras.time`), then the counters (`counterBadges`, chips by `extras.countChip`, linked to
+ * `extras.countersHref`); a row with text instead of an image joins its parts by ` · `; "What this MR does" (`data.brief.does`) and "Is it ready to
  * merge" (the first two sentences of the first paragraph of `data.summary`, never cut inside a
  * code span) as two short sections with a bold heading line each; what happened to earlier
  * threads, a "no review rules" card (`extras.notice` when it is not collapsed), the button row
@@ -999,7 +1005,7 @@ export function summaryNote(
     intro?: string
     buttons?: string
     footer?: { chip?: string; line: string }
-    /** The linked live status image, first in the badge row. */
+    /** The linked live status image, first in the status row. */
     live?: string
     /** The review time after the live status: the linked time badge, or bold text. */
     time?: string
@@ -1024,22 +1030,22 @@ export function summaryNote(
     .filter(Boolean)
     .join(BUTTON_SEPARATOR)
   const buttons = [row, extras.footer?.line ?? ''].filter(Boolean).join('<br>\n')
-  const badges = [
-    extras.live ?? '',
-    extras.time ?? '',
-    ...(data.mode === 'skipped'
-      ? []
-      : counterBadges(
-          { ...counts, ...(data.assetsChecked && { images: data.assetsChecked }) },
-          messages,
-          extras.countChip,
-          extras.countersHref,
-        )),
-  ].filter(Boolean)
-  const badgeRow = badges.every(isImageMarkdown) ? badges.join(' ') : badges.join(' · ')
+  const statusRow = badgeRow([extras.live ?? '', extras.time ?? ''].filter(Boolean))
+  const counterRow =
+    data.mode === 'skipped'
+      ? ''
+      : badgeRow(
+          counterBadges(
+            { ...counts, ...(data.assetsChecked && { images: data.assetsChecked }) },
+            messages,
+            extras.countChip,
+            extras.countersHref,
+          ),
+        )
+  const badgeRows = [statusRow, counterRow].filter(Boolean).join('<br>\n')
   return [
     summaryTitle(data, messages, images),
-    badgeRow,
+    badgeRows,
     summarySection(t('human.whatItDoes'), data.brief?.does ?? ''),
     data.mode === 'skipped'
       ? data.summary.trim()

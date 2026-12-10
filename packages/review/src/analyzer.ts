@@ -272,13 +272,15 @@ export interface ReviewAnalyzerDeps {
   /**
    * What the summary of a merge request review adds (`ReviewIntro`): settings links, actions and
    * the MCP suggestion on the first review, the requested-review line on requested ones. Called
-   * once per review with the review's fixed texts; a failure leaves it out.
+   * once per review with the review's fixed texts and, inside the task engine, the id of the job
+   * running it, so images about this run (`liveStatusFor`) can name it; a failure leaves it out.
    */
   introFor?: (input: {
     repo: RepoRef
     mergeRequest: MergeRequest
     request?: { via: string; by: string }
     messages: ReviewMessages
+    jobId?: string
   }) => Promise<ReviewIntro | undefined>
   /**
    * The repository's past review speed, which scales the human review estimate of a merge
@@ -419,6 +421,7 @@ async function startTexts(
           mergeRequest: mr,
           ...(options.request && { request: options.request }),
           messages,
+          ...(context.jobId !== undefined && { jobId: context.jobId }),
         })
         .catch((error: unknown) => {
           context.log?.(

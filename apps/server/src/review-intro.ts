@@ -74,15 +74,15 @@ export async function mcpPromoUrl(
  * Repository settings, the signed No auto-review for this MR while automatic review is on, My
  * review preferences, Auto-approve rules); the amber "no review rules" card with Write REVIEW.md
  * drawn inside (drawn from the stored review, so only a signed token travels in its URL), the
- * compact MCP banner in the review language; the live status image (of the reviewed head in the
- * summary), the step panel and Cancel review button of the progress note, the time badge and thin
- * count chips of the summary's badge row, severity chips (linked to live progress), the image
+ * compact MCP banner in the review language; the live status image (of this job's run of the
+ * reviewed head in the summary), the step panel and Cancel review button of the progress note,
+ * the time badge and thin count chips of the summary's two badge rows, severity chips (linked to live progress), the image
  * finding cards and the image check settings button (with its English hint) and, when
  * automatic review is off, the requested-review chip linked to the off note. Static buttons need
  * only the panel address; without one only the requested-review line.
  */
 export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps['introFor']> {
-  return async ({ repo, mergeRequest, request, messages }) => {
+  return async ({ repo, mergeRequest, request, messages, jobId }) => {
     const mode = await reviewModeFor(deps, repo, {
       id: mergeRequest.id,
       authorId: mergeRequest.authorId,
@@ -143,7 +143,7 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
       ...(context && {
         liveStatus: reviewBadgeUrl(publicUrl, context.secret, repo, mergeRequest.id),
         liveStatusFor: (head: string) =>
-          reviewBadgeUrl(publicUrl, context.secret, repo, mergeRequest.id, head),
+          reviewBadgeUrl(publicUrl, context.secret, repo, mergeRequest.id, head, jobId),
         liveProgress: live,
         cancel: cancelButton(context),
       }),

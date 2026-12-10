@@ -233,7 +233,7 @@ export function RulesEditor({
 
   return (
     <>
-      <div ref={box} className="min-h-80" />
+      <div ref={box} />
       {mounted.map((host) =>
         createPortal(renderHost(host.spec, host.element), host.element, String(host.key)),
       )}

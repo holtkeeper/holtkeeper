@@ -22,6 +22,7 @@ export {
   BUTTON_ICONS,
   PANEL_WIDTH,
   PILL_PADDING,
+  ROW_GEOMETRY,
   bannerBadge,
   buttonBadge,
   buttonWidth,

@@ -500,22 +500,30 @@ export function resumedActions(context: ReviewActionContext & { bot?: string }):
   ].join('\n\n')
 }
 
-/** A token naming one merge request, and with `head` one reviewed commit, for its status badge. */
+const JOB_ID = /^[A-Za-z0-9_-]{1,64}$/
+
+/**
+ * A token naming one merge request, with `head` one reviewed commit and with `job` the run that
+ * reviewed it, for its status badge.
+ */
 function reviewBadgeToken(
   secret: string,
   repo: RepoRef,
   mergeRequest: number,
   head?: string,
+  job?: string,
 ): string {
   const at = head && /^[0-9a-f]{7,64}$/.test(head) ? `@${head}` : ''
-  const body = Buffer.from(`${repoKey(repo)}!${mergeRequest}${at}`).toString('base64url')
+  const run = job && JOB_ID.test(job) ? `~${job}` : ''
+  const body = Buffer.from(`${repoKey(repo)}!${mergeRequest}${at}${run}`).toString('base64url')
   return `${body}.${mac(secret, `review:${body}`)}`
 }
 
 /**
  * Public URL of the live status image of merge request `mergeRequest`: of its newest review,
- * following whatever runs next, or with `head` of the review of that commit alone, so a note about
- * one run keeps showing that run.
+ * following whatever runs next, with `head` of the newest review of that commit, and with `head`
+ * and `job` of that job's run alone, so a note about one run keeps showing that run even when a
+ * later run reviews the same commit.
  */
 export const reviewBadgeUrl = (
   publicUrl: string,
@@ -523,26 +531,33 @@ export const reviewBadgeUrl = (
   repo: RepoRef,
   mergeRequest: number,
   head?: string,
-) => webUrl(publicUrl, `/badge/review/${reviewBadgeToken(secret, repo, mergeRequest, head)}.svg`)
+  job?: string,
+) =>
+  webUrl(publicUrl, `/badge/review/${reviewBadgeToken(secret, repo, mergeRequest, head, job)}.svg`)
 
 /**
- * The merge request (and reviewed commit) a review badge token names, or `undefined` when it was
- * not signed with `secret`.
+ * The merge request (and reviewed commit and job) a review badge token names, or `undefined` when
+ * it was not signed with `secret`.
  */
 export function verifyReviewBadgeToken(
   secret: string,
   token: string,
-): { repo: string; mergeRequest: number; head?: string } | undefined {
+): { repo: string; mergeRequest: number; head?: string; job?: string } | undefined {
   const [body, signature, ...rest] = token.split('.')
   if (!body || !signature || rest.length || token.length > 512) return undefined
   const expected = Buffer.from(mac(secret, `review:${body}`))
   const given = Buffer.from(signature)
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return undefined
   const decoded = Buffer.from(body, 'base64url').toString()
-  const match = /^(.+)!(\d+)(?:@([0-9a-f]{7,64}))?$/.exec(decoded)
+  const match = /^(.+)!(\d+)(?:@([0-9a-f]{7,64}))?(?:~([A-Za-z0-9_-]{1,64}))?$/.exec(decoded)
   const mergeRequest = Number(match?.[2])
   if (!match?.[1] || !Number.isInteger(mergeRequest) || mergeRequest <= 0) return undefined
-  return { repo: match[1], mergeRequest, ...(match[3] && { head: match[3] }) }
+  return {
+    repo: match[1],
+    mergeRequest,
+    ...(match[3] && { head: match[3] }),
+    ...(match[4] && { job: match[4] }),
+  }
 }
 
 /** What a review card token names: the review of `head` on a merge request, drawn in `locale`. */
@@ -713,15 +728,16 @@ const stepsImage = (
 const clockOf = (date: Date) => `${date.toISOString().slice(11, 16)} UTC`
 
 /**
- * The live status image of the merge request's newest review (or with `head` of that commit's
- * review), linked to its live progress; `version` names what a note still being edited shows, so
- * each edit gets a new image URL (`liveBadgeMarkdown`).
+ * The live status image of the merge request's newest review (with `head` of that commit's
+ * review, with `run` too of that job's run), linked to its live progress; `version` names what a
+ * note still being edited shows, so each edit gets a new image URL (`liveBadgeMarkdown`).
  */
 function liveBadge(
   context: ReviewActionContext,
   state: string,
   head?: string,
   version?: string,
+  run?: string,
 ): string {
   return liveBadgeMarkdown(
     {
@@ -731,6 +747,7 @@ function liveBadge(
         context.repo,
         context.mergeRequest,
         head,
+        run,
       ),
       liveProgress: liveProgressUrl(context.publicUrl, context.repo, context.mergeRequest),
     },
@@ -826,7 +843,7 @@ export type ReviewEnd = 'done' | 'failed' | 'canceled'
 
 /**
  * The block that replaces a started note once its review ended: when (bold), the live status
- * image of that run (`head`) linked to live progress (its URL versioned by the end and `run`,
+ * image of that run (`head` and the job `run`) linked to live progress (its URL versioned by the end and `run`,
  * fixed once written, so a later run edited into the same note does not show this one's picture),
  * the step panel in its final state (every
  * step checked when it finished; the step it stopped at marked failed or canceled, from the job's
@@ -855,7 +872,13 @@ export function finishedActions(
         : t('started.canceled', { time })
   return [
     line,
-    liveBadge(context, context.end, context.head, `${context.end}:${context.run ?? ''}`),
+    liveBadge(
+      context,
+      context.end,
+      context.head,
+      `${context.end}:${context.run ?? ''}`,
+      context.run,
+    ),
     stepsImage(context, context.steps ?? [], { end: context.end }),
     buttonRow([startButton(context)]),
     buttonRow(offRow(context)),
@@ -866,7 +889,7 @@ export function finishedActions(
 
 /**
  * The block that replaces the buttons once someone canceled a running review via link: when and
- * that auto-review stays off (bold line), the live status image of that run (`head`, versioned
+ * that auto-review stays off (bold line), the live status image of that run (`head` and `run`, versioned
  * by `run` like `finishedActions`), the step
  * panel with the step it stopped at canceled, then Start review (with its hint) and the red
  * Auto-review off button that turns it back on.
@@ -883,7 +906,7 @@ export function canceledActions(
   const { t } = context.messages ?? englishReviewMessages
   return [
     t('canceled.link', { time: clockOf(context.now) }),
-    liveBadge(context, 'canceled', context.head, `canceled:${context.run ?? ''}`),
+    liveBadge(context, 'canceled', context.head, `canceled:${context.run ?? ''}`, context.run),
     stepsImage(context, context.steps ?? [], { end: 'canceled' }),
     buttonRow([startButton(context)]),
     buttonRow([turnBackOn(context)]),

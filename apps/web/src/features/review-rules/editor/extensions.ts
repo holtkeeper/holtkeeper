@@ -301,7 +301,7 @@ const theme = EditorView.theme({
   '&': { color: 'var(--fg)', backgroundColor: 'transparent', fontSize: '13.5px' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'var(--font-sans)', lineHeight: '1.65' },
-  '.cm-content': { padding: '14px 0 18px', caretColor: 'var(--brand)' },
+  '.cm-content': { minHeight: '20rem', padding: '14px 0 18px', caretColor: 'var(--brand)' },
   '.cm-line': { padding: '0 18px' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--fg)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground':

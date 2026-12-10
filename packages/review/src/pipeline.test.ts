@@ -1325,7 +1325,7 @@ describe('review size', () => {
     })
     const summary = submissions[0]?.summary ?? ''
     expect(summary.split('\n\n')[1]).toStartWith(
-      '**~2 min to review** · Quick · **Must fix** 0 · **Should fix** 0',
+      '**~2 min to review** · Quick<br>\n**Must fix** 0 · **Should fix** 0',
     )
     expect(summary).not.toContain('lines to read')
     expect(tasks.map((task) => task.taskKind)).not.toContain('review-split')
@@ -1432,6 +1432,7 @@ describe('review size', () => {
     })
     const summary = submissions[0]?.summary ?? ''
     const visible = summary.slice(0, summary.indexOf('<details>'))
+    expect(summary.split('\n\n')[1]).toMatch(/badge\/time\.svg\)\]\([^)]+\)<br>\n\[!\[Must fix/)
     expect(visible).toContain('badge/card/en/mcp-compact.svg')
     expect(visible).toContain('my-preferences')
     expect(visible).toContain('auto-approve-rules')
