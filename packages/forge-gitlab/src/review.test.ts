@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  imagePosition,
   invalidReason,
   lineCode,
   locateLine,
@@ -151,5 +152,32 @@ describe('invalidReason', () => {
         suggestion: { replacement: '' },
       }),
     ).toContain('101')
+  })
+})
+
+describe('imagePosition', () => {
+  test('pins the comment to the new image with its size', () => {
+    const versions = { baseSha: 'b', startSha: 's', headSha: 'h' }
+    expect(
+      imagePosition(
+        versions,
+        { oldPath: 'img/a.png', newPath: 'img/a.png' },
+        { width: 40, height: 20 },
+      ),
+    ).toEqual({
+      position_type: 'image',
+      base_sha: 'b',
+      start_sha: 's',
+      head_sha: 'h',
+      old_path: 'img/a.png',
+      new_path: 'img/a.png',
+      width: 40,
+      height: 20,
+      x: 0,
+      y: 0,
+    })
+    expect(
+      invalidReason({ path: 'img/a.png', line: 1, body: 'x', image: { width: 0, height: 2 } }),
+    ).toBe('image comments need the image size')
   })
 })

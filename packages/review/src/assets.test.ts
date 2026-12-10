@@ -12,7 +12,7 @@ import {
   checkImages,
   judgeAssets,
 } from './assets.ts'
-import { assetsBlock } from './format.ts'
+import { assetSummaryLines } from './format.ts'
 
 const file = (path: string, status: DiffFile['status'] = 'added'): DiffFile => ({
   oldPath: path,
@@ -102,8 +102,22 @@ describe('image checks', () => {
 
   test('agent verdicts decide; without them errors and warnings are kept', () => {
     const results = [
-      { path: 'a.png', rule: 'oversized' as const, severity: 'error' as const, message: 'Big.' },
-      { path: 'b.png', rule: 'could-be-svg' as const, severity: 'info' as const, message: 'SVG?' },
+      {
+        path: 'a.png',
+        rule: 'oversized' as const,
+        severity: 'error' as const,
+        message: 'Big.',
+        bytes: 900_000,
+        format: 'png',
+      },
+      {
+        path: 'b.png',
+        rule: 'could-be-svg' as const,
+        severity: 'info' as const,
+        message: 'SVG?',
+        bytes: 3000,
+        format: 'png',
+      },
     ]
     expect(judgeAssets(results, undefined).map((item) => item.kept)).toEqual([true, false])
     const judged = judgeAssets(results, [
@@ -111,9 +125,7 @@ describe('image checks', () => {
       { path: 'b.png', rule: 'could-be-svg', keep: true, note: 'It is a logo.' },
     ])
     expect(judged.map((item) => item.kept)).toEqual([false, true])
-    const block = assetsBlock(judged, { configureUrl: 'https://hk.example/rules#assets' })
-    expect(block).toContain('**Images**')
-    expect(block).toContain('`b.png`: SVG? It is a logo.')
-    expect(block).toContain('[Configure image checks](https://hk.example/rules#assets)')
+    expect(judged[1]).toMatchObject({ bytes: 3000, format: 'png', note: 'It is a logo.' })
+    expect(assetSummaryLines(judged.filter((item) => item.kept))).toContain('`b.png`')
   })
 })

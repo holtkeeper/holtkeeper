@@ -41,22 +41,26 @@ const conditionText = (condition: ApprovalNoteCondition, { t }: ReviewMessages) 
 }
 
 /**
- * The note Holtkeeper posts when it approved a merge request: the rule and where it is kept
- * (`virtual` adds "(virtual)" after APPROVALS.md), each condition that held, the footer and the
- * Revoke approval and Edit approval rules buttons. Starts with `APPROVAL_MARKER`.
+ * The note Holtkeeper posts when it approved a merge request: bold "Approved automatically", the
+ * rule and the APPROVALS.md it is kept in (linked to `fileUrl` when given; `virtual` adds
+ * "(virtual)"), each condition that held, the footer and the Revoke approval and Edit approval
+ * rules buttons. Starts with `APPROVAL_MARKER`.
  */
 export function approvalNote(input: {
   rule: string
   virtual: boolean
+  fileUrl?: string
   conditions: readonly ApprovalNoteCondition[]
   buttons: readonly NoteButton[]
   messages: ReviewMessages
 }): string {
   const { t } = input.messages
-  const file = `APPROVALS.md${input.virtual ? ` (${t('approve.virtual')})` : ''}`
+  const name = '`APPROVALS.md`'
+  const linked = input.fileUrl ? `[${name}](${input.fileUrl})` : name
+  const file = `${linked}${input.virtual ? ` (${t('approve.virtual')})` : ''}`
   return [
     APPROVAL_MARKER,
-    `✅ **${t('approve.title', { rule: input.rule, file })}**`,
+    `✅ **${t('approve.lead')}** ${t('approve.byRule', { rule: input.rule, file })}`,
     input.conditions
       .map((condition) => `- ✓ ${conditionText(condition, input.messages)}`)
       .join('\n'),
@@ -87,7 +91,11 @@ export function revokedApprovalNote(input: {
     .join('\n\n')
 }
 
-/** The banner on release merge requests of repositories without auto-approve. */
+/**
+ * The banner on release merge requests of repositories without auto-approve, posted only when the
+ * release meets the release conditions: the bold lead, the facts and what a maintainer can turn
+ * on, the Set up auto-approve button and who sees it.
+ */
 export function approvalBanner(input: {
   buttons: readonly NoteButton[]
   messages: ReviewMessages
@@ -95,7 +103,7 @@ export function approvalBanner(input: {
   const { t } = input.messages
   return [
     APPROVAL_BANNER_MARKER,
-    `💡 ${t('banner.autoApprove')}`,
+    `💡 **${t('banner.autoApproveLead')}** ${t('banner.autoApprove')}`,
     buttonsWithLinks(input.buttons, `<sub>${t('banner.autoApproveNote')}</sub>`),
   ]
     .filter(Boolean)

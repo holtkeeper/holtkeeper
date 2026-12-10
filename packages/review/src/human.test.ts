@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { DiffFile } from '@holtkeeper/forge'
 
 import { addedFile } from '../test/fakes.ts'
-import { changedFilesOf, humanEstimate, humanSummaryBlock } from './human.ts'
+import { changedFilesOf, diffAnchor, humanEstimate, humanSummaryBlock } from './human.ts'
 
 const file = (
   newPath: string,
@@ -81,22 +81,40 @@ describe('humanSummaryBlock', () => {
         outsideCode: ['No new dependencies.'],
       },
       undefined,
-      'https://hk.example/badge/time/4-quick.svg',
+      {
+        timeBadge: 'https://hk.example/badge/time/4-quick.svg',
+        mergeRequestUrl: 'https://forge.test/acme/widgets/-/merge_requests/7',
+      },
     )
-    expect(block).toContain(
-      '![~4 min to review · Quick](https://hk.example/badge/time/4-quick.svg)',
+    expect(block).toStartWith(
+      '![~4 min to review · Quick](https://hk.example/badge/time/4-quick.svg) &nbsp; 40 lines to read in 1 file · 10 lines left out: lockfile',
     )
-    expect(block).toContain('40 lines to read in 1 file(s) · 10 lines left out: lockfile')
     expect(block).toContain('**What this MR does**\n\nAdds a widget registry.')
-    expect(block).toContain('| 1 | `src/widget.ts` | new registry | +40 −0 | new code |')
+    expect(block).toContain(
+      `1. [\`src/widget.ts\`](https://forge.test/acme/widgets/-/merge_requests/7/diffs#${diffAnchor('src/widget.ts')}) · new registry — \`+40\``,
+    )
     expect(block).toContain('**Worth a human look**\n\n- Registry is global state.')
     expect(block).toContain('**Changes outside code**\n\n- No new dependencies.')
     expect(block).toContain('<details><summary>How the estimate is made</summary>')
+    expect(block).not.toContain('(s)')
+  })
+
+  test('the reading order groups files of one name and puts tests and config last', () => {
+    const grouped = humanEstimate([
+      file('src/Widget.tsx', addedFile(lines(30)), 'added'),
+      file('src/widget.css', addedFile(lines(10)), 'added'),
+      file('src/Widget.test.tsx', addedFile(lines(20)), 'added'),
+      file('src/gadget.test.ts', addedFile(lines(20)), 'added'),
+      file('package.json', addedFile(lines(2))),
+    ])
+    const block = humanSummaryBlock(grouped, undefined)
+    expect(block).toContain('1. `src/Widget.tsx`, `widget.css` · new')
+    expect(block).toContain('2. Tests (2 files) and `package.json`')
   })
 
   test('without prose only the deterministic parts are shown', () => {
     const block = humanSummaryBlock(estimate, undefined)
-    expect(block.startsWith('**~4 min to review** · Quick')).toBe(true)
+    expect(block).toStartWith('**~4 min to review** · Quick &nbsp; ')
     expect(block).not.toContain('What this MR does')
     expect(block).not.toContain('Worth a human look')
   })

@@ -56,6 +56,8 @@ describe('recommendImageOptimizations', () => {
         severity: 'info',
         message: 'Flat artwork usually draws sharper and smaller as SVG.',
         suggestedFormat: 'svg',
+        bytes: 3000,
+        format: 'png',
       },
     ])
   })
@@ -100,6 +102,11 @@ describe('recommendImageOptimizations', () => {
         rule: 'oversized',
         severity: 'error',
         message: '300 kB is above 250 kB.',
+        bytes: 300_000,
+        format: 'png',
+        width: 3000,
+        height: 100,
+        limit: 250_000,
       },
     ])
     expect(

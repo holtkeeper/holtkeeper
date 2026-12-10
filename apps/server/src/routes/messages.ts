@@ -169,7 +169,7 @@ export function messageRoutes(deps: ServerDeps) {
     const input = inputSchema.safeParse(await c.req.json().catch(() => undefined))
     if (!input.success) throw new HTTPException(400, { message: 'text is required' })
     // Terms are a rule for the model; a person may deliberately word a term differently.
-    const problem = translationProblem(definition.text, input.data.text)
+    const problem = translationProblem(definition.text, input.data.text, [], locale)
     if (problem) throw new HTTPException(400, { message: problem })
     const terms = termsOf(catalog, await store.settings())
     const before = (await store.read(catalog.id, locale)).entries[key]

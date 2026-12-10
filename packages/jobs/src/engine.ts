@@ -57,6 +57,8 @@ export interface JobEngineOptions {
   onFinished?: (job: Job, record?: AnalysisRecord) => void | Promise<void>
   /** See `WorkerOptions.onCanceled`. */
   onCanceled?: (job: Job) => void | Promise<void>
+  /** See `WorkerOptions.onProgress`. */
+  onProgress?: WorkerOptions['onProgress']
   log?: (line: string) => void
 }
 
@@ -110,6 +112,7 @@ export function createJobEngine(options: JobEngineOptions): JobEngine {
     timeoutMs: jobs.timeoutMinutes * 60_000,
     ...(options.onFinished && { onFinished: options.onFinished }),
     ...(options.onCanceled && { onCanceled: options.onCanceled }),
+    ...(options.onProgress && { onProgress: options.onProgress }),
     ...(options.settingOptions && { settingOptions: options.settingOptions }),
     ...(options.admission && { admission: options.admission }),
     ...(options.cancelReason && { cancelReason: options.cancelReason }),

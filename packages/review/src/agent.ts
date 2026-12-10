@@ -5,7 +5,13 @@ import { z } from 'zod'
 
 import { type OpenThread, sameFinding, severityRank } from './dedupe.ts'
 import { changedLineCount, renderNumberedDiff } from './diff.ts'
-import { type AgentReview, type ReviewUsage, agentReviewSchema, categories } from './schema.ts'
+import {
+  type AgentReview,
+  type HumanBrief,
+  type ReviewUsage,
+  agentReviewSchema,
+  categories,
+} from './schema.ts'
 import type { FileScope } from './scope.ts'
 import type { Candidate } from './validate.ts'
 
@@ -104,6 +110,11 @@ export interface ReviewPromptInput {
     scenarios?: readonly ReviewScenario[]
   }
   language?: string
+  /**
+   * The files of the human reading order (`humanEstimate`), in order; `brief.notes` gives one reason
+   * for each of them that this pass sees.
+   */
+  readingOrder?: readonly string[]
   /** The image checks section (`assetsSection`), placed before the diff; the agent answers `assets`. */
   assets?: string
   /** The modern Go guidelines section (`goGuidelinesSection`), placed before the diff. */
@@ -147,12 +158,21 @@ function dependencySources(input: ReviewPromptInput): string {
   return paths.some((path) => NPM_FILE.test(path)) ? `${npm} (Go code: ${goSources})` : goSources
 }
 
+/** The `brief.notes` rule: one reason per file of the reading order this pass sees, or up to 8 files. */
+function notesRule(input: ReviewPromptInput): string {
+  const seen = new Set(input.files.map((file) => file.path))
+  const order = (input.readingOrder ?? []).filter((path) => seen.has(path))
+  return order.length
+    ? `\`notes\`: one short reason, a few words, why each of these files matters to a reader, \`path\` exactly as listed: ${order.map((path) => `\`${path}\``).join(', ')}.`
+    : '`notes`: for up to 8 changed files worth reading, a few words on why (`path` as in the diff).'
+}
+
 /** The system prompt: role, rules for lines and suggestions, severities, language. */
 export function reviewSystemPrompt(input: ReviewPromptInput): string {
   const language = `${
     input.language
-      ? `Write titles, bodies, the summary, the walkthrough and the brief in ${input.language}.`
-      : 'Write titles, bodies, the summary, the walkthrough and the brief in the language of the merge request description (English when it has none).'
+      ? `Write titles, bodies, the summary, the walkthrough, the brief (\`mcpExample\` included) and image notes in ${input.language}.`
+      : 'Write titles, bodies, the summary, the walkthrough, the brief (`mcpExample` included) and image notes in the language of the merge request description (English when it has none).'
   } ${KEEP_ENGLISH}`
   const parts = [
     `You review merge request !${input.mergeRequest.id} of ${input.repo}. The checkout is at the merge request head; use the read and search tools to look at surrounding code, callers and tests instead of guessing.`,
@@ -165,7 +185,7 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
       `- At most ${input.maxComments} comments; when there are more, keep the most severe.`,
       `- Categories: ${categories.join(', ')}.`,
       '- Do not repeat open threads listed in the prompt, and do not raise again the resolved threads listed there: they were fixed, withdrawn after discussion or left to the author.',
-      '- `summary`: what the change does and the problems you report in this answer. Do not restate open or resolved threads in it; the review counts earlier threads itself.',
+      '- `summary`: the review result in one or two sentences: whether the change holds up and the main problems you report in this answer. Do not describe what the change does (`brief.does` says that) and do not restate open or resolved threads; the review counts earlier threads itself.',
       '- Ground findings in code you read. A claim about code outside the diff (a caller, a guard that does or does not exist, another method relying on a value, a test that is missing) should come from reading that code with the tools: list what you read in `evidence` (path, line, what it shows).',
       '- Do not drop a suspicion because you could not prove it. When something looks wrong but a premise is still open after you looked (you ran out of turns, the code path is too indirect), report it with `unverified: true`: a second reviewer checks every such finding against the code and posts it only when it holds, so a missed bug costs more than a suspicion that turns out wrong. Write its title and body as the problem it would be (what breaks, when), and say in `evidence` what you read; do not write that you did not check something. Leave `unverified` out for findings you confirmed.',
       '- Before calling a flag, field or return value wrong, find every place that reads and writes it (code.symbol with `references: true`) and make sure your fix would not break one of them.',
@@ -174,7 +194,7 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
       '- verdict is `needs-changes` when any major or critical problem remains, `looks-good` otherwise.',
       '- `walkthrough`: the changes in scope grouped by logical change, most important first; each entry lists its files and says in one or two sentences what changed and why. Group related files instead of listing each one.',
       '- `effort`: how hard this change is for a human to review, 1 (trivial) to 5 (large or subtle, needs a careful look).',
-      '- `brief`: notes for the person who reviews this merge request after you. `does`: what it does, at most two plain sentences. `notes`: for up to 8 changed files worth reading, a few words on why (`path` as in the diff). `worthALook`: up to 4 places a person should check themselves, short. `outsideCode`: dependencies added, removed or upgraded, new environment variables, migrations, public API changes; one short line each, or one line saying there are none. `mcpExample`: when you used find_packages, package_*, evaluate_dependency or security tools, one short phrase naming a concrete question they answered in this review (e.g. how a package is used across the repositories before removing it); leave it out otherwise.',
+      `- \`brief\`: notes for the person who reviews this merge request after you. \`does\`: what it does, at most two plain sentences. ${notesRule(input)} \`worthALook\`: up to 4 places a person should check themselves, short. \`outsideCode\`: dependencies added, removed or upgraded, new environment variables, migrations, public API changes; one short line each, or one line saying there are none. \`mcpExample\`: when you used find_packages, package_*, evaluate_dependency or security tools, one short phrase naming a concrete question they answered in this review (e.g. how a package is used across the repositories before removing it); leave it out otherwise. \`areas\`: the logical parts of the change named for this merge request in two or three words (e.g. "Gallery logic", "Placeholder styles"), each with its changed files (\`path\` as in the diff); every readable file in at most one area, tests and config may stay out.`,
       '- `reviewMinutes`: how many minutes an experienced developer of this team needs to review the diff in this prompt carefully (read it, check the logic, leave comments), not counting waiting or fixing. Judge by what the code is: declarative styles, constants, config, generated or repeated code are skimmed in minutes; new logic, state, concurrency and contracts take the time. For orientation: a trivial change takes about 5 minutes, a simple one about 10, a moderate one about 25.',
       language,
     ].join('\n'),
@@ -334,7 +354,7 @@ function crossPartBlock(cross: NonNullable<ReviewPromptInput['crossPart']>): str
   const summaries = (cross.summaries ?? []).map((text) => text.trim()).filter(Boolean)
   return [
     `This merge request was too large for one pass: ${cross.parts} separate passes reviewed it in parts, each seeing only its slice of the diff. This is the final pass over the whole diff. Look for what the parts could not see: contracts between changed modules and their callers in other parts, the same change applied differently in parallel code, state and lifecycle that cross files, and anything a part only skimmed. Read the code with the tools. Do not repeat a problem already reported; report only new ones.`,
-    'Your `summary` replaces the summaries of the parts: write one summary of the whole merge request for its author, covering what it does and the main problems the parts and you found, without mentioning parts or passes.',
+    'Your `summary` replaces the summaries of the parts: write the review result of the whole merge request in one or two sentences, whether it holds up and the main problems the parts and you found, without describing what it does and without mentioning parts or passes.',
     cross.walkthrough.length
       ? 'Your `walkthrough` replaces the walkthroughs of the parts: merge their entries into one list by logical change, most important first, each file in one entry where it fits, without mentioning parts.'
       : '',
@@ -1145,7 +1165,7 @@ export async function runAgentReview(options: AgentReviewOptions): Promise<Revie
     ? [cross.summary.trim()]
     : passes.map((pass) => pass.summary.trim())
   const all = cross ? [...passes, cross] : passes
-  const brief = cross?.brief ?? passes.find((pass) => pass.brief)?.brief
+  const brief = mergeBriefs([cross?.brief, ...passes.map((pass) => pass.brief)])
   return {
     candidates: [
       ...dropDuplicates(
@@ -1171,6 +1191,39 @@ export async function runAgentReview(options: AgentReviewOptions): Promise<Revie
     ...(reviewMinutes ? { reviewMinutes } : {}),
     ...(cross?.assets?.length ? { assets: cross.assets } : {}),
     ...(brief && { brief }),
+  }
+}
+
+/**
+ * One brief from the briefs of a split review's passes, the cross-part pass first: its prose
+ * parts come from the first brief that has them, reading notes and areas are joined (the first
+ * note of a path wins).
+ */
+export function mergeBriefs(briefs: readonly (HumanBrief | undefined)[]): HumanBrief | undefined {
+  const present = briefs.filter((brief) => brief !== undefined)
+  if (!present.length) return undefined
+  const first = <K extends keyof HumanBrief>(key: K) => present.find((brief) => brief[key])?.[key]
+  const seen = new Set<string>()
+  const notes = present.flatMap((brief) =>
+    (brief.notes ?? []).filter((note) => {
+      const key = note.path.trim().toLowerCase()
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    }),
+  )
+  const areas = present.flatMap((brief) => brief.areas ?? [])
+  const does = first('does')
+  const worthALook = first('worthALook')
+  const outsideCode = first('outsideCode')
+  const mcpExample = first('mcpExample')
+  return {
+    ...(does && { does }),
+    ...(notes.length && { notes }),
+    ...(worthALook && { worthALook }),
+    ...(outsideCode && { outsideCode }),
+    ...(mcpExample && { mcpExample }),
+    ...(areas.length && { areas }),
   }
 }
 

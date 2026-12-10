@@ -96,7 +96,7 @@ describe('liveProgress', () => {
       undefined,
       { running: 3, total: 4 },
       { running: 1, total: 1 },
-      undefined,
+      { running: 0, total: 4 },
     ])
     expect(reports.map((report) => report.findings)).toEqual([undefined, undefined, 2, 2])
   })

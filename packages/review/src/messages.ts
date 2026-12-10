@@ -6,8 +6,10 @@ import {
 } from '@holtkeeper/messages'
 
 /**
- * The fixed texts the review posts on merge requests, in English. Severity labels and categories
- * are printed as they are and are not part of the catalog.
+ * The fixed texts the review posts on merge requests, in English. Only prose is translated:
+ * titles, labels (`Must fix`, `Should fix`, `Suggestion`), buttons, table headers and badge texts
+ * are marked `translate: false` and stay English. Counted texts use plural blocks
+ * (`{count, plural, one {# file} other {# files}}`), never "(s)".
  */
 export const reviewMessageCatalog = defineCatalog({
   id: 'review',
@@ -15,76 +17,78 @@ export const reviewMessageCatalog = defineCatalog({
   terms: ['Start review', 'My review preferences'],
   messages: {
     'progress.running': {
-      text: '⏳ **Holtkeeper is reviewing this merge request.** This usually takes a few minutes. Please wait until the review finishes: its comments and a summary will appear here.',
-      note: 'Posted when a review starts; removed when it ends.',
-    },
-    'progress.title': {
-      text: '⏳ **Holtkeeper is reviewing this merge request.**',
-      note: 'First line of the progress note once the review knows its steps.',
+      text: '**Holtkeeper is reviewing this merge request.** Its comments and the summary appear here when it finishes.',
+      note: 'First line of the progress note of an automatic review; the note is removed when the review ends.',
     },
     'progress.left': {
-      text: '{time} left.',
-      note: 'After progress.title. {time} is a duration such as "~5 min".',
+      text: '{time} left',
+      note: 'After the step row of the progress note. {time} is a duration such as "~5 min".',
     },
-    'progress.step.review': {
-      text: 'Reviewing the changes',
-      note: 'Step of the progress checklist.',
+    'step.prepare': { text: 'Prepare', note: 'Step of the review step row.', translate: false },
+    'step.review': { text: 'Review', note: 'Step of the review step row.', translate: false },
+    'step.cross': {
+      text: 'Cross-check',
+      note: 'Step of the review step row: a pass over the whole merge request after a split review.',
+      translate: false,
     },
-    'progress.step.parts': {
-      text: 'Reviewing the changes in {count} parts: {done} done',
-      note: 'Step of the progress checklist for a large merge request reviewed in parts.',
+    'step.verify': {
+      text: 'Verify',
+      note: 'Step of the review step row: a second reviewer tries to disprove each finding.',
+      translate: false,
     },
-    'progress.step.cross': {
-      text: 'Final pass over the whole merge request',
-      note: 'Step of the progress checklist: looks for problems spanning the parts.',
-    },
-    'progress.step.verify': {
-      text: 'Double-checking the findings',
-      note: 'Step of the progress checklist: a second reviewer tries to disprove each finding.',
-    },
-    'progress.step.verifying': {
-      text: 'Double-checking {count} finding(s)',
-      note: 'The verify step while it runs.',
-    },
-    'progress.step.post': {
-      text: 'Posting comments and the summary',
-      note: 'Last step of the progress checklist.',
-    },
-    'progress.wait': {
-      text: 'Please wait until the review finishes: its comments and a summary will appear here.',
-      note: 'Last line of the progress note.',
-    },
+    'step.post': { text: 'Post', note: 'Step of the review step row.', translate: false },
     'progress.done': {
       text: '✅ The automatic review has finished; see its summary.',
       note: 'Replaces the progress note when the forge cannot delete it.',
     },
     'progress.failed': {
-      text: '⚠️ **The automatic review of this merge request could not finish.** Comment `/holtkeeper review` to try again.',
-      note: 'Replaces the progress note when the review fails.',
+      text: '**The automatic review of this merge request could not finish.** Mention {bot} in a comment to try again.',
+      note: 'Replaces the progress note when the review fails. {bot} is the bot\'s @mention or "Holtkeeper".',
     },
-    'verdict.needsChanges': {
-      text: 'Needs changes',
-      note: 'Verdict after the summary heading "Holtkeeper review:".',
+    'title.review': {
+      text: 'Review of `{head}`: {counts}',
+      note: 'Bold title of every review summary. {head} is a short commit hash, {counts} the counts below.',
       translate: false,
     },
-    'verdict.looksGood': {
-      text: 'Looks good',
-      note: 'Verdict after the summary heading.',
+    'title.findings': {
+      text: '{count, plural, one {# finding} other {# findings}}',
+      note: 'Count in the summary title: Must fix and Should fix findings.',
       translate: false,
     },
-    'verdict.notReviewed': {
-      text: 'Not reviewed',
-      note: 'Verdict after the summary heading.',
+    'title.suggestions': {
+      text: '{count, plural, one {# suggestion} other {# suggestions}}',
+      note: 'Count in the summary title: optional remarks.',
       translate: false,
     },
-    'scope.full': { text: 'Reviewed `{head}`', note: '{head} is a short commit hash.' },
-    'scope.incremental': {
-      text: 'Reviewed the changes from `{from}` to `{to}`',
-      note: '{from} and {to} are short commit hashes.',
+    'title.none': {
+      text: 'no findings',
+      note: 'The summary title when nothing was posted.',
+      translate: false,
     },
-    'scope.stats': {
-      text: '{scope}: {files} file(s), {lines} changed line(s).',
-      note: '{scope} is the "Reviewed ..." text.',
+    'title.skipped': {
+      text: 'not reviewed',
+      note: 'The summary title when the review was skipped.',
+      translate: false,
+    },
+    'label.mustFix': {
+      text: 'Must fix',
+      note: 'Severity label of critical and major findings and its counter.',
+      translate: false,
+    },
+    'label.shouldFix': {
+      text: 'Should fix',
+      note: 'Severity label of minor findings and its counter.',
+      translate: false,
+    },
+    'label.suggestion': {
+      text: 'Suggestion',
+      note: 'Severity label of optional remarks.',
+      translate: false,
+    },
+    'label.imagesChecked': {
+      text: 'Images checked',
+      note: 'Counter of the summary: images the review checked.',
+      translate: false,
     },
     'scope.effort': {
       text: 'Review effort: {effort}/5.',
@@ -107,24 +111,19 @@ export const reviewMessageCatalog = defineCatalog({
       text: '~{hours} h {minutes} min',
       note: 'Approximate duration in hours and minutes.',
     },
-    'walkthrough.files': {
-      text: 'Files',
-      note: 'Column of the walkthrough table.',
-      translate: false,
-    },
-    'walkthrough.change': {
-      text: 'Change',
-      note: 'Column of the walkthrough table.',
-      translate: false,
-    },
-    'findings.count': {
-      text: 'Findings',
-      note: 'Column next to "Severity" in the table of findings per severity.',
-      translate: false,
-    },
     'threads.earlier': {
       text: 'Earlier threads: {resolved} resolved, {open} still open.',
       note: 'Review comments from earlier runs; {open} counts the ones that still apply.',
+    },
+    'details.title': {
+      text: 'Details',
+      note: 'Collapsed section at the end of a summary: walkthrough, not reviewed files, cost.',
+      translate: false,
+    },
+    'details.walkthrough': {
+      text: 'Walkthrough',
+      note: 'Heading inside the collapsed Details section.',
+      translate: false,
     },
     'notReviewed.title': {
       text: 'Not reviewed',
@@ -146,13 +145,19 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'merge request over the size limit',
       note: 'Why a file was not reviewed.',
     },
-    'notReviewed.belowSeverity': { text: '{count} finding(s) below the severity threshold' },
-    'notReviewed.overLimit': { text: '{count} finding(s) over the comment limit' },
+    'notReviewed.belowSeverity': {
+      text: '{count, plural, one {# finding} other {# findings}} below the severity threshold',
+    },
+    'notReviewed.overLimit': {
+      text: '{count, plural, one {# finding} other {# findings}} over the comment limit',
+    },
     'notReviewed.checkFailed': {
       text: 'check {name} failed: {error}',
       note: '{name} is a check such as "secrets"; {error} stays in English.',
     },
-    'notReviewed.rejected': { text: '{count} comment(s) the forge rejected' },
+    'notReviewed.rejected': {
+      text: '{count, plural, one {# comment} other {# comments}} the forge rejected',
+    },
     'summary.tooLarge': {
       text: 'The diff has {lines} changed lines, more than the limit of {limit}; it was not reviewed. Split the merge request or review it with `/holtkeeper review maxDiffLines=<n>`.',
     },
@@ -161,30 +166,66 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'The review took {time} and cost ${cost}.',
       note: '{time} is a duration such as "~8 min"; {cost} is a USD amount such as 1.84, keep the $ sign before it.',
     },
-    'summary.feedback': {
-      text: '_A comment is wrong or misses the point? Dismiss it or reply in its thread with the reason: Holtkeeper turns such answers into suggested REVIEW.md changes for the maintainers. 👍 or 👎 on a comment help too._',
-      note: 'Last line of every review summary.',
-    },
-    'rules.used': {
-      text: 'Rules: {sources}',
-      note: 'Top of the first review summary; {sources} lists file names such as "REVIEW.md · AGENTS.md".',
-      translate: false,
-    },
     'rules.targetBranch': {
-      text: '{label} (changed in this merge request, target branch version used)',
-      note: 'One entry of rules.used.',
+      text: 'changed in this merge request, the target branch version was used',
+      note: 'After a REVIEW.md the merge request changes.',
     },
     'rules.skipped': {
-      text: '{label} (skipped: {reason})',
-      note: 'One entry of rules.used for a linked file that could not be read; {reason} stays in English.',
+      text: 'skipped: {reason}',
+      note: 'After a linked rules file that could not be read. {reason} is "missing" or "unreadable".',
     },
-    'rules.none': {
-      text: '⚠️ No REVIEW.md: add one to the repository or edit the virtual REVIEW.md [in Holtkeeper]({url}).',
-      note: 'Shown when the repository has no review rules; {url} is a link to the panel.',
+    'rules.title': {
+      text: 'Rules used',
+      note: 'Heading of the list of rules files a review read.',
+      translate: false,
     },
-    'rules.noneNoLink': {
-      text: '⚠️ No REVIEW.md: add one to the repository or write a virtual REVIEW.md in Holtkeeper.',
-      note: 'As rules.none, when the panel address is unknown.',
+    'rules.kind.review': {
+      text: 'repository',
+      note: 'Kind of a rules file: the REVIEW.md committed to the repository.',
+      translate: false,
+    },
+    'rules.kind.virtual': {
+      text: 'virtual, edited in Holtkeeper',
+      note: 'Kind of a rules file: the REVIEW.md kept in Holtkeeper.',
+      translate: false,
+    },
+    'rules.kind.nested': {
+      text: 'nested, for touched files',
+      note: 'Kind of a rules file: a REVIEW.md of a folder the merge request touches.',
+      translate: false,
+    },
+    'rules.kind.context': {
+      text: 'context',
+      note: 'Kind of a rules file: AGENTS.md, CLAUDE.md, editor rules.',
+      translate: false,
+    },
+    'rules.kind.linked': {
+      text: 'from another repository',
+      note: 'Kind of a linked rules file.',
+      translate: false,
+    },
+    'rules.linked': {
+      text: 'Linked:',
+      note: 'Before the label of a linked rules file.',
+      translate: false,
+    },
+    'rules.count': {
+      text: '{count, plural, one {# rule} other {# rules}}',
+      note: 'Rule count of a rules file.',
+      translate: false,
+    },
+    'rules.noneTitle': {
+      text: 'No review rules for this repository',
+      note: 'Bold heading of the callout shown instead of the rules list when there is no REVIEW.md.',
+      translate: false,
+    },
+    'rules.noneBody': {
+      text: 'Holtkeeper reviewed with general practices and {files} only. Add a `REVIEW.md` to the repository, or write one in Holtkeeper without a commit.',
+      note: 'Under rules.noneTitle. {files} lists the context files used, e.g. `AGENTS.md`.',
+    },
+    'rules.noneBodyBare': {
+      text: 'Holtkeeper reviewed with general practices only. Add a `REVIEW.md` to the repository, or write one in Holtkeeper without a commit.',
+      note: 'Under rules.noneTitle when no context file was used either.',
     },
     'finding.rule': {
       text: 'Rule',
@@ -196,13 +237,17 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Link text of the Dismiss button under a finding.',
       translate: false,
     },
+    'finding.dismissHint': {
+      text: 'Resolves the thread and suggests a REVIEW.md change to maintainers.',
+      note: 'Next to the Not relevant, dismiss button.',
+    },
     'finding.dismissNote': {
       text: "Want to explain why? Reply in this thread: Holtkeeper won't answer here, so the thread stays yours, but your words are used when it suggests REVIEW.md changes. Need the bot? Mention {bot}.",
       note: 'Under the Dismiss button; {bot} is the bot mention such as @holtkeeper-bot.',
     },
     'finding.dismissed': {
-      text: 'Dismissed via link. A suggestion to adjust REVIEW.md is waiting for maintainers.',
-      note: 'Replaces the buttons of a finding comment after Dismiss.',
+      text: 'Dismissed via link. A suggestion to adjust {rule} is waiting for maintainers.',
+      note: 'Replaces a dismissed finding. {rule} links the REVIEW.md (and section) the suggestion is for.',
     },
     'finding.viewSuggestions': {
       text: 'View suggestions',
@@ -214,53 +259,66 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Count on the View suggestions button: open REVIEW.md suggestions.',
       translate: false,
     },
+    'finding.suggestionsAbout': {
+      text: '{count, plural, one {# of them is} other {# of them are}} about {file}.',
+      note: 'Under the View suggestions button of a dismissed finding. {file} is a REVIEW.md path.',
+    },
     'finding.fixedIn': {
       text: 'Fixed in `{head}`',
       note: 'Replaces the buttons of a finding comment once a later push fixed it; {head} is a short commit sha.',
     },
     'off.repository': {
       text: 'Automatic review is off for this repository.',
-      note: 'First line of the note posted on a merge request that is not reviewed on its own.',
+      note: 'Bold first line of the off note.',
     },
     'off.personal': {
-      text: "Automatic review is off for this author's merge requests (their preference).",
-      note: 'As off.repository, when the merge request author turned automatic review off.',
+      text: 'Automatic review is off for your merge requests',
+      note: 'Bold first line of the off note when the author turned automatic review off; off.personalReason follows.',
     },
+    'off.personalReason': { text: '(your preference).', note: 'After off.personal.' },
     'off.mergeRequest': {
       text: 'Automatic review is off for this merge request.',
-      note: 'As off.repository, when someone turned it off for this merge request alone.',
+      note: 'Bold first line of the off note.',
     },
     'off.reason': { text: 'Reason: {reason}', note: '{reason} is written by a person.' },
     'off.howTo': {
-      text: 'Anyone can start one: press Start review, mention {bot} in a comment or write `/holtkeeper review`.',
-      note: '{bot} is the bot mention such as @holtkeeper-bot.',
+      text: 'Anyone can start one:',
+      note: 'After the bold line of the off note, before the Start review button.',
+    },
+    'off.orWrite': {
+      text: 'or write {command} in a comment',
+      note: 'Next to the Start review button. {command} is a code span such as `@bot review`.',
     },
     'off.howToNoButton': {
-      text: 'Anyone can start one: mention {bot} in a comment or write `/holtkeeper review`.',
-      note: 'As off.howTo, when the panel address is unknown and there is no button.',
+      text: 'Anyone can start one: write {command} in a comment.',
+      note: 'Off note without buttons. {command} is a code span such as `@bot review`.',
     },
     'started.button': {
-      text: 'Review started at {time} from the button in this comment. Findings appear as threads on the diff.',
+      text: '**Review started at {time}** from the button in this comment. Findings appear as threads on the diff.',
       note: '{time} is a time of day such as "14:02 UTC".',
     },
     'started.by': {
-      text: 'Review requested by {user} at {time}. Findings appear as threads on the diff.',
+      text: '**Review requested by {user} at {time}.** Findings appear as threads on the diff.',
       note: '{user} is a username such as @jane; {time} a time of day such as "14:02 UTC".',
     },
     'started.done': {
-      text: 'Review finished at {time}: its findings are threads on the diff and the summary is posted.',
+      text: '**Review finished at {time}.** Its findings are threads on the diff and the summary is posted.',
       note: 'Replaces the started line once the requested review ended; {time} is a time of day such as "14:02 UTC".',
     },
     'started.failed': {
-      text: 'The review could not finish ({time}). Start review tries again.',
+      text: '**The review could not finish ({time}).** Start review tries again.',
       note: 'Replaces the started line when the requested review failed; {time} is a time of day.',
     },
     'started.canceled': {
-      text: 'The review was stopped at {time}. Start review runs it again.',
+      text: '**The review was stopped at {time}.** Start review runs it again.',
       note: 'Replaces the started line when the requested review was canceled; {time} is a time of day.',
     },
+    'started.cancelHint': {
+      text: "Stops the agents now; new commits won't start a review. Start review brings it back.",
+      note: 'Next to the Cancel review button.',
+    },
     'canceled.link': {
-      text: "Review canceled at {time} via link. New commits won't start a review here; Start review brings it back.",
+      text: "**Review canceled at {time} via link.** New commits won't start a review here; Start review brings it back.",
       note: '{time} is a time of day such as "14:02 UTC".',
     },
     'requested.footer': {
@@ -282,9 +340,35 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Button label: turns automatic review off for this merge request.',
       translate: false,
     },
+    'button.editReview': { text: 'Edit REVIEW.md', note: 'Button label.', translate: false },
     'button.repoSettings': { text: 'Repository settings', note: 'Button label.', translate: false },
     'button.myPreferences': {
       text: 'My review preferences',
+      note: 'Button label.',
+      translate: false,
+    },
+    'button.liveProgress': {
+      text: 'Live progress',
+      note: 'Button label: opens the review in Holtkeeper.',
+      translate: false,
+    },
+    'button.changePreference': {
+      text: 'Change my preference',
+      note: 'Button label.',
+      translate: false,
+    },
+    'button.writeReview': {
+      text: 'Write REVIEW.md in Holtkeeper',
+      note: 'Button label.',
+      translate: false,
+    },
+    'button.howToWrite': {
+      text: 'How to write one',
+      note: 'Button label: opens the guide to review rules.',
+      translate: false,
+    },
+    'button.imageSettings': {
+      text: 'Image check settings',
       note: 'Button label.',
       translate: false,
     },
@@ -294,17 +378,16 @@ export const reviewMessageCatalog = defineCatalog({
       translate: false,
     },
     'button.connectMcp': { text: 'Connect MCP', note: 'Button label.', translate: false },
-    'intro.settings': {
-      text: 'Automatic review settings:',
-      note: 'Before the links to the repository settings and the personal preference.',
-      translate: false,
+    'mcp.promoLead': {
+      text: 'Your coding agent can ask Holtkeeper too.',
+      note: 'Bold first sentence of the MCP banner.',
     },
-    'mcp.promo': {
-      text: "Your coding agent can ask Holtkeeper too. Connect the MCP server and Claude Code, Cursor or Copilot get your organization's packages, their docs and usage, and vulnerability data while you write code.",
-      note: 'Suggestion at the end of the first review message.',
+    'mcp.promoBody': {
+      text: "Connect the MCP server and Claude Code, Cursor or Copilot get your organization's packages, their docs and usage, and vulnerability data while you write code.",
+      note: 'After mcp.promoLead.',
     },
     'mcp.statsTitle': {
-      text: 'This review asked Holtkeeper {count} times. Your coding agent can too.',
+      text: 'This review asked Holtkeeper {count, plural, one {# time} other {# times}}. Your coding agent can too.',
       note: 'Heading of the MCP suggestion when the review agents called public MCP tools at least 3 times.',
     },
     'mcp.statsBody': {
@@ -334,11 +417,11 @@ export const reviewMessageCatalog = defineCatalog({
       translate: false,
     },
     'human.linesToRead': {
-      text: '{lines} lines to read in {files} file(s)',
+      text: '{lines, plural, one {# line} other {# lines}} to read in {files, plural, one {# file} other {# files}}',
       note: 'Under the review time.',
     },
     'human.linesLeftOut': {
-      text: '{lines} lines left out: {what}',
+      text: '{lines, plural, one {# line} other {# lines}} left out: {what}',
       note: '{what} lists kinds of files such as "lockfile, snapshots".',
     },
     'human.whatItDoes': {
@@ -352,7 +435,7 @@ export const reviewMessageCatalog = defineCatalog({
       translate: false,
     },
     'human.areaTime': {
-      text: '{minutes} min · {files} file(s)',
+      text: '{minutes} min · {files, plural, one {# file} other {# files}}',
       note: 'Time spent on one kind of file.',
       translate: false,
     },
@@ -361,8 +444,16 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Heading of the reading order table.',
       translate: false,
     },
-    'human.file': { text: 'File', note: 'Column of the reading order table.', translate: false },
-    'human.why': { text: 'Why', note: 'Column of the reading order table.', translate: false },
+    'human.group': {
+      text: '{label} ({count, plural, one {# file} other {# files}})',
+      note: 'A row of the reading order that groups files of one kind, e.g. "Tests (3 files)".',
+      translate: false,
+    },
+    'human.and': {
+      text: '{first} and {second}',
+      note: 'Joins two groups of one reading order row.',
+      translate: false,
+    },
     'human.worthLook': {
       text: 'Worth a human look',
       note: 'Heading of a short list.',
@@ -379,8 +470,8 @@ export const reviewMessageCatalog = defineCatalog({
       translate: false,
     },
     'human.howEstimateBody': {
-      text: 'Lines a person has to read (generated files, lockfiles and snapshots left out), how many places they are spread over, and new files versus edits. Calibrated on how long reviews in this repository took, once there are enough of them. Bands: Quick under 10 min, Medium 10–30, Long 30–60, Split it over 60.',
-      note: 'Body of the collapsed section.',
+      text: 'Lines a person has to read (generated files, lockfiles and snapshots left out), how many places they are spread over, and new files versus edits. Calibrated on how long reviews in this repository took, once there are enough of them. Bands: {quick} under 10 min, {medium} 10–30, {long} 30–60, {split} over 60.',
+      note: 'Body of the collapsed "How the estimate is made". {quick}, {medium}, {long} and {split} are the English band names.',
     },
     'band.quick': { text: 'Quick', note: 'Review time band, under 10 minutes.', translate: false },
     'band.medium': {
@@ -405,6 +496,18 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'How to read a file of the reading order.',
       translate: false,
     },
+    'why.new': {
+      text: 'new',
+      note: 'Reason of a reading order row when the agent gave none: a new file.',
+    },
+    'why.deleted': { text: 'deleted', note: 'Reason of a reading order row: a deleted file.' },
+    'why.tests': { text: 'tests', note: 'Reason of a reading order row: test files.' },
+    'why.config': {
+      text: 'config and dependencies',
+      note: 'Reason of a reading order row: configuration files.',
+    },
+    'why.styles': { text: 'styles', note: 'Reason of a reading order row: style sheets.' },
+    'why.docs': { text: 'docs', note: 'Reason of a reading order row: documentation.' },
     'area.code': { text: 'Code', note: 'Kind of changed file.', translate: false },
     'area.tests': { text: 'Tests', note: 'Kind of changed file.', translate: false },
     'area.config': { text: 'Config, deps', note: 'Kind of changed file.', translate: false },
@@ -429,23 +532,13 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Shown on the action page when the action failed.',
     },
     'action.back': { text: 'Back to the merge request', note: 'Link on the action page.' },
-    'assets.title': {
-      text: 'Images',
-      note: 'Heading of the image checks block of the summary.',
-      translate: false,
-    },
-    'assets.configure': {
-      text: 'Configure image checks',
-      note: 'Link to the image check settings of the repository.',
-      translate: false,
-    },
     'release.badge.label': {
       text: 'Suggested',
       note: 'Release overview badge: word before the suggested version, e.g. "Suggested 2.14.0".',
       translate: false,
     },
     'release.badge.counts': {
-      text: '{mergeRequests} MR(s) · {tasks} task(s)',
+      text: '{mergeRequests, plural, one {# MR} other {# MRs}} · {tasks, plural, one {# task} other {# tasks}}',
       note: 'Release overview badge: merge requests and tracker tasks inside the release.',
       translate: false,
     },
@@ -472,15 +565,15 @@ export const reviewMessageCatalog = defineCatalog({
     'release.pipeline.running': { text: 'pipeline running', note: 'Release overview line.' },
     'release.pipeline.none': { text: 'no pipeline', note: 'Release overview line.' },
     'release.bump.major': {
-      text: 'Major bump: {breaking} breaking change(s), {features} feature(s), {fixes} fix(es). The version is yours to pick.',
+      text: 'Major bump: {breaking, plural, one {# breaking change} other {# breaking changes}}, {features, plural, one {# feature} other {# features}}, {fixes, plural, one {# fix} other {# fixes}}. The version is yours to pick.',
       note: 'Why the suggested version: a breaking change.',
     },
     'release.bump.minor': {
-      text: 'Minor bump: {features} feature(s), {fixes} fix(es), no breaking changes. The version is yours to pick.',
+      text: 'Minor bump: {features, plural, one {# feature} other {# features}}, {fixes, plural, one {# fix} other {# fixes}}, no breaking changes. The version is yours to pick.',
       note: 'Why the suggested version: a feature and no breaking change.',
     },
     'release.bump.patch': {
-      text: 'Patch bump: {fixes} fix(es), {internal} other change(s), no features. The version is yours to pick.',
+      text: 'Patch bump: {fixes, plural, one {# fix} other {# fixes}}, {internal, plural, one {# other change} other {# other changes}}, no features. The version is yours to pick.',
       note: 'Why the suggested version: no feature and no breaking change.',
     },
     'release.createTag': {
@@ -513,13 +606,6 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Group of merge requests.',
       translate: false,
     },
-    'release.column.task': { text: 'Task', note: 'Column of the release table.', translate: false },
-    'release.column.change': {
-      text: 'Change',
-      note: 'Column of the release table.',
-      translate: false,
-    },
-    'release.column.mr': { text: 'MR', note: 'Column of the release table.', translate: false },
     'release.noTask': {
       text: 'no task',
       note: 'Release table: the merge request names no tracker task.',
@@ -561,8 +647,16 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'release.envVarBare': { text: 'New env variable {name}', note: 'Changes outside code.' },
     'release.migration': { text: 'Migration {path}', note: 'Changes outside code.' },
+    'release.migrationWhat': {
+      text: 'Migration {path}: {what}',
+      note: 'Changes outside code. {what} says what the migration does.',
+    },
+    'release.apiChange': {
+      text: 'Public API: {change}',
+      note: 'Changes outside code. {change} names an exported symbol or route that changed.',
+    },
     'release.nothingOutside': {
-      text: 'Nothing found outside code: no dependency, env variable or migration changes.',
+      text: 'Nothing found outside code: no dependency, env variable, migration or public API changes.',
       note: 'Changes outside code when there are none.',
     },
     'release.beforeMerge': {
@@ -571,11 +665,11 @@ export const reviewMessageCatalog = defineCatalog({
       translate: false,
     },
     'release.reviewedAll': {
-      text: 'All {count} MR(s) were reviewed by Holtkeeper; {findings} open finding(s)',
+      text: 'All {count, plural, one {# MR was} other {# MRs were}} reviewed by Holtkeeper; {findings, plural, one {# open finding} other {# open findings}}',
       note: 'Before you merge.',
     },
     'release.reviewedSome': {
-      text: '{reviewed} of {count} MR(s) were reviewed by Holtkeeper ({missing} not); {findings} open finding(s)',
+      text: '{reviewed} of {count, plural, one {# MR} other {# MRs}} reviewed by Holtkeeper ({missing} not); {findings, plural, one {# open finding} other {# open findings}}',
       note: 'Before you merge; {missing} lists merge request references.',
     },
     'release.vulnerabilitiesNone': {
@@ -583,7 +677,7 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Before you merge.',
     },
     'release.vulnerabilitiesSome': {
-      text: '{count} critical vulnerability(ies) open in the repository',
+      text: '{count, plural, one {# critical vulnerability} other {# critical vulnerabilities}} open in the repository',
       note: 'Before you merge.',
     },
     'release.vulnerabilitiesUnknown': {
@@ -591,7 +685,7 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Before you merge.',
     },
     'release.blockedPaths': {
-      text: 'Touches paths that block auto-approve: {paths}',
+      text: 'Touches protected paths, so it cannot be approved automatically: {paths}',
       note: 'Before you merge; {paths} lists file paths.',
     },
     'release.setEnv': {
@@ -608,9 +702,13 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'Copy-ready notes for the changelog and chat.',
       note: 'First line inside the collapsed release notes.',
     },
-    'approve.title': {
-      text: 'Approved automatically by the rule “{rule}” in {file}',
-      note: 'Heading of the approval comment; {file} is APPROVALS.md, maybe with "(virtual)".',
+    'approve.lead': {
+      text: 'Approved automatically',
+      note: 'Bold start of the auto-approval note; approve.byRule follows.',
+    },
+    'approve.byRule': {
+      text: 'by the rule “{rule}” in {file}',
+      note: 'After approve.lead. {file} links the approval rules file.',
     },
     'approve.virtual': {
       text: 'virtual',
@@ -628,7 +726,7 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'approve.condition.pipeline': { text: 'Pipeline passed', note: 'A condition that held.' },
     'approve.condition.reviewed': {
-      text: 'All {count} MR(s) inside were reviewed, {findings} open finding(s)',
+      text: '{count, plural, one {The MR inside was reviewed} other {All # MRs inside were reviewed}}, {findings, plural, one {# open finding} other {# open findings}}',
       note: 'A condition that held.',
     },
     'approve.condition.findings': {
@@ -640,7 +738,7 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'A condition that held.',
     },
     'approve.condition.paths': {
-      text: 'No changes in blocked paths',
+      text: 'No changes in protected paths (CI, auth, CODEOWNERS)',
       note: 'A condition that held.',
     },
     'approve.condition.hours': {
@@ -671,6 +769,16 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'Approval revoked at {time} from the link in this comment.',
       note: 'Replaces the approval comment after someone revoked it.',
     },
+    'button.autoApproveRules': {
+      text: 'Auto-approve rules',
+      note: 'Button label; only drawn for notes posted by older versions.',
+      translate: false,
+    },
+    'button.hideBanner': {
+      text: 'Hide',
+      note: 'Button label; only drawn for notes posted by older versions.',
+      translate: false,
+    },
     'button.revokeApproval': {
       text: 'Revoke approval',
       note: 'Button under the approval comment.',
@@ -681,36 +789,26 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Button that opens the Auto-approve tab of the repository.',
       translate: false,
     },
-    'button.autoApproveRules': {
-      text: 'Auto-approve rules',
-      note: 'Button of the first review message next to "No auto-review for this MR".',
-      translate: false,
-    },
     'button.setUpAutoApprove': {
       text: 'Set up auto-approve',
       note: 'Button of the auto-approve banner on release merge requests.',
       translate: false,
     },
-    'button.hideBanner': {
-      text: 'Hide',
-      note: 'Hides the auto-approve banner for the repository.',
-      translate: false,
+    'banner.autoApproveLead': {
+      text: 'Release MRs here could be approved automatically.',
+      note: 'Bold first sentence of the auto-approve banner.',
     },
     'banner.autoApprove': {
-      text: 'Release MRs here could be approved automatically once every MR inside was reviewed, the pipeline passed and nothing touches blocked paths. A maintainer can turn on auto-approve for release MRs, and for other MRs that match simple rules, such as dependency-only updates.',
-      note: 'Banner on release merge requests of repositories without auto-approve.',
+      text: 'Every MR in this release was already reviewed, the pipeline passed and nothing touches protected paths. A maintainer can turn on auto-approve for release MRs, and for other MRs that match simple rules, such as dependency-only updates.',
+      note: 'After banner.autoApproveLead.',
     },
     'banner.autoApproveNote': {
-      text: 'Shown once per repository until a maintainer sets it up or hides it.',
+      text: 'Shown to maintainers once per repository until they set it up or hide it.',
       note: 'Small line under the banner buttons.',
     },
     'action.approvalRevoked': {
       text: '✓ Approval revoked',
       note: 'As action.reviewStarted, for Revoke approval.',
-    },
-    'action.bannerHidden': {
-      text: '✓ Hidden for this repository',
-      note: 'As action.reviewStarted, for hiding the auto-approve banner.',
     },
     'thread.resolved': {
       text: 'Resolved at `{head}`: {note}',
@@ -719,6 +817,54 @@ export const reviewMessageCatalog = defineCatalog({
     'thread.stillApplies': {
       text: 'Still applies at `{head}`: {note}',
       note: 'Reply to a review comment that is still relevant; {note} is written by the model.',
+    },
+    'assets.title': {
+      text: 'Images',
+      note: 'Heading of the summary lines about images that got no comment of their own.',
+      translate: false,
+    },
+    'assets.size': { text: 'Size', note: 'Column of the image finding table.', translate: false },
+    'assets.dimensions': {
+      text: 'Dimensions',
+      note: 'Column of the image finding table.',
+      translate: false,
+    },
+    'assets.format': {
+      text: 'Format',
+      note: 'Column of the image finding table.',
+      translate: false,
+    },
+    'assets.oversized': {
+      text: '**This image is {size} at {dimensions}.** It is above the limit of {limit}.',
+      note: 'Image finding. {size} such as "1.8 MB", {dimensions} such as "3200×1200", {limit} such as "1000 kB".',
+    },
+    'assets.dimensionsTooLarge': {
+      text: '**This image is {dimensions} at {size}.** It is larger than the limit of {limit} px on its longest side.',
+      note: 'Image finding.',
+    },
+    'assets.legacyFormat': {
+      text: '**This {format} image is {size} at {dimensions}.** A modern format such as {suggested} is usually much smaller.',
+      note: 'Image finding. {format} such as "PNG", {suggested} such as "WebP".',
+    },
+    'assets.couldBeSvg': {
+      text: '**This image is {dimensions} with few colors.** It could be an SVG.',
+      note: 'Image finding.',
+    },
+    'assets.saving': {
+      text: 'Saving it as suggested would likely bring it to about {size}.',
+      note: 'After an image finding sentence when a saving can be estimated.',
+    },
+    'assets.also': {
+      text: '{path} ({detail}) could be an SVG.',
+      note: 'Extra line of an image finding for another small image. {path} is a code span.',
+    },
+    'assets.inSummary': {
+      text: '{path}: {message}',
+      note: 'Fallback line of the summary for an image that could not get its own comment.',
+    },
+    'assets.settingsHint': {
+      text: 'Size limits, formats, or turn the check off for this repository.',
+      note: 'Next to the Image check settings button.',
     },
   },
 })

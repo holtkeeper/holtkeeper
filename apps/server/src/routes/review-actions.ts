@@ -1,6 +1,8 @@
 import {
   commentFinding,
+  dismissedFindingBody,
   englishReviewMessages,
+  findingTitle,
   isOurNote,
   markerOf,
   replaceActions,
@@ -12,6 +14,7 @@ import {
   actionPage,
   buttonBadge,
   countButtonBadge,
+  countersBadge,
   releaseBadge,
   statusBadge,
   timeBadge,
@@ -34,7 +37,8 @@ import { reviewAnalyzerOf } from '../review-mode.ts'
 import { addProposal } from '../review-proposals.ts'
 import { repoRefOf } from '../review-rules.ts'
 
-const TITLE = /— \*\*(.+?)\*\*/
+const COUNTS_FILE = /^(\d{1,4})-(\d{1,4})(?:-(\d{1,4}))?\.svg$/
+const RULE_LINE = /^Rule: (.+)$/m
 const RELEASE_FILE = /^(\d{1,4})-(\d{1,4})-(\d{1,4})\.svg$/
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
 const TAG = /^[\w.\-/@+]{1,64}$/
@@ -145,6 +149,24 @@ export function reviewActionRoutes(deps: ServerDeps) {
     )
   })
 
+  app.get('/badge/counts/:file', (c) => {
+    const match = COUNTS_FILE.exec(c.req.param('file'))
+    if (!match) return c.text('not found', 404)
+    const images = match[3] === undefined ? 0 : Number(match[3])
+    return svg(
+      countersBadge({
+        counters: [
+          { label: t('label.mustFix'), count: Number(match[1]), tone: 'red' },
+          { label: t('label.shouldFix'), count: Number(match[2]), tone: 'amber' },
+          ...(images
+            ? [{ label: t('label.imagesChecked'), count: images, tone: 'green' as const }]
+            : []),
+        ],
+      }),
+      STATIC_CACHE,
+    )
+  })
+
   app.get('/badge/time/:file', (c) => {
     const match = TIME_FILE.exec(c.req.param('file'))
     const band = match?.[2]
@@ -172,7 +194,12 @@ export function reviewActionRoutes(deps: ServerDeps) {
       : data.success
         ? data.data.comments.filter((each) => each.posted).length
         : 0
-    const agents = running ? job.progress?.agents : undefined
+    const agents = running
+      ? job.progress?.agents
+      : data.success && data.data.agents
+        ? { running: 0, total: data.data.agents }
+        : undefined
+    const images = !running && data.success ? (data.data.assetsChecked ?? 0) : 0
     return svg(
       statusBadge({
         state: stateOf(job),
@@ -180,6 +207,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
         agentsTotal: agents?.total ?? 0,
         elapsedMs: started === undefined ? 0 : Math.max(0, ended - started),
         findings,
+        ...(images && { images }),
       }),
       'no-cache, no-store, must-revalidate',
     )
@@ -324,14 +352,18 @@ export function reviewActionRoutes(deps: ServerDeps) {
       const publicUrl = config.server?.publicUrl?.replace(/\/+$/, '')
       if (publicUrl && secret && typeof note.id === 'number') {
         const messages = await serverReviewMessages(deps, repo, mergeRequest?.description ?? '')
+        const rule = RULE_LINE.exec(note.body)?.[1]?.trim()
+        const block = dismissedBlock({ publicUrl, secret, repo, messages, ...(rule && { rule }) })
         await forge.updateMergeRequestNote?.(
           repo.path,
           payload.mr,
           note.id,
-          replaceActions(note.body, dismissedBlock({ publicUrl, secret, repo, messages })),
+          commentFinding(note.body)
+            ? dismissedFindingBody(note.body, block)
+            : replaceActions(note.body, block),
         )
       }
-      const title = TITLE.exec(note.body)?.[1]?.trim()
+      const title = findingTitle(note.body)
       const found = commentFinding(note.body)
       const bot = config.jobs.botUsernames?.[repo.forge]
       const replies = thread.notes

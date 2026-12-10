@@ -774,6 +774,7 @@ async function releaseRun(
     }),
     ...(context.log && { log: context.log }),
   })
+  const linked = await ticketLinks(deps, repo, overview).catch(() => overview)
   const texts = context.agent
     ? await releaseTexts({
         agent: context.agent,
@@ -794,7 +795,7 @@ async function releaseRun(
     repo.path,
     mr.id,
     releaseOverviewNote({
-      overview,
+      overview: linked,
       ...(texts && { texts }),
       messages,
       ...(images && { images }),
@@ -823,6 +824,33 @@ async function releaseRun(
         )
       })
   return { overview, usage }
+}
+
+/** `overview` with the tracker links of its tickets, when the repository has a tracker. */
+async function ticketLinks(
+  deps: ReviewAnalyzerDeps,
+  repo: RepoRef,
+  overview: ReleaseOverview,
+): Promise<ReleaseOverview> {
+  const keys = [...new Set(overview.mergeRequests.flatMap((item) => item.tickets))]
+  if (!keys.length || !deps.issueTrackerFor) return overview
+  const tracker = await deps.issueTrackerFor(repo)
+  if (!tracker) return overview
+  const urls = new Map(
+    (await tracker.issues(keys)).flatMap((issue) => (issue.url ? [[issue.key, issue.url]] : [])),
+  )
+  return {
+    ...overview,
+    mergeRequests: overview.mergeRequests.map((item) => {
+      const ticketUrls = Object.fromEntries(
+        item.tickets.flatMap((key) => {
+          const url = urls.get(key)
+          return url ? [[key, url]] : []
+        }),
+      )
+      return Object.keys(ticketUrls).length ? { ...item, ticketUrls } : item
+    }),
+  }
 }
 
 /** `collectDeclines` with the analyzer's dependencies; `undefined` when it cannot run. */

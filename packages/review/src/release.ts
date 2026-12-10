@@ -16,7 +16,7 @@ import type { AnalysisStore } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { runTracked } from './agent.ts'
-import { buttonRow } from './buttons.ts'
+import { BUTTON_SEPARATOR, buttonMarkdown, linkLine } from './buttons.ts'
 import { isOurNote, markerOf } from './dedupe.ts'
 import { isDismissedFinding, isFixedFinding } from './format.ts'
 import type { ReviewMessages } from './messages.ts'
@@ -291,7 +291,7 @@ export interface ReleaseImages {
   tagButton(tag: string): string
 }
 
-const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 const daysSince = (at: string | undefined, now: Date) =>
   at ? Math.max(0, Math.floor((now.getTime() - Date.parse(at)) / 86_400_000)) : undefined
@@ -301,15 +301,24 @@ const mrRef = (item: ReleaseOverview['mergeRequests'][number]) => `[!${item.id}]
 const sizeOf = (item: ReleaseOverview['mergeRequests'][number]) =>
   item.additions === undefined ? '' : ` \`+${item.additions} −${item.deletions ?? 0}\``
 
+const ticketsOf = (item: ReleaseOverview['mergeRequests'][number]) =>
+  item.tickets
+    .map((key) => {
+      const url = item.ticketUrls?.[key]
+      return url && /^https?:\/\//.test(url) ? `[${key}](${url})` : key
+    })
+    .join(', ')
+
 /** Distinct tasks the merge requests of `overview` name. */
 export const taskCount = (overview: ReleaseOverview) =>
   new Set(overview.mergeRequests.flatMap((item) => item.tickets)).size
 
 /**
- * The release overview note: summary badge (or its text), branches, last tag and pipeline, why
- * the version, the Create tag button, what changes for users, one table per group, changes outside
- * code, what to check before merging and the collapsed draft notes, every fixed text from
- * `messages`. Starts with `RELEASE_MARKER`.
+ * The release overview note: summary badge (or its text) with the branches, last tag and pipeline
+ * on the same line, why the version with the Create tag button next to it, what changes for users,
+ * a heading and a list per group (task links when the tracker gave them, the merge request and its
+ * size), changes outside code, what to check before merging and the collapsed draft notes, every
+ * fixed text from `messages`. Starts with `RELEASE_MARKER`.
  */
 export function releaseOverviewNote(input: {
   overview: ReleaseOverview
@@ -346,31 +355,32 @@ export function releaseOverviewNote(input: {
     internal: overview.counts.internal,
   })
   const tagLabel = t('release.createTag', { tag: overview.tag })
-  const tagButton = overview.tagUrl
-    ? buttonRow(
-        [
-          {
-            label: tagLabel,
-            href: overview.tagUrl,
-            ...(images && { image: images.tagButton(overview.tag) }),
-          },
-        ],
-        `<sub>${t('release.createTagHint')} · [${tagLabel}](${overview.tagUrl})</sub>`,
-      )
-    : ''
+  const tag = overview.tagUrl
+    ? {
+        label: tagLabel,
+        href: overview.tagUrl,
+        ...(images && { image: images.tagButton(overview.tag) }),
+      }
+    : undefined
+  const bumpRow = tag
+    ? [
+        [why, buttonMarkdown(tag), `<sub>${t('release.createTagHint')}</sub>`].join(
+          BUTTON_SEPARATOR,
+        ),
+        linkLine([tag]),
+      ].join('<br>\n')
+    : why
   const groups = (['features', 'fixes', 'internal'] as const).flatMap((group) => {
     const items = overview.mergeRequests.filter((item) => item.group === group)
     if (!items.length) return []
     return [
       `**${t(`release.group.${group}`)} · ${items.length}**`,
-      [
-        `| ${t('release.column.task')} | ${t('release.column.change')} | ${t('release.column.mr')} |`,
-        '| --- | --- | --- |',
-        ...items.map(
+      items
+        .map(
           (item) =>
-            `| ${item.tickets.length ? cell(item.tickets.join(', ')) : `_${t('release.noTask')}_`} | ${item.breaking ? `**${t('release.breaking')}** ` : ''}${cell(item.title)} | ${mrRef(item)}${sizeOf(item)} |`,
-        ),
-      ].join('\n'),
+            `- ${item.tickets.length ? ticketsOf(item) : `_${t('release.noTask')}_`} ${item.breaking ? `**${t('release.breaking')}** ` : ''}${oneLine(item.title)} · ${mrRef(item)}${sizeOf(item)}`,
+        )
+        .join('\n'),
     ]
   })
   const outside = [
@@ -435,12 +445,12 @@ export function releaseOverviewNote(input: {
   const notes = input.texts?.notes ?? fallbackNotes(overview, messages)
   return [
     RELEASE_MARKER,
-    images
-      ? `![${summary}](${images.badge({ version: overview.version, mergeRequests: total, tasks, reviewed })})`
-      : `**${summary}**`,
-    meta,
-    why,
-    tagButton,
+    `${
+      images
+        ? `![${summary}](${images.badge({ version: overview.version, mergeRequests: total, tasks, reviewed })})`
+        : `**${summary}**`
+    } &nbsp; ${meta}`,
+    bumpRow,
     input.texts ? `#### ${t('release.forUsers')}\n\n${input.texts.users}` : '',
     `#### ${t('release.tasks')}`,
     groups.length

@@ -43,6 +43,11 @@ export interface ReadingStep {
   why: ReadingHint
   additions: number
   deletions: number
+  kind: AreaKind
+  /** This file's share of `minutes`, spread penalty and calibration included, unrounded. */
+  minutes: number
+  isNew: boolean
+  isDeleted: boolean
 }
 
 /** Result of {@link estimateReview}. */
@@ -253,6 +258,10 @@ export function estimateReview(input: EstimateInput): ReviewEstimate {
         : 'skim',
     additions: r.file.additions,
     deletions: r.file.deletions,
+    kind: r.kind,
+    minutes: Math.round((r.minutes + spreadPerFile) * scale * 100) / 100,
+    isNew: r.file.isNew,
+    isDeleted: r.file.isDeleted,
   }))
 
   return {

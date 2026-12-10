@@ -42,6 +42,8 @@ export const ruleRefSchema = z.object({
   section: z.string().optional(),
   line: z.number().int().positive().optional(),
   href: z.url({ protocol: /^https?$/ }).optional(),
+  /** Headings from the top topic of the file down to `section`; absent in older records. */
+  headings: z.array(z.string()).optional(),
 })
 
 export type RuleRef = z.infer<typeof ruleRefSchema>
@@ -56,6 +58,12 @@ const ruleSourceSchema = z.object({
   cut: z.boolean().optional(),
   status: z.enum(['ok', 'missing', 'unreadable']).optional(),
   targetBranch: z.boolean().optional(),
+  /** Where a person reads or edits it: the forge file or the panel rules page. */
+  href: z.url({ protocol: /^https?$/ }).optional(),
+  /** Rules it holds (`rulesSummaryOf`); absent for context files and older records. */
+  rules: z.number().int().nonnegative().optional(),
+  /** Its first topics, lowercased. */
+  topics: z.array(z.string()).optional(),
 })
 
 /** A rules source as records keep it; records before REVIEW.md sources stored plain labels. */
@@ -78,6 +86,15 @@ export const assetResultSchema = z.object({
   /** The agent kept it (or no agent judged it and it is an error or warning). */
   kept: z.boolean(),
   note: z.string().optional(),
+  /** What was measured; absent in older records. */
+  bytes: z.number().int().nonnegative().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  format: z.string().optional(),
+  /** The limit the image is over: bytes for `oversized`, pixels for `dimensions`. */
+  limit: z.number().int().positive().optional(),
+  suggestedFormat: z.string().optional(),
+  estimatedSaving: z.number().int().nonnegative().optional(),
 })
 
 export type AssetResult = z.infer<typeof assetResultSchema>
@@ -196,6 +213,8 @@ export const humanBriefSchema = z.object({
   outsideCode: z.array(z.string()).optional(),
   /** A concrete question a public MCP tool answered in this review. */
   mcpExample: z.string().optional(),
+  /** Logical areas of the change, named for this merge request, with their files. */
+  areas: z.array(z.object({ name: z.string(), files: z.array(z.string()) })).optional(),
 })
 
 export type HumanBrief = z.infer<typeof humanBriefSchema>
@@ -228,6 +247,11 @@ export const humanEstimateSchema = z.object({
       why: z.enum(['look-closely', 'new-code', 'skim']),
       additions: z.number().int().nonnegative(),
       deletions: z.number().int().nonnegative(),
+      /** Absent in older records. */
+      kind: z.enum(areaKinds).optional(),
+      minutes: z.number().nonnegative().optional(),
+      isNew: z.boolean().optional(),
+      isDeleted: z.boolean().optional(),
     }),
   ),
   /** The repository's past review speed scaled the estimate. */
@@ -314,6 +338,10 @@ export const reviewDataSchema = z.object({
   reviewMd: z.enum(['repo', 'virtual', 'none']).optional(),
   /** Image check results of the changed images. */
   assets: z.array(assetResultSchema).optional(),
+  /** How many changed images were checked; absent in older records. */
+  assetsChecked: z.number().int().nonnegative().optional(),
+  /** Agent passes the review ran (parts, cross-check, verification); absent in older records. */
+  agents: z.number().int().nonnegative().optional(),
   /** `reviewPromptVersion()` of the run that asked the agent; absent without an agent review. */
   promptVersion: z.string().optional(),
   /** Wall time of the run, posting included. */

@@ -1,18 +1,37 @@
 import type { JobProgress, JobProgressStep } from '@holtkeeper/store'
 
-import { type ReviewStage, minutesLeft } from './progress.ts'
+import { englishReviewMessages } from './messages.ts'
+import { type ReviewStage, minutesLeft } from './stages.ts'
 
 const order = ['prepare', 'review', 'cross', 'verify', 'post'] as const
 
 const labels: Record<(typeof order)[number], string> = {
-  prepare: 'Prepare',
-  review: 'Review',
-  cross: 'Cross-check parts',
-  verify: 'Verify findings',
-  post: 'Post comments',
+  prepare: englishReviewMessages.t('step.prepare'),
+  review: englishReviewMessages.t('step.review'),
+  cross: englishReviewMessages.t('step.cross'),
+  verify: englishReviewMessages.t('step.verify'),
+  post: englishReviewMessages.t('step.post'),
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+
+/**
+ * Steps as one text row, the way review notes show them: `✓ Prepare · **● Review** · Cross-check ·
+ * Verify · Post`, done steps checked, the running one bold with its detail in parentheses.
+ */
+export function stepRow(
+  steps: readonly Pick<JobProgressStep, 'label' | 'status' | 'detail'>[],
+): string {
+  return steps
+    .map((step) =>
+      step.status === 'done'
+        ? `✓ ${step.label}`
+        : step.status === 'running'
+          ? `**● ${step.label}**${step.detail ? ` (${step.detail})` : ''}`
+          : step.label,
+    )
+    .join(' · ')
+}
 
 /**
  * The steps a review job shows in live views at `stage`, with stable ids `prepare` (checkout,
@@ -72,6 +91,7 @@ export function liveProgress(options: {
   const now = options.now ?? Date.now
   let split = false
   let findings: number | undefined
+  let total = 0
   let since: { stage: string; at: number } | undefined
   return (stage) => {
     const name = stage === 'prepare' ? 'prepare' : stage.stage
@@ -81,7 +101,9 @@ export function liveProgress(options: {
       stage === 'prepare'
         ? undefined
         : minutesLeft(stage, (now() - since.at) / 60_000, options.verify)
-    const agents = liveAgents(stage)
+    const working = liveAgents(stage)
+    if (working) total = Math.max(total, working.total)
+    const agents = working ?? (total ? { running: 0, total } : undefined)
     if (stage !== 'prepare' && stage.stage === 'verify') findings = stage.findings
     options.report({
       steps: liveSteps(stage, { verify: options.verify, split }),

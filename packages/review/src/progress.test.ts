@@ -115,7 +115,7 @@ describe('startProgress', () => {
       messages: englishReviewMessages,
     })
     await failed.fail()
-    expect([...notes.values()][1]).toContain('`/holtkeeper review`')
+    expect([...notes.values()][1]).toContain('Mention Holtkeeper in a comment to try again.')
   })
 
   test('shows the stage, edits only when the text changes and stops editing once done', async () => {
@@ -130,7 +130,7 @@ describe('startProgress', () => {
     progress.update({ stage: 'review', parts: 3, done: 0, deep: true })
     progress.update({ stage: 'review', parts: 3, done: 1, deep: true })
     await Bun.sleep(0)
-    expect([...notes.values()][0]).toContain('3 parts: 1 done')
+    expect([...notes.values()][0]).toContain('**● Review** (1 of 3 parts)')
     // An edit still queued when the review ends is dropped.
     progress.update({ stage: 'cross', parts: 3, deep: true })
     await progress.finish()
@@ -188,9 +188,7 @@ describe('review analyzer texts', () => {
     // The note says it is posting, then goes away.
     expect(events).toEqual(['post', 'review', 'update', 'delete'])
     expect(notes.size).toBe(0)
-    expect(submissions[0]?.summary).toContain(
-      'Holtkeeper turns such answers into suggested REVIEW.md changes',
-    )
+    expect(submissions[0]?.summary).toStartWith('### Review of `')
   })
 
   test('progressNote never posts no progress note', async () => {
@@ -250,7 +248,8 @@ describe('review analyzer texts', () => {
       { translate: [{ items: translation }] },
     )
     expect(tasks.map((task) => task.taskKind)).toEqual(['translate'])
-    expect(submissions[0]?.summary).toContain('RU _A comment is wrong or misses the point?')
+    expect(submissions[0]?.summary).toContain('RU Holtkeeper reviewed with general practices only.')
+    expect(submissions[0]?.summary).toContain('**Must fix** 0 · **Should fix** 0')
     expect(notes.size).toBe(0)
     expect(result.data.usage?.turns).toBe(2)
     expect(await store.locales('review')).toEqual(['ru'])
@@ -270,15 +269,13 @@ describe('progressText', () => {
       1,
       englishReviewMessages,
     )
-    expect(text).toContain('~6 min left.')
-    expect(text).toContain('- ⏳ Reviewing the changes in 3 parts: 1 done')
-    expect(text).toContain('- ▫️ Final pass over the whole merge request')
-    expect(text).toContain('- ▫️ Double-checking the findings')
-    expect(text).toContain('- ▫️ Posting comments and the summary')
+    expect(text.split('\n\n')).toEqual([
+      '**Holtkeeper is reviewing this merge request.** Its comments and the summary appear here when it finishes.',
+      '✓ Prepare · **● Review** (1 of 3 parts) · Cross-check · Verify · Post · ~6 min left',
+    ])
     const verifying = progressText({ stage: 'verify', findings: 4 }, 0, englishReviewMessages)
-    expect(verifying).toContain('- ✅ Reviewing the changes\n')
-    expect(verifying).toContain('- ⏳ Double-checking 4 finding(s)')
-    expect(verifying).not.toContain('Final pass')
+    expect(verifying).toContain('✓ Review · **● Verify**')
+    expect(verifying).not.toContain('Cross-check')
   })
 
   test('a single pass has no cross-part step, and without verification no verify step', () => {
@@ -288,8 +285,8 @@ describe('progressText', () => {
       englishReviewMessages,
       false,
     )
-    expect(text).not.toContain('Final pass')
-    expect(text).not.toContain('Double-checking')
+    expect(text).not.toContain('Cross-check')
+    expect(text).not.toContain('Verify')
   })
 })
 

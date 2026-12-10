@@ -1,22 +1,15 @@
 import type { GitForge } from '@holtkeeper/forge'
 
 import { MARKER_PREFIX } from './dedupe.ts'
+import { liveSteps, stepRow } from './live.ts'
 import type { ReviewMessages } from './messages.ts'
 import { formatDuration } from './size.ts'
+import { type ReviewStage, minutesLeft } from './stages.ts'
+
+export { type ReviewStage, STAGE_MINUTES, minutesLeft } from './stages.ts'
 
 /** The hidden marker of the note that says a review is running. */
 export const PROGRESS_MARKER = `<!-- ${MARKER_PREFIX} progress -->`
-
-/**
- * Where a running review is, as the progress note shows it: the agent passes (`parts` is 1 for a
- * diff reviewed in one pass, `deep` when that pass runs on the deep tier), the cross-part pass of
- * a split review, the verification of `findings` findings, and posting.
- */
-export type ReviewStage =
-  | { stage: 'review'; parts: number; done: number; deep: boolean }
-  | { stage: 'cross'; parts: number; deep: boolean }
-  | { stage: 'verify'; findings: number }
-  | { stage: 'post' }
 
 /** The note that says a review is running, once posted. */
 export interface ReviewProgress {
@@ -34,54 +27,10 @@ export interface ReviewProgress {
 const quiet: ReviewProgress = { update: () => {}, finish: async () => {}, fail: async () => {} }
 
 /**
- * Rough minutes each step takes, for the time left in the progress note: a pass over a part on the
- * main tier, a single pass, the cross-part pass and the verification (main and deep), and posting.
- * Measured on a split review of about 2 000 changed lines in four parts.
+ * The progress note's text for `stage`, `elapsed` minutes after it started: the bold line, then
+ * the step row (`stepRow` of `liveSteps`: Prepare, Review, Cross-check for split reviews, Verify
+ * when findings are verified, Post) with the time left.
  */
-export const STAGE_MINUTES = {
-  part: 2,
-  single: { main: 3, deep: 6 },
-  cross: { main: 2, deep: 3 },
-  verify: 1,
-  post: 1,
-} as const
-
-/** Parts of a split review that run at once, as `SPLIT_CONCURRENCY` in the agent. */
-const WAVE = 6
-
-const tierOf = (deep: boolean) => (deep ? 'deep' : 'main')
-
-/** Minutes the review stage takes in full: one wave of parts per `WAVE` parts. */
-const reviewMinutes = (stage: { parts: number; deep: boolean }) =>
-  stage.parts > 1
-    ? Math.ceil(stage.parts / WAVE) * STAGE_MINUTES.part
-    : STAGE_MINUTES.single[tierOf(stage.deep)]
-
-/**
- * The estimated minutes left at `stage`, `elapsed` minutes after it started: what is left of it
- * (at least 1) plus the steps after it. `verify` is false when findings are not verified.
- */
-export function minutesLeft(stage: ReviewStage, elapsed: number, verify: boolean): number {
-  const after = {
-    verify: verify ? STAGE_MINUTES.verify : 0,
-    post: STAGE_MINUTES.post,
-  }
-  const rest = (total: number) => Math.max(1, Math.ceil(total - elapsed))
-  switch (stage.stage) {
-    case 'review': {
-      const cross = stage.parts > 1 ? STAGE_MINUTES.cross[tierOf(stage.deep)] : 0
-      return rest(reviewMinutes(stage)) + cross + after.verify + after.post
-    }
-    case 'cross':
-      return rest(STAGE_MINUTES.cross[tierOf(stage.deep)]) + after.verify + after.post
-    case 'verify':
-      return rest(STAGE_MINUTES.verify) + after.post
-    default:
-      return rest(STAGE_MINUTES.post)
-  }
-}
-
-/** The progress note's text for `stage`, `elapsed` minutes after it started. */
 export function progressText(
   stage: ReviewStage,
   elapsed: number,
@@ -89,37 +38,12 @@ export function progressText(
   verify = true,
 ): string {
   const { t } = messages
-  const order = ['review', 'cross', 'verify', 'post'] as const
-  const at = order.indexOf(stage.stage)
-  const parts = 'parts' in stage ? stage.parts : undefined
-  const mark = (step: (typeof order)[number]) => {
-    const index = order.indexOf(step)
-    return index < at ? '✅' : index === at ? '⏳' : '▫️'
-  }
-  const steps = [
-    `- ${mark('review')} ${
-      stage.stage === 'review' && stage.parts > 1
-        ? t('progress.step.parts', { count: stage.parts, done: stage.done })
-        : t('progress.step.review')
-    }`,
-    // A single pass has no cross-part step; before the stage is known, assume none.
-    parts !== undefined && parts > 1 ? `- ${mark('cross')} ${t('progress.step.cross')}` : '',
-    verify
-      ? `- ${mark('verify')} ${
-          stage.stage === 'verify'
-            ? t('progress.step.verifying', { count: stage.findings })
-            : t('progress.step.verify')
-        }`
-      : '',
-    `- ${mark('post')} ${t('progress.step.post')}`,
-  ]
-  return [
-    `${t('progress.title')} ${t('progress.left', {
-      time: formatDuration(minutesLeft(stage, elapsed, verify), messages),
-    })}`,
-    steps.filter(Boolean).join('\n'),
-    t('progress.wait'),
-  ].join('\n\n')
+  const split = 'parts' in stage && stage.parts > 1
+  const row = stepRow(liveSteps(stage, { verify, split }))
+  const left = t('progress.left', {
+    time: formatDuration(minutesLeft(stage, elapsed, verify), messages),
+  })
+  return [t('progress.running'), `${row} · ${left}`].join('\n\n')
 }
 
 /** How often the note's time left is refreshed while a stage runs. */
@@ -229,7 +153,11 @@ export async function startProgress(options: {
     async fail() {
       await end()
       try {
-        await update(messages.t('progress.failed'))
+        await update(
+          messages.t('progress.failed', {
+            bot: options.owner ? `@${options.owner}` : 'Holtkeeper',
+          }),
+        )
       } catch (error) {
         log?.(`updating the progress note failed: ${errorText(error)}`)
       }

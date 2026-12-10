@@ -193,6 +193,7 @@ async function approve(
   await deps.store.approvals.record(approved)
   await audited(deps, approved, 'approvals.approve')
   const bot = deps.config.jobs.botUsernames?.[repo.forge]
+  const fileUrl = approvalsFileUrl(deps, forge, repo, note.virtual)
   await upsertMarkedNote(
     forge,
     repo.path,
@@ -200,6 +201,7 @@ async function approve(
     approvalNote({
       rule: decision.rule ?? '',
       virtual: note.virtual,
+      ...(fileUrl && { fileUrl }),
       conditions: note.conditions,
       buttons: await approvalButtons(deps, repo, mr.id, messages, true),
       messages,
@@ -211,6 +213,18 @@ async function approve(
       `approval note not posted: ${error instanceof Error ? error.message : String(error)}`,
     ),
   )
+}
+
+/** Where the APPROVALS.md of `repo` is read: the rules page for the virtual one, else the forge file. */
+function approvalsFileUrl(
+  deps: Deps,
+  forge: GitForge,
+  repo: RepoRef,
+  virtual: boolean,
+): string | undefined {
+  const publicUrl = publicUrlOfConfig(deps)
+  if (virtual) return publicUrl ? rulesPageUrl(publicUrl, repo, 'approvals') : undefined
+  return forge.fileWebUrl?.(repo.path, 'APPROVALS.md', 'HEAD')
 }
 
 /** Posts the "Set up auto-approve" banner on a release merge request when it is due. */
@@ -225,10 +239,7 @@ async function postBanner(deps: Deps, forge: GitForge, input: AutoApproveInput):
     repo.path,
     mr.id,
     approvalBanner({
-      buttons: [
-        staticButton(publicUrl, 'set-up-auto-approve', setUp),
-        staticButton(publicUrl, 'hide-banner', setUp),
-      ],
+      buttons: [staticButton(publicUrl, 'set-up-auto-approve', setUp)],
       messages,
     }),
     APPROVAL_BANNER_MARKER,
@@ -279,13 +290,18 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
 
     if (input.kind === 'release') {
       const { overview } = input
-      if (!isConfigured(approvals) && !silent)
+      const blockedPaths = blockedHits(overview.paths, config.blocked)
+      const bannerFacts =
+        overview.mergeRequests.length > 0 &&
+        overview.mergeRequests.every((item) => item.reviewed) &&
+        overview.pipeline === 'success' &&
+        blockedPaths.length === 0
+      if (!isConfigured(approvals) && !silent && bannerFacts)
         await postBanner(deps, forge, input).catch((error: unknown) =>
           input.log?.(
             `banner not posted: ${error instanceof Error ? error.message : String(error)}`,
           ),
         )
-      const blockedPaths = blockedHits(overview.paths, config.blocked)
       const openFindings = overview.mergeRequests.reduce((sum, item) => sum + item.openFindings, 0)
       const guardFacts = { botAuthored, silent, openFindings, blockedPaths, paths: overview.paths }
       const guard = hardGuard(guardFacts)

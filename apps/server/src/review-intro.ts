@@ -10,11 +10,14 @@ import { webPaths, webUrl } from '@holtkeeper/web-paths'
 import { mcpTokens } from './api-surface/tokens.ts'
 import type { ServerDeps } from './context.ts'
 import {
-  noAutoReviewButtons,
+  countersBadgeUrl,
+  introButtonsFor,
+  liveProgressUrl,
   publicUrlOfConfig,
   reviewBadgeUrl,
   rulesPageUrl,
   signingSecretOf,
+  staticButton,
   timeBadgeUrl,
 } from './review-actions.ts'
 import { linkedUserOf, reviewModeFor } from './review-mode.ts'
@@ -59,12 +62,18 @@ export async function mcpPromoUrl(
   return webUrl(publicUrl, webPaths.account('agents'))
 }
 
+/** Panel page the "How to write one" button opens until the docs site is deployed. */
+const howToWriteUrl = (publicUrl: string, repo: RepoRef) =>
+  rulesPageUrl(publicUrl, repo, 'review-md')
+
 /**
- * The review analyzer's `introFor`: links to the repository's review setting and the author's
- * preference, the signed "No auto-review for this MR" button while automatic review is on, the MCP
- * suggestion with the public MCP tool names whose calls it lists, the live status image, the time badge of the human
- * review summary (badges are always English), and the requested-review line when automatic review is
- * off. Without a panel address only the requested-review line.
+ * The review analyzer's `introFor`: the first message's buttons in the approved order (Edit
+ * REVIEW.md, Repository settings, My review preferences, Live progress, and the signed No
+ * auto-review for this MR while automatic review is on), the "no review rules" callout buttons,
+ * the MCP suggestion with the public MCP tool names whose calls it lists and its setup button, the
+ * linked live status image, the time badge and counter cards (badges are always English), the image
+ * check settings button, and the requested-review line when automatic review is off. Static
+ * buttons need only the panel address; without one only the requested-review line.
  */
 export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps['introFor']> {
   return async ({ repo, mergeRequest, request }) => {
@@ -78,26 +87,45 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
     if (!publicUrl) return Object.keys(requested).length ? requested : undefined
     const secret = await signingSecretOf(deps)
     const promo = await mcpPromoUrl(deps, repo, mergeRequest).catch(() => undefined)
+    const forge = deps.config.forges[repo.forge]?.create()
+    const reviewMdPage = rulesPageUrl(publicUrl, repo, 'review-md')
     const intro: ReviewIntro = {
-      settings: {
-        personal: webUrl(publicUrl, webPaths.account('reviews')),
-        repository: rulesPageUrl(publicUrl, repo, 'review'),
-      },
-      ...(mode.mode === 'automatic' &&
-        secret && {
-          buttons: noAutoReviewButtons({
-            publicUrl,
-            secret,
-            repo,
-            mergeRequest: mergeRequest.id,
-            now: deps.now(),
-          }),
+      preferencesUrl: webUrl(publicUrl, webPaths.account('reviews')),
+      editReview: {
+        ...staticButton(publicUrl, 'edit-review', reviewMdPage),
+        ...(forge?.fileEditUrl && {
+          editFileUrl: (path: string) =>
+            forge.fileEditUrl?.(repo.path, path, mergeRequest.targetBranch),
         }),
-      ...(promo && { mcpPromo: { url: promo, tools: mcpToolNames() } }),
+      },
+      buttons: introButtonsFor({
+        publicUrl,
+        repo,
+        mergeRequest: mergeRequest.id,
+        ...(mode.mode === 'automatic' && secret && { noAutoReview: { secret, now: deps.now() } }),
+      }),
+      noRules: [
+        staticButton(publicUrl, 'write-review', reviewMdPage),
+        staticButton(publicUrl, 'how-to-review', howToWriteUrl(publicUrl, repo)),
+      ],
+      ...(promo && {
+        mcpPromo: {
+          url: promo,
+          tools: mcpToolNames(),
+          button: staticButton(publicUrl, 'setup-mcp', promo),
+        },
+      }),
       ...(secret && {
         liveStatus: reviewBadgeUrl(publicUrl, secret, repo, mergeRequest.id),
+        liveProgress: liveProgressUrl(publicUrl, repo, mergeRequest.id),
       }),
       timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate),
+      countersBadge: (counts) => countersBadgeUrl(publicUrl, counts),
+      imageSettings: staticButton(
+        publicUrl,
+        'image-settings',
+        rulesPageUrl(publicUrl, repo, 'assets'),
+      ),
       ...requested,
     }
     return intro

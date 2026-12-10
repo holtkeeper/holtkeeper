@@ -57,7 +57,8 @@ radius, 11 px padding on both sides, a 14 px icon and a 7 px gap before the 12.5
 | `countButtonBadge({ label, count, countLabel?, icon? })`                           | Button with an amber count pill ("View suggestions" + "7 waiting") 8 px after the label and 8 px before the edge. Pill padding `PILL_PADDING` on both sides; `countButtonLayout` gives its geometry. |
 | `statusBadge({ state, agentsRunning, agentsTotal, elapsedMs, findings, images? })` | Review status line: state dot (with a halo while running), agents, elapsed time, findings, chevron. Empty segments are left out.                                                                     |
 | `timeBadge({ minutes, band })`                                                     | "~25 min to review" with a four-step meter filled up to the band and the band name.                                                                                                                  |
-| `releaseBadge({ label, version, counts, status, ok })`                             | 34 px release overview summary: "Suggested", the version in mono, the counts and the review status (green when `ok`, amber otherwise).                                                               |
+| `releaseBadge({ label, version, counts, status, ok })`                             | 34 px release overview summary: a tag icon, "Suggested" and the version in mono, the counts muted and the review status in a pill (green when `ok`, amber otherwise).                                |
+| `countersBadge({ counters })`                                                      | The summary's counter cards (`{ label, count, tone: 'red' \| 'amber' \| 'green' }`, e.g. Must fix, Should fix, Images checked), 52 px tall; the aria label lists them.                               |
 
 `formatElapsed` and `formatMinutes` give the texts the badges use; `escapeXml`, `textWidth` and the
 font stacks are exported for callers that draw their own SVG.
@@ -91,7 +92,7 @@ The model:
 (at least 1), so they need not add up to `minutes`. `order` lists readable files: code, then
 styles, docs, config and tests, each by weighted size. Up to three of the largest edits to existing
 code (a quarter of them, at least one, of 10+ weighted lines) are `look-closely`, other new code
-files `new-code`, the rest `skim`.
+files `new-code`, the rest `skim`. Each `ReadingStep` also carries its `kind`, its share of the review time in `minutes` (two decimals, scaled like the total) and `isNew` / `isDeleted`.
 
 ## Bot texts and translations
 

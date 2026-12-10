@@ -1,6 +1,12 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 
-import { lineOfSection, sectionsOf } from './sections.ts'
+import {
+  headingPathOf,
+  lineOfSection,
+  rulesBlockOf,
+  rulesSummaryOf,
+  sectionsOf,
+} from './sections.ts'
 
 const text = [
   '# Widget rules',
@@ -36,4 +42,50 @@ test('Paths › glob finds the bullet line', () => {
   expect(lineOfSection(text, 'Paths › migrations/**')).toBe(10)
   expect(lineOfSection(text, 'Paths > `src/api/**`')).toBe(9)
   expect(lineOfSection(text, 'Paths › other/**')).toBe(8)
+})
+
+describe('rulesSummaryOf', () => {
+  test('counts bullets outside Paths and Ignore and lists the topics under the title', () => {
+    const doc = [
+      '# Widget rules',
+      '## Naming',
+      '- Widgets end in `Widget`.',
+      '- Hooks start with `use`.',
+      '## Error handling',
+      '- Never swallow errors.',
+      '## Paths',
+      '- `src/**`: strict',
+      '```',
+      '- not a rule',
+      '```',
+    ].join('\n')
+    expect(rulesSummaryOf(doc)).toEqual({ rules: 3, topics: ['naming', 'error handling'] })
+  })
+
+  test('falls back to headings without bullets', () => {
+    expect(rulesSummaryOf('## One\ntext\n## Two\ntext')).toEqual({
+      rules: 2,
+      topics: ['one', 'two'],
+    })
+  })
+})
+
+describe('headingPathOf', () => {
+  test('walks up to the topic below the title', () => {
+    const doc = '# Rules\n## Images\n### First paint loads one row\n- x\n## Other'
+    expect(headingPathOf(doc, 'First paint loads one row')).toEqual([
+      'Images',
+      'First paint loads one row',
+    ])
+    expect(headingPathOf(doc, 'Missing')).toBeUndefined()
+  })
+})
+
+describe('rulesBlockOf', () => {
+  test('finds the body of one source block', () => {
+    const prompt =
+      '<rules source="REVIEW.md">\n- a\n</rules>\n<rules source="AGENTS.md" applies-to="x">\nb\n</rules>'
+    expect(rulesBlockOf(prompt, 'AGENTS.md')).toBe('b')
+    expect(rulesBlockOf(prompt, 'missing')).toBeUndefined()
+  })
 })

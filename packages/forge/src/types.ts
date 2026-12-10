@@ -323,6 +323,11 @@ export interface ReviewComment {
   side?: 'new' | 'old'
   body: string
   suggestion?: { replacement: string }
+  /**
+   * A comment on the changed image `path` itself rather than on a line, for forges with
+   * `imageComments`; `width` and `height` are the image's pixel size. `line` is ignored.
+   */
+  image?: { width: number; height: number }
 }
 
 export interface DiscussionNote {
@@ -406,6 +411,8 @@ export interface RepositoryActivityQuery {
 
 export interface GitForge {
   readonly kind: string
+  /** `submitReview` can post `ReviewComment.image` comments on changed image files. */
+  readonly imageComments?: boolean
 
   listRepositories(namespace: string): AsyncIterable<Repository>
   getRepository(repo: string): Promise<Repository>
@@ -477,6 +484,8 @@ export interface GitForge {
   getPushRules?(repo: string): Promise<PushRulesResult>
   /** Link to a file of the repository at `ref` in the forge's web UI, at `line` when given. */
   fileWebUrl?(repo: string, path: string, ref: string, line?: number): string
+  /** Web URL of the forge's editor for the file `path` on branch `ref`. */
+  fileEditUrl?(repo: string, path: string, ref: string): string
 
   // Code review. Optional so forges can add them one by one.
 

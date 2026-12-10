@@ -22,7 +22,7 @@ Files under `node_modules`, `vendor`, `dist`, `build` are ignored; at most `MAX_
 - `## Paths` (or `## Path instructions`): ``- `glob`: rule`` bullets for files matching the glob (`pathInstructionsInReviewMd`). Indented lines continue a bullet.
 - `## Ignore` (or `## Skip`): globs the review leaves alone (`ignoredInReviewMd`).
 
-A nested REVIEW.md prefixes its globs with its folder. `sectionsOf` lists headings outside code fences and `lineOfSection` finds the line of one, for citation links.
+A nested REVIEW.md prefixes its globs with its folder. `sectionsOf` lists headings outside code fences and `lineOfSection` finds the line of one, for citation links. `headingPathOf(text, section)` gives the headings above a section down to it (`['Errors', 'Retries']`), which the finding's rule line shows. `rulesSummaryOf(text)` counts the rules of a REVIEW.md (bullets outside Paths and Ignore, else headings) and names up to four topics (lowercased headings), for the summary's rules list. `rulesBlockOf(prompt, label)` takes the text of one `<rules source="…">` block back out of a resolved prompt.
 
 ## Resolver
 

@@ -100,7 +100,7 @@ import { releaseServiceFor } from './releases.ts'
 import { repoCleanupDuty } from './repo-cleanup.ts'
 import { actionSecret, dismissFooter, releaseImages, rulesPageUrl } from './review-actions.ts'
 import { reviewApiChanges } from './review-api-changes.ts'
-import { noteReviewEnded, pruneReviewGates } from './review-gate.ts'
+import { noteReviewEnded, noteReviewProgress, pruneReviewGates } from './review-gate.ts'
 import { reviewHistoryOf } from './review-history.ts'
 import { reviewIntroFor } from './review-intro.ts'
 import { addProposal } from './review-proposals.ts'
@@ -523,6 +523,7 @@ export async function startServer(
       noteReviewJob(deps, job)
       await noteReviewEnded(deps, job).catch(() => undefined)
     },
+    onProgress: (job, progress) => noteReviewProgress(deps, job, progress),
     log,
   })
 

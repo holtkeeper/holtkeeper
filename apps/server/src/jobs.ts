@@ -16,7 +16,7 @@ import {
   toolchainSetting,
 } from '@holtkeeper/jobs'
 import { type SettingDefinition, repoAnalyzersSetting, resolveSetting } from '@holtkeeper/settings'
-import type { AnalysisRecord, Job, Store } from '@holtkeeper/store'
+import type { AnalysisRecord, Job, JobProgress, Store } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { egressJobEnv, goPrivateJobEnv } from './go-private.ts'
@@ -50,6 +50,8 @@ export interface JobsOptions {
   onFinished?: (job: Job, record?: AnalysisRecord) => void | Promise<void>
   /** Called once a job was canceled by the worker, before or while it ran. */
   onCanceled?: (job: Job) => void | Promise<void>
+  /** Called with each progress update of a running job. */
+  onProgress?: (job: Job, progress: JobProgress) => void | Promise<void>
   /** Links merge request authors to users, so a queued review follows its author's preference. */
   auth?: AuthProvider
   /** What to start: the worker and/or the scheduler. Default both. */
@@ -374,6 +376,7 @@ export async function startJobs(options: JobsOptions): Promise<JobEngine> {
     ...(options.worker && { worker: options.worker }),
     ...(options.onFinished && { onFinished: options.onFinished }),
     ...(options.onCanceled && { onCanceled: options.onCanceled }),
+    ...(options.onProgress && { onProgress: options.onProgress }),
   })
   const run = options.run ?? { worker: true, scheduler: true }
   if (run.worker) await engine.worker.start()

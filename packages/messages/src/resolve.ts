@@ -166,7 +166,7 @@ export async function resolveMessages<Key extends string>(options: {
         const problem =
           text === undefined
             ? 'no translation'
-            : translationProblem(catalog.messages[key].text, text, terms)
+            : translationProblem(catalog.messages[key].text, text, terms, locale)
         if (problem || text === undefined)
           log?.(`messages: ${catalog.id}/${locale} ${key}: ${problem}`)
         else made.set(key, text.trim())
@@ -212,7 +212,9 @@ export async function resolveMessages<Key extends string>(options: {
     locale,
     t: (key, params) => {
       const text = isCurrent(entries, key) ? entries[key]?.text : undefined
-      return formatMessage(text ?? catalog.messages[key].text, params)
+      return text === undefined
+        ? formatMessage(catalog.messages[key].text, params)
+        : formatMessage(text, params, locale)
     },
   }
 }

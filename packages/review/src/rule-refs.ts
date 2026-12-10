@@ -1,4 +1,4 @@
-import { lineOfSection, type RuleSourceRef } from '@holtkeeper/rules'
+import { headingPathOf, lineOfSection, type RuleSourceRef } from '@holtkeeper/rules'
 
 import type { RuleRef } from './schema.ts'
 
@@ -17,6 +17,12 @@ export interface RuleRefContext {
 const isRealFile = (source: RuleSourceRef) =>
   source.path !== undefined && !(source.kind === 'linked' && source.linkKind === 'virtual')
 
+/** Where a person reads a source: the forge file for real files, the rules page for virtual ones. */
+export function sourceHref(source: RuleSourceRef, context: RuleRefContext): string | undefined {
+  const href = isRealFile(source) ? context.fileUrl?.(source) : context.rulesPageUrl?.(source)
+  return href && /^https?:\/\//.test(href) ? href : undefined
+}
+
 /**
  * The rule a finding cites, checked against the review's sources: `undefined` when `source` names
  * none of them (the model invented it) or the source was not read. The section's line comes from
@@ -33,18 +39,29 @@ export function resolveRuleRef(
   const section = rule.section?.trim() || undefined
   const text = section ? context.textOf?.(source) : undefined
   const line = text && section ? lineOfSection(text, section) : undefined
+  const headings = text && section ? headingPathOf(text, section) : undefined
   const href = isRealFile(source) ? context.fileUrl?.(source, line) : context.rulesPageUrl?.(source)
   return {
     source: source.label,
     ...(section && { section }),
     ...(line && { line }),
+    ...(headings && headings.length > 1 && { headings }),
     ...(href && /^https?:\/\//.test(href) && { href }),
   }
 }
 
-/** The `Rule: [REVIEW.md › Section](href)` line of a finding comment; `label` is the translated "Rule". */
+/**
+ * The name of a cited rule as comments print it: the source and its heading path, e.g.
+ * `web/REVIEW.md › Images › First paint loads one row`, in code style.
+ */
+export function ruleName(rule: RuleRef): string {
+  const headings = rule.headings?.length ? rule.headings : rule.section ? [rule.section] : []
+  const name = [rule.source, ...headings].join(' › ')
+  return `\`${name.replace(/[`[\]]/g, '')}\``
+}
+
+/** The `Rule: [`REVIEW.md › Topic › Rule`](href)` line of a finding comment; `label` is "Rule". */
 export function ruleLine(rule: RuleRef, label = 'Rule'): string {
-  const name = rule.section ? `${rule.source} › ${rule.section}` : rule.source
-  const safe = name.replace(/[[\]]/g, '')
-  return rule.href ? `${label}: [${safe}](${rule.href})` : `${label}: ${safe}`
+  const name = ruleName(rule)
+  return rule.href ? `${label}: [${name}](${rule.href})` : `${label}: ${name}`
 }

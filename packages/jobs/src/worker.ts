@@ -1,7 +1,14 @@
 import { type AnalyzerArtifact, type AnyAnalyzer, recordMetrics } from '@holtkeeper/analyzer'
 import { type ArtifactStore, memoryArtifactStore } from '@holtkeeper/artifacts'
 import type { RepoRef } from '@holtkeeper/forge'
-import type { AnalysisRecord, AnalysisStore, Job, JobStore, KvStore } from '@holtkeeper/store'
+import type {
+  AnalysisRecord,
+  AnalysisStore,
+  Job,
+  JobProgress,
+  JobStore,
+  KvStore,
+} from '@holtkeeper/store'
 
 import type { ContextFor, PreparedContext } from './context.ts'
 import { type JobLog, type JobLogOptions, createJobLog } from './log.ts'
@@ -83,6 +90,11 @@ export interface WorkerOptions {
    * cancel while it ran. Errors are logged, never thrown.
    */
   onCanceled?: (job: Job) => void | Promise<void>
+  /**
+   * Called with each progress update the worker stores for a running job, after it is written.
+   * Errors are ignored.
+   */
+  onProgress?: (job: Job, progress: JobProgress) => void | Promise<void>
   /**
    * Whether a claimed job may start now, e.g. `false` while the credentials it needs are
    * saturated. A refused job stays claimed (heartbeat running, attempt not repeated) without
@@ -389,7 +401,11 @@ export function createWorker(options: WorkerOptions): Worker {
     }
     const heartbeat = setInterval(() => void beat(), heartbeatMs)
     const reporter = createProgressReporter({
-      write: (progress) => store.jobs.progress(job.id, workerId, progress),
+      write: async (progress) => {
+        const stored = await store.jobs.progress(job.id, workerId, progress)
+        if (stored) await (async () => options.onProgress?.(job, progress))().catch(() => {})
+        return stored
+      },
       now,
       intervalMs: progressMs,
     })

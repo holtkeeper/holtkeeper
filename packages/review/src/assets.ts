@@ -80,7 +80,7 @@ export function assetsSection(results: readonly ImageRecommendation[]): string {
     (result) => `- \`${result.path}\` ${result.rule} (${result.severity}): ${result.message}`,
   )
   return [
-    'Image checks (deterministic): the changed images below were checked for size, dimensions and format. GitLab cannot comment on binary files, so answer `assets` with one entry per item (`path`, `rule` as listed, `keep`): keep the ones that matter for this merge request, drop ones the code or the rules explain (a hero image meant to be large, a format a tool requires). Add a short `note` when it helps.',
+    'Image checks (deterministic): the changed images below were checked for size, dimensions and format. Each item you keep becomes a comment on the image itself, so do not comment on image files in `comments`; answer `assets` with one entry per item (`path`, `rule` as listed, `keep`): keep the ones that matter for this merge request, drop ones the code or the rules explain (a hero image meant to be large, a format a tool requires). Add a short `note` when it helps, for example how wide the code shows the image, in the review language.',
     ...rows,
   ].join('\n')
 }
@@ -106,6 +106,13 @@ export function judgeAssets(
       message: result.message,
       kept,
       ...(note && { note }),
+      bytes: result.bytes,
+      format: result.format,
+      ...(result.width && { width: result.width }),
+      ...(result.height && { height: result.height }),
+      ...(result.limit && { limit: result.limit }),
+      ...(result.suggestedFormat && { suggestedFormat: result.suggestedFormat }),
+      ...(result.estimatedSaving && { estimatedSaving: result.estimatedSaving }),
     }
   })
 }

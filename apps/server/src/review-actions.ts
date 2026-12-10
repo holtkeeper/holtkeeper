@@ -4,14 +4,18 @@ import type { RepoRef } from '@holtkeeper/forge'
 import {
   ACTIONS_END,
   ACTIONS_START,
+  BUTTON_SEPARATOR,
   DISMISSED_MARKER,
   type NoteButton,
   type ReleaseImages,
   type ReviewMessageKey,
   type ReviewMessages,
+  buttonMarkdown,
   buttonRow,
   englishReviewMessages,
   linkLine,
+  liveSteps,
+  stepRow,
 } from '@holtkeeper/review'
 import { type ButtonIcon, signAction } from '@holtkeeper/review-ui'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
@@ -100,8 +104,9 @@ export const timeBadgeUrl = (publicUrl: string, estimate: { minutes: number; ban
   webUrl(publicUrl, `/badge/time/${Math.max(0, Math.round(estimate.minutes))}-${estimate.band}.svg`)
 
 /**
- * The action block under a finding: the signed Dismiss button, the note under it and the same
- * link as plain text, between `ACTIONS_START` and `ACTIONS_END`.
+ * The action block under a finding: the signed Dismiss button with its hint on the same line,
+ * then the note on explaining why with the same link as plain text, between `ACTIONS_START` and
+ * `ACTIONS_END`.
  */
 export function dismissFooter(input: {
   publicUrl: string
@@ -124,21 +129,27 @@ export function dismissFooter(input: {
   })
   const label = messages.t('finding.dismiss')
   const href = webUrl(input.publicUrl, `/act/${token}`)
+  const button = { label, image: webUrl(input.publicUrl, '/badge/dismiss.svg'), href }
   return [
     ACTIONS_START,
-    buttonRow(
-      [{ label, image: webUrl(input.publicUrl, '/badge/dismiss.svg'), href }],
-      `<sub>${messages.t('finding.dismissNote', { bot: input.bot ? `@${input.bot}` : 'Holtkeeper' })} · [${label}](${href})</sub>`,
+    [buttonMarkdown(button), `<sub>${messages.t('finding.dismissHint')}</sub>`].join(
+      BUTTON_SEPARATOR,
     ),
+    `<sub>${messages.t('finding.dismissNote', { bot: input.bot ? `\`@${input.bot}\`` : 'Holtkeeper' })} · [${label}](${href})</sub>`,
     ACTIONS_END,
   ].join('\n\n')
 }
 
-/** What replaces the action block of a dismissed finding: the note and the live suggestions button. */
+/**
+ * What replaces a dismissed finding's buttons: the note naming the rule the suggestion is for
+ * (`rule`, markdown such as a link to the REVIEW.md section; `REVIEW.md` when unknown) and the live
+ * View suggestions button with its plain link.
+ */
 export function dismissedBlock(input: {
   publicUrl: string
   secret: string
   repo: RepoRef
+  rule?: string
   messages?: ReviewMessages
 }): string {
   const messages = input.messages ?? englishReviewMessages
@@ -150,7 +161,7 @@ export function dismissedBlock(input: {
   )
   return [
     ACTIONS_START,
-    `_${messages.t('finding.dismissed')}_`,
+    `_${messages.t('finding.dismissed', { rule: input.rule ?? '`REVIEW.md`' })}_`,
     DISMISSED_MARKER,
     buttonRow([{ label, image, href }], linkLine([{ label, href }])),
     ACTIONS_END,
@@ -162,8 +173,15 @@ export const BUTTONS = {
   'start-review': { label: 'button.startReview', icon: 'play', tone: 'accent' },
   'cancel-review': { label: 'button.cancelReview', icon: 'stop', tone: 'danger' },
   'no-auto-review': { label: 'button.noAutoReview', icon: 'stop', tone: 'default' },
+  'edit-review': { label: 'button.editReview', icon: 'edit-file', tone: 'accent' },
   'repo-settings': { label: 'button.repoSettings', icon: 'settings', tone: 'default' },
   'my-preferences': { label: 'button.myPreferences', icon: 'user', tone: 'default' },
+  'live-progress': { label: 'button.liveProgress', icon: 'pulse', tone: 'default' },
+  'change-preference': { label: 'button.changePreference', icon: 'user', tone: 'default' },
+  'write-review': { label: 'button.writeReview', icon: 'plus', tone: 'accent' },
+  'how-to-review': { label: 'button.howToWrite', icon: 'doc', tone: 'default' },
+  'image-settings': { label: 'button.imageSettings', icon: 'image-settings', tone: 'default' },
+  'setup-mcp': { label: 'button.setupMcp', icon: 'plus', tone: 'default' },
   'connect-mcp': { label: 'button.connectMcp', icon: 'plus', tone: 'default' },
   'auto-approve-rules': { label: 'button.autoApproveRules', icon: 'check', tone: 'default' },
   'revoke-approval': { label: 'button.revokeApproval', icon: 'undo', tone: 'danger' },
@@ -176,7 +194,7 @@ export const BUTTONS = {
 >
 
 /** Name of a static button. */
-type ButtonName = keyof typeof BUTTONS
+export type ButtonName = keyof typeof BUTTONS
 
 /** Public URL of the static button `name`; buttons are always English. */
 const buttonImage = (publicUrl: string, name: ButtonName) =>
@@ -218,20 +236,41 @@ export interface ReviewActionContext {
   messages?: ReviewMessages
 }
 
-/** The buttons of an off note: Start review, then the setting that turned it off. */
+/**
+ * The buttons of an off note: Start review with "or write `@bot review` in a comment" next to it,
+ * then Change my preference (when the author's preference turned it off) and Repository settings,
+ * and every button as a plain link.
+ */
 export function startReviewActions(
-  context: ReviewActionContext & { settingsUrl?: string; settingsLabel?: 'repo' | 'personal' },
+  context: ReviewActionContext & { personal?: boolean; bot?: string },
 ): string {
-  const start = actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() })
-  const settingsName: ButtonName =
-    context.settingsLabel === 'personal' ? 'my-preferences' : 'repo-settings'
-  const buttons = [
-    staticButton(context.publicUrl, 'start-review', start),
-    ...(context.settingsUrl
-      ? [staticButton(context.publicUrl, settingsName, context.settingsUrl)]
+  const { t } = context.messages ?? englishReviewMessages
+  const start = staticButton(
+    context.publicUrl,
+    'start-review',
+    actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() }),
+  )
+  const settings = [
+    ...(context.personal
+      ? [
+          staticButton(
+            context.publicUrl,
+            'change-preference',
+            webUrl(context.publicUrl, webPaths.account('reviews')),
+          ),
+        ]
       : []),
+    staticButton(
+      context.publicUrl,
+      'repo-settings',
+      rulesPageUrl(context.publicUrl, context.repo, 'review'),
+    ),
   ]
-  return buttonRow(buttons, linkLine(buttons))
+  const command = `\`${context.bot ? `@${context.bot} review` : '/holtkeeper review'}\``
+  return [
+    [buttonMarkdown(start), t('off.orWrite', { command })].join(BUTTON_SEPARATOR),
+    buttonRow(settings, linkLine([start, ...settings])),
+  ].join('\n\n')
 }
 
 /** A token naming one merge request for its live review status badge. */
@@ -268,38 +307,56 @@ export function verifyReviewBadgeToken(
 /** `HH:MM UTC` of `date`, as the edited notes say it. */
 const clockOf = (date: Date) => `${date.toISOString().slice(11, 16)} UTC`
 
+/** The live status image of the merge request's newest review, linked to its live progress. */
+function liveBadge(context: ReviewActionContext): string {
+  const { t } = context.messages ?? englishReviewMessages
+  const image = reviewBadgeUrl(
+    context.publicUrl,
+    context.secret,
+    context.repo,
+    context.mergeRequest,
+  )
+  return `[![${t('button.liveStatus')}](${image})](${liveProgressUrl(context.publicUrl, context.repo, context.mergeRequest)})`
+}
+
+/** Panel URL of the live progress of merge request `mergeRequest`'s reviews. */
+export const liveProgressUrl = (publicUrl: string, repo: RepoRef, mergeRequest: number) =>
+  webUrl(publicUrl, webPaths.reviews({ mr: `${repoKey(repo)}!${mergeRequest}` }))
+
+/** The step row of a review before it reports any progress: Prepare running, the rest to come. */
+const startingSteps = () => stepRow(liveSteps('prepare', { verify: true, split: false }))
+
 /**
- * The block that replaces an off note's buttons once a review started: who started it and when,
- * the live status image, the Cancel button and, when `mcpUrl` is set, the one-line MCP banner.
+ * The block that replaces an off note once a review started: who started it and when (bold), the
+ * linked live status image, the step row (`steps`, which the note is edited with as stages
+ * finish), the Cancel button with its hint and, when `mcpUrl` is set, the one-line MCP banner.
  */
 export function startedActions(
-  context: ReviewActionContext & { by?: string; mcpUrl?: string },
+  context: ReviewActionContext & { by?: string; mcpUrl?: string; steps?: string; at?: Date },
 ): string {
   const { t } = context.messages ?? englishReviewMessages
-  const time = clockOf(context.now)
+  const time = clockOf(context.at ?? context.now)
   const line = context.by
     ? t('started.by', { user: `@${context.by}`, time })
     : t('started.button', { time })
-  const live = reviewBadgeUrl(context.publicUrl, context.secret, context.repo, context.mergeRequest)
   const cancel = staticButton(
     context.publicUrl,
     'cancel-review',
     actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() }),
   )
   return [
-    `_${line}_`,
-    `![${t('button.liveStatus')}](${live})`,
-    buttonRow(
-      [cancel],
-      [
-        linkLine([cancel]),
-        context.mcpUrl
-          ? `<sub>${t('mcp.compact')} [${t('button.connectMcp')} ›](${context.mcpUrl})</sub>`
-          : '',
-      ]
-        .filter(Boolean)
-        .join('<br>\n'),
-    ),
+    line,
+    liveBadge(context),
+    context.steps ?? startingSteps(),
+    [buttonMarkdown(cancel), `<sub>${t('started.cancelHint')}</sub>`].join(BUTTON_SEPARATOR),
+    [
+      linkLine([cancel]),
+      context.mcpUrl
+        ? `<sub>${t('mcp.compact')} [${t('button.connectMcp')} ›](${context.mcpUrl})</sub>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('<br>\n'),
   ].join('\n\n')
 }
 
@@ -307,8 +364,9 @@ export function startedActions(
 export type ReviewEnd = 'done' | 'failed' | 'canceled'
 
 /**
- * The block that replaces a started note's buttons once its review ended: when, the live status
- * image (which now shows the result) and, unless it finished, the Start review button.
+ * The block that replaces a started note once its review ended: when (bold), the linked live
+ * status image (which now shows the result), the final step row (every step checked when it
+ * finished) and, unless it finished, the Start review button.
  */
 export function finishedActions(context: ReviewActionContext & { end: ReviewEnd }): string {
   const { t } = context.messages ?? englishReviewMessages
@@ -319,7 +377,10 @@ export function finishedActions(context: ReviewActionContext & { end: ReviewEnd 
       : context.end === 'failed'
         ? t('started.failed', { time })
         : t('started.canceled', { time })
-  const live = reviewBadgeUrl(context.publicUrl, context.secret, context.repo, context.mergeRequest)
+  const steps = liveSteps('prepare', { verify: true, split: false }).map((step) => ({
+    ...step,
+    status: 'done' as const,
+  }))
   const start =
     context.end === 'done'
       ? undefined
@@ -329,8 +390,9 @@ export function finishedActions(context: ReviewActionContext & { end: ReviewEnd 
           actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() }),
         )
   return [
-    `_${line}_`,
-    `![${t('button.liveStatus')}](${live})`,
+    line,
+    liveBadge(context),
+    context.end === 'done' ? stepRow(steps) : '',
     start ? buttonRow([start], linkLine([start])) : '',
   ]
     .filter(Boolean)
@@ -346,29 +408,58 @@ export function canceledActions(context: ReviewActionContext): string {
     actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() }),
   )
   return [
-    `_${t('canceled.link', { time: clockOf(context.now) })}_`,
+    t('canceled.link', { time: clockOf(context.now) }),
+    liveBadge(context),
     buttonRow([start], linkLine([start])),
   ].join('\n\n')
 }
 
 /**
- * The "No auto-review for this MR" button of a first review message, followed by "Auto-approve
- * rules", which opens the Auto-approve tab of `context.repo`. The caller puts the line under them.
+ * The buttons of a first review message after Edit REVIEW.md, in the approved order: Repository
+ * settings, My review preferences, Live progress and, with a signing secret while automatic review
+ * is on, the signed No auto-review for this MR.
  */
-export function noAutoReviewButtons(context: ReviewActionContext): NoteButton[] {
+export function introButtonsFor(context: {
+  publicUrl: string
+  repo: RepoRef
+  mergeRequest: number
+  noAutoReview?: { secret: string; now: Date }
+}): NoteButton[] {
+  const { publicUrl, repo, mergeRequest } = context
   return [
-    staticButton(
-      context.publicUrl,
-      'no-auto-review',
-      actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() }),
-    ),
-    staticButton(
-      context.publicUrl,
-      'auto-approve-rules',
-      rulesPageUrl(context.publicUrl, context.repo, 'approvals'),
-    ),
+    staticButton(publicUrl, 'repo-settings', rulesPageUrl(publicUrl, repo, 'review')),
+    staticButton(publicUrl, 'my-preferences', webUrl(publicUrl, webPaths.account('reviews'))),
+    staticButton(publicUrl, 'live-progress', liveProgressUrl(publicUrl, repo, mergeRequest)),
+    ...(context.noAutoReview
+      ? [
+          staticButton(
+            publicUrl,
+            'no-auto-review',
+            actionLink({
+              publicUrl,
+              secret: context.noAutoReview.secret,
+              repo,
+              mergeRequest,
+              action: 'cancel',
+              issuedAt: context.noAutoReview.now.getTime(),
+            }),
+          ),
+        ]
+      : []),
   ]
 }
+
+/** Public URL of the counter cards image of a review summary; always English. */
+export const countersBadgeUrl = (
+  publicUrl: string,
+  counts: { mustFix: number; shouldFix: number; images?: number },
+) =>
+  webUrl(
+    publicUrl,
+    `/badge/counts/${[counts.mustFix, counts.shouldFix, ...(counts.images ? [counts.images] : [])]
+      .map((n) => Math.max(0, Math.round(n)))
+      .join('-')}.svg`,
+  )
 
 /** Public URLs of the release overview's summary badge and Create tag button; always English. */
 export const releaseImages = (publicUrl: string): ReleaseImages => ({

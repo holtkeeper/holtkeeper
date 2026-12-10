@@ -459,38 +459,43 @@ export interface ReleaseBadge {
   version: string
   /** Middle part, e.g. `6 MRs · 5 tasks`. */
   counts: string
-  /** Last part, e.g. `all reviewed ✓`; green when `ok`, amber otherwise. */
+  /** Last part, e.g. `all reviewed ✓`, in a pill: green when `ok`, amber otherwise. */
   status: string
   ok: boolean
 }
 
+const TAG_ICON = '<path d="M2 8 8 2h6v6l-6 6z"/><circle cx="11" cy="5" r="1"/>'
+
 /**
- * The 34 px tall summary pill of a release overview: label, the suggested version in mono, the
- * counts and the review status, as a standalone SVG document whose width fits the texts. Light
- * and dark palettes follow `prefers-color-scheme`. The same input always gives the same string.
+ * The 34 px tall summary pill of a release overview: a tag icon, the label and the suggested
+ * version, the counts and the review status in a colored pill, as a standalone SVG document whose
+ * width fits the texts. Light and dark palettes follow `prefers-color-scheme`. The same input
+ * always gives the same string.
  */
 export function releaseBadge(input: ReleaseBadge): string {
   const height = 34
   const rules: Rule[] = [
     ...TONES.default,
     ['.mu', 'fill:#6b6b75', 'fill:#93939b'],
-    ['.ve', 'fill:#8a5300', 'fill:#f5c27a'],
+    ['.tg', 'stroke:#6b55e0', 'stroke:#b9adff'],
     ['.sp', 'fill:#d6d6dc', 'fill:#3a3a42'],
-    ['.st', input.ok ? 'fill:#0f8a5a' : 'fill:#9a5b00', input.ok ? 'fill:#3ecf8e' : 'fill:#f0b03a'],
+    ['.pb', input.ok ? 'fill:#e3f5ec' : 'fill:#fdf0d9', input.ok ? 'fill:#17302a' : 'fill:#3a2c17'],
+    ['.st', input.ok ? 'fill:#0f7a4f' : 'fill:#8a5300', input.ok ? 'fill:#7fe0b2' : 'fill:#f5c27a'],
   ]
-  let x = 14
-  let body = text(x, 22, input.label, 'mu', 12.5)
-  x += textWidth(input.label, { size: 12.5 }) + 6
-  body += text(x, 22, input.version, 've', 13, { weight: 600, mono: true })
-  x += textWidth(input.version, { size: 13, mono: true }) + 12
+  let body = `<g class="tg" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="translate(12 9)">${TAG_ICON}</g>`
+  let x = 36
+  body += text(x, 22, input.label, 'mu', 13)
+  x += textWidth(input.label, { size: 13 }) + 5
+  body += text(x, 22, input.version, 'fg', 13, { weight: 600 })
+  x += textWidth(input.version, { size: 13, weight: 600 }) + 12
   body += `<rect class="sp" x="${num(x)}" y="9" width="1" height="16"/>`
   x += 12
-  body += text(x, 22, input.counts, 'fg', 12.5)
+  body += text(x, 22, input.counts, 'mu', 12.5)
   x += textWidth(input.counts, { size: 12.5 }) + 12
-  body += `<rect class="sp" x="${num(x)}" y="9" width="1" height="16"/>`
-  x += 12
-  body += text(x, 22, input.status, 'st', 12.5, { weight: 600 })
-  const width = Math.ceil(x + textWidth(input.status, { size: 12.5, weight: 600 }) + 14)
+  const pillWidth = textWidth(input.status, { size: 11.5, weight: 600 }) + 24
+  body += `<rect class="pb" x="${num(x)}" y="7" width="${num(pillWidth)}" height="20" rx="10"/>`
+  body += text(x + pillWidth / 2, 21, input.status, 'st', 11.5, { weight: 600, anchor: 'middle' })
+  const width = Math.ceil(x + pillWidth + 7)
   return svg(
     width,
     height,
@@ -498,4 +503,62 @@ export function releaseBadge(input: ReleaseBadge): string {
     rules,
     rect(width, height, 9, 'bg') + body,
   )
+}
+
+/** Input of {@link countersBadge}: the counter cards of a review summary, in order. */
+export interface CountersBadge {
+  counters: readonly { label: string; count: number; tone: 'red' | 'amber' | 'green' }[]
+}
+
+const COUNTER_TONES: Record<CountersBadge['counters'][number]['tone'], readonly [string, string]> =
+  {
+    red: ['#c9362d', '#f2665f'],
+    amber: ['#a86400', '#f0b03a'],
+    green: ['#0f8a5a', '#3ecf8e'],
+  }
+
+const CARD_HEIGHT = 52
+const CARD_PADDING = 12
+const CARD_GAP = 8
+const CARD_MIN = 92
+
+/**
+ * Counter cards side by side ("Must fix 1", "Should fix 1", "Images checked 3"): each a rounded
+ * card with a small label over a large number colored by its tone, as one standalone SVG document
+ * whose width fits the cards. `aria-label` and `<title>` read "Must fix 1 · Should fix 1 · …".
+ * Light and dark palettes follow `prefers-color-scheme`. The same input always gives the same
+ * string.
+ */
+export function countersBadge(input: CountersBadge): string {
+  const rules: Rule[] = [
+    ['.cd', 'fill:#fafafb;stroke:#e1e1e6', 'fill:#19181e;stroke:#2c2b33'],
+    ['.cl', 'fill:#6b6b75', 'fill:#93939b'],
+    ...Object.entries(COUNTER_TONES).map(([tone, [light, dark]]): Rule => [
+      `.n-${tone}`,
+      `fill:${light}`,
+      `fill:${dark}`,
+    ]),
+  ]
+  let x = 0
+  let body = ''
+  for (const counter of input.counters) {
+    const value = String(counter.count)
+    const width = Math.max(
+      CARD_MIN,
+      Math.ceil(
+        Math.max(
+          textWidth(counter.label, { size: 11 }),
+          textWidth(value, { size: 20, weight: 600 }),
+        ) +
+          2 * CARD_PADDING,
+      ),
+    )
+    body += `<rect class="cd" x="${num(x + 0.5)}" y=".5" width="${num(width - 1)}" height="${CARD_HEIGHT - 1}" rx="8"/>`
+    body += text(x + CARD_PADDING, 21, counter.label, 'cl', 11)
+    body += text(x + CARD_PADDING, 42, value, `n-${counter.tone}`, 20, { weight: 600 })
+    x += width + CARD_GAP
+  }
+  const width = Math.max(1, x - CARD_GAP)
+  const label = input.counters.map((counter) => `${counter.label} ${counter.count}`).join(' · ')
+  return svg(width, CARD_HEIGHT, label, rules, body)
 }

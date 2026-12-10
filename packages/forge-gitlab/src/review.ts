@@ -101,6 +101,12 @@ export function renderBody(comment: ReviewComment): string {
 
 /** Why a comment cannot be posted on GitLab, before asking GitLab; `undefined` when it can. */
 export function invalidReason(comment: ReviewComment): string | undefined {
+  if (comment.image) {
+    const { width, height } = comment.image
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1)
+      return 'image comments need the image size'
+    return comment.suggestion ? 'suggestions apply to text lines only' : undefined
+  }
   if (!Number.isInteger(comment.line) || comment.line < 1) return 'line must be a positive integer'
   if (comment.startLine !== undefined) {
     if (!Number.isInteger(comment.startLine) || comment.startLine < 1)
@@ -168,4 +174,27 @@ export function textPosition(
     }
   }
   return position
+}
+
+/**
+ * A GitLab `image` position: a comment pinned to the top left corner of the new version of a
+ * changed image, which GitLab shows on the image in the Changes tab.
+ */
+export function imagePosition(
+  refs: DiffRefs,
+  file: Pick<PositionFile, 'oldPath' | 'newPath'>,
+  image: { width: number; height: number },
+): Record<string, unknown> {
+  return {
+    position_type: 'image',
+    base_sha: refs.baseSha,
+    start_sha: refs.startSha,
+    head_sha: refs.headSha,
+    old_path: file.oldPath,
+    new_path: file.newPath,
+    width: image.width,
+    height: image.height,
+    x: 0,
+    y: 0,
+  }
 }

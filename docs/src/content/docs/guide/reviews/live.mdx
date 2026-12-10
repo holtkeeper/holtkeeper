@@ -98,8 +98,8 @@ Your last choice is remembered in this browser. Without a remembered choice the 
 
 When a merge request opens or gets new commits, Holtkeeper reviews it and posts on the merge request itself:
 
-- **Inline comments** on changed lines, each with a severity (critical, major, minor or info), a category and often a one-click suggestion.
-- **A summary note** with the verdict (_Looks good_ or _Needs changes_), a short summary, how hard the change is to review, a walkthrough of the logical changes, findings per severity, what happened to earlier threads and what was not reviewed.
+- **Inline comments** on changed lines, each labeled _Must fix_ (critical and major findings), _Should fix_ (minor) or _Suggestion_ (info), with the rule it applies and often a one-click suggestion. Image findings go on the image file itself, with its size, dimensions and format.
+- **A summary note** titled `Review of <commit>: 2 findings, 1 suggestion`, with the live status badge, on the first review a summary for the person who reviews next (time to review, what the merge request does, where the time goes, the files in reading order), the review result in a sentence or two, the Must fix / Should fix counters, the rules used and the buttons to edit REVIEW.md and the settings. What was not reviewed and the cost sit in a collapsed _Details_ block.
 
 Later pushes get an **incremental** review of the new lines only. Holtkeeper re-checks its own open threads whose file changed and resolves the fixed ones with a short note; when the verdict comes back clean, it also resolves its earlier summary threads. A reply in one of its threads gets an answer: an explanation, a concession that resolves the thread, or an updated suggestion.
 
@@ -137,11 +137,13 @@ Later pushes get an **incremental** review of the new lines only. Holtkeeper re-
   <Stack>
     <Comment>
 
-**Holtkeeper review: needs changes**
+**Review of `4f2a9c1`: 4 findings**
 
-Rounds cart totals per line before summing. The rounding loses cents for fractional prices, and the new branch in `orderTotal` has no test.
+Needs changes: the rounding loses cents for fractional prices, and the new branch in `orderTotal` has no test.
 
-Review effort: 2 of 5 · Findings: 1 major, 3 minor · Threads: 1 resolved, 1 still applies
+**Must fix** 1 · **Should fix** 3
+
+Earlier threads: 1 resolved, 1 still open.
 
     </Comment>
 

@@ -70,7 +70,7 @@ describe('resolveRuleRef', () => {
 
 test('ruleLine renders a link with the section', () => {
   expect(ruleLine({ source: 'REVIEW.md', section: 'Errors', href: 'https://x.example/r' })).toBe(
-    'Rule: [REVIEW.md › Errors](https://x.example/r)',
+    'Rule: [`REVIEW.md › Errors`](https://x.example/r)',
   )
-  expect(ruleLine({ source: 'AGENTS.md' })).toBe('Rule: AGENTS.md')
+  expect(ruleLine({ source: 'AGENTS.md' })).toBe('Rule: `AGENTS.md`')
 })

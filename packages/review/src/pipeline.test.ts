@@ -209,10 +209,18 @@ describe('reviewMergeRequest', () => {
     expect(submission?.event).toBe('comment')
     expect(submission?.comments).toHaveLength(1)
     expect(submission?.comments[0]).toMatchObject({ path: 'src/price.ts', line: 2, side: 'new' })
-    expect(submission?.comments[0]?.body).toContain(findingMarker(data.comments[0]?.id ?? ''))
-    expect(submission?.summary).toContain('| Major | 1 |')
+    expect(submission?.comments[0]?.body).toContain(
+      findingMarker(data.comments[0]?.id ?? '', {
+        severity: 'major',
+        category: 'bug',
+        source: 'agent',
+      }),
+    )
+    expect(submission?.comments[0]?.body).toStartWith('**Must fix**\n\n**Rounding missing.**')
+    expect(submission?.summary).toStartWith('### Review of `')
+    expect(submission?.summary).toContain('**Must fix** 1 · **Should fix** 0')
     expect(submission?.summary).toContain('bun.lock')
-    expect(submission?.summary).toContain('<sub>The review took ~1 min and cost $0.02.</sub>')
+    expect(submission?.summary).toContain('The review took ~1 min and cost $0.02.')
   })
 
   test('showCost false leaves the time and cost out of the summary', async () => {
@@ -265,9 +273,9 @@ describe('reviewMergeRequest', () => {
       })
       expect(data.comments.find((c) => c.title === 'Invented')?.rule).toBeUndefined()
       expect(submissions[0]?.comments.map((c) => c.body).join('\n')).toContain(
-        `Rule: [REVIEW.md › Money](https://git.example/games/a/-/blob/${HEAD}/REVIEW.md#L3)`,
+        `Rule: [\`REVIEW.md › Money\`](https://git.example/games/a/-/blob/${HEAD}/REVIEW.md#L3)`,
       )
-      expect(submissions[0]?.summary).toContain('<sub>Rules: `REVIEW.md`</sub>')
+      expect(submissions[0]?.summary).toContain('**Rules used**\n\n- [`REVIEW.md`](')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -307,9 +315,7 @@ describe('reviewMergeRequest', () => {
           `https://hk.example/repos/${target.path}/rules#${section}`,
       }),
     )
-    expect(submissions[0]?.summary).toContain(
-      'No REVIEW.md: add one to the repository or edit the virtual REVIEW.md [in Holtkeeper](https://hk.example/repos/games/a/rules#review-md).',
-    )
+    expect(submissions[0]?.summary).toContain('> ⚠️ **No review rules for this repository**')
   })
 
   test('applies REVIEW.md path rules and posts the walkthrough and effort', async () => {
@@ -345,8 +351,7 @@ describe('reviewMergeRequest', () => {
         { files: ['src/price.ts'], change: 'Adds price | tax helpers.' },
       ])
       expect(data.effort).toBe(2)
-      expect(submissions[0]?.summary).toContain('Review effort: 2/5.')
-      expect(submissions[0]?.summary).toContain('| `src/price.ts` | Adds price \\| tax helpers. |')
+      expect(submissions[0]?.summary).not.toContain('| Files | Change |')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -1260,7 +1265,7 @@ describe('review size', () => {
     })
     const summary = submissions[0]?.summary ?? ''
     expect(summary).toContain('**~2 min to review** · Quick')
-    expect(summary).toContain('4 lines to read in 1 file(s) · 1 lines left out: lockfile')
+    expect(summary).toContain('4 lines to read in 1 file · 1 line left out: lockfile')
     expect(summary).not.toContain('Estimated review time')
     expect(tasks.map((task) => task.taskKind)).not.toContain('review-split')
   })

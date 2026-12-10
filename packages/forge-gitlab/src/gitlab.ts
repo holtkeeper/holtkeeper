@@ -30,7 +30,14 @@ import { z } from 'zod'
 import { dayBefore, toRepositoryActivity } from './activity.ts'
 import { gitlabHooks } from './hooks.ts'
 import { createGitLabClient, encode, GitLabApiError, type FetchLike } from './http.ts'
-import { invalidReason, parseHunks, renderBody, textPosition, type PositionFile } from './review.ts'
+import {
+  imagePosition,
+  invalidReason,
+  parseHunks,
+  renderBody,
+  textPosition,
+  type PositionFile,
+} from './review.ts'
 import { gitlabSshKeyMethods } from './ssh-keys.ts'
 
 export interface GitLabForgeOptions {
@@ -627,6 +634,7 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
     ...gitlabSshKeyMethods(client),
     ...gitlabHooks(client),
     kind: 'gitlab',
+    imageComments: true,
 
     async *listRepositories(namespace) {
       const query = { include_subgroups: true, with_shared: false, order_by: 'id', sort: 'asc' }
@@ -1045,6 +1053,11 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       return line ? `${base}#L${line}` : base
     },
 
+    fileEditUrl(repo, path, ref) {
+      const file = path.split('/').map(encodeURIComponent).join('/')
+      return `${options.url.replace(/\/+$/, '')}/${repo}/-/edit/${encodeURIComponent(ref)}/${file}`
+    },
+
     async listCiVariables(scope) {
       const base = scope.kind === 'repo' ? project(scope.path) : `groups/${encode(scope.path)}`
       try {
@@ -1205,7 +1218,9 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
           continue
         }
         try {
-          const position = textPosition(review.refs, toPositionFile(file), comment)
+          const position = comment.image
+            ? imagePosition(review.refs, toPositionFile(file), comment.image)
+            : textPosition(review.refs, toPositionFile(file), comment)
           drafts.push({
             // oxlint-disable-next-line no-await-in-loop
             id: await createDraft(repo, id, { note: renderBody(comment), position }),

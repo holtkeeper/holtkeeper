@@ -23,6 +23,14 @@ export interface ImageRecommendation {
   suggestedFormat?: string
   /** Bytes a conversion would save by rule of thumb; never measured. */
   estimatedSaving?: number
+  /** The image's size in bytes, as measured. */
+  bytes: number
+  width?: number
+  height?: number
+  /** Lowercase format, from the header or the extension. */
+  format: string
+  /** The limit the image is over: bytes for `oversized`, pixels for `dimensions`. */
+  limit?: number
 }
 
 /** The default limits the recommendations use. */
@@ -89,12 +97,20 @@ function recommendOne(image: ChangedImage, limits: Limits): ImageRecommendation[
   const format = formatOf(image)
   const out: ImageRecommendation[] = []
   const { path, bytes } = image
+  const measured = {
+    bytes,
+    format,
+    ...(image.width && { width: image.width }),
+    ...(image.height && { height: image.height }),
+  }
   const { oversized, dimensions, legacy } = limits
   if (oversized && bytes > oversized.warnBytes)
     out.push({
       path,
       rule: 'oversized',
       severity: bytes > oversized.errorBytes ? 'error' : 'warning',
+      ...measured,
+      limit: bytes > oversized.errorBytes ? oversized.errorBytes : oversized.warnBytes,
       message: `${kb(bytes)} is above ${kb(bytes > oversized.errorBytes ? oversized.errorBytes : oversized.warnBytes)}.`,
     })
   const largest = Math.max(image.width ?? 0, image.height ?? 0)
@@ -103,6 +119,8 @@ function recommendOne(image: ChangedImage, limits: Limits): ImageRecommendation[
       path,
       rule: 'dimensions',
       severity: 'warning',
+      ...measured,
+      limit: dimensions,
       message: `${image.width ?? '?'} × ${image.height ?? '?'} px is larger than ${dimensions} px; scale it down or ship sized variants.`,
     })
   const ratio = webpRatios[format]
@@ -113,6 +131,7 @@ function recommendOne(image: ChangedImage, limits: Limits): ImageRecommendation[
         path,
         rule: 'legacy-format',
         severity: 'info',
+        ...measured,
         message: `${format.toUpperCase()} as WebP would save about ${kb(saving)}.`,
         suggestedFormat: 'webp',
         estimatedSaving: saving,
@@ -123,6 +142,7 @@ function recommendOne(image: ChangedImage, limits: Limits): ImageRecommendation[
       path,
       rule: 'could-be-svg',
       severity: 'info',
+      ...measured,
       message: 'Flat artwork usually draws sharper and smaller as SVG.',
       suggestedFormat: 'svg',
     })

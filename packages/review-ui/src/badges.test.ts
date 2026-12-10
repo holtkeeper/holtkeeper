@@ -10,6 +10,7 @@ import {
   countButtonLayout,
   formatElapsed,
   formatMinutes,
+  countersBadge,
   releaseBadge,
   statusBadge,
   timeBadge,
@@ -258,7 +259,8 @@ describe('releaseBadge', () => {
       ok: true,
     })
     expect(ok).toContain('aria-label="Suggested 2.14.0 · 6 MRs · 5 tasks · all reviewed ✓"')
-    expect(ok).toContain('fill:#0f8a5a')
+    expect(ok).toContain('fill:#0f7a4f')
+    expect(ok).toContain('class="tg"')
     const partial = releaseBadge({
       label: 'Suggested',
       version: '2.14.0',
@@ -266,7 +268,23 @@ describe('releaseBadge', () => {
       status: '4 of 6 reviewed',
       ok: false,
     })
-    expect(partial).toContain('fill:#9a5b00')
+    expect(partial).toContain('fill:#8a5300')
     expect(partial).toMatchSnapshot()
+  })
+})
+
+describe('countersBadge', () => {
+  test('draws one card per counter and reads them out', () => {
+    const svg = countersBadge({
+      counters: [
+        { label: 'Must fix', count: 1, tone: 'red' },
+        { label: 'Should fix', count: 0, tone: 'amber' },
+        { label: 'Images checked', count: 3, tone: 'green' },
+      ],
+    })
+    expectAccessible(svg, 'Must fix 1 · Should fix 0 · Images checked 3')
+    expect(svg.match(/class="cd"/g)).toHaveLength(3)
+    expect(svg).toContain('class="n-red"')
+    expect(widthOf(svg)).toBeGreaterThanOrEqual(3 * 92 + 2 * 8)
   })
 })

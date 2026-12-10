@@ -6,7 +6,31 @@ import type { Candidate } from './validate.ts'
 /** Hidden marker every note Holtkeeper posts carries, so later runs recognize their own threads. */
 export const MARKER_PREFIX = 'holtkeeper:review'
 
-export const findingMarker = (id: string) => `<!-- ${MARKER_PREFIX} id=${id} -->`
+/**
+ * The hidden marker of a finding comment: its id and, when given, its severity, category and
+ * source, which the visible text no longer spells out.
+ */
+export const findingMarker = (
+  id: string,
+  meta: { severity?: ReviewSeverity; category?: ReviewCategory; source?: string } = {},
+) => {
+  const attrs = [
+    meta.severity && `severity=${meta.severity}`,
+    meta.category && `category=${meta.category}`,
+    meta.source && /^[\w.-]+$/.test(meta.source) && `source=${meta.source}`,
+  ].filter(Boolean)
+  return `<!-- ${MARKER_PREFIX} id=${id}${attrs.length ? ` ${attrs.join(' ')}` : ''} -->`
+}
+
+/** The severity and category a finding marker carries; `undefined` when it has neither. */
+export function findingMeta(
+  body: string,
+): { severity: ReviewSeverity; category: ReviewCategory } | undefined {
+  const marker = markerPattern.exec(body)?.[0] ?? ''
+  const severity = severities.find((name) => marker.includes(` severity=${name}`))
+  const category = categories.find((name) => marker.includes(` category=${name}`))
+  return severity && category ? { severity, category } : undefined
+}
 
 const markerPattern = /<!-- holtkeeper:review(?: id=([\w-]+))?[^>]*-->/
 
@@ -29,7 +53,7 @@ export interface OpenThread {
   findingId?: string
   /** Our first note as posted, so a later run can edit it. */
   note?: { id: number | string; body: string }
-  /** Category of our inline comment, read from its heading. */
+  /** Category of our inline comment, read from its marker (or the heading of older comments). */
   category?: ReviewCategory
   /** The latest note when a person left it after ours in a thread we started: a reply waiting for an answer. */
   reply?: { noteId: number | string; author: string; text: string }
@@ -42,6 +66,8 @@ export const isOurNote = (note: { author: string; body: string }, botUsername?: 
 const withoutComments = (body: string) => body.replace(/<!--[\s\S]*?-->/g, '').trim()
 
 const categoryOf = (body: string) => {
+  const meta = findingMeta(body)
+  if (meta) return meta.category
   const name = /^\*\*\w+\*\* · (\w+)/.exec(body.trimStart())?.[1]
   return categories.find((category) => category === name)
 }

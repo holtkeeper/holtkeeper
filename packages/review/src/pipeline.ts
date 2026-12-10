@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
 import type { Agent, Toolset } from '@holtkeeper/agent'
@@ -20,6 +21,8 @@ import {
   type ResolvedReviewRules,
   type RuleSourceRef,
   resolveReviewRules,
+  rulesBlockOf,
+  rulesSummaryOf,
 } from '@holtkeeper/rules'
 import type { AnalysisStore } from '@holtkeeper/store'
 
@@ -31,7 +34,14 @@ import {
   reviewPromptVersion,
   runAgentReview,
 } from './agent.ts'
-import { assetsSection, checkImages, judgeAssets, type ReviewAssetsConfig } from './assets.ts'
+import {
+  assetsSection,
+  changedImagePaths,
+  checkImages,
+  judgeAssets,
+  type ReviewAssetsConfig,
+} from './assets.ts'
+import { buttonRow, linkLine } from './buttons.ts'
 import {
   type ReviewCheckName,
   deterministicFindings,
@@ -50,9 +60,12 @@ import { dependencySection } from './dependencies.ts'
 import { DEFAULT_REVIEW_DEPTH, type ReviewDepth, resolveReviewDepth } from './depth.ts'
 import {
   type ReviewIntro,
+  assetSummaryLines,
   commentBody,
   fixedFindingBody,
+  imageFindingBody,
   introBlock,
+  introButtons,
   isSummaryNote,
   requestedFooter,
   rulesNotice,
@@ -67,8 +80,9 @@ import { impactSection } from './impact.ts'
 import { type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { withPhase } from './phase.ts'
 import type { ReviewStage } from './progress.ts'
-import { type RuleRefContext, resolveRuleRef } from './rule-refs.ts'
+import { type RuleRefContext, resolveRuleRef, sourceHref } from './rule-refs.ts'
 import {
+  type AssetResult,
   type HumanBrief,
   type ReviewData,
   type ReviewFinding,
@@ -326,6 +340,8 @@ export interface AgentOutcome {
   ruleSources?: RuleSourceRef[]
   /** Image check results with the agent's verdicts. */
   assets?: ReviewData['assets']
+  /** How many changed images were checked. */
+  assetsChecked?: number
   /** `reviewPromptVersion()` of the prompts that were sent. */
   promptVersion?: string
   /** Whether the review ran on the `deep` tier. */
@@ -654,7 +670,13 @@ const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usa
         return []
       })
     : []
+  const assetsChecked = run.assets?.enabled
+    ? changedImagePaths(loaded.diff.files, [...run.options.ignore, ...run.assets.ignore]).length
+    : 0
   const assets = assetsSection(images)
+  const readingOrder = loaded.previous
+    ? []
+    : humanEstimate(loaded.diff.files).order.map((step) => step.path)
   const pathRules = (planned.pathInstructions ?? []).flatMap((rule) => {
     const files = planned.scope.files
       .map((f) => f.path)
@@ -697,6 +719,7 @@ const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usa
       ...(dependencies ? { dependencies } : {}),
       ...(apiChanges ? { apiChanges } : {}),
       ...(assets ? { assets } : {}),
+      ...(readingOrder.length ? { readingOrder } : {}),
     },
     ...(depth.deep ? { deep: true } : {}),
     ...(run.options.impact === false
@@ -717,6 +740,7 @@ const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usa
     promptVersion: reviewPromptVersion(),
     ...(depth.deep ? { deep: true } : {}),
     ...(images.length ? { assets: judgeAssets(images, verdicts) } : {}),
+    ...(assetsChecked ? { assetsChecked } : {}),
   }
   return guide.sources.length ? { ...versioned, ruleSources: guide.sources } : versioned
 }
@@ -842,6 +866,65 @@ const recheck: ReviewSteps['recheck'] = async (run, loaded, planned, usage) => {
   return verdicts
 }
 
+const imageFindingId = (path: string) =>
+  `img-${createHash('sha1').update(path).digest('hex').slice(0, 12)}`
+
+const svgOnly = (results: readonly AssetResult[]) =>
+  results.every((result) => result.rule === 'could-be-svg')
+
+/**
+ * The kept image check results as comments on the images themselves, one per image with its
+ * dimensions known, on forges that take image comments; small images whose only result is
+ * "could be an SVG" become extra lines of the first such comment. The rest stays for the summary.
+ */
+function imageFindings(
+  run: ReviewRun,
+  data: ReviewData,
+): { comments: ReviewComment[]; inSummary: AssetResult[] } {
+  const kept = (data.assets ?? []).filter((asset) => asset.kept)
+  if (!kept.length) return { comments: [], inSummary: [] }
+  const messages = run.messages ?? englishReviewMessages
+  const byPath = new Map<string, AssetResult[]>()
+  for (const asset of kept) byPath.set(asset.path, [...(byPath.get(asset.path) ?? []), asset])
+  const placeable = (results: readonly AssetResult[]) =>
+    run.forge.imageComments === true && results[0]?.width && results[0]?.height
+  const groups = [...byPath.values()]
+  const main = groups.filter((results) => placeable(results) && !svgOnly(results))
+  const extras = main.length ? groups.filter((results) => svgOnly(results)) : []
+  const also = extras.map((results) => {
+    const [first] = results
+    const detail = first?.width && first.height ? `${first.width}×${first.height}` : ''
+    return messages.t('assets.also', {
+      path: `\`${first?.path ?? ''}\``,
+      detail: detail || (first?.format ?? '').toUpperCase(),
+    })
+  })
+  const button = run.intro?.imageSettings
+  const footer = button
+    ? [
+        buttonRow([button], `<sub>${messages.t('assets.settingsHint')}</sub>`),
+        linkLine([button]),
+      ].join('\n\n')
+    : ''
+  const comments = main.map((results, index): ReviewComment => {
+    const [first] = results
+    return {
+      path: first?.path ?? '',
+      line: 1,
+      side: 'new',
+      image: { width: first?.width ?? 1, height: first?.height ?? 1 },
+      body: imageFindingBody(results, {
+        messages,
+        ...(footer && { footer }),
+        ...(index === 0 && also.length && { also }),
+        id: imageFindingId(first?.path ?? ''),
+      }),
+    }
+  })
+  const placed = new Set([...main, ...extras].flat())
+  return { comments, inSummary: kept.filter((asset) => !placed.has(asset)) }
+}
+
 const post: ReviewSteps['post'] = async (run, loaded, data) => {
   const comments: ReviewComment[] = data.comments.map((finding) => {
     const footer = run.findingFooter?.(finding)
@@ -859,6 +942,7 @@ const post: ReviewSteps['post'] = async (run, loaded, data) => {
         : {}),
     }
   })
+  const images = loaded.previous ? { comments: [], inSummary: [] } : imageFindings(run, data)
   const approve = data.approved
   const worthPosting =
     data.mode === 'full' ||
@@ -869,15 +953,19 @@ const post: ReviewSteps['post'] = async (run, loaded, data) => {
 
   const outcome = await run.forge.submitReview(run.repo.path, loaded.mr.id, {
     refs: loaded.diff.refs,
-    comments,
+    comments: [...comments, ...images.comments],
     summary: summaryNote(
       run.options.showCost === false ? { ...data, usage: undefined, durationMs: undefined } : data,
       run.messages,
-      summaryExtras(run, loaded, data),
+      summaryExtras(run, loaded, data, images.inSummary),
     ),
     event: approve ? 'approve' : 'comment',
   })
   const failed = new Map(outcome.failed.map((f) => [f.comment, f.error]))
+  for (const comment of images.comments) {
+    const error = failed.get(comment)
+    if (error !== undefined) run.log?.(`image comment on ${comment.path} rejected: ${error}`)
+  }
   return {
     ...data,
     comments: data.comments.map((finding, index) => {
@@ -892,50 +980,87 @@ function summaryExtras(
   run: ReviewRun,
   loaded: LoadedReview,
   data: ReviewData,
-): {
-  notice?: string
-  intro?: string
-  footer?: string
-  assetsUrl?: string
-  human?: string
-  live?: string
-} {
-  const assetsUrl = data.assets?.some((asset) => asset.kept)
-    ? run.rulesPageUrl?.(run.repo, 'assets')
-    : undefined
+  inSummary: readonly AssetResult[] = [],
+): Parameters<typeof summaryNote>[2] {
+  const messages = run.messages ?? englishReviewMessages
+  const intro = run.intro
   const first = !loaded.previous && data.mode !== 'skipped'
-  const rulesPageUrl = run.rulesPageUrl?.(run.repo, 'review-md')
   const notice =
     first && data.reviewMd
       ? rulesNotice(
           {
             sources: data.ruleSources ?? [],
             reviewMd: data.reviewMd,
-            ...(rulesPageUrl && { rulesPageUrl }),
+            ...(intro?.noRules && { noRules: intro.noRules }),
           },
-          run.messages,
+          messages,
         )
       : ''
-  const intro = first
-    ? introBlock(run.intro, run.messages, data.usage?.toolCalls, data.brief?.mcpExample)
+  const row = first ? introButtons(intro, data.reviewMd) : []
+  const buttons = row.length ? buttonRow(row, linkLine(row)) : ''
+  const mcp = first
+    ? introBlock(intro, messages, data.usage?.toolCalls, data.brief?.mcpExample)
     : ''
-  const footer = data.mode === 'skipped' ? '' : requestedFooter(run.intro, run.messages)
+  const footer = data.mode === 'skipped' ? '' : requestedFooter(intro, messages)
   const human =
     !loaded.previous && data.human
-      ? humanSummaryBlock(data.human, data.brief, run.messages, run.intro?.timeBadge?.(data.human))
+      ? humanSummaryBlock(data.human, data.brief, messages, {
+          ...(intro?.timeBadge && { timeBadge: intro.timeBadge(data.human) }),
+          mergeRequestUrl: data.mergeRequest.webUrl,
+        })
       : ''
+  const badge = intro?.liveStatus
+    ? `![${messages.t('button.liveStatus')}](${intro.liveStatus})`
+    : ''
   const live =
-    !loaded.previous && run.intro?.liveStatus
-      ? `![${(run.messages ?? englishReviewMessages).t('button.liveStatus')}](${run.intro.liveStatus})`
+    !loaded.previous && badge
+      ? intro?.liveProgress
+        ? `[${badge}](${intro.liveProgress})`
+        : badge
       : ''
+  const posted = data.comments.filter((comment) => comment.posted)
+  const counters =
+    data.mode === 'skipped'
+      ? undefined
+      : intro?.countersBadge?.({
+          mustFix: posted.filter((c) => c.severity === 'critical' || c.severity === 'major').length,
+          shouldFix: posted.filter((c) => c.severity === 'minor').length,
+          ...(data.assetsChecked && { images: data.assetsChecked }),
+        })
+  const images = inSummary.length
+    ? `**${messages.t('assets.title')}**\n\n${assetSummaryLines(inSummary, messages)}`
+    : ''
   return {
     ...(live && { live }),
     ...(human && { human }),
+    ...(counters && { counters }),
+    ...(images && { images }),
     ...(notice && { notice }),
-    ...(intro && { intro }),
+    ...(buttons && { buttons }),
+    ...(mcp && { intro: mcp }),
     ...(footer && { footer }),
-    ...(assetsUrl && { assetsUrl }),
   }
+}
+
+/** The rules sources of a review as records keep them: with their link, rule count and topics. */
+function describedSources(
+  run: ReviewRun,
+  loaded: LoadedReview,
+  planned: ReviewPlan,
+  guide: ReviewGuide,
+): ReviewData['ruleSources'] {
+  const context = ruleRefContext(run, loaded, planned, guide)
+  return guide.sources.map((source) => {
+    const text = source.kind === 'context' ? undefined : rulesBlockOf(guide.text, source.label)
+    const summary = text ? rulesSummaryOf(text) : undefined
+    const href = sourceHref(source, context)
+    return {
+      ...source,
+      ...(href && { href }),
+      ...(summary?.rules && { rules: summary.rules }),
+      ...(summary?.topics.length && { topics: summary.topics }),
+    }
+  })
 }
 
 function ruleRefContext(
@@ -948,7 +1073,12 @@ function ruleRefContext(
   const head = loaded.diff.refs.headSha
   return {
     sources: guide.sources,
-    textOf: (source) => (source.kind === 'linked' ? undefined : texts.get(source.path ?? '')),
+    textOf: (source) =>
+      source.kind === 'linked'
+        ? undefined
+        : source.kind === 'virtual'
+          ? rulesBlockOf(guide.text, source.label)
+          : texts.get(source.path ?? ''),
     fileUrl: (source, line) => {
       if (!run.forge.fileWebUrl || !source.path) return undefined
       if (source.kind === 'linked') {
@@ -1119,6 +1249,21 @@ export const VERIFY_HEADROOM = 5
 
 const emptyDropped = { belowSeverity: 0, overLimit: 0, duplicates: 0, invalid: 0 }
 
+/** Counts the agent passes a review runs from its stages: parts, the cross-check and verification. */
+function agentCounter() {
+  let parts = 0
+  let cross = false
+  let verified = false
+  return {
+    see(stage: ReviewStage) {
+      if (stage.stage === 'review') parts = Math.max(parts, stage.parts)
+      else if (stage.stage === 'cross') cross = true
+      else if (stage.stage === 'verify') verified = true
+    },
+    count: () => parts + (cross ? 1 : 0) + (verified ? 1 : 0),
+  }
+}
+
 /**
  * Reviews one merge request: loads it, scopes the diff, collects deterministic and agent findings,
  * validates, deduplicates and ranks them, re-checks our earlier threads and posts one review.
@@ -1137,9 +1282,17 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
   const messages = input.messages ?? englishReviewMessages
   const usage: ReviewUsage = { turns: 0 }
   let loaded = await steps.load(input)
-  const run: ReviewRun = input.agent
-    ? { ...input, agent: withPhase(input.agent, loaded.previous ? 'update' : 'initial') }
-    : input
+  const agents = agentCounter()
+  const counted: ReviewRun = {
+    ...input,
+    onProgress: (stage) => {
+      agents.see(stage)
+      input.onProgress?.(stage)
+    },
+  }
+  const run: ReviewRun = counted.agent
+    ? { ...counted, agent: withPhase(counted.agent, loaded.previous ? 'update' : 'initial') }
+    : counted
   const planned = await steps.plan(run, loaded)
   const { scope } = planned
   const stats: ReviewData['stats'] = {
@@ -1317,10 +1470,14 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
     ...(agentOutcome?.effort ? { effort: agentOutcome.effort } : {}),
     ...(agentOutcome?.brief && { brief: agentOutcome.brief }),
     ...(size ? { size } : {}),
-    ...(planned.guide?.sources.length ? { ruleSources: planned.guide.sources } : {}),
+    ...(planned.guide?.sources.length
+      ? { ruleSources: describedSources(run, loaded, planned, planned.guide) }
+      : {}),
     ...(planned.guide ? { reviewMd: planned.guide.reviewMd } : {}),
     ...(agentOutcome?.promptVersion ? { promptVersion: agentOutcome.promptVersion } : {}),
     ...(agentOutcome?.assets?.length ? { assets: agentOutcome.assets } : {}),
+    ...(agentOutcome?.assetsChecked ? { assetsChecked: agentOutcome.assetsChecked } : {}),
+    ...(agents.count() ? { agents: agents.count() } : {}),
     comments,
     ...(verification.refuted.length
       ? {

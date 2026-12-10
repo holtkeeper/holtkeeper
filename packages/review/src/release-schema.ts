@@ -24,6 +24,8 @@ export const releaseOverviewSchema = z.object({
       group: z.enum(['features', 'fixes', 'internal']),
       breaking: z.boolean(),
       tickets: z.array(z.string()),
+      /** Tracker links of `tickets` by key, when the tracker gave them. */
+      ticketUrls: z.record(z.string(), z.string()).optional(),
       additions: z.number().int().optional(),
       deletions: z.number().int().optional(),
       reviewed: z.boolean(),

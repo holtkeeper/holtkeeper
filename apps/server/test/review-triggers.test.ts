@@ -458,10 +458,17 @@ describe('review intro and MCP suggestion', () => {
     const mergeRequest = await fakeForge.getMergeRequest!('shapes/widget', 7)
     const automatic = await intro({ repo, mergeRequest, messages })
     expect(automatic?.buttons?.map((button) => [button.label, button.image])).toEqual([
+      ['Repository settings', 'https://hk.example/badge/button/repo-settings.svg'],
+      ['My review preferences', 'https://hk.example/badge/button/my-preferences.svg'],
+      ['Live progress', 'https://hk.example/badge/button/live-progress.svg'],
       ['No auto-review for this MR', 'https://hk.example/badge/button/no-auto-review.svg'],
-      ['Auto-approve rules', 'https://hk.example/badge/button/auto-approve-rules.svg'],
     ])
-    expect(automatic?.settings?.personal).toBe('https://hk.example/account/reviews')
+    expect(automatic?.editReview?.label).toBe('Edit REVIEW.md')
+    expect(automatic?.noRules?.map((button) => button.label)).toEqual([
+      'Write REVIEW.md in Holtkeeper',
+      'How to write one',
+    ])
+    expect(automatic?.preferencesUrl).toBe('https://hk.example/account/reviews')
     expect(automatic?.mcpPromo?.url).toBe('https://hk.example/account/agents')
     expect(automatic?.mcpPromo?.tools).toContain('package_api')
     expect(automatic?.mcpPromo?.tools).not.toContain('code.search')
@@ -475,7 +482,9 @@ describe('review intro and MCP suggestion', () => {
       request: { via: 'mention', by: 'kim' },
       messages,
     })
-    expect(requested?.buttons).toBeUndefined()
+    expect(requested?.buttons?.map((button) => button.label)).not.toContain(
+      'No auto-review for this MR',
+    )
     expect(requested?.requested).toEqual({ bot: 'holtkeeper' })
   })
 })
@@ -556,6 +565,11 @@ describe('review lifecycle', () => {
     const time = await app.request('/badge/time/25-medium.svg')
     expect(await time.text()).toContain('~25 min to review')
     expect((await app.request('/badge/time/25-huge.svg')).status).toBe(404)
+    const counts = await (await app.request('/badge/counts/1-2-3.svg')).text()
+    expect(counts).toContain('Must fix')
+    expect(counts).toContain('Images checked')
+    expect(await (await app.request('/badge/counts/1-2.svg')).text()).not.toContain('Images')
+    expect((await app.request('/badge/counts/x-2.svg')).status).toBe(404)
     const tag = await app.request(`/badge/tag/${encodeURIComponent('widgets/v1.2.0')}.svg`)
     expect(await tag.text()).toContain('widgets/v1.2.0')
     expect((await app.request('/badge/tag/a%25b.svg')).status).toBe(404)

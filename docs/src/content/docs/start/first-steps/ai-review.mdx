@@ -10,7 +10,7 @@ sidebar:
 
 import { Button, Comment, Diff, Screen, Strip, Toolbar, Ui } from '@ui'
 
-Holtkeeper's reviewer reads every merge request with the repository's rules, opens the surrounding code itself, and posts findings on the changed lines, with suggestions GitLab applies in one click, plus a summary. On the next push it reviews only what is new, resolves its own threads once they are fixed, and answers replies in its threads. Turning it on takes an AI provider.
+Holtkeeper's reviewer reads every merge request with the repository's rules, opens the surrounding code itself, and posts findings on the changed lines (labeled _Must fix_, _Should fix_ or _Suggestion_), with suggestions GitLab applies in one click, plus a summary. On the next push it reviews only what is new, resolves its own threads once they are fixed, and answers replies in its threads. Turning it on takes an AI provider.
 
 ## Before you start
 
@@ -106,7 +106,7 @@ When authors reply to a finding with a lasting rule ("we always do X here"), Hol
 
 Automatic review can be turned off at three levels; anyone can still ask for a review.
 
-- **A repository or folder**: set **Merge request reviews** to _Only when requested_ in **Settings › Policies**, or on the repository's [Rules tab](/guide/repos/review-rules/) (people who manage the repository). New merge requests get one note from Holtkeeper saying automatic review is off, with a **Start review** button.
+- **A repository or folder**: set **Merge request reviews** to _Only when requested_ in **Settings › Policies**, or on the repository's [Rules tab](/guide/repos/review-rules/) (people who manage the repository). New merge requests get one note from Holtkeeper saying automatic review is off, with a **Start review** button (or write `@<bot> review` in a comment) and links to the settings that turned it off. Once a review starts, the same note shows who started it, the live status badge and its steps (Prepare, Review, Cross-check, Verify, Post) as they finish, and a **Cancel review** button.
 - **A person**: **Account › Reviews › Review my merge requests automatically** off. It applies to merge requests they open, recognised by the GitLab account they sign in with.
 - **One merge request**: the **No auto-review for this MR** button on Holtkeeper's first review message, or **Cancel review** while a requested review runs.
 

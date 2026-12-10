@@ -57,7 +57,14 @@ describe('bot message routes', () => {
       store: kvMessageStore(kv),
       translator: {
         translate: async ({ items }) =>
-          Object.fromEntries(items.slice(1).map((item) => [item.key, `RU ${item.text}`])),
+          Object.fromEntries(
+            items
+              .slice(1)
+              .map((item) => [
+                item.key,
+                `RU ${item.text.replace(/ other \{/g, ' few {#} many {#} other {')}`,
+              ]),
+          ),
       },
     })
     const overview = (await (
@@ -104,7 +111,7 @@ describe('bot message routes', () => {
       )
     expect((await put('Ничего нового', 'reader')).status).toBe(403)
     const bad = await app.request(
-      '/api/messages/review/ru/scope.full',
+      '/api/messages/review/ru/threads.earlier',
       as('admin', { method: 'PUT', body: JSON.stringify({ text: 'Проверено' }) }),
     )
     expect(bad.status).toBe(400)

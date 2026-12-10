@@ -6,15 +6,16 @@ import {
   offNote,
   reviewLocale,
   reviewMessageCatalog,
+  stepRow,
 } from '@holtkeeper/review'
 import type {
   AuditActor,
   Job,
+  JobProgress,
   ReviewGate,
   ReviewGateLevel,
   ReviewRequestVia,
 } from '@holtkeeper/store'
-import { webPaths, webUrl } from '@holtkeeper/web-paths'
 import { z } from 'zod'
 
 import { appendAudit } from './audit.ts'
@@ -28,7 +29,6 @@ import {
   canceledActions,
   finishedActions,
   publicUrlOfConfig,
-  rulesPageUrl,
   startReviewActions,
   signingSecretOf,
   startedActions,
@@ -127,18 +127,6 @@ const offLevel = (gate: ReviewGate): 'repository' | 'personal' | 'merge-request'
       ? 'personal'
       : 'repository'
 
-const settingsLinkOf = (
-  publicUrl: string,
-  repo: RepoRef,
-  level: 'repository' | 'personal' | 'merge-request',
-) =>
-  level === 'personal'
-    ? {
-        settingsUrl: webUrl(publicUrl, webPaths.account('reviews')),
-        settingsLabel: 'personal' as const,
-      }
-    : { settingsUrl: rulesPageUrl(publicUrl, repo, 'review'), settingsLabel: 'repo' as const }
-
 async function actionContext(
   deps: Pick<ServerDeps, 'store' | 'vault' | 'config' | 'now'>,
   repo: RepoRef,
@@ -198,10 +186,14 @@ export async function ensureOffNote(
         ...(mode.reason && { reason: mode.reason }),
         ...(bot && { bot }),
         ...(context && {
-          actions: startReviewActions({
-            ...context,
-            ...settingsLinkOf(context.publicUrl, repo, mode.level),
-          }),
+          actions: {
+            kind: 'start',
+            markdown: startReviewActions({
+              ...context,
+              personal: mode.level === 'personal',
+              ...(bot && { bot }),
+            }),
+          },
         }),
       },
       messages,
@@ -368,11 +360,14 @@ export async function requestReview(
         {
           level: offLevel(gate),
           ...(bot && { bot }),
-          actions: startedActions({
-            ...context,
-            ...(input.via !== 'button' && { by: input.by }),
-            ...(mcpUrl && { mcpUrl }),
-          }),
+          actions: {
+            kind: 'review',
+            markdown: startedActions({
+              ...context,
+              ...(input.via !== 'button' && { by: input.by }),
+              ...(mcpUrl && { mcpUrl }),
+            }),
+          },
         },
         messages,
       )
@@ -444,7 +439,7 @@ export async function cancelReview(
     {
       level: 'merge-request',
       ...(bot && { bot }),
-      ...(context && { actions: canceledActions(context) }),
+      ...(context && { actions: { kind: 'review' as const, markdown: canceledActions(context) } }),
     },
     messages,
   )
@@ -503,7 +498,60 @@ export async function noteReviewEnded(deps: ServerDeps, job: Job): Promise<void>
     {
       level: offLevel(gate),
       ...(bot && { bot }),
-      actions: finishedActions({ ...context, end }),
+      actions: { kind: 'review', markdown: finishedActions({ ...context, end }) },
+    },
+    messages,
+  )
+  await forge
+    .updateMergeRequestNote(job.repo.path, iid, Number(gate.noteId), body)
+    .catch(() => undefined)
+}
+
+const shownSteps = new Map<string, string>()
+
+/**
+ * Edits the started note of a requested review as its job moves through its stages: the step row
+ * follows `progress.steps`, the rest of the note stays as `requestReview` wrote it. Only when the
+ * running step changed; failures are ignored.
+ */
+export async function noteReviewProgress(
+  deps: ServerDeps,
+  job: Job,
+  progress: JobProgress,
+): Promise<void> {
+  if (job.analyzer !== reviewAnalyzerOf(deps.config) || job.options.replies === true) return
+  const iid = typeof job.options.mergeRequest === 'number' ? job.options.mergeRequest : undefined
+  const request = job.options.request
+  if (iid === undefined || typeof request !== 'object' || request === null) return
+  const row = stepRow(progress.steps)
+  if (!row || shownSteps.get(job.id) === row) return
+  shownSteps.set(job.id, row)
+  if (shownSteps.size > 200) shownSteps.delete(shownSteps.keys().next().value ?? '')
+  const gate = await deps.store.reviewGates.get(job.repo, iid)
+  if (!gate?.noteId || gate.optedOutAt || !gate.requestedAt || gate.requestedAt > job.createdAt)
+    return
+  const forge = deps.config.forges[job.repo.forge]?.create()
+  if (!forge?.updateMergeRequestNote) return
+  const mr = await forge.getMergeRequest?.(job.repo.path, iid).catch(() => undefined)
+  const messages = await serverReviewMessages(deps, job.repo, mr?.description ?? '')
+  const context = await actionContext(deps, job.repo, iid, messages)
+  if (!context) return
+  const by = 'by' in request && typeof request.by === 'string' ? request.by : undefined
+  const via = 'via' in request && typeof request.via === 'string' ? request.via : undefined
+  const mcpUrl = await mcpPromoUrl(deps, job.repo, mr).catch(() => undefined)
+  const body = offNote(
+    {
+      level: offLevel(gate),
+      actions: {
+        kind: 'review',
+        markdown: startedActions({
+          ...context,
+          at: new Date(gate.requestedAt),
+          ...(via !== 'button' && by && { by }),
+          ...(mcpUrl && { mcpUrl }),
+          steps: row,
+        }),
+      },
     },
     messages,
   )

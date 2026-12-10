@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test'
 
 import type { Agent, AgentTask } from '@holtkeeper/agent'
 
-import { defineCatalog, formatMessage, placeholdersOf, sourceHash } from './catalog.ts'
+import {
+  defineCatalog,
+  formatMessage,
+  placeholdersOf,
+  pluralCategoriesOf,
+  sourceHash,
+} from './catalog.ts'
 import { detectLocale, localeLabel, normalizeLocale } from './locale.ts'
 import { messageRows, resolveMessages, termsOf } from './resolve.ts'
 import { DEFAULT_MESSAGE_SETTINGS, kvMessageStore, memoryMessageStore } from './store.ts'
@@ -38,6 +44,22 @@ describe('catalog helpers', () => {
     expect(placeholdersOf('{a} {b} {a}')).toEqual(['a', 'b', 'a'])
   })
 
+  test('formatMessage picks the plural form of the locale and fills # with the number', () => {
+    const text = '{count, plural, =0 {no files} one {# file} other {# files}} in `{dir}`'
+    expect(formatMessage(text, { count: 0, dir: 'src' })).toBe('no files in `src`')
+    expect(formatMessage(text, { count: 1, dir: 'src' })).toBe('1 file in `src`')
+    expect(formatMessage(text, { count: 1200, dir: 'src' })).toBe('1,200 files in `src`')
+    const ru = '{count, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}'
+    expect([1, 3, 5, 21].map((count) => formatMessage(ru, { count }, 'ru'))).toEqual([
+      '1 файл',
+      '3 файла',
+      '5 файлов',
+      '21 файл',
+    ])
+    expect(placeholdersOf(text)).toEqual(['count', 'dir'])
+    expect(pluralCategoriesOf('ru')).toEqual(['one', 'few', 'many', 'other'])
+  })
+
   test('sourceHash changes with the text and with the terms the text uses', () => {
     const base = sourceHash('Check the Package', ['Package'])
     expect(sourceHash('Check the Package', ['Package'])).toBe(base)
@@ -48,6 +70,27 @@ describe('catalog helpers', () => {
 })
 
 describe('translationProblem', () => {
+  test('keeps plural blocks and asks for every form of the locale', () => {
+    const source = '{count, plural, one {# widget} other {# widgets}} left'
+    expect(
+      translationProblem(
+        source,
+        'Осталось {count, plural, one {# виджет} few {# виджета} many {# виджетов} other {# виджета}}',
+        [],
+        'ru',
+      ),
+    ).toBeUndefined()
+    expect(
+      translationProblem(
+        source,
+        'Осталось {count, plural, one {# виджет} other {# виджета}}',
+        [],
+        'ru',
+      ),
+    ).toContain('few')
+    expect(translationProblem(source, 'Осталось {count} виджетов', [], 'ru')).toBeDefined()
+  })
+
   test('accepts a faithful translation', () => {
     expect(
       translationProblem(

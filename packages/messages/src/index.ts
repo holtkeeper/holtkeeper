@@ -3,9 +3,14 @@ export {
   type MessageCatalog,
   type MessageDefinition,
   defineCatalog,
+  type PluralBlock,
   formatMessage,
+  formatNumber,
   isTranslatable,
   placeholdersOf,
+  pluralBlocksOf,
+  pluralCategoriesOf,
+  pluralCategory,
   sourceHash,
 } from './catalog.ts'
 export { SOURCE_LOCALE, detectLocale, localeLabel, normalizeLocale } from './locale.ts'

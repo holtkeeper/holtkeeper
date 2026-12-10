@@ -97,7 +97,7 @@ describe('estimateReview', () => {
 
   test('orders code first, marks the riskiest edit and new code, ends with tests and config', () => {
     const { order } = estimateReview({ files })
-    expect(order[0]).toEqual({
+    expect(order[0]).toMatchObject({
       path: 'web/shop/Gallery.tsx',
       why: 'look-closely',
       additions: 68,

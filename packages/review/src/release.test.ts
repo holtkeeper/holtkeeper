@@ -205,16 +205,20 @@ describe('release overview', () => {
     })
     expect(note.startsWith(RELEASE_MARKER)).toBe(true)
     expect(note).toContain(
-      '![Suggested 2.14.0 · 2 MR(s) · 2 task(s) · 1 of 2 reviewed](https://hk.example/badge/release.svg)',
+      '![Suggested 2.14.0 · 2 MRs · 2 tasks · 1 of 2 reviewed](https://hk.example/badge/release.svg) &nbsp; `develop` → `main` · since v2.13.2 (12 days) · pipeline passed',
     )
-    expect(note).toContain('since v2.13.2 (12 days) · pipeline passed')
-    expect(note).toContain('Minor bump: 1 feature(s), 1 fix(es), no breaking changes.')
+    expect(note).toContain('Minor bump: 1 feature, 1 fix, no breaking changes.')
     expect(note).toContain(
       `[![Create tag v2.14.0](https://hk.example/badge/tag.svg)](${web}/-/tags/new?ref=main&tag_name=v2.14.0)`,
     )
-    expect(note).toContain('| ABC-2 | feat: widget \\| sharing |')
-    expect(note).toContain('1 of 2 MR(s) were reviewed by Holtkeeper (!1 not); 1 open finding(s)')
-    expect(note).toContain('Touches paths that block auto-approve: `CODEOWNERS`')
+    expect(note).toContain(
+      `**Features · 1**\n\n- ABC-2 feat: widget | sharing · [!2](${web}/-/merge_requests/2) \`+2 −1\``,
+    )
+    expect(note).toContain('1 of 2 MRs reviewed by Holtkeeper (!1 not); 1 open finding')
+    expect(note).toContain(
+      'Touches protected paths, so it cannot be approved automatically: `CODEOWNERS`',
+    )
+    expect(note).not.toContain('(s)')
     expect(note).toContain('Set `WIDGET_TTL` in production if `30d` is not right')
     expect(note).toContain('<details><summary>Draft release notes</summary>')
     expect(note.indexOf('#### Changes outside code')).toBeLessThan(
@@ -320,10 +324,10 @@ describe('approval notes', () => {
       messages: englishReviewMessages,
     })
     expect(note).toContain(
-      'Approved automatically by the rule “Release MRs” in APPROVALS.md (virtual)',
+      '✅ **Approved automatically** by the rule “Release MRs” in `APPROVALS.md` (virtual)',
     )
     expect(note).toContain('- ✓ Release MR: `develop` → `main`')
-    expect(note).toContain('- ✓ All 6 MR(s) inside were reviewed, 0 open finding(s)')
+    expect(note).toContain('- ✓ All 6 MRs inside were reviewed, 0 open findings')
     expect(note).toContain('- ✓ Matches the rule: Only the lockfile changed.')
     expect(note).toContain(
       '[![Revoke approval](https://hk.example/b.svg)](https://hk.example/act/t)',

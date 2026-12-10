@@ -1,11 +1,17 @@
 import { expect, test } from 'bun:test'
 
 import {
+  ACTIONS_END,
   ACTIONS_START,
+  DISMISSED_MARKER,
   REVIEW_OFF_MARKER,
   commentBody,
   commentFinding,
+  dismissedFindingBody,
+  findingTitle,
+  imageFindingBody,
   introBlock,
+  introButtons,
   isOffNote,
   isSummaryNote,
   offNote,
@@ -14,10 +20,47 @@ import {
   sizeAdviceBlock,
   sizeCallout,
   summaryNote,
+  summaryTitle,
 } from './format.ts'
 import { adviceTexts } from './size.ts'
 
-test('commentFinding reads back the category, severity and id commentBody wrote', () => {
+const stats = {
+  files: 1,
+  changedLines: 3,
+  dropped: { belowSeverity: 0, overLimit: 0, duplicates: 0, invalid: 0 },
+}
+
+const base = {
+  head: 'a'.repeat(40),
+  mode: 'full' as const,
+  verdict: 'looks-good' as const,
+  summary: 'The widget factory is fine.',
+  comments: [],
+  threads: [],
+  skipped: [],
+  stats,
+  checks: [],
+}
+
+const posted = (id: string, severity: 'critical' | 'major' | 'minor' | 'info') => ({
+  id,
+  path: 'src/widget.ts',
+  line: 3,
+  severity,
+  category: 'bug' as const,
+  title: `Widget ${id}`,
+  body: 'Fix it.',
+  source: 'agent' as const,
+  posted: true,
+})
+
+const marked = {
+  locale: 'xx',
+  t: (key: string, params?: Record<string, unknown>) =>
+    `«${key}${params ? ` ${JSON.stringify(params)}` : ''}»`,
+}
+
+test('commentBody leads with the group label, runs the title into the body and keeps the meta in the marker', () => {
   const body = commentBody({
     id: 'f-12',
     severity: 'minor',
@@ -26,43 +69,156 @@ test('commentFinding reads back the category, severity and id commentBody wrote'
     body: 'Use a named function.',
     source: 'agent',
   })
+  expect(body.split('\n\n').slice(0, 2)).toEqual([
+    '**Should fix**',
+    '**Name the widget factory.** Use a named function.',
+  ])
   expect(commentFinding(body)).toEqual({ category: 'style', severity: 'minor', findingId: 'f-12' })
+  expect(findingTitle(body)).toBe('Name the widget factory')
   const major = commentBody({
     id: 'f-13',
     severity: 'major',
     category: 'bug',
-    title: 'Widget count can go negative',
+    title: 'Widget count can go negative.',
     body: 'Clamp it at zero.',
     source: 'lint',
   })
-  expect(commentFinding(major)).toEqual({
-    category: 'bug',
-    severity: 'major',
-    findingId: 'f-13',
-  })
+  expect(major).toStartWith('**Must fix**\n\n**Widget count can go negative.** Clamp it at zero.')
+  expect(commentFinding(major)).toEqual({ category: 'bug', severity: 'major', findingId: 'f-13' })
   expect(commentFinding('Plain reply without a marker.')).toBeUndefined()
   expect(commentFinding('Summary\n\n<!-- holtkeeper:review summary head=abc -->')).toBeUndefined()
 })
 
-test('isSummaryNote recognizes the summary note only', () => {
-  const summary = summaryNote({
-    head: 'a'.repeat(40),
-    mode: 'full',
-    verdict: 'looks-good',
-    summary: 'The widget factory is fine.',
-    comments: [],
-    threads: [],
-    skipped: [],
-    stats: {
-      files: 1,
-      changedLines: 3,
-      dropped: { belowSeverity: 0, overLimit: 0, duplicates: 0, invalid: 0 },
+test('commentFinding and findingTitle still read comments of the older layout', () => {
+  const legacy =
+    '**Major** · bug — **Widget count can go negative**\n\nClamp it.\n\n<!-- holtkeeper:review id=f-1 -->'
+  expect(commentFinding(legacy)).toEqual({ category: 'bug', severity: 'major', findingId: 'f-1' })
+  expect(findingTitle(legacy)).toBe('Widget count can go negative')
+})
+
+test('commentBody adds the rule line and a footer before the marker', () => {
+  const body = commentBody(
+    {
+      id: 'f1',
+      severity: 'info',
+      category: 'bug',
+      title: 'T',
+      body: 'B',
+      source: 'agent',
+      rule: { source: 'REVIEW.md', section: 'Errors' },
     },
-    checks: [],
+    { footer: '[Dismiss](https://hk.example/act/x)' },
+  )
+  expect(body).toStartWith('**Suggestion**')
+  expect(body).toContain('[Dismiss](https://hk.example/act/x)')
+  expect(body.indexOf('Rule')).toBeLessThan(body.indexOf('[Dismiss]'))
+  expect(commentFinding(body)?.findingId).toBe('f1')
+})
+
+test('dismissedFindingBody strikes the title, keeps the block and every marker', () => {
+  const body = commentBody(
+    {
+      id: 'f9',
+      severity: 'minor',
+      category: 'style',
+      title: 'Rename the gadget',
+      body: 'Long text.',
+      source: 'agent',
+    },
+    { footer: `${ACTIONS_START}\n\n[Dismiss](x)\n\n${ACTIONS_END}` },
+  )
+  const block = `${ACTIONS_START}\n\n_Dismissed._\n\n${DISMISSED_MARKER}\n\n${ACTIONS_END}`
+  const dismissed = dismissedFindingBody(body, block)
+  expect(dismissed).toStartWith('~~Rename the gadget~~\n\n')
+  expect(dismissed).not.toContain('Long text.')
+  expect(dismissed).toContain(DISMISSED_MARKER)
+  expect(commentFinding(dismissed)).toEqual({
+    category: 'style',
+    severity: 'minor',
+    findingId: 'f9',
   })
+})
+
+test('summaryTitle counts findings and suggestions with real plurals', () => {
+  expect(summaryTitle(base)).toBe('### Review of `aaaaaaa`: no findings')
+  expect(summaryTitle({ ...base, comments: [posted('1', 'major')] })).toBe(
+    '### Review of `aaaaaaa`: 1 finding',
+  )
+  expect(
+    summaryTitle({
+      ...base,
+      comments: [posted('1', 'major'), posted('2', 'minor'), posted('3', 'info')],
+    }),
+  ).toBe('### Review of `aaaaaaa`: 2 findings, 1 suggestion')
+  expect(summaryTitle({ ...base, mode: 'skipped' })).toBe('### Review of `aaaaaaa`: not reviewed')
+})
+
+test('isSummaryNote recognizes the summary note only, older titles included', () => {
+  const summary = summaryNote(base)
   expect(isSummaryNote(summary)).toBe(true)
-  expect(isSummaryNote('### Holtkeeper review: Looks good\n\nCopied by hand.')).toBe(false)
+  expect(
+    isSummaryNote(
+      '### Holtkeeper review: Looks good\n\n<!-- holtkeeper:review summary head=abc -->',
+    ),
+  ).toBe(true)
+  expect(isSummaryNote('### Review of `abc`: no findings\n\nCopied by hand.')).toBe(false)
   expect(isSummaryNote(`Quoting:\n\n${summary}`)).toBe(false)
+})
+
+test('summaryNote follows the mockup order', () => {
+  const note = summaryNote(
+    { ...base, comments: [posted('1', 'major')], assetsChecked: 2 },
+    undefined,
+    {
+      live: '[![Live status](https://hk.example/badge/review/abc.svg)](https://hk.example/reviews)',
+      human: '![~2 min](https://hk.example/badge/time/2-quick.svg)',
+      counters: 'https://hk.example/badge/counts/1-0-2.svg',
+      notice: '**Rules used**\n\n- `REVIEW.md`',
+      buttons: '[![Edit REVIEW.md](e.svg)](e)',
+      intro: introBlock({ mcpPromo: { url: 'https://hk.example/agents' } }),
+    },
+  )
+  const order = [
+    '### Review of `aaaaaaa`: 1 finding',
+    '![Live status]',
+    '![~2 min]',
+    'The widget factory is fine.',
+    '![Must fix 1 · Should fix 0 · Images checked 2](https://hk.example/badge/counts/1-0-2.svg)',
+    '**Rules used**',
+    '[![Edit REVIEW.md]',
+    'https://hk.example/agents',
+  ].map((part) => note.indexOf(part))
+  expect(order.every((index) => index >= 0)).toBe(true)
+  expect(order).toEqual(order.toSorted((a, b) => a - b))
+  expect(note).not.toContain('(s)')
+})
+
+test('summaryNote writes the counters as text without an image and hides details in a collapsed block', () => {
+  const note = summaryNote({
+    ...base,
+    skipped: [{ path: 'shelf.bin', reason: 'binary' as const }],
+    stats: { ...stats, dropped: { ...stats.dropped, belowSeverity: 2 } },
+  })
+  expect(note).toContain('**Must fix** 0 · **Should fix** 0')
+  expect(note).toContain('<details><summary>Details</summary>')
+  expect(note).toContain('- `shelf.bin`')
+  expect(note).toContain('2 findings')
+  const translated = summaryNote(base, marked)
+  expect(translated).toStartWith('### «title.review')
+  expect(isSummaryNote(translated)).toBe(true)
+})
+
+test('summaryNote counts earlier threads that stay without a reply as still open', () => {
+  const note = summaryNote({
+    ...base,
+    mode: 'incremental',
+    threads: (['resolved', 'kept', 'kept', 'replied'] as const).map((action, index) => ({
+      discussionId: String(index),
+      action,
+      reason: 'x',
+    })),
+  })
+  expect(note).toContain('Earlier threads: 1 resolved, 3 still open.')
 })
 
 test('sizeAdviceBlock gives the advice to split and the note for AI agents, never a direction', () => {
@@ -83,154 +239,11 @@ test('sizeAdviceBlock gives the advice to split and the note for AI agents, neve
   expect(block).toBe(
     `**${texts.estimate} ${texts.limit}** Review effort: 4/5. ${texts.split}\n\n_${texts.ai}_`,
   )
-
   const atomic = sizeAdviceBlock({
     ...size,
     advice: { texts, splittable: false, reason: 'A mechanical rename.' },
   })
   expect(atomic).toBe(`**${texts.estimate} ${texts.limit}**\n\nA mechanical rename.`)
-})
-
-test('summaryNote takes fixed texts from the messages and ends reviews with the feedback request', () => {
-  const data = {
-    head: 'a'.repeat(40),
-    mode: 'full' as const,
-    verdict: 'needs-changes' as const,
-    summary: 'The widget shelf needs a guard.',
-    comments: [],
-    threads: [],
-    skipped: [{ path: 'shelf.bin', reason: 'binary' as const }],
-    stats: {
-      files: 2,
-      changedLines: 9,
-      dropped: { belowSeverity: 1, overLimit: 0, duplicates: 0, invalid: 0 },
-    },
-    checks: [],
-  }
-  const english = summaryNote(data)
-  expect(english).toContain('Holtkeeper turns such answers into suggested REVIEW.md changes')
-  expect(english).toContain('| Severity | Findings |')
-  const marked = summaryNote(data, {
-    locale: 'xx',
-    t: (key, params) => `«${key}${params ? ` ${JSON.stringify(params)}` : ''}»`,
-  })
-  expect(marked.startsWith('### Holtkeeper review: «verdict.needsChanges»')).toBe(true)
-  expect(marked).toContain('| Severity | «findings.count» |')
-  expect(marked).toContain('- `shelf.bin` — «notReviewed.binary»')
-  expect(marked).toContain('«notReviewed.belowSeverity {"count":1}»')
-  expect(marked).toContain('«summary.feedback»')
-  expect(isSummaryNote(marked)).toBe(true)
-  expect(summaryNote({ ...data, mode: 'skipped', verdict: 'skipped' })).not.toContain(
-    'turns such answers into suggested REVIEW.md changes',
-  )
-})
-
-const thread = (discussionId: string, action: 'resolved' | 'replied' | 'kept') => ({
-  discussionId,
-  action,
-  reason: 'x',
-})
-
-test('summaryNote counts earlier threads that stay without a reply as still open', () => {
-  const note = summaryNote({
-    head: 'c'.repeat(40),
-    mode: 'incremental' as const,
-    verdict: 'looks-good' as const,
-    summary: 'The gizmo is fine.',
-    comments: [],
-    threads: [
-      thread('1', 'resolved'),
-      thread('2', 'kept'),
-      thread('3', 'kept'),
-      thread('4', 'replied'),
-    ],
-    skipped: [],
-    stats: {
-      files: 1,
-      changedLines: 3,
-      dropped: { belowSeverity: 0, overLimit: 0, duplicates: 0, invalid: 0 },
-    },
-    checks: [],
-  })
-  expect(note).toContain('Earlier threads: 1 resolved, 3 still open.')
-})
-
-test('summaryNote puts the summary first, then the rules used, the buttons and the MCP suggestion', () => {
-  const note = summaryNote(
-    {
-      head: 'c'.repeat(40),
-      mode: 'full',
-      verdict: 'looks-good',
-      summary: 'The gadget is fine.',
-      comments: [],
-      threads: [],
-      skipped: [],
-      stats: {
-        files: 1,
-        changedLines: 3,
-        dropped: { belowSeverity: 0, overLimit: 0, duplicates: 0, invalid: 0 },
-      },
-      checks: [],
-    },
-    undefined,
-    {
-      live: '![Live status](https://hk.example/badge/review/abc.svg)',
-      human: '**~2 min to review** · Quick',
-      notice: '<sub>Rules: `REVIEW.md`</sub>',
-      intro: introBlock({
-        buttons: [{ label: 'No auto-review', href: 'https://hk.example/act/x' }],
-        mcpPromo: { url: 'https://hk.example/agents' },
-      }),
-    },
-  )
-  const order = [
-    '![Live status]',
-    '~2 min to review',
-    'The gadget is fine.',
-    '| Severity |',
-    'Rules: `REVIEW.md`',
-    '**[No auto-review]',
-    'https://hk.example/agents',
-    'A comment is wrong',
-  ].map((part) => note.indexOf(part))
-  expect(order.every((index) => index >= 0)).toBe(true)
-  expect(order).toEqual(order.toSorted((a, b) => a - b))
-})
-
-test('summaryNote gives the review time in the review language, for the whole merge request when incremental', () => {
-  const data = {
-    head: 'b'.repeat(40),
-    previousHead: 'a'.repeat(40),
-    mode: 'full' as const,
-    verdict: 'looks-good' as const,
-    summary: 'The gadget is fine.',
-    size: { minutes: 130, level: 'ok' as const, files: 4, lines: 900, groups: 2 },
-    comments: [],
-    threads: [],
-    skipped: [],
-    stats: {
-      files: 1,
-      changedLines: 3,
-      dropped: { belowSeverity: 0, overLimit: 0, duplicates: 0, invalid: 0 },
-    },
-    checks: [],
-  }
-  expect(summaryNote({ ...data, effort: 2 })).toContain(
-    '> ⏱️ **Estimated review time: ~2 h 10 min.** Review effort: 2/5.\n\nThe gadget is fine.\n\nReviewed `bbbbbbbb`: 1 file(s), 3 changed line(s).\n\n',
-  )
-  expect(summaryNote(data)).toStartWith(
-    '### Holtkeeper review: Looks good\n\n> ⏱️ **Estimated review time: ~2 h 10 min.**\n\nThe gadget is fine.',
-  )
-  expect(summaryNote({ ...data, mode: 'incremental' })).toContain(
-    '> ⏱️ **Estimated review time of the whole merge request: ~2 h 10 min.**',
-  )
-  const marked = summaryNote(
-    { ...data, mode: 'incremental' },
-    { locale: 'xx', t: (key, params) => `«${key}${params ? ` ${JSON.stringify(params)}` : ''}»` },
-  )
-  expect(marked).toContain(
-    '«scope.timeWhole {"time":"«duration.hoursMinutes {\\"hours\\":2,\\"minutes\\":10}»"}»',
-  )
 })
 
 test('sizeCallout quotes the advice to split under an emoji of its level', () => {
@@ -251,39 +264,98 @@ test('sizeCallout quotes the advice to split under an emoji of its level', () =>
   expect(sizeCallout({ ...size, minutes: 0 }, 'full')).toBe('')
 })
 
-test('rulesNotice lists the sources and warns without a REVIEW.md', () => {
+test('rulesNotice lists each source with its link, kind, rule count and topics', () => {
+  const notice = rulesNotice({
+    sources: [
+      {
+        label: 'REVIEW.md',
+        kind: 'review',
+        path: 'REVIEW.md',
+        href: 'https://forge.test/r',
+        rules: 12,
+        topics: ['errors', 'naming'],
+        targetBranch: true,
+      },
+      { label: 'AGENTS.md', kind: 'context', path: 'AGENTS.md' },
+      { label: 'CLAUDE.md', kind: 'context', path: 'CLAUDE.md' },
+      { label: 'shared', kind: 'linked', path: 'REVIEW.md', status: 'unreadable' },
+    ],
+    reviewMd: 'repo',
+  })
+  expect(notice.split('\n')).toEqual([
+    '**Rules used**',
+    '',
+    '- [`REVIEW.md`](https://forge.test/r) · repository · 12 rules: errors, naming · changed in this merge request, the target branch version was used',
+    '- `AGENTS.md`, `CLAUDE.md` · context',
+    '- Linked: `REVIEW.md` · from another repository · skipped: unreadable',
+  ])
   expect(
     rulesNotice({
-      sources: [
-        { label: 'REVIEW.md', targetBranch: true },
-        { label: 'AGENTS.md' },
-        { label: 'linked: gitlab:acme/shared REVIEW.md', status: 'unreadable' },
-      ],
-      reviewMd: 'repo',
+      sources: [{ label: 'REVIEW.md', kind: 'virtual', rules: 1 }],
+      reviewMd: 'virtual',
     }),
-  ).toBe(
-    '<sub>Rules: `REVIEW.md` (changed in this merge request, target branch version used) · `AGENTS.md` · `linked: gitlab:acme/shared REVIEW.md` (skipped: unreadable)</sub>',
-  )
-  expect(
-    rulesNotice({ sources: [], reviewMd: 'none', rulesPageUrl: 'https://hk.example/r' }),
-  ).toContain('[in Holtkeeper](https://hk.example/r)')
+  ).toContain('`REVIEW.md` · virtual, edited in Holtkeeper · 1 rule')
 })
 
-test('commentBody adds the rule line and a footer before the marker', () => {
-  const body = commentBody(
-    {
-      id: 'f1',
-      severity: 'minor',
-      category: 'bug',
-      title: 'T',
-      body: 'B',
-      source: 'agent',
-      rule: { source: 'REVIEW.md', section: 'Errors' },
-    },
-    { footer: '[Dismiss](https://hk.example/act/x)' },
+test('rulesNotice warns in an amber callout with its buttons when there is no REVIEW.md', () => {
+  const callout = rulesNotice({
+    sources: [{ label: 'AGENTS.md', kind: 'context', path: 'AGENTS.md' }],
+    reviewMd: 'none',
+    noRules: [
+      { label: 'Write REVIEW.md', href: 'https://hk.example/w', image: 'https://hk.example/w.svg' },
+    ],
+  })
+  expect(callout).toStartWith('> ⚠️ **No review rules for this repository**')
+  expect(callout).toContain('general practices and `AGENTS.md` only')
+  expect(callout).toContain(
+    '> [![Write REVIEW.md](https://hk.example/w.svg)](https://hk.example/w)',
   )
-  expect(body).toContain('Rule: REVIEW.md › Errors\n\n[Dismiss](https://hk.example/act/x)')
-  expect(commentFinding(body)?.findingId).toBe('f1')
+  expect(rulesNotice({ sources: [], reviewMd: 'none' })).toContain('general practices only')
+})
+
+test('imageFindingBody measures the image and says what the suggestion would make of it', () => {
+  const body = imageFindingBody(
+    [
+      {
+        path: 'assets/hero.png',
+        rule: 'oversized',
+        severity: 'error',
+        message: 'too big',
+        bytes: 1_800_000,
+        width: 3000,
+        height: 2000,
+        format: 'png',
+        limit: 500_000,
+        kept: true,
+      },
+      {
+        path: 'assets/hero.png',
+        rule: 'legacy-format',
+        severity: 'warning',
+        message: 'old format',
+        bytes: 1_800_000,
+        width: 3000,
+        height: 2000,
+        format: 'png',
+        suggestedFormat: 'webp',
+        estimatedSaving: 1_200_000,
+        kept: true,
+      },
+    ],
+    { id: 'img-1', footer: '[Image settings](x)' },
+  )
+  const parts = body.split('\n\n')
+  expect(parts[0]).toBe('**Must fix**')
+  expect(parts[1]).toContain('**This image is 1.8 MB at 3000×2000.**')
+  expect(parts[2]).toBe(
+    '| Size | Dimensions | Format |\n| --- | --- | --- |\n| 1.8 MB → ~600 kB | 3000×2000 | PNG → WebP |',
+  )
+  expect(body).toContain('[Image settings](x)')
+  expect(commentFinding(body)).toEqual({
+    category: 'performance',
+    severity: 'major',
+    findingId: 'img-1',
+  })
 })
 
 test('offNote says why automatic review is off, how to ask and keeps its buttons replaceable', () => {
@@ -293,34 +365,57 @@ test('offNote says why automatic review is off, how to ask and keeps its buttons
     bot: 'shape-bot',
     actions: '[Start](https://panel.test/act/x)',
   })
-  expect(note).toContain(
-    '**Automatic review is off for this repository.** Reason: Generated widgets',
+  expect(note).toStartWith(
+    '**Automatic review is off for this repository.** Reason: Generated widgets Anyone can start one:',
   )
-  expect(note).toContain('press Start review, mention @shape-bot')
   expect(note).toContain(ACTIONS_START)
   expect(note.endsWith(REVIEW_OFF_MARKER)).toBe(true)
   expect(isOffNote(note)).toBe(true)
-  const plain = offNote({ level: 'personal' })
-  expect(plain).toContain('their preference')
-  expect(plain).toContain('mention Holtkeeper in a comment')
+  const plain = offNote({ level: 'personal', bot: 'shape-bot' })
+  expect(plain).toContain('**Automatic review is off for your merge requests** (your preference).')
+  expect(plain).toContain('write `@shape-bot review` in a comment')
   expect(plain).not.toContain(ACTIONS_START)
+  const started = offNote({
+    level: 'repository',
+    actions: { kind: 'review', markdown: '**Review started at 10:00 UTC**' },
+  })
+  expect(started).toBe(
+    `${ACTIONS_START}\n\n**Review started at 10:00 UTC**\n\n${ACTIONS_END}\n\n${REVIEW_OFF_MARKER}`,
+  )
+})
+
+test('introButtons puts Edit REVIEW.md first, pointing at the forge editor for a repository file', () => {
+  const intro = {
+    editReview: {
+      label: 'Edit REVIEW.md',
+      href: 'https://panel.test/rules',
+      editFileUrl: (path: string) => `https://forge.test/-/edit/main/${path}`,
+    },
+    buttons: [{ label: 'Repository settings', href: 'https://panel.test/repo' }],
+  }
+  expect(introButtons(intro, 'repo').map((button) => button.href)).toEqual([
+    'https://forge.test/-/edit/main/REVIEW.md',
+    'https://panel.test/repo',
+  ])
+  expect(introButtons(intro, 'virtual')[0]?.href).toBe('https://panel.test/rules')
+  expect(introButtons(intro, 'none').map((button) => button.label)).toEqual(['Repository settings'])
+  expect(introButtons(undefined, 'repo')).toEqual([])
 })
 
 test('introBlock and requestedFooter render only what the intro carries', () => {
   expect(introBlock(undefined)).toBe('')
   const block = introBlock({
-    buttons: [
-      { label: 'No widgets', href: 'https://panel.test/act/y', image: 'https://panel.test/a.svg' },
-      { label: 'Shape rules', href: 'https://panel.test/rules', image: 'https://panel.test/b.svg' },
-    ],
-    settings: { personal: 'https://panel.test/me', repository: 'https://panel.test/repo' },
-    mcpPromo: { url: 'https://panel.test/agents' },
+    preferencesUrl: 'https://panel.test/me',
+    mcpPromo: {
+      url: 'https://panel.test/agents',
+      button: { label: 'Set up MCP', href: 'https://panel.test/agents', image: 'https://p/m.svg' },
+    },
   })
-  expect(block.split('\n\n')).toEqual([
-    '[![No widgets](https://panel.test/a.svg)](https://panel.test/act/y)&nbsp; [![Shape rules](https://panel.test/b.svg)](https://panel.test/rules)<br>\n<sub>Automatic review settings: [Repository settings](https://panel.test/repo) · [My review preferences](https://panel.test/me)</sub>',
-    expect.stringContaining('[Connect MCP ›](https://panel.test/agents)'),
+  expect(block).toStartWith('> 💡 **Your coding agent can ask Holtkeeper too.**')
+  expect(block).toContain('> [![Set up MCP](https://p/m.svg)](https://panel.test/agents)')
+  expect(block).toEndWith(
     '<sub>Shown because you have no Holtkeeper MCP token in use. Turn reviews off for your MRs in [My review preferences](https://panel.test/me).</sub>',
-  ])
+  )
   const tools = ['package_api', 'find_packages']
   const counted = introBlock(
     { mcpPromo: { url: 'https://panel.test/agents', tools } },
@@ -331,14 +426,12 @@ test('introBlock and requestedFooter render only what the intro carries', () => 
   expect(counted).toContain('**This review asked Holtkeeper 6 times. Your coding agent can too.**')
   expect(counted).toContain('`package_api ×5` `find_packages ×1`')
   expect(counted).toContain('For example: which widgets still call the old shape helper')
-  expect(counted).toContain('[Set up MCP in 2 minutes ›](https://panel.test/agents)')
   expect(counted).not.toContain('code.search')
   const few = introBlock({ mcpPromo: { url: 'https://panel.test/agents', tools } }, undefined, {
     package_api: 2,
     'code.search': 9,
   })
   expect(few).not.toContain('asked Holtkeeper')
-  expect(few).toContain('Your coding agent can ask Holtkeeper too.')
   expect(requestedFooter({})).toBe('')
   expect(requestedFooter({ requested: { bot: 'shape-bot' } })).toContain('mention @shape-bot again')
 })
