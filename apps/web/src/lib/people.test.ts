@@ -4,6 +4,8 @@ import type { UserView } from '@holtkeeper/api'
 
 import {
   accessLabel,
+  accountLine,
+  actorPersonOf,
   avatarOf,
   defaultPeopleFilter,
   initialsOf,
@@ -100,4 +102,29 @@ describe('people table', () => {
 
 test('reach levels cover every catalogReach level, narrowest first', () => {
   expect(reachLevels.map((level) => level.level)).toEqual(['off', 'metadata', 'snippets'])
+})
+
+describe('legacy and deleted accounts', () => {
+  test('legacy accounts read as such and match the legacy role filter', () => {
+    const { gitlab: _, ...rest } = user()
+    const legacy: UserView = { ...rest, role: 'legacy', access: { manage: 0, read: 0 } }
+    expect(accountLine(legacy)).toBe('Legacy account')
+    expect(accountLine({ ...legacy, role: 'agent' })).toBe('Agent account')
+    expect(accountLine(user())).toBe('@wdev')
+    expect(accessLabel(legacy)).toBe('Cannot sign in')
+    expect(matchesPeople(legacy, { ...defaultPeopleFilter, roles: ['legacy'] })).toBe(true)
+    expect(matchesPeople(user(), { ...defaultPeopleFilter, roles: ['legacy'] })).toBe(false)
+  })
+
+  test('actors that are no longer users are marked deleted', () => {
+    const people = { u1: { name: 'Widget Dev', avatarUrl: '/a.svg' } }
+    expect(actorPersonOf(people, { id: 'u1', name: 'Old', provider: 'users' }).name).toBe(
+      'Widget Dev',
+    )
+    expect(actorPersonOf(people, { id: 'u2', name: 'Gone', provider: 'users' })).toMatchObject({
+      name: 'Gone (deleted)',
+      known: false,
+    })
+    expect(actorPersonOf(people, { id: 'cli', name: 'cli', provider: 'system' }).name).toBe('cli')
+  })
 })

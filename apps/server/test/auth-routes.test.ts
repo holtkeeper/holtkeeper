@@ -195,6 +195,40 @@ describe('auth routes', () => {
     expect(logout.headers.getSetCookie()[0]).toContain('Max-Age=0')
   })
 
+  test('deleting an account ends its session and token, drops its data and is audited', async () => {
+    const app = setup()
+    gitlab = { username: 'root.admin', id: '1', memberships: [] }
+    const root = await gitlabSession(app)
+    const agent = await createUser(
+      { store: store.users, actor: 'cli' },
+      { name: 'Claude', grants: adminGrants },
+    )
+    const cookie = await linkSession(app, agent)
+    const created = await send(app, cookie, 'POST', '/api/api-surface/mcp/tokens', {
+      name: 'laptop',
+    })
+    expect(created.status).toBe(201)
+    const { secret } = await json<{ secret: string }>(created)
+    await send(app, cookie, 'PUT', '/api/me/preferences', { repoFilter: 'all' })
+    expect(await store.kv!.get(`prefs:${agent.id}`)).toBeDefined()
+
+    const deleted = await send(app, root, 'DELETE', `/api/auth/admin/users/${agent.id}`)
+    expect(deleted.status).toBe(200)
+    expect((await json<MeResponse>(await send(app, cookie, 'GET', '/api/me'))).principal).toBeNull()
+    const viaToken = await app.request(`${origin}/api/api-surface/mcp/tokens`, {
+      headers: { authorization: `Bearer ${secret}` },
+    })
+    expect(viaToken.status).toBe(401)
+    expect(await store.kv!.get(`prefs:${agent.id}`)).toBeUndefined()
+    expect(await store.kv!.get(`mcp:tokens:${agent.id}`)).toBeUndefined()
+
+    const actions = (await store.audit.list({ targetId: agent.id })).events.map((e) => e.action)
+    expect(actions).toEqual(expect.arrayContaining(['user.deleted', 'user.delete']))
+    const legacy = await send(app, root, 'DELETE', '/api/auth/admin/legacy-users')
+    expect(await json(legacy)).toEqual({ deleted: [], skipped: [] })
+    expect((await store.audit.list({ action: 'legacy-user.delete' })).events).toHaveLength(1)
+  })
+
   test('the old /auth mount is gone; unknown /api/auth paths are 404', async () => {
     const app = setup()
     expect((await app.request(`${origin}/auth/users/me`)).status).toBe(404)

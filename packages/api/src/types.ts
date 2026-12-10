@@ -1226,8 +1226,11 @@ export interface PersonView {
 
 // Users (only with the `users` auth provider), under `/api/auth`.
 
-/** How a user reads in the panel: a config super admin, an admin, a GitLab member or an agent account. */
-export type UserRole = 'super-admin' | 'admin' | 'member' | 'agent'
+/**
+ * How a user reads in the panel: a config super admin, an admin, a GitLab member, an agent account,
+ * or a legacy account from before GitLab sign-in that cannot sign in any more.
+ */
+export type UserRole = 'super-admin' | 'admin' | 'member' | 'agent' | 'legacy'
 
 /** A user as `GET /api/auth/admin/users` lists them. */
 export interface UserView {
@@ -1250,6 +1253,16 @@ export interface UserView {
   avatarUrl: string
   /** When the user last made a signed-in request (recorded at most once a minute). */
   lastSeenAt?: Timestamp
+}
+
+/**
+ * `DELETE /api/auth/admin/users/:id` (one account) and `DELETE /api/auth/admin/legacy-users`
+ * (every legacy account the caller may delete): who was deleted, as which kind of account, and
+ * which legacy accounts were kept and why.
+ */
+export interface DeleteUsersResult {
+  deleted: { id: string; name: string; kind: 'gitlab' | 'agent' | 'legacy' }[]
+  skipped: { id: string; name: string; reason: string }[]
 }
 
 /** One repository a user may reach through their forge role. */

@@ -2313,6 +2313,35 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect((await store.users.getUser('u1'))?.avatarSeed).toBeUndefined()
     })
 
+    test('users: the legacy marker round-trips; removing a user leaves others alone', async () => {
+      await store.users.putUser(user('u1', { legacy: true }))
+      await store.users.putUser(user('u2'))
+      expect((await store.users.getUser('u1'))?.legacy).toBe(true)
+      expect((await store.users.getUser('u2'))?.legacy).toBeUndefined()
+      await store.users.putUser(user('u1'))
+      expect((await store.users.getUser('u1'))?.legacy).toBeUndefined()
+      await store.users.putIdentity({ provider: 'gitlab', subject: '7', userId: 'u2' })
+      await store.users.replaceRepoAccess('u2', [
+        {
+          userId: 'u2',
+          forge: 'work',
+          path: 'shapes/a',
+          level: 30,
+          source: 'sweep',
+          syncedAt: 'now',
+        },
+      ])
+      await store.audit.append(
+        auditInput(1, { actor: { id: 'u1', name: 'User u1', provider: 'users' } }),
+      )
+      await store.users.removeUser('u1')
+      await store.users.removeUser('missing')
+      expect((await store.users.listUsers()).map((each) => each.id)).toEqual(['u2'])
+      expect((await store.audit.list({ actor: 'u1' })).events).toHaveLength(1)
+      expect(await store.users.listIdentities('u2')).toHaveLength(1)
+      expect(await store.users.listRepoAccess('u2')).toHaveLength(1)
+    })
+
     test('activity: replaceFrom replaces one repository from a day on, idempotently', async () => {
       const activity = store.activity
       if (!activity) return

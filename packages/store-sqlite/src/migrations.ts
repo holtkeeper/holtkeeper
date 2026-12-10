@@ -1476,6 +1476,20 @@ export const migrations: readonly Migration[] = [
       DROP TABLE chat_threads;
     `,
   },
+  {
+    version: 50,
+    sql: `
+      ALTER TABLE users ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0;
+      UPDATE users SET legacy = 1
+        WHERE id NOT IN (SELECT user_id FROM identities)
+          AND id IN (
+            SELECT target_id FROM audit_events
+            WHERE target_type = 'user' AND target_id IS NOT NULL
+              AND (action IN ('passkey.registered', 'user.recovered', 'user.signed_up', 'identity.linked', 'account.linked')
+                OR (action = 'user.login'
+                  AND coalesce(json_extract(event, '$.details.method'), '') NOT IN ('link', 'login'))));
+    `,
+  },
 ]
 
 /**

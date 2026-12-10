@@ -123,6 +123,7 @@ export interface UserRow {
   created_by: string | null
   avatar_seed: string | null
   last_seen_at: PgTimestamp | null
+  legacy?: boolean
 }
 
 export const toUser = (r: UserRow): User => ({
@@ -137,6 +138,7 @@ export const toUser = (r: UserRow): User => ({
   ...(r.avatar_seed !== null && r.avatar_seed !== undefined && { avatarSeed: r.avatar_seed }),
   ...(r.last_seen_at !== null &&
     r.last_seen_at !== undefined && { lastSeenAt: iso(r.last_seen_at) }),
+  ...(r.legacy === true && { legacy: true }),
 })
 
 export interface IdentityRow {

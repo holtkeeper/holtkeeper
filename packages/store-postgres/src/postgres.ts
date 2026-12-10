@@ -325,15 +325,15 @@ function coreStores(db: () => Promise<Db>): CoreStores {
         const { sql, t } = await db()
         await sql`
           INSERT INTO ${t.users} AS cur (id, name, email, email_lower, grants, disabled, session_version,
-            created_at, created_by, avatar_seed, last_seen_at)
+            created_at, created_by, avatar_seed, last_seen_at, legacy)
           VALUES (${u.id}, ${u.name}, ${orNull(u.email)}, ${u.email?.toLowerCase() ?? null},
             ${sql.json(u.grants)}, ${u.disabled}, ${u.sessionVersion}, ${u.createdAt}, ${orNull(u.createdBy)},
-            ${orNull(u.avatarSeed)}, ${orNull(u.lastSeenAt)}::timestamptz)
+            ${orNull(u.avatarSeed)}, ${orNull(u.lastSeenAt)}::timestamptz, ${u.legacy === true})
           ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email,
             email_lower = excluded.email_lower, grants = excluded.grants, disabled = excluded.disabled,
             session_version = excluded.session_version, created_at = excluded.created_at,
             created_by = excluded.created_by, avatar_seed = excluded.avatar_seed,
-            last_seen_at = GREATEST(cur.last_seen_at, excluded.last_seen_at)`
+            legacy = excluded.legacy, last_seen_at = GREATEST(cur.last_seen_at, excluded.last_seen_at)`
       },
       async touchUser(id, at) {
         const { sql, t } = await db()

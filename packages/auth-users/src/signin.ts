@@ -190,6 +190,11 @@ async function signInPerson(
       username: identity.username,
     })
   } else if (linked) {
+    if (user.legacy) {
+      const { legacy: _, ...person } = user
+      user = person
+      await ctx.store.putUser(user)
+    }
     await ctx.logSystem('user.linked', user.id, { via: 'email', username: identity.username })
   }
   if (identity.email && user.email !== identity.email) {

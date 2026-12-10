@@ -93,6 +93,15 @@ const view = ({
 /** A stored token as its owner's list keeps it, without principal and session. */
 const listed = (token: StoredToken) => ownedTokenSchema.parse(token)
 
+/** Deletes every token of `principalId`, expired or not, with its owner list. */
+export async function removeTokensOf(kv: KvStore, principalId: string): Promise<void> {
+  const parsed = z.array(ownedTokenSchema).safeParse(await kv.get(ownerKey(principalId)))
+  for (const token of parsed.success ? parsed.data : [])
+    // oxlint-disable-next-line no-await-in-loop -- a person holds a handful of tokens
+    await kv.delete(tokenKey(token.hash))
+  await kv.delete(ownerKey(principalId))
+}
+
 /** Options of `mcpTokens`. */
 export interface McpTokensOptions {
   kv: KvStore

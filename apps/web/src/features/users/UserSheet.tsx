@@ -1,5 +1,5 @@
 import type { UserView } from '@holtkeeper/api'
-import { KeyRound, Pencil, Power, ShieldCheck, ShieldOff } from 'lucide-react'
+import { KeyRound, Pencil, Power, ShieldCheck, ShieldOff, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
@@ -8,6 +8,7 @@ import { actionLabel, outcomeLabel, outcomeTone, targetLabel } from '../../lib/a
 import { formatDate, formatDateTime, formatRelative, shortId } from '../../lib/format.ts'
 import {
   accessLabel,
+  accountLine,
   lastSeenLabel,
   userStatusLabels,
   userStatusOf,
@@ -55,8 +56,16 @@ export const isUserSheetTab = (value: unknown): value is UserSheetTab =>
   sheetTabs.some((tab) => tab === value)
 
 function AccessTab({ user }: { user: UserView }) {
-  const access = useUserAccess(user.id, user.role !== 'agent')
+  const access = useUserAccess(user.id, user.role !== 'agent' && user.role !== 'legacy')
   const now = useNow()
+  if (user.role === 'legacy')
+    return (
+      <p className="text-[12.5px] text-muted">
+        Legacy accounts come from before GitLab sign-in and cannot sign in any more. If the person
+        signs in with GitLab under the same email, this account becomes theirs again; otherwise
+        delete it.
+      </p>
+    )
   if (user.role === 'agent')
     return (
       <p className="text-[12.5px] text-muted">
@@ -137,6 +146,12 @@ function RoleTab({ user, self }: { user: UserView; self: boolean }) {
     return (
       <Notice tone="accent" title="Super admin · from config">
         The server config names their GitLab username. Only a config change removes them.
+      </Notice>
+    )
+  if (user.role === 'legacy')
+    return (
+      <Notice tone="warning" title="Legacy account">
+        It has no role to change: it cannot sign in. Rename, disable or delete it.
       </Notice>
     )
   if (user.role === 'agent') {
@@ -292,14 +307,17 @@ export function UserSheet({
   onNext?: () => void
 }) {
   const { canGlobal, principal, superAdmin } = useSession()
-  const { update } = useUserMutations()
+  const { update, remove } = useUserMutations()
   const [editing, setEditing] = useState(false)
   const [disabling, setDisabling] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [issuing, setIssuing] = useState(false)
   const self = user.id === principal.id
   const canWrite = canGlobal('users:write') && !self && user.role !== 'super-admin'
   const protectedAdmin =
-    (user.role === 'admin' || (user.role === 'agent' && agentPresetOf(user.grants) === 'admin')) &&
+    (user.role === 'admin' ||
+      ((user.role === 'agent' || user.role === 'legacy') &&
+        agentPresetOf(user.grants) === 'admin')) &&
     !superAdmin
   const status = userStatusOf(user)
 
@@ -333,7 +351,10 @@ export function UserSheet({
       quietActions={quietActionsOf([linkAction, toggle].filter((a) => a !== undefined))}
       more={
         canWrite && !protectedAdmin
-          ? [{ label: 'Rename', icon: Pencil, onAction: () => setEditing(true) }]
+          ? [
+              { label: 'Rename', icon: Pencil, onAction: () => setEditing(true) },
+              { label: 'Delete', icon: Trash2, danger: true, onAction: () => setDeleting(true) },
+            ]
           : []
       }
       tabs={{
@@ -374,7 +395,7 @@ export function UserSheet({
                 </span>
               )
             ) : (
-              <span className="text-xs text-muted">Agent account</span>
+              <span className="text-xs text-muted">{accountLine(user)}</span>
             )}
           </div>
         </div>
@@ -416,6 +437,29 @@ export function UserSheet({
         }
       >
         {user.name} is signed out everywhere and cannot sign in until someone enables them again.
+      </ConfirmDialog>
+      <ConfirmDialog
+        isOpen={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete ${user.name}?`}
+        confirmLabel="Delete for good"
+        isPending={remove.isPending}
+        onConfirm={() =>
+          remove.mutate(user.id, {
+            onSuccess: () => {
+              setDeleting(false)
+              notify.success('Account deleted', user.name)
+              onClose()
+            },
+            onError: (error) => notify.error('Not deleted', messageOf(error)),
+          })
+        }
+      >
+        The account of {user.name} ({accountLine(user)}) goes with its sessions, tokens and
+        preferences. The audit log keeps what it did. This cannot be undone.
+        {user.role === 'member' || user.role === 'admin'
+          ? ' If they still have GitLab access, signing in again creates a new account.'
+          : null}
       </ConfirmDialog>
     </SideSheet>
   )

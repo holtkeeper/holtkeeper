@@ -25,6 +25,19 @@ export const personOf = (
 }
 
 /**
+ * How the actor of an audit event is shown: the user as they are now, or the name the event
+ * recorded, marked `(deleted)` for a `users` account that no longer exists.
+ */
+export const actorPersonOf = (
+  people: Readonly<Record<string, PersonView>>,
+  actor: { id: string; name: string; provider: string },
+): PersonView & { known: boolean } => {
+  const known = personOf(people, actor.id)
+  if (known.known) return known
+  return { ...known, name: actor.provider === 'users' ? `${actor.name} (deleted)` : actor.name }
+}
+
+/**
  * Where a person stands: signing in, a GitLab member whose repository access is gone (they cannot
  * sign in until GitLab gives them a tracked repository again), or switched off.
  */
@@ -54,12 +67,21 @@ export const userStatusTone = {
 
 /** `12 manage · 30 read`, `Everything` for admins, `None` without repositories. */
 export function accessLabel(user: UserView): string {
+  if (user.role === 'legacy') return 'Cannot sign in'
   if (user.role === 'super-admin' || user.role === 'admin') return 'Everything'
   const { manage, read } = user.access
   if (user.role === 'agent' && manage + read === 0) return 'Reads everything'
   const parts = [manage ? `${manage} manage` : '', read ? `${read} read` : ''].filter(Boolean)
   return parts.join(' · ') || 'None'
 }
+
+/** The line under a person's name: `@username`, `Legacy account` or `Agent account`. */
+export const accountLine = (user: UserView): string =>
+  user.gitlab
+    ? `@${user.gitlab.username}`
+    : user.role === 'legacy'
+      ? 'Legacy account'
+      : 'Agent account'
 
 /** `just now`, `3 hours ago` or `Never`. */
 export const lastSeenLabel = (user: UserView, now: Date): string =>

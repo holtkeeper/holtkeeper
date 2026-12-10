@@ -8,6 +8,7 @@ import { type RepoAccess, SYSTEM_ACTOR } from '@holtkeeper/store'
 import { appendAudit } from './audit.ts'
 import type { ServerDeps } from './context.ts'
 import { signInProviderFor } from './forge-actors.ts'
+import { forgetUser } from './forget-user.ts'
 import { periodicDuty } from './leader.ts'
 import { knownRepos } from './new-repos.ts'
 
@@ -50,11 +51,15 @@ export function trackedForSignIn(
   return tracked
 }
 
-/** What the server answers the auth provider: tracked repositories and forge matches. */
-export function authHostFor(deps: Pick<Deps, 'config' | 'auth'>): AuthHost {
+/**
+ * What the server answers the auth provider: tracked repositories, forge matches, and the cleanup
+ * of deleted users.
+ */
+export function authHostFor(deps: Pick<Deps, 'config' | 'auth' | 'store'>): AuthHost {
   return {
     trackedRepos: async (_signIn, paths) => trackedForSignIn(deps, paths),
     forgeMatches: async () => signInForges(deps).length > 0,
+    forgetUser: (userId) => forgetUser(deps.store, userId),
   }
 }
 

@@ -12,7 +12,8 @@ const usage = `Usage: holtkeeper <command> [options]
 Commands:
   serve                     Start the server from the config's \`server\` section
   users <action>            Manage accounts in the config's store: list, add <name> (an agent
-                            account), login-link <user> (agents only; user is an id, email or name)
+                            account), login-link <user> (agents only), delete <user> (for good);
+                            user is an id, email or unique name
   secrets <action>          Secret reports: fingerprint (of the value on stdin),
                             match <fingerprint...> (find it in an OpenBao/Vault KV v2 engine)
   review-eval               Measure Code Review: precision and recall on the golden set (needs

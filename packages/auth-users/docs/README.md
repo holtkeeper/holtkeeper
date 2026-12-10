@@ -33,10 +33,16 @@ const auth = usersAuth({
 - `createUser({ store, audit?, actor, now? }, { name, grants })`, `findUser(store, idEmailOrName)`,
   `issueUserLink(manage, { user, origin, ttlMs })`, `adminGrants`, `viewerGrants`,
   `presetGrants(preset)` — agent account management for operators with direct store access (the
-  CLI's `users` command). `issueUserLink` throws for users with a GitLab identity.
+  CLI's `users` command). `issueUserLink` throws for users with a GitLab identity and legacy
+  accounts.
+- `accountKind(store, user)` — `AccountKind`: `gitlab` (a sign-in identity), `legacy` (see
+  Legacy accounts) or `agent`.
+- `deleteUser({ ...manage, forget? }, user)` — deletes an account without permission checks (the
+  CLI's `users delete`): `UserStore.removeUser`, then `forget(userId)` for what the caller keeps
+  elsewhere, then `user.deleted` in the audit log; returns the `AccountKind`.
 - Types `UserView`, `UserList`, `UserRole`, `RepoAccessView`, `UserAccessView`, `AccountView`,
-  `LinkResponse`, `PeopleSummary`, `AccessSyncStatus` — structurally identical to those in
-  `@holtkeeper/api`.
+  `LinkResponse`, `PeopleSummary`, `AccessSyncStatus`, `DeleteResult` (`DeleteUsersResult`) —
+  structurally identical to those in `@holtkeeper/api`.
 
 ## Sign-in
 
@@ -86,6 +92,25 @@ sets the session cookie and redirects to `/`; a used or expired link redirects t
 identity since it was issued (by the email link at sign-in) no longer signs in. Link tokens are 32
 random bytes; only their SHA-256 hash is stored.
 
+## Legacy accounts
+
+Accounts from before GitLab sign-in that are not agent accounts carry `User.legacy`: a store
+migration set it once for users without any identity whose audit history shows a passkey
+registration, a recovery, an OIDC sign-up or link, or a sign-in other than by login link. Their
+role is `legacy`; they cannot sign in, get no login links (409) and no admin or preset changes
+(400), but can be renamed, disabled and deleted. A legacy account that signs in with GitLab
+(matched by email) loses the marker and reads as a person again.
+
+## Deleting accounts
+
+`DELETE /admin/users/:id` deletes one account; `DELETE /admin/legacy-users` deletes every legacy
+account the caller may delete and lists the ones it kept with the reason. Refused: yourself (403),
+a super admin from config (403), an admin (`*` on everything, legacy and agent admins included)
+unless the caller is a super admin (403), and the last enabled admin (409). The store removes the
+user with its identities, link tokens and repository access, `AuthHost.forgetUser` drops what the
+server keeps elsewhere, and the user's sessions and tokens stop working at once. Each deleted
+account appends `user.deleted` with `{ name, kind }`; earlier audit events of the user stay.
+
 ## Routes
 
 Relative to `/api/auth`. Errors are `{ error }` JSON: 400 invalid input, 401 not signed in, 403
@@ -105,6 +130,8 @@ forbidden, 404 unknown, 405 wrong method, 409 conflict.
 | POST   | `/admin/users`                | `users:write` globally | `{ name, preset }` → 201 `LinkResponse` (agent, 15 min link) |
 | PATCH  | `/admin/users/:id`            | `users:write` globally | `{ name?, disabled?, admin?, preset? }` → `UserView`         |
 | POST   | `/admin/users/:id/login-link` | `users:write` globally | `{ ttl?: '15m' \| '1h' \| '24h' }` → 201 `LinkResponse`      |
+| DELETE | `/admin/users/:id`            | `users:write` globally | `DeleteResult` with the one account                          |
+| DELETE | `/admin/legacy-users`         | `users:write` globally | `DeleteResult`: deleted and skipped legacy accounts          |
 
 ## Rules
 
@@ -113,11 +140,12 @@ forbidden, 404 unknown, 405 wrong method, 409 conflict.
   an admin, changing an admin agent and issuing its login link.
 - Disable, admin and preset changes bump `sessionVersion`, which ends every session and token of
   the user.
-- Login links only for agent accounts (409 for people with GitLab).
+- Login links only for agent accounts (409 for people with GitLab and legacy accounts).
+- Deleting follows Deleting accounts above.
 
-`UserView.role` is `super-admin`, `admin`, `member` (GitLab, no admin grant) or `agent`;
+`UserView.role` is `super-admin`, `admin`, `member` (GitLab, no admin grant), `agent` or `legacy`;
 `access` counts managed and read repositories with the last sync time; `gitlab` names the GitLab
-account. `lastSeenAt` is written at most once a minute per user. `PeopleSummary` counts enabled users by role, disabled users, members left without access
+account. `lastSeenAt` is written at most once a minute per user. `PeopleSummary` counts enabled users by role, legacy accounts, disabled users, members left without access
 (`noAccess`) and carries the last access sweep (`access:sync:status` in `kv`).
 
 ## Audit
@@ -126,7 +154,8 @@ With `audit`, sign-ins append `user.login` (`method: 'gitlab' | 'link'`), `user.
 'gitlab'`), `user.linked` (`via: 'email'`), `user.signin_refused` (`reason`, GitLab username; outcome
 `denied`) and `user.super_admin_mismatch` with the `system` actor; `PATCH /me` appends
 `user.renamed`. `createUser` and `issueUserLink` append `user.created` and `user.link_issued`. Admin
-changes under `/admin` are recorded by the server's audit middleware.
+changes under `/admin` are recorded by the server's audit middleware; deletions also append
+`user.deleted` (`name`, `kind`), from `deleteUser` with the operator as actor.
 
 ## Security notes
 

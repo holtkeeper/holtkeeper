@@ -7,7 +7,10 @@ const MAX_SNOOZES = 500
 
 const storedSchema = z.array(z.object({ id: z.string(), until: z.string() }))
 
-const keyOf = (principalId: string) => `snooze:${principalId}`
+/** The KV key of a principal's snoozes. */
+export const snoozesKey = (principalId: string) => `snooze:${principalId}`
+
+const keyOf = snoozesKey
 
 const soonestFirst = (a: Snooze, b: Snooze) =>
   a.until.localeCompare(b.until) || a.id.localeCompare(b.id)
