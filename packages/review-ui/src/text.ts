@@ -94,6 +94,7 @@ export function textWidth(text: string, style: TextStyle): number {
   }
   return Math.ceil(em * style.size * 10) / 10
 }
+
 const XML_ESCAPES: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',

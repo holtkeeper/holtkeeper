@@ -12,6 +12,7 @@ import {
 export const reviewMessageCatalog = defineCatalog({
   id: 'review',
   title: 'Code review',
+  terms: ['Start review', 'My review preferences'],
   messages: {
     'progress.running': {
       text: '⏳ **Holtkeeper is reviewing this merge request.** This usually takes a few minutes. Please wait until the review finishes: its comments and a summary will appear here.',
