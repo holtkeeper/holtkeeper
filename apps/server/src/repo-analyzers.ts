@@ -1,10 +1,7 @@
-import type { RepoTarget } from '@holtkeeper/access'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { RepoRef } from '@holtkeeper/forge'
 import { analyzerOff, repoAnalyzersKey } from '@holtkeeper/settings'
 import type { Store } from '@holtkeeper/store'
-
-import { repoTarget } from './context.ts'
 
 /**
  * Whether `repo.analyzers` turns `kind` off on `repo`: `{ reason? }` when it does, `undefined`
@@ -17,13 +14,13 @@ export async function analyzerOffFor(
   repo: RepoRef,
   kind: string,
 ): Promise<{ reason?: string } | undefined> {
-  return analyzerOff(await store.settings.list(repoAnalyzersKey), repoTarget(config, repo), kind)
+  return analyzerOff(await store.settings.list(repoAnalyzersKey), repo, kind)
 }
 
 /** Whether `repo.analyzers` turns `kind` off on a repository, from one read of the settings. */
 export async function analyzerOffFilter(
   store: Pick<Store, 'settings'>,
-  targetOf: (repo: RepoRef) => RepoTarget,
+  targetOf: (repo: RepoRef) => RepoRef,
   kind: string,
 ): Promise<(repo: RepoRef) => boolean> {
   const entries = await store.settings.list(repoAnalyzersKey)

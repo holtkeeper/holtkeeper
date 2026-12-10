@@ -1,13 +1,7 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import {
-  literalDepth,
-  pathPatternSchema,
-  splitPattern,
-  teamKeySchema,
-  teamMemberSchema,
-} from '@holtkeeper/access'
+import { literalDepth, pathPatternSchema, splitPattern } from '@holtkeeper/access'
 import type { AiProviderPlugin } from '@holtkeeper/agent'
 import type { AuthProvider } from '@holtkeeper/auth'
 import type { ForgeDefinition, Secret } from '@holtkeeper/forge'
@@ -16,8 +10,6 @@ import { webPaths } from '@holtkeeper/web-paths'
 import { z } from 'zod'
 
 const id = z.string().regex(/^[a-z][a-z0-9-]*$/, 'use lowercase letters, digits and dashes')
-
-export { teamKeySchema }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -205,11 +197,9 @@ const scheduleSchema = z
     /** Analyzer kinds to run. */
     analyzers: z.array(z.string().min(1)).min(1),
     /**
-     * Teams whose repositories are analyzed. With neither `teams` nor `repos` every repository is;
-     * with both, a repository matching either. Group-scope analyzers run once per team.
+     * Repositories matching one of these path patterns, e.g. `acme/*\/game-frontend`; every
+     * repository when omitted. Fleet-scope analyzers run once per forge.
      */
-    teams: z.array(teamKeySchema).optional(),
-    /** Repositories matching one of these path patterns, e.g. `acme/*\/game-frontend`. */
     repos: z.array(pathPatternSchema).optional(),
     /** Options per analyzer kind. */
     options: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
@@ -290,12 +280,8 @@ const jobsFileSchema = z.object({
   webhookSecret: secretSchema.optional(),
 })
 
-/**
- * Which repositories a trigger covers: owned by one of `teams` or matching one of the path
- * patterns in `repos`. Every repository when both are omitted.
- */
+/** Which repositories a trigger covers: those matching one of `repos`, or every repository. */
 const targetShape = {
-  teams: z.array(teamKeySchema).optional(),
   repos: z.array(pathPatternSchema).optional(),
 }
 
@@ -340,7 +326,7 @@ const jobsSchema = jobsFileSchema.extend({
     .optional(),
   /**
    * Analyzers run once for a repository the first time a listing finds it (a new repository, or
-   * one a new or widened team brings in). Only repository analyzers that do not
+   * one a widened fleet pattern brings in). Only repository analyzers that do not
    * change repositories (not `exclusive`) are queued, and only where their `appliesTo` matches.
    */
   onNewRepo: z
@@ -395,22 +381,6 @@ const limitsSchema = z.object({
   distributed: z.boolean().default(false),
 })
 
-/** A team's display name: trimmed, 1–60 characters. Its key stays the identity everywhere. */
-export const teamTitleSchema = z.string().trim().min(1).max(60)
-
-/**
- * A team: the path patterns it owns (minus `exclude`) and only consumes, and its members. See
- * `TeamDefinition` of `@holtkeeper/access`.
- */
-export const teamSchema = z.object({
-  /** Shown to people instead of the key. */
-  title: teamTitleSchema.optional(),
-  owns: z.array(pathPatternSchema).min(1),
-  exclude: z.array(pathPatternSchema).default([]),
-  consumes: z.array(pathPatternSchema).default([]),
-  members: z.array(teamMemberSchema).default([]),
-})
-
 /** Folders of one forge Holtkeeper works on: path globs without a forge prefix. */
 const fleetSchema = z.object({
   include: z.array(pathPatternSchema).default([]),
@@ -462,8 +432,8 @@ const automation = `Ops › Automation, ${webPaths.automation()}`
  */
 export const removedConfigKeys: Readonly<Record<string, string>> = {
   forges: `forges are added in the panel (${integrations})`,
-  groups: `groups were replaced by teams, edited in the panel (Repos › Teams, ${webPaths.teams()})`,
-  teams: `teams are edited in the panel (Repos › Teams, ${webPaths.teams()})`,
+  groups: 'teams were removed; repository lists filter by your activity',
+  teams: 'teams were removed; repository lists filter by your activity',
   repos: 'repository traits are edited in the panel',
   plugins: 'plugins were removed',
   'jobs.schedules': `schedules are edited in the panel (${automation})`,
@@ -478,7 +448,7 @@ export const removedConfigKeys: Readonly<Record<string, string>> = {
 }
 
 /**
- * The config the server runs on: the file config plus forges, teams, repository traits,
+ * The config the server runs on: the file config plus forges, fleet patterns, repository traits,
  * schedules, triggers, bot usernames and webhook secrets from panel documents. References between
  * them are checked.
  */
@@ -486,11 +456,7 @@ export const configSchema = z
   .object({
     ...fileShape,
     forges: z.record(id, forgeSchema).default({}),
-    teams: z.record(teamKeySchema, teamSchema).default({}),
-    /**
-     * Path globs per forge id whose repositories Holtkeeper works on besides those teams own or
-     * consume (see `fleetPatterns`).
-     */
+    /** Path globs per forge id whose repositories Holtkeeper works on (see `fleetPatterns`). */
     fleet: z.record(id, fleetSchema).default({}),
     repos: z.record(z.string(), repoSchema).default({}),
     jobs: jobsSchema.prefault({}),
@@ -531,13 +497,6 @@ export const configSchema = z
     for (const [forgeId, fleet] of Object.entries(config.fleet)) {
       rootless(fleet.include, ['fleet', forgeId, 'include'])
     }
-    for (const [name, team] of Object.entries(config.teams)) {
-      for (const key of ['owns', 'exclude', 'consumes'] as const) {
-        unknownForge(team[key], ['teams', name, key])
-      }
-      rootless(team.owns, ['teams', name, 'owns'])
-      rootless(team.consumes, ['teams', name, 'consumes'])
-    }
 
     for (const [pattern, repo] of Object.entries(config.repos)) {
       if (repo.forge && !(repo.forge in config.forges)) {
@@ -549,18 +508,10 @@ export const configSchema = z
       }
     }
 
-    const unknownTeams = (teams: readonly string[] | undefined, path: PropertyKey[]) => {
-      for (const team of teams ?? []) {
-        if (!(team in config.teams)) {
-          ctx.addIssue({ code: 'custom', path, message: `unknown team "${team}"` })
-        }
-      }
-    }
     const checkTarget = (
-      target: { teams?: string[] | undefined; repos?: string[] | undefined } | undefined,
+      target: { repos?: string[] | undefined } | undefined,
       path: PropertyKey[],
     ) => {
-      unknownTeams(target?.teams, [...path, 'teams'])
       unknownForge(target?.repos, [...path, 'repos'])
     }
     const scheduleNames = new Set<string>()
@@ -590,37 +541,17 @@ export type HoltkeeperConfig = z.output<typeof configSchema>
 
 /**
  * The path globs (without forge prefix) whose repositories on `forge` make up the fleet: the
- * forge's own `fleet` includes plus every team's `owns` and `consumes` pattern that applies to
- * the forge. `exclude` holds the forge's fleet exclusions; team exclusions only narrow ownership.
- * Repositories outside these patterns are not listed, scheduled or shown.
+ * forge's `fleet` includes and excludes. Repositories outside them are not listed, scheduled or
+ * shown.
  */
 export function fleetPatterns(
-  config: Pick<HoltkeeperConfig, 'fleet' | 'teams'>,
+  config: Pick<HoltkeeperConfig, 'fleet'>,
   forge: string,
 ): { include: string[]; exclude: string[] } {
-  const include = new Set(config.fleet[forge]?.include ?? [])
-  for (const team of Object.values(config.teams)) {
-    for (const pattern of [...team.owns, ...team.consumes]) {
-      const split = splitPattern(pattern)
-      if (split.forge === undefined || split.forge === forge) include.add(split.glob)
-    }
+  return {
+    include: [...(config.fleet[forge]?.include ?? [])],
+    exclude: [...(config.fleet[forge]?.exclude ?? [])],
   }
-  return { include: [...include], exclude: [...(config.fleet[forge]?.exclude ?? [])] }
-}
-
-/** The configured teams, or anything shaped like them, by key. */
-type TeamTitles = Readonly<Record<string, { title?: string | undefined }>>
-
-/** What people see for team `key`: its title, or the key when it has none or is unknown. */
-export const teamTitle = (teams: TeamTitles, key: string): string => teams[key]?.title ?? key
-
-/**
- * Team `key` for text a reader may act on: `Title (key)` when it has a title, else the key, so
- * the key needed for tool calls and settings is always there.
- */
-export function teamLabel(teams: TeamTitles, key: string): string {
-  const title = teams[key]?.title
-  return title && title !== key ? `${title} (${key})` : key
 }
 
 /** Identity helper that types a config module's default export. */

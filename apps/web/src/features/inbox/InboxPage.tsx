@@ -1,7 +1,7 @@
 import type { InboxFeed, InboxItem, InboxKind } from '@holtkeeper/api'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { Check, Clock, Gauge, Inbox, Lightbulb, X, type LucideIcon } from 'lucide-react'
-import { type ReactNode, useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
 import { useInbox, useInboxDecisions, useSnoozeMutations } from '../../api/queries.ts'
@@ -15,7 +15,7 @@ import {
   approveLabel,
   canApprove,
   canReject,
-  groupInbox,
+  filterInbox,
   inboxKinds,
   inboxKpis,
   inboxSorts,
@@ -300,8 +300,7 @@ function BulkErrors({ result, onDismiss }: { result: BulkResult; onDismiss: () =
 }
 
 /**
- * Home › Inbox: every decision waiting for the viewer in two sections, what they may decide in
- * their home teams and what their teams can also decide, with a summary strip, kind segments,
+ * Home › Inbox: every decision waiting for the viewer in one list, with a summary strip, kind segments,
  * inline and bulk decisions with per-row errors, a Snoozed tab and a side sheet per item. J and K
  * step through rows, A approves, R rejects and S snoozes the open one.
  */
@@ -322,18 +321,11 @@ export function InboxPage() {
     void navigate({ search: (previous) => parseInboxSearch({ ...previous, ...patch }) })
 
   const feed = inbox.data
-  const sections = feed
-    ? groupInbox(feed, {
-        tab,
-        kind,
-        query,
-        ...(search.sort && { sort: search.sort }),
-        mine: search.for === 'mine',
-      })
+  const rows = feed
+    ? filterInbox(feed, { tab, kind, query, ...(search.sort && { sort: search.sort }) })
     : []
-  const rows = sections.flatMap((section) => section.items)
   const ids = rows.map((item) => item.id)
-  const all = feed ? [...feed.mine, ...feed.teams] : []
+  const all = feed?.items ?? []
   const current = all.find((item) => item.id === search.item)
   const step = neighbours(ids, search.item)
   const openItem = (id: string | undefined) => set({ item: id })
@@ -452,24 +444,6 @@ export function InboxPage() {
       filters={
         <>
           <SegmentedTabs
-            aria-label="Whose decisions"
-            selected={search.for ?? 'all'}
-            onSelect={(id) => {
-              setSelected(new Set())
-              set({ for: id === 'mine' ? 'mine' : undefined })
-            }}
-            items={[
-              {
-                id: 'mine',
-                label: <>For me {kpis ? <Count>{kpis.mine}</Count> : null}</>,
-              },
-              {
-                id: 'all',
-                label: <>My teams {kpis ? <Count>{kpis.total}</Count> : null}</>,
-              },
-            ]}
-          />
-          <SegmentedTabs
             aria-label="Inbox tab"
             selected={tab}
             onSelect={(id) => {
@@ -498,8 +472,7 @@ export function InboxPage() {
           <Strip
             label="Inbox summary"
             cells={[
-              { value: kpis.mine, label: 'wait for you' },
-              { value: kpis.teams, label: 'more for your teams' },
+              { value: kpis.total, label: 'wait for you' },
               ...(kpis.expired
                 ? [{ value: kpis.expired, label: 'expired', tone: 'danger' as const }]
                 : []),
@@ -628,28 +601,22 @@ export function InboxPage() {
               </tr>
             </thead>
             <tbody>
-              {sections.map((section) =>
-                section.items.length ? (
-                  <SectionRows key={section.id} label={section.label} count={section.items.length}>
-                    {section.items.map((item) => (
-                      <Row
-                        key={item.id}
-                        item={item}
-                        feed={feed!}
-                        now={now}
-                        selected={selected}
-                        onSelect={setSelected}
-                        open={item.id === search.item}
-                        onOpen={() => openItem(item.id)}
-                        decide={decide}
-                        onSnooze={() => snooze(item)}
-                        busy={busy}
-                        {...(errors[item.id] && { error: errors[item.id] })}
-                      />
-                    ))}
-                  </SectionRows>
-                ) : null,
-              )}
+              {rows.map((item) => (
+                <Row
+                  key={item.id}
+                  item={item}
+                  feed={feed!}
+                  now={now}
+                  selected={selected}
+                  onSelect={setSelected}
+                  open={item.id === search.item}
+                  onOpen={() => openItem(item.id)}
+                  decide={decide}
+                  onSnooze={() => snooze(item)}
+                  busy={busy}
+                  {...(errors[item.id] && { error: errors[item.id] })}
+                />
+              ))}
             </tbody>
           </Table>
         )}
@@ -691,30 +658,5 @@ export function InboxPage() {
         </SideSheet>
       )}
     </Page>
-  )
-}
-
-function SectionRows({
-  label,
-  count,
-  children,
-}: {
-  label: string
-  count: number
-  children: ReactNode
-}) {
-  return (
-    <>
-      <tr>
-        <th
-          colSpan={5}
-          scope="colgroup"
-          className="border-b border-line bg-raise px-3.5 py-1.5 text-left text-xs font-medium text-muted"
-        >
-          {label} · {count}
-        </th>
-      </tr>
-      {children}
-    </>
   )
 }

@@ -5,13 +5,14 @@ import { HTTPException } from 'hono/http-exception'
 
 import { authHostFor } from './access-sync.ts'
 import { auditMiddleware } from './audit.ts'
-import { type Env, ForbiddenException, type ServerDeps, withTeams } from './context.ts'
+import { type Env, ForbiddenException, type ServerDeps } from './context.ts'
 import { createEventDispatcher } from './events.ts'
 import { signInAccountOf } from './forge-actors.ts'
 import { releaseVersion } from './health.ts'
 import { inboxServiceFor } from './inbox.ts'
 import { repoHooks } from './repo-hooks.ts'
 import { accessRoutes } from './routes/access.ts'
+import { activityRoutes } from './routes/activity.ts'
 import { aiCatalogRoutes } from './routes/ai-catalog.ts'
 import { aiRoutes } from './routes/ai.ts'
 import { analysisRoutes } from './routes/analyses.ts'
@@ -41,7 +42,7 @@ import { qaRoutes } from './routes/qa.ts'
 import { releaseRoutes } from './routes/releases.ts'
 import { repoAvatarRoutes } from './routes/repo-avatars.ts'
 import { repoPageRoutes } from './routes/repo-page.ts'
-import { reachableTeams, repoRoutes } from './routes/repos.ts'
+import { repoRoutes } from './routes/repos.ts'
 import { reviewRoutes } from './routes/reviews.ts'
 import { ruleRoutes } from './routes/rules.ts'
 import { scheduleRoutes } from './routes/schedules.ts'
@@ -57,7 +58,7 @@ import { updateRoutes } from './routes/updates.ts'
 import { webhookRoutes } from './routes/webhooks.ts'
 import { supplyToolsAccess } from './tools/repos.ts'
 import { serverPoller } from './updates.ts'
-import { crossTeamPolicy } from './visibility.ts'
+import { catalogReachPolicy } from './visibility.ts'
 
 /**
  * The HTTP application: `/api/*` for the UI and clients (`/api/auth/*` served by the active auth
@@ -83,12 +84,7 @@ export function createApp(deps: ServerDeps) {
 
   app.use('*', async (c, next) => {
     const signedIn = await deps.auth.authenticate(c.req.raw)
-    c.set(
-      'principal',
-      signedIn
-        ? withTeams(deps.config, signedIn)
-        : await apiSurface.tokenPrincipal(c.req.raw, c.req.path),
-    )
+    c.set('principal', signedIn ?? (await apiSurface.tokenPrincipal(c.req.raw, c.req.path)))
     await next()
   })
   app.route('/api', snoozeRoutes(deps))
@@ -118,26 +114,20 @@ export function createApp(deps: ServerDeps) {
   api.get('/me', async (c) => {
     const publicUrl = deps.config.server?.publicUrl?.replace(/\/+$/, '')
     const principal = c.get('principal')
-    const teamTitles: Record<string, string> = {}
-    if (principal) {
-      const reach = await reachableTeams(deps, principal)
-      for (const [key, team] of Object.entries(deps.config.teams))
-        if (team.title && reach.has(key)) teamTitles[key] = team.title
-    }
     const account =
       principal?.provider === 'users' ? await signInAccountOf(deps, principal.id) : undefined
     return c.json<MeResponse>({
       principal: await withAvatar(deps, principal),
       auth: deps.auth.info(),
       ...account,
-      crossTeam: await crossTeamPolicy(deps.store.settings),
+      catalogReach: await catalogReachPolicy(deps.store.settings),
       ...(version && { version }),
       ...(publicUrl && { publicUrl }),
-      teamTitles,
     })
   })
   api.route('/', avatarRoutes(deps))
   api.route('/', preferenceRoutes(deps))
+  api.route('/', activityRoutes(deps))
   api.route('/', auditLogRoutes(deps))
   api.route('/', homeRoutes(deps))
   api.route('/', inboxRoutes(deps))

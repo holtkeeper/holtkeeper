@@ -35,8 +35,8 @@ export function newRepoAnalyzers(
 }
 
 /**
- * Queues the `jobs.onNewRepo` analyzers for `repos`, limited to the repositories its `teams` and
- * `repos` select (`selectionCovers`; every one when it names neither) and to analyzers
+ * Queues the `jobs.onNewRepo` analyzers for `repos`, limited to the repositories its `repos`
+ * select (`selectionCovers`; every one when it names none) and to analyzers
  * whose `appliesTo` matches (a failing check counts as applying) and whose options are valid with
  * the repository's `analyzers.<kind>` setting. Jobs get trigger `new-repo`, and kinds with a
  * `dailyLimit` are spread over the next days;
@@ -61,7 +61,7 @@ export async function queueNewRepoJobs(
     {
       config,
       analyzers: (deps.analyzers ?? []).filter((analyzer) => kinds.includes(analyzer.kind)),
-      resolveRepos: async () => repos.filter((repo) => selectionCovers(config, onNewRepo, repo)),
+      resolveRepos: async () => repos.filter((repo) => selectionCovers(onNewRepo, repo)),
       ...(options.forgeFor && { forgeFor: options.forgeFor }),
       ...(options.log && { log: options.log }),
     },

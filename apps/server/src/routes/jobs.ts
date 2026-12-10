@@ -1,4 +1,5 @@
-import { type Principal, type RepoTarget, can } from '@holtkeeper/access'
+import { type Principal, can } from '@holtkeeper/access'
+import { FLEET_PATH } from '@holtkeeper/analyzer'
 import type {
   AgentTranscriptView,
   AnalyzerHealthList,
@@ -15,7 +16,7 @@ import type {
   JobWhy,
 } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import { readJobLog, teamForges } from '@holtkeeper/jobs'
+import { readJobLog } from '@holtkeeper/jobs'
 import type { JobSearch } from '@holtkeeper/store'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -31,7 +32,6 @@ import {
   parseRepo,
   principalOf,
   readBody,
-  repoTarget,
 } from '../context.ts'
 import { type CostReader, analyzerHealth, jobCosts, jobStats, waitHints } from '../job-stats.ts'
 import { explainJob } from '../job-why.ts'
@@ -91,7 +91,7 @@ function narrowRepos(
 const createSchema = z.object({
   analyzer: z.string().min(1),
   repo: z.string().min(1).optional(),
-  team: z.string().min(1).optional(),
+  forge: z.string().min(1).optional(),
   ref: z.string().min(1).optional(),
   options: z.record(z.string(), z.unknown()).optional(),
 })
@@ -122,23 +122,19 @@ const RUN_ONLY_ENDPOINTS: Record<string, string> = {
 export const RUN_ONLY_ANALYZERS: ReadonlySet<string> = new Set(Object.keys(RUN_ONLY_ENDPOINTS))
 
 /**
- * The repository a job's permissions are checked on; group-scope jobs (`Job.group` holds a team
- * key) count as a repository of that team.
+ * The repository a job's permissions are checked on: its own, or for fleet-scope jobs
+ * `{ forge, path: FLEET_PATH }`, which only scopes covering that path reach.
  */
-export const jobTarget = (
-  config: ServerDeps['config'],
-  job: { repo: RepoRef; group?: string },
-): RepoTarget =>
-  job.group !== undefined ? { ...job.repo, teams: [job.group] } : repoTarget(config, job.repo)
+export const jobTarget = (job: { repo: RepoRef }): RepoRef => job.repo
 
 /** The jobs whose agent cost `principal` may read: `ai:read` or `ai:admin` on the job's target. */
-export function costReaderOf(config: ServerDeps['config'], principal: Principal): CostReader {
+export function costReaderOf(principal: Principal): CostReader {
   const readsAi = principal.grants.some((grant) =>
     grant.actions.some((action) => action === '*' || action === 'ai:read' || action === 'ai:admin'),
   )
   if (!readsAi) return undefined
   return (job) => {
-    const target = { kind: 'repo', repo: jobTarget(config, job) } as const
+    const target = { kind: 'repo', repo: jobTarget(job) } as const
     return can(principal, 'ai:read', target) || can(principal, 'ai:admin', target)
   }
 }
@@ -148,7 +144,7 @@ export function costReaderOf(config: ServerDeps['config'], principal: Principal)
  * wait hints for queued rows and agent cost per row), count, queue stats, group failures, health
  * per analyzer over seven days (`/jobs/analyzers/health`), inspect (log with steps, why it ran or
  * waits, agent runs), queue and cancel.
- * Lists, counts and stats only cover repositories (and teams of group-scope jobs) the caller may read; stats list
+ * Lists, counts and stats only cover repositories (and fleets of fleet-scope jobs) the caller may read; stats list
  * workers only for callers with `analyses:read` over everything. A job's agent runs
  * and transcripts (`/jobs/:id/runs`, `/jobs/:id/transcripts/:ref`) are readable by whoever may
  * read the job, and only transcripts its own runs recorded. Agent cost in lists and stats needs
@@ -175,14 +171,14 @@ export function jobRoutes(deps: ServerDeps) {
   const visibleRepos = async (principal: Principal): Promise<RepoRef[] | undefined> => {
     if (can(principal, 'analyses:read', { kind: 'global' })) return undefined
     return (await store.jobs.targets())
-      .filter((target) => canSee(principal, 'analyses:read', jobTarget(config, target)))
+      .filter((target) => canSee(principal, 'analyses:read', jobTarget(target)))
       .map((target) => target.repo)
   }
 
   const readable = async (c: AppContext, id: string) => {
     const job = await store.jobs.get(id)
     if (!job) throw new HTTPException(404, { message: 'job not found' })
-    authorizeRecord(c, 'analyses:read', { kind: 'repo', repo: jobTarget(config, job) })
+    authorizeRecord(c, 'analyses:read', { kind: 'repo', repo: jobTarget(job) })
     return job
   }
 
@@ -249,7 +245,7 @@ export function jobRoutes(deps: ServerDeps) {
         jobs.flatMap((job) => (job.actor ? [job.actor] : [])),
       ),
       waitHints(deps, jobs),
-      jobCosts(deps, jobs, costReaderOf(config, principalOf(c))),
+      jobCosts(deps, jobs, costReaderOf(principalOf(c))),
     ])
     return c.json<JobList>({ jobs, people, waitHints: hints, costs })
   })
@@ -258,7 +254,7 @@ export function jobRoutes(deps: ServerDeps) {
     const principal = principalOf(c)
     const global = can(principal, 'analyses:read', { kind: 'global' })
     const repos = narrowRepos(reposParam(c.req.query('repos')), await visibleRepos(principal))
-    return c.json<JobStats>(await jobStats(deps, repos, global, costReaderOf(config, principal)))
+    return c.json<JobStats>(await jobStats(deps, repos, global, costReaderOf(principal)))
   })
 
   app.get('/jobs/count', async (c) => {
@@ -277,15 +273,9 @@ export function jobRoutes(deps: ServerDeps) {
     const principal = principalOf(c)
     const all = can(principal, 'analyses:read', { kind: 'global' })
     const targets = (await store.jobs.targets()).flatMap((target) => {
-      const scoped = jobTarget(config, target)
+      const scoped = jobTarget(target)
       if (!all && !canSee(principal, 'analyses:read', scoped)) return []
-      return [
-        {
-          repo: keyOf(target.repo),
-          ...(target.group !== undefined && { team: target.group }),
-          teams: scoped.teams,
-        },
-      ]
+      return [{ repo: keyOf(target.repo) }]
     })
     targets.sort((a, b) => a.repo.localeCompare(b.repo))
     return c.json<JobTargetList>({ targets })
@@ -377,24 +367,17 @@ export function jobRoutes(deps: ServerDeps) {
         message: `${analyzer.kind} jobs are queued through ${RUN_ONLY_ENDPOINTS[analyzer.kind]}`,
       })
 
-    let target: { repo: RepoRef; group?: string }
-    if (analyzer.scope === 'group') {
-      if (!input.team || input.repo)
+    let target: { repo: RepoRef }
+    if (analyzer.scope === 'fleet') {
+      if (!input.forge || input.repo)
         throw new HTTPException(400, {
-          message: `${analyzer.kind} runs on a team: pass team, not repo`,
+          message: `${analyzer.kind} runs on a forge's fleet: pass forge, not repo`,
         })
-      if (!config.teams[input.team])
-        throw new HTTPException(400, { message: `unknown team ${input.team}` })
-      // A team spanning several forges runs on the first one in config order, as schedules
-      // queue one job per forge but a manual run names none.
-      const forge = teamForges(config, input.team)[0]
-      if (forge === undefined)
-        throw new HTTPException(400, { message: `team ${input.team} owns nothing on a forge` })
-      target = { repo: { forge, path: input.team }, group: input.team }
+      target = { repo: { forge: input.forge, path: FLEET_PATH } }
     } else {
-      if (!input.repo || input.team)
+      if (!input.repo || input.forge)
         throw new HTTPException(400, {
-          message: `${analyzer.kind} runs on a repository: pass repo, not team`,
+          message: `${analyzer.kind} runs on a repository: pass repo, not forge`,
         })
       const repo = parseRepo(input.repo)
       if (!repo) throw new HTTPException(400, { message: 'repo is required' })
@@ -405,7 +388,7 @@ export function jobRoutes(deps: ServerDeps) {
     }
     const principal = authorize(c, 'analyses:run', {
       kind: 'repo',
-      repo: jobTarget(config, target),
+      repo: jobTarget(target),
     })
     const parsed = analyzer.options.safeParse(input.options ?? {})
     if (!parsed.success) throw new HTTPException(400, { message: z.prettifyError(parsed.error) })
@@ -440,7 +423,7 @@ export function jobRoutes(deps: ServerDeps) {
     const existing = await readable(c, c.req.param('id'))
     authorizeRecord(c, 'analyses:run', {
       kind: 'repo',
-      repo: jobTarget(config, existing),
+      repo: jobTarget(existing),
     })
     if (existing.status !== 'queued' && existing.status !== 'running') {
       throw new HTTPException(409, { message: `job is already ${existing.status}` })

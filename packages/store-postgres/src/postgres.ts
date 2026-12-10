@@ -1,6 +1,7 @@
 import type { Store } from '@holtkeeper/store'
 import { SQL } from 'bun'
 
+import { postgresActivity } from './activity.ts'
 import { postgresAiUsage } from './ai-usage.ts'
 import { postgresAudit } from './audit.ts'
 import { postgresChat } from './chat.ts'
@@ -117,6 +118,7 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     audit: postgresAudit(db),
     libraries: postgresLibraries(db),
     slackMessages: postgresSlackMessages(db),
+    activity: postgresActivity(db),
     database: postgresDatabase(db, schema),
     async ready() {
       await db()

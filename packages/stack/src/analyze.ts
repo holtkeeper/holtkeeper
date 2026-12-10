@@ -39,8 +39,8 @@ export type StackForge = Pick<
 >
 
 export interface AnalyzeStackOptions {
-  /** Team key, stored as the record's subject. */
-  group: string
+  /** Forge id of the fleet, stored in the record. */
+  forgeId: string
   repos: RepoRef[]
   forge: StackForge
   /** Omit to skip every lookup: no latest versions, no lifecycles. */
@@ -614,7 +614,7 @@ async function resolveLatest(
  */
 export async function analyzeStack(options: AnalyzeStackOptions): Promise<StackData> {
   const {
-    group,
+    forgeId,
     repos,
     forge,
     sources,
@@ -715,7 +715,7 @@ export async function analyzeStack(options: AnalyzeStackOptions): Promise<StackD
   )
 
   return {
-    group,
+    forge: forgeId,
     checkedAt: now.toISOString(),
     soonDays,
     repos: scans.map((scan) => scan.repo),

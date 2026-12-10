@@ -42,7 +42,7 @@ export function ExceptionDialog({
   const { principal } = useSession()
   const settings = useSettings()
   const { put } = useSettingMutations()
-  const keys = violation.repos.map((entry) => entry.repo)
+  const keys = violation.repos
   const refs = keys.flatMap((key) => parseRepoKey(key) ?? [])
   const resolved = useResolvedRepos(refs)
   const winners = new Map<string, SettingView | null>()

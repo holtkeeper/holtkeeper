@@ -88,8 +88,8 @@ function RailLabel({
  * workspace tabs and the slot through `ShellContext`.
  */
 export function AppShell() {
-  const { principal, crossTeam } = useSession()
-  const visible = useMemo(() => visibleNav(principal, crossTeam), [principal, crossTeam])
+  const { principal, catalogReach } = useSession()
+  const visible = useMemo(() => visibleNav(principal, catalogReach), [principal, catalogReach])
   const groups = useMemo(() => groupByWorkspace(visible), [visible])
   const active = useActiveNav(visible)
   const current = groups.find((group) => group.workspace.id === active?.workspace)

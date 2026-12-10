@@ -10,9 +10,8 @@ import { Plus, RotateCcw, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
 import { messageOf } from '../../../api/client.ts'
-import { useTeamNames, useTeamTitles, useRepos, useSettings } from '../../../api/queries.ts'
+import { useRepos, useSettings } from '../../../api/queries.ts'
 import { useCheckCommitConventions, useSavePolicyDraft } from '../../../api/settings-analyzers.ts'
-import { canInTeam } from '../../../lib/access.ts'
 import { analyzerOptions, analyzersOffValue, readAnalyzersOff } from '../../../lib/analyzers-off.ts'
 import { isoDay } from '../../../lib/format.ts'
 import {
@@ -710,7 +709,7 @@ function MergeRequestCommentsPolicy({ bound }: { bound: Bound }) {
           label="Reason"
           value={reason}
           onChange={(next) => write({ enabled: false, reason: next })}
-          placeholder="Team reviews by hand"
+          placeholder="Reviews by hand"
           isDisabled={!bound.writable}
           className="max-w-md"
         />
@@ -810,22 +809,16 @@ const CARD_KEYS: Readonly<Record<string, readonly string[]>> = {
 }
 
 function PoliciesBody({ data }: { data: SettingList }) {
-  const titleOf = useTeamTitles()
   const { can, canGlobal, principal } = useSession()
   const repos = useRepos(can('repos:read'))
   const save = useSavePolicyDraft()
-  const [focus, setFocus] = useState<PolicyFocus>({ kind: 'org' })
+  const focus: PolicyFocus = { kind: 'org' }
   const [draft, setDraft] = useState<PolicyDraft>({})
   const [generation, setGeneration] = useState(0)
-  const writable =
-    focus.kind === 'org'
-      ? canGlobal('settings:write')
-      : canInTeam(principal, 'settings:write', focus.team)
+  const writable = canGlobal('settings:write')
   const entries: readonly SettingView[] = data.settings
   const today = isoDay(new Date())
-  const teams = useTeamNames(can('repos:read'))
-  const focusId = focus.kind === 'org' ? 'org' : `team:${focus.team}`
-  const focusLabel = focus.kind === 'org' ? 'Organization' : `Team ${titleOf(focus.team)}`
+  const focusLabel = 'Organization'
   const count = draftCount(draft)
 
   const bind = (definition: SettingDefinitionView): Bound => {
@@ -865,37 +858,13 @@ function PoliciesBody({ data }: { data: SettingList }) {
     )
 
   const storedAllowlist = allowlistRows(focusEntry(entries, ALLOWLIST, focus)?.value)
-  const focusRepos = (repos.data?.repos ?? [])
-    .filter((repo) => focus.kind === 'org' || repo.teams.includes(focus.team))
-    .map((repo) => `${repo.repo.forge}:${repo.repo.path}`)
+  const focusRepos = (repos.data?.repos ?? []).map((repo) => `${repo.repo.forge}:${repo.repo.path}`)
 
   return (
     <div className="flex flex-col gap-5">
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-background/95 py-2 backdrop-blur">
         <span className="text-xs text-muted">Editing for</span>
-        {teams.length ? (
-          <Segmented
-            aria-label="Editing for"
-            options={[
-              { id: 'org', label: 'Organization defaults' },
-              ...teams.map((team) => ({
-                id: `team:${team}`,
-                label: `Team ${titleOf(team)}`,
-              })),
-            ]}
-            value={focusId}
-            onChange={(id) => {
-              if (count) {
-                notify.error('Save or discard first', 'Unsaved changes belong to one scope.')
-                return
-              }
-              setFocus(id === 'org' ? { kind: 'org' } : { kind: 'team', team: id.slice(5) })
-              setGeneration((n) => n + 1)
-            }}
-          />
-        ) : (
-          <Tag>Organization defaults</Tag>
-        )}
+        <Tag>Organization defaults</Tag>
         {writable ? (
           <span className="ml-auto flex items-center gap-2">
             <Button size="sm" variant="ghost" isDisabled={!count} onPress={discard}>
@@ -913,8 +882,8 @@ function PoliciesBody({ data }: { data: SettingList }) {
         ) : null}
       </div>
       <p className="text-xs text-muted">
-        Teams override the organization; a repository can override its teams in the Resolver. Merge
-        request policies and freshness live in{' '}
+        A repository can override these in the Resolver. Merge request policies and freshness live
+        in{' '}
         <Link to="/ops/automation" className="underline">
           Ops › Automation
         </Link>
@@ -924,7 +893,7 @@ function PoliciesBody({ data }: { data: SettingList }) {
         const definition = definitionOf(card.key)
         if (!definition) return null
         const bound = bind(definition)
-        const resetKey = `${focusId}:${generation}`
+        const resetKey = String(generation)
         const common = {
           id: settingAnchor(card.key),
           title: card.title,
@@ -1036,8 +1005,7 @@ function PoliciesBody({ data }: { data: SettingList }) {
  * its rules, vulnerability fixes, stack conventions, asset policy, commit conventions, whether
  * repositories have tests (`repo.tests`), analyzers turned off (`repo.analyzers`), merge request
  * reviews (`mergeRequests.comments`)) and how long learnings wait and live
- * (`learnings.approvalDelayDays`, `learnings.expiryDays`, one card), for the organization or one
- * team. Edits gather into one draft over several keys, saved at once
+ * (`learnings.approvalDelayDays`, `learnings.expiryDays`, one card), for the organization. Edits gather into one draft over several keys, saved at once
  * through `POST /api/settings/draft`; their pages keep editing the same entries.
  */
 export function PoliciesSection() {

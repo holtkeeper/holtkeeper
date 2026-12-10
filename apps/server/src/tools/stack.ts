@@ -4,7 +4,7 @@ import {
   ToolError,
   defineTool,
 } from '@holtkeeper/agent-tools'
-import type { StackTeamView, StackUse } from '@holtkeeper/api'
+import type { StackFleetView, StackUse } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
 import { z } from 'zod'
 
@@ -12,10 +12,8 @@ import { repoKey } from '../context.ts'
 
 /** What the `stack` tools read, limited to what one caller may see. */
 export interface StackToolsContext {
-  /** The newest stack view of every team, already limited to the caller's catalog reach. */
-  views: () => Promise<StackTeamView[]>
-  /** The owner teams of a repository, named on every row. */
-  ownerOf: (repo: RepoRef) => string[]
+  /** The newest stack view of every forge, already limited to the caller's catalog reach. */
+  views: () => Promise<StackFleetView[]>
   /** Direct dependencies of a repository at their resolved versions, for `repo_stack`. */
   dependencies?: (repo: RepoRef) => Promise<{ ecosystem: string; name: string; version: string }[]>
 }
@@ -41,7 +39,7 @@ const supportLabel: Record<StackUse['support'], string> = {
 }
 
 /** Every use of every tool across the views, one per repository, tool and file. */
-function stackUseRows(views: readonly StackTeamView[]): StackUseRow[] {
+function stackUseRows(views: readonly StackFleetView[]): StackUseRow[] {
   const rows = new Map<string, StackUseRow>()
   for (const view of views)
     for (const tool of view.tools)
@@ -74,16 +72,13 @@ const matchesVersion = (use: StackUse, version: string) => {
   return actual === wanted || actual.startsWith(`${wanted}.`) || use.cycle === wanted
 }
 
-const ownerText = (owner: readonly string[]) => (owner.length ? owner.join(', ') : 'no team')
-
 /**
  * Markdown of the repositories using a stack tool (runtime, package manager, base image, chart),
- * optionally narrowed to one version or release line, grouped by team with support status. At
+ * optionally narrowed to one version or release line, with support status. At
  * most `MAX_ROWS` rows are listed; the rest are counted.
  */
 function renderStackUsage(
   rows: readonly StackUseRow[],
-  ownerOf: (repo: RepoRef) => string[],
   query: { tool: string; version?: string | undefined },
 ): string {
   const matching = rows.filter(
@@ -100,11 +95,6 @@ function renderStackUsage(
     const line = row.use.cycle ?? versionOf(row.use)
     versions.set(line, (versions.get(line) ?? 0) + 1)
   }
-  const byTeam = new Map<string, StackUseRow[]>()
-  for (const row of matching) {
-    const owner = ownerText(ownerOf({ forge: row.forge, path: row.use.repo }))
-    byTeam.set(owner, [...(byTeam.get(owner) ?? []), row])
-  }
   const lines = [
     `# ${matching[0]?.toolName ?? query.tool}${query.version ? ` ${query.version}` : ''}: ${matching.length} use${matching.length === 1 ? '' : 's'}${latest ? `, latest ${latest}` : ''}`,
     `Versions: ${[...versions]
@@ -112,17 +102,15 @@ function renderStackUsage(
       .map(([version, count]) => `${version} (${count})`)
       .join(', ')}`,
   ]
-  let listed = 0
-  for (const [owner, teamRows] of [...byTeam].toSorted(([a], [b]) => a.localeCompare(b))) {
-    lines.push('', `## team ${owner}`)
-    for (const row of teamRows.toSorted((a, b) => a.use.repo.localeCompare(b.use.repo))) {
-      if (listed >= MAX_ROWS) break
-      listed += 1
-      lines.push(
-        `- \`${row.forge}:${row.use.repo}\` ${row.use.declared} in \`${row.use.file}\` (${row.use.via}), ${supportLabel[row.use.support]}${row.use.eolDate ? ` (${row.use.eolDate})` : ''}`,
-      )
-    }
-  }
+  lines.push('')
+  const sorted = matching.toSorted(
+    (a, b) => a.forge.localeCompare(b.forge) || a.use.repo.localeCompare(b.use.repo),
+  )
+  const listed = Math.min(sorted.length, MAX_ROWS)
+  for (const row of sorted.slice(0, listed))
+    lines.push(
+      `- \`${row.forge}:${row.use.repo}\` ${row.use.declared} in \`${row.use.file}\` (${row.use.via}), ${supportLabel[row.use.support]}${row.use.eolDate ? ` (${row.use.eolDate})` : ''}`,
+    )
   if (matching.length > listed)
     lines.push('', `…and ${matching.length - listed} more uses; pass \`version\` to narrow.`)
   return lines.join('\n')
@@ -131,8 +119,7 @@ function renderStackUsage(
 /** Markdown of one repository's runtimes, images, conventions status and key dependencies. */
 function renderRepoStack(
   repo: string,
-  views: readonly StackTeamView[],
-  owner: readonly string[],
+  views: readonly StackFleetView[],
   dependencies: readonly { ecosystem: string; name: string; version: string }[] | undefined,
 ): string | undefined {
   const separator = repo.indexOf(':')
@@ -143,7 +130,7 @@ function renderRepoStack(
   )
   if (!mine.length && !dependencies?.length) return undefined
   const rows = stackUseRows(mine).filter((row) => row.use.repo === path)
-  const conventions = new Map<string, StackTeamView['conventions'][number]>()
+  const conventions = new Map<string, StackFleetView['conventions'][number]>()
   for (const view of mine)
     for (const result of view.conventions)
       if (result.repo === path && !conventions.has(result.file))
@@ -152,9 +139,7 @@ function renderRepoStack(
     .map((view) => view.checkedAt)
     .toSorted()
     .at(-1)
-  const lines = [
-    `# \`${repo}\` (team ${ownerText(owner)})${checked ? `, stack checked ${checked.slice(0, 10)}` : ''}`,
-  ]
+  const lines = [`# \`${repo}\`${checked ? `, stack checked ${checked.slice(0, 10)}` : ''}`]
   if (rows.length) {
     lines.push('', '## Runtimes, tools and images')
     for (const row of rows.toSorted((a, b) => a.toolName.localeCompare(b.toolName)))
@@ -192,16 +177,13 @@ function stackUsageTool(context: StackToolsContext): RegistryTool {
   return defineTool({
     name: 'stack_usage',
     description:
-      'Which repositories use a runtime, package manager, base image or chart (node, go, pnpm, postgres, an image name), at which versions and release lines, grouped by team with end-of-life status. Narrow with `version` (a version or release line such as 20).',
+      'Which repositories use a runtime, package manager, base image or chart (node, go, pnpm, postgres, an image name), at which versions and release lines, with end-of-life status. Narrow with `version` (a version or release line such as 20).',
     input: z.object({
       tool: z.string().min(1).describe('Tool id or name: node, go, pnpm, an image name'),
       version: z.string().min(1).optional().describe('Version or release line, e.g. 20'),
     }),
     run: async ({ tool, version }) =>
-      renderStackUsage(stackUseRows(await context.views()), context.ownerOf, {
-        tool,
-        version,
-      }),
+      renderStackUsage(stackUseRows(await context.views()), { tool, version }),
     subject: ({ tool }) => tool,
   })
 }
@@ -210,7 +192,7 @@ function stackUsageTool(context: StackToolsContext): RegistryTool {
  * The `stack` toolset over the newest stack records: `stack_usage` (which repositories use a
  * runtime, image or tool, at which versions, with end-of-life status) and `repo_stack` (one
  * repository's runtimes, images, conventions status and key dependencies). Read-only, deterministic,
- * limited to what `context` lets the caller see; every row names its team.
+ * limited to what `context` lets the caller see.
  */
 export function stackToolset(context: StackToolsContext): RegistryToolset {
   return {
@@ -235,7 +217,7 @@ export function stackToolset(context: StackToolsContext): RegistryToolset {
             context.views(),
             context.dependencies?.(ref),
           ])
-          const text = renderRepoStack(repoKey(ref), views, context.ownerOf(ref), dependencies)
+          const text = renderRepoStack(repoKey(ref), views, dependencies)
           if (!text)
             throw new ToolError(
               `No stack record or dependency inventory of ${repo} you can see; check the forge:path.`,

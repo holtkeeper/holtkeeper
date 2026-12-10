@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@holtkeeper/access": "workspace:*",
+    "@holtkeeper/forge": "workspace:*",
     "@holtkeeper/store": "workspace:*",
     "@holtkeeper/vuln": "workspace:*",
     "zod": "^4.6.7"

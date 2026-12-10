@@ -1,3 +1,4 @@
+import { FLEET_PATH } from '@holtkeeper/analyzer'
 import {
   type ChatCommand,
   commandOptions,
@@ -5,7 +6,6 @@ import {
   parseCommandLine,
   textCard,
 } from '@holtkeeper/chat'
-import { resolveRepo } from '@holtkeeper/core'
 import type {
   BranchPushedEvent,
   ForgeEvent,
@@ -38,9 +38,10 @@ import {
 } from '@holtkeeper/store'
 import { z } from 'zod'
 
+import { activityServiceFor } from './activity.ts'
 import { appendAudit } from './audit.ts'
 import { CHAT_MARKER, chatFor } from './chat.ts'
-import { type ServerDeps, repoTarget } from './context.ts'
+import { type ServerDeps } from './context.ts'
 import { signInProviderFor } from './forge-actors.ts'
 import { noteDefaultBranchPush } from './freshness.ts'
 import { automaticJobReady } from './jobs.ts'
@@ -70,8 +71,6 @@ const POLICY_MEMORY_TTL_SECONDS = 90 * 86_400
 interface JobRequest {
   analyzer: string
   repo: RepoRef
-  /** Team key of a group-scope job (`Job.group`). */
-  group?: string
   ref?: string
   options?: Record<string, unknown>
 }
@@ -284,7 +283,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
 
   const isRepoAnalyzer = (kind: string) => {
     const scope = analyzers.get(kind)?.scope
-    return scope !== undefined && scope !== 'group'
+    return scope !== undefined && scope !== 'fleet'
   }
   const repoAnalyzers = (kinds: readonly string[]) => kinds.filter(isRepoAnalyzer)
 
@@ -336,12 +335,12 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
      */
     const runPolicies = async (
       repo: RepoRef,
-      input: Omit<MergeRequestEvent, 'repo' | 'teams' | 'mr' | 'isBot'> & {
+      input: Omit<MergeRequestEvent, 'repo' | 'mr' | 'isBot'> & {
         iid: number
         mr: MergeRequest & { headSha?: string }
       },
     ): Promise<PolicyEvaluation | undefined> => {
-      const target = repoTarget(config, repo)
+      const target = repo
       const { policies, invalid } = combinePolicies(
         await store.settings.list(policiesSettingKey),
         target,
@@ -357,7 +356,6 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         const event: MergeRequestEvent = {
           ...rest,
           repo,
-          teams: target.teams,
           mr: await loadMergeRequest(forge, repo, iid, fallback),
           isBot: botUser !== undefined && input.actor === botUser,
         }
@@ -403,21 +401,11 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
     const handleTag = async ({ repo, tag, sha }: TagPushedEvent): Promise<EventOutcome> => {
       const onTag = config.jobs?.onTag
       if (!onTag) return ignore('jobs.onTag is not configured')
-      if (!selectionCovers(config, onTag, repo))
-        return ignore('repository is not in jobs.onTag.teams or jobs.onTag.repos')
-      // Group-scope analyzers run once per owner team of the tagged repository (the trigger's
-      // teams only, when it names some).
-      const teams = resolveRepo(config, repo).teams.filter(
-        (team) => !onTag.teams?.length || onTag.teams.includes(team),
-      )
-      const requests = onTag.analyzers.flatMap((analyzer): JobRequest[] =>
-        analyzers.get(analyzer)?.scope === 'group'
-          ? teams.map((team) => ({
-              analyzer,
-              repo: { forge: repo.forge, path: team },
-              group: team,
-            }))
-          : [{ analyzer, repo, ref: releaseTarget({ name: tag, sha }) }],
+      if (!selectionCovers(onTag, repo)) return ignore('repository is not in jobs.onTag.repos')
+      const requests = onTag.analyzers.map((analyzer): JobRequest =>
+        analyzers.get(analyzer)?.scope === 'fleet'
+          ? { analyzer, repo: { forge: repo.forge, path: FLEET_PATH } }
+          : { analyzer, repo, ref: releaseTarget({ name: tag, sha }) },
       )
       const enqueued = await enqueue(await setUp(requests), trigger('tag'))
       return { enqueued }
@@ -434,8 +422,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       if (fromBot(repo, actor)) return ignore('event from the bot user')
       if (onPush.branches && !onPush.branches.some((glob) => new Bun.Glob(glob).match(branch)))
         return ignore('branch is not in jobs.onPush.branches')
-      if (!selectionCovers(config, onPush, repo))
-        return ignore('repository is not in jobs.onPush.teams or jobs.onPush.repos')
+      if (!selectionCovers(onPush, repo)) return ignore('repository is not in jobs.onPush.repos')
       const requests = await setUp(
         repoAnalyzers(onPush.analyzers).map((analyzer) => ({
           analyzer,
@@ -500,10 +487,8 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         if (!action) reasons.push(`action ${event.action || '(none)'} brings no new commits`)
         else if (!actions.includes(action)) reasons.push(`action ${action} is not configured`)
         else if (mr.draft && !onMergeRequest.draft) reasons.push('merge request is a draft')
-        else if (!selectionCovers(config, onMergeRequest, repo))
-          reasons.push(
-            'repository is not in jobs.onMergeRequest.teams or jobs.onMergeRequest.repos',
-          )
+        else if (!selectionCovers(onMergeRequest, repo))
+          reasons.push('repository is not in jobs.onMergeRequest.repos')
         else for (const kind of repoAnalyzers(onMergeRequest.analyzers)) kinds.add(kind)
       }
       for (const label of event.labelsAdded)
@@ -753,6 +738,8 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       noteMergeRequestChange(deps, { repo: event.repo, mergeRequest: event.mr.id })
     else if (event.kind === 'note')
       noteMergeRequestChange(deps, { repo: event.repo, mergeRequest: event.mergeRequest })
+    if (event.kind === 'push' || event.kind === 'mergeRequest' || event.kind === 'note')
+      deps.onBackground?.(activityServiceFor(deps).markDirty(event.repo))
     const handle = handlers(source)
     if (event.kind === 'tag') {
       const outcome = await handle.handleTag(event)

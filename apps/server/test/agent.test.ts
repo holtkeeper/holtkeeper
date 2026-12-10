@@ -51,7 +51,7 @@ const config = parseConfig({
       create: () => ({ readFile: async () => undefined }) as never,
     },
   },
-  teams: { games: { owns: ['work:games/*'] } },
+  fleet: { work: { include: ['games/*'], exclude: [] } },
 })
 const repo = { forge: 'work', path: 'games/chess' }
 const vault = aesVault('v'.repeat(32))
@@ -85,7 +85,7 @@ const rule = (overrides: Partial<RuleInput> = {}): RuleInput => ({
   id: 'r1',
   title: 'Use the chess engine facade',
   body: 'Never import the engine directly.',
-  scope: { teams: ['games'] },
+  scope: { repos: ['work:games/*'] },
   author: 'u1',
   createdAt: '2026-10-01T00:00:00.000Z',
   updatedAt: '2026-10-01T00:00:00.000Z',
@@ -168,7 +168,9 @@ describe('settingsAgentFor', () => {
   test('Anthropic API with the default toolsets, rules context and recorded usage', async () => {
     await anthropic('sk-anthropic')
     await store.rules.put(rule())
-    await store.rules.put(rule({ id: 'r2', title: 'Other group', scope: { teams: ['tools'] } }))
+    await store.rules.put(
+      rule({ id: 'r2', title: 'Other group', scope: { repos: ['work:tools/*'] } }),
+    )
 
     const agent = await agentFor()(repo, { jobId: 'j1', analyzer: 'review' })
     const result = await agent?.run({ dir: '/r', prompt: 'p', taskKind: 'review' })
@@ -197,7 +199,7 @@ describe('settingsAgentFor', () => {
       taskKind: 'review',
       jobId: 'j1',
       analyzer: 'review',
-      teams: ['games'],
+      repo: { forge: 'work', path: 'games/chess' },
       outcome: 'ok',
       costUsd: 0.01,
       inputTokens: 10,
@@ -260,7 +262,7 @@ describe('settingsAgentFor', () => {
       name: 'Corp gateway',
       kind: 'anthropic-compatible',
       url: 'https://llm.corp.test/anthropic',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/*'] },
       secret: 'corp-token',
       options: {
         authHeader: 'bearer',
@@ -400,7 +402,7 @@ describe('settingsAgentFor', () => {
     await store.settings.put({
       id: 'group-provider',
       key: 'llm.provider',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/*'] },
       value: 'Anthropic',
       secret: false,
       updatedAt: '2026-10-01T00:00:00.000Z',
@@ -517,7 +519,7 @@ describe('settingsAgentFor', () => {
 })
 
 describe('withServerDefaults', () => {
-  const target = { ...repo, teams: ['games'] }
+  const target = { ...repo, repos: ['work:games/*'] }
 
   test('the packages toolset asks library docs as the task repository', async () => {
     const seen: AgentTask[] = []
@@ -539,7 +541,6 @@ describe('withServerDefaults', () => {
       store,
       config,
       repo: target,
-      targetOf: (other) => ({ ...other, teams: [] }),
       policy: 'metadata',
       now,
     })
@@ -734,7 +735,6 @@ describe('withServerDefaults', () => {
         store,
         config,
         repo: target,
-        targetOf: (other) => ({ ...other, teams: [] }),
         policy: 'metadata',
         now,
       }),
@@ -858,7 +858,7 @@ describe('withServerDefaults', () => {
     const base = { url: 'https://x.test', secret: 's', createdAt: 'now', updatedAt: 'now' }
     const credentials = [
       { ...base, id: 'a', name: 'gw', kind: 'gitlab', scope: { all: true } },
-      { ...base, id: 'b', name: 'gw', kind: 'ai-sdk', scope: { teams: ['tools'] } },
+      { ...base, id: 'b', name: 'gw', kind: 'ai-sdk', scope: { repos: ['work:tools/*'] } },
       { ...base, id: 'c', name: 'gw', kind: 'ai-sdk', scope: { all: true } },
       { ...base, id: 'd', name: 'gw', kind: 'openai-compatible', scope: { all: true } },
       { ...base, id: 'gw', name: 'other', kind: 'anthropic', scope: { all: true } },

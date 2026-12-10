@@ -24,7 +24,7 @@ import { REDACTED, appendAudit, authRoute, deriveAction, diffChanges } from '../
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-  teams: { games: { owns: ['work:games/*'] } },
+  fleet: { work: { include: ['games/*'], exclude: [] } },
 })
 
 let store: Store
@@ -66,7 +66,9 @@ const setup = (auth: AuthProvider = noAuth()) => {
 
 const games = headerAuth({
   roles: {
-    games: [{ scope: { teams: ['games'] }, actions: ['credentials:read', 'credentials:write'] }],
+    games: [
+      { scope: { repos: ['work:games/*'] }, actions: ['credentials:read', 'credentials:write'] },
+    ],
   },
 })
 const asGames = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'games' }
@@ -97,13 +99,21 @@ describe('audit helpers', () => {
   test('diffChanges compares nested fields and redacts secrets', () => {
     expect(
       diffChanges(
-        { name: 'a', scope: { teams: ['x'] }, options: { headers: { authorization: 'k1' } } },
-        { name: 'b', scope: { teams: ['x', 'y'] }, options: { headers: { authorization: 'k2' } } },
+        {
+          name: 'a',
+          scope: { repos: ['work:x/*'] },
+          options: { headers: { authorization: 'k1' } },
+        },
+        {
+          name: 'b',
+          scope: { repos: ['work:x/*', 'work:y/*'] },
+          options: { headers: { authorization: 'k2' } },
+        },
       ),
     ).toEqual([
       { field: 'name', before: 'a', after: 'b' },
       { field: 'options.headers.authorization', before: REDACTED, after: REDACTED },
-      { field: 'scope.teams', before: ['x'], after: ['x', 'y'] },
+      { field: 'scope.repos', before: ['work:x/*'], after: ['work:x/*', 'work:y/*'] },
     ])
     expect(diffChanges(undefined, { apiToken: 'x', n: 1 })).toEqual([
       { field: 'apiToken', after: REDACTED },
@@ -198,7 +208,7 @@ describe('audit middleware', () => {
         name: 'Bot',
         kind: 'other',
         url: 'https://gitlab.test',
-        scope: { teams: ['games'] },
+        scope: { repos: ['work:games/*'] },
         secret: 'glpat-123',
       })
     ).json()) as CredentialView
@@ -373,16 +383,12 @@ describe('history and audit routes', () => {
   test('?repo= names the event repository only after a permission check allowed it', async () => {
     const config2 = parseConfig({
       forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-      teams: {
-        games: { owns: ['work:games/*'] },
-        shop: { owns: ['work:shop/*'] },
-      },
     })
     const vault = aesVault('v'.repeat(32))
     const app = createApp({
       config: config2,
       auth: headerAuth({
-        roles: { games: [{ scope: { teams: ['games'] }, actions: ['settings:write'] }] },
+        roles: { games: [{ scope: { repos: ['work:games/*'] }, actions: ['settings:write'] }] },
       }),
       store,
       vault,
@@ -441,7 +447,7 @@ describe('history and audit routes', () => {
 
     const reader = setup(
       headerAuth({
-        roles: { games: [{ scope: { teams: ['games'] }, actions: ['repos:read'] }] },
+        roles: { games: [{ scope: { repos: ['work:games/*'] }, actions: ['repos:read'] }] },
       }),
     )
     const seen = await history(reader, '', asGames)
@@ -458,10 +464,7 @@ describe('history and audit routes', () => {
       await reader.request('/api/history/scope', { headers: asGames })
     ).json()) as HistoryScope
     expect(scope).toEqual({
-      repos: [
-        { repo: 'work:games/a', teams: ['games'] },
-        { repo: 'work:games/c', teams: ['games'] },
-      ],
+      repos: ['work:games/a', 'work:games/c'],
       instance: false,
     })
 
@@ -470,11 +473,7 @@ describe('history and audit routes', () => {
     expect((await history(admin, '?repos=work:shop/b')).events).toHaveLength(1)
     const full = (await (await admin.request('/api/history/scope')).json()) as HistoryScope
     expect(full.instance).toBeTrue()
-    expect(full.repos.map((entry) => entry.repo)).toEqual([
-      'work:games/a',
-      'work:games/c',
-      'work:shop/b',
-    ])
+    expect(full.repos).toEqual(['work:games/a', 'work:games/c', 'work:shop/b'])
   })
 })
 

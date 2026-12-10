@@ -1,17 +1,12 @@
-import {
-  type Principal,
-  type RepoTarget,
-  type Scope,
-  can,
-  scopeCoversRepo,
-} from '@holtkeeper/access'
+import { type Principal, type Scope, can, scopeCoversRepo } from '@holtkeeper/access'
 import { budgetKey, budgetStatuses, weekBreakdown, weekRange } from '@holtkeeper/ai-usage'
+import { FLEET_PATH } from '@holtkeeper/analyzer'
 import type { ReleaseCard } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import { readJobLog, teamForges } from '@holtkeeper/jobs'
+import { readJobLog } from '@holtkeeper/jobs'
 import type { AiUsageFilter, Job } from '@holtkeeper/store'
 
-import { type ServerDeps, parseRepo, repoKey, repoTarget, teamLabeler } from './context.ts'
+import { type ServerDeps, parseRepo, repoKey } from './context.ts'
 import { freshnessStatus } from './freshness.ts'
 import { type CostReader, jobStats } from './job-stats.ts'
 import { explainJob } from './job-why.ts'
@@ -30,8 +25,8 @@ import { canSee } from './visibility.ts'
 
 /** Options of `opsToolsAccess`. */
 interface OpsToolsAccessOptions {
-  /** Whether the caller may read the jobs of a repository (group-scope jobs count as their team). */
-  canRead: (target: RepoTarget) => boolean
+  /** Whether the caller may read the jobs of a repository (fleet-scope jobs as `forge:*`). */
+  canRead: (target: RepoRef) => boolean
   /** Skips the per-repository filter: the caller reads every job. */
   readAll?: boolean
   /** Which jobs' agent cost the caller may read; without it `queue_stats` shows no spend. */
@@ -43,7 +38,7 @@ interface OpsToolsAccessOptions {
   /** The AI usage `budget_status` splits by task kind, analyzer and provider; set with `canReadBudget`. */
   usage?: AiUsageFilter
   /** Which health cells the caller may read on a repository. */
-  cells: (target: RepoTarget) => HealthAccess
+  cells: (target: RepoRef) => HealthAccess
   /** Stored release cards for the release cell; without it the cell is left out. */
   releaseCards?: () => Promise<ReleaseCard[]>
 }
@@ -66,6 +61,8 @@ type OpsDeps = Pick<ServerDeps, 'store' | 'config' | 'artifacts' | 'analyzers' |
 /** Stored release cards `analysis_status` judges releases by; without them the cell is left out. */
 type ReleaseCards = () => Promise<ReleaseCard[]>
 
+const fleetJob = (repo: RepoRef) => repo.path === FLEET_PATH
+
 /**
  * What the `ops` toolset reads for one caller, over the server's job store, artifact store (job
  * logs) and AI usage: jobs, logs, explanations, queue stats (as `GET /api/jobs/stats`, workers
@@ -74,23 +71,19 @@ type ReleaseCards = () => Promise<ReleaseCard[]>
  * writes or queues.
  */
 function opsToolsAccess(deps: OpsDeps, options: OpsToolsAccessOptions): OpsToolsAccess {
-  const { store, config } = deps
-  const readable = (job: Pick<Job, 'repo' | 'group'>) =>
-    options.readAll === true || options.canRead(jobTarget(config, job))
+  const { store } = deps
+  const readable = (job: Pick<Job, 'repo'>) =>
+    options.readAll === true || options.canRead(jobTarget(job))
 
   const visibleRepos = async (): Promise<RepoRef[] | undefined> =>
     options.readAll ? undefined : (await store.jobs.targets()).filter(readable).map((t) => t.repo)
 
-  // Group-scope analyses store `{ forge, path: <team key> }`.
-  const teamJob = (repo: RepoRef) =>
-    config.teams[repo.path] !== undefined && teamForges(config, repo.path).includes(repo.forge)
   const { canReadBudget } = options
   return {
     repoOf: (value) => {
       const repo = parseRepo(value)
       if (!repo) return undefined
-      const target = teamJob(repo) ? { repo, group: repo.path } : { repo }
-      return readable(target) ? repo : undefined
+      return readable({ repo }) ? repo : undefined
     },
     jobs: async (query) => {
       const repos = await visibleRepos()
@@ -111,8 +104,8 @@ function opsToolsAccess(deps: OpsDeps, options: OpsToolsAccessOptions): OpsTools
       return why
     },
     health: async (repo) => {
-      if (teamJob(repo)) return undefined
-      const target = repoTarget(config, repo)
+      if (fleetJob(repo)) return undefined
+      const target = repo
       const allowed = options.cells(target)
       const { releaseCards } = options
       const access: HealthAccess = (action) =>
@@ -134,9 +127,7 @@ function opsToolsAccess(deps: OpsDeps, options: OpsToolsAccessOptions): OpsTools
         can: (action, target) => options.cells(target)(action),
         ...(options.releaseCards && { releases: options.releaseCards }),
       }),
-    freshness: async (repo) => {
-      return freshnessStatus(deps, teamJob(repo) ? { repo, group: repo.path } : { repo })
-    },
+    freshness: (repo) => freshnessStatus(deps, { repo }),
     ...(canReadBudget && {
       budgets: async () =>
         budgetStatuses(
@@ -150,7 +141,6 @@ function opsToolsAccess(deps: OpsDeps, options: OpsToolsAccessOptions): OpsTools
         return weekBreakdown(store.aiUsage, weekRange(at), options.usage ?? { scopes: [] })
       },
     }),
-    teamLabel: teamLabeler(config),
   }
 }
 
@@ -170,7 +160,7 @@ export function principalOpsAccess(
   return opsToolsAccess(deps, {
     canRead: (target) => canSee(principal, 'analyses:read', target),
     readAll: can(principal, 'analyses:read', { kind: 'global' }),
-    readsCost: costReaderOf(deps.config, principal),
+    readsCost: costReaderOf(principal),
     cells: (target) => principalHealthAccess(principal, target),
     ...(releaseCards && { releaseCards }),
     ...(readsAi(principal) && {
@@ -182,17 +172,16 @@ export function principalOpsAccess(
 }
 
 /**
- * The `ops` access of an internal agent working on `repo` (team chat): jobs and health of that
- * repository and of repositories sharing an owner team with it, the budgets that cover the
- * repository, the default one included, and the week's AI usage of its owner teams (of the repository
- * alone without owner teams). When a person asked, jobs also need their
+ * The `ops` access of an internal agent working on `repo` (chat): jobs and health of that
+ * repository, the budgets that cover it, the default one included, and the week's AI usage of the
+ * repository. When a person asked, jobs also need their
  * `analyses:read`, each health cell its own permission of theirs and budgets their `ai:read` or
  * `ai:admin` (the default budget only instance-wide). The release cell needs `releaseCards`. Who
  * asked for a job is never part of what the tools return.
  */
 export function agentOpsAccess(
   deps: OpsDeps,
-  repo: RepoTarget,
+  repo: RepoRef,
   requester?: Principal,
   releaseCards?: ReleaseCards,
 ): OpsToolsAccess {
@@ -201,8 +190,7 @@ export function agentOpsAccess(
     !requester ||
     can(requester, 'ai:read', { kind: 'scope', scope }) ||
     can(requester, 'ai:admin', { kind: 'scope', scope })
-  const reach = (other: RepoTarget) =>
-    repoKey(other) === own || other.teams.some((team) => repo.teams.includes(team))
+  const reach = (other: RepoRef) => repoKey(other) === own
   return opsToolsAccess(deps, {
     canRead: (other) => reach(other) && (!requester || canSee(requester, 'analyses:read', other)),
     cells: (other) => (action) => reach(other) && (!requester || canSee(requester, action, other)),
@@ -212,9 +200,7 @@ export function agentOpsAccess(
         (scope.all === true || scopeCoversRepo(scope, repo)) && readsBudget(scope),
       includeDefaultBudget: readsBudget({ all: true }),
       usage: {
-        ...(repo.teams.length
-          ? { teams: repo.teams }
-          : { repo: { forge: repo.forge, path: repo.path } }),
+        repo: { forge: repo.forge, path: repo.path },
         ...(requester && usageOf(requester)),
       },
     }),

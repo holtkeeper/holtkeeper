@@ -10,7 +10,7 @@ import { analyzerOffFor } from '../src/repo-analyzers.ts'
 
 const config = parseConfig({
   forges: { acme: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: { shapes: { owns: ['acme:shapes/*'] } },
+  fleet: { acme: { include: ['shapes/*'], exclude: [] } },
 })
 
 const widget = { forge: 'acme', path: 'shapes/widget' }
@@ -19,12 +19,8 @@ const analyzer = { options: z.object({}) }
 
 test('analyzers turned off are blocked for automatic jobs; a narrower entry turns them back on', async () => {
   const store = memoryStore()
-  const blocker = (kind: string, repo = widget, group?: string) =>
-    automaticJobBlocker(config, store, analyzer, {
-      analyzer: kind,
-      repo,
-      ...(group !== undefined && { group }),
-    })
+  const blocker = (kind: string, repo = widget) =>
+    automaticJobBlocker(config, store, analyzer, { analyzer: kind, repo })
   expect(await blocker('audit')).toBeUndefined()
 
   const put = (id: string, scope: Record<string, unknown>, value: unknown) =>
@@ -36,12 +32,12 @@ test('analyzers turned off are blocked for automatic jobs; a narrower entry turn
       secret: false,
       updatedAt: '2026-11-01T00:00:00.000Z',
     })
-  await put('group', { teams: ['shapes'] }, { off: ['audit'], reason: 'Values only' })
+  await put('group', { repos: ['acme:shapes/*'] }, { off: ['audit'], reason: 'Values only' })
   await put('core', { repos: ['acme:shapes/widget-core'] }, { off: [] })
   expect(await blocker('audit')).toEqual({ blocker: 'off', reason: 'Values only' })
   expect(await blocker('bundle')).toBeUndefined()
   expect(await blocker('audit', core)).toBeUndefined()
-  expect(await blocker('audit', widget, 'shapes')).toBeUndefined()
+  expect(await blocker('audit', { forge: 'acme', path: '*' })).toBeUndefined()
   expect(await analyzerOffFor(store, config, widget, 'audit')).toEqual({ reason: 'Values only' })
   expect(await analyzerOffFor(store, config, core, 'audit')).toBeUndefined()
 })
@@ -49,7 +45,7 @@ test('analyzers turned off are blocked for automatic jobs; a narrower entry turn
 test('the definition offers repository analyzers that run automatically', () => {
   const definition = repoAnalyzersDefinition([
     { kind: 'audit', scope: 'repo', options: z.object({}), analysis: { label: 'Vulnerabilities' } },
-    { kind: 'guide', scope: 'group', options: z.object({}), analysis: { label: 'Guide' } },
+    { kind: 'guide', scope: 'fleet', options: z.object({}), analysis: { label: 'Guide' } },
     {
       kind: 'upgrade-check',
       scope: 'repo',

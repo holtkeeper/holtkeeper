@@ -37,7 +37,7 @@ export const analyzerArea = (kind: string): AnalyzerArea => areas[kind] ?? 'othe
 
 /**
  * Whether an analyzer runs on its own, read from Automation: `on` when freshness or an enabled
- * rule covers every repository, `some` when enabled rules cover some teams only, `off` when it
+ * rule covers every repository, `some` when enabled rules cover some repositories only, `off` when it
  * runs only when someone starts it. There is no separate switch.
  */
 export type AnalyzerState = 'on' | 'some' | 'off'
@@ -58,7 +58,7 @@ export interface AnalyzerRow {
   /** It may call an LLM. */
   ai: boolean
   state: AnalyzerState
-  /** Where it runs on its own: "Every repository", the teams, or "Only when started". */
+  /** Where it runs on its own: "Every repository", "Some repositories" or "Only when started". */
   where: string
   /** What makes it run: freshness and the titles of the rules that queue it. */
   when: string[]
@@ -85,7 +85,7 @@ export function analyzerRows(input: {
   settings: readonly SettingView[]
   health?: readonly AnalyzerHealthView[]
 }): AnalyzerRow[] {
-  const freshnessOff = laneFreshness(input.settings, undefined).mode === 'off'
+  const freshnessOff = laneFreshness(input.settings).mode === 'off'
   const order = analyzerAreas.map((area) => area.id)
   return input.analyzers
     .map((analyzer): AnalyzerRow => {
@@ -97,9 +97,6 @@ export function analyzerRows(input: {
       )
       const fresh = analyzer.refresh !== undefined && !freshnessOff
       const everywhere = fresh || automatic.some((rule) => rule.lanes.includes(ALL_LANE))
-      const teams = [...new Set(automatic.flatMap((rule) => rule.lanes))].filter(
-        (lane) => lane !== ALL_LANE,
-      )
       const state: AnalyzerState = everywhere ? 'on' : automatic.length ? 'some' : 'off'
       const health = input.health?.find((entry) => entry.analyzer === analyzer.kind)
       const key = analyzerSettingKey(analyzer.kind)
@@ -114,7 +111,7 @@ export function analyzerRows(input: {
           state === 'on'
             ? 'Every repository'
             : state === 'some'
-              ? teams.toSorted().join(', ')
+              ? 'Some repositories'
               : 'Only when started',
         when: [
           ...(fresh && analyzer.refresh ? [`Freshness ${describeRefresh(analyzer.refresh)}`] : []),

@@ -1,4 +1,4 @@
-import type { Action, CrossTeamLevel, Grant, Principal } from '@holtkeeper/api'
+import type { Action, CatalogReach, Grant, Principal } from '@holtkeeper/api'
 
 import { roleNames, roleOf } from './roles.ts'
 import { type SettingsSectionId, settingsSectionIds } from './settings-sections.ts'
@@ -53,40 +53,23 @@ export function canGlobal(principal: Principal | null | undefined, action: Actio
   )
 }
 
-/**
- * Whether a grant covering all of group `group` allows `action`: one over every repository or one
- * naming the group on its own, as the server checks writes scoped `{ groups: [group] }`. Only
- * decides what the UI shows.
- */
-export function canInTeam(
-  principal: Principal | null | undefined,
-  action: Action,
-  team: string,
-): boolean {
-  if (!principal) return false
-  return principal.grants.some(
-    (grant) =>
-      (grant.scope.all === true || (grant.scope.teams ?? []).includes(team)) &&
-      (grant.actions.includes('*') || grant.actions.includes(action)),
-  )
-}
-
 /** Whether `can` allows reading AI spend somewhere: `ai:read` or `ai:admin`. */
 export const canReadSpend = (allows: (action: Action) => boolean): boolean =>
   allows('ai:read') || allows('ai:admin')
 
 /**
- * Whether the principal reaches some team's catalog (Dependencies, Public API, Stack): a
- * `catalog:read` or `analyses:read` grant, or any read grant while `crossTeam` is not `off`.
+ * Whether the principal reaches the catalog of repositories outside its grants (Dependencies,
+ * Public API, Stack): a `catalog:read` or `analyses:read` grant, or any read grant while
+ * `catalogReach` is not `off`.
  * Mirrors the server's catalog check; only decides what the UI shows.
  */
 export function canCatalog(
   principal: Principal | null | undefined,
-  crossTeam: CrossTeamLevel,
+  catalogReach: CatalogReach,
 ): boolean {
   if (!principal) return false
   const reads: readonly Action[] =
-    crossTeam === 'off'
+    catalogReach === 'off'
       ? ['catalog:read', 'analyses:read']
       : ['catalog:read', 'analyses:read', 'repos:read']
   return reads.some((action) => can(principal, action))
@@ -108,7 +91,7 @@ export const actionLabels: Readonly<Record<Action, string>> = {
   'audits:run': 'run security audits and fixes',
   'analyses:read': 'read analyses',
   'analyses:run': 'run analyzers',
-  'catalog:read': "read other teams' catalog",
+  'catalog:read': 'read the catalog of every repository',
   'releases:read': 'read releases',
   'releases:run': 'run release steps',
   'settings:read': 'read settings',

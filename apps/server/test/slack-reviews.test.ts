@@ -54,11 +54,7 @@ const forge = {
 
 const config = parseConfig({
   forges: { acme: { kind: 'gitlab', url: 'https://git.acme.test', create: () => forge } },
-  teams: {
-    shapes: { owns: ['acme:shapes/*'] },
-    tools: { owns: ['acme:tools/*'] },
-    labs: { owns: ['acme:Labs/*'] },
-  },
+  fleet: { acme: { include: ['shapes/*', 'tools/*', 'Labs/*'], exclude: [] } },
   jobs: { webhookSecret: 'hook-secret', onMergeRequest: { analyzers: ['review'] } },
 })
 
@@ -719,7 +715,7 @@ describe('slack review status and threads', () => {
 
 describe('slack review gates', () => {
   test('merge request reviews off: no reaction at all', async () => {
-    await setting('off', 'mergeRequests.comments', { teams: ['shapes'] }, { enabled: false })
+    await setting('off', 'mergeRequests.comments', { repos: ['acme:shapes/*'] }, { enabled: false })
     await storeReview(review())
     await message(link())
     await queueReview()
@@ -730,7 +726,7 @@ describe('slack review gates', () => {
   test('turning reviews off later removes the emoji', async () => {
     await message(link())
     await queueReview()
-    await setting('off', 'mergeRequests.comments', { teams: ['shapes'] }, { enabled: false })
+    await setting('off', 'mergeRequests.comments', { repos: ['acme:shapes/*'] }, { enabled: false })
     await deps.mergeRequestStatus?.reviewChanged({ repo: widget, mergeRequest: 7 })
     expect(reactions).toEqual([
       `+eyes ${BOUND}/1700000000.000100`,
@@ -739,7 +735,7 @@ describe('slack review gates', () => {
     expect(await store.slackMessages?.ofMergeRequest('acme:shapes/widget', 7)).toEqual([])
   })
 
-  test('every channel the app is in gets the status, whatever team owns the repository', async () => {
+  test('every channel the app is in gets the status, whatever repository it is about', async () => {
     await storeReview(review())
     await message(link(), { channel: OTHER })
     await message(link('tools/gizmo', 3), { channel: BOUND, ts: '1700000000.000200' })
@@ -751,10 +747,15 @@ describe('slack review gates', () => {
   })
 
   test('the retired slack.reviews setting no longer limits the channels', async () => {
-    await setting('old', 'slack.reviews', { teams: ['shapes'] }, { channels: [OTHER] })
+    await setting('old', 'slack.reviews', { repos: ['acme:shapes/*'] }, { channels: [OTHER] })
     await storeReview(review())
     await message(link())
     expect(reactions).toEqual([`+large_green_circle ${BOUND}/1700000000.000100`])
+  })
+
+  test('a fleet repository with comments on is followed with no setting naming it', async () => {
+    await message(link('Labs/kit', 4))
+    expect(await store.slackMessages?.ofMessage(BOUND, '1700000000.000100')).toHaveLength(1)
   })
 
   test('unknown repositories and hosts are ignored', async () => {
@@ -889,7 +890,7 @@ describe('slack status reply', () => {
     await storeReview(review())
     await message(`${link('shapes/widget', 7)} ${link('tools/gizmo', 3)}`)
     expect(posts).toHaveLength(1)
-    await setting('off', 'mergeRequests.comments', { teams: ['tools'] }, { enabled: false })
+    await setting('off', 'mergeRequests.comments', { repos: ['acme:tools/*'] }, { enabled: false })
     await deps.mergeRequestStatus?.reviewChanged({
       repo: { forge: 'acme', path: 'tools/gizmo' },
       mergeRequest: 3,

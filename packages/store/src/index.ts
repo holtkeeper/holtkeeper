@@ -8,6 +8,7 @@ export {
   matchesJobSearch,
   STALE_JOB_ERROR,
 } from './jobs.ts'
+export { byActivityRow, checkActivityRows } from './activity.ts'
 export { searchWords } from './search.ts'
 export { RuleVersionConflictError, ruleContent } from './rules.ts'
 export {

@@ -16,16 +16,13 @@ import { BRANCHES_PREVIOUS_SCAN } from '../src/branches.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: {
-    shapes: { owns: ['work:shapes/*'] },
-    colors: { owns: ['work:colors/*'] },
-  },
+  fleet: { work: { include: ['shapes/*', 'colors/*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    shapes: [{ scope: { teams: ['shapes'] }, actions: ['analyses:read'] }],
+    shapes: [{ scope: { repos: ['work:shapes/*'] }, actions: ['analyses:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
@@ -132,7 +129,6 @@ test('rows from metrics with the change against the previous run and authors', a
   expect(result.repos.map((row) => row.repo.path)).toEqual(['shapes/circle', 'colors/red'])
   const [circle, red] = result.repos
   expect(circle).toMatchObject({
-    teams: ['shapes'],
     analysisId: newest.id,
     createdAt: daysAgo(7),
     defaultBranch: 'main',

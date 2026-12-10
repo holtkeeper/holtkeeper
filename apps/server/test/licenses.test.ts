@@ -20,16 +20,13 @@ import { createApp } from '../src/app.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: {
-    shapes: { owns: ['work:shapes/*'] },
-    colors: { owns: ['work:colors/*'] },
-  },
+  fleet: { work: { include: ['shapes/*', 'colors/*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    shapes: [{ scope: { teams: ['shapes'] }, actions: ['analyses:read', 'settings:read'] }],
+    shapes: [{ scope: { repos: ['work:shapes/*'] }, actions: ['analyses:read', 'settings:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
@@ -148,7 +145,7 @@ test('totals, mix, violations, rows and the organization policy', async () => {
   await store.settings.put({
     id: 'colors-licenses',
     key: 'analyzers.licenses',
-    scope: { teams: ['colors'] },
+    scope: { repos: ['work:colors/*'] },
     value: { unknown: 'violation' },
     secret: false,
     updatedAt: twoDaysAgo,
@@ -181,10 +178,7 @@ test('totals, mix, violations, rows and the organization policy', async () => {
       verdict: 'denied',
       culprits: ['GPL-3.0-only'],
       dev: false,
-      repos: [
-        { repo: 'work:colors/red', teams: ['colors'] },
-        { repo: 'work:shapes/circle', teams: ['shapes'] },
-      ],
+      repos: ['work:colors/red', 'work:shapes/circle'],
     },
     {
       package: 'sprocket',
@@ -194,7 +188,7 @@ test('totals, mix, violations, rows and the organization policy', async () => {
       verdict: 'unlisted',
       culprits: ['MPL-2.0'],
       dev: false,
-      repos: [{ repo: 'work:shapes/circle', teams: ['shapes'] }],
+      repos: ['work:shapes/circle'],
     },
     {
       package: 'doohickey',
@@ -204,7 +198,7 @@ test('totals, mix, violations, rows and the organization policy', async () => {
       verdict: 'unknown',
       culprits: [],
       dev: false,
-      repos: [{ repo: 'work:colors/red', teams: ['colors'] }],
+      repos: ['work:colors/red'],
     },
   ])
   expect(overview.repos.map((row) => [row.repo, row.packages, row.licenseFile])).toEqual([
@@ -254,7 +248,7 @@ test('a narrow grant sees only its own repositories and not the organization pol
   expect(overview.violations[0]).toMatchObject({
     versions: ['1.0.0'],
     dev: true,
-    repos: [{ repo: 'work:shapes/circle', teams: ['shapes'] }],
+    repos: ['work:shapes/circle'],
   })
   expect(overview.policy).toBeUndefined()
   expect((await get(asAdmin)).policy?.updatedBy).toBe('jane')

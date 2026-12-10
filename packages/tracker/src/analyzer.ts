@@ -24,23 +24,21 @@ type MaybePromise<T> = T | Promise<T>
 
 /** What the host provides; all optional, so a bare analyzer reads only repositories. */
 export interface TrackerAnalyzerDependencies {
-  /** Document sources by provider for a team (e.g. Confluence with the team's credentials). */
+  /** Document sources by provider for a fleet (e.g. Confluence with the panel's credentials). */
   documentsFor?: (repo: RepoRef) => MaybePromise<Record<string, DocumentSource>>
   /** Sinks by provider; used only to report outputs that could not be published. */
   sinksFor?: (repo: RepoRef) => MaybePromise<Record<string, DocumentSink>>
-  /** Tracker definitions in effect for a team: the `trackers` setting and config. */
+  /** Tracker definitions in effect for a fleet: the `trackers` setting and config. */
   definitionsFor?: (repo: RepoRef) => MaybePromise<readonly TrackerDefinitionInput[]>
-  /** Repositories of a team, for sources that name `teams`. */
-  teamRepos?: (team: string) => RepoRef[] | undefined
   now?: () => Date
 }
 
-/** The `tracker` analyzer (group scope: one team, forge API only) with injected document access. */
+/** The `tracker` analyzer (fleet scope: one forge's fleet, forge API only) with injected document access. */
 export function createTrackerAnalyzer(dependencies: TrackerAnalyzerDependencies = {}) {
   return defineAnalyzer<TrackerData, TrackerOptions>({
     kind: 'tracker',
     analysis: trackerAnalysis,
-    scope: 'group',
+    scope: 'fleet',
     refresh: { on: 'time', cadence: '1d' },
     needs: { forge: true },
     options: trackerOptionsSchema,
@@ -61,8 +59,6 @@ export function createTrackerAnalyzer(dependencies: TrackerAnalyzerDependencies 
         ...(forge ? { forge } : {}),
         forgeId: repo.forge,
         repos: repos ?? [],
-        team: repo.path,
-        ...(dependencies.teamRepos ? { teamRepos: dependencies.teamRepos } : {}),
         documents,
         ...(sinks ? { sinkProviders: Object.keys(sinks) } : {}),
         now: dependencies.now ?? (() => new Date()),

@@ -1,19 +1,13 @@
 import type { PolicyDraftChange, Scope, SettingView, UnknownSettingKeyView } from '@holtkeeper/api'
 
-/** The scope Policies edits for: the organization or one team. */
-export type PolicyFocus = { kind: 'org' } | { kind: 'team'; team: string }
-
-/** The stored scope of a focus. */
-const focusScope = (focus: PolicyFocus): Scope =>
-  focus.kind === 'org' ? { all: true } : { teams: [focus.team] }
-
-/** Whether `scope` is exactly the focus's scope, not a broader or overlapping one. */
-function isFocusScope(scope: Scope, focus: PolicyFocus): boolean {
-  if (focus.kind === 'org') return scope.all === true
-  return (
-    !scope.all && !scope.repos?.length && scope.teams?.length === 1 && scope.teams[0] === focus.team
-  )
+/** The scope Policies edits for: the organization. */
+export interface PolicyFocus {
+  kind: 'org'
 }
+
+const focusScope = (_focus: PolicyFocus): Scope => ({ all: true })
+
+const isFocusScope = (scope: Scope, _focus: PolicyFocus): boolean => scope.all === true
 
 /** Unsaved edits per policy key at the current focus: the new value, or `null` to remove it. */
 export type PolicyDraft = Readonly<Record<string, unknown>>
@@ -30,8 +24,8 @@ export function focusEntry(
 }
 
 /**
- * The value a key shows at the focus: the draft's edit, else the stored entry's value, else (for
- * a group) the organization's, else `fallback`. `inherited` tells whether it comes from a broader
+ * The value a key shows at the focus: the draft's edit, else the stored entry's value, else
+ * `fallback`. `inherited` tells whether it comes from a broader
  * entry or the default, so saving it creates an entry for the focus.
  */
 export function draftValue(
@@ -45,13 +39,12 @@ export function draftValue(
     return { value: draft[key], inherited: false, edited: true }
   const own = draft[key] === null ? undefined : focusEntry(entries, key, focus)
   if (own) return { value: own.value, inherited: false, edited: false }
-  const org = focus.kind === 'team' ? focusEntry(entries, key, { kind: 'org' }) : undefined
-  return { value: org ? org.value : fallback, inherited: true, edited: key in draft }
+  return { value: fallback, inherited: true, edited: key in draft }
 }
 
 /**
  * Keys the server flagged as ignored (`unknownKeys`) on the entries `keys` show at the focus: the
- * focus's own entry, else (for a team) the organization's; entries the draft removes are skipped.
+ * focus's own entry; entries the draft removes are skipped.
  * Each key is prefixed with its setting, e.g. `analyzers.audit › legacy`.
  */
 export function focusUnknownKeys(
@@ -62,9 +55,7 @@ export function focusUnknownKeys(
 ): UnknownSettingKeyView[] {
   return keys.flatMap((key) => {
     if (draft[key] === null) return []
-    const entry =
-      focusEntry(entries, key, focus) ??
-      (focus.kind === 'team' ? focusEntry(entries, key, { kind: 'org' }) : undefined)
+    const entry = focusEntry(entries, key, focus)
     return (entry?.unknownKeys ?? []).map((unknown) => ({
       ...unknown,
       key: `${key} › ${unknown.key}`,

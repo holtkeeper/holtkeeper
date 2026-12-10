@@ -61,7 +61,6 @@ const setting = (id: string, key: string, scope: SettingView['scope'], value: un
 })
 
 const input = (extra: Partial<AutomationInput> = {}): AutomationInput => ({
-  teams: ['toys', 'games'],
   triggers: [],
   schedules: [],
   settings: [],
@@ -79,36 +78,31 @@ const ids = (found: AutomationLane, kind: string) =>
   found.nodes.filter((node) => node.kind === kind).map((node) => node.id)
 
 describe('automation lanes', () => {
-  test('one lane for every repository, then one per team, each with freshness', () => {
+  test('one lane for every repository, with freshness', () => {
     const lanes = automationLanes(input())
-    expect(lanes.map((l) => [l.id, l.label])).toEqual([
-      [ALL_LANE, 'All repositories'],
-      ['games', 'games'],
-      ['toys', 'toys'],
-    ])
-    const games = lane(lanes, 'games')
-    expect(ids(games, 'event')).toEqual(['event:freshness'])
-    expect(ids(games, 'rule')).toEqual(['rule:freshness'])
-    expect(ids(games, 'action')).toEqual(['action:freshness'])
-    expect(games.edges).toEqual([
+    expect(lanes.map((l) => [l.id, l.label])).toEqual([[ALL_LANE, 'All repositories']])
+    const all = lane(lanes, ALL_LANE)
+    expect(ids(all, 'event')).toEqual(['event:freshness'])
+    expect(ids(all, 'rule')).toEqual(['rule:freshness'])
+    expect(ids(all, 'action')).toEqual(['action:freshness'])
+    expect(all.edges).toEqual([
       { from: 'event:freshness', to: 'rule:freshness' },
       { from: 'rule:freshness', to: 'action:freshness' },
     ])
-    expect(ids(lane(lanes, ALL_LANE), 'rule')).toEqual(['rule:freshness'])
+    expect(jobLanes()).toEqual([ALL_LANE])
   })
 
-  test('triggers and schedules sit in the lanes of their teams', () => {
+  test('triggers and schedules sit in the lane, tagged with their patterns', () => {
     const lanes = automationLanes(
       input({
         triggers: [
-          trigger('tag', { on: 'tag', analyzers: ['shapes'], teams: ['games'] }),
+          trigger('tag', { on: 'tag', analyzers: ['shapes'], repos: ['acme/blocks/**'] }),
           trigger('push', { on: 'push', analyzers: ['colors'], branches: ['main'] }),
           trigger('label:deep', { on: 'label', label: 'deep', analyzers: ['review'] }),
         ],
         schedules: [
           schedule('nightly', {
             analyzers: ['colors'],
-            teams: ['games', 'toys'],
             repos: ['acme/round/**'],
             cron: '0 3 * * *',
             every: undefined,
@@ -116,20 +110,18 @@ describe('automation lanes', () => {
         ],
       }),
     )
-    const games = lane(lanes, 'games')
-    expect(ids(games, 'rule')).toEqual([
+    const all = lane(lanes, ALL_LANE)
+    expect(ids(all, 'rule')).toEqual([
       'rule:trigger:tag',
+      'rule:trigger:push',
+      'rule:trigger:label:deep',
       'rule:schedule:nightly',
       'rule:freshness',
     ])
-    expect(ids(lane(lanes, 'toys'), 'rule')).toEqual(['rule:schedule:nightly', 'rule:freshness'])
-    const all = lane(lanes, ALL_LANE)
-    expect(ids(all, 'rule')).toEqual([
-      'rule:trigger:push',
-      'rule:trigger:label:deep',
-      'rule:freshness',
-    ])
-    const nightly = games.nodes.find((node) => node.id === 'rule:schedule:nightly')
+    expect(all.nodes.find((node) => node.id === 'rule:trigger:tag')?.data).toMatchObject({
+      chips: ['only acme/blocks/**'],
+    })
+    const nightly = all.nodes.find((node) => node.id === 'rule:schedule:nightly')
     expect(nightly?.data).toMatchObject({
       title: 'nightly',
       chips: ['Every day at 03:00', 'only acme/round/**'],
@@ -145,34 +137,11 @@ describe('automation lanes', () => {
     })
   })
 
-  test('path-limited rules sit in the every-repository lane, tagged with their patterns', () => {
+  test('policies project their events, condition chips and actions', () => {
     const lanes = automationLanes(
       input({
-        teams: ['toys', 'games'],
-        triggers: [trigger('tag', { on: 'tag', analyzers: ['shapes'], repos: ['acme/blocks/**'] })],
         settings: [
           setting('p1', 'mergeRequests.policies', { repos: ['acme/blocks/**'] }, [
-            { id: 'bots', name: 'Bots', when: { event: ['open'] }, actions: [] },
-          ]),
-        ],
-      }),
-    )
-    expect(lanes.map((found) => found.id)).toEqual([ALL_LANE, 'games', 'toys'])
-    const all = lane(lanes, ALL_LANE)
-    expect(all.nodes.find((node) => node.id === 'rule:trigger:tag')?.data).toMatchObject({
-      chips: ['only acme/blocks/**'],
-    })
-    expect(all.nodes.find((node) => node.id === 'rule:policy:p1:bots')?.data).toMatchObject({
-      chips: ['on open', 'only acme/blocks/**'],
-    })
-    expect(jobLanes(['toys', 'toys'])).toEqual([ALL_LANE, 'toys'])
-  })
-
-  test('policies project their events, condition chips and actions, scoped like their entry', () => {
-    const lanes = automationLanes(
-      input({
-        settings: [
-          setting('p1', 'mergeRequests.policies', { teams: ['toys'] }, [
             {
               id: 'bots',
               name: 'Bot bumps',
@@ -185,26 +154,31 @@ describe('automation lanes', () => {
         ],
       }),
     )
-    const toys = lane(lanes, 'toys')
-    const bots = toys.nodes.find((node) => node.id === 'rule:policy:p1:bots')
+    const all = lane(lanes, ALL_LANE)
+    const bots = all.nodes.find((node) => node.id === 'rule:policy:p1:bots')
     expect(bots?.data).toMatchObject({
       title: 'Bot bumps',
-      chips: ['on open, update', 'target is main', 'author is anyone (bot)', 'skips review'],
+      chips: [
+        'on open, update',
+        'target is main',
+        'author is anyone (bot)',
+        'skips review',
+        'only acme/blocks/**',
+      ],
       events: ['mergeRequest'],
       analyzers: ['shapes'],
       enabled: true,
     })
-    expect(ids(toys, 'action')).toEqual([
+    expect(ids(all, 'action')).toEqual([
       'action:freshness',
       'action:policy:approve',
       'analyzer:shapes',
     ])
-    expect(toys.edges).toContainEqual({
+    expect(all.edges).toContainEqual({
       from: 'event:label',
       to: 'rule:policy:p1:off',
       dashed: true,
     })
-    expect(ids(lane(lanes, ALL_LANE), 'rule')).not.toContain('rule:policy:p1:bots')
   })
 
   test('a new repository trigger without analyzers runs every read-only analyzer', () => {
@@ -219,34 +193,24 @@ describe('automation lanes', () => {
     })
   })
 
-  test('the freshness rule follows the team override', () => {
-    const settings = [
-      setting('f1', 'freshness', { teams: ['games'] }, { mode: 'off' }),
+  test('the freshness rule follows the entry scoped to everything', () => {
+    const off = [setting('f1', 'freshness', { all: true }, { mode: 'off' })]
+    expect(
+      lane(automationLanes(input({ settings: off })), ALL_LANE).nodes.find(
+        (n) => n.id === 'rule:freshness',
+      )?.data,
+    ).toMatchObject({ chips: ['off'], enabled: false })
+    const slower = [
       setting('f2', 'freshness', { all: true }, { mode: 'slower', factor: 4 }),
+      setting('f3', 'freshness', { repos: ['acme/**'] }, { mode: 'off' }),
     ]
-    const lanes = automationLanes(input({ settings }))
-    expect(lane(lanes, 'games').nodes.find((n) => n.id === 'rule:freshness')?.data).toMatchObject({
-      chips: ['off for this team'],
-      enabled: false,
-    })
-    expect(lane(lanes, 'toys').nodes.find((n) => n.id === 'rule:freshness')?.data).toMatchObject({
-      chips: ['4x slower'],
-      enabled: true,
-    })
-    expect(laneFreshness(settings, 'toys')).toMatchObject({ mode: 'slower', inherited: true })
-    expect(laneFreshness(settings, 'games')).toMatchObject({ mode: 'off', inherited: false })
-    expect(laneFreshness([], undefined)).toEqual({ mode: 'on', factor: 3, inherited: false })
-  })
-
-  test('an entry shared by several teams is inherited, not a team override', () => {
-    const shared = setting('f3', 'freshness', { teams: ['games', 'toys'] }, { mode: 'off' })
-    expect(laneFreshness([shared], 'games')).toMatchObject({
-      mode: 'off',
-      inherited: true,
-      entry: shared,
-    })
-    const own = setting('f4', 'freshness', { teams: ['games'] }, { mode: 'slower', factor: 2 })
-    expect(laneFreshness([shared, own], 'games')).toMatchObject({ entry: own, inherited: false })
+    expect(
+      lane(automationLanes(input({ settings: slower })), ALL_LANE).nodes.find(
+        (n) => n.id === 'rule:freshness',
+      )?.data,
+    ).toMatchObject({ chips: ['4x slower'], enabled: true })
+    expect(laneFreshness(slower)).toMatchObject({ mode: 'slower', factor: 4, entry: slower[0] })
+    expect(laneFreshness([])).toEqual({ mode: 'on', factor: 3 })
   })
 
   test('policy events come from event, labelAdded and command conditions', () => {
@@ -266,7 +230,7 @@ describe('why a job ran', () => {
         trigger('merge-request', { on: 'mergeRequest', analyzers: ['review'] }),
         trigger('tag', { on: 'tag', analyzers: ['shapes'] }),
       ],
-      schedules: [schedule('weekly', { analyzers: ['colors'], teams: ['games'] })],
+      schedules: [schedule('weekly', { analyzers: ['colors'] })],
       settings: [
         setting('p1', 'mergeRequests.policies', { all: true }, [
           {
@@ -293,7 +257,7 @@ describe('why a job ran', () => {
     expect(path?.edges).not.toContain('event:mergeRequest->rule:policy:p1:deep')
   })
 
-  test('disabled policies and a team with freshness off explain nothing', () => {
+  test('disabled policies and freshness turned off explain nothing', () => {
     const quiet = automationLanes(
       input({
         triggers: [trigger('merge-request', { on: 'mergeRequest', analyzers: ['review'] })],
@@ -307,31 +271,31 @@ describe('why a job ran', () => {
               actions: [{ type: 'enqueue', analyzer: 'review' }],
             },
           ]),
-          setting('f1', 'freshness', { teams: ['games'] }, { mode: 'off' }),
+          setting('f1', 'freshness', { all: true }, { mode: 'off' }),
         ],
       }),
     )
     expect(
       whyPath(lane(quiet, ALL_LANE), { trigger: 'webhook', analyzer: 'review' })?.nodes.toSorted(),
     ).toEqual(['analyzer:review', 'event:mergeRequest', 'rule:trigger:merge-request'])
-    expect(whyPath(lane(quiet, 'games'), { trigger: 'freshness', analyzer: 'shapes' })).toBe(
+    expect(whyPath(lane(quiet, ALL_LANE), { trigger: 'freshness', analyzer: 'shapes' })).toBe(
       undefined,
     )
   })
 
   test('schedule runs, by hand too, and freshness jobs follow their rule', () => {
-    const games = lane(lanes, 'games')
+    const all = lane(lanes, ALL_LANE)
     const scheduled = {
       nodes: ['rule:schedule:weekly', 'analyzer:colors', 'event:schedule'],
       edges: ['rule:schedule:weekly->analyzer:colors', 'event:schedule->rule:schedule:weekly'],
     }
-    expect(whyPath(games, { trigger: 'schedule', analyzer: 'colors', schedule: 'weekly' })).toEqual(
+    expect(whyPath(all, { trigger: 'schedule', analyzer: 'colors', schedule: 'weekly' })).toEqual(
       scheduled,
     )
-    expect(whyPath(games, { trigger: 'manual', analyzer: 'colors', schedule: 'weekly' })).toEqual(
+    expect(whyPath(all, { trigger: 'manual', analyzer: 'colors', schedule: 'weekly' })).toEqual(
       scheduled,
     )
-    expect(whyPath(games, { trigger: 'freshness', analyzer: 'shapes' })?.nodes).toEqual([
+    expect(whyPath(all, { trigger: 'freshness', analyzer: 'shapes' })?.nodes).toEqual([
       'rule:freshness',
       'action:freshness',
       'event:freshness',
@@ -345,7 +309,6 @@ describe('why a job ran', () => {
     expect(whyPath(all, { trigger: 'tag', analyzer: 'shapes' })?.nodes).toContain(
       'rule:trigger:tag',
     )
-    expect(jobLanes(['games'])).toEqual([ALL_LANE, 'games'])
   })
 })
 
@@ -376,23 +339,19 @@ const sample = () =>
   input({
     triggers: [
       trigger('push', { on: 'push', analyzers: ['colors'] }),
-      trigger('tag', { on: 'tag', analyzers: ['shapes'], teams: ['games'] }),
+      trigger('tag', { on: 'tag', analyzers: ['shapes'], repos: ['acme/games/**'] }),
     ],
-    schedules: [
-      schedule('nightly', { analyzers: ['review'], teams: ['games'], enabled: false }),
-      schedule('weekly', { analyzers: ['colors'], teams: ['toys'] }),
-    ],
-    settings: [setting('f1', 'freshness', { teams: ['games'] }, { mode: 'off' })],
+    schedules: [schedule('nightly', { analyzers: ['review'], enabled: false })],
+    settings: [setting('f1', 'freshness', { all: true }, { mode: 'off' })],
   })
 
-describe('one canvas per team', () => {
-  test('rules know their lanes and kinds', () => {
+describe('one canvas', () => {
+  test('rules know their lane and kinds', () => {
     const rules = automationRules(sample())
     expect(rules.map((rule) => [rule.id, rule.lanes])).toEqual([
       ['rule:trigger:push', [ALL_LANE]],
-      ['rule:trigger:tag', ['games']],
-      ['rule:schedule:nightly', ['games']],
-      ['rule:schedule:weekly', ['toys']],
+      ['rule:trigger:tag', [ALL_LANE]],
+      ['rule:schedule:nightly', [ALL_LANE]],
     ])
     expect(rules.find((rule) => rule.id === 'rule:schedule:nightly')?.ai).toBe(true)
     expect(ruleNodeId({ type: 'policy', settingId: 's1', policyId: 'p' })).toBe('rule:policy:s1:p')
@@ -400,54 +359,35 @@ describe('one canvas per team', () => {
     expect(ruleKind({ type: 'freshness' })).toBe('builtin')
   })
 
-  test('a team lane merged with every repository, the team winning shared nodes', () => {
+  test('the merged lane is the every-repository lane, events in order and actions sorted', () => {
     const lanes = automationLanes(sample())
-    const games = mergedLane(lanes, 'games')
-    expect(games).toMatchObject({ id: 'games', team: 'games', label: 'games' })
-    expect(ids(games, 'event')).toEqual([
+    const all = mergedLane(lanes)
+    expect(all).toMatchObject({ id: ALL_LANE, label: 'All repositories' })
+    expect(ids(all, 'event')).toEqual([
       'event:push',
       'event:tag',
       'event:schedule',
       'event:freshness',
     ])
-    expect(ids(games, 'rule')).toEqual([
-      'rule:trigger:push',
-      'rule:freshness',
-      'rule:trigger:tag',
-      'rule:schedule:nightly',
-    ])
-    expect(ids(games, 'rule')).not.toContain('rule:schedule:weekly')
-    const freshness = games.nodes.find((node) => node.id === 'rule:freshness')
-    expect(freshness?.data).toMatchObject({ enabled: false, chips: ['off for this team'] })
-    expect(games.edges).toContainEqual({
-      from: 'event:freshness',
-      to: 'rule:freshness',
-      dashed: true,
-    })
-    expect(games.edges.filter((e) => e.to === 'rule:freshness')).toHaveLength(1)
-    const labels = games.nodes.flatMap((node) => (node.kind === 'action' ? [node.data.label] : []))
+    expect(all.nodes.map((n) => n.id).toSorted()).toEqual(
+      lane(lanes, ALL_LANE)
+        .nodes.map((n) => n.id)
+        .toSorted(),
+    )
+    expect(mergedLane(lanes, 'nobody')).toMatchObject({ id: ALL_LANE })
+    const freshness = all.nodes.find((node) => node.id === 'rule:freshness')
+    expect(freshness?.data).toMatchObject({ enabled: false, chips: ['off'] })
+    const labels = all.nodes.flatMap((node) => (node.kind === 'action' ? [node.data.label] : []))
     expect(labels).toEqual(labels.toSorted((a, b) => a.localeCompare(b)))
   })
 
-  test('every repository alone for all or an unknown team', () => {
-    const lanes = automationLanes(sample())
-    const all = lane(lanes, ALL_LANE)
-    expect(
-      mergedLane(lanes)
-        .nodes.map((n) => n.id)
-        .toSorted(),
-    ).toEqual(all.nodes.map((n) => n.id).toSorted())
-    expect(mergedLane(lanes, 'nobody')).toMatchObject({ id: ALL_LANE, label: 'All repositories' })
-    expect(mergedLane(lanes, 'nobody').team).toBeUndefined()
-  })
-
   test('rule counts per lane', () => {
-    expect(laneRuleCounts(automationLanes(sample()))).toEqual({ all: 2, games: 3, toys: 2 })
+    expect(laneRuleCounts(automationLanes(sample()))).toEqual({ all: 4 })
   })
 
   test('filters keep matching rules with their events and actions', () => {
-    const games = mergedLane(automationLanes(sample()), 'games')
-    const schedules = filterLane(games, { kinds: ['schedule'] })
+    const all = mergedLane(automationLanes(sample()))
+    const schedules = filterLane(all, { kinds: ['schedule'] })
     expect(ids(schedules, 'rule')).toEqual(['rule:schedule:nightly'])
     expect(ids(schedules, 'event')).toEqual(['event:schedule'])
     expect(ids(schedules, 'action')).toEqual(['analyzer:review'])
@@ -455,23 +395,22 @@ describe('one canvas per team', () => {
       { from: 'event:schedule', to: 'rule:schedule:nightly', dashed: true },
       { from: 'rule:schedule:nightly', to: 'analyzer:review', dashed: true },
     ])
-    expect(ids(filterLane(games, { ai: true }), 'rule')).toEqual(['rule:schedule:nightly'])
-    expect(ids(filterLane(games, { kinds: ['builtin'] }), 'rule')).toEqual(['rule:freshness'])
-    expect(ids(filterLane(games, { kinds: ['trigger', 'policy'] }), 'rule')).toEqual([
+    expect(ids(filterLane(all, { ai: true }), 'rule')).toEqual(['rule:schedule:nightly'])
+    expect(ids(filterLane(all, { kinds: ['builtin'] }), 'rule')).toEqual(['rule:freshness'])
+    expect(ids(filterLane(all, { kinds: ['trigger', 'policy'] }), 'rule')).toEqual([
       'rule:trigger:push',
       'rule:trigger:tag',
     ])
   })
 
   test('the text matches titles, chips and linked events or actions', () => {
-    const games = mergedLane(automationLanes(sample()), 'games')
-    expect(ids(filterLane(games, { query: 'branch PUSH' }), 'rule')).toEqual(['rule:trigger:push'])
-    expect(ids(filterLane(games, { query: 'off for' }), 'rule')).toEqual(['rule:freshness'])
-    expect(ids(filterLane(games, { query: 'SHAPES' }), 'rule')).toEqual(['rule:trigger:tag'])
-    const none = filterLane(games, { query: 'nothing like this' })
+    const all = mergedLane(automationLanes(sample()))
+    expect(ids(filterLane(all, { query: 'branch PUSH' }), 'rule')).toEqual(['rule:trigger:push'])
+    expect(ids(filterLane(all, { query: 'SHAPES' }), 'rule')).toEqual(['rule:trigger:tag'])
+    const none = filterLane(all, { query: 'nothing like this' })
     expect(none.nodes).toEqual([])
     expect(none.edges).toEqual([])
-    expect(filterLane(games, {})).toEqual(games)
-    expect(filterLane(games, { query: 'colors', kinds: ['schedule'] }).nodes).toEqual([])
+    expect(filterLane(all, {})).toEqual(all)
+    expect(filterLane(all, { query: 'colors', kinds: ['schedule'] }).nodes).toEqual([])
   })
 })

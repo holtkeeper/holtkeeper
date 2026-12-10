@@ -1,6 +1,6 @@
 ---
 title: Threads
-description: Talk with your team and Holtkeeper in threads about everything, one team or one repository and run commands.
+description: Talk with your team and Holtkeeper in threads about everything or one repository and run commands.
 panel: Chat
 route: /chat
 permission: repos:read
@@ -26,7 +26,7 @@ import {
   Ui,
 } from '@ui'
 
-Talk with your team and Holtkeeper in threads about everything, one team or one repository and run commands. Chat fills the screen in three columns: the thread list, the open thread and, on wide screens, its context.
+Talk with your team and Holtkeeper in threads about everything or one repository and run commands. Chat fills the screen in three columns: the thread list, the open thread and, on wide screens, its context.
 
 <Screen title="Chat" caption="Holtkeeper replies when mentioned, or to every message in a thread with Auto reply on.">
   <Split>
@@ -34,15 +34,13 @@ Talk with your team and Holtkeeper in threads about everything, one team or one 
       <Toolbar title="Threads">
         <Button primary>New</Button>
       </Toolbar>
-      <Segmented items={['My teams', 'All I can see']} />
       <Rows>
         <Row title="Why did the logo assets grow?" sub="acme/checkout-web · 4 min" selected>
           <Tag tone="acc">2</Tag>
         </Row>
-        <Row title="Upgrade some-lib across widgets" sub="team widgets · 1 h" />
-        <Row title="Naming…" sub="whole team · just now" />
+        <Row title="Upgrade some-lib across the fleet" sub="everyone · 1 h" />
+        <Row title="Naming…" sub="everyone · just now" />
         <Row title="Release checklist" sub="acme/admin-ui · 2 d · muted" />
-        <Row title="Other teams · 3 threads ▸" />
       </Rows>
     </Stack>
     <Stack>
@@ -81,7 +79,7 @@ tool calls · $0.06
 
 1. Click <Ui>New</Ui> above the thread list.
 2. Give it a title, or leave it blank: Holtkeeper names the thread from its first message, and the list shows _Naming…_ until then.
-3. Pick what it is about: <Ui>Everyone</Ui>, one <Ui>Repository</Ui> or one <Ui>Team</Ui> you may use. The team option appears when you can use at least one team.
+3. Pick what it is about: <Ui>Everyone</Ui> or one <Ui>Repository</Ui> you may read.
 4. Choose whether Holtkeeper replies to every message.
 5. Create the thread and write the first message.
 
@@ -98,7 +96,7 @@ tool calls · $0.06
   </Sheet>
 </Screen>
 
-The scope decides who sees the thread: a repository thread is visible to everyone who may read that repository, a team thread to everyone who may read the team's repositories, and a thread for everyone to everyone who can use chat. It also decides what Holtkeeper knows when it answers: the repository's or team's rules and learnings.
+The scope decides who sees the thread: a repository thread is visible to everyone who may read that repository, and a thread for everyone to everyone who can use chat. It also decides what Holtkeeper knows when it answers: the repository's rules and learnings.
 
 :::tip
 **Ask in chat** on a Knowledge page starts a new thread with that repository as context.
@@ -108,7 +106,7 @@ The scope decides who sees the thread: a repository thread is visible to everyon
 
 - **Search** filters the list by title.
 - The **archive** toggle shows how many archived threads match and switches between open and archived ones.
-- The **scope switch** works as on other list pages. Team-wide threads count as _My teams_; on _My teams_, threads of other teams fold into a collapsed **Other teams** section under the list.
+- Chat has no activity filter: the list holds every thread you may see.
 
 Each row shows the title, the scope, the last activity, a writing indicator while Holtkeeper replies, a muted icon and the unread count. The Chat icon on the rail shows the total unread count; muted threads never count.
 
@@ -136,7 +134,7 @@ Start a message with `/` to run a command about the thread's repository, or anot
 | `/release` or `/release status` | `releases:read` | Where the release stands, the flow as stages, versions and the next steps. |
 
 :::note
-Commands run in repository and team threads only. In a thread for everyone the composer says so and does not send.
+Commands run in repository threads only. In a thread for everyone the composer says so and does not send.
 :::
 
 ## Read Holtkeeper's answers

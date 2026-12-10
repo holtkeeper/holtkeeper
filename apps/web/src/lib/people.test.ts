@@ -12,7 +12,6 @@ import {
   personOf,
   reachLevels,
   scopeLabel,
-  teamOptions,
   userStatusOf,
 } from './people.ts'
 
@@ -29,7 +28,6 @@ const user = (patch: Partial<UserView> = {}): UserView => ({
   role: 'member',
   access: { manage: 2, read: 3 },
   avatarUrl: '/api/avatars/u1.svg',
-  teams: ['widgets'],
   ...patch,
 })
 
@@ -75,20 +73,16 @@ describe('people table', () => {
 
   test('scope labels', () => {
     expect(scopeLabel({ all: true })).toBe('All repositories')
-    expect(scopeLabel({ teams: ['widgets'] })).toBe('Team widgets')
     expect(scopeLabel({ repos: ['acme/widget-kit'] })).toBe('acme/widget-kit')
-    expect(scopeLabel({ teams: ['widgets', 'gadgets'], repos: ['acme/*'] })).toBe(
-      'widgets, gadgets +1',
-    )
+    expect(scopeLabel({ repos: ['acme/*', 'tools/*', 'web/**'] })).toBe('acme/*, tools/* +1')
     expect(scopeLabel({})).toBe('Nothing')
   })
 
-  test('filters by query, role, team and status', () => {
+  test('filters by query, role and status', () => {
     const agent = user({
       id: 'u2',
       name: 'Gadget Bot',
       role: 'agent',
-      teams: ['gadgets'],
       access: { manage: 0, read: 0 },
     })
     const { gitlab: _, ...noGitLab } = agent
@@ -101,11 +95,9 @@ describe('people table', () => {
     expect(shown({ query: 'GADGET' })).toEqual(['u2'])
     expect(shown({ query: 'wdev' })).toEqual(['u1'])
     expect(shown({ roles: ['agent'] })).toEqual(['u2'])
-    expect(shown({ teams: ['gadgets'] })).toEqual(['u2'])
-    expect(teamOptions(people)).toEqual(['gadgets', 'widgets'])
   })
 })
 
-test('reach levels cover every crossTeam level, narrowest first', () => {
+test('reach levels cover every catalogReach level, narrowest first', () => {
   expect(reachLevels.map((level) => level.level)).toEqual(['off', 'metadata', 'snippets'])
 })

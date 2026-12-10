@@ -1,12 +1,11 @@
-import type { Action, Principal, RepoTarget, Target } from '@holtkeeper/access'
+import type { Action, Principal, Target } from '@holtkeeper/access'
 import { can } from '@holtkeeper/access'
-import { teamGrants } from '@holtkeeper/access/teams'
 import type { Agent, AiCatalog, AiProviderPlugin, LanguageModelFactory } from '@holtkeeper/agent'
 import { ToolError } from '@holtkeeper/agent-tools'
 import type { ForbiddenError, JobAnalyzerView } from '@holtkeeper/api'
 import type { ArtifactStore, StorageProvider } from '@holtkeeper/artifacts'
 import type { AuthProvider } from '@holtkeeper/auth'
-import { type HoltkeeperConfig, resolveRepo, teamLabel } from '@holtkeeper/core'
+import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { CredentialService } from '@holtkeeper/credentials'
 import type { CommandRunner } from '@holtkeeper/exec'
 import type { GitForge, RepoRef } from '@holtkeeper/forge'
@@ -84,7 +83,7 @@ export interface ServerDeps {
    */
   automaticAgentFor?: (repo: RepoRef, actor?: string) => Promise<Agent | undefined>
   /**
-   * The agent of team chat replies and summaries (`ChatAgentFor`); its runs are interactive work
+   * The agent of chat replies and summaries (`ChatAgentFor`); its runs are interactive work
    * of the person who asked. Without it the chat answers that no AI provider is configured.
    */
   chatAgentFor?: ChatAgentFor
@@ -130,7 +129,7 @@ export interface ServerDeps {
 /** What the job routes need to know about an analyzer; every `Analyzer` satisfies it. */
 export interface JobAnalyzerInfo {
   kind: string
-  scope: 'repo' | 'group'
+  scope: 'repo' | 'fleet'
   options: z.ZodType
   /** `kind` is the record kind the analyzer stores, when it differs from the analyzer's own. */
   analysis?: { label: string; kind?: string }
@@ -174,7 +173,7 @@ export const repoKey = (repo: RepoRef) => `${repo.forge}:${repo.path}`
 
 /**
  * A 403 answered with a `ForbiddenError` body: the missing `action` and, for a repository, its key
- * as the client sent it. Callers never pass owner teams, and pass the same target whether the
+ * as the client sent it. Callers pass the same target whether the
  * repository exists or not.
  */
 export class ForbiddenException extends HTTPException {
@@ -223,43 +222,6 @@ export function authorizeRecord(c: AppContext, action: Action, target: Target): 
   if (target.kind === 'repo')
     c.set('allowedRepos', [...(c.get('allowedRepos') ?? []), repoKey(target.repo)])
   return principal
-}
-
-/**
- * Names team keys in chat, agent and MCP text: `Title (key)` when the team has a title, else the
- * key. Reads `config` on every call, so a live config stays current.
- */
-export const teamLabeler =
-  (config: Pick<HoltkeeperConfig, 'teams'>) =>
-  (key: string): string =>
-    teamLabel(config.teams, key)
-
-/** A repository with the owner teams the config assigns to it. */
-export const repoTarget = (config: HoltkeeperConfig, repo: RepoRef): RepoTarget => ({
-  ...repo,
-  teams: resolveRepo(config, repo).teams,
-})
-
-/**
- * The principal as access checks see it: its own grants plus the grants its team memberships give
- * (`teamGrants`), and the configured teams' ownership patterns (`teamDefs`) so team grants also
- * cover path-scoped objects. Reads `config` on every call, so a live config stays current.
- */
-export function withTeams(
-  config: Pick<HoltkeeperConfig, 'teams'>,
-  principal: Principal,
-): Principal {
-  const teamDefs = Object.fromEntries(
-    Object.entries(config.teams).map(([key, team]) => [
-      key,
-      { owns: team.owns, exclude: team.exclude },
-    ]),
-  )
-  return {
-    ...principal,
-    grants: [...principal.grants, ...teamGrants(config.teams, principal)],
-    teamDefs,
-  }
 }
 
 /** Parses `forge:path` from a query parameter. */

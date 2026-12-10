@@ -51,7 +51,7 @@ test('extends the repository entry in place and keeps other options', () => {
 })
 
 test('starts a repository entry from a broader winning value', () => {
-  const teamEntry = entry({ teams: ['games'] }, { budgets: [], ignore: ['vendor/**'] })
+  const teamEntry = entry({ repos: ['w:games/**'] }, { budgets: [], ignore: ['vendor/**'] })
   expect(excludeEntry('analyzers.assets', 'ignore', 'tmp/**', repo, teamEntry)).toEqual({
     key: 'analyzers.assets',
     scope: { repos: ['work:games/app'] },

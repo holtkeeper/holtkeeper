@@ -5,7 +5,7 @@ import { currentTab, moreMenuLabel } from './page-header.ts'
 const tabs = [
   { to: '/', label: 'Home' },
   { to: '/widgets', label: 'Widgets' },
-  { to: '/widgets/teams', label: 'Teams' },
+  { to: '/widgets/parts', label: 'Parts' },
   { to: '/gadgets/', label: 'Gadgets' },
 ]
 const current = (pathname: string) => currentTab(tabs, pathname)?.label
@@ -14,8 +14,8 @@ describe('currentTab', () => {
   test('matches the tab at or under the pathname, longest first', () => {
     expect(current('/widgets')).toBe('Widgets')
     expect(current('/widgets/acme:shop/web')).toBe('Widgets')
-    expect(current('/widgets/teams')).toBe('Teams')
-    expect(current('/widgets/teams/shapes')).toBe('Teams')
+    expect(current('/widgets/parts')).toBe('Parts')
+    expect(current('/widgets/parts/shapes')).toBe('Parts')
   })
 
   test('the root only matches itself', () => {

@@ -68,7 +68,7 @@ A second index records how every repository uses its dependencies: which exports
   ⎿ @acme/widget-kit 4.2.0 → 5.0.0 (organization package, `gitlab:acme/widget-kit`)
     ## Uses the upgrade affects
     3 repositories affected, 2 already on 5.0.0
-    ## gitlab:acme/admin-ui (team platform) — 4 breaking, 2 check
+    ## gitlab:acme/admin-ui — 4 breaking, 2 check
     - breaking: Modal prop `footer` removed — src/orders/ConfirmDialog.tsx:41
         <Modal open={open} footer={<Actions />} onClose={close}>
     - check: Button `size` type changed — src/layout/Toolbar.tsx:12
@@ -86,7 +86,7 @@ Before an agent adds a dependency, `evaluate_dependency` answers everything the 
 
 ● holtkeeper - evaluate_dependency (package: "moment", repo: "gitlab:acme/checkout-web")
   ⎿ moment — used by 1 repository, deprecated (maintenance mode)
-    Team knowledge: [rule:r2f7] Dates in web apps: use date-fns, not moment (rule, team widgets)
+    Team knowledge: [rule:r2f7] Dates in web apps: use date-fns, not moment (rule, acme/round/**)
     …
 
 ● holtkeeper - evaluate_dependency (package: "date-fns", repo: "gitlab:acme/checkout-web")

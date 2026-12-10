@@ -26,16 +26,14 @@ import {
 
 Every decision waiting for you in one list — pending learnings, allowlist renewals and budget warnings — with approve, reject and snooze. The Inbox is the second tab of Home and open to every role; it lists only what you may decide.
 
-<Screen title="Home › Inbox" caption="Two sections, each oldest first: what you decide in your teams, then what your teams can also decide.">
+<Screen title="Home › Inbox" caption="Everything you may decide, oldest first.">
   <Toolbar title="Inbox">
     <Tabs slot="start" items={['Open:5', 'Snoozed:1']} />
-    <Segmented items={['For me', 'My teams']} active={1} />
     <Tag>Sort: oldest first</Tag>
   </Toolbar>
   <Strip
     items={[
-      { value: 3, label: 'waiting for you' },
-      { value: 2, label: 'more for your teams' },
+      { value: 5, label: 'waiting' },
       { value: 1, label: 'expired', tone: 'bad' },
       { value: 2, label: 'expiring within 7 days', tone: 'warn' },
       { value: '6d', label: 'oldest wait' },
@@ -64,9 +62,9 @@ Every decision waiting for you in one list — pending learnings, allowlist rene
   </Stack>
   <Scroll>
 
-| Item                                              | Kind                | Scope          | Waiting | Decision                                                       |
-| ------------------------------------------------- | ------------------- | -------------- | ------- | -------------------------------------------------------------- |
-| **Render widgets through `ShapeBase`** · learning | <Tag>Learning</Tag> | team `widgets` | 1d      | <Button primary>Approve</Button> <Button ghost>Reject</Button> |
+| Item                                              | Kind                | Scope           | Waiting | Decision                                                       |
+| ------------------------------------------------- | ------------------- | --------------- | ------- | -------------------------------------------------------------- |
+| **Render widgets through `ShapeBase`** · learning | <Tag>Learning</Tag> | `acme/round/**` | 1d      | <Button primary>Approve</Button> <Button ghost>Reject</Button> |
 
   </Scroll>
 </Screen>
@@ -83,8 +81,6 @@ Proposing, tagging and deploying a release are not Inbox decisions; they stay on
 
 ## Find the right items
 
-- **Waiting for you** holds what you may decide in your home teams; **Your teams can also decide** holds the rest. Without home teams everything is in the first section.
-- **For me** drops the teams section; **My teams** shows both.
 - The kind segments narrow the list to one kind, each with its count.
 - **Sort** picks oldest first (the default), newest first or soonest to lapse.
 - The search in the header matches the title, scope, detail, repositories and who proposed it.

@@ -23,7 +23,8 @@ export default defineConfig({
   outDir: './dist',
   // Old links to renamed pages keep working: the static build writes a page that forwards.
   redirects: {
-    '/guide/repos/groups': '/guide/repos/teams/',
+    '/guide/repos/groups': '/guide/repos/repositories/',
+    '/guide/repos/teams': '/guide/repos/repositories/',
   },
   vite: {
     resolve: {

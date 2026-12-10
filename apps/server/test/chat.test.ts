@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
-import type { RepoTarget } from '@holtkeeper/access'
 import {
   type Agent,
   type AgentResult,
@@ -23,6 +22,7 @@ import { type ArtifactStore, memoryArtifactStore } from '@holtkeeper/artifacts'
 import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
+import type { RepoRef } from '@holtkeeper/forge'
 import { releaseSettingsDefinition } from '@holtkeeper/release'
 import { FakeForge } from '@holtkeeper/release/testing'
 import { builtinSettings } from '@holtkeeper/settings'
@@ -45,22 +45,17 @@ const person = (user: string, groups: string, name: string, email: string) => ({
 const asAdmin = person('jane', 'admin', 'Jane Quill', 'jane.quill@example.test')
 const asMember = person('omar', 'games', 'Omar Vale', 'omar.vale@example.test')
 const asOutsider = person('lena', 'puzzles', 'Lena Frost', 'lena.frost@example.test')
-const asCards = person('tess', 'cards', 'Tess Lake', 'tess.lake@example.test')
 const asNobody = person('ivo', 'none', 'Ivo Penn', 'ivo.penn@example.test')
 const asCoder = person('rhea', 'coders', 'Rhea Moss', 'rhea.moss@example.test')
 const asMixed = person('nia', 'mixed', 'Nia Bell', 'nia.bell@example.test')
 
 const chatConfig = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fake.forge } },
-  teams: {
-    games: { owns: ['work:g/**'] },
-    cards: { owns: ['work:g/cards/**'] },
-    puzzles: { owns: ['work:p/**'] },
-  },
+  fleet: { work: { include: ['g/**', 'g/cards/**', 'p/**'], exclude: [] } },
 })
 
 interface AgentCall {
-  target: RepoTarget
+  target: RepoRef
   run: ChatAgentRun
   task: AgentTask
 }
@@ -103,14 +98,14 @@ beforeEach(async () => {
             actions: ['repos:read', 'releases:read', 'releases:run', 'ai:read'],
           },
         ],
-        games: [{ scope: { teams: ['games'] }, actions: ['repos:read', 'releases:read'] }],
-        puzzles: [{ scope: { teams: ['puzzles'] }, actions: ['repos:read'] }],
-        cards: [{ scope: { teams: ['cards'] }, actions: ['repos:read'] }],
+        games: [{ scope: { repos: ['work:g/**'] }, actions: ['repos:read', 'releases:read'] }],
+        puzzles: [{ scope: { repos: ['work:p/**'] }, actions: ['repos:read'] }],
+        cards: [{ scope: { repos: ['work:g/cards/**'] }, actions: ['repos:read'] }],
         none: [{ scope: { all: true }, actions: ['audit:read'] }],
-        coders: [{ scope: { teams: ['games'] }, actions: ['repos:read', 'analyses:read'] }],
+        coders: [{ scope: { repos: ['work:g/**'] }, actions: ['repos:read', 'analyses:read'] }],
         mixed: [
-          { scope: { teams: ['games'] }, actions: ['repos:read', 'ai:read'] },
-          { scope: { teams: ['puzzles'] }, actions: ['repos:read'] },
+          { scope: { repos: ['work:g/**'] }, actions: ['repos:read', 'ai:read'] },
+          { scope: { repos: ['work:p/**'] }, actions: ['repos:read'] },
         ],
       },
     }),
@@ -199,11 +194,11 @@ const post = async (id: string, body: string, headers = asAdmin, repo?: string) 
   return result
 }
 
-const putUser = (id: string, name: string, teams: string[], extra = {}) =>
+const putUser = (id: string, name: string, repos: string[], extra = {}) =>
   store.users.putUser({
     id,
     name,
-    grants: [{ scope: { teams }, actions: ['repos:read'] }],
+    grants: [{ scope: { repos }, actions: ['repos:read'] }],
     disabled: false,
     sessionVersion: 1,
     createdAt: '2026-10-01T00:00:00.000Z',
@@ -213,14 +208,19 @@ const putUser = (id: string, name: string, teams: string[], extra = {}) =>
 const messages = async (id: string, headers = asAdmin, query = '') =>
   json<ChatMessageList>(await call('GET', `/chat/threads/${id}/messages${query}`, headers))
 
-describe('team chat threads', () => {
+describe('chat threads', () => {
   test('creates, lists, renames and archives threads; scope decides who sees them', async () => {
-    const team = await createThread({ title: 'Planning' })
-    const games = await createThread({ title: 'Games release', team: 'games' }, asMember)
+    const planning = await createThread({ title: 'Planning' })
+    const games = await createThread({ title: 'Games release', repo: 'work:g/lib' }, asMember)
     const repo = await createThread({ title: 'Arcade', repo: 'work:g/app', autoReply: true })
     const puzzles = await createThread({ title: 'Puzzles', repo: 'work:p/box' })
-    expect(team).toMatchObject({ title: 'Planning', archived: false, autoReply: false, unread: 0 })
-    expect(team.participants).toEqual([
+    expect(planning).toMatchObject({
+      title: 'Planning',
+      archived: false,
+      autoReply: false,
+      unread: 0,
+    })
+    expect(planning.participants).toEqual([
       { id: 'header:jane', label: 'Participant A', avatarUrl: '/api/avatars/header%3Ajane.svg' },
     ])
 
@@ -242,11 +242,11 @@ describe('team chat threads', () => {
       (await call('POST', '/chat/threads', asMember, { title: 'x', repo: 'work:p/box' })).status,
     ).toBe(403)
     expect(
-      (await call('POST', '/chat/threads', asAdmin, { title: 'x', team: 'nope' })).status,
+      (await call('POST', '/chat/threads', asAdmin, { title: 'x', repo: 'nope' })).status,
     ).toBe(400)
 
     const renamed = await json<ChatThreadView>(
-      await call('PATCH', `/chat/threads/${team.id}`, asMember, {
+      await call('PATCH', `/chat/threads/${planning.id}`, asMember, {
         title: 'Roadmap',
         archived: true,
       }),
@@ -258,7 +258,7 @@ describe('team chat threads', () => {
     )
     expect(archived.threads.map((thread) => thread.title)).toEqual(['Roadmap'])
     expect(
-      (await call('POST', `/chat/threads/${team.id}/messages`, asAdmin, { body: 'hi' })).status,
+      (await call('POST', `/chat/threads/${planning.id}/messages`, asAdmin, { body: 'hi' })).status,
     ).toBe(409)
   })
 
@@ -311,7 +311,7 @@ describe('team chat threads', () => {
       requester: { id: 'header:omar' },
       subject: 'Arcade',
     })
-    expect(reply?.target).toMatchObject({ forge: 'work', path: 'g/app', teams: ['games'] })
+    expect(reply?.target).toMatchObject({ forge: 'work', path: 'g/app' })
     expect(reply?.task).toMatchObject({
       tier: 'main',
       maxTurns: 12,
@@ -409,54 +409,25 @@ describe('team chat threads', () => {
     expect(answer?.body).not.toContain('critical')
   })
 
-  test('team-wide threads refuse slash commands; repository and team threads run them', async () => {
-    const team = await createThread({ title: 'Team' })
-    const refused = await call('POST', `/chat/threads/${team.id}/messages`, asAdmin, {
+  test('threads without a repository refuse slash commands; repository threads run them', async () => {
+    const planning = await createThread({ title: 'Lobby' })
+    const refused = await call('POST', `/chat/threads/${planning.id}/messages`, asAdmin, {
       body: '/release',
       repo: 'work:g/app',
     })
     expect(refused.status).toBe(400)
-    expect(await refused.text()).toContain('repository or team thread')
-    expect((await messages(team.id)).messages).toEqual([])
+    expect(await refused.text()).toContain('repository thread')
+    expect((await messages(planning.id)).messages).toEqual([])
 
-    const games = await createThread({ title: 'Games', team: 'games' })
+    const games = await createThread({ title: 'Games', repo: 'work:g/app' })
     await post(games.id, '/release', asAdmin, 'work:g/app')
     expect((await messages(games.id)).messages.at(-1)?.card?.title).toBe('Release · g/app')
   })
 
-  test('team and unscoped threads reply on stand-in targets', async () => {
-    const games = await createThread({ title: 'Games', team: 'games', autoReply: true })
-    const team = await createThread({ title: 'Team', autoReply: true })
-    await post(games.id, 'Hello?')
-    await post(team.id, 'Hello?')
-    expect(calls.map((entry) => entry.target)).toEqual([
-      { forge: 'chat', path: 'team/games', teams: ['games'] },
-      { forge: 'chat', path: 'team', teams: [] },
-    ])
-  })
-
-  test('a team thread opens for grants covering its folders and reaches only its repos', async () => {
-    const cards = await createThread({ title: 'Cards', team: 'cards', autoReply: true }, asMember)
-    expect(cards).toMatchObject({ team: 'cards', teams: ['cards'] })
-    expect((await call('GET', `/chat/threads/${cards.id}`, asMember)).status).toBe(200)
-    expect((await call('GET', `/chat/threads/${cards.id}`, asCards)).status).toBe(200)
-    expect((await call('GET', `/chat/threads/${cards.id}`, asOutsider)).status).toBe(404)
-    const games = await createThread({ title: 'Games', team: 'games' })
-    expect((await call('GET', `/chat/threads/${games.id}`, asCards)).status).toBe(404)
-    await post(cards.id, 'Hello?', asMember)
-    expect(calls.at(-1)?.target).toEqual({
-      forge: 'chat',
-      path: 'team/cards',
-      teams: ['cards'],
-    })
-    expect(
-      (
-        await call('POST', `/chat/threads/${cards.id}/messages`, asAdmin, {
-          body: '/release',
-          repo: 'work:g/app',
-        })
-      ).status,
-    ).toBe(400)
+  test('threads without a repository reply on a stand-in target', async () => {
+    const thread = await createThread({ title: 'Planning', autoReply: true })
+    await post(thread.id, 'Hello?')
+    expect(calls.map((entry) => entry.target)).toEqual([{ forge: 'chat', path: 'thread' }])
   })
 
   test('the model sees participant labels, never names, emails or user ids', async () => {
@@ -500,7 +471,7 @@ describe('team chat threads', () => {
   })
 
   test('header sign-in posters without accounts are scrubbed from the prompt too', async () => {
-    const thread = await createThread({ title: 'Team' })
+    const thread = await createThread({ title: 'Lobby' })
     await post(thread.id, 'Omar Vale joins us today, write to omar.vale@example.test.')
     await post(thread.id, 'Hi all, Omar here. Lena Frost asked me about the grid.', asMember)
     await post(thread.id, 'Lena here: yes, ping lena.frost@example.test or Frost.', asOutsider)
@@ -734,7 +705,7 @@ describe('team chat threads', () => {
     expect(await unread(asAdmin)).toEqual({ threads: {}, total: 0 })
     expect(await unread(asMember)).toEqual({ threads: { [thread.id]: 1 }, total: 1 })
 
-    const fresh = await createThread({ title: 'Team' }, asMember)
+    const fresh = await createThread({ title: 'Lobby' }, asMember)
     await post(fresh.id, 'Hello all', asMember)
     expect(await unread(asAdmin)).toEqual({ threads: { [fresh.id]: 1 }, total: 1 })
     expect(
@@ -766,19 +737,13 @@ describe('team chat threads', () => {
     )
   })
 
-  test('lists the teams a caller may open threads in and the people a thread can mention', async () => {
-    await putUser('u1', 'Rita Moss', ['games'], { email: 'rita.moss@example.test' })
-    await putUser('u2', 'Tom Reed', ['games'])
-    await putUser('u3', 'Pia Lund', ['puzzles'])
-    await putUser('u4', 'Max Hale', ['games'], { disabled: true })
-
-    const list = async (headers: Record<string, string>) =>
-      json<ChatThreadList>(await call('GET', '/chat/threads', headers))
-    expect((await list(asAdmin)).teams).toEqual(['games', 'cards', 'puzzles'])
-    expect((await list(asMember)).teams).toEqual(['games', 'cards'])
+  test('lists the people a thread can mention', async () => {
+    await putUser('u1', 'Rita Moss', ['work:g/**'], { email: 'rita.moss@example.test' })
+    await putUser('u2', 'Tom Reed', ['work:g/**'])
+    await putUser('u3', 'Pia Lund', ['work:p/**'])
+    await putUser('u4', 'Max Hale', ['work:g/**'], { disabled: true })
 
     const thread = await createThread({ title: 'Arcade', repo: 'work:g/app' })
-    expect(thread.teams).toEqual(['games'])
     const people = await json<ChatPeopleView>(
       await call('GET', `/chat/threads/${thread.id}/people`, asAdmin),
     )
@@ -813,21 +778,23 @@ const context = async (id: string, headers = asAdmin) =>
 
 describe('thread context, refs, mute and export', () => {
   test('context repositories are stored and patched; repositories a viewer cannot read never show', async () => {
-    const team = await createThread({
+    const planning = await createThread({
       title: 'Widget rollout',
       contextRepos: ['work:g/app', 'work:p/box', 'work:g/app'],
     })
-    expect(team.contextRepos).toEqual(['work:g/app', 'work:p/box'])
-    expect((await store.chat.getThread(team.id))?.contextRepos).toEqual([
+    expect(planning.contextRepos).toEqual(['work:g/app', 'work:p/box'])
+    expect((await store.chat.getThread(planning.id))?.contextRepos).toEqual([
       'work:g/app',
       'work:p/box',
     ])
-    const seen = await json<ChatThreadView>(await call('GET', `/chat/threads/${team.id}`, asMember))
+    const seen = await json<ChatThreadView>(
+      await call('GET', `/chat/threads/${planning.id}`, asMember),
+    )
     expect(seen.contextRepos).toEqual(['work:g/app'])
 
     expect(
       (
-        await call('PATCH', `/chat/threads/${team.id}`, asMember, {
+        await call('PATCH', `/chat/threads/${planning.id}`, asMember, {
           contextRepos: ['work:p/box'],
         })
       ).status,
@@ -842,43 +809,45 @@ describe('thread context, refs, mute and export', () => {
     ).toBe(400)
 
     const patched = await json<ChatThreadView>(
-      await call('PATCH', `/chat/threads/${team.id}`, asMember, { contextRepos: ['work:g/lib'] }),
+      await call('PATCH', `/chat/threads/${planning.id}`, asMember, {
+        contextRepos: ['work:g/lib'],
+      }),
     )
     expect(patched.contextRepos).toEqual(['work:g/lib'])
-    expect((await store.chat.getThread(team.id))?.contextRepos).toEqual([
+    expect((await store.chat.getThread(planning.id))?.contextRepos).toEqual([
       'work:g/lib',
       'work:p/box',
     ])
 
-    await post(team.id, 'Compare with work:p/box and work:g/app, see [learn:7].', asAdmin)
-    const asked = await context(team.id, asMember)
+    await post(planning.id, 'Compare with work:p/box and work:g/app, see [learn:7].', asAdmin)
+    const asked = await context(planning.id, asMember)
     expect(asked.repos).toEqual(['work:g/lib', 'work:g/app'])
     expect(asked.hiddenRepoCount).toBe(1)
     expect(JSON.stringify(asked)).not.toContain('p/box')
-    const page = await messages(team.id, asMember)
+    const page = await messages(planning.id, asMember)
     expect(page.messages[0]?.refs).toEqual([
       { kind: 'repo', repo: 'work:g/app' },
       { kind: 'note', id: 'learn:7' },
     ])
-    expect((await messages(team.id)).messages[0]?.refs).toEqual([
+    expect((await messages(planning.id)).messages[0]?.refs).toEqual([
       { kind: 'repo', repo: 'work:p/box' },
       { kind: 'repo', repo: 'work:g/app' },
       { kind: 'note', id: 'learn:7' },
     ])
-    expect((await context(team.id)).repos).toEqual(['work:g/lib', 'work:p/box', 'work:g/app'])
-    expect((await call('GET', `/chat/threads/${team.id}/context`, asNobody)).status).toBe(403)
-    const games = await createThread({ title: 'Games', team: 'games' })
+    expect((await context(planning.id)).repos).toEqual(['work:g/lib', 'work:p/box', 'work:g/app'])
+    expect((await call('GET', `/chat/threads/${planning.id}/context`, asNobody)).status).toBe(403)
+    const games = await createThread({ title: 'Games', repo: 'work:g/app' })
     expect((await call('GET', `/chat/threads/${games.id}/context`, asOutsider)).status).toBe(404)
   })
 
   test('the agent reads context repositories only within the asker grants', async () => {
-    const team = await createThread({
+    const planning = await createThread({
       title: 'Widget rollout',
       autoReply: true,
       contextRepos: ['work:g/app', 'work:p/box'],
     })
-    await post(team.id, 'Which one pins some-lib?', asMember)
-    await post(team.id, 'And now?', asAdmin)
+    await post(planning.id, 'Which one pins some-lib?', asMember)
+    await post(planning.id, 'And now?', asAdmin)
     expect(calls[0]?.task.prompt).toContain('- work:g/app')
     expect(calls[0]?.task.prompt).not.toContain('p/box')
     expect(calls[1]?.task.prompt).toContain('- work:p/box')
@@ -904,9 +873,9 @@ describe('thread context, refs, mute and export', () => {
     ])
     expect((await messages(thread.id)).messages.at(-1)?.costUsd).toBe(0.05)
     expect((await context(thread.id, asMixed)).costUsd).toBe(0.05)
-    const team = await createThread({ title: 'Team', autoReply: true }, asMixed)
-    await post(team.id, 'Hi', asMixed)
-    expect(await context(team.id, asMixed)).not.toHaveProperty('costUsd')
+    const planning = await createThread({ title: 'Lobby', autoReply: true }, asMixed)
+    await post(planning.id, 'Hi', asMixed)
+    expect(await context(planning.id, asMixed)).not.toHaveProperty('costUsd')
     expect(
       (await threadList(asAdmin)).threads.find((each) => each.id === thread.id)?.messageCount,
     ).toBe(2)
@@ -914,14 +883,13 @@ describe('thread context, refs, mute and export', () => {
 
   test('lists count archived threads and search titles', async () => {
     await createThread({ title: 'Widget theming' })
-    await createThread({ title: 'Games widget', team: 'games' })
+    await createThread({ title: 'Games widget', repo: 'work:g/app' })
     await createThread({ title: 'Puzzle box', repo: 'work:p/box' })
     const old = await createThread({ title: 'Old widget notes' })
     await call('PATCH', `/chat/threads/${old.id}`, asAdmin, { archived: true })
 
     const all = await threadList(asAdmin)
     expect(all).toMatchObject({ archivedCount: 1 })
-    expect(all).not.toHaveProperty('otherTeams')
     expect(all.threads).toHaveLength(3)
     const found = await threadList(asAdmin, '?q=%20WIDGET%20')
     expect(found.threads.map((each) => each.title)).toEqual(['Games widget', 'Widget theming'])

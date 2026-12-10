@@ -1,3 +1,4 @@
+import { memoryActivity } from './activity.ts'
 import { memoryAiUsage } from './ai-usage.ts'
 import { memoryAudit } from './audit.ts'
 import { memoryChat } from './chat.ts'
@@ -215,6 +216,7 @@ export function memoryStore(): Store {
     audit: memoryAudit(),
     libraries: memoryLibraries(),
     slackMessages: memorySlackMessages(),
+    activity: memoryActivity(),
     close: async () => {},
   }
 }
@@ -270,7 +272,6 @@ function memoryJobs(): JobStore {
         id: crypto.randomUUID(),
         analyzer: input.analyzer,
         repo: clone(input.repo),
-        ...(input.group !== undefined && { group: input.group }),
         ...(input.ref !== undefined && { ref: input.ref }),
         options: clone(input.options ?? {}),
         trigger: input.trigger,
@@ -476,12 +477,8 @@ function memoryJobs(): JobStore {
     async targets() {
       const seen = new Map<string, JobTarget>()
       for (const job of jobs.values()) {
-        const key = JSON.stringify([job.repo.forge, job.repo.path, job.group ?? null])
-        if (!seen.has(key))
-          seen.set(key, {
-            repo: clone(job.repo),
-            ...(job.group !== undefined && { group: job.group }),
-          })
+        const key = JSON.stringify([job.repo.forge, job.repo.path])
+        if (!seen.has(key)) seen.set(key, { repo: clone(job.repo) })
       }
       return [...seen.values()]
     },

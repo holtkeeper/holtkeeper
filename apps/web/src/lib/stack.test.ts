@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { StackTeamView, StackUse } from '@holtkeeper/api'
+import type { StackFleetView, StackUse } from '@holtkeeper/api'
 
 import {
   cellStatus,
@@ -16,7 +16,7 @@ import {
   parseStackSearch,
   parseStackTab,
   repoMatrix,
-  scopeStack,
+  activityStack,
   sheetItems,
   suggestedSteps,
   versionLine,
@@ -34,17 +34,13 @@ const stackUse = (repo: string, fields: Partial<StackUse>): StackUse => ({
   ...fields,
 })
 
-const shapes: StackTeamView = {
+const shapes: StackFleetView = {
   forge: 'work',
-  team: 'shapes',
   analysisId: 'a1',
   createdAt: '2026-11-10T00:00:00Z',
   checkedAt: '2026-11-10T00:00:00Z',
   soonDays: 180,
-  repos: [
-    { path: 'shapes/circle', teams: ['shapes'] },
-    { path: 'shapes/square', teams: ['shapes'] },
-  ],
+  repos: [{ path: 'shapes/circle' }, { path: 'shapes/square' }],
   tools: [
     {
       id: 'node',
@@ -110,11 +106,10 @@ const shapes: StackTeamView = {
 
 const { changes: _, ...unchanged } = shapes
 
-const colors: StackTeamView = {
+const colors: StackFleetView = {
   ...unchanged,
-  team: 'colors',
   analysisId: 'a2',
-  repos: [{ path: 'colors/red', teams: ['colors'] }],
+  repos: [{ path: 'colors/red' }],
   tools: [
     {
       id: 'node',
@@ -139,26 +134,21 @@ test('unknown views fall back to runtimes', () => {
   expect(parseStackTab('eol')).toBe('runtimes')
 })
 
-describe('scope and filters', () => {
-  test('my teams keeps the home teams', () => {
-    const scoped = scopeStack([colors, shapes], 'mine', ['shapes'])
-    expect(scoped.teams.map((team) => team.team)).toEqual(['shapes'])
-    expect(scoped.counts).toMatchObject({ mine: 2, all: 3 })
-  })
-
-  test('one team narrows everything to it whatever the switch says', () => {
-    const scoped = scopeStack([colors, shapes], 'mine', ['shapes'], 'colors')
-    expect(scoped.teams.map((team) => team.team)).toEqual(['colors'])
-    expect(scoped.teams[0]?.tools[0]?.uses).toHaveLength(1)
+describe('activity and filters', () => {
+  test('the activity list keeps only its repositories', () => {
+    expect(activityStack(shapes, undefined)).toBe(shapes)
+    const active = activityStack(shapes, ['work:shapes/square'])
+    expect(active.repos.map((repo) => repo.path)).toEqual(['shapes/square'])
+    expect(active.tools[0]?.uses.every((use) => use.repo === 'shapes/square')).toBe(true)
   })
 
   test('kind and repository filters narrow tools and repositories', () => {
     const images = narrowStack([shapes, colors], { kind: ['image'] })
-    expect(images.flatMap((team) => team.tools.map((tool) => tool.id))).toEqual([
+    expect(images.flatMap((fleet) => fleet.tools.map((tool) => tool.id))).toEqual([
       'image:registry.test/shapes/base',
     ])
     const one = narrowStack([shapes, colors], { repo: 'work:shapes/square' })
-    expect(one.map((team) => team.repos.map((repo) => repo.path))).toEqual([['shapes/square']])
+    expect(one.map((fleet) => fleet.repos.map((repo) => repo.path))).toEqual([['shapes/square']])
     expect(one[0]?.conventions.map((result) => result.file)).toEqual(['.nvmrc', 'tsconfig.json'])
     expect(narrowStack([shapes], {})).toEqual([shapes])
   })
@@ -171,7 +161,7 @@ test('version lines prefer the release line, then the major', () => {
   expect(versionLine({})).toBe('floating')
 })
 
-test('versionLines merges teams, one cell per line with its worst support', () => {
+test('versionLines merges fleets, one cell per line with its worst support', () => {
   const rows = versionLines([shapes, colors])
   expect(rows.map((row) => [row.id, row.repos])).toEqual([
     ['node', 3],
@@ -235,7 +225,7 @@ describe('repoMatrix', () => {
   })
 
   test('repositories without uses stay without a segment', () => {
-    const empty: StackTeamView = { ...colors, tools: [] }
+    const empty: StackFleetView = { ...colors, tools: [] }
     expect(repoMatrix([empty]).rows.map((row) => Object.keys(row.cells).length)).toEqual([0])
     expect(repoMatrix([empty], 'eol').rows).toEqual([])
   })
@@ -288,7 +278,7 @@ describe('suggestedSteps', () => {
 test('the matching convention is the one of a file the line is declared in, failing first', () => {
   expect(
     matchingConvention([shapes], 'work:shapes/circle', ['.nvmrc', 'Dockerfile']),
-  ).toMatchObject({ file: '.nvmrc', status: 'drifts', analysisId: 'a1', team: 'shapes' })
+  ).toMatchObject({ file: '.nvmrc', status: 'drifts', analysisId: 'a1', forge: 'work' })
   expect(matchingConvention([shapes], 'work:shapes/circle', ['Dockerfile'])).toBeUndefined()
 })
 
@@ -303,9 +293,9 @@ test('line keys keep tool ids with colons', () => {
 })
 
 test('the sheet steps through cells from the matrix and lines from the table', () => {
-  const teams = [colors, shapes]
-  const matrix = repoMatrix(teams)
-  const lines = versionLines(teams)
+  const fleets = [colors, shapes]
+  const matrix = repoMatrix(fleets)
+  const lines = versionLines(fleets)
   expect(sheetItems(matrix, lines, true)).toEqual([
     { line: 'node:18', repo: 'work:shapes/circle' },
     { line: 'image:registry.test/shapes/base:2', repo: 'work:shapes/circle' },
@@ -324,10 +314,7 @@ test('the sheet steps through cells from the matrix and lines from the table', (
 test('the conventions grid puts failing repositories first and counts statuses', () => {
   const grid = conventionGrid([shapes])
   expect(grid.files).toEqual(['.nvmrc', 'tsconfig.json'])
-  expect(grid.rows.map((row) => [row.key, row.teams])).toEqual([
-    ['work:shapes/circle', ['shapes']],
-    ['work:shapes/square', ['shapes']],
-  ])
+  expect(grid.rows.map((row) => row.key)).toEqual(['work:shapes/circle', 'work:shapes/square'])
   expect(grid.rows[1]?.cells['tsconfig.json']).toMatchObject({
     status: 'missing',
     analysisId: 'a1',
@@ -341,7 +328,7 @@ test('the conventions grid puts failing repositories first and counts statuses',
   ])
 })
 
-test('weekly changes sum the teams that have an earlier record', () => {
+test('weekly changes sum the fleets that have an earlier record', () => {
   expect(weeklyChanges([colors])).toBeUndefined()
   expect(weeklyChanges([shapes, colors])).toEqual({
     since: '2026-11-03T00:00:00Z',
@@ -358,7 +345,6 @@ test('parseStackSearch keeps known values and drops the rest', () => {
       tab: 'conventions',
       segment: 'eol',
       kind: 'runtime,image,robot',
-      team: 'Web,Payments',
       line: 'node:20',
       repo: 'gitlab:acme/storefront',
       pane: 'cell',

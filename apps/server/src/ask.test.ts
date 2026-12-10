@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { Principal, RepoTarget } from '@holtkeeper/access'
+import type { Principal } from '@holtkeeper/access'
 import { type Agent, type AgentTask, BudgetExceededError } from '@holtkeeper/agent'
 import { ToolError } from '@holtkeeper/agent-tools'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { SettingEntry } from '@holtkeeper/store'
 
 import type { AgentEvidence, AgentJob } from './agent.ts'
@@ -12,7 +13,7 @@ import { type AskDeps, askService, buildAskPrompt, mcpAskOf, renderAnswer } from
 const principal: Principal = { id: 'u1', name: 'Uma', provider: 'test', grants: [] }
 
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only what resolving a repository target reads
-const config = { forges: { gitlab: {} }, teams: {}, repos: {} } as unknown as HoltkeeperConfig
+const config = { forges: { gitlab: {} }, repos: {} } as unknown as HoltkeeperConfig
 
 const entry = (value: unknown): SettingEntry =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the fields `mcpAskOf` reads
@@ -39,13 +40,12 @@ function setup(
     spentUsd?: number
     provider?: boolean
     rules?: boolean
-    teams?: string[]
   } = {},
 ) {
   const kv = new Map<string, unknown>()
   const tasks: AgentTask[] = []
   const jobs: AgentJob[] = []
-  const targets: RepoTarget[] = []
+  const targets: RepoRef[] = []
   const deps: AskDeps = {
     config,
     settings: {
@@ -85,9 +85,7 @@ function setup(
       }
       return agent
     },
-    homeTeams: async () => ['shop', 'other'],
     canReadRepo: (_principal, repo) => repo === 'gitlab:acme/shop',
-    canReadTeam: (_principal, team) => (options.teams ?? ['shop']).includes(team),
     canReadRules: () => options.rules ?? true,
     now: () => new Date('2026-01-07T10:00:00Z'),
   }
@@ -225,11 +223,11 @@ describe('askService', () => {
     expect(await service.accessFor(principal)).toBeUndefined()
   })
 
-  test('a question without a repository runs for the home teams the asker may read', async () => {
+  test('a question without a repository runs on a stand-in target', async () => {
     const { service, targets } = setup({ evidence: [rule], text: 'Yes [rule:r1].' })
     const access = await service.accessFor(principal)
     await access?.ask({ question: 'Where do widget sizes live?' }, ctx())
-    expect(targets[0]).toEqual({ forge: 'mcp', path: 'ask', teams: ['shop'] })
+    expect(targets[0]).toEqual({ forge: 'mcp', path: 'ask' })
   })
 
   test('an asker who may not read the rules of the repository gets a run without them', async () => {

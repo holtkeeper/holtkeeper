@@ -6,6 +6,8 @@ import { SQL } from 'bun'
 import { type Migration, migrate, migrations } from './migrations.ts'
 import { postgresStore, resolveUrl } from './postgres.ts'
 
+const json = (value: unknown) => `'${JSON.stringify(value)}'::jsonb`
+
 const grantsJson = (actions: string[][]) =>
   JSON.stringify(actions.map((each) => ({ scope: { all: true }, actions: each })))
 
@@ -405,7 +407,10 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     )
     const token = {
       scopes: ['release', 'tasks'],
-      principal: { id: 'u1', grants: [{ scope: { teams: ['shapes'] }, actions: ['tasks:run'] }] },
+      principal: {
+        id: 'u1',
+        grants: [{ scope: { repos: ['shapes/**'] }, actions: ['tasks:run'] }],
+      },
     }
     const owned = [{ id: 't1', scopes: ['tasks'] }, { id: 't2', scopes: ['release'] }, { id: 't3' }]
     await admin!.unsafe(
@@ -536,7 +541,7 @@ describe.skipIf(!url || !admin)('postgres store', () => {
         id: 'u1',
         grants: [
           { scope: { all: true }, actions: ['releases:read', 'releases:run'] },
-          { scope: { teams: ['shapes'] }, actions: ['releases:run'] },
+          { scope: { repos: ['shapes/**'] }, actions: ['releases:run'] },
         ],
       },
     }
@@ -681,18 +686,21 @@ describe.skipIf(!url || !admin)('postgres store', () => {
         1, 0, 0, 0.5, 'reported', 10, 1, 'ok')`,
       ['2026-10-01T00:00:00.000Z'],
     )
-    expect(await migrate(admin!, schema)).toContain(29)
+    expect(
+      await migrate(
+        admin!,
+        schema,
+        migrations.filter((step) => step.version <= 29),
+      ),
+    ).toContain(29)
     const indexes =
       (await admin!`SELECT indexname FROM pg_indexes WHERE schemaname = ${schema}`) as {
         indexname: string
       }[]
     expect(indexes.map((row) => row.indexname)).toContain('ai_usage_teams')
-    const store = postgresStore({ url: url!, schema })
-    expect((await store.aiUsage.list({ team: 'widgets' }))[0]).toMatchObject({
-      id: 'u1',
-      teams: ['widgets'],
-    })
-    await store.close()
+    expect(await admin!.unsafe(`SELECT id, teams FROM ${schema}.ai_usage`)).toEqual([
+      { id: 'u1', teams: ['widgets'] },
+    ])
   })
 
   test('migration 33 replaces notes, guides, families and embeddings with rules and learnings', async () => {
@@ -866,6 +874,203 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     })
     expect((await store.learnings.search('deja')).map((hit) => hit.learning.id)).toEqual(['l'])
     await store.close()
+  })
+
+  test('migration 42 folds teams into fleets, scopes and grants and removes every team trace', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 41),
+    )
+    const at = '2026-12-01T00:00:00.000Z'
+    const later = '2026-12-02T00:00:00.000Z'
+    const exec = (query: string, params: unknown[] = []) =>
+      admin!.unsafe(query.replaceAll('$schema', schema), params)
+    const doc = (type: string, id: string, data: unknown) =>
+      exec(
+        `INSERT INTO $schema.config_documents (type, id, data, version, updated_at, updated_by)
+         VALUES ($1, $2, ${json(data)}, 1, $3, 'person')`,
+        [type, id, at],
+      )
+    await doc('forge', 'work', { kind: 'gitlab', url: 'https://gitlab.test', credentialId: 'c' })
+    await doc('forge', 'lab', {
+      kind: 'gitlab',
+      url: 'https://lab.test',
+      credentialId: 'c',
+      include: ['lab/x'],
+    })
+    await doc('team', 'gizmo', {
+      owns: ['acme/round/*'],
+      consumes: ['work:acme/shared/*'],
+      members: [],
+    })
+    await doc('team', 'widgets', { owns: ['work:acme/tools/**'], exclude: [], members: [] })
+    await doc('trigger', 'tag', { on: 'tag', analyzers: ['changelog'], teams: ['widgets'] })
+    await doc('schedule', 'nightly', {
+      name: 'Nightly',
+      enabled: true,
+      analyzers: ['stack'],
+      teams: [],
+    })
+    const setting = (id: string, key: string, scope: unknown, value: unknown, updatedAt = at) =>
+      exec(
+        `INSERT INTO $schema.settings (id, key, scope, value, secret, updated_at)
+         VALUES ($1, $2, ${json(scope)}, ${json(value)}, false, $3)`,
+        [id, key, updatedAt],
+      )
+    await setting('s-team', 'releases', { teams: ['gizmo'] }, { enabled: true }, later)
+    await setting('s-dup', 'releases', { repos: ['acme/round/*'] }, { enabled: false })
+    await setting('s-ghost', 'releases', { teams: ['ghost'] }, { enabled: true })
+    await setting('s-reach', 'access.crossTeam', { all: true }, 'metadata')
+    await setting('s-trackers', 'trackers', { all: true }, [
+      { id: 'flags', sources: [{ kind: 'files', teams: ['gizmo'] }, { kind: 'wiki' }] },
+    ])
+    const teamGrants = [
+      { scope: { teams: ['widgets'] }, actions: ['repos:read'] },
+      { scope: { teams: ['ghost'] }, actions: ['ai:read'] },
+      { scope: { all: true }, actions: ['knowledge:read'] },
+    ]
+    await exec(
+      `INSERT INTO $schema.users (id, name, grants, disabled, session_version, created_at)
+       VALUES ('u1', 'Kim', ${json(teamGrants)}, false, 1, $1)`,
+      [at],
+    )
+    await exec(
+      `INSERT INTO $schema.credentials (id, name, kind, url, scope, secret, created_at, updated_at)
+       VALUES ('c', 'work', 'gitlab', 'https://gitlab.test', ${json({ teams: ['gizmo'] })}, 'sealed', $1, $1)`,
+      [at],
+    )
+    const kv = (key: string, value: unknown) =>
+      exec(`INSERT INTO $schema.kv (key, value) VALUES ($1, ${json(value)})`, [key])
+    await kv('mcp:token:h1', { principal: { id: 'u1', grants: teamGrants } })
+    await kv('prefs:u1', { homeTeams: ['gizmo'] })
+    await kv('prefs:u2', { homeTeams: ['widgets'], repoFilter: 'all' })
+    const thread = (id: string, data: unknown) =>
+      exec(
+        `INSERT INTO $schema.chat_threads (id, updated_at, archived, data)
+         VALUES ($1, $2, false, ${json(data)})`,
+        [id, at],
+      )
+    await thread('t1', { id: 't1', title: 'Gizmo talk', group: 'gizmo', archived: false })
+    await thread('t2', { id: 't2', title: 'Round', repo: 'work:acme/round/web', archived: false })
+    for (const [id, analyzer, path, group] of [
+      ['j-team', 'stack', 'acme/round', 'gizmo'],
+      ['j-fleet', 'stack', '*', null],
+      ['j-repo', 'changelog', 'acme/round/web', null],
+    ] as const)
+      // oxlint-disable-next-line no-await-in-loop -- a few rows
+      await exec(
+        `INSERT INTO $schema.jobs (id, analyzer, repo_forge, repo_path, group_name, options, trigger,
+           status, attempts, max_attempts, run_after, created_at)
+         VALUES ($1, $2, 'work', $3, $4, '{}', 'manual', 'queued', 0, 3, $5, $5)`,
+        [id, analyzer, path, group, at],
+      )
+    await exec(
+      `INSERT INTO $schema.analyses (id, repo_forge, repo_path, kind, created_at, data)
+       VALUES ('a-team', 'work', 'acme/round', 'stack', $1, '{}'),
+         ('a-fleet', 'work', '*', 'stack', $1, '{}')`,
+      [at],
+    )
+    await exec(
+      `INSERT INTO $schema.ai_usage (id, at, repo_forge, repo_path, teams, task_kind, actor, provider,
+         model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
+         cost_source, duration_ms, turns, outcome, interactive)
+       VALUES ('u-1', $1, 'work', 'acme/round/web', '["gizmo"]', 'review', 'system', 'anthropic',
+         'm', 1, 1, 0, 0, 0.5, 'reported', 10, 1, 'ok', false)`,
+      [at],
+    )
+
+    expect(await migrate(admin!, schema)).toEqual([42])
+    const one = async <T>(query: string) => ((await exec(query)) as T[])[0]
+    const ids = async (query: string) =>
+      ((await exec(query)) as { id: string }[]).map((row) => row.id)
+
+    const forge = (id: string) =>
+      one<{ data: { include?: string[] }; version: number; updated_by: string }>(
+        `SELECT data, version, updated_by FROM $schema.config_documents
+         WHERE type = 'forge' AND id = '${id}'`,
+      )
+    expect(await forge('work')).toMatchObject({
+      data: { include: ['acme/round/*', 'acme/shared/*', 'acme/tools/**'] },
+      version: 2,
+      updated_by: 'system',
+    })
+    expect((await forge('lab'))?.data.include).toEqual(['lab/x', 'acme/round/*'])
+    expect(
+      await ids("SELECT id FROM $schema.config_history WHERE type = 'forge' ORDER BY id"),
+    ).toEqual(['lab', 'work'])
+    expect(await ids("SELECT id FROM $schema.config_documents WHERE type = 'team'")).toEqual([])
+    const data = async (type: string) =>
+      (
+        await one<{ data: unknown }>(
+          `SELECT data FROM $schema.config_documents WHERE type = '${type}'`,
+        )
+      )?.data
+    expect(await data('trigger')).toEqual({
+      on: 'tag',
+      analyzers: ['changelog'],
+      repos: ['work:acme/tools/**'],
+    })
+    expect(await data('schedule')).toEqual({ name: 'Nightly', enabled: true, analyzers: ['stack'] })
+
+    expect(await ids('SELECT id FROM $schema.settings ORDER BY id')).toEqual([
+      's-reach',
+      's-team',
+      's-trackers',
+    ])
+    const settingRow = (id: string) =>
+      one<{ key: string; scope: unknown; value: unknown }>(
+        `SELECT key, scope, value FROM $schema.settings WHERE id = '${id}'`,
+      )
+    expect((await settingRow('s-team'))?.scope).toEqual({ repos: ['acme/round/*'] })
+    expect((await settingRow('s-reach'))?.key).toBe('access.catalogReach')
+    expect((await settingRow('s-trackers'))?.value).toEqual([
+      { id: 'flags', sources: [{ kind: 'files', repos: ['acme/round/*'] }, { kind: 'wiki' }] },
+    ])
+
+    const converted = [
+      { scope: { repos: ['work:acme/tools/**'] }, actions: ['repos:read'] },
+      { scope: { all: true }, actions: ['knowledge:read'] },
+    ]
+    expect(
+      (await one<{ grants: unknown }>("SELECT grants FROM $schema.users WHERE id = 'u1'"))?.grants,
+    ).toEqual(converted)
+    const kvValue = async (key: string) =>
+      (await one<{ value: unknown }>(`SELECT value FROM $schema.kv WHERE key = '${key}'`))?.value
+    expect(await kvValue('mcp:token:h1')).toEqual({ principal: { id: 'u1', grants: converted } })
+    expect(
+      await one<{ scope: unknown; secret: string }>(
+        "SELECT scope, secret FROM $schema.credentials WHERE id = 'c'",
+      ),
+    ).toEqual({ scope: { repos: ['acme/round/*'] }, secret: 'sealed' })
+    expect(await kvValue('prefs:u1')).toBeUndefined()
+    expect(await kvValue('prefs:u2')).toEqual({ repoFilter: 'all' })
+    const snapshot = (await kvValue('conversion:teams-removed')) as {
+      teams: Record<string, { owns: string[] }>
+    }
+    expect(Object.keys(snapshot.teams).toSorted()).toEqual(['gizmo', 'widgets'])
+    expect(snapshot.teams.gizmo?.owns).toEqual(['acme/round/*'])
+
+    const threads = (await exec(
+      'SELECT id, archived, data FROM $schema.chat_threads ORDER BY id',
+    )) as { id: string; archived: boolean; data: { group?: string; archived: boolean } }[]
+    expect(threads.map((row) => [row.id, row.archived, row.data.group, row.data.archived])).toEqual(
+      [
+        ['t1', true, undefined, true],
+        ['t2', false, undefined, false],
+      ],
+    )
+    expect(await ids('SELECT id FROM $schema.jobs ORDER BY id')).toEqual(['j-fleet', 'j-repo'])
+    expect(await ids('SELECT id FROM $schema.analyses')).toEqual(['a-fleet'])
+    expect(await ids('SELECT id FROM $schema.ai_usage')).toEqual(['u-1'])
+    const columns = async (table: string) =>
+      (
+        (await admin!`SELECT column_name FROM information_schema.columns
+          WHERE table_schema = ${schema} AND table_name = ${table}`) as { column_name: string }[]
+      ).map((row) => row.column_name)
+    expect(await columns('jobs')).not.toContain('group_name')
+    expect(await columns('ai_usage')).not.toContain('teams')
   })
 })
 

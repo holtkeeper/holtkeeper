@@ -12,7 +12,6 @@ import { useReviewAnalytics } from '../../api/queries.ts'
 import { canReadSpend } from '../../lib/access.ts'
 import { formatUsd, niceScale } from '../../lib/ai-usage.ts'
 import { formatDateTime, formatDayLabel, formatDuration, plural } from '../../lib/format.ts'
-import { viewTeams } from '../../lib/home-scope.ts'
 import { parseRepoKey, repoSplat } from '../../lib/repo.ts'
 import {
   analyticsPhases,
@@ -35,7 +34,6 @@ import { statusColor } from '../../ui/colors.ts'
 import {
   ErrorState,
   Legend,
-  NoTeamsState,
   Page,
   Panel,
   Placeholder,
@@ -50,7 +48,7 @@ import {
 } from '../../ui/index.ts'
 import { copyLinkItem } from '../shell/copy-link.ts'
 import { Forbidden } from '../shell/Forbidden.tsx'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { useSession } from '../shell/session.ts'
 
 const periods: readonly { id: AiUsagePeriodKind; label: string }[] = [
@@ -807,16 +805,19 @@ function Body({ data }: { data: ReviewAnalytics }) {
 }
 
 function Analytics() {
-  const { view, setView, homeTeams, ready, noTeams } = useScope()
+  const repoFilter = useRepoFilter()
   const [period, setPeriod] = useState<AiUsagePeriodKind>('week')
-  const teams = viewTeams(view, homeTeams)?.join(',') || undefined
-  const scoped = ready && !noTeams && (view === 'all' || teams !== undefined)
-  const analytics = useReviewAnalytics({ period, ...(teams && { teams }) }, scoped)
+  const activity = repoFilter.period
+  const analytics = useReviewAnalytics({ period, ...(activity && { activity }) }, repoFilter.ready)
   const data = analytics.data
   return (
     <Page
       crumbs={[{ label: 'Review analytics' }]}
-      scope={{ value: view, onChange: setView }}
+      repoFilter={{
+        value: repoFilter.filter,
+        onChange: repoFilter.setFilter,
+        linked: repoFilter.linked,
+      }}
       more={[copyLinkItem]}
       filters={
         <>
@@ -834,9 +835,7 @@ function Analytics() {
         </>
       }
     >
-      {noTeams ? (
-        <NoTeamsState />
-      ) : analytics.isError ? (
+      {analytics.isError ? (
         <ErrorState error={analytics.error} />
       ) : data ? (
         <Body data={data} />

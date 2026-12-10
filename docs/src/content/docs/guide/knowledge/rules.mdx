@@ -1,6 +1,6 @@
 ---
 title: Rules
-description: Write the rules every agent run follows, for all repositories, for teams or for repository patterns, see the rules files your repositories already carry, and check the exact block a review or task gets.
+description: Write the rules every agent run follows, for all repositories or for repository patterns, see the rules files your repositories already carry, and check the exact block a review or task gets.
 panel: Knowledge › Rules
 route: /knowledge/rules
 permission: knowledge:read
@@ -27,7 +27,7 @@ import {
   Ui,
 } from '@ui'
 
-Write the rules every agent run follows, for all repositories, for teams or for repository patterns, see the rules files your repositories already carry, and check the exact block a review or task gets.
+Write the rules every agent run follows, for all repositories or for repository patterns, see the rules files your repositories already carry, and check the exact block a review or task gets.
 
 Reviews, replies in review threads, agent tasks, chat, release notes and coding agents over MCP all read the same rules. They come from three places, strongest first: **rules** people write here, the repository's own **rules files**, and **learnings** Holtkeeper picked up from review replies (see [Learnings](/guide/knowledge/learnings/)). Your [policies](/guide/settings/policies/) are added as plain facts.
 
@@ -36,7 +36,6 @@ The design follows the conventions of `AGENTS.md`, GitHub Copilot instructions a
 <Screen title="Knowledge › Rules">
   <Toolbar crumbs={['Knowledge']} title="Rules">
     <Segmented slot="start" items={['Rules:9', 'Learnings:4']} />
-    <Tag>Team: Widgets</Tag>
     <Tag>Repository: any</Tag>
     <Button>Effective prompt</Button>
     <Button primary>New rule</Button>
@@ -46,8 +45,8 @@ The design follows the conventions of `AGENTS.md`, GitHub Copilot instructions a
 | Rule                             | Scope            | Applies                             | Agents       | Version | Last edit            |
 | -------------------------------- | ---------------- | ----------------------------------- | ------------ | ------- | -------------------- |
 | Money is integers in minor units | All repositories | <Tag>Always</Tag>                   | all          | 3       | Mira K. · 3 days ago |
-| How Widgets reviews              | Team Widgets     | <Tag>Always</Tag>                   | review       | 7       | Ivo P. · 1 week ago  |
-| Release notes for players        | Team Widgets     | <Tag>Always</Tag>                   | release      | 2       | Mira K. · 1 month    |
+| How Widgets reviews              | `acme/round/**`  | <Tag>Always</Tag>                   | review       | 7       | Ivo P. · 1 week ago  |
+| Release notes for players        | `acme/round/**`  | <Tag>Always</Tag>                   | release      | 2       | Mira K. · 1 month    |
 | Contract tests for API routes    | `acme/round/*`   | <Tag mono>{'src/routes/\*\*'}</Tag> | review, task | 1       | Ivo P. · 2 weeks ago |
 | Migrating to @acme/widget-kit 5  | `acme/*/web`     | <Tag tone="info">On request</Tag>   | task, chat   | 4       | Sam L. · 5 days ago  |
 
@@ -81,7 +80,7 @@ applyTo: 'src/routes/**'
 ```
 
 :::tip
-Rules that hold for one repository belong in its own files, where they are versioned with the code. Use panel rules for what spans repositories: the whole organization, a team, or alike repositories such as `acme/*/web`.
+Rules that hold for one repository belong in its own files, where they are versioned with the code. Use panel rules for what spans repositories: the whole organization, a folder, or alike repositories such as `acme/*/web`.
 :::
 
 ## Write a rule
@@ -113,13 +112,13 @@ Rules that hold for one repository belong in its own files, where they are versi
   </Sheet>
 </Screen>
 
-| Field       | Meaning                                                                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rule        | Markdown. Write short imperative lines an agent can follow, and say why when it is not obvious.                                                               |
-| Scope       | _All repositories_, one or more _teams_ (a team is its set of repositories, see [Teams](/guide/repos/teams/)), or _repository patterns_ such as `acme/*/web`. |
-| Files       | Optional path globs. The rule applies only when the task touches a matching file.                                                                             |
-| Agents      | Optional. Limit the rule to **Review**, **Agent task**, **Chat** or **Release notes**; empty means all of them.                                               |
-| Description | Optional. A rule with only a description is not injected: agents see it listed and read it when it fits the task. **Always apply** keeps it injected.         |
+| Field       | Meaning                                                                                                                                               |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rule        | Markdown. Write short imperative lines an agent can follow, and say why when it is not obvious.                                                       |
+| Scope       | _All repositories_ or _repository patterns_ such as `acme/*/web`.                                                                                     |
+| Files       | Optional path globs. The rule applies only when the task touches a matching file.                                                                     |
+| Agents      | Optional. Limit the rule to **Review**, **Agent task**, **Chat** or **Release notes**; empty means all of them.                                       |
+| Description | Optional. A rule with only a description is not injected: agents see it listed and read it when it fits the task. **Always apply** keeps it injected. |
 
 So a rule reaches a prompt in one of three ways, as in Cursor: **always**, **when a touched file matches**, or **on request** by its description.
 
@@ -151,7 +150,7 @@ Some facts are settings, not prose, and reach agents as plain lines next to the 
       <Row title="Money is integers in minor units" sub="Rule · all repositories">
         <Tag>310</Tag>
       </Row>
-      <Row title="How Widgets reviews" sub="Rule · team Widgets">
+      <Row title="How Widgets reviews" sub="Rule · acme/round/**">
         <Tag>1,120</Tag>
       </Row>
       <Row title="REVIEW.md" sub="Rules file">
@@ -182,7 +181,7 @@ Some facts are settings, not prose, and reach agents as plain lines next to the 
 
 Blocks come in this order:
 
-1. Panel rules that always apply, broadest first: all repositories, teams, repository patterns.
+1. Panel rules that always apply, broadest first: all repositories, repository patterns.
 2. Root rules files.
 3. File-scoped panel rules, then nested and file-scoped rules files, that match the touched files. Without touched files, all of them, each titled with the paths it covers.
 4. Policies.
@@ -194,9 +193,9 @@ Agents cite what they followed: `[rule:<id>]` for a rule, `[learn:<id>]` for a l
 
 <Ui>Copy text</Ui> copies the block as sent.
 
-## In a repository or team
+## In a repository
 
-The repository hub's **Knowledge** tab shows the repository's effective prompt and the rules and learnings that apply to it. The team page's **Knowledge** tab lists the rules scoped to the team.
+The repository hub's **Knowledge** tab shows the repository's effective prompt and the rules and learnings that apply to it.
 
 ## Related
 

@@ -1,4 +1,4 @@
-import { type RepoTarget, scopeCoversRepo } from '@holtkeeper/access'
+import { scopeCoversRepo } from '@holtkeeper/access'
 import { analysisMetrics } from '@holtkeeper/analyzer'
 import type {
   LicensePolicySummary,
@@ -34,8 +34,8 @@ export interface LicensesSource {
   /** Analysis kinds the server knows; the `licenses` kind computes metrics records lack. */
   // oxlint-disable-next-line typescript/no-explicit-any -- kinds differ in their data type
   kinds: ReadonlyMap<string, AnalysisKind<any, any>>
-  /** A repository with its owner teams. */
-  targetOf: (repo: RepoRef) => RepoTarget
+  /** The access target of a repository. */
+  targetOf: (repo: RepoRef) => RepoRef
   /** Keeps answers while the latest records and the policy stay the same. */
   cache?: FleetCache
 }
@@ -62,10 +62,7 @@ async function metricsOf(
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && new Set([...a, ...b]).size === a.length
 
-function policySummary(
-  entries: readonly SettingEntry[],
-  targets: RepoTarget[],
-): LicensePolicySummary {
+function policySummary(entries: readonly SettingEntry[], targets: RepoRef[]): LicensePolicySummary {
   const org = orgEntry(entries, SETTING)
   const parsed = licensesOptionsSchema.safeParse(
     org && typeof org.value === 'object' && org.value !== null ? org.value : {},
@@ -103,7 +100,7 @@ function policySummary(
 
 interface Scan {
   head: AnalysisHead
-  target: RepoTarget
+  target: RepoRef
   metrics: LicensesMetrics
 }
 
@@ -116,10 +113,9 @@ const verdictCounts = (metrics: LicensesMetrics): Record<LicenseVerdictName, num
 }
 
 function repoRow(scan: Scan): LicensesRepoRow {
-  const { head, target, metrics } = scan
+  const { head, metrics } = scan
   return {
     repo: repoKey(head.repo),
-    teams: target.teams,
     analysisId: head.id,
     createdAt: head.createdAt,
     packages: metrics.packages - metrics.verdicts.internal,
@@ -153,7 +149,7 @@ interface ViolationDraft {
   verdict: FlaggedVerdict
   culprits: Set<string>
   dev: boolean
-  repos: Map<string, string[]>
+  repos: Set<string>
 }
 
 function violationsOf(scans: readonly Scan[]): LicenseViolation[] {
@@ -168,14 +164,14 @@ function violationsOf(scans: readonly Scan[]): LicenseViolation[] {
         verdict: pkg.verdict,
         culprits: new Set<string>(),
         dev: true,
-        repos: new Map<string, string[]>(),
+        repos: new Set<string>(),
       }
       for (const version of pkg.versions) draft.versions.add(version)
       for (const license of pkg.licenses) draft.licenses.add(license)
       for (const culprit of pkg.culprits) draft.culprits.add(culprit)
       if (compareVerdict(pkg.verdict, draft.verdict) < 0) draft.verdict = pkg.verdict
       if (!pkg.dev) draft.dev = false
-      draft.repos.set(repoKey(scan.head.repo), scan.target.teams)
+      draft.repos.add(repoKey(scan.head.repo))
       drafts.set(key, draft)
     }
   return [...drafts.values()]
@@ -187,9 +183,7 @@ function violationsOf(scans: readonly Scan[]): LicenseViolation[] {
       verdict: draft.verdict,
       culprits: [...draft.culprits].toSorted(),
       dev: draft.dev,
-      repos: [...draft.repos]
-        .map(([repo, teams]) => ({ repo, teams }))
-        .toSorted((a, b) => a.repo.localeCompare(b.repo)),
+      repos: [...draft.repos].toSorted((a, b) => a.localeCompare(b)),
     }))
     .toSorted(
       (a, b) =>
@@ -270,7 +264,7 @@ async function buildOverview(
  */
 export async function licensesOverview(
   source: LicensesSource,
-  canRead: (repo: RepoTarget) => boolean,
+  canRead: (repo: RepoRef) => boolean,
   canReadPolicy: boolean,
 ): Promise<LicensesOverview> {
   const [all, settings] = await Promise.all([

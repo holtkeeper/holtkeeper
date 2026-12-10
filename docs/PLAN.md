@@ -2,13 +2,13 @@
 
 Holtkeeper is a knowledge service for a fleet of Git repositories (GitLab and GitHub): it reads repositories, the packages they publish and the packages they depend on, and serves what it learns: package APIs and usages, code review, dependency updates, vulnerability audits, releases. It never builds repositories, runs their tests or executes their code. People use it through the web panel; AI agents through its MCP endpoint.
 
-This repository holds the public engine and its analyzers. The infrastructure (storage, secrets, sign-in, workers) lives in `holtkeeper.config.ts`, often in a separate private repository that depends on the `@holtkeeper/*` packages; forges with their fleet, teams, schedules, triggers, rules and analyzer options are managed in the panel.
+This repository holds the public engine and its analyzers. The infrastructure (storage, secrets, sign-in, workers) lives in `holtkeeper.config.ts`, often in a separate private repository that depends on the `@holtkeeper/*` packages; forges with their fleet, schedules, triggers, rules and analyzer options are managed in the panel.
 
 ## Principles
 
 - **Everything behind interfaces.** Git hosting, LLM, chat, storage and command execution are adapters behind abstractions. A new provider is a new adapter package; the core does not change.
 - **Analyzers, not features.** Every automation is an analyzer with one contract (options schema, scope, what it needs, run); webhooks, schedules, comment commands and the panel all queue the same analyzers.
-- **Config as code for infrastructure.** `defineConfig()` with full typing holds what a deployment needs (server, job execution, limits, AI providers); teams, repository traits, forges and automation live in the panel.
+- **Config as code for infrastructure.** `defineConfig()` with full typing holds what a deployment needs (server, job execution, limits, AI providers); repository traits, forges and automation live in the panel.
 - **Panel first.** Work runs on the server — on webhooks, schedules or a button in the panel. Agents get the same data and actions over MCP.
 - **Safe by default.** `dryRun` mode, every change goes through an MR rather than a direct push, dangerous actions (release, deploy) require human confirmation.
 - **No build step.** Libraries export TypeScript source and Bun runs it directly; see [development.md](development.md#no-build-step).
@@ -65,7 +65,7 @@ Terminology differences (MR/PR, group/org, pipeline/workflow) are hidden inside 
 
 ### Analyzer
 
-The contract lives in [@holtkeeper/analyzer](../packages/analyzer/docs/README.md): a `kind`, an options schema, a `scope` (one repository or a whole team), what the run `needs` (checkout, forge, agent, history) and `run`. Triggers: schedule, webhook event, MR comment command (`/holtkeeper review`), chat command, a button in the panel. The outcome of every run (created MRs, comments, errors) is stored and visible in the UI.
+The contract lives in [@holtkeeper/analyzer](../packages/analyzer/docs/README.md): a `kind`, an options schema, a `scope` (one repository or a forge's whole fleet), what the run `needs` (checkout, forge, agent, history) and `run`. Triggers: schedule, webhook event, MR comment command (`/holtkeeper review`), chat command, a button in the panel. The outcome of every run (created MRs, comments, errors) is stored and visible in the UI.
 
 ### Config
 
@@ -90,7 +90,7 @@ export default defineConfig({
 })
 ```
 
-Forges, teams, repository traits, schedules, triggers, policies, analyzer options and budgets live in the database and are edited in the panel, which seeds sensible defaults on first start. Keys the file no longer takes are warned about and ignored.
+Forges, repository traits, schedules, triggers, policies, analyzer options and budgets live in the database and are edited in the panel, which seeds sensible defaults on first start. Keys the file no longer takes are warned about and ignored.
 
 ### Workspace
 
@@ -105,7 +105,7 @@ An interface of "give the agent a checkout, a task and tools, get back a report"
 ### 1. Code review
 
 - Triggers: MR opened/updated, `/holtkeeper review` command.
-- Context: the diff, full content of touched files, and one rules block ([packages/rules](../packages/rules/docs/README.md)): panel rules (everything, teams, path patterns), the repository's rules files (`REVIEW.md`, `AGENTS.md`, `CLAUDE.md`, Copilot and Cursor rules, nested ones for the changed files), policies, then learned rules.
+- Context: the diff, full content of touched files, and one rules block ([packages/rules](../packages/rules/docs/README.md)): panel rules (everything, path patterns), the repository's rules files (`REVIEW.md`, `AGENTS.md`, `CLAUDE.md`, Copilot and Cursor rules, nested ones for the changed files), policies, then learned rules.
 - Learnings: replies to bot threads and the `rule-miner` analyzer (merged MR threads that led to changes) produce one-sentence learnings; they activate after an approval delay, expire without reinforcement, and are ranked below written rules.
 - Output: line threads with suggestions, a summary comment, optional approve/request changes.
 - On re-push: incremental review of the new diff only, no duplicates; the bot resolves its own threads once the issue is fixed.
@@ -118,7 +118,7 @@ Status: removed. Holtkeeper is a knowledge service and its workers never run rep
 
 ### 3. Package updates
 
-Status: removed. Holtkeeper reports how far behind each library is (**Supply › Libraries**) and what an upgrade breaks, but does not open update merge requests; teams keep their own update bots.
+Status: removed. Holtkeeper reports how far behind each library is (**Supply › Libraries**) and what an upgrade breaks, but does not open update merge requests; repositories keep their own update bots.
 
 ### 4. Vulnerability audit
 
@@ -147,7 +147,7 @@ Workers never run repository code: app builds and test runs (bundle size, covera
 
 Suggested code changes from any analysis share one shape ([`@holtkeeper/changes`](../packages/changes/docs/README.md)) and can be accepted from a report as a patch or a merge request.
 
-Ideas next: fleet drift (library versions and shared configs across repositories); CI health; secret and license scanning; asset budgets; i18n gaps; team rules checked on every merge request; Sentry errors per release.
+Ideas next: fleet drift (library versions and shared configs across repositories); CI health; secret and license scanning; asset budgets; i18n gaps; repository rules checked on every merge request; Sentry errors per release.
 
 ## Interfaces
 
@@ -156,7 +156,7 @@ Ideas next: fleet drift (library versions and shared configs across repositories
 - **CLI** — only the server's entrypoint: `holtkeeper serve` (the Helm chart's command) and `holtkeeper users` for operator account tasks such as an agent's login link ([agent-access.md](agent-access.md)).
 - **Server** — webhook intake, scheduler, queue, API for the web app and bot. _Started: API for audits, repositories, credentials, settings and history; audit ingestion; credential rotation._
 - **Chat bot** — notifications, confirmation buttons (release, allowlist), commands (`/holtkeeper release games/app-x`), replies in threads. Slack first, the rest through Chat SDK adapters. _Started: [@holtkeeper/chat](../packages/chat/docs/README.md) with commands, cards, forms and the merge request surface; `release` and `jobs.commands` run through it, acting as the Holtkeeper user who signed in with the note author's GitLab account; the Slack integration was removed for now and will come back differently: its stored app credential and the Block Kit rendering in [@holtkeeper/chat-slack](../packages/chat-slack/docs/README.md) remain, and the Slack app marks merge request links in every channel it is in with a review status emoji ([Slack review status](../apps/server/docs/slack.md))._
-- **Digests** — scheduled summaries of what analyses found (license problems, images to optimize, stale merge requests…) per team, to Slack channels and panel chats. _A first version was removed together with the Slack integration; not started again yet._
+- **Digests** — scheduled summaries of what analyses found (license problems, images to optimize, stale merge requests…) per folder, to Slack channels and panel chats. _A first version was removed together with the Slack integration; not started again yet._
 
 ### Access
 
@@ -165,7 +165,7 @@ Sign-in is a replaceable `AuthProvider`; permissions are the same everywhere:
 1. `usersAuth()` with `gitlabSignIn()` — people sign in with one GitLab. Their repository access follows their GitLab roles (guest and up read, the manage role and up manage), read at each sign-in and synced every 6 hours. Super admins are GitLab usernames in the config; they make admins. Agent accounts (no GitLab) sign in with single-use login links.
 2. `noAuth()` — no sign-in, one root user; local development and tests only.
 
-Repositories keep the forge's own folder tree (`acme/round/web`); teams own (`owns` minus `exclude`) and consume path patterns, and membership grants access (maintainers everything on the team's repositories, members day-to-day work, consumer teams read). Credentials (forge accounts, API keys), grants, knowledge and settings (models, keys, review rules, audit policy) are scoped to everything, teams or path patterns (optionally forge-qualified, `work:acme/**`); the most specific entry wins. The scope chain, broad to narrow: everything → team → path pattern (the deeper folder first) → repository. See [teams-and-paths.md](teams-and-paths.md). GitLab tokens rotate automatically before they expire.
+Repositories keep the forge's own folder tree (`acme/round/web`); access comes from people's GitLab roles, and repository lists filter by each person's own activity read from the forge ([activity.md](activity.md)). Credentials (forge accounts, API keys), grants, knowledge and settings (models, keys, review rules, audit policy) are scoped to everything or path patterns (optionally forge-qualified, `work:acme/**`); the most specific entry wins. The scope chain, broad to narrow: everything → path pattern (the deeper folder first) → repository ([path patterns](../packages/access/docs/README.md#path-patterns)). GitLab tokens rotate automatically before they expire.
 
 ## Milestones
 

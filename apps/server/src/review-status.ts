@@ -1,4 +1,3 @@
-import type { RepoTarget } from '@holtkeeper/access'
 import { ToolError } from '@holtkeeper/agent-tools'
 import { weekRange } from '@holtkeeper/ai-usage'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
@@ -13,7 +12,6 @@ import {
 } from '@holtkeeper/review'
 import type { Job, JobStatus, Store } from '@holtkeeper/store'
 
-import { repoTarget } from './context.ts'
 import { commentsOffFor, isReviewAnalyzer } from './mr-comments.ts'
 import { reviewTargetOf } from './mr-status.ts'
 import { analyzerOffFor } from './repo-analyzers.ts'
@@ -167,7 +165,7 @@ function automaticReview(
     return { enabled: false, reason: 'merge requests are not reviewed automatically' }
   if (!(trigger.actions ?? ['open', 'update', 'reopen']).includes('update'))
     return { enabled: false, reason: 'new commits do not queue a review' }
-  if (!selectionCovers(config, trigger, repo))
+  if (!selectionCovers(trigger, repo))
     return { enabled: false, reason: 'automatic reviews do not cover this repository' }
   if (mr.draft && !trigger.draft)
     return { enabled: false, reason: 'draft merge requests are not reviewed automatically' }
@@ -355,14 +353,14 @@ const parseRepo = (value: string): RepoRef | undefined => {
  */
 export function reviewToolsAccess(
   deps: ReviewToolsDeps,
-  canRead: (target: RepoTarget) => boolean,
+  canRead: (target: RepoRef) => boolean,
 ): ReviewToolsAccess {
   const now = deps.now ?? (() => new Date())
 
   const find = async (value: string, query: { mergeRequest?: number; branch?: string }) => {
     const repo = parseRepo(value)
     const forge = repo && deps.config.forges[repo.forge]?.create()
-    if (!repo || !forge || !canRead(repoTarget(deps.config, repo)))
+    if (!repo || !forge || !canRead(repo))
       throw new ToolError(`No repository ${value} you may read reviews of; pass forge:path.`)
     const bot = deps.config.jobs?.botUsernames?.[repo.forge]
     const who = `Holtkeeper${bot ? ` (forge user ${bot})` : ''}`

@@ -10,7 +10,10 @@ const one = parseConfig({ forges: { work: forge('https://forge.test') } })
 
 const two = parseConfig({
   forges: { work: forge('https://forge.test'), open: forge('https://code.example') },
-  teams: { shapes: { owns: ['work:shapes/*'] }, kits: { owns: ['open:kits/*'] } },
+  fleet: {
+    work: { include: ['shapes/*'], exclude: [] },
+    open: { include: ['kits/*'], exclude: [] },
+  },
 })
 
 describe('repoArgResolver', () => {

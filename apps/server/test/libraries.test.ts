@@ -47,17 +47,14 @@ import { agentCatalogContext } from '../src/tools/registry.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: {
-    libs: { owns: ['work:libs/ui'] },
-    games: { owns: ['work:games/a'] },
-  },
+  fleet: { work: { include: ['libs/ui', 'games/a'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    games: [{ scope: { teams: ['games'] }, actions: ['analyses:read', 'analyses:run'] }],
-    outsider: [{ scope: { teams: ['nothing'] }, actions: ['analyses:read'] }],
+    games: [{ scope: { repos: ['work:games/a'] }, actions: ['analyses:read', 'analyses:run'] }],
+    outsider: [{ scope: { repos: ['work:nothing/*'] }, actions: ['analyses:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
@@ -507,10 +504,10 @@ const callTool = async (
   return { text: body.result.content[0]?.text ?? '', isError: body.result.isError }
 }
 
-const crossTeamOff = () =>
+const catalogReachOff = () =>
   store.settings.put({
-    id: 'cross-team',
-    key: 'access.crossTeam',
+    id: 'catalog-reach',
+    key: 'access.catalogReach',
     scope: { all: true },
     value: 'off',
     secret: false,
@@ -524,8 +521,7 @@ const toolsetFor = (path: string) =>
       usages: createUsageIndex({ analyses: store.analyses }),
       store,
       config,
-      repo: { forge: 'work', path, teams: [] },
-      targetOf: (other) => ({ ...other, teams: [] }),
+      repo: { forge: 'work', path },
       policy: 'metadata',
       artifacts,
       now: () => now,
@@ -589,7 +585,7 @@ describe('library MCP tools', () => {
   })
 
   test('answers from the index with the caller repository’s version', async () => {
-    await crossTeamOff()
+    await catalogReachOff()
     const versions = await callTool('package_changes', { package: 'zod' }, asGames)
     expect(versions.text).toContain('3.22.0')
     expect(versions.text).toContain('work:games/a')
@@ -640,7 +636,7 @@ describe('library MCP tools', () => {
   })
 
   test('hides libraries the caller could not see through the web routes', async () => {
-    await crossTeamOff()
+    await catalogReachOff()
     const versions = await callTool('package_docs', { package: 'left-pad' }, asGames)
     expect(versions.text).toContain('is not indexed')
     const search = await callTool('package_docs', { query: 'refinements' }, asGames)
@@ -888,8 +884,7 @@ describe('library MCP tools', () => {
         usages: createUsageIndex({ analyses: store.analyses }),
         store,
         config,
-        repo: { forge: 'work', path: 'games/a', teams: [] },
-        targetOf: (other) => ({ ...other, teams: [] }),
+        repo: { forge: 'work', path: 'games/a' },
         policy: 'snippets',
         artifacts,
         now: () => now,
@@ -1092,8 +1087,7 @@ describe('library MCP tools', () => {
       usages: createUsageIndex({ analyses: store.analyses }),
       store,
       config,
-      repo: { forge: 'work', path: 'games/a', teams: [] },
-      targetOf: (other) => ({ ...other, teams: [] }),
+      repo: { forge: 'work', path: 'games/a' },
       policy: 'metadata',
       artifacts,
       now: () => now,
@@ -1604,7 +1598,7 @@ describe('library index duty', () => {
     await runLibraryIndex(
       {
         ...indexDeps(),
-        config: { teams: {}, forges: { self: { url: 'https://gitlab.example' } } },
+        config: { forges: { self: { url: 'https://gitlab.example' } } },
       },
       { registries: { npm: registry(), Go: go } },
     )

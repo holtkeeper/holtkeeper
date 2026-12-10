@@ -12,7 +12,7 @@ import { VULN_INDEX_ACTOR, runVulnIndex } from '../src/vuln-index.ts'
 const forge = { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never }
 const config = parseConfig({
   forges: { work: forge },
-  teams: { games: { owns: ['work:games/*'] } },
+  fleet: { work: { include: ['games/*'], exclude: [] } },
 })
 
 const alpha: RepoRef = { forge: 'work', path: 'games/alpha' }

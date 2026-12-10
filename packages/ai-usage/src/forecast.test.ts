@@ -13,7 +13,6 @@ const spend = (
 ): NewAiUsageRecord => ({
   at,
   repo: { forge: 'work', path: 'games/app' },
-  teams: ['games'],
   taskKind: 'review',
   actor: 'system',
   provider: 'anthropic',

@@ -1,7 +1,7 @@
 import { allowlistSchema } from '@holtkeeper/vuln'
 import { z } from 'zod'
 
-/** A setting that can be set per scope (everything, teams, repository path patterns). */
+/** A setting that can be set per scope (everything, repository path patterns). */
 export interface SettingDefinition<Schema extends z.ZodType = z.ZodType> {
   key: string
   label: string
@@ -175,7 +175,7 @@ export const learningsApprovalDelayDays = defineSetting({
 - People with \`knowledge:write\` over the repository may approve or reject it earlier.
 - \`0\` activates new learnings at once.
 - A learning someone writes in the panel is active at once whatever this says.
-- The entry that applies to the learning's repository decides; learnings of a team or of everything use the entry for all repositories.`,
+- The entry that applies to the learning's repository decides; learnings of everything use the entry for all repositories.`,
   default: 3,
   schema: z.number().int().min(0).max(365),
 })
@@ -188,7 +188,7 @@ export const learningsExpiryDays = defineSetting({
   section: 'Knowledge',
   help: `A learning is confirmed again when a review comment citing it gets fixed, when someone reacts 👍 to such a comment, or when the same rule is learned once more. An active learning that goes this many days without any of that expires and leaves the prompts; confirming it later brings it back.
 
-The entry that applies to the learning's repository decides; learnings of a team or of everything use the entry for all repositories.`,
+The entry that applies to the learning's repository decides; learnings of everything use the entry for all repositories.`,
   default: 90,
   schema: z.number().int().min(1).max(3650),
 })
@@ -261,7 +261,7 @@ export const repoFreeze = defineSetting({
   description:
     'Only analyze, with a reason and an optional end: never comment, review, open merge requests, push or react to merge request events.',
   section: 'Repositories',
-  help: `Add repositories Holtkeeper should only read: shared libraries, vendored code, repositories of other teams, a code freeze.
+  help: `Add repositories Holtkeeper should only read: shared libraries, vendored code, repositories other people own, a code freeze.
 
 - **frozen** (default on): off makes the entry a lift, so its scope stays writable under a broader freeze.
 - **reason** says why, so others know whom to ask before changing it. A freeze needs one; on a lift it is recommended and shown as "Writable here: <reason>".
@@ -391,7 +391,7 @@ export const mergeRequestComments = defineSetting({
   description:
     'Whether Holtkeeper reviews and comments on merge requests. Off: no AI review runs and nothing is posted on merge requests of the covered repositories.',
   section: 'Merge requests',
-  help: `Turn merge request reviews off for repositories whose teams do not want Holtkeeper in their merge requests.
+  help: `Turn merge request reviews off for repositories whose owners do not want Holtkeeper in their merge requests.
 
 - **enabled** (default on): off stops reviews and merge request comments in the covered repositories.
 - **reason** says why, for whoever wonders where the reviews went.
@@ -441,34 +441,34 @@ A token's owner can still turn the Ask toolset off for that token.`,
   schema: mcpAskSchema,
 })
 
-/** Levels of `access.crossTeam`, from narrowest to widest. */
-export const crossTeamLevels = ['off', 'metadata', 'snippets'] as const
+/** Levels of `access.catalogReach`, from narrowest to widest. */
+export const catalogReachLevels = ['off', 'metadata', 'snippets'] as const
 
-export type CrossTeamCatalog = (typeof crossTeamLevels)[number]
+export type CatalogReach = (typeof catalogReachLevels)[number]
 
-/** What `access.crossTeam` is when nobody set it. */
-export const defaultCrossTeam: CrossTeamCatalog = 'snippets'
+/** What `access.catalogReach` is when nobody set it. */
+export const defaultCatalogReach: CatalogReach = 'snippets'
 
-export const accessCrossTeam = defineSetting({
-  key: 'access.crossTeam',
-  label: 'Reach',
+export const accessCatalogReach = defineSetting({
+  key: 'access.catalogReach',
+  label: 'Catalog reach',
   description:
-    "What everyone may read of other teams' repositories: nothing (off), the catalog (metadata) or the catalog with usage code (snippets). One level for the whole instance, without exceptions. Default snippets.",
+    'What everyone may read past the repositories their grants cover: nothing (off), the catalog (metadata) or the catalog with usage code (snippets). One level for the whole instance, without exceptions. Default snippets.',
   section: 'Access',
   global: true,
-  help: `How far people and agents see past their own teams. Grants still decide everything else: other teams' findings, jobs, merge requests and releases stay hidden at every level.
+  help: `How far people and agents see catalog facts past the repositories their grants cover. Grants still decide everything else: findings, jobs, merge requests and releases of other repositories stay hidden at every level.
 
-- **off**: only the repositories a person's grants cover. Agents working without an asker stay within the teams of the repository they work on.
+- **off**: only the repositories a person's grants cover. Agents working without an asker stay within the repository they work on.
 - **metadata**: anyone who may read some repository also reads every repository's package and version inventory, public API, stack and tool versions, usage counts. Agents (reviews, chat, Guide, MCP tokens) get the same reach; chat replies stay within what the asker may read.
-- **snippets** (default): metadata plus the code of how other teams use a package (\`package_usage\` with code, upgrade call sites).
+- **snippets** (default): metadata plus the code of how other repositories use a package (\`package_usage\` with code, upgrade call sites).
 
-The level applies to every person, team and agent alike; there are no per-team exceptions. Pages show your teams first and fold other teams into a collapsed section.`,
-  default: defaultCrossTeam,
-  schema: z.enum(crossTeamLevels).meta({
+The level applies to every person and agent alike; there are no exceptions.`,
+  default: defaultCatalogReach,
+  schema: z.enum(catalogReachLevels).meta({
     'x-labels': {
-      off: 'Own teams only',
-      metadata: 'Catalog of every team',
-      snippets: 'Catalog and usage code of every team',
+      off: 'Repositories you can access only',
+      metadata: 'Catalog',
+      snippets: 'Catalog and usage code',
     },
   }),
 })
@@ -485,6 +485,6 @@ export const builtinSettings: SettingDefinition[] = [
   repoFreeze,
   repoTests,
   mergeRequestComments,
-  accessCrossTeam,
+  accessCatalogReach,
   mcpAsk,
 ]

@@ -700,6 +700,10 @@
         "zod": "^4.6.7",
       },
     },
+    "packages/review-ui": {
+      "name": "@holtkeeper/review-ui",
+      "version": "0.0.0",
+    },
     "packages/rule-miner": {
       "name": "@holtkeeper/rule-miner",
       "version": "0.0.0",
@@ -723,6 +727,7 @@
       "dependencies": {
         "@holtkeeper/access": "workspace:*",
         "@holtkeeper/commit-conventions": "workspace:*",
+        "@holtkeeper/forge": "workspace:*",
         "@holtkeeper/settings": "workspace:*",
         "@holtkeeper/store": "workspace:*",
       },
@@ -741,6 +746,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@holtkeeper/access": "workspace:*",
+        "@holtkeeper/forge": "workspace:*",
         "@holtkeeper/store": "workspace:*",
         "@holtkeeper/vuln": "workspace:*",
         "zod": "^4.6.7",
@@ -1222,6 +1228,8 @@
     "@holtkeeper/report": ["@holtkeeper/report@workspace:packages/report"],
 
     "@holtkeeper/review": ["@holtkeeper/review@workspace:packages/review"],
+
+    "@holtkeeper/review-ui": ["@holtkeeper/review-ui@workspace:packages/review-ui"],
 
     "@holtkeeper/rule-miner": ["@holtkeeper/rule-miner@workspace:packages/rule-miner"],
 

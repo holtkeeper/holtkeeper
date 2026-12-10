@@ -5,7 +5,6 @@ import type { GitForge } from '@holtkeeper/forge'
 import type { AnyConfigDocument, ConfigDocumentInput } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 
-import { teamIdSchema } from './documents.ts'
 import { effectiveConfig, type ForgeFactory } from './effective.ts'
 import { generateWebhookSecret } from './secret.ts'
 import { createConfigSource, liveConfig } from './source.ts'
@@ -41,22 +40,6 @@ const documents: AnyConfigDocument[] = [
     id: 'work',
     data: { kind: 'gitlab', url: 'https://work.test', credentialId: 'c3', include: ['misc/*'] },
   }),
-  doc({
-    type: 'team',
-    id: 'games',
-    data: { owns: ['cloud:studio/*'], exclude: [], consumes: [], members: [] },
-  }),
-  doc({
-    type: 'team',
-    id: 'tools',
-    data: {
-      title: 'Tooling crew',
-      owns: ['work:tools/*'],
-      exclude: ['tools/old'],
-      consumes: ['studio/**'],
-      members: [{ id: 'ada', role: 'maintainer' }],
-    },
-  }),
   doc({ type: 'repoTraits', id: 'r1', data: { pattern: 'tools/*', traits: { lang: 'go' } } }),
   doc({
     type: 'schedule',
@@ -73,7 +56,7 @@ const documents: AnyConfigDocument[] = [
       timezone: 'Europe/Berlin',
       windows: { allow: [{ days: ['mon', 'fri'], from: '09:00', to: '18:00' }] },
       analyzers: ['quality'],
-      teams: ['tools'],
+      repos: ['work:tools/*'],
     },
   }),
   doc({
@@ -85,7 +68,7 @@ const documents: AnyConfigDocument[] = [
 ]
 
 describe('effectiveConfig', () => {
-  test('panel documents become forges, teams, traits, schedules and triggers', () => {
+  test('panel documents become forges, traits, schedules and triggers', () => {
     const effective = effectiveConfig(file, documents, {
       forgeFactories: { gitlab: factory },
       tokens: { c1: 'secret-token', c3: 'work-token' },
@@ -97,20 +80,13 @@ describe('effectiveConfig', () => {
     expect(config.forges.cloud?.url).toBe('https://gitlab.com')
     expect(config.jobs.botUsernames).toEqual({ cloud: 'keeper' })
     expect(config.jobs.concurrency).toBe(3)
-    expect(config.teams.games).toEqual({
-      owns: ['cloud:studio/*'],
-      exclude: [],
-      consumes: [],
-      members: [],
-    })
-    expect(config.teams.tools?.title).toBe('Tooling crew')
     expect(config.fleet).toEqual({ work: { include: ['misc/*'], exclude: [] } })
-    expect(config.teams.tools?.members).toEqual([{ id: 'ada', role: 'maintainer' }])
     expect(config.repos['tools/*']).toEqual({ traits: { lang: 'go' } })
     expect(config.jobs?.schedules.map((s) => [s.name, s.enabled, s.title])).toEqual([
       ['nightly', false, 'Nightly'],
       ['office', true, 'Office hours'],
     ])
+    expect(config.jobs?.schedules[1]?.repos).toEqual(['work:tools/*'])
     expect(config.jobs.onTag).toEqual({ analyzers: ['changelog', 'depgraph'] })
     expect(config.jobs?.onLabel).toEqual({ port: ['port'] })
     expect(config.jobs?.webhooks).toEqual({ cloud: { secret: 'hook-secret' } })
@@ -126,11 +102,11 @@ describe('effectiveConfig', () => {
     const { config } = effectiveConfig(
       file,
       [
-        ...documents.filter((d) => d.type === 'forge' || d.id === 'games'),
+        ...documents.filter((d) => d.type === 'forge'),
         doc({
           type: 'trigger',
           id: 'new-repo',
-          data: { on: 'newRepo', exclude: ['quality'], teams: ['games'], repos: ['tools/*'] },
+          data: { on: 'newRepo', exclude: ['quality'], repos: ['tools/*'] },
         }),
       ],
       {
@@ -140,7 +116,6 @@ describe('effectiveConfig', () => {
     )
     expect(config.jobs?.onNewRepo).toEqual({
       exclude: ['quality'],
-      teams: ['games'],
       repos: ['tools/*'],
     })
   })
@@ -149,9 +124,9 @@ describe('effectiveConfig', () => {
     const broken = [
       ...documents,
       doc({
-        type: 'team',
-        id: 'apps',
-        data: { owns: ['nowhere:a/*'], exclude: [], consumes: [], members: [] },
+        type: 'trigger',
+        id: 'push',
+        data: { on: 'push', analyzers: ['x'], repos: ['nowhere:a/*'] },
       }),
     ]
     expect(() => effectiveConfig(file, broken, { forgeFactories: { gitlab: factory } })).toThrow(
@@ -159,18 +134,6 @@ describe('effectiveConfig', () => {
     )
     expect(() => effectiveConfig(file, broken, { forgeFactories: {} })).toThrow(
       'unknown forge "nowhere"',
-    )
-  })
-
-  test('team ids are flat keys and unknown teams are refused', () => {
-    expect(teamIdSchema.safeParse('shapes').success).toBe(true)
-    expect(teamIdSchema.safeParse('shapes.round').success).toBe(false)
-    const orphan = [
-      ...documents,
-      doc({ type: 'trigger', id: 'push', data: { on: 'push', analyzers: ['x'], teams: ['gone'] } }),
-    ]
-    expect(() => effectiveConfig(file, orphan, { forgeFactories: { gitlab: factory } })).toThrow(
-      'unknown team "gone"',
     )
   })
 
@@ -223,7 +186,7 @@ describe('createConfigSource', () => {
     const live = liveConfig(source)
     const forges = live.forges
     const seen: string[] = []
-    source.subscribe((effective) => seen.push(Object.keys(effective.config.teams).join(',')))
+    source.subscribe((effective) => seen.push(Object.keys(effective.config.repos).join(',')))
 
     const client = live.forges.cloud?.create()
     expect(live.forges.cloud?.create()).toBe(client)
@@ -232,15 +195,14 @@ describe('createConfigSource', () => {
     expect(builds).toHaveLength(1)
 
     await put({
-      type: 'team',
+      type: 'repoTraits',
       id: 'tools',
-      data: { owns: ['cloud:t/*'], exclude: [], consumes: [], members: [] },
+      data: { pattern: 't/*', forge: 'cloud', traits: { lang: 'go' } },
       updatedAt: at,
     })
     await source.refresh()
-    expect(seen).toEqual(['tools'])
-    expect(live.teams.tools?.owns).toEqual(['cloud:t/*'])
-    expect('tools' in live.teams).toBeTrue()
+    expect(seen).toEqual(['t/*'])
+    expect(live.repos['t/*']?.traits).toEqual({ lang: 'go' })
     expect(forges).not.toBe(live.forges)
     expect(live.forges.cloud?.create()).toBe(client)
     expect(builds).toHaveLength(1)
@@ -251,28 +213,28 @@ describe('createConfigSource', () => {
     expect(live.forges.cloud?.create()).not.toBe(client)
 
     await put({
-      type: 'team',
+      type: 'repoTraits',
       id: 'bad',
-      data: { owns: ['nope:x'], exclude: [], consumes: [], members: [] },
+      data: { pattern: 'x/*', forge: 'nope', traits: {} },
       updatedAt: at,
     })
     await source.refresh()
     expect(source.lastError()).toContain('unknown forge "nope"')
-    expect('bad' in live.teams).toBeFalse()
-    await config.remove('team', 'bad')
+    expect('x/*' in live.repos).toBeFalse()
+    await config.remove('repoTraits', 'bad')
 
     expect(
       source.preview({
         put: {
-          type: 'team',
+          type: 'repoTraits',
           id: 'x',
-          data: { owns: ['nope:x'], exclude: [], consumes: [], members: [] },
+          data: { pattern: 'x/*', forge: 'nope', traits: {} },
           updatedAt: at,
         },
       }),
     ).rejects.toThrow('unknown forge')
-    const preview = await source.preview({ remove: { type: 'team', id: 'tools' } })
-    expect(preview.config.teams.tools).toBeUndefined()
+    const preview = await source.preview({ remove: { type: 'repoTraits', id: 'tools' } })
+    expect(preview.config.repos['t/*']).toBeUndefined()
 
     const current = await config.get('forge', 'cloud')
     if (!current) throw new Error('missing forge')
@@ -287,7 +249,7 @@ describe('createConfigSource', () => {
 
   test('without a store it serves the file config alone', async () => {
     const source = await createConfigSource({ file, forgeFactories: {} })
-    expect(source.current()).toMatchObject({ ...file, forges: {}, teams: {} })
+    expect(source.current()).toMatchObject({ ...file, forges: {}, repos: {} })
     expect((await source.refresh()).config).toBe(source.current())
   })
 })

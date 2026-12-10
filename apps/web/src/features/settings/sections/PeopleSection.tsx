@@ -1,4 +1,4 @@
-import type { CrossTeamLevel } from '@holtkeeper/api'
+import type { CatalogReach } from '@holtkeeper/api'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { messageOf } from '../../../api/client.ts'
@@ -50,17 +50,22 @@ function Roles() {
 }
 
 function Reach() {
-  const { crossTeam, can, canGlobal } = useSession()
+  const { catalogReach, can, canGlobal } = useSession()
   const settings = useSettings(can('settings:read'))
   const { put } = useSettingMutations()
   const client = useQueryClient()
   const editable = canGlobal('settings:write')
   const org = settings.data?.settings.find(
-    (entry) => entry.key === 'access.crossTeam' && entry.scope.all === true,
+    (entry) => entry.key === 'access.catalogReach' && entry.scope.all === true,
   )
-  const choose = (level: CrossTeamLevel) =>
+  const choose = (level: CatalogReach) =>
     put.mutate(
-      { ...(org && { id: org.id }), key: 'access.crossTeam', scope: { all: true }, value: level },
+      {
+        ...(org && { id: org.id }),
+        key: 'access.catalogReach',
+        scope: { all: true },
+        value: level,
+      },
       {
         onSuccess: () => void client.invalidateQueries({ queryKey: keys.me }),
         onError: (error) => notify.error('Not saved', messageOf(error)),
@@ -69,16 +74,16 @@ function Reach() {
   return (
     <SettingsSection
       title={<span id="reach">Reach</span>}
-      description="What everyone may read of other teams' repositories. One level for every person, team and agent: there are no per-team exceptions."
+      description="What everyone may read past the repositories their grants cover. One level for every person and agent, without exceptions."
     >
       <div
         role="radiogroup"
-        aria-label="Reading other teams' repositories"
+        aria-label="Reading past your grants"
         className="flex flex-col gap-1.5"
       >
         {reachLevels.map((text) => {
           const { level } = text
-          const selected = crossTeam === level
+          const selected = catalogReach === level
           return (
             <label
               key={level}
@@ -107,8 +112,8 @@ function Reach() {
         })}
       </div>
       <p className="text-xs text-muted">
-        Grants still decide everything else: other teams' findings, jobs, merge requests and
-        releases stay hidden at every level.
+        Grants still decide everything else: findings, jobs, merge requests and releases of other
+        repositories stay hidden at every level.
       </p>
     </SettingsSection>
   )

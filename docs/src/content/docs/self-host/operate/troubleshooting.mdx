@@ -20,7 +20,7 @@ curl -s https://holtkeeper.example.com/readyz
 
 **Pods crash right away in Kubernetes.** The chart's config reads `HOLTKEEPER_VAULT_KEY` and the other secrets from the environment; without `existingSecret` they are missing. `helm install` prints a warning about it. Create the Secret and set `existingSecret`.
 
-**Warnings about `forges`, `groups`, `teams` or `jobs.schedules`.** These keys moved to the panel. The process starts and ignores them; add the forge again in [Settings › Integrations](/guide/settings/integrations/), create teams on [Repos › Teams](/guide/repos/teams/) (they replace groups) and remove the keys.
+**Warnings about `forges`, `groups`, `teams` or `jobs.schedules`.** These keys moved to the panel. The process starts and ignores them; add the forge again in [Settings › Integrations](/guide/settings/integrations/) and remove the keys.
 
 ## Sign-in does nothing
 

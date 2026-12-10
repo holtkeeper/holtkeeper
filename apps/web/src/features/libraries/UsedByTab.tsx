@@ -33,7 +33,7 @@ import {
   Strip,
   Tag,
 } from '../../ui/index.ts'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 
 const behindLegend = [
   { tone: 'success', label: 'current major' },
@@ -421,9 +421,12 @@ interface UsedByProps {
 
 function UsedByBody({ usage, ...props }: UsedByProps & { usage: PackageUsageView | undefined }) {
   const { detail, repo, onRepo, using } = props
-  const { view, setView, homeTeams } = useScope()
+  const repoFilter = useRepoFilter()
   const all = consumerRows(detail.usedBy, usage?.repos)
-  const rows = using ? all.filter((row) => row.versions.includes(using)) : all
+  const rows = repoFilter.apply(
+    using ? all.filter((row) => row.versions.includes(using)) : all,
+    (row) => repoKey(row.repo),
+  )
   const prompt = () =>
     upgradePrompt({
       name: detail.name,
@@ -507,7 +510,12 @@ function UsedByBody({ usage, ...props }: UsedByProps & { usage: PackageUsageView
         rows={rows}
         rowKey={(row) => repoKey(row.repo)}
         columns={consumerColumns(newest)}
-        scope={{ value: view, onChange: setView, homeTeams }}
+        repoFilter={{
+          value: repoFilter.filter,
+          onChange: repoFilter.setFilter,
+          linked: repoFilter.linked,
+          ready: repoFilter.ready,
+        }}
         onOpen={(row) => onRepo(repoKey(row.repo) === repo ? undefined : repoKey(row.repo))}
         toolbar={
           <>
@@ -566,7 +574,7 @@ function IndexedUsedBy(props: UsedByProps) {
 
 /**
  * Who uses the library: a summary, one chip per repository with its versions, the consumers
- * table with other teams folded, and the exports they use (npm and Go) with the code of the picked
+ * table narrowed by the repository filter, and the exports they use (npm and Go) with the code of the picked
  * export, prop or member.
  */
 export function UsedByTab(props: UsedByProps) {

@@ -52,7 +52,7 @@ const forge = {
 const config = (onMergeRequest?: object) =>
   parseConfig({
     forges: { work: { kind: 'gitlab', url: 'https://forge.test', create: () => forge as never } },
-    teams: { shapes: { owns: ['work:shapes/*'] }, colors: { owns: ['work:colors/*'] } },
+    fleet: { work: { include: ['shapes/*', 'colors/*'], exclude: [] } },
     ...(onMergeRequest && { jobs: { onMergeRequest } }),
   })
 
@@ -103,7 +103,7 @@ const statusText = async (
       onQueued: (job) => void queued.push(job.id),
       now: () => clock,
     },
-    (target) => (options.canRead ?? true) && target.teams.includes('shapes'),
+    (target) => (options.canRead ?? true) && target.path.startsWith('shapes/'),
   )
   const [tool] = reviewsToolset(access).tools
   return tool!.run(args, { dir: '.', signal: new AbortController().signal })

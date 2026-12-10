@@ -14,17 +14,20 @@ import { builtinAnalyses } from '../src/analyses.ts'
 import { createApp } from '../src/app.ts'
 
 const config = parseConfig({
-  forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: {
-    shapes: { owns: ['work:shapes/*'] },
-    colors: { owns: ['work:colors/*'] },
+  forges: {
+    work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never },
+    paint: { kind: 'gitlab', url: 'https://paint.test', create: () => ({}) as never },
+  },
+  fleet: {
+    work: { include: ['shapes/*'], exclude: [] },
+    paint: { include: ['colors/*'], exclude: [] },
   },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    shapes: [{ scope: { teams: ['shapes'] }, actions: ['analyses:read'] }],
+    shapes: [{ scope: { repos: ['work:shapes/*'] }, actions: ['analyses:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
@@ -71,7 +74,7 @@ const shapes = (
   versions: Record<string, string>,
   conventions: StackData['conventions'],
 ): StackData => ({
-  group: 'shapes',
+  forge: 'work',
   checkedAt: at,
   soonDays: 180,
   repos: [
@@ -100,13 +103,13 @@ beforeEach(async () => {
     now: () => new Date(at),
   })
   await store.analyses.add({
-    repo: { forge: 'work', path: 'shapes' },
+    repo: { forge: 'work', path: '*' },
     kind: 'stack',
     createdAt: weekAgo,
     data: shapes({ 'shapes/circle': '24' }, [drift('shapes/circle', '24\n')]),
   })
   await store.analyses.add({
-    repo: { forge: 'work', path: 'shapes' },
+    repo: { forge: 'work', path: '*' },
     kind: 'stack',
     createdAt: at,
     data: shapes({ 'shapes/circle': '18', 'shapes/square': '24.3' }, [
@@ -115,12 +118,12 @@ beforeEach(async () => {
     ]),
   })
   await store.analyses.add({
-    repo: { forge: 'work', path: 'colors' },
+    repo: { forge: 'paint', path: '*' },
     kind: 'stack',
     createdAt: at,
     data: {
       ...shapes({ 'colors/red': '26' }, [drift('colors/red', '20\n')]),
-      group: 'colors',
+      forge: 'paint',
       repos: [{ path: 'colors/red', files: ['.nvmrc'] }],
     },
   })
@@ -132,31 +135,28 @@ const get = async (headers: Record<string, string>) => {
   return (await response.json()) as StackOverview
 }
 
-test('one entry per team with uses judged at the record time and conventions with diffs', async () => {
-  const { teams } = await get(asAdmin)
-  expect(teams.map((team) => team.team)).toEqual(['colors', 'shapes'])
-  const team = teams[1]
-  expect(team?.repos).toEqual([
-    { path: 'shapes/circle', teams: ['shapes'] },
-    { path: 'shapes/square', teams: ['shapes'] },
-  ])
+test('one entry per forge with uses judged at the record time and conventions with diffs', async () => {
+  const { fleets } = await get(asAdmin)
+  expect(fleets.map((fleet) => fleet.forge)).toEqual(['paint', 'work'])
+  const fleet = fleets[1]
+  expect(fleet?.repos).toEqual([{ path: 'shapes/circle' }, { path: 'shapes/square' }])
   expect(
-    team?.tools[0]?.uses.map((use) => [use.repo, use.version, use.support, use.lag, use.cycle]),
+    fleet?.tools[0]?.uses.map((use) => [use.repo, use.version, use.support, use.lag, use.cycle]),
   ).toEqual([
     ['shapes/circle', '18', 'eol', 'major', '18'],
     ['shapes/square', '24.3', 'lts', 'major', '24'],
   ])
-  expect(team?.tools[0]).toMatchObject({ latest: '26.1.0', latestLts: '24.11.0' })
-  expect(team?.tools[0]?.cycles).toEqual([
+  expect(fleet?.tools[0]).toMatchObject({ latest: '26.1.0', latestLts: '24.11.0' })
+  expect(fleet?.tools[0]?.cycles).toEqual([
     { cycle: '26', eol: '2029-04-30' },
     { cycle: '24', eol: '2028-04-30', lts: '2025-10-28' },
     { cycle: '18', eol: '2025-04-30', lts: true },
   ])
-  const [circle, square] = team?.conventions ?? []
+  const [circle, square] = fleet?.conventions ?? []
   expect(circle).toMatchObject({ status: 'drifts', changeId: expect.stringMatching(/^stack:/) })
   expect(circle?.diff?.[0]).toMatchObject({ file: '.nvmrc', status: 'modified' })
   expect(square).toMatchObject({ status: 'missing', problems: ['file is missing'] })
-  expect(team?.changes).toEqual({
+  expect(fleet?.changes).toEqual({
     since: weekAgo,
     newEol: 1,
     resolvedEol: 0,
@@ -165,21 +165,21 @@ test('one entry per team with uses judged at the record time and conventions wit
   })
 })
 
-const crossTeam = (level: 'off' | 'metadata' | 'snippets') =>
+const catalogReach = (level: 'off' | 'metadata' | 'snippets') =>
   store.settings.put({
-    id: 'cross-team',
-    key: 'access.crossTeam',
+    id: 'catalog-reach',
+    key: 'access.catalogReach',
     scope: { all: true },
     value: level,
     secret: false,
     updatedAt: at,
   })
 
-test('other teams show through the cross-team catalog, without convention fixes', async () => {
-  const { teams } = await get(asShapes)
-  expect(teams.map((team) => team.team)).toEqual(['colors', 'shapes'])
-  expect(teams[0]?.repos).toEqual([{ path: 'colors/red', teams: ['colors'] }])
-  expect(teams[0]?.conventions).toEqual([
+test('other repositories show through the catalog reach, without convention fixes', async () => {
+  const { fleets } = await get(asShapes)
+  expect(fleets.map((fleet) => fleet.forge)).toEqual(['paint', 'work'])
+  expect(fleets[0]?.repos).toEqual([{ path: 'colors/red' }])
+  expect(fleets[0]?.conventions).toEqual([
     {
       repo: 'colors/red',
       file: '.nvmrc',
@@ -188,12 +188,12 @@ test('other teams show through the cross-team catalog, without convention fixes'
       problems: expect.any(Array),
     },
   ])
-  const own = teams[1]?.conventions.find((result) => result.repo === 'shapes/circle')
+  const own = fleets[1]?.conventions.find((result) => result.repo === 'shapes/circle')
   expect(own?.changeId).toMatch(/^stack:/)
 })
 
-test('with the cross-team catalog off, only teams and repositories the caller may read', async () => {
-  await crossTeam('off')
-  const { teams } = await get(asShapes)
-  expect(teams.map((team) => team.team)).toEqual(['shapes'])
+test('with the catalog reach off, only repositories the caller may read', async () => {
+  await catalogReach('off')
+  const { fleets } = await get(asShapes)
+  expect(fleets.map((fleet) => fleet.forge)).toEqual(['work'])
 })

@@ -23,7 +23,7 @@ test('every shipped analyzer declares freshness except review, upgrade-check, i1
   const manual = builtinAnalyzers.filter((analyzer) => !analyzer.refresh).map((a) => a.kind)
   expect(manual.toSorted()).toEqual(['audit', 'i18n', 'licenses', 'review', 'upgrade-check'])
   for (const analyzer of builtinAnalyzers) {
-    if (analyzer.scope === 'group' && analyzer.refresh) expect(analyzer.refresh.on).toBe('time')
+    if (analyzer.scope === 'fleet' && analyzer.refresh) expect(analyzer.refresh.on).toBe('time')
     if (analyzer.needs.agent && analyzer.refresh?.on === 'change')
       expect(['1d', '7d', '14d']).toContain(analyzer.refresh.minInterval)
   }

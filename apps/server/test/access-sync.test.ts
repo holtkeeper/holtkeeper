@@ -33,7 +33,6 @@ const config = parseConfig({
     other: { kind: 'gitlab', url: 'https://elsewhere.test', create: () => forge },
   },
   fleet: { work: { include: ['shapes/*'], exclude: ['shapes/secret'] } },
-  teams: {},
 })
 
 const auth: AuthProvider = {

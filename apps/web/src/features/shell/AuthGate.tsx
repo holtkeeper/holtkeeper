@@ -55,14 +55,14 @@ export function AuthGate() {
     return (
       <Unreachable error={me.error} retrying={me.isFetching} onRetry={() => void me.refetch()} />
     )
-  const { principal, auth, crossTeam, superAdmin, signIn } = me.data
+  const { principal, auth, catalogReach, superAdmin, signIn } = me.data
   if (!principal) return <LoginPage auth={auth} />
   return (
     <SessionContext
       value={{
         principal,
         auth,
-        crossTeam,
+        catalogReach,
         ...(superAdmin ? { superAdmin } : {}),
         ...(signIn ? { signIn } : {}),
       }}

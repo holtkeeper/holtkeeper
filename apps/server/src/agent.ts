@@ -1,4 +1,4 @@
-import { type Principal, type RepoTarget, can, scopeCoversRepo } from '@holtkeeper/access'
+import { type Principal, can, scopeCoversRepo } from '@holtkeeper/access'
 import {
   type Agent,
   type AgentResult,
@@ -65,7 +65,6 @@ import { z } from 'zod'
 
 import { createApiCatalog } from './api-surface/catalog.ts'
 import { createUsageIndex } from './api-surface/usages.ts'
-import { repoTarget, teamLabeler } from './context.ts'
 import { externalFiles } from './external-files.ts'
 import {
   agentSummarize,
@@ -91,7 +90,7 @@ import type { SupplyToolsAccess } from './tools/repos.ts'
 import { type RulesAccess, rulesToolset } from './tools/rules.ts'
 import { stackToolset } from './tools/stack.ts'
 import { storeTranscript } from './transcripts.ts'
-import { crossTeamOf } from './visibility.ts'
+import { catalogReachOf } from './visibility.ts'
 
 /**
  * Capabilities that give an agent file tools of its own (also what a task without `capabilities`
@@ -136,7 +135,7 @@ export interface AgentEvidence {
 
 /** One finished (or budget-denied) agent run. Exactly one of `result` and `error` is set. */
 export interface AgentRunInfo extends AgentRunOrigin {
-  repo: RepoTarget
+  repo: RepoRef
   taskKind: string
   /** `AgentTask.phase` of the run, when it named one. */
   phase?: string
@@ -159,7 +158,7 @@ export interface AgentRunInfo extends AgentRunOrigin {
 type OnAgentRun = (info: AgentRunInfo) => void | Promise<void>
 
 export interface ServerDefaultsOptions {
-  repo: RepoTarget
+  repo: RepoRef
   store: Pick<Store, 'rules' | 'learnings' | 'settings'> & Partial<Pick<Store, 'audit' | 'kv'>>
   config: HoltkeeperConfig
   now: () => Date
@@ -182,12 +181,12 @@ export interface ServerDefaultsOptions {
   packages?: PackageToolsContext
   /** Other repositories' rules; adds the `rules` toolset for task kinds that mount it. */
   rules?: RulesAccess
-  /** Release state of the repository and its teammates; adds the read-only `releases` toolset for task kinds that mount it. */
+  /** Release state of the repository; adds the read-only `releases` toolset for task kinds that mount it. */
   releases?: ReleaseToolsAccess
-  /** Jobs, logs and budgets of the repository and its teammates; adds the read-only `ops` toolset for task kinds that mount it. */
+  /** Jobs, logs and budgets of the repository; adds the read-only `ops` toolset for task kinds that mount it. */
   ops?: OpsToolsAccess
   /**
-   * The person the runs answer (team chat): knowledge tools are then search-only, and offered only
+   * The person the runs answer (chat): knowledge tools are then search-only, and offered only
    * with their `knowledge:read` on `repo`; rules and learnings found are those they may read.
    */
   requester?: Principal
@@ -404,7 +403,7 @@ export function providerReference(entries: readonly SettingEntry[]): string | un
 export function findProviderCredential(
   credentials: readonly StoredCredential[],
   reference: string,
-  repo: RepoTarget,
+  repo: RepoRef,
 ): StoredCredential | undefined {
   const usable = credentials.filter(
     (credential) => isAiProviderKind(credential.kind) && scopeCoversRepo(credential.scope, repo),
@@ -433,12 +432,12 @@ export interface SettingsAgentOptions {
    * Read-only release tools for an agent working on a repository, narrowed to `requester` when a
    * person asked; without it agents get no `releases` toolset.
    */
-  releases?: (repo: RepoTarget, requester?: Principal) => ReleaseToolsAccess | undefined
+  releases?: (repo: RepoRef, requester?: Principal) => ReleaseToolsAccess | undefined
   /**
    * Read-only job and budget tools for an agent working on a repository, narrowed to `requester`
    * when a person asked; without it agents get no `ops` toolset.
    */
-  ops?: (repo: RepoTarget, requester?: Principal) => OpsToolsAccess | undefined
+  ops?: (repo: RepoRef, requester?: Principal) => OpsToolsAccess | undefined
   /** Findings and licenses for the person who asked; without it chat gets no supply tools. */
   supply?: (principal: Principal) => SupplyToolsAccess
   /**
@@ -505,14 +504,10 @@ export interface AgentJob extends AgentRunOrigin {
 }
 
 /**
- * `AgentFor` that may also receive the job's runner and identity. A `RepoTarget` keeps its teams
- * instead of resolving them from the config, so stand-in targets (chat threads without a
- * repository) work too.
+ * `AgentFor` that may also receive the job's runner and identity; stand-in targets (chat
+ * threads without a repository) work too.
  */
-export type ServerAgentFor = (
-  repo: RepoRef | RepoTarget,
-  job?: AgentJob,
-) => Promise<Agent | undefined>
+export type ServerAgentFor = (repo: RepoRef, job?: AgentJob) => Promise<Agent | undefined>
 
 /**
  * The agent for a repository from settings, wrapped with `withServerDefaults` (tools, knowledge,
@@ -540,7 +535,7 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
     if (separator < 1 || separator === value.length - 1) return undefined
     const forge = value.slice(0, separator)
     if (!config.forges[forge]) return undefined
-    return repoTarget(config, { forge, path: value.slice(separator + 1) })
+    return { forge, path: value.slice(separator + 1) }
   }
   const catalog =
     options.models ??
@@ -619,7 +614,7 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
   const routedAgent = async (input: {
     primary: StoredCredential
     credentials: readonly StoredCredential[]
-    target: RepoTarget
+    target: RepoRef
     tiers: LlmTiers
     runner: CommandRunner | undefined
   }): Promise<RoutedAgent> => {
@@ -694,7 +689,7 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
   }
 
   return async (repo, job) => {
-    const target = 'teams' in repo ? repo : repoTarget(config, repo)
+    const target = repo
     const entries = await store.settings.list()
     const runner = job?.runner ?? options.runner
 
@@ -732,9 +727,7 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
       store,
       config,
       repo: target,
-      targetOf: (other) => repoTarget(config, other),
-      teamLabel: teamLabeler(config),
-      policy: crossTeamOf(entries),
+      policy: catalogReachOf(entries),
       ...(requester && { requester }),
       ...(options.artifacts && { artifacts: options.artifacts }),
       ...(options.supply && { supply: options.supply }),

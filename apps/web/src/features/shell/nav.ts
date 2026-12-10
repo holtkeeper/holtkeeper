@@ -1,4 +1,4 @@
-import type { Action, CrossTeamLevel, Principal } from '@holtkeeper/api'
+import type { Action, CatalogReach, Principal } from '@holtkeeper/api'
 import type { LinkProps } from '@tanstack/react-router'
 import {
   BookOpen,
@@ -86,7 +86,6 @@ export interface NavItem {
     | '/'
     | '/inbox'
     | '/repos'
-    | '/repos/teams'
     | '/chat'
     | '/supply/libraries'
     | '/supply/security'
@@ -149,13 +148,6 @@ const navItems: readonly NavItem[] = [
     to: '/repos',
     label: 'Repositories',
     icon: FolderGit2,
-    requires: 'repos:read',
-  },
-  {
-    workspace: 'repos',
-    to: '/repos/teams',
-    label: 'Teams',
-    icon: Users,
     requires: 'repos:read',
   },
   {
@@ -309,9 +301,9 @@ const navItems: readonly NavItem[] = [
   })),
 ]
 
-const allowed = (item: NavItem, principal: Principal, crossTeam: CrossTeamLevel) => {
+const allowed = (item: NavItem, principal: Principal, catalogReach: CatalogReach) => {
   if (item.section) return visibleSettingsSections(principal).includes(item.section)
-  if (item.catalog) return canCatalog(principal, crossTeam)
+  if (item.catalog) return canCatalog(principal, catalogReach)
   if (!item.requires) return true
   const check = item.global ? canGlobal : can
   return (typeof item.requires === 'string' ? [item.requires] : item.requires).some((action) =>
@@ -319,9 +311,9 @@ const allowed = (item: NavItem, principal: Principal, crossTeam: CrossTeamLevel)
   )
 }
 
-/** Navigation entries the principal can use at the given cross-team level. */
-export const visibleNav = (principal: Principal, crossTeam: CrossTeamLevel): NavItem[] =>
-  navItems.filter((item) => allowed(item, principal, crossTeam))
+/** Navigation entries the principal can use at the given catalog reach. */
+export const visibleNav = (principal: Principal, catalogReach: CatalogReach): NavItem[] =>
+  navItems.filter((item) => allowed(item, principal, catalogReach))
 
 /** `items` grouped under their workspaces in rail order; workspaces left without items are dropped. */
 /** The entries the palette lists as pages; Settings sections come from the settings index instead. */

@@ -3,7 +3,7 @@ import { KeyRound, Pencil, Power, ShieldCheck, ShieldOff } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useHistory, useTeamTitles, useUserAccess, useUserMutations } from '../../api/queries.ts'
+import { useHistory, useUserAccess, useUserMutations } from '../../api/queries.ts'
 import { actionLabel, outcomeLabel, outcomeTone, targetLabel } from '../../lib/audit-log.ts'
 import { formatDate, formatDateTime, formatRelative, shortId } from '../../lib/format.ts'
 import {
@@ -38,7 +38,6 @@ import {
   Table,
   Tag,
   Td,
-  TeamName,
   TextField,
   Th,
   Tooltip,
@@ -47,7 +46,7 @@ import { useSession } from '../shell/session.ts'
 import { LoginLinkDialog } from './LoginLinkDialog.tsx'
 import { RolePicker } from './RolePicker.tsx'
 
-const sheetTabs = ['access', 'role', 'teams', 'activity'] as const
+const sheetTabs = ['access', 'role', 'activity'] as const
 
 export type UserSheetTab = (typeof sheetTabs)[number]
 
@@ -183,32 +182,6 @@ function RoleTab({ user, self }: { user: UserView; self: boolean }) {
   )
 }
 
-function TeamsTab({ user }: { user: UserView }) {
-  const titleOf = useTeamTitles()
-  const teams = user.teams ?? []
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="text-xs text-muted">
-        Their home teams, else the teams they are members of or their grants name. Teams decide what
-        “My teams” shows them; access comes from GitLab roles.
-      </p>
-      {teams.length ? (
-        <ul className="flex flex-wrap gap-1.5" aria-label={`Teams of ${user.name}`}>
-          {teams.map((team) => (
-            <li key={team}>
-              <Tag>{titleOf(team)}</Tag>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-[12.5px] text-muted">
-          No team: they are in no team and their grants name none.
-        </p>
-      )}
-    </div>
-  )
-}
-
 function ActivityTab({ user }: { user: UserView }) {
   const history = useHistory({ actor: user.id }, true, 25)
   const now = useNow()
@@ -299,8 +272,8 @@ function EditNameDialog({ user, onClose }: { user: UserView; onClose: () => void
 }
 
 /**
- * One person as a side sheet over the People table: role, status and teams, quiet actions (an
- * agent's login link, disable), and Access, Role, Teams and Activity tabs.
+ * One person as a side sheet over the People table: role and status, quiet actions (an
+ * agent's login link, disable), and Access, Role and Activity tabs.
  */
 export function UserSheet({
   user,
@@ -373,7 +346,6 @@ export function UserSheet({
         items: [
           { id: 'access', label: 'Access', badge: user.access.manage + user.access.read },
           { id: 'role', label: 'Role' },
-          { id: 'teams', label: 'Teams', badge: user.teams?.length ?? 0 },
           { id: 'activity', label: 'Activity' },
         ],
       }}
@@ -411,11 +383,6 @@ export function UserSheet({
             {userStatusLabels[status]}
           </Tag>
           <Tag tone={userRoleTone[user.role]}>{userRoleLabels[user.role]}</Tag>
-          {(user.teams ?? []).map((team) => (
-            <Tag key={team}>
-              Team <TeamName team={team} />
-            </Tag>
-          ))}
           <span className="text-xs text-muted">
             Added {formatDate(user.createdAt)}
             {user.creator ? ` by ${user.creator.name}` : ''}
@@ -427,8 +394,6 @@ export function UserSheet({
         <AccessTab user={user} />
       ) : tab === 'role' ? (
         <RoleTab key={user.id} user={user} self={self} />
-      ) : tab === 'teams' ? (
-        <TeamsTab user={user} />
       ) : (
         <ActivityTab user={user} />
       )}

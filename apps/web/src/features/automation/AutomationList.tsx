@@ -3,10 +3,10 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronRight, ListChecks, Map as MapIcon, Play } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
-import { useAiOverview, useTeamTitles, useJobCount, useJobTargets } from '../../api/queries.ts'
+import { useAiOverview, useJobCount } from '../../api/queries.ts'
 import { canReadSpend } from '../../lib/access.ts'
 import { formatUsd } from '../../lib/ai-usage.ts'
-import { ALL_LANE, type AutomationRule, ruleNodeId } from '../../lib/automation-flow.ts'
+import { type AutomationRule, ruleNodeId } from '../../lib/automation-flow.ts'
 import {
   type AutomationSearch,
   type AutomationTab,
@@ -14,23 +14,17 @@ import {
   describeCadence,
   describeTrigger,
   filterSchedules,
-  inMyTeams,
   isProblem,
-  laneInView,
-  laneScopeCounts,
   scheduleStateLabel,
   scheduleStates,
 } from '../../lib/automation.ts'
 import { neighbours } from '../../lib/flow.ts'
 import { formatDateTime, formatRelative } from '../../lib/format.ts'
-import { type ScopeView, scopeLabel, viewTeam } from '../../lib/home-scope.ts'
-import { jobScopeRepos } from '../../lib/jobs.ts'
 import {
   Button,
   EmptyState,
   FilterButton,
   Legend,
-  OtherTeams,
   Page,
   SegmentedTabs,
   SideSheet,
@@ -43,12 +37,11 @@ import {
   Th,
   Tr,
 } from '../../ui/index.ts'
-import { useScope } from '../shell/scope.ts'
 import { useSession } from '../shell/session.ts'
 import { TargetActivity } from './Activity.tsx'
 import {
   FreshnessAnalyzers,
-  FreshnessTeams,
+  FreshnessSetting,
   FreshnessTiles,
   SweepLimitsNote,
   staleCount,
@@ -65,16 +58,6 @@ import {
   useToggleSchedule,
 } from './schedule.tsx'
 import { ScheduleForm } from './ScheduleForm.tsx'
-
-const laneLabel = (lane: string) => (lane === ALL_LANE ? 'All repositories' : lane)
-
-const teamTags = (lanes: readonly string[]) => (
-  <span className="flex flex-wrap gap-1">
-    {lanes.map((lane) => (
-      <Tag key={lane}>{laneLabel(lane)}</Tag>
-    ))}
-  </span>
-)
 
 const matchesRule = (rule: AutomationRule, needle: string) =>
   !needle ||
@@ -128,7 +111,7 @@ const lastRunNote = (row: ScheduleRow) => {
 
 /**
  * Ops › Automation as a list: one tab per rule kind (triggers, schedules, merge request policies,
- * freshness), filtered by the scope switch, text, team and status. A schedule opens its sheet
+ * freshness), filtered by text and status. A schedule opens its sheet
  * (overview, edit, activity); a trigger or policy opens its form.
  */
 export function AutomationList({
@@ -143,57 +126,20 @@ export function AutomationList({
   setSearch: (patch: Partial<AutomationSearch>) => void
 }) {
   const { can } = useSession()
-  const { view: scopeView, setView, homeTeams } = useScope()
   const [query, setQuery] = useState('')
-  const [teams, setTeams] = useState<string[]>([])
   const [states, setStates] = useState<ScheduleState[]>([])
   const [problems, setProblems] = useState(false)
   const runNow = useRunNow()
   const toggle = useToggleSchedule()
   const tab: AutomationTab = search.tab ?? 'schedules'
   const needle = query.trim().toLowerCase()
-  const mine = (lanes: readonly string[]) => inMyTeams(lanes, homeTeams)
-  const inScope = (lanes: readonly string[]) => laneInView(lanes, scopeView, homeTeams)
-
-  const lanes = model.lanes.map((lane) => ({ id: lane.id, label: lane.label }))
-  const visibleLanes = lanes.filter((lane) => inScope([lane.id]))
   const allSchedules = scheduleRows(model)
-  const filter = { q: query, teams, states, problems }
-  const schedules = filterSchedules(
-    allSchedules.filter((row) => inScope(row.lanes)),
-    filter,
-  )
-  const otherSchedules =
-    scopeView === 'mine'
-      ? filterSchedules(
-          allSchedules.filter((row) => !mine(row.lanes)),
-          filter,
-        )
-      : []
+  const schedules = filterSchedules(allSchedules, { q: query, states, problems })
   const ofType = (type: 'trigger' | 'policy') =>
-    model.rules.filter(
-      (rule) =>
-        rule.ref.type === type &&
-        inScope(rule.lanes) &&
-        matchesRule(rule, needle) &&
-        (!teams.length || rule.lanes.some((lane) => teams.includes(lane))),
-    )
+    model.rules.filter((rule) => rule.ref.type === type && matchesRule(rule, needle))
   const triggers = ofType('trigger')
   const policies = ofType('policy')
-  const stale = staleCount(visibleLanes, model.freshness)
-
-  const scopeCounts = (lanesOf: readonly (readonly string[])[]) =>
-    laneScopeCounts(lanesOf, homeTeams)
-  const counts =
-    tab === 'schedules'
-      ? scopeCounts(allSchedules.map((row) => row.lanes))
-      : tab === 'freshness'
-        ? scopeCounts(lanes.map((lane) => [lane.id]))
-        : scopeCounts(
-            model.rules
-              .filter((rule) => rule.ref.type === (tab === 'triggers' ? 'trigger' : 'policy'))
-              .map((r) => r.lanes),
-          )
+  const stale = staleCount(model.freshness)
 
   const kindTabs = [
     {
@@ -235,7 +181,6 @@ export function AutomationList({
   return (
     <Page
       {...header}
-      scope={{ value: scopeView, onChange: setView, counts }}
       {...(tab === 'freshness'
         ? {}
         : {
@@ -257,14 +202,6 @@ export function AutomationList({
               if (next) setSearch({ tab: next === 'schedules' ? undefined : next, rule: undefined })
             }}
           />
-          {tab === 'freshness' ? null : (
-            <FilterButton
-              label="Team"
-              options={lanes.map((lane) => ({ id: lane.id, label: lane.label }))}
-              value={teams}
-              onChange={setTeams}
-            />
-          )}
           {tab === 'schedules' ? (
             <>
               <FilterButton
@@ -291,9 +228,7 @@ export function AutomationList({
       {tab === 'schedules' ? (
         <SchedulesTab
           rows={schedules}
-          others={otherSchedules}
-          all={allSchedules.filter((row) => inScope(row.lanes))}
-          scopeView={scopeView}
+          all={allSchedules}
           selected={search.schedule}
           onOpen={(id) => setSearch({ schedule: id, rule: undefined })}
           onRun={model.canRun ? (row) => runNow(row.id, row.name) : undefined}
@@ -302,7 +237,7 @@ export function AutomationList({
         />
       ) : null}
       {tab === 'schedules' ? (
-        <section className="flex flex-col gap-2" aria-label="Freshness by team">
+        <section className="flex flex-col gap-2" aria-label="Freshness">
           <header className="flex flex-wrap items-center gap-2">
             <h2 className="text-[13px] font-semibold">Freshness</h2>
             <span className="text-xs text-muted">re-runs analyzers whose results went stale</span>
@@ -317,8 +252,7 @@ export function AutomationList({
                 : null}
             </span>
           </header>
-          <FreshnessTeams
-            lanes={visibleLanes}
+          <FreshnessSetting
             settings={model.settings}
             overview={model.freshness}
             writable={model.writable}
@@ -375,7 +309,7 @@ export function AutomationList({
           ]}
         />
       ) : null}
-      {tab === 'freshness' ? <FreshnessTab model={model} lanes={visibleLanes} /> : null}
+      {tab === 'freshness' ? <FreshnessTab model={model} /> : null}
       <footer className="flex flex-wrap items-center gap-3 border-t border-line pt-3">
         <SweepLimitsNote settings={model.settings} />
       </footer>
@@ -390,7 +324,6 @@ export function AutomationList({
             view: 'map',
             schedule: undefined,
             rule: ruleNodeId({ type: 'schedule', id: row.id }),
-            lane: row.lanes.find((lane) => lane !== ALL_LANE),
           })
         }
       />
@@ -407,9 +340,7 @@ export function AutomationList({
 
 function SchedulesTab({
   rows,
-  others,
   all,
-  scopeView,
   selected,
   onOpen,
   onRun,
@@ -417,26 +348,20 @@ function SchedulesTab({
   showSpend,
 }: {
   rows: readonly ScheduleRow[]
-  others: readonly ScheduleRow[]
-  /** Every schedule in scope, before the text and status filters, for the strip. */
+  /** Every schedule, before the text and status filters, for the strip. */
   all: readonly ScheduleRow[]
-  scopeView: ScopeView
   selected: string | undefined
   onOpen: (id: string) => void
   onRun: ((row: ScheduleRow) => void) | undefined
   onToggle: ((row: ScheduleRow, on: boolean) => void) | undefined
   showSpend: boolean
 }) {
-  const titleOf = useTeamTitles()
   const now = new Date()
-  const { homeTeams } = useScope()
-  const targets = useJobTargets()
   const overview = useAiOverview(showSpend, { period: 'week' })
-  const repos = jobScopeRepos(scopeView, targets.data?.targets, homeTeams)
   const weekFrom = overview.data?.current.from ?? utcWeekStart(now)
   const jobCount = useJobCount(
-    { trigger: 'schedule', since: weekFrom, ...(repos && { repos }) },
-    (scopeView === 'all' || targets.isSuccess) && (!showSpend || !overview.isPending),
+    { trigger: 'schedule', since: weekFrom },
+    !showSpend || !overview.isPending,
   )
   const enabled = all.filter((row) => row.entry.data.enabled)
   const nextRow = enabled
@@ -494,7 +419,6 @@ function SchedulesTab({
     <tr>
       <Th>Schedule</Th>
       <Th>Cadence</Th>
-      <Th>Team</Th>
       <Th>Analyzers</Th>
       <Th>Last 14 runs</Th>
       <Th>Status</Th>
@@ -522,7 +446,6 @@ function SchedulesTab({
             }
           />
         </Td>
-        <Td>{teamTags(item.lanes)}</Td>
         <Td>
           <span className="flex items-center gap-1.5">
             <span className="mono truncate text-muted">{item.analyzers.join(', ')}</span>
@@ -582,29 +505,13 @@ function SchedulesTab({
       <Strip cells={cells} label="Schedules summary" className="-mx-4 -mt-4" />
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="text-[13px] font-semibold">Schedules</h2>
-        <span className="text-xs text-muted">
-          {viewTeam(scopeView) !== undefined
-            ? scopeLabel(scopeView, titleOf)
-            : scopeLabel(scopeView).toLowerCase()}{' '}
-          · worst first
-        </span>
+        <span className="text-xs text-muted">worst first</span>
         <Legend items={runLegend} label="Run legend" className="ml-auto" />
       </header>
-      {rows.length || others.length ? (
+      {rows.length ? (
         <Table label="Schedules">
           <thead>{header}</thead>
-          <tbody>
-            {rows.map(row)}
-            <OtherTeams
-              variant="row"
-              colSpan={10}
-              count={others.length}
-              teams={[...new Set(others.flatMap((item) => item.lanes))].toSorted()}
-              noun={{ one: 'schedule' }}
-            >
-              {others.map(row)}
-            </OtherTeams>
-          </tbody>
+          <tbody>{rows.map(row)}</tbody>
         </Table>
       ) : (
         <EmptyState icon={<ListChecks />} title="No schedule matches" />
@@ -641,7 +548,6 @@ function RulesTable({
           {columns.map((column) => (
             <Th key={column.header}>{column.header}</Th>
           ))}
-          <Th>Team</Th>
           <Th>Then</Th>
           <Th>
             <span className="sr-only">Open</span>
@@ -661,7 +567,6 @@ function RulesTable({
             {columns.map((column) => (
               <Td key={column.header}>{column.cell(rule)}</Td>
             ))}
-            <Td>{teamTags(rule.lanes)}</Td>
             <Td>
               <span className="flex flex-wrap items-center gap-1">
                 {rule.actions.map((action) => (
@@ -681,45 +586,22 @@ function RulesTable({
   )
 }
 
-function FreshnessTab({
-  model,
-  lanes,
-}: {
-  model: AutomationModel
-  lanes: readonly { id: string; label: string }[]
-}) {
-  const [team, setTeam] = useState<string>()
-  const picked = lanes.find((lane) => lane.id === team) ?? lanes[0]
+function FreshnessTab({ model }: { model: AutomationModel }) {
   return (
     <>
-      <FreshnessTiles lanes={lanes} overview={model.freshness} />
-      <FreshnessTeams
-        lanes={lanes}
+      <FreshnessTiles overview={model.freshness} />
+      <FreshnessSetting
         settings={model.settings}
         overview={model.freshness}
         writable={model.writable}
       />
-      {picked ? (
-        <section className="flex flex-col gap-2" aria-label="Analyzers kept fresh">
-          <header className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[13px] font-semibold">Analyzers</h2>
-            <span className="text-xs text-muted">what each refreshes on, and the last sweep</span>
-            {lanes.length > 1 ? (
-              <SegmentedTabs
-                aria-label="Team"
-                items={lanes.map((lane) => ({ id: lane.id, label: lane.label }))}
-                selected={picked.id}
-                onSelect={setTeam}
-              />
-            ) : null}
-          </header>
-          <FreshnessAnalyzers
-            team={picked.id === ALL_LANE ? undefined : picked.id}
-            analyzers={model.analyzers}
-            overview={model.freshness}
-          />
-        </section>
-      ) : null}
+      <section className="flex flex-col gap-2" aria-label="Analyzers kept fresh">
+        <header className="flex flex-wrap items-center gap-2">
+          <h2 className="text-[13px] font-semibold">Analyzers</h2>
+          <span className="text-xs text-muted">what each refreshes on, and the last sweep</span>
+        </header>
+        <FreshnessAnalyzers analyzers={model.analyzers} overview={model.freshness} />
+      </section>
     </>
   )
 }

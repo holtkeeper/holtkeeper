@@ -10,9 +10,6 @@ import {
   describeDays,
   describeEvery,
   filterSchedules,
-  inMyTeams,
-  laneInView,
-  laneScopeCounts,
   parseAutomationSearch,
   runCounts,
   runOutcome,
@@ -125,7 +122,6 @@ describe('schedule form', () => {
       name: 'Office hours',
       enabled: false,
       analyzers: ['quality'],
-      teams: ['games', 'storefront'],
       repos: ['work:games/*'],
       options: { quality: { depth: 2 } },
       every: '1h',
@@ -139,7 +135,7 @@ describe('schedule form', () => {
       spread: true,
     }
     const draft = toScheduleDraft({ type: 'schedule', id: 'office', data })
-    expect(draft.teams).toEqual(['games', 'storefront'])
+    expect(draft.repos).toEqual(['work:games/*'])
     expect(validateScheduleDraft(draft)).toEqual({})
     expect(toScheduleInput(draft)).toEqual({
       ...data,
@@ -216,16 +212,16 @@ describe('triggers', () => {
 
   test('round-trips every kind', () => {
     const triggers: TriggerDocumentData[] = [
-      { on: 'tag', analyzers: ['changelog'], teams: ['games'] },
+      { on: 'tag', analyzers: ['changelog'], repos: ['work:games/**'] },
       {
         on: 'mergeRequest',
         analyzers: ['review'],
         actions: ['open', 'reopen'],
         draft: true,
-        teams: ['admin-panel'],
+        repos: ['work:admin-panel/**'],
       },
       { on: 'newRepo' },
-      { on: 'newRepo', exclude: ['quality'], teams: ['games'] },
+      { on: 'newRepo', exclude: ['quality'], repos: ['work:games/**'] },
       { on: 'newRepo', analyzers: ['audit', 'licenses'] },
       { on: 'label', label: 'needs-port', analyzers: ['port'] },
       { on: 'command', command: 'port', analyzer: 'port', args: ['targets'] },
@@ -403,57 +399,26 @@ describe('schedule health', () => {
   })
 })
 
-const row = (id: string, state: 'failing' | 'healthy' | 'paused', lanes = ['all']) => ({
+const row = (id: string, state: 'failing' | 'healthy' | 'paused') => ({
   id,
   name: id.toUpperCase(),
-  lanes,
+  lanes: ['all'],
   analyzers: ['shapes', id === 'b' ? 'colors' : 'sizes'],
   health: scheduleHealth(state === 'failing' ? [failed('1')] : [ok('1')], state !== 'paused'),
 })
 
 describe('schedule list', () => {
-  const rows = [
-    row('c', 'healthy', ['toys']),
-    row('a', 'paused'),
-    row('b', 'failing', ['games']),
-    row('d', 'healthy'),
-  ]
+  const rows = [row('c', 'healthy'), row('a', 'paused'), row('b', 'failing'), row('d', 'healthy')]
 
   test('worst first, then by name', () => {
     expect(filterSchedules(rows, {}).map((r) => r.id)).toEqual(['b', 'c', 'd', 'a'])
   })
 
-  test('text, team, status and problems', () => {
+  test('text, status and problems', () => {
     expect(filterSchedules(rows, { q: 'COLOR' }).map((r) => r.id)).toEqual(['b'])
     expect(filterSchedules(rows, { q: ' d ' }).map((r) => r.id)).toEqual(['d'])
-    expect(filterSchedules(rows, { teams: ['toys', 'all'] }).map((r) => r.id)).toEqual([
-      'c',
-      'd',
-      'a',
-    ])
     expect(filterSchedules(rows, { states: ['paused'] }).map((r) => r.id)).toEqual(['a'])
     expect(filterSchedules(rows, { problems: true }).map((r) => r.id)).toEqual(['b'])
-  })
-
-  test('my teams: every-repository rules and those of a home team', () => {
-    expect(inMyTeams(['all'], [])).toBe(true)
-    expect(inMyTeams(['toys'], ['toys'])).toBe(true)
-    expect(inMyTeams(['toys'], ['games'])).toBe(false)
-  })
-
-  test('a team position keeps its rules and every-repository ones', () => {
-    expect(laneInView(['toys'], 'team:toys', [])).toBe(true)
-    expect(laneInView(['all'], 'team:toys', [])).toBe(true)
-    expect(laneInView(['games'], 'team:toys', ['games'])).toBe(false)
-    expect(laneInView(['games'], 'all', [])).toBe(true)
-    expect(laneScopeCounts([['all'], ['toys'], ['games', 'toys']], ['games'])).toEqual({
-      mine: 2,
-      all: 3,
-      teams: [
-        { team: 'games', count: 2 },
-        { team: 'toys', count: 3 },
-      ],
-    })
   })
 })
 

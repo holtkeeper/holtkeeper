@@ -1,11 +1,9 @@
 import { hasWildcard, patternMatches, splitPattern } from '@holtkeeper/access/paths'
-import { type HoltkeeperConfig, fleetPatterns, resolveRepo } from '@holtkeeper/core'
+import { type HoltkeeperConfig, fleetPatterns } from '@holtkeeper/core'
 import { type RepoRef, forgeErrorStatus } from '@holtkeeper/forge'
 
-/** Which fleet repositories a schedule, trigger or analyzer run targets. Both absent = the whole fleet. */
+/** Which fleet repositories a schedule, trigger or analyzer run targets. Absent = the whole fleet. */
 export interface RepoSelection {
-  /** Repositories owned by one of these teams. */
-  teams?: readonly string[]
   /** Repositories matching one of these path patterns (forge prefix optional). */
   repos?: readonly string[]
 }
@@ -24,35 +22,24 @@ const globMatches = (globs: readonly string[], path: string) =>
   globs.some((glob) => new Bun.Glob(glob).match(path))
 
 /**
- * Whether the selection covers the repository: one of its owner teams (`resolveRepo`) is in
- * `teams`, or a `repos` pattern matches it (forge prefix optional). Everything when both are
- * absent or empty.
+ * Whether the selection covers the repository: a `repos` pattern matches it (forge prefix
+ * optional). Everything when `repos` is absent or empty.
  */
-export function selectionCovers(
-  config: Pick<HoltkeeperConfig, 'teams' | 'repos'>,
-  selection: RepoSelection | undefined,
-  repo: RepoRef,
-): boolean {
-  const teams = selection?.teams ?? []
+export function selectionCovers(selection: RepoSelection | undefined, repo: RepoRef): boolean {
   const repos = selection?.repos ?? []
-  if (!teams.length && !repos.length) return true
-  if (repos.some((pattern) => patternMatches(pattern, repo.forge, repo.path))) return true
-  return teams.length > 0 && resolveRepo(config, repo).teams.some((team) => teams.includes(team))
+  return !repos.length || repos.some((pattern) => patternMatches(pattern, repo.forge, repo.path))
 }
 
 /** The globs (without forge prefix) worth listing on `forge` for a selection. */
 function listedGlobs(
-  config: HoltkeeperConfig,
   forge: string,
   selection: RepoSelection | undefined,
   fleet: readonly string[],
 ): string[] {
-  const teams = selection?.teams ?? []
   const repos = selection?.repos ?? []
-  if (!teams.length && !repos.length) return [...fleet]
-  const patterns = [...repos, ...teams.flatMap((team) => config.teams[team]?.owns ?? [])]
+  if (!repos.length) return [...fleet]
   const globs = new Set<string>()
-  for (const pattern of patterns) {
+  for (const pattern of repos) {
     const split = splitPattern(pattern)
     if (split.forge === undefined || split.forge === forge) globs.add(split.glob)
   }
@@ -60,8 +47,8 @@ function listedGlobs(
 }
 
 /**
- * Lists the fleet of every configured forge (`fleetPatterns`: the forge's includes plus what teams
- * own or consume, minus the forge's excludes), then keeps the repositories `selectionCovers`. Each
+ * Lists the fleet of every configured forge (`fleetPatterns`: the forge's includes minus its
+ * excludes), then keeps the repositories `selectionCovers`. Each
  * glob's static prefix is listed with `GitForge.listRepositories`; a pattern without wildcards is
  * one repository, read with `GitForge.getRepository` (one the forge does not know is skipped).
  * Only the patterns a selection can reach are listed. Archived repositories are skipped.
@@ -72,13 +59,13 @@ export function fleetRepositories(config: HoltkeeperConfig): ResolveRepos {
     for (const [forgeId, definition] of Object.entries(config.forges)) {
       const fleet = fleetPatterns(config, forgeId)
       if (!fleet.include.length) continue
-      const globs = listedGlobs(config, forgeId, selection, fleet.include)
+      const globs = listedGlobs(forgeId, selection, fleet.include)
       if (!globs.length) continue
       const forge = definition.create()
       const keep = (path: string) =>
         globMatches(fleet.include, path) &&
         !globMatches(fleet.exclude, path) &&
-        selectionCovers(config, selection, { forge: forgeId, path })
+        selectionCovers(selection, { forge: forgeId, path })
       const add = (path: string) => found.set(`${forgeId}:${path}`, { forge: forgeId, path })
 
       for (const path of globs.filter((glob) => !hasWildcard(glob))) {
@@ -104,20 +91,6 @@ export function fleetRepositories(config: HoltkeeperConfig): ResolveRepos {
       (a, b) => a.forge.localeCompare(b.forge) || a.path.localeCompare(b.path),
     )
   }
-}
-
-/**
- * The forges a team's repositories can live on, for team-scope analyzer jobs (`{ forge, path:
- * <team> }`): the forge of every forge-qualified `owns` pattern, and every configured forge when
- * one pattern has no forge prefix. Config order; empty for an unknown team.
- */
-export function teamForges(
-  config: Pick<HoltkeeperConfig, 'forges' | 'teams'>,
-  team: string,
-): string[] {
-  const owns = config.teams[team]?.owns ?? []
-  const named = new Set(owns.map((pattern) => splitPattern(pattern).forge))
-  return Object.keys(config.forges).filter((forge) => named.has(undefined) || named.has(forge))
 }
 
 /** Whether `repo` matches a path pattern such as `work:acme/*` or `acme/*` (any forge). */

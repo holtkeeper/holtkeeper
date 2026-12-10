@@ -21,7 +21,6 @@ import {
   useChatMutations,
   useChatPeople,
   useChatThread,
-  useTeamTitles,
   useRepos,
 } from '../../api/queries.ts'
 import {
@@ -41,7 +40,6 @@ import {
   Avatar,
   Button,
   ErrorState,
-  TeamName,
   MoreMenu,
   type MoreMenuItem,
   notify,
@@ -208,7 +206,6 @@ function ContextRepos({ thread, hidden }: { thread: ChatThreadView; hidden: numb
 }
 
 function Context({ thread, refs }: { thread: ChatThreadView; refs: readonly ChatMessageRef[] }) {
-  const titleOf = useTeamTitles()
   const { update } = useChatMutations()
   const context = useChatContext(thread.id)
   const data = context.data
@@ -225,21 +222,12 @@ function Context({ thread, refs }: { thread: ChatThreadView; refs: readonly Chat
           ) : (
             <Users className="size-3.5 text-muted" aria-hidden />
           )}
-          <span className="mono truncate">{threadScope(thread, titleOf)}</span>
+          <span className="mono truncate">{threadScope(thread)}</span>
         </span>
         <p className="text-[12px] text-muted">
           {threadKind(thread)} · {plural(data?.messageCount ?? thread.messageCount, 'message')}
           {thread.muted ? ' · muted' : ''}
         </p>
-        {thread.teams.length ? (
-          <div className="flex flex-wrap gap-1">
-            {thread.teams.map((team) => (
-              <Tag key={team}>
-                <TeamName team={team} />
-              </Tag>
-            ))}
-          </div>
-        ) : null}
       </Section>
       <ContextRepos thread={thread} hidden={data?.hiddenRepoCount ?? 0} />
       {mentioned.length ? (
@@ -344,7 +332,6 @@ export function ThreadPane({
   commands: readonly ChatCommandView[]
 }) {
   const { principal } = useSession()
-  const titleOf = useTeamTitles()
   const { messages, loadOlder } = useChatThread(threadId)
   const people = useChatPeople(threadId)
   const { post, update, read } = useChatMutations()
@@ -409,7 +396,7 @@ export function ThreadPane({
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
           <Title key={thread.id} thread={thread} />
-          <Tag mono>{threadScope(thread, titleOf)}</Tag>
+          <Tag mono>{threadScope(thread)}</Tag>
           {thread.autoReply ? <Tag tone="accent">Auto reply</Tag> : null}
           {thread.muted ? (
             <Tag>
@@ -493,7 +480,7 @@ export function ThreadPane({
                 people={people.data?.people ?? []}
                 commands={commands}
                 autoReply={thread.autoReply}
-                scope={thread.repo || thread.team ? threadScope(thread, titleOf) : undefined}
+                scope={thread.repo ? threadScope(thread) : undefined}
                 busy={post.isPending}
                 onSend={send}
               />

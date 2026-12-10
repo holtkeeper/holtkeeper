@@ -62,14 +62,14 @@ test('state, scope and triggers come from Automation; overrides from narrower en
     rules,
     settings: [
       setting('analyzers.licenses', { all: true }),
-      setting('analyzers.licenses', { teams: ['web'] }),
+      setting('analyzers.licenses', { repos: ['w:web/**'] }),
       setting('analyzers.licenses', { repos: ['work:acme/web-shop'] }),
     ],
     health: [{ analyzer: 'branches', runs: 4, failed: 1, blocked: 0, targets: 3 }],
   })
   expect(rows.map((row) => [row.kind, row.area, row.state, row.where, row.overrides])).toEqual([
     ['licenses', 'supply', 'on', 'Every repository', 2],
-    ['branches', 'quality', 'some', 'pay, web', 0],
+    ['branches', 'quality', 'some', 'Some repositories', 0],
     ['review', 'quality', 'off', 'Only when started', 0],
     ['widgets', 'other', 'off', 'Only when started', 0],
   ])

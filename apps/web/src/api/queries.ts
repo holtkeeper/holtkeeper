@@ -1,4 +1,5 @@
 import type {
+  ActivityPeriod,
   LearningCreateBody,
   LearningPatch,
   RuleAgent,
@@ -46,14 +47,12 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
 
 import { hasLiveCards, mergeMessages, withNewer, withOlder } from '../lib/chat.ts'
 import { runBulk } from '../lib/inbox.ts'
 import { browserStorage, clearRecent } from '../lib/palette.ts'
 import { repoKey } from '../lib/repo.ts'
 import { type ScopeFocus, describeScope } from '../lib/scope.ts'
-import { type TeamTitleOf, teamTitleOf } from '../lib/team-titles.ts'
 import {
   type AiOverviewQuery,
   type AiUsageQuery,
@@ -85,12 +84,7 @@ export const keys = {
     ['analyses', 'detail', analysisId, compare ?? ''] as const,
   credentials: ['credentials'] as const,
   settings: ['settings'] as const,
-  resolved: (focus: ScopeFocus) =>
-    [
-      'settings',
-      'resolve',
-      focus.kind === 'repo' ? repoKey(focus.repo) : `team:${focus.team}`,
-    ] as const,
+  resolved: (focus: ScopeFocus) => ['settings', 'resolve', repoKey(focus.repo)] as const,
   rules: ['rules'] as const,
   rule: (ruleId: string) => ['rules', 'detail', ruleId] as const,
   effectiveRules: (repo: RepoRef, agent: RuleAgent, files: readonly string[]) =>
@@ -159,17 +153,8 @@ export const keys = {
 export const useMe = () =>
   useQuery({ queryKey: keys.me, queryFn: ({ signal }) => api.me(signal), staleTime: 60_000 })
 
-/** What people see for each team key (its display title, else the key), from `useMe`. */
-export function useTeamTitles(): TeamTitleOf {
-  const titles = useMe().data?.teamTitles
-  return useMemo(() => teamTitleOf(titles), [titles])
-}
-
-/** `describeScope` with teams shown by their display titles. */
-export function useDescribeScope(): (scope: Scope) => string {
-  const titleOf = useTeamTitles()
-  return useCallback((scope: Scope) => describeScope(scope, titleOf), [titleOf])
-}
+/** `describeScope`, for components that take it from a hook. */
+export const useDescribeScope = (): ((scope: Scope) => string) => describeScope
 
 /** The Home page in one read; refreshed every minute while it is open. */
 export const useHome = () =>
@@ -312,22 +297,6 @@ export function useRetryAttention() {
 export const useRepos = (enabled = true) =>
   useQuery({ queryKey: keys.repos, queryFn: api.repos, enabled })
 
-/** Owner teams of the repositories the viewer can see, sorted, for scope suggestions. */
-export function useTeamNames(enabled = true): string[] {
-  const repos = useRepos(enabled)
-  return [...new Set((repos.data?.repos ?? []).flatMap((repo) => repo.teams))].toSorted()
-}
-
-/**
- * Every team the caller can name: the configured teams `/api/me` titles plus the owner teams of
- * the visible repositories, sorted by key.
- */
-export function useKnownTeams(): string[] {
-  const me = useMe()
-  const owners = useTeamNames()
-  return [...new Set([...Object.keys(me.data?.teamTitles ?? {}), ...owners])].toSorted()
-}
-
 /** Open and allowlisted findings grouped by advisory and package; all repositories when `repo` is omitted. */
 export const useFindings = (repo?: RepoRef, enabled = true) =>
   useQuery({
@@ -369,7 +338,7 @@ export const useDependencySearch = (q: string) =>
     staleTime: 30_000,
   })
 
-/** The newest stack record of every readable team: runtimes, end of life and conventions. */
+/** The newest stack record of every readable forge fleet: runtimes, end of life and conventions. */
 export const useStack = () =>
   useQuery({ queryKey: ['stack'], queryFn: api.stack, staleTime: 60_000 })
 
@@ -550,7 +519,7 @@ export function useListFleet(forge: string) {
 export const useSettings = (enabled = true) =>
   useQuery({ queryKey: keys.settings, queryFn: api.settings, enabled })
 
-/** Every setting as it applies to a repository or a team, with winner and source; off without a focus. */
+/** Every setting as it applies to a repository, with winner and source; off without a focus. */
 export const useResolvedScope = (focus: ScopeFocus | undefined) =>
   useQuery({
     queryKey: focus ? keys.resolved(focus) : ['settings', 'resolve', 'none'],
@@ -583,13 +552,12 @@ export function useSettingMutations() {
   }
 }
 
-/** Panel rules the caller may read, sorted by title; filtered by team, repository and text. */
+/** Panel rules the caller may read, sorted by title; filtered by repository and text. */
 export const useRules = (query: RuleQuery = {}, enabled = true) =>
   useQuery({
     queryKey: [
       ...keys.rules,
       'list',
-      query.team ?? '*',
       query.repo ? repoKey(query.repo) : '*',
       query.text?.trim() ?? '',
     ],
@@ -763,30 +731,6 @@ export const useCheckRepoAccess = () =>
     mutationFn: ({ forgeId, paths }: { forgeId: string; paths: readonly string[] }) =>
       api.checkRepoAccess(forgeId, { paths: [...paths] }),
   })
-
-/** Teams of the effective config; needs global `settings:read`. */
-export const useTeams = (enabled = true) =>
-  useQuery({ queryKey: [...keys.config, 'teams'], queryFn: api.teams, enabled })
-
-/**
- * Creates or replaces a team, or deletes it (`data: null`); refreshes the config, the
- * repositories (their owner teams) and `/api/me` (titles, team grants).
- */
-export function usePutTeam() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: async ({ id, data }: { id: string; data: PutConfigInput['team'] | null }) => {
-      if (data === null) await api.deleteConfigEntry('teams', id)
-      else await api.putTeam(id, data)
-    },
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: keys.me })
-      await client.invalidateQueries({ queryKey: keys.config })
-      await client.invalidateQueries({ queryKey: keys.repos })
-      await client.invalidateQueries({ queryKey: keys.settings })
-    },
-  })
-}
 
 /** Entries of one config collection; needs global `settings:read`. */
 export const useConfigEntries = <C extends keyof ConfigCollections>(
@@ -964,7 +908,7 @@ export const useJobCount = (filter: JobQuery & { since?: string }, enabled = tru
     enabled,
   })
 
-/** Repositories and teams with jobs the viewer may read, with their owner teams, for the scope switch. */
+/** Repositories and fleets with jobs the viewer may read. */
 export const useJobTargets = () =>
   useQuery({ queryKey: [...keys.jobs, 'targets'], queryFn: api.jobTargets, staleTime: 60_000 })
 
@@ -1046,7 +990,7 @@ export function useRunNewRepoTrigger() {
   })
 }
 
-/** The last freshness sweep summed per team; refreshes every minute. */
+/** The last freshness sweep summed over the readable targets; refreshes every minute. */
 export const useFreshnessOverview = () =>
   useQuery({
     queryKey: [...keys.jobs, 'freshness'],
@@ -1258,7 +1202,7 @@ export function useSlackMutations() {
 }
 
 /**
- * Team chat threads the caller can see, optionally only titles containing `q`; polls every 10 s
+ * Chat threads the caller can see, optionally only titles containing `q`; polls every 10 s
  * for new activity and unread counts.
  */
 export const useChatThreads = (archived = false, q = '') =>
@@ -1484,11 +1428,20 @@ export function useSetAvatar() {
   })
 }
 
-/** The signed-in principal's own UI preferences, such as its home teams. */
+/** The signed-in principal's own UI preferences, such as its repository filter. */
 export const usePreferences = () =>
   useQuery({ queryKey: keys.preferences, queryFn: api.preferences, staleTime: 5 * 60_000 })
 
-/** Saves the signed-in principal's preferences; `homeTeams: null` goes back to its membership and grants. */
+/** The caller's ranked repositories of one period; off without a period. */
+export const useMyActivity = (period: ActivityPeriod | undefined) =>
+  useQuery({
+    queryKey: ['me', 'activity', period ?? 'none'],
+    queryFn: () => api.myActivity(period!),
+    enabled: period !== undefined,
+    staleTime: 5 * 60_000,
+  })
+
+/** Saves the signed-in principal's preferences; `repoFilter: null` goes back to the default. */
 export function useSetPreferences() {
   const client = useQueryClient()
   return useMutation({
@@ -1720,10 +1673,10 @@ const deployActive = (state: DeployState | undefined) =>
  * Release cards of every repository with releases on, from the server's snapshot; refetches every
  * minute, every 3 s while the server reads the forges.
  */
-export const useReleaseOverview = () =>
+export const useReleaseOverview = (activity?: ActivityPeriod) =>
   useQuery({
-    queryKey: keys.releaseOverview,
-    queryFn: () => api.releaseOverview(),
+    queryKey: [...keys.releaseOverview, activity ?? 'all'],
+    queryFn: () => api.releaseOverview(false, activity),
     placeholderData: keepPreviousData,
     refetchInterval: (query) => (query.state.data?.refreshing ? 3_000 : 60_000),
   })
@@ -1932,10 +1885,10 @@ export const useReleaseDeploy = (repo: RepoRef, tag: string | undefined, initial
  * Releases › QA tasks of the last `days`; asks again every 3 s while the server still reads
  * repositories, else every 2 minutes.
  */
-export const useQaTasks = (days: number) =>
+export const useQaTasks = (days: number, activity?: ActivityPeriod) =>
   useQuery({
-    queryKey: keys.qaTasks(days),
-    queryFn: () => api.qaTasks(days),
+    queryKey: [...keys.qaTasks(days), activity ?? 'all'],
+    queryFn: () => api.qaTasks(days, activity),
     placeholderData: keepPreviousData,
     refetchInterval: (query) => ((query.state.data?.repos.pending ?? 0) > 0 ? 3_000 : 120_000),
   })
@@ -1967,6 +1920,6 @@ export function useReleaseRefresh() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: () => api.releaseOverview(true),
-    onSuccess: (data) => client.setQueryData(keys.releaseOverview, data),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.releaseOverview }),
   })
 }

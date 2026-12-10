@@ -1,4 +1,4 @@
-import type { RepoTarget } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { SettingEntry } from '@holtkeeper/store'
 
 import { repoTests, repoTestsSchema } from './definitions.ts'
@@ -18,7 +18,7 @@ export interface ResolvedRepoTests {
  */
 export function resolveRepoTests(
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
 ): ResolvedRepoTests {
   const entry = resolveSetting(entries, repoTests.key, repo)
   if (!entry || entry.secret) return { expected: true }
@@ -29,6 +29,6 @@ export function resolveRepoTests(
 }
 
 /** Whether `repo` is meant to have tests; `false` only when a `repo.tests` entry turns them off. */
-export function testsExpected(entries: readonly SettingEntry[], repo: RepoTarget): boolean {
+export function testsExpected(entries: readonly SettingEntry[], repo: RepoRef): boolean {
   return resolveRepoTests(entries, repo).expected
 }

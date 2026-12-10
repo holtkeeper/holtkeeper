@@ -82,7 +82,7 @@ export function EntryDialog({
           {definition.global ? (
             <span className="text-sm text-muted">Applies to all repositories.</span>
           ) : (
-            <ScopeEditor value={scope} onChange={setScope} allowTeams={false} label="Applies to" />
+            <ScopeEditor value={scope} onChange={setScope} label="Applies to" />
           )}
           {definition.presets && definition.presets.length > 0 && !definition.secret ? (
             <PresetPicker
@@ -129,7 +129,7 @@ function SettingHelp({ definition }: { definition: SettingDefinitionView }) {
           <span>
             Add one entry for all repositories, then narrower entries for folders or repository
             paths. Usually the most specific entry covering a repository wins; settings that combine
-            entries say so above. A repository's or team's Settings tab shows the outcome.
+            entries say so above. A repository's Settings tab shows the outcome.
           </span>
         )}
       </div>

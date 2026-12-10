@@ -1,4 +1,5 @@
 import {
+  type ActivityPeriod,
   type HomeAttentionItem,
   type HomeAttentionKind,
   type HomeChange,
@@ -8,7 +9,7 @@ import {
   type RepoHealthCellKey,
   type RepoRef,
 } from '@holtkeeper/api'
-import { Link, type LinkProps, useNavigate } from '@tanstack/react-router'
+import { type LinkProps, useNavigate } from '@tanstack/react-router'
 import {
   ArrowUpRight,
   BookOpen,
@@ -33,7 +34,6 @@ import { type MouseEvent, type ReactNode, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
 import {
-  useTeamTitles,
   useHome,
   useInboxCount,
   useRepos,
@@ -42,7 +42,6 @@ import {
 } from '../../api/queries.ts'
 import { automaticLimit, budgetBar, budgetTone, formatUsd } from '../../lib/ai-usage.ts'
 import { formatRelative, plural } from '../../lib/format.ts'
-import { type ScopeView, scopeLabel } from '../../lib/home-scope.ts'
 import {
   type AttentionGrouping,
   type RankedRepo,
@@ -56,7 +55,7 @@ import {
   healthOrder,
   healthTones,
   repoHealth,
-  scopeHome,
+  filterHome,
   severityLabel,
   severityTone,
   spendSegments,
@@ -64,7 +63,7 @@ import {
 import { snoozeUntil } from '../../lib/inbox.ts'
 import { personOf } from '../../lib/people.ts'
 import { hubSearch } from '../../lib/repo-page.ts'
-import { type RepoHubTab, repoSplat } from '../../lib/repo.ts'
+import { type RepoHubTab, repoKey, repoSplat } from '../../lib/repo.ts'
 import {
   Avatar,
   Button,
@@ -75,7 +74,7 @@ import {
   HealthCell,
   Legend,
   LinkButton,
-  NoTeamsState,
+  NoActivityState,
   Page,
   Placeholder,
   SegmentedTabs,
@@ -90,7 +89,7 @@ import {
   buttonClass,
   notify,
 } from '../../ui/index.ts'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { useSession } from '../shell/session.ts'
 
 const attentionIcons: Record<HomeAttentionKind, LucideIcon> = {
@@ -366,7 +365,7 @@ function FleetHealth({ ranked }: { ranked: RankedRepo[] }) {
             className="h-[22px]"
           />
         ) : (
-          <p className="text-xs text-muted">No repositories in this scope.</p>
+          <p className="text-xs text-muted">No repositories here yet.</p>
         )}
         <Legend
           label="Fleet health legend"
@@ -393,20 +392,18 @@ function FleetHealth({ ranked }: { ranked: RankedRepo[] }) {
   )
 }
 
-const teamsLink = { to: '/account/$section', params: { section: 'teams' } } as const
-
 function WorstRepos({
   ranked,
   now,
-  view,
-  noTeams,
+  filtered,
+  onShowAll,
 }: {
   ranked: RankedRepo[]
   now: Date
-  view: ScopeView
-  noTeams: boolean
+  /** The activity period the list is narrowed to; absent under *All*. */
+  filtered?: ActivityPeriod | undefined
+  onShowAll: () => void
 }) {
-  const titleOf = useTeamTitles()
   const worst = ranked.slice(0, 10)
   const columns = healthCells.filter((column) =>
     worst.some((entry) => entry.summary.cells[column.key] !== undefined),
@@ -429,14 +426,13 @@ function WorstRepos({
         />
       }
     >
-      {noTeams && !worst.length ? (
-        <NoTeamsState />
+      {filtered && !worst.length ? (
+        <NoActivityState period={filtered} onShowAll={onShowAll} />
       ) : worst.length ? (
         <Table label="Worst repositories">
           <thead>
             <tr>
               <Th>Repository</Th>
-              <Th>Teams</Th>
               <Th>Health</Th>
               {columns.map((column) => (
                 <Th key={column.key}>{column.label}</Th>
@@ -457,9 +453,6 @@ function WorstRepos({
                   >
                     {summary.repo.path}
                   </LinkButton>
-                </Td>
-                <Td className="text-muted">
-                  {summary.teams.map((team) => titleOf(team)).join(', ') || '—'}
                 </Td>
                 <Td>
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -494,19 +487,7 @@ function WorstRepos({
           </tbody>
         </Table>
       ) : (
-        <EmptyState
-          icon={<ShieldCheck />}
-          title="No repositories in this scope"
-          description={
-            <>
-              Pick another scope or{' '}
-              <Link {...teamsLink} className="text-foreground underline">
-                set your teams
-              </Link>{' '}
-              on the account page.
-            </>
-          }
-        />
+        <EmptyState icon={<ShieldCheck />} title="No repositories yet" />
       )}
       <footer className="flex flex-wrap items-center gap-3 border-t border-line px-3.5 py-2.5 text-xs text-muted">
         {ranked.length > worst.length ? (
@@ -514,7 +495,6 @@ function WorstRepos({
             Showing the {worst.length} worst of {ranked.length}.
           </span>
         ) : null}
-        <span>Scope: {scopeLabel(view, titleOf)}</span>
         {ranked.length > worst.length ? (
           <LinkButton to="/repos" size="sm" className="ms-auto">
             Show all {ranked.length}
@@ -656,7 +636,7 @@ const groupings: readonly { id: AttentionGrouping; label: string }[] = [
 /** Home: fleet health, what needs the viewer, what changed this week and AI spend. */
 export function HomePage() {
   const home = useHome()
-  const scope = useScope()
+  const repoFilter = useRepoFilter()
   const { can } = useSession()
   const readsRepos = can('repos:read')
   const repos = useRepos(readsRepos)
@@ -672,10 +652,13 @@ export function HomePage() {
       </Page>
     )
 
-  const scoped =
-    home.data && scope.ready ? scopeHome(home.data, scope.view, scope.homeTeams) : undefined
-  const scopedRepos = repos.data && scope.ready ? scope.scope(repos.data.repos) : undefined
-  const ranked = scopedRepos ? repoHealth(scopedRepos.shown) : undefined
+  const active = repoFilter.period ? repoFilter.activity.map((entry) => entry.repo) : undefined
+  const scoped = home.data && repoFilter.ready ? filterHome(home.data, active) : undefined
+  const scopedRepos =
+    repos.data && repoFilter.ready
+      ? repoFilter.apply(repos.data.repos, (summary) => repoKey(summary.repo))
+      : undefined
+  const ranked = scopedRepos ? repoHealth(scopedRepos) : undefined
   const fleet = ranked ? fleetCounts(ranked.map((entry) => entry.summary)) : undefined
   const open = scoped?.attention.filter((item) => !item.snoozed).length
   const snoozed = scoped ? scoped.attention.length - (open ?? 0) : 0
@@ -709,10 +692,10 @@ export function HomePage() {
     <Page
       crumbs={crumbs}
       title="Home"
-      scope={{
-        value: scope.view,
-        onChange: scope.setView,
-        ...(scopedRepos && { counts: scopedRepos.counts }),
+      repoFilter={{
+        value: repoFilter.filter,
+        onChange: repoFilter.setFilter,
+        linked: repoFilter.linked,
       }}
       primary={{
         label: (
@@ -762,16 +745,14 @@ export function HomePage() {
               snoozed={showSnoozed}
               now={now}
             />
-          ) : scope.noTeams ? (
-            <NoTeamsState />
           ) : (
             <EmptyState
               icon={<CircleCheck />}
               title="All clear"
               description={
                 snoozed
-                  ? `Nothing else in this scope waits for you; ${plural(snoozed, 'item is', 'items are')} snoozed.`
-                  : 'Nothing in this scope waits for you.'
+                  ? `Nothing else waits for you; ${plural(snoozed, 'item is', 'items are')} snoozed.`
+                  : 'Nothing waits for you.'
               }
             />
           )}
@@ -807,8 +788,6 @@ export function HomePage() {
           >
             {!scoped || !home.data ? (
               <Placeholder className="m-3.5 h-32" />
-            ) : scope.noTeams && !scoped.changes.length ? (
-              <NoTeamsState />
             ) : scoped.changes.length ? (
               <ul className="py-1">
                 {scoped.changes.slice(0, 12).map((change) => (
@@ -823,7 +802,12 @@ export function HomePage() {
 
         {readsRepos ? (
           ranked ? (
-            <WorstRepos ranked={ranked} now={now} view={scope.view} noTeams={scope.noTeams} />
+            <WorstRepos
+              ranked={ranked}
+              now={now}
+              filtered={repoFilter.period}
+              onShowAll={() => repoFilter.setFilter('all')}
+            />
           ) : (
             <Placeholder className="h-48 lg:col-span-2" />
           )

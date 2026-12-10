@@ -22,7 +22,6 @@ export {
   sharedShape,
   splitPattern,
 } from '@holtkeeper/access/paths'
-export { TEAM_KEY_PATTERN, type TeamMember, type TeamRole } from '@holtkeeper/access/teams'
 export { type Role, roleOf } from '@holtkeeper/access/roles'
 export { AUTO_ACCEPT_ACTOR } from '@holtkeeper/store/actors'
 export type { AuthInfo, LoginMethod } from '@holtkeeper/auth'
@@ -114,7 +113,6 @@ export type {
   ScheduleDocumentData,
   ScheduleWindow,
   ScheduleWindows,
-  TeamDocumentData,
   TriggerDocumentData,
   TriggerTarget,
   Weekday,

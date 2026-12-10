@@ -117,9 +117,7 @@ forbidden, 404 unknown, 405 wrong method, 409 conflict.
 
 `UserView.role` is `super-admin`, `admin`, `member` (GitLab, no admin grant) or `agent`;
 `access` counts managed and read repositories with the last sync time; `gitlab` names the GitLab
-account. `lastSeenAt` is written at most once a minute per user. `teams` are the home teams the
-user picked (`prefs:<id>` in `kv`), else their configured team memberships and teams their grants
-name. `PeopleSummary` counts enabled users by role, disabled users, members left without access
+account. `lastSeenAt` is written at most once a minute per user. `PeopleSummary` counts enabled users by role, disabled users, members left without access
 (`noAccess`) and carries the last access sweep (`access:sync:status` in `kv`).
 
 ## Audit

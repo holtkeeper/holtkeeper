@@ -35,7 +35,7 @@ const forge = {
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => forge } },
-  teams: { shapes: { owns: ['work:shapes/*'] } },
+  fleet: { work: { include: ['shapes/*'], exclude: [] } },
   jobs: {
     webhookSecret: 'hook-secret',
     botUsernames: { work: 'holtkeeper' },
@@ -74,7 +74,7 @@ const setting = (id: string, key: string, scope: SettingEntry['scope'], value: u
   })
 
 const commentsOff = (scope: SettingEntry['scope'], id = 'off') =>
-  setting(id, 'mergeRequests.comments', scope, { enabled: false, reason: 'Team opted out' })
+  setting(id, 'mergeRequests.comments', scope, { enabled: false, reason: 'Opted out' })
 
 const hook = (path: string, event: string, body: Record<string, unknown>) =>
   app().request('/api/webhooks/gitlab', {
@@ -136,13 +136,13 @@ beforeEach(() => {
 
 describe('mergeRequests.comments', () => {
   test('off: the review is not queued, other analyzers are', async () => {
-    await commentsOff({ teams: ['shapes'] })
+    await commentsOff({ repos: ['work:shapes/*'] })
     expect((await opened('shapes/widget')).status).toBe(202)
     expect(await jobs()).toEqual(['lint'])
   })
 
   test('a repository entry turns reviews back on inside a group that has them off', async () => {
-    await commentsOff({ teams: ['shapes'] })
+    await commentsOff({ repos: ['work:shapes/*'] })
     await setting(
       'on',
       'mergeRequests.comments',
@@ -206,7 +206,7 @@ describe('mergeRequests.comments', () => {
     expect(await cancel({ analyzer: 'review', repo })).toBeUndefined()
     await commentsOff({ repos: ['shapes/widget'] })
     expect(await cancel({ analyzer: 'review', repo })).toBe(
-      'merge request reviews are off: Team opted out',
+      'merge request reviews are off: Opted out',
     )
     expect(await cancel({ analyzer: 'lint', repo })).toBeUndefined()
   })

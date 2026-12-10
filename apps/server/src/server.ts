@@ -65,13 +65,14 @@ import { securityAlertsDefinition } from '@holtkeeper/vuln-triage'
 import { mirrorStorage } from '@holtkeeper/workspace'
 
 import { accessSyncDuty } from './access-sync.ts'
+import { activityServiceFor } from './activity.ts'
 import { settingsAgentFor } from './agent.ts'
 import { builtinAnalyses } from './analyses.ts'
 import { createUsageIndex } from './api-surface/usages.ts'
 import { createApp } from './app.ts'
 import { verifyAuditChainIfDue } from './audit-verify.ts'
 import { startAuditRetention } from './audit.ts'
-import { type ServerDeps, repoTarget } from './context.ts'
+import { type ServerDeps } from './context.ts'
 import { startDatabaseSnapshots } from './database.ts'
 import { documentSinksFor, documentSourcesFor, trackerDefinitionsFor } from './documents.ts'
 import { validateEgressSecretOptions } from './egress-secrets.ts'
@@ -290,18 +291,18 @@ export async function startServer(
     repoOf: (value) => {
       const separator = value.indexOf(':')
       if (separator < 1 || separator === value.length - 1) return undefined
-      return repoTarget(config, {
+      return {
         forge: value.slice(0, separator),
         path: value.slice(separator + 1),
-      })
+      }
     },
     actor: 'agent:review',
     now: () => new Date(),
   })
-  const testsExpected = testsExpectedFor(store, () => config)
+  const testsExpected = testsExpectedFor(store)
   const review = createReviewAnalyzer({
     checks: reviewChecks(),
-    issueTrackerFor: issueTrackerFor({ config, store, credentials }),
+    issueTrackerFor: issueTrackerFor({ store, credentials }),
     apiChangesFor: reviewApiChanges({
       usages: createUsageIndex({ analyses: store.analyses }),
       runner: localRunner,
@@ -310,10 +311,7 @@ export async function startServer(
     goGuidelines: goGuidelinesSource(store.kv),
     ...(store.kv && { messages: kvMessageStore(store.kv) }),
     botUsername: (repo) => config.jobs.botUsernames?.[repo.forge],
-    knowledge: {
-      access: knowledge,
-      teamsOf: (repo) => repoTarget(config, repo).teams,
-    },
+    knowledge: { access: knowledge },
     async citedRulesFor(_repo, cited) {
       const panel = server.publicUrl?.replace(/\/+$/, '')
       const found = await Promise.all(
@@ -352,7 +350,7 @@ export async function startServer(
     },
     async guideFor(repo, { repoFiles, files }) {
       const resolved = await resolveRules({
-        repo: repoTarget(config, repo),
+        repo: repo,
         agent: 'review',
         repoFiles,
         ...(files && { files }),
@@ -366,13 +364,11 @@ export async function startServer(
     documentsFor: documentSourcesFor(documentDeps),
     sinksFor: documentSinks,
     definitionsFor: trackerDefinitionsFor(documentDeps),
-    teamRepos: () => undefined,
   })
   const ruleMiner = createRuleMinerAnalyzer({
     store,
     botUsername: (repo: RepoRef) => config.jobs.botUsernames?.[repo.forge],
-    policy: async (repo: RepoRef) =>
-      learningPolicyFor(await store.settings.list(), repoTarget(config, repo)),
+    policy: async (repo: RepoRef) => learningPolicyFor(await store.settings.list(), repo),
     now: () => new Date(),
   })
   const upgradeCheck = createUpgradeCheckAnalyzer({ inputsFor: upgradeCheckInputs(() => deps) })
@@ -555,6 +551,14 @@ export async function startServer(
       () => startFreshness(deps, log, () => announcer.sweep()) ?? (() => {}),
       () => startWebhookSync(deps, log),
       accessSyncDuty(deps, log),
+      periodicDuty('activity', () => activityServiceFor(deps).tick(), {
+        intervalMs: 5 * 60_000,
+        log,
+      }),
+      periodicDuty('activity prune', () => activityServiceFor(deps).prune(), {
+        intervalMs: 24 * 3_600_000,
+        log,
+      }),
       periodicDuty('webhook health', () => checkWebhookHealth(deps, {}, log), {
         intervalMs: 15 * 60_000,
         log,

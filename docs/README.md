@@ -5,6 +5,7 @@
 - [Plan](PLAN.md) — goals, architecture and milestones
 - [Development](development.md) — tooling, conventions, why there is no build step
 - [Deployment](deployment.md) — Docker, compose, Kubernetes (Helm), roles, scaling, backups
+- [My activity](activity.md) — per-person repository activity from the forge and the repository filter built on it
 - [Agent access](agent-access.md) — let an AI agent sign in to the web UI with its own account and a login link
 - [Library docs for agents](libraries.md) — set up and use version-exact docs, API and issues of third-party libraries over MCP ([design](library-docs.md))
 
@@ -36,7 +37,7 @@
 | `@holtkeeper/workspace`          | Repository checkouts with a mirror cache                                                                       | [packages/workspace/docs](../packages/workspace/docs/README.md)                   |
 | `@holtkeeper/jobs`               | Task engine: queue, scheduler, worker                                                                          | [packages/jobs/docs](../packages/jobs/docs/README.md)                             |
 | `@holtkeeper/updates`            | Polling forges for changes within a per-token budget                                                           | [packages/updates/docs](../packages/updates/docs/README.md)                       |
-| `@holtkeeper/managed-config`     | Panel-managed forges, teams, schedules and triggers; the effective config                                      | [packages/managed-config/docs](../packages/managed-config/docs/README.md)         |
+| `@holtkeeper/managed-config`     | Panel-managed forges, schedules and triggers; the effective config                                             | [packages/managed-config/docs](../packages/managed-config/docs/README.md)         |
 | `@holtkeeper/agent`              | LLM agent contract and Claude adapter                                                                          | [packages/agent/docs](../packages/agent/docs/README.md)                           |
 | `@holtkeeper/ai-usage`           | AI usage recording, costs and budgets                                                                          | [packages/ai-usage/docs](../packages/ai-usage/docs/README.md)                     |
 | `@holtkeeper/ai-waibee`          | Waibee Router as an AI provider plugin                                                                         | [packages/ai-waibee/docs](../packages/ai-waibee/docs/README.md)                   |

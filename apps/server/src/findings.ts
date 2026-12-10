@@ -15,7 +15,7 @@ import type { Store } from '@holtkeeper/store'
 import { type Severity, compareSeverity } from '@holtkeeper/vuln'
 
 import { latestHeadsWithMetrics } from './analyses.ts'
-import { repoKey, repoTarget } from './context.ts'
+import { repoKey } from './context.ts'
 import type { FleetCache } from './fleet-cache.ts'
 import { findingUrgencies } from './security-alert-state.ts'
 import { canSee } from './visibility.ts'
@@ -51,7 +51,6 @@ interface StoredRow {
 
 interface StoredRepo {
   repo: string
-  teams: string[]
   rows: StoredRow[]
 }
 
@@ -78,13 +77,12 @@ const groupStored = (
     const metrics = auditMetricsOf(head.metrics)
     if (!metrics) continue
     const repo = repoKey(head.repo)
-    const target = repoTarget(config, head.repo)
     for (const metric of metrics.advisories) {
       const key = auditFindingKey(metric)
       let group = groups.get(key)
       if (!group) groups.set(key, (group = { key, first: metric, repos: [] }))
       let entry = group.repos.find((candidate) => candidate.repo === repo)
-      if (!entry) group.repos.push((entry = { repo, teams: [...target.teams], rows: [] }))
+      if (!entry) group.repos.push((entry = { repo, rows: [] }))
       entry.rows.push({ metric, firstSeenAt: metrics.firstSeen?.[key] ?? head.createdAt })
     }
   }
@@ -103,7 +101,6 @@ const settle = (stored: StoredGroup, today: string): FindingGroup => {
     const status: FindingStatus = allowlisted ? 'allowlisted' : 'open'
     return {
       repo: entry.repo,
-      teams: entry.teams,
       versions: union(entry.rows.map(({ metric }) => [metric.version])),
       sources: union(entry.rows.map(({ metric }) => [metric.source])),
       status,
@@ -154,7 +151,7 @@ export async function readFindings(
     store.settings.list(repoAnalyzersKey),
   ])
   const heads = latest.filter((head) => {
-    const target = repoTarget(config, head.repo)
+    const target = head.repo
     return (
       (!wanted || wanted.has(repoKey(head.repo))) &&
       canSee(principal, 'audits:read', target) &&

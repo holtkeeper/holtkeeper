@@ -16,7 +16,7 @@ export function automationRoutes(deps: ServerDeps) {
     const everything = can(principal, 'analyses:read', { kind: 'global' })
     const overview = await freshnessSummary(
       deps,
-      (target) => everything || canSee(principal, 'analyses:read', jobTarget(deps.config, target)),
+      (target) => everything || canSee(principal, 'analyses:read', jobTarget(target)),
     )
     return c.json<FreshnessOverview>(overview)
   })

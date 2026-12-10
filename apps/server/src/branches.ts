@@ -1,4 +1,3 @@
-import type { RepoTarget } from '@holtkeeper/access'
 import type { BranchesOverview, BranchesRepoRow } from '@holtkeeper/api'
 import { type BranchesMetrics, branchesMetricsSchema } from '@holtkeeper/branches'
 import type { RepoRef } from '@holtkeeper/forge'
@@ -19,7 +18,7 @@ export interface BranchesSource {
   analyses: Pick<AnalysisStore, 'latest' | 'latestHeads' | 'heads' | 'get'>
   // oxlint-disable-next-line typescript/no-explicit-any -- kinds differ in their data type
   kinds: ReadonlyMap<string, AnalysisKind<any, any>>
-  targetOf: (repo: RepoRef) => RepoTarget
+  targetOf: (repo: RepoRef) => RepoRef
   cache?: FleetCache
 }
 
@@ -30,12 +29,10 @@ function rowOf(
   head: AnalysisHead,
   metrics: BranchesMetrics,
   previous: BranchesMetrics | undefined,
-  target: RepoTarget,
 ): BranchesRepoRow {
   const branches = metrics.branches ?? []
   return {
     repo: head.repo,
-    teams: target.teams,
     analysisId: head.id,
     createdAt: head.createdAt,
     defaultBranch: metrics.defaultBranch ?? '',
@@ -94,7 +91,7 @@ async function previousOf(source: BranchesSource, head: AnalysisHead) {
  */
 export async function branchesOverview(
   source: BranchesSource,
-  canRead: (target: RepoTarget) => boolean,
+  canRead: (target: RepoRef) => boolean,
 ): Promise<BranchesOverview> {
   const heads = (
     await latestHeadsWithMetrics(source.analyses, source.kinds, { kind: KIND })
@@ -105,7 +102,7 @@ export async function branchesOverview(
         const metrics = metricsOf(head)
         if (!metrics) return []
         const previous = metricsOf(await previousOf(source, head))
-        return [rowOf(head, metrics, previous, source.targetOf(head.repo))]
+        return [rowOf(head, metrics, previous)]
       }),
     )
     return {

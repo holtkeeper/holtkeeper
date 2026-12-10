@@ -22,15 +22,12 @@ import { supplyTools, supplyToolsAccess } from '../src/tools/repos.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-  teams: {
-    web: { owns: ['work:acme/web-*'] },
-    pay: { owns: ['work:acme/pay-*'] },
-  },
+  fleet: { work: { include: ['acme/web-*', 'acme/pay-*'], exclude: [] } },
 })
 
 const grants: Record<string, Grant[]> = {
   admin: [{ scope: { all: true }, actions: ['*'] }],
-  web: [{ scope: { teams: ['web'] }, actions: ['audits:read', 'analyses:read'] }],
+  web: [{ scope: { repos: ['work:acme/web-*'] }, actions: ['audits:read', 'analyses:read'] }],
 }
 const principalOf = (role: string): Principal => ({
   id: `header:${role}`,
@@ -291,8 +288,7 @@ describe('registration', () => {
   test('chat gets the requester’s supply, internal agents none', () => {
     const options = {
       ...base(),
-      repo: { forge: 'work', path: 'acme/web-shop', teams: ['web'] },
-      targetOf: (repo: { forge: string; path: string }) => ({ ...repo, teams: [] }),
+      repo: { forge: 'work', path: 'acme/web-shop' },
       policy: 'off' as const,
       supply: supplyFor,
       now,

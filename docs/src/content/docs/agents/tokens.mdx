@@ -23,7 +23,7 @@ A token carries its owner's grants, limited to these permissions:
 | `knowledge:read` | Rules and learnings.                               |
 | `releases:read`  | Release rules, status and changes.                 |
 
-So a developer of the storefront team gets an agent that sees the storefront's repositories, and other teams' repositories only as far as the **Reach** setting (`access.crossTeam`) lets everyone read their catalog. An admin's token reads everything, but still cannot write anything a read-only token cannot.
+So a developer of the storefront team gets an agent that sees the storefront's repositories, and other repositories only as far as the **Reach** setting (`access.catalogReach`) lets everyone read their catalog. An admin's token reads everything, but still cannot write anything a read-only token cannot.
 
 Whatever your grants, a token never gets `settings:write`, `credentials:*`, `users:*` or AI administration, and it cannot create or revoke tokens.
 

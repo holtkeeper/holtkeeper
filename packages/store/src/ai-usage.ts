@@ -19,7 +19,6 @@ export const aiUsageDimensions: readonly AiUsageDimension[] = [
   'week',
   'month',
   'repo',
-  'team',
   'model',
   'provider',
   'taskKind',
@@ -36,10 +35,7 @@ export function weekStart(at: string): string {
   return day.toISOString().slice(0, 10)
 }
 
-const dimensionValue = (
-  record: AiUsageRecord,
-  dimension: Exclude<AiUsageDimension, 'team'>,
-): string => {
+const dimensionValue = (record: AiUsageRecord, dimension: AiUsageDimension): string => {
   switch (dimension) {
     case 'day':
       return record.at.slice(0, 10)
@@ -64,14 +60,12 @@ const dimensionValue = (
 
 /** Whether a record passes every given field of `filter`. */
 export function matchesAiUsageFilter(record: AiUsageRecord, filter: AiUsageFilter = {}): boolean {
-  const { from, to, repo, team, teams, actor, origin, model, provider, taskKind, analyzer } = filter
+  const { from, to, repo, actor, origin, model, provider, taskKind, analyzer } = filter
   const { taskKinds, outcome, jobId, scopes } = filter
   return (
     (from === undefined || record.at >= from) &&
     (to === undefined || record.at < to) &&
     (!repo || (record.repo.forge === repo.forge && record.repo.path === repo.path)) &&
-    (team === undefined || record.teams.includes(team)) &&
-    (teams === undefined || teams.some((name) => record.teams.includes(name))) &&
     (actor === undefined || record.actor === actor) &&
     (origin === undefined || record.interactive === (origin === 'interactive')) &&
     (model === undefined || record.model === model) &&
@@ -81,8 +75,7 @@ export function matchesAiUsageFilter(record: AiUsageRecord, filter: AiUsageFilte
     (analyzer === undefined || record.analyzer === analyzer) &&
     (outcome === undefined || record.outcome === outcome) &&
     (jobId === undefined || record.jobId === jobId) &&
-    (scopes === undefined ||
-      scopes.some((scope) => scopeCoversRepo(scope, { ...record.repo, teams: record.teams })))
+    (scopes === undefined || scopes.some((scope) => scopeCoversRepo(scope, record.repo)))
   )
 }
 
@@ -114,17 +107,9 @@ export function aggregateAiUsage(
 ): AiUsageBucket[] {
   const buckets = new Map<string, { bucket: AiUsageBucket; durations: number; timed: number }>()
   for (const record of records) {
-    let keys: AiUsageBucket['key'][] = [{}]
-    for (const dimension of groupBy) {
-      const values =
-        dimension === 'team'
-          ? record.teams.length
-            ? record.teams
-            : ['']
-          : [dimensionValue(record, dimension)]
-      keys = keys.flatMap((key) => values.map((value) => ({ ...key, [dimension]: value })))
-    }
-    for (const key of keys) {
+    const key: AiUsageBucket['key'] = {}
+    for (const dimension of groupBy) key[dimension] = dimensionValue(record, dimension)
+    {
       const id = JSON.stringify(groupBy.map((dimension) => key[dimension]))
       let entry = buckets.get(id)
       if (!entry) {

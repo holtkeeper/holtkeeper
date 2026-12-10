@@ -193,7 +193,7 @@ export async function summarizeTask(
         'Be concise and concrete; base everything on the changes given and say so in questions when something is unclear instead of guessing.',
         'Changes pushed without a merge request were not reviewed: weigh them as riskier.',
         `Write every text in ${input.language ?? 'English'}. Keep product names and established technical terms (API, e2e, regression, ...) as they are.`,
-        'Follow the team rules in the context for testing conventions; they win over these defaults.',
+        'Follow the repository rules in the context for testing conventions; they win over these defaults.',
       ].join('\n'),
       prompt: [
         `Task ${input.key}: ${input.title}`,

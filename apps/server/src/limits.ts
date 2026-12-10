@@ -13,7 +13,6 @@ import {
 import type { Job, SettingEntry, Store } from '@holtkeeper/store'
 
 import { findProviderCredential, providerReference } from './agent.ts'
-import { repoTarget } from './context.ts'
 
 /** Limiter key of a forge that has no stored credential. */
 export const forgeLimitKey = (forgeId: string) => `forge:${forgeId}`
@@ -63,7 +62,7 @@ export function jobLimitKeys(options: JobKeysOptions) {
     const keys = [options.forgeCredential(job.repo.forge) ?? forgeLimitKey(job.repo.forge)]
     if (!options.needsAgent(job.analyzer)) return keys
     const repo: RepoRef = job.repo
-    const target = repoTarget(options.config, repo)
+    const target = repo
     const reference = providerReference(await options.store.settings.list('llm.provider'))
     if (!reference) return keys
     const credential = findProviderCredential(

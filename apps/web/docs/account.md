@@ -6,7 +6,7 @@ Route `/account/$section`, page `features/account/AccountPage.tsx`, sections in 
 
 ## Sections
 
-Profile, My teams, My access, Connect agents and Preferences, for every provider. The header shows the role (`callerRoleOf` in `lib/roles.ts` with the `users` provider: Super admin, Admin, Member or Agent; otherwise `roleLabel` of the grants) and the GitLab account (`signIn` from `/api/me`) or the provider's name.
+Profile, My access, Connect agents and Preferences, for every provider. The header shows the role (`callerRoleOf` in `lib/roles.ts` with the `users` provider: Super admin, Admin, Member or Agent; otherwise `roleLabel` of the grants) and the GitLab account (`signIn` from `/api/me`) or the provider's name.
 
 ## Profile
 

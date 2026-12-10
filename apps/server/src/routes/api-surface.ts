@@ -44,13 +44,10 @@ import {
   type ServerDeps,
   authorize,
   forgeFor,
-  teamLabeler,
   principalOf,
   publicUrlOf,
   parseRepo,
   readBody,
-  repoTarget,
-  withTeams,
 } from '../context.ts'
 import { createFleetCache } from '../fleet-cache.ts'
 import {
@@ -80,7 +77,6 @@ import {
 } from '../tools/rules.ts'
 import { canSee, catalogReach } from '../visibility.ts'
 import { dependencyRoutes } from './dependencies.ts'
-import { homeTeamsOf } from './preferences.ts'
 import { releaseCompareRoutes } from './release-compare.ts'
 import { usageRoutes } from './usages.ts'
 
@@ -157,6 +153,9 @@ const resolveQuery = (c: AppContext) => {
   return { ...(version ? { version } : {}), ...(repo ? { repo } : {}) }
 }
 
+const analysesOf = (principal: Principal) => (repo: RepoRef) =>
+  canSee(principal, 'analyses:read', repo)
+
 /**
  * The API catalog built from `api-surface` records and the usage index built from `usages`
  * records: routes under `/api/api-surface` for the web UI, the MCP endpoint for agents, personal
@@ -178,14 +177,8 @@ export function createApiSurface(deps: ServerDeps) {
         now: deps.now,
       })
     : undefined
-  const targetOf = (repo: RepoRef) => repoTarget(config, repo)
-  const reach = catalogReach(store.settings, targetOf)
-  const teamsOf = (repo: RepoRef) => targetOf(repo).teams
-  const teamLabel = teamLabeler(config)
-  const ownerOf = (repo: RepoRef) => teamsOf(repo).map(teamLabel)
+  const reach = catalogReach(store.settings)
   const readable = async (principal: Principal) => (await reach(principal)).catalog
-  const analysesOf = (principal: Principal) => (repo: RepoRef) =>
-    canSee(principal, 'analyses:read', targetOf(repo))
   const tokensOf = () => {
     if (!tokens) throw new HTTPException(503, { message: 'the store keeps no key-value state' })
     return tokens
@@ -207,7 +200,7 @@ export function createApiSurface(deps: ServerDeps) {
       if (separator < 1 || separator === value.length - 1) return undefined
       const repo = { forge: value.slice(0, separator), path: value.slice(separator + 1) }
       if (!config.forges[repo.forge] || !analysesOf(principal)(repo)) return undefined
-      return conventions(repoTarget(config, repo), commits)
+      return conventions(repo, commits)
     },
   })
 
@@ -249,14 +242,13 @@ export function createApiSurface(deps: ServerDeps) {
     store,
     config,
     canReadScope: (scope) => can(principal, 'knowledge:read', { kind: 'scope', scope }),
-    teamLabel,
     repoOf: (value) => {
       const separator = value.indexOf(':')
       if (separator < 1 || separator === value.length - 1) return undefined
-      const target = repoTarget(config, {
+      const target = {
         forge: value.slice(0, separator),
         path: value.slice(separator + 1),
-      })
+      }
       return canSee(principal, 'knowledge:read', target) ? target : undefined
     },
     actor: principal.id,
@@ -296,16 +288,15 @@ export function createApiSurface(deps: ServerDeps) {
       canRead: scope.catalog,
       canReadSnippets: scope.snippets,
       canReadAnalyses: analysesOf(principal),
-      canReadAudits: (repo) => canSee(principal, 'audits:read', repoTarget(config, repo)),
-      auditOff: () => analyzerOffFilter(store, (repo) => repoTarget(config, repo), 'audit'),
-      ownerOf,
+      canReadAudits: (repo) => canSee(principal, 'audits:read', repo),
+      auditOff: () => analyzerOffFilter(store, (repo) => repo, 'audit'),
       ...(store.kv ? { latest: latestVersions(store.kv) } : {}),
       ...(library ? { library } : {}),
     }
   }
 
   const routes = new Hono<Env>()
-  routes.route('/', usageRoutes({ catalog, usages, reach, teamsOf }))
+  routes.route('/', usageRoutes({ catalog, usages, reach }))
   routes.route('/', releaseCompareRoutes(deps, { usages, reach, packageContext }))
   routes.route(
     '/',
@@ -502,26 +493,9 @@ export function createApiSurface(deps: ServerDeps) {
     return c.body(null, 204)
   })
 
-  const describePerson = async (
-    person: McpPersonCalls,
-    self: Principal,
-  ): Promise<McpPersonUsage> => {
-    const user = person.id === self.id ? undefined : await store.users?.getUser(person.id)
-    const principal: Principal | undefined =
-      person.id === self.id
-        ? self
-        : user && {
-            id: user.id,
-            name: user.id,
-            provider: self.provider,
-            grants: user.grants,
-            ...(user.email ? { email: user.email } : {}),
-          }
-    const [teams, activeTokens] = await Promise.all([
-      principal ? homeTeamsOf(deps, principal) : [],
-      tokens ? tokens.active(person.id) : 0,
-    ])
-    return { ...person, teams, activeTokens }
+  const describePerson = async (person: McpPersonCalls): Promise<McpPersonUsage> => {
+    const activeTokens = tokens ? await tokens.active(person.id) : 0
+    return { ...person, activeTokens }
   }
 
   routes.get('/api-surface/mcp/usage', async (c) => {
@@ -534,8 +508,8 @@ export function createApiSurface(deps: ServerDeps) {
       endpoint: endpointOf(c),
     })
     const [people, me] = await Promise.all([
-      Promise.all(overview.people.map((person) => describePerson(person, principal))),
-      describePerson(overview.me, principal),
+      Promise.all(overview.people.map(describePerson)),
+      describePerson(overview.me),
     ])
     return c.json<McpUsageOverview>({ ...overview, people, me })
   })
@@ -546,12 +520,7 @@ export function createApiSurface(deps: ServerDeps) {
     aiUsage: store.aiUsage,
     ...(store.kv && { kv: store.kv }),
     ...(deps.askAgentFor && { agentFor: deps.askAgentFor }),
-    homeTeams: (principal) => homeTeamsOf(deps, principal),
     canReadRepo: (principal, repo) => canReadRepo(config, principal, repo),
-    canReadTeam: (principal, team) =>
-      (['repos:read', 'knowledge:read'] as const).every((action) =>
-        can(principal, action, { kind: 'scope', scope: { teams: [team] } }),
-      ),
     canReadRules: (principal, target) =>
       can(principal, 'knowledge:read', { kind: 'repo', repo: target }),
     now: deps.now,
@@ -575,7 +544,7 @@ export function createApiSurface(deps: ServerDeps) {
       const repo = parseRepo(value)
       if (!repo) return value
       if (!config.forges[repo.forge]) return undefined
-      return canSee(principal, 'repos:read', repoTarget(config, repo)) ? knownRepo(value) : value
+      return canSee(principal, 'repos:read', repo) ? knownRepo(value) : value
     }
 
   const fromToken = new WeakMap<Principal, string>()
@@ -647,17 +616,14 @@ export function createApiSurface(deps: ServerDeps) {
       principal,
       canRead: scope.catalog,
       canReadSnippets: scope.snippets,
-      ownerOf,
       stack: storedStackTools(store.analyses, {
         canRead: scope.catalog,
         canDetail: analysesOf(principal),
-        teamsOf,
-        teamLabel,
       }),
       ...(store.kv ? { latest: latestVersions(store.kv) } : {}),
       canReadAnalyses: analysesOf(principal),
-      canReadAudits: (repo) => canSee(principal, 'audits:read', repoTarget(config, repo)),
-      auditOff: () => analyzerOffFilter(store, (repo) => repoTarget(config, repo), 'audit'),
+      canReadAudits: (repo) => canSee(principal, 'audits:read', repo),
+      auditOff: () => analyzerOffFilter(store, (repo) => repo, 'audit'),
       ...(client ? { client } : {}),
       ...(token ? { token } : {}),
       now: deps.now,
@@ -678,9 +644,7 @@ export function createApiSurface(deps: ServerDeps) {
           path.startsWith('/api/dependencies/')))
     const found = allowed ? await tokens.authenticate(request) : undefined
     if (!found) return undefined
-    // Team grants are added here rather than by the app middleware so the principal remembered
-    // for the token is the very object handlers see.
-    const principal = withTeams(deps.config, found.principal)
+    const principal = found.principal
     fromToken.set(principal, found.token)
     reportingOf.set(principal, found.secretReports)
     toolsetsOf.set(principal, found.toolsets)

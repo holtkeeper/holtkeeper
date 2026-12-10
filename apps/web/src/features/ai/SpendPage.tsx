@@ -15,11 +15,9 @@ import {
   totalTokens,
 } from '../../lib/ai-usage.ts'
 import { formatDateTime } from '../../lib/format.ts'
-import { viewTeams } from '../../lib/home-scope.ts'
 import {
   EmptyState,
   ErrorState,
-  NoTeamsState,
   FilterButton,
   Page,
   Placeholder,
@@ -29,7 +27,7 @@ import {
 } from '../../ui/index.ts'
 import { McpPeople } from '../mcp/McpPeople.tsx'
 import { copyLinkItem } from '../shell/copy-link.ts'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { useSession } from '../shell/session.ts'
 import { Breakdowns } from './Breakdowns.tsx'
 import { BudgetCard } from './BudgetCard.tsx'
@@ -157,34 +155,34 @@ const featureOptions = filterableFeatures.map((feature) => ({
 /**
  * Ops › AI spend: the period's figures, the weekly budget with its inline editor and caps, four
  * weeks of daily cost split into people and automatic work with forecast bars for the rest of the
- * week, spend by feature, repository and model, every model run and MCP usage by person. The scope
- * switch, Feature, Model and Started by narrow everything but the budget card, which always shows
+ * week, spend by feature, repository and model, every model run and MCP usage by person. The
+ * repository filter, Feature, Model and Started by narrow everything but the budget card, which always shows
  * the real budget (and MCP usage, which is no model spend).
  */
 export function SpendPage() {
   const { canGlobal } = useSession()
-  const { view, setView, homeTeams, ready, noTeams } = useScope()
+  const repoFilter = useRepoFilter()
   const [period, setPeriod] = useState<AiUsagePeriodKind>('week')
   const [origin, setOrigin] = useState<string[]>([])
   const [feature, setFeature] = useState<string[]>([])
   const [model, setModel] = useState<string[]>([])
-  const teams = viewTeams(view, homeTeams)?.join(',') || undefined
+  const activity = repoFilter.period
   const started = starters.find((each) => each.id === origin[0])?.id
   const narrowTo = filterableFeatures.find((each) => each === feature[0])
   const filter: SpendRunsFilter = {
     ...(started && { origin: started }),
     ...(narrowTo && { feature: narrowTo }),
     ...(model[0] && { model: model[0] }),
-    ...(teams && { teams }),
+    ...(activity && { activity }),
   }
-  const scoped = ready && !noTeams && (view === 'all' || teams !== undefined)
+  const scoped = repoFilter.ready
   const overview = useAiOverview(scoped, { period, ...filter })
   const data = overview.data
   const models = useAiUsage(
     {
       groupBy: 'model',
       ...(data && { from: data.current.from }),
-      ...(teams && { teams }),
+      ...(activity && { activity }),
     },
     scoped,
   )
@@ -196,7 +194,11 @@ export function SpendPage() {
   return (
     <Page
       crumbs={[{ label: 'AI spend' }]}
-      scope={{ value: view, onChange: setView }}
+      repoFilter={{
+        value: repoFilter.filter,
+        onChange: repoFilter.setFilter,
+        linked: repoFilter.linked,
+      }}
       {...(canGlobal('settings:read') && {
         configure: { link: { to: '/settings/$section', params: { section: 'ai' } } },
       })}
@@ -243,9 +245,7 @@ export function SpendPage() {
         </>
       }
     >
-      {noTeams ? (
-        <NoTeamsState />
-      ) : overview.isError ? (
+      {overview.isError ? (
         <ErrorState error={overview.error} />
       ) : data ? (
         <Body overview={data} filter={filter} />

@@ -2,7 +2,6 @@ import type { RepoRef } from '@holtkeeper/api'
 import { ArrowRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import { useTeamTitles, useRepos } from '../../../api/queries.ts'
 import {
   type SupplySection,
   cardLabels,
@@ -16,44 +15,20 @@ import { RepoLibraries } from '../../libraries/LibrariesPage.tsx'
 import { RepoLicenses } from '../../licenses/LicensesPage.tsx'
 import { RepoPublicApi } from '../../public-api/PublicApiPage.tsx'
 import { RepoSecurity } from '../../security/SecurityPage.tsx'
-import { useScope } from '../../shell/scope.ts'
 import { useSession } from '../../shell/session.ts'
 import { RepoStack } from '../../stack/StackPage.tsx'
 
-function StackLink({ repo }: { repo: RepoRef }) {
-  const key = repoKey(repo)
-  const repos = useRepos()
-  const { homeTeams } = useScope()
-  const teams = repos.data?.repos.find((summary) => repoKey(summary.repo) === key)?.teams ?? []
-  const team = teams.find((entry) => homeTeams.includes(entry)) ?? teams[0]
-  const titleOf = useTeamTitles()
-  const label = (
-    <>
-      {team
-        ? `Open ${titleOf(team)} › ${cardLabels.stack}`
-        : `Open in Supply › ${cardLabels.stack}`}
-      <ArrowRight className="size-3.5" />
-    </>
-  )
-  return team ? (
-    <LinkButton
-      to="/repos/teams/$teamId"
-      params={{ teamId: team }}
-      search={{ tab: 'stack' }}
-      variant="ghost"
-      size="sm"
-    >
-      {label}
-    </LinkButton>
-  ) : (
+function StackLink() {
+  return (
     <LinkButton to="/supply/stack" variant="ghost" size="sm">
-      {label}
+      Open in Supply › {cardLabels.stack}
+      <ArrowRight className="size-3.5" />
     </LinkButton>
   )
 }
 
 function Workspace({ section, repo }: { section: SupplySection; repo: RepoRef }) {
-  if (section === 'stack') return <StackLink repo={repo} />
+  if (section === 'stack') return <StackLink />
   const key = repoKey(repo)
   const link =
     section === 'security'

@@ -5,7 +5,6 @@ import { useState } from 'react'
 
 import { useQaTasks } from '../../api/queries.ts'
 import { formatDateTime, formatRelative } from '../../lib/format.ts'
-import { foldScope } from '../../lib/home-scope.ts'
 import { type QaPeriod, countsText, filterTasks, parseQaPeriod, qaPeriods } from '../../lib/qa.ts'
 import { repoKey } from '../../lib/repo.ts'
 import {
@@ -23,7 +22,6 @@ import {
   Th,
   Tr,
 } from '../../ui/index.ts'
-import { useScope } from '../shell/scope.ts'
 
 const periodKey = 'holtkeeper.qa.days'
 
@@ -82,7 +80,6 @@ export function QaTasksPage() {
   const [query, setQuery] = useState('')
   const list = useQaTasks(days)
   const navigate = useNavigate()
-  const { view, setView, homeTeams } = useScope()
   const setDays = (next: QaPeriod) => {
     setDaysState(next)
     try {
@@ -92,15 +89,13 @@ export function QaTasksPage() {
     }
   }
   const data = list.data
-  const scoped = foldScope(data?.tasks ?? [], view, homeTeams, (row) => row.teams)
-  const rows = filterTasks(scoped.shown, query)
+  const rows = filterTasks(data?.tasks ?? [], query)
   const open = (row: QaTaskRow) =>
     void navigate({ to: '/releases/qa/$key', params: { key: row.key } })
 
   return (
     <Page
       crumbs={[{ label: 'QA' }]}
-      scope={{ value: view, onChange: setView, counts: scoped.counts }}
       search={{
         value: query,
         onChange: setQuery,
@@ -143,19 +138,8 @@ export function QaTasksPage() {
             {rows.length === 0 ? (
               <EmptyState
                 icon={<FlaskConical />}
-                title={query || scoped.others.length ? 'No task matches' : 'No tasks'}
-                description={
-                  scoped.others.length ? (
-                    <>
-                      {scoped.others.length} tasks of other teams are hidden.{' '}
-                      <Button size="sm" variant="ghost" onPress={() => setView('all')}>
-                        Show all
-                      </Button>
-                    </>
-                  ) : (
-                    `No change of the last ${days} days names a task.`
-                  )
-                }
+                title={query ? 'No task matches' : 'No tasks'}
+                description={`No change of the last ${days} days names a task.`}
               />
             ) : (
               <Table label="QA tasks">

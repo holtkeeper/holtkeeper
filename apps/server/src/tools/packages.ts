@@ -78,8 +78,6 @@ export interface PackageToolsContext {
   canReadAudits: RepoFilter
   /** Repositories whose audit `repo.analyzers` turns off; `evaluate_dependency` leaves them out. */
   auditOff?: () => Promise<RepoFilter>
-  /** The owner teams of a repository, named on results; without it no team is named. */
-  ownerOf?: (repo: RepoRef) => string[]
   /** Latest registry versions, for how far behind a repository is. */
   latest?: Pick<LatestVersions, 'all'>
   /** Stack records; with it the `stack` toolset is offered. */
@@ -161,11 +159,6 @@ const libraryQuery = (input: { package: string; ecosystem?: LibraryEcosystem | u
   package: input.package,
   ...(input.ecosystem ? { ecosystem: input.ecosystem } : {}),
 })
-
-const repoOfKey = (key: string): RepoRef => {
-  const separator = key.indexOf(':')
-  return { forge: key.slice(0, separator), path: key.slice(separator + 1) }
-}
 
 const removalNote = (name: string, repo: RepoRef, removed: PublicApiPackageRemoval) =>
   [
@@ -272,10 +265,6 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
   const { catalog, usages, canRead, library } = context
   const docs = library?.docs
   const canReadSnippets = context.canReadSnippets ?? canRead
-  const teamOf = (origin: string) => {
-    const owner = context.ownerOf?.(repoOfKey(origin))
-    return owner?.length ? owner.join(', ') : undefined
-  }
   const repoOr = (repo: string | undefined) => repo ?? context.defaultRepo
   const caller = (repo: string | undefined) => {
     const readable = readableRepo(canRead, repoOr(repo))
@@ -1261,7 +1250,7 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
         name: 'package_usage',
         narrow: 'pass `export`, `repo` or a lower `limit`',
         description:
-          'Who uses a package across the organization’s repositories. Without narrowing: teams and repositories with the versions in use and how far behind the latest release each is, then every export used with how often and how (call, jsx, type, member, …), the JSX props passed and members read. With `export`, `member` (e.g. `reset` or `().reset` for the result of a call), `prop`, `kind`, `repo` or `code: true`: the code of those uses, file, line and snippet per use, grouped by repository. For Go, pass a module path (every package of it) or a package import path. Start here before changing or upgrading a package.',
+          'Who uses a package across the organization’s repositories. Without narrowing: repositories with the versions in use and how far behind the latest release each is, then every export used with how often and how (call, jsx, type, member, …), the JSX props passed and members read. With `export`, `member` (e.g. `reset` or `().reset` for the result of a call), `prop`, `kind`, `repo` or `code: true`: the code of those uses, file, line and snippet per use, grouped by repository. For Go, pass a module path (every package of it) or a package import path. Start here before changing or upgrading a package.',
         input: z.object({
           package: packageArg,
           export: z.string().optional().describe('Exported name, `default` or `*` for the module'),
@@ -1293,7 +1282,7 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
           if (code === false && repo && !(exported || member || prop || kind)) {
             const entries = (await usages.entries(canRead)).filter((entry) => entry.origin === repo)
             if (!entries.length) throw new ToolError(`No usage record of ${repo} you can read.`)
-            return renderPackageUsage(packageUsage(entries, name), { originLabel: String, teamOf })
+            return renderPackageUsage(packageUsage(entries, name), { originLabel: String })
           }
           if (code !== false && (exported || member || prop || kind || repo || code)) {
             const entries = await usages.entries(canReadSnippets)
@@ -1310,7 +1299,6 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
                 limit: limit ?? 30,
               }),
               String,
-              teamOf,
             )
           }
           const [users, usage] = await Promise.all([
@@ -1320,7 +1308,6 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
                 catalog,
                 usages,
                 canRead,
-                ownerOf: context.ownerOf ?? (() => []),
                 ...(context.latest ? { latest: context.latest } : {}),
               },
               name,
@@ -1328,7 +1315,7 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
             ),
             usages.entries(canRead).then((entries) => packageUsage(entries, name)),
           ])
-          if (!users) return renderPackageUsage(usage, { originLabel: String, teamOf })
+          if (!users) return renderPackageUsage(usage, { originLabel: String })
           const read = new Set(usage.repos.map((item) => item.origin))
           const unread = users.repos.filter((origin) => !read.has(origin))
           const counted = new Set(users.repos)
@@ -1339,7 +1326,6 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
               ? [
                   renderPackageUsage(usage, {
                     originLabel: String,
-                    teamOf,
                     repositories: false,
                   }),
                 ]
@@ -1350,7 +1336,7 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
                     'Also imported, without a resolved registry version (an own workspace, a replaced module or no lockfile entry):',
                     ...extra.map(
                       (item) =>
-                        `- \`${item.origin}\`${teamOf(item.origin) ? ` (team ${teamOf(item.origin)})` : ''} — ${item.versions.join(', ') || item.ranges.join(', ') || 'version unknown'}, ${item.count} uses in ${item.files} files`,
+                        `- \`${item.origin}\` — ${item.versions.join(', ') || item.ranges.join(', ') || 'version unknown'}, ${item.count} uses in ${item.files} files`,
                     ),
                   ].join('\n'),
                 ]
@@ -1370,7 +1356,7 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
       defineTool({
         name: 'evaluate_dependency',
         description:
-          'Everything the organization knows about a dependency before you add or upgrade it: which repositories use it at which versions (and whether it is an internal package), deprecations, advisories from the newest audits with fixed versions, licenses with each repository’s verdict (and the verdict under `repo`’s policy), what the published npm package weighs (gzip of its own JS and CSS, unpacked size), and team rules and learned rules that mention it. Reads stored analyses and the library index only.',
+          'Everything the organization knows about a dependency before you add or upgrade it: which repositories use it at which versions (and whether it is an internal package), deprecations, advisories from the newest audits with fixed versions, licenses with each repository’s verdict (and the verdict under `repo`’s policy), what the published npm package weighs (gzip of its own JS and CSS, unpacked size), and repository rules and learned rules that mention it. Reads stored analyses and the library index only.',
         input: z.object({
           package: z
             .string()
@@ -1400,7 +1386,6 @@ export function packagesToolset(context: PackageToolsContext): RegistryToolset {
               canReadAudits: context.canReadAudits,
               ...(context.auditOff ? { auditOff: context.auditOff } : {}),
               knowledge: context.knowledge,
-              ...(context.ownerOf ? { ownerOf: context.ownerOf } : {}),
               ...(context.latest ? { latest: context.latest } : {}),
               ...(library ? { libraries: library.store } : {}),
             },

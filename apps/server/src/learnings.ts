@@ -26,7 +26,7 @@ import {
 import type { Learning, LearningSource, Store } from '@holtkeeper/store'
 import { z } from 'zod'
 
-import { type ServerDeps, repoKey, repoTarget } from './context.ts'
+import { type ServerDeps, repoKey } from './context.ts'
 import { policyOfLearning } from './rules.ts'
 
 /** Most characters of a learned rule. */
@@ -159,7 +159,6 @@ const replyKey = (source: LearningSource) =>
 const extractionOutput = z.object({
   /** Empty when the reply teaches no lasting rule. */
   text: z.string(),
-  scope: z.enum(['repo', 'team']),
   files: z.array(z.string()).optional(),
 })
 
@@ -167,7 +166,6 @@ const LEARNING_SYSTEM = [
   'You read a developer reply to an automated code review comment and decide whether it states a lasting rule for future reviews.',
   'Answer with text "" unless the reply states a convention, a deliberate design decision or something reviews should not flag, beyond this one change. Thanks, agreeing to fix, questions and one-off explanations give "".',
   `The rule is one imperative English sentence of at most ${LEARNING_TEXT_MAX} characters about the code. Never name or mention a person, a username or an @handle.`,
-  'scope: repo when it is about this repository (most rules); team when it is a practice of the team that owns it across its repositories. Prefer repo when unsure.',
   'files: path globs the rule is about, only when it clearly concerns some files (e.g. "src/legacy/**"); leave it out otherwise.',
   'When the reply only restates one of the known rules, return that rule exactly as written.',
 ].join('\n')
@@ -214,7 +212,7 @@ async function knownRules(store: Pick<Store, 'learnings'>, repo: string) {
  * agent of `deps.automaticAgentFor`, so the budget reserve is kept. Replies that do not read like
  * feedback (`looksLikeFeedback`) make no LLM call; a reply that passes is claimed by its note, so
  * the same note never makes two calls, and a failed call releases the claim and rethrows. The rule
- * becomes a learning of origin `reply` scoped to the repository (or its owner teams) through
+ * becomes a learning of origin `reply` scoped to the repository through
  * `addLearning`, so a rule the fleet already has is reinforced instead.
  */
 export async function captureReplyLearning(
@@ -279,8 +277,7 @@ export async function captureReplyLearning(
   const names = [...new Set(discussion.notes.map((item) => item.author).filter(Boolean))]
   const text = output.success ? cleanLearningText(output.data.text, [event.author, ...names]) : ''
   if (!output.success || !text) return { status: 'none', costUsd }
-  const teams = repoTarget(deps.config, event.repo).teams
-  const scope: Scope = output.data.scope === 'team' && teams.length ? { teams } : { repos: [repo] }
+  const scope: Scope = { repos: [repo] }
   const files = output.data.files?.map((glob) => glob.trim()).filter(Boolean)
   const outcome = await addLearning(deps, {
     text,

@@ -1,22 +1,9 @@
-import {
-  type RepoAccessBatch,
-  type RepoAccessResult,
-  parentFolder,
-  patternMatches,
-} from '@holtkeeper/api'
+import { type RepoAccessBatch, type RepoAccessResult, patternMatches } from '@holtkeeper/api'
 import { X } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import {
-  useCheckRepoAccess,
-  useForgeMutations,
-  useForges,
-  usePutTeam,
-  useRepos,
-  useTeamTitles,
-  useTeams,
-} from '../../api/queries.ts'
+import { useCheckRepoAccess, useForgeMutations, useForges, useRepos } from '../../api/queries.ts'
 import { plural } from '../../lib/format.ts'
 import { type PathCheck, parsePastedPaths, pathCheck, withPaths } from '../../lib/repo.ts'
 import {
@@ -36,21 +23,17 @@ import { RepoExplorer } from './RepoExplorer.tsx'
 /** Paths one access check takes. */
 const MAX_PATHS = 50
 
-const steps = ['Forge', 'Paths', 'Where'] as const
+const steps = ['Forge', 'Paths', 'Add'] as const
 
 /**
  * Adds repositories in three steps: a forge, then paths (picked from the token's projects or
- * pasted, URLs trimmed) checked against the forge token in one batch, then where they go: a
- * team's owns (the team answers for them, settings and access follow its folders and team) or
- * the forge's fleet include list (no owner yet). Either puts the exact paths in the fleet. Opens
- * as a side sheet beside the list. Needs global `settings:write`.
+ * pasted, URLs trimmed) checked against the forge token in one batch, then the exact paths go
+ * into the forge's fleet include list. Opens as a side sheet beside the list. Needs global
+ * `settings:write`.
  */
 export function AddRepoDialog({ onClose }: { onClose: () => void }) {
-  const titleOf = useTeamTitles()
   const forges = useForges()
-  const teams = useTeams()
   const repos = useRepos()
-  const putTeam = usePutTeam()
   const { put: putForge } = useForgeMutations()
   const check = useCheckRepoAccess()
   const forgeIds = (forges.data?.entries ?? []).map((entry) => entry.id)
@@ -61,8 +44,6 @@ export function AddRepoDialog({ onClose }: { onClose: () => void }) {
   const [pasted, setPasted] = useState('')
   const [removed, setRemoved] = useState<string[]>([])
   const [checked, setChecked] = useState<{ forge: string; batch: RepoAccessBatch }>()
-  const [where, setWhere] = useState<'team' | 'fleet'>('team')
-  const [teamId, setTeamId] = useState<string>()
 
   const selectedForge = forge ?? (forgeIds.length === 1 ? forgeIds[0] : undefined)
   const forgeEntry = forges.data?.entries.find((entry) => entry.id === selectedForge)
@@ -93,36 +74,16 @@ export function AddRepoDialog({ onClose }: { onClose: () => void }) {
   const unchecked = paths.filter((path) => !added.has(path) && !resultOf(path))
   const tooMany = paths.length > MAX_PATHS
 
-  const teamEntries = teams.data?.entries ?? []
-  const multiForge = forgeIds.length > 1
-  const patternOf = (path: string) => (multiForge ? `${selectedForge}:${path}` : path)
-  const suggested = selectedForge
-    ? suggestTeam(ready, selectedForge, repos.data?.repos ?? [], teamEntries)
-    : undefined
-  const mode = teamEntries.length ? where : 'fleet'
-  const chosenTeam = teamEntries.find((entry) => entry.id === (teamId ?? suggested))
-  const patterns = ready.map(patternOf)
-  const excludedBy = (excludes: readonly string[], exact: (path: string) => string) =>
-    selectedForge
+  const blocked =
+    selectedForge && forgeEntry
       ? ready.flatMap((path) =>
-          excludes
-            .filter(
-              (pattern) => pattern !== exact(path) && patternMatches(pattern, selectedForge, path),
-            )
-            .map((pattern) => ({ path, pattern, where: 'team' as const })),
+          (forgeEntry.data.exclude ?? [])
+            .filter((pattern) => pattern !== path && patternMatches(pattern, selectedForge, path))
+            .map((pattern) => ({ path, pattern })),
         )
       : []
-  const blocked = [
-    ...(forgeEntry
-      ? excludedBy(forgeEntry.data.exclude ?? [], (path) => path).map((entry) => ({
-          ...entry,
-          where: 'forge' as const,
-        }))
-      : []),
-    ...(mode === 'team' && chosenTeam ? excludedBy(chosenTeam.data.exclude, patternOf) : []),
-  ]
-  const pending = putTeam.isPending || putForge.isPending
-  const saveError = putTeam.error ?? putForge.error
+  const pending = putForge.isPending
+  const saveError = putForge.error
 
   const runCheck = (then?: (merged: RepoAccessBatch | undefined) => void) => {
     if (!selectedForge || !unchecked.length) {
@@ -158,33 +119,15 @@ export function AddRepoDialog({ onClose }: { onClose: () => void }) {
   const save = async () => {
     if (!selectedForge || !ready.length || blocked.length) return
     try {
-      if (mode === 'team') {
-        if (!chosenTeam) return
-        const { title, owns, exclude, consumes, members } = chosenTeam.data
-        const next = withPaths({ include: owns, exclude }, patterns)
-        await putTeam.mutateAsync({
-          id: chosenTeam.id,
-          data: {
-            ...(title ? { title } : {}),
-            owns: next.include,
-            exclude: next.exclude,
-            consumes,
-            members,
-          },
-        })
-      } else {
-        if (!forgeEntry) return
-        const draft = toForgeDraft(forgeEntry)
-        await putForge.mutateAsync({
-          id: forgeEntry.id,
-          data: toForgeInput({ ...draft, ...withPaths(draft, ready) }),
-        })
-      }
+      if (!forgeEntry) return
+      const draft = toForgeDraft(forgeEntry)
+      await putForge.mutateAsync({
+        id: forgeEntry.id,
+        data: toForgeInput({ ...draft, ...withPaths(draft, ready) }),
+      })
       notify.success(
         `${plural(ready.length, 'repository', 'repositories')} added`,
-        mode === 'team' && chosenTeam
-          ? `Owned by team ${titleOf(chosenTeam.id)}`
-          : `Fleet of ${selectedForge}`,
+        `Fleet of ${selectedForge}`,
       )
       onClose()
     } catch (error) {
@@ -237,7 +180,7 @@ export function AddRepoDialog({ onClose }: { onClose: () => void }) {
         <Button
           variant="primary"
           onPress={() => void save()}
-          isDisabled={!ready.length || (mode === 'team' && !chosenTeam) || blocked.length > 0}
+          isDisabled={!ready.length || blocked.length > 0}
           isPending={pending}
         >
           Add {plural(ready.length, 'repository', 'repositories')}
@@ -262,12 +205,12 @@ export function AddRepoDialog({ onClose }: { onClose: () => void }) {
     >
       <div className="flex flex-col gap-4">
         <p className="text-sm text-muted">
-          Holtkeeper works on the repositories teams own plus the folders a forge includes. You pick
-          the owner team, or just the forge's fleet, in the last step.
+          Holtkeeper works on the folders and repositories a forge includes. The paths you pick go
+          into the forge's include list.
         </p>
-        {forges.isError || teams.isError ? (
+        {forges.isError ? (
           <Notice tone="danger" title="Config is not available">
-            {messageOf(forges.error ?? teams.error)}
+            {messageOf(forges.error)}
           </Notice>
         ) : null}
         {step === 0 ? (
@@ -409,63 +352,15 @@ export function AddRepoDialog({ onClose }: { onClose: () => void }) {
               </Notice>
             ) : null}
             <p className="text-sm">
-              A team that owns {plural(ready.length, 'the repository', 'the repositories')} answers
-              for them; the forge's fleet list adds them without an owner.
-              {suggested ? (
-                <span className="text-muted">
-                  {' '}
-                  Suggested by folder: <span className="text-foreground">{titleOf(suggested)}</span>
-                </span>
-              ) : null}
+              The include list of <span className="mono">{selectedForge}</span> gets the exact
+              paths.
             </p>
-            {teamEntries.length ? (
-              <Segmented
-                aria-label="Where"
-                options={[
-                  { id: 'team', label: 'A team owns them' },
-                  { id: 'fleet', label: 'Forge fleet only' },
-                ]}
-                value={where}
-                onChange={setWhere}
-              />
-            ) : null}
-            {mode === 'team' ? (
-              <Select
-                label="Team"
-                options={teamEntries.map((entry) => ({
-                  id: entry.id,
-                  label: (
-                    <span className="flex items-baseline gap-2">
-                      {titleOf(entry.id)}
-                      <span className="truncate font-mono text-[11px] text-muted">
-                        {[titleOf(entry.id) === entry.id ? undefined : entry.id, ...entry.data.owns]
-                          .filter(Boolean)
-                          .join(', ')}
-                      </span>
-                    </span>
-                  ),
-                  text: titleOf(entry.id),
-                }))}
-                value={chosenTeam?.id}
-                onChange={setTeamId}
-                placeholder="Choose a team"
-              />
-            ) : null}
-            {mode === 'team' ? (
-              <p className="text-xs text-muted">Its owns list gets the exact paths.</p>
-            ) : (
-              <p className="text-xs text-muted">
-                The include list of <span className="mono">{selectedForge}</span> gets the exact
-                paths. Give them an owner later on the Teams page.
-              </p>
-            )}
             {blocked.length ? (
               <Notice tone="danger" title="Excluded by a pattern">
                 <ul className="flex flex-col gap-0.5">
-                  {blocked.map(({ path, pattern, where: owner }) => (
-                    <li key={`${owner}:${path}:${pattern}`}>
-                      <span className="mono">{path}</span> is excluded by{' '}
-                      {owner === 'forge' ? 'the forge' : 'the team'} pattern{' '}
+                  {blocked.map(({ path, pattern }) => (
+                    <li key={`${path}:${pattern}`}>
+                      <span className="mono">{path}</span> is excluded by the forge pattern{' '}
                       <span className="mono">{pattern}</span>. Edit that pattern first.
                     </li>
                   ))}
@@ -544,27 +439,4 @@ function PathList({
       </ul>
     </div>
   )
-}
-
-/**
- * The team that owns most listed repositories in the folders of the new paths, nearest folder
- * first; `undefined` when no sibling has an owner.
- */
-function suggestTeam(
-  paths: readonly string[],
-  forge: string,
-  repos: readonly { repo: { forge: string; path: string }; teams: readonly string[] }[],
-  teams: readonly { id: string }[],
-): string | undefined {
-  const known = new Set(teams.map((entry) => entry.id))
-  const votes = new Map<string, number>()
-  for (const path of paths) {
-    const folder = parentFolder(path)
-    if (folder === undefined) continue
-    for (const summary of repos)
-      if (summary.repo.forge === forge && parentFolder(summary.repo.path) === folder)
-        for (const team of summary.teams)
-          if (known.has(team)) votes.set(team, (votes.get(team) ?? 0) + 1)
-  }
-  return [...votes].toSorted((a, b) => b[1] - a[1])[0]?.[0]
 }

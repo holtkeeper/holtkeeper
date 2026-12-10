@@ -17,7 +17,7 @@ const origin = 'https://keeper.test'
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test/', create: () => ({}) as never } },
-  teams: { widgets: { owns: ['work:widgets/*'] } },
+  fleet: { work: { include: ['widgets/*'], exclude: [] } },
 })
 
 let store: Store

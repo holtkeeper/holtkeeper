@@ -40,11 +40,10 @@ const forge = {
 const configWith = (execution?: object) =>
   parseConfig({
     forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => forge } },
-    teams: { games: { owns: ['work:games/*'] } },
     jobs: execution ? { execution } : {},
   })
 
-const analyzer = (needs: AnyAnalyzer['needs'], scope: 'repo' | 'group' = 'repo'): AnyAnalyzer => ({
+const analyzer = (needs: AnyAnalyzer['needs'], scope: 'repo' | 'fleet' = 'repo'): AnyAnalyzer => ({
   kind: 'x',
   analysis: { kind: 'x' } as AnyAnalyzer['analysis'],
   scope,
@@ -204,8 +203,8 @@ describe('container mode', () => {
 
   test('on-demand checkouts get their own runner, started on first use', async () => {
     const { contextFor, events, specs, io } = harness(execution)
-    const group = { ...job, repo: { forge: 'work', path: 'games' }, group: 'games' }
-    const prepared = await contextFor(group, analyzer({}, 'group'), io)
+    const fleet = { ...job, repo: { forge: 'work', path: '*' } }
+    const prepared = await contextFor(fleet, analyzer({}, 'fleet'), io)
     const a = await prepared.context.checkout?.({ forge: 'work', path: 'games/a' })
     const b = await prepared.context.checkout?.({ forge: 'work', path: 'games/b' })
     expect(specs.map((spec) => spec.toolchain.tools[0]?.version)).toEqual(['22', '20'])

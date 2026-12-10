@@ -606,7 +606,7 @@ const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usa
     resolved ??
     reviewGuideOf(
       resolveRules({
-        repo: { forge: run.repo.forge, path: run.repo.path, teams: [] },
+        repo: { forge: run.repo.forge, path: run.repo.path },
         agent: 'review',
         files: changedPaths,
         rules: [],

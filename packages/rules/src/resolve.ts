@@ -1,4 +1,5 @@
-import { type RepoTarget, type Scope, scopeSpecificity } from '@holtkeeper/access'
+import { type Scope, scopeSpecificity } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { Learning, Rule, RuleAgent } from '@holtkeeper/store'
 
 import { byLearningRank, learningApplies } from './learnings.ts'
@@ -24,7 +25,7 @@ export interface RulePolicy {
 }
 
 export interface ResolveRulesInput {
-  repo: RepoTarget
+  repo: RepoRef
   agent: RuleAgent
   /**
    * Repository-relative paths the task touches, e.g. a merge request's changed files. Absent:
@@ -36,8 +37,6 @@ export interface ResolveRulesInput {
   /** Learnings in any status; only active ones that apply are used. */
   learnings: readonly Learning[]
   policies?: readonly RulePolicy[]
-  /** Names a team key in sources; default the key itself. */
-  teamTitle?: (key: string) => string
   budget?: Partial<RuleBudget>
 }
 
@@ -49,7 +48,7 @@ export interface RuleBlock {
   /** Rule id, repository file path, `policy:<title>` or learning id. */
   id: string
   title: string
-  /** Where it comes from in words: `All repositories`, `Team widgets`, `pkg/AGENTS.md`, … */
+  /** Where it comes from in words: `All repositories`, `Repositories acme/**`, `pkg/AGENTS.md`, … */
   source: string
   activation: RuleActivation
   globs?: string[]
@@ -81,7 +80,7 @@ export interface ResolvedRules {
 
 /** Opens every non-empty resolved block. */
 export const RULES_HEADER =
-  "## Team rules\nRules this repository's team follows. Cite a rule you apply as [rule:<id>] and a learned rule as [learn:<id>]."
+  '## Repository rules\nRules this repository follows. Cite a rule you apply as [rule:<id>] and a learned rule as [learn:<id>].'
 
 export const LEARNED_HEADER =
   '### Learned rules\nLearned from past reviews; follow them unless a rule above says otherwise.'
@@ -99,16 +98,9 @@ export function cutText(text: string, max: number, marker = MARKER): string {
 }
 
 /** Describes a scope in words for a block's source. */
-export function scopeSource(
-  scope: Scope,
-  teamTitle: (key: string) => string = (key) => key,
-): string {
+export function scopeSource(scope: Scope): string {
   if (scope.all) return 'All repositories'
-  const parts = [
-    ...(scope.teams?.length ? [`Team ${scope.teams.map(teamTitle).join(', ')}`] : []),
-    ...(scope.repos?.length ? [`Repositories ${scope.repos.join(', ')}`] : []),
-  ]
-  return parts.join(' · ') || 'No repositories'
+  return scope.repos?.length ? `Repositories ${scope.repos.join(', ')}` : 'No repositories'
 }
 
 /** Words a kind of file brings to mind, so a rule about them ranks up for such a file. */
@@ -168,7 +160,7 @@ const byScope = (a: Rule, b: Rule) =>
 
 /**
  * The rules an agent run on `repo` follows, as one prompt block, strongest first: panel rules
- * that always apply (organization, then teams, then repository patterns), the repository's root
+ * that always apply (organization, then repository patterns), the repository's root
  * rules files, file-scoped rules from the panel and the repository that match the touched files,
  * policies, then active learnings ranked by how they proved themselves. Learnings get at most
  * `budget.learnings` and rules files `budget.repoFiles`; when the total runs out later blocks are
@@ -178,7 +170,6 @@ const byScope = (a: Rule, b: Rule) =>
  */
 export function resolveRules(input: ResolveRulesInput): ResolvedRules {
   const budget = { ...DEFAULT_RULE_BUDGET, ...input.budget }
-  const teamTitle = input.teamTitle ?? ((key: string) => key)
   const files = input.files
   const applying = input.rules
     .filter((rule) => ruleApplies(rule, input.repo, input.agent))
@@ -189,7 +180,7 @@ export function resolveRules(input: ResolveRulesInput): ResolvedRules {
 
   for (const rule of applying) {
     const activation = ruleActivation(rule)
-    const source = scopeSource(rule.scope, teamTitle)
+    const source = scopeSource(rule.scope)
     if (activation === 'requested') {
       requested.push({
         id: rule.id,

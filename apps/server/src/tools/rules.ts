@@ -1,4 +1,3 @@
-import type { RepoTarget } from '@holtkeeper/access'
 import {
   type RegistryTool,
   type RegistryToolset,
@@ -15,6 +14,7 @@ import {
   renderCommitConventions,
   renderProblems,
 } from '@holtkeeper/commit-conventions'
+import type { RepoRef } from '@holtkeeper/forge'
 import {
   type RepoRuleFile,
   type ResolvedRules,
@@ -54,7 +54,7 @@ export function commitConventionsReader(deps: CommitConventionsDeps) {
   const ttl = deps.ttlMs ?? 10 * 60_000
   const cache = new Map<string, { at: number; value: Promise<CommitConventions> }>()
 
-  return async (repo: RepoTarget, commits = 100): Promise<CommitConventions> => {
+  return async (repo: RepoRef, commits = 100): Promise<CommitConventions> => {
     const entry = applyingEntry(
       await deps.settings.list(commitConventionsKey),
       { key: commitConventionsKey },
@@ -230,7 +230,7 @@ function topicsOf(access: RulesAccess): RulesTopic[] {
           {
             name: 'releases',
             covers: 'how the repository releases: branches, tags, version bumps, gates',
-            render: (repo: string) => releaseRules(releases, repo, { teamRules: false }),
+            render: (repo: string) => releaseRules(releases, repo, { repoRules: false }),
           },
         ]
       : []),
@@ -253,7 +253,7 @@ function repoRulesTools(
   return [
     defineTool({
       name: 'repo_rules',
-      description: `The rules agents follow in a repository, resolved as Holtkeeper's own agents get them: rules people wrote in the panel for the organization, teams and repositories, the repository's rules files (AGENTS.md, CLAUDE.md, REVIEW.md, .github/instructions, .cursor/rules, ... including nested ones), policies, then learned rules, ranked below. Pass the files you change so path-scoped rules apply. Lists the blocks it used and rules to read on demand with ${options.readWith}.${first ? ' Add `topics` for a convention in full before you rely on it.' : ''} Call it before changing code in a repository.`,
+      description: `The rules agents follow in a repository, resolved as Holtkeeper's own agents get them: rules people wrote in the panel for the organization and repositories, the repository's rules files (AGENTS.md, CLAUDE.md, REVIEW.md, .github/instructions, .cursor/rules, ... including nested ones), policies, then learned rules, ranked below. Pass the files you change so path-scoped rules apply. Lists the blocks it used and rules to read on demand with ${options.readWith}.${first ? ' Add `topics` for a convention in full before you rely on it.' : ''} Call it before changing code in a repository.`,
       input: z.object({
         repo: repoArg,
         files: z

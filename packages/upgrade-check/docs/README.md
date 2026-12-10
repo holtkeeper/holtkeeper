@@ -21,7 +21,7 @@ An AI check of what breaks when a running installation upgrades from one version
 `UpgradeCheckDeps` (all optional):
 
 - `inputsFor(repo, { from, to, signal? })`: the `apiChanges` and `dependencyChanges` markdown, used when the options do not carry both. The options win. A failure leaves them out.
-- `contextFor(repo)`: team rules for the agents' stable `context`, for example those of the `release` rules agent. A failure leaves them out.
+- `contextFor(repo)`: repository rules for the agents' stable `context`, for example those of the `release` rules agent. A failure leaves them out.
 - `toolsetsFor({ repo, dir })`: extra toolsets for the area passes. The host attaches its toolsets per task kind itself.
 
 How the run works:

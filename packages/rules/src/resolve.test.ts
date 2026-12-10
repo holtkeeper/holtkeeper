@@ -6,7 +6,7 @@ import { newLearning } from './learnings.ts'
 import type { RepoRuleFile } from './repo-files.ts'
 import { LEARNED_HEADER, RULES_HEADER, resolveRules } from './resolve.ts'
 
-const repo = { forge: 'work', path: 'acme/round/web', teams: ['widgets'] }
+const repo = { forge: 'work', path: 'acme/round/web' }
 const now = '2026-01-10T00:00:00.000Z'
 
 const rule = (id: string, extra: Partial<Rule> = {}): Rule => ({
@@ -38,16 +38,16 @@ const file = (path: string, extra: Partial<RepoRuleFile> = {}): RepoRuleFile => 
 })
 
 describe('resolveRules', () => {
-  test('orders organization, team, repository files, file rules, policies, learnings', () => {
+  test('orders organization, folders, repository files, file rules, policies, learnings', () => {
     const resolved = resolveRules({
       repo,
       agent: 'review',
       files: ['src/forms/shape.ts'],
       rules: [
-        rule('t', { scope: { teams: ['widgets'] } }),
+        rule('t', { scope: { repos: ['acme/round/**'] } }),
         rule('o'),
         rule('f', { files: ['src/forms/**'] }),
-        rule('other', { scope: { teams: ['gizmos'] } }),
+        rule('other', { scope: { repos: ['acme/square/**'] } }),
         rule('miss', { files: ['docs/**'] }),
         rule('chat', { agents: ['chat'] }),
       ],
@@ -57,7 +57,6 @@ describe('resolveRules', () => {
       ],
       learnings: [learning('l1', 'Prefer integer cents for prices.')],
       policies: [{ title: 'Assets', text: '- Images are at most 2048 px.' }],
-      teamTitle: (key) => key.toUpperCase(),
     })
     expect(resolved.blocks.map((block) => block.id)).toEqual([
       'o',
@@ -68,7 +67,7 @@ describe('resolveRules', () => {
       'policy:Assets',
       'learnings',
     ])
-    expect(resolved.blocks[1]?.source).toBe('Team WIDGETS')
+    expect(resolved.blocks[1]?.source).toBe('Repositories acme/round/**')
     expect(resolved.text.startsWith(RULES_HEADER)).toBe(true)
     expect(resolved.text).toContain('### Rule o [rule:o]\n- Body of o.')
     expect(resolved.text).toContain(
@@ -158,7 +157,7 @@ describe('resolveRules', () => {
   })
 
   test('input order does not change the text', () => {
-    const rules = [rule('a'), rule('b', { scope: { teams: ['widgets'] } }), rule('c')]
+    const rules = [rule('a'), rule('b', { scope: { repos: ['acme/round/**'] } }), rule('c')]
     const one = resolveRules({ repo, agent: 'review', rules, repoFiles: [], learnings: [] })
     const two = resolveRules({
       repo,

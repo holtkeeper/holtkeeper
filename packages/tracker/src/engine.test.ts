@@ -23,7 +23,6 @@ const run = (definition = featureFlags, files = forgeFiles) => {
       forge,
       forgeId: 'work',
       repos: gameRepos,
-      team: 'games',
       documents: { confluence: documents },
       now,
     }),
@@ -245,32 +244,6 @@ describe('runTracker problems', () => {
     expect(data.entities.map((entity) => entity.key)).toEqual(['k0', 'k1'])
     expect(data.sourcesRead[0]?.skipped).toBe(3)
     expect(data.errors[0]?.message).toContain('maxFiles')
-  })
-
-  test('resolves teams and rejects unknown ones', async () => {
-    const forge = fakeForge({ x: { 'flags.json': '{"a": 1}' }, y: { 'flags.json': '{"b": 1}' } })
-    const data = await runTracker(
-      {
-        ...base,
-        sources: [
-          {
-            kind: 'files',
-            role: 'definition',
-            teams: ['other', 'nope'],
-            paths: ['flags.json'],
-            extract: { kind: 'json-path', path: '$.*' },
-          },
-        ],
-      },
-      {
-        forge,
-        repos: [{ forge: 'f', path: 'x' }],
-        teamRepos: (team) => (team === 'other' ? [{ forge: 'f', path: 'y' }] : undefined),
-        now,
-      },
-    )
-    expect(data.entities.map((entity) => entity.key)).toEqual(['b'])
-    expect(data.errors).toEqual([{ source: 'files-1', message: 'team nope is unknown' }])
   })
 
   test('rejects invalid definitions', async () => {

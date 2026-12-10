@@ -13,7 +13,7 @@ export interface ForgeDraft {
   cachePackages: boolean
   /** Username Holtkeeper posts as; empty when unknown. */
   botUsername: string
-  /** Fleet path globs on this forge (no forge prefix) besides what teams own or consume. */
+  /** Fleet path globs on this forge, without the forge prefix. */
   include: string[]
   /** Fleet path globs left out. */
   exclude: string[]

@@ -1074,6 +1074,173 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX repo_access_repo ON repo_access (forge, path);
     `,
   },
+  {
+    version: 41,
+    sql: `
+      CREATE TABLE forge_activity (
+        forge text NOT NULL,
+        repo_path text NOT NULL,
+        user_id text NOT NULL,
+        username text NOT NULL,
+        day text NOT NULL,
+        commits integer NOT NULL,
+        merge_requests integer NOT NULL,
+        reviews integer NOT NULL,
+        comments integer NOT NULL,
+        last_at timestamptz NOT NULL,
+        PRIMARY KEY (forge, repo_path, day, user_id)
+      );
+      CREATE INDEX forge_activity_user ON forge_activity (forge, user_id, day);
+      CREATE INDEX forge_activity_day ON forge_activity (day);
+    `,
+  },
+  {
+    version: 42,
+    sql: `
+      CREATE TEMP TABLE team_owns ON COMMIT DROP AS
+        SELECT d.id AS team, o.pattern, o.ord
+        FROM config_documents d,
+          jsonb_array_elements_text(CASE WHEN jsonb_typeof(d.data->'owns') = 'array'
+            THEN d.data->'owns' ELSE '[]'::jsonb END) WITH ORDINALITY AS o(pattern, ord)
+        WHERE d.type = 'team';
+      CREATE TEMP TABLE team_fleet ON COMMIT DROP AS
+        SELECT DISTINCT team, pattern FROM (
+          SELECT team, pattern FROM team_owns
+          UNION ALL SELECT d.id, c.pattern FROM config_documents d,
+            jsonb_array_elements_text(CASE WHEN jsonb_typeof(d.data->'consumes') = 'array'
+              THEN d.data->'consumes' ELSE '[]'::jsonb END) AS c(pattern)
+          WHERE d.type = 'team') f;
+      CREATE FUNCTION pg_temp.without_teams(scope jsonb) RETURNS jsonb LANGUAGE sql AS $fn$
+        SELECT CASE WHEN jsonb_typeof(scope) = 'object' AND scope ? 'teams'
+          THEN jsonb_set(scope - 'teams', '{repos}', COALESCE((
+            SELECT jsonb_agg(to_jsonb(p) ORDER BY o) FROM (
+              SELECT p, min(o) AS o FROM (
+                SELECT r.p, r.o FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(scope->'repos') = 'array'
+                  THEN scope->'repos' ELSE '[]'::jsonb END) WITH ORDINALITY AS r(p, o)
+                UNION ALL SELECT tw.pattern, 1000000 * t.o + tw.ord
+                  FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(scope->'teams') = 'array'
+                    THEN scope->'teams' ELSE '[]'::jsonb END) WITH ORDINALITY AS t(team, o)
+                  JOIN team_owns tw ON tw.team = t.team) x
+              GROUP BY p) y), '[]'::jsonb))
+          ELSE scope END
+      $fn$;
+      CREATE FUNCTION pg_temp.empty_scope(scope jsonb) RETURNS boolean LANGUAGE sql AS $fn$
+        SELECT NOT COALESCE((scope->>'all')::boolean, false)
+          AND COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(scope->'repos') = 'array'
+            THEN scope->'repos' END), 0) = 0
+      $fn$;
+      CREATE FUNCTION pg_temp.grants_without_teams(grants jsonb) RETURNS jsonb LANGUAGE sql AS $fn$
+        SELECT COALESCE(jsonb_agg(converted ORDER BY ord), '[]'::jsonb) FROM (
+          SELECT jsonb_set(g, '{scope}', pg_temp.without_teams(g->'scope')) AS converted, ord
+          FROM jsonb_array_elements(grants) WITH ORDINALITY AS item(g, ord)) c
+        WHERE NOT pg_temp.empty_scope(converted->'scope')
+      $fn$;
+      CREATE FUNCTION pg_temp.has_team_grant(grants jsonb) RETURNS boolean LANGUAGE sql AS $fn$
+        SELECT jsonb_typeof(grants) = 'array' AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(grants) g
+          WHERE jsonb_typeof(g->'scope') = 'object' AND g->'scope' ? 'teams')
+      $fn$;
+
+      INSERT INTO kv (key, value, expires_at)
+        SELECT 'conversion:teams-removed',
+          jsonb_build_object('removedAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+            'teams', jsonb_object_agg(id, data)), NULL
+        FROM config_documents WHERE type = 'team' HAVING count(*) > 0
+        ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = NULL;
+
+      CREATE TEMP TABLE fleet_add ON COMMIT DROP AS
+        SELECT DISTINCT d.id AS forge,
+          CASE WHEN position(':' in f.pattern) > 1 THEN substr(f.pattern, position(':' in f.pattern) + 1)
+            ELSE f.pattern END AS glob
+        FROM config_documents d, team_fleet f
+        WHERE d.type = 'forge' AND (position(':' in f.pattern) <= 1
+          OR substr(f.pattern, 1, position(':' in f.pattern) - 1) = d.id);
+      DELETE FROM fleet_add a USING config_documents d
+        WHERE d.type = 'forge' AND d.id = a.forge AND jsonb_typeof(d.data->'include') = 'array'
+          AND d.data->'include' ? a.glob;
+      INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
+        SELECT type, id, version, data, updated_at, updated_by FROM config_documents
+        WHERE type = 'forge' AND id IN (SELECT forge FROM fleet_add);
+      UPDATE config_documents d SET
+        data = jsonb_set(d.data, '{include}',
+          (CASE WHEN jsonb_typeof(d.data->'include') = 'array' THEN d.data->'include' ELSE '[]'::jsonb END)
+          || (SELECT jsonb_agg(to_jsonb(a.glob) ORDER BY a.glob) FROM fleet_add a WHERE a.forge = d.id)),
+        version = d.version + 1,
+        updated_at = now(),
+        updated_by = 'system'
+        WHERE d.type = 'forge' AND d.id IN (SELECT forge FROM fleet_add);
+
+      CREATE TEMP TABLE team_targets ON COMMIT DROP AS
+        SELECT type, id FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND jsonb_typeof(data) = 'object' AND data ? 'teams';
+      INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
+        SELECT type, id, version, data, updated_at, updated_by FROM config_documents
+        WHERE (type, id) IN (SELECT type, id FROM team_targets);
+      UPDATE config_documents SET
+        data = CASE WHEN COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(data->'teams') = 'array'
+            THEN data->'teams' END), 0) = 0
+          THEN data - 'teams' ELSE pg_temp.without_teams(data) END,
+        version = version + 1,
+        updated_at = now(),
+        updated_by = 'system'
+        WHERE (type, id) IN (SELECT type, id FROM team_targets);
+
+      CREATE TEMP TABLE team_settings ON COMMIT DROP AS
+        SELECT id FROM settings WHERE jsonb_typeof(scope) = 'object' AND scope ? 'teams';
+      UPDATE settings SET scope = pg_temp.without_teams(scope)
+        WHERE id IN (SELECT id FROM team_settings);
+      DELETE FROM settings WHERE id IN (SELECT id FROM team_settings) AND pg_temp.empty_scope(scope);
+      DELETE FROM settings s USING settings o
+        WHERE o.key = s.key AND o.id <> s.id
+          AND (o.scope->'all') IS NOT DISTINCT FROM (s.scope->'all')
+          AND COALESCE(o.scope->'repos', '[]'::jsonb) = COALESCE(s.scope->'repos', '[]'::jsonb)
+          AND (o.updated_at > s.updated_at OR (o.updated_at = s.updated_at AND o.seq > s.seq));
+      UPDATE users SET grants = pg_temp.grants_without_teams(grants)
+        WHERE pg_temp.has_team_grant(grants);
+      UPDATE credentials SET scope = pg_temp.without_teams(scope)
+        WHERE jsonb_typeof(scope) = 'object' AND scope ? 'teams';
+      UPDATE kv SET value = jsonb_set(value, '{principal,grants}',
+          pg_temp.grants_without_teams(value->'principal'->'grants'))
+        WHERE key LIKE 'mcp:token:%' AND pg_temp.has_team_grant(value->'principal'->'grants');
+
+      UPDATE settings SET value = (
+          SELECT jsonb_agg(CASE WHEN jsonb_typeof(tr->'sources') = 'array'
+            THEN jsonb_set(tr, '{sources}', (
+              SELECT jsonb_agg(pg_temp.without_teams(src) ORDER BY so)
+              FROM jsonb_array_elements(tr->'sources') WITH ORDINALITY AS source(src, so)))
+            ELSE tr END ORDER BY tro)
+          FROM jsonb_array_elements(settings.value) WITH ORDINALITY AS tracker(tr, tro))
+        WHERE key = 'trackers' AND NOT secret AND jsonb_typeof(value) = 'array'
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(settings.value) tr,
+            jsonb_array_elements(CASE WHEN jsonb_typeof(tr->'sources') = 'array'
+              THEN tr->'sources' ELSE '[]'::jsonb END) src
+            WHERE jsonb_typeof(src) = 'object' AND src ? 'teams');
+
+      UPDATE settings SET key = 'access.catalogReach' WHERE key = 'access.crossTeam';
+
+      UPDATE kv SET value = value - 'homeTeams'
+        WHERE key LIKE 'prefs:%' AND jsonb_typeof(value) = 'object' AND value ? 'homeTeams';
+      DELETE FROM kv WHERE key LIKE 'prefs:%' AND value = '{}'::jsonb;
+
+      UPDATE chat_threads SET archived = true,
+          data = jsonb_set(data - 'group', '{archived}', 'true'::jsonb)
+        WHERE data ? 'group';
+
+      DELETE FROM jobs WHERE group_name IS NOT NULL
+        OR (analyzer IN ('stack', 'tracker') AND repo_path <> '*');
+      DELETE FROM analyses WHERE kind IN ('stack', 'tracker') AND repo_path <> '*';
+      ALTER TABLE jobs DROP COLUMN group_name;
+      DROP INDEX IF EXISTS ai_usage_teams;
+      ALTER TABLE ai_usage DROP COLUMN teams;
+
+      DELETE FROM config_history WHERE type = 'team';
+      DELETE FROM config_documents WHERE type = 'team';
+      DROP FUNCTION pg_temp.has_team_grant(jsonb);
+      DROP FUNCTION pg_temp.grants_without_teams(jsonb);
+      DROP FUNCTION pg_temp.empty_scope(jsonb);
+      DROP FUNCTION pg_temp.without_teams(jsonb);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

@@ -8,7 +8,7 @@ import { budgetGuard } from './budget.ts'
 import { computeCost, costOf, defaultPrices, priceFor } from './cost.ts'
 import { BudgetDeniedError, meteredAgent, usageRecorder } from './meter.ts'
 
-const repo = { forge: 'work', path: 'games/app', teams: ['games'] }
+const repo = { forge: 'work', path: 'games/app' }
 
 const fakeAgent = (
   outcome: AgentResult | Error,
@@ -77,7 +77,6 @@ describe('meteredAgent', () => {
       {
         at: '2026-10-30T10:00:00.000Z',
         repo: { forge: 'work', path: 'games/app' },
-        teams: ['games'],
         taskKind: 'review',
         jobId: 'j1',
         actor: 'jane',
@@ -232,7 +231,6 @@ describe('usageRecorder', () => {
     const store = memoryStore()
     const record = usageRecorder(store.aiUsage, {
       now: () => new Date('2026-10-30T10:00:10.000Z'),
-      teamsOf: () => ['games'],
     })
     await record({
       repo: { forge: 'work', path: 'games/app' },
@@ -248,7 +246,7 @@ describe('usageRecorder', () => {
       transcriptRef: 'b'.repeat(64),
     })
     await record({
-      repo: { forge: 'work', path: 'games/app', teams: ['other'] },
+      repo: { forge: 'work', path: 'games/app' },
       taskKind: 'review',
       provider: 'anthropic',
       model: 'claude-sonnet-5-5',
@@ -262,7 +260,6 @@ describe('usageRecorder', () => {
     const [denied, ok] = await store.aiUsage.list()
     expect(ok).toMatchObject({
       at: '2026-10-30T10:00:00.000Z',
-      teams: ['games'],
       actor: 'system',
       costUsd: 2,
       costSource: 'computed',
@@ -272,7 +269,6 @@ describe('usageRecorder', () => {
     })
     expect(denied?.transcriptRef).toBeUndefined()
     expect(denied).toMatchObject({
-      teams: ['other'],
       actor: 'jane',
       interactive: true,
       subject: 'MR !42',

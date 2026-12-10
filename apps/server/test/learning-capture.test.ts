@@ -44,10 +44,7 @@ const fakeForge = {
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://forge.test', create: () => fakeForge } },
-  teams: {
-    toys: { owns: ['work:toys/*'] },
-    shop: { owns: ['work:shop/*'] },
-  },
+  fleet: { work: { include: ['toys/*', 'shop/*'], exclude: [] } },
   jobs: { botUsernames: { work: 'holtkeeper' } },
 })
 
@@ -209,7 +206,7 @@ describe('events', () => {
     })
   })
 
-  test('a team rule from a reply is scoped to the owner teams and a repeat is merged', async () => {
+  test('a rule from a reply is scoped to its repository and a repeat is merged', async () => {
     const body = 'In this repo we keep spool sizes inline on purpose.'
     discussions = [
       thread([
@@ -218,8 +215,8 @@ describe('events', () => {
       ]),
     ]
     const { agent } = fakeAgent([
-      { text: 'Keep spool sizes inline, @robin.', scope: 'team', files: ['src/**'] },
-      { text: 'Keep spool sizes inline.', scope: 'repo' },
+      { text: 'Keep spool sizes inline, @robin.', files: ['src/**'] },
+      { text: 'Keep spool sizes inline.' },
     ])
     const background: Promise<unknown>[] = []
     const dispatch = dispatcher(agent, background)
@@ -231,7 +228,7 @@ describe('events', () => {
     expect(learnings).toHaveLength(1)
     expect(learnings[0]).toMatchObject({
       text: 'Keep spool sizes inline,.',
-      scope: { teams: ['toys'] },
+      scope: { repos: ['work:toys/kite'] },
       files: ['src/**'],
     })
     expect(learnings[0]?.sources.map((source) => source.author)).toEqual(['robin', 'lee'])
@@ -241,7 +238,7 @@ describe('events', () => {
     await store.settings.put({
       id: 'delay',
       key: 'learnings.approvalDelayDays',
-      scope: { teams: ['toys'] },
+      scope: { repos: ['work:toys/*'] },
       value: 0,
       secret: false,
       updatedAt: '2026-10-01T00:00:00.000Z',
@@ -509,7 +506,11 @@ describe('addLearning', () => {
   test('a person writes an active learning; a near duplicate merges its source', async () => {
     const added = await addLearning(
       learningDeps(),
-      { text: 'Name tween presets by easing.', scope: { teams: ['toys'] }, origin: 'person' },
+      {
+        text: 'Name tween presets by easing.',
+        scope: { repos: ['work:toys/*'] },
+        origin: 'person',
+      },
       { approvedBy: 'header:kim', newId: () => 'l-new' },
     )
     expect(added).toMatchObject({

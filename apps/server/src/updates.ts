@@ -1,4 +1,3 @@
-import type { RepoTarget } from '@holtkeeper/access'
 import { globMatches, hasWildcard } from '@holtkeeper/access/paths'
 import type { RepoUpdatesSummary } from '@holtkeeper/api'
 import { type HoltkeeperConfig, fleetPatterns } from '@holtkeeper/core'
@@ -19,7 +18,7 @@ import {
   stretchFactors,
 } from '@holtkeeper/updates'
 
-import { type ServerDeps, repoTarget } from './context.ts'
+import { type ServerDeps } from './context.ts'
 import type { EventDispatcher } from './events.ts'
 import { forgeLimitKey, globalLimits } from './limits.ts'
 import { queueNewRepoJobs } from './new-repos.ts'
@@ -86,7 +85,7 @@ export async function forgetWebhookSeen(kv: KvStore, repo: RepoRef) {
 export async function repoUpdatesSummaries(
   kv: KvStore,
   entries: readonly SettingEntry[],
-  repos: readonly RepoTarget[],
+  repos: readonly RepoRef[],
   now: Date,
 ): Promise<Map<string, RepoUpdatesSummary>> {
   const stored = await Promise.all(
@@ -102,7 +101,7 @@ export async function repoUpdatesSummaries(
 
 function updatesSummary(
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
   now: Date,
   seen: unknown,
   stored: unknown,
@@ -358,7 +357,7 @@ function createPoller(options: PollerOptions) {
     const entry = resolveSetting(
       await store.settings.list(pollingSetting.key),
       pollingSetting.key,
-      repoTarget(config, repo),
+      repo,
     )
     const settings = pollingConfig(entry && !entry.secret ? entry.value : undefined)
     const stored = await kv.get(seenKey(repo))

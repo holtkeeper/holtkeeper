@@ -27,7 +27,7 @@ const bytesOf = (text: string) => new TextEncoder().encode(text)
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({ kind: 'fake' }) } },
-  teams: { games: { owns: ['work:games/*'] } },
+  fleet: { work: { include: ['games/*'], exclude: [] } },
 })
 
 const imagesKind = defineAnalysis<{ files: number }>({

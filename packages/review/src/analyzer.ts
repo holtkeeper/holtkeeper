@@ -200,9 +200,9 @@ export interface ReviewAnalyzerDeps {
   ) => Promise<ReviewGuide | undefined>
   /**
    * Rules and learnings for the agent to search and propose to: the `knowledge` toolset is
-   * mounted. `teamsOf` gives the repository's owner teams.
+   * mounted.
    */
-  knowledge?: { access: KnowledgeAccess; teamsOf?: (repo: RepoRef) => string[] }
+  knowledge?: { access: KnowledgeAccess }
   /**
    * Review-specific agent tool sets; default: the `knowledge` toolset when configured. The host
    * attaches the shared code tools to every agent itself.
@@ -436,7 +436,6 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
       const workspaceAt = async () => {
         const dir = await headCheckout(context, mr.headSha)
         const knowledge = deps.knowledge
-        const knowledgeRepo = { ...repo, teams: knowledge?.teamsOf?.(repo) ?? [] }
         const toolsets =
           dir && deps.toolsetsFor
             ? deps.toolsetsFor({ repo, dir })
@@ -444,7 +443,7 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
               ? [
                   knowledgeTools({
                     access: knowledge.access,
-                    repo: knowledgeRepo,
+                    repo,
                     taskKind: 'review',
                     actor: 'agent:review',
                   }),

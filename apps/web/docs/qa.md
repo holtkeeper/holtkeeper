@@ -6,7 +6,7 @@ Releases › QA (`features/qa`) shows testers what changed under each task (tick
 
 ## Task list
 
-`/releases/qa` (`QaTasksPage`) reads `GET /api/qa/tasks?days=` (`useQaTasks`, every 3 s while the server still reads repositories, else every 2 minutes). The toolbar has the scope switch (tasks carry the owner teams of their repositories; other teams fold as on other lists), the `/` search over key, title, repository and author (`filterTasks`) and the period: 7, 30 or 90 days, remembered in local storage.
+`/releases/qa` (`QaTasksPage`) reads `GET /api/qa/tasks?days=` (`useQaTasks`, every 3 s while the server still reads repositories, else every 2 minutes). The toolbar has the `/` search over key, title, repository and author (`filterTasks`) and the period: 7, 30 or 90 days, remembered in local storage.
 
 A notice says how many repositories are read while some are pending, another names repositories whose read failed. The table has one row per task, newest change first: the key with its title (the tracker's, else one taken from merge request and commit titles) and tracker status, up to two repositories (`+N` for more), the merged, open and direct changes (`countsText`), the last change and the summary state (_Summary_ or _Outdated_). A row opens the task. The footer counts tasks and the changes without a task, which are not listed.
 

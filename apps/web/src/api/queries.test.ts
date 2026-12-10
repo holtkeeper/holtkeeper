@@ -47,15 +47,17 @@ test('chat threads send q only when it has text, and the export link names the t
   await api.chatThreads(true, '  widget ')
   await api.chatThreads(false, '   ')
   await api.decideLearning('l-1', 'approve')
-  await api.rules({ team: 'widgets', text: '  money ' })
+  await api.rules({ repo: { forge: 'gl', path: 'acme/widget-kit' }, text: '  money ' })
   await api.learnings({ status: ['pending', 'active'], text: ' ' })
+  await api.myActivity('3m')
   await api.effectiveRules({ forge: 'gl', path: 'acme/widget-kit' }, 'review', ['a.ts', 'b.ts'])
   expect(calls).toEqual([
     '/api/chat/threads?archived=true&q=widget',
     '/api/chat/threads',
     '/api/learnings/l-1/approve',
-    '/api/rules?team=widgets&text=money',
+    '/api/rules?repo=gl%3Aacme%2Fwidget-kit&text=money',
     '/api/learnings?status=pending%2Cactive',
+    '/api/me/activity?period=3m',
     '/api/rules/effective?repo=gl%3Aacme%2Fwidget-kit&agent=review&files=a.ts%2Cb.ts',
   ])
   expect(api.chatExportUrl('t 1')).toBe('/api/chat/threads/t%201/export')

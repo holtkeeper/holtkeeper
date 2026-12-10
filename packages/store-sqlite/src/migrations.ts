@@ -6,6 +6,32 @@ export interface Migration {
   sql: string
 }
 
+const now = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+
+/** `scope` (a JSON text expression) with its `teams` folded into `repos` as their owned patterns. */
+const withoutTeams = (
+  scope: string,
+) => `CASE WHEN json_type(${scope}, '$.teams') IS NULL THEN json(${scope})
+  ELSE json_set(json_remove(${scope}, '$.teams'), '$.repos', json((
+    SELECT json_group_array(DISTINCT p) FROM (
+      SELECT value AS p FROM json_each(${scope}, '$.repos')
+      UNION ALL SELECT o.pattern FROM json_each(${scope}, '$.teams') t JOIN team_owns o ON o.team = t.value))))
+  END`
+
+/** Whether `scope` (a JSON text expression) covers nothing. */
+const emptyScope = (scope: string) =>
+  `(json_extract(${scope}, '$.all') IS NOT 1 AND COALESCE(json_array_length(${scope}, '$.repos'), 0) = 0)`
+
+/** `grants` (a JSON array expression) with team scopes converted and grants left empty dropped. */
+const grantsWithoutTeams = (grants: string) => `(
+  SELECT json_group_array(json(converted)) FROM (
+    SELECT json_set(g.value, '$.scope', json(${withoutTeams("json_extract(g.value, '$.scope')")})) AS converted
+    FROM json_each(${grants}) g ORDER BY g.key)
+  WHERE NOT ${emptyScope("json_extract(converted, '$.scope')")})`
+
+const hasTeamGrant = (grants: string) =>
+  `EXISTS (SELECT 1 FROM json_each(${grants}) g WHERE json_type(g.value, '$.scope.teams') IS NOT NULL)`
+
 export const migrations: readonly Migration[] = [
   {
     version: 1,
@@ -1105,6 +1131,140 @@ export const migrations: readonly Migration[] = [
         PRIMARY KEY (user_id, forge, path)
       );
       CREATE INDEX repo_access_repo ON repo_access (forge, path);
+    `,
+  },
+  {
+    version: 42,
+    sql: `
+      CREATE TABLE forge_activity (
+        forge TEXT NOT NULL,
+        repo_path TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        day TEXT NOT NULL,
+        commits INTEGER NOT NULL,
+        merge_requests INTEGER NOT NULL,
+        reviews INTEGER NOT NULL,
+        comments INTEGER NOT NULL,
+        last_at TEXT NOT NULL,
+        PRIMARY KEY (forge, repo_path, day, user_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX forge_activity_user ON forge_activity (forge, user_id, day);
+      CREATE INDEX forge_activity_day ON forge_activity (day);
+    `,
+  },
+  {
+    version: 43,
+    sql: `
+      CREATE TEMP TABLE team_owns AS
+        SELECT d.id AS team, o.value AS pattern
+        FROM config_documents d, json_each(d.data, '$.owns') o WHERE d.type = 'team';
+      CREATE TEMP TABLE team_fleet AS
+        SELECT team, pattern FROM team_owns
+        UNION SELECT d.id, c.value FROM config_documents d, json_each(d.data, '$.consumes') c
+        WHERE d.type = 'team';
+
+      INSERT OR REPLACE INTO kv (key, value, expires_at)
+        SELECT 'conversion:teams-removed',
+          json_object('removedAt', ${now}, 'teams', json_group_object(id, json(data))), NULL
+        FROM config_documents WHERE type = 'team' HAVING count(*) > 0;
+
+      CREATE TEMP TABLE fleet_add AS
+        SELECT DISTINCT d.id AS forge,
+          CASE WHEN instr(f.pattern, ':') > 1 THEN substr(f.pattern, instr(f.pattern, ':') + 1)
+            ELSE f.pattern END AS glob
+        FROM config_documents d, team_fleet f
+        WHERE d.type = 'forge'
+          AND (instr(f.pattern, ':') <= 1 OR substr(f.pattern, 1, instr(f.pattern, ':') - 1) = d.id);
+      DELETE FROM fleet_add WHERE EXISTS (
+        SELECT 1 FROM config_documents d, json_each(d.data, '$.include') e
+        WHERE d.type = 'forge' AND d.id = fleet_add.forge AND e.value = fleet_add.glob);
+      INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
+        SELECT type, id, version, data, updated_at, updated_by FROM config_documents
+        WHERE type = 'forge' AND id IN (SELECT forge FROM fleet_add);
+      UPDATE config_documents SET
+        data = json_set(data, '$.include', json((
+          SELECT json_group_array(value) FROM (
+            SELECT e.value AS value, e.key AS ord, '' AS name
+              FROM json_each(config_documents.data, '$.include') e
+            UNION ALL SELECT a.glob, 1000000, a.glob FROM fleet_add a WHERE a.forge = config_documents.id
+            ORDER BY ord, name)))),
+        version = version + 1,
+        updated_at = ${now},
+        updated_by = 'system'
+        WHERE type = 'forge' AND id IN (SELECT forge FROM fleet_add);
+
+      CREATE TEMP TABLE team_targets AS
+        SELECT type, id FROM config_documents
+        WHERE type IN ('schedule', 'trigger') AND json_type(data, '$.teams') IS NOT NULL;
+      INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
+        SELECT type, id, version, data, updated_at, updated_by FROM config_documents
+        WHERE (type, id) IN (SELECT type, id FROM team_targets);
+      UPDATE config_documents SET
+        data = CASE WHEN COALESCE(json_array_length(data, '$.teams'), 0) = 0
+          THEN json_remove(data, '$.teams') ELSE ${withoutTeams('data')} END,
+        version = version + 1,
+        updated_at = ${now},
+        updated_by = 'system'
+        WHERE (type, id) IN (SELECT type, id FROM team_targets);
+
+      CREATE TEMP TABLE team_settings AS
+        SELECT id FROM settings WHERE json_type(scope, '$.teams') IS NOT NULL;
+      UPDATE settings SET scope = ${withoutTeams('scope')}
+        WHERE id IN (SELECT id FROM team_settings);
+      DELETE FROM settings WHERE id IN (SELECT id FROM team_settings) AND ${emptyScope('scope')};
+      DELETE FROM settings WHERE EXISTS (
+        SELECT 1 FROM settings o
+        WHERE o.key = settings.key AND o.id <> settings.id
+          AND json_extract(o.scope, '$.all') IS json_extract(settings.scope, '$.all')
+          AND json(COALESCE(json_extract(o.scope, '$.repos'), '[]'))
+            = json(COALESCE(json_extract(settings.scope, '$.repos'), '[]'))
+          AND (o.updated_at > settings.updated_at
+            OR (o.updated_at = settings.updated_at AND o.seq > settings.seq)));
+      UPDATE users SET grants = ${grantsWithoutTeams('users.grants')}
+        WHERE ${hasTeamGrant('users.grants')};
+      UPDATE credentials SET scope = ${withoutTeams('scope')}
+        WHERE json_type(scope, '$.teams') IS NOT NULL;
+      UPDATE kv SET value = json_set(value, '$.principal.grants',
+          json(${grantsWithoutTeams("json_extract(kv.value, '$.principal.grants')")}))
+        WHERE key LIKE 'mcp:token:%' AND json_valid(value)
+          AND json_type(value, '$.principal.grants') = 'array'
+          AND ${hasTeamGrant("json_extract(kv.value, '$.principal.grants')")};
+
+      UPDATE settings SET value = (
+          SELECT json_group_array(json(CASE WHEN json_type(tr.value, '$.sources') = 'array'
+            THEN json_set(tr.value, '$.sources', json((
+              SELECT json_group_array(json(${withoutTeams('src.value')}))
+              FROM json_each(tr.value, '$.sources') src)))
+            ELSE tr.value END))
+          FROM json_each(settings.value) tr)
+        WHERE key = 'trackers' AND secret = 0 AND json_valid(value) AND json_type(value) = 'array'
+          AND EXISTS (SELECT 1 FROM json_each(settings.value) tr, json_each(tr.value, '$.sources') src
+            WHERE json_type(src.value, '$.teams') IS NOT NULL);
+
+      UPDATE settings SET key = 'access.catalogReach' WHERE key = 'access.crossTeam';
+
+      UPDATE kv SET value = json_remove(value, '$.homeTeams')
+        WHERE key LIKE 'prefs:%' AND json_valid(value) AND json_type(value, '$.homeTeams') IS NOT NULL;
+      DELETE FROM kv WHERE key LIKE 'prefs:%' AND json_valid(value) AND value = '{}';
+
+      UPDATE chat_threads SET archived = 1,
+          data = json_set(json_remove(data, '$.group'), '$.archived', json('true'))
+        WHERE json_type(data, '$.group') IS NOT NULL;
+
+      DELETE FROM jobs WHERE group_name IS NOT NULL
+        OR (analyzer IN ('stack', 'tracker') AND repo_path <> '*');
+      DELETE FROM analyses WHERE kind IN ('stack', 'tracker') AND repo_path <> '*';
+      ALTER TABLE jobs DROP COLUMN group_name;
+      ALTER TABLE ai_usage DROP COLUMN teams;
+
+      DELETE FROM config_history WHERE type = 'team';
+      DELETE FROM config_documents WHERE type = 'team';
+      DROP TABLE team_owns;
+      DROP TABLE team_fleet;
+      DROP TABLE fleet_add;
+      DROP TABLE team_targets;
+      DROP TABLE team_settings;
     `,
   },
 ]

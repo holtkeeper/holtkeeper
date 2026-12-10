@@ -80,7 +80,7 @@ export function learningStoreTests(store: () => Store) {
     const learnings = store().learnings
     const full = learning('full', {
       reason: 'Presets are tuned by designers.',
-      scope: { teams: ['games'] },
+      scope: { repos: ['games/**'] },
       files: ['src/tweens/**'],
       agents: ['review'],
       origin: 'agent',

@@ -43,17 +43,14 @@ const config = parseConfig({
         }) as never,
     },
   },
-  teams: {
-    games: { owns: ['work:games/a', 'work:games/b'] },
-    libs: { owns: ['work:libs/ui'] },
-  },
+  fleet: { work: { include: ['games/a', 'games/b', 'libs/ui'], exclude: [] } },
   jobs: {},
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['analyses:read', 'analyses:run'] }],
-    games: [{ scope: { teams: ['games'] }, actions: ['analyses:run'] }],
+    games: [{ scope: { repos: ['work:games/a', 'work:games/b'] }, actions: ['analyses:run'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
@@ -82,7 +79,7 @@ beforeEach(() => {
     analyzers: [
       { kind: 'bundle', scope: 'repo', options: z.object({}) },
       { kind: 'api-surface', scope: 'repo', options: z.object({}) },
-      { kind: 'fleet', scope: 'group', options: z.object({}) },
+      { kind: 'fleet', scope: 'fleet', options: z.object({}) },
     ],
     now: () => new Date('2026-10-30T12:00:00.000Z'),
     onBackground: (work) => {
@@ -192,7 +189,7 @@ describe('analysis backfill', () => {
 
   test('validates before answering', async () => {
     expect((await backfill({}, asGames)).status).toBe(403)
-    expect((await backfill({ team: 'nope' })).status).toBe(400)
+    expect((await backfill({ repos: 'nope' })).status).toBe(400)
     expect((await backfill({ analyzer: 'fleet' })).status).toBe(400)
     expect((await backfill({ analyzer: 'unknown' })).status).toBe(400)
     expect((await backfill({ repo: 'work:games/a' }, asGames)).status).toBe(202)

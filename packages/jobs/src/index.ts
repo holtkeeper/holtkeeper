@@ -51,7 +51,6 @@ export {
   matchesRepoGlob,
   selectionCovers,
   staticPrefix,
-  teamForges,
 } from './repos.ts'
 export {
   type CheckedSchedule,

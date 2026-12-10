@@ -22,7 +22,8 @@ const SWEEP_CONCURRENCY = 4
 export const signInForges = (deps: Pick<Deps, 'config' | 'auth'>): string[] =>
   Object.keys(deps.config.forges).filter((forge) => signInProviderFor(deps, forge) !== undefined)
 
-function tracks(config: HoltkeeperConfig, forge: string, path: string): boolean {
+/** Whether `path` on `forge` is in the fleet: an include pattern matches and no exclude does. */
+export function inFleet(config: HoltkeeperConfig, forge: string, path: string): boolean {
   const { include, exclude } = fleetPatterns(config, forge)
   return (
     include.some((pattern) => globMatches(pattern, path)) &&
@@ -42,7 +43,7 @@ export function trackedForSignIn(
   const tracked = new Map<string, RepoRef[]>()
   for (const path of paths) {
     const refs = forges
-      .filter((forge) => tracks(deps.config, forge, path))
+      .filter((forge) => inFleet(deps.config, forge, path))
       .map((forge) => ({ forge, path }))
     if (refs.length) tracked.set(path, refs)
   }

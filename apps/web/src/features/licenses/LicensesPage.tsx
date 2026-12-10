@@ -3,10 +3,9 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ChevronRight, Scale, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { useTeamTitles, useLicenses } from '../../api/queries.ts'
+import { useLicenses } from '../../api/queries.ts'
 import { neighbours } from '../../lib/flow.ts'
 import { formatDate, formatDateTime, formatRelative, plural } from '../../lib/format.ts'
-import { foldScope, scopeSuffix } from '../../lib/home-scope.ts'
 import {
   type LicenseKpis,
   type LicensesSearch,
@@ -35,7 +34,6 @@ import {
   FilterButton,
   type FleetColumn,
   FleetTable,
-  TeamName,
   KeyValue,
   Page,
   Placeholder,
@@ -46,7 +44,7 @@ import {
 } from '../../ui/index.ts'
 import { useRunJob } from '../jobs/RunJobDialog.tsx'
 import { useConfigure } from '../settings/SettingsSheet.tsx'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { ViolationSheet } from './ViolationSheet.tsx'
 
 const verdictOptions = (['denied', 'unlisted', 'unknown'] as const).map((id) => ({
@@ -219,7 +217,7 @@ const violationColumns: readonly FleetColumn<ViolationRow>[] = [
       if (!first) return null
       return (
         <span className="flex flex-col leading-tight">
-          <RepoLink repo={first.repo} section="licenses" />
+          <RepoLink repo={first} section="licenses" />
           {rest.length ? <span className="text-[11px] text-dim">+{rest.length} more</span> : null}
         </span>
       )
@@ -260,19 +258,6 @@ const repoColumns: readonly FleetColumn<LicensesRepoRow>[] = [
     header: 'Repository',
     className: 'min-w-56',
     cell: (row) => <RepoLink repo={row.repo} section="licenses" />,
-  },
-  {
-    id: 'teams',
-    header: 'Teams',
-    cell: (row) => (
-      <span className="flex flex-wrap gap-1">
-        {row.teams.map((team) => (
-          <Tag key={team}>
-            <TeamName team={team} />
-          </Tag>
-        ))}
-      </span>
-    ),
   },
   {
     id: 'packages',
@@ -430,10 +415,9 @@ function LicensesBody({
   update: (patch: Partial<LicensesSearch>) => void
   onEditPolicy?: () => void
 }) {
-  const titleOf = useTeamTitles()
   const licenses = useLicenses()
   const navigate = useNavigate()
-  const { view, setView, homeTeams } = useScope()
+  const repoFilter = useRepoFilter()
   if (licenses.isPending) return <Placeholder className="h-72" />
   if (licenses.isError) return <ErrorState error={licenses.error} />
 
@@ -442,28 +426,38 @@ function LicensesBody({
   const narrowed = repo !== undefined
   const filters = { ...search, ...(key ? { repo: key } : {}) }
   const sort = search.sort ?? 'verdict'
-  const rows = violationRows(sortViolations(filterViolations(overview.violations, filters), sort))
-  const repoRows = filterLicenseRepos(overview.repos, filters)
-  const ecosystems = [...new Set(overview.violations.map((v) => v.ecosystem))].toSorted()
-  const scoped = !narrowed
-  const mine = scoped && view !== 'all'
-  const keys = (scoped ? foldScope(rows, view, homeTeams, (row) => row.teams).shown : rows).map(
-    (row) => row.key,
+  const active = !narrowed && repoFilter.period ? repoFilter.activity.map((a) => a.repo) : undefined
+  const activeSet = active ? new Set(active) : undefined
+  const allRows = violationRows(
+    sortViolations(filterViolations(overview.violations, filters), sort),
   )
-  const step = neighbours(keys, search.package)
+  const rows = activeSet
+    ? allRows.filter((row) => row.violation.repos.some((entry) => activeSet.has(entry)))
+    : allRows
+  const repoRows = repoFilter.apply(filterLicenseRepos(overview.repos, filters), (row) => row.repo)
+  const ecosystems = [...new Set(overview.violations.map((v) => v.ecosystem))].toSorted()
+  const mine = active !== undefined
+  const step = neighbours(
+    rows.map((row) => row.key),
+    search.package,
+  )
   const current = step.index >= 0 ? rows.find((row) => row.key === search.package) : undefined
   const kpi = key
     ? licenseKpis(overview, [key])
-    : mine
-      ? licenseKpis(
-          overview,
-          foldScope(overview.repos, view, homeTeams, (row) => row.teams).shown.map(
-            (row) => row.repo,
-          ),
-        )
+    : active
+      ? licenseKpis(overview, active)
       : licenseKpis(overview)
   const filtered = Boolean(search.q || search.verdict?.length || search.ecosystem?.length)
-  const scope = narrowed ? {} : { scope: { value: view, onChange: setView, homeTeams } }
+  const scope = narrowed
+    ? {}
+    : {
+        repoFilter: {
+          value: repoFilter.filter,
+          onChange: repoFilter.setFilter,
+          linked: repoFilter.linked,
+          ready: repoFilter.ready,
+        },
+      }
 
   if (!overview.repos.length)
     return (
@@ -487,7 +481,11 @@ function LicensesBody({
       <div className="overflow-hidden rounded-xl border border-line bg-panel">
         <Strip
           label="License totals"
-          cells={kpiCells(kpi, key ? 'repo' : mine ? 'mine' : 'fleet', scopeSuffix(view, titleOf))}
+          cells={kpiCells(
+            kpi,
+            key ? 'repo' : mine ? 'mine' : 'fleet',
+            mine ? ' you were active in' : '',
+          )}
           className="border-b-0"
         />
       </div>
@@ -582,7 +580,7 @@ function LicensesBody({
         tab={search.tab}
         onTab={(tab) => update({ tab })}
         onClose={() => update({ package: undefined, tab: undefined })}
-        {...(current ? { index: step.index, total: keys.length } : {})}
+        {...(current ? { index: step.index, total: rows.length } : {})}
         {...(step.previous ? { onPrevious: () => update({ package: step.previous }) } : {})}
         {...(step.next ? { onNext: () => update({ package: step.next }) } : {})}
       />

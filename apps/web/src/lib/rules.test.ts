@@ -30,14 +30,9 @@ const rule = (extra: Partial<RuleView> = {}): RuleView => ({
   ...extra,
 })
 
-const titleOf = (key: string) => (key === 'widgets' ? 'Widgets' : key)
-
-test('scopes read as all repositories, team titles or patterns', () => {
+test('scopes read as all repositories or patterns', () => {
   expect(ruleScopeLabel({ all: true })).toBe('All repositories')
-  expect(ruleScopeLabel({ teams: ['widgets', 'gizmo'] }, titleOf)).toBe('Team Widgets, gizmo')
-  expect(ruleScopeLabel({ teams: ['widgets'], repos: ['acme/*/web'] }, titleOf)).toBe(
-    'Team Widgets · acme/*/web',
-  )
+  expect(ruleScopeLabel({ repos: ['acme/*/web'] })).toBe('acme/*/web')
   expect(ruleScopeLabel({})).toBe('No repositories')
 })
 
@@ -59,7 +54,7 @@ describe('drafts', () => {
   test('a draft needs a title, a body and a scope', () => {
     const draft = ruleDraftOf(rule())
     expect(ruleDraftProblems(draft)).toEqual([])
-    expect(ruleDraftProblems({ ...draft, title: ' ', body: '', scope: { teams: [] } })).toEqual([
+    expect(ruleDraftProblems({ ...draft, title: ' ', body: '', scope: { repos: [] } })).toEqual([
       'Add a title',
       'Write the rule',
       'Pick a scope',

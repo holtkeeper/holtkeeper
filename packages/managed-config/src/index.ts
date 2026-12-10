@@ -2,8 +2,6 @@ export {
   configIdSchema,
   documentDataSchemas,
   forgeDataSchema,
-  teamDataSchema,
-  teamIdSchema,
   repoTraitsDataSchema,
   scheduleDataSchema,
   triggerDataSchema,

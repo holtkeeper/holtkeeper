@@ -18,7 +18,7 @@ import { appendAudit } from '../src/audit.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-  teams: { widgets: { owns: ['work:widgets/*'] } },
+  fleet: { work: { include: ['widgets/*'], exclude: [] } },
 })
 
 const now = new Date('2026-11-12T12:00:00.000Z')
@@ -42,7 +42,7 @@ const setup = (auth: AuthProvider = noAuth()) => {
   })
 }
 
-const narrow = (actions: Action[], scope: Scope = { teams: ['widgets'] }) =>
+const narrow = (actions: Action[], scope: Scope = { repos: ['work:widgets/*'] }) =>
   setup(headerAuth({ roles: { widgets: [{ scope, actions }] } }))
 const asWidgets = { 'x-forwarded-user': 'ann', 'x-forwarded-groups': 'widgets' }
 

@@ -21,43 +21,43 @@ describe('roleOf', () => {
       role: 'admin',
       scope: { all: true },
     })
-    expect(roleOf(grantsForRole('viewer', { teams: ['widgets'] }))).toEqual({
+    expect(roleOf(grantsForRole('viewer', { repos: ['w:widgets/**'] }))).toEqual({
       role: 'viewer',
-      scope: { teams: ['widgets'] },
+      scope: { repos: ['w:widgets/**'] },
     })
   })
 
   test('ignores action order and merges the scopes of several preset grants', () => {
     const grants: Grant[] = [
-      { scope: { teams: ['widgets'] }, actions: developer.toReversed() },
+      { scope: { repos: ['w:widgets/**'] }, actions: developer.toReversed() },
       { scope: { repos: ['acme/widget-kit'] }, actions: developer },
     ]
     expect(roleOf(grants)).toEqual({
       role: 'developer',
-      scope: { teams: ['widgets'], repos: ['acme/widget-kit'] },
+      scope: { repos: ['w:widgets/**', 'acme/widget-kit'] },
     })
   })
 
   test('grants matching no preset stay custom', () => {
-    expect(roleOf([{ scope: { teams: ['widgets'] }, actions: ['repos:read'] }])).toEqual({
+    expect(roleOf([{ scope: { repos: ['w:widgets/**'] }, actions: ['repos:read'] }])).toEqual({
       role: 'custom',
     })
     expect(
-      roleOf([{ scope: { teams: ['widgets'] }, actions: [...developer, 'credentials:read'] }]),
+      roleOf([{ scope: { repos: ['w:widgets/**'] }, actions: [...developer, 'credentials:read'] }]),
     ).toEqual({ role: 'custom' })
-    expect(roleOf([{ scope: { teams: ['widgets'] }, actions: ['*'] }])).toEqual({
+    expect(roleOf([{ scope: { repos: ['w:widgets/**'] }, actions: ['*'] }])).toEqual({
       role: 'custom',
     })
     expect(
       roleOf([
         { scope: { all: true }, actions: ['*'] },
-        { scope: { teams: ['widgets'] }, actions: ['repos:read'] },
+        { scope: { repos: ['w:widgets/**'] }, actions: ['repos:read'] },
       ]),
     ).toEqual({ role: 'admin', scope: { all: true } })
     expect(
       roleOf([
-        { scope: { teams: ['widgets'] }, actions: developer },
-        { scope: { teams: ['gadgets'] }, actions: [...rolePresets.viewer.actions] },
+        { scope: { repos: ['w:widgets/**'] }, actions: developer },
+        { scope: { repos: ['w:gadgets/**'] }, actions: [...rolePresets.viewer.actions] },
       ]),
     ).toEqual({ role: 'custom' })
   })
@@ -65,11 +65,11 @@ describe('roleOf', () => {
 
 describe('grantsForRole', () => {
   test('admin always covers everything; other presets keep the scope', () => {
-    expect(grantsForRole('admin', { teams: ['widgets'] })).toEqual([
+    expect(grantsForRole('admin', { repos: ['w:widgets/**'] })).toEqual([
       { scope: { all: true }, actions: ['*'] },
     ])
-    expect(grantsForRole('maintainer', { teams: ['widgets', 'widgets'], repos: [] })).toEqual([
-      { scope: { teams: ['widgets'] }, actions: [...rolePresets.maintainer.actions] },
+    expect(grantsForRole('maintainer', { repos: ['w:widgets/**', 'w:widgets/**'] })).toEqual([
+      { scope: { repos: ['w:widgets/**'] }, actions: [...rolePresets.maintainer.actions] },
     ])
   })
 

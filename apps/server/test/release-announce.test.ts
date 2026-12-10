@@ -73,7 +73,7 @@ const setting = (key: string, value: unknown, scope: SettingEntry['scope'] = { a
   })
 
 const announce = (value: Record<string, unknown> = {}) =>
-  setting('releases.announce', { channels: [CHANNEL], ...value }, { teams: ['libs'] })
+  setting('releases.announce', { channels: [CHANNEL], ...value }, { repos: ['work:g/app'] })
 
 const fakeAgent = (
   fail = false,
@@ -229,10 +229,7 @@ const fixRelease = async (version: string) => {
 const makeDeps = (): ServerDeps => {
   const config = parseConfig({
     forges: { work: { kind: 'gitlab', url: 'https://git.acme.test', create: () => fake.forge } },
-    teams: {
-      libs: { owns: ['work:g/app'] },
-      shops: { owns: ['work:g/shop'] },
-    },
+    fleet: { work: { include: ['g/app', 'g/shop'], exclude: [] } },
   })
   return {
     config,
@@ -315,7 +312,7 @@ describe('detection', () => {
     await announce({ impact: false })
     await announcer.sweep()
     expect(await announcer.stateOf(app)).toBeDefined()
-    await setting('releases.announce', { channels: [] }, { teams: ['libs'] })
+    await setting('releases.announce', { channels: [] }, { repos: ['work:g/app'] })
     await announcer.sweep()
     expect(await announcer.stateOf(app)).toBeUndefined()
   })
@@ -709,17 +706,17 @@ const breakingIndexed = async () => {
 }
 
 describe('impact reach and notes', () => {
-  test('access.crossTeam off counts other teams instead of naming them', async () => {
+  test('access.catalogReach off counts other repositories instead of naming them', async () => {
     await announce({ notes: false })
-    await setting('access.crossTeam', 'off')
+    await setting('access.catalogReach', 'off')
     const message = await breakingIndexed()
-    expect(message).toContain('1 repository of other teams')
+    expect(message).toContain('1 other repository')
     expect(message).not.toContain('g/shop')
   })
 
-  test('access.crossTeam metadata names other teams without file links', async () => {
+  test('access.catalogReach metadata names other repositories without file links', async () => {
     await announce({ notes: false })
-    await setting('access.crossTeam', 'metadata')
+    await setting('access.catalogReach', 'metadata')
     const message = await breakingIndexed()
     expect(message).toContain('g/shop|g/shop')
     expect(message).not.toContain('Cart.tsx')

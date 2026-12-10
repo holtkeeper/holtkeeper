@@ -441,10 +441,10 @@ export interface LibraryIndexDeps {
     analyses: AnalysisStore
     settings: SettingStore
     kv?: KvStore
-    /** Panel forges and teams, whose hosts and fleet hold private Go modules. */
+    /** Panel forges, whose hosts and fleet hold private Go modules. */
     config?: Pick<ConfigStore, 'list'>
   }
-  /** Forges, fleet and teams of the config file, for the private Go module patterns. */
+  /** Forges and fleet of the config file, for the private Go module patterns. */
   config?: GoPrivateConfig
   artifacts?: ArtifactStore
   credentials: CredentialSource

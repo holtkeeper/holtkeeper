@@ -9,7 +9,7 @@ import type { ConventionMode, ConventionStatus } from './types.ts'
 import { yamlSplices } from './yaml-edit.ts'
 
 /**
- * One golden file every repository of a team should match:
+ * One golden file every repository of the fleet should match:
  * - `exact`: the whole file, ignoring line endings and trailing blank lines;
  * - `json-subset` / `yaml-subset`: every key and array item the golden content defines;
  * - `lines-present`: every non-blank line of the golden content, in any order.
@@ -162,8 +162,8 @@ export function conventionChange(
   return {
     id: `stack:${repo.path}:${spec.path}:${hash(JSON.stringify(comparison.edits))}`,
     title: creates
-      ? `Add ${spec.path} from the team convention`
-      : `Align ${spec.path} with the team convention`,
+      ? `Add ${spec.path} from the repository convention`
+      : `Align ${spec.path} with the repository convention`,
     description: comparison.problems.join('\n'),
     confidence: 'review',
     source: 'stack',

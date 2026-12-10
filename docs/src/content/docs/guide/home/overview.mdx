@@ -23,10 +23,10 @@ import {
 
 See in one place what needs you, what changed this week, how your repositories are doing and how much of the AI budget is spent. Home is the first page after sign-in and is open to every role; each card shows only what your permissions let through.
 
-<Screen title="Home › Overview" caption="The strip sums the repositories in the current scope; the right end counts analyses that are not current.">
+<Screen title="Home › Overview" caption="The strip sums the repositories the filter keeps; the right end counts analyses that are not current.">
   <Toolbar title="Home">
-    <Segmented slot="start" items={['My teams:24', 'All I can see:61']} />
-    <Tag>Team: Any ▾</Tag>
+    <Segmented slot="start" items={['All', 'My activity']} active={1} />
+    <Tag>3 mo ▾</Tag>
     <Button primary>Review inbox · 5</Button>
   </Toolbar>
   <Strip
@@ -57,18 +57,17 @@ See in one place what needs you, what changed this week, how your repositories a
   </Scroll>
 </Screen>
 
-## Pick the scope
+## Pick the repositories
 
-The switch at the top narrows every card on Home at once.
+The filter at the top narrows every card on Home at once.
 
-- **My teams** shows the repositories of your home teams. Pick them on [Account › My teams](/guide/account/profile/#choose-your-teams).
-- **All I can see** shows every repository your grants reach.
-- **Team: Any ▾** narrows Home to one team; <Ui>Clear</Ui> goes back to _My teams_.
+- **My activity** shows the repositories you worked in over the last 6, 3 or 1 months: pushes, merge requests you opened or reviewed, and comments, read from GitLab.
+- **All** shows every repository your grants reach.
 
-Your choice is remembered in this browser. Items about no repository, such as a budget warning, show in every position; an item about several repositories shows when any of them is in scope.
+Your choice is remembered with your account. Items about no repository, such as a budget warning, always show; an item about several repositories shows when any of them is kept.
 
 :::tip
-If you have not picked any teams, the switch reads _My teams 0_ and a **Choose your teams** link appears. Until then _Needs attention_, _What changed_ and _Repositories_ point you there instead of showing an empty card.
+With no activity in the period, _Repositories_ says so and offers <Ui>Show all</Ui>. Accounts without GitLab, such as agent accounts, cannot pick My activity.
 :::
 
 ## Work through Needs attention
@@ -137,12 +136,12 @@ Other $10.00
 
 | Card               | What it shows                                                                                                                                                                            | Needs        |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| Fleet health       | One tick per repository in scope, worst first, the count per status and how many analyses are stale.                                                                                     | `repos:read` |
+| Fleet health       | One tick per repository the filter keeps, worst first, the count per status and how many analyses are stale.                                                                             | `repos:read` |
 | AI spend this week | Spend of the broadest budget you may read against its weekly limit, split by product feature, with a marker where automatic work stops, the projection, the reserve and _Resets Monday_. | `ai:read`    |
 | What changed       | One sentence per notable event of the last 7 days: versions, deploys, setting changes, accepted rules, new repositories and the like. <Ui>Full history</Ui> opens the audit log.         |              |
-| Repositories       | The ten worst repositories in scope with one cell per health area you may read.                                                                                                          | `repos:read` |
+| Repositories       | The ten worst repositories the filter keeps, with one cell per health area you may read.                                                                                                 | `repos:read` |
 
-In **Repositories**, a health cell opens that area of the repository hub (Security, Libraries, Licenses, CI, Releases…) and the path opens its Overview. The footer names the scope and links to the full list when there are more.
+In **Repositories**, a health cell opens that area of the repository hub (Security, Libraries, Licenses, CI, Releases…) and the path opens its Overview. The footer links to the full list when there are more.
 
 ## Related
 
@@ -150,4 +149,4 @@ In **Repositories**, a health cell opens that area of the repository hub (Securi
 - [Repositories](/guide/repos/repositories/) — the whole fleet with every health cell.
 - [AI spend](/guide/ops/ai-spend/) — budgets, forecasts and spend per feature.
 - [Audit log](/guide/settings/audit-log/) — the full history behind _What changed_.
-- [Fleet concepts](/start/concepts/fleet/) — repositories, folders, teams and health.
+- [Fleet concepts](/start/concepts/fleet/) — repositories, folders, the activity filter and health.

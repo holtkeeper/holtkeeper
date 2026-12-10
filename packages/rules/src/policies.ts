@@ -1,9 +1,9 @@
-import type { RepoTarget } from '@holtkeeper/access'
 import {
   type CommitConventionsSetting,
   commitConventionsKey,
   commitConventionsSchema,
 } from '@holtkeeper/commit-conventions'
+import type { RepoRef } from '@holtkeeper/forge'
 import { resolveRepoTests, resolveSetting } from '@holtkeeper/settings'
 import type { SettingEntry } from '@holtkeeper/store'
 import type { RuleAgent } from '@holtkeeper/store'
@@ -52,7 +52,7 @@ const noTestsPolicyFact = (reason?: string) =>
  */
 export function policiesFor(
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
   agent: RuleAgent,
 ): RulePolicy[] {
   const parsed = commitConventionsSchema.safeParse(

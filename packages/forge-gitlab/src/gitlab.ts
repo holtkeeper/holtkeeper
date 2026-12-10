@@ -26,6 +26,7 @@ import {
 } from '@holtkeeper/forge'
 import { z } from 'zod'
 
+import { dayBefore, toRepositoryActivity } from './activity.ts'
 import { gitlabHooks } from './hooks.ts'
 import { createGitLabClient, encode, GitLabApiError, type FetchLike } from './http.ts'
 import { invalidReason, parseHunks, renderBody, textPosition, type PositionFile } from './review.ts'
@@ -662,6 +663,17 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
         })
       }
       return members
+    },
+
+    async *listRepositoryActivity(repo, query) {
+      const events = client.paginate(`${project(repo)}/events`, anySchema, {
+        after: dayBefore(query.sinceDay),
+        sort: 'asc',
+      })
+      for await (const raw of events) {
+        const activity = toRepositoryActivity(raw)
+        if (activity && activity.at.slice(0, 10) >= query.sinceDay) yield activity
+      }
     },
 
     async getCurrentUser() {

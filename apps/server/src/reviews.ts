@@ -1,4 +1,3 @@
-import type { RepoTarget } from '@holtkeeper/access'
 import type {
   ReviewDetail,
   ReviewList,
@@ -15,6 +14,8 @@ import {
   reviewMetricsSchema,
 } from '@holtkeeper/review'
 import type { AnalysisHead, AnalysisRecord, AnalysisStore, LearningStore } from '@holtkeeper/store'
+
+const repoKey = (repo: RepoRef) => `${repo.forge}:${repo.path}`
 
 /** Rows `GET /api/reviews` returns by default and at most. */
 export const REVIEWS_LIMIT = { default: 50, max: 200 }
@@ -52,8 +53,8 @@ function reviewRowOf(head: Pick<AnalysisHead, 'id' | 'repo' | 'createdAt' | 'met
 /** What `listReviews` filters by; `since` and `limit` are already defaulted and capped. */
 export interface ReviewFilter {
   repo?: RepoRef
-  /** Team key: only repositories it owns. */
-  team?: string
+  /** Only these repositories (`forge:path`): the caller's active ones. */
+  repos?: ReadonlySet<string>
   verdict?: ReviewRow['verdict']
   since: string
   before?: string
@@ -69,9 +70,9 @@ export interface ReviewFilter {
 export async function listReviews(
   source: {
     analyses: Pick<AnalysisStore, 'heads'>
-    targetOf: (repo: RepoRef) => RepoTarget
+    targetOf: (repo: RepoRef) => RepoRef
   },
-  canRead: (target: RepoTarget) => boolean,
+  canRead: (target: RepoRef) => boolean,
   filter: ReviewFilter,
 ): Promise<ReviewList> {
   const rows: ReviewRow[] = []
@@ -93,7 +94,7 @@ export async function listReviews(
     for (const head of heads) {
       const target = source.targetOf(head.repo)
       if (!canRead(target)) continue
-      if (filter.team && !target.teams.includes(filter.team)) continue
+      if (filter.repos && !filter.repos.has(repoKey(head.repo))) continue
       const row = reviewRowOf(head)
       if (!row || (filter.verdict && row.verdict !== filter.verdict)) continue
       rows.push(row)
@@ -117,12 +118,12 @@ export async function listReviews(
 const WINDOW_PAGE = 200
 
 /**
- * Sums over every review head of the window `filter` matches (repository, team, verdict, since),
+ * Sums over every review head of the window `filter` matches (repository, active repositories, verdict, since),
  * from stored metrics, reading at most `REVIEWS_SCAN` heads; `partial` when it stopped there.
  */
 async function windowTotals(
-  source: { analyses: Pick<AnalysisStore, 'heads'>; targetOf: (repo: RepoRef) => RepoTarget },
-  canRead: (target: RepoTarget) => boolean,
+  source: { analyses: Pick<AnalysisStore, 'heads'>; targetOf: (repo: RepoRef) => RepoRef },
+  canRead: (target: RepoRef) => boolean,
   filter: ReviewFilter,
 ): Promise<ReviewWindowTotals> {
   const totals: ReviewWindowTotals = {
@@ -150,7 +151,7 @@ async function windowTotals(
     exhausted = heads.length < take
     for (const head of heads) {
       const target = source.targetOf(head.repo)
-      if (!canRead(target) || (filter.team && !target.teams.includes(filter.team))) continue
+      if (!canRead(target) || (filter.repos && !filter.repos.has(repoKey(head.repo)))) continue
       const row = reviewRowOf(head)
       if (!row || (filter.verdict && row.verdict !== filter.verdict)) continue
       totals.reviews += 1
@@ -217,25 +218,25 @@ export function reviewDetail(
 export interface ReviewQualityFilter {
   by: QualityGroup
   repo?: RepoRef
-  /** Team key: only repositories it owns. */
-  team?: string
+  /** Only these repositories (`forge:path`): the caller's active ones. */
+  repos?: ReadonlySet<string>
   /** Only signals read at or after this time. */
   since: string
 }
 
 /**
  * How review comments fared (`qualityRows`) on repositories `canRead` allows, from the stored
- * signals only; narrowed to one repository or team, and to signals read since `since`.
+ * signals only; narrowed to one repository or to the active repositories, and to signals read since `since`.
  */
 export async function reviewQuality(
   source: {
     learnings: Pick<LearningStore, 'reactions'>
-    targetOf: (repo: RepoRef) => RepoTarget
+    targetOf: (repo: RepoRef) => RepoRef
   },
-  canRead: (target: RepoTarget) => boolean,
+  canRead: (target: RepoRef) => boolean,
   filter: ReviewQualityFilter,
 ): Promise<ReviewQuality> {
-  const targets = new Map<string, RepoTarget>()
+  const targets = new Map<string, RepoRef>()
   const readable = (key: string) => {
     const known = targets.get(key)
     if (known) return canRead(known)
@@ -252,7 +253,7 @@ export async function reviewQuality(
     (signal) =>
       signal.updatedAt >= filter.since &&
       readable(signal.repo) &&
-      (!filter.team || targets.get(signal.repo)?.teams.includes(filter.team)),
+      (!filter.repos || filter.repos.has(signal.repo)),
   )
   return { by: filter.by, ...qualityRows(signals, filter.by) }
 }

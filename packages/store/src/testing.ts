@@ -6,6 +6,7 @@ import { learningStoreTests } from './learnings-contract.ts'
 import { ruleStoreTests } from './rules-contract.ts'
 import { slackMessageStoreTests } from './slack-contract.ts'
 import type {
+  RepoActivityDay,
   AuditEventInput,
   LibraryChunk,
   LibraryChunkFilter,
@@ -51,7 +52,6 @@ const job = (path: string, createdAt: string, overrides: Partial<NewJob> = {}): 
 const usage = (overrides: Partial<NewAiUsageRecord> = {}): NewAiUsageRecord => ({
   at: '2026-10-01T10:00:00.000Z',
   repo: { forge: 'work', path: 'games/app' },
-  teams: ['games'],
   taskKind: 'review',
   actor: 'jane',
   provider: 'anthropic',
@@ -138,6 +138,44 @@ const libraryIssue = (number: number, overrides: Partial<LibraryIssue> = {}): Li
   createdAt: '2026-10-01T00:00:00.000Z',
   updatedAt: '2026-10-02T00:00:00.000Z',
   ...overrides,
+})
+
+const outcome = (promise: Promise<void>) =>
+  promise.then(
+    () => 'stored',
+    () => 'refused',
+  )
+
+const activityDay = (
+  path: string,
+  date: string,
+  userId: string,
+  commits = 1,
+  forge = 'work',
+): RepoActivityDay => ({
+  forge,
+  path,
+  userId,
+  username: `user-${userId}`,
+  day: date,
+  commits,
+  mergeRequests: 0,
+  reviews: 1,
+  comments: 2,
+  lastAt: `${date}T12:00:00.000Z`,
+})
+
+const activityRow = (forge: string, date: string, userId: string): RepoActivityDay => ({
+  forge,
+  path: 'acme/round',
+  userId,
+  username: 'gizmo',
+  day: date,
+  commits: 0,
+  mergeRequests: 1,
+  reviews: 0,
+  comments: 0,
+  lastAt: `${date}T08:30:00.000Z`,
 })
 
 const t = (minute: number) => `2026-10-30T10:${String(minute).padStart(2, '0')}:00.000Z`
@@ -377,7 +415,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         name: 'GitLab bot',
         kind: 'gitlab',
         url: 'https://gitlab.test',
-        scope: { teams: ['games'] },
+        scope: { repos: ['work:games/**'] },
         secret: 'v1.sealed',
         expiresAt: '2026-12-01T00:00:00.000Z',
         rotation: { enabled: true, daysBefore: 7, lifetimeDays: 30 },
@@ -539,7 +577,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
           ref: 'v1.0.0',
           options: { budget: { js: 100 } },
           actor: 'jane',
-          group: 'games',
           maxAttempts: 5,
           schedule: 'nightly',
           reason: 'sha 1a2b3c4 != head 5d6e7f8',
@@ -548,7 +585,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(queued).toMatchObject({
         analyzer: 'bundle',
         repo: { forge: 'work', path: 'games/a' },
-        group: 'games',
         ref: 'v1.0.0',
         options: { budget: { js: 100 } },
         trigger: 'manual',
@@ -884,10 +920,10 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(await store.jobs.list({ repos: [] })).toEqual([])
     })
 
-    test('jobs: search by id prefix, repository, team, analyzer and listed analyzers', async () => {
+    test('jobs: search by id prefix, repository, analyzer and listed analyzers', async () => {
       const a = await store.jobs.enqueue(job('games/Alpha', t(1)))
       const b = await store.jobs.enqueue(job('games/beta', t(2), { analyzer: 'changelog' }))
-      const c = await store.jobs.enqueue(job('games/gamma', t(3), { group: 'Widgets' }))
+      const c = await store.jobs.enqueue(job('games/Widgets', t(3)))
       const ids = async (search: { text: string; analyzers?: string[] }) =>
         (await store.jobs.list({ search })).map((j) => j.id)
 
@@ -1080,13 +1116,13 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(same.map((j) => j.repo.path)).toEqual(['games/b', 'games/a', 'games/a'])
     })
 
-    test('jobs: targets lists each repository and team once', async () => {
+    test('jobs: targets lists each repository once', async () => {
       await store.jobs.enqueue(job('games/a', t(0)))
       await store.jobs.enqueue(job('games/a', t(1), { analyzer: 'changelog' }))
-      await store.jobs.enqueue(job('games', t(2), { group: 'games' }))
+      await store.jobs.enqueue(job('*', t(2), { analyzer: 'stack' }))
       const targets = await store.jobs.targets()
       expect(targets.toSorted((a, b) => a.repo.path.localeCompare(b.repo.path))).toEqual([
-        { repo: { forge: 'work', path: 'games' }, group: 'games' },
+        { repo: { forge: 'work', path: '*' } },
         { repo: { forge: 'work', path: 'games/a' } },
       ])
     })
@@ -1103,7 +1139,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         usage({
           at: '2026-10-03T10:00:00.000Z',
           repo: { forge: 'work', path: 'tools/cli' },
-          teams: ['tools'],
           outcome: 'error',
           error: 'boom',
         }),
@@ -1112,7 +1147,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(first.id).toBeString()
       expect(first).toMatchObject({
         costSource: 'reported',
-        teams: ['games'],
       })
       expect(first.analyzer).toBeUndefined()
       const all = await store.aiUsage.list()
@@ -1128,7 +1162,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       ).toEqual(['02'])
       expect((await store.aiUsage.list({ model: 'claude-sonnet-5-5' })).length).toBe(1)
       expect((await store.aiUsage.list({ analyzer: 'review' })).length).toBe(1)
-      expect((await store.aiUsage.list({ team: 'tools' })).length).toBe(1)
       expect(
         (
           await store.aiUsage.list({
@@ -1145,7 +1178,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         ).length,
       ).toBe(1)
       expect((await store.aiUsage.list({ scopes: [] })).length).toBe(0)
-      expect((await store.aiUsage.list({ scopes: [{ teams: ['tools'] }] })).length).toBe(1)
+      expect((await store.aiUsage.list({ scopes: [{ repos: ['tools/**'] }] })).length).toBe(1)
       expect((await store.aiUsage.list({ scopes: [{ repos: ['work:games/**'] }] })).length).toBe(2)
       expect(
         (
@@ -1166,21 +1199,19 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(first.transcriptRef).toBeUndefined()
     })
 
-    test('ai usage: interactive and subject round-trip; actor, origin and teams filter', async () => {
+    test('ai usage: interactive and subject round-trip; actor and origin filter', async () => {
       const automatic = await store.aiUsage.append(usage({ actor: 'system' }))
       const person = await store.aiUsage.append(
         usage({
           at: '2026-10-02T10:00:00.000Z',
           interactive: true,
           subject: 'MR !42',
-          teams: ['games', 'web'],
         }),
       )
       await store.aiUsage.append(
         usage({
           at: '2026-10-03T10:00:00.000Z',
           repo: { forge: 'work', path: 'tools/cli' },
-          teams: ['tools'],
           interactive: false,
           actor: 'agent:learning',
         }),
@@ -1197,14 +1228,9 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect((await store.aiUsage.list({ actor: 'system' })).map((r) => r.id)).toEqual([
         automatic.id,
       ])
-      expect((await store.aiUsage.list({ teams: ['web', 'tools'] })).length).toBe(2)
-      expect(await store.aiUsage.list({ teams: [] })).toEqual([])
       expect(
         (
-          await store.aiUsage.list({
-            teams: ['games'],
-            scopes: [{ teams: ['web'] }],
-          })
+          await store.aiUsage.list({ origin: 'interactive', scopes: [{ repos: ['games/**'] }] })
         ).map((r) => r.id),
       ).toEqual([person.id])
       const [people] = await store.aiUsage.aggregate({
@@ -1217,7 +1243,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         ['interactive', 1],
       ])
       const [games] = await store.aiUsage.aggregate({
-        filter: { teams: ['games'] },
+        filter: { scopes: [{ repos: ['games/**'] }] },
       })
       expect(games?.runs).toBe(2)
     })
@@ -1240,7 +1266,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       const [sum] = await store.aiUsage.aggregate({ filter: { taskKinds: ['review', 'chat'] } })
       expect(sum).toMatchObject({ runs: 2, costUsd: 5 })
       const scoped = await store.aiUsage.aggregate({
-        filter: { taskKinds: ['triage'], scopes: [{ teams: ['games'] }] },
+        filter: { taskKinds: ['triage'], scopes: [{ repos: ['games/**'] }] },
       })
       expect(scoped[0]).toMatchObject({ runs: 1, costUsd: 2 })
     })
@@ -1313,7 +1339,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         usage({
           at: '2026-10-11T08:00:00.000Z',
           model: 'claude-sonnet-5-5',
-          teams: ['games', 'web'],
+          repo: { forge: 'work', path: 'web/site' },
           costUsd: 0.25,
         }),
       )
@@ -1321,7 +1347,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         usage({
           at: '2026-11-02T08:00:00.000Z',
           repo: { forge: 'work', path: 'misc/x' },
-          teams: [],
           outcome: 'denied-budget',
           durationMs: 0,
           inputTokens: 0,
@@ -1367,12 +1392,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         ['2026-10', 'claude-sonnet-5-5', 1],
         ['2026-11', 'claude-opus-5-5', 1],
       ])
-      const byTeam = await store.aiUsage.aggregate({ groupBy: ['team'] })
-      expect(byTeam.map((b) => [b.key.team, b.runs])).toEqual([
-        ['', 1],
-        ['games', 3],
-        ['web', 1],
-      ])
       const byRepo = await store.aiUsage.aggregate({
         groupBy: ['repo', 'analyzer', 'taskKind', 'provider'],
       })
@@ -1385,6 +1404,12 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         },
         {
           repo: 'work:misc/x',
+          analyzer: '',
+          taskKind: 'review',
+          provider: 'anthropic',
+        },
+        {
+          repo: 'work:web/site',
           analyzer: '',
           taskKind: 'review',
           provider: 'anthropic',
@@ -1402,7 +1427,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(
         (
           await store.aiUsage.aggregate({
-            filter: { scopes: [{ teams: ['web'] }] },
+            filter: { scopes: [{ repos: ['web/**'] }] },
           })
         )[0]?.runs,
       ).toBe(1)
@@ -1448,14 +1473,9 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(changed.version).toBe(2)
       expect(changed.updatedBy).toBeUndefined()
       await config.put({
-        type: 'team',
+        type: 'repoTraits',
         id: 'games',
-        data: {
-          owns: ['work:games/**'],
-          exclude: [],
-          consumes: ['tools/**'],
-          members: [{ id: 'jane', role: 'maintainer' }],
-        },
+        data: { pattern: 'games/**', forge: 'work', traits: { ssr: false } },
         updatedAt: t(3),
       })
       await config.put({
@@ -1465,20 +1485,20 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         updatedAt: t(3),
       })
       await config.put({
-        type: 'team',
+        type: 'repoTraits',
         id: 'apps',
-        data: { owns: ['apps/*'], exclude: ['apps/old'], consumes: [], members: [] },
+        data: { pattern: 'apps/*', traits: {} },
         updatedAt: t(4),
       })
 
       expect(await config.get('forge', 'work')).toEqual(changed)
       expect(await config.get('forge', 'missing')).toBeUndefined()
-      expect(await config.get('team', 'work')).toBeUndefined()
-      expect((await config.list('team')).map((d) => d.id)).toEqual(['apps', 'games'])
+      expect(await config.get('repoTraits', 'work')).toBeUndefined()
+      expect((await config.list('repoTraits')).map((d) => d.id)).toEqual(['apps', 'games'])
       expect((await config.list()).map((d) => `${d.type}:${d.id}`)).toEqual([
         'forge:work',
-        'team:apps',
-        'team:games',
+        'repoTraits:apps',
+        'repoTraits:games',
         'trigger:label:port',
       ])
       expect(await config.history('forge', 'work')).toEqual([
@@ -1493,7 +1513,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
           updatedBy: 'alice',
         },
       ])
-      expect(await config.history('team', 'nope')).toEqual([])
+      expect(await config.history('repoTraits', 'nope')).toEqual([])
 
       await config.remove('forge', 'work')
       expect(await config.get('forge', 'work')).toBeUndefined()
@@ -2233,6 +2253,75 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect((await store.users.getUser('u1'))?.avatarSeed).toBe('reroll-1')
       await store.users.putUser(user('u1'))
       expect((await store.users.getUser('u1'))?.avatarSeed).toBeUndefined()
+    })
+
+    test('activity: replaceFrom replaces one repository from a day on, idempotently', async () => {
+      const activity = store.activity
+      if (!activity) return
+      const round = { forge: 'work', path: 'acme/round' }
+      await activity.replaceFrom(round, '2026-10-01', [
+        activityDay('acme/round', '2026-10-01', '7'),
+        activityDay('acme/round', '2026-10-02', '7'),
+        activityDay('acme/round', '2026-10-03', '8'),
+      ])
+      await activity.replaceFrom({ forge: 'work', path: 'acme/square' }, '2026-10-01', [
+        activityDay('acme/square', '2026-10-02', '7'),
+      ])
+      await activity.replaceFrom({ forge: 'lab', path: 'acme/round' }, '2026-10-01', [
+        activityDay('acme/round', '2026-10-02', '7', 4, 'lab'),
+      ])
+      const next = [activityDay('acme/round', '2026-10-02', '7', 5)]
+      await activity.replaceFrom(round, '2026-10-02', next)
+      await activity.replaceFrom(round, '2026-10-02', next)
+
+      const rows = await activity.forUsers([{ forge: 'work', userId: '7' }], '2026-10-01')
+      expect(rows.map((entry) => [entry.path, entry.day, entry.commits])).toEqual([
+        ['acme/round', '2026-10-01', 1],
+        ['acme/round', '2026-10-02', 5],
+        ['acme/square', '2026-10-02', 1],
+      ])
+      expect(rows[0]).toEqual(activityDay('acme/round', '2026-10-01', '7'))
+      expect(await activity.forUsers([{ forge: 'work', userId: '8' }], '2026-10-01')).toEqual([])
+      expect(
+        await outcome(
+          activity.replaceFrom(round, '2026-10-05', [activityDay('acme/round', '2026-10-04', '7')]),
+        ),
+      ).toBe('refused')
+      expect(
+        await outcome(
+          activity.replaceFrom(round, '2026-10-01', [activityDay('acme/other', '2026-10-04', '7')]),
+        ),
+      ).toBe('refused')
+    })
+
+    test('activity: forUsers windows by day across forges; prune drops old days', async () => {
+      const activity = store.activity
+      if (!activity) return
+      await activity.replaceFrom({ forge: 'work', path: 'acme/round' }, '2026-09-01', [
+        activityRow('work', '2026-09-01', '7'),
+        activityRow('work', '2026-10-01', '7'),
+      ])
+      await activity.replaceFrom({ forge: 'lab', path: 'acme/round' }, '2026-09-01', [
+        activityRow('lab', '2026-10-01', '3'),
+        activityRow('lab', '2026-10-01', '7'),
+      ])
+      const both = await activity.forUsers(
+        [
+          { forge: 'work', userId: '7' },
+          { forge: 'lab', userId: '3' },
+        ],
+        '2026-09-15',
+      )
+      expect(both.map((r) => `${r.forge}:${r.userId}:${r.day}`)).toEqual([
+        'lab:3:2026-10-01',
+        'work:7:2026-10-01',
+      ])
+      expect(await activity.forUsers([], '2026-01-01')).toEqual([])
+      expect(await activity.prune('2026-09-15')).toBe(1)
+      expect(await activity.prune('2026-09-15')).toBe(0)
+      expect(
+        (await activity.forUsers([{ forge: 'work', userId: '7' }], '2026-01-01')).map((r) => r.day),
+      ).toEqual(['2026-10-01'])
     })
   })
 }

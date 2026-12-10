@@ -27,12 +27,12 @@ const entry = (
   updatedAt,
 })
 
-const repo = { forge: 'work', path: 'games/app-x', teams: ['games'] }
+const repo = { forge: 'work', path: 'games/app-x' }
 
 describe('resolveSetting', () => {
   const entries = [
     entry('global', { all: true }, 30),
-    entry('group', { teams: ['games'] }, 60),
+    entry('group', { repos: ['games/**'] }, 60, '2026-01-01'),
     entry('glob', { repos: ['games/app-*'] }, 90),
   ]
 
@@ -42,24 +42,24 @@ describe('resolveSetting', () => {
       resolveSetting(entries, 'learnings.expiryDays', { ...repo, path: 'games/adventure' })?.id,
     ).toBe('group')
     expect(
-      resolveSetting(entries, 'learnings.expiryDays', { forge: 'work', path: 'tools/x', teams: [] })
-        ?.id,
+      resolveSetting(entries, 'learnings.expiryDays', { forge: 'work', path: 'tools/x' })?.id,
     ).toBe('global')
     expect(resolveSetting(entries, 'learnings.approvalDelayDays', repo)).toBeUndefined()
   })
 
-  test('a deeper folder beats a shallower one, and a folder beats a team', () => {
-    const web = { forge: 'work', path: 'acme/round/web', teams: ['widgets'] }
+  test('a deeper folder beats a shallower one', () => {
+    const web = { forge: 'work', path: 'acme/round/web' }
     const layered = [
       entry('global', { all: true }, 30),
-      entry('team', { teams: ['widgets'] }, 60, '2026-10-07'),
       entry('shallow', { repos: ['acme/**'] }, 60, '2026-10-05'),
       entry('deep', { repos: ['work:acme/round/**'] }, 90, '2026-09-01'),
     ]
     const without = (...ids: string[]) => layered.filter((e) => !ids.includes(e.id))
     expect(resolveSetting(layered, 'learnings.expiryDays', web)?.id).toBe('deep')
     expect(resolveSetting(without('deep'), 'learnings.expiryDays', web)?.id).toBe('shallow')
-    expect(resolveSetting(without('deep', 'shallow'), 'learnings.expiryDays', web)?.id).toBe('team')
+    expect(resolveSetting(without('deep', 'shallow'), 'learnings.expiryDays', web)?.id).toBe(
+      'global',
+    )
     expect(
       resolveSetting(layered, 'learnings.expiryDays', { ...web, path: 'acme/square/web' })?.id,
     ).toBe('shallow')
@@ -67,18 +67,8 @@ describe('resolveSetting', () => {
       resolveSetting(layered, 'learnings.expiryDays', {
         forge: 'work',
         path: 'gizmo/api',
-        teams: [],
       })?.id,
     ).toBe('global')
-  })
-
-  test('a team listed with a folder ranks like the team, so the newer entry wins', () => {
-    const web = { forge: 'work', path: 'acme/round/web', teams: ['widgets'] }
-    const both = [
-      entry('union', { teams: ['widgets'], repos: ['acme/round/**'] }, 90, '2026-09-01'),
-      entry('team', { teams: ['widgets'] }, 60, '2026-10-05'),
-    ]
-    expect(resolveSetting(both, 'learnings.expiryDays', web)?.id).toBe('team')
   })
 
   test('exact paths beat globs and newer entries break ties', () => {
@@ -112,9 +102,9 @@ describe('resolveSetting', () => {
 describe('settingCascade', () => {
   const entries = [
     entry('global', { all: true }, 30),
-    entry('group', { teams: ['games'] }, 60),
+    entry('group', { repos: ['games/**'] }, 60, '2026-01-01'),
     entry('glob', { repos: ['games/app-*'] }, 90),
-    entry('other', { teams: ['tools'] }, 'x'),
+    entry('other', { repos: ['tools/**'] }, 'x'),
   ]
 
   test('lists covering entries from the one that applies to the broadest', () => {
@@ -130,7 +120,7 @@ describe('settingCascade', () => {
     const all = settingCascades(
       [
         ...entries,
-        { ...entry('fix', { teams: ['tools'] }, true), key: 'learnings.approvalDelayDays' },
+        { ...entry('fix', { repos: ['tools/**'] }, true), key: 'learnings.approvalDelayDays' },
       ],
       repo,
     )
@@ -145,7 +135,7 @@ describe('resolveGlobalSetting', () => {
     const entries = [
       entry('old', { all: true }, 30, '2026-09-01'),
       entry('new', { all: true }, 60, '2026-10-01'),
-      entry('group', { teams: ['games'] }, 90, '2026-11-01'),
+      entry('group', { repos: ['games/**'] }, 90, '2026-11-01'),
     ]
     expect(resolveGlobalSetting(entries, 'learnings.expiryDays')?.id).toBe('new')
     expect(resolveGlobalSetting(entries.slice(2), 'learnings.expiryDays')).toBeUndefined()
@@ -173,8 +163,8 @@ const at = (key: string, id: string, scope: Scope, value: unknown): SettingEntry
 describe('effectiveSettings', () => {
   const entries = [
     at('learnings.expiryDays', 'global', { all: true }, 30),
-    at('learnings.expiryDays', 'group', { teams: ['games'] }, 60),
-    at('llm.provider', 'narrow', { teams: ['games'] }, 'Other'),
+    at('learnings.expiryDays', 'group', { repos: ['games/**'] }, 60),
+    at('llm.provider', 'narrow', { repos: ['games/**'] }, 'Other'),
     at('llm.provider', 'everywhere', { all: true }, 'Main'),
     at('llm.model', 'retired', { all: true }, 'old'),
     at('acme.unknown', 'unknown', { all: true }, 1),

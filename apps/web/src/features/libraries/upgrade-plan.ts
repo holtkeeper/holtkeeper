@@ -3,26 +3,29 @@ import { useState } from 'react'
 
 import { useDependencyUpgrade } from '../../api/queries.ts'
 import { narrowImpact, upgradeVersions } from '../../lib/dependencies.ts'
-import { viewTeam } from '../../lib/home-scope.ts'
 import { repoKey } from '../../lib/repo.ts'
 import { upgradePrompt } from '../../lib/upgrade-prompt.ts'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 
 type User = DependencyDetail['usedBy'][number]
 
-/** Repositories the scope switch keeps, and how many of other teams are folded away. */
+/**
+ * Repositories the repository filter keeps, and how many others are folded away under an activity
+ * filter until expanded.
+ */
 export function useFoldedUsers(usedBy: readonly User[]) {
-  const { view, scope } = useScope()
+  const { period, activity } = useRepoFilter()
   const [expanded, setExpanded] = useState(false)
-  const scoped = scope(usedBy)
-  const folding = view === 'mine' && scoped.others.items > 0
-  const narrowed = viewTeam(view) !== undefined || (folding && !expanded)
+  const active = period ? new Set(activity.map((entry) => entry.repo)) : undefined
+  const kept = active ? usedBy.filter((user) => active.has(repoKey(user.repo))) : [...usedBy]
+  const others = usedBy.length - kept.length
+  const narrowed = active !== undefined && !expanded
   return {
-    shown: narrowed ? scoped.shown : [...usedBy],
-    folded: folding ? scoped.others : undefined,
+    shown: narrowed ? kept : [...usedBy],
+    folded: active && others > 0 ? { items: others } : undefined,
     expanded,
     toggle: () => setExpanded(!expanded),
-    accept: (repo: string) => !narrowed || scoped.shown.some((user) => repoKey(user.repo) === repo),
+    accept: (repo: string) => !narrowed || kept.some((user) => repoKey(user.repo) === repo),
   }
 }
 

@@ -13,7 +13,7 @@ import {
 
 const policy = { approvalDelayDays: 3, expiryDays: 90 }
 const now = '2026-01-10T00:00:00.000Z'
-const repo = { forge: 'work', path: 'acme/round/web', teams: ['widgets'] }
+const repo = { forge: 'work', path: 'acme/round/web' }
 const source = { repo: 'work:acme/round/web', mergeRequest: 7, noteId: 'n1', at: now }
 
 const draft = (text = 'Use integer cents for prices.') =>

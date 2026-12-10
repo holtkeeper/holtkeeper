@@ -26,7 +26,7 @@ import {
   Ui,
 } from '@ui'
 
-See every setting as it applies to one repository, where each value comes from, override it for just this repository, and control how the repository gets updates. It is the **Settings** tab of the [repository hub](/guide/repos/repository-hub/); a team's Settings tab on [Repos › Teams](/guide/repos/teams/) works the same way for the team.
+See every setting as it applies to one repository, where each value comes from, override it for just this repository, and control how the repository gets updates. It is the **Settings** tab of the [repository hub](/guide/repos/repository-hub/).
 
 <Screen title="Repos › acme/round/web › Settings" caption="Rows overridden here carry an accent bar; the chip names the layer the winning value comes from.">
   <Toolbar title="Settings">
@@ -36,7 +36,7 @@ See every setting as it applies to one repository, where each value comes from, 
   </Toolbar>
   <Stack>
 
-<Tag>Default 125</Tag> → <Tag>Org 9</Tag> → <Tag>Team Widgets 5</Tag> →
+<Tag>Default 125</Tag> → <Tag>Org 9</Tag> → <Tag>Path pattern 5</Tag> →
 <Tag tone="acc">This repo 3</Tag>
 
   </Stack>
@@ -70,11 +70,10 @@ Each row is one setting with the value that wins for this repository, in words w
 | ------------ | ------------------------------------------------------------------------------------------------ |
 | Default      | Holtkeeper's built-in default (drawn dashed).                                                    |
 | Org          | Set for the whole organization.                                                                  |
-| Team …       | Set for one of the repository's owner teams, such as `Team Widgets`.                             |
 | Path pattern | Set for repositories matching a path pattern: a folder such as `acme/round/**`, or `acme/*/web`. |
 | This repo    | Set for exactly this repository (accented).                                                      |
 
-The legend above the table shows how many settings each layer wins, so it reads as the key. Among path patterns the deeper folder wins (`acme/round/**` over `acme/**`). On a team's Settings tab the team's own entries read **This team**.
+The legend above the table shows how many settings each layer wins, so it reads as the key. Among path patterns the deeper folder wins (`acme/round/**` over `acme/**`).
 
 ## Find a setting
 
@@ -105,7 +104,7 @@ Global settings say they have one value for all repositories and cannot be overr
   </Stack>
 </Screen>
 
-An override of this repository can be edited inline or removed later. A value that comes from a shared entry, such as a team or a path pattern, opens the full entry editor instead, since changing it affects other repositories. <Ui>Full editor</Ui> opens that editor for any row.
+An override of this repository can be edited inline or removed later. A value that comes from a shared entry, such as a path pattern, opens the full entry editor instead, since changing it affects other repositories. <Ui>Full editor</Ui> opens that editor for any row.
 
 :::caution
 Overriding needs `settings:write` on the repository. Every change is recorded in the [audit log](/guide/settings/audit-log/).
@@ -192,7 +191,6 @@ Reading this tab needs `settings:read` on the repository; the webhook URL, <Ui>P
 ## Related
 
 - [Repository hub](/guide/repos/repository-hub/) — the page this tab belongs to.
-- [Teams](/guide/repos/teams/) — the team Settings tab, with the same view.
 - [Analyzers](/guide/settings/analyzers/) — defaults for every repository.
 - [Policies](/start/concepts/policies/) — rules that limit what settings may say.
 - [Setting keys](/reference/setting-keys/) — every key and its shape.

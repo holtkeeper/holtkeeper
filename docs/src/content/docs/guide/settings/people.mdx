@@ -1,6 +1,6 @@
 ---
 title: People & access
-description: Everyone who signed in with GitLab, their role and the repositories their GitLab roles give them, agent accounts, and how far everyone reads other teams' catalog.
+description: Everyone who signed in with GitLab, their role and the repositories their GitLab roles give them, agent accounts, and how far everyone reads the catalog of repositories past their own access.
 panel: Settings › People & access
 route: /settings/people
 permission: users:read
@@ -24,7 +24,7 @@ import {
   Ui,
 } from '@ui'
 
-Everyone who signed in with GitLab, their role and the repositories their GitLab roles give them, agent accounts, and how far everyone reads other teams' catalog.
+Everyone who signed in with GitLab, their role and the repositories their GitLab roles give them, agent accounts, and how far everyone reads the catalog of repositories past their own access.
 
 <Screen title="Settings › People & access" caption="Status starts at Active and No access; disabled people fold into a button under the table.">
   <Toolbar title="People & access" crumbs={['Settings']}>
@@ -46,32 +46,30 @@ Everyone who signed in with GitLab, their role and the repositories their GitLab
   <Toolbar>
     <Tag slot="start">Search people</Tag>
     <Tag>Role</Tag>
-    <Tag>Team</Tag>
     <Tag>Status: Active, No access</Tag>
   </Toolbar>
   <Scroll>
 
-| Person                        | Role                              | Repositories       | Teams                               | Last seen  | Status                           |
-| ----------------------------- | --------------------------------- | ------------------ | ----------------------------------- | ---------- | -------------------------------- |
-| **Mira K.** · `@mira` · `you` | <Tag tone="acc">Super admin</Tag> | Everything         | <Tag>Gizmo</Tag>                    | now        | <Tag tone="ok">Active</Tag>      |
-| **Jon D.** · `@jond`          | Admin                             | Everything         | <Tag>Widgets</Tag>                  | 2 h ago    | <Tag tone="ok">Active</Tag>      |
-| **Ana P.** · `@ana`           | Member                            | 4 manage · 12 read | <Tag>Gizmo</Tag> <Tag>Widgets</Tag> | yesterday  | <Tag tone="ok">Active</Tag>      |
-| **Leo S.** · `@leo`           | Member                            | None               | <Tag>Gizmo</Tag>                    | 5 days ago | <Tag tone="warn">No access</Tag> |
-| **Claude** · agent account    | Agent                             | Reads everything   | —                                   | 1 h ago    | <Tag tone="ok">Active</Tag>      |
+| Person                        | Role                              | Repositories       | Last seen  | Status                           |
+| ----------------------------- | --------------------------------- | ------------------ | ---------- | -------------------------------- |
+| **Mira K.** · `@mira` · `you` | <Tag tone="acc">Super admin</Tag> | Everything         | now        | <Tag tone="ok">Active</Tag>      |
+| **Jon D.** · `@jond`          | Admin                             | Everything         | 2 h ago    | <Tag tone="ok">Active</Tag>      |
+| **Ana P.** · `@ana`           | Member                            | 4 manage · 12 read | yesterday  | <Tag tone="ok">Active</Tag>      |
+| **Leo S.** · `@leo`           | Member                            | None               | 5 days ago | <Tag tone="warn">No access</Tag> |
+| **Claude** · agent account    | Agent                             | Reads everything   | 1 h ago    | <Tag tone="ok">Active</Tag>      |
 
   </Scroll>
 </Screen>
 
 ## Find a person
 
-Search matches name, email, GitLab username and team; **Role**, **Team** and **Status** narrow it, and the toolbar says how many of how many are shown.
+Search matches name, email, GitLab username; **Role** and **Status** narrow it, and the toolbar says how many of how many are shown.
 
 | Column       | Meaning                                                                                                   |
 | ------------ | --------------------------------------------------------------------------------------------------------- |
 | Person       | Avatar, name, GitLab username (or _agent account_), and `you` on your own row.                            |
 | Role         | Super admin, Admin, Member or Agent.                                                                      |
 | Repositories | How many tracked repositories the person manages and reads through GitLab roles; _Everything_ for admins. |
-| Teams        | The person's home teams, else the teams they are a member of.                                             |
 | Last seen    | Their last signed-in request.                                                                             |
 | Status       | Active, No access (their GitLab roles reach no tracked repository), Disabled.                             |
 
@@ -90,7 +88,7 @@ Repository access comes from GitLab: change it there. Holtkeeper reads it at eac
 
 ## Open a person
 
-Click a row, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the GitLab account, status, role, teams and when they were added.
+Click a row, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the GitLab account, status, role and when they were added.
 
 <Screen title="Settings › People & access › Ana P.">
   <Sheet title="Ana P." position="3 of 18">
@@ -100,7 +98,7 @@ Click a row, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the GitLa
     <Tag slot="tags">Member</Tag>
     <Button slot="actions">Disable</Button>
     <Button slot="actions">⋯</Button>
-    <Tabs items={['Access', 'Role', 'Teams', 'Activity']} />
+    <Tabs items={['Access', 'Role', 'Activity']} />
     <Stack>
 
 | Repository       | GitLab role | Holtkeeper | Synced         |
@@ -117,7 +115,6 @@ Click a row, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the GitLa
 | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | Access   | The repositories from GitLab roles, with the GitLab role, Manage or Read, and when it was read.                               |
 | Role     | For people: <Ui>Make admin</Ui> or <Ui>Remove admin</Ui>, super admins only. For agents: the preset. Super admins are locked. |
-| Teams    | The person's home teams.                                                                                                      |
 | Activity | What they did, as far as the [Audit log](/guide/settings/audit-log/) lets you see it.                                         |
 
 <Ui>Disable</Ui> and <Ui>Enable</Ui> (admins) never apply to yourself or a super admin; only super
@@ -130,20 +127,20 @@ the panel: a name and a preset, Viewer or Admin (super admins only). Its first l
 once; later ones come from <Ui>Issue login link</Ui> on its sheet, valid 15 minutes, 1 hour or 24
 hours. A link works once. See [Agent access to the panel](/develop/agent-access/).
 
-## Set the reach across teams
+## Set the catalog reach
 
-**Reach** is one level for every person, team and agent, without exceptions per team. It decides what people see of repositories outside their own access:
+**Reach** is one level for every person and agent, without exceptions. It decides what people see of repositories outside their own access:
 
 <Screen title="Settings › People & access · Reach">
   <Rows>
-    <Row title="Own teams only" sub="Nothing of other teams' repositories." />
+    <Row title="Own repositories only" sub="Nothing of repositories outside your access." />
     <Row
-      title="Catalog of every team"
+      title="Catalog of every repository"
       sub="Packages, public API, stack, usage counts and shared notes. No code."
     />
     <Row
-      title="Catalog and usage code of every team"
-      sub="The catalog plus the code of usages in other teams' repositories."
+      title="Catalog and usage code of every repository"
+      sub="The catalog plus the code of usages in every repository."
       selected
     >
       <Tag tone="acc">Current</Tag>
@@ -151,17 +148,17 @@ hours. A link works once. See [Agent access to the panel](/develop/agent-access/
   </Rows>
 </Screen>
 
-Changing it needs `settings:write` over everything. Findings, audits, jobs, releases, review output and source code never cross teams at any level.
+Changing it needs `settings:write` over everything. Findings, audits, jobs, releases, review output and source code never reach past a person's access at any level.
 
 ## Make repositories read-only
 
 **Read-only repositories** lists freezes: while a repository is frozen, Holtkeeper only analyzes it and never changes it.
 
-1. Add an entry, pick the teams or path patterns and give a reason. A new entry starts frozen.
+1. Add an entry, pick the path patterns and give a reason. A new entry starts frozen.
 2. Optionally set an end date; without one the freeze lasts until removed.
 3. To keep one repository of a frozen folder writable, add an entry for it with **frozen** switched off. The most specific entry wins.
 
-Anyone with `settings:write` on a folder, team or repository can lift a broader freeze there.
+Anyone with `settings:write` on a folder or repository can lift a broader freeze there.
 
 ## Who sees this section
 
@@ -172,5 +169,5 @@ The people list needs `users:read` over everything. With only `settings:read` yo
 - [Permissions](/start/concepts/permissions/) — roles and repository access explained.
 - [Permissions reference](/reference/permissions/) — every action and what it allows.
 - [Audit log](/guide/settings/audit-log/) — who changed whose access, and when.
-- [Profile](/guide/account/profile/) — your own account, teams and access.
+- [Profile](/guide/account/profile/) — your own account and access.
 - [Access](/modules/access/) — how grants are checked.

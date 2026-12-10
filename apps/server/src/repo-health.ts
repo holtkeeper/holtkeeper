@@ -1,5 +1,5 @@
-import type { Action, Principal, RepoTarget } from '@holtkeeper/access'
-import { metricsOf } from '@holtkeeper/analyzer'
+import type { Action, Principal } from '@holtkeeper/access'
+import { FLEET_PATH, metricsOf } from '@holtkeeper/analyzer'
 import { auditAnalysis } from '@holtkeeper/analyzers'
 import type {
   HealthTone,
@@ -72,7 +72,7 @@ export type HealthAccess = (action: Action) => boolean
 
 /** `HealthAccess` of `principal` on `repo`. */
 export const principalHealthAccess =
-  (principal: Principal, repo: RepoTarget): HealthAccess =>
+  (principal: Principal, repo: RepoRef): HealthAccess =>
   (action) =>
     canSee(principal, action, repo)
 
@@ -219,7 +219,7 @@ export function healthOf(cells: RepoHealthCells): RepoHealthStatus {
 }
 
 /** The analyzer options a repository's cells are judged by, from its settings cascade. */
-function judgedBy(settings: readonly SettingEntry[], repo: RepoTarget) {
+function judgedBy(settings: readonly SettingEntry[], repo: RepoRef) {
   const cascades = settingCascades(settings, repo)
   const analyzers = resolveRepoAnalyzers(cascades.get(repoAnalyzersKey) ?? [], repo)
   return {
@@ -238,7 +238,7 @@ export function indexSources(sources: HealthSources) {
   }
   const jobs = new Map<string, Job[]>()
   for (const job of sources.jobs)
-    if (job.group === undefined)
+    if (job.repo.path !== FLEET_PATH)
       jobs.set(repoKey(job.repo), [...(jobs.get(repoKey(job.repo)) ?? []), job])
   const releases = new Map(sources.releases.map((card) => [repoKey(card.repo), card]))
   return { sources, heads, jobs, releases }
@@ -255,7 +255,7 @@ type IndexedSources = ReturnType<typeof indexSources>
  */
 export function repoHealth(
   indexed: IndexedSources,
-  repo: RepoTarget,
+  repo: RepoRef,
   access: HealthAccess,
 ): RepoHealth {
   const { sources } = indexed

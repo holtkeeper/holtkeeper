@@ -11,7 +11,6 @@ import type { LinkProps } from '@tanstack/react-router'
 import { healthCells } from './home.ts'
 import { repoKey, repoSplat } from './repo.ts'
 import type { SettingsSearchEntry } from './settings-search.ts'
-import { keyAsTitle, type TeamTitleOf } from './team-titles.ts'
 
 /** Where a result comes from; also the palette's filter chips, in display order. */
 export const paletteKinds = [
@@ -40,7 +39,6 @@ export interface PaletteRepoState {
   key: string
   forge: string
   path: string
-  teams: string[]
   tone: PaletteTone
   cells: RepoHealthCells
 }
@@ -244,13 +242,10 @@ export const toneLabels: Record<PaletteTone, string> = {
 }
 
 /**
- * One result per readable repository, toned by its overall health. The subtitle names its teams
- * and the health cells that need attention.
+ * One result per readable repository, toned by its overall health. The subtitle names the health
+ * cells that need attention.
  */
-export function repoItems(
-  repos: readonly RepoSummary[],
-  titleOf: TeamTitleOf = keyAsTitle,
-): PaletteItem[] {
+export function repoItems(repos: readonly RepoSummary[]): PaletteItem[] {
   return repos.map((summary): PaletteItem => {
     const key = repoKey(summary.repo)
     const tone = healthTones[summary.health]
@@ -262,15 +257,13 @@ export function repoItems(
       id: `repos:${key}`,
       kind: 'repos',
       title: summary.repo.path,
-      subtitle: [summary.teams.map(titleOf).join(', '), toneLabels[tone], ...notes]
-        .filter(Boolean)
-        .join(' · '),
+      subtitle: [toneLabels[tone], ...notes].filter(Boolean).join(' · '),
       meta: toneLabels[tone],
       tone,
       mono: true,
-      keywords: `${summary.repo.forge} ${summary.teams.map((group) => `${group} ${titleOf(group)}`).join(' ')}`,
+      keywords: summary.repo.forge,
       link: { to: '/repos/$', params: { _splat: repoSplat(summary.repo) } },
-      repo: { key, ...summary.repo, teams: summary.teams, tone, cells: summary.cells },
+      repo: { key, ...summary.repo, tone, cells: summary.cells },
     }
   })
 }
@@ -398,7 +391,7 @@ export function actionItems(options: {
             id: 'actions:new-thread',
             kind: 'actions',
             title: 'New chat thread',
-            subtitle: 'Start a thread for the team, a group or one repository',
+            subtitle: 'Start a thread for everyone or one repository',
             keywords: 'chat ask',
             action: 'new-thread',
           } satisfies PaletteItem,

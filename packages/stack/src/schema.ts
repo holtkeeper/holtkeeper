@@ -41,7 +41,7 @@ const change: z.ZodType<CodeChange> = z.object({
 
 /** Validates `StackData`, e.g. uploads or records read back from the store. */
 export const stackDataSchema: z.ZodType<StackData> = z.object({
-  group: z.string(),
+  forge: z.string(),
   checkedAt: z.string(),
   soonDays: z.number().int().nonnegative(),
   repos: z.array(

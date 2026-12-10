@@ -11,12 +11,6 @@ describe('account sections', () => {
   })
 
   test('every provider gets the same sections', () => {
-    expect(visibleAccountSections()).toEqual([
-      'profile',
-      'teams',
-      'access',
-      'agents',
-      'preferences',
-    ])
+    expect(visibleAccountSections()).toEqual(['profile', 'access', 'agents', 'preferences'])
   })
 })

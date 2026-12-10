@@ -32,7 +32,7 @@ const config = parseConfig({
         }) as never,
     },
   },
-  teams: { games: { owns: ['work:games/*'] } },
+  fleet: { work: { include: ['games/*'], exclude: [] } },
 })
 
 const auth = headerAuth({

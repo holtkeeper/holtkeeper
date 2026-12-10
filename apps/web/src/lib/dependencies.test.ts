@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { DependencyRepo, DependencyRow, UpgradeImpact } from '@holtkeeper/api'
+import type { DependencyRow, UpgradeImpact } from '@holtkeeper/api'
 
 import {
   behindLabel,
@@ -18,7 +18,7 @@ import {
   parseLibrarySearch,
   parseLibraryTab,
   rolloutTargets,
-  scopeLibraryRows,
+  activityLibraryRows,
   sortRows,
   toCsv,
   upgradeVersions,
@@ -141,46 +141,21 @@ describe('narrowRow', () => {
   })
 })
 
-const repoEntry = (path: string, teams: string[]): DependencyRepo => ({
-  repo: { forge: 'work', path },
-  teams,
-  dependencies: 1,
-})
-
-describe('scopeLibraryRows', () => {
-  const repos = [repoEntry('games/arcade', ['games']), repoEntry('tools/cli', ['tools', 'infra'])]
+describe('activityLibraryRows', () => {
   const list = [
     row('widget-kit'),
     row('shape-lib', { usedBy: [{ repo: 'work:tools/cli', versions: ['2.0.0'] }] }),
   ]
 
-  test('my teams narrows shared rows to its repositories and marks the rest as other teams', () => {
-    const scoped = scopeLibraryRows(list, repos, 'mine', ['games'])
-    expect(scoped.map((item) => [item.name, item.teams])).toEqual([
-      ['widget-kit', ['games']],
-      ['shape-lib', ['infra', 'tools']],
-    ])
-    expect(scoped[0]?.usedBy).toEqual([{ repo: 'work:games/arcade', versions: ['1.0.0'] }])
-    expect(scoped[0]?.majorsBehind).toBe(1)
+  test('without an activity list rows stay whole', () => {
+    expect(activityLibraryRows(list, undefined)[0]?.usedBy).toHaveLength(2)
   })
 
-  test('all keeps rows whole with the groups of a home-group user first', () => {
-    const scoped = scopeLibraryRows(list, repos, 'all', ['games'])
-    expect(scoped[0]?.usedBy).toHaveLength(2)
-    expect(scoped[0]?.teams).toEqual(['games'])
-  })
-
-  test('a group keeps the libraries its repositories use, narrowed to them', () => {
-    const scoped = scopeLibraryRows(list, repos, 'team:tools', ['games'])
-    expect(scoped.map((item) => [item.name, item.teams])).toEqual([
-      ['widget-kit', ['infra', 'tools']],
-      ['shape-lib', ['infra', 'tools']],
-    ])
-    expect(scoped[0]?.usedBy).toEqual([{ repo: 'work:tools/cli', versions: ['2.0.0'] }])
-  })
-
-  test('without home groups rows stay whole', () => {
-    expect(scopeLibraryRows(list, repos, 'mine', [])[0]?.usedBy).toHaveLength(2)
+  test('narrows rows to the active repositories and drops libraries none of them uses', () => {
+    const narrowed = activityLibraryRows(list, ['work:games/arcade'])
+    expect(narrowed.map((item) => item.name)).toEqual(['widget-kit'])
+    expect(narrowed[0]?.usedBy).toEqual([{ repo: 'work:games/arcade', versions: ['1.0.0'] }])
+    expect(narrowed[0]?.majorsBehind).toBe(1)
   })
 })
 

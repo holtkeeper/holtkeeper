@@ -350,7 +350,7 @@ function OverviewTab({ detail, inSheet }: { detail: DependencyDetail; inSheet: b
               className="text-xs text-muted hover:text-foreground"
               onClick={users.toggle}
             >
-              {users.expanded ? 'Fold other teams' : 'Show other teams'}
+              {users.expanded ? 'Only my activity' : 'Show all repositories'}
             </button>
           ) : null
         }
@@ -374,8 +374,7 @@ function OverviewTab({ detail, inSheet }: { detail: DependencyDetail; inSheet: b
           ))}
           {users.folded && !users.expanded ? (
             <li className="px-3 py-2 text-xs text-muted">
-              Used in {plural(users.folded.items, 'repo')} of{' '}
-              {plural(users.folded.teams, 'other team')}
+              Used in {plural(users.folded.items, 'other repo')}
             </li>
           ) : null}
         </ul>
@@ -535,8 +534,7 @@ function UpgradeTab({
       </div>
       {users.folded && !users.expanded ? (
         <p className="text-xs text-muted">
-          Uses in {plural(users.folded.items, 'repo')} of {plural(users.folded.teams, 'other team')}{' '}
-          are left out.{' '}
+          Uses in {plural(users.folded.items, 'repo')} you were not active in are left out.{' '}
           <button type="button" className="text-foreground hover:underline" onClick={users.toggle}>
             Include them
           </button>

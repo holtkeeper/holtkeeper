@@ -3,14 +3,7 @@ import { type ForgeImage, type RepoRef, imageType } from '@holtkeeper/forge'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 
-import {
-  type AppContext,
-  type Env,
-  type ServerDeps,
-  authorize,
-  parseRepo,
-  repoTarget,
-} from '../context.ts'
+import { type AppContext, type Env, type ServerDeps, authorize, parseRepo } from '../context.ts'
 import { generatedRepoAvatar } from '../repo-avatar.ts'
 
 /** Largest uploaded avatar. */
@@ -64,6 +57,13 @@ const send = (c: AppContext, body: Uint8Array | string, contentType: string) => 
     : c.body(new Uint8Array(body), 200, typed)
 }
 
+const target = (c: AppContext, action: 'repos:read' | 'settings:write') => {
+  const repo = parseRepo(c.req.query('repo'))
+  if (!repo) throw new HTTPException(400, { message: 'repo is required' })
+  const principal = authorize(c, action, { kind: 'repo', repo: repo })
+  return { repo, principal }
+}
+
 /**
  * Repository avatars: an uploaded one, else the forge's (the project's or its nearest group's),
  * else a generated one with the repository's initials. Forge avatars are kept in the artifact
@@ -74,13 +74,6 @@ export function repoAvatarRoutes(deps: ServerDeps) {
   const app = new Hono<Env>()
   const forgeCache = new Map<string, CachedAvatar>()
   const pending = new Map<string, Promise<ForgeImage | undefined>>()
-
-  const target = (c: AppContext, action: 'repos:read' | 'settings:write') => {
-    const repo = parseRepo(c.req.query('repo'))
-    if (!repo) throw new HTTPException(400, { message: 'repo is required' })
-    const principal = authorize(c, action, { kind: 'repo', repo: repoTarget(config, repo) })
-    return { repo, principal }
-  }
 
   const stored = async (repo: RepoRef) => {
     const value = await store.kv?.get(kvKey(repo))

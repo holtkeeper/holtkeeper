@@ -3,11 +3,10 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ExternalLink, GitPullRequestArrow, MessageSquareCode, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { useRepos, useReviews } from '../../api/queries.ts'
+import { useReviews } from '../../api/queries.ts'
 import { formatUsd } from '../../lib/ai-usage.ts'
 import { neighbours } from '../../lib/flow.ts'
 import { formatDateTime, formatRelative } from '../../lib/format.ts'
-import { foldScope } from '../../lib/home-scope.ts'
 import { parseRepoKey, repoKey, repoSplat } from '../../lib/repo.ts'
 import {
   type ReviewSortKey,
@@ -47,7 +46,7 @@ import {
   buttonClass,
 } from '../../ui/index.ts'
 import { useConfigure } from '../settings/SettingsSheet.tsx'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { ReviewMergeRequestDialog, useCanReview } from './ReviewDialogs.tsx'
 import { ReviewOutcomes } from './ReviewOutcomes.tsx'
 import { ReviewReactions } from './ReviewReactions.tsx'
@@ -55,7 +54,6 @@ import { ReviewSheet } from './ReviewSheet.tsx'
 
 interface Row {
   review: ReviewRow
-  teams: readonly string[]
 }
 
 const columns = (narrowed: boolean): FleetColumn<Row, ReviewSortKey>[] => [
@@ -207,7 +205,7 @@ const periodOptions = reviewPeriods.map((days) => ({
 }))
 
 /**
- * The reviews table with its filters and sheet: every readable repository with the scope switch,
+ * The reviews table with its filters and sheet: every readable repository with the repository filter,
  * or one repository (`repo`) without the repository column. `search` holds filters and the open
  * run; `update` patches it.
  */
@@ -220,7 +218,7 @@ export function ReviewsBody({
   search: ReviewsSearch
   update: (patch: Partial<ReviewsSearch>) => void
 }) {
-  const { view, setView, homeTeams } = useScope()
+  const repoFilter = useRepoFilter()
   const [sort, setSort] = useState<SortState<ReviewSortKey>>(null)
   const since = reviewSince(search.days)
   const reviews = useReviews({
@@ -228,31 +226,23 @@ export function ReviewsBody({
     ...(search.verdict ? { verdict: search.verdict } : {}),
     ...(since ? { since } : {}),
   })
-  const repos = useRepos()
-  const teamsOf = new Map(
-    (repos.data?.repos ?? []).map((summary) => [repoKey(summary.repo), summary.teams]),
-  )
 
   if (reviews.isPending) return <Placeholder className="h-72" />
   if (reviews.isError) return <ErrorState error={reviews.error} />
 
   const loaded = reviews.data.pages.flatMap((page) => page.reviews)
-  const rows: Row[] = sortReviews(filterReviews(loaded, search), sort).map((review) => ({
-    review,
-    teams: teamsOf.get(repoKey(review.repo)) ?? [],
-  }))
-  const folded = foldScope(rows, view, homeTeams, (row) => row.teams)
-  const keys = (repo ? rows : [...folded.shown, ...folded.others]).map(
-    (row) => row.review.analysisId,
-  )
+  const active =
+    !repo && repoFilter.period ? new Set(repoFilter.activity.map((entry) => entry.repo)) : undefined
+  const rows: Row[] = sortReviews(filterReviews(loaded, search), sort)
+    .filter((review) => !active || active.has(repoKey(review.repo)))
+    .map((review) => ({ review }))
+  const keys = rows.map((row) => row.review.analysisId)
   const step = neighbours(keys, search.review)
   const current = rows.find((row) => row.review.analysisId === search.review)?.review
   const authors = reviewAuthors(loaded)
   const filtered = Boolean(search.q || search.verdict || search.mode || search.author)
   const window = reviews.data.pages[0]?.window
-  const narrowedHere = Boolean(
-    search.q || search.mode || search.author || (!repo && view !== 'all'),
-  )
+  const narrowedHere = Boolean(search.q || search.mode || search.author || active)
   const strip = (shown: readonly Row[]) =>
     window && !narrowedHere
       ? stripCells(window, window.partial ? '· at least' : undefined)
@@ -270,7 +260,16 @@ export function ReviewsBody({
         columns={columns(repo !== undefined)}
         sort={sort}
         onSort={setSort}
-        {...(repo ? {} : { scope: { value: view, onChange: setView, homeTeams } })}
+        {...(repo
+          ? {}
+          : {
+              repoFilter: {
+                value: repoFilter.filter,
+                onChange: repoFilter.setFilter,
+                linked: repoFilter.linked,
+                ready: repoFilter.ready,
+              },
+            })}
         strip={strip}
         noun={{ one: 'review', many: 'reviews' }}
         onOpen={(row) => update({ review: row.review.analysisId })}

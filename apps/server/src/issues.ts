@@ -3,7 +3,7 @@ import type { RepoRef } from '@holtkeeper/forge'
 import { type IssueTracker, cachedTracker } from '@holtkeeper/issues'
 import { JIRA_CREDENTIAL_KIND, jiraFromCredential } from '@holtkeeper/issues-jira'
 
-import { type ServerDeps, repoTarget } from './context.ts'
+import { type ServerDeps } from './context.ts'
 
 /**
  * The issue tracker of a repository: the most specific `jira` credential whose scope covers it,
@@ -11,11 +11,10 @@ import { type ServerDeps, repoTarget } from './context.ts'
  * when it cannot be opened, so release pages and tools fall back to plain ticket keys.
  */
 export const issueTrackerFor =
-  ({ config, store, credentials }: Pick<ServerDeps, 'config' | 'store' | 'credentials'>) =>
+  ({ store, credentials }: Pick<ServerDeps, 'store' | 'credentials'>) =>
   async (repo: RepoRef): Promise<IssueTracker | undefined> => {
-    const target = repoTarget(config, repo)
     const credential = (await store.credentials.list())
-      .filter((item) => item.kind === JIRA_CREDENTIAL_KIND && scopeCoversRepo(item.scope, target))
+      .filter((item) => item.kind === JIRA_CREDENTIAL_KIND && scopeCoversRepo(item.scope, repo))
       .toSorted((a, b) => scopeSpecificity(b.scope) - scopeSpecificity(a.scope))[0]
     if (!credential) return undefined
     try {

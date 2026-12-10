@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { AuditEvent, HistoryScope } from '@holtkeeper/api'
+import type { AuditEvent } from '@holtkeeper/api'
 
 import {
   actionLabel,
@@ -10,57 +10,33 @@ import {
   historyQueryOf,
   outcomeLabel,
   outcomeTone,
-  scopeRepos,
   targetLabel,
 } from './audit-log.ts'
 
 const now = new Date('2026-10-30T12:00:00.000Z')
 
-const scope: HistoryScope = {
-  repos: [
-    { repo: 'work:shop/web', teams: ['shop', 'frontend'] },
-    { repo: 'work:shop/api', teams: ['shop'] },
-    { repo: 'work:tools/cli', teams: ['tools'] },
-  ],
-  instance: false,
-}
-
-describe('scopeRepos', () => {
-  test('narrows to the home teams, their complement, or nothing', () => {
-    expect(scopeRepos('all', scope, ['shop'])).toBeUndefined()
-    expect(scopeRepos('mine', undefined, ['shop'])).toBeUndefined()
-    expect(scopeRepos('mine', scope, ['shop'])).toEqual(['work:shop/web', 'work:shop/api'])
-    expect(scopeRepos('mine', scope, [])).toEqual([])
-  })
-})
-
 describe('historyQueryOf', () => {
   test('the default looks back 7 days and sends nothing else', () => {
-    expect(historyQueryOf(emptyHistoryFilters, undefined, now)).toEqual({
+    expect(historyQueryOf(emptyHistoryFilters, now)).toEqual({
       from: '2026-10-23T12:00:00.000Z',
     })
   })
 
-  test('maps every filter; a picked repository wins over the scope', () => {
+  test('maps every filter', () => {
     expect(
       historyQueryOf(
         { actor: 'u1', area: 'release', repo: '', outcome: 'error', range: '24h' },
-        ['work:a/b', 'work:c/d'],
         now,
       ),
     ).toEqual({
       actor: 'u1',
       action: 'release',
       outcome: 'error',
-      repos: 'work:a/b,work:c/d',
       from: '2026-10-29T12:00:00.000Z',
     })
-    expect(
-      historyQueryOf({ ...emptyHistoryFilters, repo: 'work:x/y', range: 'all' }, ['work:a/b'], now),
-    ).toEqual({ repos: 'work:x/y' })
-    expect(historyQueryOf({ ...emptyHistoryFilters, range: 'all' }, [], now)).toEqual({
-      repos: '',
-    })
+    expect(historyQueryOf({ ...emptyHistoryFilters, repo: 'work:x/y', range: 'all' }, now)).toEqual(
+      { repos: 'work:x/y' },
+    )
   })
 })
 

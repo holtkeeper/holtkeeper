@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { Lightbulb } from 'lucide-react'
 import { useState } from 'react'
 
-import { useLearnings, useRepos, useTeamTitles } from '../../api/queries.ts'
+import { useLearnings, useRepos } from '../../api/queries.ts'
 import { neighbours } from '../../lib/flow.ts'
 import {
   defaultLearningStatuses,
@@ -53,7 +53,6 @@ export function LearningsTab({
   onOpen: (id: string | undefined) => void
   onCloseCreating: () => void
 }) {
-  const titleOf = useTeamTitles()
   const repoList = useRepos().data?.repos ?? []
   const [statuses, setStatuses] = useState<LearningStatus[]>([...defaultLearningStatuses])
   const [origins, setOrigins] = useState<LearningOrigin[]>([])
@@ -168,7 +167,7 @@ export function LearningsTab({
               <LearningRow
                 key={learning.id}
                 learning={learning}
-                scope={ruleScopeLabel(learning.scope, titleOf)}
+                scope={ruleScopeLabel(learning.scope)}
                 open={learning.id === selected}
                 onOpen={() => onOpen(learning.id)}
                 onDecide={(decision) => decide.run(learning, decision)}
@@ -237,11 +236,7 @@ function LearningRow({
         ) : null}
       </Td>
       <Td valign="top" className="whitespace-nowrap">
-        <span
-          className={learning.scope.all || learning.scope.teams?.length ? '' : 'mono text-[12px]'}
-        >
-          {scope}
-        </span>
+        <span className={learning.scope.all ? '' : 'mono text-[12px]'}>{scope}</span>
       </Td>
       <Td valign="top" className="whitespace-nowrap">
         {originLabel(learning.origin)}

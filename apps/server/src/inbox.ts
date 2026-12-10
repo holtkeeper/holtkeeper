@@ -7,13 +7,11 @@ import type { Learning, SettingEntry } from '@holtkeeper/store'
 import { type AllowlistEntry, allowlistSchema, isExpired } from '@holtkeeper/vuln'
 import { webPaths } from '@holtkeeper/web-paths'
 
-import { type ServerDeps, parseRepo, repoTarget, teamLabeler } from './context.ts'
+import type { ServerDeps } from './context.ts'
 import { canReadAiScope } from './routes/ai.ts'
 import { peopleOf } from './routes/avatars.ts'
-import { homeTeamsOf } from './routes/preferences.ts'
 import { liveLearnings } from './rules.ts'
 import { snoozedIds } from './snoozes.ts'
-import { scopeOwner } from './visibility.ts'
 
 /** How long the raw Inbox sources are reused between requests. */
 const INBOX_CACHE_MS = 30_000
@@ -35,13 +33,6 @@ interface InboxSources {
   budgets: { status: AiBudgetStatus; since: string }[]
 }
 
-/** An item with the team memberships that decide its section. */
-interface Placed {
-  item: InboxItem
-  /** Owner teams of each repository, or each owning team alone; empty for items above every team. */
-  memberships: string[][]
-}
-
 const keyOf = (repo: RepoRef) => `${repo.forge}:${repo.path}`
 
 const firstLine = (text: string, max = 160) => {
@@ -53,16 +44,10 @@ const firstLine = (text: string, max = 160) => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 
-/**
- * A scope as people read it: `All repositories`, `Team Web (web)`, a repository path, or a path
- * pattern such as a folder.
- */
-function scopeText(scope: Scope, label: (key: string) => string): string {
+/** A scope as people read it: `All repositories`, a repository path, or a path pattern. */
+function scopeText(scope: Scope): string {
   if (scope.all) return 'All repositories'
-  const parts = [
-    ...(scope.teams ?? []).map((team) => `Team ${label(team)}`),
-    ...(scope.repos ?? []).map((pattern) => exactRepo(pattern)?.path ?? pattern),
-  ]
+  const parts = (scope.repos ?? []).map((pattern) => exactRepo(pattern)?.path ?? pattern)
   return parts.join(', ') || 'Nothing'
 }
 
@@ -166,6 +151,14 @@ export const allowlistTitle = (notice: AllowlistNotice) =>
 
 const usd = (value: number) => `$${value.toFixed(2)}`
 
+const ref = (key: string): HomeRepoRef => ({ repo: key })
+
+const scopeRepos = (scope: Scope) =>
+  (scope.repos ?? []).flatMap((pattern) => {
+    const repo = exactRepo(pattern)
+    return repo ? [ref(keyOf(repo))] : []
+  })
+
 /**
  * The Inbox items `principal` may decide, from shared sources: pending learnings it may read and decide (`knowledge:read` and
  * `knowledge:write` over their scope), allowlist entries expiring within `ALLOWLIST_NOTICE_DAYS` (or expired) whose
@@ -173,30 +166,11 @@ const usd = (value: number) => `$${value.toFixed(2)}`
  * `warnPercent` this week whose scope it may read AI usage in and change settings of (`ai:read`
  * and `settings:write`).
  */
-function inboxItems(
-  deps: Pick<ServerDeps, 'config'>,
-  principal: Principal,
-  sources: InboxSources,
-  now: Date,
-): Placed[] {
-  const { config } = deps
-  const label = teamLabeler(config)
-  const teamsOfKey = (key: string) => {
-    const repo = parseRepo(key)
-    return repo ? repoTarget(config, repo).teams : []
-  }
-  const ref = (key: string): HomeRepoRef => ({ repo: key, teams: teamsOfKey(key) })
+function inboxItems(principal: Principal, sources: InboxSources, now: Date): InboxItem[] {
   const mayEditScope = (read: Action, write: Action, scope: Scope) =>
     can(principal, read, { kind: 'scope', scope }) &&
     can(principal, write, { kind: 'scope', scope })
-  const scopeRepos = (scope: Scope) =>
-    (scope.repos ?? []).flatMap((pattern) => {
-      const repo = exactRepo(pattern)
-      return repo ? [ref(keyOf(repo))] : []
-    })
-  const scopeMemberships = (scope: Scope) =>
-    scopeOwner(scope, (repo) => repoTarget(config, repo).teams).map((team) => [team])
-  const placed: Placed[] = []
+  const placed: InboxItem[] = []
 
   for (const learning of sources.learnings) {
     if (!mayEditScope('knowledge:read', 'knowledge:write', learning.scope)) continue
@@ -205,23 +179,20 @@ function inboxItems(
         ? learning.sources[0]?.author
         : undefined
     placed.push({
-      item: {
-        id: `learning:${learning.id}`,
-        kind: 'learning',
-        title: learning.text,
-        scope: scopeText(learning.scope, label),
-        repos: scopeRepos(learning.scope),
-        ...(learning.reason && { detail: firstLine(learning.reason) }),
-        href: webPaths.knowledge('learnings', { learning: learning.id }),
-        createdAt: learning.createdAt,
-        ...(proposer && { proposedBy: proposer }),
-        snoozed: false,
-        dueAt: learning.activeAt,
-        learningId: learning.id,
-        origin: learning.origin,
-        activeAt: learning.activeAt,
-      },
-      memberships: scopeMemberships(learning.scope),
+      id: `learning:${learning.id}`,
+      kind: 'learning',
+      title: learning.text,
+      scope: scopeText(learning.scope),
+      repos: scopeRepos(learning.scope),
+      ...(learning.reason && { detail: firstLine(learning.reason) }),
+      href: webPaths.knowledge('learnings', { learning: learning.id }),
+      createdAt: learning.createdAt,
+      ...(proposer && { proposedBy: proposer }),
+      snoozed: false,
+      dueAt: learning.activeAt,
+      learningId: learning.id,
+      origin: learning.origin,
+      activeAt: learning.activeAt,
     })
   }
 
@@ -230,24 +201,21 @@ function inboxItems(
     for (const notice of allowlistNotices(setting, now)) {
       const { entry, expired } = notice
       placed.push({
-        item: {
-          id: notice.id,
-          kind: 'allowlist',
-          title: allowlistTitle(notice),
-          scope: scopeText(setting.scope, label),
-          repos: notice.repos.map(ref),
-          detail: firstLine(entry.reason),
-          href: webPaths.security(),
-          createdAt: notice.since,
-          snoozed: false,
-          dueAt: new Date(notice.endsAt).toISOString(),
-          settingId: setting.id,
-          settingScope: setting.scope,
-          entry,
-          expires: notice.expires,
-          expired,
-        },
-        memberships: scopeMemberships(setting.scope),
+        id: notice.id,
+        kind: 'allowlist',
+        title: allowlistTitle(notice),
+        scope: scopeText(setting.scope),
+        repos: notice.repos.map(ref),
+        detail: firstLine(entry.reason),
+        href: webPaths.security(),
+        createdAt: notice.since,
+        snoozed: false,
+        dueAt: new Date(notice.endsAt).toISOString(),
+        settingId: setting.id,
+        settingScope: setting.scope,
+        entry,
+        expires: notice.expires,
+        expired,
       })
     }
   }
@@ -256,27 +224,24 @@ function inboxItems(
     if (!canReadAiScope(principal, status.scope)) continue
     if (!can(principal, 'settings:write', { kind: 'scope', scope: status.scope })) continue
     placed.push({
-      item: {
-        id: `budget:${status.id}:${status.week.key}`,
-        kind: 'budget',
-        title: `AI spend reached ${Math.floor(status.percent)}% of the ${usd(status.weeklyUsd)} weekly budget`,
-        scope: scopeText(status.scope, label),
-        repos: scopeRepos(status.scope),
-        detail:
-          status.action === 'block'
-            ? `${usd(status.spentUsd)} spent; automatic work stops at ${usd(status.weeklyUsd - status.reserveUsd)}, everything at ${usd(status.weeklyUsd)}`
-            : `${usd(status.spentUsd)} spent; this budget only warns, nothing stops`,
-        href: webPaths.settings('ai'),
-        createdAt: since,
-        snoozed: false,
-        dueAt: status.week.to,
-        week: status.week.key,
-        spentUsd: status.spentUsd,
-        weeklyUsd: status.weeklyUsd,
-        warnPercent: status.warnPercent,
-        ...(status.id !== 'default' && { settingId: status.id }),
-      },
-      memberships: scopeMemberships(status.scope),
+      id: `budget:${status.id}:${status.week.key}`,
+      kind: 'budget',
+      title: `AI spend reached ${Math.floor(status.percent)}% of the ${usd(status.weeklyUsd)} weekly budget`,
+      scope: scopeText(status.scope),
+      repos: scopeRepos(status.scope),
+      detail:
+        status.action === 'block'
+          ? `${usd(status.spentUsd)} spent; automatic work stops at ${usd(status.weeklyUsd - status.reserveUsd)}, everything at ${usd(status.weeklyUsd)}`
+          : `${usd(status.spentUsd)} spent; this budget only warns, nothing stops`,
+      href: webPaths.settings('ai'),
+      createdAt: since,
+      snoozed: false,
+      dueAt: status.week.to,
+      week: status.week.key,
+      spentUsd: status.spentUsd,
+      weeklyUsd: status.weeklyUsd,
+      warnPercent: status.warnPercent,
+      ...(status.id !== 'default' && { settingId: status.id }),
     })
   }
   return placed
@@ -287,26 +252,9 @@ const oldestFirst = (a: InboxItem, b: InboxItem) =>
 
 const awake = (items: readonly InboxItem[]) => items.filter((item) => !item.snoozed).length
 
-/**
- * Splits items into `mine` (owned by a home team, or above every team) and `teams`; without home
- * teams everything is `mine`. Each section is oldest first.
- */
-function sectionItems(
-  placed: readonly Placed[],
-  homeTeams: readonly string[],
-  snoozed: ReadonlySet<string>,
-): Pick<InboxFeed, 'mine' | 'teams'> {
-  const mine: InboxItem[] = []
-  const teams: InboxItem[] = []
-  for (const { item, memberships } of placed) {
-    const marked = { ...item, snoozed: snoozed.has(item.id) }
-    const home =
-      homeTeams.length === 0 ||
-      memberships.length === 0 ||
-      memberships.some((owners) => owners.some((team) => homeTeams.includes(team)))
-    ;(home ? mine : teams).push(marked)
-  }
-  return { mine: mine.toSorted(oldestFirst), teams: teams.toSorted(oldestFirst) }
+/** Items oldest first, marked when the caller snoozed them. */
+function markedItems(items: readonly InboxItem[], snoozed: ReadonlySet<string>): InboxItem[] {
+  return items.map((item) => ({ ...item, snoozed: snoozed.has(item.id) })).toSorted(oldestFirst)
 }
 
 /** The Inbox of a server: raw sources cached for `INBOX_CACHE_MS`, filtered per caller. */
@@ -325,31 +273,26 @@ function createInboxService(deps: ServerDeps) {
     return loading
   }
 
-  const sectioned = async (principal: Principal) => {
+  const listed = async (principal: Principal) => {
     const now = deps.now()
-    const [raw, homeTeams, snoozed] = await Promise.all([
+    const [raw, snoozed] = await Promise.all([
       sources(),
-      homeTeamsOf(deps, principal),
       snoozedIds(deps.store.kv, principal.id, now),
     ])
-    return sectionItems(inboxItems(deps, principal, raw, now), homeTeams, snoozed)
+    return markedItems(inboxItems(principal, raw, now), snoozed)
   }
 
   /** `GET /api/inbox` for `principal`. */
   const feed = async (principal: Principal): Promise<InboxFeed> => {
-    const { mine, teams } = await sectioned(principal)
-    const proposers = [...mine, ...teams].flatMap((item) =>
-      item.proposedBy ? [item.proposedBy] : [],
-    )
-    return { mine, teams, people: await peopleOf(deps, proposers) }
+    const items = await listed(principal)
+    const proposers = items.flatMap((item) => (item.proposedBy ? [item.proposedBy] : []))
+    return { items, people: await peopleOf(deps, proposers) }
   }
 
-  /** `GET /api/inbox/count` for `principal`: sizes of the sections without snoozed items. */
-  const count = async (principal: Principal): Promise<InboxCount> => {
-    const { mine, teams } = await sectioned(principal)
-    const result = { mine: awake(mine), teams: awake(teams) }
-    return { ...result, total: result.mine + result.teams }
-  }
+  /** `GET /api/inbox/count` for `principal`: items without snoozed ones. */
+  const count = async (principal: Principal): Promise<InboxCount> => ({
+    total: awake(await listed(principal)),
+  })
 
   /** Drops the cached sources, so the next read sees a decision just made. */
   const invalidate = () => {

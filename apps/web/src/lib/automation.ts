@@ -9,14 +9,6 @@ import type {
 } from '@holtkeeper/api'
 
 import type { StatusTone } from '../ui/colors.ts'
-import {
-  type ScopeCounts,
-  type ScopeView,
-  teamCounts,
-  teamView,
-  inHomeTeams,
-  viewTeam,
-} from './home-scope.ts'
 import { validateConfigId } from './repo.ts'
 
 /** Days of the week in the order schedules list them. */
@@ -344,51 +336,9 @@ export function scheduleHealth(runs: readonly ScheduleRun[], enabled: boolean): 
 export const isProblem = (state: ScheduleState): boolean =>
   state === 'failing' || state === 'partial' || state === 'blocked'
 
-/** Lane id rules covering every repository use, as `automation-flow` names it. */
-const EVERY_REPOSITORY = 'all'
-
-/**
- * Whether a rule belongs to the viewer's teams: it covers every repository, or its teams include
- * one of the home teams. A UI default, not a permission.
- */
-export const inMyTeams = (lanes: readonly string[], homeTeams: readonly string[]): boolean =>
-  lanes.includes(EVERY_REPOSITORY) || inHomeTeams(homeTeams, lanes)
-
-/**
- * Whether a rule with `lanes` belongs to a scope position: rules covering every repository belong
- * to *My teams* and to every team.
- */
-export function laneInView(
-  lanes: readonly string[],
-  view: ScopeView,
-  homeTeams: readonly string[],
-): boolean {
-  if (view === 'all') return true
-  const team = viewTeam(view)
-  if (team === undefined) return inMyTeams(lanes, homeTeams)
-  return lanes.includes(EVERY_REPOSITORY) || lanes.includes(team)
-}
-
-/** Scope switch counts of rules by their lanes, as `laneInView` places them. */
-export const laneScopeCounts = (
-  lanesOf: readonly (readonly string[])[],
-  homeTeams: readonly string[],
-): ScopeCounts => ({
-  mine: lanesOf.filter((lanes) => inMyTeams(lanes, homeTeams)).length,
-  all: lanesOf.length,
-  teams: teamCounts(lanesOf.map((lanes) => lanes.filter((lane) => lane !== EVERY_REPOSITORY))).map(
-    ({ team }) => ({
-      team,
-      count: lanesOf.filter((lanes) => laneInView(lanes, teamView(team), homeTeams)).length,
-    }),
-  ),
-})
-
 /** What the schedule list filters by. */
 export interface ScheduleFilter {
   q?: string
-  /** Lane ids, e.g. `all` or a team. */
-  teams?: readonly string[]
   states?: readonly ScheduleState[]
   problems?: boolean
 }
@@ -404,7 +354,7 @@ interface ScheduleRowLike {
 
 /**
  * Rows matching `filter`, worst health first, then by name: the text matches name, id or an
- * analyzer; teams and states keep rows in one of them; `problems` keeps those needing a look.
+ * analyzer; states keep rows in one of them; `problems` keeps those needing a look.
  */
 export function filterSchedules<T extends ScheduleRowLike>(
   rows: readonly T[],
@@ -418,7 +368,6 @@ export function filterSchedules<T extends ScheduleRowLike>(
           [row.name, row.id, ...row.analyzers].some((text) =>
             text.toLowerCase().includes(needle),
           )) &&
-        (!filter.teams?.length || row.lanes.some((lane) => filter.teams?.includes(lane))) &&
         (!filter.states?.length || filter.states.includes(row.health.state)) &&
         (!filter.problems || isProblem(row.health.state)),
     )
@@ -433,7 +382,7 @@ export type AutomationTab = (typeof automationTabs)[number]
 
 /**
  * Search params of Ops › Automation: `view` (list by default, or map), the list's `tab`
- * (schedules by default), the map's team `lane`, the open `schedule` sheet or `rule` drawer (a
+ * (schedules by default), the map's `lane`, the open `schedule` sheet or `rule` drawer (a
  * rule node id), and `job`, whose path the map highlights.
  */
 export interface AutomationSearch {
@@ -507,7 +456,6 @@ export interface ScheduleDraft {
   cron: string
   timezone: string
   analyzers: string[]
-  teams: string[]
   repos: string[]
   allow: WindowDraft[]
   deny: WindowDraft[]
@@ -553,7 +501,6 @@ export function toScheduleDraft(entry?: ConfigEntryView<'schedule'>): ScheduleDr
     cron: data?.cron ?? '',
     timezone: data?.timezone ?? '',
     analyzers: [...(data?.analyzers ?? [])],
-    teams: data?.teams ?? [],
     repos: [...(data?.repos ?? [])],
     allow: (windows?.allow ?? []).map((w) => ({ days: [...w.days], from: w.from, to: w.to })),
     deny: (windows?.deny ?? []).map((w) => ({ days: [...w.days], from: w.from, to: w.to })),
@@ -633,7 +580,6 @@ export function toScheduleInput(draft: ScheduleDraft): PutConfigInput['schedule'
     analyzers: [...draft.analyzers],
     ...(draft.cadence === 'every' ? { every: draft.every.trim() } : { cron: draft.cron.trim() }),
     ...(draft.timezone.trim() ? { timezone: draft.timezone.trim() } : {}),
-    ...(draft.teams.length ? { teams: draft.teams } : {}),
     ...(draft.repos.length ? { repos: [...draft.repos] } : {}),
     ...(Object.keys(windows).length ? { windows } : {}),
     ...(jitter > 0 ? { jitterMinutes: jitter } : {}),
@@ -699,7 +645,8 @@ export interface TriggerDraft {
   analyzers: string[]
   /** Analyzers a new repository trigger leaves out. */
   exclude: string[]
-  teams: string[]
+  /** Path patterns the trigger is limited to; empty means every repository. */
+  repos: string[]
   /** Branch globs of a push trigger; empty means every branch. */
   branches: string[]
   actions: (typeof mergeRequestActions)[number][]
@@ -724,7 +671,7 @@ export function toTriggerDraft(
     on: data?.on ?? kind,
     analyzers: [],
     exclude: [],
-    teams: [],
+    repos: [],
     branches: [],
     actions: [],
     draft: false,
@@ -739,20 +686,20 @@ export function toTriggerDraft(
       return {
         ...draft,
         analyzers: [...data.analyzers],
-        teams: data.teams ?? [],
+        repos: [...(data.repos ?? [])],
       }
     case 'push':
       return {
         ...draft,
         analyzers: [...data.analyzers],
-        teams: data.teams ?? [],
+        repos: [...(data.repos ?? [])],
         branches: [...(data.branches ?? [])],
       }
     case 'mergeRequest':
       return {
         ...draft,
         analyzers: [...data.analyzers],
-        teams: data.teams ?? [],
+        repos: [...(data.repos ?? [])],
         actions: [...(data.actions ?? [])],
         draft: data.draft ?? false,
       }
@@ -761,7 +708,7 @@ export function toTriggerDraft(
         ...draft,
         analyzers: [...(data.analyzers ?? [])],
         exclude: [...(data.exclude ?? [])],
-        teams: data.teams ?? [],
+        repos: [...(data.repos ?? [])],
       }
     case 'label':
       return { ...draft, analyzers: [...data.analyzers], label: data.label }
@@ -799,14 +746,14 @@ export function toTriggerInput(draft: TriggerDraft): TriggerDocumentData {
       return {
         on: 'tag',
         analyzers: [...draft.analyzers],
-        ...(draft.teams.length ? { teams: draft.teams } : {}),
+        ...(draft.repos.length ? { repos: [...draft.repos] } : {}),
       }
     case 'push':
       return {
         on: 'push',
         analyzers: [...draft.analyzers],
         ...(draft.branches.length ? { branches: [...draft.branches] } : {}),
-        ...(draft.teams.length ? { teams: draft.teams } : {}),
+        ...(draft.repos.length ? { repos: [...draft.repos] } : {}),
       }
     case 'mergeRequest':
       return {
@@ -816,14 +763,14 @@ export function toTriggerInput(draft: TriggerDraft): TriggerDocumentData {
           ? { actions: mergeRequestActions.filter((a) => draft.actions.includes(a)) }
           : {}),
         ...(draft.draft ? { draft: true } : {}),
-        ...(draft.teams.length ? { teams: draft.teams } : {}),
+        ...(draft.repos.length ? { repos: [...draft.repos] } : {}),
       }
     case 'newRepo':
       return {
         on: 'newRepo',
         ...(draft.analyzers.length ? { analyzers: [...draft.analyzers] } : {}),
         ...(draft.exclude.length ? { exclude: [...draft.exclude] } : {}),
-        ...(draft.teams.length ? { teams: draft.teams } : {}),
+        ...(draft.repos.length ? { repos: [...draft.repos] } : {}),
       }
     case 'label':
       return { on: 'label', label: draft.label.trim(), analyzers: [...draft.analyzers] }

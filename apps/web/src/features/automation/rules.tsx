@@ -1,6 +1,6 @@
 import type { RuleRef } from '../../lib/automation-flow.ts'
 import { normalizePolicies } from '../../lib/policies.ts'
-import { FreshnessAnalyzers, FreshnessTeams, SweepLimitsNote } from './freshness.tsx'
+import { FreshnessAnalyzers, FreshnessSetting, SweepLimitsNote } from './freshness.tsx'
 import type { AutomationModel } from './model.ts'
 import { PolicyForm } from './PolicyForm.tsx'
 import { ScheduleForm } from './ScheduleForm.tsx'
@@ -30,19 +30,14 @@ export function ruleId(ref: RuleRef): string | undefined {
   return undefined
 }
 
-/**
- * The form of one rule: a trigger, schedule or policy form, the freshness override of `team`
- * (every repository when absent).
- */
+/** The form of one rule: a trigger, schedule or policy form, or the freshness override. */
 export function RuleEditor({
   rule,
   model,
-  team,
   onDone,
 }: {
   rule: RuleRef
   model: AutomationModel
-  team?: string | undefined
   onDone: () => void
 }) {
   const { writable } = model
@@ -84,13 +79,12 @@ export function RuleEditor({
     default:
       return (
         <div className="flex flex-col gap-4">
-          <FreshnessTeams
-            lanes={[{ id: team ?? 'all', label: team ?? 'All repositories' }]}
+          <FreshnessSetting
             settings={model.settings}
             overview={model.freshness}
             writable={writable}
           />
-          <FreshnessAnalyzers team={team} analyzers={model.analyzers} overview={model.freshness} />
+          <FreshnessAnalyzers analyzers={model.analyzers} overview={model.freshness} />
           <SweepLimitsNote settings={model.settings} />
         </div>
       )

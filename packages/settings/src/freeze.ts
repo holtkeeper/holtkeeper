@@ -1,4 +1,4 @@
-import type { RepoTarget } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { SettingEntry } from '@holtkeeper/store'
 
 import { type RepoFreeze, repoFreeze, repoFreezeSchema } from './definitions.ts'
@@ -35,7 +35,7 @@ export interface ResolvedRepoFreeze {
  */
 export function resolveRepoFreeze(
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
   now: Date = new Date(),
 ): ResolvedRepoFreeze {
   const inForce = settingCascade(entries, repoFreeze.key, repo).flatMap((entry) => {

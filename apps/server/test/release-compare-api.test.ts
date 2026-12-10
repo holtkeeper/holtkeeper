@@ -265,8 +265,8 @@ describe('release comparison of the public API', () => {
 
   test('refuses a caller outside the catalog reach of the repository', async () => {
     await store.settings.put({
-      id: 'cross-team',
-      key: 'access.crossTeam',
+      id: 'catalog-reach',
+      key: 'access.catalogReach',
       scope: { all: true },
       value: 'off',
       secret: false,

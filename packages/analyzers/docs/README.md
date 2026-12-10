@@ -11,12 +11,12 @@ import { builtinAnalyzers } from '@holtkeeper/analyzers'
 | `depgraph`      | repo  | dependency graph (JavaScript, Go): cycles, duplicate versions, statistics |
 | `api-surface`   | repo  | public API of every package per version, for agents and semver checks     |
 | `licenses`      | repo  | third-party licenses judged against allow and deny lists                  |
-| `stack`         | group | runtimes, images and tools with end of life, and the team's conventions   |
+| `stack`         | fleet | runtimes, images and tools with end of life, and the fleet's conventions  |
 | `branches`      | repo  | branches to clean up: merged, closed unmerged or stale, per author        |
 | `i18n`          | repo  | translation gaps per locale                                               |
 | `review`        | repo  | AI review of a merge request                                              |
 | `rule-miner`    | repo  | learnings mined from merged merge requests' review comments               |
-| `tracker`       | group | declared entities tracked across repositories and documents               |
+| `tracker`       | fleet | declared entities tracked across repositories and documents               |
 | `audit`         | repo  | vulnerability audit with osv-scanner (data is an `AuditReport`)           |
 | `upgrade-check` | repo  | AI check of what breaks when upgrading from one version to another        |
 

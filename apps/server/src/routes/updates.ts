@@ -20,7 +20,6 @@ import {
   parseRepo,
   publicUrlOf,
   readBody,
-  repoTarget,
 } from '../context.ts'
 import { type RepoHook, type RepoHooks, repoHookPath } from '../repo-hooks.ts'
 import type { Poller } from '../updates.ts'
@@ -46,6 +45,17 @@ const audit = (c: AppContext, action: string, repo: RepoRef, details: Record<str
     details,
   })
 
+const target = (repo: RepoRef) => ({ kind: 'repo' as const, repo: repo })
+
+const canWrite = (c: AppContext, repo: RepoRef) => {
+  try {
+    authorize(c, 'settings:write', target(repo))
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * How a repository learns about forge changes: `GET /repos/updates?repo=` shows its polling and
  * webhook state, `POST /repos/updates/poll` polls it now, `POST /repos/updates/webhook` issues or
@@ -58,7 +68,7 @@ const audit = (c: AppContext, action: string, repo: RepoRef, details: Record<str
  * `GET /repos/updates/fleet/:forge` shows the repositories polling knows for a forge's fleet (its
  * `fleetPatterns`), what those patterns matched before the forge's excludes, when it lists next and
  * its recent listings; `POST /repos/updates/fleet/:forge/list` lists them on the forge now. A
- * fleet spans every team on the forge, so its listing needs global `settings:read` to read and
+ * fleet spans the whole forge, so its listing needs global `settings:read` to read and
  * global `settings:write` to list (and to see `matched`). Repository endpoints need
  * `settings:read` on the repository to read, the rest `settings:write`; the webhook URL is only
  * shown to callers with `settings:write`. All answer 503 without a key-value store.
@@ -81,8 +91,6 @@ export function updateRoutes(deps: ServerDeps, options: UpdateRoutesOptions) {
       throw new HTTPException(404, { message: `forge ${repo.forge} is not configured` })
     return repo
   }
-
-  const target = (repo: RepoRef) => ({ kind: 'repo' as const, repo: repoTarget(deps.config, repo) })
 
   const view = async (c: AppContext, repo: RepoRef, withUrl: boolean): Promise<RepoUpdatesView> => {
     const { poller, hooks } = parts()
@@ -132,15 +140,6 @@ export function updateRoutes(deps: ServerDeps, options: UpdateRoutesOptions) {
       }),
       canRegister: forge?.kind === 'gitlab',
       ...(health && { webhookHealth: health }),
-    }
-  }
-
-  const canWrite = (c: AppContext, repo: RepoRef) => {
-    try {
-      authorize(c, 'settings:write', target(repo))
-      return true
-    } catch {
-      return false
     }
   }
 

@@ -32,8 +32,7 @@ See every library your repositories depend on, who uses which version, how far b
 
 <Screen title="Supply chain › Libraries" caption="One row per library; the versions column reads left to right from the newest version in use.">
   <Toolbar title="Libraries">
-    <Segmented slot="start" items={['My teams:14', 'All I can see:38']} />
-    <Tag>Team: Any ▾</Tag>
+    <Segmented slot="start" items={['All', 'My activity']} active={1} />
     <Button ghost>⋯</Button>
     <Button primary>Analyse now</Button>
   </Toolbar>
@@ -77,7 +76,7 @@ One row per library that a repository you can read depends on, from the newest d
 
 The segments above the table narrow it: **Third-party**, **Behind a major**, **Advisories** and **Internal**, plus an ecosystem switch; each carries its count. Every column sorts, and the filters, sort and open row live in the URL, so a link shows the same view.
 
-Under _My teams_ the versions and the behind figures are recomputed for your teams' repositories; other teams fold into one row at the end. <Ui>⋯</Ui> › <Ui>Export CSV</Ui> downloads the rows on screen.
+Under _My activity_ the versions and the behind figures are recomputed for the repositories you worked in. <Ui>⋯</Ui> › <Ui>Export CSV</Ui> downloads the rows on screen.
 
 :::note
 Advisories show only for repositories you may read audits of (`audits:read`), and the team's rules and learnings about it only with `knowledge:read`. Everything else follows your catalog reach.

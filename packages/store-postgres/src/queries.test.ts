@@ -28,12 +28,12 @@ describe('query building', () => {
   })
 
   test('dimension flags mark only requested dimensions', () => {
-    const flags = dimensionFlags(['week', 'team'])
+    const flags = dimensionFlags(['week', 'model'])
     expect(
       Object.entries(flags)
         .filter(([, on]) => on)
         .map(([d]) => d),
-    ).toEqual(['week', 'team'])
+    ).toEqual(['week', 'model'])
     expect(Object.values(dimensionFlags()).some(Boolean)).toBeFalse()
   })
 
@@ -44,8 +44,7 @@ describe('query building', () => {
         k_week: '2026-10-05',
         k_month: '',
         k_repo: '',
-        k_team: 'games',
-        k_model: '',
+        k_model: 'claude-opus-5-5',
         k_provider: '',
         k_task_kind: '',
         k_analyzer: '',
@@ -63,10 +62,10 @@ describe('query building', () => {
         unknown_cost: '2',
         avg_duration_ms: null,
       },
-      ['week', 'team'],
+      ['week', 'model'],
     )
     expect(bucket).toEqual({
-      key: { week: '2026-10-05', team: 'games' },
+      key: { week: '2026-10-05', model: 'claude-opus-5-5' },
       inputTokens: 300,
       outputTokens: 60,
       cacheReadTokens: 0,
@@ -84,13 +83,13 @@ describe('query building', () => {
     expect(
       coveredRepos(
         [
-          ['work', 'games/app', ['games']],
-          ['work', 'tools/cli', ['tools']],
+          ['work', 'games/app'],
+          ['work', 'tools/cli'],
         ],
-        [{ teams: ['tools'] }],
+        [{ repos: ['tools/**'] }],
       ),
-    ).toEqual([['work', 'tools/cli', ['tools']]])
-    expect(coveredRepos([['work', 'games/app', []]], [])).toEqual([])
+    ).toEqual([['work', 'tools/cli']])
+    expect(coveredRepos([['work', 'games/app']], [])).toEqual([])
   })
 
   test('job status lists', () => {

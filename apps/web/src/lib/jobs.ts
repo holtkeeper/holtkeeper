@@ -6,7 +6,6 @@ import type {
   JobStep,
   JobSummary,
   JobStats,
-  JobTargetView,
   JobWait,
   JobWaitKind,
   JobWorkerView,
@@ -16,7 +15,6 @@ import type {
 
 import { formatUsd } from './ai-usage.ts'
 import { formatDuration, formatRelative } from './format.ts'
-import { type ScopeView, inView } from './home-scope.ts'
 import { repoKey } from './repo.ts'
 
 export type JobStatus = Job['status']
@@ -102,12 +100,15 @@ export const isActiveJob = (job: Pick<JobSummary, 'status'>): boolean =>
 /** Whether the job can still be cancelled. */
 export const canCancelJob = (job: Pick<JobSummary, 'status'>): boolean => isActiveJob(job)
 
+/** Whether the job runs over a forge's fleet (its path is `*`) rather than one repository. */
+export const isFleetJob = (job: Pick<JobSummary, 'repo'>): boolean => job.repo.path === '*'
+
 /** Input that queues the same analyzer on the same target, ref and options as `job`. */
 export const rerunJobInput = (
-  job: Pick<JobSummary, 'analyzer' | 'repo' | 'group' | 'ref' | 'options'>,
+  job: Pick<JobSummary, 'analyzer' | 'repo' | 'ref' | 'options'>,
 ): CreateJobInput => ({
   analyzer: job.analyzer,
-  ...(job.group !== undefined ? { team: job.group } : { repo: repoKey(job.repo) }),
+  ...(isFleetJob(job) ? { forge: job.repo.forge } : { repo: repoKey(job.repo) }),
   ...(job.ref ? { ref: job.ref } : {}),
   ...(Object.keys(job.options).length ? { options: job.options } : {}),
 })
@@ -150,14 +151,14 @@ export const logLineTime = (at: string): string =>
   })
 
 /**
- * Analyzers that fit a fixed target: group-scope ones (they run on a team) for a team, repo-scope ones for a
+ * Analyzers that fit a fixed target: fleet-scope ones for a forge's fleet, repo-scope ones for a
  * repository, all of them when there is no target.
  */
 export function analyzersFor(
   analyzers: readonly JobAnalyzerView[],
-  target: { repo?: unknown; team?: string | undefined },
+  target: { repo?: unknown; forge?: string | undefined },
 ): JobAnalyzerView[] {
-  if (target.team !== undefined) return analyzers.filter((a) => a.scope === 'group')
+  if (target.forge !== undefined) return analyzers.filter((a) => a.scope === 'fleet')
   if (target.repo !== undefined) return analyzers.filter((a) => a.scope === 'repo')
   return [...analyzers]
 }
@@ -196,21 +197,6 @@ export function scheduleRunShares(
       percent: run.jobs ? (run[status] / run.jobs) * 100 : 0,
     }))
     .filter((share) => share.count > 0)
-}
-
-/**
- * The `repos` filter of a scope position: every target of the home teams for *My teams*, of the
- * team for a team position; `undefined` (no filter) for *All I can see* or before targets loaded.
- */
-export function jobScopeRepos(
-  view: ScopeView,
-  targets: readonly JobTargetView[] | undefined,
-  homeTeams: readonly string[],
-): string[] | undefined {
-  if (view === 'all' || !targets) return undefined
-  return targets
-    .filter((target) => inView(view, homeTeams, target.teams))
-    .map((target) => target.repo)
 }
 
 /** A wait reason in a short sentence, times relative to `now`, analyzers named by `label`. */

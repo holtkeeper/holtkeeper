@@ -36,7 +36,7 @@ export interface UpgradeCheckDeps {
     range: UpgradeRange & { signal?: AbortSignal },
   ) => Promise<{ apiChanges?: string; dependencyChanges?: string }>
   /**
-   * Team rules for the agents' stable context (e.g. the rules of the `release` agent). A failure
+   * Repository rules for the agents' stable context (e.g. the rules of the `release` agent). A failure
    * leaves them out.
    */
   contextFor?: (repo: RepoRef) => Promise<string | undefined>

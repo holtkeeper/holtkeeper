@@ -2,10 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { type Principal, type RepoTarget, can } from '@holtkeeper/access'
+import { type Principal, can } from '@holtkeeper/access'
 import { type Agent, BudgetExceededError } from '@holtkeeper/agent'
 import { BudgetDeniedError } from '@holtkeeper/ai-usage'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { ChatMessage, ChatMessageInput, ChatThread, ChatToolUse } from '@holtkeeper/store'
 
 import {
@@ -18,7 +19,7 @@ import {
   planSummary,
   textRefs,
 } from './chat-prompt.ts'
-import { type ServerDeps, repoTarget } from './context.ts'
+import { type ServerDeps } from './context.ts'
 import { readTranscript } from './transcripts.ts'
 
 /** Limits of one chat reply: tier `main`, at most 12 turns and $0.40. */
@@ -49,10 +50,10 @@ export interface ChatAgentRun {
 }
 
 /**
- * The agent chat replies run on for `target`: the thread's repository, or a stand-in target for
- * team and unscoped threads (`chat:team/<key>` owned by that team, `chat:team` with no team).
+ * The agent chat replies run on for `target`: the thread's repository, or the stand-in target
+ * `chat:thread` for threads without one.
  */
-export type ChatAgentFor = (target: RepoTarget, run: ChatAgentRun) => Promise<Agent | undefined>
+export type ChatAgentFor = (target: RepoRef, run: ChatAgentRun) => Promise<Agent | undefined>
 
 const parseKey = (value: string) => {
   const separator = value.indexOf(':')
@@ -66,21 +67,19 @@ export const hasChatAccess = (principal: Principal) =>
   )
 
 /**
- * Whether the principal sees the thread: `repos:read` on its repository or team (`ChatThread.group`
- * holds the team key), or chat access for unscoped threads.
+ * Whether the principal sees the thread: `repos:read` on its repository, or chat access for
+ * unscoped threads.
  */
 export function canSeeThread(
   config: HoltkeeperConfig,
   principal: Principal,
-  thread: Pick<ChatThread, 'repo' | 'group'>,
+  thread: Pick<ChatThread, 'repo'>,
 ): boolean {
   if (thread.repo)
     return can(principal, 'repos:read', {
       kind: 'repo',
-      repo: repoTarget(config, parseKey(thread.repo)),
+      repo: parseKey(thread.repo),
     })
-  if (thread.group)
-    return can(principal, 'repos:read', { kind: 'scope', scope: { teams: [thread.group] } })
   return hasChatAccess(principal)
 }
 
@@ -88,7 +87,7 @@ export function canSeeThread(
 export function canReadRepo(config: HoltkeeperConfig, principal: Principal, repo: string): boolean {
   const key = parseKey(repo)
   if (!key.forge || !key.path || !config.forges[key.forge]) return false
-  return can(principal, 'repos:read', { kind: 'repo', repo: repoTarget(config, key) })
+  return can(principal, 'repos:read', { kind: 'repo', repo: key })
 }
 
 /** Refs of a message body written in a thread (see `textRefs`), for configured forges only. */
@@ -96,16 +95,12 @@ export const bodyRefs = (config: HoltkeeperConfig, body: string) =>
   textRefs(body, (forge) => config.forges[forge] !== undefined)
 
 /**
- * The target the agent of a thread works for (see `ChatAgentFor`); a team thread's stand-in is
- * owned by that team alone.
+ * The target the agent of a thread works for (see `ChatAgentFor`); threads without a repository
+ * get a stand-in target.
  */
-export function agentTarget(
-  config: HoltkeeperConfig,
-  thread: Pick<ChatThread, 'repo' | 'group'>,
-): RepoTarget {
-  if (thread.repo) return repoTarget(config, parseKey(thread.repo))
-  if (thread.group) return { forge: 'chat', path: `team/${thread.group}`, teams: [thread.group] }
-  return { forge: 'chat', path: 'team', teams: [] }
+export function agentTarget(config: HoltkeeperConfig, thread: Pick<ChatThread, 'repo'>): RepoRef {
+  if (thread.repo) return parseKey(thread.repo)
+  return { forge: 'chat', path: 'thread' }
 }
 
 const toolName = (name: string) => name.replace(/^mcp__.+?__/, '')
@@ -129,14 +124,14 @@ async function toolTraceOf(
 
 const log = (message: string) => console.error(`chat: ${message}`)
 
-/** Agent replies in team chat threads. */
+/** Agent replies in chat threads. */
 export interface ChatReplies {
   /** Starts a reply in the thread for `requester`, or queues one after the reply in progress. */
   trigger(threadId: string, requester: Principal): void
 }
 
 /**
- * Replies of the agent in team chat threads. A reply loads the history after the thread's
+ * Replies of the agent in chat threads. A reply loads the history after the thread's
  * summary, first folds old messages into the summary on the `fast` tier when they pass
  * `SUMMARY_THRESHOLD_TOKENS`, then runs the agent on `main` (`CHAT_REPLY_LIMITS`) as interactive
  * work of the requester with the anonymized prompt (`buildChatPrompt`, scrubbing every `users`

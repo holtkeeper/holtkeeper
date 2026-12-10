@@ -45,7 +45,7 @@ const forge = {
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => forge } },
-  teams: { games: { owns: ['work:games/*'] } },
+  fleet: { work: { include: ['games/*'], exclude: [] } },
   jobs: {
     webhookSecret: 'hook-secret',
     botUsernames: { work: 'holtkeeper' },
@@ -233,7 +233,7 @@ describe('merge request policies in webhooks', () => {
       store.settings.put({
         id: 'off',
         key: 'repo.analyzers',
-        scope: { teams: ['games'] },
+        scope: { repos: ['work:games/*'] },
         value: { off: kinds },
         secret: false,
         updatedAt: '2026-10-01T00:00:00.000Z',

@@ -5,7 +5,7 @@ import { checkAnswer, citationBacked, citationsIn } from './ask-citations.ts'
 const evidence = [
   '### [rule:r1] Widget sizes\nKeep widget sizes in WidgetSize.',
   '# @acme/widgets@2.1.0\n### ShapeBase (class)\nSource: `src/shape.ts:14`',
-  '## `gitlab:acme/shop` (team shop)\n- src/cart/Row.tsx:42 `<ShapeBase size="m" />`',
+  '## `gitlab:acme/shop` (shop)\n- src/cart/Row.tsx:42 `<ShapeBase size="m" />`',
   '### #7 Crash on start\nIssue: https://example.com/some-lib/issues/7 (closed, fixed in 1.2.0)',
 ]
 

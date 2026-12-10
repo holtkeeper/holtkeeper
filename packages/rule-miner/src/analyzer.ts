@@ -274,11 +274,7 @@ export interface RuleMinerDeps {
 
 const keyOf = (repo: RepoRef) => `${repo.forge}:${repo.path}`
 
-const alone = (repo: RepoRef) => ({ ...repo, teams: [] })
-
-/** Whether `learning` names `repo` by its own scope, without teams. */
-const coversRepo = (learning: Learning, repo: RepoRef) =>
-  scopeCoversRepo(learning.scope, alone(repo))
+const coversRepo = (learning: Learning, repo: RepoRef) => scopeCoversRepo(learning.scope, repo)
 
 /**
  * The `rule-miner` analyzer: learns short rules from what reviewers asked for. It reads the review
@@ -582,11 +578,7 @@ function mergeInto(
 ): Learning {
   let merged = learning
   for (const comment of comments) merged = reinforceLearning(merged, { source: comment.source }, at)
-  const widen =
-    merged !== learning &&
-    !learning.scope.all &&
-    !learning.scope.teams?.length &&
-    !coversRepo(learning, repo)
+  const widen = merged !== learning && !learning.scope.all && !coversRepo(learning, repo)
   return widen
     ? { ...merged, scope: { ...merged.scope, repos: [...(merged.scope.repos ?? []), keyOf(repo)] } }
     : merged

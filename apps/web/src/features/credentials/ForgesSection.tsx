@@ -284,8 +284,8 @@ export function ForgesSection() {
           })
         }
       >
-        Its webhook and SSH key are removed from the forge as well. Team patterns and schedules that
-        name it must be changed first.
+        Its webhook and SSH key are removed from the forge as well. Patterns and schedules that name
+        it must be changed first.
       </ConfirmDialog>
       <ConfirmDialog
         isOpen={unkeying !== null}
@@ -721,8 +721,7 @@ function ForgeDialog({
               Fleet
             </h3>
             <p className="text-xs text-muted">
-              Holtkeeper works on the repositories teams own or consume, plus the folders included
-              here, e.g. while no team owns them yet.
+              Holtkeeper works on the folders and repositories included here.
             </p>
           </div>
           <TagInput

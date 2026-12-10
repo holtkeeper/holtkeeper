@@ -1,4 +1,5 @@
-import { type RepoTarget, type Scope, scopeCoversRepo, scopeSpecificity } from '@holtkeeper/access'
+import { type Scope, scopeCoversRepo, scopeSpecificity } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import { z } from 'zod'
 
 import { builtinActions } from './actions/index.ts'
@@ -74,7 +75,7 @@ export interface CombinedPolicies {
  */
 export function combinePolicies(
   entries: readonly PolicyEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
   registry?: ActionRegistry,
 ): CombinedPolicies {
   const schema = registry ? createPoliciesSchema(registry) : policiesSchema

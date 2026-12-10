@@ -25,7 +25,6 @@ import {
   historyRanges,
   outcomeLabel,
   outcomeTone,
-  scopeRepos,
   targetLabel,
 } from '../../lib/audit-log.ts'
 import { formatDateTime } from '../../lib/format.ts'
@@ -36,7 +35,6 @@ import { isEditableTarget } from '../../lib/slash-focus.ts'
 import {
   Avatar,
   EmptyState,
-  NoTeamsState,
   ErrorState,
   FilterButton,
   Kbd,
@@ -55,7 +53,6 @@ import {
   Tr,
   notify,
 } from '../../ui/index.ts'
-import { useScope } from '../shell/scope.ts'
 import { EventDetails, type EventSection, eventDetails } from './EventDetails.tsx'
 
 const outcomeOptions = [
@@ -139,7 +136,7 @@ function EventRow({
 
 /**
  * Settings › Audit log, who did what: the audit events the viewer may see, newest first and
- * grouped by day, with each event's `#seq`, narrowed by the scope switch and the filters. A strip
+ * grouped by day, with each event's `#seq`, narrowed by the filters. A strip
  * counts events, denied and failed ones and who acted (`GET /api/history/summary`). Viewers with
  * a global `audit:read` also see the daily chain check, verify the chain by hand and export. A row
  * opens the event in the side sheet (J and K open the first or last row); the actor filters by
@@ -148,7 +145,6 @@ function EventRow({
  */
 export function AuditLogPage() {
   const scope = useHistoryScope()
-  const { view, setView, homeTeams, ready: scopeReady, noTeams } = useScope()
   const search = useSearch({ from: '/app/settings/$section' })
   const [filters, setFilters] = useState<HistoryFilters>(() => ({
     ...emptyHistoryFilters,
@@ -158,10 +154,8 @@ export function AuditLogPage() {
   const [openId, setOpenId] = useState<string>()
   const [section, setSection] = useState<EventSection>('event')
   const [now] = useState(() => new Date())
-  const repos = scopeRepos(view, scope.data, homeTeams)
-  const query = historyQueryOf(filters, repos, now)
-  const nothingInScope = scopeReady && repos !== undefined && repos.length === 0 && !filters.repo
-  const ready = scope.isSuccess && scopeReady && !nothingInScope
+  const query = historyQueryOf(filters, now)
+  const ready = scope.isSuccess
   const instance = scope.data?.instance === true
   const history = useHistory(query, ready)
   const summary = useHistorySummary(query, ready)
@@ -226,8 +220,8 @@ export function AuditLogPage() {
     : []
 
   const repoOptions = (scope.data?.repos ?? []).map((entry) => ({
-    id: entry.repo,
-    label: entry.repo,
+    id: entry,
+    label: entry,
   }))
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
@@ -256,7 +250,6 @@ export function AuditLogPage() {
       crumbs={[{ label: settingsSections.audit.label }]}
       description={settingsSections.audit.description}
       tabs={false}
-      scope={{ value: view, onChange: setView }}
       {...(instance
         ? {
             primary: {
@@ -350,14 +343,6 @@ export function AuditLogPage() {
 
         {scope.isError ? (
           <ErrorState error={scope.error} />
-        ) : nothingInScope && noTeams ? (
-          <NoTeamsState />
-        ) : nothingInScope ? (
-          <EmptyState
-            icon={<History />}
-            title="No repositories here"
-            description="Switch the scope to see events of other repositories."
-          />
         ) : history.isPending ? (
           <div className="flex flex-col gap-1 p-3">
             {Array.from({ length: 8 }, (_, i) => (

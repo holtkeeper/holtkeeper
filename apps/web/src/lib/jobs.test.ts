@@ -20,7 +20,6 @@ import {
   jobTriggerLabel,
   rerunJobInput,
   isJobTrigger,
-  jobScopeRepos,
   jobsSearchWith,
   executionModeLabel,
   optionsSummary,
@@ -42,7 +41,7 @@ import {
   workerStateText,
 } from './jobs.ts'
 
-const analyzer = (kind: string, scope: 'repo' | 'group'): JobAnalyzerView => ({
+const analyzer = (kind: string, scope: 'repo' | 'fleet'): JobAnalyzerView => ({
   kind,
   label: kind.toUpperCase(),
   scope,
@@ -85,10 +84,9 @@ test('a rerun keeps the target, ref and options', () => {
     ref: 'development',
     options: { mode: 'full' },
   })
-  expect(rerunJobInput({ analyzer: 'audit', repo, group: 'web', options: {} })).toEqual({
-    analyzer: 'audit',
-    team: 'web',
-  })
+  expect(
+    rerunJobInput({ analyzer: 'audit', repo: { forge: 'work', path: '*' }, options: {} }),
+  ).toEqual({ analyzer: 'audit', forge: 'work' })
 })
 
 test('duration covers the latest attempt', () => {
@@ -104,9 +102,9 @@ test('duration covers the latest attempt', () => {
 })
 
 test('analyzers are filtered by the fixed target', () => {
-  const all = [analyzer('changelog', 'repo'), analyzer('inventory', 'group')]
+  const all = [analyzer('changelog', 'repo'), analyzer('inventory', 'fleet')]
   expect(analyzersFor(all, {}).map((a) => a.kind)).toEqual(['changelog', 'inventory'])
-  expect(analyzersFor(all, { team: 'widgets' }).map((a) => a.kind)).toEqual(['inventory'])
+  expect(analyzersFor(all, { forge: 'work' }).map((a) => a.kind)).toEqual(['inventory'])
   expect(analyzersFor(all, { repo: { forge: 'f', path: 'a/b' } }).map((a) => a.kind)).toEqual([
     'changelog',
   ])
@@ -143,17 +141,6 @@ test('attempts have a duration once finished and a short label', () => {
   expect(attemptDuration({ startedAt: '2026-10-30T10:00:00.000Z' })).toBeUndefined()
   expect(attemptLabel({ n: 2, status: 'failed' })).toBe('#2 Failed')
   expect(attemptLabel({ n: 3, status: 'running' })).toBe('#3 Running')
-})
-
-test('jobScopeRepos splits targets by home teams and leaves All unfiltered', () => {
-  const targets = [
-    { repo: 'work:shapes/circle', teams: ['shapes'] },
-    { repo: 'work:colors/red', teams: ['colors'] },
-    { repo: 'work:shapes', team: 'shapes', teams: ['shapes'] },
-  ]
-  expect(jobScopeRepos('mine', targets, ['shapes'])).toEqual(['work:shapes/circle', 'work:shapes'])
-  expect(jobScopeRepos('all', targets, ['shapes'])).toBeUndefined()
-  expect(jobScopeRepos('mine', undefined, ['shapes'])).toBeUndefined()
 })
 
 test('waitReasonText names what holds a queued job back', () => {

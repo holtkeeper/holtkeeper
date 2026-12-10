@@ -1,25 +1,19 @@
-import {
-  type Action,
-  type HealthTone,
-  type RepoHealthCellKey,
-  type RepoHealthStatus,
-  type RepoRef,
-  type RepoSummary,
-  type TeamConfigView,
-  type TeamMember,
-  patternMatches,
+import type {
+  HealthTone,
+  RepoHealthCellKey,
+  RepoHealthStatus,
+  RepoRef,
+  RepoSummary,
 } from '@holtkeeper/api'
 
 import type { DotTone } from '../ui/Legend.tsx'
 import type { StripCell } from '../ui/Strip.tsx'
-import { plural } from './format.ts'
-import { healthLabels, healthOrder, repoHealth } from './home.ts'
-import { type PageTab, hubSearch, pickTab, visibleTabs } from './repo-page.ts'
+import { healthOrder, repoHealth } from './home.ts'
+import { hubSearch } from './repo-page.ts'
 import type { RepoHubSearch, RepoHubTab } from './repo.ts'
 import { repoKey, repoSplat } from './repo.ts'
 import { sheetCommand } from './sheet.ts'
 import type { SortState, SortValue } from './table-sort.ts'
-import { type TeamTitleOf, byTeamTitle, keyAsTitle, teamMatchesQuery } from './team-titles.ts'
 
 /** Columns of the repository list a person can sort by. */
 export type FleetSortKey = 'repo' | 'health' | RepoHealthCellKey | 'analysed'
@@ -45,7 +39,7 @@ export const fleetCells: readonly { key: RepoHealthCellKey; label: string; mono?
 /**
  * The repository list's search parameters: a text filter, chosen health states and forges, and
  * the sorted column, and the folder the tree on the left selects (`forge:folder`, or `forge:` for a
- * whole forge). No sort means worst first; teams come from the scope switch.
+ * whole forge). No sort means worst first.
  */
 export interface ReposSearch {
   q?: string
@@ -96,32 +90,16 @@ export function withReposSort(search: ReposSearch, sort: SortState<FleetSortKey>
   return sort ? { ...rest, sort: sort.key, dir: sort.direction } : rest
 }
 
-/** Whether `summary` matches the text filter: its `forge:path` or one of its teams (key or title). */
-const matchesRepoQuery = (
-  summary: RepoSummary,
-  query: string | undefined,
-  titleOf: TeamTitleOf,
-): boolean => {
+const matchesRepoQuery = (summary: RepoSummary, query: string | undefined): boolean => {
   const needle = query?.trim().toLowerCase()
-  return (
-    !needle ||
-    repoKey(summary.repo).toLowerCase().includes(needle) ||
-    summary.teams.some((team) => teamMatchesQuery(team, titleOf, needle))
-  )
+  return !needle || repoKey(summary.repo).toLowerCase().includes(needle)
 }
 
-/**
- * The repositories `search` keeps: text (teams by key or `titleOf`), health states, forges and the
- * selected folder.
- */
-export const filterRepos = (
-  repos: readonly RepoSummary[],
-  search: ReposSearch,
-  titleOf: TeamTitleOf = keyAsTitle,
-): RepoSummary[] =>
+/** The repositories `search` keeps: text over `forge:path`, health states, forges and the selected folder. */
+export const filterRepos = (repos: readonly RepoSummary[], search: ReposSearch): RepoSummary[] =>
   repos.filter(
     (summary) =>
-      matchesRepoQuery(summary, search.q, titleOf) &&
+      matchesRepoQuery(summary, search.q) &&
       (!search.health?.length || search.health.includes(summary.health)) &&
       (!search.forge?.length || search.forge.includes(summary.repo.forge)) &&
       (search.folder === undefined || inFolderKey(summary.repo, search.folder)),
@@ -184,7 +162,7 @@ export const cellStatusWords: Record<HealthTone, string> = {
 const DAY_MS = 86_400_000
 
 /** Repositories per overall state; every state is present. */
-export function countHealth(repos: readonly RepoSummary[]): Record<RepoHealthStatus, number> {
+function countHealth(repos: readonly RepoSummary[]): Record<RepoHealthStatus, number> {
   const counts: Record<RepoHealthStatus, number> = {
     failing: 0,
     warnings: 0,
@@ -196,8 +174,8 @@ export function countHealth(repos: readonly RepoSummary[]): Record<RepoHealthSta
 }
 
 /**
- * The summary strip above the repository list: how many there are (`noun` names the scope, e.g.
- * "in my teams"), per state, analysed in the last 7 days, with a critical or high finding, active
+ * The summary strip above the repository list: how many there are (`scope` qualifies the noun,
+ * e.g. "you were active in"), per state, analysed in the last 7 days, with a critical or high finding, active
  * findings, and how many learn about changes by webhook or polling. Figures that need data the
  * viewer may not read are left out.
  */
@@ -258,17 +236,6 @@ export function fleetStrip(
   return cells
 }
 
-/** "38 healthy · 2 with warnings · 0 failing" for the folded other-teams row. */
-export function healthSummaryText(repos: readonly RepoSummary[]): string {
-  const counts = countHealth(repos)
-  return [
-    `${counts.healthy} healthy`,
-    `${counts.warnings} with warnings`,
-    `${counts.failing} failing`,
-    ...(counts['not-analysed'] ? [`${counts['not-analysed']} not analysed`] : []),
-  ].join(' · ')
-}
-
 /** How a repository learns about changes, in a few words, e.g. "Polling · 5m". */
 export function updatesText(updates: RepoSummary['updates']): { text: string; tone: DotTone } {
   if (!updates) return { text: '—', tone: 'none' }
@@ -316,195 +283,6 @@ export function fleetKeyCommand(
   if (event.key === 'Enter') return 'open'
   const command = sheetCommand(event)
   return command === 'next' || command === 'previous' ? command : undefined
-}
-
-/** What a health count line says, worst first, zero states left out: `["2 failing", "5 healthy"]`. */
-export const healthCountsText = (counts: Record<RepoHealthStatus, number>): string[] =>
-  healthOrder
-    .filter((status) => counts[status] > 0)
-    .map((status) => `${counts[status]} ${healthLabels[status].toLowerCase()}`)
-
-/** Whether a team's `owns` patterns match the repository and none of its `exclude` patterns do. */
-export const teamOwns = (team: Pick<TeamConfigView, 'owns' | 'exclude'>, repo: RepoRef): boolean =>
-  team.owns.some((pattern) => patternMatches(pattern, repo.forge, repo.path)) &&
-  !team.exclude.some((pattern) => patternMatches(pattern, repo.forge, repo.path))
-
-/** Whether one of a team's `consumes` patterns matches the repository. */
-export const teamConsumes = (team: Pick<TeamConfigView, 'consumes'>, repo: RepoRef): boolean =>
-  team.consumes.some((pattern) => patternMatches(pattern, repo.forge, repo.path))
-
-/** One row of the Teams list: a team, its definition when readable, and its fleet repositories. */
-export interface TeamRow {
-  id: string
-  /** The team document; absent when the viewer may not read the config (only owner teams known). */
-  definition?: TeamConfigView
-  /** Fleet repositories the team owns that the viewer can see. */
-  repos: RepoSummary[]
-  /** Fleet repositories it consumes (and does not own); 0 without the definition. */
-  consumed: number
-  counts: Record<RepoHealthStatus, number>
-  /** The team itself, so the list splits by home teams like any fleet list. */
-  teams: string[]
-}
-
-/**
- * Every team the viewer can see: those in the config (when it may read it) and the owner teams of
- * its visible repositories. With a definition, what it owns and consumes is computed from its
- * patterns over `repos` (the fleet listing the server sent); without one, from `RepoSummary.teams`.
- * Sorted by title.
- */
-export function teamRows(
-  repos: readonly RepoSummary[],
-  config: readonly { id: string; data: TeamConfigView }[] = [],
-  titleOf: TeamTitleOf = keyAsTitle,
-): TeamRow[] {
-  const ids = [...new Set([...config.map((entry) => entry.id), ...repos.flatMap((r) => r.teams)])]
-  return ids.toSorted(byTeamTitle(titleOf)).map((id) => {
-    const definition = config.find((entry) => entry.id === id)?.data
-    const owned = definition
-      ? repos.filter((r) => teamOwns(definition, r.repo))
-      : repos.filter((r) => r.teams.includes(id))
-    const consumed = definition
-      ? repos.filter((r) => teamConsumes(definition, r.repo) && !owned.includes(r)).length
-      : 0
-    return {
-      id,
-      ...(definition ? { definition } : {}),
-      repos: owned,
-      consumed,
-      counts: countHealth(owned),
-      teams: [id],
-    }
-  })
-}
-
-/** How the signed-in principal may edit a team: everything, title and members only, or nothing. */
-export type TeamEditLevel = 'full' | 'members' | 'none'
-
-const writesSettings = (actions: readonly string[]) =>
-  actions.includes('*') || actions.includes('settings:write')
-
-const distinctTrimmed = (items: readonly string[]) => [
-  ...new Set(items.map((item) => item.trim()).filter(Boolean)),
-]
-
-/**
- * Global `settings:write` edits everything (patterns widen access, so only it may); a maintainer,
- * holding `*` on a grant naming the team, edits its title and members. The server checks again.
- */
-export function teamEditLevel(
-  grants: readonly {
-    actions: readonly string[]
-    scope: { all?: boolean; teams?: readonly string[] }
-  }[],
-  team: string | undefined,
-): TeamEditLevel {
-  if (grants.some((grant) => grant.scope.all && writesSettings(grant.actions))) return 'full'
-  if (
-    team !== undefined &&
-    grants.some((grant) => grant.scope.teams?.includes(team) && grant.actions.includes('*'))
-  )
-    return 'members'
-  return 'none'
-}
-
-/** What the team dialog edits; patterns and members as lists. */
-export interface TeamDraft {
-  id: string
-  title: string
-  owns: string[]
-  exclude: string[]
-  consumes: string[]
-  members: TeamMember[]
-}
-
-/** A draft from a stored team, or an empty one. */
-export const toTeamDraft = (id = '', data?: TeamConfigView): TeamDraft => ({
-  id,
-  title: data?.title ?? '',
-  owns: [...(data?.owns ?? [])],
-  exclude: [...(data?.exclude ?? [])],
-  consumes: [...(data?.consumes ?? [])],
-  members: (data?.members ?? []).map((member) => ({ ...member })),
-})
-
-/** The `PUT /api/config/teams/:id` body of a draft: trimmed, duplicates and blank members dropped. */
-export function toTeamInput(draft: TeamDraft): {
-  title?: string
-  owns: string[]
-  exclude: string[]
-  consumes: string[]
-  members: TeamMember[]
-} {
-  const list = distinctTrimmed
-  const seen = new Set<string>()
-  const members = draft.members.flatMap((member) => {
-    const id = member.id.trim()
-    if (!id || seen.has(id)) return []
-    seen.add(id)
-    return [{ id, role: member.role }]
-  })
-  const title = draft.title.trim()
-  return {
-    ...(title ? { title } : {}),
-    owns: list(draft.owns),
-    exclude: list(draft.exclude),
-    consumes: list(draft.consumes),
-    members,
-  }
-}
-
-/** The team page's tabs in display order; also its `tab` search parameter. */
-const teamPageTabs = [
-  { id: 'repos', label: 'Repositories' },
-  { id: 'stack', label: 'Stack & conventions', requires: ['analyses:read'] },
-  { id: 'knowledge', label: 'Knowledge', requires: ['knowledge:read'] },
-  { id: 'settings', label: 'Settings', requires: ['settings:read'] },
-] as const satisfies readonly PageTab<string>[]
-
-/** Id of a team page tab. */
-type TeamPageTab = (typeof teamPageTabs)[number]['id']
-
-/** The team tabs the viewer may see, and the requested one when visible, else the first. */
-export function pickTeamTab(
-  can: (action: Action) => boolean,
-  requested: string | undefined,
-): { tabs: (typeof teamPageTabs)[number][]; tab: TeamPageTab } {
-  const tabs = visibleTabs<(typeof teamPageTabs)[number]>(teamPageTabs, can)
-  return { tabs, tab: pickTab(tabs, requested) ?? 'repos' }
-}
-
-/**
- * The repositories of `repos` a draft owns under its patterns, compared with the saved team:
- * `joins` are owned only under the draft, `leaves` only under the saved patterns.
- */
-export function ownershipChange(
-  repos: readonly RepoSummary[],
-  saved: Pick<TeamConfigView, 'owns' | 'exclude'> | undefined,
-  draft: Pick<TeamConfigView, 'owns' | 'exclude'>,
-): { owned: RepoSummary[]; joins: RepoSummary[]; leaves: RepoSummary[] } {
-  const owned = repos.filter((r) => teamOwns(draft, r.repo))
-  const before = saved ? repos.filter((r) => teamOwns(saved, r.repo)) : []
-  return {
-    owned,
-    joins: owned.filter((r) => !before.includes(r)),
-    leaves: before.filter((r) => !owned.includes(r)),
-  }
-}
-
-/** "adds 1 repository, removes 2" for the unsaved-changes line; empty when nothing changes. */
-export function ownershipChangeText(change: {
-  joins: readonly unknown[]
-  leaves: readonly unknown[]
-}) {
-  return [
-    ...(change.joins.length
-      ? [`adds ${plural(change.joins.length, 'repository', 'repositories')}`]
-      : []),
-    ...(change.leaves.length
-      ? [`removes ${plural(change.leaves.length, 'repository', 'repositories')}`]
-      : []),
-  ].join(', ')
 }
 
 /** One folder of the repository tree: a forge root (`folder` empty) or a path prefix. */

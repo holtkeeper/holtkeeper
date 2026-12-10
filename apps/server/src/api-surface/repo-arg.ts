@@ -33,7 +33,7 @@ const prefixOf = (url: URL) => url.pathname.replace(/\/+$/, '')
  */
 export function repoArgResolver(config: () => HoltkeeperConfig): (value: string) => string {
   return (value) => {
-    const { forges, fleet, teams } = config()
+    const { forges, fleet } = config()
     const names = Object.keys(forges)
     const trimmed = value.trim()
     const separator = trimmed.indexOf(':')
@@ -44,7 +44,7 @@ export function repoArgResolver(config: () => HoltkeeperConfig): (value: string)
     const text = /^[a-z0-9-]+(\.[a-z0-9-]+)+\//i.test(trimmed) ? `https://${trimmed}` : trimmed
 
     const covers = (name: string, path: string) => {
-      const patterns = fleetPatterns({ fleet, teams }, name)
+      const patterns = fleetPatterns({ fleet }, name)
       return (
         patterns.include.some((glob) => new Bun.Glob(glob).match(path)) &&
         !patterns.exclude.some((glob) => new Bun.Glob(glob).match(path))

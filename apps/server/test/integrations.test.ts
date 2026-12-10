@@ -21,9 +21,8 @@ const config = parseConfig({
       create: () => ({ kind: 'gitlab' }) as unknown as GitForge,
     },
   },
-  teams: {
-    web: { owns: ['work:acme/widget-kit', 'work:acme/storefront'] },
-    pay: { owns: ['work:acme/ledger-api'] },
+  fleet: {
+    work: { include: ['acme/widget-kit', 'acme/storefront', 'acme/ledger-api'], exclude: [] },
   },
   jobs: { webhooks: { work: { secret: 'widget-hook' } } },
 })
@@ -33,7 +32,7 @@ const auth = headerAuth({
     admin: [{ scope: { all: true }, actions: ['*'] }],
     narrow: [
       {
-        scope: { teams: ['web'] },
+        scope: { repos: ['work:acme/widget-kit', 'work:acme/storefront'] },
         actions: ['settings:read', 'credentials:read', 'credentials:write'],
       },
     ],
@@ -131,7 +130,7 @@ describe('GET /api/credentials', () => {
 
   test('a narrow reader sees only credentials of its scope', async () => {
     await created('everything', 'gitlab')
-    await created('web-only', 'gitlab', { teams: ['web'] })
+    await created('web-only', 'gitlab', { repos: ['work:acme/widget-kit', 'work:acme/storefront'] })
     const list = (await (await call('GET', '/credentials', as('narrow'))).json()) as CredentialList
     expect(list.credentials.map((c) => c.name)).toEqual(['web-only'])
   })

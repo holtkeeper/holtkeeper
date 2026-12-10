@@ -2,13 +2,7 @@ import type { ConfigEntryView } from '@holtkeeper/api'
 import type { ReactNode } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import {
-  useConfigMutations,
-  useKnownTeams,
-  useTeamTitles,
-  useJobAnalyzers,
-} from '../../api/queries.ts'
-import { byTeamTitle } from '../../lib/team-titles.ts'
+import { useConfigMutations, useJobAnalyzers } from '../../api/queries.ts'
 import { ConfirmDialog, MultiToggle, TagInput, notify } from '../../ui/index.ts'
 
 /** A titled block of a form. */
@@ -71,37 +65,6 @@ export function AnalyzerPicker({
       )}
       {description ? <span className="text-xs text-muted">{description}</span> : null}
       {error ? <span className="text-xs text-bad">{error}</span> : null}
-    </div>
-  )
-}
-
-/** Toggles for teams; none selected means every team. */
-export function GroupPicker({
-  value,
-  onChange,
-  description = 'None selected: every team.',
-}: {
-  value: readonly string[]
-  onChange: (value: string[]) => void
-  description?: string
-}) {
-  const known = useKnownTeams()
-  const titleOf = useTeamTitles()
-  const ids = [...new Set([...known, ...value])].toSorted(byTeamTitle(titleOf))
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-sm font-medium">Teams</span>
-      {ids.length ? (
-        <MultiToggle
-          aria-label="Teams"
-          options={ids.map((id) => ({ id, label: titleOf(id) }))}
-          value={value}
-          onChange={onChange}
-        />
-      ) : (
-        <span className="text-sm text-muted">No teams yet.</span>
-      )}
-      <span className="text-xs text-muted">{description}</span>
     </div>
   )
 }

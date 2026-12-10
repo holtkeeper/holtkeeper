@@ -5,7 +5,7 @@ import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
 import { api } from '../../api/endpoints.ts'
-import { keys, useDescribeScope, useFindings, useRepos, useSettings } from '../../api/queries.ts'
+import { keys, useDescribeScope, useFindings, useSettings } from '../../api/queries.ts'
 import { formatDate, isoDay, plural } from '../../lib/format.ts'
 import { repoKey } from '../../lib/repo.ts'
 import {
@@ -210,7 +210,6 @@ export function AllowlistView({ repo }: { repo?: RepoRef }) {
   const readable = can('settings:read')
   const settings = useSettings(readable)
   const findings = useFindings(repo)
-  const repos = useRepos(repo !== undefined)
   const groups = findings.data?.groups ?? []
   if (findings.isPending || (readable && settings.isPending))
     return <Placeholder className="h-48" />
@@ -228,16 +227,8 @@ export function AllowlistView({ repo }: { repo?: RepoRef }) {
   if (settings.isError) return <ErrorState error={settings.error} />
   const all = allowlistRows(settings.data?.settings ?? [], groups)
   const key = repo ? repoKey(repo) : undefined
-  const repoTeams = key
-    ? (repos.data?.repos.find((entry) => repoKey(entry.repo) === key)?.teams ??
-      groups.flatMap((group) => group.repos).find((entry) => entry.repo === key)?.teams ??
-      [])
-    : []
   const rows = key
-    ? all.filter(
-        (row) =>
-          row.covers.includes(key) || scopeCovers(row.scope, { repo: key, teams: repoTeams }),
-      )
+    ? all.filter((row) => row.covers.includes(key) || scopeCovers(row.scope, { repo: key }))
     : all
   const count = (state: AllowlistState) => rows.filter((row) => row.state === state).length
   if (!rows.length)

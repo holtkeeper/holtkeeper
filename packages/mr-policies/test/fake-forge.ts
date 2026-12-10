@@ -92,7 +92,6 @@ export function mrEvent(
   const { mr, ...rest } = overrides
   return {
     repo: { forge: 'work', path: 'games/app' },
-    teams: ['games'],
     action: 'open',
     actor: 'alice',
     isBot: false,

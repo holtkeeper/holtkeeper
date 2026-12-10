@@ -39,14 +39,11 @@ const fakeForge = {
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fakeForge } },
-  teams: {
-    games: { owns: ['work:games/*'] },
-    tools: { owns: ['work:tools/*'] },
-  },
+  fleet: { work: { include: ['games/*', 'tools/*'], exclude: [] } },
   jobs: {
     webhookSecret: 'hook-secret',
     botUsernames: { work: 'holtkeeper' },
-    onMergeRequest: { analyzers: ['review', 'fleet'], teams: ['games'] },
+    onMergeRequest: { analyzers: ['review', 'fleet'], repos: ['work:games/*'] },
     onLabel: { 'needs-port': ['port'], 'deep-review': ['review'] },
     commands: {
       review: { analyzer: 'review' },
@@ -74,7 +71,7 @@ const analyzers: JobAnalyzerInfo[] = [
       targets: z.union([z.string(), z.array(z.string())]).optional(),
     }),
   },
-  { kind: 'fleet', scope: 'group', options: z.object({}) },
+  { kind: 'fleet', scope: 'fleet', options: z.object({}) },
 ]
 
 const principalFor = async (id: string) =>
@@ -252,7 +249,7 @@ describe('merge request events', () => {
     expect(await jobs()).toHaveLength(1)
   })
 
-  test('skips drafts, closed merge requests, bot events and other teams', async () => {
+  test('skips drafts, closed merge requests, bot events and other repositories', async () => {
     expect(
       await ignored(
         await hook('Merge Request Hook', mergeRequestEvent({ action: 'open', draft: true })),
@@ -278,7 +275,7 @@ describe('merge request events', () => {
           project: project('tools/x'),
         }),
       ),
-    ).toContain('onMergeRequest.teams')
+    ).toContain('onMergeRequest.repos')
     expect((await hook('Merge Request Hook', { object_kind: 'merge_request' })).status).toBe(400)
     expect(await jobs()).toEqual([])
   })
@@ -540,7 +537,7 @@ describe('note events', () => {
     await store.settings.put({
       id: 'off',
       key: 'repo.analyzers',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/*'] },
       value: { off: ['review'], reason: 'Values only' },
       secret: false,
       updatedAt: '2026-10-01T00:00:00.000Z',

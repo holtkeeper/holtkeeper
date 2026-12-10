@@ -55,7 +55,7 @@ export async function waitHints(deps: StatsDeps, jobs: readonly Job[]) {
 }
 
 /** Which jobs' agent cost the caller may read; `undefined`: none. */
-export type CostReader = ((job: Pick<Job, 'repo' | 'group'>) => boolean) | undefined
+export type CostReader = ((job: Pick<Job, 'repo'>) => boolean) | undefined
 
 const finished = new Set<Job['status']>(['succeeded', 'failed', 'blocked', 'canceled'])
 const FINISHED_COSTS = 5000

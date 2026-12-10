@@ -1,6 +1,6 @@
 import type { ThemePreference } from '../../lib/theme.ts'
-import { KeyValue, Panel, ScopeSwitch, Segmented, useTheme } from '../../ui/index.ts'
-import { useScope } from '../shell/scope.ts'
+import { KeyValue, Panel, RepoFilterSwitch, Segmented, useTheme } from '../../ui/index.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 
 const themes: readonly { id: ThemePreference; label: string }[] = [
   { id: 'dark', label: 'Dark' },
@@ -9,14 +9,14 @@ const themes: readonly { id: ThemePreference; label: string }[] = [
 ]
 
 /**
- * Account › Preferences: the theme and the scope list pages open on (*My teams*, *All I can see*
- * or one group), both kept in this browser.
+ * Account › Preferences: the theme, kept in this browser, and the repository filter list pages
+ * open with (*All* or *My activity* over a period), kept with the account.
  */
 export function Preferences() {
   const { preference, setPreference } = useTheme()
-  const { view, setView } = useScope()
+  const repoFilter = useRepoFilter()
   return (
-    <Panel description="Kept in this browser.">
+    <Panel description="The theme is kept in this browser, the repository filter with your account.">
       <KeyValue
         labelWidth={140}
         rows={[
@@ -33,7 +33,13 @@ export function Preferences() {
           },
           {
             label: 'Lists open on',
-            value: <ScopeSwitch value={view} onChange={setView} />,
+            value: (
+              <RepoFilterSwitch
+                value={repoFilter.filter}
+                onChange={repoFilter.setFilter}
+                linked={repoFilter.linked}
+              />
+            ),
           },
         ]}
       />

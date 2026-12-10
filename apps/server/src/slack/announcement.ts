@@ -33,7 +33,7 @@ export interface AffectedRepository {
  */
 export interface AnnouncementImpact {
   affected: AffectedRepository[]
-  /** Affected repositories of other teams the channel may not name (`access.crossTeam: off`). */
+  /** Affected repositories the channel may not name (`access.catalogReach: off`). */
   hidden?: number
   /** No connected repository has usage data yet, so nothing can be said about them. */
   noUsageData?: boolean
@@ -147,7 +147,7 @@ const impactLines = (impact: AnnouncementImpact) => [
     return `• ${linkText(repo.repo)}${on}: ${plural(repo.uses, 'broken use')} of ${exports}${moreExports}${files ? ` — ${files}` : ''}`
   }),
   ...(impact.hidden
-    ? [`• ${impact.hidden} ${impact.hidden === 1 ? 'repository' : 'repositories'} of other teams`]
+    ? [`• ${impact.hidden} ${impact.hidden === 1 ? 'other repository' : 'other repositories'}`]
     : []),
 ]
 

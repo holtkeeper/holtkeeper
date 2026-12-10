@@ -5,18 +5,11 @@ import { useState } from 'react'
 import {
   useConfigEntries,
   useFreshnessOverview,
-  useKnownTeams,
-  useTeamTitles,
   useJobAnalyzers,
   useScheduleRuns,
   useSettings,
 } from '../../api/queries.ts'
-import {
-  ALL_LANE,
-  POLICIES_KEY,
-  automationLanes,
-  automationRules,
-} from '../../lib/automation-flow.ts'
+import { POLICIES_KEY, automationLanes, automationRules } from '../../lib/automation-flow.ts'
 import {
   type AutomationSearch,
   automationView,
@@ -33,7 +26,7 @@ import { PolicyForm } from './PolicyForm.tsx'
 import { ScheduleForm } from './ScheduleForm.tsx'
 import { TriggerForm } from './TriggerForm.tsx'
 
-type Creating = { kind: 'trigger' | 'schedule' } | { kind: 'policy'; team?: string }
+type Creating = { kind: 'trigger' | 'schedule' | 'policy' }
 
 const newRuleTabs = [
   { id: 'trigger', label: 'Event trigger' },
@@ -48,12 +41,11 @@ const views = [
 
 /**
  * Ops › Automation: what runs when. The list (default) shows triggers, schedules with their
- * health, merge request policies and freshness per team; the map draws one team's events, rules
- * and actions on one canvas. Both edit the same stored documents; "Configure" leads to
+ * health, merge request policies and freshness; the map draws the events, rules and actions on
+ * one canvas. Both edit the same stored documents; "Configure" leads to
  * Settings › Analyzers.
  */
 export function AutomationPage() {
-  const titleOf = useTeamTitles()
   const { canGlobal } = useSession()
   const writable = canGlobal('settings:write')
   const search = useSearch({ from: '/app/ops/automation' })
@@ -66,7 +58,6 @@ export function AutomationPage() {
     })
   const triggers = useConfigEntries('triggers')
   const schedules = useConfigEntries('schedules')
-  const known = useKnownTeams()
   const settings = useSettings()
   const analyzers = useJobAnalyzers()
   const freshness = useFreshnessOverview()
@@ -120,12 +111,10 @@ export function AutomationPage() {
   const entries = settings.data.settings
   const policySchema = settings.data.definitions.find((d) => d.key === POLICIES_KEY)?.schema
   const input = {
-    teams: known,
     triggers: triggers.data.entries,
     schedules: schedules.data.entries,
     settings: entries,
     analyzers: analyzers.data.analyzers,
-    titleOf,
   }
   const model: AutomationModel = {
     triggers: input.triggers,
@@ -133,7 +122,6 @@ export function AutomationPage() {
     settings: entries,
     policySchema,
     analyzers: input.analyzers,
-    teams: input.teams,
     rules: automationRules(input),
     lanes: automationLanes(input),
     history: new Map(
@@ -150,7 +138,7 @@ export function AutomationPage() {
     .filter((entry) => entry.key === POLICIES_KEY)
     .flatMap((entry) => normalizePolicies(entry.value).map((policy) => policy.id))
   const newPolicyEntry =
-    creating?.kind === 'policy' ? policiesEntryFor(entries, POLICIES_KEY, creating.team) : undefined
+    creating?.kind === 'policy' ? policiesEntryFor(entries, POLICIES_KEY) : undefined
   const done = () => setCreating(undefined)
 
   return (
@@ -163,23 +151,14 @@ export function AutomationPage() {
       <SideSheet
         open={creating !== undefined}
         onClose={done}
-        title={
-          creating?.kind === 'policy' && creating.team
-            ? `New rule for ${titleOf(creating.team)}`
-            : 'New rule'
-        }
+        title="New rule"
         tabs={{
           items: newRuleTabs.filter((tab) => tab.id !== 'policy' || policySchema !== undefined),
           selected: creating?.kind ?? 'trigger',
-          onSelect: (id) =>
-            setCreating(
-              id === 'trigger' || id === 'schedule'
-                ? { kind: id }
-                : {
-                    kind: 'policy',
-                    ...(view === 'map' && search.lane !== undefined && { team: search.lane }),
-                  },
-            ),
+          onSelect: (id) => {
+            const kind = newRuleTabs.find((tab) => tab.id === id)?.id
+            if (kind) setCreating({ kind })
+          },
           'aria-label': 'Kind of rule',
         }}
       >
@@ -193,8 +172,6 @@ export function AutomationPage() {
           />
         ) : creating?.kind === 'policy' ? (
           <PolicyForm
-            key={creating.team ?? ALL_LANE}
-            {...(creating.team !== undefined && { team: creating.team })}
             {...(newPolicyEntry && { entry: newPolicyEntry })}
             taken={policyIds}
             schema={policySchema}

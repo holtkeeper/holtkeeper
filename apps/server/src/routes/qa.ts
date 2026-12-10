@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
+import { activityParam, activityRepos } from '../activity.ts'
 import {
   type Env,
   type ServerDeps,
@@ -10,7 +11,6 @@ import {
   principalOf,
   readBody,
   repoKey,
-  repoTarget,
 } from '../context.ts'
 import { QaSummaryError, QaTaskNotFoundError, qaPeriods, qaServiceFor } from '../qa.ts'
 import { canSee } from '../visibility.ts'
@@ -31,7 +31,6 @@ const notFound = (error: unknown): never => {
  * `analyses:run` on the repository of the task's newest change.
  */
 export function qaRoutes(deps: ServerDeps) {
-  const { config } = deps
   const app = new Hono<Env>()
   const qa = qaServiceFor(deps)
 
@@ -39,10 +38,9 @@ export function qaRoutes(deps: ServerDeps) {
     const days = qaPeriods.find((period) => String(period) === (c.req.query('days') ?? '30'))
     if (days === undefined)
       throw new HTTPException(400, { message: `days is one of ${qaPeriods.join(', ')}` })
-    const team = c.req.query('team')
-    if (team && !config.teams[team])
-      throw new HTTPException(400, { message: `unknown team ${team}` })
-    return c.json<QaTaskList>(await qa.tasks(principalOf(c), { days, ...(team ? { team } : {}) }))
+    const principal = principalOf(c)
+    const repos = await activityRepos(deps, principal, activityParam(c.req.query('activity')))
+    return c.json<QaTaskList>(await qa.tasks(principal, { days, ...(repos ? { repos } : {}) }))
   })
 
   app.get('/qa/task', async (c) => {
@@ -56,7 +54,7 @@ export function qaRoutes(deps: ServerDeps) {
     const principal = principalOf(c)
     const repo = await qa.summaryRepo(principal, key)
     if (!repo) throw new HTTPException(404, { message: `no changes name ${key}` })
-    if (!canSee(principal, 'analyses:run', repoTarget(config, repo)))
+    if (!canSee(principal, 'analyses:run', repo))
       throw new ForbiddenException('analyses:run', repoKey(repo))
     return c.json<QaSummaryView>(await qa.summarize(principal, key).catch(notFound))
   })

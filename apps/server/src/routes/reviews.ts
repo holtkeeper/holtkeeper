@@ -4,6 +4,7 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
+import { ACTIVITY_PERIODS, activityRepos } from '../activity.ts'
 import {
   type Env,
   type ServerDeps,
@@ -12,12 +13,13 @@ import {
   parseRepo,
   principalOf,
   readQuery,
-  repoTarget,
 } from '../context.ts'
 import { REVIEWS_LIMIT, listReviews, reviewDetail, reviewQuality } from '../reviews.ts'
 import { canSee } from '../visibility.ts'
 
 const DAY_MS = 86_400_000
+
+const sameRepo = <T>(repo: T): T => repo
 
 /** Days `GET /reviews/quality` looks back when `since` is not given. */
 const QUALITY_DAYS = 90
@@ -25,7 +27,7 @@ const QUALITY_DAYS = 90
 const qualityQuerySchema = z.object({
   by: z.enum(qualityGroups).default('category'),
   since: z.iso.datetime().optional(),
-  team: z.string().min(1).optional(),
+  activity: z.enum(ACTIVITY_PERIODS).optional(),
 })
 
 const querySchema = z.object({
@@ -33,7 +35,7 @@ const querySchema = z.object({
   since: z.iso.datetime().optional(),
   before: z.iso.datetime().optional(),
   limit: z.coerce.number().int().min(1).optional(),
-  team: z.string().min(1).optional(),
+  activity: z.enum(ACTIVITY_PERIODS).optional(),
 })
 
 /**
@@ -46,22 +48,22 @@ const querySchema = z.object({
  * asks the forge or a model.
  */
 export function reviewRoutes(deps: ServerDeps) {
-  const { store, config } = deps
+  const { store } = deps
   const app = new Hono<Env>()
-  const targetOf = (repo: { forge: string; path: string }) => repoTarget(config, repo)
 
   app.get('/reviews', async (c) => {
     const query = readQuery(c, querySchema)
     const repo = parseRepo(c.req.query('repo'))
-    if (repo) authorize(c, 'analyses:read', { kind: 'repo', repo: targetOf(repo) })
+    if (repo) authorize(c, 'analyses:read', { kind: 'repo', repo })
     const principal = principalOf(c)
+    const repos = await activityRepos(deps, principal, query.activity)
     return c.json<ReviewList>(
       await listReviews(
-        { analyses: store.analyses, targetOf },
+        { analyses: store.analyses, targetOf: sameRepo },
         (target) => canSee(principal, 'analyses:read', target),
         {
           ...(repo ? { repo } : {}),
-          ...(query.team ? { team: query.team } : {}),
+          ...(repos ? { repos } : {}),
           ...(query.verdict ? { verdict: query.verdict } : {}),
           since: query.since ?? new Date(deps.now().getTime() - 30 * DAY_MS).toISOString(),
           ...(query.before ? { before: query.before } : {}),
@@ -74,16 +76,17 @@ export function reviewRoutes(deps: ServerDeps) {
   app.get('/reviews/quality', async (c) => {
     const query = readQuery(c, qualityQuerySchema)
     const repo = parseRepo(c.req.query('repo'))
-    if (repo) authorize(c, 'analyses:read', { kind: 'repo', repo: targetOf(repo) })
+    if (repo) authorize(c, 'analyses:read', { kind: 'repo', repo })
     const principal = principalOf(c)
+    const repos = await activityRepos(deps, principal, query.activity)
     return c.json<ReviewQuality>(
       await reviewQuality(
-        { learnings: store.learnings, targetOf },
+        { learnings: store.learnings, targetOf: sameRepo },
         (target) => canSee(principal, 'analyses:read', target),
         {
           by: query.by,
           ...(repo ? { repo } : {}),
-          ...(query.team ? { team: query.team } : {}),
+          ...(repos ? { repos } : {}),
           since:
             query.since ?? new Date(deps.now().getTime() - QUALITY_DAYS * DAY_MS).toISOString(),
         },
@@ -93,7 +96,7 @@ export function reviewRoutes(deps: ServerDeps) {
 
   app.get('/reviews/:id', async (c) => {
     const record = await store.analyses.get(c.req.param('id'))
-    const target = record && targetOf(record.repo)
+    const target = record?.repo
     if (
       !record ||
       !target ||

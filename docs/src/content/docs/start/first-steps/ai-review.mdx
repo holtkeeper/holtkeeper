@@ -1,6 +1,6 @@
 ---
 title: Turn on AI review
-description: Add an AI provider, add a merge request trigger for the review analyzer, and tune or switch off reviews per team.
+description: Add an AI provider, add a merge request trigger for the review analyzer, and tune or switch off reviews per folder.
 panel: Ops › Automation
 route: /ops/automation
 permission: settings:write
@@ -41,12 +41,12 @@ A fresh install reviews nothing on its own: add a trigger.
 2. On the **Event trigger** tab, set **Event** to merge request.
 3. Under **Merge request events**, keep **Opened**, **New commits** and **Reopened**.
 4. Leave **Include drafts** off unless the team wants reviews on drafts.
-5. Set **Analyzers** to `review`, and limit it to one team (or some path patterns) if you want to start small.
+5. Set **Analyzers** to `review`, and limit it to some path patterns if you want to start small.
 6. Save.
 
 <Screen
   title="Ops › Automation › New rule"
-  caption="An event trigger that queues the review on every merge request change of the Widgets team."
+  caption="An event trigger that queues the review on every merge request change under `acme/round/**`."
 >
   <Stack>
     <Toolbar title="New rule" crumbs={['Ops', 'Automation']}>
@@ -57,7 +57,7 @@ A fresh install reviews nothing on its own: add a trigger.
       <Field label="Merge request events" value="Opened, New commits, Reopened" />
       <Field label="Include drafts" toggle />
       <Field label="Analyzers" value="review" mono />
-      <Field label="Teams" value="Widgets" wide />
+      <Field label="Repositories" value="acme/round/**" mono wide />
     </Fields>
     <Button primary>Save</Button>
   </Stack>
@@ -99,9 +99,9 @@ In the panel, **Quality › Reviews** has <Ui>Review a merge request</Ui> (a rep
 - Diffs larger than 3,000 changed lines (a short note says so); lockfiles, generated files, snapshots and build output are always left out.
 - Repositories where **Merge request reviews** is off.
 
-## Tune it per team
+## Tune it per folder
 
-Choose <Button ghost>Configure</Button> on **Quality › Reviews** to edit the `analyzers.review` options, for everything, a team, a path pattern or one repository:
+Choose <Button ghost>Configure</Button> on **Quality › Reviews** to edit the `analyzers.review` options, for everything, a path pattern or one repository:
 
 | Option           | Default                         | Use it to                                                           |
 | ---------------- | ------------------------------- | ------------------------------------------------------------------- |
@@ -129,7 +129,7 @@ When authors reply to a finding with a lasting rule ("we always do X here"), Hol
 
 ## Switch reviews off
 
-Set **Merge request reviews** to off for a team, a path pattern or a repository, with a reason. Holtkeeper then queues no review and posts nothing on those merge requests, while analyses and the merge requests it opens itself go on as usual. A repository entry that is on lifts a team or folder entry that is off. To keep Holtkeeper from changing a repository at all, [freeze](/start/concepts/policies/#freezes) it instead.
+Set **Merge request reviews** to off for a path pattern or a repository, with a reason. Holtkeeper then queues no review and posts nothing on those merge requests, while analyses and the merge requests it opens itself go on as usual. A repository entry that is on lifts a folder entry that is off. To keep Holtkeeper from changing a repository at all, [freeze](/start/concepts/policies/#freezes) it instead.
 
 <Screen
   title="Quality › Reviews"

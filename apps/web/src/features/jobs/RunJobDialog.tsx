@@ -4,13 +4,7 @@ import { Play } from 'lucide-react'
 import { type ReactNode, useCallback, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import {
-  useTeamNames,
-  useTeamTitles,
-  useJobAnalyzers,
-  useJobMutations,
-  useRepos,
-} from '../../api/queries.ts'
+import { useJobAnalyzers, useJobMutations, useRepos } from '../../api/queries.ts'
 import { analyzersFor } from '../../lib/jobs.ts'
 import { repoKey } from '../../lib/repo.ts'
 import { defaultValue } from '../../lib/schema.ts'
@@ -23,12 +17,12 @@ import { useSession } from '../shell/session.ts'
 
 interface Target {
   repo?: RepoRef | undefined
-  /** A team key: group-scope analyzers run over the repositories it owns. */
-  team?: string | undefined
+  /** A forge id: fleet-scope analyzers run over that forge's fleet. */
+  forge?: string | undefined
   analyzer?: string | undefined
 }
 
-/** Queues one analyzer run for a repository or team and opens the new job on success. */
+/** Queues one analyzer run for a repository or a forge's fleet and opens the new job on success. */
 function RunJobDialog({
   isOpen,
   onOpenChange,
@@ -40,15 +34,14 @@ function RunJobDialog({
 
 function RunJobForm({
   repo,
-  team,
+  forge,
   analyzer: initialKind,
   onClose,
 }: Target & { onClose: () => void }) {
   const navigate = useNavigate()
-  const titleOf = useTeamTitles()
   const analyzers = useJobAnalyzers()
   const { create } = useJobMutations()
-  const available = analyzersFor(analyzers.data?.analyzers ?? [], { repo, team })
+  const available = analyzersFor(analyzers.data?.analyzers ?? [], { repo, forge })
   const [kind, setKind] = useState<string | undefined>(initialKind)
   const selected =
     available.find((a) => a.kind === kind) ?? (available.length === 1 ? available[0] : undefined)
@@ -67,14 +60,14 @@ function RunJobForm({
   )
   const [applied, setApplied] = useState(0)
   const [targetRepo, setTargetRepo] = useState<string | undefined>()
-  const [targetTeam, setTargetTeam] = useState<string | undefined>()
+  const [targetForge, setTargetForge] = useState<string | undefined>()
   const [ref, setRef] = useState('')
 
-  const fixed = repo !== undefined || team !== undefined
+  const fixed = repo !== undefined || forge !== undefined
   const repoValue = repo ? repoKey(repo) : selected?.scope === 'repo' ? targetRepo : undefined
-  const teamValue = team ?? (selected?.scope === 'group' ? targetTeam : undefined)
+  const forgeValue = forge ?? (selected?.scope === 'fleet' ? targetForge : undefined)
   const invalid =
-    !selected || options === undefined || (selected.scope === 'repo' ? !repoValue : !teamValue)
+    !selected || options === undefined || (selected.scope === 'repo' ? !repoValue : !forgeValue)
 
   const pick = (next: string) => {
     setKind(next)
@@ -88,7 +81,7 @@ function RunJobForm({
       {
         analyzer: selected.kind,
         ...(selected.scope === 'repo' && repoValue ? { repo: repoValue } : {}),
-        ...(selected.scope === 'group' && teamValue ? { team: teamValue } : {}),
+        ...(selected.scope === 'fleet' && forgeValue ? { forge: forgeValue } : {}),
         ...(ref.trim() ? { ref: ref.trim() } : {}),
         ...(isRecord(options) ? { options } : {}),
       },
@@ -109,7 +102,7 @@ function RunJobForm({
       size="lg"
       title="Run analyzer"
       description={
-        repo ? repo.path : team ? `Team ${titleOf(team)}` : 'Queue a background run of an analyzer'
+        repo ? repo.path : forge ? `Fleet of ${forge}` : 'Queue a background run of an analyzer'
       }
       footer={
         <>
@@ -136,7 +129,7 @@ function RunJobForm({
         </Notice>
       ) : available.length === 0 ? (
         <Notice title="No analyzers">
-          {team ? 'No analyzer runs on a team.' : 'No analyzer runs on a repository.'}
+          {forge ? 'No analyzer runs on a fleet.' : 'No analyzer runs on a repository.'}
         </Notice>
       ) : (
         <div className="flex flex-col gap-4">
@@ -159,7 +152,7 @@ function RunJobForm({
             selected.scope === 'repo' ? (
               <RepoPicker value={targetRepo} onChange={setTargetRepo} />
             ) : (
-              <TeamPicker value={targetTeam} onChange={setTargetTeam} />
+              <ForgePicker value={targetForge} onChange={setTargetForge} />
             )
           ) : null}
           {selected ? (
@@ -231,31 +224,20 @@ function RepoPicker({
   )
 }
 
-function TeamPicker({
+function ForgePicker({
   value,
   onChange,
 }: {
   value: string | undefined
   onChange: (value: string) => void
 }) {
-  const teams = useTeamNames()
-  const titleOf = useTeamTitles()
+  const repos = useRepos()
+  const forges = [...new Set((repos.data?.repos ?? []).map(({ repo }) => repo.forge))].toSorted()
   return (
     <Select
-      label="Team"
-      placeholder="Pick a team…"
-      options={teams.map((team) => ({
-        id: team,
-        label: (
-          <span className="flex items-baseline gap-2">
-            {titleOf(team)}
-            {titleOf(team) === team ? null : (
-              <span className="mono text-[11px] text-muted">{team}</span>
-            )}
-          </span>
-        ),
-        text: titleOf(team),
-      }))}
+      label="Forge"
+      placeholder="Pick a forge…"
+      options={forges.map((id) => ({ id, label: id, text: id }))}
       value={value}
       onChange={onChange}
     />
@@ -283,14 +265,14 @@ function Needs({ analyzer }: { analyzer: JobAnalyzerView }) {
  */
 export function useRunJob({
   repo,
-  team,
+  forge,
   analyzer,
   label = 'Run analyzer',
 }: Target & { label?: string }): { action: PageAction | undefined; dialog: ReactNode } {
   const { can } = useSession()
   const analyzers = useJobAnalyzers()
   const [open, setOpen] = useState(false)
-  const available = analyzers.data ? analyzersFor(analyzers.data.analyzers, { repo, team }) : []
+  const available = analyzers.data ? analyzersFor(analyzers.data.analyzers, { repo, forge }) : []
   const fits =
     can('analyses:run') &&
     available.length > 0 &&
@@ -302,7 +284,7 @@ export function useRunJob({
         isOpen={open}
         onOpenChange={setOpen}
         repo={repo}
-        team={team}
+        forge={forge}
         analyzer={analyzer}
       />
     ),

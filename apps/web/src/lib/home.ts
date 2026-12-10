@@ -3,7 +3,6 @@ import type {
   HealthTone,
   HomeAttentionItem,
   HomeAttentionKind,
-  HomeChange,
   HomeSeverity,
   HomeSpend,
   HomeView,
@@ -15,39 +14,23 @@ import type {
 import type { StatusTone } from '../ui/colors.ts'
 import type { DotTone } from '../ui/Legend.tsx'
 import type { Tick } from '../ui/TickStrip.tsx'
-import { type ScopeView, inView } from './home-scope.ts'
 import { repoKey } from './repo.ts'
 
 /**
- * Whether a row about `refs` belongs to a scope position: rows about no repository belong to
- * every position, others when one of their repositories does.
+ * Needs attention and What changed under the repository filter: unchanged without `active`, else
+ * the rows about no repository or about one of `active` (`forge:path`). A UI default, the server
+ * already filtered by permission.
  */
-export function inScope(
-  refs: readonly { teams: readonly string[] }[],
-  view: ScopeView,
-  homeTeams: readonly string[],
-): boolean {
-  if (view === 'all' || !refs.length) return true
-  return refs.some((ref) => inView(view, homeTeams, ref.teams))
-}
-
-/** Needs attention and What changed narrowed to a scope position. */
-export interface ScopedHome {
-  attention: HomeAttentionItem[]
-  changes: HomeChange[]
-}
-
-/** Narrows Home to a scope position; a UI default, the server already filtered by permission. */
-export function scopeHome(
+export function filterHome(
   home: Pick<HomeView, 'attention' | 'changes'>,
-  view: ScopeView,
-  homeTeams: readonly string[],
-): ScopedHome {
+  active: readonly string[] | undefined,
+): Pick<HomeView, 'attention' | 'changes'> {
+  if (!active) return { attention: home.attention, changes: home.changes }
+  const keep = new Set(active)
+  const about = (repos: readonly string[]) => !repos.length || repos.some((repo) => keep.has(repo))
   return {
-    attention: home.attention.filter((item) => inScope(item.repos, view, homeTeams)),
-    changes: home.changes.filter((change) =>
-      inScope(change.repo ? [change.repo] : [], view, homeTeams),
-    ),
+    attention: home.attention.filter((item) => about(item.repos.map((ref) => ref.repo))),
+    changes: home.changes.filter((change) => about(change.repo ? [change.repo.repo] : [])),
   }
 }
 

@@ -24,33 +24,34 @@ Audit appends and sweeps run in `BEGIN IMMEDIATE` transactions that read and mov
 
 Columns that are queried or filtered are real columns; nested data is JSON text.
 
-| Table                          | Real columns                                                                                                                                         | JSON columns                                               |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `credentials`                  | `id`, `name`, `kind`, `url`, `secret`, `expires_at`, `last_rotated_at`, `last_error`, `last_used_at` (v27), timestamps                               | `scope`, `rotation`, `options` (v5), `capabilities` (v17)  |
-| `settings`                     | `id`, `key`, `secret`, `updated_at`, `updated_by`                                                                                                    | `scope`, `value`                                           |
-| `users`                        | `id`, `name`, `email`, `email_lower`, `disabled`, `session_version`, `created_*`, `last_seen_at` (v27)                                               | `grants`                                                   |
-| `identities`                   | `(provider, subject)`, `user_id`, `email`, `username` (index `(provider, username COLLATE NOCASE)`), `avatar_url`, `updated_at`                      |                                                            |
-| `repo_access` (v41)            | `(user_id, forge, path)`, `level`, `source`, `synced_at`; index `(forge, path)`                                                                      |                                                            |
-| `link_tokens`                  | `token_hash`, `user_id`, `purpose`, `expires_at`, `used_at`, `created_by`                                                                            |                                                            |
-| `rules` (v34)                  | `seq`, `id`, `title`, `body`, `description`, `always_apply` (0/1, `NULL` when absent), `author`, `version`, timestamps (index on `lower(title), id`) | `scope`, `files`, `agents` (`NULL` when absent)            |
-| `rule_history` (v34)           | `(rule_id, version)`, `edited_by`, `edited_at`; cascades when the rule goes                                                                          | `content` (`RuleContent`)                                  |
-| `ai_usage`                     | every field of the record, `transcript_ref` (v17), index on `job_id` (v17), `interactive` (0/1) and `subject` with an index on `(actor, at)` (v24)   | `teams` (v30; `groups` before)                             |
-| `audit_events` (v8)            | `seq`, `id`, `at`, `actor_id`, `via`, `action`, `target_type`, `target_id`, `target_repo`, `outcome`, `prev_hash`, `hash`                            | `event` (the whole event, the source of truth for hashing) |
-| `audit_chain` (v8)             | one row: `head_seq`, `head_hash`, `swept_through`                                                                                                    |                                                            |
-| `libraries` (v11)              | `(ecosystem, name)`                                                                                                                                  | `data` (the whole record)                                  |
-| `library_versions` (v11)       | `(ecosystem, name, version)`                                                                                                                         | `data` (the whole record)                                  |
-| `library_chunks` (v11)         | `seq`, `id`, `ecosystem`, `name`, `source`, `path`, `position`, `heading_text`, `anchor`, `text`, `url`                                              | `headings`                                                 |
-| `library_chunk_versions` (v11) | `(chunk_id, version)`, cascades when the chunk goes                                                                                                  |                                                            |
-| `library_issues` (v11)         | `seq`, `id`, `ecosystem`, `name`, `state`, `updated_at`, `title`, `digest_text`, `body_text`                                                         | `data` (the whole issue)                                   |
-| `learnings` (v34)              | `seq`, `id`, `key`, `text`, `status`, `origin`, `created_at`, `updated_at` (indexes on `key`, `updated_at` and `status`)                             | `data` (the whole learning)                                |
-| `learning_claims` (v16)        | `key`, `at`                                                                                                                                          |                                                            |
-| `review_reactions` (v16)       | `(repo, merge_request, note_id)`                                                                                                                     | `data` (the counts)                                        |
-| `chat_threads` (v18)           | `id`, `updated_at`, `archived` (index on `archived, updated_at`)                                                                                     | `data` (the thread), `context_repos` (v26, `[]` for older) |
-| `chat_messages` (v18)          | `seq` (the cursor), `id` unique, `thread_id`, `author_id`, `created_at`, `updated_at` (indexes on `thread_id, seq` and changed messages)             | `data` (the message), `refs` (v26, `[]` for older)         |
-| `chat_thread_reads` (v18)      | `(thread_id, user_id)`, `last_read_message_id`, `last_read_seq`                                                                                      |                                                            |
-| `chat_thread_mutes` (v26)      | `(user_id, thread_id)`                                                                                                                               |                                                            |
-| `slack_messages` (v28)         | `(channel, ts, repo, merge_request)`, `created_at` (indexes on `repo, merge_request` and `created_at`)                                               | `data` (the whole link)                                    |
-| `slack_replies` (v29)          | `(channel, ts)`, `created_at` (index)                                                                                                                | `data` (the whole status reply)                            |
+| Table                          | Real columns                                                                                                                                            | JSON columns                                               |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `credentials`                  | `id`, `name`, `kind`, `url`, `secret`, `expires_at`, `last_rotated_at`, `last_error`, `last_used_at` (v27), timestamps                                  | `scope`, `rotation`, `options` (v5), `capabilities` (v17)  |
+| `settings`                     | `id`, `key`, `secret`, `updated_at`, `updated_by`                                                                                                       | `scope`, `value`                                           |
+| `users`                        | `id`, `name`, `email`, `email_lower`, `disabled`, `session_version`, `created_*`, `last_seen_at` (v27)                                                  | `grants`                                                   |
+| `identities`                   | `(provider, subject)`, `user_id`, `email`, `username` (index `(provider, username COLLATE NOCASE)`), `avatar_url`, `updated_at`                         |                                                            |
+| `forge_activity` (v42)         | `(forge, repo_path, day, user_id)`, `username`, `commits`, `merge_requests`, `reviews`, `comments`, `last_at`; indexes `(forge, user_id, day)`, `(day)` |                                                            |
+| `repo_access` (v41)            | `(user_id, forge, path)`, `level`, `source`, `synced_at`; index `(forge, path)`                                                                         |                                                            |
+| `link_tokens`                  | `token_hash`, `user_id`, `purpose`, `expires_at`, `used_at`, `created_by`                                                                               |                                                            |
+| `rules` (v34)                  | `seq`, `id`, `title`, `body`, `description`, `always_apply` (0/1, `NULL` when absent), `author`, `version`, timestamps (index on `lower(title), id`)    | `scope`, `files`, `agents` (`NULL` when absent)            |
+| `rule_history` (v34)           | `(rule_id, version)`, `edited_by`, `edited_at`; cascades when the rule goes                                                                             | `content` (`RuleContent`)                                  |
+| `ai_usage`                     | every field of the record, `transcript_ref` (v17), index on `job_id` (v17), `interactive` (0/1) and `subject` with an index on `(actor, at)` (v24)      |                                                            |
+| `audit_events` (v8)            | `seq`, `id`, `at`, `actor_id`, `via`, `action`, `target_type`, `target_id`, `target_repo`, `outcome`, `prev_hash`, `hash`                               | `event` (the whole event, the source of truth for hashing) |
+| `audit_chain` (v8)             | one row: `head_seq`, `head_hash`, `swept_through`                                                                                                       |                                                            |
+| `libraries` (v11)              | `(ecosystem, name)`                                                                                                                                     | `data` (the whole record)                                  |
+| `library_versions` (v11)       | `(ecosystem, name, version)`                                                                                                                            | `data` (the whole record)                                  |
+| `library_chunks` (v11)         | `seq`, `id`, `ecosystem`, `name`, `source`, `path`, `position`, `heading_text`, `anchor`, `text`, `url`                                                 | `headings`                                                 |
+| `library_chunk_versions` (v11) | `(chunk_id, version)`, cascades when the chunk goes                                                                                                     |                                                            |
+| `library_issues` (v11)         | `seq`, `id`, `ecosystem`, `name`, `state`, `updated_at`, `title`, `digest_text`, `body_text`                                                            | `data` (the whole issue)                                   |
+| `learnings` (v34)              | `seq`, `id`, `key`, `text`, `status`, `origin`, `created_at`, `updated_at` (indexes on `key`, `updated_at` and `status`)                                | `data` (the whole learning)                                |
+| `learning_claims` (v16)        | `key`, `at`                                                                                                                                             |                                                            |
+| `review_reactions` (v16)       | `(repo, merge_request, note_id)`                                                                                                                        | `data` (the counts)                                        |
+| `chat_threads` (v18)           | `id`, `updated_at`, `archived` (index on `archived, updated_at`)                                                                                        | `data` (the thread), `context_repos` (v26, `[]` for older) |
+| `chat_messages` (v18)          | `seq` (the cursor), `id` unique, `thread_id`, `author_id`, `created_at`, `updated_at` (indexes on `thread_id, seq` and changed messages)                | `data` (the message), `refs` (v26, `[]` for older)         |
+| `chat_thread_reads` (v18)      | `(thread_id, user_id)`, `last_read_message_id`, `last_read_seq`                                                                                         |                                                            |
+| `chat_thread_mutes` (v26)      | `(user_id, thread_id)`                                                                                                                                  |                                                            |
+| `slack_messages` (v28)         | `(channel, ts, repo, merge_request)`, `created_at` (indexes on `repo, merge_request` and `created_at`)                                                  | `data` (the whole link)                                    |
+| `slack_replies` (v29)          | `(channel, ts)`, `created_at` (index)                                                                                                                   | `data` (the whole status reply)                            |
 
 Indexes: settings by `key`, users by `email_lower`, and `user_id` on the child tables. Timestamps are ISO 8601 strings, which sort correctly as text. Every table also has an internal `seq` (or natural key) that keeps insertion order stable for ties.
 
@@ -66,7 +67,7 @@ Migration 22 cleans up after retired features (no schema change): it deletes ana
 
 Migration 24 adds `ai_usage.interactive` (0 for older rows) and `ai_usage.subject`, indexes `ai_usage` by `(actor, at)` and `jobs` by `analysis_id` (partial, where set) for `JobQuery.analysisId`.
 
-Migration 30 renames `ai_usage.groups` to `ai_usage.teams` (the owner teams of `AiUsageRecord.teams`). It converts no values: stored group keys become team keys through the separate one-off conversion, not here.
+Migration 30 renamed `ai_usage.groups` to `ai_usage.teams`; migration 43 drops the column.
 
 Migration 32 deletes the settings rows of the retired `slack.reviews` key (no schema change); other settings stay.
 
@@ -80,6 +81,10 @@ Migration 39 deletes the jobs, records and settings of the retired `renovate` an
 
 Migration 41 replaces passkeys and external accounts with GitLab sign-in: it drops `passkeys` and `external_accounts`, deletes link tokens other than `login` and identities other than `gitlab`, adds `username`, `avatar_url` and `updated_at` to `identities`, and creates `repo_access`.
 
+Migration 42 creates `forge_activity` (one row per forge user, repository and UTC day; primary key `(forge, repo_path, day, user_id)`, indexes `(forge, user_id, day)` and `(day)`) for `ActivityStore`.
+
+Migration 43 removes teams, keeping what they covered: it snapshots every team document into kv `conversion:teams-removed`; folds each team's `owns` and `consumes` into the `include` of the matching forge documents (bare patterns to every forge, `forge:`-prefixed ones only to that forge), so the fleet stays the same; replaces `teams` in schedules and triggers, settings, user grants, credential scopes (the secret is never read) and MCP token principals with the teams' `owns` patterns (team `exclude` is lost, so converted scopes can only be broader; a setting whose scope ends up empty is deleted and duplicates keep the newest); converts tracker sources with `teams` the same way; renames `access.crossTeam` to `access.catalogReach`; drops `homeTeams` from preferences; archives team chat threads and drops their `group`; deletes team-keyed `stack` and `tracker` jobs and records and drops `jobs.group_name` and `ai_usage.teams`; and deletes the team documents and their history. Rules, learnings and merge request policies keep their stored team names.
+
 ## Backup
 
 - Use a consistent snapshot, not a plain copy of a live file: `sqlite3 holtkeeper.db ".backup backup.db"` or `VACUUM INTO 'backup.db'`.
@@ -89,6 +94,6 @@ Migration 41 replaces passkeys and external accounts with GitLab sign-in: it dro
 
 ## AI usage
 
-Migration 6 adds `ai_usage` with indexes on `(at)` and `(repo_forge, repo_path, at)`. `aggregate` is one `GROUP BY` query; `team` joins `json_each(teams)`, `week` is computed with `date(..., '-N days')`. Scope filters use path globs, which SQL cannot match the way `scopeCoversRepo` does, so they first resolve to the distinct (repository, teams) pairs passing the other filters and then restrict the query to the covered ones.
+Migration 6 adds `ai_usage` with indexes on `(at)` and `(repo_forge, repo_path, at)`. `aggregate` is one `GROUP BY` query; `week` is computed with `date(..., '-N days')`. Scope filters use path globs, which SQL cannot match the way `scopeCoversRepo` does, so they first resolve to the distinct repositories passing the other filters and then restrict the query to the covered ones.
 
 `kv.acquireLease`, `releaseLease` and `compareAndSet` run in `BEGIN IMMEDIATE` transactions, so processes sharing the file (and its WAL) see them atomically; for processes on different hosts use Postgres.

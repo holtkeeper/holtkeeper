@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import { auditAnalysis } from '@holtkeeper/analyzers'
-import type { MeResponse, RepoList } from '@holtkeeper/api'
+import type { RepoList } from '@holtkeeper/api'
 import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
@@ -18,10 +18,7 @@ const hoursAgo = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000).
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: {
-    shapes: { title: 'Shape Studio', owns: ['work:shapes/*'] },
-    colors: { title: 'Palette', owns: ['work:colors/*', 'work:colors/red'] },
-  },
+  fleet: { work: { include: ['shapes/*', 'colors/*', 'colors/red'], exclude: [] } },
 })
 
 const auth = headerAuth({
@@ -39,11 +36,11 @@ const auth = headerAuth({
         ],
       },
     ],
-    viewer: [{ scope: { teams: ['shapes'] }, actions: ['repos:read'] }],
-    auditor: [{ scope: { teams: ['shapes'] }, actions: ['audits:read'] }],
-    analyst: [{ scope: { teams: ['shapes'] }, actions: ['analyses:read'] }],
+    viewer: [{ scope: { repos: ['work:shapes/*'] }, actions: ['repos:read'] }],
+    auditor: [{ scope: { repos: ['work:shapes/*'] }, actions: ['audits:read'] }],
+    analyst: [{ scope: { repos: ['work:shapes/*'] }, actions: ['analyses:read'] }],
     circle: [
-      { scope: { teams: ['shapes'] }, actions: ['repos:read'] },
+      { scope: { repos: ['work:shapes/*'] }, actions: ['repos:read'] },
       { scope: { repos: ['work:shapes/circle'] }, actions: ['settings:read', 'analyses:read'] },
     ],
   },
@@ -71,12 +68,6 @@ const list = async (role: string) => {
   const response = await app().request('/api/repos', { headers: as(role) })
   expect(response.status).toBe(200)
   return ((await response.json()) as RepoList).repos
-}
-
-const titles = async (role: string) => {
-  const response = await app().request('/api/me', { headers: as(role) })
-  expect(response.status).toBe(200)
-  return ((await response.json()) as MeResponse).teamTitles
 }
 
 const licenses = (path: string, status: 'healthy' | 'failing') =>
@@ -118,68 +109,14 @@ beforeEach(async () => {
   })
 })
 
-describe('GET /api/me', () => {
-  test('lists every team title with global settings:read', async () => {
-    expect(await titles('admin')).toEqual({ shapes: 'Shape Studio', colors: 'Palette' })
-  })
-
-  test('reaches the teams of the membership, the grants and the owners of readable repositories', async () => {
-    const overlapping = parseConfig({
-      forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-      teams: {
-        shapes: { title: 'Shape Studio', owns: ['work:shapes/*'] },
-        round: {
-          title: 'Round',
-          owns: ['work:shapes/circle'],
-          members: [{ id: 'header:mia', role: 'member' }],
-        },
-        colors: { title: 'Palette', owns: ['work:colors/*'] },
-        bare: { owns: ['work:bare/*'], members: [{ id: 'header:mia', role: 'member' }] },
-      },
-    })
-    const roles = headerAuth({
-      roles: {
-        named: [{ scope: { teams: ['colors'] }, actions: ['knowledge:read'] }],
-        circle: [{ scope: { repos: ['work:shapes/circle'] }, actions: ['repos:read'] }],
-      },
-    })
-    const vault = aesVault('v'.repeat(32))
-    const overlappingApp = createApp({
-      config: overlapping,
-      auth: roles,
-      store,
-      vault,
-      credentials: createCredentialService({ credentials: store.credentials, vault }),
-      settings: builtinSettings,
-      analyses: [],
-      now: () => NOW,
-    })
-    const reach = async (headers: Record<string, string>) =>
-      ((await (await overlappingApp.request('/api/me', { headers })).json()) as MeResponse)
-        .teamTitles
-    expect(await reach(as('named'))).toEqual({ colors: 'Palette' })
-    expect(await reach(as('circle'))).toEqual({ shapes: 'Shape Studio', round: 'Round' })
-    // Untitled teams have no title to show; the key stays the identity.
-    expect(await reach({ 'x-forwarded-user': 'mia' })).toEqual({
-      shapes: 'Shape Studio',
-      round: 'Round',
-    })
-  })
-
-  test('limits titles to the teams a team viewer can reach', async () => {
-    expect(await titles('viewer')).toEqual({ shapes: 'Shape Studio' })
-    expect(await titles('nobody')).toEqual({})
-  })
-})
-
 describe('GET /api/repos', () => {
   test('lists every fleet repository from stored listings and exact paths, not only audited ones', async () => {
     await licenses('shapes/circle', 'healthy')
     const repos = await list('admin')
-    expect(repos.map((r) => [`${r.repo.forge}:${r.repo.path}`, r.teams, r.health])).toEqual([
-      ['work:colors/red', ['colors'], 'not-analysed'],
-      ['work:shapes/circle', ['shapes'], 'healthy'],
-      ['work:shapes/square', ['shapes'], 'not-analysed'],
+    expect(repos.map((r) => [`${r.repo.forge}:${r.repo.path}`, r.health])).toEqual([
+      ['work:colors/red', 'not-analysed'],
+      ['work:shapes/circle', 'healthy'],
+      ['work:shapes/square', 'not-analysed'],
     ])
     const circle = repos[1]
     expect(circle?.configurable).toBe(true)
@@ -194,7 +131,7 @@ describe('GET /api/repos', () => {
     await store.settings.put({
       id: 'tests',
       key: 'repo.tests',
-      scope: { teams: ['shapes'] },
+      scope: { repos: ['work:shapes/*'] },
       value: { expected: false, reason: 'Config only' },
       secret: false,
       updatedAt: hoursAgo(3),
@@ -215,7 +152,6 @@ describe('GET /api/repos', () => {
     expect(viewer.map((r) => r.repo.path)).toEqual(['shapes/circle', 'shapes/square'])
     expect(viewer[0]).toEqual({
       repo: { forge: 'work', path: 'shapes/circle' },
-      teams: ['shapes'],
       health: 'not-analysed',
       cells: {},
     })
@@ -283,90 +219,5 @@ describe('GET /api/repos', () => {
 
   test('callers without any grant on a repository do not see it', async () => {
     expect(await list('nobody')).toEqual([])
-  })
-})
-
-const user = (id: string, email?: string) => ({
-  'x-forwarded-user': id,
-  ...(email && { 'x-forwarded-email': email }),
-})
-
-describe('team membership', () => {
-  const teams = parseConfig({
-    forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-    teams: {
-      shapes: {
-        owns: ['work:shapes/*'],
-        members: [
-          { id: 'header:mia', role: 'member' },
-          { id: 'header:max', role: 'maintainer' },
-        ],
-      },
-      colors: {
-        owns: ['work:colors/*', 'work:colors/red'],
-        consumes: ['work:shapes/circle'],
-        members: [{ id: 'pia@colors.test', role: 'member' }],
-      },
-    },
-  })
-  const teamsApp = () => {
-    const vault = aesVault('v'.repeat(32))
-    return createApp({
-      config: teams,
-      auth: headerAuth({ roles: {} }),
-      store,
-      vault,
-      credentials: createCredentialService({ credentials: store.credentials, vault }),
-      settings: builtinSettings,
-      analyses: [auditAnalysis, licensesAnalysis],
-      now: () => NOW,
-    })
-  }
-  const listAs = async (headers: Record<string, string>) => {
-    const response = await teamsApp().request('/api/repos', { headers })
-    expect(response.status).toBe(200)
-    return ((await response.json()) as RepoList).repos
-  }
-
-  test('a member sees the team repositories without any grant of its own', async () => {
-    await licenses('shapes/circle', 'healthy')
-    await audit('shapes/circle', 1)
-    const repos = await listAs(user('mia'))
-    expect(repos.map((r) => [r.repo.path, r.teams])).toEqual([
-      ['shapes/circle', ['shapes']],
-      ['shapes/square', ['shapes']],
-    ])
-    expect(repos[0]?.cells.licenses?.value).toBe('OK')
-    expect(repos[0]?.cells.security?.value).toBe('1 high')
-    expect(repos[0]?.updates).toEqual({ via: 'off' })
-    expect(repos.every((r) => r.configurable === undefined)).toBe(true)
-
-    expect((await listAs(user('max'))).map((r) => [r.repo.path, r.configurable])).toEqual([
-      ['shapes/circle', true],
-      ['shapes/square', true],
-    ])
-    expect(await listAs(user('nobody'))).toEqual([])
-  })
-
-  test('a consumer reads the consumed repository and nothing more', async () => {
-    await licenses('shapes/circle', 'healthy')
-    await audit('shapes/circle', 1)
-    const repos = await listAs(user('pia', 'pia@colors.test'))
-    expect(repos.map((r) => [r.repo.path, r.teams])).toEqual([
-      ['colors/red', ['colors']],
-      ['shapes/circle', ['shapes']],
-    ])
-    const circle = repos[1]
-    expect(circle?.cells.licenses?.value).toBe('OK')
-    expect(circle?.cells.security).toBeUndefined()
-    expect(circle?.updates).toBeUndefined()
-    expect(circle?.configurable).toBeUndefined()
-    expect(repos[0]?.updates).toEqual({ via: 'off' })
-
-    const served = teamsApp()
-    const updates = (repo: string) =>
-      served.request(`/api/repos/updates?repo=${repo}`, { headers: user('pia', 'pia@colors.test') })
-    expect((await updates('work:colors/red')).status).toBe(200)
-    expect((await updates('work:shapes/circle')).status).toBe(403)
   })
 })

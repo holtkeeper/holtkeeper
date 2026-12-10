@@ -17,7 +17,6 @@ import {
 import type { ScopeFocus } from './scope.ts'
 
 const repo: ScopeFocus = { kind: 'repo', repo: { forge: 'work', path: 'acme/widget-kit' } }
-const team: ScopeFocus = { kind: 'team', team: 'widgets' }
 
 const entry = (scope: SettingView['scope']): SettingView => ({
   id: 'e',
@@ -81,7 +80,6 @@ describe('filters', () => {
     expect(layerCounts([own, pattern, fallback])).toEqual({
       default: 1,
       org: 0,
-      team: 0,
       repo: 2,
     })
   })
@@ -91,13 +89,6 @@ describe('sourceLabel', () => {
   test('names the layer in words', () => {
     expect(sourceLabel({ layer: 'default' }, repo)).toBe('Default')
     expect(sourceLabel({ layer: 'org' }, repo)).toBe('Org')
-    expect(sourceLabel({ layer: 'team', teams: ['widgets', 'gizmo'] }, repo)).toBe(
-      'Team widgets + gizmo',
-    )
-    expect(
-      sourceLabel({ layer: 'team', teams: ['widgets'] }, repo, (key) => key.toUpperCase()),
-    ).toBe('Team WIDGETS')
-    expect(sourceLabel({ layer: 'team', teams: ['widgets'] }, team)).toBe('This team')
     expect(
       sourceLabel({ layer: 'repo', entry: entry({ repos: ['work:acme/widget-kit'] }) }, repo),
     ).toBe('This repo')
@@ -139,7 +130,7 @@ describe('orgRows', () => {
       [
         setting('polling', { all: true }, 10, '2026-11-01T00:00:00.000Z'),
         setting('polling', { all: true }, 15, '2026-11-02T00:00:00.000Z'),
-        setting('polling', { teams: ['web'] }, 1, '2026-11-03T00:00:00.000Z'),
+        setting('polling', { repos: ['acme/web'] }, 1, '2026-11-03T00:00:00.000Z'),
         setting('toolchain', { repos: ['acme/*'] }, 2, '2026-11-03T00:00:00.000Z'),
       ],
     )

@@ -17,7 +17,7 @@ function cardRefs(address: Record<string, string | number>): ChatMessageRef[] {
 }
 
 /**
- * The panel as a chat surface: the address is `{ thread, repo? }` (a team chat thread id and the
+ * The panel as a chat surface: the address is `{ thread, repo? }` (a chat thread id and the
  * repository a command ran about), posting adds a system message with the card and its refs
  * (`cardRefs`) to that thread and updating replaces the card in place, which the page picks up on
  * its next poll.

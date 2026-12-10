@@ -12,7 +12,7 @@ export const FRESHNESS_DEBOUNCE_MS = 30 * 60_000
 /** The shortest hold after a freshness job that ended without success, whatever the interval. */
 export const FRESHNESS_RETRY_MS = 30 * 60_000
 
-/** A team's freshness override: `off` stops it, `slower` stretches every interval by `factor`. */
+/** A freshness override from settings: `off` stops it, `slower` stretches every interval by `factor`. */
 export interface FreshnessMode {
   mode: 'on' | 'off' | 'slower'
   factor: number
@@ -24,7 +24,7 @@ export interface NightWindow {
   to: string
 }
 
-/** What `decideFreshness` knows about one analyzer on one repository or group. */
+/** What `decideFreshness` knows about one analyzer on one repository or fleet. */
 export interface FreshnessInput {
   refresh: AnalyzerRefresh
   /** The analyzer can call an LLM: it never runs without a record that names its commit. */
@@ -86,7 +86,7 @@ function nextNight(at: Date, window: NightWindow, timezone: string): string | un
   return nextRuns({ cron: `${minutes} ${hours} * * *`, timezone }, at, 1)[0]?.toISOString()
 }
 
-/** `refresh`'s interval in milliseconds with the team's `slower` factor applied. */
+/** `refresh`'s interval in milliseconds with the `slower` factor applied. */
 export function refreshIntervalMs(refresh: AnalyzerRefresh, mode: FreshnessMode): number {
   const base = everyMs(refresh.on === 'change' ? refresh.minInterval : refresh.cadence)
   return mode.mode === 'slower' ? Math.round(base * mode.factor) : base
@@ -98,7 +98,7 @@ const intervalText = (refresh: AnalyzerRefresh, mode: FreshnessMode) => {
 }
 
 /**
- * Decides one analyzer on one target, in this order: a team that turned freshness off, a job
+ * Decides one analyzer on one target, in this order: a setting that turned freshness off, a job
  * already queued or running, then staleness. `change` analyzers are stale when the head differs
  * from the record's `sha` (a record without one counts as stale, except for `ai` analyzers, which
  * then wait for an event or a person), the head has stayed put for the debounce
@@ -114,7 +114,7 @@ export function decideFreshness(
 ): FreshnessDecision {
   const { refresh, latest, head, mode } = input
   const now = context.now.getTime()
-  if (mode.mode === 'off') return { action: 'skip', reason: 'freshness is off for this team' }
+  if (mode.mode === 'off') return { action: 'skip', reason: 'freshness is off for this repository' }
   if (input.active) return { action: 'wait', reason: 'a job is already queued or running' }
   const interval = refreshIntervalMs(refresh, mode)
   const since = latest ? Date.parse(latest.createdAt) : undefined

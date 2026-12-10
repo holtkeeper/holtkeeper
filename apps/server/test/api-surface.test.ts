@@ -51,17 +51,14 @@ const config = parseConfig({
   forges: {
     work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => workForge as never },
   },
-  teams: {
-    libs: { owns: ['work:libs/ui'] },
-    games: { owns: ['work:games/a'] },
-  },
+  fleet: { work: { include: ['libs/ui', 'games/a'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    games: [{ scope: { teams: ['games'] }, actions: ['analyses:read', 'analyses:run'] }],
-    readers: [{ scope: { teams: ['games'] }, actions: ['knowledge:read'] }],
+    games: [{ scope: { repos: ['work:games/a'] }, actions: ['analyses:read', 'analyses:run'] }],
+    readers: [{ scope: { repos: ['work:games/a'] }, actions: ['knowledge:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
@@ -150,10 +147,10 @@ const get = async <T>(path: string, headers: Record<string, string> = asAdmin) =
   return (await response.json()) as T
 }
 
-const crossTeam = (level: 'off' | 'metadata' | 'snippets') =>
+const catalogReach = (level: 'off' | 'metadata' | 'snippets') =>
   store.settings.put({
-    id: 'cross-team',
-    key: 'access.crossTeam',
+    id: 'catalog-reach',
+    key: 'access.catalogReach',
     scope: { all: true },
     value: level,
     secret: false,
@@ -170,7 +167,7 @@ describe('catalog routes', () => {
     expect(list.indexedAt).toBeDefined()
     const games = await get<PublicApiPackageList>('/api/api-surface/packages', asGames)
     expect(games.packages.map((p) => p.name)).toEqual(['@acme/ui', '@games/engine'])
-    await crossTeam('off')
+    await catalogReach('off')
     const own = await get<PublicApiPackageList>('/api/api-surface/packages', asGames)
     expect(own.packages.map((p) => p.name)).toEqual(['@games/engine'])
     const filtered = await get<PublicApiPackageList>('/api/api-surface/packages?q=acme')
@@ -197,7 +194,7 @@ describe('catalog routes', () => {
       '/api/api-surface/package?name=@acme/ui&version=v1.0.0',
     )
     expect(old.package.version).toBe('1.0.0')
-    await crossTeam('off')
+    await catalogReach('off')
     expect(
       (await app.request('/api/api-surface/package?name=@acme/ui', { headers: asGames })).status,
     ).toBe(404)
@@ -344,8 +341,8 @@ describe('catalog facets and matches', () => {
     expect(result.hits.map((hit) => [hit.package, hit.removed])).toEqual([['@acme/ui', true]])
   })
 
-  test('narrow grants see neither packages nor hits of other teams', async () => {
-    await crossTeam('off')
+  test('narrow grants see neither packages nor hits of other repositories', async () => {
+    await catalogReach('off')
     const list = await get<PublicApiPackageList>('/api/api-surface/packages', asGames)
     expect(list.packages.map((p) => p.name)).toEqual(['@games/engine'])
     expect(list.facets.repos).toEqual([{ value: 'work:games/a', count: 1 }])
@@ -409,7 +406,7 @@ describe('symbol route', () => {
     expect(await status('/api/api-surface/symbol?package=@acme/ui&name=missing')).toBe(404)
     expect(await status('/api/api-surface/symbol?package=@acme/none&name=button')).toBe(404)
     expect(await status('/api/api-surface/symbol?package=@acme/ui&name=card', asGames)).toBe(200)
-    await crossTeam('off')
+    await catalogReach('off')
     expect(await status('/api/api-surface/symbol?package=@acme/ui&name=card', asGames)).toBe(404)
     expect(await status('/api/api-surface/symbol?package=@games/engine&name=scene', asGames)).toBe(
       200,
@@ -707,7 +704,7 @@ describe('MCP endpoint', () => {
 
     const reached = await callTool('find_packages', {}, bearer)
     expect(reached.content[0]?.text).toContain('**@acme/ui**@1.1.0')
-    await crossTeam('off')
+    await catalogReach('off')
     const packages = await callTool('find_packages', {}, bearer)
     expect(packages.content[0]?.text).toContain('**@games/engine**@0.1.0')
     expect(packages.content[0]?.text).not.toContain('@acme/ui')
@@ -777,9 +774,9 @@ describe('MCP endpoint', () => {
     expect(rules.content[0]?.text).toContain('# How `work:games/a` releases')
     expect(rules.content[0]?.text).not.toContain('# Release rules of')
     expect(rules.content[0]?.text).toContain(
-      "Team rules for release notes: repo_rules with `agent: 'release'`.",
+      "Repository rules for release notes: repo_rules with `agent: 'release'`.",
     )
-    expect(rules.content[0]?.text).not.toContain('## Team rules for release notes')
+    expect(rules.content[0]?.text).not.toContain('## Repository rules for release notes')
   })
 
   test('tokens serve the toolsets their owner picks, QA tasks off unless turned on', async () => {
@@ -922,7 +919,6 @@ describe('MCP endpoint', () => {
       clients: [{ client: 'claude-code/2.1.0', calls: 3 }],
       daily: [0, 0, 0, 0, 0, 0, 3],
       dailyErrors: [0, 0, 0, 0, 0, 0, 1],
-      teams: ['games'],
       activeTokens: 1,
     }
     expect(own.people).toEqual([bob])
@@ -939,7 +935,7 @@ describe('MCP endpoint', () => {
       ['header:bob', 3],
       ['header:jane', 1],
     ])
-    expect(all.people[0]).toMatchObject({ teams: [], activeTokens: 1 })
+    expect(all.people[0]).toMatchObject({ activeTokens: 1 })
     expect(all.me).toMatchObject({ id: 'header:jane', calls: 1, errors: 0, activeTokens: 0 })
     expect(all.tokens).toEqual([])
   })
@@ -1143,7 +1139,7 @@ describe('usage routes and tools', () => {
       '/api/api-surface/usages/published?repo=work:games/a',
     )
     expect(games.packages.map((p) => [p.name, p.repos])).toEqual([['@games/engine', 0]])
-    await crossTeam('off')
+    await catalogReach('off')
     const hidden = await get<PublishedPackagesView>(
       '/api/api-surface/usages/published?repo=work:libs/ui',
       asGames,
@@ -1187,7 +1183,7 @@ describe('usage routes and tools', () => {
     expect(fromConsumer.content[0]?.text).toBe(changes)
 
     const used = await callTool('package_usage', { package: '@acme/ui' }, asAdmin)
-    expect(used.content[0]?.text).toContain('## team games\n- `work:games/a` 1.0.0')
+    expect(used.content[0]?.text).toContain('- `work:games/a` 1.0.0')
     expect(used.content[0]?.text).toContain('## Exports used\n- **button** from `@acme/ui`')
     expect(used.content[0]?.text?.match(/repositor(y|ies)/g)).toHaveLength(1)
     expect(used.content[0]?.text).not.toContain('`src/hud.tsx:9`')
@@ -1223,7 +1219,7 @@ describe('knowledge tools', () => {
     await entry('dates', {
       title: 'Use date-fns instead of moment',
       body: 'moment is frozen; new code formats dates with date-fns.',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/a'] },
     })
     await entry('tokens', {
       title: 'Design tokens instead of moment colors',
@@ -1302,7 +1298,7 @@ describe('rules tools', () => {
     await entry('assets', {
       title: 'Scene assets',
       body: 'Scenes own their assets.',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/a'] },
     })
     const rules = await callTool('repo_rules', { repo: 'work:games/a' }, asAdmin)
     expect(rules.content[0]?.text).toContain('Scenes own their assets.')
@@ -1381,14 +1377,14 @@ describe('evaluate_dependency', () => {
     await entry('dates', { title: 'Use date-fns instead of moment' })
   })
 
-  test('joins uses, advisories, licenses and team rules', async () => {
+  test('joins uses, advisories, licenses and repository rules', async () => {
     const result = await callTool(
       'evaluate_dependency',
       { package: 'moment', version: '2.29.1', repo: 'work:libs/ui' },
       asAdmin,
     )
     const text = result.content[0]?.text ?? ''
-    expect(text).toContain('  - `work:games/a`: 2.29.1; 4 uses in 3 files; team games')
+    expect(text).toContain('  - `work:games/a`: 2.29.1; 4 uses in 3 files\n')
     expect(text).toContain(
       '- high `GHSA-wc69-rhjr-hc9g` Inefficient parsing of RFC 2822 dates — **affects 2.29.1**, seen at 2.29.1 in `work:games/a`; fixed in 2.29.4',
     )
@@ -1521,7 +1517,7 @@ describe('commit conventions', () => {
     expect(text).toContain('# Commit conventions of work:games/a')
     expect(text.match(/# Commit conventions of/g)).toHaveLength(1)
     expect(text).toContain('Template: `<type>(<scope>): [<TICKET>] <subject>`')
-    expect(text).toContain('- Title at most 50 characters _(team setting)_')
+    expect(text).toContain('- Title at most 50 characters _(Holtkeeper setting)_')
     expect(text).toContain('`feat(scene): [GAME-0] add level 0`')
     expect(text).toContain('Squash merge requests.')
 

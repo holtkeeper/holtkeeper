@@ -11,20 +11,18 @@ const store = sqliteStore({ path: join(import.meta.dir, 'holtkeeper.db') })
 const scanner = osvScanner()
 const at = new Date().toISOString()
 
-/** A forge without a stored credential (its tasks fail) and two teams owning its folders. */
+/** A forge without a stored credential (its tasks fail) whose fleet covers the seeded folders. */
 await store.config?.put({
   type: 'forge',
   id: 'work',
-  data: { kind: 'gitlab', url: 'https://gitlab.example.com', credentialId: 'dev-none' },
+  data: {
+    kind: 'gitlab',
+    url: 'https://gitlab.example.com',
+    credentialId: 'dev-none',
+    include: ['games/*', 'tools/*'],
+  },
   updatedAt: at,
 })
-for (const team of ['games', 'tools'])
-  await store.config?.put({
-    type: 'team',
-    id: team,
-    data: { owns: [`work:${team}/*`], exclude: [], consumes: [], members: [] },
-    updatedAt: at,
-  })
 
 /** Real audits of the fixtures, stored as `audit` records of made-up repositories over the past days. */
 const repos = [

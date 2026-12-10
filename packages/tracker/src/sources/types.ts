@@ -12,12 +12,8 @@ export interface SourceContext {
   /** The source's id within the tracker. */
   id: string
   forge?: TrackerForge
-  /** Repositories of the analyzed team; sources without `repos`/`teams` read all of them. */
+  /** Repositories of the analyzed fleet; sources without `repos` read all of them. */
   repos: RepoRef[]
-  /** Key of the analyzed team, so `teams: [<it>]` needs no resolver. */
-  team?: string
-  /** Repositories of another team, for sources that name `teams`. */
-  teamRepos?: (team: string) => RepoRef[] | undefined
   documents: Record<string, DocumentSource>
   /** Repositories or files read in parallel. */
   concurrency: number

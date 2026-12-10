@@ -1,4 +1,3 @@
-import type { TeamDefinition } from '@holtkeeper/access/teams'
 import type { AuthHost, OAuthSignIn } from '@holtkeeper/auth'
 import type { AuditStore, KvStore, UserStore } from '@holtkeeper/store'
 
@@ -20,7 +19,6 @@ interface OAuthFlow {
 export interface Context {
   store: UserStore
   kv?: Pick<KvStore, 'get' | 'set'>
-  teams?: () => Readonly<Record<string, TeamDefinition>>
   origin: string
   now: () => Date
   sessions: SignedCookie<SessionPayload>

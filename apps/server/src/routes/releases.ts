@@ -19,6 +19,7 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
+import { activityParam, activityRepos } from '../activity.ts'
 import { aiLanguageOf } from '../ai-language.ts'
 import {
   type AppContext,
@@ -28,7 +29,6 @@ import {
   parseRepo,
   principalOf,
   readBody,
-  repoTarget,
 } from '../context.ts'
 import { releaseServiceFor } from '../releases.ts'
 import { startUpgradeCheck, upgradeCheckStatus } from '../upgrade-check.ts'
@@ -91,12 +91,10 @@ export function releaseRoutes(deps: ServerDeps) {
 
   app.get('/releases/overview', async (c) => {
     const principal = principalOf(c)
-    const team = c.req.query('team')
-    if (team && !config.teams[team])
-      throw new HTTPException(400, { message: `unknown team ${team}` })
+    const repos = await activityRepos(deps, principal, activityParam(c.req.query('activity')))
     return c.json<ReleaseOverview>(
       await releases.overview(principal, {
-        ...(team ? { team } : {}),
+        ...(repos ? { repos } : {}),
         refresh: c.req.query('refresh') === '1',
       }),
     )
@@ -104,7 +102,7 @@ export function releaseRoutes(deps: ServerDeps) {
 
   app.get('/releases/timeline', async (c) => {
     const repo = requireRepo(c.req.query('repo'))
-    authorize(c, 'releases:read', { kind: 'repo', repo: repoTarget(config, repo) })
+    authorize(c, 'releases:read', { kind: 'repo', repo: repo })
     const page = pageSchema.safeParse({
       offset: c.req.query('offset'),
       limit: c.req.query('limit'),
@@ -124,7 +122,7 @@ export function releaseRoutes(deps: ServerDeps) {
 
   app.get('/releases/version', async (c) => {
     const repo = requireRepo(c.req.query('repo'))
-    authorize(c, 'releases:read', { kind: 'repo', repo: repoTarget(config, repo) })
+    authorize(c, 'releases:read', { kind: 'repo', repo: repo })
     const tag = c.req.query('tag')
     if (!tag) throw new HTTPException(400, { message: 'tag is required' })
     let detail: ReleaseVersionDetailView | undefined
@@ -140,7 +138,7 @@ export function releaseRoutes(deps: ServerDeps) {
 
   app.get('/releases/refs', async (c) => {
     const repo = requireRepo(c.req.query('repo'))
-    authorize(c, 'releases:read', { kind: 'repo', repo: repoTarget(config, repo) })
+    authorize(c, 'releases:read', { kind: 'repo', repo: repo })
     try {
       return c.json<ReleaseCompareRefs>(await releases.refs(repo))
     } catch (error) {
@@ -152,7 +150,7 @@ export function releaseRoutes(deps: ServerDeps) {
     const repo = requireRepo(c.req.query('repo'))
     const principal = authorize(c, 'releases:read', {
       kind: 'repo',
-      repo: repoTarget(config, repo),
+      repo: repo,
     })
     const range = z.object({ from: refArg, to: refArg }).safeParse({
       from: c.req.query('from') || undefined,
@@ -173,7 +171,7 @@ export function releaseRoutes(deps: ServerDeps) {
 
   app.get('/releases/compare/summary', async (c) => {
     const repo = requireRepo(c.req.query('repo'))
-    authorize(c, 'releases:read', { kind: 'repo', repo: repoTarget(config, repo) })
+    authorize(c, 'releases:read', { kind: 'repo', repo: repo })
     const range = rangeQuery(c)
     const code = c.req.query('code')
     if (code !== undefined && code !== 'true' && code !== 'false')
@@ -193,7 +191,7 @@ export function releaseRoutes(deps: ServerDeps) {
   app.post('/releases/compare/summary', async (c) => {
     const input: ReleaseCompareSummaryInput = await readBody(c, compareSummarySchema)
     const repo = requireRepo(input.repo)
-    authorize(c, 'releases:run', { kind: 'repo', repo: repoTarget(config, repo) })
+    authorize(c, 'releases:run', { kind: 'repo', repo: repo })
     try {
       return c.json<ReleaseCompareSummaryState>(
         await releases.startCompareSummary(repo, {
@@ -209,7 +207,7 @@ export function releaseRoutes(deps: ServerDeps) {
 
   app.get('/releases/compare/check', async (c) => {
     const repo = requireRepo(c.req.query('repo'))
-    authorize(c, 'releases:read', { kind: 'repo', repo: repoTarget(config, repo) })
+    authorize(c, 'releases:read', { kind: 'repo', repo: repo })
     const range = rangeQuery(c)
     try {
       const { from, to } = await releases.compareRange(repo, range)
@@ -232,7 +230,7 @@ export function releaseRoutes(deps: ServerDeps) {
     const repo = requireRepo(input.repo)
     const principal = authorize(c, 'releases:run', {
       kind: 'repo',
-      repo: repoTarget(config, repo),
+      repo: repo,
     })
     if (deps.analyzers && !deps.analyzers.some((analyzer) => analyzer.kind === UPGRADE_CHECK_KIND))
       return c.json<ReleaseError>({ error: 'the breaking-change check is not available' }, 409)
@@ -261,7 +259,7 @@ export function releaseRoutes(deps: ServerDeps) {
     const repo = requireRepo(c.req.query('repo'))
     const principal = authorize(c, 'releases:read', {
       kind: 'repo',
-      repo: repoTarget(config, repo),
+      repo: repo,
     })
     try {
       return c.json<ReleaseRepoView>(await releases.view(principal, repo))
@@ -272,7 +270,7 @@ export function releaseRoutes(deps: ServerDeps) {
 
   app.get('/releases/detect', async (c) => {
     const repo = requireRepo(c.req.query('repo'))
-    authorize(c, 'releases:read', { kind: 'repo', repo: repoTarget(config, repo) })
+    authorize(c, 'releases:read', { kind: 'repo', repo: repo })
     if (!config.forges[repo.forge])
       throw new HTTPException(404, { message: `forge ${repo.forge} is not configured` })
     try {
@@ -284,7 +282,7 @@ export function releaseRoutes(deps: ServerDeps) {
 
   app.get('/releases/deploy', async (c) => {
     const repo = requireRepo(c.req.query('repo'))
-    authorize(c, 'releases:read', { kind: 'repo', repo: repoTarget(config, repo) })
+    authorize(c, 'releases:read', { kind: 'repo', repo: repo })
     const tag = c.req.query('tag')
     if (!tag) throw new HTTPException(400, { message: 'tag is required' })
     try {

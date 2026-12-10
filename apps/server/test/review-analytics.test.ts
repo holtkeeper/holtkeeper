@@ -16,17 +16,14 @@ import { daysBetween, latencyOf, sizeClass, spread } from '../src/review-analyti
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: {
-    shapes: { owns: ['work:shapes/*'] },
-    colors: { owns: ['work:colors/*'] },
-  },
+  fleet: { work: { include: ['shapes/*', 'colors/*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    'shapes-ai': [{ scope: { teams: ['shapes'] }, actions: ['ai:read', 'analyses:read'] }],
-    'shapes-reader': [{ scope: { teams: ['shapes'] }, actions: ['analyses:read'] }],
+    'shapes-ai': [{ scope: { repos: ['work:shapes/*'] }, actions: ['ai:read', 'analyses:read'] }],
+    'shapes-reader': [{ scope: { repos: ['work:shapes/*'] }, actions: ['analyses:read'] }],
   },
 })
 const as = (group: string) => ({ 'x-forwarded-user': 'jane', 'x-forwarded-groups': group })
@@ -38,7 +35,6 @@ const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000).to
 const run = (path: string, overrides: Partial<NewAiUsageRecord> = {}): NewAiUsageRecord => ({
   at: daysAgo(1),
   repo: { forge: 'work', path },
-  teams: [path.split('/')[0] ?? ''],
   taskKind: 'review',
   actor: 'system',
   provider: 'anthropic',
@@ -250,7 +246,7 @@ const analytics = async (query: string, group = 'admin') => {
 
 describe('GET /api/ai/reviews', () => {
   test('spend per phase and merge request, runs, findings and outcomes of the period', async () => {
-    const { status, body } = await analytics('?period=30d&teams=shapes')
+    const { status, body } = await analytics('?period=30d', 'shapes-ai')
     expect(status).toBe(200)
     expect(body.period).toMatchObject({ kind: '30d', to: now.toISOString() })
     expect(body.phases).toEqual([
@@ -308,7 +304,7 @@ describe('GET /api/ai/reviews', () => {
   })
 
   test('trend, repositories, noise and speed of the period', async () => {
-    const { body } = await analytics('?period=30d&teams=shapes')
+    const { body } = await analytics('?period=30d', 'shapes-ai')
     expect(body.trend).toHaveLength(31)
     expect(body.trend.find((day) => day.day === '2026-11-10')).toEqual({
       day: '2026-11-10',
@@ -375,7 +371,7 @@ describe('GET /api/ai/reviews', () => {
   })
 
   test('the week holds only this week, every phase present even without spend', async () => {
-    const { body } = await analytics('?period=week&teams=shapes')
+    const { body } = await analytics('?period=week', 'shapes-ai')
     expect(body.period.from).toBe(weekRange(now).from)
     expect(body.days.map((day) => day.day)).toEqual(
       daysBetween(body.period.from, now.toISOString()),

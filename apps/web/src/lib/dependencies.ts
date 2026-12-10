@@ -1,14 +1,11 @@
 import type {
   DependencyApiChange,
   DependencyDetail,
-  DependencyRepo,
   DependencyRow,
   UpgradeImpact,
 } from '@holtkeeper/api'
 
-import { type ScopeView, inHomeTeams, viewTeam } from './home-scope.ts'
 import { parseEcosystem } from './libraries.ts'
-import { repoKey } from './repo.ts'
 import { searchEntry, searchEnum, searchText } from './search-params.ts'
 import { type SortState, type SortValue, sortRows as sortTableRows } from './table-sort.ts'
 
@@ -264,40 +261,19 @@ export function filterCounts(
   return { segments, ecosystems }
 }
 
-/** A library row with the owner teams `FleetTable` folds it by. */
-export type LibraryFleetRow = DependencyRow & { teams: string[] }
-
 /**
- * Library rows ready for `FleetTable`. Under *My teams* a library some home-team repository
- * uses is narrowed to those repositories and carries that repository's teams, and a library only
- * other teams use is narrowed to theirs and carries their teams, so the table folds it away.
- * A team position keeps the libraries that team's repositories use, narrowed to them. Under
- * *All I can see* rows stay whole. A UI default, not a permission.
+ * Library rows under the repository filter: unchanged without `active`, else each row narrowed to
+ * the repositories (`forge:path`) in `active`, dropping libraries none of them uses.
  */
-export function scopeLibraryRows(
-  rows: readonly DependencyRow[],
-  repos: readonly DependencyRepo[],
-  view: ScopeView,
-  homeTeams: readonly string[],
-): LibraryFleetRow[] {
-  const teamsOf = new Map(repos.map((entry) => [repoKey(entry.repo), entry.teams]))
-  const isMine = (repo: string) => inHomeTeams(homeTeams, teamsOf.get(repo) ?? [])
-  const teamsFor = (row: DependencyRow) => {
-    const mine = row.usedBy.find((used) => isMine(used.repo))
-    if (mine) return teamsOf.get(mine.repo) ?? []
-    return [...new Set(row.usedBy.flatMap((used) => teamsOf.get(used.repo) ?? []))].toSorted()
-  }
-  const team = viewTeam(view)
-  if (team !== undefined)
-    return rows.flatMap((row) => {
-      const narrowed = narrowRow(row, (repo) => (teamsOf.get(repo) ?? []).includes(team))
-      return narrowed ? [{ ...narrowed, teams: teamsFor(narrowed) }] : []
-    })
+export function activityLibraryRows<T extends DependencyRow>(
+  rows: readonly T[],
+  active: readonly string[] | undefined,
+): T[] {
+  if (!active) return [...rows]
+  const keep = new Set(active)
   return rows.flatMap((row) => {
-    if (view === 'all' || !homeTeams.length) return [{ ...row, teams: teamsFor(row) }]
-    const usedByMine = row.usedBy.some((used) => isMine(used.repo))
-    const narrowed = narrowRow(row, (repo) => isMine(repo) === usedByMine)
-    return narrowed ? [{ ...narrowed, teams: teamsFor(narrowed) }] : []
+    const narrowed = narrowRow(row, (repo) => keep.has(repo))
+    return narrowed ? [narrowed] : []
   })
 }
 

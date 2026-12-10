@@ -12,14 +12,7 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
 import { appendAudit, auditActorOf } from '../audit.ts'
-import {
-  type Env,
-  type ServerDeps,
-  authorize,
-  parseRepo,
-  readBody,
-  repoTarget,
-} from '../context.ts'
+import { type Env, type ServerDeps, authorize, parseRepo, readBody } from '../context.ts'
 import { RUN_ONLY_ANALYZERS } from './jobs.ts'
 
 const GLOBAL = { kind: 'global' } as const
@@ -56,14 +49,14 @@ async function newestReleases(listTags: ListTags, repo: string, limit: number) {
 const backfillSchema = z.object({
   analyzer: z.string().min(1),
   repo: z.string().min(1).optional(),
-  team: z.string().min(1).optional(),
+  repos: z.array(z.string().min(1)).max(50).optional(),
   limit: z.number().int().min(1).max(100).default(20),
 })
 
 interface BackfillRun {
   analyzer: string
   repo?: RepoRef | undefined
-  team?: string | undefined
+  patterns?: string[] | undefined
   limit: number
   actor: AuditActor
   at: string
@@ -83,9 +76,9 @@ export function backfillRoutes(deps: ServerDeps) {
     ),
   )
 
-  const repositories = async ({ repo, team }: BackfillRun): Promise<RepoRef[]> => {
+  const repositories = async ({ repo, patterns }: BackfillRun): Promise<RepoRef[]> => {
     if (repo) return [repo]
-    return fleetRepositories(config)(team ? { teams: [team] } : undefined)
+    return fleetRepositories(config)(patterns?.length ? { repos: patterns } : undefined)
   }
 
   const backfillRepo = async (
@@ -150,7 +143,7 @@ export function backfillRoutes(deps: ServerDeps) {
       outcome: result.errors.length ? 'error' : 'ok',
       details: {
         analyzer: run.analyzer,
-        ...(run.team ? { team: run.team } : {}),
+        ...(run.patterns?.length ? { patterns: run.patterns } : {}),
         limit: run.limit,
         repos: result.repos,
         releases: result.tags,
@@ -170,16 +163,14 @@ export function backfillRoutes(deps: ServerDeps) {
       })
     const repo = parseRepo(input.repo)
     const principal = repo
-      ? authorize(c, 'analyses:run', { kind: 'repo', repo: repoTarget(config, repo) })
+      ? authorize(c, 'analyses:run', { kind: 'repo', repo: repo })
       : authorize(c, 'analyses:run', GLOBAL)
-    if (!repo && input.team && !config.teams[input.team])
-      throw new HTTPException(400, { message: `unknown team ${input.team}` })
 
     const startedAt = deps.now().toISOString()
     const done = backfill({
       analyzer: input.analyzer,
       repo,
-      team: repo ? undefined : input.team,
+      patterns: repo ? undefined : input.repos,
       limit: input.limit ?? 20,
       actor: auditActorOf(principal, deps.auth.name),
       at: startedAt,

@@ -20,7 +20,7 @@ const config = parseConfig({
       create: () => ({ getRepository: () => createRepo() }) as never,
     },
   },
-  teams: { games: { owns: ['work:games/a', 'work:games/b'] } },
+  fleet: { work: { include: ['games/a', 'games/b'], exclude: [] } },
   jobs: {
     schedules: [{ name: 'nightly', cron: '0 3 * * *', analyzers: ['licenses'] }],
   },

@@ -105,17 +105,17 @@ export interface StackNote {
   message: string
 }
 
-/** Everything the `stack` analysis stores for one team. */
+/** Everything the `stack` analysis stores for one forge's fleet. */
 export interface StackData {
-  /** The team key. */
-  group: string
+  /** Forge id of the fleet. */
+  forge: string
   /** When versions and lifecycles were looked up (ISO 8601); end of life is judged at this time. */
   checkedAt: string
   /** Days before an end of life that count as soon. */
   soonDays: number
   repos: StackRepo[]
   components: StackComponent[]
-  /** Every readable repository checked against every convention of the team. */
+  /** Every readable repository checked against every repository convention. */
   conventions: ConventionResult[]
   notes: StackNote[]
 }

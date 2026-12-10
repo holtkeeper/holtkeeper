@@ -1,4 +1,4 @@
-import { type Principal, type Scope, can } from '@holtkeeper/access'
+import { type Principal, type Scope, can, scopeCoversRepo } from '@holtkeeper/access'
 import { codeTools, docsTools, knowledgeTools } from '@holtkeeper/agent-tools'
 import {
   type PeriodKind,
@@ -39,6 +39,7 @@ import {
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 
+import { activityParam, activityRepos } from '../activity.ts'
 import { CHAT_REPLY_LIMITS } from '../chat-threads.ts'
 import {
   type AppContext,
@@ -47,7 +48,6 @@ import {
   limitParam,
   parseRepo,
   principalOf,
-  repoTarget,
   ForbiddenException,
 } from '../context.ts'
 import { reviewAnalytics } from '../review-analytics.ts'
@@ -110,19 +110,6 @@ function groupByParam(value: string | undefined): AiUsageDimension[] {
   return [...new Set(items.filter(isDimension))]
 }
 
-/** `teams=a,b` as a list; `undefined` when absent or empty. */
-function teamsParam(value: string | undefined): string[] | undefined {
-  const teams = [
-    ...new Set(
-      (value ?? '')
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean),
-    ),
-  ]
-  return teams.length ? teams : undefined
-}
-
 function periodParam(value: string | undefined): PeriodKind {
   if (!value) return 'week'
   const period = periodKinds.find((kind) => kind === value)
@@ -142,16 +129,32 @@ function weekParam(value: string | undefined, now: Date): PeriodRange {
   return week
 }
 
-/** What the caller may read, narrowed to `teams=` when given; never wider than its scopes. */
 const readsPeople = (principal: Principal) =>
   principal.grants.some(
     (grant) => grant.actions.includes('*') || grant.actions.includes('users:read'),
   )
 
-function accessOf(c: AppContext): AiUsageFilter {
-  const scopes = readableScopes(principalOf(c))
-  const teams = teamsParam(c.req.query('teams'))
-  return { ...(scopes && { scopes }), ...(teams && { teams }) }
+/**
+ * Scopes the caller may read AI usage in, narrowed to its active repositories with `activity=`;
+ * `undefined` for everything. Never wider than its `ai:read` scopes.
+ */
+async function scopesOf(deps: ServerDeps, c: AppContext): Promise<Scope[] | undefined> {
+  const principal = principalOf(c)
+  const scopes = readableScopes(principal)
+  const active = await activityRepos(deps, principal, activityParam(c.req.query('activity')))
+  if (!active) return scopes
+  const repos = [...active].filter((key) => {
+    const split = key.indexOf(':')
+    const repo = { forge: key.slice(0, split), path: key.slice(split + 1) }
+    return !scopes || scopes.some((scope) => scopeCoversRepo(scope, repo))
+  })
+  return [{ repos }]
+}
+
+/** What the caller may read (`scopesOf`) as a filter. */
+async function accessOf(deps: ServerDeps, c: AppContext): Promise<AiUsageFilter> {
+  const scopes = await scopesOf(deps, c)
+  return scopes ? { scopes } : {}
 }
 
 /** The page filters every AI usage endpoint takes: `feature`, `origin`, `model` and `taskKind`. */
@@ -249,20 +252,21 @@ function agentToolRegistry(): AgentToolView[] {
 }
 
 /**
- * AI usage history and budgets. Everything needs `ai:read`; rows are limited to repositories
- * (with the owner teams recorded on each run) the caller's `ai:read` grants cover, and asking for one
+ * AI usage history and budgets. Everything needs `ai:read`; rows are limited to repositories the
+ * caller's `ai:read` grants cover (and to its active ones with `activity=`), and asking for one
  * repository needs `ai:read` on it.
  */
-export function aiRoutes({ store, config, now }: ServerDeps) {
+export function aiRoutes(deps: ServerDeps) {
+  const { store, now } = deps
   const app = new Hono<Env>()
 
   /** The caller's filter from the query string, access restriction included. */
-  function filterOf(c: AppContext): AiUsageFilter {
+  async function filterOf(c: AppContext): Promise<AiUsageFilter> {
     const principal = principalOf(c)
-    const scopes = readableScopes(principal)
+    const scopes = await scopesOf(deps, c)
     const repo = parseRepo(c.req.query('repo'))
     if (repo) {
-      const target = repoTarget(config, repo)
+      const target = repo
       if (!readActions.some((action) => can(principal, action, { kind: 'repo', repo: target })))
         throw new ForbiddenException('ai:read', c.req.query('repo'))
     }
@@ -271,13 +275,11 @@ export function aiRoutes({ store, config, now }: ServerDeps) {
     if (outcome !== undefined && !outcomes.some((o) => o === outcome))
       throw new HTTPException(400, { message: `unknown outcome ${outcome}` })
     const narrow = narrowOf(c)
-    const teams = teamsParam(c.req.query('teams'))
     const from = timeParam(c, 'from')
     const to = timeParam(c, 'to')
     const fields = {
       from,
       to,
-      team: text('team'),
       provider: text('provider'),
       analyzer: text('analyzer'),
       actor: text('actor'),
@@ -286,13 +288,12 @@ export function aiRoutes({ store, config, now }: ServerDeps) {
     return {
       ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)),
       ...narrow,
-      ...(teams && { teams }),
       ...(repo ? { repo } : scopes && { scopes }),
     }
   }
 
   app.get('/ai/usage', async (c) => {
-    const filter = filterOf(c)
+    const filter = await filterOf(c)
     if (filter.from === undefined)
       filter.from = new Date(now().getTime() - 30 * dayMs).toISOString()
     const groupBy = groupByParam(c.req.query('groupBy'))
@@ -310,7 +311,7 @@ export function aiRoutes({ store, config, now }: ServerDeps) {
   })
 
   app.get('/ai/runs', async (c) => {
-    const filter = filterOf(c)
+    const filter = await filterOf(c)
     const before = timeParam(c, 'before')
     const limit = limitParam(c.req.query('limit'))
     const runs = await store.aiUsage.list({
@@ -335,7 +336,7 @@ export function aiRoutes({ store, config, now }: ServerDeps) {
 
   app.get('/ai/overview', async (c) => {
     const principal = principalOf(c)
-    const access = accessOf(c)
+    const access = await accessOf(deps, c)
     const narrowed = { ...access, ...narrowOf(c) }
     const kind = periodParam(c.req.query('period'))
     const at = now()
@@ -413,7 +414,7 @@ export function aiRoutes({ store, config, now }: ServerDeps) {
     const principal = principalOf(c)
     const kind = periodParam(c.req.query('period'))
     const { current } = periodSpans(kind, now())
-    const teams = teamsParam(c.req.query('teams'))
+    const repos = await activityRepos(deps, principal, activityParam(c.req.query('activity')))
     return c.json<ReviewAnalytics>(
       await reviewAnalytics(
         {
@@ -421,15 +422,15 @@ export function aiRoutes({ store, config, now }: ServerDeps) {
           analyses: store.analyses,
           jobs: store.jobs,
           ...(store.learnings && { learnings: store.learnings }),
-          targetOf: (repo) => repoTarget(config, repo),
+          targetOf: (repo) => repo,
           canRead: (target) => canSee(principal, 'analyses:read', target),
         },
         {
           kind,
           from: current.from,
           to: current.to,
-          access: accessOf(c),
-          ...(teams && { teams }),
+          access: await accessOf(deps, c),
+          ...(repos && { repos }),
         },
       ),
     )
@@ -497,7 +498,7 @@ export function aiRoutes({ store, config, now }: ServerDeps) {
   })
 
   app.get('/ai/week', async (c) => {
-    const access = accessOf(c)
+    const access = await accessOf(deps, c)
     const week = weekParam(c.req.query('week'), now())
     return c.json<AiWeekBreakdown>(await weekBreakdown(store.aiUsage, week, access))
   })

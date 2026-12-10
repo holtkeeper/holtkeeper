@@ -1,13 +1,13 @@
 ---
 title: The fleet
-description: Forges, the folders repositories live in, teams that own and consume them, and how scopes decide which entry applies to a repository.
+description: Forges, the folders repositories live in, the activity filter, and how scopes decide which entry applies to a repository.
 sidebar:
   order: 1
 ---
 
 import { Screen, Scroll, Tag, Toolbar, Strip } from '@ui'
 
-Holtkeeper looks after a fleet: every repository it works on, on every forge you connected. The same few ideas come back on every screen. A **forge** is where repositories live, and its **folders** (`acme/round`) are how they are arranged. A **team** owns some repositories and consumes others. A **scope** says which repositories a grant, setting, budget or note covers: everything, some teams, or some path patterns. When several entries cover one repository, the most specific one wins.
+Holtkeeper looks after a fleet: every repository it works on, on every forge you connected. The same few ideas come back on every screen. A **forge** is where repositories live, and its **folders** (`acme/round`) are how they are arranged. A **scope** says which repositories a grant, setting, budget or note covers: everything or some path patterns. Lists can narrow to **your activity**: the repositories you worked in recently. When several entries cover one repository, the most specific one wins.
 
 ```mermaid
 flowchart LR
@@ -19,9 +19,6 @@ flowchart LR
   R --> R2["acme/round/api"]
   Q --> Q1["acme/square/web"]
   K --> K1["acme/kit/ui-kit"]
-  W(["Team widgets<br/>owns acme/round/**"]) -.-> R
-  G(["Team gizmo<br/>owns acme/square/**"]) -.-> Q
-  W -.consumes.-> K1
 ```
 
 ## Forges
@@ -44,49 +41,26 @@ A **path pattern** picks repositories by path:
 | `acme/*/web`     | `acme/round/web`, `acme/square/web`: alike repositories in sibling folders |
 | `work:acme/**`   | everything under `acme`, on the forge `work` only                          |
 
-A pattern without a forge prefix matches on every forge. Patterns that decide what is in the fleet (forge includes, team **owns** and **consumes**) must start with a folder: `acme/**`, not `**/web`.
+A pattern without a forge prefix matches on every forge. Patterns that decide what is in the fleet (forge includes) must start with a folder: `acme/**`, not `**/web`.
 
 Moving a project on the forge changes its path, so patterns follow it only when its new path still matches.
 
 ## What is in the fleet
 
-Holtkeeper works on two kinds of repositories, on every forge:
+Holtkeeper works on the repositories each forge's **Fleet** includes: the **Include** and **Exclude** patterns under **Settings › Integrations**, on the forge.
 
-- those a **team owns or consumes**, through the team's patterns;
-- those the forge's **Fleet** includes: the **Include** and **Exclude** patterns under **Settings › Integrations**, on the forge. Include a folder there to look after repositories nobody owns yet.
-
-Holtkeeper lists every forge's fleet every 30 minutes, so a new project under an included or owned folder joins on its own, and gets every read-only analyzer once on its default branch. Exact paths added with **Add repository** are in the fleet at once.
+Holtkeeper lists every forge's fleet every 30 minutes, so a new project under an included folder joins on its own, and gets every read-only analyzer once on its default branch. Exact paths added with **Add repository** are in the fleet at once.
 
 Holtkeeper learns about changes in two ways, and behaves the same with either:
 
 - **Polling**, on by default: every five minutes, slower while webhooks deliver.
 - **Webhooks**, per forge or per repository, for changes within seconds.
 
-## Teams
+## Your activity
 
-A team is a key (`widgets`), a title (_Widgets_), the patterns it **owns** minus those it **excludes**, the patterns it **consumes**, and its **members**, each a maintainer or a member. Teams live on [Repos › Teams](/guide/repos/teams/).
+Every list of repositories has a filter: **All**, everything you may see, or **My activity** over the last 6, 3 or 1 months. My activity keeps the repositories you pushed to, opened or reviewed merge requests in, or commented on, read from GitLab's activity feed, and puts the ones you worked in most and most recently first. It works from your GitLab account, so it knows your work from before you first signed in. Your choice is remembered; until you pick one, lists open on _My activity · 3 months_ when you have activity there.
 
-- **Owner teams.** A repository's owners are every team whose **owns** matches it. A shared library may have several; a repository only the forge's fleet includes has none.
-- **Consumers.** A team that consumes a repository depends on it without answering for it: its members may read it, and it shows as context on the team's pages. A consumer never counts as the same team.
-- **Membership is access.** Maintainers may do everything on their team's repositories; members get the day-to-day actions (read, run analyzers and releases, write knowledge); everyone in the team may read what it consumes. No separate grant is needed.
-- **Who edits a team.** Maintainers may change the title and members. **Owns**, **Exclude** and **Consumes** widen or narrow access, so only someone with `settings:write` over everything changes them.
-
-The panel shows a team's title everywhere; grants, settings, links and schedules use its key.
-
-<Screen title="Repos › Teams" caption="A shared library can have several owner teams.">
-  <Toolbar title="Teams" />
-  <Scroll>
-
-| Team                      | Patterns                                      | Repositories    | Health                                 |
-| ------------------------- | --------------------------------------------- | --------------- | -------------------------------------- |
-| **Widgets** · `widgets`   | owns `acme/round/**` · consumes `acme/kit/**` | 9 · +2 consumed | <Tag tone="warn">2 with warnings</Tag> |
-| **Gizmo** · `gizmo`       | owns `acme/square/**`, `acme/kit/ui-kit`      | 8               | <Tag tone="ok">All healthy</Tag>       |
-| **Platform** · `platform` | owns `acme/kit/**`                            | 4               | <Tag tone="bad">1 failing</Tag>        |
-
-  </Scroll>
-</Screen>
-
-Teams and folders answer different questions. Folders say where a repository lives, so settings and code rules follow them. Teams say who answers for it, so access, the Inbox and process rules follow them. Repositories that are alike but live apart, such as `acme/round/web` and `acme/square/web`, meet through a pattern (`acme/*/web`), which rules in Knowledge can name as their scope.
+The filter is only a view: it never changes what you may see or do.
 
 ## Scopes
 
@@ -95,11 +69,10 @@ Grants, settings, AI budget caps, merge request policies, credentials and knowle
 | Scope        | Example               | Covers                                             |
 | ------------ | --------------------- | -------------------------------------------------- |
 | Everything   | all repositories      | the whole instance, global objects included        |
-| Team         | `widgets`             | every repository the team owns                     |
 | Path pattern | `acme/round/**`       | repositories whose path matches; a folder, a shape |
 | Repository   | `work:acme/round/web` | one repository                                     |
 
-Entries of one scope add up: `widgets` plus `acme/kit/**` covers both.
+Entries of one scope add up: `acme/round/**` plus `acme/kit/**` covers both.
 
 ## The most specific entry wins
 
@@ -107,8 +80,7 @@ When several entries of one setting cover a repository, Holtkeeper picks the nar
 
 1. an exact repository path,
 2. a path pattern, the deeper folder first (`acme/round/**` before `acme/**`),
-3. a team,
-4. everything.
+3. everything.
 
 A scope ranks by its broadest part, ties go to the entry changed most recently, and the winning entry applies as a whole; values are never merged field by field.
 
@@ -119,7 +91,7 @@ flowchart TB
   C --> D(["acme/round/web is reviewed,<br/>the rest of acme/round is not"])
 ```
 
-So an organization-wide default, a folder's override and one repository's exception live side by side, and each repository shows which one applies. Settings are best set on folders: a repository with two owner teams would get two team values, and the panel offers paths first for that reason. The repository hub's **Settings** tab lists every setting with its winning value and where it comes from.
+So an organization-wide default, a folder's override and one repository's exception live side by side, and each repository shows which one applies. Settings are best set on folders. The repository hub's **Settings** tab lists every setting with its winning value and where it comes from.
 
 <Screen title="Repos › acme/round/web › Settings">
   <Toolbar title="Settings" crumbs={['acme/round/web']} />
@@ -137,11 +109,11 @@ So an organization-wide default, a folder's override and one repository's except
 </Screen>
 
 :::note
-Grants follow the same scopes but are additive: a person may do an action on a repository when any of their grants, or their team membership, covers it. See [Roles and permissions](/start/concepts/permissions/).
+Grants follow the same scopes but are additive: a person may do an action on a repository when any of their grants covers it. See [Roles and permissions](/start/concepts/permissions/).
 :::
 
 ## Related
 
-- [Add repositories](/start/first-steps/add-repositories/) — bring repositories into the fleet and give them an owner team.
+- [Add repositories](/start/first-steps/add-repositories/) — bring repositories into the fleet.
 - [Settings and policies](/start/concepts/policies/) — what scoped settings control.
-- [Repositories](/guide/repos/repositories/) and [Teams](/guide/repos/teams/) — the screens in detail.
+- [Repositories](/guide/repos/repositories/) — the screen in detail.

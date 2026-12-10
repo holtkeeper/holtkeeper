@@ -23,7 +23,7 @@ const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['releases:read', 'analyses:run'] }],
     viewer: [{ scope: { all: true }, actions: ['releases:read'] }],
-    shapes: [{ scope: { teams: ['shapes'] }, actions: ['releases:read'] }],
+    shapes: [{ scope: { repos: ['work:shapes/app'] }, actions: ['releases:read'] }],
   },
 })
 const as = (groups: string) => ({ 'x-forwarded-user': groups, 'x-forwarded-groups': groups })
@@ -176,7 +176,7 @@ beforeEach(() => {
             }),
         },
       },
-      teams: { shapes: { owns: ['work:shapes/app'] }, tools: { owns: ['work:tools/lib'] } },
+      fleet: { work: { include: ['shapes/app', 'tools/lib'], exclude: [] } },
     }),
     auth,
     store,

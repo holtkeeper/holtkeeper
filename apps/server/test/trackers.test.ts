@@ -22,7 +22,7 @@ import type { TrackerRouteDeps } from '../src/routes/trackers.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: { games: { owns: ['work:games/*'] } },
+  fleet: { work: { include: ['games/*'], exclude: [] } },
 })
 
 const data: TrackerData = {
@@ -154,7 +154,7 @@ describe('POST /api/trackers/:analysisId/publish', () => {
       data,
     })
     const reader = headerAuth({
-      roles: { games: [{ scope: { teams: ['games'] }, actions: ['analyses:read'] }] },
+      roles: { games: [{ scope: { repos: ['work:games/*'] }, actions: ['analyses:read'] }] },
     })
     expect(
       (

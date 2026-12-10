@@ -49,27 +49,24 @@ export function goPrivate(
   return patterns.size ? [...patterns].toSorted().join(',') : undefined
 }
 
-/** The forges, fleet and teams of the config file `egressJobEnv` and `privateGoPatterns` read. */
-export type GoPrivateConfig = Partial<Pick<HoltkeeperConfig, 'fleet' | 'teams'>> & {
+/** The forges and fleet of the config file `egressJobEnv` and `privateGoPatterns` read. */
+export type GoPrivateConfig = Partial<Pick<HoltkeeperConfig, 'fleet'>> & {
   forges?: Readonly<Record<string, { url: string }>> | undefined
 }
 
 /**
  * The fleet of every forge the config file or the panel names: panel forge documents add their
- * fleet `include`/`exclude`, panel team documents their `owns` and `consumes` (`fleetPatterns`).
+ * fleet `include`/`exclude` (`fleetPatterns`).
  */
 async function fleetSpaces(
   store: { config?: Pick<ConfigStore, 'list'> | undefined },
   config: GoPrivateConfig | undefined,
 ): Promise<GoPrivateSpace[]> {
   const forgeDocs = (await store.config?.list('forge')) ?? []
-  const teamDocs = (await store.config?.list('team')) ?? []
   const fleet: HoltkeeperConfig['fleet'] = { ...config?.fleet }
   for (const { id, data } of forgeDocs)
     if (data.include || data.exclude)
       fleet[id] = { include: data.include ?? [], exclude: data.exclude ?? [] }
-  const teams: HoltkeeperConfig['teams'] = { ...config?.teams }
-  for (const { id, data } of teamDocs) teams[id] = data
   const forges = new Set([
     ...Object.keys(config?.forges ?? {}),
     ...Object.keys(fleet),
@@ -77,7 +74,7 @@ async function fleetSpaces(
   ])
   return [...forges].map((forge) => ({
     forge,
-    include: fleetPatterns({ fleet, teams }, forge).include,
+    include: fleetPatterns({ fleet }, forge).include,
   }))
 }
 
@@ -143,7 +140,7 @@ export function goPrivatePatterns(
   return [...patterns].toSorted()
 }
 
-/** What `privateGoPatterns` reads: panel forges and teams, and the repositories with records. */
+/** What `privateGoPatterns` reads: panel forges and the repositories with records. */
 export interface GoPrivateSources {
   config?: Pick<ConfigStore, 'list'> | undefined
   analyses?: Pick<AnalysisStore, 'latestHeads'> | undefined

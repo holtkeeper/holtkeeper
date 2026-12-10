@@ -1,4 +1,4 @@
-import { type RepoTarget, scopeCoversRepo, scopeSpecificity } from '@holtkeeper/access'
+import { scopeCoversRepo, scopeSpecificity } from '@holtkeeper/access'
 import { confluenceFromCredential } from '@holtkeeper/confluence'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { CredentialService } from '@holtkeeper/credentials'
@@ -12,28 +12,15 @@ import {
   trackersSchema,
 } from '@holtkeeper/tracker'
 
-import { repoTarget } from './context.ts'
-
 interface DocumentDeps {
   config: HoltkeeperConfig
   store: Store
   credentials: Pick<CredentialService, 'reveal'>
 }
 
-/**
- * Group-scope analyses use `{ forge, path: <team key> }`; such a target belongs to that team.
- */
-function targetOf(config: HoltkeeperConfig, repo: RepoRef): RepoTarget {
-  const target = repoTarget(config, repo)
-  return repo.path in config.teams && !target.teams.includes(repo.path)
-    ? { ...target, teams: [...target.teams, repo.path] }
-    : target
-}
-
-async function confluenceFor({ config, store, credentials }: DocumentDeps, repo: RepoRef) {
-  const target = targetOf(config, repo)
+async function confluenceFor({ store, credentials }: DocumentDeps, repo: RepoRef) {
   const credential = (await store.credentials.list())
-    .filter((c) => c.kind === 'confluence' && scopeCoversRepo(c.scope, target))
+    .filter((c) => c.kind === 'confluence' && scopeCoversRepo(c.scope, repo))
     .toSorted((a, b) => scopeSpecificity(b.scope) - scopeSpecificity(a.scope))[0]
   return credential
     ? confluenceFromCredential(credential, await credentials.reveal(credential.id))
@@ -41,7 +28,7 @@ async function confluenceFor({ config, store, credentials }: DocumentDeps, repo:
 }
 
 /**
- * Document providers for a repository or team, from `confluence` credentials whose scope covers
+ * Document providers for a repository or fleet, from `confluence` credentials whose scope covers
  * it (the most specific one wins). More providers are added here as they appear.
  */
 export const documentSourcesFor =
@@ -60,13 +47,9 @@ export const documentSinksFor =
 
 /** Tracker definitions from the scoped `trackers` setting. */
 export const trackerDefinitionsFor =
-  ({ config, store }: Pick<DocumentDeps, 'config' | 'store'>) =>
+  ({ store }: Pick<DocumentDeps, 'store'>) =>
   async (repo: RepoRef): Promise<TrackerDefinitionInput[]> => {
-    const value = resolveSetting(
-      await store.settings.list(),
-      'trackers',
-      targetOf(config, repo),
-    )?.value
+    const value = resolveSetting(await store.settings.list(), 'trackers', repo)?.value
     const parsed = trackersSchema.safeParse(value)
     return parsed.success ? parsed.data : []
   }

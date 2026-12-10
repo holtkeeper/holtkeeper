@@ -19,16 +19,13 @@ import { saveAlertsState } from '../src/security-alert-state.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: {
-    shapes: { owns: ['work:shapes/*'] },
-    colors: { owns: ['work:colors/*'] },
-  },
+  fleet: { work: { include: ['shapes/*', 'colors/*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    shapes: [{ scope: { teams: ['shapes'] }, actions: ['analyses:read'] }],
+    shapes: [{ scope: { repos: ['work:shapes/*'] }, actions: ['analyses:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
@@ -38,7 +35,7 @@ const at = '2026-11-10T00:00:00.000Z'
 const circle = { forge: 'work', path: 'shapes/circle' }
 
 const stack = (): StackData => ({
-  group: 'shapes',
+  forge: 'work',
   checkedAt: at,
   soonDays: 180,
   repos: [
@@ -180,7 +177,6 @@ describe('repository overview', () => {
     const { status, body } = await get('/api/repos/overview?repo=work:shapes/circle')
     expect(status).toBe(200)
     const overview = body as RepoOverview
-    expect(overview.teams).toEqual(['shapes'])
     expect(overview.head).toEqual({ sha: 'c'.repeat(40), at })
     expect(overview.analyses.map((a) => [a.kind, a.sha])).toEqual([['branches', 'a'.repeat(40)]])
     expect(overview.dependencies).toBeUndefined()
@@ -372,7 +368,7 @@ describe('repository hub overview', () => {
     await store.settings.put({
       id: 'off',
       key: 'repo.analyzers',
-      scope: { teams: ['shapes'] },
+      scope: { repos: ['work:shapes/*'] },
       value: { off: ['licenses', 'depgraph'], reason: 'Values only' },
       secret: false,
       updatedAt: at,
@@ -438,7 +434,6 @@ describe('repository hub overview', () => {
       store.aiUsage.append({
         at,
         repo: circle,
-        teams: ['shapes'],
         taskKind: 'review',
         ...(jobId ? { jobId } : {}),
         actor: 'system',
@@ -468,8 +463,8 @@ describe('repository hub overview', () => {
         updatedAt: at,
       })
     await rule('r1', { repos: ['work:shapes/circle'] })
-    await rule('r2', { teams: ['shapes'] })
-    await rule('r3', { teams: ['colors'] })
+    await rule('r2', { repos: ['work:shapes/*'] })
+    await rule('r3', { repos: ['work:colors/*'] })
     const learning = (id: string, status: 'pending' | 'active' | 'rejected') =>
       store.learnings.put({
         id,
@@ -521,8 +516,8 @@ describe('repository hub overview', () => {
     await store.settings.put({
       id: 'group-freeze',
       key: 'repo.freeze',
-      scope: { teams: ['shapes'] },
-      value: { reason: 'Team freeze' },
+      scope: { repos: ['work:shapes/*'] },
+      value: { reason: 'Code freeze' },
       secret: false,
       updatedAt: at,
     })

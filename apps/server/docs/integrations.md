@@ -41,7 +41,7 @@ Each row carries the effective `policy` (rates, concurrency, daily caps; no back
 
 ## Budget warning in the Inbox
 
-`inbox.ts` adds a `budget` item for every budget (stored `llm.budget` entries and the default one) whose spend this week reached `warnPercent` of `weeklyUsd`. Its id is `budget:<setting id or default>:<week key>`, so it appears at most once per budget and week; the first time it was seen is kept in kv (`inbox:budget:<id>:<week>`, 8 days) and becomes `createdAt`. `dueAt` is the week's end. It shows to principals with `ai:read` and `settings:write` on the budget's scope, in the section its scope's teams decide. There is nothing to approve: people acknowledge it by snoozing it until the week ends.
+`inbox.ts` adds a `budget` item for every budget (stored `llm.budget` entries and the default one) whose spend this week reached `warnPercent` of `weeklyUsd`. Its id is `budget:<setting id or default>:<week key>`, so it appears at most once per budget and week; the first time it was seen is kept in kv (`inbox:budget:<id>:<week>`, 8 days) and becomes `createdAt`. `dueAt` is the week's end. It shows to principals with `ai:read` and `settings:write` on the budget's scope. There is nothing to approve: people acknowledge it by snoozing it until the week ends.
 
 ## Known gaps
 

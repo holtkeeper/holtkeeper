@@ -1,6 +1,6 @@
 /**
- * The tab whose `to` the pathname is at or under; the longest match wins, so `/repos/teams`
- * beats `/repos`. `/` only matches itself. `undefined` when no tab matches.
+ * The tab whose `to` the pathname is at or under; the longest match wins, so `/supply/stack`
+ * beats `/supply`. `/` only matches itself. `undefined` when no tab matches.
  */
 export function currentTab<T extends { to: string }>(
   tabs: readonly T[],

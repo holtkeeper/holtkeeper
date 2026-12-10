@@ -29,7 +29,7 @@ const streamingMock = (...settings: ConstructorParameters<typeof MockLanguageMod
     middleware: simulateStreamingMiddleware(),
   })
 
-const config = parseConfig({ forges: {}, teams: {} })
+const config = parseConfig({ forges: {} })
 
 const catalog: AiCatalog = {
   providers: async () => [

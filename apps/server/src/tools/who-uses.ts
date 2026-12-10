@@ -1,4 +1,3 @@
-import type { RepoRef } from '@holtkeeper/forge'
 import { type LatestVersions, majorsBehind } from '@holtkeeper/libraries'
 import type { AnalysisStore, LibraryEcosystem } from '@holtkeeper/store'
 
@@ -14,17 +13,10 @@ export interface PackageUsersContext {
   usages: UsageIndex
   /** Repositories in the caller's catalog reach. */
   canRead: RepoFilter
-  /** The owner teams of a repository. */
-  ownerOf: (repo: RepoRef) => string[]
   latest?: Pick<LatestVersions, 'all'>
 }
 
 const MAX_ROWS = 40
-
-const parseKey = (key: string): RepoRef => {
-  const separator = key.indexOf(':')
-  return { forge: key.slice(0, separator), path: key.slice(separator + 1) }
-}
 
 /** The library key of the Go module `name` names: the module itself, else the longest module path prefixing a package import path. */
 const goModuleKey = (keys: Iterable<string>, name: string) => {
@@ -39,7 +31,7 @@ const goModuleKey = (keys: Iterable<string>, name: string) => {
 }
 
 /**
- * Markdown of who uses a library or an internal package: teams → repositories → versions, with
+ * Markdown of who uses a library or an internal package: repositories → versions, with
  * how far each is behind the latest release, in at most `MAX_ROWS` rows, and the repositories
  * (`forge:path`) it counted; `undefined` when no
  * repository the caller can see uses it. Without `ecosystem`, the name is looked up as an npm
@@ -78,7 +70,6 @@ export async function packageUsers(
       text: renderLibraryUsers(users.ref.name, candidate, users.repos, {
         internal,
         ...(latestVersion ? { latest: latestVersion } : {}),
-        ownerOf: context.ownerOf,
       }),
       repos: [...users.repos.keys()],
     }
@@ -90,36 +81,28 @@ function renderLibraryUsers(
   name: string,
   ecosystem: LibraryEcosystem,
   repos: ReadonlyMap<string, readonly string[]>,
-  options: { internal: boolean; latest?: string; ownerOf: (repo: RepoRef) => string[] },
+  options: { internal: boolean; latest?: string },
 ): string {
-  const byTeam = new Map<string, [string, readonly string[]][]>()
   const versions = new Map<string, number>()
-  for (const [origin, used] of repos) {
-    const owner = options.ownerOf(parseKey(origin))
-    const team = owner.length ? owner.join(', ') : 'no team'
-    byTeam.set(team, [...(byTeam.get(team) ?? []), [origin, used]])
+  for (const used of repos.values())
     for (const version of used) versions.set(version, (versions.get(version) ?? 0) + 1)
-  }
   const lines = [
-    `# ${name} (${ecosystem}${options.internal ? ', internal package' : ''}): a direct dependency of ${repos.size} repositor${repos.size === 1 ? 'y' : 'ies'} of ${byTeam.size} team${byTeam.size === 1 ? '' : 's'}${options.latest ? `, latest ${options.latest}` : ''}`,
+    `# ${name} (${ecosystem}${options.internal ? ', internal package' : ''}): a direct dependency of ${repos.size} repositor${repos.size === 1 ? 'y' : 'ies'}${options.latest ? `, latest ${options.latest}` : ''}`,
     `Versions: ${[...versions]
       .toSorted((a, b) => b[1] - a[1])
       .map(([version, count]) => `${version} (${count})`)
       .join(', ')}`,
   ]
-  let listed = 0
-  for (const [team, rows] of [...byTeam].toSorted(([a], [b]) => a.localeCompare(b))) {
-    lines.push('', `## team ${team}`)
-    for (const [origin, used] of rows.toSorted(([a], [b]) => a.localeCompare(b))) {
-      if (listed >= MAX_ROWS) break
-      listed += 1
-      const behind = options.latest
-        ? Math.max(0, ...used.map((version) => majorsBehind(version, options.latest ?? version)))
-        : 0
-      lines.push(
-        `- \`${origin}\` ${used.join(', ')}${behind ? ` (${behind} major${behind === 1 ? '' : 's'} behind)` : ''}`,
-      )
-    }
+  lines.push('')
+  const rows = [...repos].toSorted(([a], [b]) => a.localeCompare(b))
+  const listed = Math.min(rows.length, MAX_ROWS)
+  for (const [origin, used] of rows.slice(0, listed)) {
+    const behind = options.latest
+      ? Math.max(0, ...used.map((version) => majorsBehind(version, options.latest ?? version)))
+      : 0
+    lines.push(
+      `- \`${origin}\` ${used.join(', ')}${behind ? ` (${behind} major${behind === 1 ? '' : 's'} behind)` : ''}`,
+    )
   }
   if (repos.size > listed) lines.push('', `…and ${repos.size - listed} more repositories.`)
   return lines.join('\n')

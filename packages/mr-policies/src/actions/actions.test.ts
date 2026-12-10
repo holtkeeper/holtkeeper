@@ -10,7 +10,7 @@ const policy = (actions: PolicyAction[], extra: Partial<Policy> = {}): Policy =>
   id: 'p',
   name: 'Policy',
   enabled: true,
-  scope: { teams: ['games'] },
+  scope: { repos: ['games/**'] },
   when: {},
   actions,
   ...extra,
@@ -206,7 +206,7 @@ describe('enqueue and webhook', () => {
           type: 'webhook',
           url: { env: 'MR_POLICY_HOOK' },
           headers: { authorization: 'Bearer t' },
-          payload: { team: 'games' },
+          payload: { squad: 'games' },
         },
       ],
       { fetch },
@@ -217,7 +217,7 @@ describe('enqueue and webhook', () => {
     expect(body).toMatchObject({
       policy: 'p',
       at: '2026-10-30T00:00:00.000Z',
-      payload: { team: 'games' },
+      payload: { squad: 'games' },
     })
     expect(JSON.stringify(outcome)).not.toContain('hooks.example.test')
     const failing = await run([{ type: 'webhook', url: 'https://x.test' }], {

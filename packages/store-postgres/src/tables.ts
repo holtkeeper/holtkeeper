@@ -33,6 +33,7 @@ export interface Tables {
   libraryIssues: SQL.Query<unknown>
   slackMessages: SQL.Query<unknown>
   slackReplies: SQL.Query<unknown>
+  forgeActivity: SQL.Query<unknown>
 }
 
 /** Table names of `schema`, qualified so queries never depend on `search_path`. */
@@ -70,6 +71,7 @@ export function tables(sql: SQL, schema: string): Tables {
     libraryIssues: name('library_issues'),
     slackMessages: name('slack_messages'),
     slackReplies: name('slack_replies'),
+    forgeActivity: name('forge_activity'),
   }
 }
 

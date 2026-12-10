@@ -12,7 +12,7 @@ import { webPaths, webUrl } from '@holtkeeper/web-paths'
 import { releaseCommand } from './chat-release.ts'
 import { type ChatReplies, chatReplies } from './chat-threads.ts'
 import { webSurface } from './chat-web.ts'
-import { type ServerDeps, repoKey, repoTarget } from './context.ts'
+import { type ServerDeps, repoKey } from './context.ts'
 import { principalForForgeAccount } from './forge-actors.ts'
 
 /** Hidden marker of every chat note, so events skip them and review replies leave them alone. */
@@ -22,7 +22,7 @@ export const CHAT_MARKER = 'holtkeeper:chat'
 export interface ServerChat {
   /** `merge-requests` and `web`. */
   surface(id: string): ChatSurface | undefined
-  /** Agent replies in team chat threads. */
+  /** Agent replies in chat threads. */
   readonly replies: ChatReplies
   /**
    * A router with the built-in commands plus `extra` (e.g. commands that queue analyzers). With
@@ -63,11 +63,7 @@ function createServerChat(deps: ServerDeps): ServerChat {
       authorize: async (actor, action, repo) => {
         const signedIn = options.principal
         if (signedIn)
-          return can(
-            signedIn,
-            action,
-            repo ? { kind: 'repo', repo: repoTarget(config, repo) } : { kind: 'global' },
-          )
+          return can(signedIn, action, repo ? { kind: 'repo', repo: repo } : { kind: 'global' })
             ? { allowed: true, principal: signedIn }
             : { allowed: false, reason: 'forbidden' }
         if (!repo || !actor.externalId) return { allowed: false, reason: 'not-linked' }
@@ -75,7 +71,7 @@ function createServerChat(deps: ServerDeps): ServerChat {
           id: actor.externalId,
         })
         if (!principal) return { allowed: false, reason: 'not-linked' }
-        return can(principal, action, { kind: 'repo', repo: repoTarget(config, repo) })
+        return can(principal, action, { kind: 'repo', repo: repo })
           ? { allowed: true, principal }
           : { allowed: false, reason: 'forbidden' }
       },

@@ -61,7 +61,7 @@ const combined = defineAnalyzer({
 const fleet = defineAnalyzer({
   kind: 'fleet-readmes',
   analysis: { kind: 'fleet-readmes' } as AnyAnalyzer['analysis'],
-  scope: 'group',
+  scope: 'fleet',
   needs: {},
   options: z.object({}),
   async run({ repos, checkout }) {
@@ -192,8 +192,7 @@ describe.skipIf(!Bun.which('git'))('job engine with a real checkout', () => {
     })
     await store.jobs.enqueue({
       analyzer: 'fleet-readmes',
-      repo: { forge: 'work', path: 'games' },
-      group: 'games',
+      repo: { forge: 'work', path: '*' },
       trigger: 'manual',
       createdAt: new Date().toISOString(),
     })

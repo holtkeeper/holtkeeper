@@ -1,6 +1,6 @@
 import { type Action, type Principal, type Scope, can } from '@holtkeeper/access'
 import { broadestBudget, budgetKey, budgetStatuses } from '@holtkeeper/ai-usage'
-import { analysisMetrics } from '@holtkeeper/analyzer'
+import { FLEET_PATH, analysisMetrics } from '@holtkeeper/analyzer'
 import { auditAnalysis } from '@holtkeeper/analyzers'
 import type { HomeSpend, HomeView, SecuritySummary } from '@holtkeeper/api'
 import { fleetPatterns } from '@holtkeeper/core'
@@ -11,7 +11,7 @@ import type { AnalysisHead, AnalysisStore, AuditEvent } from '@holtkeeper/store'
 import { Hono } from 'hono'
 
 import { LINE_SCAN, latestHeadsWithMetrics } from '../analyses.ts'
-import { type Env, type ServerDeps, parseRepo, principalOf, repoTarget } from '../context.ts'
+import { type Env, type ServerDeps, parseRepo, principalOf } from '../context.ts'
 import { readFindings } from '../findings.ts'
 import {
   CHANGES_DAYS,
@@ -91,7 +91,7 @@ async function eventsOf(deps: ServerDeps, principal: Principal): Promise<AuditEv
     ? undefined
     : (await deps.store.audit.repos()).filter((key) => {
         const ref = parseRepo(key)
-        return ref !== undefined && canSee(principal, 'repos:read', repoTarget(deps.config, ref))
+        return ref !== undefined && canSee(principal, 'repos:read', ref)
       })
   const from = new Date(deps.now().getTime() - CHANGES_DAYS * DAY_MS).toISOString()
   const pages = await Promise.all(
@@ -131,12 +131,7 @@ async function previousAudit(
 async function sourcesOf(deps: ServerDeps, principal: Principal): Promise<HomeSources> {
   const { store, config } = deps
   const now = deps.now()
-  const teamsOf = (key: string) => {
-    const ref = parseRepo(key)
-    return ref ? repoTarget(config, ref).teams : []
-  }
-  const sees = (action: Action, repo: RepoRef) =>
-    canSee(principal, action, repoTarget(config, repo))
+  const sees = (action: Action, repo: RepoRef) => canSee(principal, action, repo)
   const onScope = (scope: Scope, ...needed: Action[]) =>
     needed.every((action) => can(principal, action, { kind: 'scope', scope }))
   const labels = new Map(
@@ -151,7 +146,7 @@ async function sourcesOf(deps: ServerDeps, principal: Principal): Promise<HomeSo
   const jobRepos = can(principal, 'analyses:read', GLOBAL)
     ? undefined
     : (await store.jobs.targets())
-        .filter((target) => canSee(principal, 'analyses:read', jobTarget(config, target)))
+        .filter((target) => canSee(principal, 'analyses:read', jobTarget(target)))
         .map((target) => target.repo)
   const scoped = jobRepos && { repos: jobRepos }
   const releases = releaseServiceFor(deps)
@@ -178,8 +173,7 @@ async function sourcesOf(deps: ServerDeps, principal: Principal): Promise<HomeSo
     store.settings.list(repoAnalyzersKey),
     readFindings({ config, store, kinds, today: now.toISOString().slice(0, 10) }, principal),
   ])
-  const off = (repo: RepoRef, kind: string) =>
-    analyzerOff(switches, repoTarget(config, repo), kind) !== undefined
+  const off = (repo: RepoRef, kind: string) => analyzerOff(switches, repo, kind) !== undefined
 
   const audits = await Promise.all(
     heads
@@ -213,7 +207,7 @@ async function sourcesOf(deps: ServerDeps, principal: Principal): Promise<HomeSo
   )
 
   const repos = new Set<string>()
-  for (const job of recentJobs) if (job.group === undefined) repos.add(keyOf(job.repo))
+  for (const job of recentJobs) if (job.repo.path !== FLEET_PATH) repos.add(keyOf(job.repo))
   for (const audit of audits) repos.add(keyOf(audit.repo))
   for (const card of cards) repos.add(keyOf(card.repo))
   for (const head of analyses) repos.add(keyOf(head.repo))
@@ -226,7 +220,6 @@ async function sourcesOf(deps: ServerDeps, principal: Principal): Promise<HomeSo
 
   return {
     now,
-    teamsOf,
     analyzerLabel,
     failedJobs: failedJobs.filter((job) => (job.finishedAt ?? job.createdAt) >= since),
     blockedJobs: blockedJobs.filter((job) => (job.finishedAt ?? job.createdAt) >= since),
@@ -252,7 +245,7 @@ async function sourcesOf(deps: ServerDeps, principal: Principal): Promise<HomeSo
         repo !== undefined &&
         repo.forge in config.forges &&
         !RUN_ONLY_ANALYZERS.has(analyzer) &&
-        can(principal, 'analyses:run', { kind: 'repo', repo: repoTarget(config, repo) })
+        can(principal, 'analyses:run', { kind: 'repo', repo: repo })
       )
     },
   }
@@ -265,7 +258,7 @@ async function buildHome(deps: ServerDeps, principal: Principal): Promise<HomeVi
     eventsOf(deps, principal),
     spendOf(deps, principal),
   ])
-  const changes = summarizeChanges(events, sources.teamsOf)
+  const changes = summarizeChanges(events)
   return {
     generatedAt: sources.now.toISOString(),
     attention: attentionItems(sources),

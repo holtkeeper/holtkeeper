@@ -1,11 +1,4 @@
-import {
-  type Action,
-  type Principal,
-  type RepoTarget,
-  type Scope,
-  can,
-  scopeCoversRepo,
-} from '@holtkeeper/access'
+import { type Action, type Principal, type Scope, can, scopeCoversRepo } from '@holtkeeper/access'
 import {
   type RegistryTool,
   type RegistryToolset,
@@ -23,7 +16,7 @@ import {
   type SecretReportsAccess,
   secretReportsToolset,
 } from '@holtkeeper/secret-reports'
-import type { CrossTeamCatalog } from '@holtkeeper/settings'
+import type { CatalogReach as CatalogReachLevel } from '@holtkeeper/settings'
 import type { Store } from '@holtkeeper/store'
 
 import type { ApiCatalog, RepoFilter } from '../api-surface/catalog.ts'
@@ -31,7 +24,7 @@ import type { UsageIndex } from '../api-surface/usages.ts'
 import { repoKey } from '../context.ts'
 import { analyzerOffFilter } from '../repo-analyzers.ts'
 import type { RulesResolver } from '../rules.ts'
-import { repoDependencies, stackTeamViews } from '../stack.ts'
+import { repoDependencies, stackFleetViews } from '../stack.ts'
 import { reachOf } from '../visibility.ts'
 import { type AskAccess, askToolset } from './ask.ts'
 import { knowledgeToolset } from './knowledge.ts'
@@ -270,23 +263,14 @@ export const storedStackTools = (
   access: {
     canRead: RepoFilter
     canDetail: RepoFilter
-    /** The owner teams of a repository. */
-    teamsOf: (repo: RepoRef) => string[]
-    /** How a team key is named in tool output; default the key itself. */
-    teamLabel?: (key: string) => string
   },
 ): StackToolsContext => ({
   views: () =>
-    stackTeamViews(analyses, {
+    stackFleetViews(analyses, {
       canRead: access.canRead,
       canFix: () => false,
       canDetail: access.canDetail,
-      teamsOf: access.teamsOf,
     }),
-  ownerOf: (repo) => {
-    const teams = access.teamsOf(repo)
-    return access.teamLabel ? teams.map(access.teamLabel) : teams
-  },
   dependencies: async (repo) => (access.canRead(repo) ? repoDependencies(analyses, repo) : []),
 })
 
@@ -298,13 +282,9 @@ export interface AgentCatalogOptions {
     Partial<Pick<Store, 'audit' | 'kv'>>
   config: HoltkeeperConfig
   /** The repository the task works on. */
-  repo: RepoTarget
-  /** A repository with its owner teams. */
-  targetOf: (repo: RepoRef) => RepoTarget
-  /** How a team key is named in tool output; default the key itself. */
-  teamLabel?: (key: string) => string
-  /** The `access.crossTeam` level. */
-  policy: CrossTeamCatalog
+  repo: RepoRef
+  /** The `access.catalogReach` level. */
+  policy: CatalogReachLevel
   /** The person the task answers; their grants then bound what the agent reads. */
   requester?: Principal
   /** Where the library index keeps API surfaces; with it, third-party packages are covered too. */
@@ -318,30 +298,24 @@ export interface AgentCatalogOptions {
  * The `packages` context of an internal agent working on `repo`, with the `stack` tools; calls
  * without a `repo` are made for `repo`. Without a
  * `requester`, the agent reads every repository's packages, usages, stack and shared notes while
- * `policy` is not `off` (usage snippets only under `snippets`), and only repositories sharing a
- * an owner team with `repo` when it is `off`. With a `requester` (chat), reach is exactly theirs:
- * `canSeeCatalog` and `canSeeSnippets` under `policy`. Audits and team-scoped knowledge stay
+ * `policy` is not `off` (usage snippets only under `snippets`), and only `repo` itself when it is
+ * `off`. With a `requester` (chat), reach is exactly theirs: `canSeeCatalog` and `canSeeSnippets`
+ * under `policy`. Audits and knowledge stay
  * limited to `repo` (and the requester's `audits:read` and `knowledge:read`); with `supply`, a
  * requester also gets the fleet's findings and licenses exactly as the HTTP endpoints answer them.
  */
 export function agentCatalogContext(options: AgentCatalogOptions): PackageToolsContext {
-  const { store, repo, artifacts, requester, policy, targetOf } = options
+  const { store, repo, artifacts, requester, policy } = options
   const { settings } = store
   const key = repoKey(repo)
-  const sameTeam = (other: RepoRef) =>
-    repoKey(other) === key || targetOf(other).teams.some((team) => repo.teams.includes(team))
-  const reach = requester ? reachOf(requester, policy, targetOf) : undefined
-  const canRead: RepoFilter = reach ? reach.catalog : (other) => policy !== 'off' || sameTeam(other)
+  const own = (other: RepoRef) => repoKey(other) === key
+  const reach = requester ? reachOf(requester, policy) : undefined
+  const canRead: RepoFilter = reach ? reach.catalog : (other) => policy !== 'off' || own(other)
   const canReadSnippets: RepoFilter = reach
     ? reach.snippets
-    : (other) => policy === 'snippets' || sameTeam(other)
-  const teamsOf = (other: RepoRef) => targetOf(other).teams
-  const label = options.teamLabel ?? ((team: string) => team)
-  const ownerOf = (other: RepoRef) => teamsOf(other).map(label)
+    : (other) => policy === 'snippets' || own(other)
   const canReadAnalyses: RepoFilter = (other) =>
-    requester
-      ? can(requester, 'analyses:read', { kind: 'repo', repo: targetOf(other) })
-      : sameTeam(other)
+    requester ? can(requester, 'analyses:read', { kind: 'repo', repo: other }) : own(other)
   return {
     catalog: options.catalog,
     usages: options.usages,
@@ -353,7 +327,6 @@ export function agentCatalogContext(options: AgentCatalogOptions): PackageToolsC
       canReadScope: (scope) =>
         scopeCoversRepo(scope, repo) &&
         (!requester || can(requester, 'knowledge:read', { kind: 'scope', scope })),
-      teamLabel: label,
       repoOf: (value) => (value === key ? repo : undefined),
       actor: 'agent',
       now: options.now,
@@ -363,15 +336,12 @@ export function agentCatalogContext(options: AgentCatalogOptions): PackageToolsC
     canReadAnalyses,
     canReadAudits: (other) =>
       repoKey(other) === key &&
-      (!requester || can(requester, 'audits:read', { kind: 'repo', repo: targetOf(other) })),
-    ...(settings && { auditOff: () => analyzerOffFilter({ settings }, targetOf, 'audit') }),
-    ownerOf,
+      (!requester || can(requester, 'audits:read', { kind: 'repo', repo: other })),
+    ...(settings && { auditOff: () => analyzerOffFilter({ settings }, (other) => other, 'audit') }),
     ...(store.kv ? { latest: latestVersions(store.kv) } : {}),
     stack: storedStackTools(store.analyses, {
       canRead,
       canDetail: canReadAnalyses,
-      teamsOf,
-      teamLabel: label,
     }),
     ...(requester && options.supply ? { supply: options.supply(requester) } : {}),
     ...(store.libraries && artifacts
@@ -390,9 +360,9 @@ export interface RepoRulesAccessOptions {
   store: Pick<Store, 'rules' | 'learnings'>
   resolve: RulesResolver
   /** A repository's rules files, read from its default branch (`readForgeRuleFiles`). */
-  repoFiles: (repo: RepoTarget) => Promise<RepoRuleFile[]>
+  repoFiles: (repo: RepoRef) => Promise<RepoRuleFile[]>
   /** A repository by `forge:path` whose rules the caller may read; `undefined` otherwise. */
-  readable: (repo: string) => RepoTarget | undefined
+  readable: (repo: string) => RepoRef | undefined
   /** Whether the caller may read rules and learnings of `scope`. */
   canReadScope: (scope: Scope) => boolean
 }
@@ -429,33 +399,30 @@ export function repoRulesAccess(
 export interface AgentRulesOptions {
   store: Pick<Store, 'rules' | 'learnings'>
   /** The repository the task works on. */
-  repo: RepoTarget
+  repo: RepoRef
   /** The person the task answers; rules then also need their `knowledge:read`. */
   requester?: Principal
-  /** A configured repository by `forge:path`, with its owner teams; `undefined` for anything else. */
-  targetOf: (repo: string) => RepoTarget | undefined
+  /** A configured repository by `forge:path`; `undefined` for anything else. */
+  targetOf: (repo: string) => RepoRef | undefined
   resolve: RulesResolver
-  repoFiles: (repo: RepoTarget) => Promise<RepoRuleFile[]>
+  repoFiles: (repo: RepoRef) => Promise<RepoRuleFile[]>
 }
 
 /**
- * The `rules` access of an internal agent: `repo_rules` of other configured repositories that
- * share an owner team with the task's repository (its own rules are already the task's context,
- * so asking for them is refused), `get_rule` for rules and learnings the requester may read and
- * rules files of the task's repository and its teammates. Internal agents propose through the
+ * The `rules` access of an internal agent: `repo_rules` of other configured repositories the
+ * requester (if any) may read knowledge of (its own rules are already the task's context, so
+ * asking for them is refused), `get_rule` for rules and learnings the requester may read and
+ * rules files of those repositories. Internal agents propose through the
  * knowledge tools, not here.
  */
 export function agentRulesAccess(options: AgentRulesOptions): RulesAccess {
   const own = repoKey(options.repo)
   const { requester } = options
-  const allows = (action: Action, target: RepoTarget) =>
+  const allows = (action: Action, target: RepoRef) =>
     !requester || can(requester, action, { kind: 'repo', repo: target })
   const related = (value: string) => {
     const target = options.targetOf(value)
-    if (!target || !allows('knowledge:read', target)) return undefined
-    return repoKey(target) === own || target.teams.some((team) => options.repo.teams.includes(team))
-      ? target
-      : undefined
+    return target && allows('knowledge:read', target) ? target : undefined
   }
   const shared = repoRulesAccess({
     store: options.store,
@@ -474,10 +441,6 @@ export function agentRulesAccess(options: AgentRulesOptions): RulesAccess {
         if (repoKey(target) === own)
           throw new ToolError(
             "This repository's rules are already in your context; use repo_rules for other repositories.",
-          )
-        if (!related(value))
-          throw new ToolError(
-            'repo_rules only serves repositories that share a team with this repository.',
           )
         return options.resolve({ repo: target, ...request })
       },

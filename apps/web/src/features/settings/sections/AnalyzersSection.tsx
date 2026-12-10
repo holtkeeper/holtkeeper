@@ -22,7 +22,7 @@ import {
 import { automationRules } from '../../../lib/automation-flow.ts'
 import { neighbours } from '../../../lib/flow.ts'
 import { formatDuration, formatRelative, plural } from '../../../lib/format.ts'
-import { jobStatusLabel, jobStatusTone } from '../../../lib/jobs.ts'
+import { isFleetJob, jobStatusLabel, jobStatusTone } from '../../../lib/jobs.ts'
 import { definitionsOf } from '../../../lib/settings-sections.ts'
 import {
   EmptyState,
@@ -92,7 +92,7 @@ function AnalyzerRuns({ kind }: { kind: string }) {
                   params={{ jobId: job.id }}
                   className="mono text-[12.5px] hover:underline"
                 >
-                  {job.group ?? job.repo.path}
+                  {isFleetJob(job) ? `fleet of ${job.repo.forge}` : job.repo.path}
                 </Link>
               </Td>
               <Td>
@@ -147,7 +147,7 @@ function AnalyzerOptions({
       {...(overridesOnly
         ? {
             initialScope: { repos: [] },
-            empty: 'No repository, folder or team overrides this analyzer’s options.',
+            empty: 'No repository or folder overrides this analyzer’s options.',
           }
         : {})}
     />
@@ -332,11 +332,7 @@ function AnalyzerTable({
                       <Tag tone={health.tone}>{health.text}</Tag>
                       {row.health?.targets ? (
                         <span className="text-xs text-muted">
-                          {plural(
-                            row.health.targets,
-                            row.scope === 'group' ? 'team' : 'repository',
-                            row.scope === 'group' ? 'teams' : 'repositories',
-                          )}
+                          {plural(row.health.targets, 'repository', 'repositories')}
                         </span>
                       ) : null}
                     </div>
@@ -389,7 +385,6 @@ export function AnalyzersSection() {
     const entries = settings.data?.settings ?? []
     const rules = automation
       ? automationRules({
-          teams: [],
           triggers: triggers.data?.entries ?? [],
           schedules: schedules.data?.entries ?? [],
           settings: entries,
@@ -471,7 +466,7 @@ export function AnalyzersSection() {
       <Strip
         cells={[
           { value: counts.all, label: 'analyzers' },
-          { value: counts.overrides, label: 'overrides on repositories, folders and teams' },
+          { value: counts.overrides, label: 'overrides on repositories and folders' },
           { value: counts.ai, label: 'use AI' },
           {
             value: counts.warn,

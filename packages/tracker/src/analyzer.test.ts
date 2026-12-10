@@ -23,7 +23,7 @@ test('runs a tracker by id with injected documents and sinks', async () => {
     sinksFor: () => ({}),
     now: () => new Date('2026-10-30T12:00:00Z'),
   })
-  expect(analyzer).toMatchObject({ kind: 'tracker', scope: 'group', needs: { forge: true } })
+  expect(analyzer).toMatchObject({ kind: 'tracker', scope: 'fleet', needs: { forge: true } })
   const { data } = await analyzer.run({
     repo: { forge: 'work', path: 'games' },
     repos: gameRepos,

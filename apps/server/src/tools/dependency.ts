@@ -1,4 +1,3 @@
-import type { RepoRef } from '@holtkeeper/forge'
 import {
   type LatestVersions,
   isGoModuleName,
@@ -41,8 +40,6 @@ export interface DependencyContext {
   auditOff?: () => Promise<RepoFilter>
   knowledge: KnowledgeToolsContext
   libraries?: Pick<LibraryStore, 'getLibrary' | 'listVersions'>
-  /** The owner teams of a repository, named on every user. */
-  ownerOf?: (repo: RepoRef) => string[]
   /** Latest registry versions, the source of "behind". */
   latest?: Pick<LatestVersions, 'all'>
 }
@@ -132,17 +129,9 @@ async function fleetSection(context: DependencyContext, query: Resolved) {
       users.set(entry.origin, used.versions.length ? used.versions : used.ranges)
   }
   if (users.size) {
-    const teams = new Set<string>()
     const rows = [...users]
       .toSorted(([a], [b]) => a.localeCompare(b))
       .map(([origin, used]) => {
-        const separator = origin.indexOf(':')
-        const owner =
-          context.ownerOf?.({
-            forge: origin.slice(0, separator),
-            path: origin.slice(separator + 1),
-          }) ?? []
-        for (const team of owner) teams.add(team)
         const behind = newest
           ? Math.max(0, ...used.map((version) => majorsBehind(version, newest)))
           : 0
@@ -150,15 +139,14 @@ async function fleetSection(context: DependencyContext, query: Resolved) {
           used.join(', ') || 'version unknown',
           ...(behind ? [`${behind} major${behind === 1 ? '' : 's'} behind`] : []),
           ...(counts.has(origin) ? [counts.get(origin) ?? ''] : []),
-          ...(owner.length ? [`team ${owner.join(', ')}`] : []),
         ]
         return `  - ${code(origin)}${origin === query.repo ? ' (yours)' : ''}: ${details.join('; ')}`
       })
     lines.push(
-      `- A direct dependency of ${users.size} repositor${users.size === 1 ? 'y' : 'ies'}${teams.size ? ` of ${teams.size} team${teams.size === 1 ? '' : 's'}` : ''} (the license section also counts repositories that get it through another package):`,
+      `- A direct dependency of ${users.size} repositor${users.size === 1 ? 'y' : 'ies'} (the license section also counts repositories that get it through another package):`,
       ...rows.slice(0, 30),
       ...(rows.length > 30
-        ? [`  - …and ${rows.length - 30} more; package_usage lists them by team.`]
+        ? [`  - …and ${rows.length - 30} more; package_usage lists them all.`]
         : []),
     )
   } else if (!internal.length)
@@ -243,8 +231,8 @@ async function sizeSection(context: DependencyContext, query: Resolved) {
 /**
  * What the organization knows about a dependency before it is added or upgraded, as Markdown:
  * who uses it at which versions, open advisories from the newest audits, licenses with the
- * verdicts of each repository's policy, what the published package weighs and the team rules
- * and learned rules that mention it. Only stored analyses and the library index are read; nothing
+ * verdicts of each repository's policy, what the published package weighs and the repository
+ * rules and learned rules that mention it. Only stored analyses and the library index are read; nothing
  * is fetched from registries.
  */
 export async function evaluateDependency(
@@ -286,6 +274,6 @@ export async function evaluateDependency(
           ].join('\n'),
         ]
       : []),
-    `## Team rules\n\n${knowledge}`,
+    `## Repository rules\n\n${knowledge}`,
   ].join('\n\n')
 }

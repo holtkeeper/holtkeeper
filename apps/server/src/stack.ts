@@ -1,7 +1,7 @@
 import type {
   StackConventionResult,
   StackCycle,
-  StackTeamView,
+  StackFleetView,
   StackTool,
   StackUse,
 } from '@holtkeeper/api'
@@ -24,12 +24,10 @@ export interface StackAccess {
    * count only, since problems quote values from the files. Default `canFix`, then `canRead`.
    */
   canDetail?: (repo: RepoRef) => boolean
-  /** The owner teams of a repository. */
-  teamsOf: (repo: RepoRef) => string[]
 }
 
-/** A team's stack view without the week-over-week comparison. */
-type StackTeamBase = Omit<StackTeamView, 'changes'>
+/** A fleet's stack view without the week-over-week comparison. */
+type StackFleetBase = Omit<StackFleetView, 'changes'>
 
 const ending = (use: StackUse) => use.support === 'eol' || use.support === 'eol-soon'
 const failing = (result: StackConventionResult) =>
@@ -84,7 +82,7 @@ function stackTools(data: StackData, keep: (repo: string) => boolean): StackTool
 const problemCount = (problems: string[]) =>
   problems.length
     ? [
-        `${problems.length} difference${problems.length === 1 ? '' : 's'}; details are visible to the owning team`,
+        `${problems.length} difference${problems.length === 1 ? '' : 's'}; details are visible to people who may read the repository's analyses`,
       ]
     : []
 
@@ -109,17 +107,16 @@ function stackConventions(
 }
 
 /**
- * One team's stack record (a group-scope run over the team's repositories) as `access` lets it be seen: tools and uses judged at the record's
+ * One forge's stack record (a fleet-scope run over that forge's fleet) as `access` lets it be seen: tools and uses judged at the record's
  * `checkedAt`, convention results with diffs only for `canFix` repositories. `undefined` when no
  * repository of the record is readable.
  */
-function stackTeamView(
+function stackFleetView(
   record: AnalysisRecord,
   data: StackData,
   access: StackAccess,
-): StackTeamBase | undefined {
+): StackFleetBase | undefined {
   const forge = record.repo.forge
-  const teamsOf = (path: string) => access.teamsOf({ forge, path })
   const readable = new Set(
     data.repos.map((repo) => repo.path).filter((path) => access.canRead({ forge, path })),
   )
@@ -130,7 +127,6 @@ function stackTeamView(
   const detailed = (path: string) => canDetail({ forge, path })
   return {
     forge,
-    team: data.group || record.repo.path,
     analysisId: record.id,
     createdAt: record.createdAt,
     checkedAt: data.checkedAt,
@@ -139,7 +135,6 @@ function stackTeamView(
       .filter((repo) => keep(repo.path))
       .map((repo) => ({
         path: repo.path,
-        teams: teamsOf(repo.path),
         ...(repo.webUrl ? { webUrl: repo.webUrl } : {}),
         ...(repo.error
           ? { error: detailed(repo.path) ? repo.error : 'The repository could not be read.' }
@@ -151,20 +146,20 @@ function stackTeamView(
   }
 }
 
-const endingLines = (view: Pick<StackTeamView, 'tools'>) =>
+const endingLines = (view: Pick<StackFleetView, 'tools'>) =>
   new Set(
     view.tools.flatMap((tool) =>
       tool.uses.filter(ending).map((use) => `${use.repo}\0${tool.id}\0${use.cycle ?? ''}`),
     ),
   )
-const driftKeys = (view: Pick<StackTeamView, 'conventions'>) =>
+const driftKeys = (view: Pick<StackFleetView, 'conventions'>) =>
   new Set(view.conventions.filter(failing).map((result) => `${result.repo}\0${result.file}`))
 const countMissing = (from: Set<string>, without: Set<string>) =>
   [...from].filter((key) => !without.has(key)).length
 
 function stackChanges(
-  current: Pick<StackTeamView, 'tools' | 'conventions'>,
-  previous: Pick<StackTeamView, 'tools' | 'conventions'>,
+  current: Pick<StackFleetView, 'tools' | 'conventions'>,
+  previous: Pick<StackFleetView, 'tools' | 'conventions'>,
 ) {
   const [eolNow, eolBefore] = [endingLines(current), endingLines(previous)]
   const [driftNow, driftBefore] = [driftKeys(current), driftKeys(previous)]
@@ -177,26 +172,26 @@ function stackChanges(
 }
 
 /**
- * The newest `stack` record of every team with a repository `access` allows, sorted by team key.
- * With `compare`, each view also says what changed since the team's record from a week earlier.
+ * The newest `stack` record of every forge with a repository `access` allows, sorted by forge.
+ * With `compare`, each view also says what changed since the forge's record from a week earlier.
  * Reads stored records only.
  */
-export async function stackTeamViews(
+export async function stackFleetViews(
   analyses: Pick<AnalysisStore, 'latest' | 'list'>,
   access: StackAccess,
   options: { compare?: boolean } = {},
-): Promise<StackTeamView[]> {
-  const teams: StackTeamView[] = []
+): Promise<StackFleetView[]> {
+  const fleets: StackFleetView[] = []
   for (const record of await analyses.latest({ kind: 'stack' })) {
     const data = stackDataSchema.safeParse(record.data).data
     if (!data) continue
-    const view = stackTeamView(record, data, access)
+    const view = stackFleetView(record, data, access)
     if (!view) continue
     if (!options.compare) {
-      teams.push(view)
+      fleets.push(view)
       continue
     }
-    // oxlint-disable-next-line no-await-in-loop -- one small lookup per team
+    // oxlint-disable-next-line no-await-in-loop -- one small lookup per forge
     const [earlier] = await analyses.list({
       repo: record.repo,
       kind: 'stack',
@@ -204,15 +199,15 @@ export async function stackTeamViews(
       limit: 1,
     })
     const before = earlier && stackDataSchema.safeParse(earlier.data).data
-    const previous = before && stackTeamView(earlier, before, access)
-    teams.push({
+    const previous = before && stackFleetView(earlier, before, access)
+    fleets.push({
       ...view,
       ...(previous && earlier
         ? { changes: { since: earlier.createdAt, ...stackChanges(view, previous) } }
         : {}),
     })
   }
-  return teams.toSorted((a, b) => a.team.localeCompare(b.team))
+  return fleets.toSorted((a, b) => a.forge.localeCompare(b.forge))
 }
 
 const kindRank = { prod: 0, peer: 1, optional: 2, dev: 3 } as const

@@ -124,7 +124,7 @@ export const releaseSettings = (value?: unknown): ReleaseSettings => {
   return releaseSettingsSchema.parse({})
 }
 
-const help = `How a repository releases, so Holtkeeper can show its versions, what waits for the next one and where each version runs. Holtkeeper never creates merge requests, tags or releases and never starts jobs. Off until turned on per repository or team.
+const help = `How a repository releases, so Holtkeeper can show its versions, what waits for the next one and where each version runs. Holtkeeper never creates merge requests, tags or releases and never starts jobs. Off until turned on per repository or folder.
 
 - **Flow**: \`merge-request\` (a candidate merge request from \`source\` to \`target\`), \`trunk\` (versions straight from \`target\`) or \`external\` (only versions and deploys are shown).
 - **Version**: semantic or calendar versions; the suggested next semantic version follows the commit conventions (breaking → major, feat → minor, else patch).

@@ -1,5 +1,5 @@
 import { type FilterableFeature, featureLabel, featureOf } from '@holtkeeper/ai-usage/features'
-import type { AiUsageRecord, AiUsageTotals, PersonView } from '@holtkeeper/api'
+import type { ActivityPeriod, AiUsageRecord, AiUsageTotals, PersonView } from '@holtkeeper/api'
 import { Link } from '@tanstack/react-router'
 import { Sparkles } from 'lucide-react'
 import { useState } from 'react'
@@ -151,8 +151,8 @@ export interface SpendRunsFilter {
   /** A feature with a fixed list of task kinds. */
   feature?: FilterableFeature
   model?: string
-  /** Comma list of team keys. */
-  teams?: string
+  /** Only repositories the viewer was active in during this period. */
+  activity?: ActivityPeriod
 }
 
 /**

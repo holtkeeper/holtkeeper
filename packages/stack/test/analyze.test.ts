@@ -104,7 +104,7 @@ const now = new Date('2026-10-30T00:00:00Z')
 
 const analyze = () =>
   analyzeStack({
-    group: 'acme',
+    forgeId: 'work',
     repos,
     forge: fakeForge(files, ['acme/old']),
     sources: fakeSources(),
@@ -267,7 +267,7 @@ test('checks every readable repository against the conventions in the same pass'
     },
   ]
   const data = await analyzeStack({
-    group: 'acme',
+    forgeId: 'work',
     repos,
     forge: fakeForge(files, ['acme/old']),
     conventions,
@@ -334,7 +334,7 @@ test('records read back without conventions get an empty list', async () => {
 
 test('skips lookups without sources', async () => {
   const data = await analyzeStack({
-    group: 'acme',
+    forgeId: 'work',
     repos: repos.slice(0, 1),
     forge: fakeForge(files),
     now,
@@ -377,7 +377,7 @@ test('expands CI images through includes, child pipelines and forge variables', 
     },
   }
   const data = await analyzeStack({
-    group: 'acme',
+    forgeId: 'work',
     repos: [{ forge: 'work', path: 'acme/monorepo' }],
     forge,
     sources: fakeSources(),
@@ -444,7 +444,7 @@ test('expands predefined and CI/CD variables in include project, file and ref', 
     },
   }
   const data = await analyzeStack({
-    group: 'acme',
+    forgeId: 'work',
     repos: [{ forge: 'work', path: 'acme/widget' }],
     forge,
     now,
@@ -483,7 +483,7 @@ test('treats the go.mod go directive as a minimum and prefers the runtime in use
     },
   }
   const data = await analyzeStack({
-    group: 'acme',
+    forgeId: 'work',
     repos: Object.keys(goFiles).map((path) => ({ forge: 'work', path })),
     forge: fakeForge(goFiles),
     sources,

@@ -11,7 +11,6 @@ import { Fragment, type ReactNode, useState } from 'react'
 import { messageOf } from '../../api/client.ts'
 import {
   useCredentials,
-  useTeamTitles,
   useRepos,
   useResolvedScope,
   useSettingMutations,
@@ -81,7 +80,6 @@ const filters: { id: ResolvedFilter; label: string }[] = [
 const chipClass: Record<SettingLayer | 'here', string> = {
   default: 'border-dashed border-line text-dim',
   org: 'border-line bg-chip text-foreground',
-  team: 'border-line-strong bg-chip text-foreground',
   repo: 'border-line bg-chip text-muted',
   here: 'border-[color-mix(in_oklab,var(--accent)_34%,transparent)] bg-[color-mix(in_oklab,var(--accent)_12%,transparent)] text-accent',
 }
@@ -109,8 +107,8 @@ const overriddenRowClass =
   '[&>td]:bg-[color-mix(in_oklab,var(--accent)_6%,transparent)] [&>td:first-child]:shadow-[inset_2px_0_var(--accent)]'
 
 /**
- * Every setting as it applies to a repository or a team: the winning value, the layer it comes
- * from (default, org, team, repository or path) and what it replaces, grouped by category with filters
+ * Every setting as it applies to a repository: the winning value, the layer it comes from
+ * (default, org, repository or path) and what it replaces, grouped by category with filters
  * and a layer legend. People with `settings:write` override a key for the focus inline, edit or
  * remove the focus's own entry, or open the full editor. For a repository the Updates category
  * also shows its webhook, polling and recent events. `section` picks a category (`updates`, a
@@ -125,7 +123,6 @@ export function ResolvedSettings({
   section?: string | undefined
   onSection?: (section: string | undefined) => void
 }) {
-  const titleOf = useTeamTitles()
   const { can, principal } = useSession()
   const elsewhere = visibleSettingsSections(principal).filter(
     (id) => id === 'analyzers' || id === 'policies' || id === 'audit',
@@ -141,7 +138,7 @@ export function ResolvedSettings({
   const [dialog, setDialog] = useState<Editing>()
   const [deleting, setDeleting] = useState<Editing>()
   const writable = can('settings:write')
-  const here = focus.kind === 'repo' ? 'this repository' : 'this team'
+  const here = 'this repository'
 
   if (resolved.isPending || settings.isPending) return <Placeholder className="h-64" />
   if (resolved.isError) return <ErrorState error={resolved.error} />
@@ -172,8 +169,7 @@ export function ResolvedSettings({
     here: resolved.data.rows.filter((row) => setHere(row, focus)).length,
     changed: resolved.data.rows.filter((row) => row.source.layer !== 'default').length,
   }
-  const teamNames = resolved.data.teams.map(titleOf).join(', ')
-  const showUpdates = focus.kind === 'repo' && (selected === undefined || selected === UPDATES)
+  const showUpdates = selected === undefined || selected === UPDATES
 
   const display = (definition: SettingDefinitionView | undefined, value: unknown) =>
     (definition && editorFor(definition.schema, definition.secret).kind === 'credential'
@@ -189,7 +185,7 @@ export function ResolvedSettings({
   ) => {
     const replaced = editing.entry ? row.replaces : { ...row.source, value: row.value }
     return replaced
-      ? `${display(definition, replaced.value)} · ${sourceLabel(replaced, focus, titleOf)}`
+      ? `${display(definition, replaced.value)} · ${sourceLabel(replaced, focus)}`
       : 'the default'
   }
 
@@ -274,14 +270,13 @@ export function ResolvedSettings({
           </Td>
           <Td>
             <SourceChip layer={row.source.layer} here={own}>
-              {sourceLabel(row.source, focus, titleOf)}
+              {sourceLabel(row.source, focus)}
             </SourceChip>
           </Td>
           <Td>
             {row.replaces ? (
               <span className="mono block max-w-64 truncate text-xs text-muted">
-                {display(definition, row.replaces.value)} ·{' '}
-                {sourceLabel(row.replaces, focus, titleOf)}
+                {display(definition, row.replaces.value)} · {sourceLabel(row.replaces, focus)}
               </span>
             ) : (
               <span className="text-xs text-dim">—</span>
@@ -386,13 +381,7 @@ export function ResolvedSettings({
           <div>
             <h3 className="text-[13px] font-semibold">Effective configuration</h3>
             <p className="text-xs text-muted">
-              Every setting as it applies to {here}
-              {focus.kind === 'team'
-                ? ' for repositories it owns that no narrower entry names'
-                : teamNames
-                  ? ` (teams ${teamNames})`
-                  : ''}
-              , and where the value comes from.
+              Every setting as it applies to this repository, and where the value comes from.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -445,22 +434,11 @@ export function ResolvedSettings({
             </li>
             <li aria-hidden>→</li>
             <li className="inline-flex items-center gap-1.5">
-              <SourceChip layer="team" here={focus.kind === 'team'}>
-                {focus.kind === 'team' ? 'This team' : teamNames ? `Team ${teamNames}` : 'Teams'}
+              <SourceChip layer="repo" here>
+                Paths and this repo
               </SourceChip>
-              <span className="mono text-dim">{counts.team}</span>
+              <span className="mono text-dim">{counts.repo}</span>
             </li>
-            {focus.kind === 'repo' ? (
-              <>
-                <li aria-hidden>→</li>
-                <li className="inline-flex items-center gap-1.5">
-                  <SourceChip layer="repo" here>
-                    Paths and this repo
-                  </SourceChip>
-                  <span className="mono text-dim">{counts.repo}</span>
-                </li>
-              </>
-            ) : null}
           </ol>
         </header>
 
@@ -491,7 +469,7 @@ export function ResolvedSettings({
           ) : (
             'audit log'
           )}
-          . Values for everything, teams and folders are edited in{' '}
+          . Values for everything and for folders are edited in{' '}
           {elsewhere.includes('analyzers') ? (
             <Link
               to="/settings/$section"
@@ -532,9 +510,7 @@ export function ResolvedSettings({
           })
         }
       >
-        {focus.kind === 'team'
-          ? "The team's repositories fall back to broader entries or the default."
-          : 'This repository falls back to broader entries or the default.'}
+        This repository falls back to broader entries or the default.
       </ConfirmDialog>
     </div>
   )
@@ -729,7 +705,7 @@ function useOrgEditing() {
           })
         }
       >
-        The organization-wide entry is removed; entries for teams and paths stay.
+        The organization-wide entry is removed; entries for paths stay.
       </ConfirmDialog>
     </>
   )
@@ -802,24 +778,20 @@ export function BackgroundWork() {
   )
 }
 
-const focusOf = (value: string): ScopeFocus => {
+const focusOf = (value: string): ScopeFocus | undefined => {
   const repo = value.startsWith('repo:') ? parseRepoKey(value.slice(5)) : undefined
-  return repo ? { kind: 'repo', repo } : { kind: 'team', team: value.replace(/^team:/, '') }
+  return repo ? { kind: 'repo', repo } : undefined
 }
 
 /**
  * Settings › System › All keys: how many settings exist, the ones without a page of their own as
  * tags, and behind "Show all keys" every key with its winner and source (decision 7). The
- * organization view resolves keys from the entries; picking a team or a repository shows the
+ * organization view resolves keys from the entries; picking a repository shows the
  * settings resolver for it. Opens by itself when the URL points at a key homed here.
  */
 export function AllKeys() {
-  const titleOf = useTeamTitles()
   const settings = useSettings()
   const repos = useRepos()
-  const teamNames = [
-    ...new Set((repos.data?.repos ?? []).flatMap((summary) => summary.teams)),
-  ].toSorted()
   const repoKeys = (repos.data?.repos ?? []).map((summary) => repoKey(summary.repo)).toSorted()
   const { controls, dialogs } = useOrgEditing()
   const [open, setOpen] = useState(() => window.location.hash.startsWith('#setting-'))
@@ -835,6 +807,7 @@ export function AllKeys() {
   )
   const rows = orgRows(settings.data.definitions, settings.data.settings)
   const shown = rows.filter((row) => orgRowMatches(row, query, changedOnly))
+  const focused = focusOf(focus)
   return (
     <div className="flex flex-col">
       <div className="flex flex-wrap items-center gap-2 px-3.5 py-3">
@@ -877,10 +850,6 @@ export function AllKeys() {
               onChange={(value) => setFocus(value === 'org' ? '' : value)}
               options={[
                 { id: 'org', label: 'Organization' },
-                ...teamNames.map((team) => ({
-                  id: `team:${team}`,
-                  label: `Team ${titleOf(team)}`,
-                })),
                 ...repoKeys.map((key) => ({ id: `repo:${key}`, label: key })),
               ]}
             />
@@ -908,9 +877,9 @@ export function AllKeys() {
               </>
             )}
           </div>
-          {focus ? (
+          {focused ? (
             <div className="border-t border-line p-3.5">
-              <ResolvedSettings key={focus} focus={focusOf(focus)} />
+              <ResolvedSettings key={focus} focus={focused} />
             </div>
           ) : shown.length ? (
             <div className="border-t border-line">

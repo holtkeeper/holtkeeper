@@ -88,20 +88,15 @@ export const parseVerdict = (value: string): LicenseVerdictName | undefined =>
 export const violationKey = (violation: LicenseViolation): string =>
   `${violation.ecosystem}:${violation.package}`
 
-/** A violation as fleet tables take it: `teams` joins the owner teams of its repositories. */
+/** A violation as fleet tables take it. */
 export interface ViolationRow {
   key: string
   violation: LicenseViolation
-  teams: string[]
 }
 
-/** Wraps violations as rows; one belongs to every team one of its repositories belongs to. */
+/** Wraps violations as rows. */
 export const violationRows = (violations: readonly LicenseViolation[]): ViolationRow[] =>
-  violations.map((violation) => ({
-    key: violationKey(violation),
-    violation,
-    teams: [...new Set(violation.repos.flatMap((repo) => repo.teams))].toSorted(),
-  }))
+  violations.map((violation) => ({ key: violationKey(violation), violation }))
 
 const matchesText = (violation: LicenseViolation, q: string): boolean => {
   const needle = q.trim().toLowerCase()
@@ -111,7 +106,7 @@ const matchesText = (violation: LicenseViolation, q: string): boolean => {
     violation.ecosystem,
     ...violation.licenses,
     ...violation.culprits,
-    ...violation.repos.map((repo) => repo.repo),
+    ...violation.repos,
   ].some((value) => value.toLowerCase().includes(needle))
 }
 
@@ -124,7 +119,7 @@ export function filterViolations(
     (violation) =>
       (!search.verdict?.length || search.verdict.includes(violation.verdict)) &&
       (!search.ecosystem?.length || search.ecosystem.includes(violation.ecosystem)) &&
-      (!search.repo || violation.repos.some((repo) => repo.repo === search.repo)) &&
+      (!search.repo || violation.repos.includes(search.repo)) &&
       matchesText(violation, search.q ?? ''),
   )
 }
@@ -243,7 +238,7 @@ export function licenseKpis(overview: LicensesOverview, repos?: readonly string[
   }
   const wanted = new Set(repos)
   const rows = overview.repos.filter((entry) => wanted.has(entry.repo))
-  const violations = overview.violations.filter((v) => v.repos.some((r) => wanted.has(r.repo)))
+  const violations = overview.violations.filter((v) => v.repos.some((r) => wanted.has(r)))
   const sum = (of: (row: LicensesRepoRow) => number) => rows.reduce((n, row) => n + of(row), 0)
   return {
     packages: sum((row) => row.packages),
@@ -381,6 +376,6 @@ export function withLicenseException(
 export const alternativeRequest = (violation: LicenseViolation): string =>
   [
     `${violation.package} (${violation.ecosystem} ${violation.versions.join(', ')}) is ${verdictLabel[violation.verdict].toLowerCase()} under ${violationLicense(violation)} by our license policy.`,
-    `Used in: ${violation.repos.map((entry) => entry.repo).join(', ')}.`,
+    `Used in: ${violation.repos.join(', ')}.`,
     'Please replace it with a package under an allowed license, or ask for an exception with a reason and a last day.',
   ].join('\n')

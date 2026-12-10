@@ -7,9 +7,8 @@ import {
   groupAttention,
   fleetCounts,
   fleetTicks,
-  inScope,
   repoHealth,
-  scopeHome,
+  filterHome,
   spendSegments,
 } from './home.ts'
 
@@ -18,7 +17,7 @@ const attention = (id: string, extra: Partial<HomeAttentionItem> = {}): HomeAtte
   kind: 'job-failures',
   severity: 'high',
   title: 'Widgets failed',
-  repos: [{ repo: 'work:shapes/circle', teams: ['shapes'] }],
+  repos: [{ repo: 'work:shapes/circle' }],
   count: 1,
   at: '2026-10-30T11:00:00.000Z',
   href: '/ops/runs',
@@ -45,7 +44,7 @@ const home: Pick<HomeView, 'attention' | 'changes'> = {
       href: '/repos/work/colors/red',
       at: '2026-10-30T10:00:00.000Z',
       actor: 'user:1',
-      repo: { repo: 'work:colors/red', teams: ['colors'] },
+      repo: { repo: 'work:colors/red' },
     },
   ],
 }
@@ -57,7 +56,6 @@ const summary = (
   freshness?: RepoSummary['freshness'],
 ): RepoSummary => ({
   repo: { forge: 'work', path },
-  teams: ['shapes'],
   health,
   cells,
   ...(freshness && { freshness }),
@@ -65,24 +63,15 @@ const summary = (
 
 const cell = (tone: 'ok' | 'warn' | 'bad' | 'info' | 'none') => ({ value: tone, sub: '', tone })
 
-describe('scopeHome', () => {
-  test('My teams keeps rows of home-group repositories and rows about no repository', () => {
-    const mine = scopeHome(home, 'mine', ['shapes'])
+describe('filterHome', () => {
+  test('an activity list keeps rows of its repositories and rows about no repository', () => {
+    const mine = filterHome(home, ['work:shapes/circle'])
     expect(mine.attention.map((item) => item.id)).toEqual(['a', 'b'])
     expect(mine.changes).toEqual([])
   })
 
-  test('All keeps everything', () => {
-    expect(scopeHome(home, 'all', ['shapes']).changes).toHaveLength(1)
-  })
-
-  test('a row about several repositories belongs where any of them does', () => {
-    const refs = [
-      { repo: 'work:shapes/circle', teams: ['shapes'] },
-      { repo: 'work:colors/red', teams: ['colors'] },
-    ]
-    expect(inScope(refs, 'mine', ['shapes'])).toBe(true)
-    expect(inScope([refs[1]!], 'mine', ['shapes'])).toBe(false)
+  test('without an activity list everything stays', () => {
+    expect(filterHome(home, undefined).changes).toHaveLength(1)
   })
 })
 
@@ -194,7 +183,7 @@ describe('spendSegments', () => {
 
 describe('groupAttention', () => {
   const items = [
-    attention('a', { severity: 'medium', repos: [{ repo: 'work:shapes/square', teams: [] }] }),
+    attention('a', { severity: 'medium', repos: [{ repo: 'work:shapes/square' }] }),
     attention('b', { severity: 'critical', kind: 'vulnerabilities' }),
     attention('c', { severity: 'low', kind: 'learnings', repos: [] }),
     attention('d', { severity: 'critical', snoozed: true }),

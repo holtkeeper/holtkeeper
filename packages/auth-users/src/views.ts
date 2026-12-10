@@ -3,7 +3,7 @@ import type { RepoAccess, Timestamp, User } from '@holtkeeper/store'
 
 import { hasAdminGrant } from './access.ts'
 import type { Context } from './context.ts'
-import { creatorOf, teamsOf } from './people.ts'
+import { creatorOf } from './people.ts'
 
 /** Matches `PersonView` in `@holtkeeper/api`. */
 export interface PersonView {
@@ -31,7 +31,6 @@ export interface UserView {
   /** `/api/avatars/<seed>.svg`; the seed is `avatarSeed` or the user id. */
   avatarUrl: string
   lastSeenAt?: Timestamp
-  teams: string[]
 }
 
 /** Matches `RepoAccessView` in `@holtkeeper/api`. */
@@ -107,10 +106,9 @@ const toRepoAccessView = (row: RepoAccess, manageLevel: number): RepoAccessView 
 })
 
 export async function toUserView(ctx: Context, user: User): Promise<UserView> {
-  const [identities, creator, teams, rows, superAdmin] = await Promise.all([
+  const [identities, creator, rows, superAdmin] = await Promise.all([
     ctx.store.listIdentities(user.id),
     creatorOf(ctx.store, user.createdBy, avatarOf),
-    teamsOf(ctx, user),
     ctx.store.listRepoAccess(user.id),
     ctx.access.isSuperAdmin(user),
   ])
@@ -148,7 +146,6 @@ export async function toUserView(ctx: Context, user: User): Promise<UserView> {
     access: { manage, read, ...(syncedAt && { syncedAt }) },
     avatarUrl: avatarOf(user),
     ...(user.lastSeenAt && { lastSeenAt: user.lastSeenAt }),
-    teams,
   }
 }
 

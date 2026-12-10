@@ -27,7 +27,7 @@ describe('syncWebhooks', () => {
     }
     const config = parseConfig({
       forges: { work: forge },
-      teams: { libs: { owns: ['work:games/libs'] } },
+      fleet: { work: { include: ['games/libs'], exclude: [] } },
     })
     if (!store.kv || !store.config) throw new Error('memory store has kv and config')
     const hooks = repoHooks(store.kv, vault)

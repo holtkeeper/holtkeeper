@@ -8,6 +8,9 @@ import type { z } from 'zod'
 import type { Applicability } from './applies.ts'
 import { defaultBranchHead } from './head.ts'
 
+/** The repository path of fleet-scope jobs and records: `{ forge, path: FLEET_PATH }`. */
+export const FLEET_PATH = '*'
+
 export * from './applies.ts'
 export * from './head.ts'
 export * from './metrics.ts'
@@ -54,7 +57,7 @@ export interface ForgeAccess {
 
 /** Everything an analyzer may use; what is present depends on its `needs`. */
 export interface AnalyzerContext<Options> {
-  /** Repository analyzed; for group-scope analyzers `{ forge, path: <team key> }`. */
+  /** Repository analyzed; for fleet-scope analyzers `{ forge, path: FLEET_PATH }`. */
   repo: RepoRef
   /** Local checkout of `repo` at `ref`, for analyzers that need one. */
   dir?: string
@@ -64,7 +67,7 @@ export interface AnalyzerContext<Options> {
    */
   checkouts?: Record<string, string>
   /**
-   * Checks out any repository on demand, e.g. each repository of a team. Every call returns a
+   * Checks out any repository on demand, e.g. each repository of a fleet. Every call returns a
    * private temporary working tree at `ref` (default branch when omitted); `writable` ones are
    * meant to be modified by the analyzer, read-only ones must not be. Call `cleanup` when done;
    * the runner also removes every checkout still left after the run. `runner`, when present, runs
@@ -81,7 +84,7 @@ export interface AnalyzerContext<Options> {
     cleanup: () => Promise<void>
     runner?: CommandRunner
   }>
-  /** The team's repositories on `repo.forge`, for group-scope analyzers. */
+  /** The fleet's repositories on `repo.forge`, for fleet-scope analyzers. */
   repos?: RepoRef[]
   /** Forge client of `repo`'s forge. */
   forge?: GitForge
@@ -169,10 +172,10 @@ export interface Analyzer<Data = unknown, Options = Record<string, unknown>> {
   // oxlint-disable-next-line typescript/no-explicit-any -- the kind may be shared with other analyzers
   analysis: AnalysisKind<any>
   /**
-   * `repo`: one repository at a time. `group`: all repositories of one team at once (the job's
-   * `group` holds the team key).
+   * `repo`: one repository at a time. `fleet`: every fleet repository of one forge at once (the
+   * job's repo is `{ forge, path: FLEET_PATH }`).
    */
-  scope: 'repo' | 'group'
+  scope: 'repo' | 'fleet'
   /**
    * `true`: the runner must provide it. `'optional'`: provided when the runner can, and `run`
    * copes without it.
@@ -186,7 +189,7 @@ export interface Analyzer<Data = unknown, Options = Record<string, unknown>> {
     history?: boolean | 'optional'
   }
   /**
-   * The run may change its repository (Renovate opening merge requests). The queue runs such a job alone on its `repo` (the team for group-scope analyzers); jobs of other
+   * The run may change its repository (Renovate opening merge requests). The queue runs such a job alone on its `repo` (the forge's fleet for fleet-scope analyzers); jobs of other
    * analyzers of one repository run side by side.
    */
   exclusive?: boolean

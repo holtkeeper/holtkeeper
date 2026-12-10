@@ -124,7 +124,7 @@ export function learningDraftProblems(draft: LearningDraft): string[] {
   const scope = draft.scope
   return [
     ...(draft.text.trim() ? [] : ['Write the learning']),
-    ...(!scope.all && !scope.teams?.length && !scope.repos?.length ? ['Pick a scope'] : []),
+    ...(!scope.all && !scope.repos?.length ? ['Pick a scope'] : []),
   ]
 }
 

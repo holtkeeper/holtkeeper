@@ -20,12 +20,8 @@ export interface RunTrackerOptions {
   forge?: TrackerForge
   /** Forge id for change targets, e.g. `work`. */
   forgeId?: string
-  /** Repositories of the analyzed team. */
+  /** Repositories of the analyzed fleet. */
   repos: RepoRef[]
-  /** Key of the analyzed team. */
-  team?: string
-  /** Repositories of other teams, for sources that name `teams`. */
-  teamRepos?: (team: string) => RepoRef[] | undefined
   /** Document sources by provider. */
   documents?: Record<string, DocumentSource>
   /** Providers that have a sink, when known, so unpublishable outputs are reported early. */
@@ -61,8 +57,6 @@ export async function runTracker(
         id,
         ...(options.forge ? { forge: options.forge } : {}),
         repos: options.repos,
-        ...(options.team ? { team: options.team } : {}),
-        ...(options.teamRepos ? { teamRepos: options.teamRepos } : {}),
         documents: options.documents ?? {},
         concurrency,
       })

@@ -101,7 +101,7 @@ kubectl -n holtkeeper logs deploy/holtkeeper-web | grep libraries:
 
 ### In the web UI
 
-**Supply › Libraries** shows every library the repositories you can read use, your team's first, with the latest version the index found, how far behind each repository is and advisories; a library opens in a side sheet (Overview, Upgrade, Docs) that answers from the index: what changed between your version and the latest, which uses an upgrade breaks, a **Copy as prompt** button that hands the plan to a coding agent, and a search over its docs. **Settings › System** (global `settings:read`) lists everything indexed with versions, document sections, issues and sources whose last fetch failed, and the GitHub API usage.
+**Supply › Libraries** shows every library the repositories you can read use, narrowed to the ones you were active in when the repository filter says so, with the latest version the index found, how far behind each repository is and advisories; a library opens in a side sheet (Overview, Upgrade, Docs) that answers from the index: what changed between your version and the latest, which uses an upgrade breaks, a **Copy as prompt** button that hands the plan to a coding agent, and a search over its docs. **Settings › System** (global `settings:read`) lists everything indexed with versions, document sections, issues and sources whose last fetch failed, and the GitHub API usage.
 
 ### From an agent over MCP
 

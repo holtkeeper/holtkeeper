@@ -55,7 +55,7 @@ test('repository paths and config ids are checked before saving', () => {
   expect(validateRepoPath('games/app')).toBeUndefined()
   expect(validateRepoPath('')).toBe('Enter the repository path')
   expect(validateRepoPath('/games/app')).toBe('No leading or trailing "/"')
-  expect(validateRepoPath('games/*')).toBe('Use an exact path; edit the team or forge for patterns')
+  expect(validateRepoPath('games/*')).toBe('Use an exact path; edit the forge for patterns')
   expect(validateRepoPath('app')).toBe('Include the namespace: team/app')
   expect(validateConfigId('games-2')).toBeUndefined()
   expect(validateConfigId('Games')).toBe('Lowercase letters, digits and dashes')
@@ -105,7 +105,7 @@ describe('parsePastedPaths', () => {
       fromUrl: [],
       invalid: [
         { line: 'widget', error: 'Include the namespace: team/app' },
-        { line: 'acme/*', error: 'Use an exact path; edit the team or forge for patterns' },
+        { line: 'acme/*', error: 'Use an exact path; edit the forge for patterns' },
         { line: 'https://gitlab.acme.dev/', error: 'Enter the repository path' },
       ],
     })

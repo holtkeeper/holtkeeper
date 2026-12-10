@@ -1,3 +1,4 @@
+import { FLEET_PATH } from '@holtkeeper/analyzer'
 import type { RepoRef } from '@holtkeeper/forge'
 import { SYSTEM_ACTOR } from '@holtkeeper/store'
 
@@ -31,7 +32,7 @@ const repoKey = (repo: RepoRef) => `${repo.forge}:${repo.path}`
  * forge has missed it for `REPO_CLEANUP_GRACE_MS`; the time it was first missed is kept in
  * `Store.kv`, and a repository that shows up again is forgotten. A forge whose listing fails, or
  * lists nothing while records of it exist, is left alone that run, so a forge outage or a broken
- * token never deletes anything. Records of group-scope analyzers (stored under a team key) are
+ * token never deletes anything. Records of fleet-scope analyzers (stored under `forge:*`) are
  * never candidates. Each removal is logged as the audit event `repo.forget`.
  */
 export async function runRepoCleanup(
@@ -45,13 +46,12 @@ export async function runRepoCleanup(
   const kv = store.kv
   if (!kv) return undefined
   const summary: RepoCleanupSummary = { missing: [], removed: [], skipped: [] }
-  const groupKinds = new Set(
-    (deps.analyzers ?? []).filter((each) => each.scope === 'group').map((each) => each.kind),
+  const fleetKinds = new Set(
+    (deps.analyzers ?? []).filter((each) => each.scope === 'fleet').map((each) => each.kind),
   )
-  const teams = new Set(Object.keys(config.teams))
   const stored = new Map<string, RepoRef>()
   for (const head of await store.analyses.latestHeads())
-    if (!groupKinds.has(head.kind) && !teams.has(head.repo.path))
+    if (!fleetKinds.has(head.kind) && head.repo.path !== FLEET_PATH)
       stored.set(repoKey(head.repo), head.repo)
 
   const listing = await (options.listFleet ?? (() => knownRepos(config)))()

@@ -22,7 +22,6 @@ import {
   principalOf,
   readBody,
   readQuery,
-  repoTarget,
 } from '../context.ts'
 import { addLearning } from '../learnings.ts'
 import { policyOfLearning } from '../rules.ts'
@@ -142,7 +141,7 @@ export function learningRoutes(deps: ServerDeps) {
     const status = listParam(query.status, statuses, 'status')
     const origin = listParam(query.origin, origins, 'origin')
     const repo = query.repo ? parseRepo(query.repo) : undefined
-    const target = repo && repoTarget(config, repo)
+    const target = repo
     const text = query.text?.trim()
     const filter = { ...(origin && { origin }) }
     const [found, entries] = await Promise.all([
@@ -182,7 +181,7 @@ export function learningRoutes(deps: ServerDeps) {
         })
       return c.json<ReactionTotalsList>({ totals: await store.learnings.reactionTotals() })
     }
-    const target = repoTarget(config, repo)
+    const target = repo
     if (!can(principal, 'knowledge:read', { kind: 'repo', repo: target }))
       throw new ForbiddenException('knowledge:read', c.req.query('repo'))
     const totals = await store.learnings.reactionTotals({ repos: [`${repo.forge}:${repo.path}`] })

@@ -24,7 +24,7 @@ describe('server limits', () => {
         {
           id: 'a',
           key: 'limits.credentials',
-          scope: { teams: ['x'] },
+          scope: { repos: ['work:x/*'] },
           value: {},
           secret: false,
           updatedAt: '',
@@ -45,7 +45,7 @@ describe('server limits', () => {
     const store = memoryStore()
     const config = parseConfig({
       forges: { work: { kind: 'gitlab', url: 'https://gl.test', create: () => ({}) as never } },
-      teams: { games: { owns: ['work:games/*'] } },
+      fleet: { work: { include: ['games/*'], exclude: [] } },
     })
     const keys = jobLimitKeys({
       config,

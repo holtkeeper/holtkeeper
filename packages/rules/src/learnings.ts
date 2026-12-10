@@ -1,4 +1,5 @@
-import type { RepoTarget, Scope } from '@holtkeeper/access'
+import type { Scope } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import type {
   Learning,
   LearningOrigin,
@@ -221,7 +222,7 @@ export const byLearningRank = (a: Learning, b: Learning): number =>
  */
 export function learningApplies(
   learning: Learning,
-  repo: RepoTarget,
+  repo: RepoRef,
   agent: RuleAgent,
   files?: readonly string[],
 ): boolean {

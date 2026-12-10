@@ -36,7 +36,7 @@ const auth = {
       ],
       viewer: [{ scope: { all: true }, actions: ['releases:read'] }],
       configurer: [{ scope: { all: true }, actions: ['releases:read', 'settings:write'] }],
-      games: [{ scope: { teams: ['games'] }, actions: ['releases:read'] }],
+      games: [{ scope: { repos: ['work:g/app'] }, actions: ['releases:read'] }],
       toys: [{ scope: { repos: ['work:t/*'] }, actions: ['releases:read', 'releases:run'] }],
       reposOnly: [{ scope: { all: true }, actions: ['repos:read'] }],
     },
@@ -66,7 +66,7 @@ beforeEach(async () => {
     forges: {
       work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fake.forge },
     },
-    teams: { games: { owns: ['work:g/app'] } },
+    fleet: { work: { include: ['g/app'], exclude: [] } },
   })
   deps = {
     config,
@@ -363,7 +363,7 @@ describe('release assistant routes', () => {
     await store.settings.put({
       id: 'releases-games',
       key: 'releases',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:g/app'] },
       value: { enabled: true },
       secret: false,
       updatedAt: '2026-10-02T00:00:00.000Z',

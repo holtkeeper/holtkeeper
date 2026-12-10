@@ -44,7 +44,7 @@ export function chatStoreTests(store: () => Store) {
       participants: [],
       contextRepos: [],
     })
-    await chat.createThread(thread('t2', { group: 'games', createdAt: at(1) }))
+    await chat.createThread(thread('t2', { createdAt: at(1) }))
     expect((await chat.listThreads()).map((t) => t.id)).toEqual(['t2', 't1'])
 
     await chat.addMessage(message('m1', 't1', 5))

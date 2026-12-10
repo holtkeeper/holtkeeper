@@ -22,17 +22,7 @@ import {
 } from '../../lib/repo-page.ts'
 import { repoKey } from '../../lib/repo.ts'
 import { formatValue } from '../../lib/units.ts'
-import {
-  CopyButton,
-  Dot,
-  TeamName,
-  KeyValue,
-  Placeholder,
-  Table,
-  Tag,
-  Td,
-  Th,
-} from '../../ui/index.ts'
+import { CopyButton, Dot, KeyValue, Placeholder, Table, Td, Th } from '../../ui/index.ts'
 import { HubCard, HubLink, hubLinkClass } from '../repo/HubCard.tsx'
 import { useSession } from '../shell/session.ts'
 
@@ -229,27 +219,6 @@ function Facts({ repo, overview }: { repo: RepoRef; overview: Overview }) {
             ) : null,
           },
           {
-            label: 'Teams',
-            value: overview.teams.length ? (
-              <span className="flex min-w-0 flex-wrap gap-1">
-                {overview.teams.map((team) => (
-                  <Link
-                    key={team}
-                    to="/repos/teams/$teamId"
-                    params={{ teamId: team }}
-                    className="flex min-w-0 max-w-full no-underline"
-                  >
-                    <Tag className="max-w-full">
-                      <span className="truncate">
-                        <TeamName team={team} />
-                      </span>
-                    </Tag>
-                  </Link>
-                ))}
-              </span>
-            ) : null,
-          },
-          {
             label: 'Toolchain',
             value: overview.toolchain.length ? (
               <span className="mono min-w-0 break-words">
@@ -399,7 +368,7 @@ export function RepoOverview({ repo, overview }: { repo: RepoRef; overview: Over
       >
         {cards('quality')}
       </Block>
-      <Block title="Delivery and activity" hint="Releases, reviews, agent work and team knowledge">
+      <Block title="Delivery and activity" hint="Releases, reviews, agent work and knowledge">
         {deliveryCards(overview, can('releases:read')).map((card) => (
           <HubCard key={card.key} card={card} open={deliveryLink(repo, card.key)} />
         ))}

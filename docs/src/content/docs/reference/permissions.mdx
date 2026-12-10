@@ -5,31 +5,31 @@ sidebar:
   order: 5
 ---
 
-Access in Holtkeeper is a list of **grants**. Each grant pairs a scope (everything, some teams, or path patterns) with a list of actions; `*` allows every action. A check asks whether a person may do one action on one repository, on an object owned by a scope (a credential, a setting), or on the whole system, which needs a grant scoped to everything. Team members get grants on their team's repositories from membership: maintainers `*`, members the read and run actions, and every member the read actions on what the team consumes. See [Permissions and scopes](/start/concepts/permissions/) for how scopes match.
+Access in Holtkeeper is a list of **grants**. Each grant pairs a scope (everything or path patterns) with a list of actions; `*` allows every action. A check asks whether a person may do one action on one repository, on an object owned by a scope (a credential, a setting), or on the whole system, which needs a grant scoped to everything. See [Permissions and scopes](/start/concepts/permissions/) for how scopes match.
 
 ## Actions
 
-| Action              | Lets a person                                                                                                                                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repos:read`        | Read repositories: the fleet, health, a repository's hub.                                                                                                                                                      |
-| `analyses:read`     | Read analyses: public API, usages, CI, reviews, jobs.                                                                                                                                                          |
-| `analyses:run`      | Run analyzers: **Measure now**, **Run analyzer…**, **Review a merge request**.                                                                                                                                 |
-| `audits:read`       | Read security audits and their findings.                                                                                                                                                                       |
-| `audits:run`        | Run security audits and fixes.                                                                                                                                                                                 |
-| `catalog:read`      | Read other teams' catalog: packages, versions, public API, stack, usage counts and shared notes. Implied by `analyses:read` on the same scope; never covers findings, audits, jobs, releases, reviews or code. |
-| `releases:read`     | Read release plans, status and timelines.                                                                                                                                                                      |
-| `releases:run`      | Start the AI description and breaking-change check of a release comparison. Holtkeeper never creates merge requests, tags, releases or deploys.                                                                |
-| `settings:read`     | Read settings and the effective config.                                                                                                                                                                        |
-| `settings:write`    | Change settings in scope.                                                                                                                                                                                      |
-| `credentials:read`  | See credentials. On a grant scoped to everything, also see [secret reports](/guide/supply-chain/secret-reports/).                                                                                              |
-| `credentials:write` | Add, rotate or delete credentials. On a grant scoped to everything, also change the status and notes of secret reports.                                                                                        |
-| `knowledge:read`    | Read rules and learnings.                                                                                                                                                                                      |
-| `knowledge:write`   | Write rules and learnings, approve or reject learnings.                                                                                                                                                        |
-| `ai:read`           | See AI spend.                                                                                                                                                                                                  |
-| `ai:admin`          | Manage AI spend: the budget and the provider. Includes `ai:read`.                                                                                                                                              |
-| `users:read`        | See people.                                                                                                                                                                                                    |
-| `users:write`       | Manage agent accounts and login links, disable people, sync access. Only checked on a grant scoped to everything.                                                                                              |
-| `audit:read`        | Read the whole audit log. Only checked on a grant scoped to everything.                                                                                                                                        |
+| Action              | Lets a person                                                                                                                                                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos:read`        | Read repositories: the fleet, health, a repository's hub.                                                                                                                                                                              |
+| `analyses:read`     | Read analyses: public API, usages, CI, reviews, jobs.                                                                                                                                                                                  |
+| `analyses:run`      | Run analyzers: **Measure now**, **Run analyzer…**, **Review a merge request**.                                                                                                                                                         |
+| `audits:read`       | Read security audits and their findings.                                                                                                                                                                                               |
+| `audits:run`        | Run security audits and fixes.                                                                                                                                                                                                         |
+| `catalog:read`      | Read the catalog of repositories past your grants: packages, versions, public API, stack, usage counts and shared notes. Implied by `analyses:read` on the same scope; never covers findings, audits, jobs, releases, reviews or code. |
+| `releases:read`     | Read release plans, status and timelines.                                                                                                                                                                                              |
+| `releases:run`      | Start the AI description and breaking-change check of a release comparison. Holtkeeper never creates merge requests, tags, releases or deploys.                                                                                        |
+| `settings:read`     | Read settings and the effective config.                                                                                                                                                                                                |
+| `settings:write`    | Change settings in scope.                                                                                                                                                                                                              |
+| `credentials:read`  | See credentials. On a grant scoped to everything, also see [secret reports](/guide/supply-chain/secret-reports/).                                                                                                                      |
+| `credentials:write` | Add, rotate or delete credentials. On a grant scoped to everything, also change the status and notes of secret reports.                                                                                                                |
+| `knowledge:read`    | Read rules and learnings.                                                                                                                                                                                                              |
+| `knowledge:write`   | Write rules and learnings, approve or reject learnings.                                                                                                                                                                                |
+| `ai:read`           | See AI spend.                                                                                                                                                                                                                          |
+| `ai:admin`          | Manage AI spend: the budget and the provider. Includes `ai:read`.                                                                                                                                                                      |
+| `users:read`        | See people.                                                                                                                                                                                                                            |
+| `users:write`       | Manage agent accounts and login links, disable people, sync access. Only checked on a grant scoped to everything.                                                                                                                      |
+| `audit:read`        | Read the whole audit log. Only checked on a grant scoped to everything.                                                                                                                                                                |
 
 Without `audit:read`, the audit log still lists events about repositories you can read.
 
@@ -42,13 +42,13 @@ People's grants come from their GitLab roles in tracked repositories, one exact 
 | Guest and up           | `repos:read`, `analyses:read`, `audits:read`, `releases:read`, `knowledge:read`, `settings:read`        |
 | The manage role and up | Read, plus `analyses:run`, `audits:run`, `knowledge:write`, `releases:run`, `settings:write`, `ai:read` |
 
-The manage role is `developer` by default (`HOLTKEEPER_MANAGE_ROLE`). Team membership on [Repos › Teams](/guide/repos/teams/) adds to it.
+The manage role is `developer` by default (`HOLTKEEPER_MANAGE_ROLE`).
 
 | Role        | Actions                                                                         |
 | ----------- | ------------------------------------------------------------------------------- |
 | Super admin | `*` on everything; the only role that makes, changes or disables admins.        |
 | Admin       | `*` on everything: people, credentials, AI budget and integrations.             |
-| Member      | What their GitLab roles and teams give.                                         |
+| Member      | What their GitLab roles give.                                                   |
 | Agent       | Viewer preset: the read actions on everything. Admin preset: `*` on everything. |
 
 Instance-wide objects (people, credentials, secret reports, the AI budget, the whole audit log) need a grant over everything, so only admins and admin agents reach them.
@@ -65,11 +65,11 @@ See [Tokens and scopes](/agents/tokens/).
 
 ## Refusals
 
-A refused request answers `403` with the missing action and, for a repository, its `forge:path`. It never names teams, and a repository you cannot see gets the same answer as one that does not exist. MCP tools answer the same as an error result. The panel hides buttons you lack the permission for and shows a card naming it on pages you cannot open.
+A refused request answers `403` with the missing action and, for a repository, its `forge:path`. A repository you cannot see gets the same answer as one that does not exist. MCP tools answer the same as an error result. The panel hides buttons you lack the permission for and shows a card naming it on pages you cannot open.
 
 ## Related
 
-- [Permissions and scopes](/start/concepts/permissions/) — roles, GitLab access and team membership.
+- [Permissions and scopes](/start/concepts/permissions/) — roles and GitLab access.
 - [Settings › People](/guide/settings/people/) — roles, agent accounts and access.
 - [Tokens and scopes](/agents/tokens/) — what agents keep of your access.
 - [Access module](/modules/access/) — the model and its checks.

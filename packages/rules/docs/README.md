@@ -14,7 +14,7 @@ The rules every agent run follows on a repository, and the rules Holtkeeper lear
 
   Files under `node_modules`, `vendor`, `dist`, `build` are ignored; at most `MAX_RULE_FILES` are read. A file with only a `description` is offered to agents (`requested`) instead of injected.
 
-- **Rules** (`Rule` in [@holtkeeper/store](../../store/docs/README.md)): written in the panel for every repository, teams (a team is its set of repositories) or repository patterns. `files` globs make a rule apply only when the task touches a matching file, `agents` limits it to reviews, tasks, chat or release notes, and a rule with only a `description` is offered instead of injected (`ruleActivation`).
+- **Rules** (`Rule` in [@holtkeeper/store](../../store/docs/README.md)): written in the panel for every repository or repository patterns. `files` globs make a rule apply only when the task touches a matching file, `agents` limits it to reviews, tasks, chat or release notes, and a rule with only a `description` is offered instead of injected (`ruleActivation`).
 - **Learnings** (`Learning`): one-sentence rules learned from replies to review comments, mined from merged merge requests, proposed by agents, or written by a person.
 - **Policies** (`policiesFor`): settings rendered as plain facts — no tests by design (reviews and tasks), commit conventions (release notes, tasks, chat).
 
@@ -26,7 +26,7 @@ The rules every agent run follows on a repository, and the rules Holtkeeper lear
 
 `resolveRules(input)` is pure and deterministic. Blocks, strongest first:
 
-1. panel rules that always apply, broadest scope first (all, teams, repository patterns);
+1. panel rules that always apply, broadest scope first (all, then repository patterns);
 2. root repository rules files;
 3. file-scoped panel rules, then nested and file-scoped repository files, that match the touched `files` (without `files`, all of them, each titled with the paths it applies to);
 4. policies;

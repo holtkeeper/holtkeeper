@@ -26,13 +26,13 @@ describe('webPaths', () => {
     expect(webPaths.automation('nightly')).toBe('/ops/automation?job=nightly')
   })
 
-  test('knowledge tabs take an optional repository, team, rule and learning', () => {
+  test('knowledge tabs take an optional repository, rule and learning', () => {
     expect(webPaths.knowledge('rules')).toBe('/knowledge/rules')
     expect(webPaths.knowledge('learnings', { repo: 'gitlab:acme/widget-kit' })).toBe(
       '/knowledge/learnings?repo=gitlab%3Aacme%2Fwidget-kit',
     )
-    expect(webPaths.knowledge('rules', { team: 'widgets', rule: 'r-1' })).toBe(
-      '/knowledge/rules?team=widgets&rule=r-1',
+    expect(webPaths.knowledge('rules', { repo: 'work:acme/web', rule: 'r-1' })).toBe(
+      '/knowledge/rules?repo=work%3Aacme%2Fweb&rule=r-1',
     )
     expect(webPaths.knowledge('learnings', { learning: 'l-1', repo: '' })).toBe(
       '/knowledge/learnings?learning=l-1',
@@ -62,7 +62,6 @@ describe('webPaths', () => {
     expect(webPaths.repo('gitlab:acme/widget-kit', { tab: 'settings', section: 'updates' })).toBe(
       '/repos/gitlab/acme/widget-kit?tab=settings&section=updates',
     )
-    expect(webPaths.teams()).toBe('/repos/teams')
   })
 
   test('inbox opens an item, a kind filter or the Snoozed tab', () => {

@@ -2,17 +2,17 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { Principal, RepoTarget } from '@holtkeeper/access'
+import type { Principal } from '@holtkeeper/access'
 import { type Agent, BudgetExceededError } from '@holtkeeper/agent'
 import { ToolError } from '@holtkeeper/agent-tools'
 import { BudgetDeniedError, usageTotals, weekRange } from '@holtkeeper/ai-usage'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
+import type { RepoRef } from '@holtkeeper/forge'
 import { type McpAsk, mcpAskSchema, resolveGlobalSetting } from '@holtkeeper/settings'
 import type { AiUsageStore, KvStore, SettingStore } from '@holtkeeper/store'
 
 import { type AgentEvidence, type AgentJob, providerReference } from './agent.ts'
 import { type Citation, checkAnswer } from './ask-citations.ts'
-import { repoTarget } from './context.ts'
 import type { AskAccess, AskInput } from './tools/ask.ts'
 
 /** Limits of one answer besides its spend cap: the `main` tier and a bounded tool loop. */
@@ -39,7 +39,7 @@ const ASK_SYSTEM = [
   'Look everything up with the tools; never answer from memory. You cannot read a working tree or run code: only what the tools return exists.',
   'Answer concisely in Markdown, for an agent that will act on it: facts, versions, names and code, no preamble.',
   'Every statement of fact must end with its source in square brackets, copied from a tool result:',
-  '- [rule:<id>] or [learn:<id>] for a team rule or a learned rule;',
+  '- [rule:<id>] or [learn:<id>] for a rule people wrote or a learned rule;',
   '- [pkg:<name>@<version>] for a package’s API, changes or usage, with the export after a space when it is about one, e.g. [pkg:some-lib@2.1.0 fooUtil];',
   '- [file:<forge:path> <file>:<line>] for code in a repository, or [file:<name>@<version> <file>:<line>] for package source;',
   '- [doc:<name>@<version> <path>] for a document of a library;',
@@ -59,7 +59,7 @@ export function buildAskPrompt(input: AskInput): string {
 }
 
 /** The agent of `ask` runs for `target`, told who asks and where to report what it read. */
-export type AskAgentFor = (target: RepoTarget, run: AgentJob) => Promise<Agent | undefined>
+export type AskAgentFor = (target: RepoRef, run: AgentJob) => Promise<Agent | undefined>
 
 /** What answering questions needs. */
 export interface AskDeps {
@@ -70,14 +70,10 @@ export interface AskDeps {
   /** Keeps the per-person daily count; without it the count is not kept. */
   kv?: Pick<KvStore, 'get' | 'set' | 'compareAndSet'>
   agentFor?: AskAgentFor
-  /** The asker's home teams, which own the stand-in target of questions without a repository. */
-  homeTeams: (principal: Principal) => Promise<string[]>
-  /** Whether the asker may read the repositories and the rules of team `team`. */
-  canReadTeam: (principal: Principal, team: string) => boolean
   /** Whether the asker may read `repo` (`forge:path`) of a configured forge. */
   canReadRepo: (principal: Principal, repo: string) => boolean
   /** Whether the asker may read the rules of `repo`; without it the run starts without them. */
-  canReadRules: (principal: Principal, repo: RepoTarget) => boolean
+  canReadRules: (principal: Principal, repo: RepoRef) => boolean
   now: () => Date
   log?: (line: string) => void
 }
@@ -174,8 +170,8 @@ const parseRepo = (value: string) => {
  * Answers questions of MCP callers: `accessFor` is the `AskAccess` of one principal while the
  * `mcp.ask` setting is on, an AI provider is set (`llm.provider`) and an agent can be had, else
  * `undefined`. An answer runs as task kind
- * `ask` on the asked repository (or a stand-in owned by the asker's home teams), interactive and
- * read-only with the asker's reach (home teams and rules only where the asker may read them), capped at `perAnswerUsd` and 50 seconds; its sources are
+ * `ask` on the asked repository (or a stand-in target), interactive and read-only with the
+ * asker's reach (rules only where the asker may read them), capped at `perAnswerUsd` and 50 seconds; its sources are
  * checked against what the run read (`renderAnswer`). Each person gets `perPersonPerDay` answers
  * a day, `ask` as a whole `weeklyUsd` a week; grounded answers are reused for ten minutes per
  * person without counting.
@@ -220,15 +216,7 @@ export function askService(deps: AskDeps) {
         )
     }
 
-    const target: RepoTarget = input.repo
-      ? repoTarget(deps.config, parseRepo(input.repo))
-      : {
-          forge: 'mcp',
-          path: 'ask',
-          teams: (await deps.homeTeams(principal)).filter((team) =>
-            deps.canReadTeam(principal, team),
-          ),
-        }
+    const target: RepoRef = input.repo ? parseRepo(input.repo) : { forge: 'mcp', path: 'ask' }
     const rulesReadable = !input.repo || deps.canReadRules(principal, target)
     const evidence: AgentEvidence[] = []
     const agent = await agentFor(target, {

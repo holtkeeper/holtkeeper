@@ -5,14 +5,13 @@ import type { ReactNode } from 'react'
 import { messageOf } from '../../api/client.ts'
 import { useSettingMutations } from '../../api/queries.ts'
 import {
-  ALL_LANE,
   FRESHNESS_KEY,
   describeRefresh,
   laneFreshness,
   sweepLimits,
 } from '../../lib/automation-flow.ts'
 import { formatRelative } from '../../lib/format.ts'
-import { Button, Segmented, Select, Table, Tag, Td, Th, notify } from '../../ui/index.ts'
+import { Segmented, Select, Table, Tag, Td, Th, notify } from '../../ui/index.ts'
 
 const modes = [
   { id: 'on', label: 'On' },
@@ -27,8 +26,8 @@ const factors = [2, 3, 5, 10].map((factor) => ({
 
 type Counts = { stale: number; waiting: number; fresh: number }
 
-const teamCounts = (overview: FreshnessOverview | undefined, team: string | undefined): Counts =>
-  (overview?.teams.find((row) => row.team === team)?.analyzers ?? []).reduce(
+const totals = (overview: FreshnessOverview | undefined): Counts =>
+  (overview?.analyzers ?? []).reduce(
     (sum, row) => ({
       stale: sum.stale + row.stale,
       waiting: sum.waiting + row.waiting,
@@ -37,41 +36,34 @@ const teamCounts = (overview: FreshnessOverview | undefined, team: string | unde
     { stale: 0, waiting: 0, fresh: 0 },
   )
 
-/** Lane ids → the team a freshness row edits; `all` is every repository. */
-const groupOf = (lane: string) => (lane === ALL_LANE ? undefined : lane)
-
-/** A team's freshness override (on, slower, off) with the slowdown factor, saved on change. */
+/** The freshness override of every repository (on, slower, off) with the slowdown factor, saved on change. */
 function ModeControl({
-  team,
   settings,
   writable,
 }: {
-  team: string | undefined
   settings: readonly SettingView[]
   writable: boolean
 }) {
   const { put } = useSettingMutations()
-  const override = laneFreshness(settings, team)
-  const own = override.inherited ? undefined : override.entry
-  const name = team ?? 'all repositories'
+  const override = laneFreshness(settings)
   if (!writable) return <Tag>{override.mode}</Tag>
   const save = (value: { mode: string; factor?: number }) =>
     put.mutate(
       {
-        ...(own ? { id: own.id } : {}),
+        ...(override.entry ? { id: override.entry.id } : {}),
         key: FRESHNESS_KEY,
-        scope: team === undefined ? { all: true } : { teams: [team] },
+        scope: { all: true },
         value,
       },
       {
-        onSuccess: () => notify.success('Freshness saved', team ?? 'All repositories'),
+        onSuccess: () => notify.success('Freshness saved', 'All repositories'),
         onError: (error) => notify.error('Not saved', messageOf(error)),
       },
     )
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Segmented
-        aria-label={`Freshness for ${name}`}
+        aria-label="Freshness for all repositories"
         size="sm"
         options={modes}
         value={override.mode}
@@ -79,7 +71,7 @@ function ModeControl({
       />
       {override.mode === 'slower' ? (
         <Select
-          aria-label={`Slowdown for ${name}`}
+          aria-label="Slowdown for all repositories"
           options={factors}
           value={String(override.factor)}
           onChange={(factor) => save({ mode: 'slower', factor: Number(factor) })}
@@ -90,120 +82,61 @@ function ModeControl({
   )
 }
 
-/** Where a team's freshness comes from, with a way back to the every-repository setting. */
-function SettingSource({
-  team,
-  settings,
-  writable,
-}: {
-  team: string | undefined
-  settings: readonly SettingView[]
-  writable: boolean
-}) {
-  const { remove } = useSettingMutations()
-  const override = laneFreshness(settings, team)
-  if (team === undefined) return <span className="text-muted">Every-repository setting</span>
-  if (override.inherited)
-    return (
-      <span className="text-muted">
-        {override.entry && !override.entry.scope.all
-          ? 'Inherited from a setting shared with other teams'
-          : 'Inherited from every repository'}
-      </span>
-    )
-  return (
-    <span className="flex flex-wrap items-center gap-2">
-      <span className="text-muted">Own setting</span>
-      {writable && override.entry ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          isPending={remove.isPending}
-          onPress={() => override.entry && remove.mutate(override.entry.id)}
-        >
-          Use the every-repository setting
-        </Button>
-      ) : null}
-    </span>
-  )
-}
-
-/** One freshness row per team (lane): its override, where it comes from, and the last sweep's counts. */
-export function FreshnessTeams({
-  lanes,
+/** The freshness row of every repository: its override and the last sweep's counts. */
+export function FreshnessSetting({
   settings,
   overview,
   writable,
 }: {
-  lanes: readonly { id: string; label: string }[]
   settings: readonly SettingView[]
   overview: FreshnessOverview | undefined
   writable: boolean
 }) {
+  const counts = totals(overview)
   return (
-    <Table label="Freshness by team">
+    <Table label="Freshness">
       <thead>
         <tr>
-          <Th>Team</Th>
+          <Th>Repositories</Th>
           <Th>Sweeping</Th>
-          <Th>Setting</Th>
           <Th align="right">Stale</Th>
           <Th align="right">Waiting</Th>
           <Th align="right">Fresh</Th>
         </tr>
       </thead>
       <tbody>
-        {lanes.map((lane) => {
-          const team = groupOf(lane.id)
-          const counts = teamCounts(overview, team)
-          return (
-            <tr key={lane.id}>
-              <Td>{lane.label}</Td>
-              <Td>
-                <ModeControl team={team} settings={settings} writable={writable} />
-              </Td>
-              <Td>
-                <SettingSource team={team} settings={settings} writable={writable} />
-              </Td>
-              <Td align="right" className="mono">
-                {counts.stale}
-              </Td>
-              <Td align="right" className="mono">
-                {counts.waiting}
-              </Td>
-              <Td align="right" className="mono text-muted">
-                {counts.fresh}
-              </Td>
-            </tr>
-          )
-        })}
+        <tr>
+          <Td>All repositories</Td>
+          <Td>
+            <ModeControl settings={settings} writable={writable} />
+          </Td>
+          <Td align="right" className="mono">
+            {counts.stale}
+          </Td>
+          <Td align="right" className="mono">
+            {counts.waiting}
+          </Td>
+          <Td align="right" className="mono text-muted">
+            {counts.fresh}
+          </Td>
+        </tr>
       </tbody>
     </Table>
   )
 }
 
-/** Per analyzer that refreshes: its policy and what the last sweep found for one team. */
+/** Per analyzer that refreshes: its policy and what the last sweep found. */
 export function FreshnessAnalyzers({
-  team,
   analyzers,
   overview,
 }: {
-  team: string | undefined
   analyzers: readonly JobAnalyzerView[]
   overview: FreshnessOverview | undefined
 }) {
-  const counts = new Map(
-    (overview?.teams.find((row) => row.team === team)?.analyzers ?? []).map((row) => [
-      row.analyzer,
-      row,
-    ]),
-  )
-  const rows = analyzers.filter(
-    (analyzer) =>
-      analyzer.refresh !== undefined && (team !== undefined || analyzer.scope === 'repo'),
-  )
+  const counts = new Map((overview?.analyzers ?? []).map((row) => [row.analyzer, row]))
+  const rows = analyzers.filter((analyzer) => analyzer.refresh !== undefined)
   return (
-    <Table label={`Analyzers kept fresh for ${team ?? 'every repository'}`}>
+    <Table label="Analyzers kept fresh">
       <thead>
         <tr>
           <Th>Analyzer</Th>
@@ -252,24 +185,9 @@ function Tile({ label, value, caption }: { label: string; value: ReactNode; capt
   )
 }
 
-/** Stale, waiting and fresh totals over `lanes`, and when the next sweep runs. */
-export function FreshnessTiles({
-  lanes,
-  overview,
-}: {
-  lanes: readonly { id: string }[]
-  overview: FreshnessOverview | undefined
-}) {
-  const total = lanes
-    .map((lane) => teamCounts(overview, groupOf(lane.id)))
-    .reduce(
-      (sum, counts) => ({
-        stale: sum.stale + counts.stale,
-        waiting: sum.waiting + counts.waiting,
-        fresh: sum.fresh + counts.fresh,
-      }),
-      { stale: 0, waiting: 0, fresh: 0 },
-    )
+/** Stale, waiting and fresh totals, and when the next sweep runs. */
+export function FreshnessTiles({ overview }: { overview: FreshnessOverview | undefined }) {
+  const total = totals(overview)
   return (
     <div className="flex flex-wrap gap-2">
       <Tile label="Stale" value={total.stale} caption="results older than their repository" />
@@ -288,11 +206,9 @@ export function FreshnessTiles({
   )
 }
 
-/** Stale results in total over `lanes`, for the tab count. */
-export const staleCount = (
-  lanes: readonly { id: string }[],
-  overview: FreshnessOverview | undefined,
-): number => lanes.reduce((sum, lane) => sum + teamCounts(overview, groupOf(lane.id)).stale, 0)
+/** Stale results in total, for the tab count. */
+export const staleCount = (overview: FreshnessOverview | undefined): number =>
+  totals(overview).stale
 
 /** The sweeper's night window and hourly caps, with a link to change them. */
 export function SweepLimitsNote({ settings }: { settings: readonly SettingView[] }) {

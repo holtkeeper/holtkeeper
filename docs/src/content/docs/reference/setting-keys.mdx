@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-Settings are values that can differ per repository, folder, team or the whole organization. Each key can have entries for several scopes; for a repository, the most specific covering entry wins as a whole (an exact repository, then path patterns with the deeper folder first, then teams, then everything; a scope ranks by its broadest entry and ties go to the newest). Keys marked **global** take one value for every repository. Values are never merged field by field, but unset fields of an object keep their defaults.
+Settings are values that can differ per repository, folder or the whole organization. Each key can have entries for several scopes; for a repository, the most specific covering entry wins as a whole (an exact repository, then path patterns with the deeper folder first, then everything; a scope ranks by its broadest entry and ties go to the newest). Keys marked **global** take one value for every repository. Values are never merged field by field, but unset fields of an object keep their defaults.
 
 **Settings › Policies** and **Settings › Analyzers** also list keys whose home is another page, and the **Search settings** field in Settings finds every key wherever it lives. See [Settings](/guide/settings/people/) for the editors and [Policies](/start/concepts/policies/) for how scopes resolve.
 
@@ -15,13 +15,13 @@ This page follows the current definitions in the code, which are still moving. T
 
 ## AI and access
 
-| Key                | Section         | Value                                                                                                                      | Default                                                          | Edited in                  |
-| ------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------- |
-| `llm.provider`     | AI · global     | Id or name of an AI provider credential.                                                                                   | none: no agent runs                                              | Settings › AI              |
-| `llm.budget`       | AI              | `{ weeklyUsd, reserveUsd, action, warnPercent }`; `action` is `block` or `warn`. Presets `default`, `learn`, `small-team`. | $150 a week, $25 reserve, `block`, warn at 80%                   | Settings › AI              |
-| `agent.tools`      | AI              | `{ knowledgeTokens }`: tokens of team knowledge in every agent run, `0` leaves it out.                                     | 1500                                                             | Settings › AI (Advanced)   |
-| `mcp.ask`          | AI · global     | `{ enabled, perAnswerUsd, perPersonPerDay, weeklyUsd }`: whether MCP offers `ask` and what it may spend.                   | off; $0.30 per answer, 30 questions per person a day, $15 a week | Settings › AI              |
-| `access.crossTeam` | Access · global | `off`, `metadata` or `snippets`: what everyone reads of other teams' repositories.                                         | `snippets`                                                       | Settings › People & access |
+| Key                   | Section         | Value                                                                                                                      | Default                                                          | Edited in                  |
+| --------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------- |
+| `llm.provider`        | AI · global     | Id or name of an AI provider credential.                                                                                   | none: no agent runs                                              | Settings › AI              |
+| `llm.budget`          | AI              | `{ weeklyUsd, reserveUsd, action, warnPercent }`; `action` is `block` or `warn`. Presets `default`, `learn`, `small-team`. | $150 a week, $25 reserve, `block`, warn at 80%                   | Settings › AI              |
+| `agent.tools`         | AI              | `{ knowledgeTokens }`: tokens of knowledge in every agent run, `0` leaves it out.                                          | 1500                                                             | Settings › AI (Advanced)   |
+| `mcp.ask`             | AI · global     | `{ enabled, perAnswerUsd, perPersonPerDay, weeklyUsd }`: whether MCP offers `ask` and what it may spend.                   | off; $0.30 per answer, 30 questions per person a day, $15 a week | Settings › AI              |
+| `access.catalogReach` | Access · global | `off`, `metadata` or `snippets`: what everyone reads of repositories past their own access.                                | `snippets`                                                       | Settings › People & access |
 
 ## Knowledge
 
@@ -95,7 +95,7 @@ The defaults of each analyzer's options are in its module docs. The review optio
 
 ## Retired keys
 
-Holtkeeper no longer reads these keys; the panel hides stored entries and refuses new values: `llm.model`, `llm.models`, `review.instructions`, `agent.instructions` (team rules now live in Knowledge › Rules), `knowledge.autoAccept`, `knowledge.embeddings`, `learnings.autoAccept` and `guide.autoAccept` (the knowledge base was replaced by rules and learnings), `repo.readOnly` (replaced by `repo.freeze`; set freezes again), `slack.reviews` (the Slack app now marks merge request links in every channel it is in; stored entries were deleted), and the options of removed analyzers `analyzers.changelog`, `analyzers.delivery`, `analyzers.fleet`, `analyzers.port`, `analyzers.quality`, `analyzers.release-risk`, `analyzers.warmup`.
+Holtkeeper no longer reads these keys; the panel hides stored entries and refuses new values: `llm.model`, `llm.models`, `review.instructions`, `agent.instructions` (rules now live in Knowledge › Rules), `knowledge.autoAccept`, `knowledge.embeddings`, `learnings.autoAccept` and `guide.autoAccept` (the knowledge base was replaced by rules and learnings), `repo.readOnly` (replaced by `repo.freeze`; set freezes again), `slack.reviews` (the Slack app now marks merge request links in every channel it is in; stored entries were deleted), and the options of removed analyzers `analyzers.changelog`, `analyzers.delivery`, `analyzers.fleet`, `analyzers.port`, `analyzers.quality`, `analyzers.release-risk`, `analyzers.warmup`.
 
 ## Related
 

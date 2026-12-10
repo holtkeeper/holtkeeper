@@ -53,17 +53,14 @@ const analyzers = [
     appliesTo: async ({ repo, forge }) => !!(await forge.readFile(repo.path, 'go.mod')),
   }),
   analyzer('updater', { exclusive: true }),
-  analyzer('fleet', { scope: 'group' }),
+  analyzer('fleet', { scope: 'fleet' }),
   analyzer('build', { options: z.object({ command: z.string(), branch: z.string().optional() }) }),
 ]
 
 const configWith = (jobs: Record<string, unknown>) =>
   parseConfig({
     forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fakeForge } },
-    teams: {
-      games: { owns: ['work:games/*'] },
-      shop: { owns: ['work:shop/*'] },
-    },
+    fleet: { work: { include: ['games/*', 'shop/*'], exclude: [] } },
     jobs,
   })
 
@@ -165,10 +162,10 @@ describe('jobs.onNewRepo', () => {
     ])
   })
 
-  test('honors analyzers, exclude and teams', async () => {
+  test('honors analyzers, exclude and repository patterns', async () => {
     const p = poller(
       configWith({
-        onNewRepo: { analyzers: ['quality', 'go-only', 'updater'], teams: ['shop'] },
+        onNewRepo: { analyzers: ['quality', 'go-only', 'updater'], repos: ['work:shop/*'] },
       }),
     )
     listed = ['games/a', 'shop/b']
@@ -179,8 +176,7 @@ describe('jobs.onNewRepo', () => {
   test('honors path patterns, and the forge fleet includes and excludes', async () => {
     const config = parseConfig({
       forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fakeForge } },
-      fleet: { work: { include: ['tools/*'], exclude: ['tools/old'] } },
-      teams: { games: { owns: ['work:games/*'] } },
+      fleet: { work: { include: ['tools/*', 'games/*'], exclude: ['tools/old'] } },
       jobs: { onNewRepo: { analyzers: ['quality'], repos: ['tools/*', 'work:games/b'] } },
     })
     listed = ['games/a', 'games/b', 'tools/cli', 'tools/old', 'other/x']
@@ -191,7 +187,7 @@ describe('jobs.onNewRepo', () => {
   test('a repository an earlier listing found is not new when the fleet widens', async () => {
     const narrow = parseConfig({
       forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fakeForge } },
-      teams: { games: { owns: ['work:games/*'] } },
+      fleet: { work: { include: ['games/*'], exclude: [] } },
       jobs: { onNewRepo: { exclude: ['licenses'] } },
     })
     listed = ['games/a', 'shop/b']
@@ -295,7 +291,7 @@ describe('running the trigger on known repositories', () => {
   })
 })
 
-test('newRepoAnalyzers: never team-scope or exclusive ones', () => {
+test('newRepoAnalyzers: never fleet-scope or exclusive ones', () => {
   expect(newRepoAnalyzers({}, analyzers)).toEqual(['quality', 'licenses', 'go-only', 'build'])
   expect(newRepoAnalyzers({ exclude: ['quality'] }, analyzers)).toEqual([
     'licenses',

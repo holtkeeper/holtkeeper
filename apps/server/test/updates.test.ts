@@ -50,7 +50,7 @@ const fakeForge = {
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fakeForge } },
-  teams: { games: { owns: ['work:games/a'] } },
+  fleet: { work: { include: ['games/a'], exclude: [] } },
   jobs: { onMergeRequest: { analyzers: ['review'] } },
 })
 
@@ -284,8 +284,7 @@ describe('polling', () => {
     } as unknown as GitForge
     const fleetConfig = parseConfig({
       forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => listingForge } },
-      fleet: { work: { exclude: ['games/old'] } },
-      teams: { games: { owns: ['work:games/*'] } },
+      fleet: { work: { include: ['games/*'], exclude: ['games/old'] } },
     })
     const app = createApp({ ...deps(), config: fleetConfig })
     const before = (await (
@@ -304,7 +303,7 @@ describe('polling', () => {
     ])
   })
 
-  test('a fleet lists every namespace of the forge once: its includes and every team pattern', async () => {
+  test('a fleet lists every namespace of its includes once', async () => {
     const listings: string[] = []
     const listingForge = {
       ...fakeForge,
@@ -322,17 +321,12 @@ describe('polling', () => {
         work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => listingForge },
         other: { kind: 'gitlab', url: 'https://other.test', create: () => listingForge },
       },
-      fleet: { work: { include: ['tools/*'] } },
-      teams: {
-        shapes: { owns: ['work:shapes/*'], exclude: ['work:shapes/oval'] },
-        round: { owns: ['work:shapes/circle'], consumes: ['work:paints/*'] },
-      },
+      fleet: { work: { include: ['tools/*', 'shapes/*', 'paints/**'] } },
     })
     const serverDeps = { ...deps(), config: overlapping }
     const poller = serverPoller(serverDeps, createEventDispatcher(serverDeps))
     const listing = await poller?.listFleet('work')
     expect(listings.toSorted()).toEqual(['paints', 'shapes', 'tools'])
-    // A team exclude only narrows ownership: the repository stays in the fleet.
     expect(listing?.repos.map((repo) => repo.path)).toEqual([
       'paints/circle',
       'paints/oval',
@@ -347,7 +341,7 @@ describe('polling', () => {
     expect(listings).toHaveLength(3)
   })
 
-  test('only global settings rights reach a fleet listing; team rights do not', async () => {
+  test('only global settings rights reach a fleet listing; narrower rights do not', async () => {
     const listings: string[] = []
     const listingForge = {
       ...fakeForge,
@@ -358,13 +352,13 @@ describe('polling', () => {
     } as unknown as GitForge
     const shapes = parseConfig({
       forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => listingForge } },
-      teams: {
-        shapes: { owns: ['work:shapes/*'], members: [{ id: 'header:mia', role: 'maintainer' }] },
-      },
+      fleet: { work: { include: ['shapes/*'] } },
     })
     const auth = headerAuth({
       roles: {
-        lead: [{ scope: { teams: ['shapes'] }, actions: ['settings:read', 'settings:write'] }],
+        lead: [
+          { scope: { repos: ['work:shapes/*'] }, actions: ['settings:read', 'settings:write'] },
+        ],
         reader: [{ scope: { all: true }, actions: ['settings:read'] }],
         admin: [{ scope: { all: true }, actions: ['settings:read', 'settings:write'] }],
       },

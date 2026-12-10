@@ -19,17 +19,16 @@ import { ForbiddenException, ForbiddenToolError } from '../src/context.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-  teams: {
-    widgets: { owns: ['work:acme/*'] },
-    gizmos: { owns: ['work:other/*'] },
-  },
+  fleet: { work: { include: ['acme/*', 'other/*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
-    reader: [{ scope: { teams: ['widgets'] }, actions: ['repos:read'] }],
-    spender: [{ scope: { teams: ['widgets'] }, actions: ['ai:read'] }],
-    writer: [{ scope: { teams: ['gizmos'] }, actions: ['knowledge:write', 'knowledge:read'] }],
+    reader: [{ scope: { repos: ['work:acme/*'] }, actions: ['repos:read'] }],
+    spender: [{ scope: { repos: ['work:acme/*'] }, actions: ['ai:read'] }],
+    writer: [
+      { scope: { repos: ['work:other/*'] }, actions: ['knowledge:write', 'knowledge:read'] },
+    ],
     admin: [{ scope: { all: true }, actions: ['*'] }],
   },
 })
@@ -148,7 +147,7 @@ describe('403 body', () => {
     }
   })
 
-  test('a rule of another team names only the action', async () => {
+  test('a rule of another repository names only the action', async () => {
     const app = setup()
     const created = await app.request('/api/rules', {
       method: 'POST',
@@ -156,7 +155,7 @@ describe('403 body', () => {
       body: JSON.stringify({
         title: 'Prefer round widgets',
         body: 'Round widgets roll.',
-        scope: { teams: ['gizmos'] },
+        scope: { repos: ['work:other/*'] },
       }),
     })
     expect(created.status).toBe(201)

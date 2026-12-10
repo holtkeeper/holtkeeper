@@ -1,4 +1,4 @@
-import type { RepoTarget } from '@holtkeeper/access'
+import { FLEET_PATH } from '@holtkeeper/analyzer'
 import type {
   FindingGroup,
   HomeAttentionAction,
@@ -38,8 +38,6 @@ export interface RepoAudits {
 /** Everything Needs attention is computed from, already narrowed to what the caller may read. */
 export interface HomeSources {
   now: Date
-  /** `forge:path` → the repository's owner teams. */
-  teamsOf: (repo: string) => string[]
   /** Label of an analyzer kind for sentences. */
   analyzerLabel: (kind: string) => string
   /** Failed jobs, newest first. */
@@ -62,7 +60,7 @@ export interface HomeSources {
   /** Repositories (`forge:path`) the caller may see; the ones without any record are not analysed. */
   repos: readonly string[]
   /** What the caller may read on a repository; everything when absent. */
-  access?: (repo: RepoTarget) => HealthAccess
+  access?: (repo: RepoRef) => HealthAccess
   /** Whether the caller may queue `analyzer` on the repository again; never when absent. */
   canRetry?: (repo: string, analyzer: string) => boolean
 }
@@ -83,16 +81,9 @@ const open = (label: string, href: string): HomeAttentionAction => ({ type: 'ope
 
 const review = (href: string): HomeAttentionAction => ({ type: 'review', label: 'Review', href })
 
-const repoRef = (sources: Pick<HomeSources, 'teamsOf'>, repo: string): HomeRepoRef => ({
-  repo,
-  teams: sources.teamsOf(repo),
-})
+const repoRef = (repo: string): HomeRepoRef => ({ repo })
 
-// A group-scope job's `group` is the team it ran for.
-const jobRepo = (sources: Pick<HomeSources, 'teamsOf'>, job: Job): HomeRepoRef =>
-  job.group !== undefined
-    ? { repo: keyOf(job.repo), teams: [job.group] }
-    : repoRef(sources, keyOf(job.repo))
+const jobRepo = (job: Job): HomeRepoRef => ({ repo: keyOf(job.repo) })
 
 const endedAt = (job: Job) => job.finishedAt ?? job.createdAt
 
@@ -119,7 +110,7 @@ export function failureItems(sources: HomeSources): HomeAttentionItem[] {
   }
   return [...byId.entries()].map(([id, jobs]) => {
     const last = jobs[0]!
-    const repos = uniqueRepos(jobs.map((job) => jobRepo(sources, job)))
+    const repos = uniqueRepos(jobs.map((job) => jobRepo(job)))
     const label = sources.analyzerLabel(last.analyzer)
     const href = webPaths.runs({
       status: 'failed',
@@ -129,7 +120,7 @@ export function failureItems(sources: HomeSources): HomeAttentionItem[] {
     })
     const retry =
       sources.canRetry !== undefined &&
-      jobs.every((job) => job.group === undefined) &&
+      jobs.every((job) => job.repo.path !== FLEET_PATH) &&
       repos.every((repo) => sources.canRetry!(repo.repo, last.analyzer))
     return {
       id,
@@ -164,7 +155,7 @@ function blockedItems(sources: HomeSources): HomeAttentionItem[] {
     severity: 'high',
     title: `${plural(jobs.length, 'job')} stopped by the AI budget`,
     detail: reason,
-    repos: uniqueRepos(jobs.map((job) => jobRepo(sources, job))),
+    repos: uniqueRepos(jobs.map((job) => jobRepo(job))),
     count: jobs.length,
     at: endedAt(jobs[0]!),
     href: webPaths.runs({ status: 'blocked' }),
@@ -193,7 +184,7 @@ export function urgentFindingItems(sources: HomeSources): HomeAttentionItem[] {
         severity: 'critical',
         title: `Urgent: ${group.package} (${group.advisory})`,
         detail: firstLine(group.urgency.reason),
-        repos: repos.map((repo) => repoRef(sources, repo.repo)),
+        repos: repos.map((repo) => repoRef(repo.repo)),
         count: repos.length,
         at: group.urgency.at,
         href,
@@ -209,7 +200,7 @@ export function urgentFindingItems(sources: HomeSources): HomeAttentionItem[] {
  */
 export function auditItems(sources: HomeSources): HomeAttentionItem[] {
   return sources.audits.flatMap(({ repo: ref, latest, previous }): HomeAttentionItem[] => {
-    const repo = repoRef(sources, keyOf(ref))
+    const repo = repoRef(keyOf(ref))
     const href = webPaths.security({ repo: repo.repo })
     const items: HomeAttentionItem[] = []
     const { critical, high } = latest.severities
@@ -253,7 +244,7 @@ export function allowlistItems(sources: HomeSources): HomeAttentionItem[] {
         severity: notice.expired ? 'medium' : 'low',
         title: allowlistTitle(notice),
         detail: firstLine(notice.entry.reason),
-        repos: notice.repos.map((repo) => repoRef(sources, repo)),
+        repos: notice.repos.map((repo) => repoRef(repo)),
         count: 1,
         at: notice.since,
         href,
@@ -288,7 +279,7 @@ export function releaseItems(sources: HomeSources): HomeAttentionItem[] {
   return sources.releases.flatMap((card): HomeAttentionItem[] => {
     const need = releaseNeed(card)
     if (!need) return []
-    const repo = repoRef(sources, keyOf(card.repo))
+    const repo = repoRef(keyOf(card.repo))
     const href = webPaths.releaseTimeline(repo.repo)
     return [
       {
@@ -318,7 +309,7 @@ const newestUpdate = (list: readonly { updatedAt: string }[]) =>
 /** The one repository a learning's scope names exactly, `forge:path`; `undefined` for wider scopes. */
 const learningRepoKey = (learning: Learning): string | undefined => {
   const { scope } = learning
-  if (scope.all || scope.teams?.length || scope.repos?.length !== 1) return undefined
+  if (scope.all || scope.repos?.length !== 1) return undefined
   const only = scope.repos[0] ?? ''
   return /[*?[\]{}]/.test(only) || !parseRepo(only) ? undefined : only
 }
@@ -343,7 +334,7 @@ function reviewItems(sources: HomeSources): HomeAttentionItem[] {
       kind: 'learnings',
       severity: 'low',
       title: `${plural(learnings.length, 'learned rule')} ${learnings.length === 1 ? 'waits' : 'wait'} for review`,
-      repos: repo ? [repoRef(sources, repo)] : [],
+      repos: repo ? [repoRef(repo)] : [],
       count: learnings.length,
       at: newestUpdate(learnings),
       href,
@@ -352,10 +343,7 @@ function reviewItems(sources: HomeSources): HomeAttentionItem[] {
   })
 }
 
-const targetOf = (sources: Pick<HomeSources, 'teamsOf'>, repo: string): RepoTarget => ({
-  ...(parseRepo(repo) ?? { forge: '', path: repo }),
-  teams: sources.teamsOf(repo),
-})
+const targetOf = (repo: string): RepoRef => parseRepo(repo) ?? { forge: '', path: repo }
 
 /** Repositories whose newest analysis of some kind is older than `STALE_ANALYSIS_DAYS`. */
 export function staleItems(sources: HomeSources): HomeAttentionItem[] {
@@ -363,7 +351,7 @@ export function staleItems(sources: HomeSources): HomeAttentionItem[] {
   for (const head of sources.analyses) {
     if (!isStale(head, sources.now)) continue
     const repo = keyOf(head.repo)
-    if (sources.access?.(targetOf(sources, repo))('analyses:read') === false) continue
+    if (sources.access?.(targetOf(repo))('analyses:read') === false) continue
     byRepo.set(repo, [...(byRepo.get(repo) ?? []), head])
   }
   return [...byRepo.entries()].map(([repo, heads]) => {
@@ -375,7 +363,7 @@ export function staleItems(sources: HomeSources): HomeAttentionItem[] {
       severity: 'low',
       title: `${plural(heads.length, 'analysis', 'analyses')} older than ${STALE_ANALYSIS_DAYS} days`,
       detail: kinds.join(', '),
-      repos: [repoRef(sources, repo)],
+      repos: [repoRef(repo)],
       count: heads.length,
       at: oldest,
       href: webPaths.repo(repo),
@@ -395,8 +383,7 @@ export function notAnalysedItems(sources: HomeSources): HomeAttentionItem[] {
   ])
   return [...new Set(sources.repos)]
     .filter(
-      (repo) =>
-        !recorded.has(repo) && sources.access?.(targetOf(sources, repo))('analyses:read') !== false,
+      (repo) => !recorded.has(repo) && sources.access?.(targetOf(repo))('analyses:read') !== false,
     )
     .toSorted()
     .map((repo) => ({
@@ -404,7 +391,7 @@ export function notAnalysedItems(sources: HomeSources): HomeAttentionItem[] {
       kind: 'not-analysed',
       severity: 'low',
       title: 'Not analysed yet',
-      repos: [repoRef(sources, repo)],
+      repos: [repoRef(repo)],
       count: 1,
       at: sources.now.toISOString(),
       href: webPaths.repo(repo),
@@ -536,7 +523,7 @@ const changeRules: ChangeRule[] = [
     kind: 'knowledge',
     ...exactly('rule.create', 'rule.update', 'rule.delete'),
     line: (event) => ({
-      text: `${ruleVerbs[verb(event)]!} a team rule`,
+      text: `${ruleVerbs[verb(event)]!} a rule`,
       href: webPaths.knowledge(
         'rules',
         verb(event) !== 'delete' && event.target.id ? { rule: event.target.id } : {},
@@ -592,11 +579,7 @@ export const changeActionPrefixes = [...new Set(changeRules.flatMap((rule) => ru
  * (releases, deploys, settings, the allowlist, rules and learnings, new repositories,
  * credentials, access) that succeeded. Deterministic: the same events give the same sentences.
  */
-export function summarizeChanges(
-  events: readonly AuditEvent[],
-  teamsOf: (repo: string) => string[],
-  limit = 40,
-): HomeChange[] {
+export function summarizeChanges(events: readonly AuditEvent[], limit = 40): HomeChange[] {
   return events
     .flatMap((event): HomeChange[] => {
       if (event.outcome !== 'ok') return []
@@ -613,7 +596,7 @@ export function summarizeChanges(
           href,
           at: event.at,
           actor: event.actor.id,
-          ...(repo !== undefined && { repo: { repo, teams: teamsOf(repo) } }),
+          ...(repo !== undefined && { repo: { repo } }),
         },
       ]
     })

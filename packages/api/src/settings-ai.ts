@@ -69,7 +69,7 @@ export interface IntegrationForgeView {
   kind: string
   url: string
   credentialId?: string
-  /** Fleet repositories on the forge (its include patterns plus the teams' owns and consumes). */
+  /** Fleet repositories on the forge (its include patterns minus its excludes). */
   repos: number
   /** When the forge last delivered a webhook; absent before the first. */
   lastWebhookAt?: Timestamp

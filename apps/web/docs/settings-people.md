@@ -10,17 +10,16 @@ Route `/settings/people`, body `features/settings/sections/PeopleSection.tsx`, e
 
 - **Strip** — `GET /api/auth/admin/summary` (`usePeopleSummary`): people, admins (super admins included), members, agents, members without access, disabled, and when access was last synced (with how many repositories kept their old access after a failure). **Sync access now** (global `users:write`) runs `POST /api/access/sync`.
 - **Forge warning** — when `GET /api/access/status` says no panel forge serves the sign-in GitLab: nobody gets repository access until one does.
-- **Toolbar** — search (name, email, GitLab username, team), Role, Team and Status filters (`PeopleFilter`, `matchesPeople` in `lib/people.ts`; Status starts at Active and No access), "x of y shown". **Add agent account** (global `users:write`) is the section header's primary action. Disabled people fold into a footer button that adds them to the Status filter.
-- **Table** — person (avatar, name, `@username` or "agent account", `you`), role, repositories (`accessLabel`: `12 manage · 30 read`, Everything for admins), teams, last seen (`UserView.lastSeenAt`), status (Active, No access: a member whose GitLab roles reach no tracked repository, Disabled). A row opens the person's sheet; the open person and its tab live in the URL as `?item=<userId>&tab=` (Access is the default tab), so ⌘K and links can open a person directly.
+- **Toolbar** — search (name, email, GitLab username), Role and Status filters (`PeopleFilter`, `matchesPeople` in `lib/people.ts`; Status starts at Active and No access), "x of y shown". **Add agent account** (global `users:write`) is the section header's primary action. Disabled people fold into a footer button that adds them to the Status filter.
+- **Table** — person (avatar, name, `@username` or "agent account", `you`), role, repositories (`accessLabel`: `12 manage · 30 read`, Everything for admins), last seen (`UserView.lastSeenAt`), status (Active, No access: a member whose GitLab roles reach no tracked repository, Disabled). A row opens the person's sheet; the open person and its tab live in the URL as `?item=<userId>&tab=` (Access is the default tab), so ⌘K and links can open a person directly.
 - **Add agent account** — `AgentDialog.tsx`: name and preset (Viewer, or Admin for super admins). The first login link (15 minutes) is shown once in `LinkDialog`.
 
 ### UserSheet
 
-`features/users/UserSheet.tsx`, a `SideSheet` with J/K through the shown rows. The header shows the GitLab account (linked), status, role, teams and "Added … by …". Quiet actions: **Issue login link** for agent accounts (`LoginLinkDialog.tsx`: 15 minutes, 1 hour or 24 hours, shown once) and **Disable**/**Enable**; the ⋯ menu renames. None of them on yourself or a super admin, and on admins only for super admins.
+`features/users/UserSheet.tsx`, a `SideSheet` with J/K through the shown rows. The header shows the GitLab account (linked), status, role and "Added … by …". Quiet actions: **Issue login link** for agent accounts (`LoginLinkDialog.tsx`: 15 minutes, 1 hour or 24 hours, shown once) and **Disable**/**Enable**; the ⋯ menu renames. None of them on yourself or a super admin, and on admins only for super admins.
 
 - **Access** — the person's repositories from `GET /api/auth/admin/users/:id/access`: GitLab role, Manage or Read, source and sync time, with "Access comes from GitLab roles; change it in GitLab".
 - **Role** — super admins are locked "from config"; for people **Make admin** / **Remove admin** (super admins only); for agents the preset picker (`RolePicker.tsx`), which signs the agent out everywhere.
-- **Teams** — `UserView.teams`; teams only drive "My teams", never access.
 - **Activity** — what the person did from `GET /api/history?actor=<id>` (`useHistory`), so it follows the Audit log's visibility: a global `audit:read` sees everything, `repos:read` only the events of repositories the viewer reads.
 
 ## Roles
@@ -29,8 +28,8 @@ The Roles block explains Super admin, Admin, Member and Agent (`userRoleLabels`,
 
 ## Reach
 
-`access.crossTeam`, one level for every person, team and agent, with no per-team exceptions. The radio list (`reachLevels` in `lib/people.ts`) says what each level really opens: Own teams only, Catalog of every team (packages, public API, stack, usage counts, shared notes; no code) and Catalog and usage code of every team. The current level comes from `/api/me`; changing it needs a global `settings:write` and writes the org entry through `PUT /api/settings`.
+`access.catalogReach`, one level for every person and agent, with no exceptions. The radio list (`reachLevels` in `lib/people.ts`) says what each level really opens: Own repositories only, Catalog of every repository (packages, public API, stack, usage counts, shared notes; no code) and Catalog and usage code of every repository. The current level comes from `/api/me`; changing it needs a global `settings:write` and writes the org entry through `PUT /api/settings`.
 
 ## Read-only repositories
 
-The `repo.freeze` entries with their own editor (`SettingEntries`). The most specific entry wins: an entry with **frozen** off lifts a broader freeze for its scope, e.g. one repository of a frozen folder. A new entry starts frozen with an empty reason, so the reason field and the **frozen** switch show at once; turning the switch off makes it a lift, where the reason may stay empty. Anyone with `settings:write` on a team, folder or repository can lift a broader freeze there, one set for everything included.
+The `repo.freeze` entries with their own editor (`SettingEntries`). The most specific entry wins: an entry with **frozen** off lifts a broader freeze for its scope, e.g. one repository of a frozen folder. A new entry starts frozen with an empty reason, so the reason field and the **frozen** switch show at once; turning the switch off makes it a lift, where the reason may stay empty. Anyone with `settings:write` on a folder or repository can lift a broader freeze there, one set for everything included.

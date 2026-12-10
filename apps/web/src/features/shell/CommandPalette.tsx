@@ -22,9 +22,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from
 import { messageOf } from '../../api/client.ts'
 import {
   useAuthMutations,
-  useChatThreads,
   useDependencySearch,
-  useTeamTitles,
   usePublicApiSearch,
   useRepos,
   useSettings,
@@ -63,7 +61,7 @@ import { isRepoHubTab, repoSplat } from '../../lib/repo.ts'
 import { settingsIndex } from '../../lib/settings-search.ts'
 import { useDebounced } from '../../lib/use-debounced.ts'
 import type { StatusTone } from '../../ui/colors.ts'
-import { Count, Dot, TeamName, notify, Tag, useTheme } from '../../ui/index.ts'
+import { Count, Dot, notify, Tag, useTheme } from '../../ui/index.ts'
 import { NewThreadDialog } from '../chat/ThreadList.tsx'
 import { docsUrl, groupByWorkspace, navKey, navLink, paletteNav, visibleNav } from './nav.ts'
 import { setPaletteOpen, usePaletteOpen } from './palette.ts'
@@ -222,11 +220,6 @@ function RepoPreview({
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <Tag tone={tagTones[repo.tone]}>{toneLabels[repo.tone]}</Tag>
-        {repo.teams.map((team) => (
-          <Tag key={team}>
-            <TeamName team={team} />
-          </Tag>
-        ))}
         <span className="mono text-xs text-muted">{repo.forge}</span>
       </div>
       {cells.length ? (
@@ -282,7 +275,7 @@ function Kbd({ children }: { children: ReactNode }) {
 }
 
 function PaletteBody({ onClose, onNewThread }: { onClose: () => void; onNewThread: () => void }) {
-  const { principal, auth, crossTeam, can } = useSession()
+  const { principal, auth, catalogReach, can } = useSession()
   const navigate = useNavigate()
   const { theme, setPreference } = useTheme()
   const { logout } = useAuthMutations()
@@ -294,15 +287,14 @@ function PaletteBody({ onClose, onNewThread }: { onClose: () => void; onNewThrea
   const parsed = parseQuery(raw)
   const filter: PaletteFilter = parsed.kind ?? chip
   const debounced = useDebounced(parsed.text, 150)
-  const catalog = canCatalog(principal, crossTeam)
+  const catalog = canCatalog(principal, catalogReach)
   const canRepos = can('repos:read')
   const canPeople = can('users:read') && auth.provider === 'users'
   const wantsLibraries =
     catalog && debounced.length > 0 && (filter === 'all' || filter === 'libraries')
 
-  const visible = useMemo(() => visibleNav(principal, crossTeam), [principal, crossTeam])
+  const visible = useMemo(() => visibleNav(principal, catalogReach), [principal, catalogReach])
   const repos = useRepos(canRepos)
-  const titleOf = useTeamTitles()
   const dependencies = useDependencySearch(wantsLibraries ? debounced : '')
   const symbols = usePublicApiSearch({
     q: wantsLibraries && debounced.length >= 2 ? debounced : '',
@@ -312,7 +304,7 @@ function PaletteBody({ onClose, onNewThread }: { onClose: () => void; onNewThrea
 
   const sources = useMemo((): Partial<Record<PaletteKind, PaletteItem[]>> => {
     const reachable = {
-      repos: repoItems(repos.data?.repos ?? [], titleOf),
+      repos: repoItems(repos.data?.repos ?? []),
       libraries: wantsLibraries
         ? [
             ...libraryItems(dependencies.data?.libraries ?? []),
@@ -345,7 +337,6 @@ function PaletteBody({ onClose, onNewThread }: { onClose: () => void; onNewThrea
     }
   }, [
     repos.data,
-    titleOf,
     wantsLibraries,
     dependencies.data,
     symbols.data,
@@ -560,7 +551,6 @@ function PaletteBody({ onClose, onNewThread }: { onClose: () => void; onNewThrea
 }
 
 function NewThread({ onClose }: { onClose: () => void }) {
-  const threads = useChatThreads()
   const navigate = useNavigate()
   return (
     <NewThreadDialog
@@ -568,7 +558,6 @@ function NewThread({ onClose }: { onClose: () => void }) {
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
-      teams={threads.data?.teams ?? []}
       onCreated={(thread) => void navigate({ to: '/chat', search: { thread } })}
     />
   )

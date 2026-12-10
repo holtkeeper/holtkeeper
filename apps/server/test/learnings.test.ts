@@ -24,10 +24,7 @@ let store: Store
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://forge.test', create: () => ({}) as GitForge } },
-  teams: {
-    toys: { owns: ['work:toys/*'] },
-    shop: { owns: ['work:shop/*'] },
-  },
+  fleet: { work: { include: ['toys/*', 'shop/*'], exclude: [] } },
 })
 
 const vault = aesVault('v'.repeat(32))
@@ -74,10 +71,10 @@ const setup = (auth: AuthProvider = noAuth()) =>
     now: () => new Date(Date.UTC(2026, 10, 4, 12, clock++)),
   })
 
-const teams = headerAuth({
+const roles = headerAuth({
   roles: {
-    reader: [{ scope: { teams: ['toys'] }, actions: ['knowledge:read'] }],
-    member: [{ scope: { teams: ['toys'] }, actions: ['knowledge:read', 'knowledge:write'] }],
+    reader: [{ scope: { repos: ['work:toys/*'] }, actions: ['knowledge:read'] }],
+    member: [{ scope: { repos: ['work:toys/*'] }, actions: ['knowledge:read', 'knowledge:write'] }],
   },
 })
 const as = (role: string) => ({ 'x-forwarded-user': role, 'x-forwarded-groups': role })
@@ -109,7 +106,7 @@ beforeEach(async () => {
 
 describe('learning routes', () => {
   test('lists what the caller may read, with whether it may decide', async () => {
-    const app = setup(teams)
+    const app = setup(roles)
     const member = (await (
       await send(app, 'GET', '/api/learnings', undefined, as('member'))
     ).json()) as LearningList
@@ -141,7 +138,7 @@ describe('learning routes', () => {
   })
 
   test('approving activates now, rejecting keeps it out; both need knowledge:write', async () => {
-    const app = setup(teams)
+    const app = setup(roles)
     expect((await send(app, 'POST', '/api/learnings/l1/approve', {}, as('reader'))).status).toBe(
       403,
     )
@@ -165,7 +162,7 @@ describe('learning routes', () => {
   })
 
   test('editing re-keys the text and moving the scope needs write on the new one', async () => {
-    const app = setup(teams)
+    const app = setup(roles)
     const edited = (await (
       await send(
         app,
@@ -202,12 +199,12 @@ describe('learning routes', () => {
   })
 
   test('a person writes an active learning; the same text reinforces the existing one', async () => {
-    const app = setup(teams)
+    const app = setup(roles)
     const response = await send(
       app,
       'POST',
       '/api/learnings',
-      { text: 'Name kite colors after the palette.', scope: { teams: ['toys'] } },
+      { text: 'Name kite colors after the palette.', scope: { repos: ['work:toys/*'] } },
       as('member'),
     )
     expect(response.status).toBe(201)
@@ -221,7 +218,7 @@ describe('learning routes', () => {
         app,
         'POST',
         '/api/learnings',
-        { text: 'Name kite colors after the palette!', scope: { teams: ['toys'] } },
+        { text: 'Name kite colors after the palette!', scope: { repos: ['work:toys/*'] } },
         as('member'),
       )
     ).json()) as LearningCreateResult
@@ -233,7 +230,7 @@ describe('learning routes', () => {
           app,
           'POST',
           '/api/learnings',
-          { text: 'Anything.', scope: { teams: ['shop'] } },
+          { text: 'Anything.', scope: { repos: ['work:shop/*'] } },
           as('member'),
         )
       ).status,
@@ -253,11 +250,11 @@ describe('learning routes', () => {
   })
 
   test('pending learnings wait in the Inbox of people who may decide them', async () => {
-    const app = setup(teams)
+    const app = setup(roles)
     const feed = (await (
       await send(app, 'GET', '/api/inbox', undefined, as('member'))
     ).json()) as InboxFeed
-    const items = [...feed.mine, ...feed.teams]
+    const items = feed.items
     expect(items.map((item) => [item.id, item.kind])).toEqual([['learning:l1', 'learning']])
     expect(items[0]).toMatchObject({
       href: '/knowledge/learnings?learning=l1',
@@ -266,7 +263,7 @@ describe('learning routes', () => {
     const reader = (await (
       await send(app, 'GET', '/api/inbox', undefined, as('reader'))
     ).json()) as InboxFeed
-    expect([...reader.mine, ...reader.teams]).toEqual([])
+    expect(reader.items).toEqual([])
   })
 
   test('reaction totals per category', async () => {
@@ -279,7 +276,7 @@ describe('learning routes', () => {
       down: 2,
       updatedAt: at,
     })
-    const app = setup(teams)
+    const app = setup(roles)
     const totals = (await (
       await send(
         app,

@@ -12,7 +12,7 @@ import { enqueueUnique } from './enqueue.ts'
 import { type ResolveRepos, selectionCovers } from './repos.ts'
 import { createScheduler, planSchedule, scheduleProblems, spreadRequests } from './scheduler.ts'
 
-const analyzer = (kind: string, scope: 'repo' | 'group' = 'repo'): AnyAnalyzer => ({
+const analyzer = (kind: string, scope: 'repo' | 'fleet' = 'repo'): AnyAnalyzer => ({
   kind,
   analysis: { kind } as AnyAnalyzer['analysis'],
   scope,
@@ -21,22 +21,19 @@ const analyzer = (kind: string, scope: 'repo' | 'group' = 'repo'): AnyAnalyzer =
   run: async () => ({ data: {} }),
 })
 
-const analyzers = [analyzer('depgraph'), analyzer('quality'), analyzer('fleet', 'group')]
+const analyzers = [analyzer('depgraph'), analyzer('quality'), analyzer('fleet', 'fleet')]
 
 const forge = { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never }
 const config = parseConfig({
   forges: { work: forge },
-  teams: {
-    games: { owns: ['games/*'] },
-    tools: { owns: ['tools/*'] },
-  },
+  fleet: { work: { include: ['games/*', 'tools/*'] } },
   jobs: {
     schedules: [
       {
         name: 'nightly',
         cron: '0 3 * * *',
         analyzers: ['depgraph', 'fleet'],
-        teams: ['games'],
+        repos: ['games/*'],
         options: { depgraph: { depth: 2 } },
       },
       { name: 'weekly', cron: '0 4 * * 1', analyzers: ['quality'], repos: ['work:*/a'] },
@@ -50,7 +47,7 @@ const fleet: RepoRef[] = [
   { forge: 'work', path: 'tools/a' },
 ]
 const resolveRepos: ResolveRepos = async (selection) =>
-  fleet.filter((repo) => selectionCovers(config, selection, repo))
+  fleet.filter((repo) => selectionCovers(selection, repo))
 
 let store: Store
 let clock: Date
@@ -141,49 +138,42 @@ describe('scheduler', () => {
     expect(lines.join('\n')).not.toContain('skipped')
   })
 
-  test('enqueues per repository and once per team when a schedule comes due', async () => {
+  test('enqueues per repository and once per forge fleet when a schedule comes due', async () => {
     const s = scheduler()
     expect(await s.tick()).toEqual([])
     clock = new Date('2026-10-30T03:00:30.000Z')
     const jobs = await s.tick()
-    expect(jobs.map((j) => `${j.analyzer} ${j.repo.path} ${j.group ?? '-'}`)).toEqual([
-      'depgraph games/a -',
-      'depgraph games/b -',
-      'fleet games games',
+    expect(jobs.map((j) => `${j.analyzer} ${j.repo.forge}:${j.repo.path}`)).toEqual([
+      'depgraph work:games/a',
+      'depgraph work:games/b',
+      'fleet work:*',
     ])
     expect(jobs[0]).toMatchObject({ trigger: 'schedule', options: { depth: 2 }, status: 'queued' })
     expect(await s.tick()).toEqual([])
   })
 
-  test('teams and path patterns combine with OR', async () => {
+  test('path patterns pick repositories; fleet analyzers ignore them', async () => {
     const requests = await planSchedule(
-      { analyzers: ['depgraph', 'fleet'], teams: ['tools'], repos: ['games/b'] },
+      { analyzers: ['depgraph', 'fleet'], repos: ['games/b', 'tools/*'] },
       { config, analyzers, resolveRepos },
     )
     expect(requests.map((r) => `${r.analyzer} ${r.repo.path}`)).toEqual([
       'depgraph games/b',
       'depgraph tools/a',
-      'fleet tools',
+      'fleet *',
     ])
   })
 
-  test('team analyzers run once per team and forge it can live on', async () => {
+  test('fleet analyzers run once per forge with a fleet', async () => {
     const spread = parseConfig({
-      forges: { work: forge, lab: forge },
-      teams: {
-        widgets: { owns: ['work:acme/widgets/*'] },
-        gizmo: { owns: ['acme/gizmo/**'] },
-      },
+      forges: { work: forge, lab: forge, empty: forge },
+      fleet: { work: { include: ['acme/widgets/*'] }, lab: { include: ['acme/gizmo/**'] } },
     })
-    const plan = async (teams?: string[]) =>
-      (
-        await planSchedule(
-          { analyzers: ['fleet'], ...(teams && { teams }) },
-          { config: spread, analyzers, resolveRepos: async () => [] },
-        )
-      ).map((r) => `${r.repo.forge}:${r.repo.path} ${r.group}`)
-    expect(await plan()).toEqual(['work:widgets widgets', 'work:gizmo gizmo', 'lab:gizmo gizmo'])
-    expect(await plan(['widgets'])).toEqual(['work:widgets widgets'])
+    const requests = await planSchedule(
+      { analyzers: ['fleet'] },
+      { config: spread, analyzers, resolveRepos: async () => [] },
+    )
+    expect(requests.map((r) => `${r.repo.forge}:${r.repo.path}`)).toEqual(['work:*', 'lab:*'])
   })
 
   test('repository jobs skip repositories the analyzer does not apply to', async () => {
@@ -202,7 +192,7 @@ describe('scheduler', () => {
     }
     const lines: string[] = []
     const requests = await planSchedule(
-      { analyzers: ['widgets', 'renovate', 'quality'], teams: ['games'] },
+      { analyzers: ['widgets', 'renovate', 'quality'], repos: ['games/*'] },
       {
         config,
         analyzers: [usesLockfile('widgets'), usesLockfile('renovate'), broken],
@@ -231,7 +221,7 @@ describe('scheduler', () => {
     const listed: string[] = []
     const trees: Record<string, string[]> = { 'games/a': ['web/page.html'], 'games/b': ['main.go'] }
     const requests = await planSchedule(
-      { analyzers: ['markup', 'i18n'], teams: ['games'] },
+      { analyzers: ['markup', 'i18n'], repos: ['games/*'] },
       {
         config,
         analyzers: [html('markup'), html('i18n')],
@@ -256,7 +246,7 @@ describe('scheduler', () => {
   test('skip leaves a repository out of one analyzer and logs it once', async () => {
     const lines: string[] = []
     const requests = await planSchedule(
-      { analyzers: ['depgraph', 'quality'], teams: ['games'] },
+      { analyzers: ['depgraph', 'quality'], repos: ['games/*'] },
       {
         config,
         analyzers,
@@ -283,7 +273,7 @@ describe('scheduler', () => {
     expect(await store.jobs.list({ schedule: 'nightly' })).toEqual([])
   })
 
-  test('repos patterns alone pick across every team', async () => {
+  test('repos patterns alone pick across every folder', async () => {
     const jobs = await scheduler().run('weekly')
     expect(jobs.map((j) => j.repo.path)).toEqual(['games/a', 'tools/a'])
   })
@@ -318,7 +308,7 @@ describe('scheduler', () => {
   test('re-reads schedules each tick, skips disabled ones and spreads repository jobs', async () => {
     const live = parseConfig({
       forges: { work: forge },
-      teams: { games: { owns: ['games/*'] } },
+      fleet: { work: { include: ['games/*'] } },
       jobs: { schedules: [] },
     })
     const logs: string[] = []
@@ -336,7 +326,7 @@ describe('scheduler', () => {
     jobs.schedules =
       parseConfig({
         forges: { work: forge },
-        teams: { games: { owns: ['games/*'] } },
+        fleet: { work: { include: ['games/*'] } },
         jobs: {
           schedules: [
             { name: 'off', enabled: false, every: '1h', analyzers: ['quality'] },
@@ -357,13 +347,13 @@ describe('scheduler', () => {
       'depgraph games/a 2026-10-30T03:00:00.000Z',
       'depgraph games/b 2026-10-30T03:10:00.000Z',
       'depgraph tools/a 2026-10-30T03:20:00.000Z',
-      'fleet games 2026-10-30T03:00:00.000Z',
+      'fleet * 2026-10-30T03:00:00.000Z',
     ])
     await s.tick()
     expect(logs.filter((line) => line.includes('broken skipped'))).toHaveLength(1)
   })
 
-  test('spreadRequests keeps team jobs at the start', () => {
+  test('spreadRequests keeps fleet jobs at the start', () => {
     const start = new Date('2026-10-30T00:00:00.000Z')
     const end = new Date('2026-10-30T01:00:00.000Z')
     const spread = spreadRequests(
@@ -372,7 +362,7 @@ describe('scheduler', () => {
         { analyzer: 'b', repo: { forge: 'w', path: 'x' }, trigger: 'schedule' },
         { analyzer: 'a', repo: { forge: 'w', path: 'y' }, trigger: 'schedule' },
         { analyzer: 'a', repo: { forge: 'w', path: 'z' }, trigger: 'schedule' },
-        { analyzer: 'g', repo: { forge: 'w', path: 'g' }, group: 'g', trigger: 'schedule' },
+        { analyzer: 'g', repo: { forge: 'w', path: '*' }, trigger: 'schedule' },
       ],
       start,
       end,

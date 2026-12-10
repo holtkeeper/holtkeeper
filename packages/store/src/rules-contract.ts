@@ -9,7 +9,7 @@ const rule = (id: string, overrides: Partial<RuleInput> = {}): RuleInput => ({
   id,
   title: 'Keep widgets pure',
   body: '- Do not read globals inside a widget.',
-  scope: { teams: ['shapes'] },
+  scope: { repos: ['shapes/**'] },
   author: 'jane',
   createdAt: at(0),
   updatedAt: at(0),
@@ -44,7 +44,7 @@ export function ruleStoreTests(store: () => Store) {
     expect(history[0]).toEqual({
       title: 'Widgets stay pure',
       body: '- Do not read globals inside a widget.',
-      scope: { teams: ['shapes'] },
+      scope: { repos: ['shapes/**'] },
       version: 2,
       editedBy: 'sam',
       editedAt: at(1),

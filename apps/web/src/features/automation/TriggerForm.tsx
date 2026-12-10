@@ -24,7 +24,7 @@ import {
   notify,
 } from '../../ui/index.ts'
 import { RuleForm } from './RuleForm.tsx'
-import { AnalyzerPicker, GroupPicker, RemoveEntryDialog } from './shared.tsx'
+import { AnalyzerPicker, RemoveEntryDialog } from './shared.tsx'
 
 const actionLabels = { open: 'Opened', update: 'New commits', reopen: 'Reopened' } as const
 
@@ -141,10 +141,12 @@ export function TriggerForm({
         }
         where={
           grouped ? (
-            <GroupPicker
-              value={draft.teams}
-              onChange={(v) => set('teams', v)}
-              description="None selected: every repository."
+            <TagInput
+              label="Only these repositories"
+              values={draft.repos}
+              onChange={(v) => set('repos', v)}
+              placeholder="work:toys/*"
+              description="forge:path globs; none means every repository."
             />
           ) : (
             <p className="text-sm text-muted">Any repository the event comes from.</p>

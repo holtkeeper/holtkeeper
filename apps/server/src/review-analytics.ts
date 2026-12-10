@@ -1,4 +1,3 @@
-import type { RepoTarget } from '@holtkeeper/access'
 import { type PeriodKind, featureTaskKinds } from '@holtkeeper/ai-usage'
 import type {
   ReviewAnalytics,
@@ -110,9 +109,9 @@ export interface ReviewAnalyticsSource {
   /** Review jobs, for how long reviews took; without it `speed` has no latencies. */
   jobs?: Pick<JobStore, 'list'>
   learnings?: Pick<LearningStore, 'reactions'>
-  targetOf: (repo: RepoRef) => RepoTarget
+  targetOf: (repo: RepoRef) => RepoRef
   /** Whether the caller may read the review records and comments of a repository. */
-  canRead: (target: RepoTarget) => boolean
+  canRead: (target: RepoRef) => boolean
 }
 
 /** The period and what to narrow to. */
@@ -120,10 +119,10 @@ export interface ReviewAnalyticsQuery {
   kind: PeriodKind
   from: string
   to: string
-  /** The caller's AI usage access (`scopes`, `teams`); spend never reaches past it. */
+  /** The caller's AI usage access; spend never reaches past it. */
   access: AiUsageFilter
-  /** Team keys review records and comments are narrowed to, as `access.teams`. */
-  teams?: readonly string[]
+  /** Repositories (`forge:path`) review records and comments are narrowed to. */
+  repos?: ReadonlySet<string>
 }
 
 const repoOf = (key: string): RepoRef => {
@@ -151,9 +150,7 @@ export async function reviewAnalytics(
     const known = visible.get(key)
     if (known !== undefined) return known
     const target = source.targetOf(repo)
-    const allowed =
-      source.canRead(target) &&
-      (!query.teams || query.teams.some((team) => target.teams.includes(team)))
+    const allowed = source.canRead(target) && (!query.repos || query.repos.has(key))
     visible.set(key, allowed)
     return allowed
   }

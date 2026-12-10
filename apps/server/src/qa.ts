@@ -38,7 +38,7 @@ import type { KvStore } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { aiLanguageOf } from './ai-language.ts'
-import { type ServerDeps, repoKey, repoTarget } from './context.ts'
+import { type ServerDeps, repoKey } from './context.ts'
 import { issueTrackerFor } from './issues.ts'
 import type { QaToolsAccess } from './tools/qa.ts'
 import { listedRepos } from './updates.ts'
@@ -135,7 +135,10 @@ export class QaSummaryError extends Error {}
 /** The QA service of a server; see `qaServiceFor`. */
 export interface QaService {
   /** Tasks with changes in the last `days` in repositories `principal` may read releases of. */
-  tasks(principal: Principal, options: { days: number; team?: string }): Promise<QaTaskList>
+  tasks(
+    principal: Principal,
+    options: { days: number; repos?: ReadonlySet<string> },
+  ): Promise<QaTaskList>
   /** One task with the files of its changes and the newest summary `principal` may read. */
   task(principal: Principal, key: string): Promise<QaTaskView>
   /**
@@ -146,6 +149,15 @@ export interface QaService {
   /** The repository whose agent writes the summary of `key`: the one of its newest change. */
   summaryRepo(principal: Principal, key: string): Promise<RepoRef | undefined>
 }
+
+const visibleSummary = (principal: Principal, summaries: readonly StoredSummary[]) =>
+  summaries.find((summary) =>
+    summary.repos.every((id) => {
+      const separator = id.indexOf(':')
+      const repo = { forge: id.slice(0, separator), path: id.slice(separator + 1) }
+      return canSee(principal, 'releases:read', repo)
+    }),
+  )
 
 function createQaService(deps: ServerDeps): QaService {
   const { config, store } = deps
@@ -161,13 +173,7 @@ function createQaService(deps: ServerDeps): QaService {
   }
 
   const settingsOf = async (repo: RepoRef): Promise<QaSettings> =>
-    qaSettings(
-      resolveSetting(
-        await store.settings.list(qaSettingKey),
-        qaSettingKey,
-        repoTarget(config, repo),
-      )?.value,
-    )
+    qaSettings(resolveSetting(await store.settings.list(qaSettingKey), qaSettingKey, repo)?.value)
 
   /** The language of test notes for `repo`: the `qa` setting's, else the review language, else English. */
   const languageOf = async (repo: RepoRef) => {
@@ -181,7 +187,7 @@ function createQaService(deps: ServerDeps): QaService {
     return new Map(
       repos.map((repo) => [
         repoKey(repo),
-        qaSettings(resolveSetting(entries, qaSettingKey, repoTarget(config, repo))?.value),
+        qaSettings(resolveSetting(entries, qaSettingKey, repo)?.value),
       ]),
     )
   }
@@ -193,11 +199,8 @@ function createQaService(deps: ServerDeps): QaService {
   const branchesOf = async (repo: RepoRef, settings: QaSettings, defaultBranch: string) => {
     if (settings.branches?.length) return settings.branches
     const release = releaseSettings(
-      resolveSetting(
-        await store.settings.list(releaseSettingsKey),
-        releaseSettingsKey,
-        repoTarget(config, repo),
-      )?.value,
+      resolveSetting(await store.settings.list(releaseSettingsKey), releaseSettingsKey, repo)
+        ?.value,
     )
     if (!release.enabled || release.flow.mode === 'external') return [defaultBranch]
     const target = release.flow.target ?? defaultBranch
@@ -256,11 +259,13 @@ function createQaService(deps: ServerDeps): QaService {
    * histories; starts reading those never read or read too long ago (unless their last read failed
    * recently).
    */
-  const statesOf = async (principal: Principal, team?: string): Promise<RepoState[]> => {
-    const listed = (await listedRepos(store.kv, config)).filter((repo) => {
-      const target = repoTarget(config, repo)
-      return canSee(principal, 'releases:read', target) && (!team || target.teams.includes(team))
-    })
+  const statesOf = async (
+    principal: Principal,
+    only?: ReadonlySet<string>,
+  ): Promise<RepoState[]> => {
+    const listed = (await listedRepos(store.kv, config)).filter(
+      (repo) => canSee(principal, 'releases:read', repo) && (!only || only.has(repoKey(repo))),
+    )
     const settings = await settingsFor(listed)
     const enabled = listed.filter((repo) => settings.get(repoKey(repo))?.enabled !== false)
     const states = await Promise.all(
@@ -334,11 +339,8 @@ function createQaService(deps: ServerDeps): QaService {
     if (issue?.url) return issue.url
     if (!repo) return undefined
     const template = releaseSettings(
-      resolveSetting(
-        await store.settings.list(releaseSettingsKey),
-        releaseSettingsKey,
-        repoTarget(config, repo),
-      )?.value,
+      resolveSetting(await store.settings.list(releaseSettingsKey), releaseSettingsKey, repo)
+        ?.value,
     ).changelog.ticketUrl
     return template?.replaceAll('{id}', encodeURIComponent(key))
   }
@@ -347,17 +349,9 @@ function createQaService(deps: ServerDeps): QaService {
     readStored(z.array(storedSummarySchema), await kv.get(summaryKey(key))) ?? []
 
   /** The newest summary whose repositories `principal` may all read. */
-  const visibleSummary = (principal: Principal, summaries: readonly StoredSummary[]) =>
-    summaries.find((summary) =>
-      summary.repos.every((id) => {
-        const separator = id.indexOf(':')
-        const repo = { forge: id.slice(0, separator), path: id.slice(separator + 1) }
-        return canSee(principal, 'releases:read', repoTarget(config, repo))
-      }),
-    )
 
-  const tasks: QaService['tasks'] = async (principal, { days, team }) => {
-    const states = await statesOf(principal, team)
+  const tasks: QaService['tasks'] = async (principal, { days, repos: only }) => {
+    const states = await statesOf(principal, only)
     const since = new Date(deps.now().getTime() - days * DAY_MS).toISOString()
     const grouped = tasksOf(states)
     const inPeriod = grouped.tasks
@@ -380,9 +374,6 @@ function createQaService(deps: ServerDeps): QaService {
           ...(issue ? { issue } : {}),
           ...(url ? { url } : {}),
           repos: [...repos.values()],
-          teams: [
-            ...new Set([...repos.values()].flatMap((repo) => repoTarget(config, repo).teams)),
-          ].toSorted(),
           lastAt: task.lastAt,
           counts: {
             merged: recent.filter((change) => change.kind === 'merge-request').length,
@@ -455,8 +446,7 @@ function createQaService(deps: ServerDeps): QaService {
     )
     const summary = visibleSummary(principal, summaries)
     const newest = found.repos[0]
-    const allowed =
-      newest !== undefined && canSee(principal, 'analyses:run', repoTarget(config, newest))
+    const allowed = newest !== undefined && canSee(principal, 'analyses:run', newest)
     const hint = allowed
       ? await agentHint(newest)
       : 'needs the right to run analyses in the repository of the newest change'
@@ -555,15 +545,12 @@ export function qaServiceFor(deps: ServerDeps): QaService {
 
 /**
  * The `qa` MCP toolset's access for `principal`: the same lists and tasks the HTTP routes answer
- * them, with unknown teams and keys as `ToolError`s. It never writes summaries.
+ * them, with unknown keys as `ToolError`s. It never writes summaries.
  */
 export function qaToolsAccess(deps: ServerDeps, principal: Principal): QaToolsAccess {
   const qa = qaServiceFor(deps)
   return {
-    tasks: ({ days, team }) => {
-      if (team && !deps.config.teams[team]) throw new ToolError(`Unknown team ${team}.`)
-      return qa.tasks(principal, { days, ...(team ? { team } : {}) })
-    },
+    tasks: ({ days }) => qa.tasks(principal, { days }),
     task: (key) =>
       qa.task(principal, key).catch((error: unknown) => {
         if (error instanceof QaTaskNotFoundError)

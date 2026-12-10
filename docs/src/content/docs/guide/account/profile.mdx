@@ -1,6 +1,6 @@
 ---
 title: Profile and access
-description: Your own account — profile and avatar, the teams list pages default to, the repositories your GitLab roles give you, and preferences.
+description: Your own account — profile and avatar, the repositories your GitLab roles give you, and preferences.
 panel: Account
 route: /account/profile
 sidebar:
@@ -9,7 +9,7 @@ sidebar:
 
 import { Button, Facts, Row, Rows, Screen, Scroll, Split, Stack, Tag, Toolbar, Ui } from '@ui'
 
-Your own account — profile and avatar, the teams list pages default to, the repositories your GitLab roles give you, and preferences. Open it from your avatar at the bottom of the rail; every signed-in person has one.
+Your own account — profile and avatar, the repositories your GitLab roles give you, and preferences. Open it from your avatar at the bottom of the rail; every signed-in person has one.
 
 <Screen
   title="Account › Profile"
@@ -24,7 +24,6 @@ Your own account — profile and avatar, the teams list pages default to, the re
   <Split>
     <Rows>
       <Row title="Profile" selected />
-      <Row title="My teams" sub="2 teams" />
       <Row title="My access" sub="Member" />
       <Row title="Connect agents" sub="3 tokens" />
       <Row title="Preferences" />
@@ -51,34 +50,6 @@ The header shows your avatar, email, role, your GitLab account and since when yo
 
 Profile shows your name, the email GitLab shares (read-only, updated at each sign-in), your GitLab account, member-since date and user id. <Ui>Change name</Ui> sets the name Holtkeeper shows; <Ui>New avatar</Ui> rolls a new generated avatar.
 
-## Choose your teams
-
-**My teams** decides what the _My teams_ position of the scope switch shows on every list page: Home, Repositories, the Inbox sections, Chat and the fleet pages. It is a default view, not a permission; lists only ever hold what you may see.
-
-<Screen title="Account › My teams">
-  <Scroll>
-
-| In My teams | Team                      | Repositories | Health           | Forge  |
-| ----------- | ------------------------- | ------------ | ---------------- | ------ |
-| ☑           | **Widgets** · `widgets`   | 14           | ● 9 ● 4 ● 1      | `work` |
-| ☐           | **Gizmo** · `gizmo`       | 8            | ● 6 ● 2          | `work` |
-| ☑           | **Platform** · `platform` | 4            | ● 4              | `work` |
-| ☐           | **Docs** · `docs`         | 1            | ● 1 not analysed | `work` |
-
-  </Scroll>
-  <Stack>
-
-Picked by you. My teams: 17 of 27 repositories; other teams fold under each list. <Button ghost>Use my memberships</Button>
-
-  </Stack>
-</Screen>
-
-1. Tick the teams you work in. The list holds every team you know of: the teams of the repositories you can see, with their repository count, health and forges.
-2. Check how many repositories _My teams_ now covers, above the table. A repository owned by several teams counts once.
-3. To go back to your memberships, click <Ui>Use my memberships</Ui>.
-
-Until you change them, your home teams are the teams you are a member of. Being in a team is set on [Repos › Teams](/guide/repos/teams/); ticking a team here gives no access.
-
 ## My access
 
 **My access** shows your role and, when you signed in with GitLab, every tracked repository your GitLab roles give you: the GitLab role, what it allows here (Manage or Read) and when it was read. Super admins and admins reach everything whatever their GitLab roles; agent accounts see their grants instead.
@@ -101,7 +72,7 @@ Access changes in GitLab show up at your next sign-in and at the sync every 6 ho
 
 ## Preferences
 
-**Theme** switches between System, Light and Dark. **Lists open on** picks where list pages start: _My teams_, _All I can see_ or one team. Both are kept in this browser.
+**Theme** switches between System, Light and Dark and is kept in this browser. **Lists open on** picks the repository filter list pages start with: _All_ or _My activity_ over 6, 3 or 1 months, saved with your account. Until you pick, lists open on _My activity · 3 months_ when you have activity there, else _All_.
 
 ## Related
 

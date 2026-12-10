@@ -1,4 +1,5 @@
-import { type RepoTarget, scopeCoversRepo, scopeSpecificity } from '@holtkeeper/access'
+import { scopeCoversRepo, scopeSpecificity } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { SettingEntry } from '@holtkeeper/store'
 
 import type { SettingDefinition } from './definitions.ts'
@@ -12,7 +13,7 @@ import { isRetiredSetting } from './retired.ts'
 export function settingCascade(
   entries: readonly SettingEntry[],
   key: string,
-  repo: RepoTarget,
+  repo: RepoRef,
 ): SettingEntry[] {
   if (isRetiredSetting(key)) return []
   return entries
@@ -31,7 +32,7 @@ export function settingCascade(
 export function resolveSetting(
   entries: readonly SettingEntry[],
   key: string,
-  repo: RepoTarget,
+  repo: RepoRef,
 ): SettingEntry | undefined {
   return settingCascade(entries, key, repo)[0]
 }
@@ -39,7 +40,7 @@ export function resolveSetting(
 /** The winning entry for every key that has one for `repo`. */
 export function resolveSettings(
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
 ): Map<string, SettingEntry> {
   const result = new Map<string, SettingEntry>()
   for (const key of new Set(entries.map((entry) => entry.key))) {
@@ -52,7 +53,7 @@ export function resolveSettings(
 /** `settingCascade` of every key that has an entry covering `repo`. */
 export function settingCascades(
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
 ): Map<string, SettingEntry[]> {
   const result = new Map<string, SettingEntry[]>()
   for (const key of new Set(entries.map((entry) => entry.key))) {
@@ -94,7 +95,7 @@ export interface EffectiveSetting {
 export function effectiveSettings(
   definitions: readonly SettingDefinition[],
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
 ): EffectiveSetting[] {
   return definitions
     .filter((definition) => !isRetiredSetting(definition.key))

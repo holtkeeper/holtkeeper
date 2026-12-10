@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { commitPolicyFacts, policiesFor } from './policies.ts'
 
-const repo = { forge: 'work', path: 'acme/round/web', teams: ['widgets'] }
+const repo = { forge: 'work', path: 'acme/round/web' }
 
 test('commit conventions become plain facts', () => {
   expect(
@@ -44,7 +44,7 @@ test('policiesFor reads the setting that applies to the repository', () => {
     policiesFor(
       [
         entry({ all: true }, { commit: { maxLength: 100 } }),
-        entry({ teams: ['widgets'] }, { commit: { maxLength: 72 } }),
+        entry({ repos: ['acme/round/**'] }, { commit: { maxLength: 72 } }),
       ],
       repo,
       'task',
@@ -61,7 +61,7 @@ const tests = (scope: object, value: unknown) => ({ ...entry(scope, value), key:
 test('a repository with no tests by design gets a tests policy line', () => {
   expect(
     policiesFor(
-      [tests({ teams: ['widgets'] }, { expected: false, reason: 'Config only' })],
+      [tests({ repos: ['acme/round/**'] }, { expected: false, reason: 'Config only' })],
       repo,
       'task',
     ),
@@ -74,7 +74,7 @@ test('a repository with no tests by design gets a tests policy line', () => {
   expect(
     policiesFor(
       [
-        tests({ teams: ['widgets'] }, { expected: false }),
+        tests({ repos: ['acme/round/**'] }, { expected: false }),
         tests({ repos: ['work:acme/round/web'] }, { expected: true }),
       ],
       repo,

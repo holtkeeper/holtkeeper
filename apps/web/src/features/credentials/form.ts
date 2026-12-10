@@ -229,7 +229,7 @@ export function validateDraft(draft: CredentialDraft, isNew: boolean): DraftErro
     if (!draft.egress.targets.length) errors.targets = 'Pick at least one place'
   }
   if (isNew && !draft.secret) errors.secret = 'Secret is required'
-  if (isEmptyScope(draft.scope)) errors.scope = 'Choose at least one group or repository pattern'
+  if (isEmptyScope(draft.scope)) errors.scope = 'Choose at least one repository pattern'
   if (draft.rotation) {
     const before = Number(draft.daysBefore)
     const lifetime = Number(draft.lifetimeDays)

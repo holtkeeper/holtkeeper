@@ -27,7 +27,6 @@ import {
   parseRepo,
   principalOf,
   readBody,
-  repoTarget,
 } from '../context.ts'
 import { scopedAnalyzerOptions } from '../jobs.ts'
 import { noteLibraryUses } from '../libraries.ts'
@@ -94,7 +93,7 @@ export function analysisRoutes(deps: ServerDeps) {
   const readable = async (c: AppContext, id: string) => {
     const record = await store.analyses.get(id)
     if (!record) throw new HTTPException(404, { message: 'analysis not found' })
-    authorizeRecord(c, 'analyses:read', { kind: 'repo', repo: repoTarget(config, record.repo) })
+    authorizeRecord(c, 'analyses:read', { kind: 'repo', repo: record.repo })
     return record
   }
 
@@ -113,9 +112,7 @@ export function analysisRoutes(deps: ServerDeps) {
       ...(before ? { before } : {}),
       limit: limitParam(c.req.query('limit')),
     })
-    const visible = records.filter((r) =>
-      canSee(principal, 'analyses:read', repoTarget(config, r.repo)),
-    )
+    const visible = records.filter((r) => canSee(principal, 'analyses:read', r.repo))
     return c.json<AnalysisList>({
       analyses: visible.map(summarize),
       people: await peopleOf(
@@ -147,7 +144,7 @@ export function analysisRoutes(deps: ServerDeps) {
       analysis: summarize(record),
       ...(previous ? { previous: summarize(previous) } : {}),
       report: kind.toReport(record, previous),
-      ...(job && canSee(principalOf(c), 'analyses:read', jobTarget(config, job))
+      ...(job && canSee(principalOf(c), 'analyses:read', jobTarget(job))
         ? { job: jobSummary(job) }
         : {}),
     })
@@ -171,7 +168,7 @@ export function analysisRoutes(deps: ServerDeps) {
     const input = await readBody(c, applySchema)
     authorize(c, 'analyses:run', {
       kind: 'repo',
-      repo: repoTarget(config, record.repo),
+      repo: record.repo,
     })
     const available = kindOf(record.kind).changes?.(record.data) ?? []
     const selected = available.filter((change) => input.ids.includes(change.id))
@@ -187,10 +184,10 @@ export function analysisRoutes(deps: ServerDeps) {
       const separator = key.indexOf(':')
       authorize(c, 'analyses:run', {
         kind: 'repo',
-        repo: repoTarget(config, {
+        repo: {
           forge: key.slice(0, separator),
           path: key.slice(separator + 1),
-        }),
+        },
       })
     }
     const groups = [...byTarget].flatMap(([key, changes]) =>
@@ -252,7 +249,7 @@ export function analysisRoutes(deps: ServerDeps) {
     const kind = kindOf(input.kind)
     const principal = authorize(c, 'analyses:run', {
       kind: 'repo',
-      repo: repoTarget(config, input.repo),
+      repo: input.repo,
     })
     const parsed = kind.schema.safeParse(input.data)
     if (!parsed.success) throw new HTTPException(400, { message: z.prettifyError(parsed.error) })

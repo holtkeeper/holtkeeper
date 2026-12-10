@@ -13,16 +13,19 @@ import { createApp } from '../src/app.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-  teams: { web: { owns: ['work:acme/web-*'] } },
+  fleet: { work: { include: ['acme/web-*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     auditor: [
-      { scope: { teams: ['web'] }, actions: ['audits:read', 'audits:run', 'settings:read'] },
+      {
+        scope: { repos: ['work:acme/web-*'] },
+        actions: ['audits:read', 'audits:run', 'settings:read'],
+      },
     ],
-    owner: [{ scope: { teams: ['web'] }, actions: ['settings:write'] }],
-    other: [{ scope: { teams: ['pay'] }, actions: ['settings:write'] }],
+    owner: [{ scope: { repos: ['work:acme/web-*'] }, actions: ['settings:write'] }],
+    other: [{ scope: { repos: ['work:acme/pay-*'] }, actions: ['settings:write'] }],
   },
 })
 const as = (role: string) => ({ 'x-forwarded-user': role, 'x-forwarded-groups': role })
@@ -53,7 +56,7 @@ beforeEach(async () => {
   await store.settings.put({
     id: 'a-web',
     key: 'audit.allowlist',
-    scope: { teams: ['web'] },
+    scope: { repos: ['work:acme/web-*'] },
     value: [
       { id: 'GHSA-1', reason: 'Not reachable from widgets.', expires: '2026-11-05' },
       { id: 'GHSA-1', package: 'some-lib', reason: 'Waiting for 2.0.', expires: '2026-11-01' },
@@ -64,7 +67,7 @@ beforeEach(async () => {
   await store.settings.put({
     id: 'delay-web',
     key: 'learnings.approvalDelayDays',
-    scope: { teams: ['web'] },
+    scope: { repos: ['work:acme/web-*'] },
     value: 3,
     secret: false,
     updatedAt: '2026-10-01T00:00:00.000Z',

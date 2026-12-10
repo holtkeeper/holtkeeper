@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
-import type { RepoTarget } from '@holtkeeper/access'
 import { auditAnalysis } from '@holtkeeper/analyzers'
 import type { ReleaseCard } from '@holtkeeper/api'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { AnalysisHead, Job, SettingEntry, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 
@@ -18,8 +18,8 @@ import {
 const NOW = new Date('2026-10-30T12:00:00.000Z')
 const hoursAgo = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000).toISOString()
 
-const circle: RepoTarget = { forge: 'work', path: 'shapes/circle', teams: ['shapes'] }
-const square: RepoTarget = { forge: 'work', path: 'shapes/square', teams: ['shapes'] }
+const circle: RepoRef = { forge: 'work', path: 'shapes/circle' }
+const square: RepoRef = { forge: 'work', path: 'shapes/square' }
 
 const head = (kind: string, metrics?: object, patch: Partial<AnalysisHead> = {}): AnalysisHead => ({
   id: `${kind}-${Math.random().toString(36).slice(2)}`,
@@ -160,7 +160,11 @@ describe('repoHealth cells', () => {
   test('a cell whose analyzer is turned off is a neutral Off with the reason', () => {
     const heads = [audit()]
     const settings = [
-      setting('repo.analyzers', { teams: ['shapes'] }, { off: ['audit'], reason: 'Values only' }),
+      setting(
+        'repo.analyzers',
+        { repos: ['work:shapes/*'] },
+        { off: ['audit'], reason: 'Values only' },
+      ),
     ]
     expect(cellOf('security', { heads, settings })).toEqual({
       value: 'Off',
@@ -170,7 +174,7 @@ describe('repoHealth cells', () => {
     expect(classify({ heads, settings }).health).not.toBe('failing')
     expect(
       cellOf('licenses', {
-        settings: [setting('repo.analyzers', { teams: ['shapes'] }, { off: ['licenses'] })],
+        settings: [setting('repo.analyzers', { repos: ['work:shapes/*'] }, { off: ['licenses'] })],
       }),
     ).toEqual({ value: 'Off', sub: 'turned off for this repository', tone: 'none' })
   })
@@ -183,7 +187,7 @@ describe('repoHealth cells', () => {
           job('succeeded'),
           job('failed'),
           job('failed', { analyzer: 'old', finishedAt: hoursAgo(30) }),
-          job('failed', { group: 'shapes', repo: { forge: 'work', path: 'shapes' } }),
+          job('failed', { repo: { forge: 'work', path: '*' } }),
         ],
       }),
     ).toEqual({ value: '1 failed', sub: 'last 24 hours', tone: 'bad' })
@@ -303,7 +307,7 @@ describe('repoHealth', () => {
       head('audit', undefined, { createdAt: hoursAgo(30 * 24) }),
       head('stack', undefined),
     ]
-    const settings = [setting('repo.analyzers', { teams: ['shapes'] }, { off: ['audit'] })]
+    const settings = [setting('repo.analyzers', { repos: ['work:shapes/*'] }, { off: ['audit'] })]
     expect(classify({ heads, settings }).freshness).toEqual({ current: 1, total: 1 })
     expect(classify({ heads }).freshness).toEqual({ current: 1, total: 2 })
   })

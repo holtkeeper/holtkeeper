@@ -2,7 +2,7 @@ import type { RuleView, Scope } from '@holtkeeper/api'
 import { ScrollText } from 'lucide-react'
 import { useState } from 'react'
 
-import { useKnownTeams, useRepos, useRules, useTeamTitles } from '../../api/queries.ts'
+import { useRepos, useRules } from '../../api/queries.ts'
 import { neighbours } from '../../lib/flow.ts'
 import { formatDateTime, formatRelative } from '../../lib/format.ts'
 import { personOf } from '../../lib/people.ts'
@@ -25,7 +25,7 @@ import {
 import { RuleSheet } from './RuleSheet.tsx'
 
 /**
- * The Rules tab: panel rules filtered by team, repository and text, one row each with its scope
+ * The Rules tab: panel rules filtered by repository and text, one row each with its scope
  * in words, file globs, agents, activation and last edit. A row opens the rule's sheet
  * (`?rule=<id>`); `creating` opens the form for a new one.
  */
@@ -41,15 +41,11 @@ export function RulesTab({
   onOpen: (id: string | undefined) => void
   onCloseCreating: () => void
 }) {
-  const titleOf = useTeamTitles()
-  const teams = useKnownTeams()
   const repoList = useRepos().data?.repos ?? []
-  const [team, setTeam] = useState<string>()
   const [repo, setRepo] = useState<string>()
   const [text, setText] = useState('')
   const query = useDebounced(text, 250)
   const rules = useRules({
-    ...(team ? { team } : {}),
     ...(repo ? { repo: parseRepoKey(repo) } : {}),
     text: query,
   })
@@ -60,19 +56,11 @@ export function RulesTab({
     selected,
   )
   const current = list.find((rule) => rule.id === selected)
-  const filtered = Boolean(team || repo || query.trim())
+  const filtered = Boolean(repo || query.trim())
 
   return (
     <div className="flex flex-col overflow-hidden rounded-xl border border-line bg-panel text-[13px]">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3.5 py-2.5">
-        <FilterButton
-          label="Team"
-          single
-          all="Any"
-          options={teams.map((key) => ({ id: key, label: titleOf(key) }))}
-          value={team ? [team] : []}
-          onChange={(ids) => setTeam(ids[0])}
-        />
         <FilterButton
           label="Repository"
           single
@@ -121,7 +109,7 @@ export function RulesTab({
               <RuleRow
                 key={rule.id}
                 rule={rule}
-                scope={ruleScopeLabel(rule.scope, titleOf)}
+                scope={ruleScopeLabel(rule.scope)}
                 open={rule.id === selected}
                 onOpen={() => onOpen(rule.id)}
               />
@@ -176,9 +164,7 @@ function RuleRow({
         ) : null}
       </Td>
       <Td valign="top" className="whitespace-nowrap">
-        <span className={rule.scope.all || rule.scope.teams?.length ? '' : 'mono text-[12px]'}>
-          {scope}
-        </span>
+        <span className={rule.scope.all ? '' : 'mono text-[12px]'}>{scope}</span>
       </Td>
       <Td valign="top">
         {activation === 'files' ? (

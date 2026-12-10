@@ -1,5 +1,6 @@
 import { budgetGuard } from '@holtkeeper/ai-usage'
-import { defaultBranchHead } from '@holtkeeper/analyzer'
+import { FLEET_PATH, defaultBranchHead } from '@holtkeeper/analyzer'
+import { fleetPatterns } from '@holtkeeper/core'
 import type { BranchPushedEvent, GitForge, RepoRef } from '@holtkeeper/forge'
 import {
   type FreshnessDecision,
@@ -9,7 +10,6 @@ import {
   enqueueUnique,
   matchesAnyPath,
   systemTimeZone,
-  teamForges,
 } from '@holtkeeper/jobs'
 import { analyzerOff, defineSetting, repoAnalyzersKey, resolveSetting } from '@holtkeeper/settings'
 import type { AnalysisHead, Job, KvStore } from '@holtkeeper/store'
@@ -30,7 +30,7 @@ const freshnessSchema = z.object({
   factor: z.number().min(1).max(20).default(3),
 })
 
-/** Setting `freshness` (section `Automation`): a team's override of automatic refreshes. */
+/** Setting `freshness` (section `Automation`): an override of automatic refreshes for some repositories. */
 export const freshnessSetting = defineSetting({
   key: 'freshness',
   label: 'Freshness',
@@ -40,7 +40,7 @@ export const freshnessSetting = defineSetting({
   help: `Every analyzer declares when its data goes stale: after the default branch moved (at most once per its minimum interval), or after a cadence for data that changes without commits (advisories, registries, CI history). A leader process checks every few minutes and queues what is stale.
 
 - **mode** \`on\` (default) refreshes as the analyzers declare, \`off\` never refreshes automatically (events, schedules and runs by hand still work), \`slower\` stretches every interval and cadence by **factor** (default 3).
-- Scope it to a folder or a team to set it for those repositories. The most specific entry wins.`,
+- Scope it to a folder or a repository to set it there. The most specific entry wins.`,
   default: freshnessSchema.parse({}),
   schema: freshnessSchema,
   presets: [
@@ -95,7 +95,6 @@ const summarySchema = z.object({
     z.object({
       analyzer: z.string(),
       repo: z.string(),
-      group: z.string().optional(),
       action: z.enum(['run', 'wait', 'fresh', 'skip']),
       applies: z.literal(false).optional(),
     }),
@@ -166,12 +165,10 @@ async function sweepConfig(deps: Pick<ServerDeps, 'store'>): Promise<FreshnessSw
   return sweepSchema.safeParse(entry?.value ?? {}).data ?? sweepSchema.parse({})
 }
 
-/** One analyzer on one repository (or team, for group-scope analyzers), as freshness sees it now. */
+/** One analyzer on one repository (or forge fleet, for fleet-scope analyzers), as freshness sees it now. */
 interface FreshnessEntry {
   analyzer: string
   repo: RepoRef
-  /** Team key of a group-scope target (`repo.path` is the team key too). */
-  group?: string
   refresh: NonNullable<JobAnalyzerInfo['refresh']>
   latest?: Pick<AnalysisHead, 'id' | 'sha' | 'createdAt'>
   head?: KnownHead
@@ -187,12 +184,12 @@ type FreshnessDeps = Pick<
 
 interface Target {
   repo: RepoRef
-  group?: string
 }
 
+const isFleet = (target: Target) => target.repo.path === FLEET_PATH
+
 /**
- * Evaluates freshness over `targets` (every listed repository and every team on each forge it can
- * live on when absent): one
+ * Evaluates freshness over `targets` (every listed repository and every forge's fleet when absent): one
  * entry per target and analyzer that declares `refresh`, with the decision of `decideFreshness`
  * refined by checks that cost reads: whether the analyzer applies to the repository (cached per
  * head) and whether its options are set up there (for due entries, and waiting ones of explicit
@@ -220,9 +217,9 @@ async function evaluate(
     options.targets ??
     [
       ...(await listedRepos(kv, config)).map((repo) => ({ repo })),
-      ...Object.keys(config.teams).flatMap((team) =>
-        teamForges(config, team).map((forge) => ({ repo: { forge, path: team }, group: team })),
-      ),
+      ...Object.keys(config.forges)
+        .filter((forge) => fleetPatterns(config, forge).include.length > 0)
+        .map((forge) => ({ repo: { forge, path: FLEET_PATH } })),
     ].filter((target) => target.repo.forge in config.forges)
 
   const latest = new Map<string, AnalysisHead>()
@@ -257,17 +254,17 @@ async function evaluate(
 
   const entries: FreshnessEntry[] = []
   for (const target of targets) {
-    const scope = jobTarget(config, target)
+    const scope = jobTarget(target)
     const entry = resolveSetting(settings, freshnessSetting.key, scope)
     const mode: FreshnessMode =
       freshnessSchema.safeParse(entry && !entry.secret ? entry.value : {}).data ??
       freshnessSchema.parse({})
     // oxlint-disable-next-line no-await-in-loop -- one store read per repository
-    const head = target.group === undefined ? await readHead(kv, target.repo) : undefined
+    const head = isFleet(target) ? undefined : await readHead(kv, target.repo)
     for (const analyzer of analyzers) {
       const refresh = analyzer.refresh
       if (!refresh) continue
-      if ((analyzer.scope === 'group') !== (target.group !== undefined)) continue
+      if ((analyzer.scope === 'fleet') !== isFleet(target)) continue
       const kind = analyzer.analysis?.kind ?? analyzer.kind
       const key = `${repoKey(target.repo)}\0${analyzer.kind}`
       const record = latest.get(`${repoKey(target.repo)}\0${kind}`)
@@ -284,8 +281,7 @@ async function evaluate(
         ...(lastJob && { lastJob }),
         mode,
       }
-      const off =
-        target.group === undefined ? analyzerOff(switches, scope, analyzer.kind) : undefined
+      const off = isFleet(target) ? undefined : analyzerOff(switches, scope, analyzer.kind)
       let decision: FreshnessDecision = off
         ? { action: 'skip', reason: offText(off) }
         : decideFreshness(base, context)
@@ -332,7 +328,6 @@ async function evaluate(
       entries.push({
         analyzer: analyzer.kind,
         repo: target.repo,
-        ...(target.group !== undefined && { group: target.group }),
         refresh,
         ...(record && { latest: record }),
         ...(head && { head }),
@@ -366,8 +361,8 @@ async function notApplicable(
   if (blocked?.blocker === 'frozen')
     return 'the repository is read-only for Holtkeeper (repo.freeze) and the analyzer would change it'
   if (blocked?.blocker === 'options')
-    return `its options are not set up for this ${target.group === undefined ? 'repository' : 'team'}`
-  if (!analyzer.appliesTo || target.group !== undefined || !forge) return undefined
+    return `its options are not set up for this ${isFleet(target) ? 'fleet' : 'repository'}`
+  if (!analyzer.appliesTo || isFleet(target) || !forge) return undefined
   const cached = z
     .object({ sha: z.string().optional(), applies: z.boolean() })
     .safeParse(await kv.get(appliesKey(target.repo, analyzer.kind))).data
@@ -554,7 +549,7 @@ export async function sweepFreshness(
           deps,
           kv,
           forges.get(entry.repo.forge),
-          { repo: entry.repo, ...(entry.group !== undefined && { group: entry.group }) },
+          { repo: entry.repo },
           analyzer,
           entry.head?.sha,
         ))
@@ -576,7 +571,6 @@ export async function sweepFreshness(
       entries: entries.map((entry) => ({
         analyzer: entry.analyzer,
         repo: repoKey(entry.repo),
-        ...(entry.group !== undefined && { group: entry.group }),
         action: entry.decision.action,
         ...(entry.decision.action === 'skip' &&
           entry.decision.reason === NOT_APPLICABLE && { applies: false as const }),
@@ -589,7 +583,6 @@ export async function sweepFreshness(
     picked.map((entry) => ({
       analyzer: entry.analyzer,
       repo: entry.repo,
-      ...(entry.group !== undefined && { group: entry.group }),
       trigger: 'freshness' as const,
       ...(entry.decision.action === 'run' && { reason: entry.decision.reason }),
     })),
@@ -613,8 +606,8 @@ export interface FreshnessStatus extends FreshnessEntry {
 }
 
 /**
- * Freshness of every analyzer that declares `refresh` on `target` (a repository, or a team with
- * `group` set to its key), without queuing anything or reading heads from the forge: the head is the one
+ * Freshness of every analyzer that declares `refresh` on `target` (a repository, or a forge's fleet
+ * as `{ forge, path: FLEET_PATH }`), without queuing anything or reading heads from the forge: the head is the one
  * freshness last saw. `wouldRun` also accounts for the hourly caps.
  */
 export async function freshnessStatus(
@@ -665,7 +658,7 @@ export async function lastSweepVerdicts(
     : undefined
   const verdicts = new Map<string, SweepVerdict>()
   for (const entry of summary?.entries ?? [])
-    if (entry.group === undefined)
+    if (!entry.repo.endsWith(`:${FLEET_PATH}`))
       verdicts.set(`${entry.repo}\0${entry.analyzer}`, {
         action: entry.action,
         ...(entry.applies === false && { applies: false }),
@@ -681,65 +674,47 @@ interface FreshnessCounts {
   /** Stale or due, but held back: debounce, night window, budget, a running job. */
   waiting: number
   fresh: number
-  /** Not run by freshness there: team off, not set up, not applying. */
+  /** Not run by freshness there: turned off, not set up, not applying. */
   skipped: number
 }
 
-/** The last sweep's decisions summed per team (`team` absent for every repository). */
-export interface FreshnessTeamSummary {
-  team?: string
-  analyzers: FreshnessCounts[]
-}
-
 /**
- * The last sweep's decisions summed per team, over the targets `visible` lets through: every
- * repository counts in the every-repository row and in the row of each of its owner teams,
- * team (group-scope) targets in their team's row. `at` is absent before the first sweep (or a day after the
- * last); the next sweep is due `SWEEP_MS` after it.
+ * The last sweep's decisions summed per analyzer, over the targets `visible` lets through. `at`
+ * is absent before the first sweep (or a day after the last); the next sweep is due `SWEEP_MS`
+ * after it.
  */
 export async function freshnessSummary(
-  deps: Pick<ServerDeps, 'store' | 'config'>,
-  visible: (target: { repo: RepoRef; group?: string }) => boolean,
-): Promise<{ at?: string; nextAt?: string; sweepMinutes: number; teams: FreshnessTeamSummary[] }> {
+  deps: Pick<ServerDeps, 'store'>,
+  visible: (target: { repo: RepoRef }) => boolean,
+): Promise<{ at?: string; nextAt?: string; sweepMinutes: number; analyzers: FreshnessCounts[] }> {
   const sweepMinutes = SWEEP_MS / 60_000
   const summary = deps.store.kv
     ? summarySchema.safeParse(await deps.store.kv.get(SUMMARY_KEY)).data
     : undefined
-  if (!summary) return { sweepMinutes, teams: [] }
-  const teams = new Map<string, Map<string, FreshnessCounts>>()
-  const add = (
-    team: string,
-    analyzer: string,
-    action: SweepSummary['entries'][number]['action'],
-  ) => {
-    const counts = teams.get(team) ?? new Map<string, FreshnessCounts>()
-    teams.set(team, counts)
-    const row = counts.get(analyzer) ?? { analyzer, stale: 0, waiting: 0, fresh: 0, skipped: 0 }
-    counts.set(analyzer, row)
-    if (action === 'run') row.stale++
-    else if (action === 'wait') row.waiting++
-    else if (action === 'fresh') row.fresh++
-    else row.skipped++
-  }
+  if (!summary) return { sweepMinutes, analyzers: [] }
+  const counts = new Map<string, FreshnessCounts>()
   for (const entry of summary.entries) {
     const separator = entry.repo.indexOf(':')
     const repo = { forge: entry.repo.slice(0, separator), path: entry.repo.slice(separator + 1) }
-    const target = { repo, ...(entry.group !== undefined && { group: entry.group }) }
-    if (!visible(target)) continue
-    add('', entry.analyzer, entry.action)
-    for (const team of new Set(jobTarget(deps.config, target).teams))
-      add(team, entry.analyzer, entry.action)
+    if (!visible({ repo })) continue
+    const row = counts.get(entry.analyzer) ?? {
+      analyzer: entry.analyzer,
+      stale: 0,
+      waiting: 0,
+      fresh: 0,
+      skipped: 0,
+    }
+    counts.set(entry.analyzer, row)
+    if (entry.action === 'run') row.stale++
+    else if (entry.action === 'wait') row.waiting++
+    else if (entry.action === 'fresh') row.fresh++
+    else row.skipped++
   }
   return {
     at: summary.at,
     nextAt: new Date(Date.parse(summary.at) + SWEEP_MS).toISOString(),
     sweepMinutes,
-    teams: [...teams.entries()]
-      .toSorted(([a], [b]) => a.localeCompare(b))
-      .map(([team, counts]) => ({
-        ...(team !== '' && { team }),
-        analyzers: [...counts.values()].toSorted((a, b) => a.analyzer.localeCompare(b.analyzer)),
-      })),
+    analyzers: [...counts.values()].toSorted((a, b) => a.analyzer.localeCompare(b.analyzer)),
   }
 }
 

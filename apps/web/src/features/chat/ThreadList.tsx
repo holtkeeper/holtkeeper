@@ -1,21 +1,17 @@
 import type { ChatThreadView } from '@holtkeeper/api'
-import { Archive, BellOff, Bot, FolderGit2, Plus, Users } from 'lucide-react'
+import { Archive, BellOff, Bot, FolderGit2, Plus } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useChatMutations, useTeamTitles, useRepos } from '../../api/queries.ts'
+import { useChatMutations, useRepos } from '../../api/queries.ts'
 import { isNaming, newThreadTitle, threadBadge, threadScope } from '../../lib/chat.ts'
 import { formatRelative } from '../../lib/format.ts'
-import type { ScopeCounts, ScopeView } from '../../lib/home-scope.ts'
 import { repoKey } from '../../lib/repo.ts'
 import {
   Button,
   Dialog,
   ErrorState,
-  OtherTeams,
   Placeholder,
-  NoTeamsState,
-  ScopeSwitch,
   SearchInput,
   Segmented,
   Select,
@@ -25,29 +21,25 @@ import {
   notify,
 } from '../../ui/index.ts'
 
-type ScopeKind = 'everyone' | 'repo' | 'team'
+type ScopeKind = 'everyone' | 'repo'
 
 /** Creates a chat thread; `onCreated` gets the new thread's id after the dialog closes. */
 export function NewThreadDialog({
   isOpen,
   onOpenChange,
-  teams,
   onCreated,
 }: {
   isOpen: boolean
   onOpenChange: (open: boolean) => void
-  teams: readonly string[]
   onCreated: (id: string) => void
 }) {
-  const titleOf = useTeamTitles()
   const repos = useRepos(isOpen)
   const { create } = useChatMutations()
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<ScopeKind>('everyone')
   const [repo, setRepo] = useState<string>()
-  const [team, setTeam] = useState<string>()
   const [autoReply, setAutoReply] = useState(false)
-  const target = kind === 'repo' ? repo : kind === 'team' ? team : 'everyone'
+  const target = kind === 'repo' ? repo : 'everyone'
   const ready = target !== undefined && !create.isPending
 
   const submit = () => {
@@ -57,7 +49,6 @@ export function NewThreadDialog({
         ...newThreadTitle(title),
         autoReply,
         ...(kind === 'repo' && repo && { repo }),
-        ...(kind === 'team' && team && { team }),
       },
       {
         onSuccess: (thread) => {
@@ -105,7 +96,6 @@ export function NewThreadDialog({
             options={[
               { id: 'everyone', label: 'Everyone' },
               { id: 'repo', label: 'Repository' },
-              ...(teams.length ? [{ id: 'team' as const, label: 'Team' }] : []),
             ]}
           />
         </div>
@@ -122,15 +112,6 @@ export function NewThreadDialog({
             }))}
           />
         ) : null}
-        {kind === 'team' ? (
-          <Select
-            aria-label="Team"
-            placeholder="Pick a team"
-            value={team}
-            onChange={setTeam}
-            options={teams.map((id) => ({ id, label: titleOf(id) }))}
-          />
-        ) : null}
         <Switch
           label="Holtkeeper replies to every message"
           description="Otherwise only when someone mentions @holtkeeper."
@@ -143,7 +124,7 @@ export function NewThreadDialog({
 }
 
 function ScopeIcon({ thread }: { thread: ChatThreadView }) {
-  const Icon = thread.repo ? FolderGit2 : thread.team ? Users : Bot
+  const Icon = thread.repo ? FolderGit2 : Bot
   return <Icon className="size-3 shrink-0" aria-hidden />
 }
 
@@ -157,7 +138,6 @@ function ThreadRow({
   onSelect: () => void
 }) {
   const badge = threadBadge(thread)
-  const titleOf = useTeamTitles()
   return (
     <li>
       <button
@@ -180,7 +160,7 @@ function ThreadRow({
           )}
           <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted">
             <ScopeIcon thread={thread} />
-            <span className="mono truncate">{threadScope(thread, titleOf)}</span>
+            <span className="mono truncate">{threadScope(thread)}</span>
             <span aria-hidden>·</span>
             <span className="shrink-0">{formatRelative(thread.updatedAt)}</span>
           </span>
@@ -212,45 +192,28 @@ function ThreadRow({
   )
 }
 
-const threadNoun = { one: 'thread' }
-
 /**
- * The left column of the chat: title search, scope switch, archive toggle with the archived count,
- * new thread, the threads and other teams' threads folded under them.
+ * The left column of the chat: title search, archive toggle with the archived count, new thread
+ * and the threads.
  */
 export function ThreadList({
   threads,
-  others,
-  otherTeams,
-  counts,
-  view,
-  onView,
-  noTeams = false,
   query,
   onQuery,
   archived,
   onArchived,
   archivedCount,
-  teams,
   selected,
   onSelect,
   isPending,
   error,
 }: {
   threads: readonly ChatThreadView[]
-  others: readonly ChatThreadView[]
-  otherTeams: readonly string[]
-  counts: ScopeCounts | undefined
-  view: ScopeView
-  onView: (view: ScopeView) => void
-  /** *My teams* without home teams: the empty list links to choosing them. */
-  noTeams?: boolean
   query: string
   onQuery: (query: string) => void
   archived: boolean
   onArchived: (archived: boolean) => void
   archivedCount: number
-  teams: readonly string[]
   selected: string | undefined
   onSelect: (id: string) => void
   isPending: boolean
@@ -287,38 +250,25 @@ export function ThreadList({
           </Button>
         </div>
         <SearchInput value={query} onChange={onQuery} aria-label="Search thread titles" />
-        <ScopeSwitch value={view} onChange={onView} {...(counts && { counts })} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {isPending ? (
           <Placeholder className="h-32" />
         ) : error ? (
           <ErrorState error={error} />
-        ) : threads.length === 0 && others.length === 0 && noTeams && !query.trim() ? (
-          <NoTeamsState />
-        ) : threads.length === 0 && others.length === 0 ? (
+        ) : threads.length === 0 ? (
           <p className="px-2 py-6 text-center text-xs text-muted">
             {query.trim()
               ? 'No thread title matches.'
               : archived
                 ? 'No archived threads.'
-                : 'No threads in this scope yet.'}
+                : 'No threads yet.'}
           </p>
         ) : (
-          <div className="flex flex-col gap-2">
-            {threads.length ? <ul className="flex flex-col gap-0.5">{threads.map(row)}</ul> : null}
-            <OtherTeams count={others.length} teams={otherTeams} noun={threadNoun}>
-              <ul className="flex flex-col gap-0.5">{others.map(row)}</ul>
-            </OtherTeams>
-          </div>
+          <ul className="flex flex-col gap-0.5">{threads.map(row)}</ul>
         )}
       </div>
-      <NewThreadDialog
-        isOpen={creating}
-        onOpenChange={setCreating}
-        teams={teams}
-        onCreated={onSelect}
-      />
+      <NewThreadDialog isOpen={creating} onOpenChange={setCreating} onCreated={onSelect} />
     </aside>
   )
 }

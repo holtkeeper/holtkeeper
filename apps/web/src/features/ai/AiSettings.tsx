@@ -145,12 +145,7 @@ function paceLine(budget: AiBudgetStatus): string {
   return `At this week's pace: ${formatUsd(budget.forecastUsd)} by Sunday, ${where}. Automatic work stops at ${formatUsd(automaticLimit(budget))}.`
 }
 
-const scopeKind = (cap: AiScopeCapView) => {
-  const { teams = [], repos = [] } = cap.scope
-  if (teams.length && !repos.length) return 'Team'
-  if (repos.length && !teams.length) return 'Paths'
-  return 'Mixed'
-}
+const scopeKind = (cap: AiScopeCapView) => (cap.scope.all ? 'Everything' : 'Paths')
 
 function UsedBar({ percent, color }: { percent: number; color: string }) {
   return (
@@ -180,7 +175,7 @@ function CapsTable({ overview, editable }: { overview: AiBudgetOverview; editabl
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-2">
-        <h3 className="text-[12.5px] font-medium">Caps for teams, paths and features</h3>
+        <h3 className="text-[12.5px] font-medium">Caps for paths and features</h3>
         <span className="mono text-xs text-dim">{overview.scopes.length + features.length}</span>
         <span className="text-xs text-muted">
           The tightest matching cap wins. Each also counts toward the org budget.

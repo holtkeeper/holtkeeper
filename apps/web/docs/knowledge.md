@@ -14,11 +14,11 @@ The header's ghost **Configure** opens the Knowledge settings sheet (`useConfigu
 
 ## Rules
 
-`RulesTab` reads `GET /api/rules?team=&repo=&text=` (`useRules`) with a **Team** and a **Repository** filter and a debounced text search. One row per rule: title (and its description when it is offered on request), scope in words (`ruleScopeLabel`: _All repositories_, _Team Widgets_, patterns in mono), how it applies (`activationOf`: its file globs, _Always_ or _On request_), agents (`agentsLabel`: _All_ or the picked runs), version and the last edit. **New rule** (with `knowledge:write` and `canCreate`) opens the form.
+`RulesTab` reads `GET /api/rules?repo=&text=` (`useRules`) with a **Repository** filter and a debounced text search. One row per rule: title (and its description when it is offered on request), scope in words (`ruleScopeLabel`: _All repositories_, _Team Widgets_, patterns in mono), how it applies (`activationOf`: its file globs, _Always_ or _On request_), agents (`agentsLabel`: _All_ or the picked runs), version and the last edit. **New rule** (with `knowledge:write` and `canCreate`) opens the form.
 
 `RuleSheet` (`?rule=`, J/K step through the list) shows the Markdown body and where it applies (scope, files, agents, description, Always apply, the `rule:<id>` citation, who wrote and edited it), and a **History** tab (`GET /api/rules/:id`, `ruleVersions`) with **Restore** on earlier versions (a `PUT` of that version's content against the current version, `restoreRuleInput`). The ⋯ menu has **Edit** and **Delete** (confirmed) when the rule's `canEdit` is set.
 
-`RuleEditor` edits title, Markdown body (`MarkdownEditor` with Write/Preview), scope (`ScopeEditor`: everything, teams, repository patterns), file globs, agents (Review, Chat, Release notes; none means all), description and **Always apply** (only with a description). `ruleDraftProblems` blocks saving without a title, a body or a scope. A save of an edit sends the version the editor started from (`ruleInputOf(draft, version)`); a 409 (`isVersionConflict`) shows a notice with **Reload**, which refetches the rule and reopens the editor on it, dropping the edits.
+`RuleEditor` edits title, Markdown body (`MarkdownEditor` with Write/Preview), scope (`ScopeEditor`: everything or repository patterns), file globs, agents (Review, Chat, Release notes; none means all), description and **Always apply** (only with a description). `ruleDraftProblems` blocks saving without a title, a body or a scope. A save of an edit sends the version the editor started from (`ruleInputOf(draft, version)`); a 409 (`isVersionConflict`) shows a notice with **Reload**, which refetches the rule and reopens the editor on it, dropping the edits.
 
 ## Effective prompt
 
@@ -33,6 +33,5 @@ The header's ghost **Configure** opens the Knowledge settings sheet (`useConfigu
 ## Elsewhere
 
 - The repository hub's **Knowledge** tab (`RepoKnowledgeTab`) shows the repository's effective prompt, the rules whose scope covers it and its pending and active learnings (`ScopedRules`, `ScopedLearnings` in `features/knowledge/ScopedKnowledge.tsx`).
-- The team page's **Knowledge** tab lists the rules `GET /api/rules?team=` returns for the team.
 - The Inbox shows pending learnings; see [README](README.md#inbox).
 - Chat chips of cited rules and learnings (`rule:<short id>`, `learn:<short id>`) open them here (`citationOf` in `lib/chat.ts`).

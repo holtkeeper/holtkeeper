@@ -17,34 +17,27 @@ import { builtinAnalyses } from '../src/analyses.ts'
 import { createApiCatalog } from '../src/api-surface/catalog.ts'
 import { createUsageIndex } from '../src/api-surface/usages.ts'
 import { createApp } from '../src/app.ts'
-import { repoTarget } from '../src/context.ts'
 import { agentCatalogContext, storedStackTools } from '../src/tools/registry.ts'
 import { stackToolset } from '../src/tools/stack.ts'
-import {
-  canReadShared,
-  canSeeCatalog,
-  canSeeSnippets,
-  crossTeamOf,
-  scopeOwner,
-} from '../src/visibility.ts'
+import { canReadShared, canSeeCatalog, canSeeSnippets, catalogReachOf } from '../src/visibility.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: {
-    shapes: { owns: ['work:shapes/*'] },
-    colors: { owns: ['work:colors/*'] },
-  },
+  fleet: { work: { include: ['shapes/*', 'colors/*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
     shapes: [
-      { scope: { teams: ['shapes'] }, actions: ['analyses:read', 'knowledge:read', 'repos:read'] },
+      {
+        scope: { repos: ['work:shapes/*'] },
+        actions: ['analyses:read', 'knowledge:read', 'repos:read'],
+      },
     ],
-    outsider: [{ scope: { teams: ['shapes'] }, actions: ['ai:read'] }],
-    viewer: [{ scope: { teams: ['shapes'] }, actions: ['repos:read'] }],
-    analyst: [{ scope: { teams: ['shapes'] }, actions: ['analyses:read', 'settings:read'] }],
+    outsider: [{ scope: { repos: ['work:shapes/*'] }, actions: ['ai:read'] }],
+    viewer: [{ scope: { repos: ['work:shapes/*'] }, actions: ['repos:read'] }],
+    analyst: [{ scope: { repos: ['work:shapes/*'] }, actions: ['analyses:read', 'settings:read'] }],
     fleet: [{ scope: { all: true }, actions: ['settings:read'] }],
   },
 })
@@ -63,7 +56,7 @@ const principal = (grants: Principal['grants']): Principal => ({
   provider: 'test',
   grants,
 })
-const repo = (path: string, teams: string[]) => ({ forge: 'work', path, teams })
+const repo = (path: string) => ({ forge: 'work', path })
 
 let store: Store
 let app: ReturnType<typeof createApp>
@@ -87,8 +80,8 @@ const depgraph = (path: string, nodes: DepNode[], edges: DepEdge[]) =>
     },
   })
 
-const stack = (group: string, uses: Record<string, string>): StackData => ({
-  group,
+const stack = (uses: Record<string, string>): StackData => ({
+  forge: 'work',
   checkedAt: at,
   soonDays: 180,
   repos: Object.keys(uses).map((path) => ({ path, files: ['.nvmrc'] })),
@@ -121,10 +114,10 @@ const stack = (group: string, uses: Record<string, string>): StackData => ({
   notes: [],
 })
 
-const crossTeam = (level: 'off' | 'metadata' | 'snippets') =>
+const catalogReach = (level: 'off' | 'metadata' | 'snippets') =>
   store.settings.put({
-    id: 'cross-team',
-    key: 'access.crossTeam',
+    id: 'catalog-reach',
+    key: 'access.catalogReach',
     scope: { all: true },
     value: level,
     secret: false,
@@ -158,16 +151,10 @@ beforeEach(async () => {
     { ecosystem: 'npm', name: 'widget-kit', latest: '3.0.0', checkedAt: at },
   ])
   await store.analyses.add({
-    repo: { forge: 'work', path: 'shapes' },
+    repo: { forge: 'work', path: '*' },
     kind: 'stack',
     createdAt: at,
-    data: stack('shapes', { 'shapes/circle': '18' }),
-  })
-  await store.analyses.add({
-    repo: { forge: 'work', path: 'colors' },
-    kind: 'stack',
-    createdAt: at,
-    data: stack('colors', { 'colors/red': '26' }),
+    data: stack({ 'shapes/circle': '18', 'colors/red': '26' }),
   })
 })
 
@@ -198,11 +185,11 @@ const callTool = async (
 }
 
 describe('grant matrix', () => {
-  const shapes = repo('shapes/circle', ['shapes'])
-  const colors = repo('colors/red', ['colors'])
-  const reader = principal([{ scope: { teams: ['shapes'] }, actions: ['repos:read'] }])
-  const analyst = principal([{ scope: { teams: ['shapes'] }, actions: ['analyses:read'] }])
-  const nobody = principal([{ scope: { teams: ['shapes'] }, actions: ['ai:read'] }])
+  const shapes = repo('shapes/circle')
+  const colors = repo('colors/red')
+  const reader = principal([{ scope: { repos: ['work:shapes/*'] }, actions: ['repos:read'] }])
+  const analyst = principal([{ scope: { repos: ['work:shapes/*'] }, actions: ['analyses:read'] }])
+  const nobody = principal([{ scope: { repos: ['work:shapes/*'] }, actions: ['ai:read'] }])
 
   test('catalog reach under each policy', () => {
     const cases: [Principal, typeof shapes, 'off' | 'metadata' | 'snippets', boolean][] = [
@@ -217,22 +204,22 @@ describe('grant matrix', () => {
       expect(canSeeCatalog(who, target, policy)).toBe(expected)
   })
 
-  test('snippets of other teams need the snippets level', () => {
+  test('snippets of repositories outside the grants need the snippets level', () => {
     expect(canSeeSnippets(analyst, colors, 'metadata')).toBe(false)
     expect(canSeeSnippets(analyst, colors, 'snippets')).toBe(true)
     expect(canSeeSnippets(analyst, shapes, 'off')).toBe(true)
     expect(canSeeSnippets(nobody, colors, 'snippets')).toBe(false)
   })
 
-  test('shared catalog reach, the policy default and owners', () => {
-    expect(canReadShared(reader, { teams: ['colors'] }, 'metadata')).toBe(true)
-    expect(canReadShared(reader, { teams: ['colors'] }, 'off')).toBe(false)
-    expect(crossTeamOf([])).toBe('snippets')
+  test('shared catalog reach and the policy default', () => {
+    expect(canReadShared(reader, { repos: ['work:colors/*'] }, 'metadata')).toBe(true)
+    expect(canReadShared(reader, { repos: ['work:colors/*'] }, 'off')).toBe(false)
+    expect(catalogReachOf([])).toBe('snippets')
     expect(
-      crossTeamOf([
+      catalogReachOf([
         {
           id: 'x',
-          key: 'access.crossTeam',
+          key: 'access.catalogReach',
           scope: { all: true },
           value: 'off',
           secret: false,
@@ -240,31 +227,24 @@ describe('grant matrix', () => {
         },
       ]),
     ).toBe('off')
-    expect(
-      scopeOwner(
-        { teams: ['colors', 'shapes'], repos: ['work:tools/cli', 'x/*', 'work:tools/*'] },
-        () => ['tools'],
-      ),
-    ).toEqual(['colors', 'shapes', 'tools'])
-    expect(scopeOwner({ all: true }, () => ['tools'])).toEqual([])
   })
 })
 
-const shapesOnly = (other: { forge: string; path: string }) =>
-  repoTarget(config, other).teams.includes('shapes')
+const shapesOnly = (other: { forge: string; path: string }) => other.path.startsWith('shapes/')
 
-describe('MCP cross-team tools', () => {
-  test('package_usage lists teams, repositories and versions', async () => {
+describe('MCP catalog tools', () => {
+  test('package_usage lists repositories and versions', async () => {
     const result = await callTool(
       'package_usage',
       { package: 'widget-kit', ecosystem: 'npm' },
       asShapes,
     )
     expect(result.text).toContain(
-      '# widget-kit (npm): a direct dependency of 2 repositories of 2 teams, latest 3.0.0',
+      '# widget-kit (npm): a direct dependency of 2 repositories, latest 3.0.0',
     )
-    expect(result.text).toContain('## team colors\n- `work:colors/red` 3.0.0')
-    expect(result.text).toContain('## team shapes\n- `work:shapes/circle` 1.2.0 (2 majors behind)')
+    expect(result.text).toContain(
+      '- `work:colors/red` 3.0.0\n- `work:shapes/circle` 1.2.0 (2 majors behind)',
+    )
     const tool = await callTool('package_usage', { package: 'node' }, asShapes)
     expect(tool.text).not.toContain('Node.js')
     const go = await callTool('package_usage', { package: 'widget-kit', ecosystem: 'Go' }, asShapes)
@@ -305,7 +285,7 @@ describe('MCP cross-team tools', () => {
       },
     })
     const { text } = await callTool('package_usage', { package: 'widget-kit' }, asAdmin)
-    expect(text).toContain('# widget-kit (npm): a direct dependency of 2 repositories of 2 teams')
+    expect(text).toContain('# widget-kit (npm): a direct dependency of 2 repositories')
     expect(text).toContain(
       '## Exports used\n- **Widget** from `widget-kit` — 2 uses in 1 repos (jsx 2)',
     )
@@ -376,7 +356,7 @@ describe('MCP cross-team tools', () => {
     expect(unknown.text).toContain('No usage record of work:shapes/square')
   })
 
-  test('package_usage lists code imports without a resolved version once, apart from the teams', async () => {
+  test('package_usage lists code imports without a resolved version once, apart from the rest', async () => {
     await store.analyses.add({
       repo: { forge: 'work', path: 'shapes/square' },
       kind: 'usages',
@@ -410,18 +390,18 @@ describe('MCP cross-team tools', () => {
       },
     })
     const { text } = await callTool('package_usage', { package: 'widget-kit' }, asAdmin)
-    expect(text).toContain('# widget-kit (npm): a direct dependency of 2 repositories of 2 teams')
-    expect(text).not.toContain('## team shapes\n- `work:shapes/square`')
+    expect(text).toContain('# widget-kit (npm): a direct dependency of 2 repositories')
+    expect(text).not.toContain('- `work:shapes/square` 1.2.0')
     expect(text).toContain(
-      'Also imported, without a resolved registry version (an own workspace, a replaced module or no lockfile entry):\n- `work:shapes/square` (team shapes) — ^1.2.0, 3 uses in 2 files',
+      'Also imported, without a resolved registry version (an own workspace, a replaced module or no lockfile entry):\n- `work:shapes/square` — ^1.2.0, 3 uses in 2 files',
     )
     expect(text.match(/work:shapes\/square/g)).toHaveLength(1)
   })
 
   test('package_usage stays within the caller when the policy is off', async () => {
-    await crossTeam('off')
+    await catalogReach('off')
     const result = await callTool('package_usage', { package: 'widget-kit' }, asShapes)
-    expect(result.text).toContain('1 repository of 1 team')
+    expect(result.text).toContain('a direct dependency of 1 repository')
     expect(result.text).not.toContain('colors/red')
   })
 
@@ -430,12 +410,10 @@ describe('MCP cross-team tools', () => {
       storedStackTools(store.analyses, {
         canRead: shapesOnly,
         canDetail: shapesOnly,
-        teamsOf: (other) => repoTarget(config, other).teams,
       }),
     ).tools.find((tool) => tool.name === 'stack_usage')!
     const ctx = { dir: '.', signal: new AbortController().signal }
     const result = await usage.run({ tool: 'node', version: '18' }, ctx)
-    expect(result).toContain('## team shapes')
     expect(result).toContain('- `work:shapes/circle` 18 in `.nvmrc` (version-file), end of life')
     expect(result).not.toContain('colors/red')
     expect(await usage.run({ tool: 'deno' }, ctx)).toContain('Known tools: node')
@@ -448,12 +426,11 @@ describe('MCP cross-team tools', () => {
       storedStackTools(store.analyses, {
         canRead: () => true,
         canDetail: () => true,
-        teamsOf: (other) => repoTarget(config, other).teams,
       }),
     ).tools.find((tool) => tool.name === 'repo_stack')!
     const ctx = { dir: '.', signal: new AbortController().signal }
     const text = await repoStack.run({ repo: 'work:colors/red' }, ctx)
-    expect(text).toContain('# `work:colors/red` (team colors)')
+    expect(text).toContain('# `work:colors/red`')
     expect(text).toContain('- Node.js 26 (latest 26.1.0)')
     expect(text).toContain('- `.editorconfig`: matches')
     expect(text).toContain('- widget-kit 3.0.0 (npm)')
@@ -461,7 +438,6 @@ describe('MCP cross-team tools', () => {
       storedStackTools(store.analyses, {
         canRead: shapesOnly,
         canDetail: shapesOnly,
-        teamsOf: (other) => repoTarget(config, other).teams,
       }),
     ).tools.find((tool) => tool.name === 'repo_stack')!
     expect(hidden.run({ repo: 'work:colors/red' }, ctx)).rejects.toThrow('No stack record')
@@ -598,11 +574,7 @@ const agentBase = () => ({
   usages: createUsageIndex({ analyses: store.analyses }),
   store,
   config,
-  repo: repo('shapes/circle', ['shapes']),
-  targetOf: (other: { forge: string; path: string }) => ({
-    ...other,
-    teams: [other.path.split('/')[0] ?? ''],
-  }),
+  repo: repo('shapes/circle'),
   now: () => new Date(at),
 })
 
@@ -610,36 +582,22 @@ describe('internal agents', () => {
   const base = agentBase
   const colors = { forge: 'work', path: 'colors/red' }
 
-  test('reach every team under the policy, only their own team when it is off', () => {
+  test('reach every repository under the policy, only their own when it is off', () => {
     const open = agentCatalogContext({ ...base(), policy: 'metadata' })
     expect(open.canRead(colors)).toBe(true)
     expect(open.canReadSnippets?.(colors)).toBe(false)
     const closed = agentCatalogContext({ ...base(), policy: 'off' })
     expect(closed.canRead(colors)).toBe(false)
-    expect(closed.canRead({ forge: 'work', path: 'shapes/square' })).toBe(true)
-  })
-
-  test('owners name a repository by its owner teams', () => {
-    const titles: Record<string, string> = { shapes: 'Shapes', round: 'Round' }
-    const context = agentCatalogContext({
-      ...base(),
-      policy: 'metadata',
-      targetOf: (other) => ({
-        ...other,
-        teams: other.path === 'shapes/circle' ? ['shapes', 'round'] : ['colors'],
-      }),
-      teamLabel: (key) => titles[key] ?? key,
-    })
-    expect(context.ownerOf?.({ forge: 'work', path: 'shapes/circle' })).toEqual(['Shapes', 'Round'])
-    expect(context.ownerOf?.(colors)).toEqual(['colors'])
+    expect(closed.canRead({ forge: 'work', path: 'shapes/square' })).toBe(false)
+    expect(closed.canRead({ forge: 'work', path: 'shapes/circle' })).toBe(true)
   })
 
   test('chat follows the asker: their reach under the policy', () => {
-    const asker = principal([{ scope: { teams: ['shapes'] }, actions: ['ai:read'] }])
+    const asker = principal([{ scope: { repos: ['work:shapes/*'] }, actions: ['ai:read'] }])
     const chat = agentCatalogContext({ ...base(), policy: 'snippets', requester: asker })
     expect(chat.canRead(colors)).toBe(false)
     expect(chat.canRead({ forge: 'work', path: 'shapes/circle' })).toBe(false)
-    const reader = principal([{ scope: { teams: ['shapes'] }, actions: ['repos:read'] }])
+    const reader = principal([{ scope: { repos: ['work:shapes/*'] }, actions: ['repos:read'] }])
     expect(
       agentCatalogContext({ ...base(), policy: 'snippets', requester: reader }).canRead(colors),
     ).toBe(true)

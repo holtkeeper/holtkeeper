@@ -52,19 +52,19 @@ const forge: ConventionsForge = {
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => forge as never } },
-  teams: {
-    web: { owns: ['work:acme/web-*'] },
-    pay: { owns: ['work:acme/pay-*'] },
-  },
+  fleet: { work: { include: ['acme/web-*', 'acme/pay-*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['settings:read', 'settings:write'] }],
     web: [
-      { scope: { teams: ['web'] }, actions: ['settings:read', 'settings:write', 'analyses:read'] },
+      {
+        scope: { repos: ['work:acme/web-*'] },
+        actions: ['settings:read', 'settings:write', 'analyses:read'],
+      },
     ],
-    pay: [{ scope: { teams: ['pay'] }, actions: ['analyses:read'] }],
+    pay: [{ scope: { repos: ['work:acme/pay-*'] }, actions: ['analyses:read'] }],
   },
 })
 const as = (role: string) => ({ 'x-forwarded-user': role, 'x-forwarded-groups': role })
@@ -94,7 +94,7 @@ const allowlist = (expires: string | undefined, reason = 'Not reachable from wid
   { id: 'GHSA-1', reason, ...(expires && { expires }) },
 ]
 
-const put = (value: unknown, scope: object = { teams: ['web'] }) =>
+const put = (value: unknown, scope: object = { repos: ['work:acme/web-*'] }) =>
   send('PUT', '/api/settings', { key: 'audit.allowlist', scope, value }, 'admin')
 
 const renew = (body: object) =>
@@ -125,8 +125,8 @@ beforeEach(() => {
 
 describe('POST /api/settings/draft', () => {
   test('saves several keys at once and writes one audit event', async () => {
-    await entry('fix-web', 'widgets.enabled', { teams: ['web'] }, false)
-    await entry('upgrade-web', 'widgets.level', { teams: ['web'] }, 'minor')
+    await entry('fix-web', 'widgets.enabled', { repos: ['work:acme/web-*'] }, false)
+    await entry('upgrade-web', 'widgets.level', { repos: ['work:acme/web-*'] }, 'minor')
     const response = await send(
       'POST',
       '/api/settings/draft',
@@ -136,13 +136,13 @@ describe('POST /api/settings/draft', () => {
             op: 'put',
             id: 'fix-web',
             key: 'widgets.enabled',
-            scope: { teams: ['web'] },
+            scope: { repos: ['work:acme/web-*'] },
             value: true,
           },
           {
             op: 'put',
             key: 'audit.allowlistPolicy',
-            scope: { teams: ['web'] },
+            scope: { repos: ['work:acme/web-*'] },
             value: { maxDays: 90, requireReason: true },
           },
           { op: 'remove', id: 'upgrade-web' },
@@ -174,7 +174,7 @@ describe('POST /api/settings/draft', () => {
       before: false,
       after: true,
     })
-    const [change] = summarizeChanges([event as AuditEvent], () => [])
+    const [change] = summarizeChanges([event as AuditEvent])
     expect(change).toMatchObject({
       kind: 'settings',
       text: 'Saved 3 setting changes at once',
@@ -183,13 +183,13 @@ describe('POST /api/settings/draft', () => {
   })
 
   test('stores nothing when one change is refused', async () => {
-    await entry('fix-pay', 'widgets.enabled', { teams: ['pay'] }, false)
+    await entry('fix-pay', 'widgets.enabled', { repos: ['work:acme/pay-*'] }, false)
     const refused = await send(
       'POST',
       '/api/settings/draft',
       {
         changes: [
-          { op: 'put', key: 'widgets.enabled', scope: { teams: ['web'] }, value: true },
+          { op: 'put', key: 'widgets.enabled', scope: { repos: ['work:acme/web-*'] }, value: true },
           { op: 'remove', id: 'fix-pay' },
         ],
       },
@@ -201,8 +201,8 @@ describe('POST /api/settings/draft', () => {
       '/api/settings/draft',
       {
         changes: [
-          { op: 'put', key: 'widgets.enabled', scope: { teams: ['web'] }, value: true },
-          { op: 'put', key: 'widgets.level', scope: { teams: ['web'] }, value: 'huge' },
+          { op: 'put', key: 'widgets.enabled', scope: { repos: ['work:acme/web-*'] }, value: true },
+          { op: 'put', key: 'widgets.level', scope: { repos: ['work:acme/web-*'] }, value: 'huge' },
         ],
       },
       'web',
@@ -215,7 +215,7 @@ describe('POST /api/settings/draft', () => {
   })
 
   test('refuses changing one entry twice and unknown keys', async () => {
-    await entry('fix-web', 'widgets.enabled', { teams: ['web'] }, false)
+    await entry('fix-web', 'widgets.enabled', { repos: ['work:acme/web-*'] }, false)
     const twice = await send(
       'POST',
       '/api/settings/draft',
@@ -225,7 +225,7 @@ describe('POST /api/settings/draft', () => {
             op: 'put',
             id: 'fix-web',
             key: 'widgets.enabled',
-            scope: { teams: ['web'] },
+            scope: { repos: ['work:acme/web-*'] },
             value: true,
           },
           { op: 'remove', id: 'fix-web' },
@@ -249,7 +249,7 @@ describe('allowlist rules', () => {
     await entry(
       'policy-web',
       'audit.allowlistPolicy',
-      { teams: ['web'] },
+      { repos: ['work:acme/web-*'] },
       {
         maxDays: 30,
         requireReason: true,
@@ -264,18 +264,18 @@ describe('allowlist rules', () => {
     expect((await put(allowlist(undefined))).status).toBe(400)
     expect((await put(allowlist('2026-12-01', '   '))).status).toBe(400)
     expect((await put(allowlist('2026-12-01'))).status).toBe(200)
-    expect((await put(allowlist(undefined), { teams: ['pay'] })).status).toBe(200)
+    expect((await put(allowlist(undefined), { repos: ['work:acme/pay-*'] })).status).toBe(200)
   })
 
   test('entries already stored pass unchanged; a draft checks against its own policy', async () => {
-    await entry('a-web', 'audit.allowlist', { teams: ['web'] }, allowlist('2027-06-01'))
+    await entry('a-web', 'audit.allowlist', { repos: ['work:acme/web-*'] }, allowlist('2027-06-01'))
     const keep = await send(
       'PUT',
       '/api/settings',
       {
         id: 'a-web',
         key: 'audit.allowlist',
-        scope: { teams: ['web'] },
+        scope: { repos: ['work:acme/web-*'] },
         value: [
           ...allowlist('2027-06-01'),
           { id: 'GHSA-2', reason: 'Dev only.', expires: '2026-11-20' },
@@ -294,13 +294,13 @@ describe('allowlist rules', () => {
             op: 'put',
             id: 'policy-web',
             key: 'audit.allowlistPolicy',
-            scope: { teams: ['web'] },
+            scope: { repos: ['work:acme/web-*'] },
             value: { maxDays: 365, requireReason: true },
           },
           {
             op: 'put',
             key: 'audit.allowlist',
-            scope: { teams: ['web'] },
+            scope: { repos: ['work:acme/web-*'] },
             value: [{ id: 'GHSA-3', reason: 'Fixed upstream soon.', expires: '2027-03-01' }],
           },
         ],
@@ -318,7 +318,7 @@ describe('allowlist rules', () => {
       '/api/settings',
       {
         key: 'audit.allowlistPolicy',
-        scope: { teams: ['web'] },
+        scope: { repos: ['work:acme/web-*'] },
         value: { requireReason: false },
       },
       'web',
@@ -327,7 +327,11 @@ describe('allowlist rules', () => {
     const late = await send(
       'PUT',
       '/api/settings',
-      { key: 'audit.allowlist', scope: { teams: ['web'] }, value: allowlist('2027-02-10') },
+      {
+        key: 'audit.allowlist',
+        scope: { repos: ['work:acme/web-*'] },
+        value: allowlist('2027-02-10'),
+      },
       'web',
     )
     expect(late.status).toBe(400)
@@ -339,13 +343,13 @@ describe('allowlist rules', () => {
           {
             op: 'put',
             key: 'audit.allowlistPolicy',
-            scope: { teams: ['web'] },
+            scope: { repos: ['work:acme/web-*'] },
             value: { maxDays: 365, requireReason: false },
           },
           {
             op: 'put',
             key: 'audit.allowlist',
-            scope: { teams: ['web'] },
+            scope: { repos: ['work:acme/web-*'] },
             value: allowlist('2027-02-10'),
           },
         ],
@@ -356,7 +360,7 @@ describe('allowlist rules', () => {
   })
 
   test('renew keeps to maxDays and may replace the reason', async () => {
-    await entry('a-web', 'audit.allowlist', { teams: ['web'] }, allowlist('2026-11-20'))
+    await entry('a-web', 'audit.allowlist', { repos: ['work:acme/web-*'] }, allowlist('2026-11-20'))
     const late = await renew({ expires: '2027-02-01' })
     expect(late.status).toBe(400)
     expect(await late.text()).toContain('at most 30 days')

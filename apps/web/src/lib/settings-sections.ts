@@ -27,8 +27,8 @@ export const settingsSections: Readonly<
   people: {
     label: 'People & access',
     description:
-      "Who can sign in, what each person may do, and what other teams' repositories people and agents read",
-    keys: ['access.crossTeam', 'repo.freeze'],
+      'Who can sign in, what each person may do, and what people and agents read past their grants',
+    keys: ['access.catalogReach', 'repo.freeze'],
   },
   ai: {
     label: 'AI',

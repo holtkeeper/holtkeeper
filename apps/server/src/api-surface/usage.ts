@@ -127,7 +127,7 @@ export interface McpCall extends McpCallView {
 }
 
 /** An `McpPersonUsage` before the server adds what it knows about the person. */
-export type McpPersonCalls = Omit<McpPersonUsage, 'teams' | 'activeTokens'>
+export type McpPersonCalls = Omit<McpPersonUsage, 'activeTokens'>
 
 /** `McpUsageOverview` with people as `McpPersonCalls`. */
 type McpCallsOverview = Omit<McpUsageOverview, 'people' | 'me'> & {

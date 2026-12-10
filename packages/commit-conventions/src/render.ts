@@ -10,7 +10,7 @@ import type {
 } from './types.ts'
 
 const sourceLabels: Record<RuleSource, string> = {
-  setting: 'team setting',
+  setting: 'Holtkeeper setting',
   'push-rules': 'push rule, enforced by the forge',
   commitlint: 'commitlint',
   history: 'history',
@@ -123,7 +123,7 @@ function section(title: string, template: string | undefined, lines: string[], e
   ]
 }
 
-/** Markdown for agents: templates, rules with their sources, examples and team notes. */
+/** Markdown for agents: templates, rules with their sources, examples and notes. */
 export function renderCommitConventions(conventions: CommitConventions): string {
   const { commit, branch } = conventions
   const body = [
@@ -157,7 +157,7 @@ export function renderProblems(
   return results
     .map(({ what, problems, unchecked }) =>
       unchecked
-        ? `${what}: not checked. No rule is known for this repository (no team setting, push rule, commitlint config or clear history); follow its team rules from repo_rules and the examples of its recent history.`
+        ? `${what}: not checked. No rule is known for this repository (no Holtkeeper setting, push rule, commitlint config or clear history); follow its repository rules from repo_rules and the examples of its recent history.`
         : problems.length
           ? [
               `${what}: ${problems.some((p) => p.severity === 'error') ? 'breaks rules' : 'unusual for this repository'}`,

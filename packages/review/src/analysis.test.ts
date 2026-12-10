@@ -178,7 +178,7 @@ describe('review analyzer', () => {
     const analyzer = createReviewAnalyzer({
       guideFor: async (target, request) => {
         asked.push({ target, request })
-        return { text: '# Repository rules\n\nTeam rule.', sources: [] }
+        return { text: '# Repository rules\n\nFolder rule.', sources: [] }
       },
     })
     const { agent, tasks } = fakeAgent({
@@ -195,7 +195,7 @@ describe('review analyzer', () => {
     })
     expect(result.ref).toBe('!7')
     expect(result.data.verdict).toBe('looks-good')
-    expect(tasks[0]?.context).toContain('Team rule.')
+    expect(tasks[0]?.context).toContain('Folder rule.')
     expect(asked).toEqual([
       {
         target: repo,
@@ -294,7 +294,7 @@ describe('review analyzer', () => {
     const analyzer = createReviewAnalyzer({
       guideFor: async () => ({
         text: 'Prices are integer cents.',
-        sources: ['All repositories', 'Team web'],
+        sources: ['All repositories', 'acme/web/**'],
       }),
     })
     const result = await analyzer.run({
@@ -306,7 +306,7 @@ describe('review analyzer', () => {
     })
     expect(tasks.at(-1)?.context).toBe('Prices are integer cents.')
     expect(result.data.summary).toBe('Replies in 1 thread: 1 answered.')
-    expect(result.data.ruleSources).toEqual(['All repositories', 'Team web'])
+    expect(result.data.ruleSources).toEqual(['All repositories', 'acme/web/**'])
     expect(result.data.usage?.model).toBe('fake-main')
     expect(result.data.durationMs).toBeGreaterThanOrEqual(0)
   })

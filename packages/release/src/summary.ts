@@ -120,7 +120,7 @@ export async function writeAnnouncementNotes(
       dir: scratch,
       system: [
         'You announce new versions to the developers who depend on them: what changed, what breaks and how to migrate.',
-        'Follow the team rules in the context for audience and style; they win over these defaults.',
+        'Follow the repository rules in the context for audience and style; they win over these defaults.',
         `Write the prose in ${language}. Keep code, identifiers, package names, file paths and established technical terms in English.`,
         'Keep every item to one sentence, no commit hashes. Base everything on the changes given: a breaking change comes from a breaking commit or an apiBreaking entry (removed exports, members removed from a declaration).',
       ].join('\n'),

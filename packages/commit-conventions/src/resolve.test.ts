@@ -120,7 +120,7 @@ describe('commitConventions', () => {
     const text = renderCommitConventions(conventions)
     expect(text).toContain('# Commit conventions of gitlab:g/app')
     expect(text).toContain('Template: `<type>(<scope>): [<TICKET>] <subject>`')
-    expect(text).toContain('- Title at most 60 characters _(team setting)_')
+    expect(text).toContain('- Title at most 60 characters _(Holtkeeper setting)_')
     expect(text).toContain(
       '- The whole message must match `^(feat|fix|chore|refactor|docs)` _(push rule, enforced by the forge)_',
     )

@@ -1,13 +1,13 @@
 ---
 title: Roles and permissions
-description: Team membership and grants pair actions with a scope; four role presets cover most people, and nobody can hand out more than they hold.
+description: Grants pair actions with a scope; four role presets cover most people, and nobody can hand out more than they hold.
 sidebar:
   order: 5
 ---
 
 import { Screen, Tag, Facts, Sheet } from '@ui'
 
-Whoever signs in, and however they sign in, ends up with a set of **grants**. A grant is a list of actions on a scope: _read and run analyses on team `widgets`_, _change settings on `acme/round/**`_, or _everything on every repository_. Some grants come from the person's own access, the rest from the teams they belong to. Every request is checked against them, in the panel, over MCP and in chat, so a person or an agent sees exactly the repositories their grants cover and nothing else. Lists never show what you cannot read, and a page you may not open names the permission you are missing.
+Whoever signs in, and however they sign in, ends up with a set of **grants**. A grant is a list of actions on a scope: _read and run analyses on `work:acme/round/web`_, _change settings on `acme/round/**`_, or _everything on every repository_. Most come from the person's GitLab roles. Every request is checked against them, in the panel, over MCP and in chat, so a person or an agent sees exactly the repositories their grants cover and nothing else. Lists never show what you cannot read, and a page you may not open names the permission you are missing.
 
 ## Actions
 
@@ -26,18 +26,7 @@ Whoever signs in, and however they sign in, ends up with a set of **grants**. A 
 
 `*` allows every action. The full list with what each screen needs is in [Permissions](/reference/permissions/).
 
-Some objects belong to the whole instance rather than to repositories: forges, Automation, Settings › System. They need the action on a grant over **everything**, so a maintainer of `widgets` edits the settings of the team's repositories but not the forges, and cannot change which repositories the team owns.
-
-## Team membership
-
-Being in a team gives access to its repositories with no grant to hand out:
-
-| Role in the team | On the repositories the team owns                                                                                                                  |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Maintainer       | Everything (`*`), and may edit the team's title and members.                                                                                       |
-| Member           | Read repositories, analyses, audits, releases and settings; run analyzers, audits and releases; read and write knowledge; see AI spend and people. |
-
-Both read the repositories the team **consumes**: the repository, its analyses, releases and knowledge. Membership applies at the next request after a team changes. A team's **Owns**, **Exclude** and **Consumes** patterns decide what its members reach, so only someone with `settings:write` over everything changes them. See [Teams](/guide/repos/teams/).
+Some objects belong to the whole instance rather than to repositories: forges, Automation, Settings › System. They need the action on a grant over **everything**, so someone who manages `acme/round/web` edits that repository's settings but not the forges.
 
 ## Roles
 
@@ -54,7 +43,7 @@ The manage role is `developer` unless the server config says otherwise. Holtkeep
 | ----------- | ------------------------------------------------------------------------ |
 | Super admin | GitLab usernames in the server config. Everything, and they make admins. |
 | Admin       | Promoted by a super admin. Everything on every repository.               |
-| Member      | Everyone else; access from GitLab roles and team membership.             |
+| Member      | Everyone else; access from GitLab roles.                                 |
 | Agent       | Accounts without GitLab for AI agents, with the Viewer or Admin preset.  |
 
 <Screen title="Settings › People & access › Mira K.">
@@ -64,7 +53,6 @@ The manage role is `developer` unless the server config says otherwise. Holtkeep
       items={[
         ['GitLab', '@mira.k'],
         ['Repositories', '3 manage · 11 read'],
-        ['Teams', 'Widgets, Platform'],
         ['Last seen', '12 minutes ago'],
       ]}
     />
@@ -73,13 +61,13 @@ The manage role is `developer` unless the server config says otherwise. Holtkeep
 
 Nobody changes their own role. Disabling a person or changing an admin takes effect on their next request.
 
-## Home teams are not permissions
+## The activity filter is not a permission
 
-Your **home teams** (Account › My teams) only decide what the **My teams** switch shows on list pages. They start as the teams you are a member of, and you can change them freely; they never widen or narrow access. Membership on Repos › Teams is what gives access.
+**My activity** on list pages only narrows what you already see to the repositories you worked in recently. It never widens or narrows access.
 
-## Other teams' catalog
+## Catalog reach
 
-**Reach** is one instance-wide level that decides how much of other teams' low-sensitivity catalog everyone reads: package inventories, public APIs, stack and usage counts. Off keeps people to their own teams; the middle level opens the catalog without code; the default also opens usage snippets. It never covers findings, audits, runs, releases or review output.
+**Reach** is one instance-wide level that decides how much of the low-sensitivity catalog of repositories past their own grants everyone reads: package inventories, public APIs, stack and usage counts. Off keeps people to the repositories they may read; the middle level opens the catalog without code; the default also opens usage snippets. It never covers findings, audits, runs, releases or review output.
 
 ## How people sign in
 

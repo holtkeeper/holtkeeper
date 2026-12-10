@@ -49,7 +49,7 @@ import { type KvStore, canonicalJson } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { aiLanguageOf } from './ai-language.ts'
-import { type ServerDeps, repoTarget } from './context.ts'
+import { type ServerDeps } from './context.ts'
 import { issueTrackerFor } from './issues.ts'
 import { knownRepos } from './new-repos.ts'
 import {
@@ -370,21 +370,13 @@ function createReleaseService(deps: ServerDeps) {
   const entriesOf = (settingKey: string) => store.settings.list(settingKey)
 
   const settingsOf = async (repo: RepoRef): Promise<ReleaseSettings> => {
-    const entry = resolveSetting(
-      await entriesOf(releaseSettingsKey),
-      releaseSettingsKey,
-      repoTarget(config, repo),
-    )
+    const entry = resolveSetting(await entriesOf(releaseSettingsKey), releaseSettingsKey, repo)
     return releaseSettings(entry?.value)
   }
 
-  /** Whether a setting names the repository or one of its owner teams, not only everything. */
+  /** Whether a setting names the repository, not only everything. */
   const configuredFor = async (repo: RepoRef) => {
-    const entry = resolveSetting(
-      await entriesOf(releaseSettingsKey),
-      releaseSettingsKey,
-      repoTarget(config, repo),
-    )
+    const entry = resolveSetting(await entriesOf(releaseSettingsKey), releaseSettingsKey, repo)
     return entry !== undefined && entry.scope.all !== true
   }
 
@@ -552,7 +544,7 @@ function createReleaseService(deps: ServerDeps) {
   /** One card per readable repository with releases on. */
   const overview = async (
     principal: Principal,
-    filter: { team?: string; refresh?: boolean },
+    filter: { repos?: ReadonlySet<string>; refresh?: boolean },
   ): Promise<ReleaseOverview> => {
     let index = readStored(boardIndexSchema, await kv.get(BOARD_INDEX))
     if (!index) {
@@ -568,7 +560,7 @@ function createReleaseService(deps: ServerDeps) {
       if ((await kv.get(BOARD_REFRESHING)) === undefined) refreshBoardLater()
     }
     const repos = index.repos.filter(
-      (repo) => !filter.team || repoTarget(config, repo).teams.includes(filter.team),
+      (repo) => !filter.repos || filter.repos.has(`${repo.forge}:${repo.path}`),
     )
     const cards = (await cardsOf(repos, principal)).toSorted((a, b) =>
       repoKeyOf(a.repo).localeCompare(repoKeyOf(b.repo)),
@@ -586,18 +578,14 @@ function createReleaseService(deps: ServerDeps) {
    */
   const cardsOf = async (repos: readonly RepoRef[], principal?: Principal) => {
     const readable = repos.filter(
-      (repo) =>
-        !principal ||
-        can(principal, 'releases:read', { kind: 'repo', repo: repoTarget(config, repo) }),
+      (repo) => !principal || can(principal, 'releases:read', { kind: 'repo', repo: repo }),
     )
     const entries = await entriesOf(releaseSettingsKey)
     const cards = await Promise.all(
       readable.map(async (repo) => {
         const stored = await storedRow(repo)
         if (!stored) return undefined
-        const settings = releaseSettings(
-          resolveSetting(entries, releaseSettingsKey, repoTarget(config, repo))?.value,
-        )
+        const settings = releaseSettings(resolveSetting(entries, releaseSettingsKey, repo)?.value)
         if (staleFor(stored, settings)) refreshSoon(repo)
         return stored.row
       }),
@@ -997,7 +985,7 @@ function createReleaseService(deps: ServerDeps) {
     repo: RepoRef,
     range: { from?: string; to?: string } = {},
   ): Promise<ReleaseCompareView> => {
-    const runs = can(principal, 'releases:run', { kind: 'repo', repo: repoTarget(config, repo) })
+    const runs = can(principal, 'releases:run', { kind: 'repo', repo: repo })
     const [found, agent] = await Promise.all([
       changesWithDependencies(repo, range),
       runs ? agentOf(repo) : undefined,
@@ -1312,7 +1300,7 @@ function createReleaseService(deps: ServerDeps) {
       can: {
         configure: can(principal, 'settings:write', {
           kind: 'repo',
-          repo: repoTarget(config, repo),
+          repo: repo,
         }),
       },
       ...(Object.keys(issues).length > 0 ? { issues } : {}),
@@ -1321,7 +1309,7 @@ function createReleaseService(deps: ServerDeps) {
 
   /**
    * The flow suggested for a repository from what it already does, read from the forge on each
-   * call, and whether a setting already names the repository or one of its owner teams.
+   * call, and whether a setting already names the repository.
    */
   const detect = async (repo: RepoRef): Promise<ReleaseDetectView> => {
     const [detection, configured] = await Promise.all([

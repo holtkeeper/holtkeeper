@@ -13,7 +13,7 @@ import {
   repoSplat,
   splitRepoPath,
 } from '../../lib/repo.ts'
-import { Dot, EmptyState, TeamName, notify, Page, SegmentedTabs, Tag } from '../../ui/index.ts'
+import { Dot, EmptyState, notify, Page, SegmentedTabs } from '../../ui/index.ts'
 import { useRunJob } from '../jobs/RunJobDialog.tsx'
 import { RepoActivityTab } from '../repo/tabs/RepoActivityTab.tsx'
 import { RepoKnowledgeTab } from '../repo/tabs/RepoKnowledgeTab.tsx'
@@ -49,12 +49,10 @@ function UpdatesTag({ repo }: { repo: RepoRef }) {
 
 function Heading({
   repo,
-  teams,
   defaultBranch,
   writable,
 }: {
   repo: RepoRef
-  teams: readonly string[]
   defaultBranch: string | undefined
   writable: boolean
 }) {
@@ -75,39 +73,13 @@ function Heading({
               <span className="mono text-muted">{defaultBranch}</span>
             </>
           ) : null}
-          {teams.length ? (
-            <>
-              <span className="text-dim">·</span>
-              <span className="text-muted">{teams.length === 1 ? 'Team' : 'Teams'}</span>
-              {teams.map((team) => (
-                <Link
-                  key={team}
-                  to="/repos/teams/$teamId"
-                  params={{ teamId: team }}
-                  className="no-underline"
-                >
-                  <Tag>
-                    <TeamName team={team} />
-                  </Tag>
-                </Link>
-              ))}
-            </>
-          ) : null}
         </span>
       </span>
     </span>
   )
 }
 
-function Hub({
-  repo,
-  teams,
-  search,
-}: {
-  repo: RepoRef
-  teams: readonly string[]
-  search: RepoHubSearch
-}) {
+function Hub({ repo, search }: { repo: RepoRef; search: RepoHubSearch }) {
   const { can } = useSession()
   const navigate = useNavigate({ from: '/repos/$' })
   const run = useRunJob({ repo })
@@ -118,7 +90,6 @@ function Hub({
   const tab = pickTab(tabs, search.tab)
   const go = (next: RepoHubTab, section?: string) =>
     void navigate({ search: hubSearch(next, section), replace: true })
-  const known = teams.length ? teams : (overview?.data?.teams ?? [])
 
   return (
     <Page
@@ -133,7 +104,6 @@ function Hub({
       title={
         <Heading
           repo={repo}
-          teams={known}
           defaultBranch={overview?.data?.defaultBranch}
           writable={can('settings:write')}
         />
@@ -198,7 +168,7 @@ function Hub({
 }
 
 /**
- * The repository hub: header with avatar, path, forge, default branch, owner teams and the Updates tag,
+ * The repository hub: header with avatar, path, forge, default branch and the Updates tag,
  * the health strip, then the tabs Overview, Supply chain, Quality, Releases, Activity, Knowledge and
  * Settings as the `tab`, `section`, `file` and `ref` search parameters choose. The overview behind
  * the strip and the first three tabs is read only with `analyses:read`.
@@ -218,10 +188,5 @@ export function RepoPage() {
 
   const summary = repos.data?.repos.find((r) => repoKey(r.repo) === repoKey(repo))
   if (repos.isSuccess && !summary) return <RepoNotFound repo={repoKey(repo)} />
-  const props = {
-    repo,
-    teams: summary?.teams ?? [],
-    search,
-  }
-  return <Hub key={repoKey(repo)} {...props} />
+  return <Hub key={repoKey(repo)} repo={repo} search={search} />
 }

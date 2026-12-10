@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { List } from 'lucide-react'
 import { useState } from 'react'
 
-import { useJob, useJobTargets, useJobWhy } from '../../api/queries.ts'
+import { useJob, useJobWhy } from '../../api/queries.ts'
 import {
   ALL_LANE,
   type AutomationNode,
@@ -17,7 +17,6 @@ import {
 } from '../../lib/automation-flow.ts'
 import { type AutomationSearch, isProblem } from '../../lib/automation.ts'
 import { shortId } from '../../lib/format.ts'
-import { repoKey } from '../../lib/repo.ts'
 import {
   Button,
   FilterButton,
@@ -82,8 +81,7 @@ function WhyNotice({
 }
 
 /**
- * Ops › Automation as a map: one canvas of a team's events → rules → actions merged with the rules
- * that cover every repository, filtered by kind, AI and text. Rules carry their kind or a status
+ * Ops › Automation as a map: one canvas of events → rules → actions for every repository, filtered by kind, AI and text. Rules carry their kind or a status
  * badge (a failing schedule, stale freshness); clicking one opens its form in the drawer, a
  * schedule also its health and activity. `?job=` highlights the path that queued that job.
  */
@@ -103,15 +101,9 @@ export function AutomationMap({
   const [query, setQuery] = useState('')
   const [drawerTab, setDrawerTab] = useState<{ id?: string; tab: DrawerTab }>({ tab: 'rule' })
   const job = useJob(search.job)
-  const targets = useJobTargets()
 
-  const jobTeams = job.data
-    ? job.data.group !== undefined
-      ? [job.data.group]
-      : (targets.data?.targets.find((t) => t.repo === repoKey(job.data.repo))?.teams ?? [])
-    : []
   const jobLane = job.data
-    ? jobLanes(jobTeams)
+    ? jobLanes()
         .toReversed()
         .find((id) => {
           const lane = mergedLane(model.lanes, id)
@@ -134,7 +126,7 @@ export function AutomationMap({
   const counts = laneRuleCounts(model.lanes)
 
   const schedules = scheduleRows(model)
-  const stale = staleCount([{ id: laneId }], model.freshness)
+  const stale = staleCount(model.freshness)
   const badgeOf = (ref: RuleRef): RuleBadge | undefined => {
     if (ref.type === 'schedule') {
       const health = schedules.find((row) => row.id === ref.id)?.health
@@ -210,12 +202,7 @@ export function AutomationMap({
         ) : shown === 'activity' && target ? (
           <TargetActivity type={target.type} id={target.id} />
         ) : (
-          <RuleEditor
-            rule={ref}
-            model={model}
-            team={merged.team}
-            onDone={() => setSearch({ rule: undefined })}
-          />
+          <RuleEditor rule={ref} model={model} onDone={() => setSearch({ rule: undefined })} />
         ),
     }
   }
@@ -232,7 +219,7 @@ export function AutomationMap({
       filters={
         <>
           <SegmentedTabs
-            aria-label="Team lane"
+            aria-label="Lane"
             items={model.lanes.map((item) => ({
               id: item.id,
               label: (

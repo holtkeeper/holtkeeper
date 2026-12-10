@@ -147,12 +147,12 @@ function useSectionMeta(): Partial<Record<SettingsSectionId, ReactNode>> {
 
 /** The Settings sub-navigation: the sections the viewer may open and a search over every setting. */
 function SettingsSubNav({ selected }: { selected: SettingsSectionId }) {
-  const { principal, crossTeam, can } = useSession()
+  const { principal, catalogReach, can } = useSession()
   const [query, setQuery] = useState('')
   const settings = useSettings(can('settings:read'))
   const me = useMe()
   const meta = useSectionMeta()
-  const items = visibleNav(principal, crossTeam).flatMap((item): SubNavItem[] => {
+  const items = visibleNav(principal, catalogReach).flatMap((item): SubNavItem[] => {
     if (!item.section) return []
     const extra = meta[item.section]
     return [

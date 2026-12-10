@@ -109,7 +109,9 @@ function renderReleaseRules(repo: string, settings: ReleaseSettings, rules: stri
   ]
   return [
     lines.join('\n'),
-    rules ? `## Team rules for release notes\n\n${rules}` : 'No team rules for release notes yet.',
+    rules
+      ? `## Repository rules for release notes\n\n${rules}`
+      : 'No repository rules for release notes yet.',
   ].join('\n\n')
 }
 
@@ -227,21 +229,21 @@ export type ReleaseRulesAccess = Pick<ReleaseToolsAccess, 'repoOf' | 'settings' 
 
 /**
  * How a repository the caller may read releases, from its release settings and the rules it
- * resolves for release notes, as Markdown. With `teamRules: false` the rules are left out and the
+ * resolves for release notes, as Markdown. With `repoRules: false` the rules are left out and the
  * answer says where to read them (a caller that lists them already). Throws a `ToolError` for a
  * repository they may not read.
  */
 export async function releaseRules(
   access: ReleaseRulesAccess,
   repo: string,
-  options: { teamRules?: boolean } = {},
+  options: { repoRules?: boolean } = {},
 ): Promise<string> {
   const target = access.repoOf(repo)
   if (!target) throw noRepo(repo)
-  if (options.teamRules === false)
+  if (options.repoRules === false)
     return renderReleaseRules(repo, await access.settings(target), '').replace(
-      'No team rules for release notes yet.',
-      "Team rules for release notes: repo_rules with `agent: 'release'`.",
+      'No repository rules for release notes yet.',
+      "Repository rules for release notes: repo_rules with `agent: 'release'`.",
     )
   const [settings, rules] = await Promise.all([access.settings(target), access.rules(target)])
   return renderReleaseRules(repo, settings, rules)
@@ -252,7 +254,7 @@ function releaseRulesTool(access: ReleaseRulesAccess): RegistryTool {
   return defineTool({
     name: 'release_rules',
     description:
-      "How a repository releases, in plain language: branches, merge request or trunk flow, tag format and version scheme, how the bump is derived from commit conventions, environments in order, and the team's rules for release notes.",
+      "How a repository releases, in plain language: branches, merge request or trunk flow, tag format and version scheme, how the bump is derived from commit conventions, environments in order, and the repository's rules for release notes.",
     input: z.object({ repo: repoArg }),
     run: ({ repo }) => releaseRules(access, repo),
     subject: ({ repo }) => repo,

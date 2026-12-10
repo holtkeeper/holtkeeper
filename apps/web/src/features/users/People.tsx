@@ -14,7 +14,6 @@ import {
   defaultPeopleFilter,
   lastSeenLabel,
   matchesPeople,
-  teamOptions,
   userStatusLabels,
   userStatusOf,
   userStatusTone,
@@ -184,7 +183,7 @@ export function People() {
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3.5 py-2.5">
         <SearchInput
           aria-label="Search people"
-          placeholder="Name, email, GitLab username or team"
+          placeholder="Name, email or GitLab username"
           value={filter.query}
           onChange={(query) => patch({ query })}
           className="w-64 max-w-full"
@@ -199,13 +198,6 @@ export function People() {
               roles: roleFilter.filter((o) => roles.includes(o.id)).map((o): UserRole => o.id),
             })
           }
-        />
-        <FilterButton
-          label="Team"
-          all="All"
-          options={teamOptions(list).map((team) => ({ id: team, label: team }))}
-          value={filter.teams}
-          onChange={(teams) => patch({ teams })}
         />
         <FilterButton
           label="Status"
@@ -239,7 +231,6 @@ export function People() {
               <Th>Person</Th>
               <Th>Role</Th>
               <Th>Repositories</Th>
-              <Th>Teams</Th>
               <Th>Last seen</Th>
               <Th>Status</Th>
             </tr>
@@ -272,7 +263,6 @@ export function People() {
                     <Tag tone={userRoleTone[user.role]}>{userRoleLabels[user.role]}</Tag>
                   </Td>
                   <Td className="whitespace-nowrap text-muted">{accessLabel(user)}</Td>
-                  <Td className="text-muted">{(user.teams ?? []).join(', ') || '—'}</Td>
                   <Td className="whitespace-nowrap text-muted">{lastSeenLabel(user, now)}</Td>
                   <Td className="whitespace-nowrap">
                     <Tag tone={userStatusTone[status]} dot>

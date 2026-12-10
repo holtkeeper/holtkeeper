@@ -49,10 +49,7 @@ const analyzers: JobAnalyzerInfo[] = [
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fakeForge } },
-  teams: {
-    games: { owns: ['work:games/a'] },
-    tools: { owns: ['work:tools/b'] },
-  },
+  fleet: { work: { include: ['games/a', 'tools/b'], exclude: [] } },
   jobs: {},
 })
 
@@ -201,15 +198,18 @@ describe('freshness sweeper', () => {
     expect(await queued()).toEqual(['heavy games/a', 'heavy tools/b'])
   })
 
-  test('a team turns freshness off or slower', async () => {
-    await putSetting('freshness', { mode: 'off' }, { teams: ['games'] })
-    await putSetting('freshness', { mode: 'slower', factor: 4 }, { teams: ['tools'] })
+  test('a repository scope turns freshness off or slower', async () => {
+    await putSetting('freshness', { mode: 'off' }, { repos: ['work:games/a'] })
+    await putSetting('freshness', { mode: 'slower', factor: 4 }, { repos: ['work:tools/b'] })
     await record('tools/b', 'weekly', '2026-11-01T00:00:00.000Z')
     expect((await sweep([analyzers[1] as JobAnalyzerInfo])).queued).toEqual([])
     const [games] = await freshnessStatus(deps([analyzers[1] as JobAnalyzerInfo]), {
       repo: { forge: 'work', path: 'games/a' },
     })
-    expect(games?.decision).toEqual({ action: 'skip', reason: 'freshness is off for this team' })
+    expect(games?.decision).toEqual({
+      action: 'skip',
+      reason: 'freshness is off for this repository',
+    })
     const [tools] = await freshnessStatus(deps([analyzers[1] as JobAnalyzerInfo]), {
       repo: { forge: 'work', path: 'tools/b' },
     })
@@ -232,7 +232,7 @@ describe('freshness sweeper', () => {
         { appliesTo: async ({ repo, forge }) => !!(await forge.readFile(repo.path, 'go.mod')) },
       ),
     ]
-    await putSetting('analyzers.setup', { command: 'make' }, { teams: ['tools'] })
+    await putSetting('analyzers.setup', { command: 'make' }, { repos: ['work:tools/b'] })
     await sweep(list)
     expect(await queued()).toEqual(['go-only games/a', 'setup tools/b'])
     const verdicts = await lastSweepVerdicts({ store })
@@ -268,7 +268,7 @@ describe('freshness sweeper', () => {
       analyzer('reporter', { on: 'time', cadence: '1d' }, { exclusive: true, options }),
       analyzer('translate', { on: 'time', cadence: '1d' }),
     ]
-    await putSetting('repo.freeze', { reason: 'Shared library' }, { teams: ['games'] })
+    await putSetting('repo.freeze', { reason: 'Shared library' }, { repos: ['work:games/a'] })
     await putSetting('analyzers.reporter', { dryRun: true }, { all: true })
     await sweep(list)
     expect(await queued()).toEqual([
@@ -346,7 +346,6 @@ describe('freshness sweeper', () => {
     await store.aiUsage.append({
       at: clock.toISOString(),
       repo: { forge: 'work', path: 'tools/b' },
-      teams: ['tools'],
       taskKind: 'review',
       actor: 'system',
       provider: 'anthropic',
@@ -386,51 +385,29 @@ describe('freshness sweeper', () => {
     expect((await sweep(deps2)).queued.map((job) => job.repo.path)).toEqual(['games/a'])
   })
 
-  test('team analyzers run per team on their cadence', async () => {
-    const fleet = [analyzer('fleet', { on: 'time', cadence: '1d' }, { scope: 'group' })]
-    await record('games', 'fleet', '2026-11-11T00:00:00.000Z')
-    const result = await sweep(fleet)
-    expect(result.queued.map((job) => [job.repo.path, job.group])).toEqual([['tools', 'tools']])
+  test('fleet analyzers run once per forge on their cadence', async () => {
+    const fleet = [analyzer('fleet', { on: 'time', cadence: '1d' }, { scope: 'fleet' })]
+    const first = await sweep(fleet)
+    expect(first.queued.map((job) => job.repo)).toEqual([{ forge: 'work', path: '*' }])
+    await store.jobs.cancel(first.queued[0]?.id ?? '', clock.toISOString())
+    await record('*', 'fleet', '2026-11-11T00:00:00.000Z')
+    expect((await sweep(fleet)).queued).toEqual([])
   })
 
-  test('overlapping teams get team analyses of their own', async () => {
-    const nested = parseConfig({
-      forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fakeForge } },
-      teams: {
-        shapes: { owns: ['work:shapes/*'] },
-        round: { owns: ['work:shapes/circle'] },
-      },
-      jobs: {},
-    })
-    const fleet = [analyzer('fleet', { on: 'time', cadence: '1d' }, { scope: 'group' })]
-    const result = await sweepFreshness(
-      { config: nested, store, analyzers: fleet, now: () => clock },
-      { timezone: 'UTC' },
-    )
-    expect(result.queued.map((job) => `${job.repo.path} ${job.group}`).toSorted()).toEqual([
-      'round round',
-      'shapes shapes',
-    ])
-  })
-
-  test('the last sweep is summed per team for the readable targets', async () => {
+  test('the last sweep is summed for the readable targets', async () => {
     const empty = await freshnessSummary(deps(), () => true)
-    expect(empty).toEqual({ sweepMinutes: 5, teams: [] })
+    expect(empty).toEqual({ sweepMinutes: 5, analyzers: [] })
     await record('tools/b', 'weekly', '2026-11-10T00:00:00.000Z')
     await sweep([analyzers[1] as JobAnalyzerInfo])
     const summary = await freshnessSummary(deps(), (target) => target.repo.path !== 'tools/b')
     expect(summary.at).toBe(clock.toISOString())
     expect(summary.nextAt).toBe('2026-11-11T12:05:00.000Z')
-    expect(summary.teams).toEqual([
-      { analyzers: [{ analyzer: 'weekly', stale: 1, waiting: 0, fresh: 0, skipped: 0 }] },
-      {
-        team: 'games',
-        analyzers: [{ analyzer: 'weekly', stale: 1, waiting: 0, fresh: 0, skipped: 0 }],
-      },
+    expect(summary.analyzers).toEqual([
+      { analyzer: 'weekly', stale: 1, waiting: 0, fresh: 0, skipped: 0 },
     ])
     const all = await freshnessSummary(deps(), () => true)
-    expect(all.teams.find((team) => team.team === 'tools')?.analyzers).toEqual([
-      { analyzer: 'weekly', stale: 0, waiting: 0, fresh: 1, skipped: 0 },
+    expect(all.analyzers).toEqual([
+      { analyzer: 'weekly', stale: 1, waiting: 0, fresh: 1, skipped: 0 },
     ])
   })
 

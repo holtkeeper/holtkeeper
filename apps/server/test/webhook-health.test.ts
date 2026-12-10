@@ -61,14 +61,16 @@ const config = parseConfig({
       }),
     },
   },
-  teams: { shapes: { owns: ['work:shapes/widget'] } },
+  fleet: { work: { include: ['shapes/widget'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
     reader: [{ scope: { all: true }, actions: ['settings:read'] }],
-    shapes: [{ scope: { teams: ['shapes'] }, actions: ['settings:read', 'settings:write'] }],
+    shapes: [
+      { scope: { repos: ['work:shapes/widget'] }, actions: ['settings:read', 'settings:write'] },
+    ],
   },
 })
 const as = (role: string) => ({

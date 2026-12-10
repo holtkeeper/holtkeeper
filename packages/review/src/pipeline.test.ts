@@ -178,7 +178,7 @@ describe('reviewMergeRequest', () => {
         agent,
         guide: async (repoFiles) => ({
           text: `Rules with ${repoFiles.length} files. Check money.`,
-          sources: ['All repositories', 'Team web'],
+          sources: ['All repositories', 'acme/web/**'],
         }),
         onProgress: (stage) => stages.push(stage),
       }),
@@ -214,7 +214,7 @@ describe('reviewMergeRequest', () => {
     expect(tasks[1]).toMatchObject({ taskKind: 'review-verify', tier: 'deep' })
     expect(tasks[1]?.prompt).toContain('Rounding missing')
     expect(data.usage).toMatchObject({ turns: 4, inputTokens: 200, model: 'fake-main' })
-    expect(data.ruleSources).toEqual(['All repositories', 'Team web'])
+    expect(data.ruleSources).toEqual(['All repositories', 'acme/web/**'])
     expect(data.durationMs).toBeGreaterThanOrEqual(0)
 
     const [submission] = submissions

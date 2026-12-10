@@ -18,16 +18,13 @@ import { saveAlertsState } from '../src/security-alert-state.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-  teams: {
-    web: { owns: ['work:acme/web-*'] },
-    pay: { owns: ['work:acme/pay-*'] },
-  },
+  fleet: { work: { include: ['acme/web-*', 'acme/pay-*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    webAuditor: [{ scope: { teams: ['web'] }, actions: ['audits:read'] }],
+    webAuditor: [{ scope: { repos: ['work:acme/web-*'] }, actions: ['audits:read'] }],
     reader: [{ scope: { all: true }, actions: ['analyses:read', 'repos:read'] }],
   },
 })
@@ -134,14 +131,12 @@ test('groups findings by advisory and package across the newest audits', async (
   expect(some?.repos).toEqual([
     {
       repo: 'work:acme/web-admin',
-      teams: ['web'],
       versions: ['1.0.0'],
       sources: ['apps/a/package-lock.json'],
       status: 'open',
     },
     {
       repo: 'work:acme/web-shop',
-      teams: ['web'],
       versions: ['1.0.1'],
       sources: ['package-lock.json'],
       status: 'open',

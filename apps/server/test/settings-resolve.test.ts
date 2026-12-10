@@ -50,10 +50,7 @@ const widgetSetting = defineSetting({
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-  teams: {
-    shapes: { owns: ['work:shapes/*'] },
-    tools: { owns: ['work:tools/*'] },
-  },
+  fleet: { work: { include: ['shapes/*', 'tools/*'], exclude: [] } },
 })
 
 let store: Store
@@ -61,10 +58,10 @@ beforeEach(() => {
   store = memoryStore()
 })
 
-const setup = (auth: AuthProvider = noAuth(), teamsConfig = config) => {
+const setup = (auth: AuthProvider = noAuth(), serverConfig = config) => {
   const vault = aesVault('v'.repeat(32))
   return createApp({
-    config: teamsConfig,
+    config: serverConfig,
     auth,
     store,
     vault,
@@ -114,7 +111,7 @@ describe('setting defaults', () => {
 describe('GET /api/settings/resolve', () => {
   test('gives one row per defined key with its winner, source and what it replaces', async () => {
     await put('all', 'acme.widget', { all: true }, { size: 1, color: 'red' })
-    await put('team', 'acme.widget', { teams: ['shapes'] }, { size: 2 })
+    await put('folder', 'acme.widget', { repos: ['work:shapes/**'] }, { size: 2 })
     await put('repo', 'acme.widget', { repos: ['shapes/circle'] }, { size: 5 })
     await put('orphan', 'acme.unknown', { all: true }, 1)
     await put('retired', 'llm.model', { all: true }, 'old')
@@ -133,7 +130,7 @@ describe('GET /api/settings/resolve', () => {
       section: 'Test',
       value: { size: 5 },
       source: { layer: 'repo', entry: { id: 'repo' } },
-      replaces: { layer: 'team', teams: ['shapes'], value: { size: 2 }, entry: { id: 'team' } },
+      replaces: { layer: 'repo', value: { size: 2 }, entry: { id: 'folder' } },
       entry: { id: 'repo' },
       overrides: 2,
     })
@@ -153,7 +150,7 @@ describe('GET /api/settings/resolve', () => {
     await put('all', 'acme.widget', { all: true }, { size: 1 })
     const body = (await (await resolve(setup())).json()) as ResolvedSettings
     for (const row of body.rows) {
-      expect(['default', 'org', 'team', 'repo']).toContain(row.source.layer)
+      expect(['default', 'org', 'repo']).toContain(row.source.layer)
       expect('value' in row).toBe(true)
       expect(row.source.layer === 'default').toBe(row.entry === undefined)
     }
@@ -204,7 +201,7 @@ describe('GET /api/settings/resolve', () => {
   })
 
   test('global settings count only entries for everything', async () => {
-    await put('narrow', 'llm.provider', { teams: ['shapes'] }, 'Narrow')
+    await put('narrow', 'llm.provider', { repos: ['work:shapes/**'] }, 'Narrow')
     const body = (await (await resolve(setup())).json()) as ResolvedSettings
     expect(body.rows.find((row) => row.key === 'llm.provider')).toMatchObject({
       value: null,
@@ -213,83 +210,11 @@ describe('GET /api/settings/resolve', () => {
     })
   })
 
-  test('a team focus applies entries for everything and the team, never path patterns', async () => {
-    await put('all', 'acme.widget', { all: true }, { size: 1 })
-    await put(
-      'team',
-      'acme.widget',
-      { teams: ['shapes', 'tools'], repos: ['shapes/*'] },
-      {
-        size: 2,
-      },
-    )
-    await put('repo', 'acme.widget', { repos: ['shapes/circle'] }, { size: 5 })
-    await put('other', 'learnings.approvalDelayDays', { teams: ['tools'] }, 7)
-    const response = await setup().request('/api/settings/resolve?team=shapes')
-    expect(response.status).toBe(200)
-    const body = (await response.json()) as ResolvedSettings
-    expect(body.team).toBe('shapes')
-    expect(body.repo).toBeUndefined()
-    expect(body.teams).toEqual(['shapes'])
-    expect(body.rows.find((row) => row.key === 'acme.widget')).toMatchObject({
-      value: { size: 2 },
-      source: {
-        layer: 'team',
-        teams: ['shapes'],
-        entry: { id: 'team', scope: { repos: ['shapes/*'] } },
-      },
-      replaces: { layer: 'org', value: { size: 1 } },
-    })
-    expect(body.rows.find((row) => row.key === 'learnings.approvalDelayDays')?.source.layer).toBe(
-      'default',
-    )
-    const missing = await setup().request('/api/settings/resolve?team=nope')
-    expect(missing.status).toBe(404)
-    expect(await missing.text()).toContain('team nope is not configured')
-    const neither = await setup().request('/api/settings/resolve')
-    expect(neither.status).toBe(400)
-    expect(await neither.text()).toContain('repo or team is required')
-  })
-
-  test('a repository of overlapping teams takes entries of every owner team; folder patterns win', async () => {
-    const overlapping = parseConfig({
-      forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-      teams: {
-        shapes: { owns: ['work:shapes/**'] },
-        round: { owns: ['work:shapes/round/**'] },
-      },
-    })
-    await put('all', 'acme.widget', { all: true }, { size: 1 })
-    await put('owner', 'acme.widget', { teams: ['round'] }, { size: 2 })
-    await put('parent-only', 'learnings.approvalDelayDays', { teams: ['shapes'] }, 7)
-    const focus = async () =>
-      (await (
-        await resolve(setup(noAuth(), overlapping), 'work:shapes/round/disc')
-      ).json()) as ResolvedSettings
-    const owned = await focus()
-    expect(owned.teams.toSorted()).toEqual(['round', 'shapes'])
-    expect(owned.rows.find((row) => row.key === 'acme.widget')).toMatchObject({
-      value: { size: 2 },
-      source: { layer: 'team', teams: ['round'] },
-    })
-    expect(owned.rows.find((row) => row.key === 'learnings.approvalDelayDays')).toMatchObject({
-      value: 7,
-      source: { layer: 'team', teams: ['shapes'] },
-    })
-
-    await put('folder', 'acme.widget', { repos: ['work:shapes/round/**'] }, { size: 3 })
-    expect((await focus()).rows.find((row) => row.key === 'acme.widget')).toMatchObject({
-      value: { size: 3 },
-      source: { layer: 'repo', entry: { id: 'folder' } },
-      replaces: { layer: 'team', value: { size: 2 } },
-    })
-  })
-
-  test('needs settings:read on the repository or the team', async () => {
+  test('needs settings:read on the repository', async () => {
     const app = setup(
       headerAuth({
         roles: {
-          shapes: [{ scope: { teams: ['shapes'] }, actions: ['settings:read'] }],
+          shapes: [{ scope: { repos: ['work:shapes/**'] }, actions: ['settings:read'] }],
           circle: [{ scope: { repos: ['work:shapes/circle'] }, actions: ['settings:read'] }],
         },
       }),
@@ -297,14 +222,9 @@ describe('GET /api/settings/resolve', () => {
     const member = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'shapes' }
     expect((await resolve(app, 'work:shapes/circle', member)).status).toBe(200)
     expect((await resolve(app, 'work:tools/hammer', member)).status).toBe(403)
-    const team = (name: string, headers: Record<string, string>) =>
-      app.request(`/api/settings/resolve?team=${name}`, { headers })
-    expect((await team('shapes', member)).status).toBe(200)
-    expect((await team('tools', member)).status).toBe(403)
 
     const narrow = { 'x-forwarded-user': 'joe', 'x-forwarded-groups': 'circle' }
     expect((await resolve(app, 'work:shapes/circle', narrow)).status).toBe(200)
     expect((await resolve(app, 'work:shapes/square', narrow)).status).toBe(403)
-    expect((await team('shapes', narrow)).status).toBe(403)
   })
 })

@@ -9,8 +9,6 @@ import {
   parseConfig,
   fleetPatterns,
   parseConfigFile,
-  teamLabel,
-  teamTitle,
 } from './config.ts'
 
 const forge: ForgeDefinition = {
@@ -23,10 +21,6 @@ const forge: ForgeDefinition = {
 
 const base = {
   forges: { work: forge },
-  teams: {
-    games: { owns: ['work:games/*'], exclude: ['games/legacy-*'] },
-    tools: { owns: ['tools/**'] },
-  },
 }
 
 const errorOf = (input: unknown) => {
@@ -42,62 +36,13 @@ const errorOf = (input: unknown) => {
 describe('parseConfig', () => {
   test('applies defaults', () => {
     const config = parseConfig({ forges: { work: forge } })
-    expect(config).toMatchObject({ dryRun: false, teams: {}, repos: {} })
+    expect(config).toMatchObject({ dryRun: false, repos: {} })
     expect(config.jobs.schedules).toEqual([])
     expect(parseConfig({}).forges).toEqual({})
   })
 
-  test('trims team titles and rejects empty or long ones', () => {
-    const team = { owns: ['games/*'] }
-    const config = parseConfig({
-      forges: { work: forge },
-      teams: { games: { ...team, title: '  Game studio ' } },
-    })
-    expect(config.teams.games?.title).toBe('Game studio')
-    expect(config.teams.games).toMatchObject({ exclude: [], consumes: [], members: [] })
-    expect(
-      errorOf({ forges: { work: forge }, teams: { games: { ...team, title: ' ' } } }),
-    ).toContain('teams.games.title')
-    expect(
-      errorOf({ forges: { work: forge }, teams: { games: { ...team, title: 'x'.repeat(61) } } }),
-    ).toContain('teams.games.title')
-  })
-
-  test('rejects unknown forges in team patterns, bad keys and empty teams', () => {
-    expect(
-      errorOf({ forges: { work: forge }, teams: { games: { owns: ['nope:games/*'] } } }),
-    ).toContain('unknown forge "nope"')
-    expect(
-      errorOf({ forges: { work: forge }, teams: { games: { owns: ['a/*'], consumes: ['zz:b'] } } }),
-    ).toContain('unknown forge "zz"')
-    expect(errorOf({ teams: { 'games.round': { owns: ['a/*'] } } })).toContain('teams')
-    expect(errorOf({ teams: { games: { owns: [] } } })).toContain('teams.games.owns')
-    expect(errorOf({ teams: { games: { owns: ['**/web'] } } })).toContain(
-      'must start with a namespace',
-    )
-    expect(errorOf({ teams: { games: { owns: ['a/*'], consumes: ['*'] } } })).toContain(
-      'teams.games.consumes',
-    )
-    expect(
-      errorOf({ forges: { work: forge }, fleet: { work: { include: ['work:*/web'] } } }),
-    ).toContain('fleet.work.include')
-  })
-
-  test('validates members', () => {
-    const config = parseConfig({
-      teams: { games: { owns: ['a/*'], members: [{ id: 'ada', role: 'maintainer' }] } },
-    })
-    expect(config.teams.games?.members).toEqual([{ id: 'ada', role: 'maintainer' }])
-    expect(
-      errorOf({ teams: { games: { owns: ['a/*'], members: [{ id: 'ada', role: 'owner' }] } } }),
-    ).toContain('teams.games.members')
-  })
-
-  test('rejects values that are not forges and unknown teams', () => {
+  test('rejects values that are not forges', () => {
     expect(errorOf({ forges: { work: {} } })).toContain('expected a forge')
-    expect(
-      errorOf({ ...base, jobs: { onTag: { analyzers: ['x'], teams: ['games', 'gone'] } } }),
-    ).toContain('unknown team "gone"')
   })
 
   test('accepts AI provider plugins once each', () => {
@@ -183,35 +128,32 @@ describe('jobs config', () => {
             name: 'nightly',
             cron: '0 3 * * 1-5',
             analyzers: ['depgraph'],
-            teams: ['games'],
             repos: ['work:games/*'],
             options: { depgraph: { depth: 2 } },
           },
           { name: 'weekly', cron: '@weekly', analyzers: ['quality'] },
         ],
-        onTag: { analyzers: ['changelog'], teams: ['games'], repos: ['tools/*'] },
+        onTag: { analyzers: ['changelog'], repos: ['tools/*'] },
         webhookSecret: { env: 'HOOK_SECRET' },
       },
     })
     expect(config.jobs?.schedules.map((s) => s.name)).toEqual(['nightly', 'weekly'])
   })
 
-  test('rejects bad cron, unknown teams and forges, duplicate names', () => {
+  test('rejects bad cron, unknown forges, duplicate names', () => {
     const message = errorOf({
       ...base,
       jobs: {
         schedules: [
           { name: 'a', cron: 'every day', analyzers: ['x'] },
-          { name: 'a', cron: '* * * * *', analyzers: ['x'], teams: ['nope'], repos: ['zz:a/*'] },
+          { name: 'a', cron: '* * * * *', analyzers: ['x'], repos: ['zz:a/*'] },
         ],
-        onTag: { analyzers: ['x'], teams: ['missing'], repos: ['yy:b/*'] },
+        onTag: { analyzers: ['x'], repos: ['yy:b/*'] },
       },
     })
     expect(message).toContain('expected a cron expression')
     expect(message).toContain('schedule "a" is defined twice')
-    expect(message).toContain('unknown team "nope"')
     expect(message).toContain('unknown forge "zz"')
-    expect(message).toContain('unknown team "missing"')
     expect(message).toContain('unknown forge "yy"')
   })
 
@@ -268,36 +210,13 @@ describe('jobs config', () => {
 })
 
 describe('fleetPatterns', () => {
-  test('joins the forge includes with the patterns teams own and consume there', () => {
+  test('gives the forge includes and excludes', () => {
     const config = parseConfig({
       forges: { work: forge, home: forge },
       fleet: { work: { include: ['misc/*'], exclude: ['misc/old'] } },
-      teams: {
-        games: { owns: ['work:games/*', 'shared/**'], consumes: ['home:lib/*'] },
-      },
     })
-    expect(fleetPatterns(config, 'work')).toEqual({
-      include: ['misc/*', 'games/*', 'shared/**'],
-      exclude: ['misc/old'],
-    })
-    expect(fleetPatterns(config, 'home')).toEqual({ include: ['shared/**', 'lib/*'], exclude: [] })
+    expect(fleetPatterns(config, 'work')).toEqual({ include: ['misc/*'], exclude: ['misc/old'] })
+    expect(fleetPatterns(config, 'home')).toEqual({ include: [], exclude: [] })
     expect(errorOf({ fleet: { gone: { include: ['a/*'] } } })).toContain('unknown forge "gone"')
-  })
-})
-
-describe('team titles', () => {
-  const teams = { games: { title: 'Game studio' }, tools: {}, same: { title: 'same' } }
-
-  test('teamTitle shows the title, else the key', () => {
-    expect(teamTitle(teams, 'games')).toBe('Game studio')
-    expect(teamTitle(teams, 'tools')).toBe('tools')
-    expect(teamTitle(teams, 'gone')).toBe('gone')
-  })
-
-  test('teamLabel keeps the key next to the title', () => {
-    expect(teamLabel(teams, 'games')).toBe('Game studio (games)')
-    expect(teamLabel(teams, 'tools')).toBe('tools')
-    expect(teamLabel(teams, 'same')).toBe('same')
-    expect(teamLabel(teams, 'gone')).toBe('gone')
   })
 })

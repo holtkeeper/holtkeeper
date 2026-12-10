@@ -1,6 +1,6 @@
 ---
 title: Automation
-description: See and change what runs when — schedules, event triggers, merge request policies and freshness — as a list or as a map of every rule per team.
+description: See and change what runs when — schedules, event triggers, merge request policies and freshness — as a list or as a map of every rule.
 panel: Ops › Automation
 route: /ops/automation
 permission: settings:read
@@ -30,7 +30,7 @@ import {
   Ui,
 } from '@ui'
 
-See and change what runs when — schedules, event triggers, merge request policies and freshness — as a list or as a map of every rule per team.
+See and change what runs when — schedules, event triggers, merge request policies and freshness — as a list or as a map of every rule.
 
 Four kinds of rules queue analyzer runs:
 
@@ -39,7 +39,7 @@ Four kinds of rules queue analyzer runs:
 | Schedule             | Its cron expression or interval comes due, inside the time windows you allow.               |
 | Event trigger        | A push, a tag, a merge request, a label or a newly found repository arrives from the forge. |
 | Merge request policy | A merge request event matches its conditions; it can also approve, merge, label or comment. |
-| Freshness            | A stored analysis is older than the code or its cadence. Built in, tuned per team.          |
+| Freshness            | A stored analysis is older than the code or its cadence. Built in, tuned per folder.        |
 
 <Screen title="Ops › Automation" caption="Schedules go worst first: failing, blocked and partly failed before healthy ones.">
   <Toolbar title="Automation" crumbs={['Ops']}>
@@ -50,8 +50,6 @@ Four kinds of rules queue analyzer runs:
   </Toolbar>
   <Toolbar>
     <Segmented slot="start" items={['Triggers:5', 'Schedules:6', 'MR policies:4', 'Freshness:3']} active={1} />
-    <Tag>My teams</Tag>
-    <Tag>Team</Tag>
     <Tag>Status</Tag>
     <Tag>Problems only</Tag>
   </Toolbar>
@@ -68,12 +66,11 @@ Four kinds of rules queue analyzer runs:
   />
   <Scroll>
 
-| Schedule                                | When                                           | Teams   | Analyzers                           | Last 14 runs                        | Health                                     | Next        | On                      |                          |
-| --------------------------------------- | ---------------------------------------------- | ------- | ----------------------------------- | ----------------------------------- | ------------------------------------------ | ----------- | ----------------------- | ------------------------ |
-| **Nightly audit** · `nightly`           | `0 2 * * *` Every day at 02:00 · Europe/Berlin | Gizmo   | audit, licenses                     | <Ticks healthy={11} failing={3} />  | <Tag tone="bad">Failing · 3 in a row</Tag> | today 02:00 | <Tag tone="ok">On</Tag> | <Button>Run now</Button> |
-| **Weekly rule mining** · `weekly-rules` | `0 6 * * 1` Mon at 06:00                       | Widgets | rule-miner <Tag tone="acc">AI</Tag> | <Ticks healthy={12} warnings={2} /> | <Tag tone="warn">Partly failed</Tag>       | Mon 06:00   | <Tag tone="ok">On</Tag> | <Button>Run now</Button> |
-| **Office hours licenses** · `office`    | `1h` Every hour · weekdays 09:00–18:00         | Gizmo   | licenses                            | <Ticks healthy={14} />              | <Tag tone="ok">Healthy</Tag>               | today 11:00 | <Tag tone="ok">On</Tag> | <Button>Run now</Button> |
-| _Other teams · 2 schedules_             |                                                |         |                                     |                                     |                                            |             |                         |                          |
+| Schedule                                | When                                           | Repositories     | Analyzers                           | Last 14 runs                        | Health                                     | Next        | On                      |                          |
+| --------------------------------------- | ---------------------------------------------- | ---------------- | ----------------------------------- | ----------------------------------- | ------------------------------------------ | ----------- | ----------------------- | ------------------------ |
+| **Nightly audit** · `nightly`           | `0 2 * * *` Every day at 02:00 · Europe/Berlin | acme/square/\*\* | audit, licenses                     | <Ticks healthy={11} failing={3} />  | <Tag tone="bad">Failing · 3 in a row</Tag> | today 02:00 | <Tag tone="ok">On</Tag> | <Button>Run now</Button> |
+| **Weekly rule mining** · `weekly-rules` | `0 6 * * 1` Mon at 06:00                       | every            | rule-miner <Tag tone="acc">AI</Tag> | <Ticks healthy={12} warnings={2} /> | <Tag tone="warn">Partly failed</Tag>       | Mon 06:00   | <Tag tone="ok">On</Tag> | <Button>Run now</Button> |
+| **Office hours licenses** · `office`    | `1h` Every hour · weekdays 09:00–18:00         | acme/square/\*   | licenses                            | <Ticks healthy={14} />              | <Tag tone="ok">Healthy</Tag>               | today 11:00 | <Tag tone="ok">On</Tag> | <Button>Run now</Button> |
 
   </Scroll>
 </Screen>
@@ -82,14 +79,13 @@ Four kinds of rules queue analyzer runs:
 
 The list is the default view. The toolbar narrows it:
 
-- **Scope switch.** _My teams_ keeps rules that cover every repository or sit in one of your home teams; a picked team keeps rules that cover every repository or sit in that team's lane. Rules limited to path patterns only sit with the rules for every repository.
 - **Text filter.** Matches a rule's name, id or analyzer.
 - **Rule kind.** **Triggers**, **Schedules** (the default), **MR policies** and **Freshness** (with its count of stale analyses), each with its count.
-- **Filters.** **Team** everywhere; on Schedules also **Status** and **Problems only**.
+- **Filters.** On Schedules, **Status** and **Problems only**.
 
-**Schedules** opens with a strip: how many schedules are on and paused, the next run, the jobs schedules queued this budget week, and the automatic AI spend of the week with its forecast (the same figures as [AI spend](/guide/ops/ai-spend/)), then the failing, blocked, partly failed and healthy counts. The table shows each schedule's cadence in words with its time zone, teams, analyzers (an **AI** tag marks ones that call a model), the last 14 runs as ticks, health, the last and next run, an on/off switch and <Ui>Run now</Ui>. Other teams' schedules fold into one row.
+**Schedules** opens with a strip: how many schedules are on and paused, the next run, the jobs schedules queued this budget week, and the automatic AI spend of the week with its forecast (the same figures as [AI spend](/guide/ops/ai-spend/)), then the failing, blocked, partly failed and healthy counts. The table shows each schedule's cadence in words with its time zone, repositories, analyzers (an **AI** tag marks ones that call a model), the last 14 runs as ticks, health, the last and next run, an on/off switch and <Ui>Run now</Ui>.
 
-**Triggers** and **MR policies** list one row per rule with what fires it (or its conditions), its status, teams and actions. A row opens the rule's form in a sheet with **Rule** and **Activity** tabs.
+**Triggers** and **MR policies** list one row per rule with what fires it (or its conditions), its status, repositories and actions. A row opens the rule's form in a sheet with **Rule** and **Activity** tabs.
 
 ### Schedule health
 
@@ -124,7 +120,7 @@ Click a schedule, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the 
           ['First error', 'osv-scanner: lockfile not found'],
           ['Cadence', 'Every day at 02:00 · Europe/Berlin · jitter 10 min'],
           ['Next runs', 'Thu 02:04 · Fri 02:01 · Sat 02:07 · Sun 02:03 · Mon 02:09'],
-          ['Teams', 'Gizmo'],
+          ['Repositories', 'acme/square/**'],
           ['Analyzers', 'audit, licenses'],
           ['Spread', 'On — repository jobs spread over the run window'],
         ]}
@@ -149,7 +145,7 @@ Click a schedule, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the 
 
 1. Click <Ui>New rule</Ui> and pick the **Schedule** tab.
 2. Name it and give it a cadence: a cron expression (`0 3 * * 1-5`) or an interval (`1h`, `2d`), and its time zone.
-3. Pick the analyzers, and the teams and path patterns it covers. A repository matching either is covered; with neither the schedule covers every repository in the fleet.
+3. Pick the analyzers and the path patterns it covers; with none the schedule covers every repository in the fleet.
 4. Optionally limit when it may run, add jitter or spread its jobs.
 5. Save. The sheet shows the next five runs, so check them before you leave.
 
@@ -165,12 +161,11 @@ Click a schedule, or step with <Kbd>J</Kbd> / <Kbd>K</Kbd>. The sheet shows the 
       <Field label="Cadence" value="1h" mono hint="Every hour" />
       <Field label="Time zone" value="Europe/Berlin" />
       <Field label="Analyzers" value="licenses" />
-      <Field label="Teams" value="Gizmo" hint="None selected: every repository." />
       <Field
         label="Only these repositories"
         placeholder="acme/square/*"
         mono
-        hint="forge:path globs; none means every repository of the teams."
+        hint="forge:path globs; none means every repository."
       />
       <Field label="Allowed windows" value="Mon–Fri 09:00–18:00" />
       <Field label="Skip weekends" toggle={true} />
@@ -213,7 +208,7 @@ ran it. It needs `analyses:run`. :::
 | Label          | a given label is added to a merge request, drafts included.                                                      |
 | New repository | a fleet listing finds a repository for the first time. A built-in rule runs every read-only analyzer once on it. |
 
-Each trigger can be limited to some teams or path patterns. Pushes by Holtkeeper's own bot user, deleted branches and deleted tags never fire.
+Each trigger can be limited to some path patterns. Pushes by Holtkeeper's own bot user, deleted branches and deleted tags never fire.
 
 ## Add a merge request policy
 
@@ -255,7 +250,7 @@ A policy is an **If / Then** rule on merge request events. Conditions are all op
 - Policies from narrower scopes run first; a policy marked **stop** ends evaluation.
 - Approve, merge and comment happen once per head commit, so a redelivered event never approves twice. An approve waits while the pipeline runs and is skipped when it is not green.
 - Holtkeeper never approves its own merge requests unless the policy explicitly allows it.
-- A repository can switch off or replace a team or folder policy by giving its own entry the same id.
+- A repository can switch off or replace a folder policy by giving its own entry the same id.
 
 :::note
 When [merge request reviews are off](/guide/settings/policies/#merge-request-reviews) for a repository, policy comments and labels are skipped and approvals go out without their summary. Everything else runs as usual.
@@ -263,7 +258,7 @@ When [merge request reviews are off](/guide/settings/policies/#merge-request-rev
 
 ## Tune freshness
 
-Freshness keeps analyses current without schedules: every analyzer says when its record goes stale (the code changed, or a cadence passed), and a sweep every five minutes queues what is stale. **Freshness** in the list shows tiles for stale, waiting and fresh analyses and the next sweep, then each team:
+Freshness keeps analyses current without schedules: every analyzer says when its record goes stale (the code changed, or a cadence passed), and a sweep every five minutes queues what is stale. **Freshness** in the list shows tiles for stale, waiting and fresh analyses and the next sweep, then the every-repository setting:
 
 <Screen title="Ops › Automation · Freshness">
   <Strip
@@ -278,21 +273,10 @@ Freshness keeps analyses current without schedules: every analyzer says when its
     <Row title="Every repository" sub="On · last sweep: 2 queued, 4 waiting">
       <Segmented items={['On', 'Slower', 'Off']} />
     </Row>
-    <Row title="Gizmo" sub="Slower × 3 · own setting">
-      <Segmented items={['On', 'Slower', 'Off']} active={1} />
-      <Button ghost>Use the every-repository setting</Button>
-    </Row>
-    <Row title="Widgets" sub="On · from every repository">
-      <Segmented items={['On', 'Slower', 'Off']} />
-    </Row>
   </Rows>
 </Screen>
 
-1. Find the team.
-2. Pick **On**, **Slower** (every interval and cadence multiplied by a factor from 2 to 10) or **Off**.
-3. To go back to the shared setting, click <Ui>Use the every-repository setting</Ui>.
-
-Pick a team to see which analyzers refresh for it and how. The footer names the sweeper's night window and hourly caps, with a link to [Settings › System](/guide/settings/system/#background-work) to change them.
+Pick **On**, **Slower** (every interval and cadence multiplied by a factor from 2 to 10) or **Off**. A folder or repository gets its own value through the `freshness` setting in the resolver. Below, the analyzers that refresh are listed with how. The footer names the sweeper's night window and hourly caps, with a link to [Settings › System](/guide/settings/system/#background-work) to change them.
 
 :::caution
 Analyzers that call a model refresh only after they have a record of a commit, wait while automatic work has used the weekly budget minus its reserve, and run at most two an hour by default. Heavy analyzers wait for the night window.
@@ -300,15 +284,14 @@ Analyzers that call a model refresh only after they have a record of a commit, w
 
 ## The map
 
-**Map** draws the same rules on one canvas for one team at a time: that team's rules together with those covering every repository, linked to the events that fire them and the analyzers and actions they lead to.
+**Map** draws the same rules on one canvas, linked to the events that fire them and the analyzers and actions they lead to.
 
-- The team segments count each team's rules.
 - Narrow the canvas by kind (**Triggers**, **Schedules**, **Policies**, **Built in**), with **Calls AI only**, or with text that matches titles, chips and linked events or actions.
 - A rule node shows an **AI** tag, _Off_, or a status badge: a failing, partly failed or budget-blocked schedule, or stale freshness.
 - Click a node to edit it in the drawer, whose footer (<Ui>Remove</Ui>, <Ui>Discard</Ui>, <Ui>Save rule</Ui>) stays pinned. A schedule also has **Health** and **Activity** tabs and <Ui>Open in the schedules list</Ui>.
 
 <Ui>Show on Automation</Ui> on a run in [Ops › Runs](/guide/ops/runs/) opens the map with a notice
-explaining why the job ran and the path that could have queued it highlighted, on the job's team.
+explaining why the job ran and the path that could have queued it highlighted.
 
 ## Who can do what
 

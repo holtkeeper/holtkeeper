@@ -5,7 +5,6 @@ import { ChevronRight, ShieldCheck } from 'lucide-react'
 import { useFindings } from '../../api/queries.ts'
 import { neighbours } from '../../lib/flow.ts'
 import { formatDateTime, formatRelative, plural } from '../../lib/format.ts'
-import { foldScope } from '../../lib/home-scope.ts'
 import { parseRepoKey, repoKey, repoSplat } from '../../lib/repo.ts'
 import {
   type FindingGroupRow,
@@ -35,7 +34,7 @@ import {
   type StripCell,
   Tag,
 } from '../../ui/index.ts'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { FindingSheet } from './FindingSheet.tsx'
 
 const sortOptions: { id: FindingsSort; label: string }[] = [
@@ -215,15 +214,17 @@ export function FindingsBody({
   ]
     .toSorted()
     .map((key) => ({ id: key, label: key }))
-  const { view, setView, homeTeams } = useScope()
+  const repoFilter = useRepoFilter()
   const all = findings.data?.groups ?? []
   const sort = search.sort ?? 'severity'
   const groups = sortFindings(filterFindings(all, search), sort)
-  const rows = findingRows(groups)
-  const ecosystems = findingEcosystems(all)
-  const keys = (repo ? rows : foldScope(rows, view, homeTeams, (row) => row.teams).shown).map(
-    (row) => row.key,
+  const active =
+    !repo && repoFilter.period ? new Set(repoFilter.activity.map((entry) => entry.repo)) : undefined
+  const rows = findingRows(
+    active ? groups.filter((group) => group.repos.some((entry) => active.has(entry.repo))) : groups,
   )
+  const ecosystems = findingEcosystems(all)
+  const keys = rows.map((row) => row.key)
   const step = neighbours(keys, search.finding)
   const current = step.index >= 0 ? rows.find((row) => row.key === search.finding) : undefined
   const filtered = Boolean(
@@ -244,7 +245,16 @@ export function FindingsBody({
         rows={rows}
         rowKey={(row) => row.key}
         columns={columns}
-        {...(repo ? {} : { scope: { value: view, onChange: setView, homeTeams } })}
+        {...(repo
+          ? {}
+          : {
+              repoFilter: {
+                value: repoFilter.filter,
+                onChange: repoFilter.setFilter,
+                linked: repoFilter.linked,
+                ready: repoFilter.ready,
+              },
+            })}
         strip={(shown) => strip(shown, repo !== undefined)}
         noun={{ one: 'finding', many: 'findings' }}
         caption="· grouped by advisory and package"

@@ -34,7 +34,7 @@ const all = [
   'some.plugin',
   'mergeRequests.policies',
   'commits.conventions',
-  'access.crossTeam',
+  'access.catalogReach',
 ].map(definition)
 
 test('the sections are People, AI, Integrations, Analyzers, Policies, System and Audit log', () => {
@@ -98,7 +98,7 @@ test('each section lists its own settings in its order, skipping ones the server
     'llm.budget',
     'agent.tools',
   ])
-  expect(sectionDefinitions(all, 'people').map((d) => d.key)).toEqual(['access.crossTeam'])
+  expect(sectionDefinitions(all, 'people').map((d) => d.key)).toEqual(['access.catalogReach'])
   expect(sectionDefinitions(all, 'integrations')).toEqual([])
   expect(sectionDefinitions(all, 'audit')).toEqual([])
 })
@@ -146,7 +146,7 @@ test('reads the section parameter and picks definitions by key', () => {
 })
 
 test('reads the sheet deep link of a section', () => {
-  expect(parseSettingsSearch({ item: 'u-1', tab: 'teams' })).toEqual({ item: 'u-1', tab: 'teams' })
+  expect(parseSettingsSearch({ item: 'u-1', tab: 'role' })).toEqual({ item: 'u-1', tab: 'role' })
   expect(parseSettingsSearch({ item: '', tab: 3, other: 'x' })).toEqual({})
   expect(parseSettingsSearch({ repo: 'work:acme/widget-kit' })).toEqual({
     repo: 'work:acme/widget-kit',

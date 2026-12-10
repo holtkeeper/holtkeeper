@@ -1,4 +1,5 @@
-import { type RepoTarget, type Scope, scopeWithin } from '@holtkeeper/access'
+import { type Scope, scopeWithin } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import {
   type AllowlistPolicy,
   type SettingDefinition,
@@ -17,7 +18,7 @@ import { type AllowlistEntry, allowlistSchema } from '@holtkeeper/vuln'
 export const cascadeFor = (
   entries: readonly SettingEntry[],
   definition: Pick<SettingDefinition, 'key' | 'global'>,
-  target: RepoTarget,
+  target: RepoRef,
 ): SettingEntry[] =>
   settingCascade(entries, definition.key, target).filter(
     (entry) => !definition.global || entry.scope.all === true,
@@ -27,7 +28,7 @@ export const cascadeFor = (
 export const applyingEntry = (
   entries: readonly SettingEntry[],
   definition: Pick<SettingDefinition, 'key' | 'global'>,
-  target: RepoTarget,
+  target: RepoRef,
 ): SettingEntry | undefined => cascadeFor(entries, definition, target)[0]
 
 /** The organization's entry of `key`: the newest one scoped `{ all: true }`, never a secret. */

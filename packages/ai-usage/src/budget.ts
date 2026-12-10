@@ -1,11 +1,11 @@
 import {
-  type RepoTarget,
   type Scope,
   hasWildcard,
   scopeCoversRepo,
   scopeSpecificity,
   scopeWithin,
 } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import {
   type AiUsageStore,
   type AuditStore,
@@ -83,7 +83,7 @@ export interface BudgetDecision {
 }
 
 export interface BudgetCheck {
-  repo: RepoTarget
+  repo: RepoRef
   taskKind: string
   /**
    * A person started the work (a click in the panel, chat, a command on a merge request): it may
@@ -131,10 +131,7 @@ export const withDefaultBudget = (budgets: readonly ScopedBudget[]): ScopedBudge
  * repositories out of the cap on `acme/**`), and the newest global (`all`) budget, each at most
  * once.
  */
-export function applicableBudgets(
-  budgets: readonly ScopedBudget[],
-  repo: RepoTarget,
-): ScopedBudget[] {
+export function applicableBudgets(budgets: readonly ScopedBudget[], repo: RepoRef): ScopedBudget[] {
   const newest = (a: ScopedBudget, b: ScopedBudget) => b.updatedAt.localeCompare(a.updatedAt)
   const ranked = budgets
     .filter((b) => scopeCoversRepo(b.scope, repo))
@@ -143,7 +140,6 @@ export function applicableBudgets(
   const folders =
     specific !== undefined &&
     !specific.scope.all &&
-    !specific.scope.teams?.length &&
     (specific.scope.repos ?? []).length > 0 &&
     (specific.scope.repos ?? []).every(hasWildcard)
   const parent = folders
@@ -300,8 +296,7 @@ export function budgetGuard({
           if (entry.taskKind !== record.taskKind) continue
           if (record.outcome !== 'denied-budget') entry.runs += 1
         }
-        if (entry.scope && !scopeCoversRepo(entry.scope, { ...record.repo, teams: record.teams }))
-          continue
+        if (entry.scope && !scopeCoversRepo(entry.scope, record.repo)) continue
         entry.costUsd += record.costUsd
       }
     },

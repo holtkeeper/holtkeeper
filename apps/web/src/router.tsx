@@ -25,7 +25,7 @@ import { knowledgeSearch } from './lib/rules.ts'
 import { parseSecretReportsSearch } from './lib/secret-reports.ts'
 import { parseSecuritySearch } from './lib/security.ts'
 import { parseSettingsSearch } from './lib/settings-sections.ts'
-import { type StackTab, parseStackSearch, parseStackTab } from './lib/stack.ts'
+import { parseStackSearch } from './lib/stack.ts'
 import { ToastHost } from './ui/index.ts'
 
 const rootRoute = createRootRoute({
@@ -113,8 +113,6 @@ const AnalysisPage = lazyRouteComponent(
   'AnalysisPage',
 )
 const RepoPage = lazyRouteComponent(() => import('./features/repos/RepoPage.tsx'), 'RepoPage')
-const TeamsPage = lazyRouteComponent(() => import('./features/repos/TeamsPage.tsx'), 'TeamsPage')
-const TeamPage = lazyRouteComponent(() => import('./features/repos/TeamPage.tsx'), 'TeamPage')
 const KnowledgePage = lazyRouteComponent(
   () => import('./features/knowledge/KnowledgePage.tsx'),
   'KnowledgePage',
@@ -181,9 +179,6 @@ const accountRoute = createRoute({
   },
 })
 
-const tabSearch = (search: Record<string, unknown>): { tab?: string } =>
-  typeof search.tab === 'string' && search.tab ? { tab: search.tab } : {}
-
 const reposLayout = createRoute({ getParentRoute: () => appRoute, path: 'repos' })
 
 const reposRoute = createRoute({
@@ -198,22 +193,6 @@ const repoRoute = createRoute({
   path: '$',
   component: RepoPage,
   validateSearch: parseRepoHubSearch,
-})
-
-const teamsRoute = createRoute({
-  getParentRoute: () => reposLayout,
-  path: 'teams',
-  component: TeamsPage,
-})
-
-const teamRoute = createRoute({
-  getParentRoute: () => reposLayout,
-  path: 'teams/$teamId',
-  component: TeamPage,
-  validateSearch: (search: Record<string, unknown>): { tab?: string; view?: StackTab } => {
-    const view = parseStackTab(search.view)
-    return { ...tabSearch(search), ...(view === 'runtimes' ? {} : { view }) }
-  },
 })
 
 const runsRoute = createRoute({
@@ -326,7 +305,7 @@ const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     page('/', HomePage),
     inboxRoute,
-    reposLayout.addChildren([reposRoute, teamsRoute, teamRoute, repoRoute]),
+    reposLayout.addChildren([reposRoute, repoRoute]),
     chatRoute,
     librariesRoute,
     libraryRoute,

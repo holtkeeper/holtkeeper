@@ -6,14 +6,6 @@ export type InboxTab = 'open' | 'snoozed'
 /** A kind segment of the Inbox; `all` shows every kind. */
 export type InboxKindFilter = InboxKind | 'all'
 
-/** The two sections of the Inbox in display order, with their headings. */
-const inboxSections = [
-  { id: 'mine', label: 'Waiting for you' },
-  { id: 'teams', label: 'Your teams can also decide' },
-] as const
-
-type SectionId = (typeof inboxSections)[number]['id']
-
 /** Kinds in segment order: plural label for the segment, singular for a row's tag. */
 export const inboxKinds: readonly { id: InboxKind; label: string; singular: string }[] = [
   { id: 'learning', label: 'Learnings', singular: 'Learning' },
@@ -63,14 +55,13 @@ export const inboxSorts: readonly { id: InboxSort; label: string }[] = [
 
 /**
  * Search parameters of `/inbox`: the open item, the kind segment, the tab, the row order (absent
- * for oldest first) and `for=mine` to show only what waits for the viewer.
+ * for oldest first).
  */
 export interface InboxSearch {
   item?: string
   kind?: InboxKind
   tab?: 'snoozed'
   sort?: Exclude<InboxSort, 'oldest'>
-  for?: 'mine'
 }
 
 /** Reads `/inbox` search parameters, dropping unknown values and keeping a non-empty item. */
@@ -81,7 +72,6 @@ export function parseInboxSearch(search: Record<string, unknown>): InboxSearch {
     ...(isInboxKind(search.kind) && { kind: search.kind }),
     ...(search.tab === 'snoozed' && { tab: 'snoozed' as const }),
     ...((search.sort === 'newest' || search.sort === 'due') && { sort: search.sort }),
-    ...(search.for === 'mine' && { for: 'mine' as const }),
   }
 }
 
@@ -113,41 +103,27 @@ const matchesQuery = (item: InboxItem, query: string, people: InboxFeed['people'
 }
 
 /**
- * The rows of a feed as the Inbox lists them: the two sections in order (only Waiting for you
- * with `mine`), narrowed to one tab, one kind segment and a free-text query over title, scope,
- * detail, repositories and the proposer's name. Rows keep the server's oldest-first order unless
- * `sort` says newest first or soonest to lapse (items that never lapse last, budget warnings
- * among them). Empty sections are kept.
+ * The rows of a feed as the Inbox lists them, narrowed to one tab, one kind segment and a
+ * free-text query over title, scope, detail, repositories and the proposer's name. Rows keep the
+ * server's oldest-first order unless `sort` says otherwise.
  */
-export function groupInbox(
+export function filterInbox(
   feed: InboxFeed,
-  filter: {
-    tab: InboxTab
-    kind: InboxKindFilter
-    query?: string
-    sort?: InboxSort
-    mine?: boolean
-  },
-): { id: SectionId; label: string; items: InboxItem[] }[] {
-  return inboxSections
-    .filter((section) => !filter.mine || section.id === 'mine')
-    .map((section) => ({
-      id: section.id,
-      label: section.label,
-      items: feed[section.id]
-        .filter(
-          (item) =>
-            inTab(filter.tab)(item) &&
-            (filter.kind === 'all' || item.kind === filter.kind) &&
-            matchesQuery(item, filter.query ?? '', feed.people),
-        )
-        .toSorted(sorters[filter.sort ?? 'oldest']),
-    }))
+  filter: { tab: InboxTab; kind: InboxKindFilter; query?: string; sort?: InboxSort },
+): InboxItem[] {
+  return feed.items
+    .filter(
+      (item) =>
+        inTab(filter.tab)(item) &&
+        (filter.kind === 'all' || item.kind === filter.kind) &&
+        matchesQuery(item, filter.query ?? '', feed.people),
+    )
+    .toSorted(sorters[filter.sort ?? 'oldest'])
 }
 
-/** Items of one tab per kind segment, `all` included, over both sections. */
+/** Items of one tab per kind segment, `all` included. */
 export function kindCounts(feed: InboxFeed, tab: InboxTab): Record<InboxKindFilter, number> {
-  const items = [...feed.mine, ...feed.teams].filter(inTab(tab))
+  const items = feed.items.filter(inTab(tab))
   const count = (kind: InboxKind) => items.filter((item) => item.kind === kind).length
   return {
     all: items.length,
@@ -157,12 +133,10 @@ export function kindCounts(feed: InboxFeed, tab: InboxTab): Record<InboxKindFilt
   }
 }
 
-/** The sizes of a feed's sections without snoozed items: what `/api/inbox/count` answers for it. */
-export function openCount(feed: InboxFeed): InboxCount {
-  const mine = feed.mine.filter(inTab('open')).length
-  const teams = feed.teams.filter(inTab('open')).length
-  return { mine, teams, total: mine + teams }
-}
+/** The size of a feed without snoozed items: what `/api/inbox/count` answers for it. */
+export const openCount = (feed: InboxFeed): InboxCount => ({
+  total: feed.items.filter(inTab('open')).length,
+})
 
 const dayMs = 24 * 3600 * 1000
 
@@ -179,7 +153,7 @@ export interface InboxKpis extends InboxCount {
 
 /** The strip figures over open items; `snoozed` counts the rest of the feed. */
 export function inboxKpis(feed: InboxFeed, now: Date): InboxKpis {
-  const all = [...feed.mine, ...feed.teams]
+  const all = feed.items
   const open = all.filter(inTab('open'))
   const oldest = Math.min(...open.map((item) => Date.parse(item.createdAt)))
   const left = open.flatMap((item) =>

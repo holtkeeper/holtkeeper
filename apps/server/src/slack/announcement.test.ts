@@ -156,7 +156,7 @@ test('AI prose is converted to mrkdwn and links survive odd URLs and cuts', () =
   expect(shown).toContain('Widgets are *round* now, see <https://docs.acme.test/a%7Cb|the guide>.')
   expect(shown).toContain('_Use *Widget*._')
   expect(shown).toContain('<https://git.acme.test/x&gt;y|src/a b.tsx:1>')
-  expect(shown).toContain('2 repositories of other teams')
+  expect(shown).toContain('2 other repositories')
 
   const cut = fitSection('', [`${'x'.repeat(2990)} <https://git.acme.test/long|link>`])
   expect(cut.endsWith('…')).toBe(true)

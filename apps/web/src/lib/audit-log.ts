@@ -1,9 +1,8 @@
-import type { AuditEvent, HistoryScope } from '@holtkeeper/api'
+import type { AuditEvent } from '@holtkeeper/api'
 
 import type { HistoryQuery } from '../api/endpoints.ts'
 import type { StatusTone } from '../ui/colors.ts'
 import { auditActionLabel } from './audit-labels.ts'
-import { type ScopeView, inView } from './home-scope.ts'
 
 /** Areas of the audit log filter: an action prefix each. */
 export const historyAreas = [
@@ -51,36 +50,13 @@ const rangeMs: Record<Exclude<HistoryRange, 'all'>, number> = {
   '30d': 30 * 86_400_000,
 }
 
-/**
- * The repositories a scope switch position narrows the audit log to, or `undefined` for no narrowing.
- * *My teams* keeps the visible repositories of the home teams, a team position those of the team.
- */
-export function scopeRepos(
-  view: ScopeView,
-  scope: HistoryScope | undefined,
-  homeTeams: readonly string[],
-): string[] | undefined {
-  if (view === 'all' || !scope) return undefined
-  return scope.repos
-    .filter((entry) => inView(view, homeTeams, entry.teams))
-    .map((entry) => entry.repo)
-}
-
-/**
- * The API query for the filters: a picked repository wins over the scope's list, the range
- * becomes `from` relative to `now`.
- */
-export function historyQueryOf(
-  filters: HistoryFilters,
-  repos: readonly string[] | undefined,
-  now: Date,
-): HistoryQuery {
+/** The API query for the filters: the range becomes `from` relative to `now`. */
+export function historyQueryOf(filters: HistoryFilters, now: Date): HistoryQuery {
   const query: HistoryQuery = {}
   if (filters.actor) query.actor = filters.actor
   if (filters.area) query.action = filters.area
   if (filters.outcome) query.outcome = filters.outcome
   if (filters.repo) query.repos = filters.repo
-  else if (repos) query.repos = repos.join(',')
   if (filters.range !== 'all')
     query.from = new Date(now.getTime() - rangeMs[filters.range]).toISOString()
   return query

@@ -17,7 +17,7 @@ webUrl('https://hk.acme.dev/', webPaths.chat('t-2')) // 'https://hk.acme.dev/cha
 - Search parameters that are `undefined` or empty are left out; values are URL-encoded. Repository keys are `forge:path`.
 - Single path segments (ids) are encoded whole.
 - `repo` puts the `forge:path` key in the path, `/repos/<forge>/<path>`, encoding each segment on its own. `tab` is one of `overview`, `supply`, `quality`, `releases`, `activity`, `knowledge`, `settings`; `section` names an area of the tab (`assets` on Quality, `updates` on Settings).
-- `knowledge` takes the tab (`rules`, `learnings`, `effective`) and what to open in it: `repo` a `forge:path` key (the lists are filtered to it; the effective prompt is shown for it), `team` a team key filter, `rule` a rule id, `learning` a learning id.
+- `knowledge` takes the tab (`rules`, `learnings`, `effective`) and what to open in it: `repo` a `forge:path` key (the lists are filtered to it; the effective prompt is shown for it), `rule` a rule id, `learning` a learning id.
 
 ## Paths
 
@@ -26,11 +26,10 @@ webUrl('https://hk.acme.dev/', webPaths.chat('t-2')) // 'https://hk.acme.dev/cha
 | `inbox({ item?, kind?, tab? })`                                               | `/inbox?item=&kind=&tab=` (`tab`: `snoozed`)                                    |
 | `repos()`                                                                     | `/repos`                                                                        |
 | `repo(repo, { tab?, section?, file?, ref? })`                                 | `/repos/<forge>/<path>?tab=&section=&file=&ref=` (hub)                          |
-| `teams()`                                                                     | `/repos/teams`                                                                  |
 | `security({ repo?, urgent?, finding? })`                                      | `/supply/security?repo=<forge>:<path>&urgent=only&finding=<advisory>:<package>` |
 | `secretReports(report?)`                                                      | `/supply/secret-reports[?report=<id>]`                                          |
 | `releaseTimeline(repo)`                                                       | `/releases/timeline?repo=`                                                      |
-| `knowledge(tab, { repo?, team?, rule?, learning? })`                          | `/knowledge/rules\|learnings\|effective?repo=&team=&rule=&learning=`            |
+| `knowledge(tab, { repo?, rule?, learning? })`                                 | `/knowledge/rules\|learnings\|effective?repo=&rule=&learning=`                  |
 | `chat(thread?)`                                                               | `/chat?thread=`                                                                 |
 | `runs({ repo?, status?, analyzer?, trigger?, schedule?, signature?, view? })` | `/ops/runs`                                                                     |
 | `automation(job?)`                                                            | `/ops/automation?job=`                                                          |

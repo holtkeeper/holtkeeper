@@ -14,7 +14,6 @@ import {
   authorize,
   parseRepo,
   repoKey,
-  repoTarget,
 } from '../context.ts'
 import { snapshotJobs } from '../release-api.ts'
 import { releaseServiceFor } from '../releases.ts'
@@ -51,6 +50,9 @@ const failed = (c: AppContext, error: unknown) => {
   throw error
 }
 
+const readable = (c: AppContext, repo: RepoRef) =>
+  authorize(c, 'releases:read', { kind: 'repo', repo: repo })
+
 /**
  * The comparison page's "will the upgrade break something" reads: the public API diff of the
  * repository's own packages with the snapshot jobs of the ends it lacks
@@ -61,7 +63,6 @@ const failed = (c: AppContext, error: unknown) => {
  * repository's analyses.
  */
 export function releaseCompareRoutes(deps: ServerDeps, options: ReleaseCompareRoutesOptions) {
-  const { config } = deps
   const app = new Hono<Env>()
   const releases = releaseServiceFor(deps)
   const backfills = (deps.analyzers ?? []).some(
@@ -70,9 +71,6 @@ export function releaseCompareRoutes(deps: ServerDeps, options: ReleaseCompareRo
       analyzer.scope === 'repo' &&
       !RUN_ONLY_ANALYZERS.has(analyzer.kind),
   )
-
-  const readable = (c: AppContext, repo: RepoRef) =>
-    authorize(c, 'releases:read', { kind: 'repo', repo: repoTarget(config, repo) })
 
   app.get('/releases/compare/api', async (c) => {
     const repo = requireRepo(c.req.query('repo'))
@@ -101,12 +99,10 @@ export function releaseCompareRoutes(deps: ServerDeps, options: ReleaseCompareRo
         { usages: options.usages, filter: reach.snippets },
       )
       const lacking = !found.recorded || found.missing.length > 0
-      const allowed =
-        backfills &&
-        can(principal, 'analyses:run', { kind: 'repo', repo: repoTarget(config, repo) })
+      const allowed = backfills && can(principal, 'analyses:run', { kind: 'repo', repo: repo })
       const jobsVisible = can(principal, 'analyses:read', {
         kind: 'repo',
-        repo: repoTarget(config, repo),
+        repo: repo,
       })
       const snapshots =
         lacking && jobsVisible

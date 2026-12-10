@@ -35,28 +35,25 @@ const forge = { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) a
 
 const baseConfig = {
   forges: { work: forge },
-  teams: {
-    games: { owns: ['work:games/*'] },
-    tools: { owns: ['work:tools/*'] },
-  },
+  fleet: { work: { include: ['games/*', 'tools/*'], exclude: [] } },
 }
 const config = parseConfig({
   ...baseConfig,
   jobs: {
-    onTag: { analyzers: ['changelog', 'fleet', 'unknown'], teams: ['games'] },
+    onTag: { analyzers: ['changelog', 'fleet', 'unknown'], repos: ['work:games/*'] },
     webhookSecret: 'hook-secret',
   },
 })
 
 const analyzers: JobAnalyzerInfo[] = [
   { kind: 'changelog', scope: 'repo', options: z.object({ from: z.string().optional() }) },
-  { kind: 'fleet', scope: 'group', options: z.object({}) },
+  { kind: 'fleet', scope: 'fleet', options: z.object({}) },
 ]
 
 const games = headerAuth({
   roles: {
-    games: [{ scope: { teams: ['games'] }, actions: ['analyses:read', 'analyses:run'] }],
-    reader: [{ scope: { teams: ['games'] }, actions: ['analyses:read'] }],
+    games: [{ scope: { repos: ['work:games/*'] }, actions: ['analyses:read', 'analyses:run'] }],
+    reader: [{ scope: { repos: ['work:games/*'] }, actions: ['analyses:read'] }],
   },
 })
 const asGames = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'games' }
@@ -142,17 +139,17 @@ describe('job routes', () => {
       actor: 'root',
     })
 
-    const group = (await (
-      await send(app, 'POST', '/api/jobs', { analyzer: 'fleet', team: 'games' })
+    const fleetJob = (await (
+      await send(app, 'POST', '/api/jobs', { analyzer: 'fleet', forge: 'work' })
     ).json()) as Job
-    expect(group).toMatchObject({ repo: { forge: 'work', path: 'games' }, group: 'games' })
+    expect(fleetJob).toMatchObject({ repo: { forge: 'work', path: '*' } })
 
     const list = (await (await app.request('/api/jobs?status=queued&limit=10')).json()) as JobList
     expect(list.jobs.map((j) => j.analyzer)).toEqual(['fleet', 'changelog'])
     const byRepo = (await (await app.request('/api/jobs?repo=work:games/a')).json()) as JobList
     expect(byRepo.jobs.map((j) => j.id)).toEqual([job.id])
     const byAnalyzer = (await (await app.request('/api/jobs?analyzer=fleet')).json()) as JobList
-    expect(byAnalyzer.jobs.map((j) => j.id)).toEqual([group.id])
+    expect(byAnalyzer.jobs.map((j) => j.id)).toEqual([fleetJob.id])
     expect((await app.request('/api/jobs?status=bogus')).status).toBe(400)
     expect(list.people).toEqual({})
     const manual = (await (await app.request('/api/jobs?trigger=manual')).json()) as JobList
@@ -162,9 +159,9 @@ describe('job routes', () => {
     })
     expect((await app.request('/api/jobs?trigger=bogus')).status).toBe(400)
     const some = (await (
-      await app.request('/api/jobs?repos=work:games,work:tools/x')
+      await app.request('/api/jobs?repos=work:*,work:tools/x')
     ).json()) as JobList
-    expect(some.jobs.map((j) => j.id)).toEqual([group.id])
+    expect(some.jobs.map((j) => j.id)).toEqual([fleetJob.id])
     expect((await app.request('/api/jobs?repos=nope')).status).toBe(400)
 
     const detail = (await (await app.request(`/api/jobs/${job.id}`)).json()) as Job
@@ -195,9 +192,9 @@ describe('job routes', () => {
       return ((await response.json()) as { error: string }).error
     }
     expect(await error({ analyzer: 'nope', repo: 'work:games/a' })).toContain('unknown analyzer')
-    expect(await error({ analyzer: 'changelog', team: 'games' })).toContain('pass repo')
-    expect(await error({ analyzer: 'fleet', repo: 'work:games/a' })).toContain('pass team')
-    expect(await error({ analyzer: 'fleet', team: 'nope' })).toContain('unknown team')
+    expect(await error({ analyzer: 'changelog', forge: 'work' })).toContain('pass repo')
+    expect(await error({ analyzer: 'fleet', repo: 'work:games/a' })).toContain('pass forge')
+    expect(await error({ analyzer: 'fleet', forge: 'nope' })).toContain('not configured')
     expect(await error({ analyzer: 'changelog', repo: 'other:games/a' })).toContain(
       'not configured',
     )
@@ -220,7 +217,6 @@ describe('job routes', () => {
       await store.aiUsage.append({
         at: '2026-10-30T10:05:00.000Z',
         repo: { forge: 'work', path: 'games/a' },
-        teams: ['games'],
         taskKind: 'review',
         jobId,
         actor: 'system',
@@ -330,14 +326,14 @@ describe('job routes', () => {
     expect((await setup().request('/api/jobs/failures?days=x')).status).toBe(400)
   })
 
-  test('lists visible job targets with their teams and narrows lists to requested ones', async () => {
+  test('lists visible job targets and narrows lists to requested ones', async () => {
     await enqueueChangelog('games/a')
     await enqueueChangelog('tools/x')
     const app = setup(games)
     const targets = (await (
       await app.request('/api/jobs/targets', { headers: asGames })
     ).json()) as JobTargetList
-    expect(targets.targets).toEqual([{ repo: 'work:games/a', teams: ['games'] }])
+    expect(targets.targets).toEqual([{ repo: 'work:games/a' }])
     const hidden = (await (
       await app.request('/api/jobs?repos=work:tools/x', { headers: asGames })
     ).json()) as JobList
@@ -404,8 +400,7 @@ describe('job routes', () => {
     const other = await enqueueChangelog('tools/widget-cli')
     const fleet = await store.jobs.enqueue({
       analyzer: 'fleet',
-      repo: { forge: 'work', path: 'games' },
-      group: 'games',
+      repo: { forge: 'work', path: '*' },
       trigger: 'schedule',
       createdAt: '2026-10-30T11:00:00.000Z',
     })
@@ -439,8 +434,7 @@ describe('job routes', () => {
     await enqueueChangelog('games/b')
     await store.jobs.enqueue({
       analyzer: 'fleet',
-      repo: { forge: 'work', path: 'tools' },
-      group: 'tools',
+      repo: { forge: 'work', path: '*' },
       trigger: 'schedule',
       createdAt: '2026-10-30T11:00:00.000Z',
     })
@@ -514,7 +508,6 @@ describe('job routes', () => {
         store.aiUsage.append({
           at: '2026-10-30T11:30:00.000Z',
           repo: { forge: 'work', path },
-          teams: [path.split('/')[0]!],
           taskKind: 'review',
           actor: 'system',
           provider: 'anthropic',
@@ -543,7 +536,10 @@ describe('job routes', () => {
     const gamesAi = headerAuth({
       roles: {
         games: [
-          { scope: { teams: ['games'] }, actions: ['analyses:read', 'analyses:run', 'ai:read'] },
+          {
+            scope: { repos: ['work:games/*'] },
+            actions: ['analyses:read', 'analyses:run', 'ai:read'],
+          },
         ],
       },
     })
@@ -644,8 +640,8 @@ describe('job routes', () => {
       ).status,
     ).toBe(403)
     expect(
-      (await send(app, 'POST', '/api/jobs', { analyzer: 'fleet', team: 'games' }, asGames)).status,
-    ).toBe(201)
+      (await send(app, 'POST', '/api/jobs', { analyzer: 'fleet', forge: 'work' }, asGames)).status,
+    ).toBe(403)
   })
 })
 
@@ -654,7 +650,7 @@ describe('analyzers', () => {
     const list = (await (await setup().request('/api/jobs/analyzers')).json()) as JobAnalyzerList
     expect(list.analyzers.map(({ kind, label, scope }) => ({ kind, label, scope }))).toEqual([
       { kind: 'changelog', label: 'changelog', scope: 'repo' },
-      { kind: 'fleet', label: 'fleet', scope: 'group' },
+      { kind: 'fleet', label: 'fleet', scope: 'fleet' },
     ])
     expect(list.analyzers[0]?.schema).toMatchObject({ properties: { from: { type: 'string' } } })
   })
@@ -697,7 +693,7 @@ describe('gitlab webhook', () => {
     const jobs = await store.jobs.list()
     expect(
       jobs.map((j) => `${j.analyzer} ${j.repo.path} ${j.ref ?? '-'} ${j.trigger}`).toSorted(),
-    ).toEqual(['changelog games/a v2.0.0 tag', 'fleet games - tag'])
+    ).toEqual(['changelog games/a v2.0.0 tag', 'fleet * - tag'])
 
     await hook(app, tagPush('games/a', 'v2.0.0'))
     expect(await store.jobs.list()).toHaveLength(2)
@@ -735,7 +731,7 @@ describe('gitlab webhook', () => {
     expect((await hook(disabled, tagPush('games/a', 'v1'))).status).toBe(404)
   })
 
-  test('ignores unconfigured pushes, deleted tags and repositories outside onTag teams', async () => {
+  test('ignores unconfigured pushes, deleted tags and repositories outside onTag repos', async () => {
     const app = setup()
     expect(
       await ignored(await hook(app, branchPush('games/a', 'main'), 'hook-secret', 'Push Hook')),
@@ -743,7 +739,7 @@ describe('gitlab webhook', () => {
     expect(await ignored(await hook(app, tagPush('games/a', 'v1', '0'.repeat(40))))).toContain(
       'deleted',
     )
-    expect(await ignored(await hook(app, tagPush('tools/x', 'v1')))).toContain('onTag.teams')
+    expect(await ignored(await hook(app, tagPush('tools/x', 'v1')))).toContain('onTag.repos')
     expect((await hook(app, { object_kind: 'tag_push' })).status).toBe(400)
     expect(await store.jobs.list()).toEqual([])
   })

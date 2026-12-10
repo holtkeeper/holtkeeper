@@ -78,20 +78,20 @@ export function validateRepoPath(path: string): string | undefined {
   if (!value) return 'Enter the repository path'
   if (/\s/.test(value)) return 'Paths cannot contain spaces'
   if (value.startsWith('/') || value.endsWith('/')) return 'No leading or trailing "/"'
-  if (/[*?[\]{}]/.test(value)) return 'Use an exact path; edit the team or forge for patterns'
+  if (/[*?[\]{}]/.test(value)) return 'Use an exact path; edit the forge for patterns'
   if (!value.includes('/')) return 'Include the namespace: team/app'
   return undefined
 }
 
 /**
- * Checks an id of a forge, a schedule or a team: lowercase letters, digits and dashes, starting
+ * Checks an id of a forge or a schedule: lowercase letters, digits and dashes, starting
  * with a letter.
  */
 export const validateConfigId = (id: string): string | undefined =>
   /^[a-z][a-z0-9-]*$/.test(id.trim()) ? undefined : 'Lowercase letters, digits and dashes'
 
 /**
- * Pattern lists (a forge's fleet `include`, a team's `owns`) with exact `paths` added, each no
+ * Pattern lists (a forge's fleet `include`) with exact `paths` added, each no
  * longer excluded by the same exact path. Glob excludes stay: they keep matching.
  */
 export function withPaths(

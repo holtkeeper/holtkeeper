@@ -5,7 +5,6 @@ import { useState } from 'react'
 
 import { useReleaseOverview, useReleaseRefresh, useRepos } from '../../api/queries.ts'
 import { formatDateTime, formatRelative } from '../../lib/format.ts'
-import { foldScope } from '../../lib/home-scope.ts'
 import {
   type OverviewCounts,
   type OverviewSortKey,
@@ -48,10 +47,10 @@ import {
 } from '../../ui/index.ts'
 import { RepoLink } from '../repos/RepoLink.tsx'
 import { useConfigure } from '../settings/SettingsSheet.tsx'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { BumpTag } from './parts.tsx'
 
-type Row = ReleaseCard & { teams: string[] }
+type Row = ReleaseCard
 
 const legend: readonly LegendItem[] = [
   { tone: 'success', label: 'Deployed' },
@@ -222,17 +221,17 @@ function columnsFor(rows: readonly Row[]): FleetColumn<Row, OverviewSortKey>[] {
 }
 
 /**
- * Releases › Overview, read only: a strip of counts by state over the repositories in scope and
+ * Releases › Overview, read only: a strip of counts by state over the repositories the filter keeps and
  * every repository with releases on in a
  * sortable `FleetTable` with one column per environment (a tick strip beyond three). Rows open
  * the repository's timeline; repositories the viewer may set up but that are not listed link to
  * the setup page.
  */
 export function ReleasesPage() {
-  const overview = useReleaseOverview()
+  const repoFilter = useRepoFilter()
+  const overview = useReleaseOverview(repoFilter.period)
   const repos = useRepos()
   const refresh = useReleaseRefresh()
-  const { view, setView, homeTeams } = useScope()
   const settings = useConfigure('Release settings', pageSettingKeys.releases)
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
@@ -240,14 +239,7 @@ export function ReleasesPage() {
   const [environments, setEnvironments] = useState<string[]>([])
   const [sort, setSort] = useState<SortState<OverviewSortKey>>(null)
 
-  const teamsOf = new Map(
-    (repos.data?.repos ?? []).map((summary) => [repoKey(summary.repo), summary.teams]),
-  )
-  const cards: Row[] = (overview.data?.cards ?? []).map((card) => ({
-    ...card,
-    teams: teamsOf.get(repoKey(card.repo)) ?? [],
-  }))
-  const inScope = foldScope(cards, view, homeTeams, (card) => card.teams).shown
+  const cards: Row[] = overview.data?.cards ?? []
 
   const environmentNames = environmentColumns(cards).names
   const filtered = withEnvironments(filterOverview(cards, query), environments).filter(
@@ -259,7 +251,7 @@ export function ReleasesPage() {
   const presentStates = new Set(cards.map(overviewState))
 
   const listed = new Set(cards.map((card) => repoKey(card.repo)))
-  const unlisted = (repos.data?.repos ?? [])
+  const unlisted = (repoFilter.period ? [] : (repos.data?.repos ?? []))
     .filter((summary) => summary.configurable)
     .map((summary) => repoKey(summary.repo))
     .filter((key) => !listed.has(key))
@@ -307,7 +299,7 @@ export function ReleasesPage() {
             aria-label="Release counts"
             className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-panel"
           >
-            <Strip cells={stripCells(overviewCounts(inScope), overview.data)} />
+            <Strip cells={stripCells(overviewCounts(cards), overview.data)} />
           </section>
           <FleetTable<Row, OverviewSortKey>
             label="All repositories"
@@ -316,7 +308,12 @@ export function ReleasesPage() {
             columns={columns}
             sort={sort}
             onSort={setSort}
-            scope={{ value: view, onChange: setView, homeTeams }}
+            repoFilter={{
+              value: repoFilter.filter,
+              onChange: repoFilter.setFilter,
+              linked: repoFilter.linked,
+              ready: repoFilter.ready,
+            }}
             legend={legend}
             toolbar={
               <>
@@ -352,9 +349,6 @@ export function ReleasesPage() {
             }
             onOpen={(row) =>
               void navigate({ to: '/releases/timeline', search: { repo: repoKey(row.repo) } })
-            }
-            othersSummary={(others) =>
-              `${others.filter((row) => row.unreleased > 0).length} with unreleased commits`
             }
             caption="· rows open the repository timeline"
             empty={

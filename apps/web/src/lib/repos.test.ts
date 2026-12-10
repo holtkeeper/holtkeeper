@@ -11,18 +11,10 @@ import {
   folderAncestors,
   folderLabel,
   folderTree,
-  healthSummaryText,
   inFolderKey,
-  ownershipChange,
-  ownershipChangeText,
   parseReposSearch,
-  pickTeamTab,
   reposSort,
   stepKey,
-  teamEditLevel,
-  teamRows,
-  toTeamDraft,
-  toTeamInput,
   updatesText,
   withReposSort,
   worstFirst,
@@ -31,7 +23,6 @@ import { sortRows } from './table-sort.ts'
 
 const repo = (path: string, extra: Partial<RepoSummary> = {}): RepoSummary => ({
   repo: { forge: 'gitlab.acme.dev', path },
-  teams: ['web'],
   health: 'healthy',
   cells: {},
   ...extra,
@@ -44,7 +35,6 @@ describe('search parameters', () => {
     expect(
       parseReposSearch({
         q: 'widget',
-        team: ['web', '', 'web', 'payments'],
         health: 'failing,bogus',
         forge: 'github.com',
         sort: 'licenses',
@@ -57,7 +47,7 @@ describe('search parameters', () => {
       sort: 'licenses',
       dir: 'desc',
     })
-    expect(parseReposSearch({ sort: 'size', q: '', team: 3 })).toEqual({})
+    expect(parseReposSearch({ sort: 'size', q: '' })).toEqual({})
     expect(parseReposSearch({ sort: 'repo' })).toEqual({ sort: 'repo', dir: 'asc' })
   })
 
@@ -72,8 +62,8 @@ describe('search parameters', () => {
 
 const fleet = [
   repo('acme/widget-kit', { repo: { forge: 'github.com', path: 'acme/widget-kit' } }),
-  repo('acme/ledger-api', { teams: ['payments'], health: 'failing' }),
-  repo('acme/checkout-web', { teams: ['web', 'payments'], health: 'warnings' }),
+  repo('acme/ledger-api', { health: 'failing' }),
+  repo('acme/checkout-web', { health: 'warnings' }),
 ]
 
 const paths = (search: Parameters<typeof filterRepos>[1]) =>
@@ -83,10 +73,10 @@ const audit = (critical: number, high: number, active: number) =>
   ({ severities: { critical, high, medium: 0, low: 0, unknown: 0 }, active }) as never
 
 describe('filtering and sorting', () => {
-  test('filters by text over path and teams, health and forge', () => {
-    expect(paths({ q: 'PAY' })).toEqual(['acme/ledger-api', 'acme/checkout-web'])
+  test('filters by text over the path, health and forge', () => {
+    expect(paths({ q: 'LEDGER' })).toEqual(['acme/ledger-api'])
     expect(paths({ q: 'github.com:acme' })).toEqual(['acme/widget-kit'])
-    expect(paths({ q: 'payments', health: ['warnings'] })).toEqual(['acme/checkout-web'])
+    expect(paths({ q: 'acme', health: ['warnings'] })).toEqual(['acme/checkout-web'])
     expect(paths({ forge: ['gitlab.acme.dev'] })).toEqual(['acme/ledger-api', 'acme/checkout-web'])
   })
 
@@ -129,11 +119,11 @@ describe('summary strip', () => {
           freshness: { current: 3, total: 3 },
         }),
       ],
-      'in my teams',
+      'you were active in',
       NOW,
     )
     expect(cells.map((cell) => `${cell.value as number} ${cell.label as string}`)).toEqual([
-      '3 repositories in my teams',
+      '3 repositories you were active in',
       '1 healthy',
       '0 with warnings',
       '1 failing',
@@ -156,10 +146,7 @@ describe('summary strip', () => {
     ])
   })
 
-  test('texts for the folded row and updates', () => {
-    expect(healthSummaryText([repo('a/b'), repo('a/c', { health: 'not-analysed' })])).toBe(
-      '1 healthy · 0 with warnings · 0 failing · 1 not analysed',
-    )
+  test('texts for updates', () => {
     expect(updatesText(undefined)).toEqual({ text: '—', tone: 'none' })
     expect(updatesText({ via: 'polling', intervalMs: 300_000 }).text).toBe('Polling · 5m')
     expect(updatesText({ via: 'polling', lastError: 'boom' })).toEqual({
@@ -189,93 +176,6 @@ test('J, K and Enter drive the table except while typing or in a dialog', () => 
   expect(fleetKeyCommand({ key: 'j', editable: true })).toBeUndefined()
   expect(fleetKeyCommand({ key: 'Enter', inDialog: true })).toBeUndefined()
   expect(fleetKeyCommand({ key: 'k', metaKey: true })).toBeUndefined()
-})
-
-describe('teams', () => {
-  const widgets = {
-    title: 'Widgets',
-    owns: ['acme/round/**'],
-    exclude: ['acme/round/legacy-*'],
-    consumes: ['acme/shared/**'],
-    members: [{ id: 'ann@acme.test', role: 'maintainer' as const }],
-  }
-  const listing = [
-    repo('acme/round/web', { health: 'failing' }),
-    repo('acme/round/legacy-api'),
-    repo('acme/shared/kit'),
-    repo('acme/square/web', { teams: ['gizmo'] }),
-  ]
-
-  test('rows count what each team owns and consumes by its patterns, or by owner teams', () => {
-    const rows = teamRows(listing, [{ id: 'widgets', data: widgets }], (id) =>
-      id === 'widgets' ? 'Widgets' : id,
-    )
-    expect(rows.map((row) => [row.id, row.repos.length, row.consumed, row.counts.failing])).toEqual(
-      [
-        ['gizmo', 1, 0, 0],
-        ['web', 3, 0, 1],
-        ['widgets', 1, 1, 1],
-      ],
-    )
-    expect(rows[2]?.teams).toEqual(['widgets'])
-    expect(rows[2]?.definition?.title).toBe('Widgets')
-  })
-
-  test('global settings:write edits everything, a maintainer only title and members', () => {
-    expect(teamEditLevel([{ scope: { all: true }, actions: ['settings:write'] }], 'widgets')).toBe(
-      'full',
-    )
-    expect(teamEditLevel([{ scope: { teams: ['widgets'] }, actions: ['*'] }], 'widgets')).toBe(
-      'members',
-    )
-    expect(
-      teamEditLevel([{ scope: { teams: ['widgets'] }, actions: ['settings:write'] }], 'widgets'),
-    ).toBe('none')
-    expect(teamEditLevel([{ scope: { teams: ['gizmo'] }, actions: ['*'] }], 'widgets')).toBe('none')
-    expect(teamEditLevel([{ scope: { teams: ['widgets'] }, actions: ['*'] }], undefined)).toBe(
-      'none',
-    )
-  })
-
-  test('the draft round-trips; blanks and duplicates are dropped on save', () => {
-    const draft = toTeamDraft('widgets', widgets)
-    expect(toTeamInput(draft)).toEqual(widgets)
-    expect(
-      toTeamInput({
-        ...draft,
-        title: ' ',
-        owns: [' acme/round/** ', 'acme/round/**', ''],
-        members: [
-          { id: ' bob@acme.test ', role: 'member' },
-          { id: 'bob@acme.test', role: 'maintainer' },
-          { id: '', role: 'member' },
-        ],
-      }),
-    ).toEqual({
-      owns: ['acme/round/**'],
-      exclude: ['acme/round/legacy-*'],
-      consumes: ['acme/shared/**'],
-      members: [{ id: 'bob@acme.test', role: 'member' }],
-    })
-    expect(toTeamDraft()).toMatchObject({ id: '', owns: [], members: [] })
-  })
-
-  test('unsaved patterns preview who joins and who leaves', () => {
-    const change = ownershipChange(listing, widgets, { owns: ['acme/**/web'], exclude: [] })
-    expect(change.owned.map((r) => r.repo.path)).toEqual(['acme/round/web', 'acme/square/web'])
-    expect(change.joins.map((r) => r.repo.path)).toEqual(['acme/square/web'])
-    expect(change.leaves).toEqual([])
-    expect(ownershipChangeText(change)).toBe('adds 1 repository')
-    expect(ownershipChangeText({ joins: [], leaves: [1, 2] })).toBe('removes 2 repositories')
-    expect(ownershipChangeText({ joins: [], leaves: [] })).toBe('')
-  })
-
-  test('team tabs follow permissions', () => {
-    expect(pickTeamTab(() => true, 'stack').tab).toBe('stack')
-    const limited = pickTeamTab((action) => action === 'repos:read', 'settings')
-    expect(limited.tabs.map((tab) => tab.id)).toEqual(['repos'])
-    expect(limited.tab).toBe('repos')
-  })
 })
 
 describe('folder tree', () => {

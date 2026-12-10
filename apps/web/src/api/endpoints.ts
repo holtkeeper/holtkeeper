@@ -1,4 +1,6 @@
 import type {
+  ActivityPeriod,
+  MyActivity,
   EffectiveRules,
   LearningCreateBody,
   LearningCreateResult,
@@ -183,9 +185,8 @@ import { mcpRequest, request, uploadFile, urlOf } from './client.ts'
 
 const id = (value: string) => encodeURIComponent(value)
 
-/** Filters of the rule list: a team key, a repository and free text. */
+/** Filters of the rule list: a repository and free text. */
 export interface RuleQuery {
-  team?: string
   repo?: RepoRef
   text?: string
 }
@@ -209,14 +210,13 @@ export interface JobQuery {
   signature?: string
   /** Only the jobs that produced this analysis. */
   analysisId?: string
-  /** Id prefix, repository, team, analyzer or its label, matched by the server. */
+  /** Id prefix, repository, analyzer or its label, matched by the server. */
   q?: string
 }
 
 /** Config collections of `/api/config/<collection>` and the document type each holds. */
 export interface ConfigCollections {
   forges: 'forge'
-  teams: 'team'
   schedules: 'schedule'
   triggers: 'trigger'
 }
@@ -224,7 +224,6 @@ export interface ConfigCollections {
 /** Filters of `GET /api/ai/usage` and `GET /api/ai/runs`. */
 export interface AiUsageQuery {
   repo?: string
-  team?: string
   model?: string
   provider?: string
   taskKind?: string
@@ -235,8 +234,8 @@ export interface AiUsageQuery {
   /** `interactive` or `automatic`. */
   origin?: string
   actor?: string
-  /** Comma list of team keys; narrows what the caller may read. */
-  teams?: string
+  /** Only repositories the caller was active in during this period. */
+  activity?: ActivityPeriod
   from?: string
   to?: string
 }
@@ -244,8 +243,8 @@ export interface AiUsageQuery {
 /** Query of `GET /api/ai/overview`. */
 export interface AiOverviewQuery {
   period?: AiUsagePeriodKind
-  /** Comma list of team keys. */
-  teams?: string
+  /** Only repositories the caller was active in during this period. */
+  activity?: ActivityPeriod
   /** Narrows everything but budgets and caps, as `AiUsageQuery.feature`. */
   feature?: string
   /** `interactive` or `automatic`. */
@@ -443,13 +442,12 @@ export const api = {
   deleteSetting: (settingId: string) => request<void>('DELETE', `/api/settings/${id(settingId)}`),
   resolveSettings: (focus: ScopeFocus) =>
     request<ResolvedSettings>('GET', '/api/settings/resolve', {
-      query: focus.kind === 'repo' ? { repo: repoKey(focus.repo) } : { team: focus.team },
+      query: { repo: repoKey(focus.repo) },
     }),
 
   rules: (query: RuleQuery = {}) =>
     request<RuleList>('GET', '/api/rules', {
       query: {
-        team: query.team || undefined,
         repo: query.repo ? repoKey(query.repo) : undefined,
         text: query.text?.trim() || undefined,
       },
@@ -508,10 +506,6 @@ export const api = {
     request<RepoAccessBatch>('POST', `/api/forges/${id(forgeId)}/repositories/access`, {
       body: input,
     }),
-  teams: () => request<ConfigEntryList<'team'>>('GET', '/api/config/teams'),
-  putTeam: (teamId: string, data: PutConfigInput['team']) =>
-    request<ConfigEntryView<'team'>>('PUT', `/api/config/teams/${id(teamId)}`, { body: data }),
-
   configEntries: <C extends keyof ConfigCollections>(collection: C) =>
     request<ConfigEntryList<ConfigCollections[C]>>('GET', `/api/config/${collection}`),
   putConfigEntry: <C extends keyof ConfigCollections>(
@@ -536,13 +530,14 @@ export const api = {
   freshnessOverview: () => request<FreshnessOverview>('GET', '/api/automation/freshness'),
   backfillAnalyses: (input: AnalysisBackfillInput) =>
     request<AnalysisBackfillStarted>('POST', '/api/analyses/backfill', { body: input }),
-  qaTasks: (days: number) => request<QaTaskList>('GET', '/api/qa/tasks', { query: { days } }),
+  qaTasks: (days: number, activity?: ActivityPeriod) =>
+    request<QaTaskList>('GET', '/api/qa/tasks', { query: { days, activity } }),
   qaTask: (key: string) => request<QaTaskView>('GET', '/api/qa/task', { query: { key } }),
   summarizeQaTask: (key: string) =>
     request<QaSummaryView>('POST', '/api/qa/summary', { body: { key } }),
-  releaseOverview: (refresh = false) =>
+  releaseOverview: (refresh = false, activity?: ActivityPeriod) =>
     request<ReleaseOverview>('GET', '/api/releases/overview', {
-      query: { refresh: refresh ? 1 : undefined },
+      query: { refresh: refresh ? 1 : undefined, activity },
     }),
   releaseTimeline: (repo: RepoRef, offset = 0, limit = 10) =>
     request<ReleaseTimelineView>('GET', '/api/releases/timeline', {
@@ -649,13 +644,13 @@ export const api = {
 
   aiOverview: (query: AiOverviewQuery = {}) =>
     request<AiUsageOverview>('GET', '/api/ai/overview', { query: toQuery(query) }),
-  aiWeek: (query: { week?: string; teams?: string } = {}) =>
+  aiWeek: (query: { week?: string; activity?: ActivityPeriod } = {}) =>
     request<AiWeekBreakdown>('GET', '/api/ai/week', { query: toQuery(query) }),
   aiUsage: (filter: AiUsageQuery & { groupBy?: string }) =>
     request<AiUsageBuckets>('GET', '/api/ai/usage', { query: toQuery(filter) }),
   aiRuns: (filter: AiUsageQuery & { before?: string; limit?: number }) =>
     request<AiRunList>('GET', '/api/ai/runs', { query: toQuery(filter) }),
-  aiReviews: (query: { period?: AiUsagePeriodKind; teams?: string } = {}) =>
+  aiReviews: (query: { period?: AiUsagePeriodKind; activity?: ActivityPeriod } = {}) =>
     request<ReviewAnalytics>('GET', '/api/ai/reviews', { query: toQuery(query) }),
 
   history: (filter: HistoryQuery & { cursor?: string; limit?: number }) =>
@@ -729,6 +724,8 @@ export const api = {
   setAvatar: (seed: string | null) =>
     request<MePrincipal>('PUT', '/api/me/avatar', { body: { seed } satisfies SetAvatarInput }),
   preferences: () => request<UserPreferences>('GET', '/api/me/preferences'),
+  myActivity: (period: ActivityPeriod) =>
+    request<MyActivity>('GET', '/api/me/activity', { query: { period } }),
   setPreferences: (input: UserPreferencesInput) =>
     request<UserPreferences>('PUT', '/api/me/preferences', { body: input }),
 

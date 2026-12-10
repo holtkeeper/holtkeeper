@@ -65,11 +65,10 @@ type KnowledgeSection = 'rules' | 'learnings' | 'effective'
 
 /**
  * What a Knowledge link opens: a repository (`forge:path`) the lists are filtered to or whose
- * effective prompt is shown, a team filter, a rule or a learning by id.
+ * effective prompt is shown, a rule or a learning by id.
  */
 interface KnowledgeSearch {
   repo?: string
-  team?: string
   rule?: string
   learning?: string
 }
@@ -103,7 +102,6 @@ export const webPaths = {
   inbox: (search: InboxSearch = {}) => withSearch('/inbox', { ...search }),
   repos: () => '/repos',
   repo: (repo: string, search: RepoHubSearch = {}) => withSearch(repoHubPath(repo), { ...search }),
-  teams: () => '/repos/teams',
   security: (search: SecuritySearch = {}) => withSearch('/supply/security', { ...search }),
   secretReports: (report?: string) => withSearch('/supply/secret-reports', { report }),
   releaseTimeline: (repo: string) => withSearch('/releases/timeline', { repo }),

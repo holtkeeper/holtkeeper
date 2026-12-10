@@ -24,7 +24,7 @@ const definition = (
 const definitions = [
   definition('llm.budget', 'AI budget', 'AI', 'Weekly spend cap for agents'),
   definition('llm.provider', 'AI provider', 'AI'),
-  definition('access.crossTeam', 'Reach', 'Access', "What other teams' repositories people read"),
+  definition('access.catalogReach', 'Reach', 'Access', 'What people read past their grants'),
   definition('analyzers.branches', 'Branches', 'Analyzers', 'When a branch counts as stale'),
   definition('polling', 'Polling', 'System'),
   definition('analyzers.widget', 'Widget analyzer', 'Analyzers'),
@@ -111,7 +111,7 @@ test('every word must match, matches in labels rank before descriptions', () => 
   expect(searchSettings(everything, 'spend cap').map((e) => e.key)).toEqual(['llm.budget'])
   expect(searchSettings(everything, 'nothing like this')).toEqual([])
   expect(searchSettings(everything, 'stal').map((e) => e.key)).toEqual(['analyzers.branches'])
-  expect(searchSettings(everything, 'repositories')[0]?.id).toBe('section:people')
+  expect(searchSettings(everything, 'repositories')[0]?.id).toBe('section:policies')
   expect(searchSettings(everything, 'polling system').map((e) => e.key)).toEqual(['polling'])
 })
 

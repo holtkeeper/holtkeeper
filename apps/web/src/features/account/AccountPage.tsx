@@ -7,12 +7,11 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   UserRound,
-  UsersRound,
 } from 'lucide-react'
 import { type ComponentType, type ReactNode, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useAccount, useAuthMutations, useMcpTokens, usePreferences } from '../../api/queries.ts'
+import { useAccount, useAuthMutations, useMcpTokens } from '../../api/queries.ts'
 import { roleLabel, visibleSettingsSections } from '../../lib/access.ts'
 import {
   type AccountSectionId,
@@ -37,14 +36,12 @@ import { McpServer } from '../mcp/McpServer.tsx'
 import { docsUrl } from '../shell/nav.ts'
 import { NotFound } from '../shell/NotFound.tsx'
 import { useSession } from '../shell/session.ts'
-import { HomeTeams } from './HomeTeams.tsx'
 import { MyAccess } from './MyAccess.tsx'
 import { Preferences } from './Preferences.tsx'
 import { Profile } from './Profile.tsx'
 
 const icons: Record<AccountSectionId, ComponentType<{ className?: string }>> = {
   profile: UserRound,
-  teams: UsersRound,
   access: ShieldCheck,
   agents: Bot,
   preferences: SlidersHorizontal,
@@ -58,7 +55,6 @@ interface BodyProps {
 
 const bodies: Record<AccountSectionId, ComponentType<BodyProps>> = {
   profile: Profile,
-  teams: HomeTeams,
   access: MyAccess,
   agents: McpServer,
   preferences: Preferences,
@@ -165,14 +161,12 @@ function Header({
 
 function Nav({ section }: { section: AccountSectionId }) {
   const { principal } = useSession()
-  const preferences = usePreferences()
   const tokens = useMcpTokens()
   const role = useRoleLabel()
   const live = tokens.data?.available
     ? tokens.data.tokens.length - tokenStatusCounts(tokens.data.tokens).expired
     : undefined
   const meta: Partial<Record<AccountSectionId, ReactNode>> = {
-    teams: preferences.data?.homeTeams.length || undefined,
     access: role,
     agents: live === undefined ? undefined : `${live} active`,
   }
@@ -243,8 +237,8 @@ function UsersLayout({ section }: { section: AccountSectionId }) {
 
 /**
  * `/account/$section`: the signed-in principal's own account for every auth provider. A header
- * with role, the GitLab account, Docs and Sign out, a left `SubNav` and the section: Profile, My
- * teams, My access, Connect agents and Preferences. Only the `users` provider triggers
+ * with role, the GitLab account, Docs and Sign out, a left `SubNav` and the section: Profile,
+ * My access, Connect agents and Preferences. Only the `users` provider triggers
  * `/api/auth/*` requests.
  */
 export function AccountPage() {

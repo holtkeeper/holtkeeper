@@ -36,23 +36,21 @@ import { settingsSectionIds } from './settings-sections.ts'
 
 const repo = (
   path: string,
-  teams: string[] = ['web'],
   health: RepoSummary['health'] = 'not-analysed',
   cells: RepoSummary['cells'] = {},
 ): RepoSummary => ({
   repo: { forge: 'gitlab', path },
-  teams,
   health,
   cells,
 })
 
 const repos = [
-  repo('acme/checkout-web', ['web'], 'failing', {
+  repo('acme/checkout-web', 'failing', {
     security: { value: '1 high', sub: '', tone: 'warn' },
     jobs: { value: '3 failed', sub: '', tone: 'bad' },
     release: { value: 'Ready', sub: '', tone: 'ok' },
   }),
-  repo('acme/ledger-api', ['payments'], 'healthy', { jobs: { value: 'OK', sub: '', tone: 'ok' } }),
+  repo('acme/ledger-api', 'healthy', { jobs: { value: 'OK', sub: '', tone: 'ok' } }),
   repo('acme/widget'),
 ]
 
@@ -107,13 +105,13 @@ test('repositories carry their health and the cells that need attention', () => 
     title: 'acme/checkout-web',
     tone: 'danger',
     meta: 'Failing',
-    subtitle: 'web · Failing · Jobs 3 failed · Security 1 high',
+    subtitle: 'Failing · Jobs 3 failed · Security 1 high',
     link: { to: '/repos/$', params: { _splat: 'gitlab/acme/checkout-web' } },
   })
   expect(Object.keys(checkout?.repo?.cells ?? {})).toHaveLength(3)
   expect(ledger).toMatchObject({ tone: 'ok', meta: 'Healthy' })
   expect(widget).toMatchObject({ tone: 'none', meta: 'Not analysed' })
-  expect(rankItems(repoItems(repos), 'payments').map((each) => each.title)).toEqual([
+  expect(rankItems(repoItems(repos), 'ledger').map((each) => each.title)).toEqual([
     'acme/ledger-api',
   ])
 })

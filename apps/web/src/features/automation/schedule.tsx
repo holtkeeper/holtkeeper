@@ -4,7 +4,7 @@ import { Pause, Play } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useConfigMutations, useTeamTitles, useRunSchedule } from '../../api/queries.ts'
+import { useConfigMutations, useRunSchedule } from '../../api/queries.ts'
 import {
   cronFields,
   describeCadence,
@@ -210,7 +210,6 @@ const tagList = (items: readonly string[], mono = false) =>
  * breakdown, the next five run times and the rule in When / Where / If / Then / Limits terms.
  */
 export function ScheduleOverview({ row }: { row: ScheduleRow }) {
-  const titleOf = useTeamTitles()
   const data = row.entry.data
   const fields = data.cron ? cronFields(data.cron) : undefined
   const windows = describeWindows(data.windows)
@@ -286,12 +285,9 @@ export function ScheduleOverview({ row }: { row: ScheduleRow }) {
               value: data.jitterMinutes ? `${data.jitterMinutes} min` : null,
             },
             {
-              label: 'Teams',
-              value: data.teams?.length
-                ? tagList(data.teams.map((entry) => titleOf(entry)))
-                : 'Every repository',
+              label: 'Repositories',
+              value: data.repos?.length ? tagList(data.repos, true) : 'Every repository',
             },
-            { label: 'Repositories', value: tagList(data.repos ?? [], true) },
             { label: 'Only when', value: windows.length ? windows.join(', ') : 'Always' },
             { label: 'Analyzers', value: tagList(data.analyzers, true) },
             {

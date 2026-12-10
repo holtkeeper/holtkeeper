@@ -9,8 +9,6 @@ import type {
   Scope,
 } from '@holtkeeper/api'
 
-import { type TeamTitleOf, keyAsTitle } from './team-titles.ts'
-
 /** Every agent run a rule or learning can target, in display order, with its label. */
 export const ruleAgents: readonly { id: RuleAgent; label: string }[] = [
   { id: 'review', label: 'Review' },
@@ -28,14 +26,10 @@ export function agentsLabel(agents: readonly RuleAgent[] | undefined): string {
     .join(', ')
 }
 
-/** A scope in words as Knowledge shows it: `All repositories`, `Team Widgets`, `acme/*\/web`. */
-export function ruleScopeLabel(scope: Scope, titleOf: TeamTitleOf = keyAsTitle): string {
+/** A scope in words as Knowledge shows it: `All repositories` or `acme/*\/web · tools/*`. */
+export function ruleScopeLabel(scope: Scope): string {
   if (scope.all) return 'All repositories'
-  const parts = [
-    ...(scope.teams?.length ? [`Team ${scope.teams.map(titleOf).join(', ')}`] : []),
-    ...(scope.repos ?? []),
-  ]
-  return parts.join(' · ') || 'No repositories'
+  return (scope.repos ?? []).join(' · ') || 'No repositories'
 }
 
 /**
@@ -87,7 +81,7 @@ export const ruleDraftOf = (rule: RuleContent): RuleDraft => ({
   alwaysApply: rule.alwaysApply === true,
 })
 
-const coversNothing = (scope: Scope) => !scope.all && !scope.teams?.length && !scope.repos?.length
+const coversNothing = (scope: Scope) => !scope.all && !scope.repos?.length
 
 /** What keeps a draft from saving, in words; empty when it may be saved. */
 export function ruleDraftProblems(draft: RuleDraft): string[] {

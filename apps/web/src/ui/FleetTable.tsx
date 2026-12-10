@@ -1,3 +1,4 @@
+import type { RepoFilter } from '@holtkeeper/api'
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -8,8 +9,7 @@ import {
   useState,
 } from 'react'
 
-import { usePreferences } from '../api/queries.ts'
-import { type ScopeView, foldScope } from '../lib/home-scope.ts'
+import { periodOf } from '../lib/repo-filter.ts'
 import { fleetKeyCommand, stepKey } from '../lib/repos.ts'
 import { isEditableTarget } from '../lib/slash-focus.ts'
 import type { SortState } from '../lib/table-sort.ts'
@@ -17,8 +17,7 @@ import { Loading } from './Feedback.tsx'
 import { type LegendItem, Legend } from './Legend.tsx'
 import { ListFooter } from './ListFooter.tsx'
 import { Kbd } from './Misc.tsx'
-import { OtherTeams } from './OtherTeams.tsx'
-import { ChooseTeamsLink, NoTeamsState, ScopeSwitch } from './ScopeSwitch.tsx'
+import { NoActivityState, RepoFilterSwitch } from './RepoFilterSwitch.tsx'
 import { type StripCell, Strip } from './Strip.tsx'
 import { Table, Td, Th } from './Table.tsx'
 
@@ -43,24 +42,22 @@ const fromControl = (target: EventTarget | null) =>
   target instanceof Element && target.closest('a, button, input, label') !== null
 
 /**
- * The fleet list every workspace shares: a toolbar with the scope switch ("My teams | All I can
- * see"), the caller's filters and a legend; a summary `Strip` over the rows in scope; a sortable
- * table; and, in *My teams*, other teams' rows folded into one "Other teams · N" row that opens
- * them in place. A team position shows that team's rows, nothing folded; *My teams* waits for
- * preferences, and without home teams keeps only rows no team owns and links to choosing them.
- * `rows` arrive filtered and sorted; the table only splits them by scope.
+ * The fleet list every workspace shares: a toolbar with the repository filter ("All · My
+ * activity"), the caller's filters and a legend; a summary `Strip` over the rows; and a sortable
+ * table. `rows` arrive filtered and ordered (the repository filter applied); until the filter is
+ * `ready` a placeholder shows, and an activity filter that keeps nothing shows `NoActivityState`.
  * With `onOpen`, J and K select the next and previous row, Enter and a click open it.
  *
  * @public
  */
-export function FleetTable<T extends { teams: readonly string[] }, K extends string = string>({
+export function FleetTable<T, K extends string = string>({
   label,
   rows,
   rowKey,
   columns,
   sort,
   onSort,
-  scope,
+  repoFilter,
   strip,
   stripExtra,
   legend,
@@ -68,7 +65,6 @@ export function FleetTable<T extends { teams: readonly string[] }, K extends str
   onOpen,
   empty,
   noun = { one: 'repository', many: 'repositories' },
-  othersSummary,
   caption,
 }: {
   /** Accessible name of the table. */
@@ -78,42 +74,34 @@ export function FleetTable<T extends { teams: readonly string[] }, K extends str
   columns: readonly FleetColumn<T, K>[]
   sort?: SortState<K>
   onSort?: (next: SortState<K>) => void
-  /** The scope switch; without it every row shows and nothing folds. */
-  scope?: {
-    value: ScopeView
-    onChange: (view: ScopeView) => void
-    homeTeams: readonly string[]
+  /** The repository filter switch and whether what it needs has loaded. */
+  repoFilter?: {
+    value: RepoFilter
+    onChange: (filter: RepoFilter) => void
+    linked: boolean
+    ready: boolean
   }
-  /** Figures over the rows in scope, e.g. per health state. */
-  strip?: (shown: readonly T[], view: ScopeView) => readonly StripCell[]
+  /** Figures over the rows, e.g. per health state. */
+  strip?: (shown: readonly T[]) => readonly StripCell[]
   /** Content under the strip and above the table, e.g. a breakdown bar. */
   stripExtra?: ReactNode
   legend?: readonly LegendItem[]
-  /** Filter buttons and the like, after the scope switch. */
+  /** Filter buttons and the like, after the repository filter. */
   toolbar?: ReactNode
   onOpen?: (row: T) => void
-  /** Shown instead of the table when no row is in scope. */
+  /** Shown instead of the table when there is no row. */
   empty?: ReactNode
-  /** What the rows are, for the folded row and the footer. */
+  /** What the rows are, for the footer. */
   noun?: { one: string; many?: string }
-  /** Quiet text after the count of the folded row, e.g. "38 healthy · 2 failing". */
-  othersSummary?: (others: readonly T[]) => ReactNode
   /** Quiet text after "Showing N" in the footer. */
   caption?: ReactNode
 }) {
-  const view = scope?.value ?? 'all'
-  const homeTeams = scope?.homeTeams ?? []
-  const folded = foldScope(rows, view, homeTeams, (row) => row.teams)
-  const { shown, others } = folded
-  const preferences = usePreferences()
-  const mineScope = scope !== undefined && view === 'mine'
-  const pending = mineScope && preferences.isPending
-  const noTeams = mineScope && preferences.isSuccess && !homeTeams.length
-  const [othersOpen, setOthersOpen] = useState(false)
+  const pending = repoFilter !== undefined && !repoFilter.ready
+  const period = repoFilter ? periodOf(repoFilter.value) : undefined
+  const noActivity = period !== undefined && rows.length === 0
   const [selected, setSelected] = useState<string>()
   const body = useRef<HTMLTableSectionElement>(null)
-  const navigable = [...shown, ...(othersOpen ? others : [])]
-  const keys = navigable.map(rowKey)
+  const keys = rows.map(rowKey)
 
   const onKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (!onOpen) return
@@ -127,7 +115,7 @@ export function FleetTable<T extends { teams: readonly string[] }, K extends str
     })
     if (!command || event.defaultPrevented) return
     if (command === 'open') {
-      const row = navigable.find((candidate) => rowKey(candidate) === selected)
+      const row = rows.find((candidate) => rowKey(candidate) === selected)
       if (!row || fromControl(event.target)) return
       event.preventDefault()
       onOpen(row)
@@ -187,24 +175,21 @@ export function FleetTable<T extends { teams: readonly string[] }, K extends str
     )
   }
 
-  const cells = pending ? undefined : strip?.(shown, view)
-  const total = view === 'all' ? rows.length : shown.length
+  const cells = pending ? undefined : strip?.(rows)
 
   return (
     <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-panel">
-      {scope || toolbar || legend?.length ? (
+      {repoFilter || toolbar || legend?.length ? (
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-3.5 py-2.5">
-          {scope ? (
-            <ScopeSwitch
-              value={scope.value}
-              onChange={scope.onChange}
-              counts={folded.counts}
-              teamsLink={false}
+          {repoFilter ? (
+            <RepoFilterSwitch
+              value={repoFilter.value}
+              onChange={repoFilter.onChange}
+              linked={repoFilter.linked}
             />
           ) : null}
-          {scope && toolbar ? <span aria-hidden className="mx-1 h-4 w-px bg-line" /> : null}
+          {repoFilter && toolbar ? <span aria-hidden className="mx-1 h-4 w-px bg-line" /> : null}
           {toolbar}
-          {scope ? <ChooseTeamsLink /> : null}
           {legend?.length ? (
             <Legend items={legend} label="Status legend" className="ms-auto" />
           ) : null}
@@ -216,8 +201,12 @@ export function FleetTable<T extends { teams: readonly string[] }, K extends str
         <div className="p-4">
           <Loading />
         </div>
-      ) : shown.length === 0 && others.length === 0 && (empty || noTeams) ? (
-        <div className="p-4">{noTeams ? <NoTeamsState /> : empty}</div>
+      ) : noActivity && repoFilter ? (
+        <div className="p-4">
+          <NoActivityState period={period} onShowAll={() => repoFilter.onChange('all')} />
+        </div>
+      ) : rows.length === 0 && empty ? (
+        <div className="p-4">{empty}</div>
       ) : (
         <Table label={label}>
           <thead>
@@ -236,26 +225,12 @@ export function FleetTable<T extends { teams: readonly string[] }, K extends str
               ))}
             </tr>
           </thead>
-          <tbody ref={body}>
-            {shown.map(renderRow)}
-            <OtherTeams
-              variant="row"
-              count={others.length}
-              teams={folded.teams}
-              colSpan={columns.length}
-              noun={noun}
-              open={othersOpen}
-              onOpenChange={setOthersOpen}
-              {...(othersSummary && others.length ? { summary: othersSummary(others) } : {})}
-            >
-              {others.map(renderRow)}
-            </OtherTeams>
-          </tbody>
+          <tbody ref={body}>{rows.map(renderRow)}</tbody>
         </Table>
       )}
       <ListFooter
-        shown={shown.length + (othersOpen ? others.length : 0)}
-        total={total + (othersOpen ? others.length : 0)}
+        shown={rows.length}
+        total={rows.length}
         {...(noun.many ? { noun: noun.many } : {})}
         {...(caption ? { caption } : {})}
         {...(onOpen

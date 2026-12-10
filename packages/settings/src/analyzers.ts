@@ -1,4 +1,4 @@
-import type { RepoTarget } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { SettingEntry } from '@holtkeeper/store'
 
 import { repoAnalyzersKey, repoAnalyzersSchema } from './definitions.ts'
@@ -20,7 +20,7 @@ export interface ResolvedRepoAnalyzers {
  */
 export function resolveRepoAnalyzers(
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
 ): ResolvedRepoAnalyzers {
   const entry = resolveSetting(entries, repoAnalyzersKey, repo)
   if (!entry || entry.secret) return { off: [] }
@@ -36,7 +36,7 @@ export function resolveRepoAnalyzers(
  */
 export function analyzerOff(
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
   kind: string,
 ): { reason?: string } | undefined {
   const { off, reason } = resolveRepoAnalyzers(entries, repo)

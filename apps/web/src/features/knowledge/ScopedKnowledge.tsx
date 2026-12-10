@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { ExternalLink } from 'lucide-react'
 
 import { type RuleQuery } from '../../api/endpoints.ts'
-import { useLearnings, useRules, useTeamTitles } from '../../api/queries.ts'
+import { useLearnings, useRules } from '../../api/queries.ts'
 import { defaultLearningStatuses, learningStatusOf, learningTiming } from '../../lib/learnings.ts'
 import { activationLabels, activationOf, agentsLabel, ruleScopeLabel } from '../../lib/rules.ts'
 import { ErrorState, LinkButton, Placeholder, Tag } from '../../ui/index.ts'
@@ -27,11 +27,10 @@ function Heading({
 }
 
 /**
- * The panel rules a repository or team gets, as a compact list linking to each rule on
+ * The panel rules a repository gets, as a compact list linking to each rule on
  * Knowledge › Rules.
  */
 export function ScopedRules({ query, title }: { query: RuleQuery; title: string }) {
-  const titleOf = useTeamTitles()
   const rules = useRules(query)
   return (
     <section className="flex flex-col gap-2">
@@ -53,7 +52,7 @@ export function ScopedRules({ query, title }: { query: RuleQuery; title: string 
               >
                 {rule.title}
               </Link>
-              <span className="text-xs text-muted">{ruleScopeLabel(rule.scope, titleOf)}</span>
+              <span className="text-xs text-muted">{ruleScopeLabel(rule.scope)}</span>
               <Tag>{activationLabels[activationOf(rule)]}</Tag>
               <span className="text-xs text-muted">{agentsLabel(rule.agents)}</span>
             </li>

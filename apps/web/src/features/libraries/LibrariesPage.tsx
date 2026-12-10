@@ -1,14 +1,13 @@
-import type { DependencyTable, RepoRef } from '@holtkeeper/api'
+import type { DependencyRow, DependencyTable, RepoRef } from '@holtkeeper/api'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { Braces, Copy, Download, Package, Rocket } from 'lucide-react'
 import { useState } from 'react'
 
-import { useDependencies, useDependency, useTeamTitles } from '../../api/queries.ts'
+import { useDependencies, useDependency } from '../../api/queries.ts'
 import {
   type DependencyFilter,
   type LibrariesSearch,
   type LibrariesSortKey,
-  type LibraryFleetRow,
   behindLabel,
   behindTone,
   dependencyFilters,
@@ -20,7 +19,7 @@ import {
   libraryTotals,
   parseLibraryKey,
   parseLibraryTab,
-  scopeLibraryRows,
+  activityLibraryRows,
   sortRows,
   toCsv,
   upgradeVersions,
@@ -28,7 +27,6 @@ import {
 } from '../../lib/dependencies.ts'
 import { neighbours } from '../../lib/flow.ts'
 import { formatRelative, plural } from '../../lib/format.ts'
-import { type ScopeView, foldScope, scopeSuffix } from '../../lib/home-scope.ts'
 import { type LibraryEcosystem, libraryEcosystems } from '../../lib/libraries.ts'
 import { parseRepoKey, repoKey } from '../../lib/repo.ts'
 import { pageSettingKeys } from '../../lib/settings-sections.ts'
@@ -54,7 +52,7 @@ import {
 } from '../../ui/index.ts'
 import { useRunJob } from '../jobs/RunJobDialog.tsx'
 import { useConfigure } from '../settings/SettingsSheet.tsx'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { LibraryDetail, type LibraryState } from './LibraryDetail.tsx'
 
 const behindLegend = [
@@ -63,7 +61,7 @@ const behindLegend = [
   { tone: 'danger', label: '2+ behind' },
 ] as const
 
-const columns: readonly FleetColumn<LibraryFleetRow, LibrariesSortKey>[] = [
+const columns: readonly FleetColumn<DependencyRow, LibrariesSortKey>[] = [
   {
     id: 'name',
     header: 'Library',
@@ -175,13 +173,10 @@ interface TableState {
 function useLibraryRows(
   table: DependencyTable | undefined,
   state: TableState,
-  options: { repo?: string; view: ScopeView },
+  options: { repo?: string; active?: readonly string[] | undefined },
 ) {
-  const { homeTeams } = useScope()
   if (!table) return undefined
-  const view = options.repo ? 'all' : options.view
-  const scoped = scopeLibraryRows(table.libraries, table.repos, view, homeTeams)
-  const inView = foldScope(scoped, view, homeTeams, (row) => row.teams).shown
+  const scoped = activityLibraryRows(table.libraries, options.repo ? undefined : options.active)
   const filter = {
     query: state.query,
     ecosystem: state.ecosystem,
@@ -189,11 +184,11 @@ function useLibraryRows(
     ...(options.repo ? { repo: options.repo } : {}),
   }
   const rows = sortRows(filterRows(scoped, filter), state.sort)
-  const counts = filterCounts(inView, filter)
+  const counts = filterCounts(scoped, filter)
   const ecosystems = libraryEcosystems.filter((entry) =>
     table.libraries.some((row) => row.ecosystem === entry.id),
   )
-  return { rows, counts, ecosystems, homeTeams }
+  return { rows, counts, ecosystems }
 }
 
 function Toolbar({
@@ -248,7 +243,7 @@ function Toolbar({
 
 const strip =
   (read: string | undefined, suffix: string) =>
-  (shown: readonly LibraryFleetRow[]): StripCell[] => {
+  (shown: readonly DependencyRow[]): StripCell[] => {
     const totals = libraryTotals(shown)
     return [
       {
@@ -276,19 +271,18 @@ const emptyState = (filtered: boolean) => (
 
 /**
  * One row per library the readable repositories use: versions in use, latest, how far behind,
- * advisories and update merge requests, scoped to the viewer's team by default. Segments,
+ * advisories and update merge requests, narrowed by the repository filter. Segments,
  * ecosystem, name filter and sort live in the URL; a row opens the library in a side sheet with
  * Overview, Upgrade and Docs, and **Open as page** shows all its tabs.
  */
 export function LibrariesPage() {
-  const titleOf = useTeamTitles()
   const search: LibrariesSearch = useSearch({ strict: false })
   const navigate = useNavigate()
   const repo = parseRepoKey(search.repo)
   const open = parseLibraryKey(search.library)
   const tab = parseLibraryTab(search.tab, librarySheetTabs)
   const table = useDependencies()
-  const { view, setView } = useScope()
+  const repoFilter = useRepoFilter()
   const [sheetState, setSheetState] = useState<LibraryState>({})
   const { configure, sheet: settingsSheet } = useConfigure(
     'Libraries settings',
@@ -367,13 +361,9 @@ export function LibrariesPage() {
       : undefined
 
   const data = table.data
-  const shown = useLibraryRows(data, state, { view, ...(repo ? { repo: repoKey(repo) } : {}) })
-  const keys = shown
-    ? (repo
-        ? shown.rows
-        : foldScope(shown.rows, view, shown.homeTeams, (row) => row.teams).shown
-      ).map(libraryKey)
-    : []
+  const active = repoFilter.period ? repoFilter.activity.map((entry) => entry.repo) : undefined
+  const shown = useLibraryRows(data, state, { active, ...(repo ? { repo: repoKey(repo) } : {}) })
+  const keys = shown ? shown.rows.map(libraryKey) : []
   const step = neighbours(keys, search.library)
   const filtered = Boolean(search.q || search.segment || search.ecosystem)
 
@@ -422,7 +412,7 @@ export function LibrariesPage() {
       ) : table.isError ? (
         <ErrorState error={table.error} />
       ) : shown && data ? (
-        <FleetTable<LibraryFleetRow, LibrariesSortKey>
+        <FleetTable<DependencyRow, LibrariesSortKey>
           label="Libraries"
           rows={shown.rows}
           rowKey={libraryKey}
@@ -431,8 +421,15 @@ export function LibrariesPage() {
           onSort={(sort) => onState({ sort })}
           {...(repo
             ? {}
-            : { scope: { value: view, onChange: setView, homeTeams: shown.homeTeams } })}
-          strip={strip(newestRead(data), repo ? '' : scopeSuffix(view, titleOf))}
+            : {
+                repoFilter: {
+                  value: repoFilter.filter,
+                  onChange: repoFilter.setFilter,
+                  linked: repoFilter.linked,
+                  ready: repoFilter.ready,
+                },
+              })}
+          strip={strip(newestRead(data), !repo && active ? ' you were active in' : '')}
           legend={behindLegend}
           toolbar={
             <Toolbar
@@ -545,12 +542,12 @@ export function RepoLibraries({ repo }: { repo: RepoRef }) {
     sort: null,
   })
   const key = repoKey(repo)
-  const shown = useLibraryRows(table.data, state, { repo: key, view: 'all' })
+  const shown = useLibraryRows(table.data, state, { repo: key })
   if (table.isPending) return <Placeholder className="h-64" />
   if (table.isError) return <ErrorState error={table.error} />
   if (!shown) return null
   return (
-    <FleetTable<LibraryFleetRow, LibrariesSortKey>
+    <FleetTable<DependencyRow, LibrariesSortKey>
       label={`Libraries ${key} uses`}
       rows={shown.rows}
       rowKey={libraryKey}

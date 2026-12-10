@@ -73,7 +73,6 @@ const sameActions = (a: readonly (Action | '*')[], b: readonly (Action | '*')[])
 function mergeScopes(scopes: readonly Scope[]): Scope {
   if (scopes.some((scope) => scope.all)) return { all: true }
   return normalizeScope({
-    teams: scopes.flatMap((scope) => scope.teams ?? []),
     repos: scopes.flatMap((scope) => scope.repos ?? []),
   })
 }

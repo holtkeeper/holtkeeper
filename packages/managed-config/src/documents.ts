@@ -1,22 +1,13 @@
-import { pathPatternSchema, teamKeySchema, teamMemberSchema } from '@holtkeeper/access'
-import {
-  everyPattern,
-  isTimeZone,
-  looksLikeCron,
-  teamTitleSchema,
-  weekdays,
-} from '@holtkeeper/core'
+import { pathPatternSchema } from '@holtkeeper/access'
+import { everyPattern, isTimeZone, looksLikeCron, weekdays } from '@holtkeeper/core'
 import type { ConfigDocumentType, TriggerDocumentData } from '@holtkeeper/store'
 import { Cron } from 'croner'
 import { z } from 'zod'
 
-/** Ids of forges, schedules and teams: lowercase letters, digits and dashes. */
+/** Ids of forges and schedules: lowercase letters, digits and dashes. */
 export const configIdSchema = z
   .string()
   .regex(/^[a-z][a-z0-9-]*$/, 'use lowercase letters, digits and dashes')
-
-/** Ids of teams: flat keys (`TEAM_KEY_PATTERN` of `@holtkeeper/access`). */
-export const teamIdSchema = teamKeySchema
 
 const parsesAsCron = (expression: string) => {
   try {
@@ -45,23 +36,13 @@ export const forgeDataSchema = z.object({
   cachePackages: z.boolean().optional(),
   /** Username Holtkeeper posts as on this forge; its own events and merge requests are ignored. */
   botUsername: z.string().trim().min(1).optional(),
-  /** Folders of this forge Holtkeeper works on besides what teams own or consume. */
+  /** Folders of this forge Holtkeeper works on. */
   include: z.array(pathPatternSchema).optional(),
   /** Folders left out of the fleet. */
   exclude: z.array(pathPatternSchema).optional(),
 })
 
-/** A team document: owned and consumed path patterns and members. */
-export const teamDataSchema = z.object({
-  title: teamTitleSchema.optional(),
-  owns: z.array(pathPatternSchema).min(1),
-  exclude: z.array(pathPatternSchema).default([]),
-  consumes: z.array(pathPatternSchema).default([]),
-  members: z.array(teamMemberSchema).default([]),
-})
-
 const targetShape = {
-  teams: z.array(teamKeySchema).optional(),
   repos: z.array(pathPatternSchema).optional(),
 }
 
@@ -141,7 +122,6 @@ export const triggerDataSchema = z.discriminatedUnion('on', [
 /** Body schemas of the panel's CRUD endpoints, by document type. */
 export const documentDataSchemas = {
   forge: forgeDataSchema,
-  team: teamDataSchema,
   repoTraits: repoTraitsDataSchema,
   schedule: scheduleDataSchema,
   trigger: triggerDataSchema,

@@ -1,6 +1,5 @@
-import type { RepoTarget } from '@holtkeeper/access'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
-import type { GitForge } from '@holtkeeper/forge'
+import type { GitForge, RepoRef } from '@holtkeeper/forge'
 import {
   DEFAULT_LEARNING_POLICY,
   type LearningPolicy,
@@ -22,7 +21,7 @@ import {
 import type { KvStore, Learning, RuleAgent, SettingEntry, Store } from '@holtkeeper/store'
 import { z } from 'zod'
 
-import { forgeFor, parseRepo, repoTarget, teamLabeler } from './context.ts'
+import { forgeFor, parseRepo } from './context.ts'
 
 /** What `readForgeRuleFiles` needs from a forge client. */
 export type RuleFilesForge = Pick<GitForge, 'readFile' | 'listFiles' | 'headCommit'>
@@ -82,7 +81,7 @@ const numberSetting = (entry: SettingEntry | undefined, fallback: number) =>
  */
 export function learningPolicyFor(
   entries: readonly SettingEntry[],
-  repo?: RepoTarget,
+  repo?: RepoRef,
 ): LearningPolicy {
   const entry = (key: string) =>
     repo ? resolveSetting(entries, key, repo) : resolveGlobalSetting(entries, key)
@@ -96,20 +95,20 @@ export function learningPolicyFor(
 }
 
 /**
- * The one repository a learning scope names exactly (`{ repos: ['forge:path'] }` without globs),
- * with its owner teams; `undefined` for wider scopes.
+ * The one repository a learning scope names exactly (`{ repos: ['forge:path'] }` without globs);
+ * `undefined` for wider scopes.
  */
 function learningRepo(
   config: HoltkeeperConfig,
   learning: Pick<Learning, 'scope'>,
-): RepoTarget | undefined {
+): RepoRef | undefined {
   const { scope } = learning
-  if (scope.all || scope.teams?.length || scope.repos?.length !== 1) return undefined
+  if (scope.all || scope.repos?.length !== 1) return undefined
   const value = scope.repos[0] ?? ''
   if (/[*?[\]{}]/.test(value)) return undefined
   try {
     const ref = parseRepo(value)
-    return ref && repoTarget(config, ref)
+    return ref
   } catch {
     return undefined
   }
@@ -170,7 +169,7 @@ export async function settleLearnings(deps: {
 
 /** What one agent run asks the resolver for. */
 interface RulesRequest {
-  repo: RepoTarget
+  repo: RepoRef
   agent: RuleAgent
   /** Repository-relative paths the run touches; absent: every file-scoped rule, with its paths. */
   files?: readonly string[]
@@ -195,8 +194,7 @@ export type RulesResolver = (request: RulesRequest) => Promise<ResolvedRules>
  * The one resolver every agent run on a repository goes through (reviews, thread replies, agent
  * tasks, chat, release notes, QA and the MCP `repo_rules` tool): panel rules, the repository's
  * rules files (given, or read from the forge's default branch and cached by head sha), policies
- * from settings for `agent`, and live learnings, combined by `resolveRules` with team keys named
- * as the config names them. A forge that cannot be read leaves the repository files out (logged).
+ * from settings for `agent`, and live learnings, combined by `resolveRules`. A forge that cannot be read leaves the repository files out (logged).
  */
 export function createRulesResolver(deps: RulesResolverDeps): RulesResolver {
   const forgeOf = deps.forgeOf ?? ((forgeId: string) => forgeFor(deps.config, forgeId))
@@ -231,7 +229,6 @@ export function createRulesResolver(deps: RulesResolverDeps): RulesResolver {
       repoFiles,
       learnings,
       policies: policiesFor(entries, request.repo, request.agent),
-      teamTitle: teamLabeler(deps.config),
     })
   }
 }

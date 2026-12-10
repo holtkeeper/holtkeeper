@@ -11,7 +11,6 @@ import type {
 import { patternMatches } from '@holtkeeper/api'
 
 import { isoDay } from './format.ts'
-import { inHomeTeams } from './home-scope.ts'
 import { searchEntry, searchEnum, searchList, searchText } from './search-params.ts'
 import { severities, severityRank } from './severity.ts'
 
@@ -87,20 +86,15 @@ export const findingStatusTone = (status: FindingStatus): 'danger' | 'default' =
 /** The sheet key of a group: `<advisory>:<package>`. */
 export const findingKey = (group: FindingGroup): string => `${group.advisory}:${group.package}`
 
-/** A finding group as fleet tables take it: `teams` joins the owner teams of its repositories. */
+/** A finding group as fleet tables take it. */
 export interface FindingGroupRow {
   key: string
   group: FindingGroup
-  teams: string[]
 }
 
-/** Wraps groups as rows; a group belongs to every team one of its repositories belongs to. */
+/** Wraps groups as rows. */
 export const findingRows = (groups: readonly FindingGroup[]): FindingGroupRow[] =>
-  groups.map((group) => ({
-    key: findingKey(group),
-    group,
-    teams: [...new Set(group.repos.flatMap((repo) => repo.teams))].toSorted(),
-  }))
+  groups.map((group) => ({ key: findingKey(group), group }))
 
 const matchesText = (group: FindingGroup, q: string): boolean => {
   const needle = q.trim().toLowerCase()
@@ -322,10 +316,9 @@ export function allowlistRows(
     )
 }
 
-/** Whether a setting scope reaches a repository (`forge:path` with its owner teams). */
-export function scopeCovers(scope: Scope, repo: Pick<FindingRepo, 'repo' | 'teams'>): boolean {
+/** Whether a setting scope reaches a repository (`forge:path`). */
+export function scopeCovers(scope: Scope, repo: Pick<FindingRepo, 'repo'>): boolean {
   if (scope.all) return true
-  if (scope.teams?.length && inHomeTeams(scope.teams, repo.teams)) return true
   const separator = repo.repo.indexOf(':')
   const forge = repo.repo.slice(0, separator)
   const path = repo.repo.slice(separator + 1)

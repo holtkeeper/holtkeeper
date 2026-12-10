@@ -1,4 +1,5 @@
-import { globMatches, type RepoTarget, scopeCoversRepo } from '@holtkeeper/access'
+import { globMatches, scopeCoversRepo } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { RuleAgent, RuleContent } from '@holtkeeper/store'
 
 /** Every agent run a rule can target, in display order. */
@@ -32,6 +33,6 @@ export function ruleActivation(
 /** Whether a rule's scope covers `repo` and `agent` reads it. */
 export const ruleApplies = (
   rule: Pick<RuleContent, 'scope' | 'agents'>,
-  repo: RepoTarget,
+  repo: RepoRef,
   agent: RuleAgent,
 ): boolean => scopeCoversRepo(rule.scope, repo) && forAgent(rule.agents, agent)

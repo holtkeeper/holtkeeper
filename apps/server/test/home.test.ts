@@ -32,9 +32,6 @@ const NOW = '2026-10-30T12:00:00.000Z'
 const now = new Date(NOW)
 const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString()
 
-const teamsOf = (repo: string) =>
-  repo.startsWith('work:shapes/') ? ['shapes'] : repo.startsWith('work:colors/') ? ['colors'] : []
-
 const job = (patch: Partial<Job> & { path: string }): Job => {
   const { path, ...rest } = patch
   return {
@@ -90,7 +87,6 @@ const card = (path: string, patch: Partial<ReleaseCard>): ReleaseCard => ({
 
 const sources = (patch: Partial<HomeSources> = {}): HomeSources => ({
   now,
-  teamsOf,
   analyzerLabel: (kind) => (kind === 'widgets' ? 'Widgets' : kind),
   failedJobs: [],
   blockedJobs: [],
@@ -159,7 +155,6 @@ const findingGroup = (advisory: string, urgent: boolean, statuses: string[]): Fi
   fixedIn: ['2.0.0'],
   repos: statuses.map((status, index) => ({
     repo: index ? 'work:colors/red' : 'work:shapes/circle',
-    teams: [],
     versions: ['1.0.0'],
     sources: ['package-lock.json'],
     status: status as 'open' | 'allowlisted',
@@ -192,10 +187,7 @@ describe('Needs attention rules', () => {
       ['Widgets failed 1 time', 'medium', 1],
     ])
     expect(items[0]?.detail).toBe('boom at 1')
-    expect(items[0]?.repos).toEqual([
-      { repo: 'work:shapes/circle', teams: ['shapes'] },
-      { repo: 'work:colors/red', teams: ['colors'] },
-    ])
+    expect(items[0]?.repos).toEqual([{ repo: 'work:shapes/circle' }, { repo: 'work:colors/red' }])
     expect(items[0]?.href).toBe('/ops/runs?status=failed&analyzer=widgets&signature=sig-a')
     expect(items[1]?.href).toContain('repo=work%3Ashapes%2Fsquare')
     expect(items.map((item) => item.id)).toEqual([
@@ -225,20 +217,20 @@ describe('Needs attention rules', () => {
     expect(shapesOnly[0]?.action.type).toBe('open')
     const group = failureItems(
       sources({
-        failedJobs: [job({ path: 'shapes', group: 'shapes', errorSignature: 'sig-c' })],
+        failedJobs: [job({ path: '*', errorSignature: 'sig-c' })],
         canRetry: () => true,
       }),
     )
     expect(group[0]?.action.type).toBe('open')
   })
 
-  test('a team analysis failure belongs to the team it ran for', () => {
+  test('a fleet analysis failure belongs to its forge', () => {
     const items = failureItems(
       sources({
-        failedJobs: [job({ path: 'round', group: 'round', errorSignature: 'sig-d' })],
+        failedJobs: [job({ path: '*', errorSignature: 'sig-d' })],
       }),
     )
-    expect(items[0]?.repos).toEqual([{ repo: 'work:round', teams: ['round'] }])
+    expect(items[0]?.repos).toEqual([{ repo: 'work:*' }])
   })
 
   test('failures without a signature group per analyzer and repository', () => {
@@ -355,7 +347,7 @@ describe('Needs attention rules', () => {
     ])
     expect(items[0]).toMatchObject({
       detail: 'No fix yet',
-      repos: [{ repo: 'work:shapes/circle', teams: ['shapes'] }],
+      repos: [{ repo: 'work:shapes/circle' }],
       at: '2026-10-23T00:00:00.000Z',
       href: '/inbox?item=allowlist%3As1%3AGHSA-old&kind=allowlist',
     })
@@ -488,13 +480,13 @@ describe('Needs attention rules', () => {
     const [square] = notAnalysedItems(
       sources({
         ...base,
-        access: (repo) => (action) => action !== 'analyses:read' || repo.teams.includes('shapes'),
+        access: (repo) => (action) => action !== 'analyses:read' || repo.path.startsWith('shapes/'),
       }),
     )
     expect(square).toMatchObject({
       kind: 'not-analysed',
       severity: 'low',
-      repos: [{ repo: 'work:shapes/square', teams: ['shapes'] }],
+      repos: [{ repo: 'work:shapes/square' }],
       href: '/repos/work/shapes/square',
     })
   })
@@ -535,18 +527,15 @@ describe('Needs attention rules', () => {
 
 describe('summarizeChanges', () => {
   test('one sentence per successful high-signal event, newest first, with a link', () => {
-    const changes = summarizeChanges(
-      [
-        event('repo.discover', hoursAgo(1), 'work:shapes/circle', 'u2'),
-        event('repo.discover', hoursAgo(5), undefined, 'u1'),
-        event('setting.update', hoursAgo(2)),
-        event('user.preferences', hoursAgo(1)),
-        event('user.login', hoursAgo(1)),
-        event('job.create', hoursAgo(1), 'work:shapes/circle'),
-        { ...event('rule.update', hoursAgo(1)), outcome: 'denied' },
-      ],
-      teamsOf,
-    )
+    const changes = summarizeChanges([
+      event('repo.discover', hoursAgo(1), 'work:shapes/circle', 'u2'),
+      event('repo.discover', hoursAgo(5), undefined, 'u1'),
+      event('setting.update', hoursAgo(2)),
+      event('user.preferences', hoursAgo(1)),
+      event('user.login', hoursAgo(1)),
+      event('job.create', hoursAgo(1), 'work:shapes/circle'),
+      { ...event('rule.update', hoursAgo(1)), outcome: 'denied' },
+    ])
     expect(changes).toEqual([
       {
         id: `repo.discover-${hoursAgo(1)}`,
@@ -555,7 +544,7 @@ describe('summarizeChanges', () => {
         href: '/repos/work/shapes/circle',
         at: hoursAgo(1),
         actor: 'u2',
-        repo: { repo: 'work:shapes/circle', teams: ['shapes'] },
+        repo: { repo: 'work:shapes/circle' },
       },
       {
         id: `setting.update-${hoursAgo(2)}`,
@@ -577,55 +566,46 @@ describe('summarizeChanges', () => {
   })
 
   test('allowlist renewals are changes and release events are not', () => {
-    const changes = summarizeChanges(
-      [
-        event('release.dismiss', hoursAgo(2), 'work:colors/red', 'u1', { sha: 'abc123' }),
-        event('release.versioned', hoursAgo(2), 'work:colors/red', 'u1', { version: '1.0.0' }),
-        event('allowlist.renew', hoursAgo(3), undefined, 'u1', {
-          key: 'audit.allowlist',
-          advisory: 'GHSA-1234',
-        }),
-      ],
-      teamsOf,
-    )
+    const changes = summarizeChanges([
+      event('release.dismiss', hoursAgo(2), 'work:colors/red', 'u1', { sha: 'abc123' }),
+      event('release.versioned', hoursAgo(2), 'work:colors/red', 'u1', { version: '1.0.0' }),
+      event('allowlist.renew', hoursAgo(3), undefined, 'u1', {
+        key: 'audit.allowlist',
+        advisory: 'GHSA-1234',
+      }),
+    ])
     expect(changes.map((change) => [change.kind, change.text, change.href])).toEqual([
       ['settings', 'Renewed the allowlist entry for GHSA-1234', '/supply/security'],
     ])
   })
 
   test('learning decisions and rule edits are changes', () => {
-    const changes = summarizeChanges(
-      [
-        {
-          ...event('learning.approve', hoursAgo(1), 'work:shapes/circle'),
-          target: { type: 'learning', id: 'l-1', repo: 'work:shapes/circle' },
-        },
-        { ...event('learning.reject', hoursAgo(2)), target: { type: 'learning', id: 'l-2' } },
-        { ...event('learning.update', hoursAgo(2)), target: { type: 'learning', id: 'l-3' } },
-        { ...event('rule.update', hoursAgo(3)), target: { type: 'rule', id: 'r-1' } },
-        { ...event('rule.delete', hoursAgo(4)), target: { type: 'rule', id: 'r-2' } },
-      ],
-      teamsOf,
-    )
+    const changes = summarizeChanges([
+      {
+        ...event('learning.approve', hoursAgo(1), 'work:shapes/circle'),
+        target: { type: 'learning', id: 'l-1', repo: 'work:shapes/circle' },
+      },
+      { ...event('learning.reject', hoursAgo(2)), target: { type: 'learning', id: 'l-2' } },
+      { ...event('learning.update', hoursAgo(2)), target: { type: 'learning', id: 'l-3' } },
+      { ...event('rule.update', hoursAgo(3)), target: { type: 'rule', id: 'r-1' } },
+      { ...event('rule.delete', hoursAgo(4)), target: { type: 'rule', id: 'r-2' } },
+    ])
     expect(changes.map((change) => [change.text, change.href])).toEqual([
       ['Approved a learned rule for shapes/circle', '/knowledge/learnings?learning=l-1'],
       ['Rejected a learned rule', '/knowledge/learnings?learning=l-2'],
-      ['Edited a team rule', '/knowledge/rules?rule=r-1'],
-      ['Deleted a team rule', '/knowledge/rules'],
+      ['Edited a rule', '/knowledge/rules?rule=r-1'],
+      ['Deleted a rule', '/knowledge/rules'],
     ])
   })
 
   test('access changes name the people and login links of GitLab sign-in', () => {
-    const changes = summarizeChanges(
-      [
-        event('user.create', hoursAgo(1)),
-        event('user.created', hoursAgo(2), undefined, 'system'),
-        event('user.login-link', hoursAgo(3)),
-        event('user.link_issued', hoursAgo(4), undefined, 'cli'),
-        event('user.login', hoursAgo(5)),
-      ],
-      teamsOf,
-    )
+    const changes = summarizeChanges([
+      event('user.create', hoursAgo(1)),
+      event('user.created', hoursAgo(2), undefined, 'system'),
+      event('user.login-link', hoursAgo(3)),
+      event('user.link_issued', hoursAgo(4), undefined, 'cli'),
+      event('user.login', hoursAgo(5)),
+    ])
     expect(changes.map((change) => [change.kind, change.text])).toEqual([
       ['access', 'Added an agent account'],
       ['access', 'Added a person'],
@@ -635,16 +615,13 @@ describe('summarizeChanges', () => {
   })
 
   test('sentences take only whitelisted short tokens from details', () => {
-    const [updated, deleted] = summarizeChanges(
-      [
-        event('setting.update', hoursAgo(1), undefined, 'u1', {
-          key: 'releases',
-          detail: 'free text from a person',
-        }),
-        event('setting.delete', hoursAgo(2), undefined, 'u1', { key: 'Robert"); drop' }),
-      ],
-      teamsOf,
-    )
+    const [updated, deleted] = summarizeChanges([
+      event('setting.update', hoursAgo(1), undefined, 'u1', {
+        key: 'releases',
+        detail: 'free text from a person',
+      }),
+      event('setting.delete', hoursAgo(2), undefined, 'u1', { key: 'Robert"); drop' }),
+    ])
     expect(updated?.text).toBe('Changed the setting releases')
     expect(deleted?.text).toBe('Removed a setting')
   })
@@ -653,7 +630,7 @@ describe('summarizeChanges', () => {
     const events = Array.from({ length: 5 }, (_, index) =>
       event('repo.discover', hoursAgo(index + 1), `work:shapes/s${index}`, 'system'),
     )
-    const changes = summarizeChanges(events, teamsOf, 2)
+    const changes = summarizeChanges(events, 2)
     expect(changes.map((change) => [change.text, change.href])).toEqual([
       ['Found the new repository shapes/s0', '/repos/work/shapes/s0'],
       ['Found the new repository shapes/s1', '/repos/work/shapes/s1'],
@@ -664,17 +641,19 @@ describe('summarizeChanges', () => {
 describe('GET /api/home', () => {
   const config = parseConfig({
     forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-    teams: {
-      shapes: { owns: ['work:shapes/*', 'work:shapes/circle'] },
-      colors: { owns: ['work:colors/*'] },
-    },
+    fleet: { work: { include: ['shapes/*', 'shapes/circle', 'colors/*'], exclude: [] } },
   })
   const auth = headerAuth({
     roles: {
-      shapes: [{ scope: { teams: ['shapes'] }, actions: ['analyses:read', 'audits:read'] }],
+      shapes: [
+        {
+          scope: { repos: ['work:shapes/*', 'work:shapes/circle'] },
+          actions: ['analyses:read', 'audits:read'],
+        },
+      ],
       runners: [
         {
-          scope: { teams: ['shapes'] },
+          scope: { repos: ['work:shapes/*', 'work:shapes/circle'] },
           actions: ['analyses:read', 'audits:read', 'analyses:run'],
         },
       ],
@@ -725,7 +704,6 @@ describe('GET /api/home', () => {
     store.aiUsage.append({
       at,
       repo: { forge: 'work', path: 'shapes/circle' },
-      teams: ['shapes'],
       taskKind,
       actor: 'system',
       provider: 'anthropic',

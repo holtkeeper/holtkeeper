@@ -19,7 +19,7 @@ describe('normalizePolicies', () => {
       {
         id: 'bots',
         name: 'Bots',
-        scope: { teams: ['web'] },
+        scope: { repos: ['acme/web/**'] },
         when: {
           event: 'open',
           author: 'renovate-bot',
@@ -35,7 +35,7 @@ describe('normalizePolicies', () => {
       id: 'bots',
       name: 'Bots',
       enabled: true,
-      scope: { teams: ['web'] },
+      scope: { repos: ['acme/web/**'] },
       when: {
         event: ['open'],
         author: { users: ['renovate-bot'] },
@@ -170,15 +170,13 @@ describe('saving one policy of an entry', () => {
     expect(withoutPolicy(stored, 'a').map((p) => p.id)).toEqual(['b'])
   })
 
-  test('a new policy of a team goes to the entry scoped to exactly that team', () => {
+  test('a new policy goes to the entry scoped to everything', () => {
     const entries = [
-      { id: '1', key: 'mergeRequests.policies', scope: { teams: ['toys', 'games'] } },
-      { id: '2', key: 'mergeRequests.policies', scope: { teams: ['toys'] } },
+      { id: '1', key: 'mergeRequests.policies', scope: { repos: ['w:toys/**'] } },
       { id: '3', key: 'mergeRequests.policies', scope: { all: true } },
-      { id: '4', key: 'other', scope: { teams: ['games'] } },
+      { id: '4', key: 'other', scope: { all: true } },
     ]
-    expect(policiesEntryFor(entries, 'mergeRequests.policies', 'toys')?.id).toBe('2')
-    expect(policiesEntryFor(entries, 'mergeRequests.policies', undefined)?.id).toBe('3')
-    expect(policiesEntryFor(entries, 'mergeRequests.policies', 'games')).toBeUndefined()
+    expect(policiesEntryFor(entries, 'mergeRequests.policies')?.id).toBe('3')
+    expect(policiesEntryFor(entries.slice(0, 1), 'mergeRequests.policies')).toBeUndefined()
   })
 })

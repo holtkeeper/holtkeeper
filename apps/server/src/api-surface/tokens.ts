@@ -12,8 +12,8 @@ import { z } from 'zod'
 
 /**
  * What a token may do, whatever its owner may: read repositories, analyses and the API catalog,
- * audits, release state and knowledge, nothing else. Cross-team catalog reach follows the
- * `access.crossTeam` policy at request time, like the owner's.
+ * audits, release state and knowledge, nothing else. Catalog reach beyond the owner's
+ * repositories follows the `access.catalogReach` policy at request time, like the owner's.
  */
 const tokenActions: readonly Action[] = [
   'analyses:read',

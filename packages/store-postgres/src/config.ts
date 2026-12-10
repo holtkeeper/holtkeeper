@@ -46,8 +46,6 @@ const toAnyConfigDocument = (row: AnyConfigDocumentRow): AnyConfigDocument => {
   switch (row.type) {
     case 'forge':
       return toConfigDocument(row)
-    case 'team':
-      return toConfigDocument(row)
     case 'repoTraits':
       return toConfigDocument(row)
     case 'schedule':

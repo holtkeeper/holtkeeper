@@ -45,8 +45,7 @@ export interface JobWait {
   ahead: number
 }
 
-const sameTarget = (a: Job, b: Job) =>
-  a.repo.forge === b.repo.forge && a.repo.path === b.repo.path && a.group === b.group
+const sameTarget = (a: Job, b: Job) => a.repo.forge === b.repo.forge && a.repo.path === b.repo.path
 
 const claimOrder = (a: Job, b: Job) =>
   a.runAfter.localeCompare(b.runAfter) || a.createdAt.localeCompare(b.createdAt)

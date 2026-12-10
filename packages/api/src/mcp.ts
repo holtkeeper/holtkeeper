@@ -40,8 +40,8 @@ export const mcpToolsetCatalog: readonly McpToolsetInfo[] = [
   },
   {
     name: 'knowledge',
-    label: 'Team knowledge',
-    description: 'Search team rules and learned rules, propose learned rules.',
+    label: 'Knowledge',
+    description: 'Search panel rules and learned rules, propose learned rules.',
     defaultOn: true,
   },
   {

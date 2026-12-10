@@ -35,7 +35,6 @@ import {
   limitParam,
   principalOf,
   repoKey,
-  repoTarget,
 } from '../context.ts'
 import {
   type LibraryUsers,
@@ -100,6 +99,9 @@ const behindOf = (users: LibraryUsers, latest: string | undefined) => {
   return { majorsBehind: most, reposBehind: repos }
 }
 
+const canReadAnalyses = (principal: Principal) => (repo: RepoRef) =>
+  canSee(principal, 'analyses:read', repo)
+
 /**
  * The Supply › Libraries API: `GET /dependencies` (library table, cached while the records it
  * reads stay the newest), `GET /dependencies/search`, `GET /dependencies/library` (Overview and
@@ -110,7 +112,7 @@ const behindOf = (users: LibraryUsers, latest: string | undefined) => {
  * versions only: nothing reaches a forge, a registry or a model.
  */
 export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteContext) {
-  const { store, config } = deps
+  const { store } = deps
   const app = new Hono<Env>()
   const kinds = new Map(deps.analyses.map((kind) => [kind.kind, kind]))
   const latestStore = store.kv ? latestVersions(store.kv) : undefined
@@ -169,12 +171,9 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
   }
 
   const canReadAudits = async (principal: Principal) => {
-    const off = await analyzerOffFilter(store, (repo) => repoTarget(config, repo), 'audit')
-    return (repo: RepoRef) =>
-      canSee(principal, 'audits:read', repoTarget(config, repo)) && !off(repo)
+    const off = await analyzerOffFilter(store, (repo) => repo, 'audit')
+    return (repo: RepoRef) => canSee(principal, 'audits:read', repo) && !off(repo)
   }
-  const canReadAnalyses = (principal: Principal) => (repo: RepoRef) =>
-    canSee(principal, 'analyses:read', repoTarget(config, repo))
 
   const tableKey = async (principal: Principal) => {
     const scope = await context.reach(principal)
@@ -195,7 +194,6 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
       if (scope.catalog(repo)) visibility.push(`catalog:${origin}`)
       if (audits(repo)) visibility.push(`audits:${origin}`)
       if (analyses(repo)) visibility.push(`analyses:${origin}`)
-      visibility.push(`teams:${origin}:${repoTarget(config, repo).teams.join(',')}`)
     }
     const checked = [...(latest ?? [])].map(
       ([library, entry]) => `latest:${library}:${entry.latest}:${entry.checkedAt}`,
@@ -237,7 +235,6 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
     const repos = new Map<string, DependencyRepo>()
     const repoEntry = (repo: RepoRef) => ({
       repo,
-      teams: repoTarget(config, repo).teams,
       dependencies: counts.get(`${repo.forge}:${repo.path}`) ?? 0,
     })
     for (const [key, { record }] of depgraphs)
@@ -369,7 +366,6 @@ export function dependencyRoutes(deps: ServerDeps, context: DependencyRouteConte
         const repo = parseKey(origin)
         return {
           repo,
-          teams: repoTarget(config, repo).teams,
           versions: used,
           majorsBehind: newestRelease
             ? Math.max(0, ...used.map((version) => majorsBehind(version, newestRelease)))

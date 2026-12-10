@@ -18,7 +18,6 @@ import {
 import { type ReactNode, useState } from 'react'
 
 import {
-  useTeamTitles,
   useJob,
   useJobAnalyzers,
   useJobCount,
@@ -28,14 +27,13 @@ import {
   useJobTargets,
 } from '../../api/queries.ts'
 import { formatDateTime, formatDuration, formatRef } from '../../lib/format.ts'
-import { scopeLabel } from '../../lib/home-scope.ts'
 import {
   type JobTrigger,
   type JobsSearch,
   type RunsSegment,
   analyzerLabel,
   jobDuration,
-  jobScopeRepos,
+  isFleetJob,
   jobStatusLabel,
   jobStatusTone,
   jobStatuses,
@@ -57,7 +55,7 @@ import { useNow } from '../../lib/use-now.ts'
 import {
   Avatar,
   EmptyState,
-  NoTeamsState,
+  NoActivityState,
   ErrorState,
   FilterButton,
   Kbd,
@@ -74,7 +72,7 @@ import {
   Tr,
 } from '../../ui/index.ts'
 import { copyLinkItem } from '../shell/copy-link.ts'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { useSession } from '../shell/session.ts'
 import { QueueHealth } from './QueueHealth.tsx'
 import { type FailureRange, RecurringFailures } from './RecurringFailures.tsx'
@@ -138,7 +136,6 @@ function RunRow({
   now: Date
   onOpen: () => void
 }) {
-  const titleOf = useTeamTitles()
   const duration = jobDuration(job, now)
   const subline = runSubline(job, wait, now, labelOf)
   const TriggerIcon = triggerIcons[job.trigger] ?? Clock
@@ -163,7 +160,7 @@ function RunRow({
       </Td>
       <Td className="max-w-[18rem]">
         <span className="mono block truncate text-xs" title={job.repo.path}>
-          {job.group !== undefined ? `team ${titleOf(job.group)}` : job.repo.path}
+          {isFleetJob(job) ? `fleet of ${job.repo.forge}` : job.repo.path}
           {job.ref ? <span className="text-dim"> {formatRef(job.ref)}</span> : null}
         </span>
       </Td>
@@ -222,10 +219,9 @@ const segmentCaptions: Record<RunsSegment, string> = {
  * failures under the table. A row opens the run in the side sheet (J/K step through the list).
  */
 export function JobsPage() {
-  const titleOf = useTeamTitles()
   const search = useSearch({ from: '/app/ops/runs' })
   const navigate = useNavigate({ from: '/ops/runs' })
-  const { view, setView, homeTeams, ready: scopeReady, noTeams } = useScope()
+  const repoFilter = useRepoFilter()
   const { canGlobal } = useSession()
   const targets = useJobTargets()
   const analyzers = useJobAnalyzers()
@@ -237,8 +233,9 @@ export function JobsPage() {
   const searchText = useDebounced(search.q, 300)
   const filter = runsFilter({ ...search, q: searchText })
   const repo = parseRepoKey(search.repo)
-  const scoped = repo ? undefined : jobScopeRepos(view, targets.data?.targets, homeTeams)
-  const ready = repo !== undefined || (scopeReady && (view === 'all' || targets.isSuccess))
+  const scoped =
+    repo || !repoFilter.period ? undefined : repoFilter.activity.map((entry) => entry.repo)
+  const ready = repo !== undefined || repoFilter.ready
   const nothingInScope = ready && scoped !== undefined && scoped.length === 0
   const scopeRepos = repo ? [search.repo ?? ''] : scoped
 
@@ -283,7 +280,11 @@ export function JobsPage() {
   return (
     <Page
       crumbs={[{ label: 'Runs' }]}
-      scope={{ value: view, onChange: setView }}
+      repoFilter={{
+        value: repoFilter.filter,
+        onChange: repoFilter.setFilter,
+        linked: repoFilter.linked,
+      }}
       search={{
         value: search.q ?? '',
         onChange: (q) => set({ q }),
@@ -371,7 +372,9 @@ export function JobsPage() {
             single
             options={(targets.data?.targets ?? []).map((target) => ({
               id: target.repo,
-              label: target.team !== undefined ? `team ${titleOf(target.team)}` : target.repo,
+              label: target.repo.endsWith(':*')
+                ? `fleet of ${target.repo.slice(0, -2)}`
+                : target.repo,
             }))}
             value={search.repo ? [search.repo] : []}
             onChange={(value) => set({ repo: value[0] })}
@@ -410,13 +413,10 @@ export function JobsPage() {
 
         {targets.isError ? (
           <ErrorState error={targets.error} />
-        ) : nothingInScope && noTeams ? (
-          <NoTeamsState />
-        ) : nothingInScope ? (
-          <EmptyState
-            icon={<ListChecks />}
-            title="No repositories here"
-            description="Switch the scope to see runs of other repositories."
+        ) : nothingInScope && repoFilter.period ? (
+          <NoActivityState
+            period={repoFilter.period}
+            onShowAll={() => repoFilter.setFilter('all')}
           />
         ) : (
           <>
@@ -424,7 +424,8 @@ export function JobsPage() {
               <h2 className="text-[13px] font-semibold">
                 {segment === 'failures' ? 'Failures' : segment === 'queue' ? 'Queue' : 'Runs'}
                 <span className="ms-2 text-xs font-normal text-muted">
-                  {segmentCaptions[segment]} · {scopeLabel(view, titleOf)}
+                  {segmentCaptions[segment]}
+                  {repoFilter.period ? ' · repositories you were active in' : ''}
                 </span>
               </h2>
               <span className="flex-1" />

@@ -61,7 +61,6 @@ const matchesSearch = (sql: SQL, search: JobSearch | undefined) => {
   const text = search ? likeText(search.text) : null
   return sql`(${text}::text IS NULL OR lower(id) LIKE ${text}::text || '%'
     OR lower(repo_path) LIKE '%' || ${text}::text || '%'
-    OR lower(coalesce(group_name, '')) LIKE '%' || ${text}::text || '%'
     OR lower(analyzer) LIKE '%' || ${text}::text || '%'
     OR analyzer IN (SELECT jsonb_array_elements_text(${sql.json(search?.analyzers ?? [])}::jsonb)))`
 }
@@ -112,10 +111,10 @@ export function postgresJobs(db: () => Promise<Db>): JobStore {
     async enqueue(job) {
       const { sql, t } = await db()
       const rows: JobRow[] = await sql`
-        INSERT INTO ${t.jobs} (id, analyzer, repo_forge, repo_path, group_name, ref, options, trigger,
+        INSERT INTO ${t.jobs} (id, analyzer, repo_forge, repo_path, ref, options, trigger,
           status, attempts, max_attempts, run_after, created_at, actor, schedule, reason)
         VALUES (${crypto.randomUUID()}, ${job.analyzer}, ${job.repo.forge}, ${job.repo.path},
-          ${job.group ?? null}, ${job.ref ?? null}, ${sql.json(job.options ?? {})}, ${job.trigger},
+          ${job.ref ?? null}, ${sql.json(job.options ?? {})}, ${job.trigger},
           'queued', 0, ${job.maxAttempts ?? DEFAULT_MAX_ATTEMPTS}, ${job.runAfter ?? job.createdAt},
           ${job.createdAt}, ${job.actor ?? null}, ${job.schedule ?? null}, ${job.reason ?? null})
         RETURNING *`
@@ -317,12 +316,9 @@ export function postgresJobs(db: () => Promise<Db>): JobStore {
     },
     async targets() {
       const { sql, t } = await db()
-      const rows: { repo_forge: string; repo_path: string; group_name: string | null }[] =
-        await sql`SELECT DISTINCT repo_forge, repo_path, group_name FROM ${t.jobs}`
-      return rows.map((row) => ({
-        repo: { forge: row.repo_forge, path: row.repo_path },
-        ...(row.group_name !== null && { group: row.group_name }),
-      }))
+      const rows: { repo_forge: string; repo_path: string }[] =
+        await sql`SELECT DISTINCT repo_forge, repo_path FROM ${t.jobs}`
+      return rows.map((row) => ({ repo: { forge: row.repo_forge, path: row.repo_path } }))
     },
   }
 }

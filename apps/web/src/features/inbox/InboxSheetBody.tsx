@@ -2,7 +2,7 @@ import type { InboxAllowlistItem, InboxItem, InboxLearningItem } from '@holtkeep
 import { ExternalLink, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
-import { useLearnings, useTeamTitles } from '../../api/queries.ts'
+import { useLearnings } from '../../api/queries.ts'
 import { formatDate, formatRelative, isoDay } from '../../lib/format.ts'
 import { renewalDate } from '../../lib/inbox.ts'
 import { learningTiming, originLabel, sourceLabel } from '../../lib/learnings.ts'
@@ -16,7 +16,6 @@ function Loading({ error }: { error: Error | null }) {
 }
 
 function LearningBody({ item }: { item: InboxLearningItem }) {
-  const titleOf = useTeamTitles()
   const learnings = useLearnings({ status: ['pending'] })
   const learning = learnings.data?.learnings.find((each) => each.id === item.learningId)
   if (!learnings.data) return <Loading error={learnings.error} />
@@ -32,7 +31,7 @@ function LearningBody({ item }: { item: InboxLearningItem }) {
             label: 'Scope',
             value: (
               <span className="flex flex-wrap items-center gap-1">
-                {ruleScopeLabel(learning.scope, titleOf)}
+                {ruleScopeLabel(learning.scope)}
                 {(learning.files ?? []).map((glob) => (
                   <Tag key={glob} mono>
                     {glob}

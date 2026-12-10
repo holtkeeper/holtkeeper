@@ -1,11 +1,11 @@
-import type { AnyAnalyzer, ApplicabilityContext } from '@holtkeeper/analyzer'
-import type { HoltkeeperConfig } from '@holtkeeper/core'
+import { type AnyAnalyzer, type ApplicabilityContext, FLEET_PATH } from '@holtkeeper/analyzer'
+import { type HoltkeeperConfig, fleetPatterns } from '@holtkeeper/core'
 import type { GitForge, RepoRef, TreeEntry } from '@holtkeeper/forge'
 import type { Job, JobStore } from '@holtkeeper/store'
 
 import { cronError } from './cron.ts'
 import { type JobRequest, dailyLimitsOf, enqueueUnique } from './enqueue.ts'
-import { type ResolveRepos, fleetRepositories, teamForges } from './repos.ts'
+import { type ResolveRepos, fleetRepositories } from './repos.ts'
 import { nextRuns, runWindowEnd } from './smart.ts'
 
 type Schedule = NonNullable<HoltkeeperConfig['jobs']>['schedules'][number]
@@ -16,7 +16,7 @@ export type CheckedSchedule = Pick<Schedule, 'name' | 'analyzers' | 'options'> &
 
 export interface SchedulerOptions {
   /**
-   * Schedules come from `config.jobs.schedules`; teams from `config.teams`. Both are read again
+   * Schedules come from `config.jobs.schedules`, fleets from `config.forges`. Both are read again
    * on every tick, so a live config (e.g. `@holtkeeper/managed-config`) takes effect without restart.
    */
   config: HoltkeeperConfig
@@ -137,15 +137,13 @@ function memoizedReader(forge: ApplicabilityContext['forge']): ApplicabilityCont
 
 /**
  * The jobs one schedule produces: repo-scope analyzers once per fleet repository the schedule
- * covers (owned by one of its `teams` or matching one of its `repos` patterns; every repository
- * when it names neither) that the analyzer's `appliesTo` accepts (a failing check counts as
- * applying) and that `skip` does not leave out; group-scope (team) analyzers once per team the
- * schedule names (every configured team when it names none) and forge the team can live on
- * (`teamForges`), with `repo` = `{ forge, path: <team> }` and `group` = the team key.
+ * covers (matching one of its `repos` patterns; every repository when it names none) that the
+ * analyzer's `appliesTo` accepts (a failing check counts as applying) and that `skip` does not
+ * leave out; fleet-scope analyzers once per forge with a fleet (`fleetPatterns`), with `repo` =
+ * `{ forge, path: FLEET_PATH }`.
  */
 export async function planSchedule(
-  schedule: Pick<Schedule, 'analyzers' | 'teams' | 'repos' | 'options'> &
-    Partial<Pick<Schedule, 'name'>>,
+  schedule: Pick<Schedule, 'analyzers' | 'repos' | 'options'> & Partial<Pick<Schedule, 'name'>>,
   {
     config,
     analyzers,
@@ -172,10 +170,7 @@ export async function planSchedule(
   const requests: JobRequest[] = []
 
   if (selected.some((analyzer) => analyzer.scope === 'repo')) {
-    const repos = await resolveRepos({
-      ...(schedule.teams && { teams: schedule.teams }),
-      ...(schedule.repos && { repos: schedule.repos }),
-    })
+    const repos = await resolveRepos(schedule.repos && { repos: schedule.repos })
     const readers = new Map<string, ApplicabilityContext['forge']>()
     const readerOf = (repo: RepoRef) => {
       const key = `${repo.forge}:${repo.path}`
@@ -230,18 +225,16 @@ export async function planSchedule(
     }
   }
 
-  for (const analyzer of selected.filter((a) => a.scope === 'group')) {
-    for (const team of schedule.teams ?? Object.keys(config.teams)) {
-      for (const forge of teamForges(config, team)) {
-        requests.push({
-          analyzer: analyzer.kind,
-          repo: { forge, path: team },
-          group: team,
-          options: optionsOf(analyzer.kind),
-          trigger: 'schedule',
-          ...(schedule.name ? { schedule: schedule.name } : {}),
-        })
-      }
+  for (const analyzer of selected.filter((a) => a.scope === 'fleet')) {
+    for (const forge of Object.keys(config.forges)) {
+      if (!fleetPatterns(config, forge).include.length) continue
+      requests.push({
+        analyzer: analyzer.kind,
+        repo: { forge, path: FLEET_PATH },
+        options: optionsOf(analyzer.kind),
+        trigger: 'schedule',
+        ...(schedule.name ? { schedule: schedule.name } : {}),
+      })
     }
   }
   return requests
@@ -250,12 +243,14 @@ export async function planSchedule(
 /**
  * Gives the repository jobs of one run start times spread evenly from `start` to `end`, one slot
  * per repository (all analyzers of a repository share it), in the order the repositories appear.
- * Team (group-scope) jobs and a single repository start at `start`.
+ * Fleet-scope jobs and a single repository start at `start`.
  */
 export function spreadRequests(requests: JobRequest[], start: Date, end: Date): JobRequest[] {
   const repoKeys = [
     ...new Set(
-      requests.filter((r) => r.group === undefined).map((r) => `${r.repo.forge}:${r.repo.path}`),
+      requests
+        .filter((r) => r.repo.path !== FLEET_PATH)
+        .map((r) => `${r.repo.forge}:${r.repo.path}`),
     ),
   ]
   const span = Math.max(0, end.getTime() - start.getTime())
@@ -263,7 +258,7 @@ export function spreadRequests(requests: JobRequest[], start: Date, end: Date): 
   const slot = new Map(repoKeys.map((key, index) => [key, index]))
   return requests.map((request) => {
     const index =
-      request.group === undefined ? slot.get(`${request.repo.forge}:${request.repo.path}`) : 0
+      request.repo.path !== FLEET_PATH ? slot.get(`${request.repo.forge}:${request.repo.path}`) : 0
     const runAfter = new Date(start.getTime() + Math.floor((index ?? 0) * step))
     return { ...request, runAfter: runAfter.toISOString() }
   })

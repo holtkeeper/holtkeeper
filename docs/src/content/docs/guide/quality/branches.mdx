@@ -30,7 +30,7 @@ List the branches worth deleting in every repository — merged, abandoned after
 <Screen title="Quality › Branches" caption="Oldest first. Branches with an open merge request are never listed.">
   <Toolbar title="Branches">
     <Segmented slot="start" items={['All:214', 'Merged:131', 'Closed MR:22', 'Stale:61']} />
-    <Tag>My teams</Tag>
+    <Tag>My activity · 3 mo</Tag>
     <Tag>Author: any</Tag>
     <Tag>Age: any</Tag>
     <Button>Configure</Button>
@@ -73,7 +73,7 @@ One row per branch worth deleting, from each repository's newest branches record
 
 Each repository lists its oldest branches up to a fixed number; the footer counts the ones left out. Without a sort rows go oldest first, and every column sorts.
 
-The toolbar narrows the list: the reason switch with counts, the scope switch (_My teams_ folds other teams' branches into one row), **Author**, and **Age** (older than 30, 90 or 365 days). The search in the header matches branch, repository or author.
+The toolbar narrows the list: the reason switch with counts, **Author**, and **Age** (older than 30, 90 or 365 days). The search in the header matches branch, repository or author.
 
 The strip comes from the stored counts of the repositories in scope, not from the listed rows: branches to clean up and in how many repositories, merged, closed merge request, stale (with the threshold when every repository uses the same), branches besides the default with those kept for an open merge request, the change since each repository's previous run, and the oldest branch.
 
@@ -161,7 +161,7 @@ The sheet's other two tabs work without a selection; open them from <Ui>⋯</Ui>
 | `ignore`           | none    | Globs of branch names never reported, such as `release/*`. |
 | `includeProtected` | off     | Judge protected branches too.                              |
 
-```json title="analyzers.branches · one team"
+```json title="analyzers.branches · one folder"
 {
   "staleDays": 60,
   "ignore": ["release/*", "demo/*"]

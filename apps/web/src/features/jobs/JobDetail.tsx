@@ -20,6 +20,7 @@ import {
   claimDelay,
   executionModeLabel,
   isActiveJob,
+  isFleetJob,
   jobDuration,
   jobStatusLabel,
   jobStatusTone,
@@ -40,7 +41,6 @@ import {
   Dot,
   EmptyState,
   ErrorState,
-  TeamName,
   KeyValue,
   type KeyValueRow,
   notify,
@@ -85,17 +85,10 @@ function Section({
   )
 }
 
-/** The job's analyzer target: a team page (`Job.group` holds the team key) or a repository. */
-function JobTarget({ job }: { job: Pick<Job, 'repo' | 'group'> }) {
-  return job.group !== undefined ? (
-    <Link
-      to="/repos/teams/$teamId"
-      params={{ teamId: job.group }}
-      search={{}}
-      className="hover:underline"
-    >
-      Team <TeamName team={job.group} />
-    </Link>
+/** The job's analyzer target: the forge's Stack page for a fleet job, else the repository. */
+function JobTarget({ job }: { job: Pick<Job, 'repo'> }) {
+  return isFleetJob(job) ? (
+    <span>Fleet of {job.repo.forge}</span>
   ) : (
     <Link
       to="/repos/$"

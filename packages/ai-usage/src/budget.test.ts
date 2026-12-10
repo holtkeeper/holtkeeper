@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { RepoTarget, Scope } from '@holtkeeper/access'
+import type { Scope } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { NewAiUsageRecord, SettingEntry, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 
@@ -15,7 +16,7 @@ import {
 import { automaticStopsAt, spendForecast } from './forecast.ts'
 import { monthRange, periodSpans, previousWeek, weekRange } from './period.ts'
 
-const app: RepoTarget = { forge: 'work', path: 'games/app', teams: ['games'] }
+const app: RepoRef = { forge: 'work', path: 'games/app' }
 
 const entry = (
   id: string,
@@ -31,7 +32,6 @@ const spend = (
 ): NewAiUsageRecord => ({
   at,
   repo: { forge: app.forge, path: app.path },
-  teams: app.teams,
   taskKind: 'review',
   actor: 'system',
   provider: 'anthropic',
@@ -143,7 +143,7 @@ describe('budget resolution', () => {
   test('most specific covering budget plus the global one; invalid values skipped', () => {
     const budgets = parseBudgets([
       entry('global', { all: true }, { weeklyUsd: 100, action: 'warn' }),
-      entry('games', { teams: ['games'] }, { weeklyUsd: 50 }),
+      entry('games', { repos: ['*/{app,adventure}'] }, { weeklyUsd: 50 }),
       entry('glob', { repos: ['work:games/**'] }, { weeklyUsd: 20 }),
       entry('exact', { repos: ['work:games/app'] }, { weeklyUsd: 2, reserveUsd: 1 }),
       entry('broken', { repos: ['work:games/app'] }, { action: 'explode' }),
@@ -152,30 +152,27 @@ describe('budget resolution', () => {
     expect(budgets.map((b) => b.id)).toEqual(['global', 'games', 'glob', 'exact'])
     expect(applicableBudgets(budgets, app).map((b) => b.id)).toEqual(['exact', 'global'])
     expect(
-      applicableBudgets(budgets, { forge: 'work', path: 'games/adventure', teams: [] }).map(
-        (b) => b.id,
-      ),
+      applicableBudgets(budgets, { forge: 'work', path: 'games/adventure' }).map((b) => b.id),
     ).toEqual(['glob', 'global'])
-    expect(
-      applicableBudgets(budgets, { forge: 'work', path: 'tools/x', teams: [] }).map((b) => b.id),
-    ).toEqual(['global'])
-    expect(applicableBudgets(budgets.slice(1), { forge: 'w', path: 'x', teams: [] })).toEqual([])
+    expect(applicableBudgets(budgets, { forge: 'work', path: 'tools/x' }).map((b) => b.id)).toEqual(
+      ['global'],
+    )
+    expect(applicableBudgets(budgets.slice(1), { forge: 'w', path: 'x' })).toEqual([])
   })
 
   test('a folder budget does not lift its repositories out of a wider folder cap', () => {
     const budgets = parseBudgets([
       entry('shapes', { repos: ['work:shapes/**'] }, { weeklyUsd: 50 }),
       entry('round', { repos: ['work:shapes/round/**'] }, { weeklyUsd: 500 }),
-      entry('team', { teams: ['widgets'] }, { weeklyUsd: 5 }),
       entry('global', { all: true }, { weeklyUsd: 1000 }),
     ])
-    const circle = { forge: 'work', path: 'shapes/round/circle', teams: ['widgets'] }
+    const circle = { forge: 'work', path: 'shapes/round/circle' }
     expect(applicableBudgets(budgets, circle).map((b) => b.id)).toEqual([
       'round',
       'shapes',
       'global',
     ])
-    const square = { forge: 'work', path: 'shapes/square', teams: ['widgets'] }
+    const square = { forge: 'work', path: 'shapes/square' }
     expect(applicableBudgets(budgets, square).map((b) => b.id)).toEqual(['shapes', 'global'])
     const exact = parseBudgets([
       entry('shapes', { repos: ['work:shapes/**'] }, { weeklyUsd: 50 }),
@@ -186,8 +183,8 @@ describe('budget resolution', () => {
 
   test('the newest of equally specific budgets wins', () => {
     const budgets = parseBudgets([
-      entry('old', { teams: ['games'] }, { weeklyUsd: 1 }, '2026-01-01T00:00:00Z'),
-      entry('new', { teams: ['games'] }, { weeklyUsd: 2 }, '2026-02-01T00:00:00Z'),
+      entry('old', { repos: ['work:games/app'] }, { weeklyUsd: 1 }, '2026-01-01T00:00:00Z'),
+      entry('new', { repos: ['work:games/app'] }, { weeklyUsd: 2 }, '2026-02-01T00:00:00Z'),
     ])
     expect(applicableBudgets(budgets, app).map((b) => b.id)).toEqual(['new'])
   })
@@ -251,7 +248,7 @@ describe('budgetGuard', () => {
   })
 
   test('a run in a folder is still blocked by the wider folder budget', async () => {
-    const circle = { forge: 'work', path: 'shapes/round/circle', teams: ['widgets'] }
+    const circle = { forge: 'work', path: 'shapes/round/circle' }
     const { guard } = await setup(
       [
         entry('shapes', { repos: ['work:shapes/**'] }, { weeklyUsd: 50 }),
@@ -260,7 +257,6 @@ describe('budgetGuard', () => {
       [
         spend('2026-10-27T00:00:00.000Z', 49, {
           repo: { forge: 'work', path: 'shapes/round/circle' },
-          teams: circle.teams,
         }),
       ],
     )
@@ -304,7 +300,7 @@ describe('budgetGuard', () => {
     expect(decision.exceeded.map((s) => [s.budgetId, s.action])).toEqual([['global', 'warn']])
     expect(decision.remainingUsd).toBe(0.5)
     const other = await guard.check({
-      repo: { forge: 'work', path: 'tools/cli', teams: [] },
+      repo: { forge: 'work', path: 'tools/cli' },
       taskKind: 'review',
       estimateUsd: 0,
     })
@@ -376,14 +372,14 @@ test('budgetStatuses reports weekly spend, percent, forecast and when automatic 
   await store.aiUsage.append(spend('2026-11-08T00:00:00.000Z', 50))
   const now = new Date('2026-11-12T12:00:00.000Z')
   const [status] = await budgetStatuses(
-    [entry('g', { teams: ['games'] }, { weeklyUsd: 20, reserveUsd: 5, action: 'warn' })],
+    [entry('g', { repos: ['work:games/**'] }, { weeklyUsd: 20, reserveUsd: 5, action: 'warn' })],
     store.aiUsage,
     now,
     { timeZone: 'UTC' },
   )
   expect(status).toEqual({
     id: 'g',
-    scope: { teams: ['games'] },
+    scope: { repos: ['work:games/**'] },
     action: 'warn',
     weeklyUsd: 20,
     reserveUsd: 5,
@@ -414,8 +410,8 @@ test('broadestBudget prefers a global budget, then the least specific, then the 
   expect(
     broadestBudget([
       status('repo', { repos: ['work:games/app'] }, 90),
-      status('games', { teams: ['games'] }, 10),
-      status('tools', { teams: ['tools'] }, 40),
+      status('games', { repos: ['games/**'] }, 10),
+      status('tools', { repos: ['tools/**'] }, 40),
     ])?.id,
   ).toBe('tools')
   expect(broadestBudget([])).toBeUndefined()

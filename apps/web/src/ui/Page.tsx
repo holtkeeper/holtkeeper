@@ -1,14 +1,14 @@
+import type { RepoFilter } from '@holtkeeper/api'
 import { type LinkProps, useLocation } from '@tanstack/react-router'
 import { SlidersHorizontal } from 'lucide-react'
 import { type ComponentType, type ReactNode, useRef } from 'react'
 
-import type { ScopeCounts, ScopeView } from '../lib/home-scope.ts'
 import { currentTab } from '../lib/page-header.ts'
 import { Button, LinkButton } from './Button.tsx'
 import { type Crumb, Crumbs } from './Crumbs.tsx'
 import { Kbd, SearchInput } from './Misc.tsx'
 import { type MoreMenuItem, MoreMenu } from './MoreMenu.tsx'
-import { ChooseTeamsLink, ScopeSwitch } from './ScopeSwitch.tsx'
+import { RepoFilterSwitch } from './RepoFilterSwitch.tsx'
 import { SegmentedTabs } from './SegmentedTabs.tsx'
 import { useShell } from './shell.ts'
 import { useSlashFocus } from './useSlashFocus.ts'
@@ -79,7 +79,7 @@ function ShellTabs() {
  * The content of the shell's main card: a header with a breadcrumb trail (the current workspace's
  * crumb, then `crumbs`) and a title row, then the page body. The title row carries the tabs (`tabs`, else the current workspace's pages from
  * the shell), then on the right older free-form `actions`, a ghost "Configure", the "⋯" menu and
- * the one primary action. A toolbar row under it holds the scope switch, a search field that `/`
+ * the one primary action. A toolbar row under it holds the repository filter, a search field that `/`
  * focuses, and filter buttons.
  */
 export function Page({
@@ -89,7 +89,7 @@ export function Page({
   crumbs,
   tabs,
   tabsLabel,
-  scope,
+  repoFilter,
   search,
   filters,
   more,
@@ -110,10 +110,11 @@ export function Page({
   tabs?: readonly PageTab[] | false
   /** Accessible name of the tabs, e.g. "Repos sections". */
   tabsLabel?: string
-  scope?: {
-    value: ScopeView
-    onChange: (view: ScopeView) => void
-    counts?: ScopeCounts
+  /** The repository filter switch ("All · My activity"). */
+  repoFilter?: {
+    value: RepoFilter
+    onChange: (filter: RepoFilter) => void
+    linked: boolean
   }
   /** A search field that `/` focuses; the hint shows `/` unless `hint` says otherwise. */
   search?: {
@@ -168,14 +169,13 @@ export function Page({
           ) : null}
         </div>
         {description ? <p className="-mt-1 text-sm text-muted">{description}</p> : null}
-        {scope || search || filters ? (
+        {repoFilter || search || filters ? (
           <div className="flex flex-wrap items-center gap-2">
-            {scope ? (
-              <ScopeSwitch
-                value={scope.value}
-                onChange={scope.onChange}
-                teamsLink={false}
-                {...(scope.counts ? { counts: scope.counts } : {})}
+            {repoFilter ? (
+              <RepoFilterSwitch
+                value={repoFilter.value}
+                onChange={repoFilter.onChange}
+                linked={repoFilter.linked}
               />
             ) : null}
             {search ? (
@@ -196,7 +196,6 @@ export function Page({
               </div>
             ) : null}
             {filters}
-            {scope ? <ChooseTeamsLink /> : null}
           </div>
         ) : null}
       </header>

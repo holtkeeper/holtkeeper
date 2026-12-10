@@ -1,4 +1,4 @@
-import type { RepoTarget } from '@holtkeeper/access'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { SettingEntry } from '@holtkeeper/store'
 
 import { mergeRequestComments, mergeRequestCommentsSchema } from './definitions.ts'
@@ -19,7 +19,7 @@ export interface ResolvedMergeRequestComments {
  */
 export function resolveMergeRequestComments(
   entries: readonly SettingEntry[],
-  repo: RepoTarget,
+  repo: RepoRef,
 ): ResolvedMergeRequestComments {
   const entry = resolveSetting(entries, mergeRequestComments.key, repo)
   if (!entry || entry.secret) return { enabled: true }

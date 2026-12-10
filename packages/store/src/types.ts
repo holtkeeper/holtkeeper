@@ -1,4 +1,4 @@
-import type { Grant, Scope, TeamMember } from '@holtkeeper/access'
+import type { Grant, Scope } from '@holtkeeper/access'
 import type { Card } from '@holtkeeper/chat'
 import type { RepoRef } from '@holtkeeper/forge'
 
@@ -260,16 +260,14 @@ export type JobTrigger =
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'blocked' | 'canceled'
 
 /**
- * One run of one analyzer for one repository, or for one team's repositories when the analyzer has
- * group scope (then `repo` is `{ forge, path: <team key> }` and `group` holds the team key).
+ * One run of one analyzer for one repository, or for a forge's whole fleet when the analyzer has
+ * fleet scope (then `repo` is `{ forge, path: '*' }`).
  */
 export interface Job {
   id: string
   /** Analyzer kind, e.g. `changelog`. */
   analyzer: string
   repo: RepoRef
-  /** Team key of a group-scope run (the field keeps its name). */
-  group?: string
   /** Release, tag or commit to analyze; the default branch when omitted. */
   ref?: string
   /** Raw analyzer options; the worker validates them with the analyzer's schema. */
@@ -328,8 +326,6 @@ export interface JobAttempt {
 export interface NewJob {
   analyzer: string
   repo: RepoRef
-  /** Team key of a group-scope run. */
-  group?: string
   ref?: string
   options?: Record<string, unknown>
   trigger: JobTrigger
@@ -358,12 +354,12 @@ export interface JobQuery {
   /** Only jobs whose stored result is this analysis: the job (or jobs) that produced it. */
   analysisId?: string
   /**
-   * Only jobs of these repositories (group-scope jobs by `{ forge, path: <team key> }`); an empty list
+   * Only jobs of these repositories (fleet-scope jobs by `{ forge, path: '*' }`); an empty list
    * matches nothing. Lets callers apply visibility before `limit`.
    */
   repos?: RepoRef[]
   /**
-   * Only jobs whose id starts with `search.text`, whose repository path, team (`group`) or analyzer
+   * Only jobs whose id starts with `search.text`, whose repository path or analyzer
    * contains it (all case-insensitive), or whose analyzer is one of `search.analyzers`.
    */
   search?: JobSearch
@@ -407,7 +403,7 @@ export interface JobFailureGroup {
   analyzer: string
   errorSignature: string
   count: number
-  /** Distinct repositories (or teams of group-scope jobs) among them. */
+  /** Distinct repositories  among them. */
   repos: number
   firstAt: Timestamp
   lastAt: Timestamp
@@ -416,11 +412,9 @@ export interface JobFailureGroup {
   error: string
 }
 
-/** A repository or team (group-scope jobs) that has jobs, as `JobStore.targets` lists it. */
+/** A repository (or a forge's fleet, for fleet-scope jobs) that has jobs, as `JobStore.targets` lists it. */
 export interface JobTarget {
   repo: RepoRef
-  /** Team key of group-scope jobs. */
-  group?: string
 }
 
 /** How jobs of one repository may run side by side, by analyzer kind; see `JobStore.claim`. */
@@ -498,7 +492,7 @@ export interface JobStore {
   count(query?: JobCountQuery): Promise<JobCounts>
   /** Failed jobs grouped by analyzer and `errorSignature`, the group that failed last first. */
   failures(query: JobFailureQuery): Promise<JobFailureGroup[]>
-  /** Every distinct repository or group that has jobs, in no particular order. */
+  /** Every distinct repository (or fleet) that has jobs, in no particular order. */
   targets(): Promise<JobTarget[]>
 }
 
@@ -528,7 +522,7 @@ export interface RuleContent {
   alwaysApply?: boolean
 }
 
-/** A rule people wrote in the panel for an organization, team or set of repositories. */
+/** A rule people wrote in the panel for an organization or set of repositories. */
 export interface Rule extends RuleContent {
   id: string
   author: string
@@ -831,8 +825,6 @@ export interface AiUsageRecord {
   id: string
   at: Timestamp
   repo: RepoRef
-  /** Owner teams of the repository at the time of the run; access and budgets use them. */
-  teams: string[]
   /** `review`, `refactor`, `triage`, ... */
   taskKind: string
   /** Analyzer kind that started the run, when an analyzer did. */
@@ -884,10 +876,6 @@ export interface AiUsageFilter {
   from?: Timestamp
   to?: Timestamp
   repo?: RepoRef
-  /** Records whose `teams` contain this team. */
-  team?: string
-  /** Records whose `teams` contain at least one of these teams; an empty list matches nothing. */
-  teams?: string[]
   actor?: string
   /** `interactive` records only, or automatic ones only. */
   origin?: AiRunOrigin
@@ -900,8 +888,7 @@ export interface AiUsageFilter {
   outcome?: AiRunOutcome
   jobId?: string
   /**
-   * Records covered by at least one of these scopes (`scopeCoversRepo` with the record's repo and
-   * teams). An empty list matches nothing; absent means no restriction.
+   * Records covered by at least one of these scopes (`scopeCoversRepo` with the record's repo). An empty list matches nothing; absent means no restriction.
    */
   scopes?: Scope[]
 }
@@ -916,7 +903,6 @@ export interface AiUsageQuery extends AiUsageFilter {
 /**
  * What aggregates can be split by. `day` is `YYYY-MM-DD`, `week` the Monday starting the ISO week
  * (`YYYY-MM-DD`), `month` `YYYY-MM`, all in UTC; `repo` is `forge:path`. Missing analyzers are `''`.
- * With `team` a record counts once in each of its teams, and records without teams under `''`.
  * `origin` is `interactive` or `automatic` (`AiRunOrigin`). `phase` and `mergeRequest` (the iid in
  * decimal) are `''` on records without them.
  */
@@ -925,7 +911,6 @@ export type AiUsageDimension =
   | 'week'
   | 'month'
   | 'repo'
-  | 'team'
   | 'model'
   | 'provider'
   | 'taskKind'
@@ -979,7 +964,7 @@ export interface AiUsageStore {
 }
 
 /** Kinds of configuration documents the panel manages. */
-export type ConfigDocumentType = 'forge' | 'team' | 'repoTraits' | 'schedule' | 'trigger'
+export type ConfigDocumentType = 'forge' | 'repoTraits' | 'schedule' | 'trigger'
 
 /** A webhook Holtkeeper registered on the forge for this forge document. */
 export interface RegisteredWebhook {
@@ -1023,32 +1008,14 @@ export interface ForgeDocumentData {
   /** Username Holtkeeper posts as on this forge; its own events and merge requests are ignored. */
   botUsername?: string
   /**
-   * Path globs of folders Holtkeeper works on besides what teams own or consume (`acme/**`);
-   * see `fleetPatterns` of `@holtkeeper/core`.
+   * Path globs of folders Holtkeeper works on (`acme/**`); see `fleetPatterns` of
+   * `@holtkeeper/core`.
    */
   include?: string[]
-  /** Path globs left out of the fleet even when included or owned. */
+  /** Path globs left out of the fleet even when included. */
   exclude?: string[]
   webhook?: ForgeWebhook
   sshKey?: ForgeSshKey
-}
-
-/**
- * A team, as `teams.<id>` of the effective config (see `TeamDefinition` in `@holtkeeper/access`).
- * The id is a flat key (`TEAM_KEY_PATTERN`). `owns` and `consumes` are path patterns, optionally
- * forge-qualified; a repository may be owned by several teams.
- */
-export interface TeamDocumentData {
-  /** Display name shown instead of the id; the id stays the identity in grants, scopes and guides. */
-  title?: string
-  /** Path patterns the team is responsible for. */
-  owns: string[]
-  /** Path patterns cut out of `owns`. */
-  exclude: string[]
-  /** Path patterns the team reads without answering for them. */
-  consumes: string[]
-  /** People in the team, by principal id or e-mail. */
-  members: TeamMember[]
 }
 
 /** Traits for repositories matching `pattern`, as `repos.<pattern>` of the effective config. */
@@ -1083,9 +1050,7 @@ export interface ScheduleDocumentData {
   name: string
   enabled: boolean
   analyzers: string[]
-  /** Repositories owned by these teams; with `repos`, a repository matching either. */
-  teams?: string[]
-  /** Repositories matching these path patterns. */
+  /** Repositories matching these path patterns; every repository when absent. */
   repos?: string[]
   options?: Record<string, Record<string, unknown>>
   cron?: string
@@ -1097,12 +1062,8 @@ export interface ScheduleDocumentData {
   spread?: boolean
 }
 
-/**
- * Which repositories a trigger covers: owned by one of `teams` or matching one of the path
- * patterns in `repos`; every repository when both are absent.
- */
+/** Which repositories a trigger covers: those matching one of `repos`; every repository when absent. */
 export interface TriggerTarget {
-  teams?: string[]
   repos?: string[]
 }
 
@@ -1126,7 +1087,6 @@ export type TriggerDocumentData =
 /** The data shape of each configuration document type. */
 export interface ConfigDocumentDataMap {
   forge: ForgeDocumentData
-  team: TeamDocumentData
   repoTraits: RepoTraitsDocumentData
   schedule: ScheduleDocumentData
   trigger: TriggerDocumentData
@@ -1796,8 +1756,8 @@ export interface ChatThreadSummary {
 }
 
 /**
- * A team chat thread. Scoped to a repository (`repo`, `forge:path`) or a team (`group`, a team key)
- * it is visible to people who may read that scope; unscoped it is visible to everyone with chat
+ * A chat thread. Scoped to a repository (`repo`, `forge:path`) it is visible to people who may
+ * read that repository; unscoped it is visible to everyone with chat
  * access. `updatedAt` moves with every new message.
  */
 export interface ChatThread {
@@ -1809,8 +1769,6 @@ export interface ChatThread {
    */
   titlePending?: boolean
   repo?: string
-  /** Team key the thread is scoped to (the field keeps its name). */
-  group?: string
   createdBy: string
   createdAt: Timestamp
   updatedAt: Timestamp
@@ -1979,7 +1937,7 @@ export interface ChatThreadRead {
   lastReadSeq: number
 }
 
-/** Team chat threads, their messages and how far each person has read them. */
+/** Chat threads, their messages and how far each person has read them. */
 export interface ChatStore {
   createThread(thread: ChatThreadInput): Promise<ChatThread>
   getThread(id: string): Promise<ChatThread | undefined>
@@ -2032,7 +1990,7 @@ export interface Store {
   learnings: LearningStore
   aiUsage: AiUsageStore
   chat: ChatStore
-  /** Panel-managed configuration; servers without it have no forges, teams or triggers. */
+  /** Panel-managed configuration; servers without it have no forges or triggers. */
   config?: ConfigStore
   /** Small expiring state; servers without it keep such state in memory. */
   kv?: KvStore
@@ -2042,7 +2000,42 @@ export interface Store {
   libraries?: LibraryStore
   /** Slack messages that link merge requests; servers without it show no review status in Slack. */
   slackMessages?: SlackMessageStore
+  /** Per-person repository activity from forge feeds; servers without it offer no activity filters. */
+  activity?: ActivityStore
   /** Introspection of the underlying database; stores without one (memory) leave it out. */
   database?: DatabaseInspector
   close(): Promise<void>
+}
+
+/** One person's contributions to one repository on one UTC day (see `ActivityStore`). */
+export interface RepoActivityDay {
+  forge: string
+  path: string
+  /** Forge user id (numeric on GitLab) and the last username seen for it. */
+  userId: string
+  username: string
+  /** UTC day, `YYYY-MM-DD`. */
+  day: string
+  commits: number
+  mergeRequests: number
+  reviews: number
+  comments: number
+  /** Time of the latest event that day. */
+  lastAt: Timestamp
+}
+
+/** Per-person, per-repository daily activity read from forge activity feeds. */
+export interface ActivityStore {
+  /**
+   * Replaces every row of `repo` on `fromDay` and later with `rows` (all of `repo`, day ≥
+   * `fromDay`), atomically.
+   */
+  replaceFrom(repo: RepoRef, fromDay: string, rows: readonly RepoActivityDay[]): Promise<void>
+  /** Rows of the given forge users on `sinceDay` and later, in any repository. */
+  forUsers(
+    users: readonly { forge: string; userId: string }[],
+    sinceDay: string,
+  ): Promise<RepoActivityDay[]>
+  /** Deletes rows before `beforeDay`; returns how many. */
+  prune(beforeDay: string): Promise<number>
 }

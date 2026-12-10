@@ -25,7 +25,7 @@ The server tells MCP clients this order in its instructions, so agents usually f
 
 `repo_rules` returns the rules an agent must follow in a repository, the same block a review or agent task gets (see [effective prompt](/guide/knowledge/rules/#check-the-effective-prompt)):
 
-1. Rules written in **Knowledge › Rules** for all repositories, the repository's teams and repository patterns.
+1. Rules written in **Knowledge › Rules** for all repositories and repository patterns.
 2. The repository's root rules files, read from the default branch.
 3. File-scoped rules and nested rules files that match `files`.
 4. Policies turned into sentences, such as commit conventions.
@@ -81,7 +81,7 @@ The `commits` topic of `repo_rules` explains how commit messages and branch name
     # Commit conventions of `gitlab:acme/checkout-web`
     Commit template: <type>(<scope>): [<TICKET>] <subject>
     - types: feat, fix, chore, refactor, test, docs (commitlint)
-    - ticket: required, bracket after the type, ABC-123 (team setting)
+    - ticket: required, bracket after the type, ABC-123 (setting)
     - maxLength: 72 (history)
     Branch template: <prefix>/<TICKET>-<description> (history)
     Examples: feat(cart): [ABC-512] keep coupons after login …
@@ -101,7 +101,7 @@ Errors break configured or enforced rules; warnings only differ from what recent
 
 ```text
 ● holtkeeper - search_knowledge (query: "date library", repo: "gitlab:acme/checkout-web")
-  ⎿ 1. [rule:r2f7] Dates in web apps — rule, team widgets
+  ⎿ 1. [rule:r2f7] Dates in web apps — rule, acme/round/**
        Use date-fns, not moment; moment costs 70 kB gzip in checkout-web…
     2. [learn:l1b3] Format dates with formatDay from @acme/widget-kit. — learning, active
 ```

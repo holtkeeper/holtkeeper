@@ -14,7 +14,7 @@ import {
 } from '../../lib/automation.ts'
 import { Notice, Segmented, Switch, TagInput, TextField, notify } from '../../ui/index.ts'
 import { RuleForm } from './RuleForm.tsx'
-import { AnalyzerPicker, GroupPicker, RemoveEntryDialog } from './shared.tsx'
+import { AnalyzerPicker, RemoveEntryDialog } from './shared.tsx'
 
 const cadences = [
   { id: 'every', label: 'Every' },
@@ -140,19 +140,12 @@ export function ScheduleForm({
         }
         where={
           <>
-            <GroupPicker
-              value={draft.teams}
-              onChange={(v) => set('teams', v)}
-              description="None selected: every repository."
-            />
             <TagInput
               label="Only these repositories"
               values={draft.repos}
               onChange={(v) => set('repos', v)}
               placeholder="work:toys/*"
-              description={
-                errors.repos ?? 'forge:path globs; none means every repository of the teams.'
-              }
+              description={errors.repos ?? 'forge:path globs; none means every repository.'}
             />
           </>
         }

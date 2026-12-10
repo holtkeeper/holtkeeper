@@ -25,7 +25,6 @@ import {
   parseMentions,
   refKey,
   refLabel,
-  scopeThreads,
   threadBadge,
   threadKind,
   threadRefs,
@@ -35,7 +34,6 @@ import {
   unreadBadge,
   withoutPrefix,
 } from './chat.ts'
-import type { ScopeView } from './home-scope.ts'
 
 const form: ChatForm = {
   command: 'release deploy',
@@ -211,38 +209,11 @@ test('mention options match handles and name words, the agent first', () => {
   expect(mentionOptions(people, '', 2)).toHaveLength(2)
 })
 
-test('threads scope by home teams, team-wide threads count as mine', () => {
-  const threads = [
-    { id: 'a', teams: [] },
-    { id: 'b', teams: ['games'] },
-    { id: 'c', teams: ['puzzles'] },
-  ]
-  const ids = (view: ScopeView) =>
-    scopeThreads(threads, view, ['games']).shown.map((thread) => thread.id)
-  expect(ids('mine')).toEqual(['a', 'b'])
-  expect(ids('all')).toEqual(['a', 'b', 'c'])
-  expect(ids('team:puzzles')).toEqual(['c'])
-  expect(scopeThreads(threads, 'mine', ['games']).counts).toEqual({
-    mine: 2,
-    all: 3,
-    teams: [
-      { team: 'games', count: 1 },
-      { team: 'puzzles', count: 1 },
-    ],
-  })
-  expect(scopeThreads(threads, 'mine', ['games'])).toMatchObject({
-    others: [{ id: 'c' }],
-    teams: ['puzzles'],
-  })
-  expect(scopeThreads(threads, 'all', ['games'])).toMatchObject({ others: [], teams: [] })
-  expect(scopeThreads(threads, 'team:puzzles', ['games'])).toMatchObject({ others: [] })
-  expect(scopeThreads(threads, 'mine', [])).toMatchObject({ shown: [{ id: 'a' }], others: [] })
+test('threads read as their repository or as shared', () => {
   expect(threadScope({ repo: 'work:g/app' })).toBe('g/app')
-  expect(threadScope({ team: 'games' })).toBe('games')
   expect(threadScope({})).toBe('Everyone')
-  expect([{ repo: 'work:g/app' }, { team: 'games' }, {}].map(threadKind)).toEqual([
+  expect([{ repo: 'work:g/app' }, {}].map(threadKind)).toEqual([
     'Repository thread',
-    'Team thread',
     'Shared thread',
   ])
 })
@@ -334,7 +305,6 @@ test('polls fold newer messages in, older pages go in front', () => {
   const thread: ChatThreadView = {
     id: 't1',
     title: 'Planning',
-    teams: [],
     createdBy: 'u1',
     createdAt: '2026-11-02T12:00:00Z',
     updatedAt: '2026-11-02T12:00:00Z',

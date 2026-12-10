@@ -34,8 +34,6 @@ export function renderPackageUsage<Origin>(
   options: {
     originLabel: (origin: Origin) => string
     exports?: number
-    /** The owning team of a repository, appended to its line. */
-    teamOf?: (origin: Origin) => string | undefined
     /** `false` leaves out the title and the repository list, for callers that list them. */
     repositories?: boolean
   } = {
@@ -45,10 +43,6 @@ export function renderPackageUsage<Origin>(
   const title = usage.subpath ? importPath(usage.name, usage.subpath) : usage.name
   if (!usage.repos.length) return `No analyzed repository uses ${title}.`
   const label = options.originLabel
-  const team = (origin: Origin) => {
-    const owner = options.teamOf?.(origin)
-    return owner ? ` (team ${owner})` : ''
-  }
   const lines = [
     ...(options.repositories === false
       ? []
@@ -60,7 +54,7 @@ export function renderPackageUsage<Origin>(
         ]),
     ...(options.repositories === false ? [] : usage.repos).map(
       (repo) =>
-        `- \`${label(repo.origin)}\`${team(repo.origin)} — ${repo.versions.join(', ') || repo.ranges.join(', ') || 'version unknown'}, ${repo.count} uses in ${repo.files} files, ${repo.exports.length} exports${repo.workspaces.length > 1 || repo.workspaces[0] !== 'root' ? ` (workspaces ${repo.workspaces.join(', ')})` : ''}`,
+        `- \`${label(repo.origin)}\` — ${repo.versions.join(', ') || repo.ranges.join(', ') || 'version unknown'}, ${repo.count} uses in ${repo.files} files, ${repo.exports.length} exports${repo.workspaces.length > 1 || repo.workspaces[0] !== 'root' ? ` (workspaces ${repo.workspaces.join(', ')})` : ''}`,
     ),
     ...(options.repositories === false ? [] : ['']),
     '## Exports used',
@@ -87,7 +81,6 @@ export function renderPackageUsage<Origin>(
 export function renderSites<Origin>(
   found: { sites: FoundSite<Origin>[]; total: number; more: number },
   originLabel: (origin: Origin) => string = String,
-  teamOf?: (origin: Origin) => string | undefined,
 ): string {
   if (!found.sites.length) return 'No matching use.'
   const lines: string[] = []
@@ -96,7 +89,7 @@ export function renderSites<Origin>(
     if (item.origin !== current) {
       current = item.origin
       lines.push(
-        `## \`${originLabel(item.origin)}\`${item.versions.length ? ` (${item.versions.join(', ')})` : ''}${teamOf?.(item.origin) ? ` — team ${teamOf(item.origin)}` : ''}`,
+        `## \`${originLabel(item.origin)}\`${item.versions.length ? ` (${item.versions.join(', ')})` : ''}`,
       )
     }
     lines.push(renderSite(item.site, `**${item.export}**`))

@@ -1,4 +1,4 @@
-import { type RepoTarget, type Scope, scopeCoversRepo, scopeSpecificity } from '@holtkeeper/access'
+import { type Scope, scopeCoversRepo, scopeSpecificity } from '@holtkeeper/access'
 import {
   type KnowledgeAccess,
   type KnowledgeHit,
@@ -9,6 +9,7 @@ import {
   defineTool,
 } from '@holtkeeper/agent-tools'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
+import type { RepoRef } from '@holtkeeper/forge'
 import { forAgent, scopeSource, settleLearning } from '@holtkeeper/rules'
 import type { AuditActor, AuditVia, Learning, Rule, RuleAgent, Store } from '@holtkeeper/store'
 import { webPaths } from '@holtkeeper/web-paths'
@@ -25,10 +26,8 @@ export interface KnowledgeToolsContext {
   config: HoltkeeperConfig
   /** Whether the caller may read rules and learnings of `scope` (`knowledge:read`). */
   canReadScope: (scope: Scope) => boolean
-  /** `forge:path` with its owner teams when the caller may read that repository's rules. */
-  repoOf: (repo: string) => RepoTarget | undefined
-  /** How a team key is named in tool output; default the key itself. */
-  teamLabel?: (key: string) => string
+  /** `forge:path` as a repository when the caller may read that repository's rules. */
+  repoOf: (repo: string) => RepoRef | undefined
   /** Principal id or agent actor proposals are attributed to. */
   actor: string
   /** Who proposals are audited as; without it they are not audited. */
@@ -93,7 +92,7 @@ const citationOf = (match: KnowledgeMatch) =>
  */
 async function knowledgeMatches(
   context: KnowledgeToolsContext,
-  input: { query: string; repo?: RepoTarget; agent?: RuleAgent; limit?: number },
+  input: { query: string; repo?: RepoRef; agent?: RuleAgent; limit?: number },
 ): Promise<KnowledgeMatch[]> {
   const query = input.query.trim()
   if (!query) return []
@@ -146,16 +145,16 @@ const readableRepo = (context: KnowledgeToolsContext, repo: string) => {
   return target
 }
 
-const renderMatch = (match: KnowledgeMatch, label: (key: string) => string) =>
+const renderMatch = (match: KnowledgeMatch) =>
   match.kind === 'rule'
     ? [
         `### [rule:${match.rule.id}] ${match.rule.title}`,
-        `_${scopeSource(match.rule.scope, label)}${match.rule.files?.length ? `, files ${match.rule.files.map((glob) => `\`${glob}\``).join(', ')}` : ''}_`,
+        `_${scopeSource(match.rule.scope)}${match.rule.files?.length ? `, files ${match.rule.files.map((glob) => `\`${glob}\``).join(', ')}` : ''}_`,
         preview(match.rule.body),
       ].join('\n')
     : [
         `### [learn:${match.learning.id}] Learned rule`,
-        `_${scopeSource(match.learning.scope, label)}${match.learning.files?.length ? `, files ${match.learning.files.map((glob) => `\`${glob}\``).join(', ')}` : ''}; used ${match.learning.uses}×, fixed ${match.learning.actedOn}×_`,
+        `_${scopeSource(match.learning.scope)}${match.learning.files?.length ? `, files ${match.learning.files.map((glob) => `\`${glob}\``).join(', ')}` : ''}; used ${match.learning.uses}×, fixed ${match.learning.actedOn}×_`,
         match.learning.text,
       ].join('\n')
 
@@ -172,10 +171,9 @@ export async function searchKnowledge(
   })
   if (!matches.length)
     return `No rule or learned rule matches "${input.query.trim()}"${input.repo ? ` for \`${input.repo}\`` : ''}.`
-  const label = context.teamLabel ?? ((key: string) => key)
   return [
     `${matches.length} match${matches.length === 1 ? '' : 'es'}${target ? ` applying to \`${input.repo}\`` : ''}; cite rules as [rule:<id>] and learned rules as [learn:<id>]. Rules people wrote win over learned rules.`,
-    ...matches.map((match) => renderMatch(match, label)),
+    ...matches.map(renderMatch),
   ].join('\n\n')
 }
 
@@ -186,7 +184,7 @@ export async function searchKnowledge(
  */
 async function proposeLearning(
   context: KnowledgeToolsContext,
-  input: { repo: RepoTarget; text: string; reason?: string; files?: string[] },
+  input: { repo: RepoRef; text: string; reason?: string; files?: string[] },
 ) {
   const repo = repoKey(input.repo)
   const at = context.now().toISOString()

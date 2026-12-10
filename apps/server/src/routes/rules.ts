@@ -21,16 +21,15 @@ import {
   principalOf,
   readBody,
   readQuery,
-  repoTarget,
 } from '../context.ts'
 import { createRulesResolver } from '../rules.ts'
 
 const scopeTarget = (scope: Scope) => ({ kind: 'scope' as const, scope })
 
-/** A scope that names something: everything, a team or a repository pattern. */
+/** A scope that names something: everything or a repository pattern. */
 export const ruleScopeSchema = scopeSchema.refine(
-  (scope) => scope.all === true || Boolean(scope.teams?.length) || Boolean(scope.repos?.length),
-  'scope: name everything, a team or a repository pattern',
+  (scope) => scope.all === true || Boolean(scope.repos?.length),
+  'scope: name everything or a repository pattern',
 )
 
 /** The agent runs a rule or learning may be limited to. */
@@ -51,7 +50,6 @@ const ruleBodySchema = z.object({
 })
 
 const listQuery = z.object({
-  team: z.string().optional(),
   repo: z.string().optional(),
   text: z.string().optional(),
 })
@@ -129,7 +127,7 @@ export function ruleRoutes(deps: ServerDeps) {
     const principal = principalOf(c)
     const query = readQuery(c, listQuery)
     const repo = query.repo ? parseRepo(query.repo) : undefined
-    const target = repo && repoTarget(config, repo)
+    const target = repo
     const text = query.text?.trim()
     const found = text
       ? (await store.rules.search(text, 200)).map((hit) => hit.rule)
@@ -137,9 +135,6 @@ export function ruleRoutes(deps: ServerDeps) {
     const rules = found.filter(
       (rule) =>
         can(principal, 'knowledge:read', scopeTarget(rule.scope)) &&
-        (!query.team ||
-          rule.scope.all === true ||
-          Boolean(rule.scope.teams?.includes(query.team))) &&
         (!target || scopeCoversRepo(rule.scope, target)),
     )
     return c.json<RuleList>({
@@ -152,7 +147,7 @@ export function ruleRoutes(deps: ServerDeps) {
     const query = readQuery(c, effectiveQuery)
     const repo = parseRepo(query.repo)
     if (!repo) throw new HTTPException(400, { message: 'repo must look like <forge>:<path>' })
-    const target = repoTarget(config, repo)
+    const target = repo
     authorize(c, 'knowledge:read', { kind: 'repo', repo: target })
     const agent = query.agent ?? 'review'
     const files = query.files

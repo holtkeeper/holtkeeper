@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { RepoTarget } from '@holtkeeper/access'
 import { type RegistryToolset, ToolError, defineTool } from '@holtkeeper/agent-tools'
 import { parseConfig } from '@holtkeeper/core'
+import type { RepoRef } from '@holtkeeper/forge'
 import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -51,7 +51,7 @@ const forgeConfig = parseConfig({
         }) as never,
     },
   },
-  teams: { toys: { owns: ['work:toys/*'] }, barns: { owns: ['work:barns/*'] } },
+  fleet: { work: { include: ['toys/*', 'barns/*'], exclude: [] } },
 })
 
 const knowledgeOf = (store: Store) => ({
@@ -445,7 +445,6 @@ const qaAccess: QaToolsAccess = {
         key: 'ABC-1',
         title: 'Round the widget corners',
         repos: [shapes],
-        teams: ['toys'],
         lastAt: '2026-10-30T10:00:00.000Z',
         counts: { merged: 1, open: 0, direct: 1 },
         authors: ['Sam'],
@@ -455,7 +454,6 @@ const qaAccess: QaToolsAccess = {
         key: 'ABC-2',
         title: 'Draft saving',
         repos: [shapes],
-        teams: ['toys'],
         lastAt: '2026-10-29T10:00:00.000Z',
         counts: { merged: 0, open: 1, direct: 0 },
         authors: ['Kim'],
@@ -577,10 +575,8 @@ describe('qa toolset', () => {
   })
 })
 
-const target = (value: string): RepoTarget | undefined =>
-  value.startsWith('work:toys/')
-    ? { forge: 'work', path: value.slice('work:'.length), teams: ['toys'] }
-    : undefined
+const target = (value: string): RepoRef | undefined =>
+  value.startsWith('work:toys/') ? { forge: 'work', path: value.slice('work:'.length) } : undefined
 
 async function setup(options: RulesToolsetOptions = {}) {
   const store = memoryStore()
@@ -588,13 +584,13 @@ async function setup(options: RulesToolsetOptions = {}) {
     id: 'r-fetch',
     title: 'Data fetching',
     body: 'Widgets never fetch data themselves.',
-    scope: { teams: ['toys'] },
+    scope: { repos: ['work:toys/*'] },
     author: 'sam',
     createdAt: '2026-10-31T08:00:00.000Z',
     updatedAt: '2026-10-31T08:00:00.000Z',
   })
   const resolve = createRulesResolver({ store, config: forgeConfig, now })
-  const repoFiles = (repo: RepoTarget) =>
+  const repoFiles = (repo: RepoRef) =>
     readForgeRuleFiles({
       forge: forgeConfig.forges.work!.create(),
       forgeId: repo.forge,
@@ -606,7 +602,7 @@ async function setup(options: RulesToolsetOptions = {}) {
       resolve,
       repoFiles,
       readable: target,
-      canReadScope: (scope) => !scope.teams?.includes('sheds'),
+      canReadScope: (scope) => !scope.repos?.includes('work:sheds/*'),
     }),
   }
   const rules = rulesToolset(access, options)
@@ -615,7 +611,7 @@ async function setup(options: RulesToolsetOptions = {}) {
     {
       ...knowledgeOf(store),
       repoOf: target,
-      canReadScope: (scope) => !scope.teams?.includes('sheds'),
+      canReadScope: (scope) => !scope.repos?.includes('work:sheds/*'),
     },
     options.reader === false ? access.rules : undefined,
   )
@@ -721,7 +717,7 @@ describe('rules toolset', () => {
       id: 'r-sheds',
       title: 'Shed widgets',
       body: 'Shed widgets are hidden.',
-      scope: { teams: ['sheds'] },
+      scope: { repos: ['work:sheds/*'] },
       author: 'sam',
       createdAt: '2026-10-31T08:00:00.000Z',
       updatedAt: '2026-10-31T08:00:00.000Z',
@@ -742,7 +738,7 @@ describe('rules toolset', () => {
       id: 'r-store',
       title: 'Widget store',
       body: 'Keep one store per widget.',
-      scope: { teams: ['toys'] },
+      scope: { repos: ['work:toys/*'] },
       author: 'sam',
       createdAt: '2026-10-31T08:00:00.000Z',
       updatedAt: '2026-10-31T08:00:00.000Z',
@@ -834,7 +830,7 @@ describe('rules toolset', () => {
       title: 'Color names',
       description: 'When naming or adding colors',
       body: 'Name colors after what they mark, never after their hue.',
-      scope: { teams: ['toys'] },
+      scope: { repos: ['work:toys/*'] },
       author: 'sam',
       createdAt: '2026-10-31T08:00:00.000Z',
       updatedAt: '2026-10-31T08:00:00.000Z',
@@ -874,27 +870,24 @@ describe('rules toolset', () => {
       id: 'r-barns',
       title: 'Doors',
       body: 'Barn doors swing outward.',
-      scope: { teams: ['barns'] },
+      scope: { repos: ['work:barns/*'] },
       author: 'sam',
       createdAt: '2026-10-31T08:00:00.000Z',
       updatedAt: '2026-10-31T08:00:00.000Z',
     })
     const access = agentRulesAccess({
       store,
-      repo: { forge: 'work', path: 'toys/kite', teams: ['toys', 'barns'] },
+      repo: { forge: 'work', path: 'toys/kite' },
       targetOf: (value) =>
         value === 'work:sheds/vault'
-          ? { forge: 'work', path: 'sheds/vault', teams: ['sheds'] }
+          ? { forge: 'work', path: 'sheds/vault' }
           : value === 'work:barns/kite-shop'
-            ? { forge: 'work', path: 'barns/kite-shop', teams: ['barns'] }
+            ? { forge: 'work', path: 'barns/kite-shop' }
             : target(value),
       resolve,
       repoFiles,
     })
-    const unrelated = await access.rules
-      ?.resolve('work:sheds/vault', { agent: 'task' })
-      .catch((error: unknown) => error)
-    expect(unrelated instanceof ToolError && unrelated.message).toContain('share a team')
+    expect(await access.rules?.resolve('work:sheds/vault', { agent: 'task' })).toBeDefined()
     expect(
       (await access.rules?.resolve('work:barns/kite-shop', { agent: 'task' }))?.text,
     ).toContain('Barn doors swing outward.')

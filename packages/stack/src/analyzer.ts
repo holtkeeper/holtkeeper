@@ -30,7 +30,7 @@ export const stackOptionsSchema = z.object({
   conventions: z
     .array(conventionSpecSchema)
     .default([])
-    .describe('Golden files every repository of the team should match'),
+    .describe('Golden files every repository of the fleet should match'),
 })
 
 export type StackOptions = z.output<typeof stackOptionsSchema>
@@ -41,15 +41,15 @@ export interface StackAnalyzerDependencies {
 }
 
 /**
- * The `stack` analyzer (group scope, forge API only): runtimes, images and tools with their end of
- * life, and the group's conventions checked in the same pass. Inject sources for tests or mirrors.
+ * The `stack` analyzer (fleet scope, forge API only): runtimes, images and tools with their end of
+ * life, and the fleet's conventions checked in the same pass. Inject sources for tests or mirrors.
  */
 export function createStackAnalyzer(dependencies: StackAnalyzerDependencies = {}) {
   const sourcesOf = dependencies.sources ?? (() => createHttpSources())
   return defineAnalyzer<StackData, StackOptions>({
     kind: 'stack',
     analysis: stackAnalysis,
-    scope: 'group',
+    scope: 'fleet',
     refresh: { on: 'time', cadence: '1d' },
     needs: { forge: true },
     options: stackOptionsSchema,
@@ -74,7 +74,7 @@ export function createStackAnalyzer(dependencies: StackAnalyzerDependencies = {}
     async run({ repo, repos, forge, options, log }) {
       if (!forge) throw new Error('the stack analyzer needs a forge')
       const data = await analyzeStack({
-        group: repo.path,
+        forgeId: repo.forge,
         repos: repos ?? [],
         forge,
         ...(options.lookups ? { sources: sourcesOf() } : {}),

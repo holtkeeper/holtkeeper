@@ -77,10 +77,7 @@ const sizeKind = defineAnalysis<{ bytes: number }>({
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => fakeForge } },
-  teams: {
-    games: { owns: ['work:games/*'] },
-    tools: { owns: ['work:tools/*', 'work:tools/cli'] },
-  },
+  fleet: { work: { include: ['games/*', 'tools/*', 'tools/cli'], exclude: [] } },
 })
 
 let store: Store
@@ -123,7 +120,7 @@ const games = headerAuth({
   roles: {
     games: [
       {
-        scope: { teams: ['games'] },
+        scope: { repos: ['work:games/*'] },
         actions: ['audits:read', 'settings:read', 'settings:write', 'credentials:read'],
       },
     ],
@@ -154,7 +151,7 @@ describe('server', () => {
     expect(me).toMatchObject({
       principal: { id: 'root' },
       auth: { provider: 'none', methods: [] },
-      crossTeam: 'snippets',
+      catalogReach: 'snippets',
     })
 
     const anonymous = (await (await setup(games).request('/api/me')).json()) as MeResponse
@@ -171,7 +168,7 @@ describe('server', () => {
     })
     await send(app, 'PUT', '/api/settings', {
       key: 'test.note',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/*'] },
       value: 'Money is integer cents.',
     })
     const secret = await send(app, 'PUT', '/api/settings', {
@@ -183,7 +180,7 @@ describe('server', () => {
     expect(JSON.stringify(await store.settings.list())).not.toContain('sk-secret')
 
     const bad = await send(app, 'PUT', '/api/settings', {
-      key: 'access.crossTeam',
+      key: 'access.catalogReach',
       scope: { all: true },
       value: 'yes',
     })
@@ -194,13 +191,13 @@ describe('server', () => {
     ).toBe(400)
     const narrowProvider = await send(app, 'PUT', '/api/settings', {
       key: 'llm.provider',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/*'] },
       value: 'Anthropic',
     })
     expect(narrowProvider.status).toBe(400)
 
     const list = (await (await app.request('/api/settings')).json()) as SettingList
-    expect(list.definitions.find((d) => d.key === 'access.crossTeam')?.schema).toMatchObject({
+    expect(list.definitions.find((d) => d.key === 'access.catalogReach')?.schema).toMatchObject({
       enum: ['off', 'metadata', 'snippets'],
     })
     expect(list.definitions.find((d) => d.key === 'llm.budget')?.presets?.map((p) => p.id)).toEqual(
@@ -208,13 +205,12 @@ describe('server', () => {
     )
     expect(list.definitions.find((d) => d.key === 'llm.provider')?.global).toBe(true)
     expect(list.definitions.find((d) => d.key === 'llm.model')).toBeUndefined()
-    expect(list.definitions.find((d) => d.key === 'access.crossTeam')?.presets).toBeUndefined()
+    expect(list.definitions.find((d) => d.key === 'access.catalogReach')?.presets).toBeUndefined()
     expect(list.settings).toHaveLength(3)
 
     const resolved = (await (
       await app.request('/api/settings/resolve?repo=work:games/a')
     ).json()) as ResolvedSettings
-    expect(resolved.teams).toEqual(['games'])
     expect(resolved.settings['test.note']?.value).toBe('Money is integer cents.')
     expect(resolved.settings['test.token']?.value).toBeNull()
     expect(resolved.cascade['test.note']?.[0]).toEqual(resolved.settings['test.note'])
@@ -250,7 +246,7 @@ describe('server', () => {
       app,
       'PUT',
       '/api/settings',
-      { key: 'test.note', scope: { teams: ['games'] }, value: 'm' },
+      { key: 'test.note', scope: { repos: ['work:games/*'] }, value: 'm' },
       asGames,
     )
     expect(own.status).toBe(200)
@@ -270,7 +266,7 @@ describe('server', () => {
       name: 'GitLab bot',
       kind: 'other',
       url: 'https://gitlab.test',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/*'] },
       secret: 'glpat-123',
     })
     expect(created.status).toBe(201)
@@ -339,7 +335,7 @@ describe('server', () => {
     await store.settings.put({
       ...base,
       id: 's2',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/*'] },
       updatedBy: 'system',
     })
     const list = (await (await setup().request('/api/settings')).json()) as SettingList

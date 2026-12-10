@@ -6,7 +6,7 @@ import { z } from 'zod'
 /** What the `qa` toolset reads for one caller. */
 export interface QaToolsAccess {
   /** Tasks with changes in the last `days`, as `GET /api/qa/tasks` answers the caller. */
-  tasks(options: { days: 7 | 30 | 90; team?: string }): Promise<QaTaskList>
+  tasks(options: { days: 7 | 30 | 90 }): Promise<QaTaskList>
   /**
    * One task as `GET /api/qa/task` answers the caller; rejects with a `ToolError` when no change
    * the caller may read names it.
@@ -179,10 +179,8 @@ export function qaToolset(access: QaToolsAccess): RegistryToolset {
             .default(30)
             .describe('Period in days: 7, 30 or 90'),
           query: z.string().max(100).optional().describe('Filter by key, title or repository path'),
-          team: z.string().min(1).optional().describe('Only repositories of this owner team'),
         }),
-        run: async ({ days, query, team }) =>
-          renderTasks(await access.tasks({ days, ...(team ? { team } : {}) }), query ?? ''),
+        run: async ({ days, query }) => renderTasks(await access.tasks({ days }), query ?? ''),
         subject: ({ query }) => query || undefined,
       }),
       defineTool({

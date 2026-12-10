@@ -38,11 +38,9 @@ import {
   type AppContext,
   type Env,
   type ServerDeps,
-  teamLabeler,
   parseRepo,
   principalOf,
   readBody,
-  repoTarget,
   ForbiddenException,
 } from '../context.ts'
 import { plural } from '../text.ts'
@@ -58,15 +56,12 @@ const MAX_CONTEXT_REPOS = 20
 
 const contextReposSchema = z.array(repoField).max(MAX_CONTEXT_REPOS).optional()
 
-const threadSchema = z
-  .object({
-    title: z.string().trim().max(120).optional(),
-    repo: repoKey,
-    team: z.string().min(1).optional(),
-    autoReply: z.boolean().optional(),
-    contextRepos: contextReposSchema,
-  })
-  .refine((input) => !(input.repo && input.team), 'give repo or team, not both')
+const threadSchema = z.object({
+  title: z.string().trim().max(120).optional(),
+  repo: repoKey,
+  autoReply: z.boolean().optional(),
+  contextRepos: contextReposSchema,
+})
 
 const patchSchema = z
   .object({
@@ -88,9 +83,9 @@ const postSchema = z.object({
 
 const readSchema = z.object({ messageId: z.string().min(1) })
 
-/** The answer to a slash command in a team-wide thread. */
-const TEAM_COMMANDS_REFUSED =
-  'Commands run in a repository or team thread. Open one for the repository or team you mean and run the command there.'
+/** The answer to a slash command in a thread without a repository. */
+const COMMANDS_REFUSED =
+  'Commands run in a repository thread. Open one for the repository you mean and run the command there.'
 
 /** How far `serverTime` trails the clock, for updates stamped before a poll but committed after. */
 const CHANGE_MARGIN_MS = 30_000
@@ -190,10 +185,8 @@ function exportMarkdown(
   messages: readonly ChatMessage[],
   people: readonly { id: string; label: string; name?: string }[],
   now: Date,
-  readable: (repo: string) => boolean,
-  teamLabel: (key: string) => string,
 ): string {
-  const scope = thread.repo ?? (thread.group ? `team ${teamLabel(thread.group)}` : 'everyone')
+  const scope = thread.repo ?? 'everyone'
   const authorOf = (message: ChatMessage) => {
     if (message.authorType === 'agent') return 'Holtkeeper'
     if (message.authorType === 'system') return 'Holtkeeper (system)'
@@ -214,16 +207,28 @@ function exportMarkdown(
   ].join('\n\n')}\n`
 }
 
+const canSeeCost = (principal: Principal, thread: Pick<ChatThread, 'repo'>) => {
+  const repo = parseRepo(thread.repo)
+  if (repo) {
+    const target = { kind: 'repo' as const, repo: repo }
+    return can(principal, 'ai:read', target) || can(principal, 'ai:admin', target)
+  }
+  return canReadAiScope(principal, { all: true })
+}
+
+const insideThread = (thread: ChatThread, repoText: string) =>
+  !thread.repo || repoText === thread.repo
+
 /**
- * The team chat. Every endpoint needs a signed-in caller and answers 404 for threads it cannot see
- * (`canSeeThread`): repository and team threads need `repos:read` there, unscoped threads chat
+ * The chat. Every endpoint needs a signed-in caller and answers 404 for threads it cannot see
+ * (`canSeeThread`): repository threads need `repos:read` there, unscoped threads chat
  * access (`repos:read` anywhere). Context repositories, message refs and task card entries of
  * repositories the caller may not read are left out; costs show only with `ai:read` (or `ai:admin`) on the thread's scope
- * (its repository, its team, everything for unscoped threads).
+ * (its repository, everything for unscoped threads).
  *
  * - `GET /chat/threads?archived=true&q=` — visible threads with unread and message counts, the
  *   archived count, and the commands.
- * - `POST /chat/threads` `{ title?, repo?, team?, autoReply?, contextRepos? }` — a new thread;
+ * - `POST /chat/threads` `{ title?, repo?, autoReply?, contextRepos? }` — a new thread;
  *   without a title (or a blank one) it is named from its first message (`chatTitles`).
  * - `GET /chat/threads/:id` and `PATCH /chat/threads/:id`
  *   `{ title?, archived?, autoReply?, contextRepos?, muted? }`; `muted` is the caller's own.
@@ -232,8 +237,8 @@ function exportMarkdown(
  * - `GET /chat/threads/:id/people` — enabled `users` accounts that can see the thread, to mention.
  * - `GET /chat/threads/:id/messages?before=&after=&changedSince=&limit=` — a page of messages.
  * - `POST /chat/threads/:id/messages` `{ body, repo? }` — a message; `/command` runs a command
- *   about `repo` (400 when it lies outside a repository thread's repository or outside the
- *   repositories a team thread's team owns, and always in unscoped threads),
+ *   about `repo` (400 when it lies outside a repository thread's repository, and always in
+ *   unscoped threads),
  *   `@holtkeeper` (or `autoReply`) starts an agent reply in the background.
  * - `POST /chat/threads/:id/read` `{ messageId }` and `GET /chat/unread` (muted threads left out).
  * - `GET /chat/messages/:id/transcript` — the transcript of an agent reply in a visible thread.
@@ -254,15 +259,6 @@ export function chatRoutes(deps: ServerDeps) {
 
   const readable = (principal: Principal) => (repo: string) =>
     canReadRepo(deps.config, principal, repo)
-
-  const canSeeCost = (principal: Principal, thread: Pick<ChatThread, 'repo' | 'group'>) => {
-    const repo = parseRepo(thread.repo)
-    if (repo) {
-      const target = { kind: 'repo' as const, repo: repoTarget(deps.config, repo) }
-      return can(principal, 'ai:read', target) || can(principal, 'ai:admin', target)
-    }
-    return canReadAiScope(principal, thread.group ? { teams: [thread.group] } : { all: true })
-  }
 
   const sightOf = (principal: Principal, thread: ChatThread): MessageSight => ({
     readable: readable(principal),
@@ -315,19 +311,6 @@ export function chatRoutes(deps: ServerDeps) {
     })
   }
 
-  const insideThread = (thread: ChatThread, repoText: string) => {
-    if (thread.repo) return repoText === thread.repo
-    if (!thread.group) return true
-    const repo = parseRepo(repoText)
-    return repo !== undefined && repoTarget(deps.config, repo).teams.includes(thread.group)
-  }
-
-  const teamsOf = (thread: ChatThread): string[] => {
-    const repo = parseRepo(thread.repo)
-    if (repo) return repoTarget(deps.config, repo).teams
-    return thread.group ? [thread.group] : []
-  }
-
   const threadView = async (
     principal: Principal,
     thread: ChatThread,
@@ -337,8 +320,6 @@ export function chatRoutes(deps: ServerDeps) {
     title: thread.title,
     ...(thread.titlePending && { titlePending: true }),
     ...(thread.repo && { repo: thread.repo }),
-    ...(thread.group && { team: thread.group }),
-    teams: teamsOf(thread),
     createdBy: thread.createdBy,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt,
@@ -394,9 +375,6 @@ export function chatRoutes(deps: ServerDeps) {
         ),
       ),
       commands: commands(),
-      teams: Object.keys(deps.config.teams).filter((team) =>
-        canSeeThread(deps.config, principal, { group: team }),
-      ),
       archivedCount: visible.filter((thread) => thread.archived).length,
     })
   })
@@ -407,12 +385,7 @@ export function chatRoutes(deps: ServerDeps) {
     const repo = parseRepo(input.repo)
     if (repo && !deps.config.forges[repo.forge])
       throw new HTTPException(400, { message: `forge ${repo.forge} is not configured` })
-    if (input.team && !deps.config.teams[input.team])
-      throw new HTTPException(400, { message: `team ${input.team} is not configured` })
-    const scope = {
-      ...(input.repo && { repo: input.repo }),
-      ...(input.team && { group: input.team }),
-    }
+    const scope = { ...(input.repo && { repo: input.repo }) }
     if (!canSeeThread(deps.config, principal, scope))
       throw new ForbiddenException('repos:read', input.repo)
     const contextRepos = checkedRepos(principal, input.contextRepos ?? [])
@@ -512,14 +485,7 @@ export function chatRoutes(deps: ServerDeps) {
       if (!last || page.length < EXPORT_PAGE) break
       after = last.seq
     }
-    const markdown = exportMarkdown(
-      thread,
-      messages,
-      people,
-      deps.now(),
-      readable(principal),
-      teamLabeler(deps.config),
-    )
+    const markdown = exportMarkdown(thread, messages, people, deps.now())
     c.set('audit', { action: 'chat.thread.export', target: { type: 'chat', id: thread.id } })
     return c.body(markdown, 200, {
       'content-type': 'text/markdown; charset=utf-8',
@@ -587,8 +553,8 @@ export function chatRoutes(deps: ServerDeps) {
     if (thread.archived) throw new HTTPException(409, { message: 'the thread is archived' })
     const input = await readBody(c, postSchema)
     const repoText = input.repo ?? thread.repo
-    if (input.body.startsWith('/') && !thread.repo && !thread.group)
-      throw new HTTPException(400, { message: TEAM_COMMANDS_REFUSED })
+    if (input.body.startsWith('/') && !thread.repo)
+      throw new HTTPException(400, { message: COMMANDS_REFUSED })
     if (input.body.startsWith('/') && repoText && !insideThread(thread, repoText))
       throw new HTTPException(400, { message: `${repoText} is outside this thread` })
     const mentions = parseMentions(input.body)

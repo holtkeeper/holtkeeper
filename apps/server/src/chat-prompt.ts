@@ -275,7 +275,7 @@ export const CHAT_SYSTEM = [
 
 /** System prompt of summary refreshes. */
 export const SUMMARY_SYSTEM = [
-  'You keep the running summary of a team chat.',
+  'You keep the running summary of a chat thread.',
   'Merge the previous summary and the new messages into one summary of at most 300 words: decisions, open questions, facts found and who asked what.',
   'Keep the participant labels exactly as written. Answer with the summary only.',
 ].join('\n')

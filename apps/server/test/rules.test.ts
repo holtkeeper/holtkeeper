@@ -31,10 +31,7 @@ const forge = {
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://forge.test', create: () => forge } },
-  teams: {
-    gears: { owns: ['work:gears/*'] },
-    belts: { owns: ['work:belts/*'] },
-  },
+  fleet: { work: { include: ['gears/*', 'belts/*'], exclude: [] } },
 })
 
 const vault = aesVault('v'.repeat(32))
@@ -52,10 +49,12 @@ const setup = (auth: AuthProvider = noAuth()) =>
     now: () => new Date(Date.UTC(2026, 10, 4, 12, clock++)),
   })
 
-const teams = headerAuth({
+const roles = headerAuth({
   roles: {
-    reader: [{ scope: { teams: ['gears'] }, actions: ['knowledge:read'] }],
-    member: [{ scope: { teams: ['gears'] }, actions: ['knowledge:read', 'knowledge:write'] }],
+    reader: [{ scope: { repos: ['work:gears/*'] }, actions: ['knowledge:read'] }],
+    member: [
+      { scope: { repos: ['work:gears/*'] }, actions: ['knowledge:read', 'knowledge:write'] },
+    ],
   },
 })
 const as = (role: string) => ({ 'x-forwarded-user': role, 'x-forwarded-groups': role })
@@ -76,7 +75,7 @@ const send = (
 const ruleBody = {
   title: 'Name gears by tooth count',
   body: 'Gear names end with their tooth count, e.g. `Gear24`.',
-  scope: { teams: ['gears'] },
+  scope: { repos: ['work:gears/*'] },
 }
 
 beforeEach(() => {
@@ -85,7 +84,7 @@ beforeEach(() => {
 
 describe('rule routes', () => {
   test('a writer creates, edits with a version check and deletes a rule', async () => {
-    const app = setup(teams)
+    const app = setup(roles)
     const created = await send(app, 'POST', '/api/rules', ruleBody, as('member'))
     expect(created.status).toBe(201)
     const rule = (await created.json()) as RuleView
@@ -143,14 +142,14 @@ describe('rule routes', () => {
   })
 
   test('writes outside the caller scope are refused, also when an edit moves the scope', async () => {
-    const app = setup(teams)
+    const app = setup(roles)
     expect(
       (
         await send(
           app,
           'POST',
           '/api/rules',
-          { ...ruleBody, scope: { teams: ['belts'] } },
+          { ...ruleBody, scope: { repos: ['work:belts/*'] } },
           as('member'),
         )
       ).status,
@@ -174,7 +173,7 @@ describe('rule routes', () => {
     ).toBe(403)
   })
 
-  test('lists readable rules, filtered by team, repository and text', async () => {
+  test('lists readable rules, filtered by repository and text', async () => {
     const app = setup()
     await send(app, 'POST', '/api/rules', ruleBody)
     await send(app, 'POST', '/api/rules', {
@@ -198,16 +197,12 @@ describe('rule routes', () => {
       'Every repository has a changelog',
       'Name gears by tooth count',
     ])
-    expect(await titles('?team=gears')).toEqual([
-      'Every repository has a changelog',
-      'Name gears by tooth count',
-    ])
     expect(await titles('?repo=work:belts/pulley')).toEqual([
       'Belts stay tensioned',
       'Every repository has a changelog',
     ])
     expect(await titles('?text=tension')).toEqual(['Belts stay tensioned'])
-    const readerApp = setup(teams)
+    const readerApp = setup(roles)
     const reader = (await (
       await send(readerApp, 'GET', '/api/rules', undefined, as('reader'))
     ).json()) as RuleList
@@ -256,7 +251,7 @@ describe('rule routes', () => {
     ).json()) as EffectiveRules
     expect(unrelated.blocks.map((block) => block.id)).not.toContain('src/sprockets/AGENTS.md')
 
-    const readerApp = setup(teams)
+    const readerApp = setup(roles)
     expect(
       (
         await send(

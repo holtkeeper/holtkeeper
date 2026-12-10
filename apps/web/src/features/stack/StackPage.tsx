@@ -1,12 +1,11 @@
-import type { RepoRef, StackComponentKind, StackTeamView } from '@holtkeeper/api'
+import type { RepoFilter, RepoRef, StackComponentKind, StackFleetView } from '@holtkeeper/api'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { FileCheck2, Layers } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
-import { useTeamTitles, useStack } from '../../api/queries.ts'
+import { useStack } from '../../api/queries.ts'
 import { neighbours } from '../../lib/flow.ts'
 import { formatDate, formatRelative, plural } from '../../lib/format.ts'
-import type { ScopeView } from '../../lib/home-scope.ts'
 import { parseRepoKey, repoKey, repoSplat, splitRepoPath } from '../../lib/repo.ts'
 import { pageSettingKeys } from '../../lib/settings-sections.ts'
 import {
@@ -37,7 +36,7 @@ import {
   parseLineKey,
   parseStackTab,
   repoMatrix,
-  scopeStack,
+  activityStack,
   sheetItems,
   sheetKey,
   suggestedSteps,
@@ -55,7 +54,6 @@ import {
   FilterButton,
   type FleetColumn,
   FleetTable,
-  TeamName,
   KeyValue,
   Page,
   Placeholder,
@@ -71,7 +69,7 @@ import {
 import { RunJobButton, useRunJob } from '../jobs/RunJobDialog.tsx'
 import { FileDiffView } from '../reports/blocks/DiffView.tsx'
 import { SettingsButton, useConfigure } from '../settings/SettingsSheet.tsx'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 
 /** What the Stack view keeps besides its tab: filters and the open version line. */
 type StackState = Omit<StackSearch, 'tab'>
@@ -88,49 +86,55 @@ const kindLabels: Record<StackComponentKind, string> = {
 const withoutSheet = ({ line: _line, repo: _repo, pane: _pane, ...rest }: StackState) => rest
 
 /**
- * The stack of the readable repositories: a repository × tool matrix with a support segment, the
- * version lines in use, and each team's conventions. `team` limits it to one team, as
- * the team page shows it. Filters and the open line live in `search` when the caller keeps them
- * (the Stack page keeps them in the URL), else in local state.
+ * The stack of the readable repositories of one forge (a switch picks it when there are several):
+ * a repository × tool matrix with a support segment, the version lines in use, and the
+ * conventions. Filters and the open line live in `search` when the caller keeps them (the Stack
+ * page keeps them in the URL), else in local state.
  */
 export function StackView({
-  team,
   tab,
   onTab,
   search,
   onSearch,
 }: {
-  team?: string
   tab: StackTab
   onTab: (tab: StackTab) => void
   search?: StackState
   onSearch?: (next: StackState) => void
 }) {
   const stack = useStack()
-  const { view, setView, homeTeams } = useScope()
+  const repoFilter = useRepoFilter()
+  const [forge, setForge] = useState<string>()
   const [local, setLocal] = useState<StackState>({})
   const state = search ?? local
   const setState = onSearch ?? setLocal
 
   if (stack.isPending) return <Placeholder className="h-96" />
   if (stack.isError) return <ErrorState error={stack.error} />
-  const picked = team ? stack.data.teams.filter((entry) => entry.team === team) : stack.data.teams
-  if (!picked.length)
+  const fleets = stack.data.fleets
+  const fleet = fleets.find((entry) => entry.forge === forge) ?? fleets[0]
+  if (!fleet)
     return (
       <EmptyState
         icon={<Layers />}
         title="No stack yet"
-        description="The stack analysis reads each team's version files, images and CI through the forge. Run it once; it then stays fresh on its own."
-        action={
-          <RunJobButton analyzer="stack" label="Run now" size="sm" {...(team ? { team } : {})} />
-        }
+        description="The stack analysis reads each forge's version files, images and CI. Run it once; it then stays fresh on its own."
+        action={<RunJobButton analyzer="stack" label="Run now" size="sm" />}
       />
     )
 
-  const kinds = [...new Set(picked.flatMap((entry) => entry.tools.map((tool) => tool.kind)))]
+  const picked = [fleet]
+  const active = repoFilter.period ? repoFilter.activity.map((entry) => entry.repo) : undefined
+  const kinds = [...new Set(fleet.tools.map((tool) => tool.kind))]
   const filtered = narrowStack(picked, state.kind ? { kind: state.kind } : {})
-  const scoped = scopeStack(filtered, team ? 'all' : view, homeTeams)
-  const grid = conventionGrid(filtered)
+  const scoped = filtered.map((entry) => activityStack(entry, active))
+  const grid = conventionGrid(scoped)
+  const filter: FilterProp = {
+    value: repoFilter.filter,
+    onChange: repoFilter.setFilter,
+    linked: repoFilter.linked,
+    ready: repoFilter.ready,
+  }
   const failing = grid.counts.drifts + grid.counts.missing
 
   const filters =
@@ -152,6 +156,18 @@ export function StackView({
 
   return (
     <div className="flex flex-col gap-4">
+      {fleets.length > 1 ? (
+        <SegmentedTabs
+          aria-label="Forge"
+          items={fleets.map((entry) => ({ id: entry.forge, label: entry.forge }))}
+          selected={fleet.forge}
+          onSelect={(id) => {
+            setForge(id)
+            setState(withoutSheet(state))
+          }}
+          className="self-start"
+        />
+      ) : null}
       <SegmentedTabs
         aria-label="Stack views"
         items={[
@@ -172,18 +188,15 @@ export function StackView({
         className="self-start"
       />
       {tab === 'conventions' ? (
-        <Conventions
-          grid={grid}
-          scope={team ? undefined : { value: view, onChange: setView, homeTeams }}
-          toolbar={filters}
-        />
+        <Conventions grid={grid} repoFilter={filter} apply={repoFilter.apply} toolbar={filters} />
       ) : (
         <Runtimes
-          teams={filtered}
-          scopedTeams={scoped.teams}
+          fleets={filtered}
+          scopedFleets={scoped}
           state={state}
           setState={setState}
-          scope={team ? undefined : { value: view, onChange: setView, homeTeams }}
+          repoFilter={filter}
+          apply={repoFilter.apply}
           toolbar={filters}
           conventions={grid}
           onConventions={() => onTab('conventions')}
@@ -193,9 +206,14 @@ export function StackView({
   )
 }
 
-type Scope =
-  | { value: ScopeView; onChange: (view: ScopeView) => void; homeTeams: readonly string[] }
-  | undefined
+interface FilterProp {
+  value: RepoFilter
+  onChange: (filter: RepoFilter) => void
+  linked: boolean
+  ready: boolean
+}
+
+type Apply = <T>(items: readonly T[], keyOf: (item: T) => string | undefined) => T[]
 
 const segmentLabel = (label: string, count: number) => (
   <span className="inline-flex items-center gap-1.5">
@@ -205,32 +223,34 @@ const segmentLabel = (label: string, count: number) => (
 )
 
 function Runtimes({
-  teams,
-  scopedTeams,
+  fleets,
+  scopedFleets,
   state,
   setState,
-  scope,
+  repoFilter,
+  apply,
   toolbar,
   conventions,
   onConventions,
 }: {
-  teams: StackTeamView[]
-  scopedTeams: StackTeamView[]
+  fleets: StackFleetView[]
+  scopedFleets: StackFleetView[]
   state: StackState
   setState: (next: StackState) => void
-  scope: Scope
+  repoFilter: FilterProp
+  apply: Apply
   toolbar: ReactNode
   conventions: ConventionGrid
   onConventions: () => void
 }) {
-  const everything = repoMatrix(teams)
+  const everything = repoMatrix(scopedFleets)
   const totals = matrixCounts(everything)
-  const matrix = state.segment ? repoMatrix(teams, state.segment) : everything
-  const lines = versionLines(scopedTeams)
-  const allLines = versionLines(teams)
-  const changes = weeklyChanges(scopedTeams)
-  const checkedAt = teams.map((entry) => entry.checkedAt).toSorted()[0]
-  const soonDays = teams[0]?.soonDays ?? 180
+  const matrix = state.segment ? repoMatrix(scopedFleets, state.segment) : everything
+  const lines = versionLines(scopedFleets)
+  const allLines = versionLines(fleets)
+  const changes = weeklyChanges(scopedFleets)
+  const checkedAt = fleets.map((entry) => entry.checkedAt).toSorted()[0]
+  const soonDays = fleets[0]?.soonDays ?? 180
 
   const open = (item: StackSheetItem, pane?: StackPane) =>
     setState({
@@ -242,7 +262,7 @@ function Runtimes({
   const opened: StackSheetItem | undefined = state.line
     ? { line: state.line, ...(state.repo ? { repo: state.repo } : {}) }
     : undefined
-  const items = sheetItems(repoMatrix(scopedTeams, state.segment), lines, Boolean(state.repo))
+  const items = sheetItems(repoMatrix(scopedFleets, state.segment), lines, Boolean(state.repo))
   const step = neighbours(items.map(sheetKey), opened ? sheetKey(opened) : undefined)
 
   const strip = (shown: readonly MatrixRow[]): StripCell[] => {
@@ -324,10 +344,10 @@ function Runtimes({
     <div className="flex flex-col gap-4">
       <FleetTable<MatrixRow>
         label="Repositories and tools"
-        rows={matrix.rows}
+        rows={apply(matrix.rows, (row) => row.key)}
         rowKey={(row) => row.key}
         columns={columns}
-        {...(scope ? { scope } : {})}
+        repoFilter={repoFilter}
         strip={strip}
         legend={supportLegend.map((item) => ({
           tone: item.tone,
@@ -353,10 +373,6 @@ function Runtimes({
             {toolbar}
           </>
         }
-        othersSummary={(others) => {
-          const counts = matrixCounts({ tools: matrix.tools, rows: [...others] })
-          return `${counts.eol} end of life, ${counts.eolSoon} ending soon`
-        }}
         caption={checkedAt ? `· lifecycle dates checked ${formatRelative(checkedAt)}` : undefined}
         empty={
           <EmptyState
@@ -370,7 +386,7 @@ function Runtimes({
       />
       <VersionLines lines={lines} opened={opened} onOpen={(item) => open(item, 'where')} />
       <LineSheet
-        teams={teams}
+        fleets={fleets}
         lines={allLines}
         item={opened}
         pane={state.pane ?? (state.repo ? 'cell' : 'where')}
@@ -402,12 +418,11 @@ function RepoLink({ forge, path }: { forge: string; path: string }) {
 }
 
 function RepoCell({ row }: { row: MatrixRow }) {
-  const titleOf = useTeamTitles()
   return (
     <div className="flex min-w-0 flex-col">
       <RepoLink forge={row.forge} path={row.repo} />
       <span className="truncate text-[11px] text-dim">
-        {row.error ? `Not read: ${row.error}` : row.teams.map(titleOf).join(', ')}
+        {row.error ? `Not read: ${row.error}` : row.forge}
       </span>
     </div>
   )
@@ -543,7 +558,7 @@ const lineStatus = (cell: Pick<VersionCell, 'support' | 'eolDate'>) =>
  * against.
  */
 function LineSheet({
-  teams,
+  fleets,
   lines,
   item,
   pane,
@@ -554,7 +569,7 @@ function LineSheet({
   onPrevious,
   onNext,
 }: {
-  teams: readonly StackTeamView[]
+  fleets: readonly StackFleetView[]
   lines: readonly ToolRow[]
   item: StackSheetItem | undefined
   pane: StackPane
@@ -572,7 +587,7 @@ function LineSheet({
   const convention =
     item?.repo && repoUses.length
       ? matchingConvention(
-          teams,
+          fleets,
           item.repo,
           repoUses.map((use) => use.file),
         )
@@ -632,7 +647,7 @@ function LineSheet({
               line={cell.version}
               uses={repoUses}
               convention={convention}
-              soonDays={teams[0]?.soonDays ?? 180}
+              soonDays={fleets[0]?.soonDays ?? 180}
             />
           ) : (
             <Table label={`Where ${tool.name} ${cell.version} is declared`}>
@@ -771,9 +786,6 @@ function SelectedCell({
                     {conventionLabel[convention.status]}
                   </Tag>
                   <span className="mono text-muted">{convention.file}</span>
-                  <span className="text-muted">
-                    <TeamName team={convention.team} />
-                  </span>
                 </>
               ) : undefined,
             },
@@ -794,11 +806,13 @@ function SelectedCell({
 
 function Conventions({
   grid,
-  scope,
+  repoFilter,
+  apply,
   toolbar,
 }: {
   grid: ConventionGrid
-  scope: Scope
+  repoFilter: FilterProp
+  apply: Apply
   toolbar: ReactNode
 }) {
   const [openKey, setOpenKey] = useState<string>()
@@ -813,7 +827,7 @@ function Conventions({
       <EmptyState
         icon={<FileCheck2 />}
         title="No conventions yet"
-        description="Conventions are golden files every repository of a team should match: a path, a match mode and the content. Add them to the Tech stack analyzer settings of a team."
+        description="Conventions are golden files repositories should match: a path, a match mode and the content. Add them to the Tech stack analyzer settings."
         action={edit}
       />
     )
@@ -857,10 +871,10 @@ function Conventions({
     <>
       <FleetTable<ConventionRow>
         label="Conventions"
-        rows={grid.rows}
+        rows={apply(grid.rows, (row) => row.key)}
         rowKey={(row) => row.key}
         columns={columns}
-        {...(scope ? { scope } : {})}
+        repoFilter={repoFilter}
         strip={(shown) => {
           const cells = shown.flatMap((row) => Object.values(row.cells))
           const count = (status: PlacedConvention['status']) =>
@@ -929,9 +943,6 @@ function ConventionDetail({ result }: { result: PlacedConvention }) {
           {conventionLabel[result.status]}
         </Tag>
         <Tag mono>{result.mode}</Tag>
-        <span className="text-xs text-muted">
-          team <TeamName team={result.team} />
-        </span>
       </div>
       {result.problems.length ? (
         <ul className="flex list-disc flex-col gap-1 pl-5">
@@ -977,23 +988,23 @@ export function RepoStack({ repo }: { repo: RepoRef }) {
   if (stack.isPending) return <Placeholder className="h-48" />
   if (stack.isError) return <ErrorState error={stack.error} />
   const key = repoKey(repo)
-  const teams = narrowStack(stack.data.teams, { repo: key })
-  const matrix = repoMatrix(teams)
+  const fleets = narrowStack(stack.data.fleets, { repo: key })
+  const matrix = repoMatrix(fleets)
   const row = matrix.rows[0]
-  const lines = versionLines(teams)
-  const grid = conventionGrid(teams)
+  const lines = versionLines(fleets)
+  const grid = conventionGrid(fleets)
   const conventions = grid.rows[0]
   if (!row || !Object.keys(row.cells).length)
     return (
       <EmptyState
         icon={<Layers />}
         title="No stack for this repository"
-        description="The stack analysis of its team has not found runtimes, images or tools here yet."
+        description="The stack analysis of its forge has not found runtimes, images or tools here yet."
         action={<RunJobButton analyzer="stack" label="Run stack scan" size="sm" repo={repo} />}
       />
     )
   const now = new Date()
-  const soonDays = teams[0]?.soonDays ?? 180
+  const soonDays = fleets[0]?.soonDays ?? 180
   const items = sheetItems(matrix, lines, true)
   const opened: StackSheetItem | undefined = state.line
     ? { line: state.line, repo: key }
@@ -1060,7 +1071,7 @@ export function RepoStack({ repo }: { repo: RepoRef }) {
         ) : null}
       </section>
       <LineSheet
-        teams={teams}
+        fleets={fleets}
         lines={lines}
         item={opened}
         pane={state.pane ?? 'cell'}
@@ -1075,7 +1086,7 @@ export function RepoStack({ repo }: { repo: RepoRef }) {
   )
 }
 
-/** The Stack page: the repository × tool matrix, version lines and conventions across the readable teams. */
+/** The Stack page: the repository × tool matrix, version lines and conventions of one forge's readable repositories. */
 export function StackPage() {
   const search = useSearch({ from: '/app/supply/stack' })
   const navigate = useNavigate()
@@ -1086,7 +1097,7 @@ export function StackPage() {
   return (
     <Page
       crumbs={[{ label: 'Stack' }]}
-      description="Runtimes, images and tools per repository and version line, their support, and how repositories match their team's conventions"
+      description="Runtimes, images and tools per repository and version line, their support, and how repositories match their conventions"
       {...(configure ? { configure } : {})}
       primary={run.action}
     >

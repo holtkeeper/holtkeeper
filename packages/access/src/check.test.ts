@@ -3,19 +3,11 @@ import { describe, expect, test } from 'bun:test'
 import { can, grantsWithin, scopeCoversRepo, scopeSpecificity, scopeWithin } from './check.ts'
 import { type Grant, type Principal, rootPrincipal } from './model.ts'
 
-const repo = (path: string, teams: string[] = [], forge = 'work') => ({ forge, path, teams })
-const principal = (grants: Grant[], teamDefs?: Principal['teamDefs']): Principal => ({
-  id: 'u',
-  name: 'u',
-  provider: 'test',
-  grants,
-  ...(teamDefs ? { teamDefs } : {}),
-})
+const repo = (path: string, forge = 'work') => ({ forge, path })
+const principal = (grants: Grant[]): Principal => ({ id: 'u', name: 'u', provider: 'test', grants })
 
 describe('scopeCoversRepo', () => {
-  test('matches teams, globs and forge prefixes', () => {
-    expect(scopeCoversRepo({ teams: ['gizmo'] }, repo('x/y', ['gizmo']))).toBe(true)
-    expect(scopeCoversRepo({ teams: ['gizmo'] }, repo('x/y', ['other']))).toBe(false)
+  test('matches globs and forge prefixes', () => {
     expect(scopeCoversRepo({ repos: ['games/**'] }, repo('games/app/a'))).toBe(true)
     expect(scopeCoversRepo({ repos: ['work:games/*'] }, repo('games/a'))).toBe(true)
     expect(scopeCoversRepo({ repos: ['other:games/*'] }, repo('games/a'))).toBe(false)
@@ -25,18 +17,17 @@ describe('scopeCoversRepo', () => {
   })
 
   test('combines entries with OR', () => {
-    const scope = { teams: ['tools'], repos: ['acme/round/**'] }
-    expect(scopeCoversRepo(scope, repo('cli', ['tools']))).toBe(true)
+    const scope = { repos: ['work:cli', 'acme/round/**'] }
+    expect(scopeCoversRepo(scope, repo('cli'))).toBe(true)
     expect(scopeCoversRepo(scope, repo('acme/round/web'))).toBe(true)
     expect(scopeCoversRepo(scope, repo('acme/square/web'))).toBe(false)
   })
 })
 
 describe('scopeSpecificity', () => {
-  test('ranks everything < team < glob < deeper glob < exact path', () => {
+  test('ranks everything < glob < deeper glob < exact path', () => {
     const ranks = [
       { all: true },
-      { teams: ['gizmo'] },
       { repos: ['*/web'] },
       { repos: ['acme/**'] },
       { repos: ['acme/round/**'] },
@@ -47,7 +38,6 @@ describe('scopeSpecificity', () => {
   })
 
   test('ranks a scope by its broadest entry', () => {
-    expect(scopeSpecificity({ teams: ['gizmo'], repos: ['work:acme/a'] })).toBe(1)
     expect(scopeSpecificity({ repos: ['acme/**', 'work:acme/a'] })).toBe(2.1)
     expect(scopeSpecificity({})).toBe(0)
   })
@@ -60,7 +50,6 @@ describe('scopeWithin', () => {
     expect(scopeWithin({ repos: ['acme/*/web'] }, { repos: ['acme/**'] })).toBe(true)
     expect(scopeWithin({ repos: ['acme/round/web'] }, { repos: ['acme/*/web'] })).toBe(true)
     expect(scopeWithin({ repos: ['work:acme/round/web'] }, { repos: ['acme/**'] })).toBe(true)
-    expect(scopeWithin({ teams: ['gizmo'] }, { teams: ['gizmo', 'tools'] })).toBe(true)
     expect(scopeWithin({ all: true }, { all: true })).toBe(true)
   })
 
@@ -68,47 +57,25 @@ describe('scopeWithin', () => {
     expect(scopeWithin({ repos: ['games/**'] }, { repos: ['games/app/**'] })).toBe(false)
     expect(scopeWithin({ repos: ['acme/**'] }, { repos: ['acme/*/web'] })).toBe(false)
     expect(scopeWithin({ repos: ['acme/*/web'] }, { repos: ['acme/round/*'] })).toBe(false)
-    expect(scopeWithin({ all: true }, { teams: ['gizmo'] })).toBe(false)
-    expect(scopeWithin({ teams: ['tools'] }, { teams: ['gizmo'] })).toBe(false)
+    expect(scopeWithin({ all: true }, { repos: ['acme/**'] })).toBe(false)
+    expect(scopeWithin({ repos: ['acme/a'] }, {})).toBe(false)
     expect(scopeWithin({ repos: ['games/*-x'] }, { repos: ['games/*'] })).toBe(true)
     expect(scopeWithin({ repos: ['games/*'] }, { repos: ['games/*-x'] })).toBe(false)
     expect(scopeWithin({ repos: ['games/a'] }, { repos: ['other:games/**'] })).toBe(false)
     expect(scopeWithin({ repos: ['games/a/**'] }, { repos: ['games/*'] })).toBe(false)
-  })
-
-  test('expands teams it knows', () => {
-    const teams = {
-      gizmo: { owns: ['acme/round/**', 'acme/square/**'] },
-      kit: { owns: ['acme/shared/**'], exclude: ['acme/shared/legacy-*'] },
-    }
-    expect(scopeWithin({ repos: ['work:acme/round/web'] }, { teams: ['gizmo'] }, teams)).toBe(true)
-    expect(scopeWithin({ repos: ['acme/round/**'] }, { teams: ['gizmo'] }, teams)).toBe(true)
-    expect(scopeWithin({ repos: ['acme/*/web'] }, { teams: ['gizmo'] }, teams)).toBe(false)
-    expect(scopeWithin({ repos: ['work:acme/round/web'] }, { teams: ['gizmo'] })).toBe(false)
-    expect(scopeWithin({ teams: ['gizmo'] }, { repos: ['acme/**'] }, teams)).toBe(true)
-    expect(scopeWithin({ teams: ['gizmo'] }, { repos: ['acme/round/**'] }, teams)).toBe(false)
-    expect(scopeWithin({ repos: ['work:acme/shared/ui'] }, { teams: ['kit'] }, teams)).toBe(true)
-    expect(scopeWithin({ repos: ['work:acme/shared/legacy-ui'] }, { teams: ['kit'] }, teams)).toBe(
-      false,
-    )
-    expect(scopeWithin({ repos: ['acme/shared/x/**'] }, { teams: ['kit'] }, teams)).toBe(false)
   })
 })
 
 describe('can', () => {
   const gamesAdmin = principal([
     { scope: { repos: ['games/**'] }, actions: ['*'] },
-    { scope: { teams: ['tools'] }, actions: ['audits:read'] },
+    { scope: { repos: ['t/**'] }, actions: ['audits:read'] },
   ])
 
   test('checks repository targets', () => {
     expect(can(gamesAdmin, 'releases:run', { kind: 'repo', repo: repo('games/a') })).toBe(true)
-    expect(can(gamesAdmin, 'audits:read', { kind: 'repo', repo: repo('t/a', ['tools']) })).toBe(
-      true,
-    )
-    expect(can(gamesAdmin, 'audits:run', { kind: 'repo', repo: repo('t/a', ['tools']) })).toBe(
-      false,
-    )
+    expect(can(gamesAdmin, 'audits:read', { kind: 'repo', repo: repo('t/a') })).toBe(true)
+    expect(can(gamesAdmin, 'audits:run', { kind: 'repo', repo: repo('t/a') })).toBe(false)
   })
 
   test('checks scoped objects and global targets', () => {
@@ -121,25 +88,14 @@ describe('can', () => {
     expect(can(gamesAdmin, 'users:write', { kind: 'global' })).toBe(false)
     expect(can(rootPrincipal('none'), 'users:write', { kind: 'global' })).toBe(true)
   })
-
-  test('a team grant covers path-scoped objects inside the team', () => {
-    const maintainer = principal([{ scope: { teams: ['gizmo'] }, actions: ['*'] }], {
-      gizmo: { owns: ['acme/round/**'] },
-    })
-    const scope = { repos: ['work:acme/round/web'] }
-    expect(can(maintainer, 'settings:write', { kind: 'scope', scope })).toBe(true)
-    expect(
-      can(maintainer, 'settings:write', { kind: 'scope', scope: { repos: ['acme/**'] } }),
-    ).toBe(false)
-  })
 })
 
 describe('catalog:read', () => {
-  const games = repo('games/a', ['games'])
-  const tools = repo('tools/a', ['tools'])
+  const games = repo('games/a')
+  const tools = repo('tools/a')
 
   test('analyses:read implies catalog:read on the same scope only', () => {
-    const reader = principal([{ scope: { teams: ['games'] }, actions: ['analyses:read'] }])
+    const reader = principal([{ scope: { repos: ['games/**'] }, actions: ['analyses:read'] }])
     expect(can(reader, 'catalog:read', { kind: 'repo', repo: games })).toBe(true)
     expect(can(reader, 'catalog:read', { kind: 'repo', repo: tools })).toBe(false)
   })
@@ -169,10 +125,10 @@ describe('catalog:read', () => {
   })
 
   test('delegating catalog:read is covered by analyses:read', () => {
-    const parent: Grant[] = [{ scope: { teams: ['games'] }, actions: ['analyses:read'] }]
-    expect(grantsWithin([{ scope: { teams: ['games'] }, actions: ['catalog:read'] }], parent)).toBe(
-      true,
-    )
+    const parent: Grant[] = [{ scope: { repos: ['games/**'] }, actions: ['analyses:read'] }]
+    expect(
+      grantsWithin([{ scope: { repos: ['games/**'] }, actions: ['catalog:read'] }], parent),
+    ).toBe(true)
     expect(grantsWithin([{ scope: { all: true }, actions: ['catalog:read'] }], parent)).toBe(false)
   })
 })

@@ -39,7 +39,7 @@ const config = parseConfig({
   forges: {
     work: { kind: 'fake', url: 'https://forge.test', create: () => fakeForge('h1').forge as never },
   },
-  teams: { gadgets: { owns: ['work:gadgets/*'] } },
+  fleet: { work: { include: ['gadgets/*'], exclude: [] } },
 })
 
 const setting = (key: string, value: unknown, scope: SettingEntry['scope']): SettingEntry => ({
@@ -90,13 +90,14 @@ describe('learning policy', () => {
   test('the repository entry wins; without a repository the global one', () => {
     const entries = [
       setting('learnings.approvalDelayDays', 7, { all: true }),
-      setting('learnings.approvalDelayDays', 0, { teams: ['gadgets'] }),
+      setting('learnings.approvalDelayDays', 0, { repos: ['work:gadgets/*'] }),
       setting('learnings.expiryDays', 30, { all: true }),
     ]
     expect(learningPolicyFor(entries)).toEqual({ approvalDelayDays: 7, expiryDays: 30 })
-    expect(
-      learningPolicyFor(entries, { forge: 'work', path: 'gadgets/app', teams: ['gadgets'] }),
-    ).toEqual({ approvalDelayDays: 0, expiryDays: 30 })
+    expect(learningPolicyFor(entries, { forge: 'work', path: 'gadgets/app' })).toEqual({
+      approvalDelayDays: 0,
+      expiryDays: 30,
+    })
     expect(learningPolicyFor([])).toEqual({ approvalDelayDays: 3, expiryDays: 90 })
   })
 
@@ -122,7 +123,7 @@ describe('createRulesResolver', () => {
       id: 'r1',
       title: 'Logging',
       body: 'Log through the gadget logger.',
-      scope: { teams: ['gadgets'] },
+      scope: { repos: ['work:gadgets/*'] },
       author: 'u1',
       createdAt: '2026-10-01T00:00:00.000Z',
       updatedAt: '2026-10-01T00:00:00.000Z',
@@ -130,7 +131,7 @@ describe('createRulesResolver', () => {
     await store.learnings.put(learning('due'))
     const resolve = createRulesResolver({ store, config, now })
     const resolved = await resolve({
-      repo: { forge: 'work', path: 'gadgets/app', teams: ['gadgets'] },
+      repo: { forge: 'work', path: 'gadgets/app' },
       agent: 'task',
       files: ['src/index.ts'],
     })
@@ -139,7 +140,7 @@ describe('createRulesResolver', () => {
     expect(resolved.text).not.toContain('Sprockets are immutable.')
     expect(resolved.text).toContain('[learn:due]')
     const given = await resolve({
-      repo: { forge: 'work', path: 'gadgets/app', teams: ['gadgets'] },
+      repo: { forge: 'work', path: 'gadgets/app' },
       agent: 'review',
       repoFiles: [],
     })

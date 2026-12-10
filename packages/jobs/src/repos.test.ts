@@ -3,13 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { parseConfig } from '@holtkeeper/core'
 import type { GitForge, Repository } from '@holtkeeper/forge'
 
-import {
-  fleetRepositories,
-  matchesRepoGlob,
-  selectionCovers,
-  staticPrefix,
-  teamForges,
-} from './repos.ts'
+import { fleetRepositories, matchesRepoGlob, selectionCovers, staticPrefix } from './repos.ts'
 
 const repository = (path: string, archived = false): Repository => ({
   path,
@@ -51,11 +45,12 @@ const fake = (repositories: Repository[]) => ({
 
 const config = parseConfig({
   forges: { work: fake(all), lab: fake([repository('games/a'), repository('labs/z')]) },
-  fleet: { work: { include: ['tools/*'], exclude: ['tools/x'] } },
-  teams: {
-    games: { owns: ['work:games/*'], exclude: ['work:games/legacy-*'] },
-    deep: { owns: ['work:games/deep/c', 'work:games/old'] },
-    shared: { owns: ['games/a'], consumes: ['labs/*'] },
+  fleet: {
+    work: {
+      include: ['games/*', 'games/deep/c', 'games/old', 'tools/*'],
+      exclude: ['tools/x', 'games/legacy-*'],
+    },
+    lab: { include: ['games/a', 'labs/*'] },
   },
 })
 
@@ -67,7 +62,7 @@ describe('repos', () => {
     expect(staticPrefix('*')).toBe('')
   })
 
-  test('fleetRepositories lists what forges include and teams own or consume', async () => {
+  test('fleetRepositories lists what forges include minus what they exclude', async () => {
     listed.length = 0
     const resolve = fleetRepositories(config)
     expect((await resolve()).map((r) => `${r.forge}:${r.path}`)).toEqual([
@@ -75,43 +70,33 @@ describe('repos', () => {
       'lab:labs/z',
       'work:games/a',
       'work:games/deep/c',
-      'work:games/legacy-b',
     ])
-    expect(listed.toSorted()).toEqual(['games', 'labs', 'labs', 'tools'])
+    expect(listed.toSorted()).toEqual(['games', 'labs', 'tools'])
   })
 
   test('fleetRepositories keeps what a selection covers and lists only what it can reach', async () => {
     listed.length = 0
     const resolve = fleetRepositories(config)
-    expect((await resolve({ teams: ['games'] })).map((r) => `${r.forge}:${r.path}`)).toEqual([
-      'work:games/a',
-    ])
+    expect((await resolve({ repos: ['work:games/*'] })).map((r) => `${r.forge}:${r.path}`)).toEqual(
+      ['work:games/a'],
+    )
     expect(listed).toEqual(['games'])
     listed.length = 0
-    expect((await resolve({ teams: ['deep'] })).map((r) => r.path)).toEqual(['games/deep/c'])
+    expect((await resolve({ repos: ['work:games/deep/c'] })).map((r) => r.path)).toEqual([
+      'games/deep/c',
+    ])
     expect(listed).toEqual([])
     expect(
       (await resolve({ repos: ['lab:**', 'work:tools/*'] })).map((r) => `${r.forge}:${r.path}`),
     ).toEqual(['lab:games/a', 'lab:labs/z'])
   })
 
-  test('selectionCovers matches owner teams or patterns, everything without either', () => {
+  test('selectionCovers matches patterns, everything without any', () => {
     const repo = { forge: 'work', path: 'games/a' }
-    expect(selectionCovers(config, undefined, repo)).toBeTrue()
-    expect(selectionCovers(config, { teams: [], repos: [] }, repo)).toBeTrue()
-    expect(selectionCovers(config, { teams: ['shared'] }, repo)).toBeTrue()
-    expect(selectionCovers(config, { teams: ['deep'] }, repo)).toBeFalse()
-    expect(selectionCovers(config, { teams: ['deep'], repos: ['games/*'] }, repo)).toBeTrue()
-    expect(selectionCovers(config, { repos: ['lab:games/*'] }, repo)).toBeFalse()
-    expect(
-      selectionCovers(config, { teams: ['shared'] }, { forge: 'lab', path: 'labs/z' }),
-    ).toBeFalse()
-  })
-
-  test('teamForges names the forges of qualified patterns, every forge for bare ones', () => {
-    expect(teamForges(config, 'games')).toEqual(['work'])
-    expect(teamForges(config, 'shared')).toEqual(['work', 'lab'])
-    expect(teamForges(config, 'nope')).toEqual([])
+    expect(selectionCovers(undefined, repo)).toBeTrue()
+    expect(selectionCovers({ repos: [] }, repo)).toBeTrue()
+    expect(selectionCovers({ repos: ['games/*'] }, repo)).toBeTrue()
+    expect(selectionCovers({ repos: ['lab:games/*'] }, repo)).toBeFalse()
   })
 
   test('matchesRepoGlob checks forge and path', () => {

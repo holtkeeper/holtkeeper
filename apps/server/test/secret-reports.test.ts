@@ -22,7 +22,7 @@ const baseConfig = parseConfig({
   forges: {
     work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never },
   },
-  teams: { widgets: { owns: ['work:widgets/*'] } },
+  fleet: { work: { include: ['widgets/*'], exclude: [] } },
 })
 
 // Only `secretReports` of the server section matters here; the rest is never read.
@@ -34,7 +34,7 @@ const configWith = (secretReports?: boolean): HoltkeeperConfig =>
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    dev: [{ scope: { teams: ['widgets'] }, actions: ['repos:read', 'analyses:read'] }],
+    dev: [{ scope: { repos: ['work:widgets/*'] }, actions: ['repos:read', 'analyses:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }

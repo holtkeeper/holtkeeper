@@ -1,5 +1,4 @@
 import type { Action, Grant, Principal, Scope } from '@holtkeeper/access'
-import type { TeamMember } from '@holtkeeper/access/teams'
 import type { TranscriptLine } from '@holtkeeper/agent'
 import type { ApiEcosystem, ApiPackage, ApiSymbol, PackageDiff } from '@holtkeeper/api-surface'
 import type { AuthInfo } from '@holtkeeper/auth'
@@ -61,7 +60,6 @@ import type {
   RepoTraitsDocumentData,
   RotationPolicy,
   ScheduleDocumentData,
-  TeamDocumentData,
   Timestamp,
   TriggerDocumentData,
 } from '@holtkeeper/store'
@@ -90,7 +88,7 @@ export interface ApiError {
 
 /**
  * Body of every 403 from `/api` and the MCP tools: the action the request needed and, for a
- * repository, the repo key exactly as the client sent it. It never names teams or grants and
+ * repository, the repo key exactly as the client sent it. It never names grants and
  * reads the same whether that repository exists or the caller may not see it.
  */
 export interface ForbiddenError extends ApiError {
@@ -112,25 +110,18 @@ export interface MeResponse {
   /** The caller's account at the sign-in provider. */
   signIn?: { provider: string; username: string; webUrl?: string }
   /**
-   * The `access.crossTeam` level: unless `off`, any read grant also reaches every team's catalog
-   * (Dependencies, Public API, Stack).
+   * The `access.catalogReach` level: unless `off`, any read grant also reaches the catalog facts
+   * of repositories outside the caller's grants (Dependencies, Public API, Stack).
    */
-  crossTeam: CrossTeamLevel
+  catalogReach: CatalogReach
   /** The running release, `HOLTKEEPER_VERSION` (a version or commit); absent when unknown. */
   version?: string
   /** The instance's own address (`server.publicUrl`), when configured. */
   publicUrl?: string
-  /**
-   * Display titles of the titled teams the principal may know about, by team key: every team with
-   * global `settings:read`, otherwise the teams its grants name, the teams it is a member of and
-   * the owner teams of the repositories it may list; empty when signed out. Show the title
-   * wherever a team is shown to people; the key stays the identity.
-   */
-  teamTitles: Record<string, string>
 }
 
-/** Levels of the `access.crossTeam` setting. */
-export type CrossTeamLevel = 'off' | 'metadata' | 'snippets'
+/** Levels of the `access.catalogReach` setting. */
+export type CatalogReach = 'off' | 'metadata' | 'snippets'
 
 /** `PUT /api/me/avatar` — a new avatar seed (accounts of the `users` provider only); `null` resets it. */
 export interface SetAvatarInput {
@@ -139,21 +130,53 @@ export interface SetAvatarInput {
 
 /** `GET /api/me/preferences`: the signed-in principal's own UI preferences. */
 export interface UserPreferences {
-  /**
-   * Team keys the *My teams* scope shows. A UI default, never a permission: the teams the
-   * principal is a member of and the teams its grants name, until it picks its own.
-   */
-  homeTeams: string[]
-  /** `homeTeams` comes from membership and grants because the principal never picked any. */
-  homeTeamsFromMembership: boolean
+  /** The repository filter the person last picked; absent until they pick one. */
+  repoFilter?: RepoFilter
+}
+
+/** `PUT /api/me/preferences`; `repoFilter: null` forgets the picked filter. */
+export interface UserPreferencesInput {
+  repoFilter?: RepoFilter | null
+}
+
+/** A window of the caller's own activity: the last 30, 91 or 182 days. */
+export type ActivityPeriod = '1m' | '3m' | '6m'
+
+/**
+ * What repository lists show: every repository the caller may read (`all`), or only those the
+ * caller was active in during the period, ranked by `MyActivity`.
+ */
+export type RepoFilter = 'all' | `activity-${ActivityPeriod}`
+
+/** The caller's activity in one repository over a period (`MyActivity`). */
+export interface ActivityRepo {
+  /** `forge:path`. */
+  repo: string
+  /** Time of the latest event in the period. */
+  lastAt: Timestamp
+  /** Recency-weighted amount of activity; higher ranks first. */
+  score: number
+  commits: number
+  mergeRequests: number
+  reviews: number
+  comments: number
 }
 
 /**
- * `PUT /api/me/preferences`; `homeTeams: null` goes back to the teams of the principal's
- * membership and grants.
+ * `GET /api/me/activity?period=1m|3m|6m` (default `3m`): repositories the caller was active in
+ * through their linked forge account (pushes, merge requests opened, approvals and merges,
+ * comments), ranked by `score` descending, then `lastAt`, then repository. Only repositories the
+ * caller may read; signed-in people only.
  */
-export interface UserPreferencesInput {
-  homeTeams?: string[] | null
+export interface MyActivity {
+  period: ActivityPeriod
+  /** First UTC day of the period, `YYYY-MM-DD`. */
+  since: string
+  /** The caller has a forge identity Holtkeeper can match activity to. */
+  linked: boolean
+  /** Oldest refresh among the returned repositories; absent when none. */
+  refreshedAt?: Timestamp
+  repos: ActivityRepo[]
 }
 
 /**
@@ -170,8 +193,8 @@ export interface HistoryList {
 
 /** `GET /api/history/scope` — what the caller's History can show. */
 export interface HistoryScope {
-  /** Repositories with events the caller may see, with their owner teams. */
-  repos: { repo: string; teams: string[] }[]
+  /** Repositories (`forge:path`) with events the caller may see. */
+  repos: string[]
   /** Whether instance-level events (settings, users, credentials) are visible: global `audit:read`. */
   instance: boolean
 }
@@ -207,8 +230,6 @@ export type FindingStatus = 'open' | 'allowlisted'
 export interface FindingRepo {
   /** `forge:path`. */
   repo: string
-  /** Owner teams of the repository, for folding other teams. */
-  teams: string[]
   /** Affected versions installed there. */
   versions: string[]
   /** Lockfiles or manifests they were found in. */
@@ -310,16 +331,14 @@ export interface LicenseViolation {
   culprits: string[]
   /** Only dev dependency groups use it, in every repository. */
   dev: boolean
-  /** Repositories using it with their owner teams. */
-  repos: { repo: string; teams: string[] }[]
+  /** Repositories (`forge:path`) using it. */
+  repos: string[]
 }
 
 /** One repository's newest license scan, counted per verdict. */
 export interface LicensesRepoRow {
   /** `forge:path`. */
   repo: string
-  /** Owner teams of the repository. */
-  teams: string[]
   analysisId: string
   createdAt: Timestamp
   /** Third-party packages, internal ones left out. */
@@ -445,8 +464,6 @@ export interface RepoUpdatesSummary {
 /** One repository Holtkeeper knows about, with its health. */
 export interface RepoSummary {
   repo: RepoRef
-  /** Owner teams of the repository (every team whose `owns` matches it); empty when none. */
-  teams: string[]
   /** Set when the caller holds `settings:write` on this repository. */
   configurable?: true
   health: RepoHealthStatus
@@ -464,7 +481,7 @@ export interface RepoSummary {
 }
 
 /**
- * `GET /api/repos`: every repository of the fleet (forge includes plus what teams own or consume,
+ * `GET /api/repos`: every repository of the fleet (forge includes minus excludes,
  * see `fleetPatterns` of `@holtkeeper/core`) as the last stored listings name them, plus exact
  * paths among those patterns, that the caller may read, sorted by `forge:path`.
  */
@@ -483,7 +500,7 @@ export type {
   StepStatus as ChatStepStatus,
 } from '@holtkeeper/chat'
 
-/** Someone in a team chat thread, as people see them; the model only ever gets `label`. */
+/** Someone in a chat thread, as people see them; the model only ever gets `label`. */
 export interface ChatParticipantView {
   /** Principal id. */
   id: string
@@ -494,7 +511,7 @@ export interface ChatParticipantView {
   avatarUrl: string
 }
 
-/** A team chat thread the caller can see. */
+/** A chat thread the caller can see. */
 export interface ChatThreadView {
   id: string
   title: string
@@ -505,10 +522,6 @@ export interface ChatThreadView {
   titlePending?: true
   /** `forge:path` of the repository it is about. */
   repo?: string
-  /** Team it is about (stored as `ChatThread.group`). */
-  team?: string
-  /** Owner teams of its repository, or its team; empty for threads about neither. */
-  teams: string[]
   createdBy: string
   createdAt: string
   /** Time of the last message or change. */
@@ -540,7 +553,7 @@ export interface ChatToolUseView {
   calls: number
 }
 
-/** One message of a team chat thread. */
+/** One message of a chat thread. */
 export interface ChatMessageView {
   id: string
   threadId: string
@@ -583,8 +596,6 @@ export interface ChatCommandView {
 export interface ChatThreadList {
   threads: ChatThreadView[]
   commands: ChatCommandView[]
-  /** Team keys the caller may start a team thread in. */
-  teams: string[]
   /** Archived threads the caller can see that match `q`; counted whatever `archived` asked for. */
   archivedCount: number
 }
@@ -604,7 +615,7 @@ export interface ChatPeopleView {
 }
 
 /**
- * `POST /api/chat/threads` — a new thread, optionally about one repository or team, with
+ * `POST /api/chat/threads` — a new thread, optionally about one repository, with
  * repositories (`forge:path`) attached as context; each must be readable by the caller (403).
  */
 export interface ChatThreadInput {
@@ -615,8 +626,6 @@ export interface ChatThreadInput {
    */
   title?: string
   repo?: string
-  /** Team key; stored as `ChatThread.group`. */
-  team?: string
   autoReply?: boolean
   contextRepos?: string[]
 }
@@ -935,16 +944,14 @@ export interface PutSettingInput {
 
 /**
  * Layers a resolved value comes from, broad to narrow, a narrower one winning: the definition's
- * `default`, an entry scoped `{ all: true }` (`org`), an entry reaching the focus through its
- * owner teams (`team`), an entry naming the repository by path or path glob (`repo`).
+ * `default`, an entry scoped `{ all: true }` (`org`), an entry naming the repository by path or
+ * path glob (`repo`).
  */
-export type SettingLayer = 'default' | 'org' | 'team' | 'repo'
+export type SettingLayer = 'default' | 'org' | 'repo'
 
 /** Where a resolved value comes from. */
 export interface SettingSource {
   layer: SettingLayer
-  /** For `team`: the focus's teams the entry's scope matched on, e.g. `['payments']`. */
-  teams?: string[]
   /** The entry; absent for `default`. */
   entry?: SettingView
 }
@@ -973,15 +980,11 @@ export interface ResolvedSettingRow {
 }
 
 /**
- * `GET /api/settings/resolve?repo=forge:path` or `?team=<key>` — the winning entry per key and what
- * it overrides, for one repository or for a repository of the team that no narrower entry names.
- * Exactly one of `repo` and `team` is set, echoing the focus.
+ * `GET /api/settings/resolve?repo=forge:path` — the winning entry per key and what it overrides,
+ * for one repository.
  */
 export interface ResolvedSettings {
-  repo?: RepoRef
-  team?: string
-  /** Owner teams of the repository; for a team focus, the team. */
-  teams: string[]
+  repo: RepoRef
   settings: Record<string, SettingView>
   /**
    * Every entry covering the repository per key, the one that applies first, then the ones it
@@ -1056,7 +1059,7 @@ export type StackLag = 'current' | 'patch' | 'minor' | 'major' | 'ahead' | 'unkn
 
 /** One place one repository names a version of a stack component, judged when the analysis ran. */
 export interface StackUse {
-  /** Repository path on the team record's forge. */
+  /** Repository path on the fleet record's forge. */
   repo: string
   file: string
   via: 'version-file' | 'dockerfile' | 'compose' | 'ci' | 'deploy'
@@ -1074,9 +1077,9 @@ export interface StackUse {
   eolDate?: string
 }
 
-/** A runtime, package manager, image or tool one team's repositories use, with every use. */
+/** A runtime, package manager, image or tool a forge's repositories use, with every use. */
 export interface StackTool {
-  /** Stable across records and teams: `node`, `postgres`, `image:registry.test/shapes/base`. */
+  /** Stable across records and forges: `node`, `postgres`, `image:registry.test/shapes/base`. */
   id: string
   name: string
   kind: StackComponentKind
@@ -1106,7 +1109,7 @@ export type StackConventionMode = 'exact' | 'json-subset' | 'yaml-subset' | 'lin
 /** A repository file against a convention's golden content: `error` when it could not be compared. */
 export type StackConventionStatus = 'matches' | 'drifts' | 'missing' | 'error'
 
-/** One repository checked against one convention of its team. */
+/** One repository checked against one repository convention. */
 export interface StackConventionResult {
   repo: string
   /** The convention's file path. */
@@ -1120,11 +1123,9 @@ export interface StackConventionResult {
   diff?: FileDiff[]
 }
 
-/** A repository of a team's stack record. */
+/** A repository of a forge's stack record. */
 export interface StackRepoView {
   path: string
-  /** Owner teams of the repository, for folding other teams. */
-  teams: string[]
   webUrl?: string
   /** Set when the analysis could not read it. */
   error?: string
@@ -1132,13 +1133,11 @@ export interface StackRepoView {
 }
 
 /**
- * The newest `stack` record of one team (a group-scope analyzer run over the team's repositories),
+ * The newest `stack` record of one forge (a fleet-scope analyzer run over that forge's fleet),
  * limited to the repositories the caller may read.
  */
-export interface StackTeamView {
+export interface StackFleetView {
   forge: string
-  /** Team key (the record's `group`). */
-  team: string
   analysisId: string
   createdAt: Timestamp
   /** When versions and release lines were looked up; support is judged at this time. */
@@ -1147,7 +1146,7 @@ export interface StackTeamView {
   repos: StackRepoView[]
   tools: StackTool[]
   conventions: StackConventionResult[]
-  /** Since the team's previous record: uses that newly reached or left an ended or ending line. */
+  /** Since the forge's previous record: uses that newly reached or left an ended or ending line. */
   changes?: {
     since: Timestamp
     newEol: number
@@ -1158,18 +1157,16 @@ export interface StackTeamView {
 }
 
 /**
- * `GET /api/stack` — the newest `stack` record of every team with a repository the caller may read
- * (`analyses:read`), one entry per team. Reads stored records only.
+ * `GET /api/stack` — the newest `stack` record of every forge with a repository the caller may
+ * read (`analyses:read`), one entry per forge. Reads stored records only.
  */
 export interface StackOverview {
-  teams: StackTeamView[]
+  fleets: StackFleetView[]
 }
 
 /** A repository in the dependency table and the `depgraph` record its dependencies come from. */
 export interface DependencyRepo {
   repo: RepoRef
-  /** Owner teams of the repository, for folding other teams. */
-  teams: string[]
   analysisId?: string
   ref?: string
   createdAt?: Timestamp
@@ -1191,7 +1188,7 @@ export interface DependencyRow {
   name: string
   /** Defined by one of the organization's repositories; never part of the third-party counts. */
   internal: boolean
-  /** Repositories using it as `forge:path` (see `DependencyTable.repos` for teams) and their versions. */
+  /** Repositories using it as `forge:path` and their versions. */
   usedBy: { repo: string; versions: string[] }[]
   /** Lowest version first. */
   versions: DependencyVersionSpread[]
@@ -1285,8 +1282,6 @@ export interface DependencyDetail {
   /** Empty for an internal package no readable repository depends on yet. */
   usedBy: {
     repo: RepoRef
-    /** Owner teams of the repository. */
-    teams: string[]
     versions: string[]
     majorsBehind: number
   }[]
@@ -1422,8 +1417,6 @@ export interface UserView {
   avatarUrl: string
   /** When the user last made a signed-in request (recorded at most once a minute). */
   lastSeenAt?: Timestamp
-  /** The user's teams: their home teams, else the teams they are members of or their grants name. */
-  teams?: string[]
 }
 
 /** One repository a user may reach through their forge role. */
@@ -1518,9 +1511,9 @@ export type JobSummary = StoredJob
 /**
  * `GET /api/jobs?status=&repo=&repos=&analyzer=&trigger=&schedule=&signature=&analysisId=&q=&limit=&before=`
  * — newest first, only repositories the caller may read (filtered before `limit`). `repos` is a
- * comma list of `forge:path` (group-scope jobs: `forge:<team key>`); `signature` matches `errorSignature`
+ * comma list of `forge:path` (fleet-scope jobs: `forge:*`); `signature` matches `errorSignature`
  * exactly; `analysisId` keeps the jobs that wrote that analysis; `q` (at most 200 characters)
- * keeps jobs whose id starts with it or whose repository path, team, analyzer kind or analyzer
+ * keeps jobs whose id starts with it or whose repository path, analyzer kind or analyzer
  * label contains it, ignoring case. `people` resolves the jobs' actors that are users.
  */
 export interface JobList {
@@ -1550,8 +1543,8 @@ export interface JobWorkerView {
 }
 
 /**
- * `GET /api/jobs/stats?repos=`: the queue at a glance, counted only over repositories (and teams of
- * group-scope jobs) the caller may `analyses:read`, narrowed further to `repos` (comma list of `forge:path`) when given. `queue.queued` and `queue.running` are live; `queue.failed` and
+ * `GET /api/jobs/stats?repos=`: the queue at a glance, counted only over repositories (and fleets of
+ * fleet-scope jobs) the caller may `analyses:read`, narrowed further to `repos` (comma list of `forge:path`) when given. `queue.queued` and `queue.running` are live; `queue.failed` and
  * `queue.blocked` count jobs created in the last `windowHours`. `claimLatency` is the time from a
  * job becoming due (`runAfter`) to its latest claim, over jobs started in the window (percentiles
  * absent without samples). `waits` buckets the oldest queued jobs in claim order (at most 50,
@@ -1572,17 +1565,13 @@ export interface JobStats {
 
 export type { JobAttempt, JobFailureGroup, JobLogLine, JobStep, JobWait, WaitReason }
 
-/** A repository or team (group-scope jobs) that has jobs the caller may read, with its teams. */
+/** A repository (or a forge's fleet, for fleet-scope jobs) that has jobs the caller may read. */
 export interface JobTargetView {
-  /** `forge:path`; for group-scope jobs `forge:<team key>`. */
+  /** `forge:path`; for fleet-scope jobs `forge:*`. */
   repo: string
-  /** Team key of group-scope jobs (`Job.group`). */
-  team?: string
-  /** Owner teams of the repository; for group-scope jobs, `team`. */
-  teams: string[]
 }
 
-/** `GET /api/jobs/targets` — every repository or team with jobs the caller may read. */
+/** `GET /api/jobs/targets` — every repository or fleet with jobs the caller may read. */
 export interface JobTargetList {
   targets: JobTargetView[]
 }
@@ -1645,7 +1634,7 @@ export interface JobFailureList {
 
 /**
  * `GET /api/jobs/count?status=&repos=&analyzer=&trigger=&since=`: how many jobs match, counted only
- * over repositories (and teams of group-scope jobs) the caller may read, with the same filters as `JobList`
+ * over repositories (and fleets of fleet-scope jobs) the caller may read, with the same filters as `JobList`
  * (`analysisId`, `repo`, `schedule`, `signature` and `q` too); `since`
  * counts jobs created at or after it. `byStatus` has every status, zero included, and sums to `total`.
  */
@@ -1656,13 +1645,13 @@ export interface JobCountView {
 
 /**
  * `POST /api/jobs` — queues an analyzer run. Repo-scope analyzers take `repo` (`forge:path`),
- * group-scope analyzers take `team` (a team key, stored as `Job.group`). `options` must match the
- * analyzer's options.
+ * fleet-scope analyzers take `forge` (a forge id; they run over that forge's whole fleet).
+ * `options` must match the analyzer's options.
  */
 export interface CreateJobInput {
   analyzer: string
   repo?: string
-  team?: string
+  forge?: string
   ref?: string
   options?: Record<string, unknown>
 }
@@ -1670,15 +1659,15 @@ export interface CreateJobInput {
 /**
  * `POST /api/analyses/backfill`: runs a repository analyzer (e.g. `api-surface`) on past
  * releases. Answers 202 at once; repositories are walked in the background and the outcome is
- * audited as `analysis.backfill_result`. With `team` it covers the repositories the team owns;
- * without `repo` or `team` every repository of the fleet. `limit` newest releases per repository (default 20, at most 100); a
+ * audited as `analysis.backfill_result`. With `repos` (path patterns, as in scopes) it covers the
+ * fleet's repositories they match; without `repo` or `repos` every repository of the fleet. `limit` newest releases per repository (default 20, at most 100); a
  * release is a plain tag or a commit carrying monorepo package tags (`@scope/name@1.2.3`).
  * Releases the analyzer has analyzed are skipped.
  */
 export interface AnalysisBackfillInput {
   analyzer: string
   repo?: string
-  team?: string
+  repos?: string[]
   limit?: number
 }
 
@@ -1686,8 +1675,9 @@ export interface AnalysisBackfillInput {
 export type ReleaseCard = ReleaseBoardRow
 
 /**
- * `GET /api/releases/overview?team=&refresh=1`: one card per repository the caller may read that
- * turned releases on (`releases.enabled`), only the team's with `team`.
+ * `GET /api/releases/overview?activity=&refresh=1`: one card per repository the caller may read that
+ * turned releases on (`releases.enabled`); with `activity` (`1m`, `3m`, `6m`) only repositories the
+ * caller was active in during that period (`MyActivity`).
  */
 export interface ReleaseOverview {
   cards: ReleaseCard[]
@@ -1948,7 +1938,7 @@ export interface ReleaseCompareCheckStart {
 /**
  * `GET /api/releases/detect?repo=`: the release flow suggested from what the repository already
  * does, read from the forge on each request and never kept in the snapshot. `configured` is true
- * when a `releases` setting already names the repository or one of its owner teams. Needs
+ * when a `releases` setting already names the repository. Needs
  * `releases:read` on the repository.
  */
 export interface ReleaseDetectView {
@@ -1977,8 +1967,6 @@ export interface QaTaskRow {
   url?: string
   /** Repositories with changes of the task in the period, by newest change. */
   repos: RepoRef[]
-  /** Owner teams of `repos`, for the scope switch. */
-  teams: string[]
   /** Time of the newest change in the period. */
   lastAt: string
   counts: QaChangeCounts
@@ -1988,8 +1976,9 @@ export interface QaTaskRow {
 }
 
 /**
- * `GET /api/qa/tasks?days=&team=`: tasks with changes in the last `days` (7, 30 or 90) in the
- * repositories the caller may read releases of, newest first. Repositories are read from the
+ * `GET /api/qa/tasks?days=&activity=`: tasks with changes in the last `days` (7, 30 or 90) in the
+ * repositories the caller may read releases of (with `activity`, only those the caller was active
+ * in during that period), newest first. Repositories are read from the
  * forges in the background and kept for a few minutes; `pending` counts those not read yet, so
  * clients ask again while it is above zero.
  */
@@ -2109,8 +2098,8 @@ export interface AnalysisBackfillResult {
 export interface JobAnalyzerView {
   kind: string
   label: string
-  /** `repo`: queued per repository; `group`: once per team, over the team's repositories. */
-  scope: 'repo' | 'group'
+  /** `repo`: queued per repository; `fleet`: once per forge, over that forge's fleet. */
+  scope: 'repo' | 'fleet'
   needs: {
     checkout?: boolean
     forge?: boolean | 'optional'
@@ -2137,7 +2126,7 @@ export interface JobAnalyzerView {
   presets?: SettingPresetView[]
 }
 
-/** One analyzer's targets in a team, counted by what the last freshness sweep decided. */
+/** One analyzer's targets, counted by what the last freshness sweep decided. */
 export interface FreshnessCountsView {
   analyzer: string
   /** Due; the sweeper queues them as its hourly caps allow. */
@@ -2145,20 +2134,19 @@ export interface FreshnessCountsView {
   /** Stale or due but held back: debounce, night window, AI budget, a job already queued. */
   waiting: number
   fresh: number
-  /** Freshness does not run it there: the team turned it off, or it is not set up or not used. */
+  /** Freshness does not run it there: a setting turned it off, or it is not set up or not used. */
   skipped: number
 }
 
 /**
- * \`GET /api/automation/freshness\`: the last freshness sweep summed per team, over the repositories
- * whose analyses the caller may read. Each repository counts in the every-repository row (no
- * \`team\`) and in the row of each of its owner teams. \`at\` is absent before the first sweep.
+ * \`GET /api/automation/freshness\`: the last freshness sweep summed over the repositories whose
+ * analyses the caller may read. \`at\` is absent before the first sweep.
  */
 export interface FreshnessOverview {
   at?: Timestamp
   nextAt?: Timestamp
   sweepMinutes: number
-  teams: { team?: string; analyzers: FreshnessCountsView[] }[]
+  analyzers: FreshnessCountsView[]
 }
 
 /** `GET /api/jobs/analyzers`. */
@@ -2166,7 +2154,7 @@ export interface JobAnalyzerList {
   analyzers: JobAnalyzerView[]
 }
 
-/** The stack of one repository from its owner teams' newest `stack` records. */
+/** The stack of one repository from its forge's newest `stack` record. */
 export interface RepoStackView {
   checkedAt: Timestamp
   /** One row per runtime, tool or image the repository uses, worst support first. */
@@ -2281,8 +2269,6 @@ export interface RepoAccessSummary {
  */
 export interface RepoOverview {
   repo: RepoRef
-  /** Owner teams of the repository. */
-  teams: string[]
   health: RepoHealthStatus
   cells: RepoHealthCells
   /** Supply chain cards, then Quality cards, in display order. */
@@ -2340,13 +2326,13 @@ export interface ReviewRow {
 
 /**
  * Query of `GET /api/reviews`: records created at or after `since` (default 30 days ago), newest
- * first, optionally of one repository or team and of one verdict.
+ * first, optionally of one repository (or of the caller's active repositories) and of one verdict.
  */
 export interface ReviewQuery {
   /** `forge:path`. */
   repo?: string
-  /** Team key: only repositories the team owns. */
-  team?: string
+  /** Only repositories the caller was active in during this period (`MyActivity`). */
+  activity?: ActivityPeriod
   verdict?: ReviewRow['verdict']
   since?: Timestamp
   /** Paging: only records created before this time. */
@@ -2382,8 +2368,8 @@ export interface ReviewQualityQuery {
   by?: 'category' | 'severity' | 'model' | 'promptVersion' | 'source'
   /** `forge:path`. */
   repo?: string
-  /** Team key: only repositories the team owns. */
-  team?: string
+  /** Only repositories the caller was active in during this period (`MyActivity`). */
+  activity?: ActivityPeriod
   /** Only comments read at or after this time; default 90 days ago. */
   since?: Timestamp
 }
@@ -2511,10 +2497,10 @@ export interface ReviewSizeRow {
 }
 
 /**
- * `GET /api/ai/reviews?period=week|month|30d&teams=` — what merge request reviews cost and
+ * `GET /api/ai/reviews?period=week|month|30d&activity=` — what merge request reviews cost and
  * what came of them over the period. Needs `ai:read`; spend is limited to what the caller's
  * `ai:read` covers, review records and comments to repositories it may read analyses of, and
- * `teams` (comma list of team keys) narrows both further.
+ * `activity` (`1m`, `3m`, `6m`) narrows both to the repositories the caller was active in.
  */
 export interface ReviewAnalytics {
   period: { kind: 'week' | 'month' | '30d'; from: Timestamp; to: Timestamp }
@@ -2684,8 +2670,6 @@ export interface BranchRow {
 /** One repository on the Branches overview, from its newest `branches` record. */
 export interface BranchesRepoRow {
   repo: RepoRef
-  /** Owner teams of the repository, for the scope switch. */
-  teams: string[]
   analysisId: string
   createdAt: Timestamp
   defaultBranch: string
@@ -2830,9 +2814,8 @@ export interface RuleView extends Rule {
 }
 
 /**
- * `GET /api/rules?team=&repo=&text=` — panel rules the caller may read (`knowledge:read` over their
- * scope), sorted by title; with `text`, best match first. `team` keeps rules naming that team or
- * covering everything; `repo` (`forge:path`) keeps rules whose scope covers that repository.
+ * `GET /api/rules?repo=&text=` — panel rules the caller may read (`knowledge:read` over their
+ * scope), sorted by title; with `text`, best match first. `repo` (`forge:path`) keeps rules whose scope covers that repository.
  */
 export interface RuleList {
   rules: RuleView[]
@@ -3173,9 +3156,9 @@ export interface AiUsagePeriod {
 }
 
 /**
- * `GET /api/ai/overview?period=week|month|30d&teams=&feature=&origin=&model=&taskKind=`: one
- * period at a glance, limited to what the caller may see; `teams` (comma list of team keys)
- * narrows it further and never widens it. `feature` (a feature's task kinds), `origin`, `model` and
+ * `GET /api/ai/overview?period=week|month|30d&activity=&feature=&origin=&model=&taskKind=`: one
+ * period at a glance, limited to what the caller may see; `activity` (`1m`, `3m`, `6m`) narrows it
+ * to the repositories the caller was active in and never widens it. `feature` (a feature's task kinds), `origin`, `model` and
  * `taskKind` narrow the totals, top lists and forecast as well; `budgets` (and so
  * `automaticStopsAt`) and `caps` always show the real, unnarrowed figures. The default period is
  * `week`.
@@ -3211,7 +3194,7 @@ export interface AiUsageOverview {
 }
 
 /**
- * `GET /api/ai/week?week=YYYY-MM-DD&teams=`: one budget week (default: the current one) split by
+ * `GET /api/ai/week?week=YYYY-MM-DD&activity=`: one budget week (default: the current one) split by
  * task kind, analyzer and provider, limited to what the caller may see. Each list is most expensive
  * first; runs without an analyzer (chat, other work people start) share the bucket with an empty
  * `analyzer` key.
@@ -3235,7 +3218,7 @@ export interface ForgeConfigView {
   cachePackages?: boolean
   /** Username Holtkeeper posts as on this forge; its own events and merge requests are ignored. */
   botUsername?: string
-  /** Path globs of folders Holtkeeper works on besides what teams own or consume. */
+  /** Path globs of folders Holtkeeper works on. */
   include?: string[]
   /** Path globs left out of the fleet. */
   exclude?: string[]
@@ -3265,13 +3248,9 @@ export interface ForgeSshKeyView {
   hostKeysPinned: boolean
 }
 
-/** A team as the panel lists it: its document, ids are flat team keys (`TEAM_KEY_PATTERN`). */
-export type TeamConfigView = TeamDocumentData
-
 /** The data each config collection holds. */
 export interface ConfigViewData {
   forge: ForgeConfigView
-  team: TeamConfigView
   repoTraits: RepoTraitsDocumentData
   schedule: ScheduleDocumentData
   trigger: TriggerDocumentData
@@ -3287,7 +3266,7 @@ export interface ConfigEntryView<T extends ConfigDocumentType = ConfigDocumentTy
   updatedBy?: string
 }
 
-/** `GET /api/config/<collection>`; collections: `forges`, `teams`, `repo-traits`, `schedules`, `triggers`. */
+/** `GET /api/config/<collection>`; collections: `forges`, `repo-traits`, `schedules`, `triggers`. */
 export interface ConfigEntryList<T extends ConfigDocumentType = ConfigDocumentType> {
   entries: ConfigEntryView<T>[]
 }
@@ -3309,14 +3288,6 @@ export interface PutConfigInput {
     botUsername?: string
     include?: string[]
     exclude?: string[]
-  }
-  /** Omitted `exclude`, `consumes` and `members` are stored empty. */
-  team: {
-    title?: string
-    owns: string[]
-    exclude?: string[]
-    consumes?: string[]
-    members?: TeamMember[]
   }
   repoTraits: {
     pattern: string
@@ -3391,7 +3362,7 @@ export type RepoAccessStatus =
   | 'archived'
   | 'error'
 
-/** `POST /api/forges/:id/repositories/access`: 1 to 50 paths, e.g. `team/app`; more answer 400. */
+/** `POST /api/forges/:id/repositories/access`: 1 to 50 paths, e.g. `acme/app`; more answer 400. */
 export interface RepoAccessBatchInput {
   paths: string[]
 }
@@ -3637,7 +3608,7 @@ export interface ListingAttemptView {
 
 /**
  * `GET /api/repos/updates/fleet/:forge`: the repositories polling knows for one forge's fleet (the
- * forge's `include` folders plus what teams own or consume there, `fleetPatterns` of
+ * forge's `include` folders minus its `exclude` folders, `fleetPatterns` of
  * `@holtkeeper/core`); `POST /api/repos/updates/fleet/:forge/list` lists them on the forge now.
  */
 export interface FleetListingView {
@@ -3649,7 +3620,7 @@ export interface FleetListingView {
   /**
    * Every repository a fleet pattern matched in that listing, before exclude patterns applied,
    * so a page can show what each exclude pattern keeps out and preview unsaved patterns. Only for
-   * callers with global `settings:write`: excludes often keep other teams' repositories out.
+   * callers with global `settings:write`: excludes may keep private repositories out.
    */
   matched?: RepoRef[]
   listedAt?: Timestamp
@@ -3875,8 +3846,6 @@ export interface PublicApiSymbol {
 /** How one repository uses a package, from its newest `usages` record. */
 export interface PackageUsageRepo {
   repo: RepoRef
-  /** Owner teams of the repository, for folding other teams. */
-  teams: string[]
   analysisId: string
   analyzedAt: Timestamp
   ref?: string
@@ -4108,8 +4077,6 @@ export interface McpPersonUsage {
   daily: number[]
   /** Failed calls per day, aligned with `McpUsageOverview.days`. */
   dailyErrors: number[]
-  /** The person's home teams (picked, else from membership and grants); empty when unknown. */
-  teams: string[]
   /** MCP tokens the person holds that have not expired. */
   activeTokens: number
 }
@@ -4264,10 +4231,9 @@ export interface GitHubTokenUsage {
   capacity: Record<string, GitHubLimitView>
 }
 
-/** What a Home row points at: a repository (`forge:path`) and its owner teams. */
+/** What a Home row points at: a repository (`forge:path`). */
 export interface HomeRepoRef {
   repo: string
-  teams: string[]
 }
 
 /** The rule that raised a Needs-attention item. */
@@ -4368,8 +4334,8 @@ export interface HomeSpend {
  * filtered by the caller's permissions: job items and analyses need `analyses:read`, vulnerability
  * items `audits:read`, release items `releases:read`, pending learnings
  * `knowledge:write` where they would be decided, changes what History shows the caller, spend
- * `ai:read`, allowlist entries `settings:write` on their scope. Scoping to the viewer's teams is
- * left to the client: every row names its repositories and their owner teams. Repository health lives
+ * `ai:read`, allowlist entries `settings:write` on their scope. Filtering by the viewer's activity is
+ * left to the client: every row names its repositories. Repository health lives
  * in `/api/repos`, not here.
  */
 export interface HomeView {
@@ -4393,9 +4359,9 @@ interface InboxItemBase {
   id: string
   kind: InboxKind
   title: string
-  /** Where the decision applies, as people read it: `acme/widget-kit`, `Team Web`, `All repositories`. */
+  /** Where the decision applies, as people read it: `acme/widget-kit`, `acme/**`, `All repositories`. */
   scope: string
-  /** Repositories it concerns with their owner teams; empty for items above any repository. */
+  /** Repositories it concerns; empty for items above any repository. */
   repos: HomeRepoRef[]
   detail?: string
   /** Web UI path that opens the item, built with `webPaths`. */
@@ -4453,25 +4419,20 @@ export interface InboxBudgetItem extends InboxItemBase {
 export type InboxItem = InboxLearningItem | InboxAllowlistItem | InboxBudgetItem
 
 /**
- * `GET /api/inbox`: every decision the caller may make, oldest first in each section. `mine` holds
- * what the caller may decide inside their home teams and `teams` what they may decide elsewhere;
- * a caller without home teams gets everything in `mine`. An item sits in one section only.
- * Snoozed items are included with `snoozed: true`. Decisions are not available through MCP.
+ * `GET /api/inbox`: every decision the caller may make, oldest first. Snoozed items are included
+ * with `snoozed: true`. Decisions are not available through MCP.
  */
 export interface InboxFeed {
-  mine: InboxItem[]
-  teams: InboxItem[]
+  items: InboxItem[]
   /** Names and avatars of the users among `proposedBy`. */
   people: Record<string, PersonView>
 }
 
 /**
- * `GET /api/inbox/count`: the sizes of `InboxFeed` sections without snoozed items, read from stored
- * data only (no forge calls); answers with an ETag. `total` is `mine + teams`.
+ * `GET /api/inbox/count`: the size of `InboxFeed` without snoozed items, read from stored data only
+ * (no forge calls); answers with an ETag.
  */
 export interface InboxCount {
-  mine: number
-  teams: number
   total: number
 }
 

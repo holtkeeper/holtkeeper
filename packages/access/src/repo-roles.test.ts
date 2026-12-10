@@ -10,7 +10,7 @@ import {
   repoRoleOf,
 } from './repo-roles.ts'
 
-const repo = (path: string) => ({ kind: 'repo' as const, repo: { forge: 'work', path, teams: [] } })
+const repo = (path: string) => ({ kind: 'repo' as const, repo: { forge: 'work', path } })
 
 describe('accessGrants', () => {
   test('splits levels into read and manage by the manage level', () => {

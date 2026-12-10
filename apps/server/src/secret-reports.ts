@@ -17,7 +17,7 @@ import {
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
 
 import { appendAudit } from './audit.ts'
-import { type ServerDeps, parseRepo, repoTarget } from './context.ts'
+import { type ServerDeps, parseRepo } from './context.ts'
 import { slackWebPoster } from './slack/client.ts'
 import { slackConnection } from './slack/connection.ts'
 import { canSee } from './visibility.ts'
@@ -113,9 +113,7 @@ export function secretReportsFor(
     if (input.repo) {
       const repo = parseRepo(input.repo)
       const known =
-        repo !== undefined &&
-        inFleet(config, repo) &&
-        canSee(principal, 'repos:read', repoTarget(config, repo))
+        repo !== undefined && inFleet(config, repo) && canSee(principal, 'repos:read', repo)
       return known
         ? undefined
         : `\`${input.repo}\` is not a repository of the organization you can read; name it as forge:path, or leave repo out and name the service.`

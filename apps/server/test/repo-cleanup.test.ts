@@ -10,19 +10,19 @@ import { REPO_CLEANUP_GRACE_MS, runRepoCleanup } from '../src/repo-cleanup.ts'
 const forge = { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never }
 const config = parseConfig({
   forges: { work: forge },
-  teams: { games: { owns: ['work:games/*'] } },
+  fleet: { work: { include: ['games/*'], exclude: [] } },
 })
 
 const alpha: RepoRef = { forge: 'work', path: 'games/alpha' }
 const beta: RepoRef = { forge: 'work', path: 'games/beta' }
-const team: RepoRef = { forge: 'work', path: 'games' }
+const fleet: RepoRef = { forge: 'work', path: '*' }
 
 async function setup() {
   const store = memoryStore()
   let clock = new Date('2026-11-18T10:00:00.000Z')
   const analyzers = [
     { kind: 'depgraph', scope: 'repo' as const, options: z.object({}) },
-    { kind: 'stack', scope: 'group' as const, options: z.object({}) },
+    { kind: 'stack', scope: 'fleet' as const, options: z.object({}) },
   ]
   const deps = { config, store, analyzers, now: () => clock }
   const add = (repo: RepoRef, kind: string) =>
@@ -30,7 +30,7 @@ async function setup() {
   await add(alpha, 'depgraph')
   await add(alpha, 'audit')
   await add(beta, 'depgraph')
-  await add(team, 'stack')
+  await add(fleet, 'stack')
   let listing: { repos: RepoRef[]; failed: string[] } = { repos: [alpha], failed: [] }
   const run = () => runRepoCleanup(deps, { listFleet: async () => listing })
   return {
@@ -56,7 +56,7 @@ describe('runRepoCleanup', () => {
 
     expect(await store.analyses.list({ repo: beta })).toEqual([])
     expect(await store.analyses.list({ repo: alpha })).toHaveLength(2)
-    expect(await store.analyses.list({ repo: team })).toHaveLength(1)
+    expect(await store.analyses.list({ repo: fleet })).toHaveLength(1)
     const { events } = await store.audit.list()
     expect(events.map((event) => [event.action, event.target.repo])).toEqual([
       ['repo.forget', 'work:games/beta'],

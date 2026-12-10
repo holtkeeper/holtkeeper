@@ -2,7 +2,7 @@
 
 Part of the web app's [Releases](README.md#releases) docs.
 
-`/releases` (`ReleasesPage`) reads `GET /api/releases/overview`: one row per repository with releases on (`releases.enabled`), joined with `GET /api/repos` for groups so the scope switch applies (_My teams_ by default, other teams fold under the table). The header has the `/` search (path, latest or next version: `filterOverview`), a ghost **Configure** (the `releases` setting), **Read the forges again** in the ⋯ menu (a background read; the page refetches every 3 s until it finishes) and, when the viewer may set up a repository that is not listed, the primary **Set up releases** (to `/releases/setup?repo=`).
+`/releases` (`ReleasesPage`) reads `GET /api/releases/overview`: one row per repository with releases on (`releases.enabled`), with the repository filter: _My activity_ sends `activity=` and lists only the active repositories (no unlisted section then). The header has the `/` search (path, latest or next version: `filterOverview`), a ghost **Configure** (the `releases` setting), **Read the forges again** in the ⋯ menu (a background read; the page refetches every 3 s until it finishes) and, when the viewer may set up a repository that is not listed, the primary **Set up releases** (to `/releases/setup?repo=`).
 
 Holtkeeper only reads releases here: nothing on the page creates merge requests, tags or deploys. The page has two parts, each over the rows in scope:
 

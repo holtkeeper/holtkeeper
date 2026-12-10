@@ -206,7 +206,6 @@ export interface JobRow {
   analyzer: string
   repo_forge: string
   repo_path: string
-  group_name: string | null
   ref: string | null
   options: Record<string, unknown>
   trigger: Job['trigger']
@@ -236,7 +235,6 @@ export const toJob = (r: JobRow): Job => {
     id: r.id,
     analyzer: r.analyzer,
     repo: { forge: r.repo_forge, path: r.repo_path },
-    ...(r.group_name !== null && { group: r.group_name }),
     ...(r.ref !== null && { ref: r.ref }),
     options: r.options,
     trigger: r.trigger,
@@ -310,7 +308,6 @@ export interface AiUsageRow {
   at: PgTimestamp
   repo_forge: string
   repo_path: string
-  teams: string[]
   task_kind: string
   analyzer: string | null
   job_id: string | null
@@ -339,7 +336,6 @@ export const toAiUsage = (r: AiUsageRow): AiUsageRecord => ({
   id: r.id,
   at: iso(r.at),
   repo: { forge: r.repo_forge, path: r.repo_path },
-  teams: r.teams,
   taskKind: r.task_kind,
   ...(r.analyzer !== null && { analyzer: r.analyzer }),
   ...(r.job_id !== null && { jobId: r.job_id }),

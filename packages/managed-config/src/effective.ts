@@ -77,7 +77,6 @@ export function scheduleFromDocument(doc: ConfigDocument<'schedule'>): ScheduleC
     jitterMinutes: data.jitterMinutes,
     spread: data.spread,
     analyzers: data.analyzers,
-    teams: data.teams,
     repos: data.repos,
     options: data.options,
   })
@@ -86,10 +85,10 @@ export function scheduleFromDocument(doc: ConfigDocument<'schedule'>): ScheduleC
 type Jobs = HoltkeeperConfig['jobs']
 
 /**
- * Builds the effective config from the file config and the panel documents: forges, teams,
+ * Builds the effective config from the file config and the panel documents: forges,
  * repository traits, schedules, triggers (by trigger id), bot usernames and webhook secrets all
  * come from documents. Throws `ConfigError` when the documents reference each other wrongly
- * (unknown forge or team, duplicate schedule).
+ * (unknown forge, duplicate schedule).
  */
 export function effectiveConfig(
   file: HoltkeeperFileConfig,
@@ -98,7 +97,6 @@ export function effectiveConfig(
 ): EffectiveConfig {
   const forges: Record<string, ForgeDefinition> = {}
   const origins: Record<string, ForgeOrigin> = {}
-  const teams: HoltkeeperConfig['teams'] = {}
   const fleet: HoltkeeperConfig['fleet'] = {}
   const repos: HoltkeeperConfig['repos'] = {}
   const schedules: ScheduleConfig[] = []
@@ -137,15 +135,6 @@ export function effectiveConfig(
         if (secret !== undefined) jobs.webhooks = { ...jobs.webhooks, [doc.id]: { secret } }
         break
       }
-      case 'team':
-        teams[doc.id] = without({
-          title: doc.data.title,
-          owns: doc.data.owns,
-          exclude: doc.data.exclude,
-          consumes: doc.data.consumes,
-          members: doc.data.members,
-        })
-        break
       case 'repoTraits':
         repos[doc.data.pattern] = without({ forge: doc.data.forge, traits: doc.data.traits })
         break
@@ -155,12 +144,11 @@ export function effectiveConfig(
       case 'trigger': {
         const data = doc.data
         if (data.on === 'tag')
-          jobs.onTag = without({ analyzers: data.analyzers, teams: data.teams, repos: data.repos })
+          jobs.onTag = without({ analyzers: data.analyzers, repos: data.repos })
         else if (data.on === 'push')
           jobs.onPush = without({
             analyzers: data.analyzers,
             branches: data.branches,
-            teams: data.teams,
             repos: data.repos,
           })
         else if (data.on === 'mergeRequest')
@@ -168,14 +156,12 @@ export function effectiveConfig(
             analyzers: data.analyzers,
             actions: data.actions,
             draft: data.draft ?? false,
-            teams: data.teams,
             repos: data.repos,
           })
         else if (data.on === 'newRepo')
           jobs.onNewRepo = without({
             analyzers: data.analyzers,
             exclude: data.exclude,
-            teams: data.teams,
             repos: data.repos,
           })
         else if (data.on === 'label')
@@ -193,7 +179,6 @@ export function effectiveConfig(
   const config = parseConfig({
     ...file,
     forges,
-    teams,
     fleet,
     repos,
     jobs: { ...jobs, schedules },

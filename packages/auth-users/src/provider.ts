@@ -70,7 +70,6 @@ function buildContext(options: UsersAuthOptions): {
   const ctx: Context = {
     store: options.store,
     ...(options.kv && { kv: options.kv }),
-    ...(options.teams && { teams: options.teams }),
     origin: url.origin,
     now,
     sessions: signedCookie({

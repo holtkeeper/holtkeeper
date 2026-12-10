@@ -1,26 +1,29 @@
-import { type Action, type Principal, type RepoTarget, type Scope, can } from '@holtkeeper/access'
-import { isExactPattern, splitPattern } from '@holtkeeper/access/paths'
+import { type Action, type Principal, type Scope, can } from '@holtkeeper/access'
 import type { RepoRef } from '@holtkeeper/forge'
-import { type CrossTeamCatalog, crossTeamLevels, defaultCrossTeam } from '@holtkeeper/settings'
+import {
+  type CatalogReach as CatalogReachLevel,
+  catalogReachLevels,
+  defaultCatalogReach,
+} from '@holtkeeper/settings'
 import type { SettingEntry, SettingStore } from '@holtkeeper/store'
 
 /** Whether a listed repository-bound item is visible; lists filter instead of failing. */
-export const canSee = (principal: Principal, action: Action, repo: RepoTarget) =>
+export const canSee = (principal: Principal, action: Action, repo: RepoRef) =>
   can(principal, action, { kind: 'repo', repo })
 
-/** The `access.crossTeam` level of a settings list; `defaultCrossTeam` when unset or invalid. */
-export function crossTeamOf(entries: readonly SettingEntry[]): CrossTeamCatalog {
+/** The `access.catalogReach` level of a settings list; `defaultCatalogReach` when unset or invalid. */
+export function catalogReachOf(entries: readonly SettingEntry[]): CatalogReachLevel {
   const value = entries.find(
-    (entry) => entry.key === 'access.crossTeam' && entry.scope.all === true,
+    (entry) => entry.key === 'access.catalogReach' && entry.scope.all === true,
   )?.value
-  return crossTeamLevels.find((level) => level === value) ?? defaultCrossTeam
+  return catalogReachLevels.find((level) => level === value) ?? defaultCatalogReach
 }
 
-/** Reads the current `access.crossTeam` level. */
-export const crossTeamPolicy = async (settings: Pick<SettingStore, 'list'>) =>
-  crossTeamOf(await settings.list('access.crossTeam'))
+/** Reads the current `access.catalogReach` level. */
+export const catalogReachPolicy = async (settings: Pick<SettingStore, 'list'>) =>
+  catalogReachOf(await settings.list('access.catalogReach'))
 
-/** Whether the principal may read some repository at all: the gate of cross-team reach. */
+/** Whether the principal may read some repository at all: the gate of catalog reach. */
 const readsSomething = (principal: Principal): boolean =>
   principal.grants.some((grant) =>
     grant.actions.some(
@@ -39,73 +42,54 @@ const readsSomething = (principal: Principal): boolean =>
  */
 export const canSeeCatalog = (
   principal: Principal,
-  repo: RepoTarget,
-  policy: CrossTeamCatalog,
+  repo: RepoRef,
+  policy: CatalogReachLevel,
 ): boolean =>
   can(principal, 'catalog:read', { kind: 'repo', repo }) ||
   (policy !== 'off' && readsSomething(principal))
 
 /**
  * Whether the principal may read code snippets of how `repo` uses packages: its own
- * `analyses:read`, or cross-team reach under the `snippets` level.
+ * `analyses:read`, or catalog reach under the `snippets` level.
  */
 export const canSeeSnippets = (
   principal: Principal,
-  repo: RepoTarget,
-  policy: CrossTeamCatalog,
+  repo: RepoRef,
+  policy: CatalogReachLevel,
 ): boolean =>
   can(principal, 'analyses:read', { kind: 'repo', repo }) ||
   (policy === 'snippets' && readsSomething(principal))
 
 /** What one principal may read of the catalog, with the policy it was decided under. */
 export interface CatalogReach {
-  policy: CrossTeamCatalog
+  policy: CatalogReachLevel
   /** Repositories whose catalog facts the principal may read (`canSeeCatalog`). */
   catalog: (repo: RepoRef) => boolean
   /** Repositories whose usage snippets the principal may read (`canSeeSnippets`). */
   snippets: (repo: RepoRef) => boolean
 }
 
-/** `CatalogReach` of a principal under `policy`, resolving owner teams with `targetOf`. */
-export const reachOf = (
-  principal: Principal,
-  policy: CrossTeamCatalog,
-  targetOf: (repo: RepoRef) => RepoTarget,
-): CatalogReach => ({
+/** `CatalogReach` of a principal under `policy`. */
+export const reachOf = (principal: Principal, policy: CatalogReachLevel): CatalogReach => ({
   policy,
-  catalog: (repo) => canSeeCatalog(principal, targetOf(repo), policy),
-  snippets: (repo) => canSeeSnippets(principal, targetOf(repo), policy),
+  catalog: (repo) => canSeeCatalog(principal, repo, policy),
+  snippets: (repo) => canSeeSnippets(principal, repo, policy),
 })
 
 /** Reads the policy once per call and returns the principal's `CatalogReach`. */
 export const catalogReach =
-  (settings: Pick<SettingStore, 'list'>, targetOf: (repo: RepoRef) => RepoTarget) =>
+  (settings: Pick<SettingStore, 'list'>) =>
   async (principal: Principal): Promise<CatalogReach> =>
-    reachOf(principal, await crossTeamPolicy(settings), targetOf)
+    reachOf(principal, await catalogReachPolicy(settings))
 
 /**
- * Whether the principal may read catalog facts shared across teams for `scope`: `catalog:read`
+ * Whether the principal may read catalog facts shared across repositories for `scope`: `catalog:read`
  * over the scope, or any read grant while `policy` is not `off`.
  */
 export const canReadShared = (
   principal: Principal,
   scope: Scope,
-  policy: CrossTeamCatalog,
+  policy: CatalogReachLevel,
 ): boolean =>
   can(principal, 'catalog:read', { kind: 'scope', scope }) ||
   (policy !== 'off' && readsSomething(principal))
-
-/**
- * The teams something of `scope` belongs to: the teams it names, plus the owner teams of the exact
- * repositories it names (`forge:path`). Empty for scopes covering everything.
- */
-export function scopeOwner(scope: Scope, teamsOf: (repo: RepoRef) => string[]): string[] {
-  if (scope.all) return []
-  const owners = new Set(scope.teams ?? [])
-  for (const pattern of scope.repos ?? []) {
-    const { forge, glob } = splitPattern(pattern)
-    if (forge === undefined || !isExactPattern(pattern)) continue
-    for (const team of teamsOf({ forge, path: glob })) owners.add(team)
-  }
-  return [...owners]
-}

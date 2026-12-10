@@ -1,7 +1,6 @@
-import type { CrossTeamLevel, PersonView, Scope, UserRole, UserView } from '@holtkeeper/api'
+import type { CatalogReach, PersonView, Scope, UserRole, UserView } from '@holtkeeper/api'
 
 import { formatRelative } from './format.ts'
-import { type TeamTitleOf, keyAsTitle } from './team-titles.ts'
 
 /** Up to two initials of a name, `?` when it has none. */
 export const initialsOf = (name: string): string =>
@@ -66,13 +65,13 @@ export function accessLabel(user: UserView): string {
 export const lastSeenLabel = (user: UserView, now: Date): string =>
   user.lastSeenAt ? formatRelative(user.lastSeenAt, now) : 'Never'
 
-/** `All repositories`, `Team Widgets`, `Widgets, acme/** +1`, or `Nothing` for a scope. */
-export function scopeLabel(scope: Scope, titleOf: TeamTitleOf = keyAsTitle): string {
+/** `All repositories`, `acme/**`, `acme/**, tools/* +1`, or `Nothing` for a scope. */
+export function scopeLabel(scope: Scope): string {
   if (scope.all) return 'All repositories'
-  const parts = [...(scope.teams ?? []).map(titleOf), ...(scope.repos ?? [])]
+  const parts = scope.repos ?? []
   const [only] = parts
   if (parts.length === 0 || only === undefined) return 'Nothing'
-  if (parts.length === 1) return scope.teams?.length ? `Team ${only}` : only
+  if (parts.length === 1) return only
   return parts.length > 2
     ? `${parts.slice(0, 2).join(', ')} +${parts.length - 2}`
     : parts.join(', ')
@@ -82,7 +81,6 @@ export function scopeLabel(scope: Scope, titleOf: TeamTitleOf = keyAsTitle): str
 export interface PeopleFilter {
   query: string
   roles: readonly UserRole[]
-  teams: readonly string[]
   statuses: readonly UserStatus[]
 }
 
@@ -90,53 +88,46 @@ export interface PeopleFilter {
 export const defaultPeopleFilter: PeopleFilter = {
   query: '',
   roles: [],
-  teams: [],
   statuses: ['active', 'no-access'],
 }
 
-/** Whether a person passes the filter; the query matches name, email, GitLab username and teams. */
+/** Whether a person passes the filter; the query matches name, email and GitLab username. */
 export function matchesPeople(user: UserView, filter: PeopleFilter): boolean {
   const query = filter.query.trim().toLowerCase()
-  const teams = user.teams ?? []
   if (
     query &&
-    ![user.name, user.email ?? '', user.gitlab?.username ?? '', ...teams].some((text) =>
+    ![user.name, user.email ?? '', user.gitlab?.username ?? ''].some((text) =>
       text.toLowerCase().includes(query),
     )
   )
     return false
   if (filter.roles.length && !filter.roles.includes(user.role)) return false
-  if (filter.teams.length && !teams.some((team) => filter.teams.includes(team))) return false
   if (filter.statuses.length && !filter.statuses.includes(userStatusOf(user))) return false
   return true
 }
 
-/** Every team among the people, sorted. */
-export const teamOptions = (users: readonly UserView[]): string[] =>
-  [...new Set(users.flatMap((user) => user.teams ?? []))].toSorted((a, b) => a.localeCompare(b))
-
-/** The `access.crossTeam` levels, narrowest first, with what each one actually lets people read. */
+/** The `access.catalogReach` levels, narrowest first, with what each one actually lets people read. */
 export const reachLevels: readonly {
-  level: CrossTeamLevel
+  level: CatalogReach
   label: string
   description: string
 }[] = [
   {
     level: 'off',
-    label: 'Own teams only',
+    label: 'Own repositories only',
     description:
-      "Only the repositories a person's grants cover. Agents working without an asker stay within the teams of the repository they work on.",
+      "Only the repositories a person's grants cover. Agents working without an asker stay within the repository they work on.",
   },
   {
     level: 'metadata',
-    label: 'Catalog of every team',
+    label: 'Catalog of every repository',
     description:
       'Anyone who reads some repository also reads every repository’s packages and versions, public API, stack, usage counts and notes marked shared. No code.',
   },
   {
     level: 'snippets',
-    label: 'Catalog and usage code of every team',
+    label: 'Catalog and usage code of every repository',
     description:
-      'The catalog plus the code of how other teams use a package: usages and upgrade call sites.',
+      'The catalog plus the code of how other repositories use a package: usages and upgrade call sites.',
   },
 ]

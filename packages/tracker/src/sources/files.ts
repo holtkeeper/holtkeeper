@@ -18,10 +18,8 @@ const schema = z.object({
   kind: z.literal('files'),
   id: z.string().min(1).optional(),
   role: z.string().min(1).meta({ 'x-role': 'provides' }),
-  /** Repository paths or globs; literal paths are read even outside the analyzed team. */
+  /** Repository paths or globs; literal paths are read even outside the analyzed fleet. */
   repos: z.array(z.string().min(1)).optional(),
-  /** Teams whose repositories are read. */
-  teams: z.array(z.string().min(1)).optional(),
   /** File paths or globs inside each repository. */
   paths: z.array(z.string().min(1)).min(1),
   /** Globs of files to leave out. */
@@ -47,21 +45,13 @@ const stripForge = (pattern: string) => {
   return colon > 0 && !pattern.slice(0, colon).includes('/') ? pattern.slice(colon + 1) : pattern
 }
 
-/** Repositories a `files` source reads, in a stable order; unknown teams become errors. */
+/** Repositories a `files` source reads, in a stable order. */
 export function selectRepos(
-  config: Pick<FilesSourceConfig, 'repos' | 'teams'>,
-  context: Pick<SourceContext, 'repos' | 'team' | 'teamRepos' | 'id'>,
-  errors: TrackerError[],
+  config: Pick<FilesSourceConfig, 'repos'>,
+  context: Pick<SourceContext, 'repos'>,
 ): RepoRef[] {
   const forge = context.repos[0]?.forge ?? ''
-  let pool = context.repos
-  if (config.teams?.length) {
-    pool = config.teams.flatMap((team) => {
-      const repos = context.teamRepos?.(team) ?? (team === context.team ? context.repos : undefined)
-      if (!repos) errors.push({ source: context.id, message: `team ${team} is unknown` })
-      return repos ?? []
-    })
-  }
+  const pool = context.repos
   const chosen = new Map<string, RepoRef>()
   if (!config.repos?.length) for (const repo of pool) chosen.set(repo.path, repo)
   for (const raw of config.repos ?? []) {
@@ -221,7 +211,7 @@ export const filesSource = {
       result.errors.push({ source: context.id, message: 'files sources need a forge' })
       return result
     }
-    const repos = selectRepos(config, context, result.errors)
+    const repos = selectRepos(config, context)
     const perRepo = await mapLimit(repos, context.concurrency, (repo) =>
       readRepo(forge, repo, config, context),
     )

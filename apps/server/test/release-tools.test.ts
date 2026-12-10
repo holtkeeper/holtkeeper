@@ -64,10 +64,7 @@ beforeEach(async () => {
   deps = {
     config: parseConfig({
       forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fake.forge } },
-      teams: {
-        games: { owns: ['work:g/app'] },
-        toys: { owns: ['work:t/kite'] },
-      },
+      fleet: { work: { include: ['g/app', 't/kite'], exclude: [] } },
     }),
     auth: headerAuth({ roles: {} }),
     store,
@@ -93,7 +90,7 @@ beforeEach(async () => {
 async function connect(principal: Principal) {
   const access = releaseToolsAccess(deps, {
     principal,
-    canRead: (repo) => repo.teams.includes('games'),
+    canRead: (repo) => repo.path.startsWith('g/'),
   })
   const server = registryServer([releasesToolset(access)], {
     principal,
@@ -156,12 +153,12 @@ describe('releases toolset over MCP', () => {
     expect(plain.client.getInstructions()).toContain('call release_rules and release_status')
   })
 
-  test('release_rules explains the flow with the team rules for release notes', async () => {
+  test('release_rules explains the flow with the repository rules for release notes', async () => {
     await store.rules.put({
       id: 'r-release',
       title: 'Release notes',
       body: 'Release notes name the shapes that changed.',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:g/app'] },
       agents: ['release'],
       author: 'header:jane',
       createdAt: '2026-11-01T08:00:00.000Z',
@@ -279,7 +276,7 @@ describe('releases toolset over MCP', () => {
 
 describe('internal agents', () => {
   test('read releases of their repository and its group', async () => {
-    const access = agentReleaseAccess(deps, { forge: 'work', path: 'g/app', teams: ['games'] })
+    const access = agentReleaseAccess(deps, { forge: 'work', path: 'g/app' })
     expect(access.repoOf('work:g/app')).toEqual({ forge: 'work', path: 'g/app' })
     expect(access.repoOf('work:t/kite')).toBeUndefined()
     expect(releasesToolset(access).tools.map((tool) => tool.name)).toEqual([
@@ -293,11 +290,7 @@ describe('internal agents', () => {
       provider: 'header',
       grants: [{ scope: { repos: ['work:t/kite'] }, actions: ['releases:read'] }],
     }
-    const narrowed = agentReleaseAccess(
-      deps,
-      { forge: 'work', path: 'g/app', teams: ['games'] },
-      asker,
-    )
+    const narrowed = agentReleaseAccess(deps, { forge: 'work', path: 'g/app' }, asker)
     expect(narrowed.repoOf('work:g/app')).toBeUndefined()
   })
 })

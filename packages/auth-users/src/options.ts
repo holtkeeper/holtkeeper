@@ -1,5 +1,4 @@
 import type { ManageRole } from '@holtkeeper/access'
-import type { TeamDefinition } from '@holtkeeper/access/teams'
 import type { OAuthSignIn } from '@holtkeeper/auth'
 import type { Secret } from '@holtkeeper/forge'
 import type { AuditStore, KvStore, UserStore } from '@holtkeeper/store'
@@ -9,12 +8,9 @@ export interface UsersAuthOptions {
   store: UserStore
   /**
    * The server's key-value store (`store.kv`): pins super admins to their GitLab id (trust on
-   * first use), reads the last access sweep for the People summary and the home teams people
-   * picked (`prefs:<id>`). Without it a configured username alone makes a super admin.
+   * first use),and reads the last access sweep for the People summary. Without it a configured username alone makes a super admin.
    */
   kv?: Pick<KvStore, 'get' | 'set'>
-  /** The configured teams (`config.teams`), read on every call, for `UserView.teams`. */
-  teams?: () => Readonly<Record<string, TeamDefinition>>
   /** Receives sign-ins, refused sign-ins and what users change about themselves. */
   audit?: Pick<AuditStore, 'append'>
   /** Signs session and flow cookies; at least 32 characters. */

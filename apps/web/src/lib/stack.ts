@@ -3,14 +3,13 @@ import type {
   StackConventionResult,
   StackConventionStatus,
   StackCycle,
-  StackTeamView,
+  StackFleetView,
   StackLag,
   StackSupport,
   StackUse,
 } from '@holtkeeper/api'
 
 import type { StatusTone } from '../ui/colors.ts'
-import { type ScopeCounts, type ScopeView, scopeList } from './home-scope.ts'
 import { searchEntry, searchEnum, searchList, searchText } from './search-params.ts'
 
 /** The views of the Stack page: the repository × tool matrix, or the conventions grid. */
@@ -63,76 +62,58 @@ export const parseStackSearch = (search: Record<string, unknown>): StackSearch =
 
 const keyOf = (forge: string, path: string) => `${forge}:${path}`
 
-/** The teams as a scope position shows them: each limited to the repositories it keeps. */
-export interface ScopedStack {
-  teams: StackTeamView[]
-  counts: ScopeCounts
-}
-
-function narrowTeam(
-  team: StackTeamView,
+function narrowFleet(
+  fleet: StackFleetView,
   keep: (repo: string) => boolean,
   keepTool: (kind: StackComponentKind) => boolean = () => true,
-): StackTeamView {
+): StackFleetView {
   return {
-    ...team,
-    repos: team.repos.filter((repo) => keep(repo.path)),
-    tools: team.tools
+    ...fleet,
+    repos: fleet.repos.filter((repo) => keep(repo.path)),
+    tools: fleet.tools
       .filter((tool) => keepTool(tool.kind))
       .map((tool) => ({ ...tool, uses: tool.uses.filter((use) => keep(use.repo)) }))
       .filter((tool) => tool.uses.length > 0),
-    conventions: team.conventions.filter((result) => keep(result.repo)),
+    conventions: fleet.conventions.filter((result) => keep(result.repo)),
   }
 }
 
 /**
- * Splits the teams' repositories by the viewer's home teams (a UI default, not a permission);
- * `only` limits everything to one team first, as the team page does.
+ * The fleet under the repository filter: unchanged without `active`, else limited to the
+ * repositories (`forge:path`) in `active`.
  */
-export function scopeStack(
-  teams: readonly StackTeamView[],
-  view: ScopeView,
-  homeTeams: readonly string[],
-  only?: string,
-): ScopedStack {
-  const picked = only ? teams.filter((team) => team.team === only) : teams
-  const repos = picked.flatMap((team) =>
-    team.repos.map((repo) => ({ key: keyOf(team.forge, repo.path), teams: repo.teams })),
-  )
-  const unique = [...new Map(repos.map((repo) => [repo.key, repo])).values()]
-  const scoped = scopeList(unique, only ? 'all' : view, homeTeams)
-  const shown = new Set(scoped.shown.map((repo) => repo.key))
-  return {
-    teams: picked
-      .map((team) => narrowTeam(team, (path) => shown.has(keyOf(team.forge, path))))
-      .filter((team) => team.repos.length > 0),
-    counts: scoped.counts,
-  }
+export function activityStack(
+  fleet: StackFleetView,
+  active: readonly string[] | undefined,
+): StackFleetView {
+  if (!active) return fleet
+  const keep = new Set(active)
+  return narrowFleet(fleet, (path) => keep.has(keyOf(fleet.forge, path)))
 }
 
 /**
- * The teams limited to tools of `filter.kind`, or to one repository (`forge:path`); an empty
+ * The fleets limited to tools of `filter.kind`, or to one repository (`forge:path`); an empty
  * filter keeps everything.
  */
 export function narrowStack(
-  teams: readonly StackTeamView[],
+  fleets: readonly StackFleetView[],
   filter: { kind?: readonly StackComponentKind[]; repo?: string },
-): StackTeamView[] {
+): StackFleetView[] {
   const kinds = filter.kind?.length ? new Set(filter.kind) : undefined
-  return teams
-    .map((team) => {
-      const inTeams = new Set(
-        team.repos
-          .filter((repo) => !filter.repo || keyOf(team.forge, repo.path) === filter.repo)
+  return fleets
+    .map((fleet) => {
+      const kept = new Set(
+        fleet.repos
+          .filter((repo) => !filter.repo || keyOf(fleet.forge, repo.path) === filter.repo)
           .map((repo) => repo.path),
       )
-      return narrowTeam(
-        team,
-        (path) => inTeams.has(path),
+      return narrowFleet(
+        fleet,
+        (path) => kept.has(path),
         (kind) => !kinds || kinds.has(kind),
       )
     })
-    .filter((team) => team.repos.length > 0)
+    .filter((fleet) => fleet.repos.length > 0)
 }
 
 const supportRank: Record<StackSupport, number> = {
@@ -218,7 +199,6 @@ export const supportLegend: readonly { tone: StatusTone; label: string }[] = [
 interface PlacedUse extends StackUse {
   /** `forge:path`. */
   key: string
-  team: string
 }
 
 /** Repositories on one version line of a tool. */
@@ -233,7 +213,7 @@ export interface VersionCell {
   uses: PlacedUse[]
 }
 
-/** One tool across the shown teams, with each version line in use. */
+/** One tool across the shown fleets, with each version line in use. */
 export interface ToolRow {
   id: string
   name: string
@@ -278,11 +258,11 @@ const compareLines = (a: string, b: string) => {
   return a.localeCompare(b)
 }
 
-/** Tools of the teams merged by id, runtimes first, then by how many repositories use them. */
-export function versionLines(teams: readonly StackTeamView[]): ToolRow[] {
+/** Tools of the fleets merged by id, runtimes first, then by how many repositories use them. */
+export function versionLines(fleets: readonly StackFleetView[]): ToolRow[] {
   const rows = new Map<string, ToolRow & { cells: Map<string, VersionCell> }>()
-  for (const team of teams)
-    for (const tool of team.tools) {
+  for (const fleet of fleets)
+    for (const tool of fleet.tools) {
       const row = rows.get(tool.id) ?? {
         id: tool.id,
         name: tool.name,
@@ -302,11 +282,11 @@ export function versionLines(teams: readonly StackTeamView[]): ToolRow[] {
           repos: [],
           uses: [],
         }
-        const key = keyOf(team.forge, use.repo)
+        const key = keyOf(fleet.forge, use.repo)
         cell.support = worseSupport(cell.support, use.support)
         if (!cell.eolDate && use.eolDate) cell.eolDate = use.eolDate
         if (!cell.repos.includes(key)) cell.repos.push(key)
-        cell.uses.push({ ...use, key, team: team.team })
+        cell.uses.push({ ...use, key })
         row.cells.set(line, cell)
       }
       rows.set(tool.id, row)
@@ -346,8 +326,6 @@ export interface MatrixRow {
   key: string
   forge: string
   repo: string
-  /** Config teams of the repository, for folding other teams. */
-  teams: string[]
   webUrl?: string
   error?: string
   /** By tool id; a tool the repository does not use has no cell. */
@@ -374,32 +352,30 @@ export interface RepoMatrix {
 const useRank = (use: StackUse) => supportRank[use.support] * 10 + lagRank[use.lag]
 
 /**
- * The repository × tool matrix of the teams: tool columns in `versionLines` order, repositories
+ * The repository × tool matrix of the fleets: tool columns in `versionLines` order, repositories
  * worst support first. With `segment` only cells in it count, and repositories and tools without
  * such a cell are left out.
  */
-export function repoMatrix(teams: readonly StackTeamView[], segment?: StackSegment): RepoMatrix {
+export function repoMatrix(fleets: readonly StackFleetView[], segment?: StackSegment): RepoMatrix {
   const rows = new Map<string, MatrixRow>()
-  for (const team of teams)
-    for (const repo of team.repos) {
-      const key = keyOf(team.forge, repo.path)
+  for (const fleet of fleets)
+    for (const repo of fleet.repos) {
+      const key = keyOf(fleet.forge, repo.path)
       const row = rows.get(key) ?? {
         key,
-        forge: team.forge,
+        forge: fleet.forge,
         repo: repo.path,
-        teams: [],
         cells: {},
         ...(repo.webUrl ? { webUrl: repo.webUrl } : {}),
         ...(repo.error ? { error: repo.error } : {}),
       }
-      for (const name of repo.teams) if (!row.teams.includes(name)) row.teams.push(name)
       rows.set(key, row)
     }
   const uses = new Map<string, StackUse[]>()
-  for (const team of teams)
-    for (const tool of team.tools)
+  for (const fleet of fleets)
+    for (const tool of fleet.tools)
       for (const use of tool.uses) {
-        const id = `${keyOf(team.forge, use.repo)}\0${tool.id}`
+        const id = `${keyOf(fleet.forge, use.repo)}\0${tool.id}`
         uses.set(id, [...(uses.get(id) ?? []), use])
       }
   for (const [id, list] of uses) {
@@ -421,7 +397,7 @@ export function repoMatrix(teams: readonly StackTeamView[], segment?: StackSegme
     row.worst = row.worst ? worseSupport(row.worst, shown.support) : shown.support
   }
   const used = new Set([...rows.values()].flatMap((row) => Object.keys(row.cells)))
-  const tools = versionLines(teams)
+  const tools = versionLines(fleets)
     .filter((tool) => used.has(tool.id))
     .map(({ id, name, kind, latest, latestLts }) => ({
       id,
@@ -555,7 +531,7 @@ export function suggestedSteps(
 export interface PlacedConvention extends StackConventionResult {
   /** `forge:path`. */
   key: string
-  team: string
+  forge: string
   analysisId: string
 }
 
@@ -564,7 +540,7 @@ export interface PlacedConvention extends StackConventionResult {
  * missing ones first: the convention a version line's file is checked against.
  */
 export function matchingConvention(
-  teams: readonly StackTeamView[],
+  fleets: readonly StackFleetView[],
   key: string,
   files: readonly string[],
 ): PlacedConvention | undefined {
@@ -574,11 +550,11 @@ export function matchingConvention(
     error: 2,
     matches: 3,
   }
-  return teams
-    .flatMap((team) =>
-      team.conventions
-        .filter((result) => keyOf(team.forge, result.repo) === key && files.includes(result.file))
-        .map((result) => ({ ...result, key, team: team.team, analysisId: team.analysisId })),
+  return fleets
+    .flatMap((fleet) =>
+      fleet.conventions
+        .filter((result) => keyOf(fleet.forge, result.repo) === key && files.includes(result.file))
+        .map((result) => ({ ...result, key, forge: fleet.forge, analysisId: fleet.analysisId })),
     )
     .toSorted((a, b) => order[a.status] - order[b.status])[0]
 }
@@ -588,8 +564,6 @@ export interface ConventionRow {
   /** `forge:path`. */
   key: string
   repo: string
-  /** Config teams of the repository, for folding other teams. */
-  teams: string[]
   cells: Record<string, PlacedConvention | undefined>
 }
 
@@ -601,7 +575,7 @@ export interface ConventionGrid {
 }
 
 /** Repositories × convention files, drifting and missing repositories first. */
-export function conventionGrid(teams: readonly StackTeamView[]): ConventionGrid {
+export function conventionGrid(fleets: readonly StackFleetView[]): ConventionGrid {
   const files = new Set<string>()
   const rows = new Map<string, ConventionRow>()
   const counts: Record<StackConventionStatus, number> = {
@@ -610,18 +584,22 @@ export function conventionGrid(teams: readonly StackTeamView[]): ConventionGrid 
     missing: 0,
     error: 0,
   }
-  for (const team of teams)
-    for (const result of team.conventions) {
-      const key = keyOf(team.forge, result.repo)
+  for (const fleet of fleets)
+    for (const result of fleet.conventions) {
+      const key = keyOf(fleet.forge, result.repo)
       files.add(result.file)
       counts[result.status] += 1
       const row = rows.get(key) ?? {
         key,
         repo: result.repo,
-        teams: team.repos.find((repo) => repo.path === result.repo)?.teams ?? [team.team],
         cells: {},
       }
-      row.cells[result.file] = { ...result, key, team: team.team, analysisId: team.analysisId }
+      row.cells[result.file] = {
+        ...result,
+        key,
+        forge: fleet.forge,
+        analysisId: fleet.analysisId,
+      }
       rows.set(key, row)
     }
   const failing = (row: ConventionRow) =>
@@ -706,11 +684,11 @@ export function sheetItems(
   )
 }
 
-/** Since-last-week changes summed over the teams; `undefined` when no team has an earlier record. */
-export function weeklyChanges(teams: readonly StackTeamView[]) {
-  const withChanges = teams.flatMap((team) => (team.changes ? [team.changes] : []))
+/** Since-last-week changes summed over the fleets; `undefined` when none has an earlier record. */
+export function weeklyChanges(fleets: readonly StackFleetView[]) {
+  const withChanges = fleets.flatMap((fleet) => (fleet.changes ? [fleet.changes] : []))
   if (!withChanges.length) return undefined
-  const sum = (pick: (changes: NonNullable<StackTeamView['changes']>) => number) =>
+  const sum = (pick: (changes: NonNullable<StackFleetView['changes']>) => number) =>
     withChanges.reduce((total, changes) => total + pick(changes), 0)
   return {
     since: withChanges.map((changes) => changes.since).toSorted()[0] ?? '',

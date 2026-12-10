@@ -3,7 +3,7 @@ import { Pencil, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useRule, useRuleMutations, useTeamTitles } from '../../api/queries.ts'
+import { useRule, useRuleMutations } from '../../api/queries.ts'
 import {
   activationLabels,
   activationOf,
@@ -58,7 +58,6 @@ export function RuleSheet({
   const [deleting, setDeleting] = useState(false)
   const { remove } = useRuleMutations()
   const detail = useRule(rule?.id)
-  const titleOf = useTeamTitles()
 
   if (creating)
     return (
@@ -136,7 +135,7 @@ export function RuleSheet({
                   <h3 className="text-[11.5px] font-medium text-muted">Where it applies</h3>
                   <KeyValue
                     rows={[
-                      { label: 'Scope', value: ruleScopeLabel(current.scope, titleOf) },
+                      { label: 'Scope', value: ruleScopeLabel(current.scope) },
                       {
                         label: 'Files',
                         value: current.files?.length ? (

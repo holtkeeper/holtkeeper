@@ -23,6 +23,7 @@ import {
   STALE_JOB_ERROR,
 } from '@holtkeeper/store'
 
+import { sqliteActivity } from './activity.ts'
 import { sqliteAiUsage } from './ai-usage.ts'
 import { sqliteAudit } from './audit.ts'
 import { sqliteChat } from './chat.ts'
@@ -583,6 +584,7 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
     audit: sqliteAudit(db),
     libraries: sqliteLibraries(db),
     slackMessages: sqliteSlackMessages(db),
+    activity: sqliteActivity(db),
     database: sqliteDatabase(db),
     async close() {
       db.close()
@@ -595,7 +597,6 @@ interface JobRow {
   analyzer: string
   repo_forge: string
   repo_path: string
-  group_name: string | null
   ref: string | null
   options: string
   trigger: Job['trigger']
@@ -621,7 +622,6 @@ const toJob = (r: JobRow): Job => ({
   id: r.id,
   analyzer: r.analyzer,
   repo: { forge: r.repo_forge, path: r.repo_path },
-  ...(r.group_name !== null && { group: r.group_name }),
   ...(r.ref !== null && { ref: r.ref }),
   options: JSON.parse(r.options),
   trigger: r.trigger,
@@ -660,7 +660,6 @@ const reposParam = (repos: { forge: string; path: string }[] | undefined) =>
 const MATCHES_SEARCH = (text: string, analyzers: string) =>
   `(${text} IS NULL OR lower(id) LIKE ${text} || '%' ESCAPE '\\'
      OR lower(repo_path) LIKE '%' || ${text} || '%' ESCAPE '\\'
-     OR lower(coalesce(group_name, '')) LIKE '%' || ${text} || '%' ESCAPE '\\'
      OR lower(analyzer) LIKE '%' || ${text} || '%' ESCAPE '\\'
      OR analyzer IN (SELECT value FROM json_each(${analyzers})))`
 
@@ -729,7 +728,6 @@ function sqliteJobs(db: Database): JobStore {
         string,
         string,
         string | null,
-        string | null,
         string,
         string,
         number,
@@ -740,9 +738,9 @@ function sqliteJobs(db: Database): JobStore {
         string | null,
       ]
     >(
-      `INSERT INTO jobs (id, analyzer, repo_forge, repo_path, group_name, ref, options, trigger, status, attempts,
+      `INSERT INTO jobs (id, analyzer, repo_forge, repo_path, ref, options, trigger, status, attempts,
          max_attempts, run_after, created_at, actor, schedule, reason)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', 0, ?9, ?10, ?11, ?12, ?13, ?14)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'queued', 0, ?8, ?9, ?10, ?11, ?12, ?13)
        RETURNING *`,
     ),
     // One statement, so picking and taking the job is atomic even across processes.
@@ -860,8 +858,8 @@ function sqliteJobs(db: Database): JobStore {
        GROUP BY analyzer, error_signature
        ORDER BY last_at DESC LIMIT ?4`,
     ),
-    targets: db.query<{ repo_forge: string; repo_path: string; group_name: string | null }, []>(
-      'SELECT DISTINCT repo_forge, repo_path, group_name FROM jobs',
+    targets: db.query<{ repo_forge: string; repo_path: string }, []>(
+      'SELECT DISTINCT repo_forge, repo_path FROM jobs',
     ),
   }
 
@@ -874,7 +872,6 @@ function sqliteJobs(db: Database): JobStore {
         job.analyzer,
         job.repo.forge,
         job.repo.path,
-        orNull(job.group),
         orNull(job.ref),
         json(job.options ?? {}),
         job.trigger,
@@ -1013,7 +1010,6 @@ function sqliteJobs(db: Database): JobStore {
     async targets() {
       return sql.targets.all().map((row) => ({
         repo: { forge: row.repo_forge, path: row.repo_path },
-        ...(row.group_name !== null && { group: row.group_name }),
       }))
     },
   }

@@ -1,7 +1,7 @@
-import type { Principal, RepoTarget } from '@holtkeeper/access'
+import type { Principal } from '@holtkeeper/access'
 import type { RepoRef } from '@holtkeeper/forge'
 
-import { type ServerDeps, repoTarget } from './context.ts'
+import { type ServerDeps } from './context.ts'
 import { releaseServiceFor } from './releases.ts'
 import { createRulesResolver } from './rules.ts'
 import type { ReleaseToolsAccess } from './tools/releases.ts'
@@ -12,7 +12,7 @@ export interface ReleaseToolsAccessOptions {
   /** Who reads: an MCP caller, or a pseudo principal for internal agents. */
   principal: Principal
   /** Whether the caller may read the release state of a configured repository. */
-  canRead: (repo: RepoTarget) => boolean
+  canRead: (repo: RepoRef) => boolean
 }
 
 /**
@@ -34,14 +34,13 @@ export function releaseToolsAccess(
     if (separator < 1 || separator === value.length - 1) return undefined
     const repo = { forge: value.slice(0, separator), path: value.slice(separator + 1) }
     if (!config.forges[repo.forge]) return undefined
-    return options.canRead(repoTarget(config, repo)) ? repo : undefined
+    return options.canRead(repo) ? repo : undefined
   }
 
   return {
     repoOf,
     settings: (repo) => releases.settingsOf(repo),
-    rules: async (repo) =>
-      (await resolveRules({ repo: repoTarget(config, repo), agent: 'release' })).text.trim(),
+    rules: async (repo) => (await resolveRules({ repo: repo, agent: 'release' })).text.trim(),
     status: (repo) => releases.view(principal, repo),
     changes: (repo, range) => releases.changesWithDependencies(repo, range, { publicApi: true }),
   }
@@ -50,20 +49,20 @@ export function releaseToolsAccess(
 const agentPrincipal: Principal = { id: 'agent', name: 'agent', provider: 'agent', grants: [] }
 
 /**
- * Release tools for an internal agent working on `repo`: the release state of that repository and
- * of repositories sharing an owner team with it, narrowed to what `requester` may `releases:read`
+ * Release tools for an internal agent working on `repo`: the release state of that repository,
+ * narrowed to what `requester` may `releases:read`
  * when a person asked.
  */
 export function agentReleaseAccess(
   deps: ServerDeps,
-  repo: RepoTarget,
+  repo: RepoRef,
   requester?: Principal,
 ): ReleaseToolsAccess {
   return releaseToolsAccess(deps, {
     principal: agentPrincipal,
     canRead: (other) =>
-      ((other.forge === repo.forge && other.path === repo.path) ||
-        other.teams.some((team) => repo.teams.includes(team))) &&
+      other.forge === repo.forge &&
+      other.path === repo.path &&
       (!requester || canSee(requester, 'releases:read', other)),
   })
 }

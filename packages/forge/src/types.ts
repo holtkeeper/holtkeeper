@@ -378,6 +378,24 @@ export interface CiVariableScope {
   path: string
 }
 
+/** One contribution to a repository from the forge's activity feed. Times are ISO 8601. */
+export interface RepositoryActivity {
+  /** The feed's id for the event; stable across reads. */
+  id: string
+  at: string
+  /** The forge's stable user id (numeric on GitLab, as a string) and the username at that time. */
+  actor: { id: string; username: string }
+  kind: 'push' | 'mergeRequest' | 'review' | 'comment'
+  /** Commits a push carried; 1 for every other kind. */
+  count: number
+}
+
+/** What `GitForge.listRepositoryActivity` reads. */
+export interface RepositoryActivityQuery {
+  /** Only events on or after this UTC day (`YYYY-MM-DD`). */
+  sinceDay: string
+}
+
 export interface GitForge {
   readonly kind: string
 
@@ -518,6 +536,16 @@ export interface GitForge {
    * effective level. Errors carry the HTTP `status` (404 when the repository is gone).
    */
   listRepositoryMembers?(repo: string): Promise<ForgeMember[]>
+
+  /**
+   * Contributions to `repo` on or after `query.sinceDay`, oldest first: pushes with their commit
+   * counts, merge requests opened, approvals and merges, comments. Absent when the forge has no
+   * activity feed.
+   */
+  listRepositoryActivity?(
+    repo: string,
+    query: RepositoryActivityQuery,
+  ): AsyncIterable<RepositoryActivity>
 
   // CI/CD settings. Optional so forges can add them one by one.
 

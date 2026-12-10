@@ -56,7 +56,7 @@ export const likeText = (text: string): string => text.toLowerCase().replace(/[\
 
 /** Whether `job` matches `search` as `JobQuery.search` describes; no search matches every job. */
 export function matchesJobSearch(
-  job: Pick<Job, 'id' | 'repo' | 'group' | 'analyzer'>,
+  job: Pick<Job, 'id' | 'repo' | 'analyzer'>,
   search: JobSearch | undefined,
 ): boolean {
   if (!search) return true
@@ -64,7 +64,6 @@ export function matchesJobSearch(
   return (
     job.id.toLowerCase().startsWith(text) ||
     job.repo.path.toLowerCase().includes(text) ||
-    (job.group?.toLowerCase().includes(text) ?? false) ||
     job.analyzer.toLowerCase().includes(text) ||
     (search.analyzers?.includes(job.analyzer) ?? false)
   )

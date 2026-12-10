@@ -28,16 +28,13 @@ import { librariesSetting } from '../src/libraries.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never } },
-  teams: {
-    games: { owns: ['work:games/*'] },
-    tools: { owns: ['work:tools/*'] },
-  },
+  fleet: { work: { include: ['games/*', 'tools/*'], exclude: [] } },
 })
 
 const auth = headerAuth({
   roles: {
     admin: [{ scope: { all: true }, actions: ['*'] }],
-    games: [{ scope: { teams: ['games'] }, actions: ['analyses:read', 'knowledge:read'] }],
+    games: [{ scope: { repos: ['work:games/*'] }, actions: ['analyses:read', 'knowledge:read'] }],
   },
 })
 const asAdmin = { 'x-forwarded-user': 'jane', 'x-forwarded-groups': 'admin' }
@@ -280,10 +277,10 @@ beforeEach(async () => {
   await seed()
 })
 
-const crossTeam = (level: 'off' | 'metadata' | 'snippets') =>
+const catalogReach = (level: 'off' | 'metadata' | 'snippets') =>
   store.settings.put({
-    id: 'cross-team',
-    key: 'access.crossTeam',
+    id: 'catalog-reach',
+    key: 'access.catalogReach',
     scope: { all: true },
     value: level,
     secret: false,
@@ -331,19 +328,19 @@ describe('dependency table', () => {
       behindMajor: 2,
       withAdvisories: 1,
     })
-    expect(table.repos.map((repo) => [repo.repo.path, repo.teams, repo.dependencies])).toEqual([
-      ['games/arcade', ['games'], 2],
-      ['games/engine', ['games'], 1],
-      ['tools/cli', ['tools'], 1],
+    expect(table.repos.map((repo) => [repo.repo.path, repo.dependencies])).toEqual([
+      ['games/arcade', 2],
+      ['games/engine', 1],
+      ['tools/cli', 1],
     ])
   })
 
-  test('other teams count through the cross-team catalog; audits still need audits:read', async () => {
+  test('other repositories count through the catalog reach; audits still need audits:read', async () => {
     const table = await get<DependencyTable>('/api/dependencies', asGames)
-    expect(table.repos.map((repo) => [repo.repo.path, repo.teams])).toEqual([
-      ['games/arcade', ['games']],
-      ['games/engine', ['games']],
-      ['tools/cli', ['tools']],
+    expect(table.repos.map((repo) => repo.repo.path)).toEqual([
+      'games/arcade',
+      'games/engine',
+      'tools/cli',
     ])
     expect(table.libraries.find((row) => row.name === 'widget-kit')?.advisories).toEqual({
       count: 0,
@@ -371,8 +368,8 @@ describe('dependency table', () => {
     expect(detail.advisories).toEqual([])
   })
 
-  test('with the cross-team catalog off, only readable repositories count', async () => {
-    await crossTeam('off')
+  test('with the catalog reach off, only readable repositories count', async () => {
+    await catalogReach('off')
     const table = await get<DependencyTable>('/api/dependencies', asGames)
     expect(table.repos.map((repo) => repo.repo.path)).toEqual(['games/arcade', 'games/engine'])
     expect(table.libraries.map((row) => row.name)).toEqual(['widget-kit', '@games/engine'])
@@ -395,7 +392,7 @@ describe('dependency table', () => {
     })
     const one = await get<DependencySearchResult>('/api/dependencies/search?q=e&limit=1')
     expect(one.libraries).toHaveLength(1)
-    await crossTeam('off')
+    await catalogReach('off')
     const own = await get<DependencySearchResult>('/api/dependencies/search?q=shapes', asGames)
     expect(own.libraries).toEqual([])
     expect((await app.request('/api/dependencies/search', { headers: asAdmin })).status).toBe(400)
@@ -414,9 +411,9 @@ describe('dependency detail', () => {
       latestCheckedAt: at,
       description: 'Widgets',
     })
-    expect(detail.usedBy.map((user) => [user.repo.path, user.teams, user.majorsBehind])).toEqual([
-      ['games/arcade', ['games'], 2],
-      ['games/engine', ['games'], 0],
+    expect(detail.usedBy.map((user) => [user.repo.path, user.majorsBehind])).toEqual([
+      ['games/arcade', 2],
+      ['games/engine', 0],
     ])
     expect(detail.indexed.map((version) => version.version)).toEqual(['3.2.0', '1.4.0'])
     expect(detail.licenses).toEqual([
@@ -453,7 +450,7 @@ describe('dependency detail', () => {
   })
 
   test('libraries no readable repository uses do not exist; bad parameters are rejected', async () => {
-    await crossTeam('off')
+    await catalogReach('off')
     const missing = await app.request(
       '/api/dependencies/library?ecosystem=go&name=example.com/shapes',
       { headers: asGames },
@@ -550,7 +547,7 @@ describe('internal packages only the API catalog knows', () => {
     expect(await status('/api/dependencies/library?ecosystem=npm&name=@tools/gizmo', asGames)).toBe(
       200,
     )
-    await crossTeam('off')
+    await catalogReach('off')
     expect(await status('/api/dependencies/library?ecosystem=npm&name=@tools/gizmo', asGames)).toBe(
       404,
     )
@@ -580,7 +577,7 @@ describe('dependency API', () => {
     ).toEqual({ ecosystem: 'npm', name: '@games/engine', subpaths: [] })
     expect(await status('/api/dependencies/api?ecosystem=npm&name=left-pad')).toBe(404)
     expect(await status('/api/dependencies/api?ecosystem=rust&name=x')).toBe(400)
-    await crossTeam('off')
+    await catalogReach('off')
     expect(
       await status('/api/dependencies/api?ecosystem=go&name=example.com/shapes', asGames),
     ).toBe(404)
@@ -601,7 +598,7 @@ describe('dependency table cache', () => {
     expect(await get<DependencyTable>('/api/dependencies')).toEqual(first)
     expect(reads).toBe(counted)
 
-    await crossTeam('off')
+    await catalogReach('off')
     await get<DependencyTable>('/api/dependencies', asGames)
     expect(reads).toBeGreaterThan(counted)
 

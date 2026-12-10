@@ -19,7 +19,7 @@ const echo: AnyAnalyzer = {
 const now = () => new Date()
 
 const forge = { kind: 'gitlab', url: 'https://gitlab.test', create: () => ({}) as never }
-const base = { forges: { work: forge }, teams: { games: { owns: ['work:games/*'] } } }
+const base = { forges: { work: forge } }
 
 describe('server jobs', () => {
   test('analyzerSettings validates partial options without adding defaults', () => {
@@ -59,7 +59,7 @@ describe('server jobs', () => {
     await store.settings.put({
       id: 's2',
       key: 'analyzers.echo',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/*'] },
       value: { depth: 5 },
       secret: false,
       updatedAt: at,
@@ -127,7 +127,7 @@ describe('server jobs', () => {
     await store.settings.put({
       id: 'a',
       key: 'audit.allowlist',
-      scope: { teams: ['games'] },
+      scope: { repos: ['work:games/*'] },
       value: allowlist,
       secret: false,
       updatedAt: at,

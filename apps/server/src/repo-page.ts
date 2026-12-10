@@ -1,4 +1,4 @@
-import { type Action, type RepoTarget, scopeCoversRepo } from '@holtkeeper/access'
+import { type Action, scopeCoversRepo } from '@holtkeeper/access'
 import { metricsOf } from '@holtkeeper/analyzer'
 import { auditAnalysis } from '@holtkeeper/analyzers'
 import type {
@@ -51,7 +51,7 @@ import {
   securitySummary,
 } from './repo-health.ts'
 import { findingUrgencies } from './security-alert-state.ts'
-import { repoDependencies, stackTeamViews } from './stack.ts'
+import { repoDependencies, stackFleetViews } from './stack.ts'
 
 const REVIEWS_30D_READ = 200
 const USAGE_READ = 2000
@@ -94,14 +94,10 @@ interface Toolchain {
   toolchain: RepoToolchainEntry[]
 }
 
-/** The repository's stack and toolchain from the newest `stack` records of the teams that list it. */
-async function repoStack(
-  analyses: Store['analyses'],
-  repo: RepoRef,
-  teamsOf: (repo: RepoRef) => string[],
-): Promise<Toolchain> {
+/** The repository's stack and toolchain from the newest `stack` record of its forge. */
+async function repoStack(analyses: Store['analyses'], repo: RepoRef): Promise<Toolchain> {
   const views = (
-    await stackTeamViews(analyses, { canRead: (other) => sameRepo(other, repo), teamsOf })
+    await stackFleetViews(analyses, { canRead: (other) => sameRepo(other, repo) })
   ).filter((view) => view.forge === repo.forge && view.repos.some((r) => r.path === repo.path))
   if (!views.length) return { toolchain: [] }
   const tools = new Map<string, RepoStackView['tools'][number]>()
@@ -257,7 +253,7 @@ async function workSummary(
 }
 
 /** Panel rules, active and pending learnings whose scope covers the repository. */
-async function knowledgeSummary(store: Store, repo: RepoTarget): Promise<RepoKnowledgeSummary> {
+async function knowledgeSummary(store: Store, repo: RepoRef): Promise<RepoKnowledgeSummary> {
   const [rules, learnings] = await Promise.all([
     store.rules.list(),
     store.learnings.list({ status: ['pending', 'active'] }),
@@ -291,11 +287,7 @@ function releaseSummary(card: ReleaseCard): RepoReleaseSummary {
   }
 }
 
-async function accessSummary(
-  store: Store,
-  repo: RepoTarget,
-  now: Date,
-): Promise<RepoAccessSummary> {
+async function accessSummary(store: Store, repo: RepoRef, now: Date): Promise<RepoAccessSummary> {
   const entries = await store.settings.list(repoFreeze.key)
   const freeze = resolveRepoFreeze(entries, repo, now)
   const decides = freeze.frozen || freeze.lifted
@@ -308,7 +300,7 @@ async function accessSummary(
 }
 
 /** The analyzer options the Quality cards are judged by, as the health cells judge them. */
-function judgedBy(settings: readonly SettingEntry[], repo: RepoTarget) {
+function judgedBy(settings: readonly SettingEntry[], repo: RepoRef) {
   const cascades = settingCascades(settings, repo)
   return {
     analyzers: resolveRepoAnalyzers(cascades.get(repoAnalyzersKey) ?? [], repo),
@@ -609,11 +601,10 @@ const defaultBranchOf = (records: readonly AnalysisRecord[]) => {
  */
 export async function repoOverview(
   deps: Pick<ServerDeps, 'store' | 'analyses' | 'analyzers' | 'now'>,
-  repo: RepoTarget,
+  repo: RepoRef,
   options: {
     access: HealthAccess
     releases?: () => Promise<ReleaseCard[]>
-    teamsOf: (repo: RepoRef) => string[]
   },
 ): Promise<RepoOverview> {
   const { store } = deps
@@ -647,7 +638,7 @@ export async function repoOverview(
       ...(labels.size && { known: (kind: string) => labels.has(kind) }),
     }),
     repoDependencies(store.analyses, ref),
-    repoStack(store.analyses, ref, options.teamsOf),
+    repoStack(store.analyses, ref),
     reviewTotals(store, ref, now),
     workSummary(store, ref, now, { spend: may('ai:read') || may('ai:admin') }),
     may('knowledge:read') ? knowledgeSummary(store, repo) : undefined,
@@ -671,7 +662,6 @@ export async function repoOverview(
   const defaultBranch = defaultBranchOf(latest)
   return {
     repo: ref,
-    teams: repo.teams,
     health,
     cells,
     cards: overviewCards({

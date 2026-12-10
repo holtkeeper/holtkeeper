@@ -47,7 +47,7 @@ A learning is a short imperative rule with its sources. Learnings are kept apart
 | -------------------------------------------------------------- | ---------------- | ------------ | ------- | --------------- | ----- | ------------------------------------------------ | ------------------------------------------------------ |
 | Do not flag `any` under `src/legacy/`; it is typed in ABC-210. | `acme/round/api` | Review reply | 3       | 0 · 0           | —     | <Tag tone="warn">Activates in 2 days</Tag>       | <Button>Approve</Button> <Button ghost>Reject</Button> |
 | Use `formatMoney` from @acme/widget-kit for prices in UI.      | `acme/round/web` | Rule miner   | 4       | 0 · 0           | —     | <Tag tone="warn">Activates in 1 day</Tag>        | <Button>Approve</Button> <Button ghost>Reject</Button> |
-| Snapshot tests need a fixed seed.                              | Team Widgets     | Agent        | 2       | 9 · 6           | 👍 3  | <Tag tone="ok">Active · expires in 71 days</Tag> | <Button ghost>Edit</Button>                            |
+| Snapshot tests need a fixed seed.                              | `acme/round/**`  | Agent        | 2       | 9 · 6           | 👍 3  | <Tag tone="ok">Active · expires in 71 days</Tag> | <Button ghost>Edit</Button>                            |
 | Put new hooks in `src/hooks/`, one per file.                   | `acme/round/web` | Person       | 1       | 2 · 1           | —     | <Tag tone="ok">Active · expires in 9 days</Tag>  | <Button ghost>Edit</Button>                            |
 
   </Scroll>
@@ -109,7 +109,7 @@ Click a row to open it.
     <Facts
       items={[
         ['Reason', 'Snapshots with random ids fail on every second CI run.'],
-        ['Scope', 'Team Widgets · files **/*.test.tsx'],
+        ['Scope', 'acme/round/** · files **/*.test.tsx'],
         ['Sources', '!318 acme/round/web · !77 acme/square/web'],
         ['Uses', '9 review comments cited it · 6 were fixed'],
         ['Votes', '👍 3 · 👎 0'],

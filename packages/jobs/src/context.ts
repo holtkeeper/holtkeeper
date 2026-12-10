@@ -103,7 +103,7 @@ export interface ContextFactoryOptions {
   /** Default: `localRunner`. */
   runner?: CommandRunner
   agentFor?: AgentFor
-  /** Fleet repositories, for team (group-scope) analyzers. Default: `fleetRepositories(config)`. */
+  /** Fleet repositories, for fleet-scope analyzers. Default: `fleetRepositories(config)`. */
   resolveRepos?: ResolveRepos
   /** Default: `checkout` from `@holtkeeper/workspace`. */
   checkout?: (options: CheckoutOptions) => Promise<Checkout>
@@ -169,8 +169,7 @@ export function toRepoRef(repo: RepoRef | string): RepoRef {
  * analyzers that need one, `context.checkout` for checking out other repositories on demand (every
  * checkout is a private worktree, so read-only and writable ones are made the same way), the
  * repository's forge client, the agent from `agentFor`, the store as history, `cache` when
- * given, and for group-scope analyzers the repositories of the team in `job.group` on the job's
- * forge.
+ * given, and for fleet-scope analyzers the fleet repositories on the job's forge.
  *
  * With `config.jobs.execution.mode` `mise` or `container`, `context.runner` runs commands with the
  * checkout's detected toolchain (and, for `container`, in a sandbox started before the analyzer
@@ -318,11 +317,10 @@ export function createContextFactory(factory: ContextFactoryOptions): ContextFor
           throw new Error(`analyzer ${analyzer.kind} needs an agent, but none is configured`)
       }
 
-      if (analyzer.scope === 'group') {
-        const team = job.group ?? job.repo.path
-        const repos = await resolveRepos({ teams: [team] })
+      if (analyzer.scope === 'fleet') {
+        const repos = await resolveRepos()
         context.repos = repos.filter((repo) => repo.forge === job.repo.forge)
-        log(`team ${team}: ${context.repos.length} repositories`)
+        log(`fleet ${job.repo.forge}: ${context.repos.length} repositories`)
       } else if (analyzer.needs.checkout) {
         const own = await step('checkout', () => checkoutOf(job.repo, job.ref))
         context.dir = own.dir

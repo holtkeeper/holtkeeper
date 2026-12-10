@@ -353,22 +353,12 @@ export const withoutPolicy = (stored: unknown, id: string): PolicyValue[] =>
   serializePolicies(normalizePolicies(stored).filter((policy) => policy.id !== id))
 
 /**
- * The policies entry a new policy goes to: the one scoped to exactly team `team` (every
- * repository when `team` is absent), or `undefined` when a new entry is needed.
+ * The policies entry a new policy goes to: the one scoped to every repository, or `undefined`
+ * when a new entry is needed.
  */
 export function policiesEntryFor<E extends { key: string; scope: Scope }>(
   entries: readonly E[],
   key: string,
-  team: string | undefined,
 ): E | undefined {
-  return entries.find(
-    (entry) =>
-      entry.key === key &&
-      (team === undefined
-        ? entry.scope.all === true
-        : !entry.scope.all &&
-          !entry.scope.repos?.length &&
-          entry.scope.teams?.length === 1 &&
-          entry.scope.teams[0] === team),
-  )
+  return entries.find((entry) => entry.key === key && entry.scope.all === true)
 }

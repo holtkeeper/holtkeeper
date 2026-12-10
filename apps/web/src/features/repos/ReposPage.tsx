@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ChevronRight, FolderGit2, History, Plus } from 'lucide-react'
 import { useState } from 'react'
 
-import { useTeamTitles, useRepos } from '../../api/queries.ts'
+import { useRepos } from '../../api/queries.ts'
 import { formatDateTime, formatRelative } from '../../lib/format.ts'
 import { cellTones, dotToTagTone, healthLabels, healthOrder, healthTones } from '../../lib/home.ts'
 import { repoKey, repoSplat, splitRepoPath } from '../../lib/repo.ts'
@@ -18,7 +18,6 @@ import {
   fleetStrip,
   freshnessText,
   healthLegend,
-  healthSummaryText,
   parseReposSearch,
   reposSort,
   updatesText,
@@ -33,14 +32,13 @@ import {
   FilterButton,
   type FleetColumn,
   FleetTable,
-  TeamName,
   HealthCell,
   Page,
   Placeholder,
   Tag,
 } from '../../ui/index.ts'
 import { copyLinkItem } from '../shell/copy-link.ts'
-import { useScope } from '../shell/scope.ts'
+import { useRepoFilter } from '../shell/repo-filter.ts'
 import { useSession } from '../shell/session.ts'
 import { AddRepoDialog } from './AddRepoDialog.tsx'
 import { FolderTree } from './FolderTree.tsx'
@@ -48,7 +46,8 @@ import { RepoAvatar } from './RepoAvatar.tsx'
 
 /**
  * Every fleet repository with its health, as a sortable fleet table beside a folder tree derived
- * from the repository paths. The scope switch narrows to My teams or one owner team.
+ * from the repository paths. The repository filter narrows to the viewer's recent activity,
+ * ordered by it until a column is sorted.
  */
 export function ReposPage() {
   const { can, canGlobal } = useSession()
@@ -58,11 +57,14 @@ export function ReposPage() {
   const setSearch = (next: ReposSearch) =>
     void navigate({ to: '/repos', search: next, replace: true })
   const [adding, setAdding] = useState(false)
-  const { view, setView, homeTeams } = useScope()
-  const titleOf = useTeamTitles()
+  const repoFilter = useRepoFilter()
   const all = repos.data?.repos ?? []
   const sort = reposSort(search)
-  const rows = sortRows(worstFirst(filterRepos(all, search, titleOf)), sort, fleetSortValue)
+  const matching = filterRepos(all, search)
+  const base = repoFilter.period
+    ? repoFilter.apply(matching, (summary) => repoKey(summary.repo))
+    : worstFirst(matching)
+  const rows = sortRows(base, sort, fleetSortValue)
   const forges = [...new Set(all.map((r) => r.repo.forge))].toSorted()
   const canAdd = canGlobal('settings:write')
   const filtered = Boolean(search.q || search.health || search.forge || search.folder)
@@ -78,7 +80,7 @@ export function ReposPage() {
         value: search.q ?? '',
         onChange: (q) => setSearch({ ...search, ...(q ? { q } : { q: undefined }) }),
         'aria-label': 'Filter repositories',
-        placeholder: 'Filter by path or team',
+        placeholder: 'Filter by path',
       }}
       {...(canGlobal('settings:read') && {
         configure: { link: { to: '/settings/$section', params: { section: 'analyzers' } } },
@@ -114,9 +116,14 @@ export function ReposPage() {
               columns={repoColumns}
               sort={sort}
               onSort={(next) => setSearch(withReposSort(search, next))}
-              scope={{ value: view, onChange: setView, homeTeams }}
-              strip={(shown, scope) =>
-                fleetStrip(shown, scope === 'mine' ? 'in my teams' : undefined)
+              repoFilter={{
+                value: repoFilter.filter,
+                onChange: repoFilter.setFilter,
+                linked: repoFilter.linked,
+                ready: repoFilter.ready,
+              }}
+              strip={(shown) =>
+                fleetStrip(shown, repoFilter.period ? 'you were active in' : undefined)
               }
               legend={healthLegend}
               toolbar={
@@ -154,7 +161,6 @@ export function ReposPage() {
                 </>
               }
               onOpen={open}
-              othersSummary={healthSummaryText}
               caption="· health cells open the matching tab of the repository"
               empty={
                 <EmptyState
@@ -180,8 +186,8 @@ export function ReposPage() {
   )
 }
 
-/** The repository list's columns, shared with a team's Repositories tab. */
-export const repoColumns: readonly FleetColumn<RepoSummary, FleetSortKey>[] = [
+/** The repository list's columns. */
+const repoColumns: readonly FleetColumn<RepoSummary, FleetSortKey>[] = [
   {
     id: 'repo',
     header: 'Repository',
@@ -276,7 +282,7 @@ export const repoColumns: readonly FleetColumn<RepoSummary, FleetSortKey>[] = [
 ]
 
 function RepoName({ summary }: { summary: RepoSummary }) {
-  const { repo, teams } = summary
+  const { repo } = summary
   const { namespace, name } = splitRepoPath(repo.path)
   return (
     <div className="flex items-start gap-2.5">
@@ -293,18 +299,6 @@ function RepoName({ summary }: { summary: RepoSummary }) {
         </Link>
         <div className="mt-0.5 flex flex-wrap items-center gap-1">
           <span className="mono text-[11px] text-dim">{repo.forge}</span>
-          {teams.map((team) => (
-            <Link
-              key={team}
-              to="/repos/teams/$teamId"
-              params={{ teamId: team }}
-              className="no-underline"
-            >
-              <Tag className="hover:underline">
-                <TeamName team={team} />
-              </Tag>
-            </Link>
-          ))}
         </div>
       </div>
     </div>

@@ -38,7 +38,7 @@ Follow Holtkeeper's AI reviews of merge requests across the fleet — verdicts, 
 
 <Screen title="Quality › Reviews" caption="Newest first, a page at a time. Show older reviews loads the next page.">
   <Toolbar title="Reviews">
-    <Tag>My teams</Tag>
+    <Tag>My activity · 3 mo</Tag>
     <Tag>Verdict: any</Tag>
     <Tag>Mode: any</Tag>
     <Tag>Author: any</Tag>
@@ -317,13 +317,13 @@ Release prep, please review: https://gitlab.acme.dev/acme/admin-ui/-/merge_reque
 ### Set it up
 
 1. Create and install the Slack app, then paste its credential in **Settings › Integrations › Slack**. [Slack settings](/guide/settings/slack/) walks through it.
-2. Invite the app to each channel it should watch: `/invite @Holtkeeper`. Every channel it is in gets the status on links to merge requests of repositories with a team and reviews on.
+2. Invite the app to each channel it should watch: `/invite @Holtkeeper`. Every channel it is in gets the status on links to merge requests of fleet repositories with reviews on.
 
 :::tip
 These are Holtkeeper's own status emoji and the default. A workspace that has not uploaded them shows the standard fallback; [Slack app](/guide/settings/slack/#use-the-holtkeeper-emoji) explains how to add them.
 :::
 
-Nothing is posted when the repository has merge request reviews turned off or no team owns it, or no Slack credential is stored. The thread reply names each merge request by repository path and number only, never by title, so a channel learns nothing beyond the links posted in it.
+Nothing is posted when the repository has merge request reviews turned off or is not in the fleet, or no Slack credential is stored. The thread reply names each merge request by repository path and number only, never by title, so a channel learns nothing beyond the links posted in it.
 
 ## Tune reviews
 
@@ -345,7 +345,7 @@ Nothing is posted when the repository has merge request reviews turned off or no
 | `releaseBranches` | release and back-merge pairs                  | `source:target` branch globs that are not reviewed; an empty list reviews them all.                                                   |
 | `goGuidelines`    | on                                            | Modern Go guidelines for merge requests that change Go code; `{ "enabled": false }` turns them off, `tag` pins a release.             |
 
-```json title="analyzers.review · one team"
+```json title="analyzers.review · one folder"
 {
   "minSeverity": "major",
   "maxComments": 8,

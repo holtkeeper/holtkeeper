@@ -6,7 +6,6 @@ import { useMcpUsage } from '../../api/queries.ts'
 import { formatCount, formatRelative } from '../../lib/format.ts'
 import { errorRate, sparkHeights } from '../../lib/mcp-usage.ts'
 import { Avatar, EmptyState, ErrorState, Placeholder, Table, Tag, Td, Th } from '../../ui/index.ts'
-import { TeamName } from '../../ui/TeamName.tsx'
 
 const days = 7
 
@@ -33,7 +32,7 @@ function Spark({ person }: { person: McpPersonUsage }) {
 
 /**
  * Ops › AI spend › MCP usage by person: tool calls over the last 7 days per person with their
- * teams, live tokens, a daily sparkline, the two most used tools, the error rate and the last
+ * live tokens, a daily sparkline, the two most used tools, the error rate and the last
  * call. The server lists everyone for viewers with global `users:read`, else only the viewer.
  */
 export function McpPeople() {
@@ -67,7 +66,6 @@ export function McpPeople() {
           <thead>
             <tr>
               <Th>Person</Th>
-              <Th>Team</Th>
               <Th align="right">Active tokens</Th>
               <Th align="right">Tool calls</Th>
               <Th>Last {days} days</Th>
@@ -88,19 +86,6 @@ export function McpPeople() {
                     />
                     {person.name}
                   </span>
-                </Td>
-                <Td>
-                  {person.teams.length ? (
-                    <span className="flex flex-wrap gap-1">
-                      {person.teams.map((team) => (
-                        <Tag key={team}>
-                          <TeamName team={team} />
-                        </Tag>
-                      ))}
-                    </span>
-                  ) : (
-                    <span className="text-muted">—</span>
-                  )}
                 </Td>
                 <Td align="right" className="mono">
                   {person.activeTokens}

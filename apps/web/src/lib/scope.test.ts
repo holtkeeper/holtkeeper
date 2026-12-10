@@ -15,31 +15,26 @@ import {
   validateRepoPattern,
   validateRootedPattern,
 } from './scope.ts'
-import { teamTitleOf } from './team-titles.ts'
 
-const repo = (key: string, ...teams: string[]) => {
+const repo = (key: string) => {
   const [forge = '', path = ''] = key.split(':')
-  return { repo: { forge, path }, teams }
+  return { repo: { forge, path } }
 }
 
 describe('scopes', () => {
   test('describe', () => {
     expect(describeScope({ all: true })).toBe('everything')
-    expect(describeScope({ teams: ['widgets'], repos: ['work:acme/round/**'] })).toBe(
-      'team widgets, work:acme/round/**',
+    expect(describeScope({ repos: ['work:acme/round/**', 'acme/tools/*'] })).toBe(
+      'work:acme/round/**, acme/tools/*',
     )
     expect(describeScope({})).toBe('nothing')
-    const titleOf = teamTitleOf({ widgets: 'Widget works' })
-    expect(describeScope({ teams: ['widgets', 'gizmo'] }, titleOf)).toBe(
-      'team Widget works, team gizmo',
-    )
   })
 
   test('normalize', () => {
-    expect(normalizeScope({ all: true, teams: ['x'] })).toEqual({ all: true })
-    expect(normalizeScope({ teams: [' a ', 'a', ''], repos: [] })).toEqual({ teams: ['a'] })
-    expect(normalizeScope({ repos: ['acme/** ', 'acme/**'] })).toEqual({ repos: ['acme/**'] })
-    expect(isEmptyScope({ teams: [] })).toBe(true)
+    expect(normalizeScope({ all: true, repos: ['x'] })).toEqual({ all: true })
+    expect(normalizeScope({ repos: ['acme/** ', 'acme/**', ''] })).toEqual({ repos: ['acme/**'] })
+    expect(normalizeScope({ repos: [] })).toEqual({})
+    expect(isEmptyScope({ repos: [] })).toBe(true)
     expect(isEmptyScope({ repos: ['x'] })).toBe(false)
   })
 
@@ -58,33 +53,28 @@ describe('scopes', () => {
   })
 
   test('order', () => {
-    expect([{ repos: ['x'] }, { all: true }, { teams: ['g'] }].map(scopeOrder)).toEqual([2, 0, 1])
+    expect([{ repos: ['x'] }, { all: true }].map(scopeOrder)).toEqual([1, 0])
   })
 
   test('previews which repositories a scope covers', () => {
-    const web = repo('work:acme/round/web', 'widgets')
+    const web = repo('work:acme/round/web')
     const api = repo('work:acme/square/api')
     expect(scopeCoversRepo({ all: true }, api)).toBe(true)
-    expect(scopeCoversRepo({ teams: ['widgets'] }, web)).toBe(true)
-    expect(scopeCoversRepo({ teams: ['widgets'] }, api)).toBe(false)
     expect(scopeCoversRepo({ repos: ['acme/*/api'] }, api)).toBe(true)
+    expect(scopeCoversRepo({ repos: ['acme/*/api'] }, web)).toBe(false)
     expect(scopeCoversRepo({ repos: ['other:acme/**'] }, api)).toBe(false)
     expect(reposMatching('acme/round/**', [web, api])).toEqual([web])
   })
 
-  test('focus of a repository or team page', () => {
+  test('focus of a repository page', () => {
     const focus = { kind: 'repo' as const, repo: { forge: 'work', path: 'acme/round/web' } }
-    const team = { kind: 'team' as const, team: 'widgets' }
     expect(scopeOfFocus(focus)).toEqual({ repos: ['work:acme/round/web'] })
-    expect(scopeOfFocus(team)).toEqual({ teams: ['widgets'] })
     expect(namesFocus({ repos: ['work:acme/round/web'] }, focus)).toBe(true)
     expect(namesFocus({ repos: ['acme/round/web'] }, focus)).toBe(true)
     expect(namesFocus({ repos: ['acme/round/*'] }, focus)).toBe(false)
     expect(namesFocus({ all: true }, focus)).toBe(false)
-    expect(namesFocus({ teams: ['widgets', 'gizmo'] }, team)).toBe(true)
-    expect(namesFocus({ teams: ['gizmo'] }, team)).toBe(false)
-    expect(isSharedScope({ teams: ['widgets'] })).toBe(false)
-    expect(isSharedScope({ teams: ['widgets'], repos: ['x/y'] })).toBe(true)
+    expect(isSharedScope({ repos: ['x/y'] })).toBe(false)
+    expect(isSharedScope({ repos: ['x/y', 'x/z'] })).toBe(true)
     expect(isSharedScope({ all: true })).toBe(true)
   })
 })

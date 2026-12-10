@@ -10,17 +10,7 @@ import {
   violationLicense,
 } from '../../lib/licenses.ts'
 import { parseRepoKey, repoSplat } from '../../lib/repo.ts'
-import {
-  TeamName,
-  KeyValue,
-  notify,
-  quietActionsOf,
-  SideSheet,
-  Table,
-  Tag,
-  Td,
-  Th,
-} from '../../ui/index.ts'
+import { KeyValue, notify, quietActionsOf, SideSheet, Table, Tag, Td, Th } from '../../ui/index.ts'
 import { useSession } from '../shell/session.ts'
 import { ExceptionDialog } from './ExceptionDialog.tsx'
 
@@ -35,14 +25,13 @@ function Repositories({ violation }: { violation: LicenseViolation }) {
       <thead>
         <tr>
           <Th>Repository</Th>
-          <Th>Teams</Th>
         </tr>
       </thead>
       <tbody>
         {violation.repos.map((entry) => {
-          const ref = parseRepoKey(entry.repo)
+          const ref = parseRepoKey(entry)
           return (
-            <tr key={entry.repo}>
+            <tr key={entry}>
               <Td>
                 {ref ? (
                   <Link
@@ -54,17 +43,8 @@ function Repositories({ violation }: { violation: LicenseViolation }) {
                     {ref.path}
                   </Link>
                 ) : (
-                  <span className="mono text-[12.5px]">{entry.repo}</span>
+                  <span className="mono text-[12.5px]">{entry}</span>
                 )}
-              </Td>
-              <Td>
-                <span className="flex flex-wrap gap-1">
-                  {entry.teams.map((team) => (
-                    <Tag key={team}>
-                      <TeamName team={team} />
-                    </Tag>
-                  ))}
-                </span>
               </Td>
             </tr>
           )

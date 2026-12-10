@@ -1,3 +1,4 @@
+import { FLEET_PATH } from '@holtkeeper/analyzer'
 import { type ArtifactStore, artifactCache } from '@holtkeeper/artifacts'
 import { type HoltkeeperConfig, resolveRepo } from '@holtkeeper/core'
 import type { RepoRef } from '@holtkeeper/forge'
@@ -184,31 +185,31 @@ async function scopedToolchain(
   repo: RepoRef,
 ): Promise<ToolchainOverride | undefined> {
   const key = toolchainSetting.key
-  const entry = resolveSetting(await store.settings.list(key), key, jobTarget(config, { repo }))
+  const entry = resolveSetting(await store.settings.list(key), key, jobTarget({ repo }))
   if (!entry || entry.secret) return undefined
   const parsed = toolchainOverrideSchema.safeParse(entry.value)
   return parsed.success ? parsed.data : undefined
 }
 
 /**
- * The `analyzers.<kind>` setting that applies to a job's repository or team, without the options
+ * The `analyzers.<kind>` setting that applies to a job's repository, without the options
  * another setting owns: those come from that setting (`audit.allowlist` for audits), never from
  * `analyzers.<kind>`.
  */
 export async function scopedAnalyzerOptions(
   config: HoltkeeperConfig,
   store: Store,
-  job: Pick<Job, 'analyzer' | 'repo' | 'group'>,
+  job: Pick<Job, 'analyzer' | 'repo'>,
 ): Promise<Record<string, unknown> | undefined> {
   if (RUN_ONLY_ANALYZERS.has(job.analyzer)) return undefined
   const key = `analyzers.${job.analyzer}`
-  const target = jobTarget(config, job)
+  const target = jobTarget(job)
   const entry = resolveSetting(await store.settings.list(key), key, target)
   const scoped = withoutOwnedOptions(
     job.analyzer,
     entry && !entry.secret && isRecord(entry.value) ? entry.value : undefined,
   )
-  if (job.analyzer !== 'audit' || job.group !== undefined) return scoped
+  if (job.analyzer !== 'audit' || job.repo.path === FLEET_PATH) return scoped
 
   const found = resolveSetting(
     await store.settings.list('audit.allowlist'),
@@ -237,19 +238,19 @@ export async function automaticJobBlocker(
   config: HoltkeeperConfig,
   store: Store,
   analyzer: { options: z.ZodType } & WritingTraits,
-  request: Pick<Job, 'analyzer' | 'repo'> & { group?: string; options?: Record<string, unknown> },
+  request: Pick<Job, 'analyzer' | 'repo'> & { options?: Record<string, unknown> },
 ): Promise<{ blocker: 'off' | 'options' | 'frozen'; reason?: string } | undefined> {
   const off =
-    request.group === undefined
-      ? await analyzerOffFor(store, config, request.repo, request.analyzer)
-      : undefined
+    request.repo.path === FLEET_PATH
+      ? undefined
+      : await analyzerOffFor(store, config, request.repo, request.analyzer)
   if (off) return { blocker: 'off', ...off }
   const scoped = (await scopedAnalyzerOptions(config, store, request)) ?? {}
   const parsed = analyzer.options.safeParse({ ...request.options, ...scoped })
   if (!parsed.success) return { blocker: 'options' }
   if (
     writesWhenFrozen(analyzer) &&
-    request.group === undefined &&
+    request.repo.path !== FLEET_PATH &&
     !reportOnly(parsed.data) &&
     (await readOnlyRepos(store, () => config)(request.repo))
   )
@@ -292,7 +293,7 @@ export async function automaticJobReady(
   config: HoltkeeperConfig,
   store: Store,
   analyzer: { options: z.ZodType },
-  request: Pick<Job, 'analyzer' | 'repo'> & { group?: string; options?: Record<string, unknown> },
+  request: Pick<Job, 'analyzer' | 'repo'> & { options?: Record<string, unknown> },
 ): Promise<boolean> {
   return (await automaticJobBlocker(config, store, analyzer, request)) === undefined
 }

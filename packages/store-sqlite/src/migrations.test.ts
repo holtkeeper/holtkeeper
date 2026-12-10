@@ -643,14 +643,15 @@ describe('migrate', () => {
        VALUES ('u1', '2026-10-01T00:00:00.000Z', 'work', 'shapes/a', '["widgets"]', 'review',
          'system', 'anthropic', 'm', 1, 1, 0, 0, 0.5, 'reported', 10, 1, 'ok')`,
     )
-    migrate(db)
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 30),
+    )
     expect(versions(db)).toContain(30)
+    expect(db.query('SELECT id, teams FROM ai_usage').all()).toEqual([
+      { id: 'u1', teams: '["widgets"]' },
+    ])
     db.close()
-    const { aiUsage } = sqliteStore({ path })
-    expect((await aiUsage.list({ team: 'widgets' }))[0]).toMatchObject({
-      id: 'u1',
-      teams: ['widgets'],
-    })
   })
 
   test('v32 deletes slack.reviews entries and keeps other settings', async () => {
@@ -734,7 +735,7 @@ describe('migrate', () => {
       id: 'r1',
       title: 'Round corners',
       body: 'Use the radius token.',
-      scope: { teams: ['widgets'] },
+      scope: { repos: ['shapes/**'] },
       author: 'jane',
       createdAt: at,
       updatedAt: at,
@@ -852,6 +853,222 @@ describe('migrate', () => {
     )
     db.run(`DELETE FROM users WHERE id = 'u1'`)
     expect(db.query('SELECT * FROM repo_access').all()).toEqual([])
+    db.close()
+  })
+
+  test('v42 adds forge activity rows keyed by repository, day and person', () => {
+    const db = new Database(':memory:')
+    migrate(db)
+    const row = [
+      'work',
+      'acme/round',
+      '7',
+      'kim',
+      '2026-11-01',
+      1,
+      0,
+      0,
+      0,
+      '2026-11-01T10:00:00.000Z',
+    ]
+    const insert = `INSERT INTO forge_activity (forge, repo_path, user_id, username, day, commits,
+      merge_requests, reviews, comments, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    db.run(insert, row)
+    expect(() => db.run(insert, row)).toThrow()
+    db.close()
+  })
+
+  test('v43 folds teams into fleets, scopes and grants and removes every team trace', () => {
+    const db = new Database(':memory:')
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 42),
+    )
+    const at = '2026-12-01T00:00:00.000Z'
+    const later = '2026-12-02T00:00:00.000Z'
+    const doc = (type: string, id: string, data: unknown) =>
+      db.run(
+        `INSERT INTO config_documents (type, id, data, version, updated_at, updated_by)
+         VALUES (?, ?, ?, 1, ?, 'person')`,
+        [type, id, JSON.stringify(data), at],
+      )
+    doc('forge', 'work', { kind: 'gitlab', url: 'https://gitlab.test', credentialId: 'c' })
+    doc('forge', 'lab', {
+      kind: 'gitlab',
+      url: 'https://lab.test',
+      credentialId: 'c',
+      include: ['lab/x'],
+    })
+    doc('team', 'gizmo', { owns: ['acme/round/*'], consumes: ['work:acme/shared/*'], members: [] })
+    doc('team', 'widgets', { owns: ['work:acme/tools/**'], exclude: [], members: [] })
+    doc('trigger', 'tag', { on: 'tag', analyzers: ['changelog'], teams: ['widgets'] })
+    doc('schedule', 'nightly', { name: 'Nightly', enabled: true, analyzers: ['stack'], teams: [] })
+    const setting = (id: string, key: string, scope: unknown, value: unknown, updatedAt = at) =>
+      db.run(
+        `INSERT INTO settings (id, key, scope, value, secret, updated_at) VALUES (?, ?, ?, ?, 0, ?)`,
+        [id, key, JSON.stringify(scope), JSON.stringify(value), updatedAt],
+      )
+    setting('s-team', 'releases', { teams: ['gizmo'] }, { enabled: true }, later)
+    setting('s-dup', 'releases', { repos: ['acme/round/*'] }, { enabled: false })
+    setting('s-ghost', 'releases', { teams: ['ghost'] }, { enabled: true })
+    setting('s-reach', 'access.crossTeam', { all: true }, 'metadata')
+    setting('s-trackers', 'trackers', { all: true }, [
+      { id: 'flags', sources: [{ kind: 'files', teams: ['gizmo'] }, { kind: 'wiki' }] },
+    ])
+    const teamGrants = [
+      { scope: { teams: ['widgets'] }, actions: ['repos:read'] },
+      { scope: { teams: ['ghost'] }, actions: ['ai:read'] },
+      { scope: { all: true }, actions: ['knowledge:read'] },
+    ]
+    db.run(
+      `INSERT INTO users (id, name, grants, disabled, session_version, created_at)
+       VALUES ('u1', 'Kim', ?, 0, 1, ?)`,
+      [JSON.stringify(teamGrants), at],
+    )
+    db.run(
+      `INSERT INTO credentials (id, name, kind, url, scope, secret, created_at, updated_at)
+       VALUES ('c', 'work', 'gitlab', 'https://gitlab.test', ?, 'sealed', ?, ?)`,
+      [JSON.stringify({ teams: ['gizmo'] }), at, at],
+    )
+    const kv = (key: string, value: unknown) =>
+      db.run('INSERT INTO kv (key, value) VALUES (?, ?)', [key, JSON.stringify(value)])
+    kv('mcp:token:h1', { principal: { id: 'u1', grants: teamGrants } })
+    kv('prefs:u1', { homeTeams: ['gizmo'] })
+    kv('prefs:u2', { homeTeams: ['widgets'], repoFilter: 'all' })
+    db.run(`INSERT INTO chat_threads (id, updated_at, archived, data) VALUES ('t1', ?, 0, ?)`, [
+      at,
+      JSON.stringify({ id: 't1', title: 'Gizmo talk', group: 'gizmo', archived: false }),
+    ])
+    db.run(`INSERT INTO chat_threads (id, updated_at, archived, data) VALUES ('t2', ?, 0, ?)`, [
+      at,
+      JSON.stringify({ id: 't2', title: 'Round', repo: 'work:acme/round/web', archived: false }),
+    ])
+    for (const [id, analyzer, path, group] of [
+      ['j-team', 'stack', 'acme/round', 'gizmo'],
+      ['j-fleet', 'stack', '*', null],
+      ['j-repo', 'changelog', 'acme/round/web', null],
+    ] as const)
+      db.run(
+        `INSERT INTO jobs (id, analyzer, repo_forge, repo_path, group_name, options, trigger, status,
+           attempts, max_attempts, run_after, created_at)
+         VALUES (?, ?, 'work', ?, ?, '{}', 'manual', 'queued', 0, 3, ?, ?)`,
+        [id, analyzer, path, group, at, at],
+      )
+    for (const [id, path] of [
+      ['a-team', 'acme/round'],
+      ['a-fleet', '*'],
+    ] as const)
+      db.run(
+        `INSERT INTO analyses (id, repo_forge, repo_path, kind, created_at, data)
+         VALUES (?, 'work', ?, 'stack', ?, '{}')`,
+        [id, path, at],
+      )
+    db.run(
+      `INSERT INTO ai_usage (id, at, repo_forge, repo_path, teams, task_kind, actor, provider, model,
+         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, cost_source,
+         duration_ms, turns, outcome)
+       VALUES ('u-1', ?, 'work', 'acme/round/web', '["gizmo"]', 'review', 'system', 'anthropic',
+         'm', 1, 1, 0, 0, 0.5, 'reported', 10, 1, 'ok')`,
+      [at],
+    )
+
+    migrate(db)
+    expect(versions(db)).toContain(43)
+    const json = (sql: string) => JSON.parse(db.query<{ v: string }, []>(sql).get()?.v ?? 'null')
+    const ids = (sql: string) =>
+      db
+        .query<{ id: string }, []>(sql)
+        .all()
+        .map((row) => row.id)
+
+    const forge = (id: string) =>
+      db
+        .query<{ data: string; version: number; updated_by: string }, [string]>(
+          "SELECT data, version, updated_by FROM config_documents WHERE type = 'forge' AND id = ?",
+        )
+        .get(id)
+    expect(JSON.parse(forge('work')?.data ?? '{}').include).toEqual([
+      'acme/round/*',
+      'acme/shared/*',
+      'acme/tools/**',
+    ])
+    expect(forge('work')).toMatchObject({ version: 2, updated_by: 'system' })
+    expect(JSON.parse(forge('lab')?.data ?? '{}').include).toEqual(['lab/x', 'acme/round/*'])
+    expect(ids("SELECT id FROM config_history WHERE type = 'forge' ORDER BY id")).toEqual([
+      'lab',
+      'work',
+    ])
+    expect(ids("SELECT id FROM config_documents WHERE type = 'team'")).toEqual([])
+    expect(json("SELECT data AS v FROM config_documents WHERE type = 'trigger'")).toEqual({
+      on: 'tag',
+      analyzers: ['changelog'],
+      repos: ['work:acme/tools/**'],
+    })
+    expect(json("SELECT data AS v FROM config_documents WHERE type = 'schedule'")).toEqual({
+      name: 'Nightly',
+      enabled: true,
+      analyzers: ['stack'],
+    })
+
+    expect(ids('SELECT id FROM settings ORDER BY id')).toEqual(['s-reach', 's-team', 's-trackers'])
+    expect(json("SELECT scope AS v FROM settings WHERE id = 's-team'")).toEqual({
+      repos: ['acme/round/*'],
+    })
+    expect(
+      db.query<{ key: string }, []>("SELECT key FROM settings WHERE id = 's-reach'").get()?.key,
+    ).toBe('access.catalogReach')
+    expect(json("SELECT value AS v FROM settings WHERE id = 's-trackers'")).toEqual([
+      { id: 'flags', sources: [{ kind: 'files', repos: ['acme/round/*'] }, { kind: 'wiki' }] },
+    ])
+
+    const converted = [
+      { scope: { repos: ['work:acme/tools/**'] }, actions: ['repos:read'] },
+      { scope: { all: true }, actions: ['knowledge:read'] },
+    ]
+    expect(json("SELECT grants AS v FROM users WHERE id = 'u1'")).toEqual(converted)
+    expect(json("SELECT value AS v FROM kv WHERE key = 'mcp:token:h1'")).toEqual({
+      principal: { id: 'u1', grants: converted },
+    })
+    expect(json("SELECT scope AS v FROM credentials WHERE id = 'c'")).toEqual({
+      repos: ['acme/round/*'],
+    })
+    expect(
+      db.query<{ secret: string }, []>("SELECT secret FROM credentials WHERE id = 'c'").get()
+        ?.secret,
+    ).toBe('sealed')
+
+    expect(json("SELECT value AS v FROM kv WHERE key = 'prefs:u1'")).toBeNull()
+    expect(json("SELECT value AS v FROM kv WHERE key = 'prefs:u2'")).toEqual({ repoFilter: 'all' })
+    const snapshot = json("SELECT value AS v FROM kv WHERE key = 'conversion:teams-removed'")
+    expect(Object.keys(snapshot.teams).toSorted()).toEqual(['gizmo', 'widgets'])
+    expect(snapshot.teams.gizmo.owns).toEqual(['acme/round/*'])
+
+    expect(
+      db
+        .query<{ id: string; archived: number; data: string }, []>(
+          'SELECT id, archived, data FROM chat_threads ORDER BY id',
+        )
+        .all()
+        .map((row) => [
+          row.id,
+          row.archived,
+          JSON.parse(row.data).group,
+          JSON.parse(row.data).archived,
+        ]),
+    ).toEqual([
+      ['t1', 1, undefined, true],
+      ['t2', 0, undefined, false],
+    ])
+    expect(ids('SELECT id FROM jobs ORDER BY id')).toEqual(['j-fleet', 'j-repo'])
+    expect(ids('SELECT id FROM analyses')).toEqual(['a-fleet'])
+    expect(ids('SELECT id FROM ai_usage')).toEqual(['u-1'])
+    const columns = (table: string) =>
+      db
+        .query<{ name: string }, []>(`PRAGMA table_info(${table})`)
+        .all()
+        .map((column) => column.name)
+    expect(columns('jobs')).not.toContain('group_name')
+    expect(columns('ai_usage')).not.toContain('teams')
     db.close()
   })
 })

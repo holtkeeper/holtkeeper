@@ -2,7 +2,6 @@ import {
   type ConfigEntryView,
   type Job,
   type JobAnalyzerView,
-  type Scope,
   type SettingView,
   type TriggerDocumentData,
 } from '@holtkeeper/api'
@@ -10,11 +9,10 @@ import {
 import { describeCadence, describeWindows, mergeRequestActions } from './automation.ts'
 import type { FlowEdgeSpec, FlowNodeSpec } from './flow.ts'
 import { type ConditionValue, describeCondition, normalizePolicies } from './policies.ts'
-import { type TeamTitleOf, byTeamTitle, keyAsTitle } from './team-titles.ts'
 
 /** Settings key of merge request policies, edited on the Automation page. */
 export const POLICIES_KEY = 'mergeRequests.policies'
-/** Settings key of a team's freshness override. */
+/** Settings key of the freshness override. */
 export const FRESHNESS_KEY = 'freshness'
 /** Settings key of the freshness sweeper's limits. */
 const FRESHNESS_SWEEP_KEY = 'freshness.sweep'
@@ -87,11 +85,10 @@ export type AutomationNode =
   | FlowNodeSpec<'rule', RuleData>
   | FlowNodeSpec<'action', { action: ActionKind; label: string; kind?: string; ai: boolean }>
 
-/** One team's part of the automation: config team lanes, plus one for every repository. */
+/** The automation of every repository as one lane. */
 export interface AutomationLane {
-  /** `all`, or the team id. */
+  /** Always `all`. */
   id: string
-  team?: string
   label: string
   nodes: AutomationNode[]
   edges: FlowEdgeSpec[]
@@ -100,14 +97,12 @@ export interface AutomationLane {
 /** Lane id of rules that cover every repository. */
 export const ALL_LANE = 'all'
 
-/** A team's freshness override as the sweeper reads it. */
+/** The freshness override as the sweeper reads it. */
 export interface LaneFreshness {
   mode: 'on' | 'off' | 'slower'
   factor: number
   /** The setting that decides it; absent when the default applies. */
   entry?: SettingView
-  /** `entry` is the every-repository one, not the team's own. */
-  inherited: boolean
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -120,49 +115,17 @@ const freshnessValue = (value: unknown): Pick<LaneFreshness, 'mode' | 'factor'> 
   return { mode, factor }
 }
 
-/**
- * The freshness override of a team (`team`) or of every repository: the team's own entry (scoped
- * to exactly that team), else an entry shared with other teams, else the every-repository entry,
- * else on. Only the own entry is `inherited: false`, so editing a team never rewrites a shared one.
- */
-export function laneFreshness(
-  settings: readonly SettingView[],
-  team: string | undefined,
-): LaneFreshness {
-  const entries = settings.filter((entry) => entry.key === FRESHNESS_KEY && !entry.secret)
-  const own =
-    team === undefined
-      ? entries.find((entry) => entry.scope.all)
-      : entries.find(
-          (entry) =>
-            !entry.scope.all &&
-            !entry.scope.repos?.length &&
-            entry.scope.teams?.length === 1 &&
-            entry.scope.teams[0] === team,
-        )
-  if (own) return { ...freshnessValue(own.value), entry: own, inherited: false }
-  const shared =
-    team === undefined
-      ? undefined
-      : entries.find(
-          (entry) =>
-            !entry.scope.all && !entry.scope.repos?.length && entry.scope.teams?.includes(team),
-        )
-  if (shared) return { ...freshnessValue(shared.value), entry: shared, inherited: true }
-  const all = team === undefined ? undefined : entries.find((entry) => entry.scope.all)
-  if (all) return { ...freshnessValue(all.value), entry: all, inherited: true }
-  return { mode: 'on', factor: 3, inherited: team !== undefined }
+/** The freshness override of every repository: the entry scoped to everything, else on. */
+export function laneFreshness(settings: readonly SettingView[]): LaneFreshness {
+  const own = settings.find(
+    (entry) => entry.key === FRESHNESS_KEY && !entry.secret && entry.scope.all,
+  )
+  return own ? { ...freshnessValue(own.value), entry: own } : { mode: 'on', factor: 3 }
 }
-
-const teamLanes = (teams: readonly string[] | undefined): string[] =>
-  teams?.length ? [...new Set(teams)] : [ALL_LANE]
-
-const scopeLanes = (scope: Scope): string[] =>
-  scope.all || !scope.teams?.length ? [ALL_LANE] : teamLanes(scope.teams)
 
 const joined = (items: readonly string[]) => items.join(', ')
 
-/** Path patterns a rule is limited to, besides its teams. */
+/** Path patterns a rule is limited to. */
 const pathChips = (repos: readonly string[] | undefined): string[] =>
   repos?.length ? [`only ${joined(repos)}`] : []
 
@@ -236,22 +199,18 @@ interface ActionSpec {
 /** A rule as the canvas and the list see it: its node data, lanes and actions. */
 export interface AutomationRule extends RuleData {
   id: string
-  /** `all`, or the teams it sits in. */
+  /** Always `all`. */
   lanes: string[]
   actions: ActionSpec[]
 }
 
 /** Everything the canvas projects. */
 export interface AutomationInput {
-  /** Team keys; one lane each. */
-  teams: readonly string[]
   triggers: readonly ConfigEntryView<'trigger'>[]
   schedules: readonly ConfigEntryView<'schedule'>[]
   /** Settings entries; only `mergeRequests.policies` and `freshness` ones are read. */
   settings: readonly SettingView[]
   analyzers: readonly JobAnalyzerView[]
-  /** Names team lanes; default the team keys. */
-  titleOf?: TeamTitleOf
 }
 
 /** Node id of a rule. */
@@ -275,9 +234,8 @@ const sizes = {
 
 /**
  * The stored rules (triggers, merge request policies and schedules) with the lanes they sit in and
- * the actions they take, in that order. A rule limited to teams sits in the lane of each team; one
- * without teams, or limited to path patterns only, in the every-repository lane, tagged with its
- * patterns.
+ * the actions they take, in that order. Every rule sits in the every-repository lane, tagged with
+ * the path patterns it is limited to.
  */
 export function automationRules(input: AutomationInput): AutomationRule[] {
   const byKind = new Map(input.analyzers.map((analyzer) => [analyzer.kind, analyzer]))
@@ -295,8 +253,6 @@ export function automationRules(input: AutomationInput): AutomationRule[] {
 
   for (const entry of input.triggers) {
     const data = entry.data
-    const anyRepo = data.on === 'label' || data.on === 'command'
-    const teams = 'teams' in data ? data.teams : undefined
     const repos = 'repos' in data ? data.repos : undefined
     const base = {
       ref: { type: 'trigger' as const, id: entry.id },
@@ -304,7 +260,7 @@ export function automationRules(input: AutomationInput): AutomationRule[] {
       chips: [...triggerChips(data), ...pathChips(repos)],
       enabled: true,
       events: [data.on],
-      lanes: anyRepo ? [ALL_LANE] : teamLanes(teams),
+      lanes: [ALL_LANE],
     }
     if (data.on === 'newRepo' && !data.analyzers?.length) {
       const kinds = input.analyzers
@@ -335,7 +291,7 @@ export function automationRules(input: AutomationInput): AutomationRule[] {
 
   for (const entry of input.settings) {
     if (entry.key !== POLICIES_KEY || entry.secret) continue
-    const lanes = scopeLanes(entry.scope)
+    const lanes = [ALL_LANE]
     const repoChip = entry.scope.all ? [] : pathChips(entry.scope.repos)
     for (const policy of normalizePolicies(entry.value)) {
       const kinds = [
@@ -390,7 +346,7 @@ export function automationRules(input: AutomationInput): AutomationRule[] {
       enabled: data.enabled,
       events: ['schedule'],
       analyzers: [...new Set(data.analyzers)],
-      lanes: teamLanes(data.teams),
+      lanes: [ALL_LANE],
       actions: [...new Set(data.analyzers)].map(analyzerAction),
     })
   }
@@ -400,7 +356,7 @@ export function automationRules(input: AutomationInput): AutomationRule[] {
 
 /**
  * Lanes of the automation canvas, projected from the stored documents (nothing here is stored):
- * one for every repository, then one per team. Each lane links event nodes to the rules
+ * one for every repository. It links event nodes to the rules
  * (triggers, merge request policies, schedules and freshness) that react
  * to them, and rules to the actions they take, placed as `automationRules` says. Freshness has a
  * rule in every lane, with that lane's override. Disabled rules draw dashed.
@@ -408,23 +364,18 @@ export function automationRules(input: AutomationInput): AutomationRule[] {
 export function automationLanes(input: AutomationInput): AutomationLane[] {
   const rules = automationRules(input)
   const fresh = input.analyzers.filter((analyzer) => analyzer.refresh !== undefined)
-  const lanes: { id: string; team?: string; label: string }[] = [
-    { id: ALL_LANE, label: 'All repositories' },
-    ...[...new Set(input.teams)]
-      .toSorted(byTeamTitle(input.titleOf ?? keyAsTitle))
-      .map((team) => ({ id: team, team, label: (input.titleOf ?? keyAsTitle)(team) })),
-  ]
+  const lanes: { id: string; label: string }[] = [{ id: ALL_LANE, label: 'All repositories' }]
 
   return lanes.map((lane) => {
     const own = rules.filter((rule) => rule.lanes.includes(lane.id))
-    const override = laneFreshness(input.settings, lane.team)
+    const override = laneFreshness(input.settings)
     const freshness: AutomationRule = {
       id: ruleNodeId({ type: 'freshness' }),
       ref: { type: 'freshness' },
       title: 'Freshness',
       chips: [
         override.mode === 'off'
-          ? 'off for this team'
+          ? 'off'
           : override.mode === 'slower'
             ? `${override.factor}x slower`
             : 'sha != head, or cadence elapsed',
@@ -497,10 +448,9 @@ export const ruleKind = (ref: RuleRef): RuleKind =>
   ref.type === 'freshness' ? 'builtin' : ref.type
 
 /**
- * One canvas for a team: the every-repository lane merged with the lane of `laneId` (just the
- * every-repository lane for `all` or an unknown id). Nodes and edges both lanes share appear once,
- * the team's version winning, so its freshness override shows; events keep their order, the
- * team's own rules follow the shared ones, actions are sorted by label.
+ * One canvas: the every-repository lane merged with the lane of `laneId` (just the
+ * every-repository lane for `all` or an unknown id). Nodes and edges both lanes share appear once;
+ * events keep their order, actions are sorted by label.
  */
 export function mergedLane(lanes: readonly AutomationLane[], laneId: string = ALL_LANE) {
   const base = lanes.find((lane) => lane.id === ALL_LANE)
@@ -515,7 +465,6 @@ export function mergedLane(lanes: readonly AutomationLane[], laneId: string = AL
   const all = [...nodes.values()]
   const merged: AutomationLane = {
     id: own?.id ?? ALL_LANE,
-    ...(own?.team !== undefined && { team: own.team }),
     label: own?.label ?? base?.label ?? 'All repositories',
     nodes: [
       ...eventOrder.flatMap((event) => all.filter((node) => node.id === `event:${event}`)),
@@ -576,14 +525,14 @@ export function filterLane(lane: AutomationLane, filter: LaneFilter): Automation
   }
 }
 
-/** Rule nodes per lane id, for the team switch's counts. */
+/** Rule nodes per lane id. */
 export const laneRuleCounts = (lanes: readonly AutomationLane[]): Record<string, number> =>
   Object.fromEntries(
     lanes.map((lane) => [lane.id, lane.nodes.filter((node) => node.kind === 'rule').length]),
   )
 
-/** Lanes a job's path can show in: every repository, then the job's teams. */
-export const jobLanes = (teams: readonly string[]): string[] => [ALL_LANE, ...new Set(teams)]
+/** Lanes a job's path can show in: every repository. */
+export const jobLanes = (): string[] => [ALL_LANE]
 
 /** A highlighted path: node ids and edge keys (`from->to`). */
 export interface WhyPath {

@@ -30,7 +30,7 @@ See where every repository stands in its release flow and what runs in each envi
 
 <Screen title="Releases › Overview" caption="Every repository with releases on, by state.">
   <Toolbar title="Releases">
-    <Segmented slot="start" items={['My teams:7', 'All I can see:19']} />
+    <Segmented slot="start" items={['All', 'My activity']} active={1} />
     <Button ghost>Configure</Button>
     <Button ghost>⋯</Button>
     <Button primary>Set up releases</Button>
@@ -48,7 +48,7 @@ See where every repository stands in its release flow and what runs in each envi
 
 ## What the page shows
 
-Every repository with releases turned on, in two parts. The scope switch applies to both: _My teams_ by default, other teams folded under the table.
+Every repository with releases turned on, in two parts. The repository filter applies: under _My activity_ only the repositories you worked in are listed.
 
 - **The strip**: how many repositories release here; when present, how many wait for a version, have a release merge request open, are deploying, failed a deploy or could not be read; unreleased commits on the target branches; and when the forges were last read.
 - **All repositories**: a table of every repository, the most urgent states first.

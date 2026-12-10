@@ -8,8 +8,6 @@ import { defineTool } from './tool.ts'
 export interface KnowledgeRepo {
   forge: string
   path: string
-  /** Teams owning the repository; empty when nobody does. */
-  teams: string[]
 }
 
 /** A rule or an active learning found by `search_knowledge`. */
@@ -83,7 +81,7 @@ export function knowledgeTools(options: KnowledgeToolsOptions): Toolset {
       defineTool({
         name: SEARCH_KNOWLEDGE_TOOL,
         description:
-          'Search the team rules and learned rules that apply to this repository. Returns "[rule:<id>] title (score)" or "[learn:<id>] ..." with a trimmed body; cite what you apply in that form. Search before solving a problem that may have been solved before.',
+          'Search the repository rules and learned rules that apply to this repository. Returns "[rule:<id>] title (score)" or "[learn:<id>] ..." with a trimmed body; cite what you apply in that form. Search before solving a problem that may have been solved before.',
         input: z.object({
           query: z.string().min(1),
           limit: z.number().int().min(1).max(20).optional().describe('Default 5'),

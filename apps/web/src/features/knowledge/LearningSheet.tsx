@@ -3,7 +3,7 @@ import { Check, ExternalLink, Pencil, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useLearningMutations, useTeamTitles } from '../../api/queries.ts'
+import { useLearningMutations } from '../../api/queries.ts'
 import { formatDateTime, formatRelative, plural } from '../../lib/format.ts'
 import { learningStatusOf, learningTiming, originLabel, sourceLabel } from '../../lib/learnings.ts'
 import { agentsLabel, ruleScopeLabel } from '../../lib/rules.ts'
@@ -57,7 +57,6 @@ export function LearningSheet({
   const [deleting, setDeleting] = useState(false)
   const { remove } = useLearningMutations()
   const decide = useDecideLearning()
-  const titleOf = useTeamTitles()
 
   if (creating)
     return (
@@ -131,7 +130,7 @@ export function LearningSheet({
                     label: 'Scope',
                     value: (
                       <span className="flex flex-wrap items-center gap-1">
-                        {ruleScopeLabel(learning.scope, titleOf)}
+                        {ruleScopeLabel(learning.scope)}
                         {(learning.files ?? []).map((glob) => (
                           <Tag key={glob} mono>
                             {glob}

@@ -45,27 +45,26 @@ test('leaves out forges the proxy adds no token for', () => {
   ).toBeUndefined()
 })
 
-test('reads panel forges and the fleet and teams of the panel and the config file', async () => {
+test('reads panel forges and the fleet of the panel and the config file', async () => {
   const store = memoryStore()
   const updatedAt = '2026-11-13T12:00:00.000Z'
   await store.config?.put({
     type: 'forge',
     id: 'work',
     updatedAt,
-    data: { kind: 'gitlab', url: 'https://gitlab.example', credentialId: 'c1' },
-  })
-  await store.config?.put({
-    type: 'team',
-    id: 'shapes',
-    updatedAt,
-    data: { owns: ['work:shapes/**'], exclude: [], consumes: ['work:gizmos/core'], members: [] },
+    data: {
+      kind: 'gitlab',
+      url: 'https://gitlab.example',
+      credentialId: 'c1',
+      include: ['shapes/**', 'gizmos/core', 'widgets/*'],
+    },
   })
   expect(
-    await egressJobEnv(store, { fleet: { work: { include: ['widgets/*'], exclude: [] } } }),
+    await egressJobEnv(store, { fleet: { other: { include: ['things/*'], exclude: [] } } }),
   ).toEqual({
     GOPRIVATE: 'gitlab.example/gizmos,gitlab.example/shapes,gitlab.example/widgets',
   })
-  expect(await egressJobEnv(memoryStore(), { teams: {}, fleet: {} })).toEqual({})
+  expect(await egressJobEnv(memoryStore(), { fleet: {} })).toEqual({})
 })
 
 test('job GOPRIVATE joins the egress patterns, config-file forges, analyzed repositories and the setting', async () => {
@@ -100,5 +99,5 @@ test('job GOPRIVATE joins the egress patterns, config-file forges, analyzed repo
   expect(env).toEqual({
     GOPRIVATE: 'example.org/hidden,git.example.com,github.com/acme-private,gitlab.com/shapes',
   })
-  expect(await goPrivateJobEnv(memoryStore(), { teams: {}, fleet: {} }, [])).toEqual({})
+  expect(await goPrivateJobEnv(memoryStore(), { fleet: {} }, [])).toEqual({})
 })

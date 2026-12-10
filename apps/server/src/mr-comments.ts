@@ -3,8 +3,6 @@ import type { RepoRef } from '@holtkeeper/forge'
 import { mergeRequestComments, resolveMergeRequestComments } from '@holtkeeper/settings'
 import type { Job, Store } from '@holtkeeper/store'
 
-import { repoTarget } from './context.ts'
-
 /** The built-in review analyzer, which `mergeRequests.comments` keeps off merge requests. */
 const REVIEW_ANALYZER = 'review'
 
@@ -41,7 +39,7 @@ export async function commentsOffFor(
 ): Promise<{ reason?: string } | undefined> {
   const resolved = resolveMergeRequestComments(
     await store.settings.list(mergeRequestComments.key),
-    repoTarget(config, repo),
+    repo,
   )
   if (resolved.enabled) return undefined
   return resolved.reason === undefined ? {} : { reason: resolved.reason }

@@ -2,31 +2,22 @@ import type { RepoRef, Scope } from '@holtkeeper/api'
 import { folderPattern, pathAncestors, patternMatches } from '@holtkeeper/api'
 
 import { repoKey } from './repo.ts'
-import { type TeamTitleOf, keyAsTitle } from './team-titles.ts'
 
-/** Whether the scope covers nothing: not `all` and no teams or repository patterns. */
-export const isEmptyScope = (scope: Scope): boolean =>
-  !scope.all && !scope.teams?.length && !scope.repos?.length
+/** Whether the scope covers nothing: not `all` and no repository patterns. */
+export const isEmptyScope = (scope: Scope): boolean => !scope.all && !scope.repos?.length
 
-/**
- * `everything`, or a list like `team Games, work:acme/round/**`: teams by `titleOf` (default their
- * keys), then path patterns as written.
- */
-export function describeScope(scope: Scope, titleOf: TeamTitleOf = keyAsTitle): string {
+/** `everything`, or the path patterns as written (`work:acme/round/**, acme/tools/*`). */
+export function describeScope(scope: Scope): string {
   if (scope.all) return 'everything'
-  const parts = [
-    ...(scope.teams ?? []).map((team) => `team ${titleOf(team)}`),
-    ...(scope.repos ?? []),
-  ]
+  const parts = scope.repos ?? []
   return parts.length ? parts.join(', ') : 'nothing'
 }
 
 /** Drops empty lists and duplicates, and drops everything else when `all` is set. */
 export function normalizeScope(scope: Scope): Scope {
   if (scope.all) return { all: true }
-  const teams = [...new Set((scope.teams ?? []).map((t) => t.trim()).filter(Boolean))]
   const repos = [...new Set((scope.repos ?? []).map((r) => r.trim()).filter(Boolean))]
-  return { ...(teams.length ? { teams } : {}), ...(repos.length ? { repos } : {}) }
+  return repos.length ? { repos } : {}
 }
 
 /**
@@ -46,8 +37,7 @@ export function validateRepoPattern(pattern: string): string | undefined {
 }
 
 /**
- * Checks a pattern that defines what a forge or team holds (fleet include, team owns and
- * consumes): a valid pattern whose first segment is literal, as the server requires (`acme/**`,
+ * Checks a pattern that defines what a forge's fleet includes: a valid pattern whose first segment is literal, as the server requires (`acme/**`,
  * not `**\/web`).
  */
 export function validateRootedPattern(pattern: string): string | undefined {
@@ -59,23 +49,15 @@ export function validateRootedPattern(pattern: string): string | undefined {
   return /[*?[\]{}]/.test(first) ? 'Start with a folder, e.g. acme/**' : undefined
 }
 
-/** Ranks scopes from broad to narrow for display: everything, teams, then patterns. */
-export function scopeOrder(scope: Scope): number {
-  if (scope.all) return 0
-  if (scope.teams?.length) return 1
-  return 2
-}
+/** Ranks scopes from broad to narrow for display: everything, then patterns. */
+export const scopeOrder = (scope: Scope): number => (scope.all ? 0 : 1)
 
 /**
- * Whether `scope` covers a repository: everything, one of its owner `teams` named, or a path
- * pattern matching it (forge prefix optional). Mirrors the server for previews; the server decides.
+ * Whether `scope` covers a repository: everything, or a path pattern matching it (forge prefix
+ * optional). Mirrors the server for previews; the server decides.
  */
-export function scopeCoversRepo(
-  scope: Scope,
-  repo: { repo: RepoRef; teams: readonly string[] },
-): boolean {
+export function scopeCoversRepo(scope: Scope, repo: { repo: RepoRef }): boolean {
   if (scope.all) return true
-  if (scope.teams?.some((team) => repo.teams.includes(team))) return true
   return (scope.repos ?? []).some((pattern) =>
     patternMatches(pattern.trim(), repo.repo.forge, repo.repo.path),
   )
@@ -87,27 +69,28 @@ export const reposMatching = <T extends { repo: RepoRef }>(
   repos: readonly T[],
 ): T[] => repos.filter((r) => patternMatches(pattern.trim(), r.repo.forge, r.repo.path))
 
-/** What a repository or team page edits settings and knowledge for. */
-export type ScopeFocus = { kind: 'repo'; repo: RepoRef } | { kind: 'team'; team: string }
+/** What a repository page edits settings and knowledge for. */
+export interface ScopeFocus {
+  kind: 'repo'
+  repo: RepoRef
+}
 
 /** The scope a new entry made on a focus page starts with. */
-export const scopeOfFocus = (focus: ScopeFocus): Scope =>
-  focus.kind === 'repo' ? { repos: [repoKey(focus.repo)] } : { teams: [focus.team] }
+export const scopeOfFocus = (focus: ScopeFocus): Scope => ({ repos: [repoKey(focus.repo)] })
 
 /**
- * Whether the scope names the focus itself: the team, or the repository's exact path (with or
- * without its forge). Broader entries that merely cover a repository do not count.
+ * Whether the scope names the repository itself: its exact path (with or without its forge).
+ * Broader entries that merely cover it do not count.
  */
 export function namesFocus(scope: Scope, focus: ScopeFocus): boolean {
-  if (focus.kind === 'team') return scope.teams?.includes(focus.team) ?? false
   return (scope.repos ?? []).some(
     (pattern) => pattern === repoKey(focus.repo) || pattern === focus.repo.path,
   )
 }
 
-/** Whether the scope covers more than one team or pattern, or everything. */
+/** Whether the scope covers more than one pattern, or everything. */
 export const isSharedScope = (scope: Scope): boolean =>
-  scope.all === true || (scope.teams?.length ?? 0) + (scope.repos?.length ?? 0) > 1
+  scope.all === true || (scope.repos?.length ?? 0) > 1
 
 /**
  * Folder patterns (`forge:folder/**`) for every folder holding one of `repos`, sorted, as

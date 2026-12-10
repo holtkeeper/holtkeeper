@@ -9,8 +9,6 @@ import type {
 } from '@holtkeeper/api'
 
 import { shortId } from './format.ts'
-import { type FoldedScope, type ScopeView, foldScope } from './home-scope.ts'
-import { keyAsTitle, type TeamTitleOf } from './team-titles.ts'
 
 const pathOf = (repo: string) => repo.slice(repo.indexOf(':') + 1)
 
@@ -251,26 +249,9 @@ export function insertMention(
   return { text: text.slice(0, start) + inserted + rest, caret: start + inserted.length }
 }
 
-/**
- * What a thread is about, for its list row and header: the repository path, the team (by
- * `titleOf`) or `Everyone`.
- */
-export const threadScope = (
-  thread: Pick<ChatThreadView, 'repo' | 'team'>,
-  titleOf: TeamTitleOf = keyAsTitle,
-): string => (thread.repo ? pathOf(thread.repo) : thread.team ? titleOf(thread.team) : 'Everyone')
-
-/**
- * Threads for a scope switch position. Team-wide threads count as the viewer's own teams; on
- * *My teams* the threads of other teams fold into `others` (with the teams they are in), a team
- * position keeps that team's threads, *All I can see* everything. Without home teams *My teams*
- * shows only the team-wide threads.
- */
-export const scopeThreads = <T extends Pick<ChatThreadView, 'teams'>>(
-  threads: readonly T[],
-  view: ScopeView,
-  homeTeams: readonly string[],
-): FoldedScope<T> => foldScope(threads, view, homeTeams, (thread) => thread.teams)
+/** What a thread is about, for its list row and header: the repository path or `Everyone`. */
+export const threadScope = (thread: Pick<ChatThreadView, 'repo'>): string =>
+  thread.repo ? pathOf(thread.repo) : 'Everyone'
 
 /** The tool trace of a reply in one line, e.g. `knowledge ×2 · catalog`. */
 export const toolSummary = (trace: readonly { tool: string; calls: number }[]): string =>
@@ -380,6 +361,6 @@ export function threadRefs(messages: readonly Pick<ChatMessageView, 'refs'>[]): 
 export const addableRepos = (readable: readonly string[], attached: readonly string[]): string[] =>
   readable.filter((repo) => !attached.includes(repo)).toSorted()
 
-/** What kind of thread it is, in words: about a repository, a team or everyone. */
-export const threadKind = (thread: Pick<ChatThreadView, 'repo' | 'team'>): string =>
-  thread.repo ? 'Repository thread' : thread.team ? 'Team thread' : 'Shared thread'
+/** What kind of thread it is, in words: about a repository or everyone. */
+export const threadKind = (thread: Pick<ChatThreadView, 'repo'>): string =>
+  thread.repo ? 'Repository thread' : 'Shared thread'

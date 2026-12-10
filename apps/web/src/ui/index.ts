@@ -22,15 +22,13 @@ export { useTheme } from './theme.ts'
 export { StatCard } from './StatCard.tsx'
 export { Tabs } from './Tabs.tsx'
 export { SegmentedTabs } from './SegmentedTabs.tsx'
-export { NoTeamsState, ScopeSwitch } from './ScopeSwitch.tsx'
-export { TeamName } from './TeamName.tsx'
+export { NoActivityState, RepoFilterSwitch } from './RepoFilterSwitch.tsx'
 /** @public */
 export { SideSheet, quietActionsOf } from './SideSheet.tsx'
 export { SegmentBar } from './SegmentBar.tsx'
 export { TickStrip } from './TickStrip.tsx'
 export { Tag } from './Tag.tsx'
 export { FlowCanvas, type FlowDrawer } from './FlowCanvas.tsx'
-export { OtherTeams } from './OtherTeams.tsx'
 /** @public */
 export { Crumbs, type Crumb } from './Crumbs.tsx'
 /** @public */

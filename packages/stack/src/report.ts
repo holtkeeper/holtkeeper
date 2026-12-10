@@ -680,14 +680,14 @@ function conventionsSection(
   return {
     id: 'conventions',
     title: 'Conventions',
-    description: `Files compared with the group's golden files. Accepting fixes opens one merge request per repository.${previous ? ` New and resolved differences are against ${compareTo ?? 'the previous analysis'}.` : ''}`,
+    description: `Files compared with the fleet's golden files. Accepting fixes opens one merge request per repository.${previous ? ` New and resolved differences are against ${compareTo ?? 'the previous analysis'}.` : ''}`,
     blocks,
   }
 }
 
 /**
- * The `stack` analysis: runtimes, package managers and images across the repositories of one team,
- * and how they match the group's conventions.
+ * The `stack` analysis: runtimes, package managers and images across the repositories of one forge's fleet,
+ * and how they match the fleet's conventions.
  */
 export const stackAnalysis = defineAnalysis<StackData>({
   kind: 'stack',
@@ -708,7 +708,7 @@ export const stackAnalysis = defineAnalysis<StackData>({
     ].filter((section): section is Section => section !== undefined)
     return {
       kind: 'stack',
-      title: `Tech stack: ${data.group}`,
+      title: `Tech stack: ${data.forge}`,
       subtitle: `${plural(readableRepos(data).length, 'repository', 'repositories')}, ${plural(data.components.length, 'component', 'components')}`,
       subject: {
         repo: current.repo,

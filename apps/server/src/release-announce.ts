@@ -38,7 +38,7 @@ import { z } from 'zod'
 
 import { aiLanguageOf } from './ai-language.ts'
 import { type UsageIndex, createUsageIndex, impactOfChanges } from './api-surface/usages.ts'
-import { type ServerDeps, repoKey, repoTarget } from './context.ts'
+import { type ServerDeps, repoKey } from './context.ts'
 import { automaticJobReady } from './jobs.ts'
 import {
   type AffectedRepository,
@@ -50,7 +50,7 @@ import {
 import { type SlackPoster, slackWebPoster } from './slack/client.ts'
 import { slackConnection } from './slack/connection.ts'
 import { listedRepos } from './updates.ts'
-import { crossTeamPolicy } from './visibility.ts'
+import { catalogReachPolicy } from './visibility.ts'
 
 const INDEX_KIND = 'api-surface'
 const INDEX_KEY = 'release:announce:repos'
@@ -217,10 +217,6 @@ const bare = (version: string | undefined) => version?.replace(/^v(?=\d)/, '')
 
 const retryDelayMs = (attempts: number) => Math.min(2 ** Math.max(attempts - 1, 0), 60) * 60_000
 
-/** Whether two repositories share a team: an owner team, or neither has one. */
-const sameTeam = (a: readonly string[], b: readonly string[]) =>
-  (a.length === 0 && b.length === 0) || a.some((team) => b.includes(team))
-
 /** Release announcements in Slack; see `createReleaseAnnouncer`. */
 export interface ReleaseAnnouncer {
   /** A tag reached the repository (webhook or polling). */
@@ -260,9 +256,9 @@ export interface ReleaseAnnouncerOptions {
  * across processes a batch is created once and posted at most once: a process that dies while
  * posting leaves the batch given up after 15 minutes rather than posted twice. When Slack accepts
  * the message in no channel (or no credential is set) the batch is tried again with backoff for a
- * day, unless Slack's error is final (`channel_not_found`, …). Under `access.crossTeam: off` the
- * impact names only repositories of the releasing repository's teams and counts the others; under
- * `metadata` it leaves out file links into other teams' repositories. Nothing here throws:
+ * day, unless Slack's error is final (`channel_not_found`, …). Under `access.catalogReach: off` the
+ * impact names no other repository and only counts them; under `metadata` it leaves out file
+ * links into other repositories. Nothing here throws:
  * failures are logged.
  */
 export function createReleaseAnnouncer(
@@ -348,11 +344,7 @@ export function createReleaseAnnouncer(
     repo: RepoRef,
     parse: (value: unknown) => T,
     entries?: readonly SettingEntry[],
-  ) =>
-    parse(
-      resolveSetting(entries ?? (await store.settings.list(key)), key, repoTarget(config, repo))
-        ?.value,
-    )
+  ) => parse(resolveSetting(entries ?? (await store.settings.list(key)), key, repo)?.value)
 
   const announceOf = (
     repo: RepoRef,
@@ -655,11 +647,11 @@ export function createReleaseAnnouncer(
     return forge ? `${forge.url.replace(/\/+$/u, '')}/${origin.path}` : undefined
   }
 
-  /** What the channel may learn about other teams' repositories (`access.crossTeam`). */
+  /** What the channel may learn about other repositories (`access.catalogReach`). */
   interface Reach {
-    policy: Awaited<ReturnType<typeof crossTeamPolicy>>
-    /** Owner teams of the released repository. */
-    teams: string[]
+    policy: Awaited<ReturnType<typeof catalogReachPolicy>>
+    /** The released repository. */
+    repo: RepoRef
   }
 
   /**
@@ -709,7 +701,7 @@ export function createReleaseAnnouncer(
     const affected: AffectedRepository[] = []
     let hidden = 0
     for (const [origin, entry] of byOrigin) {
-      const own = sameTeam(reach.teams, repoTarget(config, originRepo(origin)).teams)
+      const own = repoKey(originRepo(origin)) === repoKey(reach.repo)
       if (!own && reach.policy === 'off') {
         hidden++
         continue
@@ -841,8 +833,8 @@ export function createReleaseAnnouncer(
           })
         : undefined
     const reach: Reach = {
-      policy: await crossTeamPolicy(store.settings),
-      teams: repoTarget(config, repo).teams,
+      policy: await catalogReachPolicy(store.settings),
+      repo,
     }
     const titles = batch.tags.map((tag) => tag.package ?? repo.path)
     const keyOf = (title: string, version: string) =>

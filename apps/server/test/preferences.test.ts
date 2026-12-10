@@ -10,15 +10,10 @@ import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 
 import { createApp } from '../src/app.ts'
-import { defaultHomeTeams } from '../src/routes/preferences.ts'
 
 const config = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
-  teams: {
-    games: { owns: ['work:games/*'] },
-    tools: { owns: ['work:tools/*'] },
-    puzzles: { owns: ['work:puzzles/*'], members: [{ id: 'widget-dev', role: 'member' }] },
-  },
+  fleet: { work: { include: ['games/*', 'tools/*', 'puzzles/*'], exclude: [] } },
 })
 
 let store: Store
@@ -33,8 +28,11 @@ const asWidget: AuthProvider = {
     name: 'Widget Dev',
     provider: 'header',
     grants: [
-      { scope: { teams: ['games'] }, actions: ['repos:read'] },
-      { scope: { teams: ['games', 'tools', 'gone'] }, actions: ['analyses:read'] },
+      { scope: { repos: ['work:games/*'] }, actions: ['repos:read'] },
+      {
+        scope: { repos: ['work:games/*', 'work:tools/*', 'work:gone/*'] },
+        actions: ['analyses:read'],
+      },
     ],
   }),
   info: () => ({ provider: 'header', methods: [] }),
@@ -68,86 +66,38 @@ const put = (app: ReturnType<typeof setup>, body: unknown) =>
 const read = async (response: Response) => (await response.json()) as UserPreferences
 
 describe('preferences', () => {
-  test('home teams default to the teams of the membership, then the configured teams the grants name', () => {
-    const principal = {
-      id: 'widget-dev',
-      grants: [
-        { scope: { all: true }, actions: ['*'] },
-        { scope: { teams: ['tools', 'gone'] }, actions: ['repos:read'] },
-        { scope: { teams: ['puzzles', 'games'] }, actions: ['analyses:read'] },
-      ],
-    } satisfies Parameters<typeof defaultHomeTeams>[1]
-    expect(defaultHomeTeams(config.teams, principal)).toEqual(['puzzles', 'tools', 'games'])
-    expect(
-      defaultHomeTeams(config.teams, {
-        id: 'other',
-        email: 'Widget-Dev',
-        grants: [{ scope: { all: true }, actions: ['*'] }],
-      }),
-    ).toEqual(['puzzles'])
-    expect(
-      defaultHomeTeams(config.teams, {
-        id: 'other',
-        grants: [{ scope: { all: true }, actions: ['*'] }],
-      }),
-    ).toEqual([])
+  test('GET answers no filter until the principal picks one', async () => {
+    expect(await read(await setup().request('/api/me/preferences'))).toEqual({})
   })
 
-  test('GET answers the membership and grant teams until the principal picks its own', async () => {
+  test('PUT stores the repository filter per principal; null clears it', async () => {
     const app = setup()
-    expect(await read(await app.request('/api/me/preferences'))).toEqual({
-      homeTeams: ['puzzles', 'games', 'tools'],
-      homeTeamsFromMembership: true,
-    })
-  })
-
-  test('PUT stores home teams per principal, deduplicated; null goes back to the default', async () => {
-    const app = setup()
-    const saved = await put(app, { homeTeams: ['tools', 'tools', 'games'] })
+    const saved = await put(app, { repoFilter: 'activity-3m' })
     expect(saved.status).toBe(200)
-    expect(await read(saved)).toEqual({
-      homeTeams: ['tools', 'games'],
-      homeTeamsFromMembership: false,
+    expect(await read(saved)).toEqual({ repoFilter: 'activity-3m' })
+    expect(await read(await app.request('/api/me/preferences'))).toEqual({
+      repoFilter: 'activity-3m',
     })
-    expect(await read(await app.request('/api/me/preferences'))).toMatchObject({
-      homeTeams: ['tools', 'games'],
-    })
-    expect(await store.kv?.get('prefs:widget-dev')).toEqual({ homeTeams: ['tools', 'games'] })
+    expect(await store.kv?.get('prefs:widget-dev')).toEqual({ repoFilter: 'activity-3m' })
     expect((await store.audit?.list({ action: 'user.preferences' }))?.events).toHaveLength(1)
-
-    expect(await read(await put(app, { homeTeams: [] }))).toEqual({
-      homeTeams: [],
-      homeTeamsFromMembership: false,
-    })
-    expect(await read(await put(app, { homeTeams: null }))).toEqual({
-      homeTeams: ['puzzles', 'games', 'tools'],
-      homeTeamsFromMembership: true,
-    })
+    expect(await read(await put(app, { repoFilter: null }))).toEqual({})
   })
 
-  test('preferences stored before teams fall back to the default', async () => {
-    await store.kv?.set('prefs:widget-dev', { homeGroups: [['games', 'tools']] })
-    expect(await read(await setup().request('/api/me/preferences'))).toEqual({
-      homeTeams: ['puzzles', 'games', 'tools'],
-      homeTeamsFromMembership: true,
-    })
+  test('stored values of an older shape read as no preference', async () => {
+    await store.kv?.set('prefs:widget-dev', { homeTeams: ['games'] })
+    expect(await read(await setup().request('/api/me/preferences'))).toEqual({})
   })
 
   test('rejects invalid input, anonymous callers and stores without kv', async () => {
-    expect((await put(setup(), { homeTeams: [''] })).status).toBe(400)
-    expect((await put(setup(), { homeTeams: 'games' })).status).toBe(400)
-    expect((await put(setup(), { homeTeams: ['Games'] })).status).toBe(400)
-    const many = Array.from({ length: 101 }, (_, n) => `team-${n}`)
-    expect((await put(setup(), { homeTeams: many })).status).toBe(400)
+    expect((await put(setup(), { repoFilter: 'activity-2m' })).status).toBe(400)
+    expect((await put(setup(), { repoFilter: 3 })).status).toBe(400)
     const anonymous: AuthProvider = {
       name: 'header',
       authenticate: async () => undefined,
       info: () => ({ provider: 'header', methods: [] }),
     }
     expect((await setup(anonymous).request('/api/me/preferences')).status).toBe(401)
-    expect((await put(setup(asWidget, false), { homeTeams: ['games'] })).status).toBe(503)
-    expect(await read(await setup(asWidget, false).request('/api/me/preferences'))).toMatchObject({
-      homeTeamsFromMembership: true,
-    })
+    expect((await put(setup(asWidget, false), { repoFilter: 'all' })).status).toBe(503)
+    expect(await read(await setup(asWidget, false).request('/api/me/preferences'))).toEqual({})
   })
 })
