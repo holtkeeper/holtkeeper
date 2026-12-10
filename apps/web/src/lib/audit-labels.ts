@@ -21,6 +21,8 @@ const sentences: Record<string, string> = {
   'user.update': 'Changed a person',
   'user.delete': 'Removed a person',
   'user.created': 'Added a person',
+  'user.deleted': 'Deleted a person',
+  'legacy-user.delete': 'Deleted legacy accounts',
   'user.linked': 'Linked a GitLab account by email',
   'user.login': 'Signed in',
   'user.renamed': 'Changed their name',

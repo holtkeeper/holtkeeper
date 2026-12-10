@@ -89,6 +89,11 @@ export interface AuthHost {
   ): Promise<Map<string, RepoRef[]>>
   /** Whether at least one panel forge serves the sign-in provider at `url`. */
   forgeMatches?(signIn: { provider: string; url: string }): Promise<boolean>
+  /**
+   * Drops what the server keeps for a deleted user outside the user store: its tokens,
+   * preferences and chat read markers. Called after the user is removed.
+   */
+  forgetUser?(userId: string): Promise<void>
 }
 
 /**

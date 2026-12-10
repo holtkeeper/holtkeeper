@@ -177,6 +177,7 @@ import type {
   AccessSyncStatus,
   AccountView,
   CreateAgentInput,
+  DeleteUsersResult,
   LoginLinkInput,
   RenameSelfInput,
   UserAccessView,
@@ -732,6 +733,9 @@ export const api = {
     request<LinkResponse>('POST', '/api/auth/admin/users', { body: input }),
   updateUser: (userId: string, input: UpdateUserInput) =>
     request<UserView>('PATCH', `/api/auth/admin/users/${id(userId)}`, { body: input }),
+  deleteUser: (userId: string) =>
+    request<DeleteUsersResult>('DELETE', `/api/auth/admin/users/${id(userId)}`),
+  deleteLegacyUsers: () => request<DeleteUsersResult>('DELETE', '/api/auth/admin/legacy-users'),
   loginLink: (userId: string, input: LoginLinkInput) =>
     request<LinkResponse>('POST', `/api/auth/admin/users/${id(userId)}/login-link`, {
       body: input,

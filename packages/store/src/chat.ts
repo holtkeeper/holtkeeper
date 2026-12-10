@@ -250,5 +250,9 @@ export function memoryChat(): ChatStore {
         .filter(([, user]) => user === userId)
         .map(([threadId]) => threadId ?? '')
         .toSorted(),
+    async forgetUser(userId) {
+      for (const [key, read] of reads) if (read.userId === userId) reads.delete(key)
+      for (const key of mutes) if (key.split('\u0000')[1] === userId) mutes.delete(key)
+    },
   }
 }

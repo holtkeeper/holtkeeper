@@ -17,11 +17,12 @@ bunx holtkeeper <command> [options]
 
 ### `users <action>`
 
-Manages agent accounts of `users` sign-in (see [@holtkeeper/auth-users](../../../packages/auth-users/docs/README.md)) directly in the config's store, without delegation checks: whoever can read the config and its secrets is an operator. People sign in with GitLab and are never created here. Every change is logged with actor `cli`. `<user>` is an id, an email or a name that only one user has.
+Manages accounts of `users` sign-in (see [@holtkeeper/auth-users](../../../packages/auth-users/docs/README.md)) directly in the config's store, without delegation checks: whoever can read the config and its secrets is an operator. People sign in with GitLab and are never created here. Every change is logged with actor `cli`. `<user>` is an id, an email or a name that only one user has.
 
-- `list` — one tab-separated line per user: id, name, email, `admin` or grant count, state (`--json` for the stored users).
+- `list` — one tab-separated line per user: id, name, email, `admin` or grant count, state, account kind: `gitlab`, `agent` or `legacy` (an account from before GitLab sign-in that cannot sign in any more). `--json` prints the stored users with a `kind` field.
 - `add <name> [--admin]` — an enabled agent account with the `viewer` preset (read actions on everything), or `admin` (every action on everything) with `--admin`.
-- `login-link <user> [--ttl 15m]` — a single-use `${publicUrl}/api/auth/link/<token>/login` for an agent account (users with a GitLab identity are refused). Opening it signs the holder in and redirects to `/`; it is how an AI agent gets a browser session to drive the web UI. Treat it like a password until it expires.
+- `login-link <user> [--ttl 15m]` — a single-use `${publicUrl}/api/auth/link/<token>/login` for an agent account (users with a GitLab identity and legacy accounts are refused). Opening it signs the holder in and redirects to `/`; it is how an AI agent gets a browser session to drive the web UI. Treat it like a password until it expires.
+- `delete <user>` — deletes the account for good: identities, login links, repository access, MCP tokens, preferences, snoozes and chat read markers go, the audit log keeps its events and records `user.deleted` with the name and kind. Its sessions and tokens stop working at once. Super admins from the config are refused, and so is a name that several users share; use the id from `list`. Unlike the web UI it does not protect admins or the last admin.
 
 Links need `server.publicUrl`. In Kubernetes run it in a web pod: `kubectl exec deploy/<release>-web -- holtkeeper users login-link Claude -c /app/config/holtkeeper.config.ts`.
 

@@ -6,9 +6,10 @@ import { hasAdminGrant } from './access.ts'
 import type { Context } from './context.ts'
 import { HttpError } from './errors.ts'
 import { issueLink } from './links.ts'
-import { adminGrants, hasSignInIdentity, presetGrants } from './manage.ts'
+import { type AccountKind, accountKind, adminGrants, presetGrants } from './manage.ts'
 import type { AccessSyncStatus } from './views.ts'
 import {
+  type DeleteResult,
   type LinkResponse,
   type PeopleSummary,
   type UserAccessView,
@@ -136,11 +137,14 @@ export async function updateUser(
   if (user.id === caller.id) throw new HttpError(403, 'you may not change your own account here')
   if (await ctx.access.isSuperAdmin(user))
     throw new HttpError(403, 'super admins come from the config file')
-  const agent = !(await hasSignInIdentity(ctx.store, user))
+  const kind = await accountKind(ctx.store, user)
+  const agent = kind === 'agent'
   const superAdmin = await callerIsSuperAdmin(ctx, caller)
   const isAdmin = hasAdminGrant(user.grants)
 
   let grants = user.grants
+  if (kind === 'legacy' && (input.admin !== undefined || input.preset !== undefined))
+    throw new HttpError(400, 'legacy accounts cannot sign in; delete them instead')
   if (input.admin !== undefined) {
     if (agent) throw new HttpError(400, 'agent accounts use presets')
     grants = input.admin
@@ -182,11 +186,84 @@ export async function loginLink(
   requireAdmin(caller)
   const user = await targetUser(ctx, id)
   if (user.disabled) throw new HttpError(409, 'the account is disabled')
-  if (await hasSignInIdentity(ctx.store, user))
+  if ((await accountKind(ctx.store, user)) !== 'agent')
     throw new HttpError(409, 'login links are only for agent accounts')
   if (hasAdminGrant(user.grants) && !(await callerIsSuperAdmin(ctx, caller)))
     throw new HttpError(403, 'only super admins may sign in as an admin agent')
   return link(ctx, caller, user, linkTtls[input.ttl])
+}
+
+/** Why `user` may not be deleted by `caller`, as an `HttpError`; `undefined` when it may. */
+async function deleteRefusal(
+  ctx: Context,
+  caller: Principal,
+  user: User,
+  kind: AccountKind,
+): Promise<HttpError | undefined> {
+  if (user.id === caller.id) return new HttpError(403, 'you may not delete your own account')
+  if (await ctx.access.isSuperAdmin(user))
+    return new HttpError(403, 'super admins come from the config file')
+  if (!hasAdminGrant(user.grants)) return undefined
+  if (!(await callerIsSuperAdmin(ctx, caller)))
+    return new HttpError(403, 'only super admins may delete admins')
+  if (kind === 'legacy' || user.disabled) return undefined
+  const others = await Promise.all(
+    (await ctx.store.listUsers())
+      .filter((each) => each.id !== user.id && !each.disabled && !each.legacy)
+      .map(async (each) => hasAdminGrant(each.grants) || (await ctx.access.isSuperAdmin(each))),
+  )
+  return others.some(Boolean) ? undefined : new HttpError(409, 'the last admin cannot be deleted')
+}
+
+async function remove(ctx: Context, caller: Principal, user: User, kind: AccountKind) {
+  await ctx.store.removeUser(user.id)
+  ctx.access.invalidate(user.id)
+  await ctx.host()?.forgetUser?.(user.id)
+  await ctx.log(caller.id, 'user.deleted', user.id, { name: user.name, kind })
+}
+
+/**
+ * Deletes one account for good: nobody deletes themselves or a super admin from config, admins
+ * need a super admin, and the last enabled admin stays. Its sessions and tokens stop working at
+ * once.
+ */
+export async function deleteAccount(
+  ctx: Context,
+  caller: Principal,
+  id: string,
+): Promise<DeleteResult> {
+  requireAdmin(caller)
+  const user = await targetUser(ctx, id)
+  const kind = await accountKind(ctx.store, user)
+  const refusal = await deleteRefusal(ctx, caller, user, kind)
+  if (refusal) throw refusal
+  await remove(ctx, caller, user, kind)
+  return { deleted: [{ id: user.id, name: user.name, kind }], skipped: [] }
+}
+
+/**
+ * Deletes every legacy account the caller may delete; the ones they may not (legacy admins for
+ * callers who are not super admins) are skipped with the reason.
+ */
+export async function deleteLegacyAccounts(ctx: Context, caller: Principal): Promise<DeleteResult> {
+  requireAdmin(caller)
+  const result: DeleteResult = { deleted: [], skipped: [] }
+  const legacy = (await ctx.store.listUsers()).filter((user) => user.legacy)
+  for (const user of legacy) {
+    // oxlint-disable-next-line no-await-in-loop -- one account at a time keeps the audit order
+    const kind = await accountKind(ctx.store, user)
+    if (kind !== 'legacy') continue
+    // oxlint-disable-next-line no-await-in-loop -- see above
+    const refusal = await deleteRefusal(ctx, caller, user, kind)
+    if (refusal) {
+      result.skipped.push({ id: user.id, name: user.name, reason: refusal.message })
+      continue
+    }
+    // oxlint-disable-next-line no-await-in-loop -- see above
+    await remove(ctx, caller, user, kind)
+    result.deleted.push({ id: user.id, name: user.name, kind })
+  }
+  return result
 }
 
 const syncStatusKey = 'access:sync:status'
@@ -209,6 +286,7 @@ export async function summarizeUsers(ctx: Context, caller: Principal): Promise<P
     admins: enabled.filter((view) => view.role === 'admin').length,
     members: enabled.filter((view) => view.role === 'member').length,
     agents: enabled.filter((view) => view.role === 'agent').length,
+    legacy: views.filter((view) => view.role === 'legacy').length,
     disabled: views.length - enabled.length,
     noAccess: enabled.filter(
       (view) => view.role === 'member' && view.access.manage + view.access.read === 0,

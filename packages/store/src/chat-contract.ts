@@ -386,4 +386,21 @@ export function chatStoreTests(store: () => Store) {
     expect(await chat.mutedThreads('user-2')).toEqual(['t1'])
     expect(await chat.mutedThreads('user-3')).toEqual([])
   })
+
+  test('chat: forgetting a person drops their read markers and mutes only', async () => {
+    const chat = store().chat
+    await chat.createThread(thread('t1'))
+    await chat.addMessage(message('m1', 't1', 1, { authorId: 'user-1' }))
+    await chat.markRead('t1', 'user-1', 'm1')
+    await chat.markRead('t1', 'user-2', 'm1')
+    await chat.setMuted('t1', 'user-1', true)
+    await chat.setMuted('t1', 'user-2', true)
+    await chat.forgetUser('user-1')
+    await chat.forgetUser('nobody')
+    expect(await chat.reads('user-1')).toEqual([])
+    expect(await chat.mutedThreads('user-1')).toEqual([])
+    expect((await chat.reads('user-2')).map((read) => read.threadId)).toEqual(['t1'])
+    expect(await chat.mutedThreads('user-2')).toEqual(['t1'])
+    expect((await chat.listMessages('t1')).map((m) => m.id)).toEqual(['m1'])
+  })
 }

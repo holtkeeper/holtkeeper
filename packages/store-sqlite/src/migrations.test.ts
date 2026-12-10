@@ -1306,4 +1306,46 @@ describe('migrate', () => {
     expect(await approvals.getFile('work:shapes/a')).toBeUndefined()
     expect(await approvals.decisions({ repo: 'work:shapes/a' })).toEqual([])
   })
+
+  test('v49 marks users without an identity who signed in with a passkey as legacy', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hk-sqlite-')), 'store.db')
+    const db = new Database(path, { create: true })
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 48),
+    )
+    for (const id of ['person', 'enrolled', 'agent', 'gitlab', 'quiet'])
+      db.run(
+        `INSERT INTO users (id, name, grants, disabled, session_version, created_at)
+         VALUES (?, ?, '[]', 0, 1, 'now')`,
+        [id, id],
+      )
+    db.run(`INSERT INTO identities (provider, subject, user_id) VALUES ('gitlab', '7', 'gitlab')`)
+    const events: [string, string, Record<string, unknown> | undefined][] = [
+      ['person', 'user.login', { method: 'passkey' }],
+      ['enrolled', 'passkey.registered', undefined],
+      ['agent', 'user.login', { method: 'login' }],
+      ['agent', 'user.login', { method: 'link' }],
+      ['gitlab', 'passkey.registered', undefined],
+      ['quiet', 'user.update', undefined],
+    ]
+    for (const [index, [target, action, details]] of events.entries())
+      db.run(
+        `INSERT INTO audit_events (seq, id, at, actor_id, via, action, target_type, target_id, outcome, event, prev_hash, hash)
+         VALUES (?, ?, 'now', ?, 'ui', ?, 'user', ?, 'ok', ?, '', '')`,
+        [
+          index + 1,
+          `e${index}`,
+          target,
+          action,
+          target,
+          JSON.stringify({ action, target: { type: 'user', id: target }, details }),
+        ],
+      )
+    migrate(db)
+    db.close()
+    const { users } = sqliteStore({ path })
+    const legacy = (await users.listUsers()).filter((u) => u.legacy).map((u) => u.id)
+    expect(legacy).toEqual(['person', 'enrolled'])
+  })
 })

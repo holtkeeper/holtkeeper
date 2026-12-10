@@ -138,6 +138,7 @@ interface UserRow {
   created_by: string | null
   avatar_seed: string | null
   last_seen_at: string | null
+  legacy: number
 }
 
 const toUser = (r: UserRow): User => ({
@@ -151,6 +152,7 @@ const toUser = (r: UserRow): User => ({
   ...(r.created_by !== null && { createdBy: r.created_by }),
   ...(r.avatar_seed !== null && { avatarSeed: r.avatar_seed }),
   ...(r.last_seen_at !== null && { lastSeenAt: r.last_seen_at }),
+  ...(r.legacy === 1 && { legacy: true }),
 })
 
 interface IdentityRow {
@@ -307,11 +309,12 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
       'SELECT * FROM users WHERE email_lower = ? ORDER BY seq LIMIT 1',
     ),
     userPut: db.prepare(
-      `INSERT INTO users (id, name, email, email_lower, grants, disabled, session_version, created_at, created_by, avatar_seed, last_seen_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO users (id, name, email, email_lower, grants, disabled, session_version, created_at, created_by, avatar_seed, last_seen_at, legacy)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, email_lower = excluded.email_lower,
          grants = excluded.grants, disabled = excluded.disabled, session_version = excluded.session_version,
          created_at = excluded.created_at, created_by = excluded.created_by, avatar_seed = excluded.avatar_seed,
+         legacy = excluded.legacy,
          last_seen_at = max(coalesce(last_seen_at, excluded.last_seen_at), coalesce(excluded.last_seen_at, last_seen_at))`,
     ),
     userRemove: db.prepare('DELETE FROM users WHERE id = ?'),
@@ -511,6 +514,7 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
           orNull(u.createdBy),
           orNull(u.avatarSeed),
           orNull(u.lastSeenAt),
+          u.legacy ? 1 : 0,
         )
       },
       async touchUser(id, at) {

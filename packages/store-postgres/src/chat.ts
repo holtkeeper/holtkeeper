@@ -242,5 +242,12 @@ export function postgresChat(db: () => Promise<Db>): ChatStore {
         ORDER BY thread_id COLLATE "C"`
       return rows.map((row) => row.thread_id)
     },
+    async forgetUser(userId) {
+      const { sql, t } = await db()
+      await sql.begin(async (tx) => {
+        await tx`DELETE FROM ${t.chatThreadMutes} WHERE user_id = ${userId}`
+        await tx`DELETE FROM ${t.chatThreadReads} WHERE user_id = ${userId}`
+      })
+    },
   }
 }

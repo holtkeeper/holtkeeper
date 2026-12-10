@@ -1211,6 +1211,46 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     expect(await value('mcp:tokens:u2')).toEqual([{ id: 't3' }])
     expect(await value('other')).toEqual({ toolsets: 1 })
   })
+
+  test('migration 48 marks users without an identity who signed in with a passkey as legacy', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 47),
+    )
+    const exec = (query: string, params: unknown[] = []) =>
+      admin!.unsafe(query.replaceAll('$schema', schema), params)
+    for (const id of ['person', 'enrolled', 'agent', 'gitlab', 'quiet'])
+      await exec(
+        `INSERT INTO $schema.users (id, name, grants, disabled, session_version, created_at)
+         VALUES ($1, $1, '[]', false, 1, now())`,
+        [id],
+      )
+    await exec(
+      `INSERT INTO $schema.identities (provider, subject, user_id) VALUES ('gitlab', '7', 'gitlab')`,
+    )
+    const events: [string, string, Record<string, unknown> | undefined][] = [
+      ['person', 'user.login', { method: 'passkey' }],
+      ['enrolled', 'passkey.registered', undefined],
+      ['agent', 'user.login', { method: 'login' }],
+      ['agent', 'user.login', { method: 'link' }],
+      ['gitlab', 'passkey.registered', undefined],
+      ['quiet', 'user.update', undefined],
+    ]
+    for (const [index, [target, action, details]] of events.entries())
+      // oxlint-disable-next-line no-await-in-loop -- seq must follow insertion order
+      await exec(
+        `INSERT INTO $schema.audit_events (seq, id, at, actor_id, action, target_type, target_id, outcome, via, event)
+         VALUES ($1, $2, now(), $3, $4, 'user', $3, 'ok', 'ui', ${json({ action, details })})`,
+        [index + 1, `e${index}`, target, action],
+      )
+    expect(await migrate(admin!, schema)).toContain(48)
+    const store = postgresStore({ url: url!, schema })
+    const legacy = (await store.users.listUsers()).filter((u) => u.legacy).map((u) => u.id)
+    expect(legacy).toEqual(['person', 'enrolled'])
+    await store.close()
+  })
 })
 
 describe('postgres store without a database', () => {

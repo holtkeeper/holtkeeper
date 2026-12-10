@@ -110,6 +110,8 @@ export function sqliteChat(db: Database): ChatStore {
       'INSERT INTO chat_thread_mutes (thread_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
     ),
     unmute: db.prepare('DELETE FROM chat_thread_mutes WHERE thread_id = ? AND user_id = ?'),
+    forgetMutes: db.prepare('DELETE FROM chat_thread_mutes WHERE user_id = ?'),
+    forgetReads: db.prepare('DELETE FROM chat_thread_reads WHERE user_id = ?'),
     muted: db.query<{ thread_id: string }, [string]>(
       'SELECT thread_id FROM chat_thread_mutes WHERE user_id = ? ORDER BY thread_id',
     ),
@@ -254,5 +256,11 @@ export function sqliteChat(db: Database): ChatStore {
       else sql.unmute.run(threadId, userId)
     },
     mutedThreads: async (userId) => sql.muted.all(userId).map((row) => row.thread_id),
+    async forgetUser(userId) {
+      db.transaction(() => {
+        sql.forgetMutes.run(userId)
+        sql.forgetReads.run(userId)
+      })()
+    },
   }
 }

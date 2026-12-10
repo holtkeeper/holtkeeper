@@ -14,7 +14,7 @@ await store.close()
 
 `sqliteStore({ path })` opens (and creates) the file, sets `journal_mode=WAL`, `foreign_keys=ON` and `busy_timeout=5000`, and applies pending migrations before returning. The parent directory must exist.
 
-Identities, link tokens and repository access reference their user with a foreign key: saving one for an unknown user fails, and `removeUser` cascades to all three. v8 also adds `users.avatar_seed`.
+Identities, link tokens and repository access reference their user with a foreign key: saving one for an unknown user fails, and `removeUser` cascades to all three. v8 also adds `users.avatar_seed`. v49 adds `users.legacy` and sets it for users without an identity whose audit events show a passkey registration, a recovery, an OIDC sign-up or link, or a sign-in other than by login link (`User.legacy`).
 
 `audit.summary` groups days by the first ten characters of `at` (timestamps are stored as UTC ISO strings) and reads actor names from the stored event JSON.
 
@@ -28,7 +28,7 @@ Columns that are queried or filtered are real columns; nested data is JSON text.
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `credentials`                  | `id`, `name`, `kind`, `url`, `secret`, `expires_at`, `last_rotated_at`, `last_error`, `last_used_at` (v27), timestamps                                                  | `scope`, `rotation`, `options` (v5), `capabilities` (v17)  |
 | `settings`                     | `id`, `key`, `secret`, `updated_at`, `updated_by`                                                                                                                       | `scope`, `value`                                           |
-| `users`                        | `id`, `name`, `email`, `email_lower`, `disabled`, `session_version`, `created_*`, `last_seen_at` (v27)                                                                  | `grants`                                                   |
+| `users`                        | `id`, `name`, `email`, `email_lower`, `disabled`, `session_version`, `created_*`, `last_seen_at` (v27), `legacy` (v49)                                                  | `grants`                                                   |
 | `identities`                   | `(provider, subject)`, `user_id`, `email`, `username` (index `(provider, username COLLATE NOCASE)`), `avatar_url`, `updated_at`                                         |                                                            |
 | `forge_activity` (v42)         | `(forge, repo_path, day, user_id)`, `username`, `commits`, `merge_requests`, `reviews`, `comments`, `last_at`; indexes `(forge, user_id, day)`, `(day)`                 |                                                            |
 | `repo_access` (v41)            | `(user_id, forge, path)`, `level`, `source`, `synced_at`; index `(forge, path)`                                                                                         |                                                            |

@@ -1234,6 +1234,8 @@ export function useUserMutations() {
         api.loginLink(id, input),
       onSuccess,
     }),
+    remove: useMutation({ mutationFn: (id: string) => api.deleteUser(id), onSuccess }),
+    removeLegacy: useMutation({ mutationFn: () => api.deleteLegacyUsers(), onSuccess }),
   }
 }
 

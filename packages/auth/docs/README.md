@@ -27,7 +27,7 @@ interface AuthProvider {
 - `info()` tells the UI which sign-in buttons to show (`{ kind: 'oauth', id, label, url }`) and where to log out.
 - `start()` runs once at server start and returns lines to log.
 - `signIn` names the forge people sign in with (`{ provider: 'gitlab', url }`), so the server can match it against the panel forges.
-- `attach(host)` is called once by the server: `AuthHost.trackedRepos(signIn, paths)` maps forge paths to the tracked repositories they are, and `forgeMatches(signIn)` says whether any panel forge serves the sign-in forge.
+- `attach(host)` is called once by the server: `AuthHost.trackedRepos(signIn, paths)` maps forge paths to the tracked repositories they are, `forgeMatches(signIn)` says whether any panel forge serves the sign-in forge, and `forgetUser(userId)` drops what the server keeps for a deleted user outside the user store (tokens, preferences, chat read markers).
 - `principalFor(id)` is the current principal of a stored user (tokens and chat commands act as it); `accountOf(id)` is their sign-in account and whether they are a super admin, for `/api/me`.
 
 ## OAuthSignIn

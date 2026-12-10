@@ -109,6 +109,12 @@ export interface User {
    * the later of the stored and the given value, so a write never moves it back.
    */
   lastSeenAt?: Timestamp
+  /**
+   * An account from before GitLab sign-in that is not an agent account; it cannot sign in any
+   * more. Set by a store migration from the audit log; meaningless once the user has a sign-in
+   * identity.
+   */
+  legacy?: boolean
 }
 
 /**
@@ -153,7 +159,10 @@ export interface UserStore {
   getUser(id: string): Promise<User | undefined>
   findUserByEmail(email: string): Promise<User | undefined>
   putUser(user: User): Promise<void>
-  /** Removes the user with its identities, link tokens and repository access. */
+  /**
+   * Removes the user with its identities, link tokens and repository access; unknown ids are
+   * ignored. Audit events naming the user stay.
+   */
   removeUser(id: string): Promise<void>
   /** Sets `lastSeenAt` to `at` when it is later than the stored value; unknown ids are ignored. */
   touchUser(id: string, at: Timestamp): Promise<void>
@@ -2099,6 +2108,8 @@ export interface ChatStore {
   setMuted(threadId: string, userId: string, muted: boolean): Promise<void>
   /** Ids of the threads the person muted, sorted. */
   mutedThreads(userId: string): Promise<string[]>
+  /** Drops the person's read markers and mutes; threads and messages they wrote stay. */
+  forgetUser(userId: string): Promise<void>
 }
 
 /** Everything Holtkeeper persists. Implementations: in-memory, SQLite, Postgres. */

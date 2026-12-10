@@ -111,6 +111,7 @@ export const userRoleLabels: Readonly<Record<UserRole, string>> = {
   admin: 'Admin',
   member: 'Member',
   agent: 'Agent',
+  legacy: 'Legacy',
 }
 
 /** The tag tone of every `UserRole`. */
@@ -119,6 +120,7 @@ export const userRoleTone = {
   admin: 'info',
   member: 'default',
   agent: 'default',
+  legacy: 'warning',
 } as const satisfies Record<UserRole, string>
 
 /** What each `UserRole` means, for Settings › People & access. */
@@ -128,6 +130,8 @@ export const userRoleDescriptions: Readonly<Record<UserRole, string>> = {
   admin: 'Everything on every repository: people, credentials, AI budget and integrations.',
   member: 'Signed in with GitLab. Reads and manages the repositories their GitLab roles allow.',
   agent: 'An account without GitLab for AI agents and scripts, signing in with login links.',
+  legacy:
+    'An account from before GitLab sign-in. It cannot sign in any more; delete it unless the person signs in with GitLab again.',
 }
 
 /** `Manage` or `Read`: what a repository role from GitLab allows in Holtkeeper. */
