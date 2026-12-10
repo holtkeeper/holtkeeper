@@ -7,7 +7,13 @@ import {
   reviewLocale,
   reviewMessageCatalog,
 } from '@holtkeeper/review'
-import type { Job, ReviewGate, ReviewGateLevel, ReviewRequestVia } from '@holtkeeper/store'
+import type {
+  AuditActor,
+  Job,
+  ReviewGate,
+  ReviewGateLevel,
+  ReviewRequestVia,
+} from '@holtkeeper/store'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
 
 import { appendAudit } from './audit.ts'
@@ -110,6 +116,9 @@ export async function ensureOffNote(
     const pending =
       existing.noteId === undefined &&
       existing.level !== 'silent' &&
+      existing.optedOutAt === undefined &&
+      existing.requestedAt === undefined &&
+      existing.requests === 0 &&
       deps.now().getTime() - Date.parse(existing.createdAt) > PENDING_NOTE_MS
     if (!pending) return false
     await gates.remove(repo, mr.id)
@@ -229,11 +238,17 @@ export async function requestReview(
     head?: string
     /** Extra review options, e.g. from command arguments. */
     options?: Record<string, unknown>
+    /** Who the audit log names; by default the forge account `by`. */
+    actor?: AuditActor
   },
 ): Promise<RequestOutcome> {
   const forge = deps.config.forges[repo.forge]?.create()
   const mr = await forge?.getMergeRequest?.(repo.path, iid).catch(() => undefined)
   const mode = await reviewModeFor(deps, repo, { id: iid, authorId: mr?.authorId })
+  if (mr && mr.state !== 'open')
+    return { status: 'refused', mode, reason: `the merge request is ${mr.state}` }
+  if (await deps.readOnly?.(repo))
+    return { status: 'refused', mode, reason: `${repo.path} is read-only` }
   if (mode.mode === 'silent' && input.via === 'mcp')
     return {
       status: 'refused',
@@ -316,9 +331,10 @@ export async function requestReview(
   await appendAudit(deps.store, {
     at: deps.now().toISOString(),
     actor:
-      input.via === 'button'
+      input.actor ??
+      (input.via === 'button'
         ? { id: 'review-link', name: 'review-link', provider: 'link' }
-        : { id: `${repo.forge}:${input.by}`, name: input.by, provider: repo.forge },
+        : { id: `${repo.forge}:${input.by}`, name: input.by, provider: repo.forge }),
     via: input.via === 'mcp' || input.via === 'button' ? 'api' : 'webhook',
     action: 'review.request',
     target: { type: 'merge_request', id: String(iid), repo: repoKey(repo) },

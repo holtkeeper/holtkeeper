@@ -37,6 +37,7 @@ import { type McpTokens, mcpTokens } from '../api-surface/tokens.ts'
 import { type McpPersonCalls, mcpUsage } from '../api-surface/usage.ts'
 import { createUsageIndex } from '../api-surface/usages.ts'
 import { askService } from '../ask.ts'
+import { auditActorOf } from '../audit.ts'
 import { canReadRepo } from '../chat-threads.ts'
 import {
   type AppContext,
@@ -560,7 +561,11 @@ export function createApiSurface(deps: ServerDeps) {
           ...(deps.readOnly && { readOnly: deps.readOnly }),
           onQueued: (job) => noteReviewJob(deps, job),
           request: (repo, mergeRequest) =>
-            requestReview(deps, repo, mergeRequest, { via: 'mcp', by: principal.name }),
+            requestReview(deps, repo, mergeRequest, {
+              via: 'mcp',
+              by: principal.name,
+              actor: auditActorOf(principal, deps.auth.name),
+            }),
           auth: deps.auth,
           now: deps.now,
         },

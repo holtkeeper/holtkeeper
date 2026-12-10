@@ -42,7 +42,7 @@ export interface ManagedConfig {
  * forges built with their credential's token and a `fetch` limited under the credential id. Every forge client refuses
  * changes to repositories `repo.freeze` keeps read-only (the most specific entry in force is a freeze, not a lift), and notes on merge
  * requests of silent repositories (`mergeRequests.review` mode `silent`), except on a merge request
- * someone asked the bot to review (its gate has a request; looked up at most every 30 seconds).
+ * someone asked the bot to review (its gate has a request; a found request is cached for 30 seconds).
  */
 export async function startManagedConfig(options: ManagedConfigOptions): Promise<ManagedConfig> {
   const { store, vault, credentials, limiter } = options
@@ -63,20 +63,18 @@ export async function startManagedConfig(options: ManagedConfigOptions): Promise
     if (!current) throw new Error('the config is not loaded yet')
     return current()
   })
-  const requested = new Map<string, { at: number; value: Promise<boolean> }>()
-  const wasRequested = (id: string, path: string, mergeRequest: number) => {
+  const requested = new Map<string, number>()
+  const wasRequested = async (id: string, path: string, mergeRequest: number) => {
     const key = `${id}:${path}!${mergeRequest}`
     const at = Date.now()
     const cached = requested.get(key)
-    if (cached && at - cached.at < GATE_CACHE_MS) return cached.value
-    const value = store.reviewGates
-      .get({ forge: id, path }, mergeRequest)
-      .then((gate) => gate?.requestedAt !== undefined)
-    requested.set(key, { at, value })
+    if (cached !== undefined && at - cached < GATE_CACHE_MS) return true
+    const gate = await store.reviewGates.get({ forge: id, path }, mergeRequest)
+    if (gate?.requestedAt === undefined) return false
+    requested.set(key, at)
     if (requested.size > 1000)
-      for (const [old, entry] of requested)
-        if (at - entry.at >= GATE_CACHE_MS) requested.delete(old)
-    return value
+      for (const [old, seen] of requested) if (at - seen >= GATE_CACHE_MS) requested.delete(old)
+    return true
   }
   const silent = async (id: string, path: string, mergeRequest?: number) => {
     if ((await silentFor({ store }, { forge: id, path })) === undefined) return false

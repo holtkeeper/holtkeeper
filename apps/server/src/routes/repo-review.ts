@@ -64,7 +64,8 @@ function repoReviewView(
  * `GET /api/repos/review?repo=` (`repos:read`) and `PUT /api/repos/review?repo=`
  * (`settings:write` on the repository): the repository's `mergeRequests.review` mode, and the
  * repository-exact entry people who manage the repository set to `automatic` or `requested`, or
- * remove (`inherit`). `silent` is refused here: the silent list is kept in Settings.
+ * remove (`inherit`). `silent` is refused here, and so is any change while the repository is
+ * silent: the silent list is kept in Settings.
  */
 export function repoReviewRoutes(deps: ServerDeps) {
   const app = new Hono<Env>()
@@ -96,6 +97,10 @@ export function repoReviewRoutes(deps: ServerDeps) {
     const entries = await deps.store.settings.list(KEY)
     const own = entries.filter((entry) => isOwnEntry(entry, repo))
     const before = repoReviewView(entries, repo, true)
+    if (before.mode === 'silent')
+      throw new HTTPException(409, {
+        message: 'this repository is silent: an admin changes that in Settings › Policies',
+      })
     for (const entry of own.slice(1)) await deps.store.settings.remove(entry.id)
     const value: RepoReviewInput | { mode: 'silent' } = input
     if ('inherit' in value) {

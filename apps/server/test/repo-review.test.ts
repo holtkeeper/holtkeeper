@@ -109,4 +109,20 @@ describe('repository review mode', () => {
     expect((await call('PUT', 'reader', { mode: 'requested' })).status).toBe(403)
     expect((await call('GET', 'reader', undefined, 'other:x/y')).status).toBe(404)
   })
+
+  test('leaves a silent repository alone', async () => {
+    await store.settings.put({
+      id: 'quiet',
+      key: 'mergeRequests.review',
+      scope: { repos: ['work:shapes/widget'] },
+      value: { mode: 'silent' },
+      secret: false,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    })
+    expect((await call('PUT', 'maintainer', { mode: 'automatic' })).status).toBe(409)
+    expect((await call('PUT', 'maintainer', { inherit: true })).status).toBe(409)
+    expect(await store.settings.list('mergeRequests.review')).toMatchObject([
+      { id: 'quiet', value: { mode: 'silent' } },
+    ])
+  })
 })

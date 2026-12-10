@@ -26,6 +26,7 @@ let posted: { noteId: number; body: string }[]
 let edited: { noteId: number; body: string }[]
 let comments: string[]
 let authorId: string | undefined
+let mrState: string
 
 const fakeForge = {
   kind: 'gitlab',
@@ -35,7 +36,7 @@ const fakeForge = {
     description: '',
     sourceBranch: 'feature/round',
     targetBranch: 'main',
-    state: 'open',
+    state: mrState,
     draft: false,
     labels: [],
     author: 'jane',
@@ -193,6 +194,7 @@ beforeEach(() => {
   edited = []
   comments = []
   authorId = undefined
+  mrState = 'open'
   clock = new Date('2026-12-10T10:00:00.000Z')
 })
 
@@ -299,6 +301,43 @@ describe('review requests', () => {
     expect(comments.at(-1)).toContain(String(REQUEST_CAP))
     clock = new Date('2026-12-11T09:00:00.000Z')
     expect((await requestReview(deps(), repo, 7, { via: 'mcp', by: 'Kim' })).status).toBe('queued')
+  })
+
+  test('a merge request opted out without a note keeps its opt-out on later events', async () => {
+    await store.reviewGates.create({
+      repo,
+      mergeRequest: 7,
+      level: 'merge-request',
+      optedOutAt: '2026-12-10T08:00:00.000Z',
+      requests: 0,
+      createdAt: '2026-12-10T08:00:00.000Z',
+      updatedAt: '2026-12-10T08:00:00.000Z',
+    })
+    await hook('Merge Request Hook', {
+      ...opened(),
+      object_attributes: { ...opened().object_attributes, action: 'reopen' },
+    })
+    expect(await reviewJobs()).toEqual([])
+    expect(posted).toEqual([])
+    expect((await store.reviewGates.get(repo, 7))?.optedOutAt).toBe('2026-12-10T08:00:00.000Z')
+  })
+
+  test('requests on a merged merge request are refused', async () => {
+    mrState = 'merged'
+    const outcome = await requestReview(deps(), repo, 7, { via: 'button', by: 'link' })
+    expect(outcome).toMatchObject({ status: 'refused', reason: 'the merge request is merged' })
+    expect(await reviewJobs()).toEqual([])
+  })
+
+  test('MCP requests are audited as the token owner', async () => {
+    await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
+    await requestReview(deps(), repo, 7, {
+      via: 'mcp',
+      by: 'Kim',
+      actor: { id: 'user-kim', name: 'Kim', provider: 'gitlab' },
+    })
+    const [event] = (await store.audit.list({ action: 'review.request' })).events
+    expect(event?.actor).toEqual({ id: 'user-kim', name: 'Kim', provider: 'gitlab' })
   })
 
   test('MCP requests are refused in silent repositories, mentions are not', async () => {
