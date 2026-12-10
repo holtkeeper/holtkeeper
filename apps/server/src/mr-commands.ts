@@ -1,4 +1,4 @@
-import { can, type Principal } from '@holtkeeper/access'
+import { can } from '@holtkeeper/access'
 import {
   type ChatCommand,
   type ChatRouter,
@@ -18,11 +18,11 @@ interface MergeRequestCommands {
   /** Answers on the merge request a command was posted on. */
   readonly surface: ChatSurface
   /**
-   * A router with the built-in `help` plus `extra` (e.g. commands that queue analyzers). With
-   * `principal` actions are checked against its grants; otherwise the Holtkeeper user behind the
-   * actor's forge account (matched through the sign-in identity) decides.
+   * A router with the built-in `help` plus `extra` (e.g. commands that queue analyzers). The
+   * Holtkeeper user behind the actor's forge account (matched through the sign-in identity) decides
+   * what it may run.
    */
-  router(extra?: readonly ChatCommand<unknown>[], options?: { principal?: Principal }): ChatRouter
+  router(extra?: readonly ChatCommand<unknown>[]): ChatRouter
 }
 
 function createCommands(deps: ServerDeps): MergeRequestCommands {
@@ -32,18 +32,10 @@ function createCommands(deps: ServerDeps): MergeRequestCommands {
     marker: COMMAND_MARKER,
   })
 
-  const router = (
-    extra: readonly ChatCommand<unknown>[] = [],
-    options: { principal?: Principal } = {},
-  ) =>
+  const router = (extra: readonly ChatCommand<unknown>[] = []) =>
     createChatRouter({
       commands: [...extra],
       authorize: async (actor, action, repo) => {
-        const signedIn = options.principal
-        if (signedIn)
-          return can(signedIn, action, repo ? { kind: 'repo', repo: repo } : { kind: 'global' })
-            ? { allowed: true, principal: signedIn }
-            : { allowed: false, reason: 'forbidden' }
         if (!repo || !actor.externalId) return { allowed: false, reason: 'not-linked' }
         const principal = await principalForForgeAccount(deps, repo.forge, {
           id: actor.externalId,
