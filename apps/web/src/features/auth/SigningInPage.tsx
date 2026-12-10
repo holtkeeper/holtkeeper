@@ -70,7 +70,17 @@ export function SigningInPage() {
     },
   })
   const me = useMe()
-  const outcome = signInOutcome(status.data, statusOf(status.error))
+  const gone = signInGone(statusOf(status.error))
+  const refetchMe = me.refetch
+  useEffect(() => {
+    if (gone) void refetchMe()
+  }, [gone, refetchMe])
+  const signedIn = gone && Boolean(me.data?.principal)
+  const outcome = signedIn
+    ? ({ kind: 'go', to: next } as const)
+    : gone && me.isFetching
+      ? ({ kind: 'wait' } as const)
+      : signInOutcome(status.data, statusOf(status.error))
   const goTo = outcome.kind === 'go' ? outcome.to : undefined
 
   useEffect(() => {
