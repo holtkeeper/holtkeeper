@@ -581,11 +581,11 @@ describe('internal agents', () => {
     expect(closed.canRead({ forge: 'work', path: 'shapes/circle' })).toBe(true)
   })
 
-  test('chat follows the asker: their reach under the policy', () => {
+  test('an asker’s reach under the policy decides', () => {
     const asker = principal([{ scope: { repos: ['work:shapes/*'] }, actions: ['ai:read'] }])
-    const chat = agentCatalogContext({ ...base(), policy: 'snippets', requester: asker })
-    expect(chat.canRead(colors)).toBe(false)
-    expect(chat.canRead({ forge: 'work', path: 'shapes/circle' })).toBe(false)
+    const asked = agentCatalogContext({ ...base(), policy: 'snippets', requester: asker })
+    expect(asked.canRead(colors)).toBe(false)
+    expect(asked.canRead({ forge: 'work', path: 'shapes/circle' })).toBe(false)
     const reader = principal([{ scope: { repos: ['work:shapes/*'] }, actions: ['repos:read'] }])
     expect(
       agentCatalogContext({ ...base(), policy: 'snippets', requester: reader }).canRead(colors),

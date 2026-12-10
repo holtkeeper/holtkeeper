@@ -33,17 +33,6 @@ import type {
   VirtualReviewFile,
   AnalysisBackfillInput,
   AnalysisBackfillStarted,
-  ChatMessageList,
-  ChatPeopleView,
-  ChatPostInput,
-  ChatPostResult,
-  ChatReadInput,
-  ChatThreadInput,
-  ChatThreadContextView,
-  ChatThreadList,
-  ChatThreadPatchInput,
-  ChatThreadView,
-  ChatUnreadView,
   SlackConnectInput,
   SlackEmojiInput,
   SlackSettingsView,
@@ -684,31 +673,6 @@ export const api = {
   disconnectSlack: () => request<SlackSettingsView>('DELETE', '/api/slack/connection'),
   setSlackEmoji: (input: SlackEmojiInput) =>
     request<SlackSettingsView>('PUT', '/api/slack/emoji', { body: input }),
-
-  chatThreads: (archived = false, q?: string) =>
-    request<ChatThreadList>('GET', '/api/chat/threads', {
-      query: { archived: archived ? 'true' : undefined, q: q?.trim() || undefined },
-    }),
-  chatContext: (threadId: string) =>
-    request<ChatThreadContextView>('GET', `/api/chat/threads/${id(threadId)}/context`),
-  chatExportUrl: (threadId: string) => urlOf(`/api/chat/threads/${id(threadId)}/export`),
-  createChatThread: (input: ChatThreadInput) =>
-    request<ChatThreadView>('POST', '/api/chat/threads', { body: input }),
-  updateChatThread: (threadId: string, input: ChatThreadPatchInput) =>
-    request<ChatThreadView>('PATCH', `/api/chat/threads/${id(threadId)}`, { body: input }),
-  chatMessages: (
-    threadId: string,
-    query: { before?: number; after?: number; changedSince?: string; limit?: number } = {},
-  ) => request<ChatMessageList>('GET', `/api/chat/threads/${id(threadId)}/messages`, { query }),
-  chatPeople: (threadId: string) =>
-    request<ChatPeopleView>('GET', `/api/chat/threads/${id(threadId)}/people`),
-  chatTranscript: (messageId: string) =>
-    request<AgentTranscriptView>('GET', `/api/chat/messages/${id(messageId)}/transcript`),
-  postChat: (threadId: string, input: ChatPostInput) =>
-    request<ChatPostResult>('POST', `/api/chat/threads/${id(threadId)}/messages`, { body: input }),
-  markChatRead: (threadId: string, input: ChatReadInput) =>
-    request<void>('POST', `/api/chat/threads/${id(threadId)}/read`, { body: input }),
-  chatUnread: () => request<ChatUnreadView>('GET', '/api/chat/unread'),
 
   artifactUrl: (artifactId: string) => urlOf(`/api/artifacts/${id(artifactId)}`),
 

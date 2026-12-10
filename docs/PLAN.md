@@ -6,13 +6,13 @@ This repository holds the public engine and its analyzers. The infrastructure (s
 
 ## Principles
 
-- **Everything behind interfaces.** Git hosting, LLM, chat, storage and command execution are adapters behind abstractions. A new provider is a new adapter package; the core does not change.
+- **Everything behind interfaces.** Git hosting, LLM, storage and command execution are adapters behind abstractions. A new provider is a new adapter package; the core does not change.
 - **Analyzers, not features.** Every automation is an analyzer with one contract (options schema, scope, what it needs, run); webhooks, schedules, comment commands and the panel all queue the same analyzers.
 - **Config as code for infrastructure.** `defineConfig()` with full typing holds what a deployment needs (server, job execution, limits, AI providers); repository traits, forges and automation live in the panel.
 - **Panel first.** Work runs on the server — on webhooks, schedules or a button in the panel. Agents get the same data and actions over MCP.
 - **Safe by default.** `dryRun` mode, every change goes through an MR rather than a direct push, dangerous actions (release, deploy) require human confirmation.
 - **No build step.** Libraries export TypeScript source and Bun runs it directly; see [development.md](development.md#no-build-step).
-- **Reuse, don't rewrite.** osv-scanner for vulnerabilities, Chat SDK for bots, Claude Agent SDK for agentic tasks, gitbeaker/octokit for APIs.
+- **Reuse, don't rewrite.** osv-scanner for vulnerabilities, Claude Agent SDK for agentic tasks, gitbeaker/octokit for APIs.
 
 ## Stack
 
@@ -30,7 +30,6 @@ This repository holds the public engine and its analyzers. The infrastructure (s
 | Job queue                                | Custom, on top of the same database                                                                                                                | Retries, per-repository concurrency, run history; no Redis to start                                                              |
 | Web                                      | **Vite 8 + React 19 + TanStack Router/Query**                                                                                                      | Fast builds, typed routing, Hono RPC as the client                                                                               |
 | UI kit                                   | **HeroUI 3** (React Aria + Tailwind CSS 4), **Motion** for page and list transitions, **Recharts** for charts, **TanStack Table** for large tables | Polished, animated components out of the box with strong accessibility; Motion covers transitions HeroUI's CSS animations do not |
-| Chat bot                                 | **Chat SDK** (`chat` + `@chat-adapter/slack`)                                                                                                      | Already an abstraction over Slack/Teams/Discord/Google Chat with cards, buttons and slash commands                               |
 | GitLab / GitHub API                      | **@gitbeaker/rest**, **@octokit/rest**                                                                                                             | Complete typed clients                                                                                                           |
 | AI agent                                 | **Claude Agent SDK**                                                                                                                               | An agent that reads a repository checkout through read-only tools; it never edits files or runs commands                         |
 | Vulnerability scanning                   | **OSV-Scanner** (binary)                                                                                                                           | Lockfile-based, many ecosystems, OSV ids                                                                                         |
@@ -65,7 +64,7 @@ Terminology differences (MR/PR, group/org, pipeline/workflow) are hidden inside 
 
 ### Analyzer
 
-The contract lives in [@holtkeeper/analyzer](../packages/analyzer/docs/README.md): a `kind`, an options schema, a `scope` (one repository or a forge's whole fleet), what the run `needs` (checkout, forge, agent, history) and `run`. Triggers: schedule, webhook event, MR comment command (`/holtkeeper review`), chat command, a button in the panel. The outcome of every run (created MRs, comments, errors) is stored and visible in the UI.
+The contract lives in [@holtkeeper/analyzer](../packages/analyzer/docs/README.md): a `kind`, an options schema, a `scope` (one repository or a forge's whole fleet), what the run `needs` (checkout, forge, agent, history) and `run`. Triggers: schedule, webhook event, MR comment command (`/holtkeeper review`), a button in the panel. The outcome of every run (created MRs, comments, errors) is stored and visible in the UI.
 
 ### Config
 
@@ -133,7 +132,7 @@ Status: scanner and allowlist run as the server's `audit` analyzer (see [package
 
 Status: Holtkeeper only reads releases. The release assistant ([packages/release](../packages/release/docs/README.md)) proposes the next version from conventional commits and builds the changelog preview; the **Releases** pages show the overview, a version timeline per repository, comparisons and deploy state read from the forge, and Slack announces new tags. Merge requests, tags, releases and deploys stay on the forge: Holtkeeper never creates or runs them.
 
-**QA tasks.** Status: Releases › QA ([packages/qa](../packages/qa/docs/README.md)) lists tasks (ticket keys) with changes in the last 7, 30 or 90 days across repositories: merged merge requests, open ones (testing before the merge) and commits pushed without a merge request (marked as unreviewed). Histories are read from the forges on demand, incrementally, and cached; a task shows the files of its changes, and an AI summary (test cases, ideas per kind of testing, autotest ideas, risks) is written only when a person asks and is marked outdated when new changes arrive. Placeholder keys (`ABC-000`) are ignored through the `qa` setting's `catchAllKeys`. MCP tokens can read tasks with `qa_tasks` and `qa_task` once their owner turns the QA toolset on (it is off by default, like every toolset a token can be given or denied in Account › Connect agents). Later: library changes linked to the products that pick them up, cut-offs by release (what a version or candidate brings), `/holtkeeper qa` in chat, tracker statuses and write-back of test notes.
+**QA tasks.** Status: Releases › QA ([packages/qa](../packages/qa/docs/README.md)) lists tasks (ticket keys) with changes in the last 7, 30 or 90 days across repositories: merged merge requests, open ones (testing before the merge) and commits pushed without a merge request (marked as unreviewed). Histories are read from the forges on demand, incrementally, and cached; a task shows the files of its changes, and an AI summary (test cases, ideas per kind of testing, autotest ideas, risks) is written only when a person asks and is marked outdated when new changes arrive. Placeholder keys (`ABC-000`) are ignored through the `qa` setting's `catchAllKeys`. MCP tokens can read tasks with `qa_tasks` and `qa_task` once their owner turns the QA toolset on (it is off by default, like every toolset a token can be given or denied in Account › Connect agents). Later: library changes linked to the products that pick them up, cut-offs by release (what a version or candidate brings), `/holtkeeper qa` on merge requests, tracker statuses and write-back of test notes.
 
 ## Analyses
 
@@ -151,12 +150,12 @@ Ideas next: fleet drift (library versions and shared configs across repositories
 
 ## Interfaces
 
-- **Web panel** — the primary interface for people. _Started: workspaces Home (vulnerabilities, reviews, what needs action, AI spend), Repos (cards with review setup, the repository hub), Reviews (live and statistics), Security, Libraries, Releases, Chat and Ops (AI spend, runs), plus Settings and Account. There is no Inbox and no automation editor: reviews start from webhooks and mentions, analyses stay current through freshness._
+- **Web panel** — the primary interface for people. _Started: workspaces Home (vulnerabilities, reviews, what needs action, AI spend), Repos (cards with review setup, the repository hub), Reviews (live and statistics), Security, Libraries, Releases and Ops (AI spend, runs), plus Settings and Account. There is no Inbox and no automation editor: reviews start from webhooks and mentions, analyses stay current through freshness._
 - **MCP** — the interface for developers' AI agents: package APIs, usages, library docs, commit conventions, and the review state of their merge requests (`POST /mcp`, see [apps/server](../apps/server/docs/README.md)); see [MCP for developers](#mcp-for-developers) for open points.
 - **CLI** — only the server's entrypoint: `holtkeeper serve` (the Helm chart's command) and `holtkeeper users` for operator account tasks such as an agent's login link ([agent-access.md](agent-access.md)).
-- **Server** — webhook intake, scheduler, queue, API for the web app and bot. _Started: API for audits, repositories, credentials, settings and history; audit ingestion; credential rotation._
-- **Chat bot** — notifications, confirmation buttons (release, allowlist), commands (`/holtkeeper release games/app-x`), replies in threads. Slack first, the rest through Chat SDK adapters. _Started: [@holtkeeper/chat](../packages/chat/docs/README.md) with commands, cards, forms and the merge request surface; `release` and `jobs.commands` run through it, acting as the Holtkeeper user who signed in with the note author's GitLab account; the Slack integration was removed for now and will come back differently: its stored app credential and the Block Kit rendering in [@holtkeeper/chat-slack](../packages/chat-slack/docs/README.md) remain, and the Slack app marks merge request links in every channel it is in with a review status emoji ([Slack review status](../apps/server/docs/slack.md))._
-- **Digests** — scheduled summaries of what analyses found (license problems, images to optimize, stale merge requests…) per folder, to Slack channels and panel chats. _A first version was removed together with the Slack integration; not started again yet._
+- **Server** — webhook intake, scheduler, queue, API for the web app. _Started: API for audits, repositories, credentials, settings and history; audit ingestion; credential rotation._
+- **Slack** — notifications only; Holtkeeper has no chat, and people and coding agents ask it questions over MCP. _Done: the Slack app marks merge request links in every channel it is in with a review status emoji, posts release announcements where `releases.announce` names channels and urgent vulnerability alerts where `security.alerts` does ([Slack review status](../apps/server/docs/slack.md)). Merge request notes keep `/holtkeeper <command>` commands through [@holtkeeper/chat](../packages/chat/docs/README.md)._
+- **Digests** — scheduled summaries of what analyses found (license problems, images to optimize, stale merge requests…) per folder, to Slack channels. _A first version was removed together with the Slack integration; not started again yet._
 
 ### Access
 
@@ -188,7 +187,7 @@ Repositories keep the forge's own folder tree (`acme/round/web`); access comes f
 
 **6. Package updates** — dropped; agent classification in audit (vuln-triage).
 
-**7. Chat bot** — Slack notifications and confirmations.
+**7. Slack notifications** — review status reactions on merge request links, release announcements, security alerts.
 
 **8. Web interface.**
 

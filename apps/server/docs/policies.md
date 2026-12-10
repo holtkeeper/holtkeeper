@@ -17,7 +17,7 @@ Server side of Settings › Policies: policy drafts saved as one change, the lic
 
 ## License policy
 
-`analyzers.licenses` options are the `licenses` analyzer's (see [@holtkeeper/licenses](../../../packages/licenses/docs/README.md)), including `review`, `devDependencies` and `exceptions`. `GET /api/licenses` (and chat's `license_overview` tool) read the organization's entry, the newest scoped `{ all: true }` (`orgEntry`), and send `review`, `devDependencies` and `exceptions` along with the policy summary (`LicensePolicyRules`); repository rows count `excepted` packages.
+`analyzers.licenses` options are the `licenses` analyzer's (see [@holtkeeper/licenses](../../../packages/licenses/docs/README.md)), including `review`, `devDependencies` and `exceptions`. `GET /api/licenses` (and the `ask` agent's `license_overview` tool) read the organization's entry, the newest scoped `{ all: true }` (`orgEntry`), and send `review`, `devDependencies` and `exceptions` along with the policy summary (`LicensePolicyRules`); repository rows count `excepted` packages.
 
 ## `POST /api/commit-conventions/check`
 

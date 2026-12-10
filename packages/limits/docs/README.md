@@ -89,7 +89,7 @@ const forge = gitlab({ url, token, fetch }) // @holtkeeper/forge-gitlab
 
 All jobs using this forge now share 8 concurrent requests and 300 requests per minute. When GitLab answers 429, its `Retry-After`/`RateLimit-Reset` pauses every job using the token, and the request is retried after the pause (up to 3 times, then the 429 is returned to the client, which may retry on its own).
 
-### One corporate AI key shared by review and chat
+### One corporate AI key shared by review and MCP answers
 
 ```ts
 import { createLimiter, limitAgent, limitJobs, resolveLimitPolicy } from '@holtkeeper/limits'
@@ -97,7 +97,7 @@ import { createLimiter, limitAgent, limitJobs, resolveLimitPolicy } from '@holtk
 // limits.credentials: { "corp-ai": { maxConcurrent: 2, tokensPerMinute: 80000, tokensPerDay: 20000000, costPerDayUsd: 150 } }
 const policy = resolveLimitPolicy(aiCredential, settings['limits.credentials'])
 const agent = limitAgent(createClaudeAgent(aiCredential), limiter, aiCredential.id, policy)
-// the same `agent` instance (or another limitAgent with the same key) serves review and chat
+// the same `agent` instance (or another limitAgent with the same key) serves review and MCP answers
 ```
 
 - at most two agent runs at once across both;

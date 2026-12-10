@@ -4,11 +4,10 @@ import type { RepoRef } from '@holtkeeper/forge'
 import { type ServerDeps } from './context.ts'
 import { releaseServiceFor } from './releases.ts'
 import type { ReleaseToolsAccess } from './tools/releases.ts'
-import { canSee } from './visibility.ts'
 
 /** Options of `releaseToolsAccess`. */
 export interface ReleaseToolsAccessOptions {
-  /** Who reads: an MCP caller, or a pseudo principal for internal agents. */
+  /** Who reads: an MCP caller. */
   principal: Principal
   /** Whether the caller may read the release state of a configured repository. */
   canRead: (repo: RepoRef) => boolean
@@ -40,25 +39,4 @@ export function releaseToolsAccess(
     status: (repo) => releases.view(principal, repo),
     changes: (repo, range) => releases.changesWithDependencies(repo, range, { publicApi: true }),
   }
-}
-
-const agentPrincipal: Principal = { id: 'agent', name: 'agent', provider: 'agent', grants: [] }
-
-/**
- * Release tools for an internal agent working on `repo`: the release state of that repository,
- * narrowed to what `requester` may `releases:read`
- * when a person asked.
- */
-export function agentReleaseAccess(
-  deps: ServerDeps,
-  repo: RepoRef,
-  requester?: Principal,
-): ReleaseToolsAccess {
-  return releaseToolsAccess(deps, {
-    principal: agentPrincipal,
-    canRead: (other) =>
-      other.forge === repo.forge &&
-      other.path === repo.path &&
-      (!requester || canSee(requester, 'releases:read', other)),
-  })
 }

@@ -12,7 +12,7 @@ import { type AllowlistEntry, allowlistSchema } from '@holtkeeper/vuln'
 
 /**
  * Every entry of `definition` covering `target`, the one that applies first, as
- * `GET /api/settings/resolve`, MCP and chat tools resolve settings: most specific scope, then most
+ * `GET /api/settings/resolve` and MCP tools resolve settings: most specific scope, then most
  * recently updated; a `global` setting counts only entries scoped `{ all: true }`.
  */
 export const cascadeFor = (

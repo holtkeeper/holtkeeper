@@ -285,7 +285,7 @@ describe('registration', () => {
     expect(toolNames(mcpToolsets(context))).not.toContain('license_overview')
   })
 
-  test('chat gets the requester’s supply, internal agents none', () => {
+  test('an asker gets their supply, internal agents none', () => {
     const options = {
       ...base(),
       repo: { forge: 'work', path: 'acme/web-shop' },

@@ -3,9 +3,6 @@ import type {
   ActivityPeriod,
   QaTaskView,
   AnalysisBackfillInput,
-  ChatMessageList,
-  ChatPostInput,
-  ChatThreadPatchInput,
   SlackSettingsView,
   DeployState,
   ReleaseCompareCheckInput,
@@ -46,7 +43,6 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 
-import { hasLiveCards, mergeMessages, withNewer, withOlder } from '../lib/chat.ts'
 import { browserStorage, clearRecent } from '../lib/palette.ts'
 import { repoKey } from '../lib/repo.ts'
 import { type ScopeFocus, describeScope } from '../lib/scope.ts'
@@ -88,8 +84,6 @@ export const keys = {
   database: ['database'] as const,
   egressCache: ['egress-cache'] as const,
   libraries: ['libraries'] as const,
-  chat: ['chat'] as const,
-  chatContext: (threadId: string) => ['chat', 'context', threadId] as const,
   slack: ['slack'] as const,
   users: ['users'] as const,
   account: ['account'] as const,
@@ -1057,158 +1051,6 @@ export function useSlackMutations() {
     connect: useMutation({ mutationFn: api.connectSlack, onSuccess }),
     disconnect: useMutation({ mutationFn: api.disconnectSlack, onSuccess }),
     setEmoji: useMutation({ mutationFn: api.setSlackEmoji, onSuccess }),
-  }
-}
-
-/**
- * Chat threads the caller can see, optionally only titles containing `q`; polls every 10 s
- * for new activity and unread counts.
- */
-export const useChatThreads = (archived = false, q = '') =>
-  useQuery({
-    queryKey: [...keys.chat, 'threads', archived, q.trim()],
-    queryFn: () => api.chatThreads(archived, q),
-    placeholderData: keepPreviousData,
-    refetchInterval: 10_000,
-  })
-
-/** Totals of one thread for its context column; polls every 30 s, off without a thread. */
-export const useChatContext = (threadId: string | undefined) =>
-  useQuery({
-    queryKey: threadId ? keys.chatContext(threadId) : ['chat', 'context', 'none'],
-    queryFn: () => api.chatContext(threadId!),
-    enabled: threadId !== undefined,
-    refetchInterval: 30_000,
-  })
-
-/** Unread chat messages across visible threads, for the rail badge; polls every 30 s. */
-export const useChatUnread = (enabled = true) =>
-  useQuery({
-    queryKey: [...keys.chat, 'unread'],
-    queryFn: api.chatUnread,
-    enabled,
-    refetchInterval: 30_000,
-  })
-
-const chatMessagesKey = (threadId: string | undefined) => [...keys.chat, 'messages', threadId]
-
-/**
- * The messages of an open thread: the newest page once, then a poll every few seconds (faster
- * while the agent writes or a card is live) that folds in new and changed messages with `after`
- * and `changedSince`. `loadOlder` puts the page before the first message in front.
- */
-export function useChatThread(threadId: string | undefined) {
-  const client = useQueryClient()
-  const key = chatMessagesKey(threadId)
-  const messages = useQuery({
-    queryKey: key,
-    queryFn: () => api.chatMessages(threadId ?? '', { limit: 50 }),
-    enabled: threadId !== undefined,
-    staleTime: Number.POSITIVE_INFINITY,
-  })
-  const data = messages.data
-  useQuery({
-    queryKey: [...keys.chat, 'poll', threadId],
-    enabled: data !== undefined,
-    queryFn: async () => {
-      const current = client.getQueryData<ChatMessageList>(key)
-      if (!current || !threadId) return null
-      const poll = await api.chatMessages(threadId, {
-        after: current.cursor,
-        changedSince: current.serverTime,
-        limit: 200,
-      })
-      client.setQueryData<ChatMessageList>(key, (now) => now && withNewer(now, poll))
-      return poll.serverTime
-    },
-    refetchInterval:
-      data?.thread.replying || hasLiveCards(data?.messages ?? [], new Date()) ? 1_500 : 3_000,
-  })
-  const loadOlder = useMutation({
-    mutationFn: async () => {
-      const current = client.getQueryData<ChatMessageList>(key)
-      const first = current?.messages[0]
-      if (!threadId || !first) return
-      const older = await api.chatMessages(threadId, { before: first.seq, limit: 50 })
-      client.setQueryData<ChatMessageList>(key, (now) => now && withOlder(now, older))
-    },
-  })
-  return { messages, loadOlder }
-}
-
-/** People who can be mentioned in a thread. */
-export const useChatPeople = (threadId: string | undefined) =>
-  useQuery({
-    queryKey: [...keys.chat, 'people', threadId],
-    queryFn: () => api.chatPeople(threadId ?? ''),
-    enabled: threadId !== undefined,
-    staleTime: 60_000,
-  })
-
-/** The transcript of an agent reply, loaded when its tool trace is opened. */
-export const useChatTranscript = (messageId: string, enabled: boolean) =>
-  useQuery({
-    queryKey: [...keys.chat, 'transcript', messageId],
-    queryFn: () => api.chatTranscript(messageId),
-    enabled,
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
-  })
-
-/**
- * Creates and changes threads, posts messages and moves read markers. A posted message goes
- * straight into the open thread and the next poll runs at once; thread lists and unread counts
- * refresh after each change.
- */
-export function useChatMutations() {
-  const client = useQueryClient()
-  const refreshLists = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: [...keys.chat, 'threads'] }),
-      client.invalidateQueries({ queryKey: [...keys.chat, 'unread'] }),
-    ])
-  return {
-    create: useMutation({ mutationFn: api.createChatThread, onSuccess: refreshLists }),
-    update: useMutation({
-      mutationFn: ({ id, ...input }: { id: string } & ChatThreadPatchInput) =>
-        api.updateChatThread(id, input),
-      onSuccess: (thread) => {
-        client.setQueryData<ChatMessageList>(
-          chatMessagesKey(thread.id),
-          (now) => now && { ...now, thread },
-        )
-        void client.invalidateQueries({ queryKey: keys.chatContext(thread.id) })
-        return refreshLists()
-      },
-    }),
-    post: useMutation({
-      mutationFn: ({ id, ...input }: { id: string } & ChatPostInput) => api.postChat(id, input),
-      onSuccess: (result, { id }) => {
-        client.setQueryData<ChatMessageList>(
-          chatMessagesKey(id),
-          (now) =>
-            now && {
-              ...now,
-              thread: { ...now.thread, replying: now.thread.replying || result.replying },
-              messages: mergeMessages(now.messages, [result.message]),
-            },
-        )
-        void client.invalidateQueries({ queryKey: [...keys.chat, 'poll', id] })
-        void client.invalidateQueries({ queryKey: keys.chatContext(id) })
-        return refreshLists()
-      },
-    }),
-    read: useMutation({
-      mutationFn: ({ id, messageId }: { id: string; messageId: string }) =>
-        api.markChatRead(id, { messageId }),
-      onSuccess: (_, { id }) => {
-        client.setQueryData<ChatMessageList>(
-          chatMessagesKey(id),
-          (now) => now && { ...now, thread: { ...now.thread, unread: 0 } },
-        )
-        return refreshLists()
-      },
-    }),
   }
 }
 

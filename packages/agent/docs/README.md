@@ -29,7 +29,7 @@ The `Agent` contract for read-only LLM work on a repository checkout (code revie
 | Tier   | Model                | Effort   | Used for                                                               |
 | ------ | -------------------- | -------- | ---------------------------------------------------------------------- |
 | `fast` | newest Claude Haiku  | `low`    | summaries, release notes, classification (review re-checks), one-shots |
-| `main` | newest Claude Sonnet | `medium` | reviews, thread replies, chat; the default                             |
+| `main` | newest Claude Sonnet | `medium` | reviews, thread replies, MCP `ask`; the default                        |
 | `deep` | newest Claude Opus   | `high`   | reviews whose `depth` setting asks for `deep`                          |
 
 `TIERS` holds each tier's `family`, `effort` and `fallback` id (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`); `MODEL_TIERS`, `DEFAULT_TIER` (`main`), `FALLBACK_TIER_MODELS`. `resolveTierModels(listing)` turns a provider's model listing into `TierModels` (`{ fast, main, deep }`) with `resolveLatestModel('<family>@latest', models)`, so vendor-prefixed and dotted ids of routers (`vendor/claude-sonnet-5.5`) match. When the listing failed or is empty every unmatched tier takes its fallback; when the provider listed models but none of a tier's family, that tier runs on the nearest tier that has one (deep → main → fast, fast → main → deep, main → deep → fast) and `resolveTierModels(listing, { log })` reports it; it throws only when no Claude family is listed at all, and then the server builds no agent. Effort goes to the Claude Agent SDK as `effort` and to the AI SDK as `reasoning`; providers without effort support ignore it.

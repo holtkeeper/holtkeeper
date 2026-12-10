@@ -95,7 +95,6 @@ export const webPaths = {
   secretReports: (report?: string) => withSearch('/security/secret-reports', { report }),
   libraries: () => '/libraries',
   releases: (search: { repo?: string } = {}) => withSearch('/releases', { ...search }),
-  chat: (thread?: string) => withSearch('/chat', { thread }),
   runs: (search: RunsSearch = {}) => withSearch('/ops/runs', { ...search }),
   settings: (section: SettingsSection) => `/settings/${section}`,
   account: (section: AccountSection) => `/account/${section}`,

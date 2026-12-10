@@ -67,7 +67,7 @@ See what models cost this week against the weekly budget, who and what spent it,
 
 ## Read the week
 
-The page shows what agent runs cost: reviews, chat, review rules and release notes. Everything is limited to the repositories you may read.
+The page shows what agent runs cost: reviews, MCP answers, review rules and release notes. Everything is limited to the repositories you may read.
 
 - **Period.** _This week_ is the budget week, from Monday 00:00 in the instance's time zone. _This month_ and _Last 30 days_ widen the strip, the breakdowns and the runs. The budget card and the daily chart always show the budget week.
 - **Repository filter.** _My activity_ counts only the repositories you worked in over its period.
@@ -77,7 +77,7 @@ The strip under the toolbar shows spend in the period (with the weekly limit on 
 
 ## How the weekly budget works
 
-One weekly limit covers every model run on the instance. Part of it, **kept for people**, is reserved for work a person started: a click in the panel, a chat message, a command on a merge request.
+One weekly limit covers every model run on the instance. Part of it, **kept for people**, is reserved for work a person started: a click in the panel, a question over MCP, a command on a merge request.
 
 | Work                                                    | Stops when this week's spend plus the run's estimate goes above |
 | ------------------------------------------------------- | --------------------------------------------------------------- |
@@ -103,9 +103,9 @@ When spend reaches the warning share, everyone who may change that budget sees i
 
 ### Narrower budgets and caps
 
-Under the card, **Narrower budgets and caps** lists the path budgets you may read with their scope, mode, status and a small bar. A narrower budget adds a limit for its repositories; it never lifts them out of the broader one. A fixed cap follows, which is not a setting:
+Under the card, **Narrower budgets** lists the path budgets you may read with their scope, mode, status and a small bar. A narrower budget adds a limit for its repositories; it never lifts them out of the broader one:
 
-<Screen title="Ops › AI spend · Narrower budgets and caps">
+<Screen title="Ops › AI spend · Narrower budgets">
   <Rows>
     <Row title="acme/round/**" sub={'Paths · Block · $31.10 of $60'}>
       <Meter value={52} />
@@ -113,7 +113,6 @@ Under the card, **Narrower budgets and caps** lists the path budgets you may rea
     <Row title="acme/kit/ui-kit" sub={'Paths · Warn · $9.80 of $10'}>
       <Meter value={98} />
     </Row>
-    <Row title="Chat replies" sub={'Cap per reply $0.40 · average this week $0.07'} />
   </Rows>
 </Screen>
 
@@ -156,7 +155,7 @@ Three breakdowns follow, each narrowed like the rest of the page:
       <Toolbar title="By feature" />
       <Rows>
         <Row title="Reviews" sub={'$46.00 · 73%'} />
-        <Row title="Chat" sub={'$9.10 · 14%'} />
+        <Row title="MCP answers" sub={'$9.10 · 14%'} />
         <Row title="Review rules" sub={'$6.30 · 10%'} />
         <Row title="Release notes" sub={'$2.00 · 3%'} />
       </Rows>
@@ -172,7 +171,7 @@ Three breakdowns follow, each narrowed like the rest of the page:
   </Split>
 </Screen>
 
-- **By feature**: Reviews (reviews and triage), Chat, Review rules (the rule miner and REVIEW.md drafts), Release notes, Vulnerability triage (urgency checks of critical and unknown advisories), and Other for anything else.
+- **By feature**: Reviews (reviews and triage), MCP answers (the `ask` tool), Review rules (the rule miner and REVIEW.md drafts), Release notes, Vulnerability triage (urgency checks of critical and unknown advisories), and Other for anything else.
 - **By repository**: the top eight, each linking to its [repository hub](/guide/repos/repository-hub/), the rest in one row.
 - **By model**: model, provider and runs. Models without a price say so and link to [Settings › AI](/guide/settings/ai/).
 
@@ -189,7 +188,7 @@ Three breakdowns follow, each narrowed like the rest of the page:
 | Time  | Feature                  | Repository          | Subject                | Model                            | Tokens                | Cost    | Duration | Outcome                                         | Started by     |
 | ----- | ------------------------ | ------------------- | ---------------------- | -------------------------------- | --------------------- | ------- | -------- | ----------------------------------------------- | -------------- |
 | 10:42 | <Tag>Reviews</Tag>       | `acme/checkout-web` | MR !214 · review       | claude-sonnet-5-5 · acme-gateway | 18 turns · 74% cached | $0.22   | 1 min    | <Tag tone="ok">ok</Tag>                         | job `2d9e71b0` |
-| 10:31 | <Tag>Chat</Tag>          | `acme/admin-ui`     | chat                   | claude-sonnet-5-5 · acme-gateway | 6 turns · 80% cached  | $0.05   | 22 s     | <Tag tone="ok">ok</Tag>                         | Jon D.         |
+| 10:31 | <Tag>MCP answers</Tag>   | `acme/admin-ui`     | ask                    | claude-sonnet-5-5 · acme-gateway | 6 turns · 80% cached  | $0.05   | 22 s     | <Tag tone="ok">ok</Tag>                         | Jon D.         |
 | 09:58 | <Tag>Reviews</Tag>       | `acme/widget-kit`   | MR !88 · review        | claude-sonnet-5-5 · acme-gateway | 41 turns · 68% cached | $0.64   | 6 min    | <Tag tone="bad">error</Tag> `max turns reached` | job `7a10c3f2` |
 | 09:12 | <Tag>Release notes</Tag> | `acme/widget-kit`   | v5.4.0 · release-notes | claude-haiku-5-5 · acme-gateway  | 12.4 k in · 1.1 k out | unknown | 8 s      | <Tag tone="ok">ok</Tag>                         | release        |
 

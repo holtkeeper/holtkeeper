@@ -4,7 +4,6 @@ export const railIcons = {
   repos: [
     'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',
   ],
-  chat: ['M4 5h16v11H9l-5 4z'],
   reviews: [
     'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
     'M10 7l-3 3 3 3M14 13l3-3-3-3',
@@ -39,7 +38,6 @@ export type RailIconName = keyof typeof railIcons
 export const groupRailIcon: Record<string, RailIconName> = {
   Home: 'home',
   Repos: 'repos',
-  Chat: 'chat',
   Reviews: 'reviews',
   Security: 'security',
   Libraries: 'libraries',

@@ -2,8 +2,7 @@ import { Link, Outlet, useMatch, useRouterState } from '@tanstack/react-router'
 import { CircleHelp, Search } from 'lucide-react'
 import { type ComponentType, type ReactNode, useEffect, useMemo, useState } from 'react'
 
-import { useAnalysis, useChatUnread } from '../../api/queries.ts'
-import { unreadBadge } from '../../lib/chat.ts'
+import { useAnalysis } from '../../api/queries.ts'
 import { isPaletteShortcut } from '../../lib/palette.ts'
 import { Avatar, BrandIcon } from '../../ui/index.ts'
 import { ShellContext, type ShellSlots } from '../../ui/shell.ts'
@@ -81,7 +80,7 @@ function RailLabel({
 
 /**
  * The signed-in layout: a 60px rail of labelled workspaces with Docs (the current workspace's guide
- * page), ⌘K, Settings and the account at the bottom (a top strip on narrow screens), unread chat as a badge, the routed page in the main card, and the
+ * page), ⌘K, Settings and the account at the bottom (a top strip on narrow screens), the routed page in the main card, and the
  * side-sheet slot beside it. ⌘K or Ctrl+K opens the command palette from any page. Pages get the
  * workspace tabs and the slot through `ShellContext`.
  */
@@ -92,8 +91,6 @@ export function AppShell() {
   const active = useActiveNav(visible)
   const current = groups.find((group) => group.workspace.id === active?.workspace)
   const settings = groups.find((group) => group.workspace.bottom)
-  const unread = useChatUnread(groups.some((group) => group.workspace.id === 'chat'))
-  const chatBadge = unreadBadge(unread.data?.total ?? 0)
   const onAccount = useRouterState({
     select: (state) => /^\/account(\/|$)/.test(state.location.pathname),
   })
@@ -147,24 +144,15 @@ export function AppShell() {
               .filter(({ workspace }) => !workspace.bottom)
               .map(({ workspace, items }) => {
                 const selected = workspace.id === current?.workspace.id
-                const badge = workspace.id === 'chat' ? chatBadge : undefined
                 return (
                   <Link
                     key={workspace.id}
                     {...navLink(items[0]!)}
-                    aria-label={badge ? `${workspace.label}, ${badge} unread` : workspace.label}
+                    aria-label={workspace.label}
                     aria-current={selected ? 'page' : undefined}
                     className={railItemClass(selected)}
                   >
                     <RailLabel icon={workspace.icon} label={workspace.label} />
-                    {badge ? (
-                      <span
-                        aria-hidden
-                        className="mono absolute top-0.5 right-1 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] leading-4 font-semibold text-accent-foreground"
-                      >
-                        {badge}
-                      </span>
-                    ) : null}
                   </Link>
                 )
               })}

@@ -17,7 +17,6 @@ import {
   ListChecks,
   type LucideIcon,
   MessageSquareCode,
-  MessagesSquare,
   Plug,
   Radar,
   Rocket,
@@ -40,16 +39,7 @@ import {
 
 /** A group of pages that share one set of segmented tabs in the page header. */
 export interface Workspace {
-  id:
-    | 'home'
-    | 'repos'
-    | 'reviews'
-    | 'security'
-    | 'libraries'
-    | 'releases'
-    | 'chat'
-    | 'ops'
-    | 'settings'
+  id: 'home' | 'repos' | 'reviews' | 'security' | 'libraries' | 'releases' | 'ops' | 'settings'
   /** Short name under the rail icon, also the tabs' accessible name. */
   label: string
   /** Name in page titles and crumbs when it differs from `label`. */
@@ -67,7 +57,6 @@ const workspaces: readonly Workspace[] = [
   { id: 'security', label: 'Security', icon: ShieldCheck },
   { id: 'libraries', label: 'Libraries', icon: Library },
   { id: 'releases', label: 'Releases', icon: Rocket },
-  { id: 'chat', label: 'Chat', icon: MessagesSquare },
   { id: 'ops', label: 'Ops', icon: Bot },
   { id: 'settings', label: 'Settings', icon: Settings2, bottom: true },
 ]
@@ -88,7 +77,6 @@ export interface NavItem {
     | '/releases'
     | '/releases/compare'
     | '/releases/qa'
-    | '/chat'
     | '/ops/spend'
     | '/ops/runs'
     | '/settings/$section'
@@ -191,13 +179,6 @@ const navItems: readonly NavItem[] = [
     requires: 'releases:read',
   },
   {
-    workspace: 'chat',
-    to: '/chat',
-    label: 'Chat',
-    icon: MessagesSquare,
-    requires: 'repos:read',
-  },
-  {
     workspace: 'ops',
     to: '/ops/spend',
     label: 'AI spend',
@@ -291,7 +272,6 @@ const workspaceGuides: Record<string, string> = {
   security: 'security/vulnerabilities',
   libraries: 'libraries/libraries',
   releases: 'releases/overview',
-  chat: 'chat/threads',
   ops: 'ops/ai-spend',
   settings: 'settings/people',
 }

@@ -86,7 +86,7 @@ beforeEach(async () => {
   store = memoryStore()
   at = '2026-11-12T12:00:00.000Z'
   await store.aiUsage.append(run('acme/checkout-web', 30))
-  await store.aiUsage.append(run('acme/checkout-web', 10, { taskKind: 'chat' }))
+  await store.aiUsage.append(run('acme/checkout-web', 10, { taskKind: 'ask' }))
   await store.aiUsage.append(run('acme/ledger-api', 50, { taskKind: 'release-notes' }))
   await store.aiUsage.append(run('acme/ledger-api', 5, { taskKind: '' }))
 })
@@ -106,7 +106,7 @@ describe('GET /api/ai/budget', () => {
     expect(overview.byFeature).toEqual([
       { feature: 'release-notes', costUsd: 50, runs: 1 },
       { feature: 'review', costUsd: 30, runs: 1 },
-      { feature: 'chat', costUsd: 10, runs: 1 },
+      { feature: 'ask', costUsd: 10, runs: 1 },
       { feature: 'other', costUsd: 5, runs: 1 },
     ])
     expect(overview.scopes).toEqual([
@@ -129,7 +129,7 @@ describe('GET /api/ai/budget', () => {
     await budget('pay-cap', { repos: ['work:acme/*-api'] }, { weeklyUsd: 70 })
     const overview = (await (await get('/ai/budget', 'web-ai')).json()) as AiBudgetOverview
     expect(overview.spentUsd).toBe(40)
-    expect(overview.byFeature.map((entry) => entry.feature)).toEqual(['review', 'chat'])
+    expect(overview.byFeature.map((entry) => entry.feature)).toEqual(['review', 'ask'])
     expect(overview.budget?.id).toBe('web-cap')
     expect(overview.budgetChanged).toBeUndefined()
     expect(overview.scopes.map((cap) => cap.settingId)).toEqual(['web-cap'])

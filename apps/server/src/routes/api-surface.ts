@@ -35,7 +35,6 @@ import { type McpPersonCalls, mcpUsage } from '../api-surface/usage.ts'
 import { createUsageIndex } from '../api-surface/usages.ts'
 import { askService } from '../ask.ts'
 import { auditActorOf } from '../audit.ts'
-import { canReadRepo } from '../chat-threads.ts'
 import {
   type AppContext,
   type Env,
@@ -448,7 +447,12 @@ export function createApiSurface(deps: ServerDeps) {
     aiUsage: store.aiUsage,
     ...(store.kv && { kv: store.kv }),
     ...(deps.askAgentFor && { agentFor: deps.askAgentFor }),
-    canReadRepo: (principal, repo) => canReadRepo(config, principal, repo),
+    canReadRepo: (principal, repo) => {
+      const separator = repo.indexOf(':')
+      const ref = { forge: repo.slice(0, separator), path: repo.slice(separator + 1) }
+      if (!ref.forge || !ref.path || !config.forges[ref.forge]) return false
+      return can(principal, 'repos:read', { kind: 'repo', repo: ref })
+    },
     now: deps.now,
   })
 

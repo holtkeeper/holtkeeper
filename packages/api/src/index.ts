@@ -82,7 +82,6 @@ export type {
   AuditCount,
   AuditEvent,
   AuditSummary,
-  ChatMessageRef,
   DatabaseConnections,
   DatabaseDomain,
   DatabaseEngine,

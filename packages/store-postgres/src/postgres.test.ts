@@ -223,58 +223,25 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     await store.close()
   })
 
-  test('migration 25 adds chat context; old rows read empty', async () => {
+  test('migration 48 drops the chat tables and keeps the Slack ones', async () => {
     const schema = nextSchema()
     await migrate(
       admin!,
       schema,
-      migrations.filter((step) => step.version <= 23),
-    )
-    const at = '2026-11-01T00:00:00.000Z'
-    await admin!.unsafe(
-      `INSERT INTO ${schema}.chat_threads (id, updated_at, archived, data) VALUES ($1, $2, false, $3)`,
-      [
-        't1',
-        at,
-        {
-          id: 't1',
-          title: 'Widget rollout',
-          createdBy: 'user-1',
-          createdAt: at,
-          updatedAt: at,
-          archived: false,
-          autoReply: false,
-          participants: ['user-1'],
-        },
-      ],
+      migrations.filter((step) => step.version <= 47),
     )
     await admin!.unsafe(
-      `INSERT INTO ${schema}.chat_messages (id, thread_id, author_id, created_at, data)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [
-        'm1',
-        't1',
-        'user-1',
-        at,
-        {
-          id: 'm1',
-          threadId: 't1',
-          authorType: 'human',
-          authorId: 'user-1',
-          body: 'Hi',
-          mentions: [],
-          createdAt: at,
-        },
-      ],
+      `INSERT INTO ${schema}.chat_threads (id, updated_at, archived, data)
+       VALUES ('t1', '2026-11-01T00:00:00.000Z', false, '{}'::jsonb)`,
     )
-    expect(await migrate(admin!, schema)).toEqual(
-      migrations.filter((step) => step.version > 23).map((step) => step.version),
+    expect(await migrate(admin!, schema)).toContain(48)
+    const tables: { name: string }[] = await admin!.unsafe(
+      'SELECT table_name AS name FROM information_schema.tables WHERE table_schema = $1',
+      [schema],
     )
-    const store = postgresStore({ url: url!, schema })
-    expect((await store.chat.getThread('t1'))?.contextRepos).toEqual([])
-    expect((await store.chat.getMessage('m1'))?.refs).toEqual([])
-    expect(await store.chat.context('t1')).toMatchObject({ messageCount: 1, repos: [] })
-    await store.close()
+    const names = tables.map((row) => row.name)
+    expect(names.filter((name) => name.startsWith('chat_'))).toEqual([])
+    expect(names).toEqual(expect.arrayContaining(['slack_messages', 'slack_replies']))
   })
 
   test('migration 21 removes what retired analyzers and settings left behind', async () => {

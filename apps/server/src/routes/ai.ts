@@ -22,7 +22,6 @@ import type {
   AgentToolView,
   AiBudgetOverview,
   AiRunList,
-  AiSpendCaps,
   AiUsageBuckets,
   AiUsageOverview,
   AiUsagePeriod,
@@ -39,7 +38,6 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 
 import { activityParam, activityRepos } from '../activity.ts'
-import { CHAT_REPLY_LIMITS } from '../chat-threads.ts'
 import {
   type AppContext,
   type Env,
@@ -49,10 +47,8 @@ import {
   principalOf,
   ForbiddenException,
 } from '../context.ts'
-import { opsToolset } from '../tools/ops.ts'
 import { packagesToolset } from '../tools/packages.ts'
 import { inert, mcpToolsets, taskToolsets } from '../tools/registry.ts'
-import { releasesToolset } from '../tools/releases.ts'
 import { stackToolset } from '../tools/stack.ts'
 import { peopleOf } from './avatars.ts'
 
@@ -198,31 +194,14 @@ function narrowOf(c: AppContext): AiUsageFilter {
   }
 }
 
-/** Mean cost of a chat reply that ran between `from` and `to` within `access`. */
-async function chatReplyAverage(
-  usage: ServerDeps['store']['aiUsage'],
-  access: AiUsageFilter,
-  from: string,
-  to: string,
-): Promise<number | undefined> {
-  const totals = await usageTotals(usage, { ...access, from, to, taskKind: 'chat' })
-  const replies = totals.runs - totals.denied
-  return replies > 0 ? totals.costUsd / replies : undefined
-}
-
 /** Task kinds whose mounted toolsets the registry names, in the order `usedBy` lists them. */
-const registryTaskKinds = ['review', 'chat']
+const registryTaskKinds = ['review', 'ask']
 
 /** Every tool of the registry with the task kinds and MCP clients that get it. */
 function agentToolRegistry(): AgentToolView[] {
-  const internal = [
-    codeTools(),
-    docsTools(),
-    packagesToolset(inert),
-    stackToolset(inert),
-    releasesToolset(inert),
-    opsToolset(inert, () => new Date(0)),
-  ].filter((toolset) => toolset !== undefined)
+  const internal = [codeTools(), docsTools(), packagesToolset(inert), stackToolset(inert)].filter(
+    (toolset) => toolset !== undefined,
+  )
   const mounted = new Map(registryTaskKinds.map((kind) => [kind, new Set(taskToolsets(kind))]))
   const tools = new Map<string, AgentToolView>()
   const add = (
@@ -375,7 +354,6 @@ export function aiRoutes(deps: ServerDeps) {
       topAnalyzers,
       budgets,
       forecast,
-      chatReplyAvgUsd,
     ] = await Promise.all([
       period(spans.current),
       period(spans.comparison),
@@ -387,7 +365,6 @@ export function aiRoutes(deps: ServerDeps) {
         includeDefault: canReadAiScope(principal, { all: true }),
       }),
       spendForecast(store.aiUsage, at, { filter: narrowed, perDay: true }),
-      chatReplyAverage(store.aiUsage, access, spans.current.from, spans.current.to),
     ])
     const { totals } = current
     const input = totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens
@@ -406,10 +383,6 @@ export function aiRoutes(deps: ServerDeps) {
       errorRate: ran ? totals.errors / ran : 0,
       ...(stopsAt !== undefined && { automaticStopsAt: stopsAt }),
       forecast,
-      caps: {
-        chatReplyUsd: CHAT_REPLY_LIMITS.maxCostUsd,
-        ...(chatReplyAvgUsd !== undefined && { chatReplyAvgUsd }),
-      } satisfies AiSpendCaps,
     })
   })
 

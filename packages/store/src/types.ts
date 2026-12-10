@@ -1,5 +1,4 @@
 import type { Grant, Scope } from '@holtkeeper/access'
-import type { Card } from '@holtkeeper/chat'
 import type { RepoRef } from '@holtkeeper/forge'
 
 /** ISO 8601 timestamp, e.g. `2026-10-29T12:00:00.000Z`. */
@@ -958,7 +957,7 @@ export interface AiUsageRecord {
   /** Principal id, or `system` / `agent:<name>` for unattended runs. */
   actor: string
   /**
-   * A person started the work (a click in the panel, chat, a command on a merge request), so it
+   * A person started the work (a click in the panel, an MCP question, a command on a merge request), so it
    * could spend the budget reserve; `false` for automatic work (schedules, triggers, freshness).
    */
   interactive: boolean
@@ -1865,242 +1864,6 @@ export interface DatabaseInspector {
   migrations(): Promise<DatabaseMigration[]>
 }
 
-/** Who wrote a chat message: a person, Holtkeeper's agent, or Holtkeeper itself (command answers, notices). */
-export type ChatAuthorType = 'human' | 'agent' | 'system'
-
-/**
- * The running summary of a thread's older messages. It covers every message up to and including
- * `uptoMessageId`; prompts use it instead of those messages.
- */
-export interface ChatThreadSummary {
-  text: string
-  uptoMessageId: string
-  /** Estimated tokens of the messages the summary stands for. */
-  tokens: number
-}
-
-/**
- * A chat thread. Scoped to a repository (`repo`, `forge:path`) it is visible to people who may
- * read that repository; unscoped it is visible to everyone with chat
- * access. `updatedAt` moves with every new message.
- */
-export interface ChatThread {
-  id: string
-  title: string
-  /**
-   * Set while `title` is a placeholder waiting to be named from the first message; cleared once a
-   * title is generated or a person sets one. Absent means the title is final.
-   */
-  titlePending?: boolean
-  repo?: string
-  createdBy: string
-  createdAt: Timestamp
-  updatedAt: Timestamp
-  archived: boolean
-  /** The agent answers every human message, not only those that mention it. */
-  autoReply: boolean
-  /** Principal ids of people who wrote or were mentioned, in order of first appearance. */
-  participants: string[]
-  /**
-   * Repositories (`forge:path`) people attached to the thread as context, in the order given and
-   * without duplicates; empty when none.
-   */
-  contextRepos: string[]
-  /**
-   * The name and email each poster last wrote under, by principal id, so prompts can scrub them
-   * also for people without a `users` account (header sign-in).
-   */
-  people?: ChatPerson[]
-  summary?: ChatThreadSummary
-  /** Set while the agent writes a reply. */
-  replyingSince?: Timestamp
-  /** Who holds the reply claim (see `ChatThreadPatch.claimReply`); set with `replyingSince`. */
-  replyingBy?: string
-}
-
-/** How a poster of a chat thread signed in: never shown to the model. */
-export interface ChatPerson {
-  id: string
-  name?: string
-  email?: string
-}
-
-/** What `ChatStore.createThread` takes. */
-export type ChatThreadInput = Omit<
-  ChatThread,
-  'updatedAt' | 'archived' | 'participants' | 'contextRepos'
-> &
-  Partial<Pick<ChatThread, 'participants' | 'contextRepos'>>
-
-/** Which threads `ChatStore.listThreads` returns. */
-export interface ChatThreadFilter {
-  /** `false` (default) unarchived threads, `true` only archived ones, `'all'` both. */
-  archived?: boolean | 'all'
-  /**
-   * Only threads whose title contains this text, ignoring case and surrounding blanks; blank text
-   * filters nothing.
-   */
-  q?: string
-}
-
-/** Fields of a thread `ChatStore.updateThread` may change; `null` clears an optional one. */
-export interface ChatThreadPatch {
-  /** A title a person set; it clears `titlePending`. */
-  title?: string
-  /**
-   * A title named from the first message: applied, clearing `titlePending`, only while the stored
-   * thread still has `titlePending`; otherwise ignored, so a person's title is never replaced.
-   */
-  generatedTitle?: string
-  archived?: boolean
-  autoReply?: boolean
-  participants?: string[]
-  /** Replaces `contextRepos`; duplicates are dropped, first occurrence kept. */
-  contextRepos?: string[]
-  /** Appends the ids not yet among `participants`, in order, to the thread as stored. */
-  addParticipants?: string[]
-  /** Replaces the entries of `people` with these ids, or adds them, as stored. */
-  rememberPeople?: ChatPerson[]
-  summary?: ChatThreadSummary | null
-  /**
-   * Takes the reply claim (`replyingSince = at`, `replyingBy = by`) when nobody holds it or the
-   * held claim started before `staleBefore`; otherwise the claim stays as it is.
-   */
-  claimReply?: { by: string; at: Timestamp; staleBefore: Timestamp }
-  /** Drops the reply claim when `by` still holds it. */
-  releaseReply?: string
-}
-
-/** One tool the agent used for a reply and how often. */
-export interface ChatToolUse {
-  tool: string
-  calls: number
-}
-
-/**
- * Something a chat message refers to, stored with the message so views never parse bodies:
- * a repository, a job, an agent task, a knowledge note or a merge request. `repo` (`forge:path`)
- * is set whenever the thing belongs to a repository, so readers can hide what they may not see.
- */
-export type ChatMessageRef =
-  | { kind: 'repo'; repo: string }
-  | { kind: 'job'; id: string; repo?: string }
-  | { kind: 'note'; id: string }
-  | { kind: 'mr'; repo: string; iid: number }
-
-/**
- * One message of a thread. `seq` is assigned by the store, grows with every message of the
- * store and orders messages; cursors are `seq` values.
- */
-export interface ChatMessage {
-  id: string
-  threadId: string
-  seq: number
-  authorType: ChatAuthorType
-  /** Principal id of a human author; absent for the agent and system. */
-  authorId?: string
-  /** Markdown. */
-  body: string
-  card?: Card
-  toolTrace?: ChatToolUse[]
-  costUsd?: number
-  transcriptRef?: string
-  /** Lowercased names after `@` in the body, e.g. `holtkeeper`. */
-  mentions: string[]
-  /** What the message refers to, in the order the writer gave; empty when nothing. */
-  refs: ChatMessageRef[]
-  createdAt: Timestamp
-  /** When the card, body or refs were last changed in place. */
-  updatedAt?: Timestamp
-}
-
-/** What `ChatStore.addMessage` takes; `refs` default to none. */
-export type ChatMessageInput = Omit<ChatMessage, 'seq' | 'updatedAt' | 'refs'> &
-  Partial<Pick<ChatMessage, 'refs'>>
-
-/** One human author of a thread and how many messages they wrote. */
-export interface ChatContextParticipant {
-  /** Principal id. */
-  id: string
-  messages: number
-}
-
-/** Totals over every message of one thread, for its context column. */
-export interface ChatThreadContext {
-  messageCount: number
-  /** Sum of the messages' `costUsd`; 0 when none has one. */
-  costUsd: number
-  /**
-   * The thread's `contextRepos` in their order, then the repositories of message `refs` not among
-   * them, in order of first mention; no duplicates.
-   */
-  repos: string[]
-  /** Calls per tool summed over every `toolTrace`, most calls first, then by tool name. */
-  tools: ChatToolUse[]
-  /** Human authors in order of their first message. */
-  participants: ChatContextParticipant[]
-}
-
-/** Which messages `ChatStore.listMessages` returns. */
-export interface ChatMessageQuery {
-  /** Only messages with a greater `seq`; the oldest of them first. */
-  after?: number
-  /** Only messages with a smaller `seq`; the newest of them, still returned oldest first. */
-  before?: number
-  /** Also messages changed in place at or after this time, whatever their `seq`. */
-  changedSince?: Timestamp
-  /** Default 50, at most 500. */
-  limit?: number
-}
-
-/** How far one person has read one thread. */
-export interface ChatThreadRead {
-  threadId: string
-  userId: string
-  lastReadMessageId: string
-  lastReadSeq: number
-}
-
-/** Chat threads, their messages and how far each person has read them. */
-export interface ChatStore {
-  createThread(thread: ChatThreadInput): Promise<ChatThread>
-  getThread(id: string): Promise<ChatThread | undefined>
-  /** Threads that pass `filter` (see `ChatThreadFilter`), most recently updated first. */
-  listThreads(filter?: ChatThreadFilter): Promise<ChatThread[]>
-  /** Applies `patch`; `undefined` when the thread does not exist. */
-  updateThread(id: string, patch: ChatThreadPatch): Promise<ChatThread | undefined>
-  /** Stores a message with the next `seq` and moves the thread's `updatedAt` to its `createdAt`. */
-  addMessage(message: ChatMessageInput): Promise<ChatMessage>
-  getMessage(id: string): Promise<ChatMessage | undefined>
-  /**
-   * Replaces the card, body or refs of a message and stamps `updatedAt`; `undefined` when it is
-   * gone.
-   */
-  updateMessage(
-    id: string,
-    patch: { card?: Card; body?: string; refs?: ChatMessageRef[]; updatedAt: Timestamp },
-  ): Promise<ChatMessage | undefined>
-  /** Messages of a thread, oldest first (see `ChatMessageQuery`). */
-  listMessages(threadId: string, query?: ChatMessageQuery): Promise<ChatMessage[]>
-  /** Moves the person's read marker to `messageId`; never backwards. No-op for unknown messages. */
-  markRead(threadId: string, userId: string, messageId: string): Promise<void>
-  /** The person's read markers. */
-  reads(userId: string): Promise<ChatThreadRead[]>
-  /**
-   * Messages after the person's read marker that others wrote, per thread of `threadIds` with any;
-   * a thread without a marker counts all of them.
-   */
-  unreadCounts(userId: string, threadIds: readonly string[]): Promise<Record<string, number>>
-  /** Messages per thread of `threadIds` with any, counted without reading them. */
-  messageCounts(threadIds: readonly string[]): Promise<Record<string, number>>
-  /** Totals over the thread's messages (see `ChatThreadContext`); `undefined` for unknown threads. */
-  context(threadId: string): Promise<ChatThreadContext | undefined>
-  /** Mutes or unmutes the thread for one person; muting twice or unmuting an unmuted thread is a no-op. */
-  setMuted(threadId: string, userId: string, muted: boolean): Promise<void>
-  /** Ids of the threads the person muted, sorted. */
-  mutedThreads(userId: string): Promise<string[]>
-}
-
 /** Everything Holtkeeper persists. Implementations: in-memory, SQLite, Postgres. */
 export interface Store {
   analyses: AnalysisStore
@@ -2117,7 +1880,6 @@ export interface Store {
   /** Virtual APPROVALS.md files and auto-approve decisions. */
   approvals: ApprovalStore
   aiUsage: AiUsageStore
-  chat: ChatStore
   /** Panel-managed configuration; servers without it have no forges or triggers. */
   config?: ConfigStore
   /** Small expiring state; servers without it keep such state in memory. */

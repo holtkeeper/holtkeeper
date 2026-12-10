@@ -24,7 +24,6 @@ import type { z } from 'zod'
 
 import type { AskAgentFor } from './ask.ts'
 import type { AuditEnrichment } from './audit.ts'
-import type { ChatAgentFor } from './chat-threads.ts'
 import type { MergeRequestStatusSink } from './mr-status.ts'
 import type { ReadOnlyRepos } from './read-only.ts'
 import type { SlackApi, SlackPoster } from './slack/client.ts'
@@ -63,7 +62,7 @@ export interface ServerDeps {
   /** Generated files kept for analyses; artifact routes answer 503 without it. */
   artifacts?: ArtifactStore
   /**
-   * Findings and licenses per asker, shared by their HTTP routes, MCP and chat so they keep one
+   * Findings and licenses per asker, shared by their HTTP routes and MCP so they keep one
    * fleet cache each. Default: one `supplyToolsAccess` per `createApp`.
    */
   supply?: (principal: Principal) => SupplyToolsAccess
@@ -82,11 +81,6 @@ export interface ServerDeps {
    * budget reserve alone. `actor` names the work in usage records; default `agent:learning`.
    */
   automaticAgentFor?: (repo: RepoRef, actor?: string) => Promise<Agent | undefined>
-  /**
-   * The agent of chat replies and summaries (`ChatAgentFor`); its runs are interactive work
-   * of the person who asked. Without it the chat answers that no AI provider is configured.
-   */
-  chatAgentFor?: ChatAgentFor
   /**
    * The agent that answers `ask` questions of MCP callers (`AskAgentFor`); its runs are
    * interactive work of the person who asked. Without it the MCP endpoint offers no `ask`.

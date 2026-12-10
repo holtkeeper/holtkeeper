@@ -93,8 +93,6 @@ import { serverLimits } from './limits.ts'
 import { startManagedConfig } from './managed.ts'
 import { noteReviewJob } from './mr-status.ts'
 import { startOperations } from './operations.ts'
-import { agentOpsAccess } from './ops-tools.ts'
-import { agentReleaseAccess } from './release-access.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
 import { releaseServiceFor } from './releases.ts'
 import { repoCleanupDuty } from './repo-cleanup.ts'
@@ -397,8 +395,6 @@ export async function startServer(
         aiCatalog,
         aiProviders,
         artifacts,
-        releases: (target, requester) => agentReleaseAccess(deps, target, requester),
-        ops: (target, requester) => agentOpsAccess(deps, target, requester),
         supply: (requester) => (supplyFor ??= supplyToolsAccess(deps))(requester),
       })
   const agentFor: AgentFor = options.agentFor ?? settingsAgent ?? (() => undefined)
@@ -455,8 +451,6 @@ export async function startServer(
     aiProviders,
     agentFor: async (repo) =>
       settingsAgent ? settingsAgent(repo, { interactive: true }) : agentFor(repo),
-    chatAgentFor: async (target, run) =>
-      settingsAgent ? settingsAgent(target, run) : agentFor(target),
     askAgentFor: async (target, run) => (settingsAgent ? settingsAgent(target, run) : undefined),
     automaticAgentFor: async (repo, actor = 'agent:learning') =>
       settingsAgent ? settingsAgent(repo, { interactive: false, actor }) : agentFor(repo),

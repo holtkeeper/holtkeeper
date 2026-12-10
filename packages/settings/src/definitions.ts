@@ -130,7 +130,7 @@ export const llmBudget = defineSetting({
   help: `Caps what agent runs may spend each week, in USD. The week starts on Monday 00:00 in the instance time zone.
 
 - **weeklyUsd** (default 150) is the limit for the week.
-- **reserveUsd** (default 25) is kept for work a person started (a click in the panel, chat, a command on a merge request). Automatic work (schedules, triggers, webhooks) stops at \`weeklyUsd - reserveUsd\`.
+- **reserveUsd** (default 25) is kept for work a person started (a click in the panel, an MCP question, a command on a merge request). Automatic work (schedules, triggers, webhooks) stops at \`weeklyUsd - reserveUsd\`.
 - A run is refused when this week's spend plus its expected cost would go over its limit, and a running agent stops once it spends what is left.
 - **block** (default) refuses and stops runs; refused jobs show as blocked by budget. **warn** only records the overrun.
 - **warnPercent** (default 80) is the share of \`weeklyUsd\` at which the budget shows as close to the limit. Home and AI spend then show it as close to the limit; it never blocks.
@@ -490,7 +490,7 @@ export const accessCatalogReach = defineSetting({
   help: `How far people and agents see catalog facts past the repositories their grants cover. Grants still decide everything else: findings, jobs, merge requests and releases of other repositories stay hidden at every level.
 
 - **off**: only the repositories a person's grants cover. Agents working without an asker stay within the repository they work on.
-- **metadata**: anyone who may read some repository also reads every repository's package and version inventory, public API, stack and tool versions, usage counts. Agents (reviews, chat, Guide, MCP tokens) get the same reach; chat replies stay within what the asker may read.
+- **metadata**: anyone who may read some repository also reads every repository's package and version inventory, public API, stack and tool versions, usage counts. Agents (reviews, MCP tokens) get the same reach; MCP answers stay within what the asker may read.
 - **snippets** (default): metadata plus the code of how other repositories use a package (\`package_usage\` with code, upgrade call sites).
 
 The level applies to every person and agent alike; there are no exceptions.`,

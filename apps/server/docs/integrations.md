@@ -37,7 +37,7 @@ Each row carries the effective `policy` (rates, concurrency, daily caps; no back
 `routes/ai.ts`. Both routes need `ai:read` (or `ai:admin`) somewhere.
 
 - `GET /api/ai/budget`: the current budget week, this week's spend and runs over the usage the caller's grants cover, `budget` (the readable budget covering the most, as `broadestBudget` over `budgetStatuses`; the default budget is included only for a global `ai:read`), `budgetChanged` (who and when changed the global `llm.budget` entry), `byFeature` (spend per task kind, `other` for runs without one, largest first, zero-cost kinds left out) and `scopes` (readable `llm.budget` entries narrower than everything, fullest first). Features have no caps of their own; task kinds group into features by `featureOf` of `@holtkeeper/ai-usage/features`.
-- `GET /api/ai/tools`: the tool registry, built once per process from the same toolset factories internal agents and the MCP endpoint use, with an inert context, so it lists definitions only. `usedBy` names the task kinds whose agents mount the tool's toolset (`review`, `chat`, from `taskToolsets`) and `mcp` for MCP clients; a tool served under one name by both counts once. Sorted by toolset, then name. Read-only: tools cannot be switched off.
+- `GET /api/ai/tools`: the tool registry, built once per process from the same toolset factories internal agents and the MCP endpoint use, with an inert context, so it lists definitions only. `usedBy` names the task kinds whose agents mount the tool's toolset (`review`, `ask`, from `taskToolsets`) and `mcp` for MCP clients; a tool served under one name by both counts once. Sorted by toolset, then name. Read-only: tools cannot be switched off.
 
 ## Known gaps
 

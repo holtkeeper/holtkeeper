@@ -309,7 +309,6 @@
         "@holtkeeper/approvals": "workspace:*",
         "@holtkeeper/auth": "workspace:*",
         "@holtkeeper/changes": "workspace:*",
-        "@holtkeeper/chat": "workspace:*",
         "@holtkeeper/dep-diff": "workspace:*",
         "@holtkeeper/forge": "workspace:*",
         "@holtkeeper/issues": "workspace:*",
@@ -420,14 +419,6 @@
         "@holtkeeper/access": "workspace:*",
         "@holtkeeper/forge": "workspace:*",
         "zod": "^4.6.7",
-      },
-    },
-    "packages/chat-slack": {
-      "name": "@holtkeeper/chat-slack",
-      "version": "0.0.0",
-      "dependencies": {
-        "@holtkeeper/chat": "workspace:*",
-        "@holtkeeper/notify": "workspace:*",
       },
     },
     "packages/commit-conventions": {
@@ -800,7 +791,6 @@
       "version": "0.0.0",
       "dependencies": {
         "@holtkeeper/access": "workspace:*",
-        "@holtkeeper/chat": "workspace:*",
         "@holtkeeper/forge": "workspace:*",
       },
     },
@@ -1182,8 +1172,6 @@
     "@holtkeeper/changes": ["@holtkeeper/changes@workspace:packages/changes"],
 
     "@holtkeeper/chat": ["@holtkeeper/chat@workspace:packages/chat"],
-
-    "@holtkeeper/chat-slack": ["@holtkeeper/chat-slack@workspace:packages/chat-slack"],
 
     "@holtkeeper/cli": ["@holtkeeper/cli@workspace:apps/cli"],
 

@@ -21,10 +21,6 @@ export interface Tables {
   approvalFileHistory: SQL.Query<unknown>
   approvalDecisions: SQL.Query<unknown>
   aiUsage: SQL.Query<unknown>
-  chatThreads: SQL.Query<unknown>
-  chatMessages: SQL.Query<unknown>
-  chatThreadReads: SQL.Query<unknown>
-  chatThreadMutes: SQL.Query<unknown>
   configDocuments: SQL.Query<unknown>
   configHistory: SQL.Query<unknown>
   kv: SQL.Query<unknown>
@@ -64,10 +60,6 @@ export function tables(sql: SQL, schema: string): Tables {
     approvalFileHistory: name('approval_file_history'),
     approvalDecisions: name('approval_decisions'),
     aiUsage: name('ai_usage'),
-    chatThreads: name('chat_threads'),
-    chatMessages: name('chat_messages'),
-    chatThreadReads: name('chat_thread_reads'),
-    chatThreadMutes: name('chat_thread_mutes'),
     configDocuments: name('config_documents'),
     configHistory: name('config_history'),
     kv: name('kv'),

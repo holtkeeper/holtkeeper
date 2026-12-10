@@ -5,7 +5,6 @@ import { postgresActivity } from './activity.ts'
 import { postgresAiUsage } from './ai-usage.ts'
 import { postgresApprovals } from './approvals.ts'
 import { postgresAudit } from './audit.ts'
-import { postgresChat } from './chat.ts'
 import { postgresConfig, postgresKv } from './config.ts'
 import { postgresDatabase } from './database.ts'
 import { postgresJobs } from './jobs.ts'
@@ -116,7 +115,6 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     reviewGates: postgresReviewGates(db),
     approvals: postgresApprovals(db, schema),
     aiUsage: postgresAiUsage(db),
-    chat: postgresChat(db),
     config: postgresConfig(db, schema),
     kv: postgresKv(db),
     audit: postgresAudit(db),

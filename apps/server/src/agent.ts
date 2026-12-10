@@ -72,10 +72,8 @@ import {
   ownPackageSource,
   serverLibraryDocs,
 } from './libraries.ts'
-import { type OpsToolsAccess, opsToolset } from './tools/ops.ts'
 import { type PackageToolsContext, packagesToolset } from './tools/packages.ts'
 import { agentCatalogContext, dependenciesMissing, taskToolsets } from './tools/registry.ts'
-import { type ReleaseToolsAccess, releasesToolset } from './tools/releases.ts'
 import type { SupplyToolsAccess } from './tools/repos.ts'
 import { stackToolset } from './tools/stack.ts'
 import { storeTranscript } from './transcripts.ts'
@@ -96,7 +94,7 @@ interface AgentRunOrigin {
   analyzer?: string
   jobId?: string
   /**
-   * A person started the work (a click in the panel, chat, a command), so it may spend the
+   * A person started the work (a click in the panel, an MCP question, a command), so it may spend the
    * budget reserve. Default `false`: automatic work.
    */
   interactive?: boolean
@@ -157,11 +155,7 @@ export interface ServerDefaultsOptions {
    * toolset (and `stack` with `packages.stack`) for task kinds that mount them.
    */
   packages?: PackageToolsContext
-  /** Release state of the repository; adds the read-only `releases` toolset for task kinds that mount it. */
-  releases?: ReleaseToolsAccess
-  /** Jobs, logs and budgets of the repository; adds the read-only `ops` toolset for task kinds that mount it. */
-  ops?: OpsToolsAccess
-  /** The person the runs answer (chat). */
+  /** The person the runs answer (`ask`). */
   requester?: Principal
   /**
    * Checked before every run with `origin.interactive`; a denial throws `BudgetDeniedError` (and
@@ -188,7 +182,7 @@ const merge = (ours: Toolset[], theirs: readonly Toolset[] = []): Toolset[] => {
 
 /**
  * `agent` with what server tasks get: the toolsets `taskToolsets` names for the task kind out of
- * `code`, `docs`, `packages` (when `packages` is given), `releases` (when `releases` is given), and `ops` (when `ops` is given), then the task's own toolsets (one of the same name wins); every tool result
+ * `code`, `docs` and `packages` (when `packages` is given), then the task's own toolsets (one of the same name wins); every tool result
  * stays within `RESULT_CAPS`. Review tasks that mount `packages` also get `externalFiles` over it:
  * their checkouts have no dependencies installed, so reads of them are answered from the package
  * index. Other tasks install dependencies and read them from disk. Only the review bot reads
@@ -282,8 +276,6 @@ export function withServerDefaults(
           gitTools({ runner: options.runner ?? localRunner }),
           ...(options.packages ? [packagesToolset(options.packages)] : []),
           ...(options.packages?.stack ? [stackToolset(options.packages.stack)] : []),
-          ...(options.releases ? [releasesToolset(options.releases)] : []),
-          ...(options.ops ? [opsToolset(options.ops, now)] : []),
         ]
         const { onEvidence } = options
         const mounted = capToolsets(
@@ -375,17 +367,7 @@ export interface SettingsAgentOptions {
    * the `packages` toolset covers third-party libraries) and where every run stores its transcript.
    */
   artifacts?: ArtifactStore
-  /**
-   * Read-only release tools for an agent working on a repository, narrowed to `requester` when a
-   * person asked; without it agents get no `releases` toolset.
-   */
-  releases?: (repo: RepoRef, requester?: Principal) => ReleaseToolsAccess | undefined
-  /**
-   * Read-only job and budget tools for an agent working on a repository, narrowed to `requester`
-   * when a person asked; without it agents get no `ops` toolset.
-   */
-  ops?: (repo: RepoRef, requester?: Principal) => OpsToolsAccess | undefined
-  /** Findings and licenses for the person who asked; without it chat gets no supply tools. */
+  /** Findings and licenses for the person who asked; without it `ask` gets no supply tools. */
   supply?: (principal: Principal) => SupplyToolsAccess
   /**
    * Hears about every run. Default: `usageRecorder(store.aiUsage)`, which records usage in the
@@ -451,8 +433,8 @@ export interface AgentJob extends AgentRunOrigin {
 }
 
 /**
- * `AgentFor` that may also receive the job's runner and identity; stand-in targets (chat
- * threads without a repository) work too.
+ * `AgentFor` that may also receive the job's runner and identity; stand-in targets (MCP questions
+ * without a repository) work too.
  */
 export type ServerAgentFor = (repo: RepoRef, job?: AgentJob) => Promise<Agent | undefined>
 
@@ -704,8 +686,6 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
           })
         : undefined
 
-    const releases = options.releases?.(target, requester)
-    const ops = options.ops?.(target, requester)
     const origin: AgentRunOrigin = {
       ...(job?.actor !== undefined && { actor: job.actor }),
       ...(job?.analyzer !== undefined && { analyzer: job.analyzer }),
@@ -726,8 +706,6 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
       ...(budgets && { budgets }),
       ...(options.artifacts && { artifacts: options.artifacts }),
       ...(runner && { runner }),
-      ...(releases && { releases }),
-      ...(ops && { ops }),
       ...(requester && { requester }),
       ...(job?.onEvidence && { onEvidence: job.onEvidence }),
       packages:

@@ -205,16 +205,9 @@ const ids = (options: Parameters<typeof actionItems>[0]) =>
   actionItems(options).map((each) => each.action)
 
 test('actions depend on the session', () => {
-  expect(ids({ theme: 'dark', signOut: true, chat: true })).toEqual([
-    'theme',
-    'docs',
-    'new-thread',
-    'sign-out',
-  ])
-  expect(ids({ theme: 'light', signOut: false, chat: false })).toEqual(['theme', 'docs'])
-  expect(actionItems({ theme: 'light', signOut: false, chat: false })[0]?.title).toBe(
-    'Switch to dark theme',
-  )
+  expect(ids({ theme: 'dark', signOut: true })).toEqual(['theme', 'docs', 'sign-out'])
+  expect(ids({ theme: 'light', signOut: false })).toEqual(['theme', 'docs'])
+  expect(actionItems({ theme: 'light', signOut: false })[0]?.title).toBe('Switch to dark theme')
 })
 
 test('results group, limit and count per kind', () => {
@@ -224,7 +217,7 @@ test('results group, limit and count per kind', () => {
   const sources = {
     repos: many,
     pages: [item('pages:/', 'Home')],
-    actions: actionItems({ theme: 'dark', signOut: true, chat: false }),
+    actions: actionItems({ theme: 'dark', signOut: true }),
   }
   const all = buildResults(sources, 'widget', 'all')
   expect(all.groups.map((group) => group.kind)).toEqual(['repos'])
@@ -242,7 +235,7 @@ test('an empty query shows recent first, then pages and actions', () => {
   const sources = {
     repos: [item('repos:1', 'acme/widget', { kind: 'repos' })],
     pages: [item('pages:/', 'Home')],
-    actions: actionItems({ theme: 'dark', signOut: false, chat: false }),
+    actions: actionItems({ theme: 'dark', signOut: false }),
     recent: [item('repos:1', 'acme/widget', { kind: 'repos' })],
   }
   expect(buildResults(sources, '', 'all').groups.map((group) => group.kind)).toEqual([
@@ -310,7 +303,7 @@ test('recent items are deduplicated, newest first and capped', () => {
 
 test('actions are not recorded', () => {
   const storage = memory()
-  recordRecent(storage, 'jane', actionItems({ theme: 'dark', signOut: true, chat: true })[0]!)
+  recordRecent(storage, 'jane', actionItems({ theme: 'dark', signOut: true })[0]!)
   expect(readRecent(storage, 'jane')).toEqual([])
 })
 

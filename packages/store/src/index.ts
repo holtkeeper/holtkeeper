@@ -57,14 +57,3 @@ export { byLinkMessage, byLinkTarget } from './slack.ts'
 export { databaseDomains, tableDomain } from './database.ts'
 export type { DatabaseDomain } from './database.ts'
 export { newestRecords } from './analyses.ts'
-export {
-  CHAT_PAGE,
-  byChatThreadUpdate,
-  chatPageSize,
-  chatThreadContext,
-  matchesChatThreadFilter,
-  newChatMessage,
-  newChatThread,
-  patchChatThread,
-  selectChatMessages,
-} from './chat.ts'

@@ -128,7 +128,7 @@ export const RUN_ONLY_ANALYZERS: ReadonlySet<string> = new Set(Object.keys(RUN_O
 export const jobTarget = (job: { repo: RepoRef }): RepoRef => job.repo
 
 /** The jobs whose agent cost `principal` may read: `ai:read` or `ai:admin` on the job's target. */
-export function costReaderOf(principal: Principal): CostReader {
+function costReaderOf(principal: Principal): CostReader {
   const readsAi = principal.grants.some((grant) =>
     grant.actions.some((action) => action === '*' || action === 'ai:read' || action === 'ai:admin'),
   )

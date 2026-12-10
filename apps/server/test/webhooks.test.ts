@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
-import { rootPrincipal } from '@holtkeeper/access'
 import type { AuthProvider } from '@holtkeeper/auth'
 import { noAuth } from '@holtkeeper/auth-none'
 import { commandOptions, parseCommandLine } from '@holtkeeper/chat'
@@ -74,10 +73,7 @@ const analyzers: JobAnalyzerInfo[] = [
   { kind: 'fleet', scope: 'fleet', options: z.object({}) },
 ]
 
-const principalFor = async (id: string) =>
-  id === 'u-jane' ? { ...rootPrincipal('users'), id } : undefined
-
-let auth: AuthProvider = noAuth()
+const auth: AuthProvider = noAuth()
 
 const setup = () => {
   const vault = aesVault('v'.repeat(32))
@@ -394,40 +390,17 @@ describe('note events', () => {
     expect(notes).toEqual([])
   })
 
-  test('release needs a Holtkeeper user behind the GitLab account', async () => {
+  test('unknown commands answer with help', async () => {
     expect(await ignored(await hook('Note Hook', noteEvent('/holtkeeper release')))).toBe(
-      'command release denied: not-linked',
+      'unknown command release',
     )
-    expect(notes.at(-1)?.body).toContain('not a Holtkeeper user yet')
     expect(await ignored(await hook('Note Hook', noteEvent('/holtkeeper verify ABC')))).toContain(
       'unknown command verify',
     )
-
-    await store.users.putUser({
-      id: 'u-jane',
-      name: 'Jane',
-      grants: [],
-      disabled: false,
-      sessionVersion: 1,
-      createdAt: '2026-10-01T00:00:00.000Z',
-    })
-    await store.users.putIdentity({ provider: 'gitlab', subject: '2', userId: 'u-jane' })
-    auth = { ...noAuth(), signIn: { provider: 'gitlab', url: 'https://other.test' }, principalFor }
-    expect(await ignored(await hook('Note Hook', noteEvent('/holtkeeper release')))).toBe(
-      'command release denied: not-linked',
-    )
-    auth = {
-      ...noAuth(),
-      signIn: { provider: 'gitlab', url: 'https://gitlab.test/' },
-      principalFor,
-    }
-    const done = await hook('Note Hook', noteEvent('/holtkeeper release'))
-    expect(JSON.stringify(await done.json())).not.toContain('denied')
-    expect(notes.at(-1)?.body).not.toContain('not a Holtkeeper user')
-    auth = noAuth()
+    expect(notes.at(-1)?.body).toContain('Unknown command `verify`')
   })
 
-  test('replies in chat threads are left alone', async () => {
+  test('replies to command answers are left alone', async () => {
     discussions = [
       {
         id: 'disc-1',

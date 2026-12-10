@@ -19,7 +19,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { registryServer } from '../src/api-surface/mcp.ts'
 import { createApp } from '../src/app.ts'
 import type { ServerDeps } from '../src/context.ts'
-import { agentReleaseAccess, releaseToolsAccess } from '../src/release-access.ts'
+import { releaseToolsAccess } from '../src/release-access.ts'
 import { releasesToolset } from '../src/tools/releases.ts'
 
 const releaser: Principal = {
@@ -260,27 +260,6 @@ describe('releases toolset over MCP', () => {
 
     tracker = fakeIssueTracker([], { fail: new Error('401 Unauthorized') })
     expect((await call('release_changes', { repo })).text).toContain('- ABC-5 round shapes')
-  })
-})
-
-describe('internal agents', () => {
-  test('read releases of their repository and its group', async () => {
-    const access = agentReleaseAccess(deps, { forge: 'work', path: 'g/app' })
-    expect(access.repoOf('work:g/app')).toEqual({ forge: 'work', path: 'g/app' })
-    expect(access.repoOf('work:t/kite')).toBeUndefined()
-    expect(releasesToolset(access).tools.map((tool) => tool.name)).toEqual([
-      'release_rules',
-      'release_status',
-      'release_changes',
-    ])
-    const asker: Principal = {
-      id: 'header:kim',
-      name: 'Kim',
-      provider: 'header',
-      grants: [{ scope: { repos: ['work:t/kite'] }, actions: ['releases:read'] }],
-    }
-    const narrowed = agentReleaseAccess(deps, { forge: 'work', path: 'g/app' }, asker)
-    expect(narrowed.repoOf('work:g/app')).toBeUndefined()
   })
 })
 

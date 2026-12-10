@@ -44,11 +44,11 @@ import { inFleet } from './access-sync.ts'
 import { activityServiceFor } from './activity.ts'
 import { appendAudit } from './audit.ts'
 import { revokeApproval } from './auto-approve.ts'
-import { CHAT_MARKER, chatFor } from './chat.ts'
 import { type ServerDeps } from './context.ts'
 import { signInProviderFor } from './forge-actors.ts'
 import { noteDefaultBranchPush } from './freshness.ts'
 import { automaticJobReady } from './jobs.ts'
+import { mergeRequestCommands, COMMAND_MARKER } from './mr-commands.ts'
 import { noteMergeRequestChange, noteReviewJob } from './mr-status.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
 import { releaseServiceFor } from './releases.ts'
@@ -181,9 +181,9 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  * - Notes: `/holtkeeper review` and any other note mentioning the bot (outside code and quotes)
  *   request a review (`requestReview`, capped per merge request where automatic review is off).
  *   `/holtkeeper <command>`, or `@<bot> <command>` naming a known command or one a policy
- *   matches, runs policies as a `command` event, then goes to the chat router
- *   (see `chatFor`): `jobs.commands[command]` queues its analyzer, built-in commands (`release`,
- *   `verify`, `help`) answer in the merge request; a reply in a review thread Holtkeeper started
+ *   matches, runs policies as a `command` event, then goes to the command router
+ *   (see `mergeRequestCommands`): `jobs.commands[command]` queues its analyzer, the built-in
+ *   `help` answers in the merge request; a reply in a review thread Holtkeeper started
  *   queues `review` with `{ mergeRequest, replies: true }` to run `REPLY_DELAY_MS` later, so the
  *   replies a person writes one after another are answered by one run: a reply arriving while
  *   such a job waits queues nothing, one arriving while it runs queues the next. Only a reply
@@ -288,7 +288,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
     )
     const notes = discussion?.notes.filter((note) => !note.system) ?? []
     const first = notes[0]
-    if (!first || notes.length < 2 || first.body.includes(CHAT_MARKER) || isOffNote(first.body))
+    if (!first || notes.length < 2 || first.body.includes(COMMAND_MARKER) || isOffNote(first.body))
       return undefined
     const bot = botUsername(repo)
     return first.body.includes(OWN_MARKER) || (bot !== undefined && first.author === bot)
@@ -609,7 +609,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       if (
         fromBot(repo, event.author) ||
         event.body.includes(OWN_MARKER) ||
-        event.body.includes(CHAT_MARKER)
+        event.body.includes(COMMAND_MARKER)
       )
         return ignore('event from the bot user')
       const jobRequest = (analyzer: string, options: Record<string, unknown>): JobRequest => ({
@@ -635,7 +635,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       const knownCommand = (name: string) =>
         name === 'review' ||
         name in (config.jobs?.commands ?? {}) ||
-        chatFor(deps)
+        mergeRequestCommands(deps)
           .router()
           .commands.some((command) => command.name === name)
       const isCommand =
@@ -786,8 +786,8 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           }
         }
 
-        const chat = chatFor(deps)
-        const router = chat.router(
+        const commands = mergeRequestCommands(deps)
+        const router = commands.router(
           Object.entries(config.jobs?.commands ?? {})
             .filter(([, definition]) => !deps.analyzers || analyzers.has(definition.analyzer))
             .map(([name, definition]) => jobCommand(name, definition)),
@@ -797,8 +797,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           policy?.matched.length
         )
           return { enqueued: fromPolicies }
-        const surface = chat.surface('merge-requests')
-        if (!surface) return ignore('no merge request surface')
+        const { surface } = commands
         const outcome = await router.handle(
           {
             surface: surface.id,

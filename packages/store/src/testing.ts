@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { approvalStoreTests } from './approvals-contract.ts'
 import { AUDIT_GENESIS_HASH, auditHash } from './audit.ts'
-import { chatStoreTests } from './chat-contract.ts'
 import { reviewGateStoreTests } from './review-gates-contract.ts'
 import { reviewRulesStoreTests } from './review-rules-contract.ts'
 import { reviewSignalStoreTests } from './review-signals-contract.ts'
@@ -212,7 +211,6 @@ export function describeStoreContract(name: string, create: () => Store | Promis
     reviewSignalStoreTests(() => store)
     reviewGateStoreTests(() => store)
     approvalStoreTests(() => store)
-    chatStoreTests(() => store)
     slackMessageStoreTests(() => store)
 
     test('analyses: add, get, list newest first by repo, kind and time', async () => {
@@ -1311,19 +1309,19 @@ export function describeStoreContract(name: string, create: () => Store | Promis
     test('ai usage: taskKinds matches any of several task kinds', async () => {
       await store.aiUsage.append(usage({ taskKind: 'review', costUsd: 1 }))
       await store.aiUsage.append(usage({ taskKind: 'triage', costUsd: 2 }))
-      await store.aiUsage.append(usage({ taskKind: 'chat', costUsd: 4 }))
+      await store.aiUsage.append(usage({ taskKind: 'ask', costUsd: 4 }))
 
       const kinds = async (taskKinds: string[]) =>
         (await store.aiUsage.list({ taskKinds })).map((r) => r.taskKind).toSorted()
       expect(await kinds(['review', 'triage'])).toEqual(['review', 'triage'])
-      expect(await kinds(['chat', 'unknown'])).toEqual(['chat'])
+      expect(await kinds(['ask', 'unknown'])).toEqual(['ask'])
       expect(await kinds([])).toEqual([])
       expect(
         (await store.aiUsage.list({ taskKinds: ['review', 'triage'], taskKind: 'triage' })).map(
           (r) => r.taskKind,
         ),
       ).toEqual(['triage'])
-      const [sum] = await store.aiUsage.aggregate({ filter: { taskKinds: ['review', 'chat'] } })
+      const [sum] = await store.aiUsage.aggregate({ filter: { taskKinds: ['review', 'ask'] } })
       expect(sum).toMatchObject({ runs: 2, costUsd: 5 })
       const scoped = await store.aiUsage.aggregate({
         filter: { taskKinds: ['triage'], scopes: [{ repos: ['games/**'] }] },

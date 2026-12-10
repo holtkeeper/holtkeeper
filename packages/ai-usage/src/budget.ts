@@ -86,7 +86,7 @@ export interface BudgetCheck {
   repo: RepoRef
   taskKind: string
   /**
-   * A person started the work (a click in the panel, chat, a command on a merge request): it may
+   * A person started the work (a click in the panel, an MCP question, a command on a merge request): it may
    * spend the reserve. Automatic work (schedules, triggers, webhooks) may not. Default `false`.
    */
   interactive?: boolean

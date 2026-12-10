@@ -37,11 +37,6 @@ describe('webPaths', () => {
     )
   })
 
-  test('chat opens a thread when given one', () => {
-    expect(webPaths.chat()).toBe('/chat')
-    expect(webPaths.chat('t 1')).toBe('/chat?thread=t+1')
-  })
-
   test('path parameters are encoded as single segments', () => {
     expect(webPaths.secretReports()).toBe('/security/secret-reports')
     expect(webPaths.secretReports('r 1')).toBe('/security/secret-reports?report=r+1')

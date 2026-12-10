@@ -4,7 +4,6 @@ import type { ApiEcosystem, ApiPackage, ApiSymbol, PackageDiff } from '@holtkeep
 import type { ApprovalTemplate, ApprovalsConfig } from '@holtkeeper/approvals'
 import type { AuthInfo } from '@holtkeeper/auth'
 import type { Conflict, FileDiff } from '@holtkeeper/changes'
-import type { Card } from '@holtkeeper/chat'
 import type { DependencyDiff } from '@holtkeeper/dep-diff'
 import type { ForgeRole, RepoRef, SshKeyUsage } from '@holtkeeper/forge'
 import type { Issue } from '@holtkeeper/issues'
@@ -31,7 +30,6 @@ import type {
   AiUsageTotals,
   ApprovalDecision,
   AuditEvent,
-  ChatMessageRef,
   ProposalOrigin,
   ProposalStatus,
   ReviewFileRevision,
@@ -551,235 +549,6 @@ export interface RepoSummary {
  */
 export interface RepoList {
   repos: RepoSummary[]
-}
-
-export type {
-  Card as ChatCard,
-  CardAction as ChatCardAction,
-  CardBlock as ChatCardBlock,
-  CardStep as ChatCardStep,
-  CardTone as ChatCardTone,
-  Form as ChatForm,
-  FormField as ChatFormField,
-  StepStatus as ChatStepStatus,
-} from '@holtkeeper/chat'
-
-/** Someone in a chat thread, as people see them; the model only ever gets `label`. */
-export interface ChatParticipantView {
-  /** Principal id. */
-  id: string
-  /** Stable per thread, by first appearance: `Participant A`, `Participant B`, … */
-  label: string
-  /** Set for accounts of the `users` provider. */
-  name?: string
-  avatarUrl: string
-}
-
-/** A chat thread the caller can see. */
-export interface ChatThreadView {
-  id: string
-  title: string
-  /**
-   * Present while `title` is a placeholder: the thread was created without a title and is named
-   * from its first message shortly after it is posted.
-   */
-  titlePending?: true
-  /** `forge:path` of the repository it is about. */
-  repo?: string
-  createdBy: string
-  createdAt: string
-  /** Time of the last message or change. */
-  updatedAt: string
-  archived: boolean
-  /** The agent answers every message, not only `@holtkeeper` mentions. */
-  autoReply: boolean
-  /** The agent is writing a reply. */
-  replying: boolean
-  /** Messages others wrote after the caller's read marker. */
-  unread: number
-  participants: ChatParticipantView[]
-  /** Whether older messages are summarized for the agent. */
-  summarized: boolean
-  /** Messages in the thread, every author counted. */
-  messageCount: number
-  /**
-   * Repositories (`forge:path`) attached as context that the caller may read, in the thread's
-   * order; the others are left out without a trace.
-   */
-  contextRepos: string[]
-  /** The caller muted the thread: it never counts toward their unread badge. Per person. */
-  muted: boolean
-}
-
-/** One tool the agent used for a reply and how often. */
-export interface ChatToolUseView {
-  tool: string
-  calls: number
-}
-
-/** One message of a chat thread. */
-export interface ChatMessageView {
-  id: string
-  threadId: string
-  /** Orders messages; the cursor of `before` and `after`. */
-  seq: number
-  authorType: 'human' | 'agent' | 'system'
-  /** Principal id of a human author. */
-  authorId?: string
-  /** Participant label of a human author. */
-  authorLabel?: string
-  /** Markdown. */
-  body: string
-  card?: Card
-  toolTrace?: ChatToolUseView[]
-  costUsd?: number
-  /** Transcript of the agent run that wrote the reply; read it at `GET /api/chat/messages/:id/transcript`. */
-  transcriptRef?: string
-  mentions: string[]
-  /**
-   * What the message refers to, as stored with it (never parsed from the body), minus refs whose
-   * `repo` the caller may not read; empty when nothing.
-   */
-  refs: ChatMessageRef[]
-  createdAt: string
-  /** When a card was last changed in place, e.g. a deploy that moved on. */
-  updatedAt?: string
-}
-
-/** A command people can run from the chat, for hints. */
-export interface ChatCommandView {
-  name: string
-  summary: string
-  usage?: string
-}
-
-/**
- * `GET /api/chat/threads?archived=&q=` — threads the caller can see, newest activity first, and
- * the commands. `q` keeps threads whose title contains it, ignoring case.
- */
-export interface ChatThreadList {
-  threads: ChatThreadView[]
-  commands: ChatCommandView[]
-  /** Archived threads the caller can see that match `q`; counted whatever `archived` asked for. */
-  archivedCount: number
-}
-
-/** Someone the composer can mention: an enabled account of the `users` provider that can see the thread. */
-export interface ChatPersonView {
-  id: string
-  /** What follows `@` to mention them: the part of the email before `@`, else the name without spaces. */
-  handle: string
-  name: string
-  avatarUrl: string
-}
-
-/** `GET /api/chat/threads/:id/people` — people who can be mentioned in a thread, by name. */
-export interface ChatPeopleView {
-  people: ChatPersonView[]
-}
-
-/**
- * `POST /api/chat/threads` — a new thread, optionally about one repository, with
- * repositories (`forge:path`) attached as context; each must be readable by the caller (403).
- */
-export interface ChatThreadInput {
-  /**
-   * Optional: when missing or blank the thread starts with a placeholder title (`titlePending`)
-   * and the server names it from its first message, in that message's language, at most 60
-   * characters. A title set later with `PATCH` is never replaced.
-   */
-  title?: string
-  repo?: string
-  autoReply?: boolean
-  contextRepos?: string[]
-}
-
-/**
- * `PATCH /api/chat/threads/:id`. `contextRepos` replaces the repositories the caller can read and
- * keeps those they cannot see, so nobody drops context they never saw; each given repository must
- * be readable by the caller (403). `muted` applies to the caller only.
- */
-export interface ChatThreadPatchInput {
-  title?: string
-  archived?: boolean
-  autoReply?: boolean
-  contextRepos?: string[]
-  muted?: boolean
-}
-
-/** One human author in a thread's context column, with how many messages they wrote. */
-export interface ChatContextParticipantView extends ChatParticipantView {
-  messages: number
-}
-
-/**
- * `GET /api/chat/threads/:id/context` — totals over the whole thread for its context column.
- * Answers 404 for threads the caller cannot see.
- */
-export interface ChatThreadContextView {
-  messageCount: number
-  /** Sum of the messages' AI cost; present only when the caller holds `ai:read`. */
-  costUsd?: number
-  /**
-   * Repositories the thread is about that the caller may read: its context repositories first,
-   * then those its messages refer to, in order of first mention.
-   */
-  repos: string[]
-  /** Repositories of the thread the caller may not read; only their number is told. */
-  hiddenRepoCount: number
-  /** Calls per tool over every agent reply, most calls first. */
-  tools: ChatToolUseView[]
-  /** Human authors in order of their first message. */
-  participants: ChatContextParticipantView[]
-}
-
-/**
- * `GET /api/chat/threads/:id/messages?before=&after=&changedSince=&limit=` — a page of messages,
- * oldest first: the newest page (or the one before `before`), or the messages after `after` for
- * polling, plus those changed in place since `changedSince`.
- */
-export interface ChatMessageList {
-  thread: ChatThreadView
-  messages: ChatMessageView[]
-  /** Older messages exist before the first one returned. */
-  hasMore: boolean
-  /**
-   * Pass as `after` on the next poll: the newest `seq` of the page (or the `after` given). Never
-   * advance it from a message received any other way, or messages stored in between are skipped.
-   */
-  cursor: number
-  /**
-   * Pass as `changedSince` on the next poll; a little behind the server's clock, so changes
-   * committed late still show up (repeated messages are expected).
-   */
-  serverTime: string
-}
-
-/**
- * `POST /api/chat/threads/:id/messages` — a message. A body starting with `/` runs a command
- * (about `repo`, else the thread's repository) whose answer is a card message; a message that
- * mentions `@holtkeeper`, or any message in a thread with `autoReply`, asks the agent to reply.
- */
-export interface ChatPostInput {
-  body: string
-  repo?: string
-}
-
-/** What posting did; command answers are already stored, the agent's reply comes later. */
-export interface ChatPostResult {
-  message: ChatMessageView
-  replying: boolean
-}
-
-/** `POST /api/chat/threads/:id/read` */
-export interface ChatReadInput {
-  messageId: string
-}
-
-/** `GET /api/chat/unread` — unread messages per visible thread with any, and their sum. */
-export interface ChatUnreadView {
-  threads: Record<string, number>
-  total: number
 }
 
 /** A review status a Slack message can show, from in progress to done. */
@@ -1615,7 +1384,7 @@ export interface JobWorkerView {
  * `sampled` of them) by every reason holding each back. `running.costUsd` is what the running jobs'
  * agent runs spent so far, over those the caller may `ai:read` or `ai:admin`; absent without any AI
  * read permission. `workers` (live workers, most recently seen first) is present only for
- * callers with `analyses:read` over everything. MCP and chat `queue_stats` return the same numbers.
+ * callers with `analyses:read` over everything.
  */
 export interface JobStats {
   at: Timestamp
@@ -1686,7 +1455,7 @@ export interface JobRunList {
 }
 
 /**
- * `GET /api/jobs/:id/transcripts/:ref`, `GET /api/chat/messages/:id/transcript`: one agent run's
+ * `GET /api/jobs/:id/transcripts/:ref`: one agent run's
  * transcript (`ref` is its artifact id). Lines are its start, model messages, tool calls, tool
  * results cut to a few thousand characters, and the outcome with usage and cost; secrets are
  * redacted before anything is stored.
@@ -3271,20 +3040,6 @@ export interface AiForecastDay {
   automaticUsd: number
 }
 
-/**
- * Spend caps fixed in code, outside the weekly budgets: what one chat reply may spend. Read-only;
- * budgets narrow spend further.
- */
-export interface AiSpendCaps {
-  /** Cap of one chat reply, in USD. */
-  chatReplyUsd: number
-  /**
-   * Mean cost of a chat reply that ran in the overview's current period, over what the caller may
-   * read (narrowing filters left out); absent without replies.
-   */
-  chatReplyAvgUsd?: number
-}
-
 /** The spans `GET /api/ai/overview` reports: this budget week, this UTC month, the last 30 days. */
 export type AiUsagePeriodKind = 'week' | 'month' | '30d'
 
@@ -3304,7 +3059,7 @@ export interface AiUsagePeriod {
  * period at a glance, limited to what the caller may see; `activity` (`1m`, `3m`, `6m`) narrows it
  * to the repositories the caller was active in and never widens it. `feature` (a feature's task kinds), `origin`, `model` and
  * `taskKind` narrow the totals, top lists and forecast as well; `budgets` (and so
- * `automaticStopsAt`) and `caps` always show the real, unnarrowed figures. The default period is
+ * `automaticStopsAt`) always show the real, unnarrowed figures. The default period is
  * `week`.
  */
 export interface AiUsageOverview {
@@ -3334,13 +3089,12 @@ export interface AiUsageOverview {
   automaticStopsAt?: Timestamp
   /** This budget week's forecast over everything the overview covers, whatever `period` is. */
   forecast: AiSpendForecast
-  caps: AiSpendCaps
 }
 
 /**
  * `GET /api/ai/week?week=YYYY-MM-DD&activity=`: one budget week (default: the current one) split by
  * task kind, analyzer and provider, limited to what the caller may see. Each list is most expensive
- * first; runs without an analyzer (chat, other work people start) share the bucket with an empty
+ * first; runs without an analyzer (MCP questions, other work people start) share the bucket with an empty
  * `analyzer` key.
  */
 export interface AiWeekBreakdown {
@@ -4369,7 +4123,7 @@ export interface HomeSpend {
   /** As `AiBudgetStatus.automaticStopsAt`. */
   automaticStopsAt?: string
   action: 'block' | 'warn'
-  /** Spend by task kind (`review`, `chat`, ...) over the caller's readable usage, largest first. */
+  /** Spend by task kind (`review`, `ask`, ...) over the caller's readable usage, largest first. */
   byFeature: { feature: string; costUsd: number; runs: number }[]
 }
 

@@ -107,55 +107,24 @@ describe('migrate', () => {
     expect(old).not.toHaveProperty('subject')
   })
 
-  test('v26 adds chat context; old rows read empty', async () => {
-    const path = join(mkdtempSync(join(tmpdir(), 'hk-sqlite-')), 'store.db')
-    const db = new Database(path, { create: true })
+  test('v49 drops the chat tables and keeps the Slack ones', () => {
+    const db = new Database(':memory:')
     migrate(
       db,
-      migrations.filter((m) => m.version <= 24),
+      migrations.filter((m) => m.version <= 48),
     )
-    const at = '2026-11-01T00:00:00.000Z'
-    db.run('INSERT INTO chat_threads (id, updated_at, archived, data) VALUES (?, ?, 0, ?)', [
-      't1',
-      at,
-      JSON.stringify({
-        id: 't1',
-        title: 'Widget rollout',
-        createdBy: 'user-1',
-        createdAt: at,
-        updatedAt: at,
-        archived: false,
-        autoReply: false,
-        participants: ['user-1'],
-      }),
-    ])
     db.run(
-      'INSERT INTO chat_messages (id, thread_id, author_id, created_at, data) VALUES (?, ?, ?, ?, ?)',
-      [
-        'm1',
-        't1',
-        'user-1',
-        at,
-        JSON.stringify({
-          id: 'm1',
-          threadId: 't1',
-          authorType: 'human',
-          authorId: 'user-1',
-          body: 'Hi',
-          mentions: [],
-          createdAt: at,
-        }),
-      ],
+      `INSERT INTO chat_threads (id, updated_at, archived, data) VALUES ('t1', '2026-11-01', 0, '{}')`,
     )
     migrate(db)
-    expect(versions(db)).toEqual(expect.arrayContaining([25, 26]))
+    expect(versions(db)).toContain(49)
+    const tables = db
+      .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => row.name)
+    expect(tables.filter((name) => name.startsWith('chat_'))).toEqual([])
+    expect(tables).toEqual(expect.arrayContaining(['slack_messages', 'slack_replies']))
     db.close()
-
-    const { chat } = sqliteStore({ path })
-    expect((await chat.getThread('t1'))?.contextRepos).toEqual([])
-    expect((await chat.getMessage('m1'))?.refs).toEqual([])
-    expect(await chat.context('t1')).toMatchObject({ messageCount: 1, repos: [] })
-    expect(await chat.mutedThreads('user-1')).toEqual([])
   })
 
   test('v7 adds config documents, their history and kv to a v6 database', () => {

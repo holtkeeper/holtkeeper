@@ -135,7 +135,7 @@ Text coming from libraries, repositories and issues is marked in the answers as 
 
 ### From Holtkeeper's own agents
 
-Reviews, chat and Holtkeeper's other agents get the same `packages` tools, with the repository at hand as the default for versions. Nothing to configure.
+Reviews and Holtkeeper's other agents get the same `packages` tools, with the repository at hand as the default for versions. Nothing to configure.
 
 The library index covers third-party packages only. Asked about one of your organization's own packages (or a deep import path into one), `package_docs` answers that it is an internal package without indexed docs and points to `package_api` and `package_source` instead of saying it is not indexed. Reviews also run on a checkout without `node_modules`, so their prompt sends dependency questions to these tools.
 

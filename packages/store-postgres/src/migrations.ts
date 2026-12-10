@@ -1442,6 +1442,15 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX approval_decisions_repo_at ON approval_decisions (repo, at);
     `,
   },
+  {
+    version: 48,
+    sql: `
+      DROP TABLE chat_thread_mutes;
+      DROP TABLE chat_thread_reads;
+      DROP TABLE chat_messages;
+      DROP TABLE chat_threads;
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

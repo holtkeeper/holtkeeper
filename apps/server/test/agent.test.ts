@@ -459,7 +459,7 @@ describe('settingsAgentFor', () => {
     const agent = await agentFor()(repo)
     await agent?.run({ dir: '/r', prompt: 'p', taskKind: 'review', context: 'Own rules' })
     expect(appendOf(calls[0] ?? {})).toContain('Own rules')
-    await agent?.run({ dir: '/r', prompt: 'p', taskKind: 'chat' })
+    await agent?.run({ dir: '/r', prompt: 'p', taskKind: 'ask' })
     expect(appendOf(calls[1] ?? {})).not.toContain('Own rules')
   })
 })
