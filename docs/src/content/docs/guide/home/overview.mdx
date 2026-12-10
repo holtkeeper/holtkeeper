@@ -1,66 +1,120 @@
 ---
 title: Overview
-description: See open vulnerabilities, the reviews running now and over the last week, what needs your action and how much of the AI budget is spent.
+description: Start the day with what needs you, how reviews went this week, your own merge requests, releases waiting, vulnerabilities, AI spend and your busiest repositories.
 panel: Home › Overview
 route: /
 sidebar:
   order: 1
 ---
 
-import { Button, Meter, Screen, Scroll, Segmented, Tag, Toolbar, Ui } from '@ui'
+import { Button, Row, Rows, Screen, Scroll, Segmented, Strip, Tag, Toolbar, Ui } from '@ui'
 
-See open vulnerabilities, the reviews running now and over the last week, what needs your action and how much of the AI budget is spent. The Overview is the first page after sign-in and is open to every role; each card shows only what your permissions let through.
+Start the day with what needs you, how reviews went this week, your own merge requests, releases waiting, vulnerabilities, AI spend and your busiest repositories. The Overview is the first page after sign-in and is open to every role; each part shows only what your permissions let through, and a part you cannot read is left out.
 
-<Screen title="Home › Overview" caption="Cards for vulnerabilities, reviews and spend; Needs action only when something waits for you.">
-  <Toolbar title="Overview">
+<Screen
+  title="Home › Overview"
+  caption="Greeting, tiles, Needs action next to your merge requests, then activity, vulnerabilities, spend and repositories."
+>
+  <Toolbar title="Good morning, Ada">
     <Segmented slot="start" items={['All', 'My activity']} active={1} />
     <Tag>3 mo ▾</Tag>
   </Toolbar>
   <Scroll>
-
-| Card                     | Shows                                                                                    |
-| ------------------------ | ---------------------------------------------------------------------------------------- |
-| Critical vulnerabilities | **2** in 1 repository · `GHSA-xxxx-1234` `some-lib` · <Tag tone="ok">fix available</Tag> |
-| Other vulnerabilities    | **14** open · 3 high, 8 medium, 3 low · +1 high since the audits before                  |
-| Reviews                  | **1** now (1 running, 0 queued) · 23 in the last 7 days · 61% resolved                   |
-| AI spend this week       | <Meter value={42} /> $42 of $150 · on pace for $96                                       |
-
+    <Strip
+      items={[
+        { value: 38, label: 'reviews this week · +12%', tone: 'ok' },
+        { value: '71%', label: 'findings resolved · +6 pts', tone: 'ok' },
+        { value: 3, label: 'critical open · +1', tone: 'bad' },
+        { value: '$84', label: 'of $150 AI spend' },
+      ]}
+    />
+    <Rows>
+      <Row title="Review failed 2 times" sub="Job failure · ran out of time · shapes/circle">
+        <Tag tone="bad">High</Tag>
+        <Button>Retry</Button>
+      </Row>
+      <Row title="2 REVIEW.md suggestions wait for review" sub="Review suggestions · colors/red">
+        <Tag>Low</Tag>
+        <Button>Review</Button>
+      </Row>
+      <Row
+        title="No review rules yet"
+        sub="Review rules · Reviews follow Holtkeeper defaults only · shapes/square"
+      >
+        <Tag>Low</Tag>
+        <Button>Write rules</Button>
+      </Row>
+    </Rows>
+    <Rows>
+      <Row title="Round the widget corners" sub="shapes/circle !18 · reviewed 40 min ago">
+        <Tag tone="warn">2 findings</Tag>
+      </Row>
+      <Row title="Release 2.0.0" sub="widget-kit · 14 changes">
+        <Tag tone="bad">2.0.0 · major</Tag>
+      </Row>
+    </Rows>
   </Scroll>
 </Screen>
 
-## Pick the repositories
+## Greeting and filter
 
-The filter at the top narrows every card at once.
+The page greets you by name with today's date and one line: how many things need you today and how many of your merge requests were reviewed since yesterday.
+
+The filter next to it narrows every part at once.
 
 - **My activity** keeps the repositories you worked in over the last 6, 3 or 1 months: pushes, merge requests you opened or reviewed, and comments, read from GitLab.
 - **All** keeps every repository your grants reach.
 
 Your choice is remembered with your account and shared with _Repositories_.
 
-## Vulnerabilities
+## Ask Holtkeeper from your editor
 
-**Critical vulnerabilities** counts the open critical and urgent findings of the newest audits and lists up to five advisories, most repositories first, with whether a fixed version exists. A row opens the finding on [Security](/guide/security/vulnerabilities/); _Open Security_ opens the list filtered to critical findings. With none it says so, with how many repositories were scanned and how many have no audit yet.
+Until you have an MCP token, a slim banner offers <Button>Set up MCP</Button>, which opens [Account › Agents](/guide/account/connect-agents/). Close it with <Ui>×</Ui> and it stays hidden for you; it also goes away once you hold a token.
 
-**Other vulnerabilities** shows the open high, medium and low findings as a bar, and how the number of high findings moved since each repository's audit before. Allowlisted findings are left out of both cards. Both need `audits:read`.
+## Tiles
 
-## Reviews
+Four tiles, each with a line of the last 7 days and how it moved against the week before:
 
-The Reviews card counts the review runs running and queued right now, the reviews of the last 7 days with their findings, and the share of those findings whose threads were resolved. It opens [Reviews › Live](/guide/reviews/live/). It needs `analyses:read`.
+| Tile                     | Shows                                                                                    | Needs           |
+| ------------------------ | ---------------------------------------------------------------------------------------- | --------------- |
+| Reviews this week        | Merge requests Holtkeeper reviewed (full or incremental runs).                           | `analyses:read` |
+| Findings resolved        | The share of review findings whose threads were resolved; shown once there are findings. | `analyses:read` |
+| Critical vulnerabilities | Open critical and urgent findings of the newest audits, and the change since a week ago. | `audits:read`   |
+| AI spend                 | This week's spend against the weekly cap, and whether the week is on track.              | `ai:read`       |
+
+A rise in critical vulnerabilities shows red; more reviews and a higher resolved share show green.
 
 ## Needs action
 
-The list shows only when something waits for you, most urgent first:
+The list shows what waits for you, most urgent first. Each row carries a severity mark and its own action, so you can act without leaving the page:
 
 | Kind               | When it shows                                                                                                                 |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | Job failures       | An analyzer failed in the last 24 hours, grouped by analyzer and error. <Ui>Retry</Ui> queues it again.                       |
 | AI budget          | A budget stopped automatic jobs in the last 24 hours.                                                                         |
 | Allowlist          | An allowlist entry you may change expires within 7 days or has expired.                                                       |
-| Review suggestions | A repository you may configure has open REVIEW.md suggestions.                                                                |
+| Review suggestions | A repository you may configure has open REVIEW.md suggestions. <Ui>Review</Ui> opens its Rules tab.                           |
 | Review setup       | A repository you may configure has automatic review turned on but not set up: the bot is not a member or no webhook delivers. |
+| Review rules       | Repositories you may configure have no rules page, no includes and no REVIEW.md. <Ui>Write rules</Ui> opens the Rules tab.    |
 
 Group the list by severity, kind or repository. <Ui>Snooze</Ui> hides an item for a day for you alone; snoozed items wait behind the <Ui>Snoozed</Ui> button.
 
-## AI spend
+## Your merge requests and releases
 
-With `ai:read` a compact bar shows this week's spend against the weekly budget, split by feature, and where the week is heading. <Button>Details</Button> opens [Ops › AI spend](/guide/ops/ai-spend/).
+**Your merge requests** lists your own merge requests reviewed in the last 14 days or under review right now: _Reviewing_, the number of findings of the newest review, or _Clean_. It needs `analyses:read` and a GitLab account linked to your sign-in; without one the card is left out. Holtkeeper does not track whether a merge request was merged, so a merged one stays until its reviews are older than 14 days.
+
+**Releases waiting** lists repositories with a release merge request open or changes waiting for a version, with the suggested version and whether it is a major, minor or patch bump. It opens the repository on [Releases](/guide/releases/overview/) and needs `releases:read`.
+
+## Review activity
+
+Bars of the merge requests reviewed and the findings posted on each of the last 14 days, with the median time from queueing a review to its result, the share of findings someone dismissed with the _Not relevant_ button, and the reviews running and queued now. <Button>Statistics</Button> opens [Reviews › Statistics](/guide/reviews/statistics/).
+
+## Vulnerabilities and AI spend
+
+**Vulnerabilities** shows the open findings by severity as a ring, up to three critical advisories (a row opens the finding on [Security](/guide/security/vulnerabilities/)), how many repositories were scanned, and how the number of high findings moved since each repository's audit before. Allowlisted findings are left out. It needs `audits:read`.
+
+**AI spend this week** splits this week's spend by feature against the weekly budget and says where the week is heading. <Button>Details</Button> opens [Ops › AI spend](/guide/ops/ai-spend/). It needs `ai:read`.
+
+## Your repositories
+
+Up to six repositories of the filter, busiest first by merge requests reviewed over the last 4 weeks: how each is reviewed (_Automatic_, _When asked, with offer_ or _When asked_), its critical vulnerabilities, the review findings of those 4 weeks and a line of reviews per week. <Button>All repositories</Button> opens the full list.

@@ -5,10 +5,20 @@ import type { HomeAttentionItem, RepoSummary } from '@holtkeeper/api'
 import {
   attentionRows,
   deltaHighText,
+  firstName,
+  greeting,
   groupAttention,
+  homeSummary,
+  kpiDelta,
+  mergeRequestTag,
+  minutesText,
   otherVulnSegments,
+  releaseChanges,
   repoHealth,
+  reviewModeTag,
+  sparkPoints,
   spendSegments,
+  weekdayInitial,
 } from './home.ts'
 
 const attention = (id: string, extra: Partial<HomeAttentionItem> = {}): HomeAttentionItem => ({
@@ -160,4 +170,82 @@ describe('groupAttention', () => {
       'No repository',
     ])
   })
+})
+
+describe('greeting', () => {
+  test('follows the local time of day', () => {
+    expect(greeting(new Date(2026, 11, 10, 8))).toBe('Good morning')
+    expect(greeting(new Date(2026, 11, 10, 12))).toBe('Good afternoon')
+    expect(greeting(new Date(2026, 11, 10, 19))).toBe('Good evening')
+    expect(greeting(new Date(2026, 11, 10, 2))).toBe('Good evening')
+  })
+
+  test('greets by the first word of the name', () => {
+    expect(firstName('Ada Lovelace')).toBe('Ada')
+    expect(firstName('  ')).toBeUndefined()
+    expect(firstName(undefined)).toBeUndefined()
+  })
+
+  test('the summary counts actions and reviewed merge requests', () => {
+    expect(homeSummary(0)).toBe('Nothing needs you today')
+    expect(homeSummary(1, 0)).toBe('1 thing needs you today')
+    expect(homeSummary(5, 2)).toBe(
+      '5 things need you today · 2 of your merge requests were reviewed since yesterday',
+    )
+    expect(homeSummary(2, 1)).toContain('1 of your merge requests was reviewed')
+  })
+})
+
+describe('kpiDelta', () => {
+  test('percent of last week, green when up is better', () => {
+    expect(kpiDelta({ value: 38, previous: 34 }, 'percent', 'up')).toEqual({
+      text: '+12%',
+      tone: 'success',
+    })
+    expect(kpiDelta({ value: 30, previous: 40 }, 'percent', 'up')).toEqual({
+      text: '−25%',
+      tone: 'danger',
+    })
+    expect(kpiDelta({ value: 3, previous: 0 }, 'percent', 'up')?.text).toBe('+3')
+    expect(kpiDelta({ value: 3 }, 'percent', 'up')).toBeUndefined()
+  })
+
+  test('points of a share and plain counts, red when up is worse', () => {
+    expect(kpiDelta({ value: 0.71, previous: 0.65 }, 'points', 'up')?.text).toBe('+6 pts')
+    expect(kpiDelta({ value: 4, previous: 3 }, 'count', 'down')).toEqual({
+      text: '+1',
+      tone: 'danger',
+    })
+    expect(kpiDelta({ value: 2, previous: 2 }, 'count', 'down')).toEqual({
+      text: 'No change',
+      tone: 'default',
+    })
+  })
+})
+
+test('series and day helpers', () => {
+  expect(sparkPoints([{ day: '2026-12-10', value: 3 }])).toEqual([
+    { at: '2026-12-10T12:00:00.000Z', value: 3 },
+  ])
+  expect(weekdayInitial('2026-12-10')).toBe('T')
+  expect(weekdayInitial('2026-12-07')).toBe('M')
+  expect(minutesText(0.4)).toBe('under a minute')
+  expect(minutesText(6.2)).toBe('6 min')
+  expect(minutesText(80)).toBe('1 h 20 min')
+  expect(minutesText(120)).toBe('2 h')
+})
+
+test('tags of review modes, merge requests and releases', () => {
+  expect(reviewModeTag({ mode: 'automatic' }).label).toBe('Automatic')
+  expect(reviewModeTag({ mode: 'requested', offer: true }).label).toBe('When asked, with offer')
+  expect(reviewModeTag({ mode: 'requested', offer: false }).label).toBe('When asked')
+  expect(mergeRequestTag({ status: 'findings', findings: 2 })).toEqual({
+    label: '2 findings',
+    tone: 'warning',
+  })
+  expect(mergeRequestTag({ status: 'clean', findings: 0 }).label).toBe('Clean')
+  expect(mergeRequestTag({ status: 'reviewing', findings: 0 }).tone).toBe('info')
+  expect(releaseChanges({ changes: 14, capped: false })).toBe('14 changes')
+  expect(releaseChanges({ changes: 200, capped: true })).toBe('200+ changes')
+  expect(releaseChanges({ changes: 0, capped: false })).toBe('Release MR open')
 })

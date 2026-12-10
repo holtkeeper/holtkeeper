@@ -1174,6 +1174,18 @@ export function useSetPreferences() {
   })
 }
 
+/** Hides the Overview's MCP banner for the signed-in principal, then refreshes Home. */
+export function useHideMcpBanner() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.setPreferences({ mcpBannerHidden: true }),
+    onSuccess: async (saved) => {
+      client.setQueryData(keys.preferences, saved)
+      await client.invalidateQueries({ queryKey: keys.home })
+    },
+  })
+}
+
 /** Sign-out; it refreshes `useMe` and drops cached data. */
 export function useAuthMutations() {
   const client = useQueryClient()

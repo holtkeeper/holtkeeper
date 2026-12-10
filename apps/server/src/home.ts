@@ -43,6 +43,8 @@ export interface HomeSources {
   suggestions: readonly ReviewProposal[]
   /** Repositories (`forge:path`) the caller may configure whose automatic review is not set up. */
   setupMissing: readonly string[]
+  /** Repositories (`forge:path`) the caller may configure with no saved rules page and no REVIEW.md. */
+  rulesMissing?: readonly string[]
   /** Whether the caller may queue `analyzer` on the repository again; never when absent. */
   canRetry?: (repo: string, analyzer: string) => boolean
 }
@@ -233,6 +235,34 @@ function setupItems(sources: HomeSources): HomeAttentionItem[] {
   ]
 }
 
+/**
+ * One item for the repositories the caller may configure that have no review rules: it opens the
+ * repository's Rules tab when there is one, else the repository list.
+ */
+function rulesItems(sources: HomeSources): HomeAttentionItem[] {
+  const repos = [...new Set(sources.rulesMissing ?? [])].toSorted()
+  if (!repos.length) return []
+  const [only] = repos
+  const href = repos.length === 1 && only ? webPaths.repo(only, { tab: 'rules' }) : webPaths.repos()
+  return [
+    {
+      id: 'rules-missing',
+      kind: 'rules-missing',
+      severity: 'low',
+      title:
+        repos.length === 1
+          ? 'No review rules yet'
+          : `${plural(repos.length, 'repository', 'repositories')} have no review rules`,
+      detail: 'Reviews follow Holtkeeper defaults only',
+      repos: repos.map(repoRef),
+      count: repos.length,
+      at: sources.now.toISOString(),
+      href,
+      action: open(repos.length === 1 ? 'Write rules' : 'Open repositories', href),
+    },
+  ]
+}
+
 /** Every Needs-action item, most urgent first, then newest first. */
 export function attentionItems(sources: HomeSources): HomeAttentionItem[] {
   return [
@@ -241,6 +271,7 @@ export function attentionItems(sources: HomeSources): HomeAttentionItem[] {
     ...allowlistItems(sources),
     ...suggestionItems(sources),
     ...setupItems(sources),
+    ...rulesItems(sources),
   ].toSorted(
     (a, b) =>
       severityRank[a.severity] - severityRank[b.severity] ||

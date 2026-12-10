@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
+import { analysisMetrics } from '@holtkeeper/analyzer'
 import { auditAnalysis } from '@holtkeeper/analyzers'
 import type { FindingGroup, HomeView, SecuritySummary } from '@holtkeeper/api'
 import { emptySeverities } from '@holtkeeper/api'
@@ -21,6 +22,7 @@ import {
   failureItems,
   vulnerabilitySummary,
 } from '../src/home.ts'
+import { writeRulesIndex } from '../src/review-rules.ts'
 import { addSnooze } from '../src/snoozes.ts'
 
 const NOW = '2026-10-30T12:00:00.000Z'
@@ -62,6 +64,33 @@ const summary = (
     ...patch,
   }
 }
+
+const reviewRecord = (
+  path: string,
+  iid: number,
+  createdAt: string,
+  patch: { author?: string; comments?: number; resolved?: number } = {},
+) => ({
+  repo: { forge: 'work', path },
+  kind: 'review',
+  ref: `!${iid}`,
+  createdAt,
+  data: {},
+  metrics: {
+    mergeRequest: iid,
+    title: `Widget change ${iid}`,
+    url: `https://gitlab.test/${path}/-/merge_requests/${iid}`,
+    author: patch.author ?? 'someone',
+    verdict: 'looks-good',
+    mode: 'full',
+    comments: patch.comments ?? 0,
+    severities: { critical: 0, major: patch.comments ?? 0, minor: 0, info: 0 },
+    suggestions: 0,
+    rejected: 0,
+    resolved: patch.resolved ?? 0,
+    approved: false,
+  },
+})
 
 const sources = (patch: Partial<HomeSources> = {}): HomeSources => ({
   now,
@@ -630,6 +659,139 @@ describe('GET /api/home', () => {
       undefined,
       undefined,
     ])
+  })
+
+  test('tiles, activity and repositories only from what the caller may read', async () => {
+    await store.analyses.add(reviewRecord('shapes/circle', 1, hoursAgo(2), { comments: 2 }))
+    await store.analyses.add(reviewRecord('shapes/circle', 2, hoursAgo(30), { resolved: 1 }))
+    await store.analyses.add(reviewRecord('colors/red', 3, hoursAgo(2), { comments: 5 }))
+    await usage('review', 4)
+    const home = await read(asShapes)
+    expect(home.kpis.reviews).toMatchObject({ value: 2, previous: 0 })
+    expect(home.kpis.reviews?.series).toHaveLength(7)
+    expect(home.kpis.resolved?.value).toBe(0.5)
+    expect(home.kpis.critical).toMatchObject({ value: 0, previous: 0 })
+    expect(home.kpis.spend).toBeUndefined()
+    expect(home.activity?.days).toHaveLength(14)
+    expect(home.activity?.days.reduce((sum, day) => sum + day.findings, 0)).toBe(2)
+    expect(home.mergeRequests).toBeUndefined()
+    expect(home.repos).toEqual({
+      rows: [
+        {
+          repo: 'work:shapes/circle',
+          review: { mode: 'automatic' },
+          weeks: [0, 0, 0, 2],
+          findings: 2,
+        },
+      ],
+      total: 1,
+    })
+    const stranger = await read({ 'x-forwarded-user': 'sam', 'x-forwarded-groups': 'nobody' })
+    expect(stranger.kpis).toEqual({})
+    expect(stranger.activity).toBeUndefined()
+    expect(stranger.repos).toBeUndefined()
+    const root = await read({}, app(noAuth()))
+    expect(root.kpis.spend).toMatchObject({ value: 4, previous: 0 })
+    expect(root.kpis.reviews?.value).toBe(3)
+  })
+
+  test('the critical tile follows the audits of the last week', async () => {
+    const finding = {
+      id: 'GHSA-1',
+      aliases: [],
+      summary: 'widget overflow',
+      severity: 'critical' as const,
+      url: 'https://osv.dev/GHSA-1',
+      package: { name: 'some-lib', version: '1.0.0', ecosystem: 'npm' },
+      source: 'pnpm-lock.yaml',
+      fixedVersions: ['1.0.1'],
+    }
+    const audit = (createdAt: string, findings: (typeof finding)[]) => {
+      const data = { scanner: 'osv-scanner', findings, ignored: [], expired: [] }
+      return store.analyses.add({
+        repo: { forge: 'work', path: 'shapes/circle' },
+        kind: 'audit',
+        createdAt,
+        data,
+        metrics: analysisMetrics(auditAnalysis, data)!,
+      })
+    }
+    await audit(hoursAgo(24 * 10), [finding])
+    await audit(hoursAgo(24 * 3), [])
+    await audit(hoursAgo(2), [finding])
+    const critical = (await read(asShapes)).kpis.critical
+    expect(critical?.value).toBe(1)
+    expect(critical?.previous).toBe(1)
+    expect(critical?.series.map((point) => point.value)).toEqual([1, 1, 1, 0, 0, 0, 1])
+  })
+
+  test('your merge requests need a linked GitLab identity', async () => {
+    await store.analyses.add(
+      reviewRecord('shapes/circle', 4, hoursAgo(3), { author: 'Jane', comments: 1 }),
+    )
+    await store.analyses.add(reviewRecord('shapes/circle', 5, hoursAgo(3), { author: 'joe' }))
+    const linked = { ...noAuth(), signIn: { provider: 'gitlab', url: 'https://gitlab.test' } }
+    expect((await read({}, app(linked))).mergeRequests).toBeUndefined()
+    await store.users.putIdentity({
+      provider: 'gitlab',
+      subject: '7',
+      userId: 'root',
+      username: 'jane',
+    })
+    clock = new Date(now.getTime() + 31_000)
+    expect((await read({}, app(linked))).mergeRequests).toEqual({
+      items: [
+        {
+          repo: 'work:shapes/circle',
+          iid: 4,
+          title: 'Widget change 4',
+          url: 'https://gitlab.test/shapes/circle/-/merge_requests/4',
+          status: 'findings',
+          findings: 1,
+          at: hoursAgo(3),
+        },
+      ],
+      total: 1,
+      reviewedSinceYesterday: 1,
+    })
+  })
+
+  test('the MCP banner shows until the caller holds a token or hides it', async () => {
+    const server = app(noAuth())
+    expect((await read({}, server)).mcpBanner).toBe(true)
+    const saved = await server.request('/api/me/preferences', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mcpBannerHidden: true }),
+    })
+    expect(saved.status).toBe(200)
+    expect(await saved.json()).toMatchObject({ mcpBannerHidden: true })
+    expect((await read({}, server)).mcpBanner).toBeUndefined()
+  })
+
+  test('repositories without review rules show up for those who may configure them', async () => {
+    await writeRulesIndex(
+      store.kv!,
+      { forge: 'work', path: 'shapes/circle' },
+      {
+        checkedAt: hoursAgo(1),
+        reviewMd: false,
+        rules: 0,
+        nested: [],
+        context: [],
+        docs: [],
+        docsTotal: 0,
+      },
+    )
+    const item = (await read({}, app(noAuth()))).actions.find(
+      (each) => each.kind === 'rules-missing',
+    )
+    expect(item).toMatchObject({
+      title: 'No review rules yet',
+      href: '/repos/work/shapes/circle?tab=rules',
+      repos: [{ repo: 'work:shapes/circle' }],
+    })
+    expect((await read(asShapes)).actions.map((each) => each.kind)).not.toContain('rules-missing')
   })
 
   test('answers stay cached per principal for half a minute', async () => {

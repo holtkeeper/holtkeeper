@@ -141,12 +141,18 @@ export interface UserPreferences {
    * forge account it recognizes them by; without `gitlab` the preference cannot apply yet.
    */
   reviews: { automatic: boolean; gitlab?: { username: string } }
+  /** The person hid the Overview's MCP banner; absent until they do. */
+  mcpBannerHidden?: true
 }
 
-/** `PUT /api/me/preferences`; `repoFilter: null` forgets the picked filter. */
+/**
+ * `PUT /api/me/preferences`; `repoFilter: null` forgets the picked filter, `mcpBannerHidden: false`
+ * shows the Overview's MCP banner again.
+ */
 export interface UserPreferencesInput {
   repoFilter?: RepoFilter | null
   reviews?: { automatic: boolean }
+  mcpBannerHidden?: boolean
 }
 
 /**
@@ -4223,6 +4229,7 @@ export type HomeAttentionKind =
   | 'allowlist-expiring'
   | 'review-suggestions'
   | 'review-setup'
+  | 'rules-missing'
 
 /** How urgent a Needs-attention item is; the list is sorted by it, most urgent first. */
 export type HomeSeverity = 'critical' | 'high' | 'medium' | 'low'
@@ -4296,8 +4303,10 @@ export interface HomeVulnRow {
  * `audits:read` (open findings of the newest audits, allowlisted ones left out), `reviews`
  * `analyses:read`, `spend` `ai:read`; `actions` are the items the caller can act on: job
  * failures (`analyses:read`), budget stops, allowlist entries expiring within 7 days or expired
- * (`settings:write` on their scope), open REVIEW.md suggestions and repositories whose automatic
- * review is not set up (both `settings:write` on the repository).
+ * (`settings:write` on their scope), open REVIEW.md suggestions, repositories whose automatic
+ * review is not set up and repositories without review rules (no saved rules page and no
+ * REVIEW.md; all three `settings:write` on the repository). Every tile, chart and list is
+ * filtered the same way; `mcpBanner` and snoozes are read per request.
  */
 export interface HomeView {
   generatedAt: string
@@ -4326,6 +4335,128 @@ export interface HomeView {
   /** Most urgent first. */
   actions: HomeAttentionItem[]
   spend?: HomeSpend
+  /** The four headline tiles; each one only when its source is readable. */
+  kpis: HomeKpis
+  /** Reviews and findings per day over the last 14 days; `analyses:read`. */
+  activity?: HomeReviewActivity
+  /** The caller's own merge requests; absent without `analyses:read` or a linked GitLab identity. */
+  mergeRequests?: HomeMergeRequests
+  /** Release merge requests and versions waiting; `releases:read`. */
+  releases?: { items: HomeRelease[]; total: number }
+  /** The busiest repositories of the filter, at most 6; absent when the caller lists none. */
+  repos?: { rows: HomeRepoRow[]; total: number }
+  /**
+   * Show the banner that offers MCP setup: the store keeps tokens, the caller holds no unexpired
+   * MCP token and has not hidden the banner. Read on every request, never cached.
+   */
+  mcpBanner?: true
+}
+
+/** One UTC day (`YYYY-MM-DD`) of a Home series and its value. */
+export interface HomeDayValue {
+  day: string
+  value: number
+}
+
+/**
+ * A headline number of Home: `value` over the last 7 UTC days (today included) or now,
+ * `previous` the same measure for the 7 days before (absent when unknown), and `series` one point
+ * per day of the last 7, oldest first.
+ */
+export interface HomeKpi {
+  value: number
+  previous?: number
+  series: HomeDayValue[]
+}
+
+/** Home's headline tiles. */
+export interface HomeKpis {
+  /** Distinct merge requests with a full or incremental review run; `analyses:read`. */
+  reviews?: HomeKpi
+  /**
+   * Share (0..1) of review findings whose threads were resolved; each series point covers the 7
+   * days ending that day. Absent without findings in the last 7 days.
+   */
+  resolved?: HomeKpi
+  /**
+   * Open critical and urgent findings now (as `vulnerabilities.critical.findings`); `previous` is
+   * that number minus the change of critical findings in the repositories' audits over 7 days,
+   * and `series` the critical findings of the audits current at the end of each day. `audits:read`.
+   */
+  critical?: HomeKpi
+  /** AI spend in USD per day over the budget `spend` measures; `value` the 7-day sum. `ai:read`. */
+  spend?: HomeKpi
+}
+
+/** Review activity over the last 14 UTC days, oldest first. */
+export interface HomeReviewActivity {
+  /** Distinct merge requests reviewed (full and incremental runs) and findings posted per day. */
+  days: { day: string; reviewed: number; findings: number }[]
+  /** Median minutes from queueing to finishing of the review jobs that succeeded in the window. */
+  medianMinutes?: number
+  /**
+   * Findings dismissed with their button over the findings posted in the window (0..1), from the
+   * audit log; absent without findings.
+   */
+  dismissedShare?: number
+  /** The scan of review records stopped at its cap, so the oldest days may be short. */
+  partial?: true
+}
+
+/** One merge request of the caller with a review in the last 14 days or one running now. */
+export interface HomeMergeRequest {
+  /** `forge:path`. */
+  repo: string
+  iid: number
+  title: string
+  url?: string
+  /** `reviewing` while a review job runs or waits for it, else from its newest review. */
+  status: 'reviewing' | 'findings' | 'clean'
+  /** Findings of the newest review. */
+  findings: number
+  /** When the newest review was stored, or the waiting job was queued. */
+  at: string
+}
+
+/**
+ * The caller's merge requests, matched by the GitLab usernames of their sign-in identities: at most
+ * 5 `items`, newest first, out of `total`; `reviewedSinceYesterday` counts those whose newest
+ * review is less than 24 hours old.
+ */
+export interface HomeMergeRequests {
+  items: HomeMergeRequest[]
+  total: number
+  reviewedSinceYesterday: number
+}
+
+/** A repository whose next version waits: a release merge request open, or changes no version holds. */
+export interface HomeRelease {
+  /** `forge:path`. */
+  repo: string
+  stage: 'proposed' | 'awaiting-version'
+  /** Suggested next version and its bump. */
+  next?: string
+  bump?: string
+  /** Changes in the release: ahead of the target while proposed, unreleased otherwise. */
+  changes: number
+  capped: boolean
+  request?: { iid: number; title: string; url: string }
+  /** Web UI path of the repository's timeline on Releases. */
+  href: string
+}
+
+/** One row of Home's repositories. */
+export interface HomeRepoRow {
+  /** `forge:path`. */
+  repo: string
+  /** The `mergeRequests.review` mode that applies; `offer` only with `requested`. */
+  review: { mode: MergeRequestReviewMode; offer?: boolean }
+  /** Critical findings of the newest audit; absent without `audits:read` or an audit. */
+  critical?: number
+  /** Merge requests reviewed per week over the last 4 weeks, oldest first; `analyses:read`. */
+  weeks?: number[]
+  /** Review findings posted over those 4 weeks; `analyses:read`. */
+  findings?: number
 }
 
 /**

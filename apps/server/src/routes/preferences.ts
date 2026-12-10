@@ -14,12 +14,14 @@ import {
 const preferencesSchema = z.object({
   repoFilter: z.enum(repoFilters).nullable().optional(),
   reviews: z.object({ automatic: z.boolean() }).optional(),
+  mcpBannerHidden: z.boolean().optional(),
 })
 
 /**
  * The signed-in principal's own preferences, kept in `Store.kv` under `prefs:<principal>`: the
  * repository filter of lists, and whether Holtkeeper reviews their merge requests on its own
- * (matched to merge request authors through their sign-in identity, shown as `reviews.gitlab`).
+ * (matched to merge request authors through their sign-in identity, shown as `reviews.gitlab`),
+ * and whether they hid the Overview's MCP banner.
  */
 export function preferenceRoutes(deps: ServerDeps) {
   const app = new Hono<Env>()
@@ -37,6 +39,7 @@ export function preferenceRoutes(deps: ServerDeps) {
         automatic: stored.reviews?.automatic ?? true,
         ...(identity?.username && { gitlab: { username: identity.username } }),
       },
+      ...(stored.mcpBannerHidden && { mcpBannerHidden: true as const }),
     }
     return view
   }
@@ -57,6 +60,8 @@ export function preferenceRoutes(deps: ServerDeps) {
     if (input.repoFilter === null) delete next.repoFilter
     else if (input.repoFilter !== undefined) next.repoFilter = input.repoFilter
     if (input.reviews) next.reviews = { automatic: input.reviews.automatic }
+    if (input.mcpBannerHidden === true) next.mcpBannerHidden = true
+    else if (input.mcpBannerHidden === false) delete next.mcpBannerHidden
     await kv.set(preferencesKey(principal.id), next)
     const before = previous.reviews?.automatic ?? true
     const after = next.reviews?.automatic ?? true
@@ -74,6 +79,15 @@ export function preferenceRoutes(deps: ServerDeps) {
             ]
           : []),
         ...(input.reviews ? [{ field: 'reviews.automatic', before, after }] : []),
+        ...(input.mcpBannerHidden !== undefined
+          ? [
+              {
+                field: 'mcpBannerHidden',
+                before: previous.mcpBannerHidden === true,
+                after: next.mcpBannerHidden === true,
+              },
+            ]
+          : []),
       ],
     })
     return c.json<UserPreferences>(await viewOf(principal.id, next))

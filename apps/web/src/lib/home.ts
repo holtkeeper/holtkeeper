@@ -3,6 +3,11 @@ import type {
   HealthTone,
   HomeAttentionItem,
   HomeAttentionKind,
+  HomeDayValue,
+  HomeKpi,
+  HomeMergeRequest,
+  HomeRelease,
+  HomeRepoRow,
   HomeSeverity,
   HomeSpend,
   HomeView,
@@ -14,6 +19,7 @@ import type {
 
 import type { StatusTone } from '../ui/colors.ts'
 import type { DotTone } from '../ui/Legend.tsx'
+import { plural } from './format.ts'
 import { repoKey } from './repo.ts'
 
 /** Needs-attention rows in server order, snoozed ones moved after the rest. */
@@ -29,6 +35,7 @@ export const attentionKindLabel: Record<HomeAttentionKind, string> = {
   'allowlist-expiring': 'Allowlist',
   'review-suggestions': 'Review suggestions',
   'review-setup': 'Review setup',
+  'rules-missing': 'Review rules',
 }
 
 /** How Needs attention groups its rows. */
@@ -237,3 +244,119 @@ export const worstFirst = (repos: readonly RepoSummary[]): RepoSummary[] =>
 /** When a snooze made now ends: `days` later, one by default. */
 export const snoozeUntil = (now: Date, days = 1): string =>
   new Date(now.getTime() + days * 86_400_000).toISOString()
+
+/** "Good morning" before noon, "Good afternoon" until 18:00, "Good evening" after, in local time. */
+export function greeting(at: Date): string {
+  const hour = at.getHours()
+  if (hour >= 5 && hour < 12) return 'Good morning'
+  if (hour >= 12 && hour < 18) return 'Good afternoon'
+  return 'Good evening'
+}
+
+/** The first word of a display name; `undefined` for a blank one. */
+export const firstName = (name: string | undefined): string | undefined =>
+  name?.trim().split(/\s+/)[0] || undefined
+
+/** The line under the greeting: open actions, and the caller's merge requests reviewed lately. */
+export function homeSummary(open: number, reviewedSinceYesterday?: number): string {
+  const actions =
+    open === 0
+      ? 'Nothing needs you today'
+      : `${plural(open, 'thing needs', 'things need')} you today`
+  if (!reviewedSinceYesterday) return actions
+  return `${actions} · ${reviewedSinceYesterday} of your merge requests ${reviewedSinceYesterday === 1 ? 'was' : 'were'} reviewed since yesterday`
+}
+
+/** A week-over-week change in words and the tone it deserves. */
+export interface KpiDelta {
+  text: string
+  tone: StatusTone
+}
+
+const signed = (value: number, unit = '') =>
+  value === 0 ? 'No change' : `${value > 0 ? '+' : '−'}${Math.abs(value)}${unit}`
+
+/**
+ * How `kpi` moved against `previous`: `percent` of the count before (the plain difference when
+ * that was zero), `points` of a share, or the plain `count`. Green when it moved the way `better`
+ * says, red when the other way; `undefined` without `previous`.
+ */
+export function kpiDelta(
+  kpi: Pick<HomeKpi, 'value' | 'previous'>,
+  kind: 'percent' | 'points' | 'count',
+  better: 'up' | 'down',
+): KpiDelta | undefined {
+  if (kpi.previous === undefined) return undefined
+  const diff = kpi.value - kpi.previous
+  const text =
+    kind === 'points'
+      ? signed(Math.round(diff * 100), ' pts')
+      : kind === 'percent' && kpi.previous > 0
+        ? signed(Math.round((diff / kpi.previous) * 100), '%')
+        : signed(diff)
+  const tone: StatusTone =
+    text === 'No change' || diff === 0
+      ? 'default'
+      : diff > 0 === (better === 'up')
+        ? 'success'
+        : 'danger'
+  return { text, tone }
+}
+
+/** A day series as `Sparkline` points, each at noon UTC of its day. */
+export const sparkPoints = (series: readonly HomeDayValue[]) =>
+  series.map((point) => ({ at: `${point.day}T12:00:00.000Z`, value: point.value }))
+
+const weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const
+
+/** The weekday initial of a UTC day `YYYY-MM-DD`. */
+export const weekdayInitial = (day: string): string =>
+  weekdays[new Date(`${day}T00:00:00.000Z`).getUTCDay()]!
+
+/** `6 min`, `1 h 20 min`, `under a minute`. */
+export function minutesText(minutes: number): string {
+  if (minutes < 1) return 'under a minute'
+  const whole = Math.round(minutes)
+  if (whole < 60) return `${whole} min`
+  const rest = whole % 60
+  return rest ? `${Math.floor(whole / 60)} h ${rest} min` : `${whole / 60} h`
+}
+
+/** The review mode of a repository row in words, with its tone. */
+export function reviewModeTag(review: HomeRepoRow['review']): { label: string; tone: StatusTone } {
+  if (review.mode === 'automatic') return { label: 'Automatic', tone: 'success' }
+  return review.offer
+    ? { label: 'When asked, with offer', tone: 'info' }
+    : { label: 'When asked', tone: 'default' }
+}
+
+/** The review status tag of one of the caller's merge requests. */
+export function mergeRequestTag(item: Pick<HomeMergeRequest, 'status' | 'findings'>): {
+  label: string
+  tone: StatusTone
+} {
+  if (item.status === 'reviewing') return { label: 'Reviewing', tone: 'info' }
+  if (item.status === 'findings')
+    return { label: plural(item.findings, 'finding'), tone: 'warning' }
+  return { label: 'Clean', tone: 'success' }
+}
+
+/** Tag tone of a version bump: major is danger, minor accent, the rest plain. */
+export const bumpTone = (bump: string | undefined): StatusTone =>
+  bump === 'major' ? 'danger' : bump === 'minor' ? 'accent' : 'default'
+
+/** "14 changes", "200+ changes", "Release MR open" without changes. */
+export function releaseChanges(release: Pick<HomeRelease, 'changes' | 'capped'>): string {
+  if (!release.changes) return 'Release MR open'
+  return release.capped ? `${release.changes}+ changes` : plural(release.changes, 'change')
+}
+
+/** Open findings per severity for the vulnerabilities chart, worst first. */
+export function severitySlices(vulns: NonNullable<HomeView['vulnerabilities']>) {
+  return [
+    { label: 'Critical', value: vulns.critical.findings, color: 'var(--sev-critical)' },
+    { label: 'High', value: vulns.other.severities.high, color: 'var(--sev-high)' },
+    { label: 'Medium', value: vulns.other.severities.medium, color: 'var(--sev-medium)' },
+    { label: 'Low', value: vulns.other.severities.low, color: 'var(--sev-low)' },
+  ]
+}

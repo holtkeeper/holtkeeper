@@ -271,3 +271,33 @@ export async function rulesStatuses(
   )
   return new Map(rows)
 }
+
+/**
+ * The repositories (`forge:path`) among `repos` without any review rules: no saved rules page (or
+ * an empty one), no includes, and an index that saw no REVIEW.md or other rules files. A
+ * repository never indexed is left out, since its files are unknown.
+ */
+export async function reposWithoutRules(
+  store: Pick<Store, 'reviewRules'> & Partial<Pick<Store, 'kv'>>,
+  repos: readonly RepoRef[],
+): Promise<string[]> {
+  const rows = await Promise.all(
+    repos.map(async (repo) => {
+      const key = repoKey(repo)
+      const [file, links, indexed] = await Promise.all([
+        store.reviewRules.getFile(key),
+        store.reviewRules.links(key),
+        readRulesIndex(store.kv, key),
+      ])
+      const empty =
+        (file?.kind !== 'page' || !file.text.trim()) &&
+        !links.length &&
+        indexed !== undefined &&
+        !indexed.reviewMd &&
+        indexed.rules === 0 &&
+        !indexed.nested.length
+      return empty ? key : undefined
+    }),
+  )
+  return rows.filter((key) => key !== undefined)
+}

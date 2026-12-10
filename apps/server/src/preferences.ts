@@ -15,6 +15,7 @@ export const preferencesKey = (principalId: string) => `prefs:${principalId}`
 const storedSchema = z.object({
   repoFilter: z.enum(repoFilters).optional().catch(undefined),
   reviews: z.object({ automatic: z.boolean() }).optional().catch(undefined),
+  mcpBannerHidden: z.literal(true).optional().catch(undefined),
 })
 
 /** What is stored for a principal; fields that do not parse are dropped. */
@@ -26,6 +27,10 @@ export type StoredPreferences = Omit<UserPreferences, 'reviews'> & {
 export function storedPreferences(value: unknown): StoredPreferences {
   const parsed = storedSchema.safeParse(value)
   if (!parsed.success) return {}
-  const { repoFilter, reviews } = parsed.data
-  return { ...(repoFilter && { repoFilter }), ...(reviews && { reviews }) }
+  const { repoFilter, reviews, mcpBannerHidden } = parsed.data
+  return {
+    ...(repoFilter && { repoFilter }),
+    ...(reviews && { reviews }),
+    ...(mcpBannerHidden && { mcpBannerHidden }),
+  }
 }

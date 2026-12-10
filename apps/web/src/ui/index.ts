@@ -54,3 +54,7 @@ export { useSlashFocus } from './useSlashFocus.ts'
 export { SubNav, type SubNavItem, type SubNavResultGroup } from './SubNav.tsx'
 /** @public */
 export { FleetTable, type FleetColumn } from './FleetTable.tsx'
+/** @public */
+export { KpiTile } from './KpiTile.tsx'
+/** @public */
+export { Donut, type DonutSlice } from './Donut.tsx'

@@ -1,543 +1,276 @@
-import type { HomeAttentionItem, HomeAttentionKind, HomeSpend, HomeView } from '@holtkeeper/api'
-import { Link, useNavigate } from '@tanstack/react-router'
-import {
-  ArrowUpRight,
-  CircleCheck,
-  CircleX,
-  Clock,
-  Lightbulb,
-  type LucideIcon,
-  ShieldCheck,
-  Wallet,
-  Wrench,
-} from 'lucide-react'
-import { type MouseEvent, type ReactNode, useState } from 'react'
+import type { HomeView } from '@holtkeeper/api'
+import { Code, X } from 'lucide-react'
+import type { ReactNode } from 'react'
 
-import { messageOf } from '../../api/client.ts'
-import { useHome, useRetryAttention, useSnoozeMutations } from '../../api/queries.ts'
+import { useHideMcpBanner, useHome } from '../../api/queries.ts'
 import { budgetTone, formatUsd } from '../../lib/ai-usage.ts'
-import { formatRelative, plural } from '../../lib/format.ts'
-import {
-  type AttentionGrouping,
-  attentionKindLabel,
-  deltaHighText,
-  groupAttention,
-  otherVulnSegments,
-  severityLabel,
-  severityTone,
-  snoozeUntil,
-  spendSegments,
-} from '../../lib/home.ts'
+import { plural } from '../../lib/format.ts'
+import { firstName, greeting, homeSummary, kpiDelta, sparkPoints } from '../../lib/home.ts'
 import {
   Button,
-  Count,
-  Dot,
-  EmptyState,
   ErrorState,
+  KpiTile,
   LinkButton,
   Page,
   Placeholder,
-  SegmentBar,
-  SegmentedTabs,
-  Table,
-  Tag,
-  Td,
-  Th,
-  Tr,
-  buttonClass,
-  notify,
+  RepoFilterSwitch,
 } from '../../ui/index.ts'
 import { useRepoFilter } from '../shell/repo-filter.ts'
+import { useSession } from '../shell/session.ts'
+import {
+  ActivityCard,
+  MergeRequestsCard,
+  ReleasesCard,
+  ReposCard,
+  SpendCard,
+  VulnerabilitiesCard,
+} from './HomeCards.tsx'
+import { NeedsAction } from './NeedsAction.tsx'
+import { dateLine, onError, percent } from './parts.tsx'
 
-const attentionIcons: Record<HomeAttentionKind, LucideIcon> = {
-  'job-failures': CircleX,
-  'budget-blocked': Wallet,
-  'allowlist-expiring': Clock,
-  'review-suggestions': Lightbulb,
-  'review-setup': Wrench,
-}
-
-const repoPath = (key: string) => key.slice(key.indexOf(':') + 1)
-
-const onError = (title: string) => (error: Error) => notify.error(title, messageOf(error))
-
-/** A link to a server-built panel path (query string included) that the router follows. */
-function HrefLink({
-  href,
-  className,
-  children,
-  ...rest
+function Greeting({
+  open,
+  reviewed,
+  repoFilter,
 }: {
-  href: string
-  className?: string
-  children: ReactNode
-  'aria-label'?: string
+  open: number
+  reviewed: number | undefined
+  repoFilter: ReturnType<typeof useRepoFilter>
 }) {
-  const navigate = useNavigate()
-  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-      return
-    event.preventDefault()
-    void navigate({ href })
-  }
+  const { principal } = useSession()
+  const now = new Date()
+  const name = firstName(principal?.name)
   return (
-    <a href={href} onClick={onClick} className={className} {...rest}>
-      {children}
-    </a>
+    <header className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="text-xs text-muted">{dateLine.format(now)}</span>
+        <h2 className="text-[22px] leading-tight font-semibold tracking-tight">
+          {greeting(now)}
+          {name ? `, ${name}` : ''}
+        </h2>
+        <p className="text-[13px] text-muted">{homeSummary(open, reviewed)}</p>
+      </div>
+      <RepoFilterSwitch
+        value={repoFilter.filter}
+        onChange={repoFilter.setFilter}
+        linked={repoFilter.linked}
+      />
+    </header>
   )
 }
 
-function Section({
-  title,
-  count,
-  caption,
-  actions,
-  className = '',
-  children,
-}: {
-  title: string
-  count?: number
-  caption?: ReactNode
-  actions?: ReactNode
-  className?: string
-  children: ReactNode
-}) {
+function McpBanner() {
+  const hide = useHideMcpBanner()
   return (
-    <section
-      aria-label={title}
-      className={`flex min-w-0 flex-col rounded-[10px] border border-line bg-sunk ${className}`}
+    <aside
+      aria-label="Set up MCP"
+      className="flex flex-wrap items-center gap-3 rounded-[10px] border px-3.5 py-2.5"
+      style={{
+        borderColor: 'color-mix(in oklab, var(--code) 30%, var(--line))',
+        background:
+          'linear-gradient(100deg, color-mix(in oklab, var(--info) 10%, var(--sunk)), color-mix(in oklab, var(--code) 12%, var(--sunk)))',
+      }}
     >
-      <header className="flex min-h-[46px] flex-wrap items-center gap-2 border-b border-line px-3.5 py-2.5">
-        <h2 className="text-[13px] font-semibold">{title}</h2>
-        {count === undefined ? null : <Count>{count}</Count>}
-        {caption ? <span className="text-xs text-muted">{caption}</span> : null}
-        {actions ? <div className="ms-auto flex items-center gap-2">{actions}</div> : null}
-      </header>
-      {children}
-    </section>
-  )
-}
-
-function AttentionTable({
-  items,
-  grouping,
-  snoozed,
-  now,
-}: {
-  items: HomeAttentionItem[]
-  grouping: AttentionGrouping
-  snoozed: boolean
-  now: Date
-}) {
-  const retry = useRetryAttention()
-  const { snooze, unsnooze } = useSnoozeMutations()
-  return (
-    <Table label="Needs action">
-      <thead>
-        <tr>
-          <Th>Severity</Th>
-          <Th>Item</Th>
-          <Th>Where</Th>
-          <Th>Age</Th>
-          <Th>
-            <span className="sr-only">Actions</span>
-          </Th>
-        </tr>
-      </thead>
-      {groupAttention(items, grouping, snoozed).map((group) => (
-        <tbody key={group.key}>
-          <tr>
-            <th
-              colSpan={5}
-              scope="colgroup"
-              className="border-b border-line bg-raise/40 px-3.5 py-1.5 text-left text-[11.5px] font-medium text-muted"
-            >
-              {group.label}
-              <span className="mono ms-2 text-dim">{group.items.length}</span>
-            </th>
-          </tr>
-          {group.items.map((item) => {
-            const Icon = attentionIcons[item.kind]
-            const repos = item.repos.map((ref) => repoPath(ref.repo))
-            const { action } = item
-            return (
-              <Tr key={item.id}>
-                <Td>
-                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                    <Dot tone={severityTone[item.severity]} />
-                    {severityLabel[item.severity]}
-                  </span>
-                </Td>
-                <Td className="max-w-[28rem]">
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted" />
-                    <div className="min-w-0">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="truncate font-medium">{item.title}</span>
-                        {item.snoozed ? <Tag>Snoozed</Tag> : null}
-                      </div>
-                      <div className="truncate text-xs text-muted" title={item.detail}>
-                        {attentionKindLabel[item.kind]}
-                        {item.detail ? ` · ${item.detail}` : ''}
-                      </div>
-                    </div>
-                  </div>
-                </Td>
-                <Td>
-                  {repos.length ? (
-                    <span className="mono text-xs whitespace-nowrap" title={repos.join(', ')}>
-                      {repos[0]}
-                      {repos.length > 1 ? (
-                        <span className="text-dim"> +{repos.length - 1}</span>
-                      ) : null}
-                    </span>
-                  ) : (
-                    <span className="text-dim">—</span>
-                  )}
-                </Td>
-                <Td>
-                  <time dateTime={item.at} className="mono text-xs whitespace-nowrap text-muted">
-                    {formatRelative(item.at, now)}
-                  </time>
-                </Td>
-                <Td>
-                  <div className="flex items-center justify-end gap-1">
-                    {action.type === 'retry' ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        isPending={retry.isPending && retry.variables?.analyzer === action.analyzer}
-                        onPress={() =>
-                          retry.mutate(
-                            {
-                              analyzer: action.analyzer,
-                              repos: item.repos.map((ref) => ref.repo),
-                            },
-                            {
-                              onSuccess: () => notify.success('Queued again', item.title),
-                              onError: onError('Not queued'),
-                            },
-                          )
-                        }
-                      >
-                        {action.label}
-                      </Button>
-                    ) : (
-                      <HrefLink href={action.href} className={buttonClass('secondary', 'sm')}>
-                        {action.label}
-                      </HrefLink>
-                    )}
-                    {item.snoozed ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Unsnooze: ${item.title}`}
-                        onPress={() =>
-                          unsnooze.mutate(item.id, { onError: onError('Not unsnoozed') })
-                        }
-                      >
-                        Unsnooze
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Snooze: ${item.title}`}
-                        onPress={() =>
-                          snooze.mutate(
-                            { id: item.id, until: snoozeUntil(new Date()) },
-                            { onError: onError('Not snoozed') },
-                          )
-                        }
-                      >
-                        Snooze
-                      </Button>
-                    )}
-                    {action.type === 'retry' ? (
-                      <HrefLink
-                        href={item.href}
-                        aria-label={`Open: ${item.title}`}
-                        className="grid size-7 place-items-center rounded-[7px] text-muted hover:bg-raise hover:text-foreground"
-                      >
-                        <ArrowUpRight aria-hidden className="size-3.5" />
-                      </HrefLink>
-                    ) : null}
-                  </div>
-                </Td>
-              </Tr>
-            )
-          })}
-        </tbody>
-      ))}
-    </Table>
-  )
-}
-
-type Vulnerabilities = NonNullable<HomeView['vulnerabilities']>
-
-function BigCount({ value, tone }: { value: number; tone?: 'danger' | 'success' }) {
-  const color = tone === 'danger' ? 'text-danger' : tone === 'success' ? 'text-success' : ''
-  return <span className={`mono text-3xl font-semibold tabular ${color}`}>{value}</span>
-}
-
-function CriticalCard({ data }: { data: Vulnerabilities }) {
-  const { critical } = data
-  return (
-    <Section
-      title="Critical vulnerabilities"
-      actions={
-        <LinkButton to="/security" search={{ severity: ['critical'] }} variant="ghost" size="sm">
-          Open Security
-        </LinkButton>
-      }
-    >
-      <div className="flex flex-col gap-3 px-3.5 py-3">
-        {critical.findings ? (
-          <>
-            <div className="flex items-baseline gap-2">
-              <BigCount value={critical.findings} tone="danger" />
-              <span className="text-muted">
-                in {plural(critical.repos, 'repository', 'repositories')}
-              </span>
-            </div>
-            <ul className="flex flex-col">
-              {critical.top.map((row) => (
-                <li
-                  key={`${row.advisory}:${row.package}`}
-                  className="border-t border-line first:border-t-0"
-                >
-                  <HrefLink
-                    href={row.href}
-                    className="flex items-center gap-2.5 py-1.5 text-[12.5px] text-foreground no-underline hover:bg-raise"
-                  >
-                    <span className="mono truncate">{row.advisory}</span>
-                    <span className="mono truncate text-muted">{row.package}</span>
-                    <span className="mono ms-auto whitespace-nowrap text-dim">
-                      {plural(row.repos, 'repo')}
-                    </span>
-                    {row.fixAvailable ? <Tag tone="success">fix available</Tag> : null}
-                  </HrefLink>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : (
-          <div className="flex items-center gap-2">
-            <ShieldCheck aria-hidden className="size-4 text-success" />
-            <span>No critical vulnerabilities</span>
-          </div>
-        )}
+      <span
+        aria-hidden
+        className="grid size-8 shrink-0 place-items-center rounded-[8px] text-code"
+        style={{ background: 'color-mix(in oklab, var(--code) 18%, transparent)' }}
+      >
+        <Code className="size-4" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="text-[13px] font-semibold">Ask Holtkeeper from your editor</span>
         <span className="text-xs text-muted">
-          {plural(data.scanned, 'repository', 'repositories')} scanned
-          {data.notScanned ? ` · ${data.notScanned} not scanned yet` : ''}
+          Connect the MCP server to your agent: review a branch before you push, ask why a finding
+          was raised, check a library before you add it.
         </span>
       </div>
-    </Section>
+      <LinkButton to="/account/$section" params={{ section: 'agents' }} variant="primary" size="sm">
+        Set up MCP
+      </LinkButton>
+      <Button
+        size="sm"
+        variant="ghost"
+        isIconOnly
+        aria-label="Hide the MCP banner"
+        isPending={hide.isPending}
+        onPress={() => hide.mutate(undefined, { onError: onError('Not hidden') })}
+      >
+        <X className="size-3.5" />
+      </Button>
+    </aside>
   )
 }
 
-function OtherCard({ data }: { data: Vulnerabilities }) {
-  const { other } = data
-  const delta = deltaHighText(other.deltaHigh)
+function Kpis({ data }: { data: HomeView }) {
+  const { kpis, spend } = data
+  const tiles: ReactNode[] = []
+  if (kpis.reviews) {
+    const delta = kpiDelta(kpis.reviews, 'percent', 'up')
+    tiles.push(
+      <KpiTile
+        key="reviews"
+        label="Reviews this week"
+        value={kpis.reviews.value}
+        unit="merge requests"
+        tone="info"
+        points={sparkPoints(kpis.reviews.series)}
+        pointFormat={(value) => plural(value, 'merge request')}
+        footer={<DeltaLine delta={delta} rest="vs last week" />}
+      />,
+    )
+  }
+  if (kpis.resolved) {
+    const delta = kpiDelta(kpis.resolved, 'points', 'up')
+    tiles.push(
+      <KpiTile
+        key="resolved"
+        label="Findings resolved"
+        value={Math.round(kpis.resolved.value * 100)}
+        unit="%"
+        tone="success"
+        points={sparkPoints(kpis.resolved.series)}
+        pointFormat={(value) => `${percent(value)} resolved`}
+        footer={<DeltaLine delta={delta} rest="threads resolved in 7 days" />}
+      />,
+    )
+  }
+  if (kpis.critical) {
+    const delta = kpiDelta(kpis.critical, 'count', 'down')
+    tiles.push(
+      <KpiTile
+        key="critical"
+        label="Critical vulnerabilities"
+        value={kpis.critical.value}
+        unit="open"
+        tone={kpis.critical.value ? 'danger' : 'success'}
+        points={sparkPoints(kpis.critical.series)}
+        pointFormat={(value) => `${value} critical`}
+        footer={<DeltaLine delta={delta} rest="since a week ago" />}
+      />,
+    )
+  }
+  if (kpis.spend && spend) {
+    const tone = budgetTone(spend)
+    tiles.push(
+      <KpiTile
+        key="spend"
+        label="AI spend"
+        value={spend.spentUsd}
+        format={formatUsd}
+        unit={`of ${formatUsd(spend.weeklyUsd)}`}
+        tone="code"
+        points={sparkPoints(kpis.spend.series)}
+        pointFormat={formatUsd}
+        footer={
+          <>
+            <span className={budgetText[tone]}>
+              {spend.weeklyUsd > 0 ? percent(spend.spentUsd / spend.weeklyUsd) : '—'}
+            </span>{' '}
+            of the weekly cap,{' '}
+            {tone === 'success' ? 'on track' : `on pace for ${formatUsd(spend.forecastUsd)}`}
+          </>
+        }
+      />,
+    )
+  }
+  if (!tiles.length) return null
+  return <div className="grid gap-3 sm:grid-cols-2 min-[1100px]:grid-cols-4">{tiles}</div>
+}
+
+const deltaColor = { success: 'text-success', danger: 'text-danger' } as const
+
+const budgetText = {
+  success: 'text-foreground',
+  warning: 'text-warning',
+  danger: 'text-danger',
+} as const
+
+function DeltaLine({ delta, rest }: { delta: ReturnType<typeof kpiDelta>; rest: string }) {
+  if (!delta) return <>{rest}</>
+  const color = delta.tone === 'success' || delta.tone === 'danger' ? deltaColor[delta.tone] : ''
   return (
-    <Section
-      title="Other vulnerabilities"
-      actions={
-        <LinkButton to="/security" variant="ghost" size="sm">
-          Open Security
-        </LinkButton>
-      }
-    >
-      <div className="flex flex-col gap-3 px-3.5 py-3">
-        <div className="flex items-baseline gap-2">
-          <BigCount value={other.findings} />
-          <span className="text-muted">
-            open in {plural(other.repos, 'repository', 'repositories')}
-          </span>
-        </div>
-        {other.findings ? <SegmentBar segments={otherVulnSegments(other.severities)} /> : null}
-        <div className="flex flex-wrap gap-x-4 text-xs text-muted">
-          <span>
-            <span className="mono text-foreground">{other.severities.high}</span> high
-          </span>
-          <span>
-            <span className="mono text-foreground">{other.severities.medium}</span> medium
-          </span>
-          <span>
-            <span className="mono text-foreground">{other.severities.low}</span> low
-          </span>
-        </div>
-        {delta ? <span className="text-xs text-muted">{delta}</span> : null}
-      </div>
-    </Section>
+    <>
+      <span className={`mono font-medium ${color}`}>{delta.text}</span> {rest}
+    </>
   )
 }
 
-function ReviewsCard({ data }: { data: NonNullable<HomeView['reviews']> }) {
-  const now = data.running + data.queued
+/** A wide main column and a narrower side column; one column when either is missing. */
+function Columns({ main, side, hasSide }: { main: ReactNode; side: ReactNode; hasSide: boolean }) {
+  if (!main || !hasSide)
+    return main ?? <div className="grid items-start gap-3 min-[1100px]:grid-cols-2">{side}</div>
   return (
-    <Section
-      title="Reviews"
-      actions={
-        <LinkButton to="/reviews" variant="ghost" size="sm">
-          Open Reviews
-        </LinkButton>
-      }
-    >
-      <div className="grid grid-cols-3 gap-3 px-3.5 py-3">
-        <div className="flex flex-col">
-          <small className="text-[11px] text-dim">Now</small>
-          <Link to="/reviews" className="mono text-lg font-semibold hover:underline">
-            {now}
-          </Link>
-          <span className="text-[11px] text-muted">
-            {data.running} running · {data.queued} queued
-          </span>
-        </div>
-        <div className="flex flex-col">
-          <small className="text-[11px] text-dim">Last 7 days</small>
-          <span className="mono text-lg font-semibold">{data.last7d}</span>
-          <span className="text-[11px] text-muted">{plural(data.findings7d, 'finding')}</span>
-        </div>
-        <div className="flex flex-col">
-          <small className="text-[11px] text-dim">Resolved</small>
-          <span className="mono text-lg font-semibold">
-            {data.resolvedShare === undefined ? '—' : `${Math.round(data.resolvedShare * 100)}%`}
-          </span>
-          <span className="text-[11px] text-muted">of the findings' threads</span>
-        </div>
-      </div>
-    </Section>
-  )
-}
-
-function SpendBar({ spend }: { spend: HomeSpend }) {
-  const segments = spendSegments(spend)
-  const share = (cost: number) =>
-    spend.weeklyUsd > 0 ? Math.min(100, (cost / spend.weeklyUsd) * 100) : 0
-  return (
-    <Section
-      title="AI spend this week"
-      actions={
-        <LinkButton to="/ops/spend" variant="ghost" size="sm">
-          Details
-        </LinkButton>
-      }
-    >
-      <div className="flex flex-col gap-2 px-3.5 py-3">
-        <div className="flex flex-wrap items-baseline gap-1.5">
-          <span className="mono text-lg font-semibold tabular">{formatUsd(spend.spentUsd)}</span>
-          <span className="text-muted">
-            of <span className="mono">{formatUsd(spend.weeklyUsd)}</span>
-          </span>
-          <Tag tone={budgetTone(spend)} className="ms-auto">
-            On pace for {formatUsd(spend.forecastUsd)}
-          </Tag>
-        </div>
-        <div
-          role="img"
-          aria-label={`Spent ${formatUsd(spend.spentUsd)} of ${formatUsd(spend.weeklyUsd)}: ${segments.map((segment) => `${segment.label} ${formatUsd(segment.costUsd)}`).join(', ')}`}
-          className="flex h-2 gap-px rounded-[4px] bg-raise shadow-[inset_0_0_0_1px_var(--line)]"
-        >
-          {segments.map((segment, index) => (
-            <span
-              key={segment.label}
-              className={`block h-full ${index === 0 ? 'rounded-s-[4px]' : ''}`}
-              style={{ width: `${share(segment.costUsd)}%`, background: segment.color }}
-            />
-          ))}
-        </div>
-      </div>
-    </Section>
+    <div className="grid items-start gap-3 min-[1100px]:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+      {main}
+      <div className="flex min-w-0 flex-col gap-3">{side}</div>
+    </div>
   )
 }
 
 const crumbs = [{ label: 'Overview' }] as const
 
-const groupings: readonly { id: AttentionGrouping; label: string }[] = [
-  { id: 'severity', label: 'By severity' },
-  { id: 'kind', label: 'By kind' },
-  { id: 'repo', label: 'By repository' },
-]
-
-function NeedsAction({ items, now }: { items: HomeAttentionItem[]; now: Date }) {
-  const [grouping, setGrouping] = useState<AttentionGrouping>('severity')
-  const [showSnoozed, setShowSnoozed] = useState(false)
-  const open = items.filter((item) => !item.snoozed).length
-  const snoozed = items.length - open
-  return (
-    <Section
-      title="Needs action"
-      count={open}
-      className="min-[1100px]:col-span-2"
-      actions={
-        <>
-          <SegmentedTabs
-            aria-label="Group needs action"
-            items={groupings}
-            selected={grouping}
-            onSelect={(id) =>
-              setGrouping(groupings.find((each) => each.id === id)?.id ?? 'severity')
-            }
-          />
-          {snoozed ? (
-            <button
-              type="button"
-              aria-pressed={showSnoozed}
-              onClick={() => setShowSnoozed(!showSnoozed)}
-              className={buttonClass(showSnoozed ? 'secondary' : 'ghost', 'sm')}
-            >
-              Snoozed <span className="mono opacity-70">{snoozed}</span>
-            </button>
-          ) : null}
-        </>
-      }
-    >
-      {open || showSnoozed ? (
-        <AttentionTable items={items} grouping={grouping} snoozed={showSnoozed} now={now} />
-      ) : (
-        <EmptyState
-          icon={<CircleCheck />}
-          title="All clear"
-          description={`Nothing else waits for you; ${plural(snoozed, 'item is', 'items are')} snoozed.`}
-        />
-      )}
-    </Section>
-  )
-}
-
 /**
- * Overview (`/`): critical and other vulnerabilities, reviews now and over the last 7 days, what
- * needs the viewer's action and AI spend, under the repository filter.
+ * Overview (`/`): a greeting with the repository filter, the MCP banner, four headline tiles, what
+ * needs the viewer's action next to their merge requests and releases waiting, review activity,
+ * vulnerabilities, AI spend and the busiest repositories, all as the server let through.
  */
 export function HomePage() {
   const repoFilter = useRepoFilter()
   const home = useHome(repoFilter.filter)
   const now = new Date()
   const data = home.data
+  const open = data?.actions.filter((item) => !item.snoozed).length ?? 0
 
   return (
-    <Page
-      crumbs={crumbs}
-      title="Overview"
-      repoFilter={{
-        value: repoFilter.filter,
-        onChange: repoFilter.setFilter,
-        linked: repoFilter.linked,
-      }}
-    >
+    <Page crumbs={crumbs} title="Overview">
       {home.isError ? (
         <ErrorState error={home.error} />
       ) : !data || !repoFilter.ready ? (
         <Placeholder className="h-72" />
       ) : (
-        <div className="grid items-start gap-3 min-[1100px]:grid-cols-2">
-          {data.vulnerabilities ? <CriticalCard data={data.vulnerabilities} /> : null}
-          {data.vulnerabilities ? <OtherCard data={data.vulnerabilities} /> : null}
-          {data.reviews ? <ReviewsCard data={data.reviews} /> : null}
-          {data.spend ? <SpendBar spend={data.spend} /> : null}
-          {data.actions.length ? <NeedsAction items={data.actions} now={now} /> : null}
-        </div>
+        <>
+          <Greeting
+            open={open}
+            reviewed={data.mergeRequests?.reviewedSinceYesterday}
+            repoFilter={repoFilter}
+          />
+          {data.mcpBanner ? <McpBanner /> : null}
+          <Kpis data={data} />
+          <Columns
+            main={<NeedsAction items={data.actions} now={now} />}
+            side={
+              <>
+                {data.mergeRequests ? (
+                  <MergeRequestsCard data={data.mergeRequests} now={now} />
+                ) : null}
+                {data.releases ? (
+                  <ReleasesCard items={data.releases.items} total={data.releases.total} />
+                ) : null}
+              </>
+            }
+            hasSide={Boolean(data.mergeRequests || data.releases)}
+          />
+          {data.activity || data.vulnerabilities || data.spend ? (
+            <Columns
+              main={
+                data.activity ? (
+                  <ActivityCard activity={data.activity} reviews={data.reviews} />
+                ) : null
+              }
+              side={
+                <>
+                  {data.vulnerabilities ? (
+                    <VulnerabilitiesCard data={data.vulnerabilities} />
+                  ) : null}
+                  {data.spend ? <SpendCard spend={data.spend} /> : null}
+                </>
+              }
+              hasSide={Boolean(data.vulnerabilities || data.spend)}
+            />
+          ) : null}
+          {data.repos ? <ReposCard rows={data.repos.rows} total={data.repos.total} /> : null}
+        </>
       )}
     </Page>
   )

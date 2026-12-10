@@ -60,7 +60,7 @@ interface ReviewScopeFilter {
 }
 
 /** The GitLab usernames of the principal's sign-in identities, lowercased. */
-async function signInUsernames(
+export async function signInUsernames(
   deps: Pick<ServerDeps, 'store' | 'auth'>,
   principal: Principal,
 ): Promise<Set<string>> {
