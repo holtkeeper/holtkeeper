@@ -98,12 +98,12 @@ Your last choice is remembered in this browser. Without a remembered choice the 
 
 When a merge request opens or gets new commits, Holtkeeper reviews it and posts on the merge request itself:
 
-- **Inline comments** on changed lines, each labeled _Must fix_ (critical and major findings), _Should fix_ (minor) or _Suggestion_ (info), with the rule it applies and often a one-click suggestion. Image findings go on the image file itself, with its size, dimensions and format.
-- **A short summary note** titled `Review of <commit>: 2 findings, 1 suggestion`: the live status badge (click it to open the review's live progress here), the review result in one or two sentences, the Must fix / Should fix counter cards and, on the first review, the buttons to edit the rules and the settings and a card about connecting your coding agent over MCP. Everything else is folded into one-line blocks you open when you need them: the summary for the person who reviews next (time to review, where the time goes, the files in reading order), the findings by file with links to the diff, the rules used, what was not reviewed and the cost. A repository without review rules gets an amber card saying so instead of the rules list.
+- **Inline comments** on changed lines, each labeled _Must fix_ (critical and major findings), _Should fix_ (minor) or _Suggestion_ (info) on its own first line, then the finding, the rule it applies and often a one-click suggestion. Under it sits **Not relevant, dismiss** and, on the same line, _Need the bot? Mention `@holtkeeper-bot`._ Image findings go on the image file itself, with its size, dimensions and format.
+- **A short summary note** titled `Review of <commit>: 2 findings, 1 suggestion`. Under the title, one row of small badges that wraps like text: the live status badge (click it to open the review's live progress here), the time a person needs to review the merge request and the Must fix, Should fix and Suggestions counts (and images checked). Then two short sections, **What this MR does** and **Is it ready to merge**, and, on the first review, one row of buttons (edit the rules, repository settings, no auto-review for this MR, your review preferences, auto-approve rules) and a one-line banner about connecting your coding agent over MCP. Only the rules used stay folded into a one-line block. The findings are the threads on the diff; what was not reviewed (the findings over the comment limit included) is in the review's [analysis record](/guide/repos/analysis-record/), and the cost is in the review's facts here. A repository without review rules gets an amber card saying so instead of the rules list.
 
 While a review runs, Holtkeeper's note shows the live status badge and the steps as a row of boxes (Prepare, Review, Cross-check, Verify, Post) with what is running, such as _2 of 5 parts_, and the time left inside the running box, plus **Cancel review**. The steps image links here too and updates about once a minute; the badge and the steps are always in English, whatever the review language. Every note about a review links its live status badge to this page; there is no separate Live progress button.
 
-Buttons that act right away (Start review, Cancel review, Dismiss, Turn back on) open a small page that says what happened in large type, such as _Review started_ or _A review is already running_; click anywhere to close it. **No auto-review for this MR** turns into an _Auto-review off for this MR_ chip with **Turn back on** next to it, and a dismissed finding is struck through in the summary's findings list.
+Buttons that act right away (Start review, Cancel review, Dismiss, Turn back on) open a small page that says what happened in large type, such as _Review started_ or _A review is already running_; click anywhere to close it. After a dismiss the page also says that a reply in the finding's thread explaining why is read when Holtkeeper suggests REVIEW.md changes. **No auto-review for this MR** turns into an _Auto-review off for this MR_ chip with **Turn back on** next to it, and a dismissed finding shrinks to its struck-through title.
 
 Later pushes get an **incremental** review of the new lines only. Holtkeeper re-checks its own open threads whose file changed and resolves the fixed ones with a short note; when the verdict comes back clean, it also resolves its earlier summary threads. A reply in one of its threads gets an answer: an explanation, a concession that resolves the thread, or an updated suggestion.
 
@@ -143,15 +143,15 @@ Later pushes get an **incremental** review of the new lines only. Holtkeeper re-
 
 **Review of `4f2a9c1`: 4 findings**
 
+● Done · 4 agents · 6m 12s › ~12 min to review · Medium ● Must fix 1 ● Should fix 3 ● Suggestions 0
+
+**What this MR does**<br />
+Rounds line totals and adds a discount branch to `orderTotal`.
+
+**Is it ready to merge**<br />
 Needs changes: the rounding loses cents for fractional prices, and the new branch in `orderTotal` has no test.
 
-**Must fix** 1 · **Should fix** 3
-
 Earlier threads: 1 resolved, 1 still open.
-
-▸ ~12 min to review · Medium: where the time goes, read in this order
-
-▸ 4 findings in 2 files
 
 ▸ Rules used: REVIEW.md, AGENTS.md
 

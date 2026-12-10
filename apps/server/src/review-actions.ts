@@ -6,6 +6,7 @@ import {
   ACTIONS_START,
   DISMISSED_MARKER,
   type BoxState,
+  type CounterKind,
   type NoteButton,
   type ReleaseImages,
   type ReviewMessageKey,
@@ -344,8 +345,9 @@ export function actionLink(input: {
 }
 
 /**
- * The action block under a finding: the signed Dismiss button (calm blue tint) with its hint on
- * the line under it, then the note on explaining why, between `ACTIONS_START` and `ACTIONS_END`.
+ * The action block under a finding, between `ACTIONS_START` and `ACTIONS_END`: the signed Dismiss
+ * button (calm blue tint) and, on the same line when `bot` is set, "Need the bot? Mention `@bot`."
+ * in the review language with no-break spaces, so the phrase wraps as a whole.
  */
 export function dismissFooter(input: {
   publicUrl: string
@@ -366,16 +368,14 @@ export function dismissFooter(input: {
     finding: input.finding,
     issuedAt: input.now.getTime(),
   })
-  const button = staticButton(
-    input.publicUrl,
-    'dismiss',
-    webUrl(input.publicUrl, `/act/${token}`),
-    messages,
-  )
+  const button = staticButton(input.publicUrl, 'dismiss', webUrl(input.publicUrl, `/act/${token}`))
+  const bot = input.bot && BOT_NAME.test(input.bot) ? input.bot : undefined
+  const mention = bot
+    ? messages.t('finding.mentionBot', { bot: `\`@${bot}\`` }).replace(/ /g, '\u00a0')
+    : ''
   return [
     ACTIONS_START,
-    hintedButton(button),
-    `<sub>${messages.t('finding.dismissNote', { bot: input.bot ? `\`@${input.bot}\`` : 'Holtkeeper' })}</sub>`,
+    [buttonMarkdown(button), mention].filter(Boolean).join(' '),
     ACTIONS_END,
   ].join('\n\n')
 }
@@ -597,10 +597,10 @@ export function verifyCardToken(secret: string, token: string): CardTarget | und
 }
 
 /**
- * Images drawn from a stored review: the MCP suggestion, the "no review rules" callout and the
- * "Where the time goes" bar.
+ * Images drawn from a stored review: the "no review rules" callout. `/badge/card/mcp/…` and
+ * `/badge/card/split/…` still answer for notes posted by older versions.
  */
-export type CardKind = 'mcp' | 'no-rules' | 'split'
+export type CardKind = 'no-rules'
 
 /** Public URL of the `kind` card of the review a `cardToken` names. */
 export const cardUrl = (
@@ -900,38 +900,34 @@ export function canceledActions(
 }
 
 /**
- * The first message's buttons after Edit REVIEW.md: Repository settings and, with a signing
- * secret, the signed No auto-review for this MR while automatic review is on (`buttons`); My
- * review preferences and Auto-approve rules, which the summary keeps collapsed (`more`). Live
- * progress has no button: the linked live status badge opens it.
+ * The first message's buttons after Edit REVIEW.md, in one row: Repository settings, the signed
+ * No auto-review for this MR while automatic review is on (with a signing secret), My review
+ * preferences and Auto-approve rules. Live progress has no button: the linked live status badge
+ * opens it.
  */
 export function introButtonsFor(context: {
   publicUrl: string
   repo: RepoRef
   mergeRequest: number
   noAutoReview?: { secret: string; now: Date }
-}): { buttons: NoteButton[]; more: NoteButton[] } {
+}): NoteButton[] {
   const { publicUrl, repo, mergeRequest } = context
-  return {
-    buttons: [
-      staticButton(publicUrl, 'repo-settings', repoTabUrl(publicUrl, repo, 'automatic-review')),
-      ...(context.noAutoReview
-        ? [
-            noAutoReviewButton({
-              publicUrl,
-              secret: context.noAutoReview.secret,
-              repo,
-              mergeRequest,
-              now: context.noAutoReview.now,
-            }),
-          ]
-        : []),
-    ],
-    more: [
-      staticButton(publicUrl, 'my-preferences', webUrl(publicUrl, webPaths.account('reviews'))),
-      staticButton(publicUrl, 'auto-approve-rules', repoTabUrl(publicUrl, repo, 'auto-approve')),
-    ],
-  }
+  return [
+    staticButton(publicUrl, 'repo-settings', repoTabUrl(publicUrl, repo, 'automatic-review')),
+    ...(context.noAutoReview
+      ? [
+          noAutoReviewButton({
+            publicUrl,
+            secret: context.noAutoReview.secret,
+            repo,
+            mergeRequest,
+            now: context.noAutoReview.now,
+          }),
+        ]
+      : []),
+    staticButton(publicUrl, 'my-preferences', webUrl(publicUrl, webPaths.account('reviews'))),
+    staticButton(publicUrl, 'auto-approve-rules', repoTabUrl(publicUrl, repo, 'auto-approve')),
+  ]
 }
 
 /** The signed No auto-review for this MR button. */
@@ -965,19 +961,11 @@ export function withAutoReviewState(
 }
 
 /**
- * Public URL of the counter cards image of a review summary:
- * `/badge/counts/<must>-<should>-<suggestions>-<images>.svg`; labels are always English.
+ * Public URL of the thin count chip of one counter of a review summary:
+ * `/badge/count/<must|should|suggestions|images>/<count>.svg`; labels are always English.
  */
-export const countersBadgeUrl = (
-  publicUrl: string,
-  counts: { mustFix: number; shouldFix: number; suggestions: number; images?: number },
-) =>
-  webUrl(
-    publicUrl,
-    `/badge/counts/${[counts.mustFix, counts.shouldFix, counts.suggestions, counts.images ?? 0]
-      .map((n) => Math.max(0, Math.min(9999, Math.round(n))))
-      .join('-')}.svg`,
-  )
+export const countChipUrl = (publicUrl: string, kind: CounterKind, count: number) =>
+  webUrl(publicUrl, `/badge/count/${kind}/${Math.max(0, Math.min(9999, Math.round(count)))}.svg`)
 
 const pathNumber = (value: number | undefined) => String(Math.max(0, Math.round(value ?? 0)))
 const pathWord = (value: string | undefined) =>

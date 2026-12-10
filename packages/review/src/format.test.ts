@@ -5,9 +5,9 @@ import {
   ACTIONS_START,
   DISMISSED_MARKER,
   REVIEW_OFF_MARKER,
-  clampSentences,
   commentBody,
   commentFinding,
+  counterBadges,
   dismissedFindingBody,
   findingTitle,
   imageFindingBody,
@@ -19,7 +19,6 @@ import {
   requestedFooter,
   rulesNotice,
   sizeAdviceBlock,
-  sizeCallout,
   strikeFinding,
   summaryNote,
   summaryTitle,
@@ -72,7 +71,7 @@ test('commentBody leads with the group label, runs the title into the body and k
     source: 'agent',
   })
   expect(body.split('\n\n')[0]).toBe(
-    '**Should fix** · **Name the widget factory.** Use a named function.',
+    '**Should fix**<br>\n**Name the widget factory.** Use a named function.',
   )
   expect(commentFinding(body)).toEqual({ category: 'style', severity: 'minor', findingId: 'f-12' })
   expect(findingTitle(body)).toBe('Name the widget factory')
@@ -84,13 +83,34 @@ test('commentBody leads with the group label, runs the title into the body and k
     body: 'Clamp it at zero.',
     source: 'lint',
   })
-  expect(major).toStartWith('**Must fix** · **Widget count can go negative.** Clamp it at zero.')
+  expect(major).toStartWith('**Must fix**<br>\n**Widget count can go negative.** Clamp it at zero.')
+  const chipped = commentBody(
+    {
+      id: 'f-14',
+      severity: 'major',
+      category: 'bug',
+      title: 'Gadget leaks',
+      body: 'Close it.',
+      source: 'agent',
+    },
+    { chip: { label: 'Must fix', href: 'https://p/live', image: 'https://p/chip/must.svg' } },
+  )
+  expect(chipped).toStartWith(
+    '[![Must fix](https://p/chip/must.svg)](https://p/live)<br>\n**Gadget leaks.** Close it.',
+  )
+  expect(findingTitle(chipped)).toBe('Gadget leaks')
   expect(commentFinding(major)).toEqual({ category: 'bug', severity: 'major', findingId: 'f-13' })
   expect(commentFinding('Plain reply without a marker.')).toBeUndefined()
   expect(commentFinding('Summary\n\n<!-- holtkeeper:review summary head=abc -->')).toBeUndefined()
 })
 
-test('commentFinding and findingTitle still read comments of the older layout', () => {
+test('commentFinding and findingTitle still read comments of the older layouts', () => {
+  expect(findingTitle('**Should fix** · **Name the widget.** Use a name.\n\n<!-- m -->')).toBe(
+    'Name the widget',
+  )
+  expect(
+    findingTitle('[![Must fix](https://p/c.svg)](https://p/l) **Gadget leaks.** Close it.'),
+  ).toBe('Gadget leaks')
   const legacy =
     '**Major** · bug — **Widget count can go negative**\n\nClamp it.\n\n<!-- holtkeeper:review id=f-1 -->'
   expect(commentFinding(legacy)).toEqual({ category: 'bug', severity: 'major', findingId: 'f-1' })
@@ -179,8 +199,7 @@ test('summaryNote counts flagged images as findings unless this review did not p
   expect(note).toContain(
     '**Must fix** 1 · **Should fix** 1 · **Suggestions** 1 · **Images checked** 3',
   )
-  expect(note).toContain('<summary>2 findings, 1 suggestion in 3 files</summary>')
-  expect(note).toContain('- **Should fix** · big · image')
+  expect(note).not.toContain('<details>')
   expect(summaryNote(data, undefined, { imageFindings: false })).toStartWith(
     '### Review of `aaaaaaa`: 1 finding\n',
   )
@@ -200,36 +219,73 @@ test('isSummaryNote recognizes the summary note only, older titles included', ()
 
 test('summaryNote follows the mockup order', () => {
   const note = summaryNote(
-    { ...base, comments: [posted('1', 'major')], assetsChecked: 2 },
+    {
+      ...base,
+      comments: [posted('1', 'major')],
+      assetsChecked: 2,
+      brief: { does: 'Adds a widget registry.' },
+      human: {
+        minutes: 2,
+        band: 'quick',
+        readableLines: 4,
+        excludedLines: 0,
+        files: 1,
+        excludedFiles: 0,
+        leftOut: [],
+        areas: [],
+        order: [],
+      },
+      walkthrough: [{ files: ['src/widget.ts'], change: 'Adds widgets.' }],
+    },
     undefined,
     {
       live: '[![Live status](https://hk.example/badge/review/abc.svg)](https://hk.example/reviews)',
-      human: '<details><summary>~2 min to review</summary>\n\nx\n\n</details>',
-      counters: 'https://hk.example/badge/counts/1-0-2.svg',
+      time: '[![~2 min to review · Quick](https://hk.example/badge/time/2-quick.svg)](https://forge.test/mr/7/diffs)',
+      countChip: (kind, count) => `https://hk.example/badge/count/${kind}/${count}.svg`,
+      countersHref: 'https://forge.test/mr/7/diffs',
       notice: '<details><summary>Rules used: REVIEW.md</summary>\n\n- `REVIEW.md`\n\n</details>',
       buttons: '[![Edit REVIEW.md](e.svg)](e)',
       intro: introBlock({ mcpPromo: { url: 'https://hk.example/agents' } }),
-      mergeRequestUrl: 'https://forge.test/mr/7',
     },
   )
-  const order = [
-    '### Review of `aaaaaaa`: 1 finding',
-    '![Live status]',
-    'The widget factory is fine.',
-    '![Must fix 1 · Should fix 0 · Images checked 2](https://hk.example/badge/counts/1-0-2.svg)',
-    '[![Edit REVIEW.md]',
-    'https://hk.example/agents',
-    '<summary>~2 min to review',
-    '<summary>1 finding in 1 file</summary>',
-    '<summary>Rules used: REVIEW.md',
-  ].map((part) => note.indexOf(part))
-  expect(order.every((index) => index >= 0)).toBe(true)
-  expect(order).toEqual(order.toSorted((a, b) => a - b))
-  expect(note).toContain('- **Must fix** · [Widget 1](https://forge.test/mr/7/diffs#')
+  const blocks = note.split('\n\n')
+  expect(blocks[0]).toBe('### Review of `aaaaaaa`: 1 finding')
+  expect(blocks[1]).toBe(
+    [
+      '[![Live status](https://hk.example/badge/review/abc.svg)](https://hk.example/reviews)',
+      '[![~2 min to review · Quick](https://hk.example/badge/time/2-quick.svg)](https://forge.test/mr/7/diffs)',
+      '[![Must fix 1](https://hk.example/badge/count/must/1.svg)](https://forge.test/mr/7/diffs)',
+      '[![Should fix 0](https://hk.example/badge/count/should/0.svg)](https://forge.test/mr/7/diffs)',
+      '[![Suggestions 0](https://hk.example/badge/count/suggestions/0.svg)](https://forge.test/mr/7/diffs)',
+      '[![Images checked 2](https://hk.example/badge/count/images/2.svg)](https://forge.test/mr/7/diffs)',
+    ].join(' '),
+  )
+  expect(blocks[2]).toBe('**What this MR does**<br>\nAdds a widget registry.')
+  expect(blocks[3]).toBe('**Is it ready to merge**<br>\nThe widget factory is fine.')
+  expect(blocks[4]).toBe('[![Edit REVIEW.md](e.svg)](e)')
+  expect(blocks.slice(5).join('\n\n')).toContain('https://hk.example/agents')
+  expect(note.indexOf('<details><summary>Rules used: REVIEW.md')).toBeGreaterThan(
+    note.indexOf('https://hk.example/agents'),
+  )
+  expect(note).not.toContain('Walkthrough')
   expect(note).not.toContain('(s)')
 })
 
-const WALK = [{ files: ['src/part-0.ts'], change: 'Caches widgets.' }]
+const readySection = (summary: string) =>
+  summaryNote({ ...base, summary })
+    .split('\n\n')
+    .find((block) => block.startsWith('**Is it ready to merge**'))
+
+test('summaryNote keeps the verdict to two sentences of its first paragraph', () => {
+  expect(
+    readySection(
+      'Not ready: `a.b()` drops the gadget. Guard it. The rest holds up.\n\nNot reviewed, a review pass failed on these files: `src/x.ts`.',
+    ),
+  ).toBe('**Is it ready to merge**<br>\nNot ready: `a.b()` drops the gadget. Guard it.')
+  expect(readySection('Two problems remain.\n- the widget leaks\n- the shape is wrong')).toBe(
+    '**Is it ready to merge**<br>\nTwo problems remain.',
+  )
+})
 
 const many = (count: number) =>
   Array.from({ length: count }, (_, index) => ({
@@ -243,81 +299,72 @@ const visibleLines = (note: string) =>
   note
     .replace(/<details><summary>(.*?)<\/summary>[\s\S]*?<\/details>/g, '$1')
     .replace(/<!--[\s\S]*?-->/g, '')
-    .split('\n')
+    .split(/\n|<br>/)
     .filter((line) => line.trim() && line.trim() !== '>')
 
-test('a summary of 15 findings stays within 12 visible lines, the rest collapsed', () => {
+test('a summary of 15 findings stays within 10 visible lines and leaves the panel details out', () => {
   const note = summaryNote(
     {
       ...base,
       summary:
-        'The widget cache drops entries early. The shape loader retries forever. The rest reads well. Naming is consistent.',
+        'The widget cache drops entries early. The shape loader retries forever. The rest reads well.',
+      brief: { does: 'Caches widgets and loads shapes lazily.' },
       comments: many(15),
-      skipped: [{ path: 'shelf.bin', reason: 'binary' as const }],
       threads: [{ discussionId: 't1', action: 'resolved' as const, reason: 'fixed' }],
-      walkthrough: WALK,
-      usage: { turns: 3, costUsd: 0.42 },
-      durationMs: 300_000,
     },
     undefined,
     {
       live: '[![Live status: done, 15 findings](https://hk.example/badge/review/t.svg)](https://hk.example/reviews)',
-      human: '<details><summary>~25 min to review · Medium</summary>\n\nx\n\n</details>',
-      counters: 'https://hk.example/badge/counts/5-10.svg',
+      time: '[![~25 min to review · Medium](https://hk.example/badge/time/25-medium.svg)](https://forge.test/mr/7/diffs)',
+      countChip: (kind, count) => `https://hk.example/badge/count/${kind}/${count}.svg`,
       notice: '<details><summary>Rules used: REVIEW.md</summary>\n\n- `REVIEW.md`\n\n</details>',
       buttons: '[![Edit REVIEW.md](e.svg)](e)&nbsp; [![Repository settings](r.svg)](r)',
       intro:
-        '[![Your coding agent can ask Holtkeeper too.](https://hk.example/badge/card/mcp/t.svg)](https://hk.example/agents)',
-      mergeRequestUrl: 'https://forge.test/mr/7',
+        '[![Holtkeeper can answer your coding agent too.](https://hk.example/badge/card/en/mcp-compact.svg)](https://hk.example/agents)',
     },
   )
-  const lines = visibleLines(note)
-  expect(lines.length).toBeLessThanOrEqual(12)
-  expect(note).toContain(
-    'The widget cache drops entries early. The shape loader retries forever.\n',
-  )
-  expect(note).toContain('<summary>15 findings in 4 files</summary>')
-  expect(note).toContain('The rest reads well. Naming is consistent.')
-  expect(note).toContain('<summary>Not reviewed: 1 file</summary>')
-  expect(note).toContain('The review took ~5 min and cost $0.42.')
-  expect(note.indexOf('Not reviewed')).toBeGreaterThan(note.indexOf('<summary>Walkthrough'))
+  expect(visibleLines(note).length).toBeLessThanOrEqual(10)
+  expect(note).toContain('early. The shape loader retries forever.\n\n')
+  expect(note).not.toContain('The rest reads well.')
+  expect(note).not.toContain('in 4 files')
+  expect(note).not.toContain('Not reviewed')
+  expect(note).not.toContain('$')
 })
 
-test('clampSentences cuts after whole sentences and never inside code', () => {
-  expect(clampSentences('One. Two! Three?', 2)).toEqual({ head: 'One. Two!', rest: 'Three?' })
-  expect(clampSentences('Call `a.b()` first. Then go.', 1)).toEqual({
-    head: 'Call `a.b()` first.',
-    rest: 'Then go.',
-  })
-  expect(clampSentences('Version 1.2 is out', 1)).toEqual({ head: 'Version 1.2 is out', rest: '' })
-})
-
-test('strikeFinding strikes the dismissed finding in the summary list once', () => {
-  const note = summaryNote(
-    { ...base, comments: [posted('1', 'major'), posted('2', 'minor')] },
-    undefined,
-    {
-      mergeRequestUrl: 'https://forge.test/mr/7',
-    },
-  )
+test('strikeFinding strikes the dismissed finding in the list of an older summary once', () => {
+  const note = [
+    '### Review of `aaaaaaa`: 2 findings',
+    '<details><summary>2 findings in 1 file</summary>',
+    '`src/widget.ts`',
+    '- **Must fix** · [Widget 1](https://forge.test/mr/7/diffs#a) · line 3\n- **Should fix** · [Widget 2](https://forge.test/mr/7/diffs#a) · line 3',
+    '</details>',
+  ].join('\n\n')
   const struck = strikeFinding(note, 'Widget 2.')
   expect(struck).toContain('- ~~**Should fix** · [Widget 2](')
   expect(struck).toContain('- **Must fix** · [Widget 1](')
   expect(strikeFinding(struck, 'Widget 2')).toBe(struck)
 })
 
-test('summaryNote writes the counters as text without an image and hides details in a collapsed block', () => {
-  const note = summaryNote({
-    ...base,
-    skipped: [{ path: 'shelf.bin', reason: 'binary' as const }],
-    stats: { ...stats, dropped: { ...stats.dropped, belowSeverity: 2 } },
-  })
-  expect(note).toContain('**Must fix** 0 · **Should fix** 0')
-  expect(note).toContain(
-    '<details><summary>Not reviewed: 1 file, 2 findings below the threshold</summary>',
+test('summaryNote writes the badge row as text without images and keeps the walkthrough collapsed without an estimate', () => {
+  const note = summaryNote(
+    { ...base, walkthrough: [{ files: ['src/widget.ts'], change: 'Adds widgets.' }] },
+    undefined,
+    { time: '**~2 min to review** · Quick' },
   )
-  expect(note).toContain('- `shelf.bin`')
-  expect(note).toContain('2 findings')
+  expect(note.split('\n\n')[1]).toBe(
+    '**~2 min to review** · Quick · **Must fix** 0 · **Should fix** 0 · **Suggestions** 0',
+  )
+  expect(note).toContain('<details><summary>Walkthrough</summary>')
+  expect(counterBadges({ mustFix: 1, shouldFix: 0, suggestions: 0 })).toEqual([
+    '**Must fix** 1',
+    '**Should fix** 0',
+    '**Suggestions** 0',
+  ])
+  const skipped = summaryNote({ ...base, mode: 'skipped', summary: 'Nothing new to review.' })
+  expect(skipped.split('\n\n').slice(0, 2)).toEqual([
+    '### Review of `aaaaaaa`: not reviewed',
+    'Nothing new to review.',
+  ])
   const translated = summaryNote(base, marked)
   expect(translated).toStartWith('### «title.review')
   expect(isSummaryNote(translated)).toBe(true)
@@ -359,24 +406,6 @@ test('sizeAdviceBlock gives the advice to split and the note for AI agents, neve
     advice: { texts, splittable: false, reason: 'A mechanical rename.' },
   })
   expect(atomic).toBe(`**${texts.estimate} ${texts.limit}**\n\nA mechanical rename.`)
-})
-
-test('sizeCallout quotes the advice to split under an emoji of its level', () => {
-  const texts = adviceTexts('too-large', 150)
-  const size = {
-    minutes: 150,
-    level: 'too-large' as const,
-    files: 8,
-    lines: 1300,
-    groups: 3,
-    advice: { texts, splittable: false, reason: 'A mechanical rename.' },
-  }
-  expect(sizeCallout(size, 'full')).toBe(
-    `> 🛑 **${texts.estimate} ${texts.limit}**\n>\n> A mechanical rename.`,
-  )
-  expect(sizeCallout({ ...size, level: 'large' }, 'full')).toStartWith('> ⚠️ **')
-  expect(sizeCallout(undefined, 'full')).toBe('')
-  expect(sizeCallout({ ...size, minutes: 0 }, 'full')).toBe('')
 })
 
 test('rulesNotice lists each source with its link, kind, rule count and topics', () => {
@@ -516,7 +545,7 @@ test('imageFindingBody measures the image and says what the suggestion would mak
   )
   const parts = body.split('\n\n')
   expect(parts[0]).toStartWith(
-    '**Must fix** · **This PNG image is 1.8 MB at 3000×2000.** The limit is 500 kB.',
+    '**Must fix**<br>\n**This PNG image is 1.8 MB at 3000×2000.** The limit is 500 kB.',
   )
   expect(parts[0]?.match(/\*\*This/g)).toHaveLength(1)
   expect(parts[1]).toBe(
@@ -601,43 +630,18 @@ test('introBlock and requestedFooter render only what the intro carries', () => 
   const block = introBlock({
     mcpPromo: {
       url: 'https://panel.test/agents',
-      button: { label: 'Set up MCP', href: 'https://panel.test/agents', image: 'https://p/m.svg' },
+      button: { label: 'Connect MCP', href: 'https://panel.test/agents', image: 'https://p/m.svg' },
     },
   })
-  expect(block).toStartWith('> 💡 **Your coding agent can ask Holtkeeper too.**')
-  expect(block).toEndWith('> [![Set up MCP](https://p/m.svg)](https://panel.test/agents)')
-  expect(block).not.toContain('Shown because')
-  const card = introBlock(
-    {
-      mcpPromo: {
-        url: 'https://panel.test/agents',
-        card: ({ head, stats: withStats }) => `https://p/card/${head}-${withStats}.svg`,
-      },
-    },
-    undefined,
-    undefined,
-    undefined,
-    'abc1234',
+  expect(block).toBe(
+    '> 💡 Holtkeeper can answer your coding agent too: packages, docs, usage, vulnerabilities.\n>\n> [![Connect MCP](https://p/m.svg)](https://panel.test/agents)',
   )
-  expect(card).toMatch(
-    /^\[!\[Your coding agent can ask Holtkeeper too\. Set up MCP in 2 minutes\]\(https:\/\/p\/card\/abc1234-false\.svg\)\]\(https:\/\/panel\.test\/agents\)$/,
-  )
-  const tools = ['package_api', 'find_packages']
-  const counted = introBlock(
-    { mcpPromo: { url: 'https://panel.test/agents', tools } },
-    undefined,
-    { find_packages: 1, package_api: 5, 'code.search': 9 },
-    'which widgets still call the old shape helper',
-  )
-  expect(counted).toContain('**This review asked Holtkeeper 6 times. Your coding agent can too.**')
-  expect(counted).toContain('`package_api ×5` `find_packages ×1`')
-  expect(counted).toContain('For example: which widgets still call the old shape helper')
-  expect(counted).not.toContain('code.search')
-  const few = introBlock({ mcpPromo: { url: 'https://panel.test/agents', tools } }, undefined, {
-    package_api: 2,
-    'code.search': 9,
+  const banner = introBlock({
+    mcpPromo: { url: 'https://panel.test/agents', banner: 'https://p/card/en/mcp-compact.svg' },
   })
-  expect(few).not.toContain('asked Holtkeeper')
+  expect(banner).toBe(
+    '[![Holtkeeper can answer your coding agent too: packages, docs, usage, vulnerabilities. Connect MCP ›](https://p/card/en/mcp-compact.svg)](https://panel.test/agents)',
+  )
   expect(requestedFooter({})).toBeUndefined()
   expect(requestedFooter({ requested: { bot: 'shape-bot' } })?.line).toContain(
     'mention `@shape-bot` again',

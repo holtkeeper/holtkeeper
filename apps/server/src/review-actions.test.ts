@@ -15,7 +15,7 @@ import {
   canceledActions,
   cardToken,
   chipUrl,
-  countersBadgeUrl,
+  countChipUrl,
   dismissFooter,
   dismissedBlock,
   finishedActions,
@@ -51,7 +51,7 @@ describe('badge tokens', () => {
 })
 
 describe('dismiss footer', () => {
-  test('carries one signed Dismiss button with its hint under it and the reply note', () => {
+  test('carries one signed Dismiss button with the bot mention on its line, spaces unbreakable', () => {
     const footer = dismissFooter({
       publicUrl: 'https://hk.example/',
       secret,
@@ -64,10 +64,21 @@ describe('dismiss footer', () => {
     expect(footer.startsWith(ACTIONS_START)).toBe(true)
     expect(footer.endsWith(ACTIONS_END)).toBe(true)
     expect(footer).toContain('(https://hk.example/badge/button/dismiss.svg)')
-    expect(footer).toContain('`@holtkeeper-bot`')
-    expect(footer).toContain(
-      ')<br>\n<sub>Resolves the thread and suggests a REVIEW.md change to maintainers.</sub>',
+    expect(footer.split('\n\n')[1]).toMatch(
+      /^\[!\[Not relevant, dismiss\]\(https:\/\/hk\.example\/badge\/button\/dismiss\.svg\)\]\(https:\/\/hk\.example\/act\/[\w.-]+\) Need\u00a0the\u00a0bot\?\u00a0Mention\u00a0`@holtkeeper-bot`\.$/,
     )
+    expect(footer).not.toContain('Resolves the thread')
+    expect(footer).not.toContain('Reply in this thread')
+    expect(footer).not.toContain('<sub>')
+    const silent = dismissFooter({
+      publicUrl: 'https://hk.example/',
+      secret,
+      repo,
+      mergeRequest: 7,
+      finding: 'f1',
+      now,
+    })
+    expect(silent).not.toContain('Need')
     expect(footer).not.toContain('/badge/hint/')
     expect(footer.match(/\/act\//g)).toHaveLength(1)
     const token = /\/act\/([\w.-]+)\)/.exec(footer)?.[1] ?? ''
@@ -128,12 +139,7 @@ describe('review buttons', () => {
         reviewed: 3,
       }),
       releaseImages('https://hk.example').tagButton('v1.2.0'),
-      countersBadgeUrl('https://hk.example', {
-        mustFix: 1,
-        shouldFix: 2,
-        suggestions: 0,
-        images: 3,
-      }),
+      countChipUrl('https://hk.example', 'must', 3),
       stepsBadgeUrl('https://hk.example', [], { minutesLeft: 4 }),
       chipUrl('https://hk.example', 'approved', german),
       chipUrl('https://hk.example', 'revoked', german, '1402'),
@@ -147,9 +153,9 @@ describe('review buttons', () => {
         format: 'png',
         suggested: 'webp',
       }),
-      ...Object.values(introButtonsFor({ ...context, noAutoReview: { secret, now } }))
-        .flat()
-        .map((button) => button.image ?? ''),
+      ...introButtonsFor({ ...context, noAutoReview: { secret, now } }).map(
+        (button) => button.image ?? '',
+      ),
     ]
     for (const url of urls) {
       expect(url).toStartWith('https://hk.example/badge/')
@@ -195,18 +201,22 @@ describe('review buttons', () => {
   })
 
   test('the first message buttons come in the approved order, without Live progress', () => {
-    const plain = introButtonsFor(context)
-    expect(plain.buttons.map((button) => button.label)).toEqual(['Repository settings'])
-    expect(plain.more.map((button) => button.label)).toEqual([
+    expect(introButtonsFor(context).map((button) => button.label)).toEqual([
+      'Repository settings',
       'My review preferences',
       'Auto-approve rules',
     ])
     expect(
-      introButtonsFor({ ...context, noAutoReview: { secret, now } }).buttons.map((b) => b.label),
-    ).toEqual(['Repository settings', 'No auto-review for this MR'])
-    expect(
-      countersBadgeUrl('https://hk.example', { mustFix: 1, shouldFix: 0, suggestions: 2 }),
-    ).toBe('https://hk.example/badge/counts/1-0-2-0.svg')
+      introButtonsFor({ ...context, noAutoReview: { secret, now } }).map((b) => b.label),
+    ).toEqual([
+      'Repository settings',
+      'No auto-review for this MR',
+      'My review preferences',
+      'Auto-approve rules',
+    ])
+    expect(countChipUrl('https://hk.example', 'suggestions', 2)).toBe(
+      'https://hk.example/badge/count/suggestions/2.svg',
+    )
   })
 
   test('the off note puts the command under Start review and the settings in a second row', () => {
@@ -313,7 +323,7 @@ describe('review buttons', () => {
 
   test('the summary swaps No auto-review for the off chip and back', () => {
     const row = introButtonsFor({ ...context, noAutoReview: { secret, now } })
-    const body = `### Review\n\n${[...row.buttons, ...row.more].map((button) => `[![${button.label}](${button.image})](${button.href})`).join('&nbsp; ')}`
+    const body = `### Review\n\n${row.map((button) => `[![${button.label}](${button.image})](${button.href})`).join('&nbsp; ')}`
     const off = withAutoReviewState(body, 'off', context, 'https://forge.test/mr/7#note_5') ?? ''
     expect(off).toContain('/badge/chip/en/auto-review-off.svg)](https://forge.test/mr/7#note_5)')
     expect(off).not.toContain('no-auto-review.svg')

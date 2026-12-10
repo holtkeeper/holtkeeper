@@ -606,12 +606,16 @@ export interface TimeBadge {
   band: TimeBand
 }
 
+/** Height of the thin badges a summary puts in one row: live status, review time, count chips. */
+const ROW_HEIGHT = 30
+
 /**
  * "~25 min to review" with a four-step meter filled up to the band and the band's name, sized to
- * fit its text. Colors follow the band and `prefers-color-scheme`.
+ * fit its text and as tall as the live status badge, so they line up in one row. Colors follow
+ * the band and `prefers-color-scheme`.
  */
 export function timeBadge(input: TimeBadge): string {
-  const height = 34
+  const height = ROW_HEIGHT
   const level = BANDS.indexOf(input.band)
   const headline = `${formatMinutes(input.minutes)} to review`
   const bandLabel = BAND_LABELS[input.band]
@@ -623,18 +627,51 @@ export function timeBadge(input: TimeBadge): string {
     ...BAND_COLORS.map(([l, d], i): Rule => [`.s${i}`, `fill:${l}`, `fill:${d}`]),
   ]
   let body =
-    `<g class="ic" fill="none" stroke-width="1.6" stroke-linecap="round" transform="translate(12 9)"><circle cx="8" cy="8" r="7"/><path d="M8 4v4l3 2"/></g>` +
-    text(36, 22, headline, 'fg', 13, { weight: 600 })
-  let x = 36 + textWidth(headline, { size: 13, weight: 600 }) + 12
+    `<g class="ic" fill="none" stroke-width="1.6" stroke-linecap="round" transform="translate(12 7)"><circle cx="8" cy="8" r="7"/><path d="M8 4v4l3 2"/></g>` +
+    text(36, 19.5, headline, 'fg', 12.5, { weight: 600 })
+  let x = 36 + textWidth(headline, { size: 12.5, weight: 600 }) + 12
   for (let i = 0; i < BANDS.length; i++) {
-    body += `<rect class="${i <= level ? `s${i}` : 'se'}" x="${num(x)}" y="8" width="13" height="18" rx="3"/>`
-    x += 16
+    body += `<rect class="${i <= level ? `s${i}` : 'se'}" x="${num(x)}" y="8" width="12" height="14" rx="3"/>`
+    x += 15
   }
   x += 8
-  body += text(x, 22, bandLabel, 'bl', 12.5)
+  body += text(x, 19.5, bandLabel, 'bl', 12.5)
   const width = Math.ceil(x + textWidth(bandLabel, { size: 12.5 }) + 12)
   const aria = `Review time for a person: ${formatMinutes(input.minutes)}, ${bandLabel.toLowerCase()}`
-  return svg(width, height, aria, rules, rect(width, height, 9, 'bg') + body)
+  return svg(width, height, aria, rules, rect(width, height, 8, 'bg') + body)
+}
+
+/** Input of {@link countChipBadge}: one counter of a review summary. */
+export interface CountChipBadge {
+  label: string
+  count: number
+  /** The dot and the count; draw a zero count `neutral`. */
+  tone: CounterTone
+}
+
+/**
+ * A thin counter chip ("● Must fix 3") as tall as the live status badge: a dot and the count in
+ * the tone's color after the label, sized to fit, so the counters of a summary sit in the same row
+ * as the status and time badges and wrap with them. `aria-label` and `<title>` read
+ * "Must fix 3". Light and dark palettes follow `prefers-color-scheme`. The same input always gives
+ * the same string.
+ */
+export function countChipBadge(input: CountChipBadge): string {
+  const [light, dark] = COUNTER_TONES[input.tone]
+  const rules: Rule[] = [...TONES.default, ['.cn', `fill:${light}`, `fill:${dark}`]]
+  const value = String(Math.max(0, Math.round(input.count)))
+  let body = `<circle class="cn" cx="15" cy="15" r="4.5"/>`
+  body += text(27, 19.5, input.label, 'fg', 12.5, { weight: 600 })
+  const countX = 27 + textWidth(input.label, { size: 12.5, weight: 600 }) + 7
+  body += text(countX, 19.5, value, 'cn', 12.5, { weight: 700 })
+  const width = Math.ceil(countX + textWidth(value, { size: 12.5, weight: 700 }) + 12)
+  return svg(
+    width,
+    ROW_HEIGHT,
+    `${input.label} ${value}`,
+    rules,
+    rect(width, ROW_HEIGHT, 8, 'bg') + body,
+  )
 }
 
 /** Input of {@link releaseBadge}. */

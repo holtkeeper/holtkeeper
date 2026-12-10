@@ -10,8 +10,9 @@ import {
   type ButtonIcon,
   bannerBadge,
   buttonBadge,
-  countersBadge,
+  countChipBadge,
   statusBadge,
+  timeBadge,
 } from '@holtkeeper/review-ui'
 import { memoryStore } from '@holtkeeper/store/memory'
 
@@ -96,8 +97,8 @@ const button = (name: string, label: string, icon: ButtonIcon) => ({
   svg: buttonBadge({ label, icon }),
 })
 
-/** About twelve text lines of a GitLab note column: what the summary may show before its first collapsed block. */
-const SUMMARY_PIXEL_BUDGET = 300
+/** About nineteen text lines of a GitLab note column: what the summary may show before its first collapsed block. */
+const SUMMARY_PIXEL_BUDGET = 400
 const TEXT_LINE = 21
 const CHARS_PER_LINE = 110
 const BLOCK_GAP = 12
@@ -282,25 +283,11 @@ describe('reviewMergeRequest', () => {
         source: 'agent',
       }),
     )
-    expect(submission?.comments[0]?.body).toStartWith('**Must fix** · **Rounding missing.**')
+    expect(submission?.comments[0]?.body).toStartWith('**Must fix**<br>\n**Rounding missing.**')
     expect(submission?.summary).toStartWith('### Review of `')
-    expect(submission?.summary).toContain('**Must fix** 1 · **Should fix** 0')
-    expect(submission?.summary).toContain('bun.lock')
-    expect(submission?.summary).toContain('The review took ~1 min and cost $0.02.')
-  })
-
-  test('showCost false leaves the time and cost out of the summary', async () => {
-    const { forge, submissions } = fakeForge({ files, discussions: [] })
-    const { agent } = fakeAgent({ review: [review([])] })
-    const data = await reviewMergeRequest(
-      runOf({
-        forge: requireReviewForge(forge),
-        agent,
-        options: { ...options, showCost: false },
-      }),
-    )
-    expect(data.usage?.costUsd).toBeGreaterThan(0)
-    expect(submissions[0]?.summary).not.toContain('The review took')
+    expect(submission?.summary).toContain('**Must fix** 1 · **Should fix** 0 · **Suggestions** 0')
+    expect(submission?.summary).not.toContain('bun.lock')
+    expect(submission?.summary).not.toContain('The review took')
   })
 
   test('findings cite REVIEW.md sections with a link; unknown sources are dropped', async () => {
@@ -1337,9 +1324,10 @@ describe('review size', () => {
       leftOut: ['lockfile'],
     })
     const summary = submissions[0]?.summary ?? ''
-    expect(summary).toContain('**~2 min to review** · Quick')
-    expect(summary).toContain('4 lines to read in 1 file · 1 line left out: lockfile')
-    expect(summary).not.toContain('Estimated review time')
+    expect(summary.split('\n\n')[1]).toStartWith(
+      '**~2 min to review** · Quick · **Must fix** 0 · **Should fix** 0',
+    )
+    expect(summary).not.toContain('lines to read')
     expect(tasks.map((task) => task.taskKind)).not.toContain('review-split')
   })
 
@@ -1352,7 +1340,7 @@ describe('review size', () => {
     })
     const lines = (submissions[0]?.summary ?? '').split('\n\n')
     expect(lines[1]).toMatch(
-      /^!\[Live status: done, no findings\]\(https:\/\/hk\.example\/badge\/review\/abc\.svg\?v=\w+\)$/,
+      /^!\[Live status: done, no findings\]\(https:\/\/hk\.example\/badge\/review\/abc\.svg\?v=\w+\) · \*\*~2 min to review\*\* · Quick/,
     )
   })
 
@@ -1360,22 +1348,37 @@ describe('review size', () => {
     const { forge, submissions } = fakeForge({ files, discussions: [] })
     const { agent } = fakeAgent({
       review: [
-        review([
-          {
-            path: 'src/price.ts',
-            line: 2,
-            severity: 'major',
-            category: 'bug',
-            title: 'Rounding missing',
-            body: 'Money must be rounded to cents.',
+        {
+          ...review([
+            {
+              path: 'src/price.ts',
+              line: 2,
+              severity: 'major',
+              category: 'bug',
+              title: 'Rounding missing',
+              body: 'Money must be rounded to cents.',
+            },
+          ]),
+          summary:
+            'Not ready: the price total drops fractions of a cent, so carts with many items are off by a few cents. Round to cents once at the end of the sum. The rest of the change holds up.\n\nNot reviewed, a review pass failed on these files: `src/cart.ts`, `src/tax.ts`.',
+          brief: {
+            does: 'Moves the price total of the cart into a shared helper and adds a quantity limit. Checkout and the cart page now call the same function.',
           },
-        ]),
+        },
       ],
     })
     const buttons = [
       button('edit-review', 'Edit REVIEW.md', 'edit-file'),
       button('repo-settings', 'Repository settings', 'settings'),
       button('no-auto-review', 'No auto-review for this MR', 'eye-off'),
+      button('my-preferences', 'My review preferences', 'user'),
+      button('auto-approve-rules', 'Auto-approve rules', 'shield-check'),
+    ]
+    const counts: [string, string, number, 'red' | 'amber' | 'violet' | 'green'][] = [
+      ['must', 'Must fix', 8, 'red'],
+      ['should', 'Should fix', 4, 'amber'],
+      ['suggestions', 'Suggestions', 3, 'violet'],
+      ['images', 'Images checked', 3, 'green'],
     ]
     const images = new Map<string, string>([
       [
@@ -1389,26 +1392,21 @@ describe('review size', () => {
           images: 3,
         }),
       ],
+      ['https://hk.example/badge/time.svg', timeBadge({ minutes: 80, band: 'split' })],
+      ...counts.map(
+        ([kind, label, count, tone]) =>
+          [
+            `https://hk.example/badge/count/${kind}.svg`,
+            countChipBadge({ label, count, tone }),
+          ] as [string, string],
+      ),
       [
-        'https://hk.example/badge/counts.svg',
-        countersBadge({
-          counters: [
-            { label: 'Must fix', count: 8, tone: 'red' },
-            { label: 'Should fix', count: 4, tone: 'amber' },
-            { label: 'Suggestions', count: 3, tone: 'violet' },
-            { label: 'Images checked', count: 3, tone: 'green' },
-          ],
-        }),
-      ],
-      [
-        'https://hk.example/badge/card/mcp.svg',
+        'https://hk.example/badge/card/en/mcp-compact.svg',
         bannerBadge({
           tone: 'violet',
-          icon: 'sparkle',
-          text: 'This review asked Holtkeeper 9 times. Your coding agent can too.',
-          strong: true,
-          note: 'For example: how `some-lib` is used across your repositories before removing it.',
-          action: 'Set up MCP in 2 minutes ›',
+          icon: 'link',
+          text: 'Holtkeeper can answer your coding agent too: packages, docs, usage, vulnerabilities.',
+          action: 'Connect MCP ›',
         }),
       ],
       ...buttons.map((each) => [each.image, each.svg] as [string, string]),
@@ -1422,20 +1420,26 @@ describe('review size', () => {
       intro: {
         liveStatus: 'https://hk.example/badge/review/abc.svg',
         liveProgress: 'https://hk.example/reviews',
-        countersBadge: () => 'https://hk.example/badge/counts.svg',
+        timeBadge: () => 'https://hk.example/badge/time.svg',
+        countChip: (kind) => `https://hk.example/badge/count/${kind}.svg`,
         editReview: buttons[0]!,
         buttons: buttons.slice(1),
-        moreButtons: [button('my-preferences', 'My review preferences', 'user')],
         mcpPromo: {
           url: 'https://hk.example/agents',
-          card: () => 'https://hk.example/badge/card/mcp.svg',
+          banner: 'https://hk.example/badge/card/en/mcp-compact.svg',
         },
       },
     })
     const summary = submissions[0]?.summary ?? ''
     const visible = summary.slice(0, summary.indexOf('<details>'))
-    expect(visible).toContain('badge/card/mcp.svg')
-    expect(visible).not.toContain('my-preferences')
+    expect(visible).toContain('badge/card/en/mcp-compact.svg')
+    expect(visible).toContain('my-preferences')
+    expect(visible).toContain('auto-approve-rules')
+    expect(visible).toContain('**What this MR does**')
+    expect(visible).toContain('**Is it ready to merge**<br>\nNot ready: the price total')
+    expect(visible).toContain('Round to cents once at the end of the sum.\n\n')
+    expect(visible).not.toContain('holds up')
+    expect(visible).not.toContain('Not reviewed')
     expect(visibleHeight(visible, images)).toBeLessThanOrEqual(SUMMARY_PIXEL_BUDGET)
   })
 
@@ -1488,14 +1492,9 @@ describe('review size', () => {
     expect(split?.prompt).not.toContain('bun.lock')
     expect(split?.system).toContain('in German')
     const summary = submissions[0]?.summary ?? ''
-    expect(summary).toContain(
-      '> 🛑 **Translated estimate. Translated limit.** Review effort: 3/5. Translated split.',
-    )
-    expect(summary).toContain('Translated split.\n>\n> _Translated AI note._')
+    expect(data.size?.advice?.texts.split).toBe('Translated split.')
+    expect(summary).not.toContain('Translated')
     expect(summary).not.toContain('Merge prices first')
-    expect(summary).not.toContain('src/price.ts`:')
-    expect(summary).toContain('> _Translated AI note._')
-    expect(summary).not.toContain('Estimated review time')
     expect(data.usage?.turns).toBe(4)
   })
 
@@ -1512,8 +1511,9 @@ describe('review size', () => {
     )
     expect(data.size?.level).toBe('large')
     expect(data.size?.advice?.texts.limit).toBeUndefined()
-    expect(submissions[0]?.summary).toContain('Consider splitting it into smaller merge requests')
-    expect(submissions[0]?.summary).toContain('_If this code is written by an AI agent')
+    expect(data.size?.advice?.texts.split).toContain('Consider splitting it')
+    expect(submissions[0]?.summary).not.toContain('Consider splitting it')
+    expect(submissions[0]?.summary).not.toContain('AI agent')
   })
 
   test('sizeAdvice off leaves the size out', async () => {
@@ -1600,7 +1600,7 @@ describe('review size', () => {
     expect(data.mode).toBe('skipped')
     expect(data.size?.level).toBe('too-large')
     expect(submissions[0]?.summary).toContain('more than the limit of 2')
-    expect(submissions[0]?.summary).toContain('more than a person can review thoroughly')
+    expect(data.size?.advice?.texts.limit).toContain('more than a person can review thoroughly')
   })
 })
 

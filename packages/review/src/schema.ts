@@ -238,11 +238,11 @@ export const humanBriefSchema = z.object({
   does: z.string().optional(),
   /** Why a file of the reading order deserves its place, by path, in a few words. */
   notes: z.array(z.object({ path: z.string(), note: z.string() })).optional(),
-  /** Places a person should look at themselves. */
+  /** Places a person should look at themselves; only in records from before it was dropped. */
   worthALook: z.array(z.string()).optional(),
-  /** Dependencies, environment variables, migrations and public API the change touches. */
+  /** What the change touches outside code; only in records from before it was dropped. */
   outsideCode: z.array(z.string()).optional(),
-  /** A concrete question a public MCP tool answered in this review. */
+  /** A question a public MCP tool answered; only in records from before it was dropped. */
   mcpExample: z.string().optional(),
   /** Logical areas of the change, named for this merge request, with their files. */
   areas: z.array(z.object({ name: z.string(), files: z.array(z.string()) })).optional(),
@@ -431,7 +431,9 @@ export const agentReviewSchema = z.object({
   walkthrough: walkthroughSchema.optional(),
   effort: effortSchema.optional(),
   /** Prose for the person who reviews the merge request after the bot. */
-  brief: humanBriefSchema.optional(),
+  brief: humanBriefSchema
+    .omit({ worthALook: true, outsideCode: true, mcpExample: true })
+    .optional(),
   /** Minutes a careful human review of the diff in this pass takes, by the agent. */
   reviewMinutes: z.number().int().min(1).max(1440).optional(),
   verdict: z.enum(['looks-good', 'needs-changes']),

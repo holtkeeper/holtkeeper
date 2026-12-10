@@ -1,5 +1,6 @@
 import { kvMessageStore, resolveMessages } from '@holtkeeper/messages'
 import {
+  type CounterKind,
   type ReviewData,
   type ReviewMessageKey,
   type ReviewMessages,
@@ -13,7 +14,6 @@ import {
   imageStatsCells,
   isSummaryNote,
   markerOf,
-  mcpToolCalls,
   noRulesBody,
   replaceActions,
   reviewCommand,
@@ -30,11 +30,11 @@ import {
   type ReviewState,
   type TimeBand,
   actionPage,
-  bannerBadge,
   buttonBadge,
   cardBadge,
   chipBadge,
   countButtonBadge,
+  countChipBadge,
   countersBadge,
   hintButtonBadge,
   releaseBadge,
@@ -68,7 +68,6 @@ import { cancelReview, requestReview, resumeReview, serverReviewMessages } from 
 import { reviewAnalyzerOf } from '../review-mode.ts'
 import { addProposal } from '../review-proposals.ts'
 import { repoRefOf } from '../review-rules.ts'
-import { mcpToolNames } from '../tools/registry.ts'
 
 const COUNTS_FILE = /^(\d{1,4})-(\d{1,4})(?:-(\d{1,4}))?(?:-(\d{1,4}))?\.svg$/
 const RULE_LINE = /^Rule: (.+)$/m
@@ -87,6 +86,8 @@ const PAGE_TEXTS: Record<
     done: ReviewMessageKey
     doneDetail?: ReviewMessageKey
     already: ReviewMessageKey
+    /** A smaller secondary line under the result, done or already. */
+    note?: ReviewMessageKey
   }
 > = {
   review: {
@@ -100,6 +101,7 @@ const PAGE_TEXTS: Record<
     done: 'action.dismiss.done',
     doneDetail: 'action.dismiss.doneDetail',
     already: 'action.dismiss.already',
+    note: 'action.dismiss.reply',
   },
   cancel: {
     label: 'button.noAutoReview',
@@ -182,17 +184,20 @@ const svg = (body: string, cache: string) =>
  * `GET /badge/chip/<locale>/<name>.svg` (state and tag chips; `revoked/<HHMM>.svg` with the
  * time), `GET /badge/steps/<boxes>[~<minutes>].svg` (the step panel, English in every review
  * language; the state is in the path), `GET /badge/card/<locale>/<mcp-compact|auto-approve>.svg`
- * (catalog-only cards), `GET /badge/card/<mcp|no-rules|split>/<token>.svg` (cards and the "Where
- * the time goes" bar drawn from the stored review the signed token names; no user text travels in
- * the URL), `GET /badge/image/<locale>/<bytes>-<after>/<w>x<h>-<tw>x<th>/<format>-<suggested>.svg`
+ * (catalog-only cards), `GET /badge/card/no-rules/<token>.svg` (the card drawn from the stored
+ * review the signed token names; no user text travels in the URL),
+ * `GET /badge/image/<locale>/<bytes>-<after>/<w>x<h>-<tw>x<th>/<format>-<suggested>.svg`
  * (the cards of an image finding), `GET /badge/time/<minutes>-<band>.svg`,
- * `GET /badge/counts/<must>-<should>-<suggestions>-<images>.svg`,
+ * `GET /badge/count/<must|should|suggestions|images>/<count>.svg` (thin count chips),
  * `GET /badge/release/<version>/<mrs>-<tasks>-<reviewed>.svg`, `GET /badge/tag/<tag>.svg`,
  * `GET /badge/review/<token>.svg` (live status of the merge request's newest review, or of the
  * review of the commit the token names; never cached; Starting while the job has no progress yet;
  * the `?v=` notes add while a review runs only changes the URL and is ignored)
  * and `GET /badge/suggestions/<token>.svg` (open REVIEW.md suggestions, never cached). Routes kept
  * for notes posted by older versions: `/badge/hint/<locale>/<name>.svg`,
+ * `/badge/card/mcp/<token>.svg` (now the compact MCP banner in the token's language),
+ * `/badge/card/split/<token>.svg` (the "Where the time goes" bar),
+ * `/badge/counts/<must>-<should>-<suggestions>-<images>.svg` (counter cards),
  * `/badge/steps/<locale>/<boxes>.svg` (drawn in English like the rest),
  * `/badge/tag/<locale>/<branch>/<tag>.svg`. Button labels are always
  * English, and so are the step panel and the live status; chips and cards speak the review language from stored translations. Actions: `GET /act/<token>` shows a page that posts
@@ -220,6 +225,19 @@ const pathNumber = (value: string | undefined) => Number(value ?? 0) || undefine
 const pathWord = (value: string | undefined) => (value && value !== '_' ? value : undefined)
 const toneOf = (count: number, color: 'red' | 'amber' | 'violet' | 'green') =>
   count ? color : ('neutral' as const)
+
+/** The count chips of a summary's badge row: English label and tone of each counter. */
+const COUNT_CHIPS = {
+  must: { label: 'label.mustFix', tone: 'red' },
+  should: { label: 'label.shouldFix', tone: 'amber' },
+  suggestions: { label: 'label.suggestions', tone: 'violet' },
+  images: { label: 'label.imagesChecked', tone: 'green' },
+} as const satisfies Record<
+  CounterKind,
+  { label: ReviewMessageKey; tone: 'red' | 'amber' | 'violet' | 'green' }
+>
+
+const isCountChip = (name: string): name is CounterKind => Object.hasOwn(COUNT_CHIPS, name)
 
 export function reviewActionRoutes(deps: ServerDeps) {
   const { store, config, now } = deps
@@ -383,6 +401,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const repo = target && repoRefOf(target.repo)
     if (!target || !repo) return c.text('not found', 404)
     const messages = await messagesIn(target.locale)
+    if (kind === 'mcp') return svg(mcpCompactSvg(messages), TRANSLATED_CACHE)
     const data = await reviewOf(repo, target.mergeRequest, target.head)
     const cache = data ? TRANSLATED_CACHE : NO_CACHE
     if (kind === 'split') {
@@ -411,27 +430,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
         }),
         cache,
       )
-    const used = mcpToolCalls(mcpToolNames(), data?.usage?.toolCalls)
-    const total = used.reduce((sum, item) => sum + item.count, 0)
-    const example = data?.brief?.mcpExample?.replace(/\s+/g, ' ').trim()
-    return svg(
-      used.length
-        ? cardBadge({
-            tone: 'violet',
-            icon: 'sparkle',
-            lead: t('mcp.statsTitle', { count: total }),
-            chips: used.map(({ tool, count }) => ({ name: tool, count })),
-            ...(example && { note: t('mcp.example', { example }) }),
-            button: { label: t('button.setupMcp'), icon: 'link' },
-          })
-        : bannerBadge({
-            tone: 'violet',
-            icon: 'sparkle',
-            text: messages.t('mcp.promoLead'),
-            action: `${t('button.setupMcp')} ›`,
-          }),
-      cache,
-    )
+    return c.text('not found', 404)
   })
 
   app.get('/badge/release/:version/:file', (c) => {
@@ -503,6 +502,18 @@ export function reviewActionRoutes(deps: ServerDeps) {
         : []),
     ]
     return svg(countersBadge({ counters }), STATIC_CACHE)
+  })
+
+  app.get('/badge/count/:kind/:file', (c) => {
+    const kind = c.req.param('kind')
+    const match = /^(\d{1,4})\.svg$/.exec(c.req.param('file'))
+    const spec = isCountChip(kind) ? COUNT_CHIPS[kind] : undefined
+    if (!match || !spec) return c.text('not found', 404)
+    const count = Number(match[1])
+    return svg(
+      countChipBadge({ label: t(spec.label), count, tone: toneOf(count, spec.tone) }),
+      STATIC_CACHE,
+    )
   })
 
   app.get('/badge/time/:file', (c) => {
@@ -696,8 +707,9 @@ export function reviewActionRoutes(deps: ServerDeps) {
         done: {
           title: tr(texts.done),
           ...(texts.doneDetail && { detail: tr(texts.doneDetail) }),
+          ...(texts.note && { note: tr(texts.note) }),
         },
-        already: { title: tr(texts.already) },
+        already: { title: tr(texts.already), ...(texts.note && { note: tr(texts.note) }) },
         failed: { title: tr('action.failed'), detail: tr('action.failedDetail') },
         hint: tr('action.hint'),
         backLabel: tr('action.back'),

@@ -20,7 +20,7 @@ import { z } from 'zod'
 import { mcpTokens } from '../src/api-surface/tokens.ts'
 import { createApp } from '../src/app.ts'
 import type { JobAnalyzerInfo, ServerDeps } from '../src/context.ts'
-import { introButtonsFor, signingSecretOf } from '../src/review-actions.ts'
+import { cardToken, introButtonsFor, signingSecretOf } from '../src/review-actions.ts'
 import {
   REQUEST_CAP,
   cancelReview,
@@ -436,7 +436,7 @@ describe('action links', () => {
       mergeRequest: 7,
       noAutoReview: { secret: secret!, now: clock },
     })
-    const body = `### Review of \`ccccccc\`: no findings\n\n${row.buttons.map((b) => `[![${b.label}](${b.image})](${b.href})`).join('&nbsp; ')}\n\n<!-- holtkeeper:review summary head=${HEAD} -->`
+    const body = `### Review of \`ccccccc\`: no findings\n\n${row.map((b) => `[![${b.label}](${b.image})](${b.href})`).join('&nbsp; ')}\n\n<!-- holtkeeper:review summary head=${HEAD} -->`
     discussions = [summaryOf(body)]
     const noAuto = tokenOf(body, 'No auto-review for this MR')
     expect(await (await act(noAuto!)).json()).toMatchObject({ result: 'done' })
@@ -552,6 +552,11 @@ describe('action links', () => {
     expect(counts).toContain('Suggestions 2')
     expect(counts).toContain('Images checked 3')
     expect(await svgOf('/badge/counts/1-0.svg')).toContain('Suggestions 0')
+    const secret = await signingSecretOf(deps())
+    const token = cardToken(secret!, { repo, mergeRequest: 7, head: HEAD, locale: 'en' })
+    const legacyMcp = await svgOf(`/badge/card/mcp/${token}.svg`)
+    expect(legacyMcp).toBe(await svgOf('/badge/card/en/mcp-compact.svg'))
+    expect(legacyMcp).not.toContain('asked Holtkeeper')
   })
 })
 
@@ -609,10 +614,8 @@ describe('review intro and MCP suggestion', () => {
     expect(automatic?.buttons?.map((button) => [button.label, button.image])).toEqual([
       ['Repository settings', 'https://hk.example/badge/button/repo-settings.svg'],
       ['No auto-review for this MR', 'https://hk.example/badge/button/no-auto-review.svg'],
-    ])
-    expect(automatic?.moreButtons?.map((button) => button.label)).toEqual([
-      'My review preferences',
-      'Auto-approve rules',
+      ['My review preferences', 'https://hk.example/badge/button/my-preferences.svg'],
+      ['Auto-approve rules', 'https://hk.example/badge/button/auto-approve-rules.svg'],
     ])
     expect(automatic?.editReview?.label).toBe('Edit REVIEW.md')
     expect(automatic?.noRules?.map((button) => button.label)).toEqual([
@@ -622,18 +625,19 @@ describe('review intro and MCP suggestion', () => {
     expect(automatic?.cancel?.image).toBe('https://hk.example/badge/button/cancel-review.svg')
     expect(automatic?.cancel?.hint).toContain('Stops the agents now')
     expect(automatic?.liveStatusFor?.(HEAD)).toStartWith('https://hk.example/badge/review/')
-    expect(automatic?.timeSplit?.(HEAD)).toStartWith('https://hk.example/badge/card/split/')
+    expect(automatic?.timeBadge?.({ minutes: 25, band: 'medium' })).toBe(
+      'https://hk.example/badge/time/25-medium.svg',
+    )
+    expect(automatic?.countChip?.('should', 4)).toBe('https://hk.example/badge/count/should/4.svg')
     expect(automatic?.severityChip?.('must').image).toBe(
       'https://hk.example/badge/chip/en/must.svg',
     )
-    expect(automatic?.hintChip?.('skim')).toBe('https://hk.example/badge/chip/en/skim.svg')
-    expect(automatic?.mcpPromo?.card?.({ head: HEAD, stats: true })).toStartWith(
-      'https://hk.example/badge/card/mcp/',
+    expect(automatic?.mcpPromo?.banner).toBe('https://hk.example/badge/card/en/mcp-compact.svg')
+    expect(automatic?.mcpPromo?.button?.image).toBe(
+      'https://hk.example/badge/button/connect-mcp.svg',
     )
     expect(automatic?.noRulesCard?.(HEAD)).toStartWith('https://hk.example/badge/card/no-rules/')
     expect(automatic?.mcpPromo?.url).toBe('https://hk.example/account/agents')
-    expect(automatic?.mcpPromo?.tools).toContain('package_api')
-    expect(automatic?.mcpPromo?.tools).not.toContain('code.search')
     expect(automatic?.liveStatus).toStartWith('https://hk.example/badge/review/')
     expect(automatic?.requested).toBeUndefined()
 
@@ -736,6 +740,16 @@ describe('review lifecycle', () => {
     expect(counts).toContain('Images checked')
     expect(await (await app.request('/badge/counts/1-2.svg')).text()).not.toContain('Images')
     expect((await app.request('/badge/counts/x-2.svg')).status).toBe(404)
+    const chip = await app.request('/badge/count/must/3.svg')
+    const chipSvg = await chip.text()
+    expect(chipSvg).toContain('aria-label="Must fix 3"')
+    expect(chipSvg).toContain('height="30"')
+    expect(chip.headers.get('cache-control')).toBe('public, max-age=86400')
+    expect(await (await app.request('/badge/count/images/0.svg')).text()).toContain(
+      'Images checked 0',
+    )
+    expect((await app.request('/badge/count/gadgets/3.svg')).status).toBe(404)
+    expect((await app.request('/badge/count/must/x.svg')).status).toBe(404)
     const steps = await app.request('/badge/steps/dr-2of5ppp~6.svg')
     const stepsSvg = await steps.text()
     expect(stepsSvg).toContain('2 of 5 parts')

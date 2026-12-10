@@ -172,8 +172,8 @@ const HTML_ESCAPES: Record<string, string> = {
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c] ?? c)
 
 const SCRIPT =
-  "(function(){var m=document.getElementById('act'),d=m.dataset,t=document.getElementById('title'),e=document.getElementById('detail'),h=document.getElementById('hint'),b=document.getElementById('back'),ready=false;" +
-  "function show(s){m.className=s;t.textContent=d[s+'Title'];e.textContent=d[s+'Detail']||'';e.hidden=!d[s+'Detail'];h.hidden=false;b.hidden=s!=='failed';ready=true;t.focus()}" +
+  "(function(){var m=document.getElementById('act'),d=m.dataset,t=document.getElementById('title'),e=document.getElementById('detail'),n=document.getElementById('note'),h=document.getElementById('hint'),b=document.getElementById('back'),ready=false;" +
+  "function show(s){m.className=s;t.textContent=d[s+'Title'];e.textContent=d[s+'Detail']||'';e.hidden=!d[s+'Detail'];n.textContent=d[s+'Note']||'';n.hidden=!d[s+'Note'];h.hidden=false;b.hidden=s!=='failed';ready=true;t.focus()}" +
   'function close(){if(!ready)return;window.close();setTimeout(function(){location.replace(d.back)},250)}' +
   "document.addEventListener('click',function(v){var a=v.target;while(a&&a.tagName!=='A')a=a.parentElement;if(!a)close()});" +
   "document.addEventListener('keydown',function(v){if(v.key==='Escape'||v.key==='Enter')close()});" +
@@ -192,13 +192,13 @@ const STYLE =
   '.i-failed circle{fill:#fdeeed}.i-failed path{stroke:#d93a31}' +
   'h1{font-size:28px;line-height:1.2;font-weight:650;margin:0 0 8px;outline:none}' +
   '.done h1{color:#146c43}.already h1{color:#1d4fa8}.failed h1{color:#a32a22}' +
-  '#detail{margin:0 0 14px;color:#45454d}#hint{margin:22px 0 0;font-size:13px;color:#6b6b75}' +
+  '#detail{margin:0 0 14px;color:#45454d}#note{margin:-6px 0 14px;font-size:14px;color:#6b6b75}#hint{margin:22px 0 0;font-size:13px;color:#6b6b75}' +
   'a{color:#2f6fb5}button{font:inherit;padding:8px 18px;border-radius:7px;border:1px solid #e7c48a;background:#fdf3e3;color:#8a5300;cursor:pointer}' +
   '@media (prefers-reduced-motion: reduce){.i-pending path{animation:none}}' +
   '@media (prefers-color-scheme: dark){body{background:#111113;color:#ededef}' +
   '.i-pending circle{stroke:#3a3a42}.i-pending path{stroke:#b9adff}.i-done circle{fill:#16241d}.i-done path{stroke:#3ecf8e}' +
   '.i-already circle{fill:#17203a}.i-already path{stroke:#6aa2ff}.i-failed circle{fill:#2a1718}.i-failed path{stroke:#f2665f}' +
-  '.done h1{color:#7fe0b2}.already h1{color:#a9c7ff}.failed h1{color:#f59e99}#detail{color:#c2c2c8}#hint{color:#93939b}a{color:#63a6e9}' +
+  '.done h1{color:#7fe0b2}.already h1{color:#a9c7ff}.failed h1{color:#f59e99}#detail{color:#c2c2c8}#note{color:#93939b}#hint{color:#93939b}a{color:#63a6e9}' +
   'button{background:#2a2318;border-color:#7a5a2a;color:#f5c27a}}'
 
 const ICONS =
@@ -219,10 +219,14 @@ export const ACTION_PAGE_SCRIPT_HASH = cspHash(SCRIPT)
 /** CSP source for the action page's one inline style, for `style-src` when no nonce is used. */
 export const ACTION_PAGE_STYLE_HASH = cspHash(STYLE)
 
-/** A headline and an optional one-line detail of one state of {@link actionPage}. */
+/**
+ * A headline, an optional one-line detail and an optional smaller secondary `note` under it, of
+ * one state of {@link actionPage}.
+ */
 export interface ActionPageText {
   title: string
   detail?: string
+  note?: string
 }
 
 /** Options of {@link actionPage}. */
@@ -276,15 +280,15 @@ const returnTarget = (url: string, note: number | undefined): string => {
 }
 
 const stateData = (state: string, text: ActionPageText) =>
-  `data-${state}-title="${escapeHtml(text.title)}"${text.detail ? ` data-${state}-detail="${escapeHtml(text.detail)}"` : ''}`
+  `data-${state}-title="${escapeHtml(text.title)}"${text.detail ? ` data-${state}-detail="${escapeHtml(text.detail)}"` : ''}${text.note ? ` data-${state}-note="${escapeHtml(text.note)}"` : ''}`
 
 /**
  * A self-contained HTML page for a signed action link that GitLab opened in a new tab. On load its
  * script sends `token` with `fetch(postUrl, { method: 'POST', credentials: 'omit' })` without
  * navigating, then shows the result in one layout: a large headline with its icon and color
  * (`done` green check, `already` blue info when the answer's `result` is `already`, `failed` red
- * alert with a link back), the optional detail line and "Click anywhere to close this tab". The
- * headline is a `role="status"` live region and takes the focus. A click anywhere but a link, Enter
+ * alert with a link back), the optional detail line, the smaller secondary note and "Click
+ * anywhere to close this tab". The headline is a `role="status"` live region and takes the focus. A click anywhere but a link, Enter
  * or Escape then calls `window.close()`; if the tab is still open 250 ms later it replaces itself
  * with `returnUrl` (plus `#note_<note>`), so history keeps one entry. Without JavaScript a
  * `<noscript>` form posts the same token. Fetching the page never performs the action, so link
@@ -324,6 +328,7 @@ export function actionPage(options: ActionPageOptions): string {
 ${ICONS}
 <h1 id="title" tabindex="-1" role="status" aria-live="polite">${pending}</h1>
 <p id="detail" hidden></p>
+<p id="note" hidden></p>
 <p><a id="back" href="${back}" hidden>${backLabel}</a></p>
 <p id="hint" hidden>${hint}</p>
 <noscript><form method="post" action="${post}">

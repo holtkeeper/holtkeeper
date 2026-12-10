@@ -174,10 +174,6 @@ export const inert: never = new Proxy(() => {}, {
   apply: () => inert,
 }) as never
 
-/** Names of every tool the MCP endpoint can serve, whoever asks. */
-export const mcpToolNames = (): string[] =>
-  mcpToolsets(inert).flatMap((toolset) => toolset.tools.map((tool) => tool.name))
-
 const REPO_HINT = 'its path such as acme/app (forge:path and a git remote URL work too)'
 
 /**

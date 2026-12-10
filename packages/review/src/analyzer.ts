@@ -115,9 +115,6 @@ export const reviewOptionsSchema = z.object({
     .describe(
       'Soft spend limit of one review in USD: a pass that reaches its share stops reading and posts what it found. 0 turns it off.',
     ),
-  showCost: flag
-    .default(true)
-    .describe('How long the review took and what it cost, as a last line of the summary note.'),
   impact: flag
     .default(true)
     .describe(

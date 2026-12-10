@@ -3,6 +3,7 @@ import { reactionCounts } from '@holtkeeper/forge'
 import {
   commentFinding,
   findingOrigins,
+  findingTitle,
   markerOf,
   outcomeFields,
   reviewDataSchema,
@@ -13,8 +14,6 @@ import {
 import { type ServerDeps, repoKey } from './context.ts'
 import { humanReviewMinutes, recordReviewSpan } from './review-history.ts'
 import { addProposal } from './review-proposals.ts'
-
-const TITLE = /— \*\*(.+?)\*\*/
 
 /**
  * Turns a 👎 on one of our finding comments into a REVIEW.md proposal, once per comment (claimed
@@ -27,7 +26,7 @@ async function proposeFromDownvote(
   note: Pick<DiscussionNote, 'id' | 'body'>,
   category: string,
 ) {
-  const title = TITLE.exec(note.body)?.[1]?.trim()
+  const title = findingTitle(note.body)
   if (!title) return
   const at = deps.now().toISOString()
   const first = await deps.store.reviewSignals.claim(

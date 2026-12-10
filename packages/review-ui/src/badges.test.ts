@@ -14,6 +14,7 @@ import {
   formatMinutes,
   cardBadge,
   chipBadge,
+  countChipBadge,
   countersBadge,
   hintButtonBadge,
   releaseBadge,
@@ -254,6 +255,22 @@ describe('timeBadge', () => {
     expect(formatMinutes(25)).toBe('~25 min')
     expect(formatMinutes(60)).toBe('~1 h')
     expect(formatMinutes(75)).toBe('~1 h 15 min')
+  })
+})
+
+describe('countChipBadge', () => {
+  test('is as tall as the status badge, fits its text and colors the count', () => {
+    const svg = countChipBadge({ label: 'Must fix', count: 3, tone: 'red' })
+    expectAccessible(svg, 'Must fix 3')
+    expect(svg).toContain('height="30"')
+    expect(svg).toContain('fill:#c9362d')
+    const wide = countChipBadge({ label: 'Suggestions', count: 12, tone: 'violet' })
+    expect(widthOf(wide)).toBeGreaterThan(widthOf(svg))
+    expect(svg).toMatchSnapshot()
+  })
+
+  test('the time badge shares the row height', () => {
+    expect(timeBadge({ minutes: 25, band: 'medium' })).toContain('height="30"')
   })
 })
 

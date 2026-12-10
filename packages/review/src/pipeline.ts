@@ -45,7 +45,7 @@ import {
   judgeAssets,
   type ReviewAssetsConfig,
 } from './assets.ts'
-import { buttonRow, hintedButton } from './buttons.ts'
+import { buttonRow, hintedButton, linkedImage } from './buttons.ts'
 import {
   type ReviewCheckName,
   deterministicFindings,
@@ -82,7 +82,7 @@ import {
 import { changedGoModules, goGuidelinesSection } from './go-guidelines/prompt.ts'
 import type { GoGuidelineSet } from './go-guidelines/schema.ts'
 import { readCheckoutRules, withTargetBranchReviewFiles } from './guidelines.ts'
-import { humanEstimate, humanSummaryBlock } from './human.ts'
+import { humanEstimate, humanTimeTexts } from './human.ts'
 import { impactSection } from './impact.ts'
 import { type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { withPhase } from './phase.ts'
@@ -179,8 +179,6 @@ export interface ReviewOptions {
    * `DEFAULT_SIZE_THRESHOLDS`, the review time `model` to `DEFAULT_REVIEW_TIME_MODEL`.
    */
   sizeAdvice?: { enabled: boolean; model?: ReviewTimeModel } & Partial<SizeThresholds>
-  /** How long the review took and what it cost in the summary note; on unless `false`. */
-  showCost?: boolean
   /**
    * Soft spend limit of the agent passes in USD, split between them by `REVIEW_BUDGET_SHARES`: a
    * pass past its share answers with what it has instead of failing. Unset or `0`: no limit.
@@ -1016,11 +1014,10 @@ const post: ReviewSteps['post'] = async (run, loaded, data) => {
   const outcome = await run.forge.submitReview(run.repo.path, loaded.mr.id, {
     refs: loaded.diff.refs,
     comments: [...comments, ...images],
-    summary: summaryNote(
-      run.options.showCost === false ? { ...data, usage: undefined, durationMs: undefined } : data,
-      run.messages,
-      { ...summaryExtras(run, loaded, data), imageFindings: !loaded.previous },
-    ),
+    summary: summaryNote(loaded.previous ? { ...data, human: undefined } : data, run.messages, {
+      ...summaryExtras(run, loaded, data),
+      imageFindings: !loaded.previous,
+    }),
     event: approve ? 'approve' : 'comment',
   })
   const failed = new Map(outcome.failed.map((f) => [f.comment, f.error]))
@@ -1061,19 +1058,16 @@ function summaryExtras(
       : ''
   const row = first ? introButtons(intro, data) : []
   const buttons = row.length ? buttonRow(row) : ''
-  const settings = first && intro?.moreButtons?.length ? buttonRow(intro.moreButtons) : ''
-  const mcp = first
-    ? introBlock(intro, messages, data.usage?.toolCalls, data.brief?.mcpExample, data.head)
-    : ''
+  const mcp = first ? introBlock(intro, messages) : ''
   const footer = data.mode === 'skipped' ? undefined : requestedFooter(intro, messages)
-  const human =
-    !loaded.previous && data.human
-      ? humanSummaryBlock(data.human, data.brief, messages, {
-          ...(intro?.timeBadge && { timeBadge: intro.timeBadge(data.human) }),
-          ...(intro?.timeSplit && { timeSplit: intro.timeSplit(data.head) }),
-          ...(intro?.hintChip && { hintChip: intro.hintChip }),
-          mergeRequestUrl: data.mergeRequest.webUrl,
-        })
+  const diffs = `${data.mergeRequest.webUrl.replace(/\/+$/, '')}/diffs`
+  const human = !loaded.previous && data.mode !== 'skipped' ? data.human : undefined
+  const texts = human && humanTimeTexts(human, messages)
+  const time =
+    human && texts
+      ? intro?.timeBadge
+        ? linkedImage(`${texts.headline} · ${texts.band}`, intro.timeBadge(human), diffs)
+        : `**${texts.headline}** · ${texts.band}`
       : ''
   const counts = countByGroup([
     ...data.comments.filter((comment) => comment.posted),
@@ -1090,26 +1084,14 @@ function summaryExtras(
           `done, ${found ? `${found} ${found === 1 ? 'finding' : 'findings'}` : 'no findings'}`,
           `done:${found}`,
         )
-  const counters =
-    data.mode === 'skipped'
-      ? undefined
-      : intro?.countersBadge?.({
-          ...counts,
-          ...(data.assetsChecked && { images: data.assetsChecked }),
-        })
   return {
     ...(live && { live }),
-    ...(human && { human }),
-    ...(counters && {
-      counters,
-      countersHref: `${data.mergeRequest.webUrl.replace(/\/+$/, '')}/diffs`,
-    }),
+    ...(time && { time }),
+    ...(intro?.countChip && { countChip: intro.countChip, countersHref: diffs }),
     ...(notice && { notice }),
     ...(buttons && { buttons }),
-    ...(settings && { settings }),
     ...(mcp && { intro: mcp }),
     ...(footer && { footer }),
-    mergeRequestUrl: data.mergeRequest.webUrl,
   }
 }
 

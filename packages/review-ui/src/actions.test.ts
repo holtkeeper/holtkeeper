@@ -163,6 +163,7 @@ const runPage = async (html: string, response: Promise<Answer>) => {
   const main = { dataset: dataOf(html), className: 'pending' }
   const title = { textContent: '', focused: 0, focus: () => title.focused++ }
   const detail = { textContent: '', hidden: true }
+  const note = { textContent: '', hidden: true }
   const hint = { hidden: true }
   const back = { hidden: true }
   const calls: { fetch: [string, RequestInit][]; closed: number; replaced: string[] } = {
@@ -172,7 +173,7 @@ const runPage = async (html: string, response: Promise<Answer>) => {
   }
   const timers: (() => void)[] = []
   const listeners: Record<string, (event: object) => void> = {}
-  const elements: Record<string, object> = { act: main, title, detail, hint, back }
+  const elements: Record<string, object> = { act: main, title, detail, note, hint, back }
   runInNewContext(scriptOf(html), {
     URLSearchParams,
     document: {
@@ -197,7 +198,7 @@ const runPage = async (html: string, response: Promise<Answer>) => {
   const click = (target: object = { tagName: 'MAIN', parentElement: null }) =>
     listeners.click?.({ target })
   const key = (value: string) => listeners.keydown?.({ key: value })
-  return { main, title, detail, hint, back, calls, timers, click, key }
+  return { main, title, detail, note, hint, back, calls, timers, click, key }
 }
 
 const answer = (body: unknown): Answer => ({
@@ -277,7 +278,23 @@ describe('actionPage', () => {
     expect(page.main.className).toBe('already')
     expect(page.title.textContent).toBe('Already running')
     expect(page.detail.hidden).toBe(true)
+    expect(page.note.hidden).toBe(true)
     expect(page.hint.hidden).toBe(false)
+  })
+
+  test('shows the secondary note of a state under its detail', async () => {
+    const reply = 'Want to say why? Reply in the thread.'
+    const html = actionPage({
+      ...base,
+      done: { ...base.done, note: reply },
+      already: { ...base.already, note: reply },
+    })
+    const pages = await Promise.all(
+      ['done', 'already'].map((result) => runPage(html, Promise.resolve(answer({ result })))),
+    )
+    for (const page of pages) expect(page.note).toEqual({ textContent: reply, hidden: false })
+    const plain = await runPage(actionPage(base), Promise.resolve(answer({ result: 'done' })))
+    expect(plain.note.hidden).toBe(true)
   })
 
   test('shows the failed state and the link back when the request fails', async () => {

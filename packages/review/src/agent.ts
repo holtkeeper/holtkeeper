@@ -178,8 +178,8 @@ function notesRule(input: ReviewPromptInput): string {
 export function reviewSystemPrompt(input: ReviewPromptInput): string {
   const language = `${
     input.language
-      ? `Write titles, bodies, the summary, the walkthrough, the brief and image notes in ${input.language}; \`mcpExample\` always in English.`
-      : 'Write titles, bodies, the summary, the walkthrough, the brief and image notes in the language of the merge request description (English when it has none); `mcpExample` always in English.'
+      ? `Write titles, bodies, the summary, the walkthrough, the brief and image notes in ${input.language}.`
+      : 'Write titles, bodies, the summary, the walkthrough, the brief and image notes in the language of the merge request description (English when it has none).'
   } ${KEEP_ENGLISH}`
   const parts = [
     `You review merge request !${input.mergeRequest.id} of ${input.repo}. The checkout is at the merge request head; use the read and search tools to look at surrounding code, callers and tests instead of guessing.`,
@@ -199,7 +199,7 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
       '- verdict is `needs-changes` when any major or critical problem remains, `looks-good` otherwise.',
       '- `walkthrough`: the changes in scope grouped by logical change, most important first; each entry lists its files and says in one or two sentences what changed and why. Group related files instead of listing each one.',
       '- `effort`: how hard this change is for a human to review, 1 (trivial) to 5 (large or subtle, needs a careful look).',
-      `- \`brief\`: notes for the person who reviews this merge request after you. \`does\`: what it does, at most two plain sentences. ${notesRule(input)} \`worthALook\`: up to 4 places a person should check themselves, short. \`outsideCode\`: dependencies added, removed or upgraded, new environment variables, migrations, public API changes; one short line each, or one line saying there are none. \`mcpExample\`: when you used find_packages, package_*, evaluate_dependency or security tools, one short phrase naming a concrete question they answered in this review (e.g. how a package is used across the repositories before removing it); leave it out otherwise. \`areas\`: the logical parts of the change named for this merge request in two or three words (e.g. "Gallery logic", "Placeholder styles"), each with its changed files (\`path\` as in the diff); every readable file in at most one area, tests and config may stay out.`,
+      `- \`brief\`: notes for the person who reviews this merge request after you. \`does\`: what it does, at most two plain sentences. ${notesRule(input)} \`areas\`: the logical parts of the change named for this merge request in two or three words (e.g. "Gallery logic", "Placeholder styles"), each with its changed files (\`path\` as in the diff); every readable file in at most one area, tests and config may stay out.`,
       '- `reviewMinutes`: how many minutes an experienced developer of this team needs to review the diff in this prompt carefully (read it, check the logic, leave comments), not counting waiting or fixing. Judge by what the code is: declarative styles, constants, config, generated or repeated code are skimmed in minutes; new logic, state, concurrency and contracts take the time. For orientation: a trivial change takes about 5 minutes, a simple one about 10, a moderate one about 25.',
       language,
     ].join('\n'),
@@ -1205,15 +1205,9 @@ export function mergeBriefs(briefs: readonly (HumanBrief | undefined)[]): HumanB
   )
   const areas = present.flatMap((brief) => brief.areas ?? [])
   const does = first('does')
-  const worthALook = first('worthALook')
-  const outsideCode = first('outsideCode')
-  const mcpExample = first('mcpExample')
   return {
     ...(does && { does }),
     ...(notes.length && { notes }),
-    ...(worthALook && { worthALook }),
-    ...(outsideCode && { outsideCode }),
-    ...(mcpExample && { mcpExample }),
     ...(areas.length && { areas }),
   }
 }

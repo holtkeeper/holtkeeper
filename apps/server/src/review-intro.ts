@@ -11,9 +11,9 @@ import { mcpTokens } from './api-surface/tokens.ts'
 import type { ServerDeps } from './context.ts'
 import {
   cancelButton,
+  cardBannerUrl,
   cardUrl,
-  chipUrl,
-  countersBadgeUrl,
+  countChipUrl,
   imageStatsUrl,
   introButtonsFor,
   liveProgressUrl,
@@ -29,7 +29,6 @@ import {
   timeBadgeUrl,
 } from './review-actions.ts'
 import { linkedUserOf, reviewModeFor } from './review-mode.ts'
-import { mcpToolNames } from './tools/registry.ts'
 
 /** How long an MCP token may sit unused before its owner sees the MCP suggestion again. */
 const MCP_IDLE_MS = 30 * 86_400_000
@@ -71,13 +70,13 @@ export async function mcpPromoUrl(
 }
 
 /**
- * The review analyzer's `introFor`: the first message's buttons (Edit REVIEW.md, Repository
- * settings, the signed No auto-review for this MR while automatic review is on) and, collapsed, My
- * review preferences and Auto-approve rules; the amber "no review rules" card with Write REVIEW.md
- * drawn inside, the violet MCP card and the "Where the time goes" bar (drawn from the stored
- * review, so only a signed token travels in their URLs); the live status image (of the reviewed
- * head in the summary), the step panel and Cancel review button of the progress note, the time
- * badge, reading hint chips, counter cards, severity chips (linked to live progress), the image
+ * The review analyzer's `introFor`: the first message's buttons in one row (Edit REVIEW.md,
+ * Repository settings, the signed No auto-review for this MR while automatic review is on, My
+ * review preferences, Auto-approve rules); the amber "no review rules" card with Write REVIEW.md
+ * drawn inside (drawn from the stored review, so only a signed token travels in its URL), the
+ * compact MCP banner in the review language; the live status image (of the reviewed head in the
+ * summary), the step panel and Cancel review button of the progress note, the time badge and thin
+ * count chips of the summary's badge row, severity chips (linked to live progress), the image
  * finding cards and the image check settings button (its hint in the review language) and, when
  * automatic review is off, the requested-review chip linked to the off note. Static buttons need
  * only the panel address; without one only the requested-review line.
@@ -129,21 +128,16 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
             forge.fileEditUrl?.(repo.path, path, mergeRequest.targetBranch),
         }),
       },
-      buttons: buttons.buttons,
-      moreButtons: buttons.more,
+      buttons,
       noRules: [staticButton(publicUrl, 'write-review', rulesPage)],
       ...(secret && {
         noRulesCard: (head: string) => cardUrl(publicUrl, secret, 'no-rules', card(head)),
-        timeSplit: (head: string) => cardUrl(publicUrl, secret, 'split', card(head)),
       }),
       ...(promo && {
         mcpPromo: {
           url: promo,
-          tools: mcpToolNames(),
-          button: staticButton(publicUrl, 'setup-mcp', promo),
-          ...(secret && {
-            card: ({ head }: { head: string }) => cardUrl(publicUrl, secret, 'mcp', card(head)),
-          }),
+          button: staticButton(publicUrl, 'connect-mcp', promo),
+          banner: cardBannerUrl(publicUrl, messages.locale, 'mcp-compact'),
         },
       }),
       ...(context && {
@@ -156,8 +150,7 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
       stepsBadge: (steps, minutesLeft) =>
         stepsBadgeUrl(publicUrl, steps, { ...(minutesLeft !== undefined && { minutesLeft }) }),
       timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate),
-      hintChip: (hint) => chipUrl(publicUrl, hint, messages),
-      countersBadge: (counts) => countersBadgeUrl(publicUrl, counts),
+      countChip: (kind, count) => countChipUrl(publicUrl, kind, count),
       severityChip: (group) => severityChip(publicUrl, group, live, messages),
       imageStats: (stats) => imageStatsUrl(publicUrl, messages.locale, stats),
       imageSettings: staticButton(

@@ -29,8 +29,8 @@ test('sentences that name a button keep its English label as a term', () => {
 })
 
 const ruForms: Record<string, string> = {
-  'human.linesToRead':
-    '{lines, plural, one {# строка} few {# строки} many {# строк} other {# строки}} в {files, plural, one {# файле} few {# файлах} many {# файлах} other {# файла}}',
+  'rules.count':
+    '{count, plural, one {# правило} few {# правила} many {# правил} other {# правила}}',
   'off.repository': 'Автоматическое ревью для этого репозитория выключено.',
 }
 
@@ -59,10 +59,8 @@ async function russian() {
 describe('a Russian catalog', () => {
   test('translates prose with real plurals and keeps labels, titles and badges in English', async () => {
     const messages = await russian()
-    expect(messages.t('human.linesToRead', { lines: 3, files: 1 })).toBe('3 строки в 1 файле')
-    expect(messages.t('human.linesToRead', { lines: 1250, files: 5 })).toBe(
-      '1\u00a0250 строк в 5 файлах',
-    )
+    expect(messages.t('rules.count', { count: 3 })).toBe('3 правила')
+    expect(messages.t('rules.count', { count: 1250 })).toBe('1\u00a0250 правил')
     expect(messages.t('title.findings', { count: 3 })).toBe('3 findings')
     expect(messages.t('label.mustFix')).toBe('Must fix')
     expect(messages.t('button.startReview')).toBe('Start review')
@@ -93,7 +91,8 @@ describe('a Russian catalog', () => {
     expect(isSummaryNote(translated)).toBe(true)
     expect(shape(translated)).toEqual(shape(english))
     expect(translated).toStartWith('### Review of `bbbbbbb`: no findings')
-    expect(translated).toContain('**Must fix** 0 · **Should fix** 0')
+    expect(translated).toContain('**Must fix** 0 · **Should fix** 0 · **Suggestions** 0')
+    expect(translated).toContain('**RU Is it ready to merge**<br>\nWidget shelf needs a guard.')
     const off = offNote({ level: 'repository', bot: 'shape-bot' }, russianMessages)
     expect(off).toStartWith('**Автоматическое ревью для этого репозитория выключено.**')
     expect(off).toContain('`@shape-bot review`')

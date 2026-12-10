@@ -84,20 +84,6 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'State of a step in the step panel alt text.',
       translate: false,
     },
-    'details.findingsIn': {
-      text: '{counts} in {files, plural, one {# file} other {# files}}',
-      note: 'Summary line of the collapsed list of findings by file; {counts} such as "4 findings, 2 suggestions".',
-    },
-    'details.settings': {
-      text: 'Settings: my review preferences, auto-approve rules',
-      note: 'Summary line of the collapsed block with the less used settings buttons of a review summary.',
-    },
-    'human.col.file': { text: 'File', note: 'Header of the reading order table.' },
-    'human.col.lines': { text: 'Lines', note: 'Header of the reading order table.' },
-    'human.col.hint': {
-      text: 'How',
-      note: 'Header of the reading order table: how closely to read.',
-    },
     'chip.bannerHidden': {
       text: 'Suggestion hidden',
       note: 'State chip that replaces the auto-approve suggestion after a maintainer hid it.',
@@ -172,18 +158,6 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Counter of the summary: images the review checked.',
       translate: false,
     },
-    'scope.effort': {
-      text: 'Review effort: {effort}/5.',
-      note: 'How hard the change is for a person to review, from 1 to 5.',
-    },
-    'scope.time': {
-      text: 'Estimated review time: {time}.',
-      note: '{time} is a duration such as "~45 min".',
-    },
-    'scope.timeWhole': {
-      text: 'Estimated review time of the whole merge request: {time}.',
-      note: 'Incremental reviews: the estimate still covers the whole merge request, not only the new commits. {time} is a duration such as "~45 min".',
-    },
     'duration.minutes': {
       text: '~{minutes} min',
       note: 'Approximate duration under an hour; keep it short.',
@@ -197,30 +171,6 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'Earlier threads: {resolved} resolved, {open} still open.',
       note: 'Review comments from earlier runs; {open} counts the ones that still apply.',
     },
-    'details.findings': {
-      text: '{count, plural, one {# finding} other {# findings}} in {files, plural, one {# file} other {# files}}',
-      note: 'Summary line of the collapsed list of findings by file.',
-    },
-    'details.line': {
-      text: 'line {line}',
-      note: 'Where a finding sits, in the list of findings by file.',
-    },
-    'details.image': {
-      text: 'image',
-      note: 'Where an image finding sits, in the list of findings by file: on the image itself.',
-    },
-    'details.more': {
-      text: 'More',
-      note: 'Summary line of the collapsed rest of a long verdict.',
-    },
-    'details.cost': {
-      text: 'Cost: {time}, ${cost}',
-      note: 'Summary line of the collapsed review cost.',
-    },
-    'details.images': {
-      text: 'Images: {count, plural, one {# more image} other {# more images}}',
-      note: 'Summary line of the collapsed list of images that got no comment of their own.',
-    },
     'details.rules': {
       text: 'Rules used: {names}',
       note: 'Summary line of the collapsed rules list.',
@@ -229,74 +179,14 @@ export const reviewMessageCatalog = defineCatalog({
       text: '{names} + {count} more',
       note: 'Rule file names in details.rules when there are more than two.',
     },
-    'details.notReviewed': {
-      text: 'Not reviewed: {items}',
-      note: 'Summary line of the collapsed list of what was not reviewed.',
-    },
-    'details.files': {
-      text: '{count, plural, one {# file} other {# files}}',
-      note: 'Count in details.notReviewed.',
-    },
-    'details.below': {
-      text: '{count, plural, one {# finding} other {# findings}} below the threshold',
-      note: 'Count in details.notReviewed.',
-    },
-    'details.overLimit': {
-      text: '{count, plural, one {# finding} other {# findings}} over the limit',
-      note: 'Count in details.notReviewed.',
-    },
-    'details.checks': {
-      text: '{count, plural, one {# check} other {# checks}} failed',
-      note: 'Count in details.notReviewed.',
-    },
-    'details.rejected': {
-      text: '{count, plural, one {# comment} other {# comments}} rejected',
-      note: 'Count in details.notReviewed.',
-    },
-    'details.human': {
-      text: 'Where the time goes, read in this order',
-      note: 'Summary line of the collapsed human review summary.',
-    },
     'details.walkthrough': {
       text: 'Walkthrough',
       note: 'Heading inside the collapsed Details section.',
-    },
-    'notReviewed.ignored': { text: 'ignored path', note: 'Why a file was not reviewed.' },
-    'notReviewed.binary': { text: 'binary', note: 'Why a file was not reviewed.' },
-    'notReviewed.collapsed': {
-      text: 'diff too large for the forge',
-      note: 'Why a file was not reviewed.',
-    },
-    'notReviewed.deleted': { text: 'deleted', note: 'Why a file was not reviewed.' },
-    'notReviewed.unchanged': {
-      text: 'no new lines to review',
-      note: 'Why a file was not reviewed.',
-    },
-    'notReviewed.tooLarge': {
-      text: 'merge request over the size limit',
-      note: 'Why a file was not reviewed.',
-    },
-    'notReviewed.belowSeverity': {
-      text: '{count, plural, one {# finding} other {# findings}} below the severity threshold',
-    },
-    'notReviewed.overLimit': {
-      text: '{count, plural, one {# finding} other {# findings}} over the comment limit',
-    },
-    'notReviewed.checkFailed': {
-      text: 'check {name} failed: {error}',
-      note: '{name} is a check such as "secrets"; {error} stays in English.',
-    },
-    'notReviewed.rejected': {
-      text: '{count, plural, one {# comment} other {# comments}} the forge rejected',
     },
     'summary.tooLarge': {
       text: 'The diff has {lines} changed lines, more than the limit of {limit}; it was not reviewed. Split the merge request or review it with `/holtkeeper review maxDiffLines=<n>`.',
     },
     'summary.nothingNew': { text: 'Nothing new to review.' },
-    'summary.cost': {
-      text: 'The review took {time} and cost ${cost}.',
-      note: '{time} is a duration such as "~8 min"; {cost} is a USD amount such as 1.84, keep the $ sign before it.',
-    },
     'rules.targetBranch': {
       text: 'changed in this merge request, the target branch version was used',
       note: 'After a REVIEW.md the merge request changes.',
@@ -360,11 +250,11 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'finding.dismissHint': {
       text: 'Resolves the thread and suggests a REVIEW.md change to maintainers.',
-      note: 'Next to the Not relevant, dismiss button.',
+      note: 'Drawn beside the Not relevant, dismiss button in images that notes of older versions link.',
     },
-    'finding.dismissNote': {
-      text: "Want to explain why? Reply in this thread: Holtkeeper won't answer here, so the thread stays yours, but your words are used when it suggests REVIEW.md changes. Need the bot? Mention {bot}.",
-      note: 'Under the Dismiss button; {bot} is the bot mention such as @holtkeeper-bot.',
+    'finding.mentionBot': {
+      text: 'Need the bot? Mention {bot}.',
+      note: 'On the line of the Not relevant, dismiss button under a finding; {bot} is the bot mention such as `@holtkeeper-bot`. Short: it stays on one line.',
     },
     'finding.dismissed': {
       text: 'Dismissed via link. A suggestion to adjust {rule} is waiting for maintainers.',
@@ -519,26 +409,6 @@ export const reviewMessageCatalog = defineCatalog({
       translate: false,
     },
     'button.connectMcp': { text: 'Connect MCP', note: 'Button label.', translate: false },
-    'mcp.promoLead': {
-      text: 'Your coding agent can ask Holtkeeper too.',
-      note: 'Bold first sentence of the MCP banner.',
-    },
-    'mcp.promoBody': {
-      text: "Connect the MCP server and Claude Code, Cursor or Copilot get your organization's packages, their docs and usage, and vulnerability data while you write code.",
-      note: 'After mcp.promoLead.',
-    },
-    'mcp.statsTitle': {
-      text: 'This review asked Holtkeeper {count, plural, one {# time} other {# times}}. Your coding agent can too.',
-      note: 'Heading of the MCP suggestion when the review agents called public MCP tools at least 3 times.',
-    },
-    'mcp.statsBody': {
-      text: 'While reviewing, the agents used the same MCP tools you can connect to Claude Code, Cursor or Copilot:',
-      note: 'After mcp.statsTitle, before the list of tools with call counts.',
-    },
-    'mcp.example': {
-      text: 'For example: {example}',
-      note: '{example} is written by the model in English.',
-    },
     'button.setupMcp': {
       text: 'Set up MCP in 2 minutes',
       note: 'Link of the MCP suggestion.',
@@ -546,60 +416,24 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'mcp.compact': {
       text: 'Holtkeeper can answer your coding agent too: packages, docs, usage, vulnerabilities.',
-      note: 'One-line suggestion under the review started note.',
+      note: 'One-line MCP suggestion under the review started note and in the first review summary.',
     },
     'human.time': {
       text: '~{minutes} min to review',
       note: 'Estimated time a person needs to review the merge request; top of the first review message and its badge.',
       translate: false,
     },
-    'human.linesToRead': {
-      text: '{lines, plural, one {# line} other {# lines}} to read in {files, plural, one {# file} other {# files}}',
-      note: 'Under the review time.',
-    },
-    'human.linesLeftOut': {
-      text: '{lines, plural, one {# line} other {# lines}} left out: {what}',
-      note: '{what} lists kinds of files such as "lockfile, snapshots".',
-    },
     'human.whatItDoes': {
       text: 'What this MR does',
-      note: 'Heading of the human review summary.',
+      note: 'Bold heading line of the summary section saying what the merge request does.',
     },
-    'human.whereTimeGoes': {
-      text: 'Where the time goes',
-      note: 'Heading: review time split by kind of file.',
+    'summary.readyToMerge': {
+      text: 'Is it ready to merge',
+      note: 'Bold heading line of the summary section with the verdict, right after "What this MR does". No question mark.',
     },
     'human.areaTime': {
       text: '{minutes} min · {files, plural, one {# file} other {# files}}',
       note: 'Time spent on one kind of file.',
-    },
-    'human.readOrder': {
-      text: 'Read in this order',
-      note: 'Heading of the reading order table.',
-    },
-    'human.group': {
-      text: '{label} ({count, plural, one {# file} other {# files}})',
-      note: 'A row of the reading order that groups files of one kind, e.g. "Tests (3 files)".',
-    },
-    'human.and': {
-      text: '{first} and {second}',
-      note: 'Joins two groups of one reading order row.',
-    },
-    'human.worthLook': {
-      text: 'Worth a human look',
-      note: 'Heading of a short list.',
-    },
-    'human.outsideCode': {
-      text: 'Changes outside code',
-      note: 'Heading: dependencies, environment variables, migrations, public API.',
-    },
-    'human.howEstimate': {
-      text: 'How the estimate is made',
-      note: 'Collapsed section title.',
-    },
-    'human.howEstimateBody': {
-      text: 'Lines a person has to read (generated files, lockfiles and snapshots left out), how many places they are spread over, and new files versus edits. Calibrated on how long reviews in this repository took, once there are enough of them. Bands: {quick} under 10 min, {medium} 10–30, {long} 30–60, {split} over 60.',
-      note: 'Body of the collapsed "How the estimate is made". {quick}, {medium}, {long} and {split} are the English band names.',
     },
     'band.quick': { text: 'Quick', note: 'Review time band, under 10 minutes.', translate: false },
     'band.medium': {
@@ -621,23 +455,11 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'skim',
       note: 'How to read a file of the reading order.',
     },
-    'why.new': {
-      text: 'new',
-      note: 'Reason of a reading order row when the agent gave none: a new file.',
-    },
-    'why.deleted': { text: 'deleted', note: 'Reason of a reading order row: a deleted file.' },
-    'why.styles': { text: 'styles', note: 'Reason of a reading order row: style sheets.' },
-    'why.docs': { text: 'docs', note: 'Reason of a reading order row: documentation.' },
     'area.code': { text: 'Code', note: 'Kind of changed file.' },
     'area.tests': { text: 'Tests', note: 'Kind of changed file.' },
     'area.config': { text: 'Config, deps', note: 'Kind of changed file.' },
     'area.styles': { text: 'Styles', note: 'Kind of changed file.' },
     'area.docs': { text: 'Docs', note: 'Kind of changed file.' },
-    'leftOut.lockfile': { text: 'lockfile', note: 'Kind of file a person does not read.' },
-    'leftOut.snapshots': { text: 'snapshots', note: 'Kind of file a person does not read.' },
-    'leftOut.generated': { text: 'generated code', note: 'Kind of file a person does not read.' },
-    'leftOut.vendored': { text: 'vendored code', note: 'Kind of file a person does not read.' },
-    'leftOut.binary': { text: 'binary files', note: 'Kind of file a person does not read.' },
     'action.pending': {
       text: 'Working…',
       note: 'Large headline of the page an action link opens, while the action is sent.',
@@ -669,6 +491,10 @@ export const reviewMessageCatalog = defineCatalog({
     'action.dismiss.already': {
       text: 'Already dismissed',
       note: 'Headline when the finding had been dismissed before.',
+    },
+    'action.dismiss.reply': {
+      text: "Want to say why? Reply in the finding's thread: Holtkeeper reads your words when it suggests REVIEW.md changes.",
+      note: 'Small secondary line under the result of the action page after Not relevant, dismiss (done or already).',
     },
     'action.cancel.done': {
       text: 'Auto-review off for this MR',
