@@ -21,6 +21,7 @@ import { parseReviewStatsSearch, parseReviewsSearch } from './lib/reviews.ts'
 import { parseSecretReportsSearch } from './lib/secret-reports.ts'
 import { parseSecuritySearch } from './lib/security.ts'
 import { parseSettingsSearch } from './lib/settings-sections.ts'
+import { parseSigningInSearch } from './lib/signing-in.ts'
 import { parseStackSearch } from './lib/stack.ts'
 import { ToastHost } from './ui/index.ts'
 
@@ -39,6 +40,13 @@ const appRoute = createRoute({
   id: 'app',
   component: AuthGate,
   notFoundComponent: NotFound,
+})
+
+const signingInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'signing-in',
+  component: lazyRouteComponent(() => import('./features/auth/SigningInPage.tsx'), 'SigningInPage'),
+  validateSearch: parseSigningInSearch,
 })
 
 const page = <P extends string>(path: P, component: ReturnType<typeof lazyRouteComponent>) =>
@@ -253,6 +261,7 @@ const analysisRoute = createRoute({
 })
 
 const routeTree = rootRoute.addChildren([
+  signingInRoute,
   appRoute.addChildren([
     page('/', HomePage),
     reposLayout.addChildren([reposRoute, oldTeamsRoute, repoRoute]),

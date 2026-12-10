@@ -42,9 +42,34 @@ export interface SignInMembership {
   level: number
 }
 
+/** How `OAuthSignInResult.memberships` lists and reports. */
+export interface MembershipListing {
+  /** Levels to tell apart; each membership gets the highest it reaches, at least guest. */
+  levels?: readonly number[]
+  /** Stops the listing; the promise then rejects. */
+  signal?: AbortSignal
+  /**
+   * Called as pages arrive: `read` distinct repositories so far, never decreasing, and `total`
+   * when the provider says how many there are.
+   */
+  onProgress?: (progress: { read: number; total?: number }) => void
+}
+
+/** A finished code exchange: who signed in, with their token held in memory until `release`. */
+export interface OAuthSignInResult {
+  identity: SignInIdentity
+  /**
+   * The repositories the person is a member of (guest or higher), read with the held token.
+   * Empty for inactive and bot accounts. Throws on provider errors and when aborted.
+   */
+  memberships(options?: MembershipListing): Promise<SignInMembership[]>
+  /** Revokes the token, best effort, and forgets it. Idempotent; never throws. */
+  release(): Promise<void>
+}
+
 /**
  * One OAuth 2 provider (authorization code + PKCE). Holds the client credentials; never stores
- * user tokens: `finish` uses the token for the identity and memberships, then lets it go.
+ * user tokens: the token `finish` obtains lives in memory until the caller releases it.
  */
 export interface OAuthSignIn {
   /** Provider key and route segment, e.g. `gitlab`. */
@@ -56,19 +81,14 @@ export interface OAuthSignIn {
   /** The provider's authorize URL for this attempt. */
   authorizeUrl(input: { state: string; codeChallenge: string; redirectUri: string }): string
   /**
-   * Exchanges the code and reads who signed in and which repositories they are a member of
-   * (guest or higher). Each membership's level is the highest of `levels` the person reaches
-   * there, at least guest. Throws on provider errors.
+   * Exchanges the code and reads who signed in. Throws on provider errors, having released the
+   * token. On success the caller must call `release` once done with the result, on every path.
    */
   finish(input: {
     code: string
     codeVerifier: string
     redirectUri: string
-    levels?: readonly number[]
-  }): Promise<{
-    identity: SignInIdentity
-    memberships: SignInMembership[]
-  }>
+  }): Promise<OAuthSignInResult>
 }
 
 /** A stored user's sign-in, as `AuthProvider.accountOf` reports it. */

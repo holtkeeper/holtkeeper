@@ -179,6 +179,7 @@ import type {
   CreateAgentInput,
   LoginLinkInput,
   RenameSelfInput,
+  SignInProgress,
   UserAccessView,
 } from '@holtkeeper/api'
 
@@ -302,6 +303,8 @@ export interface PublicApiSymbolQuery {
 /** Every server endpoint the UI uses. Nothing outside `src/api/` knows a URL. */
 export const api = {
   me: (signal?: AbortSignal) => request<MeResponse>('GET', '/api/me', signal ? { signal } : {}),
+  signInStatus: (signal?: AbortSignal) =>
+    request<SignInProgress>('GET', '/api/auth/signin/status', signal ? { signal } : {}),
 
   home: (filter: RepoFilter = 'all') =>
     request<HomeView>('GET', '/api/home', { query: filter === 'all' ? {} : { filter } }),

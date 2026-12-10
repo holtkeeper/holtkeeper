@@ -35,7 +35,7 @@ function RepoAccess() {
       actions={
         login ? (
           <a
-            href={signInUrl(login.url, '/account/access')}
+            href={signInUrl(login.url, '/account/access', { sync: true })}
             className={buttonClass('secondary', 'sm')}
           >
             <RefreshCw className="size-3.5" />

@@ -33,7 +33,7 @@ interface AuthProvider {
 ## OAuthSignIn
 
 The sign-in half of an OAuth forge, implemented by [`@holtkeeper/auth-gitlab`](../../auth-gitlab/docs/README.md):
-`authorizeUrl({ state, codeChallenge, redirectUri })` and `finish({ code, codeVerifier, redirectUri, levels? })`, which returns the person (`SignInIdentity`: numeric id, username, name, confirmed email, avatar, active and bot flags) and the repositories they are a member of with their access level. The forge token is never stored.
+`authorizeUrl({ state, codeChallenge, redirectUri })` and `finish({ code, codeVerifier, redirectUri })`, which exchanges the code and returns an `OAuthSignInResult`: the person (`SignInIdentity`: numeric id, username, name, confirmed email, avatar, active and bot flags), `memberships({ levels?, signal?, onProgress? })` listing the repositories they are a member of with their access level (progress reports distinct repositories read so far and the total when known), and `release()`. The token lives in memory only, from `finish` until `release`, which revokes it; the caller releases on every path (success, failure, timeout). The forge token is never stored.
 
 ## Providers
 

@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
-import type { AccountView, MeResponse, PeopleSummary, UserList } from '@holtkeeper/api'
+import type {
+  AccountView,
+  MeResponse,
+  PeopleSummary,
+  SignInProgress,
+  UserList,
+} from '@holtkeeper/api'
 import type { OAuthSignIn, SignInMembership } from '@holtkeeper/auth'
 import { noAuth } from '@holtkeeper/auth-none'
 import { adminGrants, createUser, issueUserLink, usersAuth } from '@holtkeeper/auth-users'
@@ -43,7 +49,8 @@ const signIn: OAuthSignIn = {
       active: true,
       bot: false,
     },
-    memberships: gitlab.memberships,
+    memberships: async () => gitlab.memberships,
+    release: async () => {},
   }),
 }
 
@@ -84,15 +91,41 @@ const cookieOf = (response: Response) =>
     .filter((pair) => !pair.endsWith('='))
     .join('; ')
 
-async function gitlabSession(app: ReturnType<typeof setup>): Promise<string> {
-  const start = await app.request(`${origin}/api/auth/gitlab/login?returnTo=/repos`)
+/** Polls the progress page's status until the background sign-in ends. */
+async function waitForSignIn(app: ReturnType<typeof setup>, cookie: string) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    // oxlint-disable-next-line no-await-in-loop -- polling, as the progress page does
+    const response = await app.request(`${origin}/api/auth/signin/status`, { headers: { cookie } })
+    // oxlint-disable-next-line no-await-in-loop -- see above
+    const next = cookieOf(response)
+    // oxlint-disable-next-line no-await-in-loop -- see above
+    const progress = await json<SignInProgress>(response)
+    if (progress.state !== 'running') return { progress, cookie: next }
+    // oxlint-disable-next-line no-await-in-loop -- see above
+    await Bun.sleep(1)
+  }
+  throw new Error('the sign-in never ended')
+}
+
+async function gitlabCallback(app: ReturnType<typeof setup>, returnTo = '/repos') {
+  const start = await app.request(
+    `${origin}/api/auth/gitlab/login?returnTo=${encodeURIComponent(returnTo)}`,
+  )
   expect(start.status).toBe(302)
   const state = new URL(start.headers.get('location') ?? '').searchParams.get('state')
-  const callback = await app.request(`${origin}/api/auth/gitlab/callback?code=c&state=${state}`, {
+  return app.request(`${origin}/api/auth/gitlab/callback?code=c&state=${state}`, {
     headers: { cookie: cookieOf(start) },
   })
-  expect(callback.headers.get('location')).toBe('/repos')
-  return cookieOf(callback)
+}
+
+async function gitlabSession(app: ReturnType<typeof setup>): Promise<string> {
+  const callback = await gitlabCallback(app)
+  const location = callback.headers.get('location')
+  if (location === '/repos') return cookieOf(callback)
+  expect(location).toBe('/signing-in?next=%2Frepos')
+  const { progress, cookie } = await waitForSignIn(app, cookieOf(callback))
+  expect(progress).toMatchObject({ state: 'done', next: '/repos' })
+  return cookie
 }
 
 async function linkSession(app: ReturnType<typeof setup>, user: User): Promise<string> {
@@ -140,12 +173,13 @@ describe('auth routes', () => {
   test('repositories outside the fleet do not count', async () => {
     gitlab.memberships = [{ path: 'gizmos/square', level: 50 }]
     const app = setup()
-    const start = await app.request(`${origin}/api/auth/gitlab/login`)
-    const state = new URL(start.headers.get('location') ?? '').searchParams.get('state')
-    const callback = await app.request(`${origin}/api/auth/gitlab/callback?code=c&state=${state}`, {
-      headers: { cookie: cookieOf(start) },
-    })
-    expect(callback.headers.get('location')).toBe('/?signin=no-access')
+    const callback = await gitlabCallback(app, '/')
+    expect(callback.headers.get('location')).toBe('/signing-in?next=%2F')
+    const { progress } = await waitForSignIn(app, cookieOf(callback))
+    expect(progress).toMatchObject({ state: 'failed', failure: 'no-access', tracked: 0 })
+    expect((await store.audit.list()).events.map((event) => event.request?.route)).not.toContain(
+      '/api/auth/signin/status',
+    )
   })
 
   test('super admins: /api/me says so; they promote people and the change is audited', async () => {

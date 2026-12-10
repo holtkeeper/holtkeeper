@@ -69,6 +69,7 @@ src/
     mcp-usage.ts      MCP usage charts: daily bars, ranked tools, sparklines, error rate, calls per token
     forbidden.ts      the 403 card's title, actions held on the same kind of object, the "Copy request" text
     signin-errors.ts  `?signin=` reasons as messages, sign-in URLs with a same-origin `returnTo`
+    signing-in.ts     the sign-in progress page: steps from the status, what to do next
     schema-form.ts    JSON Schema → form fields (objects, records, lists, variants, credentials, $ref; x-labels on enums and enum lists)
     sheet.ts          side sheet keys (J/K/Escape) and the "3 of 41" position
     review-rules.ts   Rules tab sections, REVIEW.md mode, link and suggestion labels, draft steps, image check form and validation, reaction sums
@@ -220,7 +221,9 @@ An address that matches no route, and a repository key the viewer cannot see, sh
 
 ## Sign-in
 
-Signed-out pages share `AuthCard` (`features/auth/AuthCard.tsx`): a top strip with the brand, the instance's host, **Docs** and the theme toggle, then a centered card. `LoginPage` shows one **Continue with GitLab** button per provider method (the host is in the label when it is not gitlab.com), linking to the method's URL with `returnTo` set to the page that was open. When the server sent `?signin=<reason>` after a failed sign-in or login link, a notice explains it (`lib/signin-errors.ts`: cancelled, took too long, no repositories, disabled, blocked, GitLab failed, link used or expired) and the parameter is removed from the address. Without methods it says the server signs people in outside Holtkeeper. Agent accounts sign in by opening a login link, which the server turns into a session and a redirect; there is no link page.
+Signed-out pages share `AuthCard` (`features/auth/AuthCard.tsx`): a top strip with the brand, the instance's host, **Docs** and the theme toggle, then a centered card. `LoginPage` shows one **Continue with GitLab** button per provider method (the host is in the label when it is not gitlab.com), linking to the method's URL with `returnTo` set to the page that was open. When the server sent `?signin=<reason>` after a failed sign-in or login link, a notice explains it (`lib/signin-errors.ts`: cancelled, took too long, no repositories, disabled, blocked, GitLab failed, link used or expired) and the parameter is removed from the address. Without methods it says the server signs people in outside Holtkeeper.
+
+`SigningInPage` (`/signing-in?next=<path>`, outside the signed-in app) is where GitLab sends a first sign-in, or one whose access is stale or that asked for `sync=1`, while the server reads the person's projects in the background. It polls `GET /api/auth/signin/status` every 700 ms and lists the steps (`signInSteps` in `lib/signing-in.ts`): signed in to GitLab as `@username`, reading the GitLab projects with a running count (and the total when GitLab sends it), matching repositories tracked here with how many are, setting up access. Done opens the server's `next` with a full page load (the status answer set the session cookie). A failure, or a status request that fails (no sign-in for this browser, already forgotten), shows its message (`signInOutcome`: no repositories, disabled, GitLab failed, took too long, interrupted, expired) and **Sign in again** back to `next`. Agent accounts sign in by opening a login link, which the server turns into a session and a redirect; there is no link page.
 
 While `/api/me` loads, `AuthGate` shows "Starting Holtkeeper"; when it fails, the status (`503 · /api/me`) with **Retry**.
 

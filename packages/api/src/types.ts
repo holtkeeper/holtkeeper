@@ -1544,6 +1544,31 @@ export interface RenameSelfInput {
   name: string
 }
 
+/** Why a background sign-in ended without a session. */
+export type SignInRunFailure = 'no-access' | 'disabled' | 'failed' | 'timeout' | 'interrupted'
+
+/**
+ * `GET /api/auth/signin/status` — the sign-in this browser is waiting for, after GitLab sent it
+ * back: who signed in, the step running now, and how far the listing of their projects got.
+ * `done` comes with the session cookie and `next`, the page to open.
+ */
+export interface SignInProgress {
+  state: 'running' | 'done' | 'failed'
+  /** Provider label, e.g. `GitLab`. */
+  provider: string
+  username: string
+  /** `reading` the person's projects, `matching` them to tracked repositories, `access` stored. */
+  step: 'reading' | 'matching' | 'access'
+  /** Projects read so far. */
+  read: number
+  /** How many projects the provider says there are, when it says. */
+  total?: number
+  /** How many of the projects Holtkeeper tracks; set from the `access` step. */
+  tracked?: number
+  failure?: SignInRunFailure
+  next?: string
+}
+
 /** The outcome of one access sweep. */
 export interface AccessSyncStatus {
   at: Timestamp

@@ -26,17 +26,24 @@ gitlabSignIn({
 
 1. `authorizeUrl` sends the browser to `<url>/oauth/authorize` with `response_type=code`,
    `scope=read_user read_api`, the caller's `state`, and a PKCE `S256` challenge.
-2. `finish` posts the code and verifier to `<url>/oauth/token`, then with `Authorization: Bearer`:
-   - `GET /api/v4/user` → `SignInIdentity` (numeric id as a string, `active` from `state`, `bot`;
-     the email only when GitLab reports it confirmed);
-   - for active, non-bot users, `GET /api/v4/projects?membership=true&min_access_level=N&simple=true`
-     once per requested level (always including guest, 10), the levels side by side, 100 per
-     page. When GitLab sends `x-total-pages` the remaining pages load 8 at a time, otherwise
-     they follow `x-next-page`; at most `maxPages` pages per level (a warning is logged when cut
-     short).
-     Each project's level is the highest requested level it appears under.
-3. The token is revoked (`POST /oauth/revoke`, failures ignored) and never stored. No refresh
-   tokens are requested.
+2. `finish` posts the code and verifier to `<url>/oauth/token`, then reads `GET /api/v4/user`
+   with `Authorization: Bearer` → `SignInIdentity` (numeric id as a string, `active` from
+   `state`, `bot`; the email only when GitLab reports it confirmed). It resolves at once with the
+   identity and the token held in memory; it does not list memberships. When the user cannot be
+   read, the token is revoked before the error is thrown.
+3. `memberships({ levels, signal, onProgress })`, called by the caller when it likes (in the
+   background, after the browser has been redirected): for active, non-bot users,
+   `GET /api/v4/projects?membership=true&min_access_level=N&simple=true` once per requested
+   level (always including guest, 10), the levels side by side, 100 per page. When GitLab sends
+   `x-total-pages` the remaining pages load 8 at a time, otherwise they follow `x-next-page`; at
+   most `maxPages` pages per level (a warning is logged when cut short). Each project's level is
+   the highest requested level it appears under. `onProgress` is called per page with the
+   distinct projects read so far and, when GitLab sends `x-total` for the guest listing, the
+   total. `signal` is passed to every request, so aborting rejects the listing. Inactive and bot
+   users get `[]` without a request.
+4. `release()` revokes the token (`POST /oauth/revoke`, failures ignored) and forgets it; calling
+   it again does nothing, and `memberships` afterwards throws. The token is never stored. No
+   refresh tokens are requested.
 
 ## GitLab application
 

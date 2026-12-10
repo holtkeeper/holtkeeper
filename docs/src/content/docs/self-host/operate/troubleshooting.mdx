@@ -30,6 +30,8 @@ The browser drops `Secure` cookies over plain HTTP, so every return from GitLab 
 
 **_You have no access to any repository Holtkeeper tracks._** The person has no GitLab role in a tracked repository, or no forge in Settings › Integrations has the same origin as `HOLTKEEPER_GITLAB_OAUTH_URL`; the web log warns about the latter at start. Super admins can still sign in and fix it.
 
+**The progress page ends with _GitLab took too long_ or _Sign-in interrupted_.** Reading a person's GitLab projects stops after 3 minutes; check that the web pods reach GitLab and that GitLab answers `/api/v4/projects` quickly. _Interrupted_ means the web pod that received the sign-in stopped (a rollout, a crash) or cannot write to the store; the person signs in again.
+
 **A super admin is refused as a mismatch.** The username is pinned to the GitLab id that first signed in with it. If the account was recreated, remove the `auth:super-admin:<username>` key from the store's kv table, or list the new username.
 
 ## `/readyz` answers 503

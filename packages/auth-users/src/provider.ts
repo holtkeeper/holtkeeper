@@ -23,8 +23,9 @@ import { accountView, renameSelf, renameSelfSchema, selfUser } from './me.ts'
 import type { UsersAuthOptions } from './options.ts'
 import { touchLastSeen } from './people.ts'
 import { type Route, createRouter } from './router.ts'
+import { background, runStore } from './runs.ts'
 import { sessionUser, startSession } from './sessions.ts'
-import { finishSignIn, startSignIn } from './signin.ts'
+import { finishSignIn, signInStatus, startSignIn } from './signin.ts'
 import type { UserList } from './views.ts'
 
 const USERNAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
@@ -84,8 +85,19 @@ function buildContext(options: UsersAuthOptions): {
       name: 'hk_oauth',
       purpose: 'oauth',
       ttlSeconds: 600,
-      schema: z.object({ s: z.string(), v: z.string(), r: z.string() }),
+      schema: z.object({ s: z.string(), v: z.string(), r: z.string(), f: z.boolean().optional() }),
     }),
+    pendingSignIns: signedCookie({
+      ...cookie,
+      name: 'hk_signin',
+      purpose: 'signin',
+      ttlSeconds: 15 * 60,
+      schema: z.object({ id: z.string(), r: z.string() }),
+    }),
+    runs: runStore(options.kv),
+    background: background(),
+    freshMs: (options.membershipsFreshHours ?? 24) * 3_600_000,
+    timeoutMs: (options.signInTimeoutSeconds ?? 180) * 1000,
     signIn: options.signIn,
     manageLevel,
     access: createAccess({
@@ -121,11 +133,25 @@ function routes(ctx: Context): Route<Principal | undefined>[] {
         const result = await finishSignIn(ctx, request, new URL(request.url))
         if ('failure' in result)
           return redirect(`/?signin=${result.failure}`, ctx.oauthFlows.clear())
+        if ('pending' in result)
+          return redirect(
+            `/signing-in?next=${encodeURIComponent(result.returnTo)}`,
+            result.pending,
+            ctx.oauthFlows.clear(),
+          )
         return redirect(
           result.returnTo,
           await startSession(ctx, result.user),
           ctx.oauthFlows.clear(),
         )
+      },
+    },
+    {
+      method: 'GET',
+      pattern: '/signin/status',
+      async handler(request) {
+        const { progress, cookies } = await signInStatus(ctx, request)
+        return withCookies(json(progress, { headers: { 'cache-control': 'no-store' } }), cookies)
       },
     },
     {

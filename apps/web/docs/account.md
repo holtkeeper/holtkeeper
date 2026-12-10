@@ -14,7 +14,7 @@ Profile, My access, Connect agents, Reviews and Preferences, for every provider.
 
 ## My access
 
-`features/account/MyAccess.tsx`: a note for super admins ("from config") and admins, then for people signed in with GitLab **Repositories** from `GET /api/auth/me` (`AccountView.repos`): repository, GitLab role (`forgeLevelLabel`; sign-in levels read "or higher" until the sync stores the exact one), Holtkeeper level (Manage or Read, `repoRoleLabel`), source and sync time. **Refresh from GitLab** signs in again through `/api/auth/gitlab/login?returnTo=/account/access`, which recomputes access. Agents, admins and other providers also see every grant with where it applies and what it allows.
+`features/account/MyAccess.tsx`: a note for super admins ("from config") and admins, then for people signed in with GitLab **Repositories** from `GET /api/auth/me` (`AccountView.repos`): repository, GitLab role (`forgeLevelLabel`; sign-in levels read "or higher" until the sync stores the exact one), Holtkeeper level (Manage or Read, `repoRoleLabel`), source and sync time. **Refresh from GitLab** signs in again through `/api/auth/gitlab/login?returnTo=/account/access&sync=1`, which recomputes access on the sign-in progress page. Agents, admins and other providers also see every grant with where it applies and what it allows.
 
 ## Reviews
 

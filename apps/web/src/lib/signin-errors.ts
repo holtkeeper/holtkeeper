@@ -6,6 +6,8 @@ type SignInProblem =
   | 'disabled'
   | 'blocked'
   | 'failed'
+  | 'timeout'
+  | 'interrupted'
   | 'link-used'
   | 'link-expired'
 
@@ -33,6 +35,14 @@ const messages: Record<SignInProblem, { title: string; body: string }> = {
   failed: {
     title: 'Sign-in failed',
     body: 'GitLab did not answer as expected. Try again in a moment; if it keeps failing, tell your administrator.',
+  },
+  timeout: {
+    title: 'GitLab took too long',
+    body: 'Reading your GitLab projects did not finish in time. Sign in again; if it keeps happening, tell your administrator.',
+  },
+  interrupted: {
+    title: 'Sign-in interrupted',
+    body: 'The server reading your GitLab projects stopped, for example during an update. Sign in again.',
   },
   'link-used': {
     title: 'Login link already used',
@@ -62,9 +72,16 @@ export function takeSignInProblem(href: string) {
   return { problem, cleanUrl: `${url.pathname}${url.search}${url.hash}` }
 }
 
-/** The sign-in URL of `methodUrl` that comes back to `returnTo` (a same-origin path) afterwards. */
-export function signInUrl(methodUrl: string, returnTo: string) {
-  if (!returnTo.startsWith('/') || returnTo.startsWith('//') || returnTo === '/') return methodUrl
-  const separator = methodUrl.includes('?') ? '&' : '?'
-  return `${methodUrl}${separator}returnTo=${encodeURIComponent(returnTo)}`
+/**
+ * The sign-in URL of `methodUrl` that comes back to `returnTo` (a same-origin path) afterwards.
+ * `sync` reads the person's repositories again on the progress page even when they are fresh.
+ */
+export function signInUrl(methodUrl: string, returnTo: string, options: { sync?: boolean } = {}) {
+  const params = new URLSearchParams()
+  if (returnTo.startsWith('/') && !returnTo.startsWith('//') && returnTo !== '/')
+    params.set('returnTo', returnTo)
+  if (options.sync) params.set('sync', '1')
+  const query = params.toString()
+  if (!query) return methodUrl
+  return `${methodUrl}${methodUrl.includes('?') ? '&' : '?'}${query}`
 }

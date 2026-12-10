@@ -29,10 +29,12 @@ describe('GitLab sign-in', () => {
       { path: 'other/untracked', level: 50 },
     ]
     const browser = new Browser()
-    const response = await browser.signIn(auth, '/account/access')
-    expect(location(response)).toBe('/account/access')
+    expect(await browser.signIn(auth, '/account/access')).toBe('/account/access')
     expect(browser.jar.has('hk_oauth')).toBe(false)
-    expect(gitlab.lastFinish).toMatchObject({ levels: [30], codeVerifier: expect.any(String) })
+    expect(browser.jar.has('hk_signin')).toBe(false)
+    expect(gitlab.lastFinish).toMatchObject({ codeVerifier: expect.any(String) })
+    expect(gitlab.lastListing).toMatchObject({ levels: [30] })
+    expect(gitlab.released).toBe(gitlab.issued)
 
     const principal = await browser.principal(auth)
     expect(principal?.name).toBe('Jane Doe')
@@ -59,7 +61,7 @@ describe('GitLab sign-in', () => {
     const { auth, store, gitlab } = setup()
     gitlab.memberships = [{ path: 'other/untracked', level: 50 }]
     const browser = new Browser()
-    expect(location(await browser.signIn(auth))).toBe('/?signin=no-access')
+    expect(await browser.signIn(auth)).toBe('/?signin=no-access')
     expect(await store.users.listUsers()).toEqual([])
     expect(browser.jar.has('hk_session')).toBe(false)
     const refused = (await store.audit.list()).events.find(
@@ -74,14 +76,14 @@ describe('GitLab sign-in', () => {
   test('without a host nothing is tracked', async () => {
     const { auth, gitlab } = setup({ attach: false })
     gitlab.memberships = [{ path: 'shapes/circle', level: 30 }]
-    expect(location(await new Browser().signIn(auth))).toBe('/?signin=no-access')
+    expect(await new Browser().signIn(auth)).toBe('/?signin=no-access')
   })
 
   test('a super admin signs in without repositories and holds everything', async () => {
     const { auth, gitlab, store } = setup({ superAdmins: ['Root.Admin'] })
     gitlab.identity = person({ id: '7', username: 'root.admin', email: 'root@example.com' })
     const browser = new Browser()
-    expect(location(await browser.signIn(auth))).toBe('/')
+    expect(await browser.signIn(auth)).toBe('/')
     const principal = await browser.principal(auth)
     expect(principal?.grants).toEqual([{ scope: { all: true }, actions: ['*'] }])
     expect(await store.kv!.get('auth:super-admin:root.admin')).toBe('7')
@@ -93,7 +95,7 @@ describe('GitLab sign-in', () => {
     const { auth, gitlab, store } = setup()
     await store.kv!.set('auth:super-admin:root.admin', '7')
     gitlab.identity = person({ id: '99', username: 'root.admin', email: 'other@example.com' })
-    expect(location(await new Browser().signIn(auth))).toBe('/?signin=no-access')
+    expect(await new Browser().signIn(auth)).toBe('/?signin=no-access')
     const actions = (await store.audit.list()).events.map((event) => event.action)
     expect(actions).toContain('user.super_admin_mismatch')
 
@@ -116,7 +118,7 @@ describe('GitLab sign-in', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
     })
     const browser = new Browser()
-    expect(location(await browser.signIn(auth))).toBe('/')
+    expect(await browser.signIn(auth)).toBe('/')
     expect((await browser.principal(auth))?.id).toBe('old')
     expect((await store.users.findIdentity('gitlab', '42'))?.userId).toBe('old')
     const linked = (await store.audit.list()).events.find((e) => e.action === 'user.linked')
@@ -138,16 +140,16 @@ describe('GitLab sign-in', () => {
     const id = (await browser.principal(auth))?.id ?? ''
     const user = await store.users.getUser(id)
     await store.users.putUser({ ...user!, disabled: true })
-    expect(location(await new Browser().signIn(auth))).toBe('/?signin=disabled')
+    expect(await new Browser().signIn(auth)).toBe('/?signin=disabled')
   })
 
   test('blocked and bot accounts are refused', async () => {
     const { auth, gitlab } = setup()
     gitlab.memberships = [{ path: 'shapes/circle', level: 10 }]
     gitlab.identity = person({ active: false })
-    expect(location(await new Browser().signIn(auth))).toBe('/?signin=blocked')
+    expect(await new Browser().signIn(auth)).toBe('/?signin=blocked')
     gitlab.identity = person({ bot: true })
-    expect(location(await new Browser().signIn(auth))).toBe('/?signin=blocked')
+    expect(await new Browser().signIn(auth)).toBe('/?signin=blocked')
   })
 
   test('a later sign-in refreshes the username, avatar and access rows', async () => {
@@ -170,14 +172,22 @@ describe('GitLab sign-in', () => {
     expect((await first.principal(auth))?.id).toBe(id)
   })
 
-  test('losing access at sign-in clears the rows of the known user', async () => {
+  test('losing access clears the rows of the known user', async () => {
     const { auth, gitlab, store } = setup()
     gitlab.memberships = [{ path: 'shapes/circle', level: 10 }]
     const browser = new Browser()
     await browser.signIn(auth)
     const id = (await browser.principal(auth))?.id ?? ''
     gitlab.memberships = []
-    expect(location(await new Browser().signIn(auth))).toBe('/?signin=no-access')
+    const again = new Browser()
+    expect(await again.signIn(auth)).toBe('/')
+    expect(await store.users.listRepoAccess(id)).toEqual([])
+    expect(await again.principal(auth)).toBeUndefined()
+
+    gitlab.memberships = [{ path: 'shapes/circle', level: 10 }]
+    await new Browser().signIn(auth)
+    gitlab.memberships = []
+    expect(await new Browser().signIn(auth, '/', true)).toBe('/?signin=no-access')
     expect(await store.users.listRepoAccess(id)).toEqual([])
   })
 
@@ -214,7 +224,7 @@ describe('GitLab sign-in', () => {
       '/?signin=failed',
     )
     gitlab.fail = true
-    expect(location(await new Browser().signIn(auth))).toBe('/?signin=failed')
+    expect(await new Browser().signIn(auth)).toBe('/?signin=failed')
   })
 })
 

@@ -3,6 +3,7 @@ import type { AuditStore, KvStore, UserStore } from '@holtkeeper/store'
 
 import type { Access } from './access.ts'
 import type { SignedCookie } from './cookies.ts'
+import type { Background, RunStore } from './runs.ts'
 
 interface SessionPayload {
   uid: string
@@ -12,6 +13,15 @@ interface SessionPayload {
 interface OAuthFlow {
   s: string
   v: string
+  r: string
+  /** Load the memberships on the progress page even when the stored access is fresh. */
+  f?: boolean
+}
+
+interface PendingSignIn {
+  /** The background run. */
+  id: string
+  /** Where to go once it is done. */
   r: string
 }
 
@@ -23,6 +33,14 @@ export interface Context {
   now: () => Date
   sessions: SignedCookie<SessionPayload>
   oauthFlows: SignedCookie<OAuthFlow>
+  /** Binds a browser to the background sign-in it waits for. */
+  pendingSignIns: SignedCookie<PendingSignIn>
+  runs: RunStore
+  background: Background
+  /** Stored access younger than this lets a returning person in at once. */
+  freshMs: number
+  /** How long a background membership listing may take. */
+  timeoutMs: number
   signIn: OAuthSignIn
   manageLevel: number
   access: Access

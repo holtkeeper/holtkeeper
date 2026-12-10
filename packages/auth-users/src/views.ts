@@ -80,6 +80,22 @@ export interface PeopleSummary {
   lastSync?: AccessSyncStatus
 }
 
+/** Matches `SignInRunFailure` in `@holtkeeper/api`. */
+export type SignInRunFailure = 'no-access' | 'disabled' | 'failed' | 'timeout' | 'interrupted'
+
+/** Matches `SignInProgress` in `@holtkeeper/api`. */
+export interface SignInProgress {
+  state: 'running' | 'done' | 'failed'
+  provider: string
+  username: string
+  step: 'reading' | 'matching' | 'access'
+  read: number
+  total?: number
+  tracked?: number
+  failure?: SignInRunFailure
+  next?: string
+}
+
 /** Matches `LinkResponse` in `@holtkeeper/api`. */
 export interface LinkResponse {
   user: UserView

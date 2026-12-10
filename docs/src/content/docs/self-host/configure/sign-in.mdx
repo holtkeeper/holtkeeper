@@ -16,7 +16,7 @@ In GitLab, create an OAuth application (instance, group or user applications):
 - **Redirect URI**: `https://holtkeeper.example.com/api/auth/gitlab/callback`, your `HOLTKEEPER_PUBLIC_URL` followed by `/api/auth/gitlab/callback`.
 - **Confidential**: on.
 - **Scopes**: `read_user` and `read_api`.
-- **Expire access tokens**: on. Holtkeeper uses the token once at sign-in, revokes it and never stores it.
+- **Expire access tokens**: on. Holtkeeper keeps the token in memory only while it reads the person's projects at sign-in, then revokes it; it never stores it.
 
 ## Configure
 
@@ -49,9 +49,18 @@ A config with an invalid username or an unknown role fails at start.
 
 Tracked repositories are the fleet of the GitLab forge you add in [Settings › Integrations](/guide/settings/integrations/). That forge's URL must have the same origin as `HOLTKEEPER_GITLAB_OAUTH_URL`; until one does, only super admins and admins can work, the web log warns at start and People shows a banner.
 
+## What people see when they sign in
+
+Coming back from GitLab never waits for the person's project list, which takes a while for people in many groups:
+
+- **First sign-in** (or access last synced more than a day ago): a progress page shows the steps as they happen — signed in to GitLab as `@username`, reading their GitLab projects with a running count, matching the repositories tracked here with how many are tracked, setting up access — then opens the page they came for. Without a tracked repository it says so and offers **Sign in again**. Reading the projects stops after 3 minutes, and a sign-in whose server went away (for example during a rollout) is reported as interrupted; both offer to sign in again.
+- **Returning people** whose access was synced within the last day, admins and super admins enter at once with the access they had; their repositories are read again in the background and the result applies when it is done.
+
+Until the first sign-in finishes, the person has no repositories here; the progress page is where they wait. Any web pod answers the progress page, while the pod that received the sign-in reads the projects.
+
 ## Keeping access current
 
-Each sign-in reads the person's repositories. Every 6 hours Holtkeeper also reads the members of each tracked repository and updates everyone's access with their exact GitLab role; admins can run it now with **Sync access now** in People. Repositories GitLab could not answer for keep their access until the next run; repositories Holtkeeper no longer tracks lose it. Nobody is signed out by a sync: a person who loses every repository simply cannot work until GitLab gives them one again. A person can refresh their own access with **Refresh from GitLab** on Account › My access.
+Each sign-in reads the person's repositories. Every 6 hours Holtkeeper also reads the members of each tracked repository and updates everyone's access with their exact GitLab role; admins can run it now with **Sync access now** in People. Repositories GitLab could not answer for keep their access until the next run; repositories Holtkeeper no longer tracks lose it. Nobody is signed out by a sync: a person who loses every repository simply cannot work until GitLab gives them one again. A person can refresh their own access with **Refresh from GitLab** on Account › My access, which signs in again through the progress page.
 
 ## Agent accounts
 

@@ -25,17 +25,17 @@ const SCOPES = 'read_user read_api'
 
 const tokenSchema = z.object({ access_token: z.string() })
 
-/**
- * Sign-in through a GitLab OAuth application (authorization code + PKCE, scopes `read_user` and
- * `read_api`). The access token is used for the identity and memberships, revoked best effort
- * and never stored.
- */
 const form = (fields: Record<string, string>) => ({
   method: 'POST',
   headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
   body: new URLSearchParams(fields),
 })
 
+/**
+ * Sign-in through a GitLab OAuth application (authorization code + PKCE, scopes `read_user` and
+ * `read_api`). The access token stays in memory for the identity and memberships, is revoked
+ * best effort on `release` and is never stored.
+ */
 export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
   const url = new URL(options.url).origin
   const clientId = resolveSecret(options.clientId)
@@ -71,7 +71,7 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
       })
       return `${url}/oauth/authorize?${params.toString()}`
     },
-    async finish({ code, codeVerifier, redirectUri, levels }) {
+    async finish({ code, codeVerifier, redirectUri }) {
       const response = await api.fetch(
         `${url}/oauth/token`,
         form({
@@ -84,14 +84,30 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
         }),
       )
       if (!response.ok) throw new GitLabSignInError('token exchange', response.status)
-      const token = tokenSchema.parse(await response.json()).access_token
+      let token: string | undefined = tokenSchema.parse(await response.json()).access_token
+      const release = async () => {
+        const held = token
+        token = undefined
+        if (held) await revoke(held)
+      }
+      let identity: Awaited<ReturnType<typeof currentUser>>
       try {
-        const identity = await currentUser(api, token)
-        const found =
-          identity.active && !identity.bot ? await memberships(api, token, levels ?? []) : []
-        return { identity, memberships: found }
-      } finally {
-        await revoke(token)
+        identity = await currentUser(api, token)
+      } catch (error) {
+        await release()
+        throw error
+      }
+      return {
+        identity,
+        async memberships(listing = {}) {
+          if (!identity.active || identity.bot) return []
+          if (!token) throw new Error('GitLab sign-in: the token was already released')
+          return memberships(api, token, listing.levels ?? [], {
+            ...(listing.signal && { signal: listing.signal }),
+            ...(listing.onProgress && { onProgress: listing.onProgress }),
+          })
+        },
+        release,
       }
     },
   }

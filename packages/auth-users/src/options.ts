@@ -30,6 +30,14 @@ export interface UsersAuthOptions {
   sessionTtlHours?: number
   /** Default true when `origin` is https. */
   secureCookies?: boolean
+  /**
+   * How recent a person's stored repository access must be for a returning sign-in to enter at
+   * once, refreshing it in the background. Older or none: they wait on the progress page while
+   * their memberships load. Default 24.
+   */
+  membershipsFreshHours?: number
+  /** How long the background listing of a person's memberships may take. Default 180. */
+  signInTimeoutSeconds?: number
   /** How long a computed principal is reused per user. Default 30 seconds. */
   accessCacheMs?: number
   now?: () => Date
