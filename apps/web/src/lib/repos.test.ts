@@ -45,7 +45,7 @@ describe('groups', () => {
     repo('shapes/square', { health: 'failing' }),
     repo('toys/shelf', { review: review('incomplete') }),
     repo('games/a', { review: review('off') }),
-    repo('games/b', { review: review('silent') }),
+    repo('games/b', { review: { ...review('off'), offer: false } }),
   ]
 
   test('incomplete and off go to the bottom group, worst first in both', () => {
@@ -85,8 +85,11 @@ test('card widgets', () => {
   })
   expect(widget?.critical).toBe(1)
   expect(widget?.segments.map((s) => s.value)).toEqual([1, 2, 3, 0])
-  expect(rulesText({ source: 'repo', proposals: 2 })).toBe('In the repository · 2 waiting')
-  expect(rulesText({ source: 'none', proposals: 0 })).toBe('None')
+  expect(rulesText({ page: 'computed', reviewMd: true, proposals: 2 })).toBe(
+    'REVIEW.md in repository · 2 waiting',
+  )
+  expect(rulesText({ page: 'stored', reviewMd: false, proposals: 0 })).toBe('Page saved')
+  expect(rulesText({ page: 'computed', reviewMd: false, proposals: 0 })).toBe('None')
   expect(rulesText(undefined)).toBeUndefined()
 })
 

@@ -21,7 +21,6 @@ import type {
   PutConfigInput,
   PutSettingInput,
   RepoRef,
-  ReviewLinkSource,
   ReviewProposal,
   RepoFilter,
   ReviewScope,
@@ -455,9 +454,23 @@ export function useSettingMutations() {
   }
 }
 
-/** What the review bot reads for `repo` and what a person may change there. */
-export const useReviewRules = (repo: RepoRef) =>
-  useQuery({ queryKey: keys.reviewRules(repo), queryFn: () => api.reviewRules(repo) })
+/** The rules page of `repo` with its directives, suggestions and what a person may change. */
+export const useRulesPage = (repo: RepoRef) =>
+  useQuery({ queryKey: keys.reviewRules(repo), queryFn: () => api.rulesPage(repo) })
+
+/** Holtkeeper's default review practice for `repo`. */
+export const useReviewDefaults = (repo: RepoRef) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'defaults'],
+    queryFn: () => api.reviewDefaults(repo),
+  })
+
+/** Commit conventions derived for `repo`; `null` when none are derived. */
+export const useCommitConventions = (repo: RepoRef) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'conventions'],
+    queryFn: () => api.commitConventions(repo),
+  })
 
 /** The Auto-approve tab of `repo`: its APPROVALS.md, templates and dry run. */
 export const useApprovals = (repo: RepoRef) =>
@@ -506,31 +519,6 @@ export const useEffectiveReviewRules = (repo: RepoRef, files: readonly string[] 
     placeholderData: keepPreviousData,
   })
 
-/** Versions of the virtual REVIEW.md of `repo`, newest first. */
-export const useReviewHistory = (repo: RepoRef, enabled = true) =>
-  useQuery({
-    queryKey: [...keys.reviewRules(repo), 'history'],
-    queryFn: () => api.reviewHistory(repo),
-    enabled,
-  })
-
-/** REVIEW.md proposals of `repo` with one status, newest first. */
-export const useReviewProposals = (repo: RepoRef, status: ReviewProposal['status'] = 'open') =>
-  useQuery({
-    queryKey: [...keys.reviewRules(repo), 'proposals', status],
-    queryFn: () => api.reviewProposals(repo, status),
-    placeholderData: keepPreviousData,
-  })
-
-/** The AI draft of `repo`'s REVIEW.md, polled while it runs. */
-export const useReviewDraft = (repo: RepoRef, enabled = true) =>
-  useQuery({
-    queryKey: [...keys.reviewRules(repo), 'draft'],
-    queryFn: () => api.reviewDraft(repo),
-    enabled,
-    refetchInterval: (query) => (query.state.data?.status === 'running' ? 2000 : false),
-  })
-
 /** Every write of the Rules tab; each refreshes the repository's rules queries, and Home. */
 export function useReviewRuleMutations(repo: RepoRef) {
   const client = useQueryClient()
@@ -541,41 +529,33 @@ export function useReviewRuleMutations(repo: RepoRef) {
     ])
   const target = repoKey(repo)
   return {
-    putVirtual: useMutation({
-      mutationFn: (input: { text: string; expectedVersion?: number }) =>
-        api.putVirtualReview({ repo: target, ...input }),
+    savePage: useMutation({
+      mutationFn: (input: {
+        text: string
+        expectedVersion: number
+        appliedProposalIds?: string[]
+      }) => api.putRulesPage({ repo: target, ...input }),
       onSuccess,
     }),
-    setMode: useMutation({
-      mutationFn: (input: { useVirtual: boolean; seedFromRepo?: boolean }) =>
-        api.setReviewMode({ repo: target, ...input }),
-      onSuccess,
-    }),
-    addLink: useMutation({
-      mutationFn: (source: ReviewLinkSource) => api.addReviewLink({ repo: target, source }),
-      onSuccess,
-    }),
-    bulkLink: useMutation({
-      mutationFn: (input: { source: ReviewLinkSource; repos: string[] }) =>
-        api.bulkReviewLink(input),
-      onSuccess,
-    }),
-    removeLink: useMutation({
-      mutationFn: (linkId: string) => api.removeReviewLink(repo, linkId),
+    setDefault: useMutation({
+      mutationFn: (input: { id: string; on: boolean; reason?: string } | { allOn: true }) =>
+        api.setReviewDefaults(
+          'allOn' in input
+            ? { repo: target, allOn: true }
+            : input.on
+              ? { repo: target, id: input.id, on: true }
+              : {
+                  repo: target,
+                  id: input.id,
+                  on: false,
+                  ...(input.reason && { reason: input.reason }),
+                },
+        ),
       onSuccess,
     }),
     setStatus: useMutation({
       mutationFn: (input: { ids: string[]; status: ReviewProposal['status'] }) =>
         api.setProposalStatus({ repo: target, ...input }),
-      onSuccess,
-    }),
-    startDraft: useMutation({
-      mutationFn: (proposalIds: string[]) => api.startReviewDraft({ repo: target, proposalIds }),
-      onSuccess,
-    }),
-    apply: useMutation({
-      mutationFn: (input: { text: string; proposalIds: string[]; baseVersion?: number }) =>
-        api.applyReviewDraft({ repo: target, ...input }),
       onSuccess,
     }),
   }

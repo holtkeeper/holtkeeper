@@ -56,3 +56,15 @@ export function lineOfSection(text: string, section: string): number | undefined
   const item = rest.join(' › ').trim()
   return (item && bulletLine(text, found, item)) || found.line
 }
+
+/** The list items of `text` outside code fences, top-level and nested: what "N rules" counts. */
+export function countRules(text: string): number {
+  let fence = false
+  let count = 0
+  for (const line of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence
+    if (fence) continue
+    if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) count++
+  }
+  return count
+}

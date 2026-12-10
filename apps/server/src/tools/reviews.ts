@@ -10,8 +10,6 @@ type ReviewRequest =
   | 'queued'
   /** Reviews start by themselves on new commits and this head was pushed moments ago. */
   | 'automatic'
-  /** The repository is read-only for Holtkeeper. */
-  | 'read-only'
   /** The AI budget stopped the review of this head; it is not queued again. */
   | 'blocked'
   /** The review of this head failed again or was canceled; it is not queued again. */
@@ -69,11 +67,7 @@ const place = (path: string | undefined, line: number | undefined) =>
 
 /** What the agent should do next, from the state; one line each. */
 function nextSteps(status: MergeRequestReviewStatus, request?: ReviewRequest): string[] {
-  const { mergeRequest: mr, runs, active, failed, off, openThreads } = status
-  if (off)
-    return [
-      `This repository is silent${off.reason ? ` (${off.reason})` : ''}: Holtkeeper reviews its merge requests only when someone mentions the bot on the merge request, so code_review queued nothing.`,
-    ]
+  const { mergeRequest: mr, runs, active, failed, openThreads } = status
   if (mr.state !== 'open')
     return [`The merge request is ${mr.state}; nothing more will be reviewed.`]
   const again = 'call code_review again in a few minutes for the findings'
@@ -98,10 +92,6 @@ function nextSteps(status: MergeRequestReviewStatus, request?: ReviewRequest): s
   else if (request === 'automatic')
     steps.push(
       `Reviews start by themselves on new commits and one for ${short(mr.headSha)} is on its way; ${again}.`,
-    )
-  else if (request === 'read-only')
-    steps.push(
-      'The repository is frozen for Holtkeeper, so no review was queued; a maintainer can lift the freeze in Settings.',
     )
   else if (request === 'blocked')
     steps.push(

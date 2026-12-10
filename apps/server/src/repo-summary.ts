@@ -30,14 +30,17 @@ export function repoSummaryText(summary: Omit<RepoSummary, 'summary'>): string {
   if (critical) facts.push(plural(critical, 'critical vulnerability', 'critical vulnerabilities'))
   if (cells.licenses?.tone === 'bad') facts.push(`licenses: ${cells.licenses.value}`)
   if (high) facts.push(plural(high, 'high vulnerability', 'high vulnerabilities'))
-  if (review.state === 'off')
+  if (review.state === 'off' && review.offer === false)
+    facts.push(
+      review.offReason ? `Reviews only when asked: ${review.offReason}` : 'Reviews only when asked',
+    )
+  else if (review.state === 'off')
     facts.push(
       review.offReason ? `Automatic review off: ${review.offReason}` : 'Automatic review off',
     )
-  if (review.state === 'silent') facts.push('Silent: reviews only when mentioned')
   if (reviews?.last30d) facts.push(`${plural(reviews.last30d, 'review')} in 30 days`)
-  if (rules?.source === 'none') facts.push('no REVIEW.md')
-  if (rules?.proposals) facts.push(plural(rules.proposals, 'REVIEW.md proposal'))
+  if (rules && !rules.reviewMd && rules.page === 'computed') facts.push('no review rules')
+  if (rules?.proposals) facts.push(plural(rules.proposals, 'rules suggestion'))
   if (!facts.length)
     return latestAudit || summary.lastAnalysedAt ? 'Nothing needs attention' : 'Not analysed yet'
   const text = facts.slice(0, 3).join(' · ')

@@ -4,6 +4,7 @@ import type { IssueDetails } from '@holtkeeper/issues'
 import { z } from 'zod'
 
 import { type OpenThread, sameFinding, severityRank } from './dedupe.ts'
+import { defaultsBlock, reviewDefaults } from './defaults.ts'
 import { changedLineCount, renderNumberedDiff } from './diff.ts'
 import { type AgentReview, type ReviewUsage, agentReviewSchema, categories } from './schema.ts'
 import type { FileScope } from './scope.ts'
@@ -126,7 +127,7 @@ const severityGuide = () =>
   [
     '- critical: security holes, data loss, crashes in common paths.',
     '- major: wrong behavior, broken edge cases, race conditions, missing error handling that will bite.',
-    '- minor: maintainability problems, missing tests for new logic, misleading names, small inefficiencies.',
+    '- minor: maintainability problems, misleading names, small inefficiencies.',
     '- info: optional remarks; use sparingly.',
     'Category: `bug` for anything that makes the program do the wrong thing or leave out what it should do (a missing call, event, log record, check or request), `maintainability` only for code that works but is hard to read or change. Over the comment limit, findings about behavior are kept before tests, maintainability, docs and style.',
   ].join('\n')
@@ -137,6 +138,12 @@ export const KEEP_ENGLISH =
 
 const GO_FILE = /(^|\/)(go\.mod|go\.sum|go\.work)$|\.go$/
 const NPM_FILE = /(^|\/)package\.json$|\.(?:[cm]?[jt]sx?|vue|svelte|astro)$/
+
+/** Whether `path` is Go code or a Go module file. */
+export const isGoPath = (path: string): boolean => GO_FILE.test(path)
+
+/** Whether `path` is an npm manifest or JavaScript-family code. */
+export const isNpmPath = (path: string): boolean => NPM_FILE.test(path)
 
 /** Where the agent reads dependency versions: npm manifests, Go module files, or both. */
 function dependencySources(input: ReviewPromptInput): string {
@@ -168,8 +175,6 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
       '- `summary`: what the change does and the problems you report in this answer. Do not restate open or resolved threads in it; the review counts earlier threads itself.',
       '- Ground findings in code you read. A claim about code outside the diff (a caller, a guard that does or does not exist, another method relying on a value, a test that is missing) should come from reading that code with the tools: list what you read in `evidence` (path, line, what it shows).',
       '- Do not drop a suspicion because you could not prove it. When something looks wrong but a premise is still open after you looked (you ran out of turns, the code path is too indirect), report it with `unverified: true`: a second reviewer checks every such finding against the code and posts it only when it holds, so a missed bug costs more than a suspicion that turns out wrong. Write its title and body as the problem it would be (what breaks, when), and say in `evidence` what you read; do not write that you did not check something. Leave `unverified` out for findings you confirmed.',
-      '- Before calling a flag, field or return value wrong, find every place that reads and writes it (code.symbol with `references: true`) and make sure your fix would not break one of them.',
-      '- Lockfiles (package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock, go.sum) are usually left out of the diff and too large for the search tools, so a search that finds nothing in them proves nothing. Never claim that a lockfile lacks a package, has a wrong entry or must be updated unless the computed dependency section or lockfiles.resolve says so; when the section says a lockfile is consistent, do not ask to update it.',
       '- When a finding applies one of the review rules in the context, set `rule`: `source` is the exact `source` attribute of its `<rules>` block and `section` the heading of the rule in that file (leave it out when the rule has no heading). Leave `rule` out for findings no rule names; never invent a source.',
       '- verdict is `needs-changes` when any major or critical problem remains, `looks-good` otherwise.',
       '- `walkthrough`: the changes in scope grouped by logical change, most important first; each entry lists its files and says in one or two sentences what changed and why. Group related files instead of listing each one.',
@@ -180,34 +185,11 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
     ].join('\n'),
     [
       'How to review:',
-      '- Before saying tests are missing, look for them: the files in scope of the merge request (other parts of a split review included) and the test files of the checkout (`__tests__/`, `*.test.*`, `*.spec.*`, the computed impact section). Name the test file you looked at in `evidence`. When the review rules say the repository has no tests, do not ask for them.',
       `- Go through every changed file in the diff. Before judging a change, open the code around it, its callers and the code paths it touches with the tools; the larger the diff, the more you read.`,
-      '- Check error paths, retries and idempotency, edge cases (empty, missing, boundary values), concurrency and ordering, and the contract with callers (types, return values, side effects).',
-      '- Investigate every suspicious pattern instead of explaining it away: a flag reset in one path but not another, state kept across calls, a case the old code handled and the new one does not, an early return, an ordering assumption. When in doubt, look closer and report.',
-      '- Report every distinct problem you find, up to the comment limit; do not stop after the first one. A single comment on a large change is right only when the rest really is clean.',
     ].join('\n'),
-    packageRules(input),
     `Severity:\n${severityGuide()}`,
   ]
   return parts.join('\n\n')
-}
-
-/** Prompt block on dependencies and public API: when to reach for the package tools and how. */
-function packageRules(input: ReviewPromptInput): string {
-  const paths = input.part?.files ?? input.files.map((file) => file.path)
-  const go = paths.some((path) => GO_FILE.test(path))
-  return [
-    'Packages and public API:',
-    '- A dependency version change (the computed dependency section lists `a → b`): call package_changes with `package`, `from` = a and `to` = b: it returns the API diff, for a third-party library its changelog, and the uses the upgrade affects. Report the uses in this checkout the change breaks or that need a check, at the changed manifest line, with the affected files named. No comment when nothing used changed.',
-    '- A change to the public API of a package other repositories import (exports removed, renamed or with a new signature, a type or interface changed, behavior a caller relies on): call package_usage for the package, then with `export` for the code of the uses of the changed export, and say which repositories and how many uses break. Without users outside this repository, judge it as an internal change. A breaking change needs a major version bump; say so when the change ships under a minor or patch release.',
-    '- Before flagging code as reinventing something, find_packages for an organization package that already offers it; report only an exact equivalent the repository could import, as `minor`.',
-    ...(go
-      ? [
-          '- Go: packages under `internal/` and `main` packages cannot be imported by other modules, so their changes only reach callers in this module: find those with the search tools, not the package tools. Exported identifiers of other packages are public API: adding a method to an exported interface breaks every type outside the module that implements it, and removing or changing an exported function, method, field or constant breaks its callers. A new major version of a module changes its import path (`/v2`); a breaking change without it is a problem.',
-          '- Go: the version this repository uses is the `require` line of the go.mod that owns the file (a `replace` with a local path means the code is in this checkout). Pass it as `version` to package_api, so the signatures you check against are the ones this code compiles with.',
-        ]
-      : []),
-  ].join('\n')
 }
 
 /**
@@ -661,6 +643,8 @@ export function reviewPromptVersion(): string {
       reviewSystemPrompt(sampleInput('main.go', { language: 'English' })),
       reviewContext(everything),
       reviewPrompt(everything),
+      JSON.stringify(reviewDefaults.map(({ id, group, label }) => [id, group, label])),
+      defaultsBlock(new Set(), { go: true, npm: true }),
       scenarioPrompt(everything),
       SCENARIO_SYSTEM,
       INVESTIGATE_FOLLOW_UP,

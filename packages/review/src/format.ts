@@ -107,26 +107,39 @@ export function commentBody(
 export function rulesNotice(
   input: {
     sources: readonly StoredRuleSource[]
-    reviewMd: 'repo' | 'virtual' | 'none'
+    /** Whether any review rule was read; older records only have `reviewMd`. */
+    hasRules?: boolean
+    reviewMd?: 'repo' | 'virtual' | 'none'
     rulesPageUrl?: string
   },
   messages: ReviewMessages = englishReviewMessages,
 ): string {
   const { t } = messages
-  const labels = input.sources.map((source) => {
+  const labels = input.sources.flatMap((source) => {
+    if (source.kind === 'defaults' || source.kind === 'image-checks' || source.skipped) return []
     const label = `\`${source.label.replace(/`/g, '')}\``
-    if (source.status === 'missing' || source.status === 'unreadable')
-      return t('rules.skipped', { label, reason: source.status })
-    return source.targetBranch ? t('rules.targetBranch', { label }) : label
+    if (source.status && source.status !== 'ok')
+      return [t('rules.skipped', { label, reason: SKIP_REASONS[source.status] })]
+    return [source.targetBranch ? t('rules.targetBranch', { label }) : label]
   })
   const used = labels.length ? `<sub>${t('rules.used', { sources: labels.join(' · ') })}</sub>` : ''
-  const none =
-    input.reviewMd === 'none'
-      ? input.rulesPageUrl
-        ? t('rules.none', { url: input.rulesPageUrl })
-        : t('rules.noneNoLink')
-      : ''
+  const noRules = input.hasRules === undefined ? input.reviewMd === 'none' : !input.hasRules
+  const none = noRules
+    ? input.rulesPageUrl
+      ? t('rules.none', { url: input.rulesPageUrl })
+      : t('rules.noneNoLink')
+    : ''
   return [none, used].filter(Boolean).join('\n\n')
+}
+
+const SKIP_REASONS: Record<Exclude<NonNullable<StoredRuleSource['status']>, 'ok'>, string> = {
+  missing: 'missing',
+  unreadable: 'not readable',
+  forbidden: 'no access',
+  'other-forge': 'other forge',
+  'unknown-repo': 'unknown repository',
+  cycle: 'cycle',
+  'too-deep': 'too deep',
 }
 
 /**

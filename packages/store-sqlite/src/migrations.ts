@@ -1490,6 +1490,15 @@ export const migrations: readonly Migration[] = [
                   AND coalesce(json_extract(event, '$.details.method'), '') NOT IN ('link', 'login'))));
     `,
   },
+  {
+    version: 51,
+    sql: `
+      ALTER TABLE review_files ADD COLUMN kind TEXT NOT NULL DEFAULT 'virtual';
+      ALTER TABLE review_file_history ADD COLUMN kind TEXT NOT NULL DEFAULT 'virtual';
+      UPDATE review_gates SET level = 'no-offer' WHERE level = 'silent';
+      CREATE INDEX IF NOT EXISTS review_links_source_repo ON review_links (source_repo);
+    `,
+  },
 ]
 
 /**

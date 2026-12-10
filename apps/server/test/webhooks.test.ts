@@ -529,18 +529,19 @@ describe('note events', () => {
     expect(await jobs()).toEqual([])
   })
 
-  test('silent repositories queue nothing by themselves and answer no thread replies', async () => {
+  test('a repository that offers nothing posts nothing on its own but answers thread replies', async () => {
     await store.settings.put({
       id: 'quiet',
       key: 'mergeRequests.review',
       scope: { repos: ['work:games/*'] },
-      value: { mode: 'silent', reason: 'Values only' },
+      value: { mode: 'requested', offer: false, reason: 'Values only' },
       secret: false,
       updatedAt: '2026-10-01T00:00:00.000Z',
     })
     expect(
       await ignored(await hook('Merge Request Hook', mergeRequestEvent({ action: 'open' }))),
-    ).toContain('silent')
+    ).toContain('nothing is offered')
+    expect(notes).toEqual([])
     discussions = [
       {
         id: 'disc-1',
@@ -559,8 +560,7 @@ describe('note events', () => {
       },
     ]
     await hook('Note Hook', noteEvent('Why, @holtkeeper?', { type: 'DiffNote' }))
-    expect(await jobs()).toEqual([])
-    expect(notes).toEqual([])
+    expect((await jobs()).map((job) => job.analyzer)).toEqual(['review'])
   })
 
   test('repo.analyzers cannot turn the review off', async () => {

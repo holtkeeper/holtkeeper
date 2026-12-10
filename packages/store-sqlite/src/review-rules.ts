@@ -3,16 +3,18 @@ import type { Database } from 'bun:sqlite'
 import type {
   ReviewFileRevision,
   ReviewLink,
+  ReviewLinkSource,
   ReviewProposal,
   ReviewRulesStore,
   VirtualReviewFile,
   VirtualReviewFileInput,
 } from '@holtkeeper/store'
-import { ReviewFileVersionConflictError } from '@holtkeeper/store'
+import { includeCountsOf, ReviewFileVersionConflictError, sameLinkSource } from '@holtkeeper/store'
 
 interface FileRow {
   repo: string
   text: string
+  kind: string
   use_virtual: number
   version: number
   updated_at: string
@@ -23,6 +25,7 @@ interface RevisionRow {
   repo: string
   version: number
   text: string
+  kind: string
   use_virtual: number
   author: string
   at: string
@@ -43,9 +46,12 @@ interface DataRow {
   data: string
 }
 
+const kindOf = (kind: string) => (kind === 'page' ? 'page' : 'virtual')
+
 const toFile = (row: FileRow): VirtualReviewFile => ({
   repo: row.repo,
   text: row.text,
+  kind: kindOf(row.kind),
   useVirtual: row.use_virtual === 1,
   version: row.version,
   updatedAt: row.updated_at,
@@ -56,6 +62,7 @@ const toRevision = (row: RevisionRow): ReviewFileRevision => ({
   repo: row.repo,
   version: row.version,
   text: row.text,
+  kind: kindOf(row.kind),
   useVirtual: row.use_virtual === 1,
   author: row.author,
   at: row.at,
@@ -83,16 +90,17 @@ const toProposal = (row: DataRow): ReviewProposal => JSON.parse(row.data)
 export function sqliteReviewRules(db: Database): ReviewRulesStore {
   const sql = {
     getFile: db.query<FileRow, [string]>('SELECT * FROM review_files WHERE repo = ?'),
-    upsertFile: db.query<FileRow, [string, string, number, number, string, string]>(
-      `INSERT INTO review_files (repo, text, use_virtual, version, updated_at, updated_by)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    upsertFile: db.query<FileRow, [string, string, number, number, string, string, string]>(
+      `INSERT INTO review_files (repo, text, use_virtual, version, updated_at, updated_by, kind)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
        ON CONFLICT (repo) DO UPDATE SET text = excluded.text, use_virtual = excluded.use_virtual,
+         kind = excluded.kind,
          version = excluded.version, updated_at = excluded.updated_at, updated_by = excluded.updated_by
        RETURNING *`,
     ),
     addRevision: db.prepare(
-      `INSERT INTO review_file_history (repo, version, text, use_virtual, author, at, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO review_file_history (repo, version, text, use_virtual, author, at, note, kind)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
     history: db.query<RevisionRow, [string, number]>(
       'SELECT * FROM review_file_history WHERE repo = ? ORDER BY version DESC LIMIT ?',
@@ -113,6 +121,7 @@ export function sqliteReviewRules(db: Database): ReviewRulesStore {
        WHERE repo = ? AND source_repo = ? AND source_kind = ? AND source_path = ?`,
     ),
     removeLink: db.prepare('DELETE FROM review_links WHERE id = ?'),
+    allLinks: db.query<LinkRow, []>('SELECT * FROM review_links'),
     proposals: db.query<DataRow, [string | null, string | null, number]>(
       `SELECT data FROM review_proposals
        WHERE (?1 IS NULL OR repo = ?1)
@@ -143,6 +152,7 @@ export function sqliteReviewRules(db: Database): ReviewRulesStore {
         version,
         input.at,
         input.by,
+        input.kind ?? 'virtual',
       )
       sql.addRevision.run(
         input.repo,
@@ -152,9 +162,31 @@ export function sqliteReviewRules(db: Database): ReviewRulesStore {
         input.by,
         input.at,
         input.note ?? null,
+        input.kind ?? 'virtual',
       )
       if (!row) throw new Error(`virtual REVIEW.md of ${input.repo} was not written`)
       return toFile(row)
+    },
+  )
+
+  const replaceLinks = db.transaction(
+    (repo: string, sources: readonly ReviewLinkSource[], at: string, by: string) => {
+      const current = sql.links.all(repo).map(toLink)
+      for (const link of current)
+        if (!sources.some((source) => sameLinkSource(source, link.source)))
+          sql.removeLink.run(link.id)
+      for (const source of sources) {
+        if (current.some((link) => sameLinkSource(link.source, source))) continue
+        sql.addLink.run(
+          crypto.randomUUID(),
+          repo,
+          source.repo,
+          source.kind,
+          source.path ?? '',
+          at,
+          by,
+        )
+      }
     },
   )
 
@@ -212,6 +244,8 @@ export function sqliteReviewRules(db: Database): ReviewRulesStore {
       return row ? toLink(row) : link
     },
     removeLink: async (id) => sql.removeLink.run(id).changes > 0,
+    replaceLinks: async (repo, sources, at, by) => replaceLinks(repo, sources, at, by),
+    includeCounts: async () => includeCountsOf(sql.allLinks.all().map(toLink)),
     proposals: async (filter) =>
       sql.proposals
         .all(

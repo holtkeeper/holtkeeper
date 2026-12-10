@@ -88,6 +88,33 @@ export function ruleFilePaths(paths: readonly string[]): string[] {
     .slice(0, MAX_RULE_FILES)
 }
 
+/** Most document paths `docPaths` returns. */
+export const MAX_DOC_PATHS = 200
+
+const DOC_FILE = /\.(?:md|mdx|txt)$/i
+
+const docRank = (path: string) => (!path.includes('/') ? 0 : path.startsWith('docs/') ? 1 : 2)
+
+/**
+ * The documents among `paths` that are not rules files (`.md`, `.mdx`, `.txt` outside vendored
+ * and build folders): root files first, then `docs/**`, then the rest, each by path. `total`
+ * counts all of them; `paths` holds at most `max` (default `MAX_DOC_PATHS`).
+ */
+export function docPaths(
+  paths: readonly string[],
+  max = MAX_DOC_PATHS,
+): { paths: string[]; total: number } {
+  const docs = paths.filter(
+    (path) => DOC_FILE.test(path) && !SKIPPED_DIRS.test(path) && !isRuleFilePath(path),
+  )
+  return {
+    paths: docs
+      .toSorted((a, b) => docRank(a) - docRank(b) || (a < b ? -1 : a > b ? 1 : 0))
+      .slice(0, max),
+    total: docs.length,
+  }
+}
+
 const ALL_FILES = new Set(['**', '**/*', '*'])
 
 type Placement = { activation: RuleActivation; globs: string[] }

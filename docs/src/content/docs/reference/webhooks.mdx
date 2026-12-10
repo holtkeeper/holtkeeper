@@ -65,9 +65,9 @@ Triggers (which analyzers run on push, tag, merge request and label events) are 
 
 Anyone who can comment on the merge request can run commands, and their agent runs count as work a person started for the AI budget. Answers are posted as a note, or as a reply when the command was posted in a thread.
 
-## Read-only repositories
+## Repositories reviewed only when asked
 
-A frozen repository (`repo.freeze`) is still analyzed: pushes queue their analyzers. Holtkeeper never comments, reviews, opens merge requests or reacts to merge request events there.
+Where **Merge request reviews** is _Only when asked_, merge request events queue no review and post nothing, and policies run without their comment and label actions. Mentions, `/holtkeeper review` and replies in Holtkeeper's threads are still answered. Pushes queue their analyzers as everywhere.
 
 ## Outgoing webhooks
 

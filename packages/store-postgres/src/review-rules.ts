@@ -5,7 +5,7 @@ import type {
   ReviewRulesStore,
   VirtualReviewFile,
 } from '@holtkeeper/store'
-import { ReviewFileVersionConflictError } from '@holtkeeper/store'
+import { includeCountsOf, ReviewFileVersionConflictError, sameLinkSource } from '@holtkeeper/store'
 import type { SQL } from 'bun'
 
 import { iso, num, type PgTimestamp } from './rows.ts'
@@ -14,6 +14,7 @@ import type { Db } from './tables.ts'
 interface FileRow {
   repo: string
   text: string
+  kind: string
   use_virtual: boolean
   version: number
   updated_at: PgTimestamp
@@ -24,6 +25,7 @@ interface RevisionRow {
   repo: string
   version: number
   text: string
+  kind: string
   use_virtual: boolean
   author: string
   at: PgTimestamp
@@ -40,9 +42,12 @@ interface LinkRow {
   created_by: string
 }
 
+const kindOf = (kind: string) => (kind === 'page' ? 'page' : 'virtual')
+
 const toFile = (row: FileRow): VirtualReviewFile => ({
   repo: row.repo,
   text: row.text,
+  kind: kindOf(row.kind),
   useVirtual: row.use_virtual,
   version: num(row.version),
   updatedAt: iso(row.updated_at),
@@ -53,6 +58,7 @@ const toRevision = (row: RevisionRow): ReviewFileRevision => ({
   repo: row.repo,
   version: num(row.version),
   text: row.text,
+  kind: kindOf(row.kind),
   useVirtual: row.use_virtual,
   author: row.author,
   at: iso(row.at),
@@ -102,16 +108,18 @@ export function postgresReviewRules(db: () => Promise<Db>, schema: string): Revi
           throw new ReviewFileVersionConflictError(input.repo, stored)
         const version = stored + 1
         const [saved]: FileRow[] = await tx`
-          INSERT INTO ${t.reviewFiles} (repo, text, use_virtual, version, updated_at, updated_by)
-          VALUES (${input.repo}, ${input.text}, ${input.useVirtual}, ${version}, ${input.at}, ${input.by})
+          INSERT INTO ${t.reviewFiles} (repo, text, use_virtual, version, updated_at, updated_by, kind)
+          VALUES (${input.repo}, ${input.text}, ${input.useVirtual}, ${version}, ${input.at}, ${input.by},
+            ${input.kind ?? 'virtual'})
           ON CONFLICT (repo) DO UPDATE SET text = excluded.text, use_virtual = excluded.use_virtual,
+            kind = excluded.kind,
             version = excluded.version, updated_at = excluded.updated_at,
             updated_by = excluded.updated_by
           RETURNING *`
         await tx`
-          INSERT INTO ${t.reviewFileHistory} (repo, version, text, use_virtual, author, at, note)
+          INSERT INTO ${t.reviewFileHistory} (repo, version, text, use_virtual, author, at, note, kind)
           VALUES (${input.repo}, ${version}, ${input.text}, ${input.useVirtual}, ${input.by},
-            ${input.at}, ${input.note ?? null})`
+            ${input.at}, ${input.note ?? null}, ${input.kind ?? 'virtual'})`
         if (!saved) throw new Error('virtual REVIEW.md upsert returned nothing')
         return toFile(saved)
       })
@@ -157,6 +165,30 @@ export function postgresReviewRules(db: () => Promise<Db>, schema: string): Revi
       const { sql, t } = await db()
       const rows = await sql`DELETE FROM ${t.reviewLinks} WHERE id = ${id} RETURNING id`
       return rows.length > 0
+    },
+    async replaceLinks(repo, sources, at, by) {
+      const { sql, t } = await db()
+      await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`holtkeeper.review-links:${schema}:${repo}`}, 0))`
+        const current: LinkRow[] = await tx`SELECT * FROM ${t.reviewLinks} WHERE repo = ${repo}`
+        for (const link of current.map(toLink))
+          if (!sources.some((source) => sameLinkSource(source, link.source)))
+            await tx`DELETE FROM ${t.reviewLinks} WHERE id = ${link.id}`
+        for (const source of sources) {
+          if (current.some((row) => sameLinkSource(toLink(row).source, source))) continue
+          await tx`
+            INSERT INTO ${t.reviewLinks}
+              (id, repo, source_repo, source_kind, source_path, created_at, created_by)
+            VALUES (${crypto.randomUUID()}, ${repo}, ${source.repo}, ${source.kind},
+              ${source.path ?? ''}, ${at}, ${by})
+            ON CONFLICT DO NOTHING`
+        }
+      })
+    },
+    async includeCounts() {
+      const { sql, t } = await db()
+      const rows: LinkRow[] = await sql`SELECT * FROM ${t.reviewLinks} WHERE repo <> source_repo`
+      return includeCountsOf(rows.map(toLink))
     },
     async proposals(filter) {
       const { sql, t } = await db()

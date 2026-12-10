@@ -7,10 +7,9 @@ import { usePeopleSummary } from '../../../api/settings-people.ts'
 import { plural } from '../../../lib/format.ts'
 import { reachLevels } from '../../../lib/people.ts'
 import { userRoleDescriptions, userRoleLabels } from '../../../lib/roles.ts'
-import { ErrorState, Panel, Placeholder, Tag, notify } from '../../../ui/index.ts'
+import { Panel, Tag, notify } from '../../../ui/index.ts'
 import { useSession } from '../../shell/session.ts'
 import { People } from '../../users/People.tsx'
-import { SettingEntries } from '../SettingEntries.tsx'
 import { SettingsSection } from '../SettingsSection.tsx'
 
 const roleIds = ['super-admin', 'admin', 'member', 'agent'] as const
@@ -119,28 +118,7 @@ function Reach() {
   )
 }
 
-function ReadOnlyRepos() {
-  const { can } = useSession()
-  const settings = useSettings(can('settings:read'))
-  if (!can('settings:read')) return null
-  const definition = settings.data?.definitions.find((d) => d.key === 'repo.freeze')
-  return (
-    <SettingsSection
-      title="Read-only repositories"
-      description="Holtkeeper still analyses these, but never pushes, comments, labels or opens merge requests there. The most specific entry wins: one with frozen off keeps its repositories writable under a broader freeze."
-    >
-      {settings.isPending ? (
-        <Placeholder className="h-32" />
-      ) : settings.isError ? (
-        <ErrorState error={settings.error} />
-      ) : definition ? (
-        <SettingEntries data={settings.data} definition={definition} />
-      ) : null}
-    </SettingsSection>
-  )
-}
-
-/** Settings › People & access: the people, the roles, Reach and read-only repositories. */
+/** Settings › People & access: the people, the roles and Reach. */
 export function PeopleSection() {
   const { can, canGlobal } = useSession()
   return (
@@ -148,7 +126,6 @@ export function PeopleSection() {
       {canGlobal('users:read') ? <People /> : null}
       {canGlobal('users:read') ? <Roles /> : null}
       {can('settings:read') ? <Reach /> : null}
-      <ReadOnlyRepos />
     </>
   )
 }

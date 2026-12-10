@@ -6,7 +6,6 @@ import type { ServerDeps } from './context.ts'
 import { lastLibraryRun, librariesConfigOf, librariesEnabled } from './libraries.ts'
 import { libraryProgress } from './library-progress.ts'
 import type { Metrics } from './metrics.ts'
-import { retiredReadOnlyEntries } from './read-only.ts'
 import { workerStorageReports } from './storage-reports.ts'
 import { storageHistory, storageOverview, weekAgoSnapshot } from './storage.ts'
 
@@ -111,23 +110,6 @@ export function createProbes(options: ProbeOptions): Probes {
  */
 export const releaseVersion = (version?: string): string | undefined =>
   (version ?? Bun.env.HOLTKEEPER_VERSION)?.trim() || undefined
-
-/**
- * The `warn` check listing stored `repo.readOnly: true` entries, which no longer stop writes;
- * `undefined` when there are none.
- */
-export async function retiredReadOnlyCheck(
-  store: Pick<Store, 'settings'>,
-): Promise<SystemHealthCheck | undefined> {
-  const leftover = await retiredReadOnlyEntries(store)
-  if (leftover.length === 0) return undefined
-  return {
-    id: 'retired-read-only',
-    label: 'Read-only entries',
-    status: 'warn',
-    detail: `${leftover.length} retired repo.readOnly ${leftover.length === 1 ? 'entry no longer protects its' : 'entries no longer protect their'} repositories: set them again as repo.freeze`,
-  }
-}
 
 const webhookPath = /^\/api\/webhooks\/([^/]+)/
 
@@ -254,7 +236,6 @@ export async function systemHealth(
     library,
     overview,
     history,
-    retired,
     artifactStore,
   ] = await Promise.all([
     failureOf(() => store.jobs.list({ limit: 1 }), timeoutMs),
@@ -273,7 +254,6 @@ export async function systemHealth(
     })),
     storageOverview({ providers: deps.storage ?? [], kv: store.kv, now }),
     storageHistory(store.kv),
-    retiredReadOnlyCheck(store).catch(() => undefined),
     deps.artifacts
       ? artifactStoreView(deps.artifacts, deps.config.server, timeoutMs)
       : Promise.resolve(undefined),
@@ -304,7 +284,6 @@ export async function systemHealth(
         ]
       : []),
     ...(library ? [library] : []),
-    ...(retired ? [retired] : []),
   ]
   const past = weekAgoSnapshot(history, now)
   return {

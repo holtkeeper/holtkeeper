@@ -43,4 +43,4 @@ Missing keys keep `defaultApprovalsConfig()`: both switches off, every release c
 - `blockedHits(paths, globs)` — the paths any glob matches (`Bun.Glob`, dot files included).
 - `withinHours(hours, now)`.
 - `checkRelease(config.release, facts, now)` → `{ ok, conditions }`: each asked condition (and `hours` when set) with whether it holds.
-- `hardGuard(facts)` → the first guard that blocks (`silent`, `bot-author`, `approvals-file` when a changed path is the root APPROVALS.md, so no rule approves a change to the rules, `blocked-paths`, `open-findings`) or `undefined`; `guardReason(guard, facts)` says why in one sentence. These apply whatever the file says.
+- `hardGuard(facts)` → the first guard that blocks (`asked-only` for repositories reviewed only when someone asks with nothing offered, `bot-author`, `approvals-file` when a changed path is the root APPROVALS.md, so no rule approves a change to the rules, `blocked-paths`, `open-findings`) or `undefined`; `guardReason(guard, facts)` says why in one sentence. These apply whatever the file says.

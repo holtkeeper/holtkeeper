@@ -176,14 +176,14 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'rules.skipped': {
       text: '{label} (skipped: {reason})',
-      note: 'One entry of rules.used for a linked file that could not be read; {reason} stays in English.',
+      note: 'One entry of rules.used for an included file that could not be read; {reason} stays in English.',
     },
     'rules.none': {
-      text: '⚠️ No REVIEW.md: add one to the repository or edit the virtual REVIEW.md [in Holtkeeper]({url}).',
+      text: "⚠️ No review rules: include the repository's REVIEW.md or write rules on its [rules page in Holtkeeper]({url}).",
       note: 'Shown when the repository has no review rules; {url} is a link to the panel.',
     },
     'rules.noneNoLink': {
-      text: '⚠️ No REVIEW.md: add one to the repository or write a virtual REVIEW.md in Holtkeeper.',
+      text: '⚠️ No review rules: add a REVIEW.md to the repository or write rules on its rules page in Holtkeeper.',
       note: 'As rules.none, when the panel address is unknown.',
     },
     'finding.rule': {

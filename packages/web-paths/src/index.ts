@@ -42,22 +42,27 @@ interface ReviewsSearch {
 /** Tabs of the repository hub; `overview` is the default. */
 type RepoHubTab =
   | 'overview'
-  | 'security'
-  | 'libraries'
   | 'reviews'
   | 'rules'
+  | 'automatic-review'
+  | 'auto-approve'
+  | 'commits'
+  | 'security'
+  | 'libraries'
   | 'releases'
   | 'settings'
 
 /**
  * What a repository hub link opens: a tab, an area of it (`section`, e.g. `licenses` on Security,
- * `suggestions` on Rules or `review` on Settings), and a file at a ref for areas that show one.
+ * `suggestions` or `image-checks` on Rules), a file at a ref for areas that show one, and a
+ * 1-based `line` of the rules page.
  */
 interface RepoHubSearch {
   tab?: RepoHubTab
   section?: string
   file?: string
   ref?: string
+  line?: string
 }
 
 /** `/repos/<forge>/<path>` for a `forge:path` key, each segment encoded on its own. */

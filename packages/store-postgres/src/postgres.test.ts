@@ -1212,10 +1212,35 @@ describe.skipIf(!url || !admin)('postgres store', () => {
          VALUES ($1, $2, now(), $3, $4, 'user', $3, 'ok', 'ui', ${json({ action, details })})`,
         [index + 1, `e${index}`, target, action],
       )
-    expect(await migrate(admin!, schema)).toContain(48)
+    expect(await migrate(admin!, schema)).toContain(49)
     const store = postgresStore({ url: url!, schema })
     const legacy = (await store.users.listUsers()).filter((u) => u.legacy).map((u) => u.id)
     expect(legacy).toEqual(['person', 'enrolled'])
+    await store.close()
+  })
+
+  test('migration 50 adds the rules page kind and turns silent gates into no-offer ones', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 49),
+    )
+    const exec = (query: string) => admin!.unsafe(query.replaceAll('$schema', schema))
+    await exec(
+      `INSERT INTO $schema.review_files (repo, text, use_virtual, version, updated_at, updated_by)
+       VALUES ('work:acme/widget', '- Old.', true, 1, now(), 'u1')`,
+    )
+    await exec(
+      `INSERT INTO $schema.review_gates (forge, repo, merge_request, level, requests, created_at, updated_at)
+       VALUES ('work', 'acme/widget', 3, 'silent', 0, now(), now())`,
+    )
+    expect(await migrate(admin!, schema)).toContain(50)
+    const store = postgresStore({ url: url!, schema })
+    expect(await store.reviewRules.getFile('work:acme/widget')).toMatchObject({ kind: 'virtual' })
+    expect(await store.reviewGates.get({ forge: 'work', path: 'acme/widget' }, 3)).toMatchObject({
+      level: 'no-offer',
+    })
     await store.close()
   })
 })

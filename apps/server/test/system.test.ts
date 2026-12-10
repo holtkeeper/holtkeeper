@@ -203,27 +203,11 @@ describe('GET /api/system/health', () => {
     expect(health.storage).toEqual({ totalBytes: 5 })
   })
 
-  test('warns about retired repo.readOnly entries and leaves out a blank version', async () => {
+  test('leaves out a blank version', async () => {
     const store = memoryStore()
-    for (const [id, value] of [
-      ['frozen', true],
-      ['open', false],
-    ] as const)
-      await store.settings.put({
-        id,
-        key: 'repo.readOnly',
-        scope: { repos: ['work:widgets/board'] },
-        value,
-        secret: false,
-        updatedAt: now.toISOString(),
-      })
     const health = (await (
       await setup(store, { version: '  ' }).request('/api/system/health')
     ).json()) as SystemHealth
-    expect(health.checks.find((check) => check.id === 'retired-read-only')).toMatchObject({
-      status: 'warn',
-      detail: expect.stringContaining('1 retired repo.readOnly entry'),
-    })
     expect(health.version).toBeUndefined()
   })
 

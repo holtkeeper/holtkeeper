@@ -127,6 +127,31 @@ describe('migrate', () => {
     db.close()
   })
 
+  test('v51 adds the rules page kind and turns silent gates into no-offer ones', async () => {
+    const db = new Database(':memory:')
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 50),
+    )
+    db.run(
+      `INSERT INTO review_files (repo, text, use_virtual, version, updated_at, updated_by)
+       VALUES ('work:acme/widget', '- Old.', 1, 1, '2026-11-01', 'u1')`,
+    )
+    db.run(
+      `INSERT INTO review_gates (forge, repo, merge_request, level, requests, created_at, updated_at)
+       VALUES ('work', 'acme/widget', 3, 'silent', 0, '2026-11-01', '2026-11-01')`,
+    )
+    migrate(db)
+    expect(versions(db)).toContain(51)
+    expect(db.query<{ kind: string }, []>('SELECT kind FROM review_files').get()?.kind).toBe(
+      'virtual',
+    )
+    expect(db.query<{ level: string }, []>('SELECT level FROM review_gates').get()?.level).toBe(
+      'no-offer',
+    )
+    db.close()
+  })
+
   test('v7 adds config documents, their history and kv to a v6 database', () => {
     const db = new Database(':memory:')
     migrate(

@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import type {
+  PickerFilesAnswer,
+  PickerReposAnswer,
+  ReviewDefaultsView,
   ReviewDraftState,
   ReviewProposalList,
-  ReviewRulesBulkLinkResult,
   ReviewRulesEffective,
-  ReviewRulesView,
+  ReviewRulesPageProblems,
+  ReviewRulesPageView,
+  ReviewRulesPreview,
 } from '@holtkeeper/api'
 import { noAuth } from '@holtkeeper/auth-none'
 import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
@@ -13,7 +17,7 @@ import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import type { Discussion } from '@holtkeeper/forge'
 import { builtinSettings } from '@holtkeeper/settings'
-import type { Store, VirtualReviewFile } from '@holtkeeper/store'
+import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 
@@ -134,148 +138,211 @@ beforeEach(() => {
   })
 })
 
-describe('GET /api/review-rules', () => {
-  test('shows the real REVIEW.md, nested and context files and who may manage them', async () => {
-    const view = await json<ReviewRulesView>(call('GET', `/review-rules?repo=${repo}`, 'reader'))
+const listFleet = () =>
+  store.kv?.set('poll-fleet:work', {
+    repos: ['shapes/circle', 'shapes/base', 'shapes/square', 'colors/red'].map((path) => ({
+      forge: 'work',
+      path,
+    })),
+    attempts: [],
+  })
+
+describe('GET /api/review-rules/page', () => {
+  test('computes the page from the repository until the first save', async () => {
+    const view = await json<ReviewRulesPageView>(
+      call('GET', `/review-rules/page?repo=${repo}`, 'reader'),
+    )
     expect(view).toMatchObject({
       repo,
       canManage: false,
-      reviewMd: 'repo',
-      useVirtual: false,
-      realFile: {
-        path: 'REVIEW.md',
-        url: 'https://forge.test/shapes/circle/-/blob/HEAD/REVIEW.md',
-      },
-      nested: [{ path: 'src/api/REVIEW.md' }],
-      context: [{ path: 'AGENTS.md' }],
-      links: [],
-      openProposals: 0,
-      assetsInherited: true,
+      stored: false,
+      version: 0,
+      text: '@@defaults\n\n@./REVIEW.md\n\n@@image-checks\n',
+      defaults: { on: 13, total: 13 },
+      suggestions: [],
+      warnings: [],
     })
-    expect(view.assets.enabled).toBe(true)
-    const managed = await json<ReviewRulesView>(
-      call('GET', `/review-rules?repo=${repo}`, 'maintainer'),
+    expect(view.directives.map((item) => [item.line, item.label, item.kind, item.status])).toEqual([
+      [1, 'Holtkeeper defaults', 'block', 'ok'],
+      [3, 'REVIEW.md', 'review', 'ok'],
+      [5, 'Image checks', 'block', 'ok'],
+    ])
+    expect(view.directives[1]).toMatchObject({
+      rules: 1,
+      url: 'https://forge.test/shapes/circle/-/blob/HEAD/REVIEW.md',
+    })
+    const managed = await json<ReviewRulesPageView>(
+      call('GET', `/review-rules/page?repo=${repo}`, 'maintainer'),
     )
     expect(managed.canManage).toBe(true)
-    expect((await call('GET', '/review-rules?repo=work:colors/red', 'reader')).status).toBe(403)
+    expect((await call('GET', '/review-rules/page?repo=work:colors/red', 'reader')).status).toBe(
+      403,
+    )
   })
 
-  test('effective rules are what the bot gets for the changed files', async () => {
+  test('effective rules follow the page and add nested REVIEW.md files of touched folders', async () => {
     const effective = await json<ReviewRulesEffective>(
       call('GET', `/review-rules/effective?repo=${repo}&files=src/api/a.ts`, 'reader'),
     )
-    expect(effective.reviewMd).toBe('repo')
     expect(effective.text).toContain('Widgets keep their size.')
     expect(effective.text).toContain('API widgets are versioned.')
-    expect(effective.sources.map((source) => source.label)).toContain('src/api/REVIEW.md')
-  })
-})
-
-describe('virtual REVIEW.md', () => {
-  test('writing needs settings:write, checks the version and switching seeds from the repository', async () => {
-    expect(
-      (await call('PUT', '/review-rules/virtual', 'reader', { repo, text: '- x' })).status,
-    ).toBe(403)
-    const seeded = await json<VirtualReviewFile>(
-      call('PUT', '/review-rules/mode', 'maintainer', {
-        repo,
-        useVirtual: true,
-        seedFromRepo: true,
-      }),
-    )
-    expect(seeded).toMatchObject({ useVirtual: true, version: 1 })
-    expect(seeded.text).toContain('Widgets keep their size.')
-    const written = await json<VirtualReviewFile>(
-      call('PUT', '/review-rules/virtual', 'maintainer', {
-        repo,
-        text: '- Widgets are round.',
-        expectedVersion: 1,
-      }),
-    )
-    expect(written).toMatchObject({ useVirtual: true, version: 2 })
-    expect(
-      (
-        await call('PUT', '/review-rules/virtual', 'maintainer', {
-          repo,
-          text: '- stale',
-          expectedVersion: 1,
-        })
-      ).status,
-    ).toBe(409)
-    const effective = await json<ReviewRulesEffective>(
-      call('GET', `/review-rules/effective?repo=${repo}`, 'reader'),
-    )
-    expect(effective.reviewMd).toBe('virtual')
-    expect(effective.text).toContain('Widgets are round.')
-    const history = await json<{ revisions: unknown[] }>(
-      call('GET', `/review-rules/history?repo=${repo}`, 'reader'),
-    )
-    expect(history.revisions).toHaveLength(2)
-    const events = await store.audit.list({ action: 'review-rules' })
-    expect(events.events.map((event) => event.action).toSorted()).toEqual([
-      'review-rules.mode',
-      'review-rules.virtual.update',
+    expect(effective.order.map((source) => [source.label, source.position])).toEqual([
+      ['AGENTS.md', 'before'],
+      ['Holtkeeper defaults', 'page'],
+      ['REVIEW.md', 'page'],
+      ['Image checks', 'page'],
+      ['src/api/REVIEW.md', 'after'],
     ])
+    expect(effective.notes).toHaveLength(3)
   })
 })
 
-describe('links', () => {
-  test('a linked file of another repository is read with the rules; bulk skips what the caller may not manage', async () => {
-    const source = { repo: 'work:shapes/base', kind: 'file', path: 'docs/widgets.md' }
-    const link = await json<{ id: string }>(
-      call('POST', '/review-rules/links', 'maintainer', { repo, source }),
-      201,
+describe('PUT /api/review-rules/page', () => {
+  test('saves the page, keeps links and checks the version', async () => {
+    await listFleet()
+    await seedProposal('p1')
+    const text =
+      '@@defaults\n\n# Widgets\n\n- Widgets are round.\n\n@work:shapes/base//docs/widgets.md\n'
+    expect(
+      (await call('PUT', '/review-rules/page', 'reader', { repo, text, expectedVersion: 0 }))
+        .status,
+    ).toBe(403)
+    const saved = await json<ReviewRulesPageView>(
+      call('PUT', '/review-rules/page', 'maintainer', {
+        repo,
+        text,
+        expectedVersion: 0,
+        appliedProposalIds: ['p1'],
+      }),
     )
+    expect(saved).toMatchObject({ stored: true, version: 1, text })
+    expect((await store.reviewRules.getProposal('p1'))?.status).toBe('applied')
+    expect((await store.reviewRules.links(repo)).map((link) => link.source)).toEqual([
+      { repo: 'work:shapes/base', kind: 'file', path: 'docs/widgets.md' },
+    ])
     const effective = await json<ReviewRulesEffective>(
       call('GET', `/review-rules/effective?repo=${repo}`, 'reader'),
     )
     expect(effective.text).toContain('Prefer round widgets.')
-    const view = await json<ReviewRulesView>(call('GET', `/review-rules?repo=${repo}`, 'reader'))
-    expect(view.links).toMatchObject([{ id: link.id, status: 'ok' }])
-
-    const bulk = await json<ReviewRulesBulkLinkResult>(
-      call('POST', '/review-rules/links/bulk', 'maintainer', {
-        source,
-        repos: ['work:shapes/square', 'work:colors/red', 'work:shapes/base'],
-      }),
-    )
-    expect(bulk.linked.map((item) => item.repo)).toEqual(['work:shapes/square'])
-    expect(bulk.skipped.map((item) => item.repo)).toEqual(['work:colors/red', 'work:shapes/base'])
-
+    expect(effective.text).toContain('Widgets are round.')
+    expect(effective.text).not.toContain('Widgets keep their size.')
     expect(
-      (await call('DELETE', `/review-rules/links/${link.id}?repo=${repo}`, 'maintainer')).status,
-    ).toBe(204)
-    expect(await store.reviewRules.links(repo)).toEqual([])
+      (await call('PUT', '/review-rules/page', 'maintainer', { repo, text, expectedVersion: 0 }))
+        .status,
+    ).toBe(409)
+    const history = await json<{ revisions: { kind: string }[] }>(
+      call('GET', `/review-rules/history?repo=${repo}`, 'reader'),
+    )
+    expect(history.revisions.map((revision) => revision.kind)).toEqual(['page'])
+    const events = await store.audit.list({ action: 'review-rules.page' })
+    expect(events.events[0]?.details).toMatchObject({
+      version: 1,
+      added: ['work:shapes/base//docs/widgets.md'],
+      applied: 1,
+    })
+    const preview = await json<ReviewRulesPreview>(
+      call('GET', `/review-rules/preview?repo=${repo}&line=7`, 'reader'),
+    )
+    expect(preview).toMatchObject({
+      label: 'shapes/base › docs/widgets.md',
+      status: 'ok',
+      rules: 1,
+    })
   })
 
-  test('linking needs settings:write on the source; effective rules hide sources the reader cannot read', async () => {
-    const source = { repo: 'work:colors/red', kind: 'file', path: 'src/palette.ts' }
-    const headers = { ...as('maintainer'), 'x-forwarded-groups': 'maintainer,guest' }
-    const linkAs = (path: string, body: unknown) =>
-      app.request(`/api${path}`, {
-        method: 'POST',
-        headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-    expect((await linkAs('/review-rules/links', { repo, source })).status).toBe(403)
-    expect((await linkAs('/review-rules/links/bulk', { source, repos: [repo] })).status).toBe(403)
-    expect(await store.reviewRules.links(repo)).toEqual([])
-
-    await json(
-      call('POST', '/review-rules/links', 'admin', {
-        repo,
-        source: { repo: 'work:colors/red', kind: 'file', path: 'REVIEW.md' },
-      }),
-      201,
+  test('a new include of a repository the saver cannot read is refused; readers see it as forbidden', async () => {
+    await listFleet()
+    const text = '@./REVIEW.md\n\n@work:colors/red//REVIEW.md\n'
+    const refused = await json<ReviewRulesPageProblems>(
+      call('PUT', '/review-rules/page', 'maintainer', { repo, text, expectedVersion: 0 }),
+      400,
     )
+    expect(refused.problems).toEqual([{ line: 3, message: 'You cannot read colors/red' }])
+    await json(call('PUT', '/review-rules/page', 'admin', { repo, text, expectedVersion: 0 }))
     const hidden = await json<ReviewRulesEffective>(
       call('GET', `/review-rules/effective?repo=${repo}`, 'reader'),
     )
     expect(hidden.text).not.toContain('Red widgets glow.')
+    expect(hidden.order.find((source) => source.label === 'colors/red › REVIEW.md')?.status).toBe(
+      'forbidden',
+    )
     const shown = await json<ReviewRulesEffective>(
       call('GET', `/review-rules/effective?repo=${repo}`, 'admin'),
     )
     expect(shown.text).toContain('Red widgets glow.')
+    const unknown = await json<ReviewRulesPageProblems>(
+      call('PUT', '/review-rules/page', 'admin', {
+        repo,
+        text: '@work:shapes/nowhere\n',
+        expectedVersion: 1,
+      }),
+      400,
+    )
+    expect(unknown.problems).toEqual([
+      { line: 1, message: 'Holtkeeper does not know shapes/nowhere.' },
+    ])
+  })
+})
+
+describe('defaults', () => {
+  test('turning an item off is stamped and kept at repository scope', async () => {
+    const off = await json<ReviewDefaultsView>(
+      call('PUT', '/review-rules/defaults', 'maintainer', {
+        repo,
+        id: 'concurrency',
+        on: false,
+        reason: 'Single-threaded widgets',
+      }),
+    )
+    expect(off).toMatchObject({ on: 12, total: 13, source: 'repository', canManage: true })
+    const item = off.groups
+      .flatMap((group) => group.items)
+      .find((each) => each.id === 'concurrency')
+    expect(item).toMatchObject({ on: false, off: { reason: 'Single-threaded widgets' } })
+    const page = await json<ReviewRulesPageView>(
+      call('GET', `/review-rules/page?repo=${repo}`, 'reader'),
+    )
+    expect(page.defaults).toEqual({ on: 12, total: 13 })
+    expect(
+      (await call('PUT', '/review-rules/defaults', 'maintainer', { repo, id: 'nope', on: false }))
+        .status,
+    ).toBe(400)
+    const all = await json<ReviewDefaultsView>(
+      call('PUT', '/review-rules/defaults', 'maintainer', { repo, allOn: true }),
+    )
+    expect(all.on).toBe(13)
+  })
+})
+
+describe('picker', () => {
+  test('lists readable repositories of the same forge and the files of one', async () => {
+    await listFleet()
+    await call('GET', `/review-rules/page?repo=${repo}`, 'reader')
+    const answer = await json<PickerReposAnswer>(
+      call('GET', `/review-rules/picker/repos?repo=${repo}&hasReviewMd=0`, 'reader'),
+    )
+    expect(answer.total).toBe(3)
+    expect(answer.this?.repo).toBe(repo)
+    expect(answer.other.map((row) => row.repo)).toEqual(['work:shapes/base', 'work:shapes/square'])
+    const matched = await json<PickerReposAnswer>(
+      call('GET', `/review-rules/picker/repos?repo=${repo}&hasReviewMd=0&q=bas`, 'reader'),
+    )
+    expect(matched.other.map((row) => row.repo)).toEqual(['work:shapes/base'])
+    const filesOf = await json<PickerFilesAnswer>(
+      call('GET', `/review-rules/picker/files?repo=${repo}&target=work:shapes/base`, 'reader'),
+    )
+    expect(filesOf.docs).toEqual([
+      { path: 'docs/widgets.md', kind: 'doc', directive: '@work:shapes/base//docs/widgets.md' },
+    ])
+    expect(
+      (
+        await call(
+          'GET',
+          `/review-rules/picker/files?repo=${repo}&target=work:colors/red`,
+          'reader',
+        )
+      ).status,
+    ).toBe(403)
   })
 })
 
@@ -306,30 +373,6 @@ describe('proposals', () => {
       ),
     ).toEqual({ count: 1 })
     expect((await store.reviewRules.getProposal('p1'))?.status).toBe('dropped')
-  })
-
-  test('apply writes a virtual REVIEW.md and marks suggestions applied; a real file is refused', async () => {
-    await seedProposal('p1')
-    expect(
-      (
-        await call('POST', '/review-rules/apply', 'maintainer', {
-          repo,
-          text: '- new',
-          proposalIds: ['p1'],
-        })
-      ).status,
-    ).toBe(409)
-    await call('PUT', '/review-rules/mode', 'maintainer', { repo, useVirtual: true })
-    const file = await json<VirtualReviewFile>(
-      call('POST', '/review-rules/apply', 'maintainer', {
-        repo,
-        text: '- Do not flag p1.',
-        proposalIds: ['p1'],
-        baseVersion: 1,
-      }),
-    )
-    expect(file).toMatchObject({ text: '- Do not flag p1.', version: 2 })
-    expect((await store.reviewRules.getProposal('p1'))?.status).toBe('applied')
   })
 
   test('a draft needs an agent', async () => {

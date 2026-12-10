@@ -168,19 +168,9 @@ accounts and GitLab people are never part of it. Operators can do the same per a
 
 Changing it needs `settings:write` over everything. Findings, audits, jobs, releases, review output and source code never reach past a person's access at any level.
 
-## Make repositories read-only
-
-**Read-only repositories** lists freezes: while a repository is frozen, Holtkeeper only analyzes it and never changes it.
-
-1. Add an entry, pick the path patterns and give a reason. A new entry starts frozen.
-2. Optionally set an end date; without one the freeze lasts until removed.
-3. To keep one repository of a frozen folder writable, add an entry for it with **frozen** switched off. The most specific entry wins.
-
-Anyone with `settings:write` on a folder or repository can lift a broader freeze there.
-
 ## Who sees this section
 
-The people list needs `users:read` over everything. With only `settings:read` you see Reach and read-only repositories. Agent accounts, disabling, deleting and syncing access need `users:write` over everything; admins are made, and deleted, by super admins.
+The people list needs `users:read` over everything. With only `settings:read` you see Reach. Agent accounts, disabling, deleting and syncing access need `users:write` over everything; admins are made, and deleted, by super admins.
 
 ## Related
 

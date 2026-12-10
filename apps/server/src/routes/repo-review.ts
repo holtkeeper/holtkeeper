@@ -19,11 +19,15 @@ import {
 
 const querySchema = z.object({ repo: z.string().min(3).max(500) })
 
+const reasonSchema = z.string().trim().min(1).max(500).optional()
+
 const inputSchema = z.union([
   z.object({ inherit: z.literal(true) }),
+  z.object({ mode: z.literal('automatic'), reason: reasonSchema }),
   z.object({
-    mode: z.enum(['automatic', 'requested', 'silent']),
-    reason: z.string().trim().min(1).max(500).optional(),
+    mode: z.literal('requested'),
+    offer: z.boolean().default(true),
+    reason: reasonSchema,
   }),
 ])
 
@@ -36,6 +40,9 @@ const isOwnEntry = (entry: SettingEntry, repo: RepoRef) =>
   entry.scope.repos?.length === 1 &&
   entry.scope.repos[0] === repoKey(repo)
 
+const patternOf = (entry: SettingEntry) =>
+  entry.scope.all ? 'everything' : entry.scope.repos?.join(', ')
+
 /** The repository's review settings view from the stored entries. */
 function repoReviewView(
   entries: readonly SettingEntry[],
@@ -45,17 +52,29 @@ function repoReviewView(
   const resolved = resolveMergeRequestReview(entries, repo)
   const entry = resolved.entry
   const source = !entry ? 'default' : isOwnEntry(entry, repo) ? 'repository' : 'inherited'
-  const pattern =
-    source === 'inherited' && entry
-      ? entry.scope.all
-        ? 'everything'
-        : entry.scope.repos?.join(', ')
+  const pattern = source === 'inherited' && entry ? patternOf(entry) : undefined
+  const below =
+    source === 'repository'
+      ? resolveMergeRequestReview(
+          entries.filter((item) => !isOwnEntry(item, repo)),
+          repo,
+        )
       : undefined
+  const belowPattern = below?.entry && patternOf(below.entry)
   return {
     mode: resolved.mode,
+    ...(resolved.mode === 'requested' && { offer: resolved.offer }),
     ...(resolved.reason && { reason: resolved.reason }),
     source,
     ...(pattern && { pattern }),
+    ...(below && {
+      inherited: {
+        mode: below.mode,
+        ...(below.mode === 'requested' && { offer: below.offer }),
+        ...(below.reason && { reason: below.reason }),
+        ...(belowPattern && { pattern: belowPattern }),
+      },
+    }),
     canEdit,
   }
 }
@@ -63,9 +82,8 @@ function repoReviewView(
 /**
  * `GET /api/repos/review?repo=` (`repos:read`) and `PUT /api/repos/review?repo=`
  * (`settings:write` on the repository): the repository's `mergeRequests.review` mode, and the
- * repository-exact entry people who manage the repository set to `automatic` or `requested`, or
- * remove (`inherit`). `silent` is refused here, and so is any change while the repository is
- * silent: the silent list is kept in Settings.
+ * repository-exact entry people who manage the repository set to `automatic` or `requested`
+ * (with or without the offer on new merge requests), or remove (`inherit`).
  */
 export function repoReviewRoutes(deps: ServerDeps) {
   const app = new Hono<Env>()
@@ -89,30 +107,22 @@ export function repoReviewRoutes(deps: ServerDeps) {
   app.put('/repos/review', async (c) => {
     const repo = repoOf(readQuery(c, querySchema).repo)
     const principal = authorize(c, 'settings:write', { kind: 'repo', repo })
-    const input = await readBody(c, inputSchema)
-    if ('mode' in input && input.mode === 'silent')
-      throw new HTTPException(400, {
-        message: 'the silent list is kept in Settings › Policies by an admin',
-      })
+    const input: RepoReviewInput = await readBody(c, inputSchema)
     const entries = await deps.store.settings.list(KEY)
     const own = entries.filter((entry) => isOwnEntry(entry, repo))
     const before = repoReviewView(entries, repo, true)
-    if (before.mode === 'silent')
-      throw new HTTPException(409, {
-        message: 'this repository is silent: an admin changes that in Settings › Policies',
-      })
     for (const entry of own.slice(1)) await deps.store.settings.remove(entry.id)
-    const value: RepoReviewInput | { mode: 'silent' } = input
-    if ('inherit' in value) {
+    if ('inherit' in input) {
       if (own[0]) await deps.store.settings.remove(own[0].id)
-    } else if (value.mode !== 'silent')
+    } else
       await deps.store.settings.put({
         id: own[0]?.id ?? crypto.randomUUID(),
         key: KEY,
         scope: { repos: [repoKey(repo)] },
         value: {
-          mode: value.mode,
-          ...('reason' in value && value.reason && { reason: value.reason }),
+          mode: input.mode,
+          ...(input.mode === 'requested' && { offer: input.offer ?? true }),
+          ...(input.reason && { reason: input.reason }),
         },
         secret: false,
         updatedAt: deps.now().toISOString(),
@@ -124,6 +134,9 @@ export function repoReviewRoutes(deps: ServerDeps) {
       target: { type: 'repo', repo: repoKey(repo) },
       changes: [
         { field: 'mode', before: before.mode, after: after.mode },
+        ...(before.offer !== after.offer
+          ? [{ field: 'offer', before: before.offer, after: after.offer }]
+          : []),
         ...(before.reason !== after.reason
           ? [{ field: 'reason', before: before.reason, after: after.reason }]
           : []),

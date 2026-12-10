@@ -18,7 +18,7 @@ Besides answering your agents, Holtkeeper runs an agent of its own: the review a
 - **On request**: a comment mentioning the bot, `/holtkeeper review`, the **Start review** button or `code_review` over MCP, at most 10 times a day per merge request. The started note shows a live status badge and a **Cancel review** button.
 - **On a reply** in one of its threads: the agent answers that thread only.
 
-Some merge requests are skipped by default, with the reason stored and nothing posted: merge requests between release branches (`develop → main`, `release/* → main`, back-merges like `main → develop`), whose code was reviewed on its way in, and merge requests Holtkeeper's own bot opened. `/holtkeeper review force=true` overrides both. A silent repository (**Merge request reviews** set to _Silent_, `mergeRequests.review`) is reviewed only when someone mentions the bot; a read-only repository gets no review at all.
+Some merge requests are skipped by default, with the reason stored and nothing posted: merge requests between release branches (`develop → main`, `release/* → main`, back-merges like `main → develop`), whose code was reviewed on its way in, and merge requests Holtkeeper's own bot opened. `/holtkeeper review force=true` overrides both. A repository whose **Merge request reviews** is _Only when asked_ (`mergeRequests.review`) is reviewed only when someone mentions the bot, writes `/holtkeeper review` or replies in its threads.
 
 The first review message links to the repository's review setting and the author's preference, and, for authors who do not use it yet, suggests connecting Holtkeeper's MCP server to their coding agent, listing the MCP tools the review itself called and how often when that was at least three calls (switch: **MCP suggestion in reviews** in Settings › System).
 
@@ -27,7 +27,7 @@ The first review message links to the repository's review setting and the author
 Before the first review of a merge request, Holtkeeper posts a short note saying the review is running and asking to wait for it; the note goes away when the review is posted, or says the review could not finish and how to start it again. The `progressNote` option posts it before every review (`always`) or never (`never`).
 
 1. **Scope.** Only lines the merge request adds in reviewable files. Lockfiles, generated code, snapshots, `dist` and similar are ignored, as are globs listed in the repository's `REVIEW.md`. After the first review, only lines added since the last reviewed head are in scope.
-2. **Context.** The agent gets the repository's `REVIEW.md` (from the repository, read at the target branch when the merge request changes it, or the virtual one on the [Rules tab](/guide/repos/review-rules/)), linked files from other repositories, nested `REVIEW.md` files of touched folders and the context files (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md`, Copilot and Cursor rules). A finding that applies a REVIEW.md rule links to its section. It reads more code with its tools instead of getting whole files, and asks the package catalog and library index about dependencies, since the checkout is never installed.
+2. **Context.** The agent gets the repository's [rules page](/guide/repos/review-rules/) with what it includes: Holtkeeper's defaults, the repository's `REVIEW.md` (read at the target branch, so a merge request cannot loosen it), files and pages of other repositories, then nested `REVIEW.md` files of touched folders; the context files (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md`, Copilot and Cursor rules) come as background. What comes later on the page wins. A finding that applies a rule links to its section. It reads more code with its tools instead of getting whole files, and asks the package catalog and library index about dependencies, since the checkout is never installed.
 3. **Checks.** Deterministic checks run first when `includeChecks` names them (`secrets`; none by default).
 4. **A deliberate pass.** Every changed file, the code around each change, its callers and the paths it touches; error paths, edge cases, concurrency and contracts. A shallow answer on a larger diff is sent back once to inspect the code. Dependencies are not installed in the review checkout: when the agent opens a file under `node_modules` (or the Go module cache), it gets that package's API or source from Holtkeeper's package index at the version the repository uses, and a search there is answered with the package tools to call instead. Diffs over 600 changed lines or 12 files are split into parts of related files that are reviewed in parallel.
 5. **Validate and post.** Every comment must point at a changed line; findings that repeat an open thread are dropped; the rest is sorted by severity and capped (15 comments by default, `minor` and above). One review is posted with the inline comments and a summary.
@@ -124,7 +124,6 @@ The answer has:
 | A review was queued just now               | The tool queued it, after naming a last job that failed, hit the budget or was canceled. Call again in a few minutes. |
 | A review is on its way                     | Reviews start by themselves on new commits; call again in a few minutes.                                              |
 | A review is queued or running              | Call `code_review` again in a few minutes.                                                                            |
-| The repository is frozen                   | Holtkeeper may not change it, so no review was queued; a maintainer can lift the freeze.                              |
 | The AI budget stopped the review           | It was not queued again this week; call again after the weekly budget resets, or have it raised.                      |
 | The review failed or was canceled          | It was not queued again; comment `/holtkeeper review` on the merge request or push a new commit.                      |
 | Could not tell whether it was reviewed     | Nothing was queued; comment `/holtkeeper review` on the merge request to ask for a review.                            |
@@ -188,7 +187,7 @@ Options are the `analyzers.review` setting, per repository, path pattern or ever
 ## Related
 
 - [Reviews › Live](/guide/reviews/live/) — every review with its findings and cost.
-- [Review rules](/guide/repos/review-rules/) — REVIEW.md, linked files and suggestions.
+- [Review rules](/guide/repos/review-rules/) — the rules page, its includes and suggestions.
 - [Settings › Analyzers](/guide/settings/analyzers/) — `analyzers.review` per scope.
 - [Review analyzer](/modules/review/) — the module behind it.
 - [MCP tools](/reference/mcp-tools/#reviews) — `code_review` and its arguments.

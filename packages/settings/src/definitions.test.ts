@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import { builtinSettings, defaultReviewAssets, reviewAssets } from './definitions.ts'
+import {
+  builtinSettings,
+  defaultReviewAssets,
+  reviewAssets,
+  reviewDefaultsSetting,
+} from './definitions.ts'
 
 describe('builtinSettings', () => {
   test.each(builtinSettings.map((definition) => [definition.key, definition] as const))(
@@ -30,5 +35,18 @@ describe('review.assets', () => {
     expect(
       reviewAssets.schema.safeParse({ oversized: { warnKb: 900, errorKb: 100 } }).success,
     ).toBe(false)
+  })
+})
+
+describe('review.defaults', () => {
+  test('keeps who turned an item off, when and why', () => {
+    const at = '2026-12-01T10:00:00.000Z'
+    expect(reviewDefaultsSetting.schema.parse({})).toEqual({ off: [] })
+    expect(
+      reviewDefaultsSetting.schema.parse({
+        off: [{ id: 'tickets', by: 'u1', byName: 'Ada', at, reason: ' No tracker ' }],
+      }),
+    ).toEqual({ off: [{ id: 'tickets', by: 'u1', byName: 'Ada', at, reason: 'No tracker' }] })
+    expect(reviewDefaultsSetting.schema.safeParse({ off: [{ id: 'tickets' }] }).success).toBe(false)
   })
 })

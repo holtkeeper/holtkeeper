@@ -104,7 +104,7 @@ An interface of "give the agent a checkout, a task and tools, get back a report"
 ### 1. Code review
 
 - Triggers: MR opened/updated, `/holtkeeper review` command.
-- Context: the diff, full content of touched files, and one rules block ([packages/rules](../packages/rules/docs/README.md)): REVIEW.md (in the repository, or virtual in the panel), linked files of other repositories, nested REVIEW.md files of touched folders, then context files (`AGENTS.md`, `CLAUDE.md`, Copilot and Cursor rules). Findings cite the REVIEW.md section they apply.
+- Context: the diff, full content of touched files, and one rules block ([packages/rules](../packages/rules/docs/README.md)): the repository's rules page (kept in the panel, including REVIEW.md, files and pages of other repositories and Holtkeeper's defaults; later wins), nested REVIEW.md files of touched folders, and context files as background (`AGENTS.md`, `CLAUDE.md`, Copilot and Cursor rules). Findings cite the rule they apply.
 - Suggestions: dismissed and down-voted findings, thread replies with a general reason and the `rule-miner` analyzer (merged MR threads that led to changes) add REVIEW.md suggestions; nothing reaches a review until a person puts it into REVIEW.md from the repository's Rules tab.
 - Output: line threads with suggestions, a summary comment, optional approve/request changes.
 - On re-push: incremental review of the new diff only, no duplicates; the bot resolves its own threads once the issue is fixed.

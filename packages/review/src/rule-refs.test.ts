@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { RuleSourceRef } from '@holtkeeper/rules'
 
-import { type RuleRefContext, resolveRuleRef, ruleLine } from './rule-refs.ts'
+import { type RuleRefContext, resolveRuleRef, ruleLine, ruleOfComment } from './rule-refs.ts'
 
 const sources: RuleSourceRef[] = [
   { label: 'REVIEW.md', kind: 'review', path: 'REVIEW.md', chars: 40 },
@@ -24,6 +24,17 @@ const sources: RuleSourceRef[] = [
     chars: 0,
     status: 'unreadable',
   },
+  { label: 'rules page', kind: 'page', line: 4, chars: 30 },
+  {
+    label: 'shapes/widget-core › REVIEW.md',
+    kind: 'include',
+    repo: 'gitlab:shapes/widget-core',
+    path: 'REVIEW.md',
+    otherRepo: true,
+    status: 'ok',
+    chars: 30,
+  },
+  { label: 'Holtkeeper defaults', kind: 'defaults', chars: 300 },
 ]
 
 const context: RuleRefContext = {
@@ -31,10 +42,13 @@ const context: RuleRefContext = {
   textOf: (source) =>
     source.path === 'REVIEW.md' && source.kind === 'review'
       ? '# Rules\n\n## Error handling\n\nNever swallow errors.\n'
-      : undefined,
+      : source.kind === 'page'
+        ? '@@defaults\n\n## Widgets\n- Keep widgets small.\n'
+        : undefined,
   fileUrl: (source, line) =>
     `https://git.example/${source.repo ?? 'acme/shop-web'}/${source.path}${line ? `#L${line}` : ''}`,
-  rulesPageUrl: () => 'https://hk.example/rules',
+  rulesPageUrl: (source, line) =>
+    `https://hk.example/${source.repo ?? 'acme/shop-web'}/rules${line ? `?line=${line}` : ''}`,
 }
 
 describe('resolveRuleRef', () => {
@@ -50,8 +64,23 @@ describe('resolveRuleRef', () => {
   test('virtual sources link to the rules page', () => {
     expect(resolveRuleRef({ source: 'virtual REVIEW.md' }, context)).toEqual({
       source: 'virtual REVIEW.md',
-      href: 'https://hk.example/rules',
+      href: 'https://hk.example/acme/shop-web/rules',
     })
+  })
+
+  test('page text links to the page line, blocks to the page, other repositories to their files', () => {
+    expect(resolveRuleRef({ source: 'rules page', section: 'Widgets' }, context)).toEqual({
+      source: 'rules page',
+      section: 'Widgets',
+      line: 3,
+      href: 'https://hk.example/acme/shop-web/rules?line=3',
+    })
+    expect(resolveRuleRef({ source: 'Holtkeeper defaults', section: 'Tests' }, context)?.href).toBe(
+      'https://hk.example/acme/shop-web/rules',
+    )
+    expect(resolveRuleRef({ source: 'shapes/widget-core › REVIEW.md' }, context)?.href).toBe(
+      'https://git.example/gitlab:shapes/widget-core/REVIEW.md',
+    )
   })
 
   test('linked files link into their repository', () => {
@@ -73,4 +102,15 @@ test('ruleLine renders a link with the section', () => {
     'Rule: [REVIEW.md › Errors](https://x.example/r)',
   )
   expect(ruleLine({ source: 'AGENTS.md' })).toBe('Rule: AGENTS.md')
+})
+
+test('ruleOfComment reads the rule line back', () => {
+  expect(ruleOfComment('Body\n\nRule: [rules page › Widgets › Size](https://x.example/r)')).toEqual(
+    {
+      source: 'rules page',
+      section: 'Widgets › Size',
+    },
+  )
+  expect(ruleOfComment('Rule: AGENTS.md')).toEqual({ source: 'AGENTS.md' })
+  expect(ruleOfComment('No rule here')).toBeUndefined()
 })

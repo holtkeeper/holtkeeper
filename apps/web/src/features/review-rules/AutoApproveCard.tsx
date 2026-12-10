@@ -279,9 +279,9 @@ export function AutoApproveCard({ repo }: { repo: RepoRef }) {
           />
         </Panel>
         <p className="text-xs text-muted">
-          Never approved, whatever the rules say: MRs by bots (Holtkeeper included), silent
-          repositories, MRs with open findings, and a push after the approval, which takes it back
-          and checks again.
+          Never approved, whatever the rules say: MRs by bots (Holtkeeper included), repositories
+          reviewed only when asked, MRs with open findings, and a push after the approval, which
+          takes it back and checks again.
         </p>
         {editable ? (
           <div className="flex flex-wrap gap-2">

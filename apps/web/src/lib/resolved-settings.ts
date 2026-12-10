@@ -43,14 +43,21 @@ export function resolvedSections<R extends ResolvedSettingRow>(
 
 /**
  * A value in words for keys whose raw JSON reads poorly, `undefined` for every other key:
- * `repo.freeze` reads "Read-only: <reason>" or, for a lift, "Writable here: <reason>", with its end.
+ * `mergeRequests.review` reads "Automatic", "Offer on new MRs" or "Only when asked", with its
+ * reason.
  */
 export function settingValueText(key: string, value: unknown): string | undefined {
-  if (key !== 'repo.freeze' || typeof value !== 'object' || value === null) return undefined
+  if (key !== 'mergeRequests.review' || typeof value !== 'object' || value === null)
+    return undefined
   const reason: unknown = Reflect.get(value, 'reason')
-  const until: unknown = Reflect.get(value, 'until')
-  const label = Reflect.get(value, 'frozen') === false ? 'Writable here' : 'Read-only'
-  return `${label}${typeof reason === 'string' ? `: ${reason}` : ''}${typeof until === 'string' ? ` · until ${until}` : ''}`
+  const mode: unknown = Reflect.get(value, 'mode')
+  const label =
+    mode === 'automatic'
+      ? 'Automatic'
+      : Reflect.get(value, 'offer') === false
+        ? 'Only when asked'
+        : 'Offer on new MRs'
+  return `${label}${typeof reason === 'string' ? `: ${reason}` : ''}`
 }
 
 /** Whether the winning entry names the focus itself rather than covering it from a broader scope. */

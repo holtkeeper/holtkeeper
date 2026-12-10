@@ -148,7 +148,11 @@ export const guideOf = (text: string, labels: readonly string[] = []) => ({
   text,
   sources: labels.map((label) => ({ label, kind: 'context' as const, chars: 1 })),
   reviewMd: 'none' as const,
+  hasRules: true,
   pathInstructions: [],
   ignore: [],
   warnings: [],
+  defaultsOff: [],
+  sourceTexts: {},
+  page: 'stored' as const,
 })

@@ -112,11 +112,6 @@ export interface ContextFactoryOptions {
    * SSH; with `signing` usage and an identity `forgeAccess` carries it for tools that commit.
    */
   gitKeyFor?: GitKeyFor
-  /**
-   * Repositories Holtkeeper must not change: `forgeAccess.readOnly` tells external tools; changes
-   * through the forge API are the forge client's to refuse.
-   */
-  readOnly?: (repo: RepoRef) => boolean | Promise<boolean>
   /** Parent directory of checkouts. Default: the OS temp directory. */
   workDir?: string
   /** The scoped `toolchain` setting per repository, applied over the detected toolchain. */
@@ -295,7 +290,6 @@ export function createContextFactory(factory: ContextFactoryOptions): ContextFor
               allows(key.usage, 'signing') && {
                 signing: { privateKey: key.privateKey, ...key.identity },
               }),
-            readOnly: Boolean(await factory.readOnly?.(job.repo)),
           }
       }
       if (analyzer.needs.history) context.history = { analyses: store.analyses }

@@ -251,7 +251,7 @@ test('sizeCallout quotes the advice to split under an emoji of its level', () =>
   expect(sizeCallout({ ...size, minutes: 0 }, 'full')).toBe('')
 })
 
-test('rulesNotice lists the sources and warns without a REVIEW.md', () => {
+test('rulesNotice lists the sources and warns without review rules', () => {
   expect(
     rulesNotice({
       sources: [
@@ -262,11 +262,22 @@ test('rulesNotice lists the sources and warns without a REVIEW.md', () => {
       reviewMd: 'repo',
     }),
   ).toBe(
-    '<sub>Rules: `REVIEW.md` (changed in this merge request, target branch version used) · `AGENTS.md` · `linked: gitlab:acme/shared REVIEW.md` (skipped: unreadable)</sub>',
+    '<sub>Rules: `REVIEW.md` (changed in this merge request, target branch version used) · `AGENTS.md` · `linked: gitlab:acme/shared REVIEW.md` (skipped: not readable)</sub>',
   )
   expect(
     rulesNotice({ sources: [], reviewMd: 'none', rulesPageUrl: 'https://hk.example/r' }),
-  ).toContain('[in Holtkeeper](https://hk.example/r)')
+  ).toContain('[rules page in Holtkeeper](https://hk.example/r)')
+  expect(
+    rulesNotice({
+      sources: [
+        { label: 'Holtkeeper defaults', kind: 'defaults' },
+        { label: 'rules page', kind: 'page' },
+        { label: 'web/REVIEW.md', kind: 'nested-review', skipped: 'not-touched' },
+        { label: 'shapes/gone › REVIEW.md', kind: 'include', status: 'cycle' },
+      ],
+      hasRules: true,
+    }),
+  ).toBe('<sub>Rules: `rules page` · `shapes/gone › REVIEW.md` (skipped: cycle)</sub>')
 })
 
 test('commentBody adds the rule line and a footer before the marker', () => {

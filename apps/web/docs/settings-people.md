@@ -30,7 +30,3 @@ The Roles block explains Super admin, Admin, Member and Agent (`userRoleLabels`,
 ## Reach
 
 `access.catalogReach`, one level for every person and agent, with no exceptions. The radio list (`reachLevels` in `lib/people.ts`) says what each level really opens: Own repositories only, Catalog of every repository (packages, public API, stack, usage counts, shared notes; no code) and Catalog and usage code of every repository. The current level comes from `/api/me`; changing it needs a global `settings:write` and writes the org entry through `PUT /api/settings`.
-
-## Read-only repositories
-
-The `repo.freeze` entries with their own editor (`SettingEntries`). The most specific entry wins: an entry with **frozen** off lifts a broader freeze for its scope, e.g. one repository of a frozen folder. A new entry starts frozen with an empty reason, so the reason field and the **frozen** switch show at once; turning the switch off makes it a lift, where the reason may stay empty. Anyone with `settings:write` on a folder or repository can lift a broader freeze there, one set for everything included.

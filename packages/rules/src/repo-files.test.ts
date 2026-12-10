@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { parseRuleFile, readRepoRules, ruleFilePaths } from './repo-files.ts'
+import { docPaths, parseRuleFile, readRepoRules, ruleFilePaths } from './repo-files.ts'
 
 describe('ruleFilePaths', () => {
   test('keeps rules files, root ones first, skipping vendored folders', () => {
@@ -144,5 +144,24 @@ describe('readRepoRules', () => {
     })
     expect(read).toEqual(['AGENTS.md', 'CLAUDE.md', 'pkg/AGENTS.md'])
     expect(rules.map((rule) => rule.path)).toEqual(['AGENTS.md', 'pkg/AGENTS.md'])
+  })
+})
+
+describe('docPaths', () => {
+  test('lists documents that are not rules files, root and docs first', () => {
+    expect(
+      docPaths([
+        'src/widget/notes.md',
+        'docs/guide.md',
+        'README.md',
+        'REVIEW.md',
+        'node_modules/some-lib/README.md',
+        'src/index.ts',
+        'CHANGES.txt',
+      ]),
+    ).toEqual({
+      paths: ['CHANGES.txt', 'README.md', 'docs/guide.md', 'src/widget/notes.md'],
+      total: 4,
+    })
   })
 })

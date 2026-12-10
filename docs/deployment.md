@@ -26,9 +26,9 @@ Worker flags:
 | `--max-jobs <n>`         | `HOLTKEEPER_MAX_JOBS`      | Claim `n` jobs, finish them, exit 0: a fresh process or pod per job         |
 | `--drain-timeout <time>` | `HOLTKEEPER_DRAIN_TIMEOUT` | On SIGTERM, how long running jobs may finish (`30s` default, `2m`, `500ms`) |
 
-### Before upgrading past the `repo.readOnly` retirement
+### Read-only repositories and silent reviews
 
-`repo.readOnly` is retired: stored entries are kept but no longer stop Holtkeeper from commenting, reviewing, opening merge requests or pushing. Before deploying, list them (`GET /api/settings` and look for `repo.readOnly` with value `true`, or the `settings` table) and set each one again as `repo.freeze` on the same scope. After the deploy, Settings › System shows a `Read-only entries` warning and the server logs one at start while any are left.
+Read-only repositories (`repo.freeze`, and the older `repo.readOnly`) and the `silent` mode of `mergeRequests.review` are retired. At its first start a release past the change converts them once (marker `migration:review-modes:v1` in the key-value store; a lease keeps replicas from running it twice): freezes in force, true `repo.readOnly` entries and silent entries become `{ mode: 'requested', offer: false }` on the same scope with the same reason, a lift (`frozen: false`) becomes `automatic` where the scope has no review entry, and expired entries are removed. An `until` still ahead cannot be kept and is logged. Every write and removal is audited as `settings.migrate` by the system actor. Holtkeeper no longer refuses forge writes for any repository; quiet repositories get no review or note unless someone asks.
 
 ### Health, readiness, metrics, shutdown
 

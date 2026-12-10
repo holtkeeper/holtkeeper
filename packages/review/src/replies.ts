@@ -11,6 +11,7 @@ import { KEEP_ENGLISH, runTracked } from './agent.ts'
 import { isOurNote } from './dedupe.ts'
 import { isFixedFinding } from './format.ts'
 import type { ReviewMessages } from './messages.ts'
+import { ruleOfComment } from './rule-refs.ts'
 import type { ReviewUsage } from './schema.ts'
 import {
   ANSWER_RULES,
@@ -204,6 +205,8 @@ export interface ReplyOutcome {
   reason?: string
   /** A REVIEW.md suggestion from a concession or an accepted decline (`proposalOf`). */
   proposal?: string
+  /** The rule the thread's comment cited (`ruleOfComment`). */
+  rule?: { source: string; section?: string }
 }
 
 export interface AnswerRepliesOptions {
@@ -245,9 +248,11 @@ export async function answerReplies(options: AnswerRepliesOptions): Promise<Repl
   ) => {
     const position = item.discussion.position
     const first = item.discussion.notes.find((note) => !note.system)
+    const rule = first && ruleOfComment(first.body)
     outcomes.set(item.discussion.id, {
       discussionId: item.discussion.id,
       ...(first && { noteId: first.id }),
+      ...(rule && { rule }),
       ...(position && { path: position.path, line: position.line }),
       ...outcome,
     })

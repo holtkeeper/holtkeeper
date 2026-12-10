@@ -31,11 +31,17 @@ describe('reviewSetupOf', () => {
     })
   })
 
-  test('silent and requested modes say so, with the reason it was turned off', () => {
-    expect(reviewSetupOf({ review: { mode: 'silent' } }).state).toBe('silent')
-    expect(reviewSetupOf({ review: { mode: 'requested', reason: 'Widget kit' } })).toMatchObject({
+  test('requested modes say so, with the offer and the reason it was turned off', () => {
+    expect(reviewSetupOf({ review: { mode: 'requested', offer: false } })).toMatchObject({
+      state: 'off',
+      offer: false,
+    })
+    expect(
+      reviewSetupOf({ review: { mode: 'requested', offer: true, reason: 'Widget kit' } }),
+    ).toMatchObject({
       state: 'off',
       automatic: false,
+      offer: true,
       offReason: 'Widget kit',
       missing: ['automatic'],
     })
@@ -136,8 +142,8 @@ describe('repoSummaryText', () => {
     expect(repoSummaryText({ ...base, lastAnalysedAt: NOW.toISOString() })).toBe(
       'Nothing needs attention',
     )
-    expect(repoSummaryText({ ...base, rules: { source: 'none', proposals: 2 } })).toBe(
-      'No REVIEW.md · 2 REVIEW.md proposals',
-    )
+    expect(
+      repoSummaryText({ ...base, rules: { page: 'computed', reviewMd: false, proposals: 2 } }),
+    ).toBe('No review rules · 2 rules suggestions')
   })
 })

@@ -131,8 +131,7 @@ function licensesCell(head: AnalysisHead | undefined): RepoHealthCell {
 
 const reviewCells: Record<RepoReviewSetup['state'], RepoHealthCell> = {
   ready: cell('Reviewing', 'automatic', 'ok'),
-  silent: cell('Silent', 'only when mentioned', 'none'),
-  off: cell('Review off', 'automatic review is off', 'none'),
+  off: cell('Review off', 'offered on new MRs', 'none'),
   incomplete: cell('Not set up', '', 'warn'),
 }
 
@@ -145,6 +144,7 @@ const missingText: Record<RepoReviewSetup['missing'][number], string> = {
 function reviewCell(setup: RepoReviewSetup | undefined): RepoHealthCell {
   if (!setup) return cell('—', 'not checked', 'none')
   const base = reviewCells[setup.state]
+  if (setup.state === 'off' && setup.offer === false) return { ...base, sub: 'only when asked' }
   return setup.state === 'incomplete'
     ? { ...base, sub: setup.missing.map((part) => missingText[part]).join(' · ') }
     : base

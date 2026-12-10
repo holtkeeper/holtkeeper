@@ -250,7 +250,7 @@ describe('createContextFactory', () => {
 
 const limited = async () => new Response('{}')
 
-const setup = (gitKey: ForgeGitKey | undefined, readOnly = false) => {
+const setup = (gitKey: ForgeGitKey | undefined) => {
   const seen: CheckoutOptions[] = []
   const contextFor = createContextFactory({
     config,
@@ -258,7 +258,6 @@ const setup = (gitKey: ForgeGitKey | undefined, readOnly = false) => {
     cacheDir: '/cache',
     runner: createFakeRunner().runner,
     gitKeyFor: async (forgeId) => (forgeId === 'work' ? gitKey : undefined),
-    readOnly: async () => readOnly,
     checkout: async (options) => {
       seen.push(options)
       return { dir: '/tmp/co', sha: 'abc', ref: 'trunk', cleanup: async () => {} }
@@ -297,15 +296,14 @@ describe('forge SSH keys in checkouts', () => {
     expect(checkout).not.toHaveProperty('publisher')
   })
 
-  test('forgeAccess hands the token, the signing key and read-only to external tools', async () => {
-    const { contextFor } = setup(key, true)
+  test('forgeAccess hands the token and the signing key to external tools', async () => {
+    const { contextFor } = setup(key)
     const { context } = await contextFor(job(), analyzer({ forgeAccess: true }), io)
     expect(context.forgeAccess).toEqual({
       kind: 'fake',
       url: 'https://forge.test',
       token: 'tok',
       signing: { privateKey: 'PRIVATE', name: 'Bot', email: 'bot@forge.test' },
-      readOnly: true,
     })
     const plain = await setup({ ...key, usage: 'auth' }).contextFor(
       job(),
@@ -316,7 +314,6 @@ describe('forge SSH keys in checkouts', () => {
       kind: 'fake',
       url: 'https://forge.test',
       token: 'tok',
-      readOnly: false,
     })
   })
 

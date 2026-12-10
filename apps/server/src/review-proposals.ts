@@ -1,4 +1,5 @@
 import type { RepoRef } from '@holtkeeper/forge'
+import { wordOverlap } from '@holtkeeper/rules'
 import type {
   ProposalEvidence,
   ProposalOrigin,
@@ -37,19 +38,6 @@ const proposalKey = (text: string): string =>
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-
-const words = (key: string) => new Set(key.split(' ').filter(Boolean))
-
-/** Shared words over the longer text's words, 0 to 1. */
-export function wordOverlap(a: string, b: string): number {
-  const left = words(a)
-  const right = words(b)
-  const longer = Math.max(left.size, right.size)
-  if (!longer) return 0
-  let shared = 0
-  for (const word of left) if (right.has(word)) shared++
-  return shared / longer
-}
 
 /** What `addProposal` did: created a proposal, or counted the open one it repeats. */
 export interface AddProposalOutcome {

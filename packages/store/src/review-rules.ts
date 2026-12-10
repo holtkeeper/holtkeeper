@@ -41,6 +41,34 @@ export const matchesProposalFilter = (proposal: ReviewProposal, filter: Proposal
 const byCreation = (a: ReviewLink, b: ReviewLink) =>
   binary(a.createdAt, b.createdAt) || binary(a.id, b.id)
 
+/** `ReviewRulesStore.includeCounts` over every link row. */
+export function includeCountsOf(
+  rows: readonly Pick<ReviewLink, 'repo' | 'source'>[],
+): Map<string, { repos: number; files: Map<string, number> }> {
+  const repos = new Map<string, Set<string>>()
+  const files = new Map<string, Map<string, Set<string>>>()
+  for (const row of rows) {
+    if (row.repo === row.source.repo) continue
+    const key = row.source.repo
+    const path = row.source.kind === 'virtual' ? '' : (row.source.path ?? '')
+    if (!repos.has(key)) repos.set(key, new Set())
+    repos.get(key)?.add(row.repo)
+    if (!files.has(key)) files.set(key, new Map())
+    const byFile = files.get(key)
+    if (!byFile?.has(path)) byFile?.set(path, new Set())
+    byFile?.get(path)?.add(row.repo)
+  }
+  return new Map(
+    [...repos].map(([key, set]) => [
+      key,
+      {
+        repos: set.size,
+        files: new Map([...(files.get(key) ?? [])].map(([path, by]) => [path, by.size])),
+      },
+    ]),
+  )
+}
+
 /** The in-memory `ReviewRulesStore`. */
 export function memoryReviewRules(): ReviewRulesStore {
   const files = new Map<string, VirtualReviewFile>()
@@ -53,9 +81,11 @@ export function memoryReviewRules(): ReviewRulesStore {
       const stored = files.get(input.repo)?.version ?? 0
       if (expectedVersion !== undefined && expectedVersion !== stored)
         throw new ReviewFileVersionConflictError(input.repo, stored)
+      const kind = input.kind ?? 'virtual'
       const file: VirtualReviewFile = {
         repo: input.repo,
         text: input.text,
+        kind,
         useVirtual: input.useVirtual,
         version: stored + 1,
         updatedAt: input.at,
@@ -66,6 +96,7 @@ export function memoryReviewRules(): ReviewRulesStore {
         repo: input.repo,
         version: file.version,
         text: input.text,
+        kind,
         useVirtual: input.useVirtual,
         author: input.by,
         at: input.at,
@@ -94,6 +125,17 @@ export function memoryReviewRules(): ReviewRulesStore {
       return clone(link)
     },
     removeLink: async (id) => links.delete(id),
+    async replaceLinks(repo, sources, at, by) {
+      const current = [...links.values()].filter((link) => link.repo === repo)
+      for (const link of current)
+        if (!sources.some((source) => sameLinkSource(source, link.source))) links.delete(link.id)
+      for (const source of sources) {
+        if (current.some((link) => sameLinkSource(link.source, source))) continue
+        const id = crypto.randomUUID()
+        links.set(id, { id, repo, source: clone(source), createdAt: at, createdBy: by })
+      }
+    },
+    includeCounts: async () => includeCountsOf([...links.values()]),
     proposals: async (filter) =>
       [...proposals.values()]
         .filter((proposal) => matchesProposalFilter(proposal, filter))

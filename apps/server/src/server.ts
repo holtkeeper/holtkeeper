@@ -75,7 +75,6 @@ import { validateEgressSecretOptions } from './egress-secrets.ts'
 import { createEventDispatcher } from './events.ts'
 import { freshnessSetting, freshnessSweepSetting, startFreshness } from './freshness.ts'
 import { goGuidelinesDuty, goGuidelinesSource } from './go-guidelines.ts'
-import { retiredReadOnlyCheck } from './health.ts'
 import { issueTrackerFor } from './issues.ts'
 import {
   type AgentFor,
@@ -101,10 +100,13 @@ import { reviewApiChanges } from './review-api-changes.ts'
 import { noteReviewEnded, pruneReviewGates } from './review-gate.ts'
 import { reviewHistoryOf } from './review-history.ts'
 import { reviewIntroFor } from './review-intro.ts'
+import { migrateReviewModes } from './review-mode-migration.ts'
+import { reviewPageService } from './review-page.ts'
 import { addProposal } from './review-proposals.ts'
-import { reviewAssetsOf, reviewRulesService } from './review-rules.ts'
+import { reviewAssetsOf } from './review-rules.ts'
 import { refreshReviewSetups } from './review-setup.ts'
 import { type Role, roleDuties } from './roles.ts'
+import { rulesIndex } from './rules-index.ts'
 import { secretReportsEnabled } from './secret-reports.ts'
 import { createSecurityAlerts } from './security-alerts.ts'
 import { slackMarksDefinition } from './slack/marks.ts'
@@ -113,7 +115,7 @@ import { forgeGitKeys } from './ssh-keys.ts'
 import { startStorageReports } from './storage-reports.ts'
 import { databaseStorage, recordStorageSnapshot, storageOverview } from './storage.ts'
 import { type SupplyToolsAccess, supplyToolsAccess } from './tools/repos.ts'
-import { serverPoller } from './updates.ts'
+import { listedRepos, serverPoller } from './updates.ts'
 import { upgradeCheckInputs } from './upgrade-check.ts'
 import { vulnIndexDuty } from './vuln-index.ts'
 import { serveWeb } from './web.ts'
@@ -268,8 +270,11 @@ export async function startServer(
     })
     if (seeded.length > 0) log(`config: seeded defaults ${seeded.join(', ')}`)
   }
-  const leftoverReadOnly = await retiredReadOnlyCheck(store).catch(() => undefined)
-  if (leftoverReadOnly) log(`warning: ${leftoverReadOnly.detail}`)
+  await migrateReviewModes({ store, now: () => new Date(), log }).catch((error: unknown) =>
+    log(
+      `settings: review mode migration failed: ${error instanceof Error ? error.message : String(error)}`,
+    ),
+  )
   const managed = await startManagedConfig({
     file: fileConfig,
     store,
@@ -281,7 +286,17 @@ export async function startServer(
   // Everything below reads the effective config through this live view.
   const config = liveConfig(managed.source)
   const artifacts = options.artifacts ?? artifactStoreFor(server)
-  const reviewRules = reviewRulesService({ store, config, now: () => new Date() })
+  const reviewRules = reviewPageService({
+    store,
+    config,
+    now: () => new Date(),
+    knownRepo: async (repo) => {
+      const repos = (await listedRepos(store.kv, config)).filter(
+        (item) => item.forge === repo.forge,
+      )
+      return repos.length === 0 || repos.some((item) => item.path === repo.path)
+    },
+  })
   const proposals = {
     add: (repo: RepoRef, input: Parameters<typeof addProposal>[2]) =>
       addProposal({ store, now: () => new Date() }, repo, input),
@@ -305,9 +320,9 @@ export async function startServer(
     botUsername: (repo) => config.jobs.botUsernames?.[repo.forge],
     guideFor: (repo, request) => reviewRules.resolveForReview(repo, request),
     proposals,
-    rulesPageUrl: (repo, section) => {
+    rulesPageUrl: (repo, section, line) => {
       const panel = panelUrl()
-      return panel ? rulesPageUrl(panel, repo, section) : undefined
+      return panel ? rulesPageUrl(panel, repo, section, line) : undefined
     },
     reviewAssets: async (repo) => (await reviewAssetsOf(store, repo)).assets,
     introFor: (input) => reviewIntroFor(deps)(input),
@@ -355,7 +370,7 @@ export async function startServer(
       add: (repo, input) => proposals.add(repo, input),
       existing: async (repo) => {
         const [root, open] = await Promise.all([
-          reviewRules.effectiveRoot(repo),
+          reviewRules.pageOf(repo),
           store.reviewRules.proposals({
             repo: `${repo.forge}:${repo.path}`,
             status: ['open'],
@@ -420,7 +435,6 @@ export async function startServer(
     store,
     vault,
     configSource: managed.source,
-    readOnly: managed.readOnly,
     limiter,
     credentials,
     settings: [
@@ -499,7 +513,6 @@ export async function startServer(
     analyzers,
     agentFor,
     gitKeyFor: forgeGitKeys({ store, credentials }),
-    readOnly: managed.readOnly,
     admission,
     artifacts,
     now: deps.now,
@@ -567,6 +580,16 @@ export async function startServer(
         intervalMs: 10 * 60_000,
         log,
       }),
+      periodicDuty(
+        'rules index',
+        async () => {
+          if (!store.kv) return
+          await rulesIndex({ kv: store.kv, config, now: deps.now }).refresh(
+            await listedRepos(store.kv, config),
+          )
+        },
+        { intervalMs: 6 * 3600_000, log },
+      ),
       () => startLibraryIndex(deps, log),
       vulnIndexDuty(deps, { log }),
       licenseIndexDuty(deps, { log }),

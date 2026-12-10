@@ -70,14 +70,13 @@ Admins with global `settings:read` see the instance's health at the top of **Set
   />
 </Screen>
 
-| Check             | Shown when                        | Not ok means                                                                                 |
-| ----------------- | --------------------------------- | -------------------------------------------------------------------------------------------- |
-| Store             | always                            | A one-row query failed.                                                                      |
-| Migrations        | Postgres                          | Migrations are not applied.                                                                  |
-| Artifacts         | an artifact store is configured   | The bucket or directory did not answer.                                                      |
-| Workers           | the store has a key-value store   | No worker reported its disks in 15 minutes: no worker is running, or none reaches the store. |
-| Library index     | the library index is on           | Waiting for GitHub quota, or the last run failed.                                            |
-| Read-only entries | old `repo.readOnly` entries exist | Those entries no longer stop writes; set them again as `repo.freeze`.                        |
+| Check         | Shown when                      | Not ok means                                                                                 |
+| ------------- | ------------------------------- | -------------------------------------------------------------------------------------------- |
+| Store         | always                          | A one-row query failed.                                                                      |
+| Migrations    | Postgres                        | Migrations are not applied.                                                                  |
+| Artifacts     | an artifact store is configured | The bucket or directory did not answer.                                                      |
+| Workers       | the store has a key-value store | No worker reported its disks in 15 minutes: no worker is running, or none reaches the store. |
+| Library index | the library index is on         | Waiting for GitHub quota, or the last run failed.                                            |
 
 Below the strip, the same page shows **Storage and caches** (the database, artifacts with the declared quota and retention, git mirrors and tool caches per worker, with the change over seven days), the **Egress proxy cache**, **Database** (tables, indexes, advice, and with Postgres rights the slow queries and sessions), the **Library index**, **Background work** and **All keys**. Those panels are described in [Settings › System](/guide/settings/system/).
 

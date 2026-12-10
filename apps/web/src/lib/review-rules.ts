@@ -2,19 +2,15 @@ import type {
   MergeRequestReviewMode,
   RepoReviewSettings,
   ReviewAssetsView,
-  ReviewDraftState,
-  ReviewLinkSource,
   ReviewProposal,
   ReviewRulesConventions,
-  ReviewRulesView,
 } from '@holtkeeper/api'
 
 /** Areas of the hub's Rules tab, in display order; its `section` search parameter. */
 export const rulesSections = [
-  { id: 'review-md', label: 'REVIEW.md' },
-  { id: 'sources', label: 'Other sources' },
-  { id: 'links', label: 'Linked files' },
-  { id: 'suggestions', label: 'Suggestions' },
+  { id: 'page', label: 'Rules page' },
+  { id: 'defaults', label: 'Holtkeeper defaults' },
+  { id: 'effective', label: 'What the bot reads' },
   { id: 'assets', label: 'Image checks' },
   { id: 'commits', label: 'Commit conventions' },
   { id: 'review', label: 'Automatic review' },
@@ -25,11 +21,19 @@ export type RulesSection = (typeof rulesSections)[number]['id']
 
 /** `value` as a Rules section, the first one for anything else. */
 export const pickRulesSection = (value: string | undefined): RulesSection =>
-  rulesSections.find((section) => section.id === value)?.id ?? 'review-md'
+  rulesSections.find((section) => section.id === value)?.id ?? 'page'
 
-/** How a `mergeRequests.review` mode reads in the panel. */
-export const reviewModeLabel = (mode: MergeRequestReviewMode) =>
-  mode === 'automatic' ? 'Automatic' : mode === 'requested' ? 'Only when requested' : 'Silent'
+/** How a `mergeRequests.review` mode reads in the panel; `offer: false` posts nothing unasked. */
+export const reviewModeLabel = (mode: MergeRequestReviewMode, offer = true) =>
+  mode === 'automatic' ? 'Automatic' : offer ? 'Offer on new MRs' : 'Only when asked'
+
+/** The page text with `insert` on a new line after line `afterLine` (0: before the first line). */
+export function insertAfterLine(text: string, afterLine: number, insert: string): string {
+  const lines = text.split('\n')
+  const trailing = lines.at(-1) === '' ? lines.pop() : undefined
+  lines.splice(Math.min(Math.max(afterLine, 0), lines.length), 0, insert)
+  return `${lines.join('\n')}${trailing === undefined ? '' : '\n'}`
+}
 
 /** Where a repository's review mode comes from, in one line. */
 export function reviewSourceText(view: Pick<RepoReviewSettings, 'source' | 'pattern'>): string {
@@ -39,93 +43,14 @@ export function reviewSourceText(view: Pick<RepoReviewSettings, 'source' | 'patt
   return 'Default'
 }
 
-/** How the root REVIEW.md the review bot reads is described, with a tone for its tag. */
-export function reviewMdMode(view: Pick<ReviewRulesView, 'reviewMd' | 'realFile'>): {
-  label: string
-  tone: 'success' | 'info' | 'warning'
-  detail: string
-} {
-  if (view.reviewMd === 'repo')
-    return {
-      label: 'Repository file',
-      tone: 'success',
-      detail: `The bot reads ${view.realFile?.path ?? 'REVIEW.md'} from the default branch.`,
-    }
-  if (view.reviewMd === 'virtual')
-    return {
-      label: 'Virtual file',
-      tone: 'info',
-      detail: view.realFile
-        ? 'The bot reads the file kept in Holtkeeper instead of the repository file.'
-        : 'The bot reads the file kept in Holtkeeper; the repository has none.',
-    }
-  return {
-    label: 'None',
-    tone: 'warning',
-    detail: 'No REVIEW.md: the bot reviews with context files and linked files only.',
-  }
-}
-
-/** How a linked file reads: `acme/base › docs/review.md`, `acme/base › virtual REVIEW.md`. */
-export function linkSourceLabel(source: ReviewLinkSource): string {
-  const path = source.repo.slice(source.repo.indexOf(':') + 1)
-  return `${path} › ${source.kind === 'virtual' ? 'virtual REVIEW.md' : (source.path ?? 'REVIEW.md')}`
-}
-
-/** What a person picks in the add-link form: the source's REVIEW.md, its virtual file or a path. */
-export type LinkChoice = 'review-md' | 'virtual' | 'path'
-
-/** The link source of an add-link form; undefined while it is incomplete. */
-export function linkSourceOf(
-  repo: string | undefined,
-  choice: LinkChoice,
-  path: string,
-): ReviewLinkSource | undefined {
-  if (!repo) return undefined
-  if (choice === 'virtual') return { repo, kind: 'virtual' }
-  const file = choice === 'review-md' ? 'REVIEW.md' : path.trim().replace(/^\/+/, '')
-  return file ? { repo, kind: 'file', path: file } : undefined
-}
-
-/** The source others link to share this repository's own file: its virtual file or REVIEW.md. */
-export const ownSourceOf = (
-  view: Pick<ReviewRulesView, 'repo' | 'reviewMd' | 'realFile'>,
-): ReviewLinkSource | undefined =>
-  view.reviewMd === 'virtual'
-    ? { repo: view.repo, kind: 'virtual' }
-    : view.reviewMd === 'repo'
-      ? { repo: view.repo, kind: 'file', path: view.realFile?.path ?? 'REVIEW.md' }
-      : undefined
-
 const origins: Record<ReviewProposal['origin'], string> = {
   dismissal: 'Dismissed finding',
   downvote: 'Down-voted finding',
   miner: 'Rule miner',
 }
 
-const originOrder: readonly ReviewProposal['origin'][] = ['dismissal', 'downvote', 'miner']
-
 /** The label of a proposal's origin chip. */
 export const proposalOriginLabel = (origin: ReviewProposal['origin']): string => origins[origin]
-
-/** Open proposals per origin, in chip order, leaving out origins with none. */
-export function proposalCounts(
-  proposals: readonly Pick<ReviewProposal, 'origin'>[],
-): { origin: ReviewProposal['origin']; label: string; count: number }[] {
-  return originOrder.flatMap((origin) => {
-    const count = proposals.filter((proposal) => proposal.origin === origin).length
-    return count ? [{ origin, label: origins[origin], count }] : []
-  })
-}
-
-/** What the draft area shows for a draft state. */
-export function draftStep(
-  state: ReviewDraftState | undefined,
-): 'idle' | 'running' | 'failed' | 'ready' {
-  if (!state || state.status === 'none') return 'idle'
-  if (state.status === 'done') return 'ready'
-  return state.status
-}
 
 /** Words for whether push rules fed the commit conventions. */
 export function pushRulesLabel(status: ReviewRulesConventions['pushRules']): string {

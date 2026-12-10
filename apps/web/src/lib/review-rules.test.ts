@@ -5,17 +5,12 @@ import type { ReviewAssetsView } from '@holtkeeper/api'
 import {
   assetsFormOf,
   assetsValueOf,
-  draftStep,
-  linkSourceLabel,
-  linkSourceOf,
-  ownSourceOf,
+  insertAfterLine,
   parseFiles,
   pickRulesSection,
   reviewModeLabel,
   reviewSourceText,
-  proposalCounts,
   pushRulesLabel,
-  reviewMdMode,
 } from './review-rules.ts'
 
 const assets: ReviewAssetsView = {
@@ -28,102 +23,35 @@ const assets: ReviewAssetsView = {
 }
 
 describe('sections and modes', () => {
-  test('an unknown section falls back to REVIEW.md', () => {
-    expect(pickRulesSection('suggestions')).toBe('suggestions')
-    expect(pickRulesSection('learnings')).toBe('review-md')
-    expect(pickRulesSection(undefined)).toBe('review-md')
+  test('an unknown section falls back to the rules page', () => {
+    expect(pickRulesSection('defaults')).toBe('defaults')
+    expect(pickRulesSection('suggestions')).toBe('page')
+    expect(pickRulesSection(undefined)).toBe('page')
     expect(pickRulesSection('review')).toBe('review')
   })
 
   test('the review mode and its source read in plain words', () => {
-    expect(reviewModeLabel('requested')).toBe('Only when requested')
+    expect(reviewModeLabel('requested')).toBe('Offer on new MRs')
+    expect(reviewModeLabel('requested', false)).toBe('Only when asked')
     expect(reviewSourceText({ source: 'inherited', pattern: 'work:shapes/*' })).toBe(
       'Inherited from work:shapes/*',
     )
     expect(reviewSourceText({ source: 'repository' })).toBe('Set for this repository')
     expect(reviewSourceText({ source: 'default' })).toBe('Default')
   })
+})
 
-  test('the mode banner names where the root file comes from', () => {
-    expect(
-      reviewMdMode({ reviewMd: 'repo', realFile: { path: 'REVIEW.md', text: '' } }),
-    ).toMatchObject({
-      label: 'Repository file',
-      tone: 'success',
-    })
-    expect(reviewMdMode({ reviewMd: 'virtual' }).detail).toContain('has none')
-    expect(
-      reviewMdMode({ reviewMd: 'virtual', realFile: { path: 'REVIEW.md', text: '' } }).detail,
-    ).toContain('instead of the repository file')
-    expect(reviewMdMode({ reviewMd: 'none' }).tone).toBe('warning')
+describe('suggestions', () => {
+  test('an accepted suggestion goes on its own line after the anchor', () => {
+    expect(insertAfterLine('# Widgets\n- Round.\n', 2, '- Even.')).toBe(
+      '# Widgets\n- Round.\n- Even.\n',
+    )
+    expect(insertAfterLine('- Round.', 0, '- First.')).toBe('- First.\n- Round.')
+    expect(insertAfterLine('- Round.\n', 9, '- Last.')).toBe('- Round.\n- Last.\n')
   })
 })
 
-describe('links', () => {
-  test('sources read with their repository path', () => {
-    expect(linkSourceLabel({ repo: 'work:shapes/base', kind: 'virtual' })).toBe(
-      'shapes/base › virtual REVIEW.md',
-    )
-    expect(linkSourceLabel({ repo: 'work:shapes/base', kind: 'file', path: 'docs/a.md' })).toBe(
-      'shapes/base › docs/a.md',
-    )
-  })
-
-  test('the add form builds a source only when complete', () => {
-    expect(linkSourceOf(undefined, 'review-md', '')).toBeUndefined()
-    expect(linkSourceOf('work:shapes/base', 'review-md', '')).toEqual({
-      repo: 'work:shapes/base',
-      kind: 'file',
-      path: 'REVIEW.md',
-    })
-    expect(linkSourceOf('work:shapes/base', 'path', ' /docs/review.md ')).toMatchObject({
-      path: 'docs/review.md',
-    })
-    expect(linkSourceOf('work:shapes/base', 'path', '  ')).toBeUndefined()
-    expect(linkSourceOf('work:shapes/base', 'virtual', 'x')).toEqual({
-      repo: 'work:shapes/base',
-      kind: 'virtual',
-    })
-  })
-
-  test('the own file others can link follows the mode', () => {
-    const repo = 'work:shapes/circle'
-    expect(ownSourceOf({ repo, reviewMd: 'virtual' })).toEqual({ repo, kind: 'virtual' })
-    expect(ownSourceOf({ repo, reviewMd: 'repo' })).toEqual({
-      repo,
-      kind: 'file',
-      path: 'REVIEW.md',
-    })
-    expect(ownSourceOf({ repo, reviewMd: 'none' })).toBeUndefined()
-  })
-})
-
-describe('proposals and drafts', () => {
-  test('counts per origin skip origins without proposals', () => {
-    expect(
-      proposalCounts([{ origin: 'miner' }, { origin: 'dismissal' }, { origin: 'miner' }]),
-    ).toEqual([
-      { origin: 'dismissal', label: 'Dismissed finding', count: 1 },
-      { origin: 'miner', label: 'Rule miner', count: 2 },
-    ])
-  })
-
-  test('draft steps', () => {
-    expect(draftStep(undefined)).toBe('idle')
-    expect(draftStep({ status: 'none' })).toBe('idle')
-    expect(draftStep({ status: 'running', startedAt: '' })).toBe('running')
-    expect(draftStep({ status: 'failed', error: 'x' })).toBe('failed')
-    expect(
-      draftStep({
-        status: 'done',
-        text: '',
-        changes: [],
-        proposalIds: [],
-        base: { kind: 'repo' },
-      }),
-    ).toBe('ready')
-  })
-
+describe('commit conventions', () => {
   test('push rule states', () => {
     expect(pushRulesLabel('denied')).toContain('Maintainer')
     expect(pushRulesLabel('none')).toBe('No push rules set')

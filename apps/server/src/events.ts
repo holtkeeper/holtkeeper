@@ -65,7 +65,7 @@ import {
   levelText,
   reviewAnalyzerOf,
   reviewModeFor,
-  silentFor,
+  quietFor,
 } from './review-mode.ts'
 import { harvestReviewSignals } from './review-signals.ts'
 import { RUN_ONLY_ANALYZERS } from './routes/jobs.ts'
@@ -177,7 +177,7 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  *   repository is reviewed on open, reopen, new commits and leaving draft while `reviewModeFor`
  *   says automatic; where automatic review is off (repository `requested` mode, the author's
  *   preference, the merge request's own opt-out) one off note with a Start review button is
- *   posted instead (`ensureOffNote`); silent repositories get nothing.
+ *   posted instead (`ensureOffNote`); a repository that offers nothing on its own gets nothing.
  * - Notes: `/holtkeeper review` and any other note mentioning the bot (outside code and quotes)
  *   request a review (`requestReview`, capped per merge request where automatic review is off).
  *   `/holtkeeper <command>`, or `@<bot> <command>` naming a known command or one a policy
@@ -207,11 +207,11 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  *
  * Tags, pushes, merge request changes and pipelines also go to the release assistant, in the background;
  * tags also to the release announcements (`releaseAnnouncerFor`).
- * In a silent repository (`mergeRequests.review` mode `silent`) nothing queues a review by itself,
- * policies run with `commentsOff` (their comment and label actions are skipped), other commands
- * get no answer and thread replies are answered only on a merge request someone asked to review;
- * a mention or `/holtkeeper review` still queues one.
- * Events of repositories `deps.readOnly` marks read-only are ignored, except tags and pushes. Events by
+ * In a repository reviewed only when asked with nothing offered (`mergeRequests.review` mode
+ * `requested`, `offer: false`) nothing queues a review or posts by itself and policies run with
+ * `commentsOff` (their comment and label actions are skipped) unless a person triggered them with
+ * a command; mentions, `/holtkeeper review`, other commands and thread replies are answered as
+ * anywhere else. Events by
  * the forge's bot username or carrying Holtkeeper's note marker are ignored. A job already
  * queued or running with the same ref and options is not queued again, so the same change seen
  * by a webhook and by polling runs once.
@@ -390,7 +390,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           memory,
           ...(botUser !== undefined && { botUser }),
           bots: [...(botUser ? [botUser] : []), ...DEFAULT_BOT_GLOBS],
-          commentsOff: (await silentFor(deps, repo)) !== undefined,
+          commentsOff: input.action !== 'command' && (await quietFor(deps, repo)) !== undefined,
         })
         for (const outcome of result.outcomes)
           await audit(
@@ -554,7 +554,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
     /**
      * The built-in automatic review: every non-draft merge request of a tracked repository on
      * open, reopen, new commits or leaving draft, unless automatic review is off for it (then the
-     * single off note) or the repository is silent.
+     * single off note, unless the repository offers nothing on its own).
      */
     const builtInReview = async (
       event: MergeRequestChangedEvent,
@@ -580,7 +580,8 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           : undefined
       const authorId = mr.authorId ?? full?.authorId
       const mode = await reviewModeFor(deps, repo, { id: mr.id, authorId })
-      if (mode.mode === 'silent') return { enqueued: [], reason: 'repository is silent' }
+      if (mode.mode === 'off' && !mode.offer)
+        return { enqueued: [], reason: 'automatic review is off and nothing is offered' }
       if (mode.mode === 'off') {
         await ensureOffNote(
           deps,
@@ -667,20 +668,17 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
             'review request: marking the note failed',
             forge.addNoteMark(repo.path, iid, event.noteId, 'seen'),
           )
-        const silent = outcome.mode.mode === 'silent'
         if (outcome.status === 'capped') {
-          if (!silent) {
-            const messages = await serverReviewMessages(deps, repo, '')
-            inBackground(
-              'review request: answering failed',
-              answer(messages.t('request.capped', { count: REQUEST_CAP })),
-            )
-          }
+          const messages = await serverReviewMessages(deps, repo, '')
+          inBackground(
+            'review request: answering failed',
+            answer(messages.t('request.capped', { count: REQUEST_CAP })),
+          )
           return ignore(`over ${REQUEST_CAP} requested reviews in 24 hours`)
         }
         if (outcome.status === 'refused') return ignore(outcome.reason)
         if (outcome.status === 'already') {
-          if (via === 'command' && !silent)
+          if (via === 'command')
             inBackground(
               'review request: answering failed',
               answer('`review` is already queued for this merge request.'),
@@ -736,8 +734,6 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
             ? { enqueued: [...fromPolicies, ...outcome.enqueued] }
             : outcome
         }
-        if (await silentFor(deps, repo))
-          return fromPolicies.length ? { enqueued: fromPolicies } : ignore('repository is silent')
 
         let queued: string[] = []
         const jobCommand = (
@@ -839,10 +835,6 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         if (isFixedFinding(thread.notes[0]?.body ?? ''))
           return ignore('the finding of this thread was fixed')
         if (bot && !mentionsBot(event.body, bot)) return ignore('reply does not mention the bot')
-        if (await silentFor(deps, repo)) {
-          const gate = await store.reviewGates.get(repo, iid)
-          if (!gate?.requestedAt) return ignore('repository is silent')
-        }
         const analyzer = reviewAnalyzerOf(config)
         // No `ref`: the run answers at whatever the head is by then, and replies before and after
         // a push still share one job. A running job has already read the threads, so only a
@@ -911,8 +903,6 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         .catch((error: unknown) => console.error('releases: event failed', error))
       deps.onBackground?.(work)
     }
-    if (event.kind !== 'tag' && event.kind !== 'push' && (await deps.readOnly?.(event.repo)))
-      return ignore('the repository is read-only')
     // Threads resolved or answered change what the merge request shows, also when the event
     // queues nothing (GitLab sends an update when the last thread is resolved).
     if (event.kind === 'mergeRequest')

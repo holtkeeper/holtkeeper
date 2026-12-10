@@ -25,7 +25,6 @@ import type { z } from 'zod'
 import type { AskAgentFor } from './ask.ts'
 import type { AuditEnrichment } from './audit.ts'
 import type { MergeRequestStatusSink } from './mr-status.ts'
-import type { ReadOnlyRepos } from './read-only.ts'
 import type { SlackApi, SlackPoster } from './slack/client.ts'
 import type { SlackReviews } from './slack/service.ts'
 import type { SupplyToolsAccess } from './tools/repos.ts'
@@ -43,8 +42,6 @@ export interface ServerDeps {
   config: HoltkeeperConfig
   /** Panel-managed configuration; config routes answer 503 without it. */
   configSource?: ConfigSource
-  /** The `repo.freeze` setting; events of frozen repositories other than tags are ignored. */
-  readOnly?: ReadOnlyRepos
   /** The running release `/api/me` reports. Default: the `HOLTKEEPER_VERSION` environment variable. */
   version?: string
   /** Shared per-credential limits for forge clients, agents and job admission. */

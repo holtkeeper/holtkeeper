@@ -8,7 +8,6 @@ import { freshnessLabel, freshnessTone } from '../../lib/freshness.ts'
 import { cellTones } from '../../lib/home.ts'
 import {
   type DeliveryCard,
-  accessText,
   cardLabels,
   cardTarget,
   deliveryCards,
@@ -210,7 +209,6 @@ function Facts({ repo, overview }: { repo: RepoRef; overview: Overview }) {
               </span>
             ) : null,
           },
-          { label: 'Access', value: accessText(overview.access) },
         ]}
       />
     </section>

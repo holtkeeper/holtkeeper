@@ -511,7 +511,13 @@ describe('repository fields', () => {
     expect(overview.cells.security).toBeUndefined()
     expect(overview.cards.map((card) => card.key)).not.toContain('security')
     expect(overview).not.toHaveProperty('audit')
-    expect(overview.rulesSummary).toEqual({ reviewMd: 'none', links: 0, openProposals: 0 })
+    expect(overview.rulesSummary).toEqual({
+      page: 'computed',
+      reviewMd: false,
+      includes: 0,
+      openProposals: 0,
+      defaultsOff: 0,
+    })
     expect(overview.analyses.map((record) => record.kind)).not.toContain('audit')
 
     const full = (await getJson('/api/repos/overview?repo=work:shapes/circle', asAdmin))

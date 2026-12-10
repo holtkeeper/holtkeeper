@@ -23,13 +23,17 @@ export function parseReposSearch(search: Record<string, unknown>): ReposSearch {
   }
 }
 
-/** Whether a repository goes to the bottom group: automatic review incomplete or turned off. */
+/**
+ * Whether a repository goes to the bottom group: automatic review incomplete, or turned off while
+ * still offering reviews; reviewing only when asked with nothing offered is deliberate.
+ */
 export const needsSetup = (summary: Pick<RepoSummary, 'review'>): boolean =>
-  summary.review.state === 'incomplete' || summary.review.state === 'off'
+  summary.review.state === 'incomplete' ||
+  (summary.review.state === 'off' && summary.review.offer !== false)
 
 /** The two groups of the repository list. */
 export interface RepoGroups {
-  /** Repositories whose automatic review runs or is silent on purpose. */
+  /** Repositories whose automatic review runs, or that review only when asked on purpose. */
   main: RepoSummary[]
   /** "Automatic review not set up": incomplete or off, in the same order. */
   setup: RepoSummary[]
@@ -71,11 +75,11 @@ export function vulnWidget(audit: RepoSummary['latestAudit']) {
   }
 }
 
-/** The REVIEW.md widget in words: where the rules come from and proposals waiting. */
+/** The rules widget in words: whether the page is saved, the root REVIEW.md and suggestions waiting. */
 export function rulesText(rules: RepoSummary['rules']): string | undefined {
   if (!rules) return undefined
   const source =
-    rules.source === 'repo' ? 'In the repository' : rules.source === 'virtual' ? 'Virtual' : 'None'
+    rules.page === 'stored' ? 'Page saved' : rules.reviewMd ? 'REVIEW.md in repository' : 'None'
   return rules.proposals ? `${source} · ${rules.proposals} waiting` : source
 }
 

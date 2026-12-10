@@ -1465,6 +1465,15 @@ export const migrations: readonly Migration[] = [
                   AND coalesce(event -> 'details' ->> 'method', '') NOT IN ('link', 'login'))));
     `,
   },
+  {
+    version: 50,
+    sql: `
+      ALTER TABLE review_files ADD COLUMN kind text NOT NULL DEFAULT 'virtual';
+      ALTER TABLE review_file_history ADD COLUMN kind text NOT NULL DEFAULT 'virtual';
+      UPDATE review_gates SET level = 'no-offer' WHERE level = 'silent';
+      CREATE INDEX review_links_source_repo ON review_links (source_repo);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

@@ -91,9 +91,23 @@ export function verifyBadgeToken(secret: string, token: string): string | undefi
   return Buffer.from(body, 'base64url').toString()
 }
 
-/** Panel URL of the Rules tab of `repo` at `section`. */
-export const rulesPageUrl = (publicUrl: string, repo: RepoRef, section?: string) =>
-  webUrl(publicUrl, webPaths.repo(repoKey(repo), { tab: 'rules', ...(section && { section }) }))
+/** Panel URL of the Rules tab of `repo` at `section` (`suggestions`, `image-checks`) or page `line`. */
+export const rulesPageUrl = (publicUrl: string, repo: RepoRef, section?: string, line?: number) =>
+  webUrl(
+    publicUrl,
+    webPaths.repo(repoKey(repo), {
+      tab: 'rules',
+      ...(section && { section }),
+      ...(line && { line: String(line) }),
+    }),
+  )
+
+/** Panel URL of a tab of the repository hub of `repo`. */
+export const repoTabUrl = (
+  publicUrl: string,
+  repo: RepoRef,
+  tab: 'automatic-review' | 'auto-approve' | 'commits',
+) => webUrl(publicUrl, webPaths.repo(repoKey(repo), { tab }))
 
 /** Public URL of the time badge of the human review summary; badges are always English. */
 export const timeBadgeUrl = (publicUrl: string, estimate: { minutes: number; band: string }) =>
@@ -365,7 +379,7 @@ export function noAutoReviewButtons(context: ReviewActionContext): NoteButton[] 
     staticButton(
       context.publicUrl,
       'auto-approve-rules',
-      rulesPageUrl(context.publicUrl, context.repo, 'approvals'),
+      repoTabUrl(context.publicUrl, context.repo, 'auto-approve'),
     ),
   ]
 }

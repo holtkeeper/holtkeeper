@@ -530,7 +530,6 @@ export function createApiSurface(deps: ServerDeps) {
         {
           store,
           config,
-          ...(deps.readOnly && { readOnly: deps.readOnly }),
           onQueued: (job) => noteReviewJob(deps, job),
           request: (repo, mergeRequest) =>
             requestReview(deps, repo, mergeRequest, {

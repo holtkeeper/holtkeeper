@@ -13,24 +13,18 @@ import type {
   ReviewList,
   ReviewQuery,
   AgentTranscriptView,
-  ReviewDraftBody,
-  ReviewDraftState,
-  ReviewLink,
   ReviewProposal,
   ReviewProposalList,
   ReviewProposalStatusBody,
-  ReviewRulesApplyBody,
-  ReviewRulesBulkLinkBody,
-  ReviewRulesBulkLinkResult,
+  ReviewDefaultsBody,
+  ReviewDefaultsView,
+  ReviewRulesConventions,
   ReviewRulesEffective,
+  ReviewRulesPageBody,
+  ReviewRulesPageView,
   ReviewRulesHistory,
-  ReviewRulesLinkBody,
-  ReviewRulesModeBody,
   RepoReviewInput,
   RepoReviewSettings,
-  ReviewRulesView,
-  ReviewRulesVirtualBody,
-  VirtualReviewFile,
   AnalysisBackfillInput,
   AnalysisBackfillStarted,
   SlackConnectInput,
@@ -426,8 +420,22 @@ export const api = {
       query: { repo: repoKey(focus.repo) },
     }),
 
-  reviewRules: (repo: RepoRef) =>
-    request<ReviewRulesView>('GET', '/api/review-rules', { query: { repo: repoKey(repo) } }),
+  rulesPage: (repo: RepoRef) =>
+    request<ReviewRulesPageView>('GET', '/api/review-rules/page', {
+      query: { repo: repoKey(repo) },
+    }),
+  putRulesPage: (input: ReviewRulesPageBody) =>
+    request<ReviewRulesPageView>('PUT', '/api/review-rules/page', { body: input }),
+  reviewDefaults: (repo: RepoRef) =>
+    request<ReviewDefaultsView>('GET', '/api/review-rules/defaults', {
+      query: { repo: repoKey(repo) },
+    }),
+  setReviewDefaults: (input: ReviewDefaultsBody) =>
+    request<ReviewDefaultsView>('PUT', '/api/review-rules/defaults', { body: input }),
+  commitConventions: (repo: RepoRef) =>
+    request<ReviewRulesConventions | null>('GET', '/api/review-rules/conventions', {
+      query: { repo: repoKey(repo) },
+    }),
   approvals: (repo: RepoRef) =>
     request<ApprovalsView>('GET', '/api/approvals', { query: { repo: repoKey(repo) } }),
   putApprovals: (input: ApprovalsUpdateBody) =>
@@ -445,20 +453,8 @@ export const api = {
     request<ReviewRulesEffective>('GET', '/api/review-rules/effective', {
       query: { repo: repoKey(repo), files: files.length ? files.join(',') : undefined },
     }),
-  putVirtualReview: (input: ReviewRulesVirtualBody) =>
-    request<VirtualReviewFile>('PUT', '/api/review-rules/virtual', { body: input }),
-  setReviewMode: (input: ReviewRulesModeBody) =>
-    request<VirtualReviewFile>('PUT', '/api/review-rules/mode', { body: input }),
   reviewHistory: (repo: RepoRef) =>
     request<ReviewRulesHistory>('GET', '/api/review-rules/history', {
-      query: { repo: repoKey(repo) },
-    }),
-  addReviewLink: (input: ReviewRulesLinkBody) =>
-    request<ReviewLink>('POST', '/api/review-rules/links', { body: input }),
-  bulkReviewLink: (input: ReviewRulesBulkLinkBody) =>
-    request<ReviewRulesBulkLinkResult>('POST', '/api/review-rules/links/bulk', { body: input }),
-  removeReviewLink: (repo: RepoRef, linkId: string) =>
-    request<void>('DELETE', `/api/review-rules/links/${id(linkId)}`, {
       query: { repo: repoKey(repo) },
     }),
   reviewProposals: (repo: RepoRef, status: ReviewProposal['status'] = 'open') =>
@@ -467,12 +463,6 @@ export const api = {
     }),
   setProposalStatus: (input: ReviewProposalStatusBody) =>
     request<{ count: number }>('POST', '/api/review-rules/proposals/status', { body: input }),
-  reviewDraft: (repo: RepoRef) =>
-    request<ReviewDraftState>('GET', '/api/review-rules/draft', { query: { repo: repoKey(repo) } }),
-  startReviewDraft: (input: ReviewDraftBody) =>
-    request<ReviewDraftState>('POST', '/api/review-rules/draft', { body: input }),
-  applyReviewDraft: (input: ReviewRulesApplyBody) =>
-    request<VirtualReviewFile>('POST', '/api/review-rules/apply', { body: input }),
 
   forges: () => request<ConfigEntryList<'forge'>>('GET', '/api/config/forges'),
   putForge: (forgeId: string, data: PutConfigInput['forge']) =>

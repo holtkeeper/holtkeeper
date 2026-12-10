@@ -51,13 +51,13 @@ Every repository of the fleet as a card — its review setup, open vulnerabiliti
 
 ## Read a card
 
-| Part            | Meaning                                                                                                                                                            |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Repository      | The path and avatar. Opens the [repository hub](/guide/repos/repository-hub/).                                                                                     |
-| Review          | _Reviewing_ when automatic review works, _Not set up_ when it is on but the bot or the webhook is missing, _Review off_ or _Silent_ (reviews only when mentioned). |
-| Vulnerabilities | Open findings of the newest audit by severity, with `audits:read`.                                                                                                 |
-| REVIEW.md       | Whether the review rules come from the repository, the [Rules tab](/guide/repos/review-rules/) or nowhere, and open suggestions.                                   |
-| Updates         | How Holtkeeper learns about changes: by webhook or by polling.                                                                                                     |
+| Part            | Meaning                                                                                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repository      | The path and avatar. Opens the [repository hub](/guide/repos/repository-hub/).                                                                                               |
+| Review          | _Reviewing_ when automatic review works, _Not set up_ when it is on but the bot or the webhook is missing, _Review off_ (offered on new merge requests, or only when asked). |
+| Vulnerabilities | Open findings of the newest audit by severity, with `audits:read`.                                                                                                           |
+| Rules           | Whether the [rules page](/guide/repos/review-rules/) was saved, the repository has a REVIEW.md or no rules, and open suggestions.                                            |
+| Updates         | How Holtkeeper learns about changes: by webhook or by polling.                                                                                                               |
 
 ## Filter
 

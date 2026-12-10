@@ -31,9 +31,15 @@ describe('webPaths', () => {
     expect(webPaths.releases()).toBe('/releases')
   })
 
-  test('the rules tab opens a section', () => {
+  test('the rules tab opens a section or a line, review modes have their own tabs', () => {
     expect(webPaths.repo('work:acme/web', { tab: 'rules', section: 'suggestions' })).toBe(
       '/repos/work/acme/web?tab=rules&section=suggestions',
+    )
+    expect(webPaths.repo('work:acme/web', { tab: 'rules', line: '12' })).toBe(
+      '/repos/work/acme/web?tab=rules&line=12',
+    )
+    expect(webPaths.repo('work:acme/web', { tab: 'automatic-review' })).toBe(
+      '/repos/work/acme/web?tab=automatic-review',
     )
   })
 

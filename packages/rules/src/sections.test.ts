@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { lineOfSection, sectionsOf } from './sections.ts'
+import { countRules, lineOfSection, sectionsOf } from './sections.ts'
 
 const text = [
   '# Widget rules',
@@ -36,4 +36,8 @@ test('Paths › glob finds the bullet line', () => {
   expect(lineOfSection(text, 'Paths › migrations/**')).toBe(10)
   expect(lineOfSection(text, 'Paths > `src/api/**`')).toBe(9)
   expect(lineOfSection(text, 'Paths › other/**')).toBe(8)
+})
+
+test('countRules counts list items outside fences', () => {
+  expect(countRules('- a\n  - b\n1. c\n* d\n+ e\n```\n- f\n```\n-not\n')).toBe(5)
 })

@@ -13,7 +13,7 @@ import {
   noAutoReviewButtons,
   publicUrlOfConfig,
   reviewBadgeUrl,
-  rulesPageUrl,
+  repoTabUrl,
   signingSecretOf,
   timeBadgeUrl,
 } from './review-actions.ts'
@@ -81,7 +81,7 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
     const intro: ReviewIntro = {
       settings: {
         personal: webUrl(publicUrl, webPaths.account('reviews')),
-        repository: rulesPageUrl(publicUrl, repo, 'review'),
+        repository: repoTabUrl(publicUrl, repo, 'automatic-review'),
       },
       ...(mode.mode === 'automatic' &&
         secret && {

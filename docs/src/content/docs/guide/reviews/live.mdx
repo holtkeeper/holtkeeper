@@ -223,7 +223,7 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd> and press <Kbd>↵</Kbd>.
 | Findings | One card per finding: `path:line` linking to the comment, category, severity, title, body, the suggested replacement as a diff, whether the forge accepted it and why not, and its source. Below it, the REVIEW.md rule it applies, with a link. |
 | Summary  | The summary as posted, with an Images block when image checks kept results.                                                                                                                                                                      |
 
-Under both Findings and Summary sit the run's facts: mode, reviewed commit, model, tokens, cost, duration, whether REVIEW.md came from the repository or the [Rules tab](/guide/repos/review-rules/), the sources it read and the analysis record. The copy button next to the `!` number copies the merge request link. <Ui>Open as page</Ui> opens the [analysis record](/guide/repos/analysis-record/).
+Under both Findings and Summary sit the run's facts: mode, reviewed commit, model, tokens, cost, duration, the sources of its [rules](/guide/repos/review-rules/) it read and the analysis record. The copy button next to the `!` number copies the merge request link. <Ui>Open as page</Ui> opens the [analysis record](/guide/repos/analysis-record/).
 
 ## Review status in Slack
 
@@ -329,7 +329,7 @@ Nothing is posted when the repository has merge request reviews turned off or is
 }
 ```
 
-Rules about what to flag belong in the repository's `REVIEW.md`, in the repository or virtual on its [Rules tab](/guide/repos/review-rules/); every review reads it first.
+Rules about what to flag belong on the repository's [rules page](/guide/repos/review-rules/), written there or included from its `REVIEW.md`; every review reads it.
 
 ### Modern Go guidelines
 
@@ -367,7 +367,7 @@ The repository hub's **Reviews** tab shows the automatic review setup, the repos
 ## Related
 
 - [Statistics](/guide/reviews/statistics/) — what reviews cost and what came of their comments.
-- [Review rules](/guide/repos/review-rules/) — REVIEW.md, linked files, suggestions and image checks.
+- [Review rules](/guide/repos/review-rules/) — the rules page, its includes, suggestions and image checks.
 - [Slack settings](/guide/settings/slack/) — the Slack app, channels and status emoji.
 - [AI spend](/guide/ops/ai-spend/) — what reviews cost against the weekly budget.
 - [Review analyzer](/modules/review/) — the review flow step by step.

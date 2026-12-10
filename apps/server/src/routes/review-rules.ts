@@ -1,20 +1,46 @@
-import { can } from '@holtkeeper/access'
+import { type Principal, can } from '@holtkeeper/access'
 import type {
+  PickerFileRow,
+  PickerFilesAnswer,
+  PickerRepoRow,
+  PickerReposAnswer,
+  ReviewDefaultsView,
   ReviewDraftState,
   ReviewProposalList,
-  ReviewRulesBulkLinkResult,
+  ReviewRulesConventions,
   ReviewRulesEffective,
   ReviewRulesHistory,
-  ReviewRulesView,
+  ReviewRulesPageProblems,
+  ReviewRulesPageView,
+  ReviewRulesPreview,
 } from '@holtkeeper/api'
+import { renderCommitConventions } from '@holtkeeper/commit-conventions'
 import type { RepoRef } from '@holtkeeper/forge'
-import { REVIEW_MD } from '@holtkeeper/rules'
 import {
-  type ReviewLink,
-  type ReviewLinkSource,
-  ReviewFileVersionConflictError,
-  type VirtualReviewFile,
-} from '@holtkeeper/store'
+  REVIEW_CORE_NOTE,
+  isReviewDefault,
+  reviewDefaultGroups,
+  reviewDefaults,
+} from '@holtkeeper/review'
+import {
+  MAX_PAGE_CHARS,
+  type PageProblem,
+  REVIEW_MD,
+  countRules,
+  directiveOf,
+  folderOf,
+  includeKey,
+  normalizePageText,
+  pageProblems,
+  parseRulesPage,
+  repoPathOf,
+} from '@holtkeeper/rules'
+import {
+  resolveSetting,
+  reviewDefaultsOffSchema,
+  type ReviewDefaultsOff,
+} from '@holtkeeper/settings'
+import { ReviewFileVersionConflictError, type SettingEntry } from '@holtkeeper/store'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
@@ -31,68 +57,69 @@ import {
   readQuery,
   repoKey,
 } from '../context.ts'
+import { reviewPageService } from '../review-page.ts'
 import { setProposalsStatus } from '../review-proposals.ts'
 import { reviewDrafts, writeReviewDraft } from '../review-rules-draft.ts'
-import { repoRefOf, reviewRulesService } from '../review-rules.ts'
+import { readRulesIndex, repoRefOf } from '../review-rules.ts'
+import { rulesIndex } from '../rules-index.ts'
 import { commitConventionsReader } from '../tools/commits.ts'
+import { listedRepos } from '../updates.ts'
 
 const repoField = z.string().min(3).max(500)
-const textField = z.string().max(100_000)
+const idField = z.string().min(1).max(100)
+const DEFAULTS_KEY = 'review.defaults'
+const RECENT_MAX = 20
+const RECENT_TTL_SECONDS = 180 * 24 * 3600
 
-const sourceSchema = z
-  .object({
-    repo: repoField,
-    kind: z.enum(['file', 'virtual']),
-    path: z.string().trim().min(1).max(500).optional(),
-  })
-  .refine((source) => source.kind === 'virtual' || Boolean(source.path), 'a file link needs a path')
-
-const virtualSchema = z.object({
+const pageSchema = z.object({
   repo: repoField,
-  text: textField,
-  expectedVersion: z.number().int().min(0).optional(),
+  text: z.string().max(MAX_PAGE_CHARS),
+  expectedVersion: z.number().int().min(0),
+  appliedProposalIds: z.array(idField).max(200).optional(),
 })
-const modeSchema = z.object({
-  repo: repoField,
-  useVirtual: z.boolean(),
-  seedFromRepo: z.boolean().optional(),
-})
-const linkSchema = z.object({ repo: repoField, source: sourceSchema })
-const bulkSchema = z.object({ source: sourceSchema, repos: z.array(repoField).min(1).max(500) })
 const statusSchema = z.object({
   repo: repoField,
-  ids: z.array(z.string().min(1).max(100)).min(1).max(200),
+  ids: z.array(idField).min(1).max(200),
   status: z.enum(['open', 'dropped', 'applied']),
 })
-const draftSchema = z.object({
-  repo: repoField,
-  proposalIds: z.array(z.string().min(1).max(100)).max(50),
-})
-const applySchema = z.object({
-  repo: repoField,
-  text: textField,
-  proposalIds: z.array(z.string().min(1).max(100)).max(200),
-  baseVersion: z.number().int().min(0).optional(),
-})
+const draftSchema = z.object({ repo: repoField, proposalIds: z.array(idField).max(50) })
 const proposalQuery = z.object({
   repo: repoField,
   status: z.enum(['open', 'dropped', 'applied']).optional(),
 })
 const effectiveQuery = z.object({ repo: repoField, files: z.string().max(20_000).optional() })
+const previewQuery = z.object({ repo: repoField, line: z.coerce.number().int().min(1) })
+const defaultsSchema = z.union([
+  z.object({ repo: repoField, allOn: z.literal(true) }),
+  z.object({
+    repo: repoField,
+    id: idField,
+    on: z.literal(false),
+    reason: z.string().trim().max(500).optional(),
+  }),
+  z.object({ repo: repoField, id: idField, on: z.literal(true) }),
+])
+const pickerReposQuery = z.object({
+  repo: repoField,
+  q: z.string().max(200).optional(),
+  hasReviewMd: z.enum(['0', '1']).optional(),
+  group: z.string().max(500).optional(),
+  recent: z.enum(['0', '1']).optional(),
+  cursor: z.string().regex(/^\d+$/).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+})
+const pickerFilesQuery = z.object({
+  repo: repoField,
+  target: repoField,
+  q: z.string().max(200).optional(),
+})
+const recentSchema = z.array(z.string())
 
 const repoOf = (value: string): RepoRef => {
   const repo = parseRepo(value)
   if (!repo) throw new HTTPException(400, { message: 'repo must look like <forge>:<path>' })
   return repo
 }
-
-const cleanSource = (source: z.infer<typeof sourceSchema>): ReviewLinkSource => ({
-  repo: source.repo,
-  kind: source.kind,
-  ...(source.kind === 'file' && source.path && { path: source.path.replace(/^\/+/, '') }),
-})
-
-const actorOf = (c: AppContext) => principalOf(c).id
 
 const reader = (c: AppContext, value: string) => {
   const repo = repoOf(value)
@@ -117,12 +144,36 @@ const audit = (
     details,
   })
 
+const nameOf = (repo: string) => {
+  const path = repoPathOf(repo)
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+const groupOf = (repo: string) => repoPathOf(repo).split('/').slice(0, -1).join('/')
+
+const canReadOf = (principal: Principal) => (repo: RepoRef) =>
+  can(principal, 'repos:read', { kind: 'repo', repo })
+const recentKey = (principal: Principal) => `rules-picker:recent:${principal.id}`
+
+/** How well `q` matches a repository: name prefix 3, name 2, path 1, letters in order 0.5. */
+function pickerScore(q: string, repo: string): number {
+  if (!q) return 1
+  const query = q.toLowerCase()
+  const name = nameOf(repo).toLowerCase()
+  const path = repoPathOf(repo).toLowerCase()
+  if (name.startsWith(query)) return 3
+  if (name.includes(query)) return 2
+  if (path.includes(query)) return 1
+  let at = 0
+  for (const char of path) if (char === query[at]) at++
+  return at === query.length ? 0.5 : 0
+}
+
 /**
- * The Rules tab (`/api/review-rules/*`): what the review bot reads for a repository, the virtual
- * REVIEW.md, links to other repositories' files, the suggestion queue and the AI draft. Reading
- * needs `repos:read` on the repository, changing anything `settings:write`; a link also needs
- * `settings:write` on its source repository, and effective rules leave out linked files of
- * sources the caller cannot read. A draft runs one model call in the background.
+ * The Rules tab (`/api/review-rules/*`): the repository's rules page, include previews, "What
+ * the bot reads", Holtkeeper defaults, the include picker, suggestions and the AI draft.
+ * Reading needs `repos:read` on the repository, changing anything `settings:write`; a save also
+ * needs `repos:read` on every repository the page newly includes. A draft runs one model call
+ * in the background.
  */
 export function reviewRuleRoutes(deps: ServerDeps) {
   const { store, config, now } = deps
@@ -131,7 +182,13 @@ export function reviewRuleRoutes(deps: ServerDeps) {
     forgeOf: (forge) => forgeFor(config, forge),
     now,
   })
-  const service = reviewRulesService({ store, config, now, conventions })
+  const listed = async () => listedRepos(store.kv, config)
+  const knownRepo = async (repo: RepoRef) => {
+    const repos = (await listed()).filter((item) => item.forge === repo.forge)
+    return repos.length === 0 || repos.some((item) => item.path === repo.path)
+  }
+  const pages = reviewPageService({ store, config, now, knownRepo })
+  const index = store.kv ? rulesIndex({ kv: store.kv, config, now }) : undefined
   const drafts = store.kv
     ? reviewDrafts({
         kv: store.kv,
@@ -139,45 +196,141 @@ export function reviewRuleRoutes(deps: ServerDeps) {
         ...(deps.onBackground && { onBackground: deps.onBackground }),
       })
     : undefined
-
-  const putFile = async (
-    repo: RepoRef,
-    input: { text: string; useVirtual: boolean; by: string; note?: string },
-    expectedVersion?: number,
-  ): Promise<VirtualReviewFile> => {
-    try {
-      return await store.reviewRules.putFile(
-        {
-          repo: repoKey(repo),
-          text: input.text,
-          useVirtual: input.useVirtual,
-          at: now().toISOString(),
-          by: input.by,
-          ...(input.note && { note: input.note }),
-        },
-        expectedVersion,
-      )
-    } catch (error) {
-      if (error instanceof ReviewFileVersionConflictError)
-        throw new HTTPException(409, {
-          message: `REVIEW.md changed meanwhile (now version ${error.stored}); reload and try again`,
-        })
-      throw error
-    }
+  const background = (work: Promise<unknown>) => {
+    const quiet = work.catch(() => undefined)
+    deps.onBackground?.(quiet)
   }
-  const sourceManaged = (c: AppContext, source: ReviewLinkSource) => {
-    const ref = repoRefOf(source.repo)
-    if (!ref || !config.forges[ref.forge])
-      throw new HTTPException(400, { message: `unknown source repository ${source.repo}` })
-    authorize(c, 'repos:read', { kind: 'repo', repo: ref })
-    authorize(c, 'settings:write', { kind: 'repo', repo: ref })
-  }
+  const recentOf = async (principal: Principal) =>
+    recentSchema.safeParse(await store.kv?.get(recentKey(principal))).data ?? []
 
-  app.get('/review-rules', async (c) => {
+  app.get('/review-rules/page', async (c) => {
     const repo = reader(c, c.req.query('repo') ?? '')
-    const view = await service.view(repo)
-    const canManage = can(principalOf(c), 'settings:write', { kind: 'repo', repo })
-    return c.json<ReviewRulesView>({ ...view, canManage })
+    const principal = principalOf(c)
+    const view = await pages.view(repo, canReadOf(principal))
+    const canManage = can(principal, 'settings:write', { kind: 'repo', repo })
+    const updatedByName =
+      view.updatedBy && (await store.users.getUser(view.updatedBy).catch(() => undefined))?.name
+    return c.json<ReviewRulesPageView>({
+      ...view,
+      canManage,
+      ...(updatedByName && { updatedByName }),
+    })
+  })
+
+  app.put('/review-rules/page', async (c) => {
+    const body = await readBody(c, pageSchema)
+    const repo = manager(c, body.repo)
+    const principal = principalOf(c)
+    const self = repoKey(repo)
+    const text = normalizePageText(body.text)
+    const nodes = parseRulesPage(text)
+    const before = await pages.pageOf(repo)
+    const previous = new Set(
+      parseRulesPage(before.text).flatMap((node) =>
+        node.kind === 'include' ? [includeKey(node.target, self)] : [],
+      ),
+    )
+    const problems: PageProblem[] = pageProblems(nodes, self)
+    const added: string[] = []
+    for (const node of nodes) {
+      if (node.kind !== 'include' || node.target.kind === 'local') continue
+      const key = includeKey(node.target, self)
+      const ref = repoRefOf(node.target.repo)
+      if (!ref || ref.forge !== repo.forge) {
+        problems.push({
+          line: node.line,
+          message: 'Only repositories on the same forge can be included.',
+        })
+        continue
+      }
+      // oxlint-disable-next-line no-await-in-loop -- at most 30 directives
+      if (!(ref.forge in config.forges) || !(await knownRepo(ref))) {
+        problems.push({ line: node.line, message: `Holtkeeper does not know ${ref.path}.` })
+        continue
+      }
+      if (previous.has(key)) continue
+      added.push(key)
+      if (!can(principal, 'repos:read', { kind: 'repo', repo: ref }))
+        problems.push({ line: node.line, message: `You cannot read ${ref.path}` })
+    }
+    if (problems.length)
+      return c.json<ReviewRulesPageProblems>(
+        { message: 'the page has lines that cannot be saved', problems },
+        400,
+      )
+    const stored = await store.reviewRules.getFile(self)
+    const expected =
+      before.computed && body.expectedVersion === 0 ? (stored?.version ?? 0) : body.expectedVersion
+    const applied = body.appliedProposalIds ?? []
+    const file = await store.reviewRules
+      .putFile(
+        {
+          repo: self,
+          text,
+          kind: 'page',
+          useVirtual: false,
+          at: now().toISOString(),
+          by: principal.id,
+          ...(before.computed
+            ? { note: 'Started from the computed page' }
+            : applied.length
+              ? { note: `applied ${applied.length} suggestions` }
+              : {}),
+        },
+        expected,
+      )
+      .catch((error: unknown) => {
+        if (error instanceof ReviewFileVersionConflictError)
+          throw new HTTPException(409, {
+            message: `the rules page changed meanwhile (now version ${error.stored}); reload and try again`,
+          })
+        throw error
+      })
+    await store.reviewRules.replaceLinks(
+      self,
+      pages.includesOf(repo, nodes),
+      now().toISOString(),
+      principal.id,
+    )
+    const count = applied.length
+      ? await setProposalsStatus(deps, repo, applied, 'applied', principal.id)
+      : 0
+    const current = new Set(
+      nodes.flatMap((node) => (node.kind === 'include' ? [includeKey(node.target, self)] : [])),
+    )
+    const addedRepos = nodes.flatMap((node) =>
+      node.kind === 'include' &&
+      node.target.kind !== 'local' &&
+      added.includes(includeKey(node.target, self))
+        ? [node.target.repo]
+        : [],
+    )
+    if (store.kv && addedRepos.length) {
+      const recent = await recentOf(principal)
+      const next = [...new Set([...addedRepos.toReversed(), ...recent])].slice(0, RECENT_MAX)
+      await store.kv.set(recentKey(principal), next, RECENT_TTL_SECONDS)
+    }
+    audit(c, 'review-rules.page.update', repo, {
+      version: file.version,
+      added: [...current].filter((key) => !previous.has(key)),
+      removed: [...previous].filter((key) => !current.has(key)),
+      applied: count,
+    })
+    const view = await pages.view(repo, canReadOf(principal))
+    return c.json<ReviewRulesPageView>({ ...view, canManage: true })
+  })
+
+  app.get('/review-rules/history', async (c) => {
+    const repo = reader(c, c.req.query('repo') ?? '')
+    return c.json<ReviewRulesHistory>({ revisions: await store.reviewRules.history(repoKey(repo)) })
+  })
+
+  app.get('/review-rules/preview', async (c) => {
+    const query = readQuery(c, previewQuery)
+    const repo = reader(c, query.repo)
+    const found = await pages.preview(repo, query.line, canReadOf(principalOf(c)))
+    if (!found) throw new HTTPException(404, { message: `no include on line ${query.line}` })
+    return c.json<ReviewRulesPreview>(found)
   })
 
   app.get('/review-rules/effective', async (c) => {
@@ -187,130 +340,302 @@ export function reviewRuleRoutes(deps: ServerDeps) {
       ?.split(',')
       .map((file) => file.trim())
       .filter(Boolean)
-    const principal = principalOf(c)
-    const resolved = await service.resolveForReview(repo, {
-      repoFiles: await service.repoFiles(repo),
-      ...(files?.length && { files }),
-      canReadSource: (source) => {
-        const ref = repoRefOf(source)
-        return Boolean(ref && can(principal, 'repos:read', { kind: 'repo', repo: ref }))
-      },
-    })
-    return c.json<ReviewRulesEffective>({
-      text: resolved.text,
-      sources: resolved.sources,
-      reviewMd: resolved.reviewMd,
-      warnings: resolved.warnings,
-    })
-  })
-
-  app.put('/review-rules/virtual', async (c) => {
-    const body = await readBody(c, virtualSchema)
-    const repo = manager(c, body.repo)
-    const current = await store.reviewRules.getFile(repoKey(repo))
-    const file = await putFile(
-      repo,
-      { text: body.text, useVirtual: current?.useVirtual ?? false, by: actorOf(c) },
-      body.expectedVersion,
+    return c.json<ReviewRulesEffective>(
+      await pages.effective(repo, {
+        ...(files?.length && { files }),
+        canRead: canReadOf(principalOf(c)),
+      }),
     )
-    audit(c, 'review-rules.virtual.update', repo, { version: file.version })
-    return c.json<VirtualReviewFile>(file)
   })
 
-  app.put('/review-rules/mode', async (c) => {
-    const body = await readBody(c, modeSchema)
-    const repo = manager(c, body.repo)
-    const current = await store.reviewRules.getFile(repoKey(repo))
-    const real = body.seedFromRepo
-      ? (await service.repoFiles(repo)).find((file) => file.path === REVIEW_MD)
-      : undefined
-    const text = real?.text ?? current?.text ?? ''
-    const file = await putFile(
-      repo,
-      {
-        text,
-        useVirtual: body.useVirtual,
-        by: actorOf(c),
-        ...(real && { note: 'seeded from the repository' }),
-      },
-      current?.version ?? 0,
-    )
-    audit(c, 'review-rules.mode', repo, {
-      useVirtual: body.useVirtual,
-      seeded: Boolean(real),
-    })
-    return c.json<VirtualReviewFile>(file)
-  })
-
-  app.get('/review-rules/history', async (c) => {
+  app.get('/review-rules/conventions', async (c) => {
     const repo = reader(c, c.req.query('repo') ?? '')
-    return c.json<ReviewRulesHistory>({ revisions: await store.reviewRules.history(repoKey(repo)) })
+    const found = await conventions(repo).catch(() => undefined)
+    return c.json<ReviewRulesConventions | null>(
+      found
+        ? {
+            text: renderCommitConventions(found),
+            pushRules: found.pushRules,
+            ...(found.history && { historyCommits: found.history.commits }),
+          }
+        : null,
+    )
   })
 
-  const addLink = async (c: AppContext, repo: RepoRef, source: ReviewLinkSource) => {
-    if (source.repo === repoKey(repo))
-      throw new HTTPException(400, { message: 'a repository cannot link its own files' })
-    return store.reviewRules.addLink({
-      id: crypto.randomUUID(),
-      repo: repoKey(repo),
-      source,
-      createdAt: now().toISOString(),
-      createdBy: actorOf(c),
-    })
+  const defaultsEntry = async (repo: RepoRef) => {
+    const entries = await store.settings.list(DEFAULTS_KEY)
+    const entry = resolveSetting(entries, DEFAULTS_KEY, repo)
+    const own = entries.find(
+      (item) =>
+        item.scope.repos?.length === 1 && item.scope.repos[0] === repoKey(repo) && !item.scope.all,
+    )
+    const value: ReviewDefaultsOff = reviewDefaultsOffSchema.safeParse(entry?.value ?? {}).data ?? {
+      off: [],
+    }
+    return { entry, own, value }
   }
 
-  app.post('/review-rules/links', async (c) => {
-    const body = await readBody(c, linkSchema)
-    const repo = manager(c, body.repo)
-    const source = cleanSource(body.source)
-    sourceManaged(c, source)
-    const link = await addLink(c, repo, source)
-    audit(c, 'review-rules.link.add', repo, { source })
-    return c.json<ReviewLink>(link, 201)
-  })
-
-  app.post('/review-rules/links/bulk', async (c) => {
-    const body = await readBody(c, bulkSchema)
-    const source = cleanSource(body.source)
-    sourceManaged(c, source)
-    const principal = principalOf(c)
-    const linked: ReviewLink[] = []
-    const skipped: ReviewRulesBulkLinkResult['skipped'] = []
-    for (const value of new Set(body.repos)) {
-      const repo = repoRefOf(value)
-      if (!repo || !config.forges[repo.forge]) {
-        skipped.push({ repo: value, reason: 'unknown repository' })
-        continue
-      }
-      if (!can(principal, 'settings:write', { kind: 'repo', repo })) {
-        skipped.push({ repo: value, reason: 'no settings:write' })
-        continue
-      }
-      if (value === source.repo) {
-        skipped.push({ repo: value, reason: 'the source repository itself' })
-        continue
-      }
-      // oxlint-disable-next-line no-await-in-loop -- a handful of rows, kept in order
-      linked.push(await addLink(c, repo, source))
+  const defaultsView = async (repo: RepoRef, canManage: boolean): Promise<ReviewDefaultsView> => {
+    const { entry, value } = await defaultsEntry(repo)
+    const off = new Map(
+      value.off.filter((item) => isReviewDefault(item.id)).map((item) => [item.id, item]),
+    )
+    const own = entry?.scope.repos?.length === 1 && entry.scope.repos[0] === repoKey(repo)
+    const source = !entry ? 'default' : own && !entry.scope.all ? 'repository' : 'inherited'
+    const pattern =
+      source === 'inherited' && entry
+        ? entry.scope.all
+          ? 'everything'
+          : entry.scope.repos?.join(', ')
+        : undefined
+    return {
+      groups: reviewDefaultGroups.map((group) => ({
+        id: group.id,
+        label: group.label,
+        items: reviewDefaults
+          .filter((item) => item.group === group.id)
+          .map((item) => {
+            const stamp = off.get(item.id)
+            return {
+              id: item.id,
+              label: item.label,
+              ...(item.detail && { detail: item.detail }),
+              ...(item.appliesTo && { appliesTo: item.appliesTo }),
+              on: !stamp,
+              ...(stamp && {
+                off: {
+                  by: stamp.by,
+                  ...(stamp.byName && { byName: stamp.byName }),
+                  at: stamp.at,
+                  ...(stamp.reason && { reason: stamp.reason }),
+                },
+              }),
+            }
+          }),
+      })),
+      core: REVIEW_CORE_NOTE,
+      on: reviewDefaults.length - off.size,
+      total: reviewDefaults.length,
+      source,
+      ...(pattern && { pattern }),
+      canManage,
     }
-    c.set('audit', {
-      action: 'review-rules.link.add',
-      target: { type: 'review-rules', id: source.repo },
-      details: { source, repos: linked.map((link) => link.repo), skipped: skipped.length },
-    })
-    return c.json<ReviewRulesBulkLinkResult>({ linked, skipped })
+  }
+
+  app.get('/review-rules/defaults', async (c) => {
+    const repo = reader(c, c.req.query('repo') ?? '')
+    const canManage = can(principalOf(c), 'settings:write', { kind: 'repo', repo })
+    return c.json<ReviewDefaultsView>(await defaultsView(repo, canManage))
   })
 
-  app.delete('/review-rules/links/:id', async (c) => {
-    const id = c.req.param('id')
-    const repoValue = c.req.query('repo') ?? ''
-    const repo = manager(c, repoValue)
-    const links = await store.reviewRules.links(repoKey(repo))
-    const link = links.find((item) => item.id === id)
-    if (!link) throw new HTTPException(404, { message: 'link not found' })
-    await store.reviewRules.removeLink(id)
-    audit(c, 'review-rules.link.remove', repo, { source: link.source })
-    return c.body(null, 204)
+  app.put('/review-rules/defaults', async (c) => {
+    const body = await readBody(c, defaultsSchema)
+    const repo = manager(c, body.repo)
+    const principal = principalOf(c)
+    if ('id' in body && !isReviewDefault(body.id))
+      throw new HTTPException(400, { message: `unknown default ${body.id}` })
+    const { own, value } = await defaultsEntry(repo)
+    const before = value.off.map((item) => item.id)
+    let off = value.off
+    if ('allOn' in body) off = []
+    else if (body.on) off = off.filter((item) => item.id !== body.id)
+    else if (!off.some((item) => item.id === body.id))
+      off = [
+        ...off,
+        {
+          id: body.id,
+          by: principal.id,
+          ...(principal.name && { byName: principal.name }),
+          at: now().toISOString(),
+          ...(body.reason && { reason: body.reason }),
+        },
+      ]
+    const entry: SettingEntry = {
+      id: own?.id ?? crypto.randomUUID(),
+      key: DEFAULTS_KEY,
+      scope: { repos: [repoKey(repo)] },
+      value: { off },
+      secret: false,
+      updatedAt: now().toISOString(),
+      updatedBy: principal.id,
+    }
+    await store.settings.put(entry)
+    c.set('audit', {
+      action: 'review-rules.defaults',
+      target: { type: 'review-rules', id: repoKey(repo), repo: repoKey(repo) },
+      changes: [{ field: 'off', before, after: off.map((item) => item.id) }],
+    })
+    return c.json<ReviewDefaultsView>(await defaultsView(repo, true))
+  })
+
+  app.get('/review-rules/picker/repos', async (c) => {
+    const query = readQuery(c, pickerReposQuery)
+    const repo = reader(c, query.repo)
+    const principal = principalOf(c)
+    const self = repoKey(repo)
+    const q = (query.q ?? '').trim()
+    const candidates = (await listed()).filter(
+      (item) =>
+        item.forge === repo.forge && can(principal, 'repos:read', { kind: 'repo', repo: item }),
+    )
+    if (!candidates.some((item) => repoKey(item) === self)) candidates.push(repo)
+    const [counts, recent] = await Promise.all([
+      store.reviewRules.includeCounts(),
+      recentOf(principal),
+    ])
+    const recentSet = new Set(recent)
+    const rowOf = async (item: RepoRef): Promise<PickerRepoRow> => {
+      const key = repoKey(item)
+      const entry = await readRulesIndex(store.kv, key)
+      const included = counts.get(key)?.repos ?? 0
+      return {
+        repo: key,
+        name: nameOf(key),
+        group: groupOf(key),
+        reviewMd: entry ? entry.reviewMd : 'unknown',
+        ...(entry && { rules: entry.rules, docs: entry.docsTotal }),
+        ...(included && key !== self && { includedIn: included }),
+        ...(recentSet.has(key) && { recent: true as const }),
+      }
+    }
+    const rows = await Promise.all(candidates.map(rowOf))
+    const scored = rows
+      .map((row) => ({ row, score: pickerScore(q, row.repo) }))
+      .filter(({ row, score }) => score > 0 || row.repo === self)
+    const groups = new Map<string, number>()
+    for (const { row } of scored) {
+      const top = row.group.split('/')[0] ?? ''
+      if (top) groups.set(top, (groups.get(top) ?? 0) + 1)
+    }
+    const inGroup = (row: PickerRepoRow) =>
+      !query.group || row.group === query.group || row.group.startsWith(`${query.group}/`)
+    const wantReviewMd = (query.hasReviewMd ?? '1') === '1'
+    let unchecked = 0
+    const kept = scored.filter(({ row }) => {
+      if (row.repo === self) return true
+      if (!inGroup(row)) return false
+      if (query.recent === '1' && !row.recent) return false
+      if (wantReviewMd && row.reviewMd !== true) {
+        if (row.reviewMd === 'unknown') unchecked++
+        return false
+      }
+      return true
+    })
+    kept.sort(
+      (a, b) =>
+        b.score - a.score ||
+        (b.row.includedIn ?? 0) - (a.row.includedIn ?? 0) ||
+        Number(b.row.reviewMd === true) - Number(a.row.reviewMd === true) ||
+        a.row.name.localeCompare(b.row.name),
+    )
+    const selfRow = kept.find(({ row }) => row.repo === self)?.row
+    const selfEntry = await readRulesIndex(store.kv, self)
+    const fileMatches = q
+      ? [
+          ...(selfEntry?.reviewMd ? [REVIEW_MD] : []),
+          ...(selfEntry?.nested.map((item) => item.path) ?? []),
+          ...(selfEntry?.context ?? []),
+          ...(selfEntry?.docs ?? []),
+        ]
+          .filter((path) => path.toLowerCase().includes(q.toLowerCase()))
+          .slice(0, 3)
+      : []
+    const others = kept.filter(({ row }) => row.repo !== self).map(({ row }) => row)
+    const usedByTeam = others
+      .filter((row) => row.includedIn)
+      .toSorted((a, b) => (b.includedIn ?? 0) - (a.includedIn ?? 0))
+      .slice(0, 10)
+    const used = new Set(usedByTeam.map((row) => row.repo))
+    const rest = others.filter((row) => !used.has(row.repo))
+    const offset = Number(query.cursor ?? 0)
+    const limit = query.limit ?? 30
+    const page = rest.slice(offset, offset + limit)
+    const slash = q.indexOf('/')
+    const jumpTo = slash > 0 ? q.slice(0, slash).toLowerCase() : undefined
+    const jumps = jumpTo
+      ? rows.filter(
+          (row) =>
+            row.name.toLowerCase() === jumpTo || repoPathOf(row.repo).toLowerCase() === jumpTo,
+        )
+      : []
+    const unknown = candidates.filter((_, i) => rows[i]?.reviewMd === 'unknown')
+    if (index && unknown.length) background(index.ensure(unknown, { max: 20 }))
+    return c.json<PickerReposAnswer>({
+      query: q,
+      total: candidates.length,
+      matching: others.length + (selfRow ? 1 : 0),
+      unchecked,
+      ...(selfRow &&
+        (pickerScore(q, self) > 0 || fileMatches.length) && {
+          this: { ...selfRow, ...(fileMatches.length && { fileMatches }) },
+        }),
+      usedByTeam,
+      other: page,
+      ...(offset + limit < rest.length && { nextCursor: String(offset + limit) }),
+      ...(jumps.length === 1 && jumps[0] && { jump: jumps[0].repo }),
+      groups: [...groups]
+        .map(([id, count]) => ({ id, count }))
+        .toSorted((a, b) => a.id.localeCompare(b.id)),
+    })
+  })
+
+  app.get('/review-rules/picker/files', async (c) => {
+    const query = readQuery(c, pickerFilesQuery)
+    const repo = reader(c, query.repo)
+    const target = reader(c, query.target)
+    const self = repoKey(repo)
+    const key = repoKey(target)
+    let entry = await readRulesIndex(store.kv, key)
+    if (!entry && index) {
+      await Promise.race([index.ensure([target], { max: 1 }), Bun.sleep(10_000)])
+      entry = await readRulesIndex(store.kv, key)
+    }
+    const local = key === self
+    const directive = (path: string) =>
+      directiveOf(local ? { kind: 'local', path } : { kind: 'remote', repo: key, path })
+    const q = (query.q ?? '').trim().toLowerCase()
+    const rules: PickerFileRow[] = entry
+      ? [
+          ...(entry.reviewMd
+            ? [
+                {
+                  path: REVIEW_MD,
+                  kind: 'review' as const,
+                  rules: entry.rules,
+                  directive: directive(REVIEW_MD),
+                },
+              ]
+            : []),
+          ...entry.nested.map((item) => ({
+            path: item.path,
+            kind: 'nested-review' as const,
+            rules: item.rules,
+            appliesTo: `${folderOf(item.path)}/**`,
+            directive: directive(item.path),
+          })),
+          ...entry.context.map((path) => ({
+            path,
+            kind: 'context' as const,
+            directive: directive(path),
+          })),
+        ]
+      : []
+    const docs = (entry?.docs ?? [])
+      .filter((path) => !q || path.toLowerCase().includes(q))
+      .slice(0, 100)
+      .map((path): PickerFileRow => ({ path, kind: 'doc', directive: directive(path) }))
+    const page = local ? undefined : await store.reviewRules.getFile(key)
+    return c.json<PickerFilesAnswer>({
+      repo: key,
+      name: nameOf(key),
+      ...(entry?.head && { ref: entry.head }),
+      rules: rules.filter((row) => !q || row.path.toLowerCase().includes(q)),
+      docs,
+      ...(page?.text.trim() && {
+        page: { stored: page.kind === 'page', rules: countRules(page.text) },
+      }),
+      docsTotal: entry?.docsTotal ?? 0,
+    })
   })
 
   app.get('/review-rules/proposals', async (c) => {
@@ -326,7 +651,7 @@ export function reviewRuleRoutes(deps: ServerDeps) {
   app.post('/review-rules/proposals/status', async (c) => {
     const body = await readBody(c, statusSchema)
     const repo = manager(c, body.repo)
-    const count = await setProposalsStatus(deps, repo, body.ids, body.status, actorOf(c))
+    const count = await setProposalsStatus(deps, repo, body.ids, body.status, principalOf(c).id)
     audit(c, `review-rules.proposal.${body.status === 'open' ? 'reopen' : body.status}`, repo, {
       ids: body.ids,
     })
@@ -351,67 +676,20 @@ export function reviewRuleRoutes(deps: ServerDeps) {
     const own = (
       await Promise.all(body.proposalIds.map((id) => store.reviewRules.getProposal(id)))
     ).flatMap((proposal) => (proposal?.repo === repoKey(repo) ? [proposal] : []))
-    const [root, files, linked, stored] = await Promise.all([
-      service.effectiveRoot(repo),
-      service.repoFiles(repo),
-      service.linked(repo),
-      store.reviewRules.getFile(repoKey(repo)),
-    ])
-    const forge = config.forges[repo.forge]?.create()
-    const sha =
-      root.kind === 'repo' ? await forge?.headCommit?.(repo.path).catch(() => undefined) : undefined
+    const files = await pages.repoFiles(repo)
+    const page = await pages.pageOf(repo, files)
     const state = await drafts.start(repo, () =>
       writeReviewDraft(agent, {
-        current: root.text,
-        base:
-          root.kind === 'repo'
-            ? { kind: 'repo', ...(sha && { sha }) }
-            : { kind: 'virtual', version: stored?.version ?? 0 },
+        current: page.text,
+        base: { kind: 'virtual', version: page.stored?.version ?? 0 },
         proposals: own,
-        others: [
-          ...files
-            .filter((file) => file.kind === 'context')
-            .map((file) => ({ label: file.path, text: file.text })),
-          ...linked.flatMap((file) =>
-            file.text
-              ? [{ label: `${file.repo}${file.path ? `/${file.path}` : ''}`, text: file.text }]
-              : [],
-          ),
-        ],
+        others: files
+          .filter((file) => file.kind === 'context')
+          .map((file) => ({ label: file.path, text: file.text })),
       }),
     )
-    c.set('audit', {
-      action: 'review-rules.draft',
-      target: { type: 'review-rules', id: repoKey(repo), repo: repoKey(repo) },
-      details: { proposals: own.length },
-    })
+    audit(c, 'review-rules.draft', repo, { proposals: own.length })
     return c.json<ReviewDraftState>(state, 202)
-  })
-
-  app.post('/review-rules/apply', async (c) => {
-    const body = await readBody(c, applySchema)
-    const repo = manager(c, body.repo)
-    const root = await service.effectiveRoot(repo)
-    if (root.kind === 'repo')
-      throw new HTTPException(409, {
-        message: 'REVIEW.md lives in the repository: copy the text into a merge request',
-      })
-    const current = await store.reviewRules.getFile(repoKey(repo))
-    const file = await putFile(
-      repo,
-      {
-        text: body.text,
-        useVirtual: current?.useVirtual ?? false,
-        by: actorOf(c),
-        ...(body.proposalIds.length && { note: `applied ${body.proposalIds.length} suggestions` }),
-      },
-      body.baseVersion ?? current?.version ?? 0,
-    )
-    const applied = body.proposalIds.length
-      ? await setProposalsStatus(deps, repo, body.proposalIds, 'applied', actorOf(c))
-      : 0
-    audit(c, 'review-rules.virtual.update', repo, { version: file.version, applied })
-    return c.json<VirtualReviewFile>(file)
   })
 
   return app

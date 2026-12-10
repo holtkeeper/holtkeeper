@@ -25,19 +25,19 @@ This page follows the current definitions in the code, which are still moving. T
 
 ## Repositories
 
-| Key              | Section      | Value                                                                                                                                           | Default        | Edited in                                    |
-| ---------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | -------------------------------------------- |
-| `repo.freeze`    | Repositories | `{ frozen, reason, until? }`: only analyze; never comment, review, open merge requests or push. A `frozen: false` entry lifts a broader freeze. | none: writable | Settings › People & access                   |
-| `repo.analyzers` | Repositories | `{ off, reason? }`: analyzer kinds that never run automatically here.                                                                           | `{ off: [] }`  | Settings › Policies                          |
-| `review.assets`  | Reviews      | Image checks of merge request reviews: `enabled`, `ignore` globs, limits for `oversized`, `dimensions`, `legacyFormat`, and `couldBeSvg`.       | all checks on  | Repos › a repository › Rules, Reviews › Live |
+| Key               | Section      | Value                                                                                                                                     | Default       | Edited in                                    |
+| ----------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------------------------------------------- |
+| `repo.analyzers`  | Repositories | `{ off, reason? }`: analyzer kinds that never run automatically here.                                                                     | `{ off: [] }` | Settings › Policies                          |
+| `review.assets`   | Reviews      | Image checks of merge request reviews: `enabled`, `ignore` globs, limits for `oversized`, `dimensions`, `legacyFormat`, and `couldBeSvg`. | all checks on | Repos › a repository › Rules, Reviews › Live |
+| `review.defaults` | Reviews      | `{ off: [{ id, by, at, reason? }] }`: items of Holtkeeper's default review practice turned off.                                           | `{ off: [] }` | Repos › a repository › Rules                 |
 
 ## Merge requests
 
-| Key                      | Section        | Value                                                                                                                                             | Default                 | Edited in                                 |
-| ------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------- |
-| `mergeRequests.review`   | Merge requests | `{ mode, reason? }`: `automatic`, `requested` (a Start review note, reviews on request) or `silent` (nothing posted unless the bot is mentioned). | `{ mode: 'automatic' }` | Settings › Policies, repository Rules tab |
-| `mergeRequests.mcpPromo` | Merge requests | `{ enabled }`, global: whether review messages suggest the MCP server to authors who do not use it.                                               | `{ enabled: true }`     | Settings › System                         |
-| `mergeRequests.policies` | Merge requests | Rules run on merge request events: approve, merge, label, comment or skip analyzers. Policies of every covering scope apply.                      | none                    | Ops › Automation                          |
+| Key                      | Section        | Value                                                                                                                                                                                                  | Default                 | Edited in                                 |
+| ------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ----------------------------------------- |
+| `mergeRequests.review`   | Merge requests | `{ mode: 'automatic' }` or `{ mode: 'requested', offer }`, with `reason?`: reviewed on its own, a Start review note on new merge requests (`offer: true`), or nothing posted unasked (`offer: false`). | `{ mode: 'automatic' }` | Settings › Policies, repository Rules tab |
+| `mergeRequests.mcpPromo` | Merge requests | `{ enabled }`, global: whether review messages suggest the MCP server to authors who do not use it.                                                                                                    | `{ enabled: true }`     | Settings › System                         |
+| `mergeRequests.policies` | Merge requests | Rules run on merge request events: approve, merge, label, comment or skip analyzers. Policies of every covering scope apply.                                                                           | none                    | Ops › Automation                          |
 
 ## Audit
 
@@ -88,7 +88,7 @@ The defaults of each analyzer's options are in its module docs. The review optio
 
 ## Retired keys
 
-Holtkeeper no longer reads these keys; the panel hides stored entries and refuses new values: `llm.model`, `llm.models`, `review.instructions`, `agent.instructions` (rules now live in REVIEW.md), `knowledge.autoAccept`, `knowledge.embeddings`, `learnings.autoAccept` and `guide.autoAccept` (the knowledge base was replaced), `learnings.approvalDelayDays`, `learnings.expiryDays`, `repo.tests` and `commits.conventions` (panel rules and learnings were replaced by REVIEW.md; stored entries were deleted), `repo.readOnly` (replaced by `repo.freeze`; set freezes again), `slack.reviews` (the Slack app now marks merge request links in every channel it is in; stored entries were deleted), and the options of removed analyzers `analyzers.changelog`, `analyzers.delivery`, `analyzers.fleet`, `analyzers.port`, `analyzers.quality`, `analyzers.release-risk`, `analyzers.warmup`.
+Holtkeeper no longer reads these keys; the panel hides stored entries and refuses new values: `llm.model`, `llm.models`, `review.instructions`, `agent.instructions` (rules now live on the rules page), `knowledge.autoAccept`, `knowledge.embeddings`, `learnings.autoAccept` and `guide.autoAccept` (the knowledge base was replaced), `learnings.approvalDelayDays`, `learnings.expiryDays`, `repo.tests` and `commits.conventions` (panel rules and learnings were replaced by REVIEW.md; stored entries were deleted), `repo.readOnly` and `repo.freeze` (read-only repositories are gone; stored entries were converted to `mergeRequests.review` _Only when asked_ once at upgrade), `slack.reviews` (the Slack app now marks merge request links in every channel it is in; stored entries were deleted), and the options of removed analyzers `analyzers.changelog`, `analyzers.delivery`, `analyzers.fleet`, `analyzers.port`, `analyzers.quality`, `analyzers.release-risk`, `analyzers.warmup`.
 
 ## Related
 

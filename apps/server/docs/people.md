@@ -2,7 +2,7 @@
 
 Part of the [@holtkeeper/server](README.md) docs.
 
-Server side of Settings › People & access: people who signed in with GitLab, agent accounts, roles, repository access from GitLab roles, last seen (`User.lastSeenAt`, `UserStore.touchUser`) and Reach (`access.catalogReach`). Read-only repositories are described in [Read-only repositories](README.md#read-only-repositories).
+Server side of Settings › People & access: people who signed in with GitLab, agent accounts, roles, repository access from GitLab roles, last seen (`User.lastSeenAt`, `UserStore.touchUser`) and Reach (`access.catalogReach`).
 
 The users endpoints belong to the `users` auth provider and live under `/api/auth` (see [@holtkeeper/auth-users](../../../packages/auth-users/docs/README.md)); the server mounts them and audits every write under `/api/auth/admin/` with its audit middleware.
 

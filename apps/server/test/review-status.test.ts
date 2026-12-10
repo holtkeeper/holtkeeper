@@ -95,7 +95,6 @@ const statusText = async (
   options: {
     tracked?: boolean
     canRead?: boolean
-    readOnly?: boolean
     request?: Parameters<typeof reviewToolsAccess>[0]['request']
   } = {},
 ) => {
@@ -103,7 +102,6 @@ const statusText = async (
     {
       store,
       config: config(options.tracked),
-      readOnly: async () => options.readOnly ?? false,
       ...(options.request && { request: options.request }),
       onQueued: (job) => void queued.push(job.id),
       now: () => clock,
@@ -265,7 +263,11 @@ describe('code_review', () => {
       tracked: true,
       request: async (_repo, mergeRequest) => {
         asked.push(mergeRequest)
-        return { status: 'queued', jobs: ['j1'], mode: { mode: 'off', level: 'repository' } }
+        return {
+          status: 'queued',
+          jobs: ['j1'],
+          mode: { mode: 'off', level: 'repository', offer: true },
+        }
       },
     })
     expect(text).toContain('Automatic review is off (repository)')
@@ -277,19 +279,19 @@ describe('code_review', () => {
         request: async () => ({
           status: 'capped',
           count: 10,
-          mode: { mode: 'off', level: 'repository' },
+          mode: { mode: 'off', level: 'repository', offer: true },
         }),
       }),
     ).toContain('most requested reviews for today')
     expect(await reviewJobs()).toHaveLength(0)
   })
 
-  test('a silent repository queues nothing', async () => {
+  test('a repository that offers nothing still takes a request', async () => {
     await store.settings.put({
       id: 'quiet',
       key: 'mergeRequests.review',
       scope: { all: true },
-      value: { mode: 'silent' },
+      value: { mode: 'requested', offer: false },
       secret: false,
       updatedAt: '2026-11-01T00:00:00.000Z',
     })
@@ -297,7 +299,8 @@ describe('code_review', () => {
       { repo: 'work:shapes/widget', mergeRequest: 7 },
       { tracked: true },
     )
-    expect(text).toContain('This repository is silent')
+    expect(text).toContain('reviews only when someone asks')
+    expect(text).toContain('mention the bot on the merge request')
     expect(await reviewJobs()).toHaveLength(0)
   })
 
@@ -313,9 +316,8 @@ describe('code_review', () => {
     expect(await reviewJobs()).toHaveLength(1)
   })
 
-  test('queues nothing for a frozen repository or a reviewed head', async () => {
+  test('queues nothing for a reviewed head', async () => {
     const args = { repo: 'work:shapes/widget', mergeRequest: 7 }
-    expect(await statusText(args, { readOnly: true })).toContain('The repository is frozen')
     await addReview('2026-11-10T12:00:00.000Z', review({ head: mr.headSha, comments: [] }))
     expect(await statusText(args)).not.toContain('queued')
     expect(await reviewJobs()).toHaveLength(0)

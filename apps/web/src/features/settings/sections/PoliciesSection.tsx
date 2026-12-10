@@ -649,8 +649,8 @@ function AnalyzersOffPolicy({ bound }: { bound: Bound }) {
 
 const reviewModes = [
   { id: 'automatic', label: 'Automatic' },
-  { id: 'requested', label: 'Only when requested' },
-  { id: 'silent', label: 'Silent' },
+  { id: 'requested', label: 'Offer on new MRs' },
+  { id: 'quiet', label: 'Only when asked' },
 ] as const
 
 type ReviewModeId = (typeof reviewModes)[number]['id']
@@ -659,20 +659,24 @@ const reviewModeHelp: Record<ReviewModeId, string> = {
   automatic: 'Every new merge request and push is reviewed.',
   requested:
     'One note with a Start review button on each new merge request; a review runs when someone presses it or mentions the bot.',
-  silent:
-    'Holtkeeper writes nothing on merge requests unless someone mentions the bot there; branches, merge requests it opens and default-branch analyses keep working.',
+  quiet:
+    'Holtkeeper posts nothing on its own; mentions, commands and thread replies are answered, and nothing is auto-approved.',
 }
 
 function MergeRequestReviewPolicy({ bound }: { bound: Bound }) {
   const value = recordOf(bound.value)
-  const mode: ReviewModeId = reviewModes.find((each) => each.id === value.mode)?.id ?? 'automatic'
+  const mode: ReviewModeId =
+    value.mode === 'requested' ? (value.offer === false ? 'quiet' : 'requested') : 'automatic'
   const reason = typeof value.reason === 'string' ? value.reason : ''
-  const write = (next: { mode: ReviewModeId; reason: string }) =>
+  const write = (next: { mode: ReviewModeId; reason: string }) => {
+    const base =
+      next.mode === 'automatic'
+        ? { mode: 'automatic' }
+        : { mode: 'requested', offer: next.mode === 'requested' }
     bound.onChange(
-      next.mode === 'automatic' || !next.reason.trim()
-        ? { mode: next.mode }
-        : { mode: next.mode, reason: next.reason },
+      next.mode === 'automatic' || !next.reason.trim() ? base : { ...base, reason: next.reason },
     )
+  }
   return (
     <div
       className={`flex flex-col gap-3 ${bound.writable ? '' : 'opacity-70'}`}

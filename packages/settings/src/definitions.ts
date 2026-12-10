@@ -202,58 +202,6 @@ Entries already stored are not changed; the limits apply the next time someone a
   schema: allowlistPolicySchema,
 })
 
-/**
- * Value of `repo.freeze`: whether Holtkeeper must not change the repository (`frozen`, default
- * `true`), why, and optionally the moment the entry stops counting. A frozen entry needs a reason;
- * on a lift (`frozen: false`, which lifts a broader freeze for its scope) an empty one is dropped.
- * Without `until` it lasts until removed.
- */
-export const repoFreezeSchema = z
-  .object({
-    frozen: z.boolean().default(true),
-    reason: z.string().trim().max(500).optional(),
-    until: z.iso.datetime({ offset: true }).optional(),
-  })
-  .refine((value) => !value.frozen || !!value.reason, {
-    message: 'a freeze needs a reason',
-    path: ['reason'],
-  })
-  .transform(({ reason, ...rest }): typeof rest & { reason?: string } =>
-    reason ? { ...rest, reason } : rest,
-  )
-
-/** A parsed `repo.freeze` value; `frozen` is always set. */
-export type RepoFreeze = z.infer<typeof repoFreezeSchema>
-
-/** Per-repository `repo.freeze` setting: the most specific entry in force wins. */
-export const repoFreeze = defineSetting({
-  key: 'repo.freeze',
-  label: 'Read-only',
-  description:
-    'Only analyze, with a reason and an optional end: never comment, review, open merge requests, push or react to merge request events.',
-  section: 'Repositories',
-  help: `Add repositories Holtkeeper should only read: shared libraries, vendored code, repositories other people own, a code freeze.
-
-- **frozen** (default on): off makes the entry a lift, so its scope stays writable under a broader freeze.
-- **reason** says why, so others know whom to ask before changing it. A freeze needs one; on a lift it is recommended and shown as "Writable here: <reason>".
-- Anyone who may change settings of a folder or repository can lift a broader freeze there, including one set for everything: a lift is an ordinary entry, and the most specific entry wins.
-- **until** ends the entry at that moment; leave it empty for one that lasts until the entry is removed. An entry past its end no longer counts, and the next broader entry applies again.
-- Analyses, schedules, tag-triggered jobs and links between repositories keep working.
-- Every change through the forge is refused before it is sent: comments, reviews, thread replies, labels, merges, branches, commits, tags, pipeline jobs, deploy keys and project webhooks. Jobs that try one fail with a read-only error.
-- Merge request, comment and pipeline events of the repository are ignored, so no policies, reviews or commands run for it.
-
-Set it for everything to make Holtkeeper a pure analytics tool, or for a folder or repository pattern only. The most specific entry wins, so a repository entry with frozen off keeps one repository of a frozen folder writable.`,
-  default: null,
-  schema: repoFreezeSchema,
-  form: z
-    .object({
-      frozen: z.boolean().default(true),
-      reason: z.string().max(500),
-      until: z.iso.datetime({ offset: true }).optional(),
-    })
-    .default({ frozen: true, reason: '' }),
-})
-
 /** One image check of `review.assets` that only has a switch. */
 const assetRuleSchema = z.object({ enabled: z.boolean().default(true) })
 
@@ -373,53 +321,116 @@ For an analyzer that is off:
   })
 }
 
-/** How Holtkeeper treats merge requests of a repository: on its own, when asked, or silently. */
-export const mergeRequestReviewModes = ['automatic', 'requested', 'silent'] as const
+/** How Holtkeeper treats merge requests of a repository: on its own, or only when someone asks. */
+export const mergeRequestReviewModes = ['automatic', 'requested'] as const
 
 /** One of `mergeRequestReviewModes`. */
 export type MergeRequestReviewMode = (typeof mergeRequestReviewModes)[number]
 
-/**
- * Value of `mergeRequests.review`: whether merge requests of the repository are reviewed on their
- * own (`automatic`), only when someone asks (`requested`) or with nothing posted unless the bot is
- * mentioned (`silent`), and why. The most specific entry wins.
- */
-export const mergeRequestReviewSchema = z.object({
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A stored value of the retired `silent` mode read as `requested` with nothing offered. */
+const legacyReview = (value: unknown) =>
+  isRecord(value) && value.mode === 'silent'
+    ? {
+        mode: 'requested',
+        offer: false,
+        ...(typeof value.reason === 'string' && value.reason.trim() && { reason: value.reason }),
+      }
+    : value
+
+const mergeRequestReviewObject = z.object({
   mode: z
     .enum(mergeRequestReviewModes)
     .default('automatic')
-    .meta({
-      'x-labels': {
-        automatic: 'Automatic',
-        requested: 'Only when requested',
-        silent: 'Silent',
-      },
-    }),
+    .meta({ 'x-labels': { automatic: 'Automatic', requested: 'Only when someone asks' } }),
+  offer: z.boolean().default(true),
   reason: z.string().trim().min(1).max(500).optional(),
 })
 
-/** A parsed `mergeRequests.review` value; `mode` is always set, `reason` only when given. */
-export type MergeRequestReview = z.infer<typeof mergeRequestReviewSchema>
+/**
+ * Value of `mergeRequests.review`: whether merge requests of the repository are reviewed on their
+ * own (`automatic`) or only when someone asks (`requested`), whether a `requested` repository
+ * offers a review on new merge requests (`offer`, default on), and why. `offer` is only kept for
+ * `requested`. A stored `silent` value parses as `requested` without an offer.
+ */
+export const mergeRequestReviewSchema = z.preprocess(
+  legacyReview,
+  mergeRequestReviewObject.transform(({ mode, offer, reason }): MergeRequestReview =>
+    mode === 'requested'
+      ? { mode, offer, ...(reason && { reason }) }
+      : { mode, ...(reason && { reason }) },
+  ),
+)
+
+/** A parsed `mergeRequests.review` value. */
+export type MergeRequestReview =
+  | { mode: 'automatic'; reason?: string }
+  | { mode: 'requested'; offer: boolean; reason?: string }
 
 /** Per-repository `mergeRequests.review` setting: the most specific entry wins; automatic by default. */
 export const mergeRequestReview = defineSetting({
   key: 'mergeRequests.review',
   label: 'Merge request reviews',
   description:
-    'Whether Holtkeeper reviews merge requests on its own, only when someone asks, or stays silent unless mentioned.',
+    'Whether Holtkeeper reviews merge requests on its own or only when someone asks, and whether it offers a review on new ones.',
   section: 'Merge requests',
   help: `How Holtkeeper treats the merge requests of the covered repositories.
 
 - **automatic** (default): every non-draft merge request is reviewed when it opens, reopens, gets new commits or leaves draft.
-- **requested**: no automatic review. On each merge request the bot posts one note saying automatic review is off, linking this setting, with a **Start review** button; anyone can press it, mention the bot or comment \`/holtkeeper review\` to review the current commit.
-- **silent**: Holtkeeper posts nothing on its own: no review, no note, no answers to commands. Mentioning the bot or \`/holtkeeper review\` still reviews that merge request.
+- **requested**: no automatic review. A review starts when someone presses **Start review**, mentions the bot or comments \`/holtkeeper review\`.
+  - **offer** on (default): the bot posts one note on each new merge request saying automatic review is off, with a **Start review** button.
+  - **offer** off: the bot posts nothing on its own, but it still answers mentions, \`/holtkeeper review\` and every other command, and replies in its own threads. Such repositories are never auto-approved.
 - **reason** says why, shown in the panel and in the note.
 
-Set it for everything, a folder or a repository pattern. The most specific entry wins, so a repository entry \`automatic\` lifts a folder entry \`silent\`. Repository managers switch between automatic and requested on the repository's Rules tab; the silent list is kept here by admins. People can also turn automatic review off for their own merge requests on their Account page.
+| | Automatic | Ask + offer | Ask only |
+|---|---|---|---|
+| New merge request | Review | Offer | Nothing |
+| New push | Review | Nothing | Nothing |
+| Someone asks | Review | Review | Review |
+| Pushes after that | Review | Ask again | Ask again |
 
-Unlike **Read-only** (\`repo.freeze\`), which refuses every change through the forge, this only decides when reviews run and what the bot says on merge requests.`,
+Set it for everything, a folder or a repository pattern. The most specific entry wins, so a repository entry \`automatic\` lifts a folder entry \`requested\`. Repository managers change it on the repository's Automatic review tab. People can also turn automatic review off for their own merge requests on their Account page.`,
   default: { mode: 'automatic' },
   schema: mergeRequestReviewSchema,
+  form: mergeRequestReviewObject,
+})
+
+/**
+ * Value of `review.defaults`: Holtkeeper default review items turned off for the covered
+ * repositories, each with who turned it off (principal id and display name), when and why.
+ */
+export const reviewDefaultsOffSchema = z.object({
+  off: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(100),
+        by: z.string().min(1).max(200),
+        byName: z.string().max(200).optional(),
+        at: z.iso.datetime({ offset: true }),
+        reason: z.string().trim().max(500).optional(),
+      }),
+    )
+    .max(50)
+    .default([]),
+})
+
+/** A parsed `review.defaults` value. */
+export type ReviewDefaultsOff = z.infer<typeof reviewDefaultsOffSchema>
+
+/** Per-repository `review.defaults` setting: the most specific entry wins as a whole. */
+export const reviewDefaultsSetting = defineSetting({
+  key: 'review.defaults',
+  label: 'Holtkeeper defaults',
+  description:
+    'Default review practice items turned off for the covered repositories, with who, when and why.',
+  section: 'Reviews',
+  help: `Holtkeeper reviews with a short list of default practices (error paths, tests, dependency upgrades, tickets, ...). Each can be turned off per repository on its Rules tab, which records who turned it off, when and why.
+
+The most specific entry wins as a whole: a repository entry replaces a folder entry, so the Rules tab copies the inherited list before changing it. Unknown ids are ignored. Change it on the repository's Rules tab rather than here.`,
+  default: { off: [] },
+  schema: reviewDefaultsOffSchema,
 })
 
 /** Value of `mergeRequests.mcpPromo`. */
@@ -511,8 +522,8 @@ export const builtinSettings: SettingDefinition[] = [
   llmBudget,
   auditAllowlist,
   auditAllowlistPolicy,
-  repoFreeze,
   reviewAssets,
+  reviewDefaultsSetting,
   mergeRequestReview,
   mergeRequestMcpPromo,
   accessCatalogReach,

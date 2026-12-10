@@ -49,22 +49,24 @@ The persistence contract. Everything Holtkeeper stores goes through `Store`; imp
 
 `ReviewRulesStore` holds what the Rules tab edits:
 
-- `getFile(repo)` and `putFile(input, expectedVersion?)`: the virtual REVIEW.md of a repository (`VirtualReviewFile`: `text`, `useVirtual`, `version`, `updatedAt`, `updatedBy`). Every put bumps `version` and writes a revision (`ReviewFileRevision`, with an optional `note`); with `expectedVersion` it throws `ReviewFileVersionConflictError` and writes nothing unless the stored version (0 for none) equals it. `history(repo, limit = 50)` lists revisions newest first.
-- `links(repo)`, `linkedTo(source)`, `addLink(link)` (an existing link of the same repository and source is returned unchanged) and `removeLink(id)`: `ReviewLink`s from a repository to a `ReviewLinkSource` (a `file` of another repository by path, or its `virtual` REVIEW.md).
-- `proposals({ repo?, status?, limit = 200 })` most recently updated first, `getProposal(id)`, `putProposal(proposal)` (by id) and `setProposalStatus(ids, status, by, at)`: the REVIEW.md suggestion queue (`ReviewProposal`: normalized `key`, `status` `open | dropped | applied`, `origin` `dismissal | downvote | miner`, `text`, `count`, `evidence` that never names people, decision fields). Deduplication lives in the server; the store keeps what it is given.
+- `getFile(repo)` and `putFile(input, expectedVersion?)`: the repository's rules page, or the virtual REVIEW.md kept before pages (`VirtualReviewFile`: `text`, `kind` `page | virtual`, `useVirtual` (always `false` for pages), `version`, `updatedAt`, `updatedBy`; `kind` defaults to `virtual` on input). Every put bumps `version` and writes a revision (`ReviewFileRevision`, with its `kind` and an optional `note`), so the first page save continues the versions of an older virtual file; with `expectedVersion` it throws `ReviewFileVersionConflictError` and writes nothing unless the stored version (0 for none) equals it. `history(repo, limit = 50)` lists revisions newest first.
+- `links(repo)`, `linkedTo(source)`, `addLink(link)` (an existing link of the same repository and source is returned unchanged) and `removeLink(id)`: `ReviewLink`s from a repository to a `ReviewLinkSource` (a `file` of another repository by path, or its rules page as `virtual`). Since rules pages they mirror the page's includes of other repositories: `replaceLinks(repo, sources, at, by)` sets them to exactly `sources` in one step (rows that stay keep id and creation), and `includeCounts()` counts, per included repository, the distinct other repositories including it, in all and per file path (`''` for the page; `includeCountsOf(rows)` is the shared helper).
+- `proposals({ repo?, status?, limit = 200 })` most recently updated first, `getProposal(id)`, `putProposal(proposal)` (by id) and `setProposalStatus(ids, status, by, at)`: the REVIEW.md suggestion queue (`ReviewProposal`: normalized `key`, `status` `open | dropped | applied`, `origin` `dismissal | downvote | miner`, `text`, `count`, `evidence` that never names people but may carry the cited `rule: { source, section? }`, decision fields). Deduplication lives in the server; the store keeps what it is given.
 
 `ReviewSignalStore` keeps review comment signals:
 
 - `claim(key, at)` is `true` only for the first caller of a key, atomically across processes; `release(key)` forgets it.
 - `putReactions(signal)` replaces the 👍/👎 counts of one review comment (repository, merge request, note) with its finding category; `reactions({ repo?, mergeRequests? })` returns the counts per comment (`reactionsOf`). A signal also keeps what became of the comment once its merge request ended: `outcome` (`fixed`, `resolved`, `ignored`, `unknown`), `mergeRequestState`, `severity`, `source`, `model`, `promptVersion` and `humanReplies`; all optional, so signals stored before them still read.
 
-`ReviewGateStore` keeps one `ReviewGate` per merge request (`repo`, `mergeRequest`): the `level` automatic review was off at (`repository`, `personal`, `merge-request`, `silent`), the id of the off note, the merge request's own opt-out (`optedOutAt`), the last request (`requestedAt`, `requestedBy`, `requestedVia`: `mention`, `button`, `command` or `mcp`, `requestedHead`), the requests in the current 24-hour window (`requests`, `requestsSince`) and `closedAt`:
+`ReviewGateStore` keeps one `ReviewGate` per merge request (`repo`, `mergeRequest`): the `level` automatic review was off at (`repository`, `personal`, `merge-request`, `no-offer`; a stored `silent` reads as `no-offer`), the id of the off note, the merge request's own opt-out (`optedOutAt`), the last request (`requestedAt`, `requestedBy`, `requestedVia`: `mention`, `button`, `command` or `mcp`, `requestedHead`), the requests in the current 24-hour window (`requests`, `requestsSince`) and `closedAt`:
 
 - `get(repo, mergeRequest)`; `create(gate)` is `true` only for the first caller, atomically across processes, so one off note is posted;
 - `update(gate, expectedUpdatedAt)` writes only while the stored `updatedAt` still equals `expectedUpdatedAt` (`false` otherwise: re-read and retry);
 - `remove(repo, mergeRequest)`; `prune(before)` deletes gates closed before `before` and returns how many.
 
 SQLite migration 45 and Postgres migration 44 add `review_gates` and convert `mergeRequests.comments` settings to `mergeRequests.review`.
+
+SQLite migration 51 and Postgres migration 50 add `kind` to `review_files` and `review_file_history` (existing rows are `virtual`), rename the gate level `silent` to `no-offer` and index `review_links.source_repo` for `includeCounts`.
 
 `ApprovalStore` keeps auto-approve (see [@holtkeeper/approvals](../../approvals/docs/README.md)):
 
@@ -161,7 +163,7 @@ Search text is plain words: every word is a prefix (`useEff` finds `useEffect`),
 - `sessions()` — other client connections with state, statement, start times, wait event and the pids blocking them.
 - `migrations()` — applied schema versions with their time, oldest first.
 
-`tableDomain(name)` puts a table into one of `databaseDomains` (`jobs`, `analyses`, `audit`, `ai`, `knowledge` (virtual REVIEW.md files, links, proposals, reply claims and reaction counts), `libraries`, `slack`, `config`, `accounts`, `other`) for size reports; search side tables count with the table they index.
+`tableDomain(name)` puts a table into one of `databaseDomains` (`jobs`, `analyses`, `audit`, `ai`, `knowledge` (rules pages, virtual REVIEW.md files, links, proposals, reply claims and reaction counts), `libraries`, `slack`, `config`, `accounts`, `other`) for size reports; search side tables count with the table they index.
 
 ## Implementations
 

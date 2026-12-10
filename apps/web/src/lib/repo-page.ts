@@ -164,12 +164,14 @@ export function deliveryCards(
       label: 'Rules',
       ...(rules.openProposals
         ? { tone: 'warn' as const, status: plural(rules.openProposals, 'suggestion') }
-        : rules.reviewMd === 'none'
-          ? { tone: 'none' as const, status: 'No REVIEW.md' }
+        : rules.page === 'computed' && !rules.reviewMd
+          ? { tone: 'none' as const, status: 'No rules' }
           : { tone: 'ok' as const, status: 'In use' }),
-      value: rules.reviewMd === 'repo' ? 'Repo' : rules.reviewMd === 'virtual' ? 'Virtual' : 'None',
-      unit: 'REVIEW.md',
-      lines: [`${plural(rules.links, 'linked file')} · ${rules.openProposals} waiting`],
+      value: 'Page',
+      unit: rules.page === 'stored' ? 'saved' : 'computed',
+      lines: [
+        `${plural(rules.includes, 'include')} · REVIEW.md ${rules.reviewMd ? 'in repository' : 'none'}`,
+      ],
     })
   return cards
 }
@@ -200,16 +202,6 @@ export function updatesBadge(
         : 'Polling',
     }
   return { tone: 'none', text: 'Off' }
-}
-
-/**
- * What the facts say about Holtkeeper's access to the repository; a lift of a broader freeze reads
- * "Writable here" with its reason.
- */
-export const accessText = (access: RepoOverview['access']): string => {
-  if (access.readOnly) return `Read-only${access.reason ? ` · ${access.reason}` : ''}`
-  if (!access.lifted) return 'Read and write'
-  return `Read and write · Writable here${access.reason ? `: ${access.reason}` : ''}`
 }
 
 /** Freshness rows tallied for the table's legend: failed and month-old records count as `bad`. */

@@ -13,6 +13,7 @@ export { searchWords } from './search.ts'
 export {
   ReviewFileVersionConflictError,
   byProposalUpdate,
+  includeCountsOf,
   matchesProposalFilter,
   sameLinkSource,
 } from './review-rules.ts'

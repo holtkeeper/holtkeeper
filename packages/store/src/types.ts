@@ -535,13 +535,20 @@ export interface JobStore {
   targets(): Promise<JobTarget[]>
 }
 
-/** A repository's virtual REVIEW.md, edited in the panel. */
+/**
+ * What a stored review rules row is: `page`, the repository's rules page; `virtual`, the virtual
+ * REVIEW.md kept before pages, which only seeds the computed page until the first save.
+ */
+export type ReviewFileKind = 'virtual' | 'page'
+
+/** A repository's rules page, or the virtual REVIEW.md it replaced (`kind`). */
 export interface VirtualReviewFile {
   /** `forge:path`. */
   repo: string
   /** Markdown; may be empty. */
   text: string
-  /** Read instead of the repository's own root REVIEW.md. */
+  kind: ReviewFileKind
+  /** Only for `kind: 'virtual'`: read instead of the repository's own root REVIEW.md. Always `false` for pages. */
   useVirtual: boolean
   /** Starts at 1, grows by one with every `putFile`. */
   version: number
@@ -549,11 +556,12 @@ export interface VirtualReviewFile {
   updatedBy: string
 }
 
-/** One stored version of a virtual REVIEW.md. */
+/** One stored version of a rules page or virtual REVIEW.md. */
 export interface ReviewFileRevision {
   repo: string
   version: number
   text: string
+  kind: ReviewFileKind
   useVirtual: boolean
   author: string
   at: Timestamp
@@ -564,6 +572,8 @@ export interface ReviewFileRevision {
 export interface VirtualReviewFileInput {
   repo: string
   text: string
+  /** Defaults to `virtual`. */
+  kind?: ReviewFileKind
   useVirtual: boolean
   at: Timestamp
   by: string
@@ -580,7 +590,11 @@ export interface ReviewLinkSource {
   path?: string
 }
 
-/** An extra review file an admin linked to a repository. */
+/**
+ * A cross-repository include of a repository's rules page (`kind: 'file'` for a file,
+ * `kind: 'virtual'` for that repository's page). Rows written before pages were links an admin
+ * added.
+ */
 export interface ReviewLink {
   id: string
   /** `forge:path` of the repository that reads the file. */
@@ -604,6 +618,8 @@ export interface ProposalEvidence {
   category?: string
   path?: string
   excerpt?: string
+  /** The rule the finding cited, when it cited one. */
+  rule?: { source: string; section?: string }
   at: Timestamp
 }
 
@@ -634,7 +650,7 @@ export interface ProposalFilter {
   limit?: number
 }
 
-/** Virtual REVIEW.md files with their history, linked review files and REVIEW.md proposals. */
+/** Rules pages with their history, the include index and rules proposals. */
 export interface ReviewRulesStore {
   getFile(repo: string): Promise<VirtualReviewFile | undefined>
   /**
@@ -653,6 +669,21 @@ export interface ReviewRulesStore {
   addLink(link: ReviewLink): Promise<ReviewLink>
   /** Whether a link was removed. */
   removeLink(id: string): Promise<boolean>
+  /**
+   * Sets the links of `repo` to exactly `sources`, in one step; rows that stay keep their id,
+   * `createdAt` and `createdBy`, new rows get `at` and `by`.
+   */
+  replaceLinks(
+    repo: string,
+    sources: readonly ReviewLinkSource[],
+    at: Timestamp,
+    by: string,
+  ): Promise<void>
+  /**
+   * How many other repositories include each source repository, keyed by its `forge:path`:
+   * distinct including repositories in all, and per file path (`''` for its rules page).
+   */
+  includeCounts(): Promise<Map<string, { repos: number; files: Map<string, number> }>>
   /** Most recently updated first; `limit` defaults to 200. */
   proposals(filter: ProposalFilter): Promise<ReviewProposal[]>
   getProposal(id: string): Promise<ReviewProposal | undefined>
@@ -813,9 +844,10 @@ export interface ReviewSignalStore {
 
 /**
  * Why the bot does not review a merge request on its own: the repository setting, the author's
- * preference, the per-merge-request opt-out, or a silent repository.
+ * preference, the per-merge-request opt-out, or a repository reviewed only when asked with
+ * nothing offered (`no-offer`, never an off note).
  */
-export type ReviewGateLevel = 'repository' | 'personal' | 'merge-request' | 'silent'
+export type ReviewGateLevel = 'repository' | 'personal' | 'merge-request' | 'no-offer'
 
 /** How someone asked for a review of a merge request automatic review leaves alone. */
 export type ReviewRequestVia = 'mention' | 'button' | 'command' | 'mcp'
@@ -828,7 +860,7 @@ export interface ReviewGate {
   repo: RepoRef
   mergeRequest: number
   level: ReviewGateLevel
-  /** The note that says automatic review is off; absent while it is being posted and in silent repositories. */
+  /** The note that says automatic review is off; absent while it is being posted and on `no-offer` gates. */
   noteId?: string
   /** Set when someone turned automatic review off for this merge request alone. */
   optedOutAt?: Timestamp

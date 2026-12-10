@@ -59,8 +59,8 @@ Releases retire things gracefully:
 - Retired setting keys are dropped everywhere; old rows never fail validation.
 - Settings with option keys an analyzer no longer takes are flagged in the panel.
 
-:::caution
-`repo.readOnly` is retired: stored entries no longer stop Holtkeeper from commenting, reviewing, opening merge requests or pushing. Before deploying a release past the retirement, list them and set each one again as `repo.freeze` on the same scope. Until you do, Settings › System shows a **Read-only entries** warning. See the [deployment reference](/self-host/reference/deployment/#before-upgrading-past-the-reporeadonly-retirement).
+:::note
+Read-only repositories (`repo.freeze`, and `repo.readOnly` before it) and the _Silent_ review mode are gone. The first start of a release past the change converts their entries once into **Merge request reviews** _Only when asked_ (`{ mode: 'requested', offer: false }`) on the same scope with the same reason: Holtkeeper then posts nothing on those merge requests by itself but still answers people who mention it. Expired entries are dropped, an expiry date still ahead is not kept, and every converted entry is in the audit log as `settings.migrate`. Nothing needs to be done by hand. See the [deployment reference](/self-host/reference/deployment/#read-only-repositories-and-silent-reviews).
 :::
 
 ## Config changes

@@ -109,3 +109,39 @@ export function judgeAssets(
     }
   })
 }
+
+/** The four checks of `review.assets`, in display order. */
+export const IMAGE_CHECK_IDS = ['oversized', 'dimensions', 'legacyFormat', 'couldBeSvg'] as const
+
+/** How many image checks are on (`on`) of `total`; none when the checks are switched off. */
+export function imageChecksCount(assets: Partial<ReviewAssetsConfig>): {
+  on: number
+  total: number
+} {
+  const total = IMAGE_CHECK_IDS.length
+  if (assets.enabled === false) return { on: 0, total }
+  return { on: IMAGE_CHECK_IDS.filter((id) => assets[id]?.enabled !== false).length, total }
+}
+
+/**
+ * The image checks block of the review rules: one sentence on the checks that run on changed
+ * images and their thresholds; empty when every check is off.
+ */
+export function imageChecksBlock(assets: Partial<ReviewAssetsConfig>): string {
+  if (assets.enabled === false) return ''
+  const checks = [
+    assets.oversized?.enabled !== false &&
+      `oversized above ${assets.oversized?.warnKb ?? 500} KB (error ${assets.oversized?.errorKb ?? 1000} KB)`,
+    assets.dimensions?.enabled !== false &&
+      `wider or taller than ${assets.dimensions?.maxPx ?? 2560} px`,
+    assets.legacyFormat?.enabled !== false &&
+      `PNG, JPEG, GIF or BMP that would save at least ${assets.legacyFormat?.minSavingPct ?? 5}% as WebP or AVIF`,
+    assets.couldBeSvg?.enabled !== false &&
+      'small palette images, icons and logos that could be SVG',
+  ].filter((check): check is string => typeof check === 'string')
+  if (!checks.length) return ''
+  const ignore = assets.ignore?.length
+    ? ` Images matching ${assets.ignore.join(', ')} are skipped.`
+    : ''
+  return `Image checks run on changed images: ${checks.join('; ')}. Their results are listed before the diff.${ignore}`
+}

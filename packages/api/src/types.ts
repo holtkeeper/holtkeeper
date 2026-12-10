@@ -22,7 +22,13 @@ import type {
   VersionTag,
 } from '@holtkeeper/release'
 import type { Metric, Report } from '@holtkeeper/report'
-import type { LinkStatus, ResolvedReviewRules } from '@holtkeeper/rules'
+import type {
+  IncludeStatus,
+  IncludeTarget,
+  PageBlockId,
+  RuleSourceRef,
+  SuggestionAnchor,
+} from '@holtkeeper/rules'
 import type {
   AiUsageBucket,
   AiUsageDimension,
@@ -33,11 +39,8 @@ import type {
   ProposalOrigin,
   ProposalStatus,
   ReviewFileRevision,
-  ReviewLink,
-  ReviewLinkSource,
   ReviewProposal,
   VirtualApprovalsFile,
-  VirtualReviewFile,
   AuditVerification,
   CredentialCapabilities,
   ConfigDocumentType,
@@ -146,28 +149,37 @@ export interface UserPreferencesInput {
   reviews?: { automatic: boolean }
 }
 
-/** How Holtkeeper treats a repository's merge requests (`mergeRequests.review`). */
-export type MergeRequestReviewMode = 'automatic' | 'requested' | 'silent'
+/**
+ * How Holtkeeper treats a repository's merge requests (`mergeRequests.review`): `automatic`
+ * reviews every push; `requested` reviews when someone asks, and with `offer` set also offers a
+ * review on each new merge request.
+ */
+export type MergeRequestReviewMode = 'automatic' | 'requested'
 
 /**
- * `GET /api/repos/review?repo=`: the `mergeRequests.review` mode that applies to the repository,
- * where it comes from (`repository`: an entry for exactly this repository; `inherited`: a broader
- * entry, `pattern` names its scope; `default`: no entry), and whether the caller may change it.
+ * `GET /api/repos/review?repo=`: the `mergeRequests.review` mode that applies to the repository
+ * (`offer` only with `requested`), where it comes from (`repository`: an entry for exactly this
+ * repository; `inherited`: a broader entry, `pattern` names its scope; `default`: no entry),
+ * what removing the repository's own entry would fall back to (`inherited`, only with source
+ * `repository`), and whether the caller may change it.
  */
 export interface RepoReviewSettings {
   mode: MergeRequestReviewMode
+  offer?: boolean
   reason?: string
   source: 'repository' | 'inherited' | 'default'
   pattern?: string
+  inherited?: { mode: MergeRequestReviewMode; offer?: boolean; reason?: string; pattern?: string }
   canEdit: boolean
 }
 
 /**
- * `PUT /api/repos/review?repo=`: sets the repository's own entry (`automatic` or `requested`) or
- * removes it (`inherit: true`). The silent list is edited in Settings.
+ * `PUT /api/repos/review?repo=`: sets the repository's own entry or removes it (`inherit: true`).
+ * `offer` defaults to `true`.
  */
 export type RepoReviewInput =
-  | { mode: 'automatic' | 'requested'; reason?: string }
+  | { mode: 'automatic'; reason?: string }
+  | { mode: 'requested'; offer?: boolean; reason?: string }
   | { inherit: true }
 
 /** A window of the caller's own activity: the last 30, 91 or 182 days. */
@@ -494,10 +506,12 @@ export interface RepoUpdatesSummary {
  * be checked (`unknown`) does not make a setup incomplete.
  */
 export interface RepoReviewSetup {
-  state: 'ready' | 'off' | 'incomplete' | 'silent'
+  state: 'ready' | 'off' | 'incomplete'
   /** `mergeRequests.review` is `automatic`. */
   automatic: boolean
-  /** Why automatic review is off or silent, when the setting says so. */
+  /** With `requested`: whether new merge requests get an offer; `false` posts nothing unasked. */
+  offer?: boolean
+  /** Why automatic review is off, when the setting says so. */
   offReason?: string
   /** The bot's membership as last checked; `low-role` is a member below Developer. */
   bot: 'member' | 'missing' | 'low-role' | 'unknown'
@@ -537,7 +551,7 @@ export interface RepoSummary {
   /** Absent without `analyses:read`. */
   reviews?: RepoReviewsSummary
   /** Where the root REVIEW.md comes from and the open proposals; absent without `analyses:read`. */
-  rules?: { source: 'repo' | 'virtual' | 'none'; proposals: number }
+  rules?: { page: 'stored' | 'computed'; reviewMd: boolean; proposals: number }
   /** One deterministic sentence of at most three facts, worst first. */
   summary: string
 }
@@ -2050,29 +2064,22 @@ export interface RepoReviewTotals {
 
 /** What the review bot reads for the repository, as the Rules card counts it. */
 export interface RepoRulesSummary {
-  /** Where the root REVIEW.md the review bot reads comes from. */
-  reviewMd: 'repo' | 'virtual' | 'none'
-  /** Linked review files. */
-  links: number
-  /** REVIEW.md proposals waiting for maintainers. */
+  /** `stored` once someone saved the rules page; `computed` before. */
+  page: 'stored' | 'computed'
+  /** Whether the repository has a root REVIEW.md, as last indexed. */
+  reviewMd: boolean
+  /** Includes of other repositories' files and pages on the page. */
+  includes: number
+  /** Suggestions waiting for maintainers. */
   openProposals: number
+  /** Holtkeeper default items turned off for the repository. */
+  defaultsOff: number
 }
 
 /** One runtime or package manager the repository pins, e.g. `node` `18.20`. */
 export interface RepoToolchainEntry {
   name: string
   version: string
-}
-
-/** What Holtkeeper may do in the repository. */
-export interface RepoAccessSummary {
-  /** Agents and analyzers only read; nothing writes to the forge. */
-  readOnly: boolean
-  /** A narrower `repo.freeze` lift keeps it writable under a broader freeze that is in force. */
-  lifted?: true
-  /** Why it is read-only or lifted and until when that entry counts, when someone said so. */
-  reason?: string
-  until?: Timestamp
 }
 
 /**
@@ -2106,7 +2113,6 @@ export interface RepoOverview {
   rulesSummary: RepoRulesSummary
   /** The automatic review setup, as `GET /api/repos` reports it. */
   review?: RepoReviewSetup
-  access: RepoAccessSummary
 }
 
 /** Posted review findings of one run per severity. */
@@ -2674,20 +2680,6 @@ export interface DeleteEgressCacheResult {
   bytes: number
 }
 
-/** A repository file the review reads, with its forge link. */
-export interface ReviewRulesFileRef {
-  path: string
-  url?: string
-}
-
-/** A linked review file with whether it could be read. */
-export interface ReviewRulesLinkView extends ReviewLink {
-  label: string
-  status: LinkStatus
-  /** Forge link of a linked real file. */
-  url?: string
-}
-
 /** Image check limits of one repository (`review.assets`), every field set. */
 export interface ReviewAssetsView {
   enabled: boolean
@@ -2707,75 +2699,206 @@ export interface ReviewRulesConventions {
   historyCommits?: number
 }
 
+/** One include or block line of a rules page, as the editor shows it. */
+export interface PageDirectiveView {
+  line: number
+  raw: string
+  target: IncludeTarget | { block: PageBlockId }
+  label: string
+  /** How reading it went for the viewer; `forbidden` still reaches the bot. */
+  status: IncludeStatus
+  kind: 'review' | 'nested-review' | 'context' | 'doc' | 'page' | 'block'
+  otherRepo: boolean
+  /** Group path of the repository it comes from, for another repository. */
+  group?: string
+  /** Branch or commit it was read at. */
+  ref?: string
+  /** List items in the file or page. */
+  rules?: number
+  /** Folder glob a nested REVIEW.md applies to. */
+  appliesTo?: string
+  url?: string
+  canPreview: boolean
+}
+
+/** A suggestion placed next to the part of the page it belongs to; it never names people. */
+export interface PageSuggestionView {
+  id: string
+  text: string
+  /** The line to insert: `- ` and the text. */
+  insert: string
+  anchor: SuggestionAnchor
+  count: number
+  origin: ProposalOrigin
+  /** Distinct merge requests the evidence comes from. */
+  mergeRequests: number[]
+  quote?: { excerpt: string; mergeRequest?: number; noteUrl?: string }
+}
+
 /**
- * `GET /api/review-rules?repo=` — what the review bot reads for a repository and what a person
- * can change: the real and virtual REVIEW.md, nested REVIEW.md and context files, links, proposal
- * count, image checks and derived commit conventions. Needs `repos:read`; `canManage` is
- * `settings:write` on the repository.
+ * `GET /api/review-rules/page?repo=` — the repository's rules page: the stored text, or the
+ * computed one before the first save (`stored: false`, `version: 0`), its directives with read
+ * status, the defaults and image checks counts, open suggestions anchored on the page and
+ * warnings. Needs `repos:read`; `canManage` is `settings:write` on the repository.
  */
-export interface ReviewRulesView {
+export interface ReviewRulesPageView {
   repo: string
   canManage: boolean
-  reviewMd: 'repo' | 'virtual' | 'none'
-  /** The repository's own root REVIEW.md at the default branch. */
-  realFile?: { path: string; text: string; url?: string }
-  virtual?: VirtualReviewFile
-  useVirtual: boolean
-  nested: ReviewRulesFileRef[]
-  context: ReviewRulesFileRef[]
-  links: ReviewRulesLinkView[]
-  /** Repositories that link this repository's real or virtual REVIEW.md. */
-  linkedBy: ReviewLink[]
-  openProposals: number
+  text: string
+  stored: boolean
+  version: number
+  updatedAt?: Timestamp
+  updatedBy?: string
+  updatedByName?: string
+  directives: PageDirectiveView[]
+  defaults: { on: number; total: number }
+  imageChecks: { enabled: boolean; on: number; total: number }
+  suggestions: PageSuggestionView[]
+  warnings: { line?: number; message: string }[]
+  defaultBranch?: string
+  /** Image check limits (`review.assets`), for the Image checks card. */
   assets: ReviewAssetsView
-  /** No entry for this repository: the organization default applies. */
+  /** No `review.assets` entry for this repository: the organization default applies. */
   assetsInherited: boolean
-  /** The `review.assets` entry scoped to exactly this repository; deleting it resets to the default. */
+  /** The entry scoped to exactly this repository; deleting it resets to the default. */
   assetsSettingId?: string
-  conventions?: ReviewRulesConventions
 }
 
-/** `GET /api/review-rules/effective?repo=&files=` — the rules block the review bot gets. */
-export type ReviewRulesEffective = Pick<
-  ResolvedReviewRules,
-  'text' | 'sources' | 'reviewMd' | 'warnings'
->
-
-/** `PUT /api/review-rules/virtual` — 409 when `expectedVersion` is not the stored version. */
-export interface ReviewRulesVirtualBody {
+/**
+ * `PUT /api/review-rules/page` — saves the page; 409 when `expectedVersion` is not the stored
+ * version (0 before the first save), 400 with `problems` when a line cannot be saved. Ids in
+ * `appliedProposalIds` are marked applied.
+ */
+export interface ReviewRulesPageBody {
   repo: string
   text: string
-  expectedVersion?: number
+  expectedVersion: number
+  appliedProposalIds?: string[]
 }
 
-/** `PUT /api/review-rules/mode` — `seedFromRepo` copies the real REVIEW.md into the virtual one. */
-export interface ReviewRulesModeBody {
+/** The 400 answer of `PUT /api/review-rules/page`. */
+export interface ReviewRulesPageProblems {
+  message: string
+  problems: { line: number; message: string }[]
+}
+
+/**
+ * `GET /api/review-rules/preview?repo=&line=` — the text the bot gets from one directive of the
+ * page: frontmatter removed, cut to 20 000 characters; for a rules page its include lines are
+ * shown as labels. `text` is empty unless `status` is `ok`.
+ */
+export interface ReviewRulesPreview {
+  label: string
+  text: string
+  sections: string[]
+  rules: number
+  url?: string
+  ref?: string
+  status: IncludeStatus
+}
+
+/** One source of "What the bot reads", in reading order. */
+export type EffectiveSourceView = RuleSourceRef & {
+  position: 'before' | 'page' | 'after'
+  reason?: string
+}
+
+/**
+ * `GET /api/review-rules/effective?repo=&files=` — what the review bot reads for a merge request
+ * touching `files` (every file when absent): the rules block, its sources in reading order and
+ * notes on how the order works. Sources the viewer cannot read are listed as `forbidden`.
+ */
+export interface ReviewRulesEffective {
+  text: string
+  warnings: string[]
+  order: EffectiveSourceView[]
+  notes: string[]
+}
+
+/** One default practice item and, when it is off, who turned it off. */
+export interface ReviewDefaultItemView {
+  id: string
+  label: string
+  detail?: string
+  appliesTo?: 'go'
+  on: boolean
+  off?: { by: string; byName?: string; at: Timestamp; reason?: string }
+}
+
+/** `GET /api/review-rules/defaults?repo=` — Holtkeeper's default review practice for a repository. */
+export interface ReviewDefaultsView {
+  groups: { id: string; label: string; items: ReviewDefaultItemView[] }[]
+  /** The sentence about what is always on. */
+  core: string
+  on: number
+  total: number
+  source: 'repository' | 'inherited' | 'default'
+  pattern?: string
+  canManage: boolean
+}
+
+/** `PUT /api/review-rules/defaults` — turns one item off or on, or every item on. */
+export type ReviewDefaultsBody =
+  | { repo: string; id: string; on: false; reason?: string }
+  | { repo: string; id: string; on: true }
+  | { repo: string; allOn: true }
+
+/** One repository in the include picker. */
+export interface PickerRepoRow {
   repo: string
-  useVirtual: boolean
-  seedFromRepo?: boolean
+  name: string
+  /** The path without its last segment. */
+  group: string
+  reviewMd: boolean | 'unknown'
+  rules?: number
+  docs?: number
+  /** Other repositories whose pages include it. */
+  includedIn?: number
+  recent?: true
+  /** Only on `this`: files of the current repository matching the query. */
+  fileMatches?: string[]
 }
 
-/** `GET /api/review-rules/history?repo=` — virtual REVIEW.md versions, newest first. */
+/** `GET /api/review-rules/picker/repos` — repositories to include from, best match first. */
+export interface PickerReposAnswer {
+  query: string
+  total: number
+  matching: number
+  /** Matching repositories not indexed yet, hidden by the REVIEW.md filter. */
+  unchecked: number
+  this?: PickerRepoRow
+  usedByTeam: PickerRepoRow[]
+  other: PickerRepoRow[]
+  nextCursor?: string
+  /** `forge:path` when the query is `<repo>/<rest>` and names exactly one repository. */
+  jump?: string
+  groups: { id: string; count: number }[]
+}
+
+/** One file in the include picker, with the line to insert. */
+export interface PickerFileRow {
+  path: string
+  kind: 'review' | 'nested-review' | 'context' | 'doc'
+  rules?: number
+  appliesTo?: string
+  directive: string
+}
+
+/** `GET /api/review-rules/picker/files` — the rules files and documents of one repository. */
+export interface PickerFilesAnswer {
+  repo: string
+  name: string
+  ref?: string
+  rules: PickerFileRow[]
+  docs: PickerFileRow[]
+  /** The target's rules page, for another repository. */
+  page?: { stored: boolean; rules: number }
+  docsTotal: number
+}
+
+/** `GET /api/review-rules/history?repo=` — page and older virtual REVIEW.md versions, newest first. */
 export interface ReviewRulesHistory {
   revisions: ReviewFileRevision[]
-}
-
-/** `POST /api/review-rules/links` — needs `repos:read` on the source repository. */
-export interface ReviewRulesLinkBody {
-  repo: string
-  source: ReviewLinkSource
-}
-
-/** `POST /api/review-rules/links/bulk` — links `source` to each repository the caller manages. */
-export interface ReviewRulesBulkLinkBody {
-  source: ReviewLinkSource
-  repos: string[]
-}
-
-/** Answer of `POST /api/review-rules/links/bulk`. */
-export interface ReviewRulesBulkLinkResult {
-  linked: ReviewLink[]
-  skipped: { repo: string; reason: string }[]
 }
 
 /** `GET /api/review-rules/proposals?repo=&status=` — newest first. */
@@ -2815,17 +2938,6 @@ export type ReviewDraftState =
 export interface ReviewDraftBody {
   repo: string
   proposalIds: string[]
-}
-
-/**
- * `POST /api/review-rules/apply` — writes `text` as the virtual REVIEW.md and marks the proposals
- * applied; 409 in real-file mode or when `baseVersion` is stale.
- */
-export interface ReviewRulesApplyBody {
-  repo: string
-  text: string
-  proposalIds: string[]
-  baseVersion?: number
 }
 
 /** Origins of proposals, for filters. */

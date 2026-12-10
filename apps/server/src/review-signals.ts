@@ -7,6 +7,7 @@ import {
   outcomeFields,
   reviewDataSchema,
   reviewRef,
+  ruleOfComment,
 } from '@holtkeeper/review'
 
 import { type ServerDeps, repoKey } from './context.ts'
@@ -34,11 +35,12 @@ async function proposeFromDownvote(
     at,
   )
   if (!first) return
+  const rule = ruleOfComment(note.body)
   await addProposal(deps, repo, {
     origin: 'downvote',
     text: `Do not flag in ${category} findings: ${title}`,
     category,
-    evidence: { mergeRequest, findingTitle: title, category, at },
+    evidence: { mergeRequest, findingTitle: title, category, ...(rule && { rule }), at },
   })
 }
 

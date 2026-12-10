@@ -43,8 +43,7 @@ const guardReviewMode = (c: AppContext, key: string) => {
     !can(principalOf(c), 'settings:write', { kind: 'scope', scope: { all: true } })
   )
     throw new HTTPException(403, {
-      message:
-        'repository review modes change through the repository; the silent list is admin-only',
+      message: "repository review modes change on the repository's Automatic review tab",
     })
 }
 

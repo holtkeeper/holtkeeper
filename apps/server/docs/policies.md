@@ -39,9 +39,9 @@ Server side of Settings › Policies: policy drafts saved as one change, the lic
 
 The review is built in: every non-draft merge request of a tracked repository (in the fleet) is reviewed on open, reopen, new commits and leaving draft, unless something turns automatic review off. `review-mode.ts` decides per merge request, strongest first (`reviewModeFor`):
 
-1. **Silent repository** — `mergeRequests.review` mode `silent` (see [@holtkeeper/settings](../../../packages/settings/docs/README.md#merge-request-reviews)).
+1. **Only when asked** — `mergeRequests.review` `{ mode: 'requested', offer: false }` (see [@holtkeeper/settings](../../../packages/settings/docs/README.md#merge-request-reviews)).
 2. **The merge request's own opt-out** — someone pressed _No auto-review for this MR_ (or _Cancel review_); stored on the merge request's review gate (`optedOutAt`).
-3. **Repository `requested` mode** — `mergeRequests.review` mode `requested`.
+3. **Repository offer** — `mergeRequests.review` `{ mode: 'requested', offer: true }`.
 4. **The author's preference** — the Holtkeeper user whose verified sign-in identity is the merge request author (`linkedUserOf`: the forge must be the sign-in provider's) turned _Review my merge requests automatically_ off in Account › Reviews (`prefs:<user>` in `Store.kv`, `reviews.automatic`). Unlinked and disabled authors count as automatic.
 5. Otherwise **automatic**.
 
@@ -51,17 +51,23 @@ The review is built in: every non-draft merge request of a tracked repository (i
 
 **Cancel / No auto-review** (`cancelReview`): sets the merge request's opt-out, cancels its queued and running reviews and edits (or posts) the note: "Review canceled at HH:MM via link". _Start review_ still works afterwards. Audited as `review.cancel`; requests as `review.request`.
 
-**Silent** (level 1):
+**Only when asked** (level 1, `ReviewMode.offer: false`; `quietFor(deps, repo)` tells it apart):
 
-- **No review by itself.** Nothing queues a review: events, `jobs.onLabel`, policy `enqueue` intents, thread replies on merge requests nobody asked to review. A mention or `/holtkeeper review` still queues one and records the request; MCP `code_review` is refused with a message. `POST /api/jobs` refuses a manual review with 409. Reviews queued before the repository became silent are canceled at pickup unless a request was recorded before they were queued.
-- **Nothing posted.** `startManagedConfig` wraps every panel forge in `commentsOffDefinition` of [@holtkeeper/forge](../../../packages/forge/docs/README.md) after the `repo.freeze` guard: comments, reviews (all but a bare approval), thread replies, note edits and resolved threads on the repository's merge requests fail with `MergeRequestCommentsOffError` before they reach the forge, except on a merge request whose gate holds a request (a found request is cached for 30 seconds per process). No off note is posted. Merge request policies run with `commentsOff`, so their `comment` and `label` actions are `skipped` with `merge request comments are off` and `approve` approves without its summary; approve, merge, close, draft, reviewers, webhook and enqueue actions run as usual. Other commands get no answer.
+- **Nothing by itself.** Events, `jobs.onLabel` and policy `enqueue` intents queue no review, and no off note is posted (the gate level is `no-offer`). Reviews queued automatically before are canceled at pickup.
+- **Answers people.** A mention, `/holtkeeper review`, the Start review button, MCP `code_review`, a manual `POST /api/jobs` and replies in the bot's threads are handled as in any other mode, with the usual 10-per-day cap.
+- **Policies stay quiet.** Merge request policies run with `commentsOff`, so their `comment` and `label` actions are `skipped` with `merge request comments are off` and `approve` approves without its summary, unless a person triggered them with a command. Other actions run as usual.
+- **Never auto-approved.** Auto-approve stops at the `asked-only` guard.
 - Default-branch analyses, schedules and freshness are not affected.
 
-The [Slack review status](slack.md) shows nothing for silent repositories: new links get no emoji, and an emoji already on a message is removed at the merge request's next review change.
+The [Slack review status](slack.md) shows nothing for these repositories: new links get no emoji, and an emoji already on a message is removed at the merge request's next review change.
 
 Gates of merge requests closed more than 30 days ago are pruned daily by the leader (`pruneReviewGates`).
 
-Unlike `repo.freeze`, which refuses every change through the forge and ignores merge request events, silent only keeps reviews and comments off merge requests; a repository entry lifts a folder entry. Only callers with `settings:write` on everything write or remove `mergeRequests.review` entries through `PUT /api/settings`, `POST /api/settings/draft` and `DELETE /api/settings/:id`; people who manage one repository use `PUT /api/repos/review`, which refuses `silent` and any change while the repository is silent.
+A repository entry wins over a folder entry. Only callers with `settings:write` on everything write or remove `mergeRequests.review` entries through `PUT /api/settings`, `POST /api/settings/draft` and `DELETE /api/settings/:id`; people who manage one repository use `PUT /api/repos/review` (any of the three values, or `inherit`).
+
+## Review mode migration
+
+Holtkeeper no longer has read-only repositories (`repo.freeze`, and `repo.readOnly` before it) or the silent review mode. At startup `migrateReviewModes({ store })` (`review-mode-migration.ts`) converts them once with `planReviewModeMigration` of [@holtkeeper/settings](../../../packages/settings/docs/README.md#review-mode-migration): read-only and silent scopes become `{ mode: 'requested', offer: false }` with their reason, a lift becomes `automatic` where the scope has no review entry, expired entries are dropped. Every written or removed entry is audited as `settings.migrate` by the system actor with the old and new values; an `until` that could not be kept is logged. A lease (`migration:review-modes`) keeps two servers from running it together and the marker `migration:review-modes:v1` in `Store.kv` makes later starts skip it; running it again changes nothing. A failure is logged and retried at the next start.
 
 ## Tests
 
