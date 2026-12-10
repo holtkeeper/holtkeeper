@@ -1228,6 +1228,9 @@ export const migrations: readonly Migration[] = [
         WHERE (type, id) IN (SELECT type, id FROM team_targets);
       DELETE FROM config_documents
         WHERE (type, id) IN (SELECT type, id FROM team_targets) AND ${teamsCoverNothing('data')};
+      DELETE FROM config_history
+        WHERE (type, id) IN (SELECT type, id FROM team_targets)
+          AND (type, id) NOT IN (SELECT type, id FROM config_documents);
       UPDATE config_documents SET
         data = CASE WHEN COALESCE(json_array_length(data, '$.teams'), 0) = 0
           THEN json_remove(data, '$.teams') ELSE ${withoutTeams('data')} END,
@@ -1270,6 +1273,19 @@ export const migrations: readonly Migration[] = [
         WHERE key = 'trackers' AND secret = 0 AND json_valid(value) AND json_type(value) = 'array'
           AND EXISTS (SELECT 1 FROM json_each(settings.value) tr, json_each(tr.value, '$.sources') src
             WHERE json_type(src.value, '$.teams') IS NOT NULL);
+
+      UPDATE settings SET value = (
+          SELECT json_group_array(json(CASE WHEN json_type(p.value, '$.scope.teams') IS NOT NULL
+            THEN json_set(p.value, '$.scope', json(${withoutTeams("json_extract(p.value, '$.scope')")}))
+            ELSE p.value END))
+          FROM json_each(settings.value) p
+          WHERE NOT (json_type(p.value, '$.scope.teams') IS NOT NULL
+            AND ${emptyScope(withoutTeams("json_extract(p.value, '$.scope')"))}))
+        WHERE key = 'mergeRequests.policies' AND secret = 0 AND json_valid(value)
+          AND json_type(value) = 'array'
+          AND NOT EXISTS (SELECT 1 FROM json_each(settings.value) p WHERE p.type <> 'object')
+          AND EXISTS (SELECT 1 FROM json_each(settings.value) p
+            WHERE CASE WHEN p.type = 'object' THEN json_type(p.value, '$.scope.teams') IS NOT NULL END);
 
       UPDATE settings SET key = 'access.catalogReach' WHERE key = 'access.crossTeam';
 

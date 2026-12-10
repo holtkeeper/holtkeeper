@@ -112,10 +112,10 @@ export function ReviewSetupCard({
           <Link
             to="/repos/$"
             params={{ _splat: repoSplat(repo) }}
-            search={hubSearch('settings')}
+            search={hubSearch('rules', 'review')}
             className="self-start text-accent hover:underline"
           >
-            Open the repository's settings
+            Open Rules › Automatic review
           </Link>
         ) : null}
       </Step>

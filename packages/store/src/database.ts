@@ -43,6 +43,7 @@ const domainOf: Record<string, DatabaseDomain> = {
   identities: 'accounts',
   link_tokens: 'accounts',
   repo_access: 'accounts',
+  forge_activity: 'accounts',
 }
 
 /**

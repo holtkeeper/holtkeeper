@@ -530,6 +530,20 @@ export function describeStoreContract(name: string, create: () => Store | Promis
         usedAt: 'now',
       })
       expect(await store.users.getLinkToken('h')).toMatchObject({ purpose: 'login', usedAt: 'now' })
+      expect(await store.users.consumeLinkToken('h', 'again')).toBe(false)
+      expect(await store.users.consumeLinkToken('missing', 'now')).toBe(false)
+      await store.users.putLinkToken({
+        tokenHash: 'h2',
+        userId: 'u1',
+        purpose: 'login',
+        expiresAt: 'later',
+      })
+      const consumed = await Promise.all([
+        store.users.consumeLinkToken('h2', 'first'),
+        store.users.consumeLinkToken('h2', 'second'),
+      ])
+      expect(consumed.filter(Boolean)).toEqual([true])
+      expect((await store.users.getLinkToken('h2'))?.usedAt).toMatch(/^(first|second)$/)
 
       await store.users.removeUser('u1')
       expect(await store.users.getUser('u1')).toBeUndefined()
@@ -543,16 +557,19 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       await store.users.replaceRepoAccess('u1', [
         row('ignored', 'shapes/b', 30),
         row('u1', 'shapes/a', 20),
+        row('u1', 'shapes/Zeta', 10),
+        row('u1', 'shapes/b', 35),
       ])
       await store.users.replaceRepoAccess('u2', [row('u2', 'shapes/a', 40)])
       expect(await store.users.listRepoAccess('u1')).toEqual([
+        row('u1', 'shapes/Zeta', 10),
         row('u1', 'shapes/a', 20),
-        row('u1', 'shapes/b', 30),
+        row('u1', 'shapes/b', 35),
       ])
       expect(
-        (await store.users.listRepoAccessByRepo('work', 'shapes/a'))
-          .map((r) => `${r.userId}:${r.level}`)
-          .toSorted(),
+        (await store.users.listRepoAccessByRepo('work', 'shapes/a')).map(
+          (r) => `${r.userId}:${r.level}`,
+        ),
       ).toEqual(['u1:20', 'u2:40'])
 
       await store.users.replaceRepoAccess('u1', [

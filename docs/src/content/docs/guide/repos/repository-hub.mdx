@@ -111,7 +111,7 @@ The tab and its area live in the URL, so a link opens the same view. A tab you m
 | Security  | One area at a time: Vulnerabilities and Licenses.                                                                                                                                   | Vulnerabilities `audits:read`, Licenses `analyses:read` |
 | Libraries | One area at a time: Libraries, Stack and Public API.                                                                                                                                | `analyses:read`                                         |
 | Reviews   | The automatic review setup while it is not complete, the reviews running now and every review of this repository, see [Live](/guide/reviews/live/).                                 | `analyses:read`                                         |
-| Rules     | Its REVIEW.md, linked files, suggestions, image checks and commit conventions, see [Review rules](/guide/repos/review-rules/).                                                      | `repos:read`                                            |
+| Rules     | Its REVIEW.md, linked files, suggestions, image checks, commit conventions and automatic review, see [Review rules](/guide/repos/review-rules/).                                    | `repos:read`                                            |
 | Releases  | The release timeline and the [notification setup](/guide/releases/notification-setup/).                                                                                             | `releases:read`                                         |
 | Settings  | Every setting as it applies here. See [Repository settings](/guide/repos/repository-settings/).                                                                                     | `settings:read`                                         |
 
@@ -123,7 +123,7 @@ While automatic review is on but not working, the **Reviews** tab starts with a 
 
 1. **Invite the bot.** The bot's username is shown to copy; add it to the project as Developer or higher in GitLab, then press <Ui>Check again</Ui>.
 2. **Deliver events.** The webhook panel shows the URL to register, or registers it on GitLab for you.
-3. **Turn automatic review on.** A link opens the repository's settings when `mergeRequests.review` is not automatic here.
+3. **Turn automatic review on.** A link opens **Rules › Automatic review** when `mergeRequests.review` is not automatic here.
 
 Each step turns green as it is done; the checklist disappears once reviews can run.
 

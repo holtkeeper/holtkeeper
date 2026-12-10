@@ -28,6 +28,7 @@ const files: Record<string, Record<string, string>> = {
     'src/api/REVIEW.md': '- API widgets are versioned.\n',
   },
   'shapes/base': { 'docs/widgets.md': '# Shared widgets\n\n- Prefer round widgets.\n' },
+  'colors/red': { 'REVIEW.md': '- Red widgets glow.\n', 'src/palette.ts': 'export {}\n' },
 }
 
 let discussions: Discussion[] = []
@@ -66,6 +67,7 @@ const auth = headerAuth({
       { scope: { repos: ['work:shapes/*'] }, actions: ['repos:read', 'settings:write'] },
     ],
     reader: [{ scope: { repos: ['work:shapes/*'] }, actions: ['repos:read'] }],
+    guest: [{ scope: { repos: ['work:colors/*'] }, actions: ['repos:read'] }],
   },
 })
 const as = (role: string) => ({ 'x-forwarded-user': role, 'x-forwarded-groups': role })
@@ -244,6 +246,36 @@ describe('links', () => {
       (await call('DELETE', `/review-rules/links/${link.id}?repo=${repo}`, 'maintainer')).status,
     ).toBe(204)
     expect(await store.reviewRules.links(repo)).toEqual([])
+  })
+
+  test('linking needs settings:write on the source; effective rules hide sources the reader cannot read', async () => {
+    const source = { repo: 'work:colors/red', kind: 'file', path: 'src/palette.ts' }
+    const headers = { ...as('maintainer'), 'x-forwarded-groups': 'maintainer,guest' }
+    const linkAs = (path: string, body: unknown) =>
+      app.request(`/api${path}`, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    expect((await linkAs('/review-rules/links', { repo, source })).status).toBe(403)
+    expect((await linkAs('/review-rules/links/bulk', { source, repos: [repo] })).status).toBe(403)
+    expect(await store.reviewRules.links(repo)).toEqual([])
+
+    await json(
+      call('POST', '/review-rules/links', 'admin', {
+        repo,
+        source: { repo: 'work:colors/red', kind: 'file', path: 'REVIEW.md' },
+      }),
+      201,
+    )
+    const hidden = await json<ReviewRulesEffective>(
+      call('GET', `/review-rules/effective?repo=${repo}`, 'reader'),
+    )
+    expect(hidden.text).not.toContain('Red widgets glow.')
+    const shown = await json<ReviewRulesEffective>(
+      call('GET', `/review-rules/effective?repo=${repo}`, 'admin'),
+    )
+    expect(shown.text).toContain('Red widgets glow.')
   })
 })
 

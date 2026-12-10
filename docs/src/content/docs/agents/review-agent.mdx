@@ -20,7 +20,7 @@ Besides answering your agents, Holtkeeper runs an agent of its own: the review a
 
 Some merge requests are skipped by default, with the reason stored and nothing posted: merge requests between release branches (`develop → main`, `release/* → main`, back-merges like `main → develop`), whose code was reviewed on its way in, and merge requests Holtkeeper's own bot opened. `/holtkeeper review force=true` overrides both. A silent repository (**Merge request reviews** set to _Silent_, `mergeRequests.review`) is reviewed only when someone mentions the bot; a read-only repository gets no review at all.
 
-The first review message links to the repository's review setting and the author's preference, and, for authors who do not use it yet, suggests connecting Holtkeeper's MCP server to their coding agent (switch: **MCP suggestion in reviews** in Settings › System).
+The first review message links to the repository's review setting and the author's preference, and, for authors who do not use it yet, suggests connecting Holtkeeper's MCP server to their coding agent, listing the MCP tools the review itself called and how often when that was at least three calls (switch: **MCP suggestion in reviews** in Settings › System).
 
 ## How it reviews
 

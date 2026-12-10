@@ -455,6 +455,8 @@ describe('review intro and MCP suggestion', () => {
     expect(automatic?.actions).toContain('https://hk.example/badge/button/no-auto-review.svg')
     expect(automatic?.settings?.personal).toBe('https://hk.example/account/reviews')
     expect(automatic?.mcpPromo?.url).toBe('https://hk.example/account/agents')
+    expect(automatic?.mcpPromo?.tools).toContain('package_api')
+    expect(automatic?.mcpPromo?.tools).not.toContain('code.search')
     expect(automatic?.requested).toBeUndefined()
 
     await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })

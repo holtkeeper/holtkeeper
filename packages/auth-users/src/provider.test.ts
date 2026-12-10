@@ -261,8 +261,21 @@ describe('admin api', () => {
         ttl: '1h',
       }),
     )
+    const racing = await Promise.all(
+      [new Browser(), new Browser()].map((b) =>
+        b.send(auth, 'GET', `/link/${tokenOf(fresh.link)}/login`),
+      ),
+    )
+    expect(racing.map((r) => r.headers.get('location'))).toEqual(
+      expect.arrayContaining(['/', '/?signin=link-used']),
+    )
+    const later = await body<LinkResponse>(
+      await admin.browser.send(auth, 'POST', `/admin/users/${created.user.id}/login-link`, {
+        ttl: '1h',
+      }),
+    )
     advance(61)
-    const expired = await new Browser().send(auth, 'GET', `/link/${tokenOf(fresh.link)}/login`)
+    const expired = await new Browser().send(auth, 'GET', `/link/${tokenOf(later.link)}/login`)
     expect(expired.headers.get('location')).toBe('/?signin=link-expired')
 
     expect(

@@ -227,5 +227,8 @@ describe('safeReturnTo', () => {
     expect(safeReturnTo('//evil.example.com/')).toBe('/')
     expect(safeReturnTo('/\\evil.example.com')).toBe('/')
     expect(safeReturnTo('relative')).toBe('/')
+    expect(safeReturnTo('/.//evil.example.com')).toBe('/')
+    expect(safeReturnTo('/%2e//evil.example.com')).toBe('/')
+    expect(safeReturnTo('/a/..//evil.example.com')).toBe('/')
   })
 })

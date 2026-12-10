@@ -187,23 +187,47 @@ export function offNote(
 export interface ReviewIntro {
   settings?: { personal: string; repository: string }
   actions?: string
-  mcpPromo?: { url: string }
+  /**
+   * The MCP suggestion. `tools` names the public MCP tools; the review lists how often its agents
+   * called them when that adds up to at least 3.
+   */
+  mcpPromo?: { url: string; tools?: readonly string[] }
   /** The review was requested and automatic review is off: say how to review new commits. */
   requested?: { bot?: string }
 }
 
-/** The lines `intro` adds to the first summary note; `''` when it has none. */
+const MCP_CALLS_SHOWN = 3
+
+const mcpCalls = (
+  tools: readonly string[] | undefined,
+  calls: Readonly<Record<string, number>> | undefined,
+) => {
+  const used = (tools ?? [])
+    .flatMap((tool) => (calls?.[tool] ? [{ tool, count: calls[tool] }] : []))
+    .toSorted((a, b) => b.count - a.count || (a.tool < b.tool ? -1 : 1))
+  return used.reduce((sum, item) => sum + item.count, 0) >= MCP_CALLS_SHOWN ? used : []
+}
+
+/**
+ * The lines `intro` adds to the first summary note; `''` when it has none. `toolCalls` are the
+ * review's calls per tool name, listed in the MCP suggestion as `ReviewIntro.mcpPromo` says.
+ */
 export function introBlock(
   intro: ReviewIntro | undefined,
   messages: ReviewMessages = englishReviewMessages,
+  toolCalls?: Readonly<Record<string, number>>,
 ): string {
   if (!intro) return ''
   const { t } = messages
   const settings = intro.settings
     ? `<sub>${t('intro.settings')} [${t('button.repoSettings')}](${intro.settings.repository}) · [${t('button.myPreferences')}](${intro.settings.personal})</sub>`
     : ''
+  const used = mcpCalls(intro.mcpPromo?.tools, toolCalls)
+  const calls = used.length
+    ? `${t('mcp.calls', { tools: used.map(({ tool, count }) => `\`${tool}\` ×${count}`).join(', ') })} `
+    : ''
   const promo = intro.mcpPromo
-    ? `> 💡 ${t('mcp.promo')} [${t('button.connectMcp')} ›](${intro.mcpPromo.url})`
+    ? `> 💡 ${calls}${t('mcp.promo')} [${t('button.connectMcp')} ›](${intro.mcpPromo.url})`
     : ''
   return [intro.actions?.trim() ?? '', settings, promo].filter(Boolean).join('\n\n')
 }

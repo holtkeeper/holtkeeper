@@ -51,7 +51,7 @@ import {
 } from '../context.ts'
 import { opsToolset } from '../tools/ops.ts'
 import { packagesToolset } from '../tools/packages.ts'
-import { mcpToolsets, taskToolsets } from '../tools/registry.ts'
+import { inert, mcpToolsets, taskToolsets } from '../tools/registry.ts'
 import { releasesToolset } from '../tools/releases.ts'
 import { stackToolset } from '../tools/stack.ts'
 import { peopleOf } from './avatars.ts'
@@ -212,16 +212,6 @@ async function chatReplyAverage(
 
 /** Task kinds whose mounted toolsets the registry names, in the order `usedBy` lists them. */
 const registryTaskKinds = ['review', 'chat']
-
-/**
- * Stands in for every context a toolset factory takes: factories only close over it, so building
- * them with it yields the tool definitions without reaching anything. Never run these tools.
- */
-// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an inert stand-in for any context
-const inert: never = new Proxy(() => {}, {
-  get: (_target, key) => (key === 'then' ? undefined : inert),
-  apply: () => inert,
-}) as never
 
 /** Every tool of the registry with the task kinds and MCP clients that get it. */
 function agentToolRegistry(): AgentToolView[] {

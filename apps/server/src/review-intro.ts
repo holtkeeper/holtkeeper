@@ -16,6 +16,7 @@ import {
   signingSecretOf,
 } from './review-actions.ts'
 import { linkedUserOf, reviewModeFor } from './review-mode.ts'
+import { mcpToolNames } from './tools/registry.ts'
 
 /** How long an MCP token may sit unused before its owner sees the MCP suggestion again. */
 const MCP_IDLE_MS = 30 * 86_400_000
@@ -59,7 +60,7 @@ export async function mcpPromoUrl(
 /**
  * The review analyzer's `introFor`: links to the repository's review setting and the author's
  * preference, the signed "No auto-review for this MR" button while automatic review is on, the MCP
- * suggestion, and the requested-review line when automatic review is off. Without a panel address
+ * suggestion with the public MCP tool names whose calls it lists, and the requested-review line when automatic review is off. Without a panel address
  * only the requested-review line.
  */
 export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps['introFor']> {
@@ -90,7 +91,7 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
             messages,
           }),
         }),
-      ...(promo && { mcpPromo: { url: promo } }),
+      ...(promo && { mcpPromo: { url: promo, tools: mcpToolNames() } }),
       ...requested,
     }
     return intro

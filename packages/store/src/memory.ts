@@ -38,6 +38,8 @@ import type {
 const later = (a: string | undefined, b: string | undefined) =>
   a === undefined ? b : b === undefined || a >= b ? a : b
 
+const binary = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
 const clone = <T>(value: T): T => structuredClone(value)
 const newestFirst = <T>(items: T[], at: (item: T) => string) =>
   items.toSorted((a, b) => at(b).localeCompare(at(a)))
@@ -183,21 +185,33 @@ export function memoryStore(): Store {
         void identities.delete(`${provider}\u0000${subject}`),
       putLinkToken: async (token) => void tokens.set(token.tokenHash, clone(token)),
       getLinkToken: async (hash) => clone(tokens.get(hash)),
+      async consumeLinkToken(hash, at) {
+        const token = tokens.get(hash)
+        if (!token || token.usedAt) return false
+        tokens.set(hash, { ...token, usedAt: at })
+        return true
+      },
       listRepoAccess: async (userId) => clone(repoAccess.get(userId) ?? []),
       async replaceRepoAccess(userId, rows) {
         if (!rows.length) {
           repoAccess.delete(userId)
           return
         }
-        const sorted = rows
-          .map((row) => ({ ...clone(row), userId }))
-          .toSorted((a, b) => a.forge.localeCompare(b.forge) || a.path.localeCompare(b.path))
-        repoAccess.set(userId, sorted)
+        const unique = new Map(
+          rows.map((row) => [`${row.forge}\u0000${row.path}`, { ...clone(row), userId }]),
+        )
+        repoAccess.set(
+          userId,
+          [...unique.values()].toSorted(
+            (a, b) => binary(a.forge, b.forge) || binary(a.path, b.path),
+          ),
+        )
       },
       listRepoAccessByRepo: async (forge, path) =>
         [...repoAccess.values()]
           .flat()
           .filter((row) => row.forge === forge && row.path === path)
+          .toSorted((a, b) => binary(a.userId, b.userId))
           .map(clone),
       async removeRepoAccessForRepo(forge, path) {
         for (const [userId, rows] of repoAccess) {

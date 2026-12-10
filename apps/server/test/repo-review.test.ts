@@ -22,13 +22,14 @@ const auth = testAuth({
       { scope: { repos: ['work:shapes/*'] }, actions: ['repos:read', 'settings:write'] },
     ],
     reader: [{ scope: { repos: ['work:shapes/*'] }, actions: ['repos:read'] }],
+    admin: [{ scope: { all: true }, actions: ['settings:read', 'settings:write'] }],
   },
 })
 
 let store: Store
 const vault = aesVault('v'.repeat(32))
 
-const call = (method: string, role: string, body?: unknown, repo = 'work:shapes/widget') =>
+const app = () =>
   createApp({
     config,
     auth,
@@ -38,7 +39,10 @@ const call = (method: string, role: string, body?: unknown, repo = 'work:shapes/
     settings: builtinSettings,
     analyses: [],
     now: () => new Date('2026-12-10T10:00:00.000Z'),
-  }).request(`/api/repos/review?repo=${repo}`, {
+  })
+
+const send = (method: string, path: string, role: string, body?: unknown) =>
+  app().request(path, {
     method,
     headers: {
       'x-forwarded-user': role,
@@ -47,6 +51,9 @@ const call = (method: string, role: string, body?: unknown, repo = 'work:shapes/
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
+
+const call = (method: string, role: string, body?: unknown, repo = 'work:shapes/widget') =>
+  send(method, `/api/repos/review?repo=${repo}`, role, body)
 
 const view = async (response: Response | Promise<Response>, status = 200) => {
   const answer = await response
@@ -124,5 +131,35 @@ describe('repository review mode', () => {
     expect(await store.settings.list('mergeRequests.review')).toMatchObject([
       { id: 'quiet', value: { mode: 'silent' } },
     ])
+  })
+
+  test('the generic settings API leaves review modes to admins', async () => {
+    await store.settings.put({
+      id: 'quiet',
+      key: 'mergeRequests.review',
+      scope: { repos: ['work:shapes/widget'] },
+      value: { mode: 'silent' },
+      secret: false,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    })
+    const put = { key: 'mergeRequests.review', scope: { repos: ['work:shapes/widget'] } }
+    expect(
+      (await send('PUT', '/api/settings', 'maintainer', { ...put, value: { mode: 'automatic' } }))
+        .status,
+    ).toBe(403)
+    expect(
+      (
+        await send('POST', '/api/settings/draft', 'maintainer', {
+          changes: [{ op: 'remove', id: 'quiet' }],
+        })
+      ).status,
+    ).toBe(403)
+    expect((await send('DELETE', '/api/settings/quiet', 'maintainer')).status).toBe(403)
+    expect(await store.settings.list('mergeRequests.review')).toMatchObject([{ id: 'quiet' }])
+    expect(
+      (await send('PUT', '/api/settings', 'admin', { ...put, value: { mode: 'automatic' } }))
+        .status,
+    ).toBe(200)
+    expect((await send('DELETE', '/api/settings/quiet', 'admin')).status).toBe(204)
   })
 })

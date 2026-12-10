@@ -16,6 +16,7 @@ import {
   dropDuplicates,
   reviewTurns,
   runAgentReview,
+  runTracked,
   splitGroupOf,
   splitReviewFiles,
   REVIEW_READ_LINES,
@@ -859,5 +860,18 @@ describe('ticketBlock', () => {
     expect(prompt).not.toContain('x'.repeat(TICKET_PROMPT_CHARS))
     expect(prompt.indexOf('ABC-1')).toBeLessThan(prompt.indexOf('Diff:'))
     expect(ticketBlock([{ key: 'ABC-2', title: 'T' }])).toContain('The ticket has no description.')
+  })
+})
+
+describe('runTracked', () => {
+  test('adds the tool calls of each run to usage', async () => {
+    const agent: Agent = {
+      name: 'fake',
+      run: async () => ({ text: '', turns: 2, toolCalls: { package_api: 2, 'code.search': 1 } }),
+    }
+    const tracked: ReviewUsage = { turns: 0 }
+    await runTracked(agent, { dir: '/r', prompt: 'p' }, tracked)
+    await runTracked(agent, { dir: '/r', prompt: 'p' }, tracked)
+    expect(tracked).toEqual({ turns: 4, toolCalls: { package_api: 4, 'code.search': 2 } })
   })
 })

@@ -245,6 +245,10 @@ export const reviewMessageCatalog = defineCatalog({
       text: "Your coding agent can ask Holtkeeper too. Connect the MCP server and Claude Code, Cursor or Copilot get your organization's packages, their docs and usage, and vulnerability data while you write code.",
       note: 'Suggestion at the end of the first review message.',
     },
+    'mcp.calls': {
+      text: 'This review called Holtkeeper MCP tools: {tools}.',
+      note: 'Before the MCP suggestion; {tools} lists tool names with call counts, e.g. `package_api` ×5.',
+    },
     'mcp.compact': {
       text: 'Holtkeeper can answer your coding agent too: packages, docs, usage, vulnerabilities.',
       note: 'One-line suggestion under the review started note.',

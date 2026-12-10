@@ -866,7 +866,7 @@ describe('migrate', () => {
     db.close()
   })
 
-  test('v43 folds teams into fleets, scopes and grants and removes every team trace', () => {
+  test('v43 folds teams into fleets, scopes and grants and removes every team trace', async () => {
     const db = new Database(':memory:')
     migrate(
       db,
@@ -910,6 +910,11 @@ describe('migrate', () => {
           { kind: 'wiki' },
         ],
       },
+    ])
+    setting('s-policies', 'mergeRequests.policies', { all: true }, [
+      { id: 'team', name: 'Team', scope: { teams: ['widgets'] } },
+      { id: 'ghost', name: 'Ghost', scope: { teams: ['ghost'] } },
+      { id: 'plain', name: 'Plain' },
     ])
     const teamGrants = [
       { scope: { teams: ['widgets'] }, actions: ['repos:read'] },
@@ -1004,17 +1009,29 @@ describe('migrate', () => {
       repos: ['work:acme/tools/**'],
     })
     expect(ids("SELECT id FROM config_documents WHERE type = 'trigger'")).toEqual(['tag'])
-    expect(ids("SELECT id FROM config_history WHERE type = 'trigger' ORDER BY id")).toEqual([
-      'ghost',
-      'tag',
-    ])
+    expect(ids("SELECT id FROM config_history WHERE type = 'trigger' ORDER BY id")).toEqual(['tag'])
+    const config = sqliteConfig(db)
+    const ghost = { on: 'push', analyzers: ['changelog'] }
+    for (const updatedAt of [at, later])
+      // oxlint-disable-next-line no-await-in-loop -- the second put archives the first
+      await config.put({ type: 'trigger', id: 'ghost', data: ghost, updatedAt } as never)
+    expect((await config.history('trigger', 'ghost')).map((r) => r.version)).toEqual([1])
     expect(json("SELECT data AS v FROM config_documents WHERE type = 'schedule'")).toEqual({
       name: 'Nightly',
       enabled: true,
       analyzers: ['stack'],
     })
 
-    expect(ids('SELECT id FROM settings ORDER BY id')).toEqual(['s-reach', 's-team', 's-trackers'])
+    expect(ids('SELECT id FROM settings ORDER BY id')).toEqual([
+      's-policies',
+      's-reach',
+      's-team',
+      's-trackers',
+    ])
+    expect(json("SELECT value AS v FROM settings WHERE id = 's-policies'")).toEqual([
+      { id: 'team', name: 'Team', scope: { repos: ['work:acme/tools/**'] } },
+      { id: 'plain', name: 'Plain' },
+    ])
     expect(json("SELECT scope AS v FROM settings WHERE id = 's-team'")).toEqual({
       repos: ['acme/round/*'],
     })

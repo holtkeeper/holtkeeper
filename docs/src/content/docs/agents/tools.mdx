@@ -79,7 +79,7 @@ Between two versions `package_changes` returns the API diff, for third-party lib
 
 ## Adding or upgrading a dependency
 
-Before an agent adds a dependency, `evaluate_dependency` answers everything the organization knows in one call: who already uses it and at which versions, whether an internal package does the same job, deprecations, advisories with fixed versions, licenses with each repository's verdict, its published package size (own code, gzip, from the npm archive), and the team's rules and learnings that mention it.
+Before an agent adds a dependency, `evaluate_dependency` answers everything the organization knows in one call: who already uses it and at which versions, whether an internal package does the same job, deprecations, advisories with fixed versions, licenses with each repository's verdict, and its published package size (own code, gzip, from the npm archive).
 
 ```text
 > Add a date library to checkout-web.

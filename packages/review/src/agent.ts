@@ -10,7 +10,7 @@ import type { FileScope } from './scope.ts'
 import type { Candidate } from './validate.ts'
 
 /**
- * Runs a task and adds its turns, cost and token counts to `usage`; the first run that names its
+ * Runs a task and adds its turns, cost, token and tool call counts to `usage`; the first run that names its
  * model sets `usage.model`. With `report`, logs one line on what the run cost under its label,
  * including the size of its first request (`startTokens`), so a growing fixed context shows.
  */
@@ -28,6 +28,8 @@ export async function runTracked<Output>(
     usage.inputTokens = (usage.inputTokens ?? 0) + result.usage.inputTokens
     usage.outputTokens = (usage.outputTokens ?? 0) + result.usage.outputTokens
   }
+  for (const [tool, count] of Object.entries(result.toolCalls ?? {}))
+    usage.toolCalls = { ...usage.toolCalls, [tool]: (usage.toolCalls?.[tool] ?? 0) + count }
   if (report?.log) report.log(`${report.label}: ${runSummary(result)}`)
   return result
 }

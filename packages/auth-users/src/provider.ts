@@ -18,7 +18,7 @@ import {
 import { type Context, auditLogger } from './context.ts'
 import { signedCookie } from './cookies.ts'
 import { HttpError, readBody } from './errors.ts'
-import { markLinkUsed, openLink } from './links.ts'
+import { consumeLink, openLink } from './links.ts'
 import { accountView, renameSelf, renameSelfSchema, selfUser } from './me.ts'
 import type { UsersAuthOptions } from './options.ts'
 import { touchLastSeen } from './people.ts'
@@ -136,7 +136,7 @@ function routes(ctx: Context): Route<Principal | undefined>[] {
         const opened = await openLink(ctx.store, token, now)
         if ('problem' in opened)
           return redirect(`/?signin=${opened.problem === 'used' ? 'link-used' : 'link-expired'}`)
-        await markLinkUsed(ctx.store, opened.link, now)
+        if (!(await consumeLink(ctx.store, opened.link, now))) return redirect('/?signin=link-used')
         await ctx.log(opened.user.id, 'user.login', opened.user.id, { method: 'link' })
         return redirect('/', await startSession(ctx, opened.user))
       },

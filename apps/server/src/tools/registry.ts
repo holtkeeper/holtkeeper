@@ -167,6 +167,20 @@ export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
   })
 }
 
+/**
+ * Stands in for every context a toolset factory takes: factories only close over it, so building
+ * them with it yields the tool definitions without reaching anything. Never run these tools.
+ */
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an inert stand-in for any context
+export const inert: never = new Proxy(() => {}, {
+  get: (_target, key) => (key === 'then' ? undefined : inert),
+  apply: () => inert,
+}) as never
+
+/** Names of every tool the MCP endpoint can serve, whoever asks. */
+export const mcpToolNames = (): string[] =>
+  mcpToolsets(inert).flatMap((toolset) => toolset.tools.map((tool) => tool.name))
+
 const REPO_HINT = 'its path such as acme/app (forge:path and a git remote URL work too)'
 
 /**

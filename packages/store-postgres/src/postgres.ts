@@ -398,10 +398,17 @@ function coreStores(db: () => Promise<Db>): CoreStores {
           SELECT * FROM ${t.linkTokens} WHERE token_hash = ${hash}`
         return row ? toLinkToken(row) : undefined
       },
+      async consumeLinkToken(hash, at) {
+        const { sql, t } = await db()
+        const result = await sql`
+          UPDATE ${t.linkTokens} SET used_at = ${at} WHERE token_hash = ${hash} AND used_at IS NULL`
+        return result.count === 1
+      },
       async listRepoAccess(userId) {
         const { sql, t } = await db()
         const rows: RepoAccessRow[] = await sql`
-          SELECT * FROM ${t.repoAccess} WHERE user_id = ${userId} ORDER BY forge, path`
+          SELECT * FROM ${t.repoAccess} WHERE user_id = ${userId}
+          ORDER BY forge COLLATE "C", path COLLATE "C"`
         return rows.map(toRepoAccess)
       },
       async replaceRepoAccess(userId, rows) {
@@ -421,7 +428,8 @@ function coreStores(db: () => Promise<Db>): CoreStores {
       async listRepoAccessByRepo(forge, path) {
         const { sql, t } = await db()
         const rows: RepoAccessRow[] = await sql`
-          SELECT * FROM ${t.repoAccess} WHERE forge = ${forge} AND path = ${path} ORDER BY user_id`
+          SELECT * FROM ${t.repoAccess} WHERE forge = ${forge} AND path = ${path}
+          ORDER BY user_id COLLATE "C"`
         return rows.map(toRepoAccess)
       },
       async removeRepoAccessForRepo(forge, path) {

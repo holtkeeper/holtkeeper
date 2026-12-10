@@ -900,6 +900,11 @@ describe.skipIf(!url || !admin)('postgres store', () => {
         ],
       },
     ])
+    await setting('s-policies', 'mergeRequests.policies', { all: true }, [
+      { id: 'team', name: 'Team', scope: { teams: ['widgets'] } },
+      { id: 'ghost', name: 'Ghost', scope: { teams: ['ghost'] } },
+      { id: 'plain', name: 'Plain' },
+    ])
     const teamGrants = [
       { scope: { teams: ['widgets'] }, actions: ['repos:read'] },
       { scope: { teams: ['ghost'] }, actions: ['ai:read'] },
@@ -998,9 +1003,16 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     ])
     expect(
       await ids("SELECT id FROM $schema.config_history WHERE type = 'trigger' ORDER BY id"),
-    ).toEqual(['ghost', 'tag'])
+    ).toEqual(['tag'])
+    await doc('trigger', 'ghost', { on: 'push', analyzers: ['changelog'] })
+    await exec(
+      `INSERT INTO $schema.config_history (type, id, version, data, updated_at, updated_by)
+       SELECT type, id, version, data, updated_at, updated_by FROM $schema.config_documents
+       WHERE type = 'trigger' AND id = 'ghost'`,
+    )
 
     expect(await ids('SELECT id FROM $schema.settings ORDER BY id')).toEqual([
+      's-policies',
       's-reach',
       's-team',
       's-trackers',
@@ -1011,6 +1023,10 @@ describe.skipIf(!url || !admin)('postgres store', () => {
       )
     expect((await settingRow('s-team'))?.scope).toEqual({ repos: ['acme/round/*'] })
     expect((await settingRow('s-reach'))?.key).toBe('access.catalogReach')
+    expect((await settingRow('s-policies'))?.value).toEqual([
+      { id: 'team', name: 'Team', scope: { repos: ['work:acme/tools/**'] } },
+      { id: 'plain', name: 'Plain' },
+    ])
     expect((await settingRow('s-trackers'))?.value).toEqual([
       { id: 'flags', sources: [{ kind: 'files', repos: ['acme/round/*'] }, { kind: 'wiki' }] },
     ])

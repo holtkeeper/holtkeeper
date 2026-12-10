@@ -14,8 +14,12 @@ export function safeReturnTo(value: string | null | undefined): string {
   if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/'
   try {
     const url = new URL(value, 'http://holtkeeper.invalid')
-    return url.origin === 'http://holtkeeper.invalid'
-      ? `${url.pathname}${url.search}${url.hash}`
+    const out = `${url.pathname}${url.search}${url.hash}`
+    return url.origin === 'http://holtkeeper.invalid' &&
+      out.startsWith('/') &&
+      !out.startsWith('//') &&
+      !out.includes('\\')
+      ? out
       : '/'
   } catch {
     return '/'

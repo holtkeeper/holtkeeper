@@ -900,7 +900,7 @@ function summaryExtras(
           run.messages,
         )
       : ''
-  const intro = first ? introBlock(run.intro, run.messages) : ''
+  const intro = first ? introBlock(run.intro, run.messages, data.usage?.toolCalls) : ''
   const footer = data.mode === 'skipped' ? '' : requestedFooter(run.intro, run.messages)
   return {
     ...(notice && { notice }),

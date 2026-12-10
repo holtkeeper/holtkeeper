@@ -121,7 +121,8 @@ const audit = (
  * The Rules tab (`/api/review-rules/*`): what the review bot reads for a repository, the virtual
  * REVIEW.md, links to other repositories' files, the suggestion queue and the AI draft. Reading
  * needs `repos:read` on the repository, changing anything `settings:write`; a link also needs
- * `repos:read` on its source repository. A draft runs one model call in the background.
+ * `settings:write` on its source repository, and effective rules leave out linked files of
+ * sources the caller cannot read. A draft runs one model call in the background.
  */
 export function reviewRuleRoutes(deps: ServerDeps) {
   const { store, config, now } = deps
@@ -164,11 +165,12 @@ export function reviewRuleRoutes(deps: ServerDeps) {
       throw error
     }
   }
-  const sourceReadable = (c: AppContext, source: ReviewLinkSource) => {
+  const sourceManaged = (c: AppContext, source: ReviewLinkSource) => {
     const ref = repoRefOf(source.repo)
     if (!ref || !config.forges[ref.forge])
       throw new HTTPException(400, { message: `unknown source repository ${source.repo}` })
     authorize(c, 'repos:read', { kind: 'repo', repo: ref })
+    authorize(c, 'settings:write', { kind: 'repo', repo: ref })
   }
 
   app.get('/review-rules', async (c) => {
@@ -185,9 +187,14 @@ export function reviewRuleRoutes(deps: ServerDeps) {
       ?.split(',')
       .map((file) => file.trim())
       .filter(Boolean)
+    const principal = principalOf(c)
     const resolved = await service.resolveForReview(repo, {
       repoFiles: await service.repoFiles(repo),
       ...(files?.length && { files }),
+      canReadSource: (source) => {
+        const ref = repoRefOf(source)
+        return Boolean(ref && can(principal, 'repos:read', { kind: 'repo', repo: ref }))
+      },
     })
     return c.json<ReviewRulesEffective>({
       text: resolved.text,
@@ -256,7 +263,7 @@ export function reviewRuleRoutes(deps: ServerDeps) {
     const body = await readBody(c, linkSchema)
     const repo = manager(c, body.repo)
     const source = cleanSource(body.source)
-    sourceReadable(c, source)
+    sourceManaged(c, source)
     const link = await addLink(c, repo, source)
     audit(c, 'review-rules.link.add', repo, { source })
     return c.json<ReviewLink>(link, 201)
@@ -265,7 +272,7 @@ export function reviewRuleRoutes(deps: ServerDeps) {
   app.post('/review-rules/links/bulk', async (c) => {
     const body = await readBody(c, bulkSchema)
     const source = cleanSource(body.source)
-    sourceReadable(c, source)
+    sourceManaged(c, source)
     const principal = principalOf(c)
     const linked: ReviewLink[] = []
     const skipped: ReviewRulesBulkLinkResult['skipped'] = []

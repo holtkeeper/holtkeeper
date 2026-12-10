@@ -276,6 +276,21 @@ test('introBlock and requestedFooter render only what the intro carries', () => 
     '<sub>Automatic review settings: [Repository settings](https://panel.test/repo) · [My review preferences](https://panel.test/me)</sub>',
     expect.stringContaining('[Connect MCP ›](https://panel.test/agents)'),
   ])
+  const tools = ['package_api', 'find_packages']
+  const counted = introBlock({ mcpPromo: { url: 'https://panel.test/agents', tools } }, undefined, {
+    package_api: 5,
+    find_packages: 1,
+    'code.search': 9,
+  })
+  expect(counted).toContain(
+    'This review called Holtkeeper MCP tools: `package_api` ×5, `find_packages` ×1.',
+  )
+  expect(
+    introBlock({ mcpPromo: { url: 'https://panel.test/agents', tools } }, undefined, {
+      package_api: 2,
+      'code.search': 9,
+    }),
+  ).not.toContain('called Holtkeeper MCP tools')
   expect(requestedFooter({})).toBe('')
   expect(requestedFooter({ requested: { bot: 'shape-bot' } })).toContain('mention @shape-bot again')
 })

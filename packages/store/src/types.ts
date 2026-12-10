@@ -169,6 +169,8 @@ export interface UserStore {
 
   putLinkToken(token: LinkToken): Promise<void>
   getLinkToken(tokenHash: string): Promise<LinkToken | undefined>
+  /** Sets `usedAt` only if the token exists and is unused; true for exactly one caller. */
+  consumeLinkToken(tokenHash: string, at: Timestamp): Promise<boolean>
 
   /** The user's rows, ordered by forge and path. */
   listRepoAccess(userId: string): Promise<RepoAccess[]>

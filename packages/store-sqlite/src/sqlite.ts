@@ -349,6 +349,9 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
          synced_at = excluded.synced_at`,
     ),
     tokenGet: db.query<LinkTokenRow, [string]>('SELECT * FROM link_tokens WHERE token_hash = ?'),
+    tokenConsume: db.prepare(
+      'UPDATE link_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL',
+    ),
     tokenPut: db.prepare(
       `INSERT INTO link_tokens (token_hash, user_id, purpose, expires_at, used_at, created_by) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (token_hash) DO UPDATE SET user_id = excluded.user_id, purpose = excluded.purpose,
@@ -556,6 +559,9 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
       async getLinkToken(hash) {
         const row = sql.tokenGet.get(hash)
         return row ? toLinkToken(row) : undefined
+      },
+      async consumeLinkToken(hash, at) {
+        return sql.tokenConsume.run(at, hash).changes === 1
       },
       async listRepoAccess(userId) {
         return sql.accessList.all(userId).map(toRepoAccess)

@@ -609,6 +609,27 @@ describe('withServerDefaults', () => {
     ])
   })
 
+  test('counts the calls of every mounted tool on the result', async () => {
+    const inner: Agent = {
+      name: 'fake',
+      async run(task) {
+        const signal = new AbortController().signal
+        const tool = task.toolsets?.find((t) => t.name === 'gadgets')?.tools[0]
+        await Promise.all([1, 2].map(async () => tool?.run({}, { dir: '/r', signal })))
+        return { text: 'ok', turns: 1 }
+      },
+    }
+    const agent = withServerDefaults(inner, { repo: target, store, config, now })
+    const gadgets = {
+      name: 'gadgets',
+      tools: [{ name: 'gadgets.spin', description: 'Spins', input: z.object({}), run: () => 'ok' }],
+    }
+    expect((await agent.run({ dir: '/r', prompt: 'p', toolsets: [gadgets] })).toolCalls).toEqual({
+      'gadgets.spin': 2,
+    })
+    expect((await agent.run({ dir: '/r', prompt: 'p' })).toolCalls).toBeUndefined()
+  })
+
   test('stores transcripts of successful and failed runs; a failing store never fails the run', async () => {
     let fail = false
     const inner: Agent = {

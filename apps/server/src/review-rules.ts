@@ -110,10 +110,17 @@ export interface ReviewRulesService {
   repoFiles(repo: RepoRef): Promise<RepoRuleFile[]>
   /** Links of `repo` with their text read (`missing`/`unreadable` instead of throwing). */
   linked(repo: RepoRef): Promise<LinkedRuleFile[]>
-  /** What the review bot reads for a merge request touching `files`. */
+  /**
+   * What the review bot reads for a merge request touching `files`. With `canReadSource`, linked
+   * files of source repositories it refuses are left out.
+   */
   resolveForReview(
     repo: RepoRef,
-    request: { repoFiles: readonly RepoRuleFile[]; files?: readonly string[] },
+    request: {
+      repoFiles: readonly RepoRuleFile[]
+      files?: readonly string[]
+      canReadSource?: (repo: string) => boolean
+    },
   ): Promise<ResolvedReviewRules>
   /** What the Rules tab shows, without `canManage`. */
   view(repo: RepoRef): Promise<Omit<ReviewRulesView, 'canManage'>>
@@ -208,7 +215,9 @@ export function reviewRulesService(deps: ReviewRulesDeps): ReviewRulesService {
       ...(request.files && { files: request.files }),
       ...(file && { virtual: { text: file.text } }),
       useVirtual: file?.useVirtual ?? false,
-      linked: links,
+      linked: request.canReadSource
+        ? links.filter((link) => request.canReadSource?.(link.repo))
+        : links,
     })
   }
 

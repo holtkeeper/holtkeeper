@@ -268,6 +268,7 @@ export function withServerDefaults(
         capped = withCostCap(task, decision.remainingUsd)
       }
       let prepared: AgentTask<Output>
+      const toolCalls: Record<string, number> = {}
       try {
         const context = task.context?.trim() ?? ''
         const available = [
@@ -288,19 +289,18 @@ export function withServerDefaults(
         const mounted = capToolsets(
           merge(mountToolsets(available, taskToolsets(taskKind)), task.toolsets),
         )
-        const toolsets = onEvidence
-          ? mounted.map((toolset) => ({
-              ...toolset,
-              tools: toolset.tools.map((tool) => ({
-                ...tool,
-                run: async (input: Parameters<typeof tool.run>[0], ctx: ToolContext) => {
-                  const text = await tool.run(input, ctx)
-                  onEvidence({ source: tool.name, text })
-                  return text
-                },
-              })),
-            }))
-          : mounted
+        const toolsets = mounted.map((toolset) => ({
+          ...toolset,
+          tools: toolset.tools.map((tool) => ({
+            ...tool,
+            run: async (input: Parameters<typeof tool.run>[0], ctx: ToolContext) => {
+              toolCalls[tool.name] = (toolCalls[tool.name] ?? 0) + 1
+              const text = await tool.run(input, ctx)
+              onEvidence?.({ source: tool.name, text })
+              return text
+            },
+          })),
+        }))
         if (context) onEvidence?.({ source: 'context', text: context })
         const external =
           task.externalFiles ??
@@ -322,7 +322,8 @@ export function withServerDefaults(
         throw error
       }
       try {
-        const result = await agent.run(prepared)
+        const ran = await agent.run(prepared)
+        const result = Object.keys(toolCalls).length ? { ...ran, toolCalls: { ...toolCalls } } : ran
         const transcriptRef = await saveTranscript()
         const stored = transcriptRef === undefined ? result : { ...result, transcriptRef }
         await report({ result: stored }, transcriptRef)

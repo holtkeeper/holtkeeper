@@ -45,5 +45,5 @@ export async function openLink(
   return { link, user }
 }
 
-export const markLinkUsed = (store: UserStore, link: LinkToken, now: Date) =>
-  store.putLinkToken({ ...link, usedAt: now.toISOString() })
+export const consumeLink = (store: UserStore, link: LinkToken, now: Date) =>
+  store.consumeLinkToken(link.tokenHash, now.toISOString())

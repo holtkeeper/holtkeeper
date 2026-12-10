@@ -122,6 +122,8 @@ export interface AgentResult<Output = unknown> {
   runtime?: AgentRuntime
   /** Where the run's transcript was stored (an artifact id), when the caller stored one. */
   transcriptRef?: string
+  /** Calls per mounted tool name, when the host counted them; tools never called are left out. */
+  toolCalls?: Record<string, number>
 }
 
 /**

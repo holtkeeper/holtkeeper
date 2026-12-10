@@ -1,6 +1,6 @@
 ---
 title: Review rules
-description: Tell the review bot what matters in a repository with REVIEW.md, link shared files from other repositories, turn suggestions from reviewers into rules, and set image checks.
+description: Tell the review bot what matters in a repository with REVIEW.md, link shared files from other repositories, turn suggestions from reviewers into rules, set image checks and choose whether reviews run on their own.
 panel: Repos › a repository › Rules
 route: /repos/<forge>/<path>?tab=rules
 permission: repos:read
@@ -31,7 +31,7 @@ The **Rules** tab of a repository shows everything the review bot reads before i
 The file can live in two places:
 
 - **In the repository.** Holtkeeper reads it from the review's checkout. A merge request that changes REVIEW.md is reviewed with the target branch's version, so it cannot loosen its own rules.
-- **Virtual.** Kept in Holtkeeper and edited on this tab, with history and restore. Use it when the repository cannot carry the file, or while you try rules out. When the repository has its own REVIEW.md, the tab says which one the review reads; **Use a virtual file instead** can copy the real text in first.
+- **Virtual.** Kept in Holtkeeper and edited on this tab, with history and restore. Use it when the repository cannot carry the file, or while you try rules out. When the repository has its own REVIEW.md, the tab says which one the review reads; **Switch to the virtual file** can copy the real text in first.
 
 A repository without any REVIEW.md still gets reviews; the first summary on each merge request says so and links this tab.
 
@@ -39,7 +39,7 @@ A repository without any REVIEW.md still gets reviews; the first summary on each
 
 Besides REVIEW.md the review reads, weakest last:
 
-- **Linked files**: files of other repositories (a shared `REVIEW.md` of the platform team, say) or another repository's virtual REVIEW.md. Add them under **Links**; **Link to many repositories** adds one file to several at once.
+- **Linked files**: files of other repositories (a shared `REVIEW.md` of the platform team, say) or another repository's virtual REVIEW.md. Add them under **Linked files**; **Link this file to repositories…** adds this repository's REVIEW.md to several at once. Linking needs settings rights on both repositories, and **Other sources** shows a linked file only to people who may read its repository.
 - **Nested REVIEW.md** files in folders the merge request touches.
 - **Context files** the repository already has: `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md` and the rule folders of Copilot, Cursor, Claude, Windsurf and Continue.
 
@@ -52,7 +52,13 @@ Holtkeeper never changes the rules by itself. It collects suggestions instead:
 - the rule miner reads review threads of merged merge requests and suggests rules reviewers kept asking for;
 - a reply that explains why a finding does not apply, a **Dismiss** link under a finding, or a 👎 on a finding that was left as it was suggests a rule that would have avoided it.
 
-Similar suggestions are merged and counted, each with links to the comments behind it. Select some and choose **Update file**: an AI draft of REVIEW.md with them worked in opens as a diff you can edit. A virtual REVIEW.md is updated in place; for a file in the repository, copy or download the text and open a merge request, then mark the suggestions applied.
+Similar suggestions are merged and counted, each with links to the comments behind it. Select some and choose **Update file**: an AI draft of REVIEW.md with them worked in opens as a diff you can edit. A virtual REVIEW.md is updated in place. For a file in the repository, copy or download the text and open a merge request, then choose **Mark suggestions applied**; or choose **Switch to virtual and apply** to move the rules into a virtual REVIEW.md, seeded from the repository's file, with the draft applied.
+
+## Automatic review
+
+Whether new merge requests and pushes of this repository are reviewed on their own (`mergeRequests.review`). The area shows the mode and where it comes from: this repository, a pattern it inherits from, or the default. People who may change the repository's settings pick **Automatic** or **Only when requested** (with an optional reason the bot quotes), **Use for this repository** to pin the inherited mode here, or **Use the inherited mode** to drop this repository's own choice. Anyone can still ask for a review by mentioning the bot or pressing **Start review**.
+
+A **silent** repository gets no messages unless someone mentions the bot; only an admin sets or lifts that, in Settings › Policies. Authors can turn automatic review off for their own merge requests in **Account › Reviews**.
 
 ## Image checks
 

@@ -1144,6 +1144,10 @@ export const migrations: readonly Migration[] = [
             THEN target->'teams' ELSE '[]'::jsonb END) t(team)
             JOIN team_owns o ON o.team = t.team)
       $fn$;
+      CREATE FUNCTION pg_temp.has_team_scope(item jsonb) RETURNS boolean LANGUAGE sql AS $fn$
+        SELECT COALESCE(jsonb_typeof(item) = 'object' AND jsonb_typeof(item->'scope') = 'object'
+          AND item->'scope' ? 'teams', false)
+      $fn$;
       CREATE FUNCTION pg_temp.has_team_grant(grants jsonb) RETURNS boolean LANGUAGE sql AS $fn$
         SELECT jsonb_typeof(grants) = 'array' AND EXISTS (
           SELECT 1 FROM jsonb_array_elements(grants) g
@@ -1187,6 +1191,9 @@ export const migrations: readonly Migration[] = [
         WHERE (type, id) IN (SELECT type, id FROM team_targets);
       DELETE FROM config_documents
         WHERE (type, id) IN (SELECT type, id FROM team_targets) AND pg_temp.teams_cover_nothing(data);
+      DELETE FROM config_history
+        WHERE (type, id) IN (SELECT type, id FROM team_targets)
+          AND (type, id) NOT IN (SELECT type, id FROM config_documents);
       UPDATE config_documents SET
         data = CASE WHEN COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(data->'teams') = 'array'
             THEN data->'teams' END), 0) = 0
@@ -1228,6 +1235,17 @@ export const migrations: readonly Migration[] = [
               THEN tr->'sources' ELSE '[]'::jsonb END) src
             WHERE jsonb_typeof(src) = 'object' AND src ? 'teams');
 
+      UPDATE settings SET value = (
+          SELECT COALESCE(jsonb_agg(CASE WHEN pg_temp.has_team_scope(p)
+            THEN jsonb_set(p, '{scope}', pg_temp.without_teams(p->'scope')) ELSE p END ORDER BY po),
+            '[]'::jsonb)
+          FROM jsonb_array_elements(settings.value) WITH ORDINALITY AS policy(p, po)
+          WHERE NOT (pg_temp.has_team_scope(p)
+            AND pg_temp.empty_scope(pg_temp.without_teams(p->'scope'))))
+        WHERE key = 'mergeRequests.policies' AND NOT secret AND jsonb_typeof(value) = 'array'
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(settings.value) p
+            WHERE pg_temp.has_team_scope(p));
+
       UPDATE settings SET key = 'access.catalogReach' WHERE key = 'access.crossTeam';
 
       UPDATE kv SET value = value - 'homeTeams'
@@ -1248,6 +1266,7 @@ export const migrations: readonly Migration[] = [
       DELETE FROM config_history WHERE type = 'team';
       DELETE FROM config_documents WHERE type = 'team';
       DROP FUNCTION pg_temp.has_team_grant(jsonb);
+      DROP FUNCTION pg_temp.has_team_scope(jsonb);
       DROP FUNCTION pg_temp.teams_cover_nothing(jsonb);
       DROP FUNCTION pg_temp.grants_without_teams(jsonb);
       DROP FUNCTION pg_temp.empty_scope(jsonb);

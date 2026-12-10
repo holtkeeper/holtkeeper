@@ -35,6 +35,18 @@ import { peopleOf } from './avatars.ts'
 
 const ALLOWLIST = 'audit.allowlist'
 const ALLOWLIST_POLICY = 'audit.allowlistPolicy'
+const REVIEW_MODE = 'mergeRequests.review'
+
+const guardReviewMode = (c: AppContext, key: string) => {
+  if (
+    key === REVIEW_MODE &&
+    !can(principalOf(c), 'settings:write', { kind: 'scope', scope: { all: true } })
+  )
+    throw new HTTPException(403, {
+      message:
+        'repository review modes change through the repository; the silent list is admin-only',
+    })
+}
 
 const changesOf = (previous: SettingEntry | undefined, entry: SettingEntry | undefined) => {
   const secret = entry?.secret === true || previous?.secret === true
@@ -147,6 +159,7 @@ export function settingRoutes(deps: ServerDeps) {
     if (definition.global && input.scope.all !== true)
       throw new HTTPException(400, { message: `${input.key} applies to all repositories only` })
     const principal = authorize(c, 'settings:write', { kind: 'scope', scope: input.scope })
+    guardReviewMode(c, input.key)
 
     const previous = input.id ? await store.settings.get(input.id) : undefined
     if (input.id && !previous) throw new HTTPException(404, { message: 'setting not found' })
@@ -232,6 +245,7 @@ export function settingRoutes(deps: ServerDeps) {
         if (!entry || isRetiredSetting(entry.key))
           throw new HTTPException(404, { message: `setting ${change.id} not found` })
         authorize(c, 'settings:write', { kind: 'scope', scope: entry.scope })
+        guardReviewMode(c, entry.key)
         removals.push(entry)
         continue
       }
@@ -274,6 +288,7 @@ export function settingRoutes(deps: ServerDeps) {
     const entry = await store.settings.get(c.req.param('id'))
     if (!entry) throw new HTTPException(404, { message: 'setting not found' })
     authorize(c, 'settings:write', { kind: 'scope', scope: entry.scope })
+    guardReviewMode(c, entry.key)
     await store.settings.remove(entry.id)
     c.set('audit', {
       action: 'setting.delete',

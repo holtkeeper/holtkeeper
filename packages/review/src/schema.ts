@@ -246,6 +246,8 @@ export const reviewDataSchema = z.object({
       outputTokens: z.number().optional(),
       /** Provider id of the model the review's main agent run used. */
       model: z.string().optional(),
+      /** Calls per tool name over every agent run of the review, when the host counted them. */
+      toolCalls: z.record(z.string(), z.number()).optional(),
     })
     .optional(),
   /** Where the rules that reached the agent come from, in prompt order, e.g. `REVIEW.md`, `AGENTS.md`. */
