@@ -29,6 +29,12 @@ const grantsWithoutTeams = (grants: string) => `(
     FROM json_each(${grants}) g ORDER BY g.key)
   WHERE NOT ${emptyScope("json_extract(converted, '$.scope')")})`
 
+/** Whether `target` (a JSON text expression) names teams that own nothing and no repositories. */
+const teamsCoverNothing = (target: string) =>
+  `(COALESCE(json_array_length(${target}, '$.teams'), 0) > 0
+    AND COALESCE(json_array_length(${target}, '$.repos'), 0) = 0
+    AND NOT EXISTS (SELECT 1 FROM json_each(${target}, '$.teams') t JOIN team_owns o ON o.team = t.value))`
+
 const hasTeamGrant = (grants: string) =>
   `EXISTS (SELECT 1 FROM json_each(${grants}) g WHERE json_type(g.value, '$.scope.teams') IS NOT NULL)`
 
@@ -1200,6 +1206,8 @@ export const migrations: readonly Migration[] = [
       INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
         SELECT type, id, version, data, updated_at, updated_by FROM config_documents
         WHERE (type, id) IN (SELECT type, id FROM team_targets);
+      DELETE FROM config_documents
+        WHERE (type, id) IN (SELECT type, id FROM team_targets) AND ${teamsCoverNothing('data')};
       UPDATE config_documents SET
         data = CASE WHEN COALESCE(json_array_length(data, '$.teams'), 0) = 0
           THEN json_remove(data, '$.teams') ELSE ${withoutTeams('data')} END,
@@ -1235,7 +1243,8 @@ export const migrations: readonly Migration[] = [
           SELECT json_group_array(json(CASE WHEN json_type(tr.value, '$.sources') = 'array'
             THEN json_set(tr.value, '$.sources', json((
               SELECT json_group_array(json(${withoutTeams('src.value')}))
-              FROM json_each(tr.value, '$.sources') src)))
+              FROM json_each(tr.value, '$.sources') src
+              WHERE NOT ${teamsCoverNothing('src.value')})))
             ELSE tr.value END))
           FROM json_each(settings.value) tr)
         WHERE key = 'trackers' AND secret = 0 AND json_valid(value) AND json_type(value) = 'array'

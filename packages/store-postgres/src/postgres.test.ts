@@ -907,6 +907,7 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     })
     await doc('team', 'widgets', { owns: ['work:acme/tools/**'], exclude: [], members: [] })
     await doc('trigger', 'tag', { on: 'tag', analyzers: ['changelog'], teams: ['widgets'] })
+    await doc('trigger', 'ghost', { on: 'push', analyzers: ['changelog'], teams: ['ghost'] })
     await doc('schedule', 'nightly', {
       name: 'Nightly',
       enabled: true,
@@ -924,7 +925,14 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     await setting('s-ghost', 'releases', { teams: ['ghost'] }, { enabled: true })
     await setting('s-reach', 'access.crossTeam', { all: true }, 'metadata')
     await setting('s-trackers', 'trackers', { all: true }, [
-      { id: 'flags', sources: [{ kind: 'files', teams: ['gizmo'] }, { kind: 'wiki' }] },
+      {
+        id: 'flags',
+        sources: [
+          { kind: 'files', teams: ['gizmo'] },
+          { kind: 'files', teams: ['ghost'] },
+          { kind: 'wiki' },
+        ],
+      },
     ])
     const teamGrants = [
       { scope: { teams: ['widgets'] }, actions: ['repos:read'] },
@@ -1013,6 +1021,12 @@ describe.skipIf(!url || !admin)('postgres store', () => {
       repos: ['work:acme/tools/**'],
     })
     expect(await data('schedule')).toEqual({ name: 'Nightly', enabled: true, analyzers: ['stack'] })
+    expect(await ids("SELECT id FROM $schema.config_documents WHERE type = 'trigger'")).toEqual([
+      'tag',
+    ])
+    expect(
+      await ids("SELECT id FROM $schema.config_history WHERE type = 'trigger' ORDER BY id"),
+    ).toEqual(['ghost', 'tag'])
 
     expect(await ids('SELECT id FROM $schema.settings ORDER BY id')).toEqual([
       's-reach',

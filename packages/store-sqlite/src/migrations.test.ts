@@ -902,6 +902,7 @@ describe('migrate', () => {
     doc('team', 'gizmo', { owns: ['acme/round/*'], consumes: ['work:acme/shared/*'], members: [] })
     doc('team', 'widgets', { owns: ['work:acme/tools/**'], exclude: [], members: [] })
     doc('trigger', 'tag', { on: 'tag', analyzers: ['changelog'], teams: ['widgets'] })
+    doc('trigger', 'ghost', { on: 'push', analyzers: ['changelog'], teams: ['ghost'] })
     doc('schedule', 'nightly', { name: 'Nightly', enabled: true, analyzers: ['stack'], teams: [] })
     const setting = (id: string, key: string, scope: unknown, value: unknown, updatedAt = at) =>
       db.run(
@@ -913,7 +914,14 @@ describe('migrate', () => {
     setting('s-ghost', 'releases', { teams: ['ghost'] }, { enabled: true })
     setting('s-reach', 'access.crossTeam', { all: true }, 'metadata')
     setting('s-trackers', 'trackers', { all: true }, [
-      { id: 'flags', sources: [{ kind: 'files', teams: ['gizmo'] }, { kind: 'wiki' }] },
+      {
+        id: 'flags',
+        sources: [
+          { kind: 'files', teams: ['gizmo'] },
+          { kind: 'files', teams: ['ghost'] },
+          { kind: 'wiki' },
+        ],
+      },
     ])
     const teamGrants = [
       { scope: { teams: ['widgets'] }, actions: ['repos:read'] },
@@ -1004,6 +1012,11 @@ describe('migrate', () => {
       analyzers: ['changelog'],
       repos: ['work:acme/tools/**'],
     })
+    expect(ids("SELECT id FROM config_documents WHERE type = 'trigger'")).toEqual(['tag'])
+    expect(ids("SELECT id FROM config_history WHERE type = 'trigger' ORDER BY id")).toEqual([
+      'ghost',
+      'tag',
+    ])
     expect(json("SELECT data AS v FROM config_documents WHERE type = 'schedule'")).toEqual({
       name: 'Nightly',
       enabled: true,

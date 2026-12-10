@@ -134,6 +134,7 @@ export function rankActivity(
 interface Cursor {
   refreshedAt?: string
   dirtyAt?: string
+  failedAt?: string
 }
 
 const cursorKey = (repo: RepoRef) => `activity:repo:${repo.forge}:${repo.path}`
@@ -142,9 +143,11 @@ const asCursor = (value: unknown): Cursor => {
   if (typeof value !== 'object' || value === null) return {}
   const refreshedAt: unknown = Reflect.get(value, 'refreshedAt')
   const dirtyAt: unknown = Reflect.get(value, 'dirtyAt')
+  const failedAt: unknown = Reflect.get(value, 'failedAt')
   return {
     ...(typeof refreshedAt === 'string' && { refreshedAt }),
     ...(typeof dirtyAt === 'string' && { dirtyAt }),
+    ...(typeof failedAt === 'string' && { failedAt }),
   }
 }
 
@@ -165,10 +168,15 @@ export interface ActivityService {
   prune(): Promise<number>
 }
 
-/** The activity service over the store's `activity` and `kv`; a no-op without them. */
-const oldestFirst = (a: Cursor, b: Cursor) =>
-  (a.refreshedAt ?? '').localeCompare(b.refreshedAt ?? '')
+const triedAt = (cursor: Cursor) =>
+  [cursor.refreshedAt, cursor.failedAt]
+    .filter((at) => at !== undefined)
+    .toSorted()
+    .at(-1)
 
+const oldestFirst = (a: Cursor, b: Cursor) => (triedAt(a) ?? '').localeCompare(triedAt(b) ?? '')
+
+/** The activity service over the store's `activity` and `kv`; a no-op without them. */
 export function createActivityService(
   deps: Pick<ServerDeps, 'config' | 'store' | 'auth' | 'now'> & {
     log?: (line: string) => void
@@ -212,6 +220,15 @@ export function createActivityService(
     }
   }
 
+  const markFailed = async (repo: RepoRef) => {
+    try {
+      const cursor = await readCursor(repo)
+      await store.kv?.set(cursorKey(repo), { ...cursor, failedAt: deps.now().toISOString() })
+    } catch {
+      return
+    }
+  }
+
   const tick = async () => {
     if (!store.activity || !store.kv) return 0
     const now = deps.now().getTime()
@@ -223,9 +240,9 @@ export function createActivityService(
     )
     const age = (at?: string) => (at ? now - Date.parse(at) : Number.POSITIVE_INFINITY)
     const dirty = cursors
-      .filter((c) => c.dirtyAt !== undefined && age(c.refreshedAt) > DIRTY_AFTER_MS)
+      .filter((c) => c.dirtyAt !== undefined && age(triedAt(c)) > DIRTY_AFTER_MS)
       .filter((c) => !c.refreshedAt || (c.dirtyAt ?? '') > c.refreshedAt)
-    const stale = cursors.filter((c) => !dirty.includes(c) && age(c.refreshedAt) > STALE_AFTER_MS)
+    const stale = cursors.filter((c) => !dirty.includes(c) && age(triedAt(c)) > STALE_AFTER_MS)
     const due = [...dirty.toSorted(oldestFirst), ...stale.toSorted(oldestFirst)].slice(0, PER_TICK)
     const byForge = Map.groupBy(due, (c) => c.repo.forge)
     let refreshed = 0
@@ -240,6 +257,8 @@ export function createActivityService(
               refreshed++
             } catch (error) {
               failed++
+              // oxlint-disable-next-line no-await-in-loop -- a failing repository waits like a fresh one
+              await markFailed(next.repo)
               log(
                 `activity: ${next.repo.forge}:${next.repo.path}: ${error instanceof Error ? error.message : String(error)}`,
               )

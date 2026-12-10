@@ -144,9 +144,9 @@ export const groupTools = (tools: readonly McpTool[]) =>
       },
       {
         id: 'knowledge',
-        label: 'Team knowledge',
+        label: 'Knowledge',
         description:
-          'Search team rules and the learnings Holtkeeper picked up, read one in full; proposed learnings wait in Knowledge › Learnings.',
+          'Search repository rules and the learnings Holtkeeper picked up, read one in full; proposed learnings wait in Knowledge › Learnings.',
       },
       {
         id: 'ask',

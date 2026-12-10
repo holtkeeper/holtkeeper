@@ -1135,6 +1135,15 @@ export const migrations: readonly Migration[] = [
           FROM jsonb_array_elements(grants) WITH ORDINALITY AS item(g, ord)) c
         WHERE NOT pg_temp.empty_scope(converted->'scope')
       $fn$;
+      CREATE FUNCTION pg_temp.teams_cover_nothing(target jsonb) RETURNS boolean LANGUAGE sql AS $fn$
+        SELECT COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(target->'teams') = 'array'
+            THEN target->'teams' END), 0) > 0
+          AND COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(target->'repos') = 'array'
+            THEN target->'repos' END), 0) = 0
+          AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(target->'teams') = 'array'
+            THEN target->'teams' ELSE '[]'::jsonb END) t(team)
+            JOIN team_owns o ON o.team = t.team)
+      $fn$;
       CREATE FUNCTION pg_temp.has_team_grant(grants jsonb) RETURNS boolean LANGUAGE sql AS $fn$
         SELECT jsonb_typeof(grants) = 'array' AND EXISTS (
           SELECT 1 FROM jsonb_array_elements(grants) g
@@ -1176,6 +1185,8 @@ export const migrations: readonly Migration[] = [
       INSERT INTO config_history (type, id, version, data, updated_at, updated_by)
         SELECT type, id, version, data, updated_at, updated_by FROM config_documents
         WHERE (type, id) IN (SELECT type, id FROM team_targets);
+      DELETE FROM config_documents
+        WHERE (type, id) IN (SELECT type, id FROM team_targets) AND pg_temp.teams_cover_nothing(data);
       UPDATE config_documents SET
         data = CASE WHEN COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(data->'teams') = 'array'
             THEN data->'teams' END), 0) = 0
@@ -1206,8 +1217,9 @@ export const migrations: readonly Migration[] = [
       UPDATE settings SET value = (
           SELECT jsonb_agg(CASE WHEN jsonb_typeof(tr->'sources') = 'array'
             THEN jsonb_set(tr, '{sources}', (
-              SELECT jsonb_agg(pg_temp.without_teams(src) ORDER BY so)
-              FROM jsonb_array_elements(tr->'sources') WITH ORDINALITY AS source(src, so)))
+              SELECT COALESCE(jsonb_agg(pg_temp.without_teams(src) ORDER BY so), '[]'::jsonb)
+              FROM jsonb_array_elements(tr->'sources') WITH ORDINALITY AS source(src, so)
+              WHERE NOT pg_temp.teams_cover_nothing(src)))
             ELSE tr END ORDER BY tro)
           FROM jsonb_array_elements(settings.value) WITH ORDINALITY AS tracker(tr, tro))
         WHERE key = 'trackers' AND NOT secret AND jsonb_typeof(value) = 'array'
@@ -1236,6 +1248,7 @@ export const migrations: readonly Migration[] = [
       DELETE FROM config_history WHERE type = 'team';
       DELETE FROM config_documents WHERE type = 'team';
       DROP FUNCTION pg_temp.has_team_grant(jsonb);
+      DROP FUNCTION pg_temp.teams_cover_nothing(jsonb);
       DROP FUNCTION pg_temp.grants_without_teams(jsonb);
       DROP FUNCTION pg_temp.empty_scope(jsonb);
       DROP FUNCTION pg_temp.without_teams(jsonb);

@@ -39,10 +39,11 @@ export function toRepositoryActivity(raw: unknown): RepositoryActivity | undefin
   const kind = kindOf(event)
   if (!kind) return undefined
   const count = kind === 'push' ? (event.push_data?.commit_count ?? 0) : 1
-  if (count <= 0) return undefined
+  const at = new Date(event.created_at)
+  if (count <= 0 || Number.isNaN(at.getTime())) return undefined
   return {
     id: String(event.id),
-    at: new Date(event.created_at).toISOString(),
+    at: at.toISOString(),
     actor: { id: String(event.author_id), username: event.author_username },
     kind,
     count,

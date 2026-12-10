@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import type { Grant } from '@holtkeeper/access'
-import type { MyActivity, ReviewList, UserPreferences } from '@holtkeeper/api'
+import type { AiRunList, MyActivity, ReviewList, UserPreferences } from '@holtkeeper/api'
 import type { AuthProvider } from '@holtkeeper/auth'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
@@ -169,6 +169,24 @@ describe('activity refresh', () => {
     )
   })
 
+  test('a repository whose feed fails waits like a refreshed one instead of blocking the rest', async () => {
+    const service = createActivityService(deps())
+    feeds['acme/broken'] = [
+      { ...event('acme/broken', '2026-11-29T10:00:00.000Z'), at: 'not a time' },
+    ]
+    await listFleet(['acme/broken', 'acme/fine'])
+    expect(await service.tick()).toBe(1)
+    expect(await store.kv?.get('activity:repo:work:acme/broken')).toEqual({
+      failedAt: clock.toISOString(),
+    })
+    reads = []
+    expect(await service.tick()).toBe(0)
+    expect(reads).toEqual([])
+    clock = new Date(clock.getTime() + 7 * 3_600_000)
+    await service.tick()
+    expect(reads.map((read) => read.path).toSorted()).toEqual(['acme/broken', 'acme/fine'])
+  })
+
   test('push events mark their repository dirty', async () => {
     const background: Promise<unknown>[] = []
     const serverDeps = {
@@ -270,5 +288,43 @@ describe('activity filters', () => {
     expect((await list('')).toSorted()).toEqual(['acme/round', 'acme/square'])
     expect(await list('?activity=1m')).toEqual(['acme/round'])
     expect((await app.request('/api/reviews?activity=2m')).status).toBe(400)
+  })
+
+  test("activity= narrows AI runs to active repositories within the caller's scope", async () => {
+    await link()
+    feeds['acme/round'] = [event('acme/round', '2026-11-28T10:00:00.000Z')]
+    feeds['acme/square'] = [event('acme/square', '2026-11-28T10:00:00.000Z')]
+    const service = createActivityService(deps())
+    await service.refresh({ forge: 'work', path: 'acme/round' })
+    await service.refresh({ forge: 'work', path: 'acme/square' })
+    for (const path of ['acme/round', 'acme/square', 'acme/idle'])
+      // oxlint-disable-next-line no-await-in-loop -- one record after another
+      await store.aiUsage.append({
+        at: '2026-11-29T10:00:00.000Z',
+        repo: { forge: 'work', path },
+        taskKind: 'review',
+        actor: 'system',
+        provider: 'anthropic',
+        model: 'model-a',
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 1,
+        costSource: 'reported',
+        durationMs: 10,
+        turns: 1,
+        outcome: 'ok',
+      })
+    grants = [
+      { scope: { repos: ['work:acme/*'] }, actions: ['repos:read'] },
+      { scope: { repos: ['work:acme/round', 'work:acme/idle'] }, actions: ['ai:read'] },
+    ]
+    const runs = async (query: string) =>
+      ((await (await createApp(deps()).request(`/api/ai/runs${query}`)).json()) as AiRunList).runs
+        .map((run) => run.repo?.path)
+        .toSorted()
+    expect(await runs('')).toEqual(['acme/idle', 'acme/round'])
+    expect(await runs('?activity=1m')).toEqual(['acme/round'])
   })
 })

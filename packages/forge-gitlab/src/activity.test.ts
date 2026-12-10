@@ -55,6 +55,7 @@ describe('toRepositoryActivity', () => {
       event({ action_name: 'opened', target_type: 'Issue' }),
       event({ action_name: 'joined', target_type: null }),
       event({ action_name: 'deleted', target_type: null }),
+      event({ created_at: 'yesterday' }),
       { id: 'x' },
       null,
     ]

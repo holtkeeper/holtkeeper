@@ -21,7 +21,7 @@ People are keyed by the forge's numeric user id; the username is the latest one 
 
 Rows are one person, one repository, one UTC day (`forge_activity`: commits, merge requests, reviews, comments, time of the latest event), kept 190 days. Each refresh re-reads the feed from the day before the previous refresh and replaces those whole days, so reading an event twice never counts it twice.
 
-The leader refreshes up to 20 repositories every 5 minutes, two at a time per forge: repositories with a webhook or polling event since their last refresh first (once that refresh is 15 minutes old), then those not refreshed for 6 hours, oldest first. A repository never read starts 182 days back, so the first deploy backfills on its own within the first ticks. Events from webhooks and polling only mark a repository due; they never write counts. Refresh cursors live in kv (`activity:repo:<forge>:<path>`).
+The leader refreshes up to 20 repositories every 5 minutes, two at a time per forge: repositories with a webhook or polling event since their last refresh first (once that refresh is 15 minutes old), then those not refreshed for 6 hours, oldest first. A repository whose feed fails waits as long as a refreshed one before it is tried again, so failing repositories never crowd out the rest. A repository never read starts 182 days back, so the first deploy backfills on its own within the first ticks. Events from webhooks and polling only mark a repository due; they never write counts. Refresh cursors live in kv (`activity:repo:<forge>:<path>`).
 
 ## Ranking
 
