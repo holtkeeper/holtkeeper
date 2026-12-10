@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import type { DiffRefs, ReviewComment } from '@holtkeeper/forge'
+import { type DiffRefs, type ReviewComment, SUGGESTION_SLOT } from '@holtkeeper/forge'
 
 /** One line of a parsed unified diff with GitLab's line counters on both sides. */
 export interface DiffLine {
@@ -84,18 +84,22 @@ export function lineCode(path: string, line: DiffLine): string {
 const MAX_SUGGESTION_ABOVE = 100
 
 /**
- * The comment body with its suggestion as a GitLab suggestion block. `-N` counts the lines above
- * the commented line that the replacement covers. The fence is longer than any backtick run in
- * the replacement, so code blocks inside it survive.
+ * The comment body with its suggestion as a GitLab suggestion block, in place of
+ * `SUGGESTION_SLOT` when the body has one, else after the body. `-N` counts the lines above the
+ * commented line that the replacement covers. The fence is longer than any backtick run in the
+ * replacement, so code blocks inside it survive.
  */
 export function renderBody(comment: ReviewComment): string {
-  if (!comment.suggestion) return comment.body
+  if (!comment.suggestion)
+    return comment.body.replace(`\n\n${SUGGESTION_SLOT}`, '').replace(SUGGESTION_SLOT, '')
   const above = comment.startLine === undefined ? 0 : comment.line - comment.startLine
   const raw = comment.suggestion.replacement
   const content = raw === '' ? [] : [raw.replace(/\r?\n$/, '')]
   const longest = Math.max(0, ...[...raw.matchAll(/`+/g)].map((m) => m[0].length))
   const fence = '`'.repeat(Math.max(3, longest + 1))
   const block = [`${fence}suggestion:-${above}+0`, ...content, fence].join('\n')
+  if (comment.body.includes(SUGGESTION_SLOT))
+    return comment.body.replace(SUGGESTION_SLOT, () => block)
   return comment.body ? `${comment.body}\n\n${block}` : block
 }
 

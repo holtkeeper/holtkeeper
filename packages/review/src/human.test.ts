@@ -87,16 +87,36 @@ describe('humanSummaryBlock', () => {
       },
     )
     expect(block).toStartWith(
-      '![~4 min to review · Quick](https://hk.example/badge/time/4-quick.svg) &nbsp; 40 lines to read in 1 file · 10 lines left out: lockfile',
+      '<details><summary>Where the time goes, read in this order</summary>\n\n[![~4 min to review · Quick](https://hk.example/badge/time/4-quick.svg)](https://forge.test/acme/widgets/-/merge_requests/7/diffs)<br>\n40 lines to read in 1 file · 10 lines left out: lockfile',
     )
+    expect(block).toEndWith('</details>\n\n</details>')
     expect(block).toContain('**What this MR does**\n\nAdds a widget registry.')
+    expect(block).toContain('| # | File | Lines | How |')
     expect(block).toContain(
-      `1. [\`src/widget.ts\`](https://forge.test/acme/widgets/-/merge_requests/7/diffs#${diffAnchor('src/widget.ts')}) · new registry — \`+40\``,
+      `| 1 | [\`src/widget.ts\`](https://forge.test/acme/widgets/-/merge_requests/7/diffs#${diffAnchor('src/widget.ts')}) · new registry | {+ +40 +} | _new code_ |`,
     )
     expect(block).toContain('**Worth a human look**\n\n- Registry is global state.')
     expect(block).toContain('**Changes outside code**\n\n- No new dependencies.')
     expect(block).toContain('<details><summary>How the estimate is made</summary>')
     expect(block).not.toContain('(s)')
+  })
+
+  test('the time split and hint chips are linked images', () => {
+    const split = humanEstimate([
+      file('src/widget.ts', addedFile(lines(40)), 'added'),
+      file('src/widget.test.ts', addedFile(lines(30)), 'added'),
+    ])
+    const block = humanSummaryBlock(split, undefined, undefined, {
+      timeSplit: 'https://hk.example/badge/card/split/t.svg',
+      hintChip: (hint) => `https://hk.example/badge/chip/en/${hint}.svg`,
+      mergeRequestUrl: 'https://forge.test/acme/widgets/-/merge_requests/7',
+    })
+    expect(block).toMatch(
+      /\*\*Where the time goes\*\*\n\n\[!\[[^\]]+\]\(https:\/\/hk\.example\/badge\/card\/split\/t\.svg\)\]\(https:\/\/forge\.test\/acme\/widgets\/-\/merge_requests\/7\/diffs\)/,
+    )
+    expect(block).toContain(
+      `[![new code](https://hk.example/badge/chip/en/new-code.svg)](https://forge.test/acme/widgets/-/merge_requests/7/diffs#${diffAnchor('src/widget.ts')})`,
+    )
   })
 
   test('the reading order groups files of one name and puts tests and config last', () => {
@@ -108,13 +128,13 @@ describe('humanSummaryBlock', () => {
       file('package.json', addedFile(lines(2))),
     ])
     const block = humanSummaryBlock(grouped, undefined)
-    expect(block).toContain('1. `src/Widget.tsx`, `widget.css` · new')
-    expect(block).toContain('2. Tests (2 files) and `package.json`')
+    expect(block).toContain('| 1 | `src/Widget.tsx`, `widget.css` · new | {+ +40 +} | _new code_ |')
+    expect(block).toContain('| 2 | Tests (2 files) and `package.json` | {+ +42 +} | _skim_ |')
   })
 
   test('without prose only the deterministic parts are shown', () => {
     const block = humanSummaryBlock(estimate, undefined)
-    expect(block).toStartWith('**~4 min to review** · Quick &nbsp; ')
+    expect(block).toContain('\n\n**~4 min to review** · Quick<br>\n40 lines to read')
     expect(block).not.toContain('What this MR does')
     expect(block).not.toContain('Worth a human look')
   })

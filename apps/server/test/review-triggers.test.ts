@@ -20,7 +20,14 @@ import { z } from 'zod'
 import { mcpTokens } from '../src/api-surface/tokens.ts'
 import { createApp } from '../src/app.ts'
 import type { JobAnalyzerInfo, ServerDeps } from '../src/context.ts'
-import { REQUEST_CAP, noteReviewEnded, requestReview } from '../src/review-gate.ts'
+import { introButtonsFor, signingSecretOf } from '../src/review-actions.ts'
+import {
+  REQUEST_CAP,
+  cancelReview,
+  noteReviewEnded,
+  noteReviewProgress,
+  requestReview,
+} from '../src/review-gate.ts'
 import { isBotAuthor, mcpPromoUrl, reviewIntroFor } from '../src/review-intro.ts'
 import { reviewCancelReason, reviewModeFor } from '../src/review-mode.ts'
 
@@ -32,6 +39,11 @@ let edited: { noteId: number; body: string }[]
 let comments: string[]
 let authorId: string | undefined
 let mrState: string
+let discussions: {
+  id: string
+  resolved: boolean
+  notes: { id: number; body: string; author: string; system: boolean }[]
+}[]
 
 const fakeForge = {
   kind: 'gitlab',
@@ -49,7 +61,7 @@ const fakeForge = {
     webUrl: `https://gitlab.test/shapes/widget/-/merge_requests/${id}`,
     headSha: HEAD,
   }),
-  listDiscussions: async () => [],
+  listDiscussions: async () => discussions,
   postMergeRequestNote: async (_repo: string, _id: number, body: string) => {
     const noteId = 500 + posted.length
     posted.push({ noteId, body })
@@ -183,9 +195,15 @@ const mode = (value: Record<string, unknown>, scope: { repos?: string[]; all?: b
 
 const reviewJobs = () => store.jobs.list({ repo, analyzer: 'review', limit: 50 })
 const tokenOf = (body: string, label: string) =>
-  new RegExp(`\\[!\\[${label}\\]\\([^)]*\\)\\]\\(https://hk\\.example/act/([\\w.-]+)\\)`).exec(
-    body,
-  )?.[1]
+  new RegExp(
+    `\\[!\\[${label}(?::[^\\]]*)?\\]\\([^)]*\\)\\]\\(https://hk\\.example/act/([\\w.-]+)\\)`,
+  ).exec(body)?.[1]
+
+const summaryOf = (body: string) => ({
+  id: 'd-summary',
+  resolved: false,
+  notes: [{ id: 900, body, author: 'holtkeeper', system: false }],
+})
 
 const act = (token: string) => {
   const form = new FormData()
@@ -200,6 +218,7 @@ beforeEach(() => {
   comments = []
   authorId = undefined
   mrState = 'open'
+  discussions = []
   clock = new Date('2026-12-10T10:00:00.000Z')
 })
 
@@ -222,6 +241,7 @@ describe('automatic review', () => {
     expect(posted[0]?.body).toContain(REVIEW_OFF_MARKER)
     expect(posted[0]?.body).toContain('Large generated diffs')
     expect(posted[0]?.body).toContain('https://hk.example/badge/button/start-review.svg')
+    expect(posted[0]?.body).toContain('<sub>or write `@holtkeeper review` in a comment</sub>')
     expect(await store.reviewGates.get(repo, 7)).toMatchObject({
       level: 'repository',
       noteId: '500',
@@ -376,10 +396,12 @@ describe('action links', () => {
     expect((await act(start!)).status).toBe(200)
     const [job] = await reviewJobs()
     expect(job?.options.request).toEqual({ via: 'button', by: 'link' })
-    const cancel = tokenOf(edited.at(-1)?.body ?? '', '[^\\]]*')
+    const cancel = tokenOf(edited.at(-1)?.body ?? '', 'Cancel review[^\\]:]*')
     expect(cancel).toBeDefined()
 
-    expect((await act(cancel!)).status).toBe(200)
+    const stopped = await act(cancel!)
+    expect(stopped.status).toBe(200)
+    expect(await stopped.json()).toMatchObject({ result: 'done' })
     expect((await store.jobs.get(job!.id))?.status).toBe('canceled')
     expect((await store.reviewGates.get(repo, 7))?.optedOutAt).toBeDefined()
     expect(await reviewModeFor(deps(), repo, { id: 7 })).toEqual({
@@ -388,6 +410,100 @@ describe('action links', () => {
       offer: true,
     })
     expect((await store.audit.list({ action: 'review.cancel' })).events).toHaveLength(1)
+    const off = edited.at(-1)?.body ?? ''
+    expect(off).toContain('Review canceled at 10:00 UTC via link.')
+    expect(off).toContain('/badge/steps/')
+    expect(off).not.toContain('auto-review-off.svg')
+    expect(off).toContain('/badge/button/turn-back-on.svg')
+    expect(await (await act(cancel!)).json()).toMatchObject({ result: 'already' })
+
+    const resume = tokenOf(off, 'Turn back on')
+    expect(resume).toBeDefined()
+    expect(await (await act(resume!)).json()).toMatchObject({ result: 'done' })
+    expect((await store.reviewGates.get(repo, 7))?.optedOutAt).toBeUndefined()
+    const resumed = edited.at(-1)?.body ?? ''
+    expect(resumed).toContain('/badge/button/start-review.svg')
+    expect(resumed).not.toContain('turn-back-on.svg')
+    expect(await (await act(resume!)).json()).toMatchObject({ result: 'already' })
+    expect((await store.audit.list({ action: 'review.resume' })).events).toHaveLength(1)
+  })
+
+  test('No auto-review swaps the summary button for the off chip; Turn back on swaps it back', async () => {
+    const secret = await signingSecretOf(deps())
+    const row = introButtonsFor({
+      publicUrl: 'https://hk.example',
+      repo,
+      mergeRequest: 7,
+      noAutoReview: { secret: secret!, now: clock },
+    })
+    const body = `### Review of \`ccccccc\`: no findings\n\n${row.buttons.map((b) => `[![${b.label}](${b.image})](${b.href})`).join('&nbsp; ')}\n\n<!-- holtkeeper:review summary head=${HEAD} -->`
+    discussions = [summaryOf(body)]
+    const noAuto = tokenOf(body, 'No auto-review for this MR')
+    expect(await (await act(noAuto!)).json()).toMatchObject({ result: 'done' })
+    const swapped = edited.find((each) => each.noteId === 900)?.body ?? ''
+    expect(swapped).toMatch(/\/badge\/chip\/en\/auto-review-off\.svg\)\]\([^)]*#note_\d+\)/)
+    expect(swapped).not.toContain('no-auto-review.svg')
+    discussions = [summaryOf(swapped)]
+    expect(await (await act(tokenOf(swapped, 'Turn back on')!)).json()).toMatchObject({
+      result: 'done',
+    })
+    expect(edited.at(-1)?.body).toContain('no-auto-review.svg')
+    const offNote = edited.findLast((each) => each.body.includes(REVIEW_OFF_MARKER))?.body ?? ''
+    expect(offNote).toContain('/badge/button/start-review.svg')
+    expect(offNote).toContain('/badge/button/no-auto-review.svg')
+    expect(offNote).not.toContain('turn-back-on.svg')
+  })
+
+  test('a review started after No auto-review still edits its note as it runs and ends', async () => {
+    await hook('Merge Request Hook', opened())
+    await cancelReview(deps(), repo, 7)
+    const offNote = posted.at(-1)?.body ?? ''
+    expect(offNote).toContain('/badge/button/turn-back-on.svg')
+    clock = new Date('2026-12-10T10:02:00.000Z')
+    await act(tokenOf(offNote, 'Start review')!)
+    const job = (await reviewJobs()).find((each) => each.status === 'queued')
+    expect(job).toBeDefined()
+    await noteReviewProgress(deps(), job!, {
+      steps: [
+        { id: 'prepare', label: 'Prepare', status: 'done' },
+        { id: 'review', label: 'Review', status: 'running', detail: '1 of 3 parts' },
+      ],
+      updatedAt: clock.toISOString(),
+    })
+    expect(edited.at(-1)?.body).toContain('/badge/steps/en/dr-1of3')
+    const progress = (minutesLeft: number) =>
+      noteReviewProgress(deps(), job!, {
+        steps: [
+          { id: 'prepare', label: 'Prepare', status: 'done' },
+          { id: 'review', label: 'Review', status: 'running', detail: '1 of 3 parts' },
+        ],
+        minutesLeft,
+        updatedAt: clock.toISOString(),
+      })
+    await progress(7)
+    expect(edited.at(-1)?.body).toContain('~7.svg')
+    const ticks = edited.length
+    await progress(7.2)
+    expect(edited).toHaveLength(ticks)
+    await progress(6)
+    expect(edited.at(-1)?.body).toContain('~6.svg')
+    clock = new Date('2026-12-10T10:09:00.000Z')
+    await noteReviewEnded(deps(), { ...job!, status: 'succeeded' })
+    expect(edited.at(-1)?.body).toContain('Review finished at 10:09 UTC')
+    expect(edited.at(-1)?.body).toContain('/badge/steps/en/ddddd.svg')
+  })
+
+  test('action pages speak the action and answer done or already', async () => {
+    await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
+    await hook('Merge Request Hook', opened())
+    const start = tokenOf(posted[0]?.body ?? '', 'Start review')!
+    const page = await (await createApp(deps()).request(`/act/${start}`)).text()
+    expect(page).toContain('data-done-title="Review started"')
+    expect(page).toContain('data-already-title="A review is already running"')
+    expect(page).toContain('Click anywhere to close this tab')
+    expect(page).toContain('role="status"')
+    expect(await (await act(start)).json()).toMatchObject({ result: 'done' })
+    expect(await (await act(start)).json()).toMatchObject({ result: 'already' })
   })
 
   test('the button images and the live status badge render', async () => {
@@ -405,6 +521,32 @@ describe('action links', () => {
     const live = await app.request(badge)
     expect(live.status).toBe(200)
     expect(live.headers.get('cache-control')).toContain('no-cache')
+  })
+
+  test('chips, the localized step panel, image cards and counters render', async () => {
+    const app = createApp(deps())
+    const svgOf = async (path: string) => {
+      const response = await app.request(path)
+      expect(response.status).toBe(200)
+      return response.text()
+    }
+    expect(await svgOf('/badge/chip/en/auto-review-off.svg')).toContain('stroke-dasharray')
+    expect(await svgOf('/badge/chip/en/revoked/1402.svg')).toContain('Approval revoked 14:02 UTC')
+    expect((await app.request('/badge/chip/en/revoked.svg')).status).toBe(404)
+    expect((await app.request('/badge/chip/en/nope.svg')).status).toBe(404)
+    const steps = await svgOf('/badge/steps/en/df-2of5ppp.svg')
+    expect(steps).toContain('class="s-failed"')
+    expect(steps).toContain('2 of 5 parts')
+    expect(await svgOf('/badge/steps/en/dr-1of3ppp~6.svg')).toContain('~6 min left')
+    expect(await svgOf('/badge/steps/dr-1of3ppp~6.svg')).toContain('~6 min left')
+    const image = await svgOf('/badge/image/en/2000000-400000/4000x3000-1600x1200/png-webp.svg')
+    expect(image).toContain('Size')
+    expect(image).toContain('Dimensions')
+    expect(image).toContain('Format')
+    const counts = await svgOf('/badge/counts/1-0-2-3.svg')
+    expect(counts).toContain('Suggestions 2')
+    expect(counts).toContain('Images checked 3')
+    expect(await svgOf('/badge/counts/1-0.svg')).toContain('Suggestions 0')
   })
 })
 
@@ -461,16 +603,29 @@ describe('review intro and MCP suggestion', () => {
     const automatic = await intro({ repo, mergeRequest, messages })
     expect(automatic?.buttons?.map((button) => [button.label, button.image])).toEqual([
       ['Repository settings', 'https://hk.example/badge/button/repo-settings.svg'],
-      ['My review preferences', 'https://hk.example/badge/button/my-preferences.svg'],
-      ['Live progress', 'https://hk.example/badge/button/live-progress.svg'],
       ['No auto-review for this MR', 'https://hk.example/badge/button/no-auto-review.svg'],
+    ])
+    expect(automatic?.moreButtons?.map((button) => button.label)).toEqual([
+      'My review preferences',
+      'Auto-approve rules',
     ])
     expect(automatic?.editReview?.label).toBe('Edit REVIEW.md')
     expect(automatic?.noRules?.map((button) => button.label)).toEqual([
-      'Write rules in Holtkeeper',
-      'How to write one',
+      'Write REVIEW.md in Holtkeeper',
     ])
-    expect(automatic?.preferencesUrl).toBe('https://hk.example/account/reviews')
+    expect(automatic?.liveProgress).toStartWith('https://hk.example/reviews')
+    expect(automatic?.cancel?.image).toBe('https://hk.example/badge/button/cancel-review.svg')
+    expect(automatic?.cancel?.hint).toContain('Stops the agents now')
+    expect(automatic?.liveStatusFor?.(HEAD)).toStartWith('https://hk.example/badge/review/')
+    expect(automatic?.timeSplit?.(HEAD)).toStartWith('https://hk.example/badge/card/split/')
+    expect(automatic?.severityChip?.('must').image).toBe(
+      'https://hk.example/badge/chip/en/must.svg',
+    )
+    expect(automatic?.hintChip?.('skim')).toBe('https://hk.example/badge/chip/en/skim.svg')
+    expect(automatic?.mcpPromo?.card?.({ head: HEAD, stats: true })).toStartWith(
+      'https://hk.example/badge/card/mcp/',
+    )
+    expect(automatic?.noRulesCard?.(HEAD)).toStartWith('https://hk.example/badge/card/no-rules/')
     expect(automatic?.mcpPromo?.url).toBe('https://hk.example/account/agents')
     expect(automatic?.mcpPromo?.tools).toContain('package_api')
     expect(automatic?.mcpPromo?.tools).not.toContain('code.search')
@@ -487,7 +642,10 @@ describe('review intro and MCP suggestion', () => {
     expect(requested?.buttons?.map((button) => button.label)).not.toContain(
       'No auto-review for this MR',
     )
-    expect(requested?.requested).toEqual({ bot: 'holtkeeper' })
+    expect(requested?.requested?.bot).toBe('holtkeeper')
+    expect(requested?.requested?.chip?.image).toBe(
+      'https://hk.example/badge/chip/en/auto-review-off-here.svg',
+    )
   })
 })
 
@@ -513,7 +671,8 @@ describe('review lifecycle', () => {
     await noteReviewEnded(deps(), { ...job!, status: 'succeeded' })
     expect(edited.at(-1)?.body).toContain('Review finished at 10:05 UTC')
     expect(edited.at(-1)?.body).toContain('/badge/review/')
-    expect(edited.at(-1)?.body).not.toContain('start-review.svg')
+    expect(edited.at(-1)?.body).toContain('/badge/button/start-review.svg')
+    expect(edited.at(-1)?.body).toContain('/badge/button/repo-settings.svg')
     await noteReviewEnded(deps(), { ...job!, status: 'failed' })
     expect(edited.at(-1)?.body).toContain('could not finish')
     expect(edited.at(-1)?.body).toContain('/badge/button/start-review.svg')
@@ -572,6 +731,22 @@ describe('review lifecycle', () => {
     expect(counts).toContain('Images checked')
     expect(await (await app.request('/badge/counts/1-2.svg')).text()).not.toContain('Images')
     expect((await app.request('/badge/counts/x-2.svg')).status).toBe(404)
+    const steps = await app.request('/badge/steps/dr-2of5ppp~6.svg')
+    const stepsSvg = await steps.text()
+    expect(stepsSvg).toContain('2 of 5 parts')
+    expect(stepsSvg).toContain('~6 min left')
+    expect(steps.headers.get('cache-control')).toBe('public, max-age=86400')
+    expect((await app.request('/badge/steps/dr.svg')).status).toBe(404)
+    const hint = await (await app.request('/badge/hint/en/start-review/shape-bot.svg')).text()
+    expect(hint).toContain('@shape-bot review')
+    expect((await app.request('/badge/hint/en/repo-settings.svg')).status).toBe(404)
+    expect((await app.request('/badge/hint/x!/dismiss.svg')).status).toBe(404)
+    const compact = await (await app.request('/badge/card/en/mcp-compact.svg')).text()
+    expect(compact).toContain('Connect MCP')
+    expect((await app.request('/badge/card/mcp/forged.svg')).status).toBe(404)
+    const branchTag = await (await app.request('/badge/tag/en/bWFpbg/v1.2.0.svg')).text()
+    expect(branchTag).toContain('Create tag v1.2.0')
+    expect(branchTag).toContain('main')
     const tag = await app.request(`/badge/tag/${encodeURIComponent('widgets/v1.2.0')}.svg`)
     expect(await tag.text()).toContain('widgets/v1.2.0')
     expect((await app.request('/badge/tag/a%25b.svg')).status).toBe(404)

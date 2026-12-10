@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import { SUGGESTION_SLOT } from '@holtkeeper/forge'
+
 import {
   imagePosition,
   invalidReason,
@@ -120,6 +122,16 @@ describe('renderBody', () => {
       '```suggestion:-0+0\nz\n```',
     )
     expect(renderBody({ path: 'a', line: 1, body: 'b' })).toBe('b')
+  })
+
+  test('puts the block in place of the slot, right under the finding text', () => {
+    const body = `**Widget title.** Text.\n\n${SUGGESTION_SLOT}\n\nRule: x\n\n[button](y)\n\n<!-- marker -->`
+    const rendered = renderBody({ path: 'a', line: 1, body, suggestion: { replacement: 'z' } })
+    expect(rendered).toBe(
+      '**Widget title.** Text.\n\n```suggestion:-0+0\nz\n```\n\nRule: x\n\n[button](y)\n\n<!-- marker -->',
+    )
+    expect(rendered.indexOf('suggestion:')).toBeLessThan(rendered.indexOf('Rule:'))
+    expect(renderBody({ path: 'a', line: 1, body })).not.toContain(SUGGESTION_SLOT)
   })
 
   test('uses a longer fence when the replacement has backticks and keeps deletions empty', () => {

@@ -3,20 +3,28 @@ import { describe, expect, test } from 'bun:test'
 import {
   BUTTON_GEOMETRY,
   BUTTON_ICONS,
+  PANEL_WIDTH,
   PILL_PADDING,
+  bannerBadge,
   buttonBadge,
   buttonWidth,
   countButtonBadge,
   countButtonLayout,
   formatElapsed,
   formatMinutes,
+  cardBadge,
+  chipBadge,
   countersBadge,
+  hintButtonBadge,
   releaseBadge,
+  splitBadge,
   statusBadge,
+  stepsBadge,
   timeBadge,
+  type ButtonTone,
   type ReviewState,
 } from './badges.ts'
-import { BADGE_FONT, textWidth } from './text.ts'
+import { BADGE_FONT, textWidth, wrapRuns, wrapText } from './text.ts'
 
 const widthOf = (svg: string) => Number(/ width="([\d.]+)"/.exec(svg)?.[1])
 
@@ -285,6 +293,279 @@ describe('countersBadge', () => {
     expectAccessible(svg, 'Must fix 1 · Should fix 0 · Images checked 3')
     expect(svg.match(/class="cd"/g)).toHaveLength(3)
     expect(svg).toContain('class="n-red"')
-    expect(widthOf(svg)).toBeGreaterThanOrEqual(3 * 92 + 2 * 8)
+    expect(widthOf(svg)).toBe(PANEL_WIDTH)
+    expect(svg).toMatchSnapshot()
+  })
+})
+
+const DARK_BG = '#1f1e24'
+const LIGHT_BG = '#ffffff'
+
+const luminance = (hex: string) => {
+  const channels = [1, 3, 5].map((i) => {
+    const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!
+}
+
+const contrast = (a: string, b: string) => {
+  const [hi, lo] = [luminance(a), luminance(b)].toSorted((x, y) => y - x)
+  return (hi! + 0.05) / (lo! + 0.05)
+}
+
+/** Every `fill:#…;stroke:#…` box rule of both palettes. */
+const boxes = (svg: string) =>
+  [...svg.matchAll(/\{fill:(#[0-9a-f]{6});stroke:(#[0-9a-f]{6})\}/g)].map(([, fill, stroke]) => ({
+    fill: fill!,
+    stroke: stroke!,
+  }))
+
+const darkBoxes = (svg: string) => boxes(svg.slice(svg.indexOf('@media')))
+const lightBoxes = (svg: string) => boxes(svg.slice(0, svg.indexOf('@media')))
+const labelPair = (part: string) => ({
+  fill: /\.bg\{fill:(#[0-9a-f]{6})/.exec(part)?.[1] ?? '',
+  text: /\.fg\{fill:(#[0-9a-f]{6})/.exec(part)?.[1] ?? '',
+})
+
+describe('light and dark palettes', () => {
+  const samples: Record<string, string> = {
+    ...Object.fromEntries(
+      (['default', 'accent', 'danger', 'soft', 'violet', 'success', 'muted'] as ButtonTone[]).map(
+        (tone) => [`button ${tone}`, buttonBadge({ label: 'Widget', icon: 'plus', tone })],
+      ),
+    ),
+    hint: hintButtonBadge({ label: 'Widget', icon: 'plus', hint: 'Opens the widget panel.' }),
+    steps: stepsBadge({
+      steps: [
+        { label: 'One', state: 'done' },
+        { label: 'Two', state: 'running', detail: '1 of 2 parts' },
+        { label: 'Three', state: 'pending' },
+        { label: 'Four', state: 'failed' },
+        { label: 'Five', state: 'canceled' },
+        { label: 'Six', state: 'skipped' },
+      ],
+      left: '~5 min left',
+    }),
+    counters: countersBadge({ counters: [{ label: 'Gadgets', count: 2, tone: 'red' }] }),
+    violet: cardBadge({ tone: 'violet', icon: 'sparkle', lead: 'Widgets.', body: 'More.' }),
+    amber: cardBadge({ tone: 'amber', icon: 'warning', lead: 'Widgets.', body: 'More.' }),
+    banner: bannerBadge({ tone: 'violet', icon: 'link', text: 'Widgets.', action: 'Open ›' }),
+  }
+
+  test('every box is opaque and bordered in both palettes', () => {
+    for (const [name, svg] of Object.entries(samples)) {
+      const found = boxes(svg)
+      expect(found.length, name).toBeGreaterThanOrEqual(2)
+      for (const box of found) expect(box.fill, name).not.toBe(box.stroke)
+    }
+  })
+
+  test('the dark palette stays distinct on the dark comment background', () => {
+    for (const [name, svg] of Object.entries(samples))
+      for (const box of darkBoxes(svg))
+        expect(contrast(box.stroke, DARK_BG), `${name} ${box.stroke}`).toBeGreaterThan(1.25)
+    for (const [name, svg] of Object.entries(samples))
+      for (const box of lightBoxes(svg))
+        expect(contrast(box.stroke, LIGHT_BG), `${name} ${box.stroke}`).toBeGreaterThan(1.2)
+  })
+
+  test('button labels keep a 4.5:1 contrast on their own fill', () => {
+    for (const tone of ['default', 'accent', 'danger', 'soft', 'violet', 'success', 'muted']) {
+      const svg = buttonBadge({ label: 'Widget', icon: 'plus', tone: tone as ButtonTone })
+      const [light, dark] = svg.split('@media')
+      for (const { fill, text } of [labelPair(light!), labelPair(dark!)])
+        expect(contrast(fill, text), tone).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+})
+
+describe('hintButtonBadge', () => {
+  test('centers the button and its hint and reads both out', () => {
+    const svg = hintButtonBadge({
+      label: 'Archive gadgets',
+      icon: 'dismiss',
+      tone: 'soft',
+      hint: 'Moves every gadget of this shelf to the archive.',
+    })
+    expectAccessible(svg, 'Archive gadgets: Moves every gadget of this shelf to the archive.')
+    expect(svg).toMatchSnapshot()
+  })
+
+  test('wraps a long hint and grows taller instead of wider', () => {
+    const hint = 'Moves every gadget of this shelf to the archive. '.repeat(4).trim()
+    const svg = hintButtonBadge({ label: 'Archive', icon: 'dismiss', hint, maxWidth: 400 })
+    expect(widthOf(svg)).toBeLessThanOrEqual(400)
+    expect(Number(/ height="(\d+)"/.exec(svg)?.[1])).toBeGreaterThan(28)
+    expect(svg.match(/class="ct"/g)?.length).toBeGreaterThan(1)
+  })
+})
+
+describe('stepsBadge', () => {
+  test('draws equal boxes with the running detail and the time left', () => {
+    const svg = stepsBadge({
+      steps: [
+        { label: 'Prepare', state: 'done' },
+        { label: 'Review', state: 'running', detail: '2 of 5 parts' },
+        { label: 'Cross-check', state: 'pending' },
+        { label: 'Verify', state: 'pending' },
+        { label: 'Post', state: 'pending' },
+      ],
+      left: '~5 min left',
+    })
+    expectAccessible(
+      svg,
+      'Review steps: Prepare done, Review running (2 of 5 parts, ~5 min left), Cross-check to do, Verify to do, Post to do',
+    )
+    expect(widthOf(svg)).toBe(PANEL_WIDTH)
+    expect(svg.match(/<rect class="s-/g)).toHaveLength(5)
+    expect(svg).toContain('>~5 min left</text>')
+    expect(svg).toContain('<circle class="g-running"')
+    const widths = [
+      ...svg.matchAll(/class="s-(?:done|running|pending)" x="[\d.]+" y=".5" width="([\d.]+)"/g),
+    ].map((m) => m[1])
+    expect(new Set(widths).size).toBe(1)
+    expect(svg).toContain('2 of 5 parts')
+    expect(svg).toMatchSnapshot()
+  })
+
+  test('draws failed, canceled and skipped steps', () => {
+    const svg = stepsBadge({
+      steps: [
+        { label: 'Prepare', state: 'done' },
+        { label: 'Cross-check', state: 'skipped' },
+        { label: 'Verify', state: 'failed' },
+        { label: 'Post', state: 'canceled' },
+      ],
+    })
+    expect(svg).toContain('class="l-skipped"')
+    expect(svg).toContain('class="g-failed"')
+    expect(svg).toContain('<rect class="g-canceled"')
+    expect(svg).toContain('.s-canceled{fill:#fbf1e4')
+    expect(Number(/ height="(\d+)"/.exec(svg)?.[1])).toBe(32)
+    const label = /<text class="t-done" x="[\d.]+" y="([\d.]+)"/.exec(svg)?.[1]
+    expect(Number(label)).toBe(32 / 2 + 4.5)
+  })
+
+  test('speaks the words and title it is given', () => {
+    const svg = stepsBadge({
+      steps: [{ label: 'Préparer', state: 'canceled' }],
+      words: {
+        done: 'fait',
+        running: 'en cours',
+        pending: 'à faire',
+        failed: 'échoué',
+        canceled: 'annulé',
+        skipped: 'sauté',
+      },
+      title: 'Étapes',
+    })
+    expectAccessible(svg, 'Étapes: Préparer annulé')
+  })
+})
+
+describe('chipBadge', () => {
+  test('is a pill with a dot, unlike a button, and dashed when off', () => {
+    const svg = chipBadge({ label: 'Gadget mode off', tone: 'off' })
+    expectAccessible(svg, 'Gadget mode off')
+    expect(Number(/ height="(\d+)"/.exec(svg)?.[1])).toBe(22)
+    expect(svg).toContain('stroke-dasharray')
+    expect(svg).toContain('<circle')
+    const on = chipBadge({ label: 'Gadget mode on', tone: 'green' })
+    expect(on).not.toContain('stroke-dasharray')
+    expect(on).toMatchSnapshot()
+  })
+})
+
+describe('splitBadge', () => {
+  test('draws one bar segment and one legend entry per row', () => {
+    const svg = splitBadge({
+      rows: [
+        { name: 'Widgets', minutes: 6, detail: '6 min · 3 files' },
+        { name: 'Shapes', minutes: 3, detail: '3 min · 2 files' },
+        { name: 'Tests', minutes: 1, detail: '1 min · 1 file' },
+      ],
+    })
+    expectAccessible(svg, 'Widgets 6 min · 3 files, Shapes 3 min · 2 files, Tests 1 min · 1 file')
+    expect(widthOf(svg)).toBe(PANEL_WIDTH)
+    expect(svg).toContain('>Widgets<')
+  })
+})
+
+describe('cardBadge', () => {
+  test('draws the lead, chips, note and button and reads them all out', () => {
+    const svg = cardBadge({
+      tone: 'violet',
+      icon: 'sparkle',
+      lead: 'This shelf asked for gadgets 9 times.',
+      body: 'The widgets used these tools:',
+      chips: [
+        { name: 'gadget_count', count: 4 },
+        { name: 'shape_docs', count: 5 },
+      ],
+      note: 'For example: how `some-lib` is used.',
+      button: { label: 'Open the shelf', icon: 'link' },
+    })
+    expectAccessible(
+      svg,
+      'This shelf asked for gadgets 9 times. The widgets used these tools: gadget_count ×4, shape_docs ×5 For example: how some-lib is used. Open the shelf',
+    )
+    expect(svg).toContain('font-weight="600">This shelf asked for gadgets 9 times.</tspan>')
+    expect(svg).toMatchSnapshot()
+  })
+
+  test('wraps Cyrillic text within the card', () => {
+    const body =
+      'Подключите сервер, и ваш агент получит пакеты, документацию и уязвимости. '.repeat(3)
+    const svg = cardBadge({ tone: 'amber', icon: 'warning', lead: 'Нет правил.', body, width: 400 })
+    expect(widthOf(svg)).toBe(400)
+    expect(svg.match(/<text class="kt"/g)?.length).toBeGreaterThan(3)
+  })
+})
+
+describe('bannerBadge', () => {
+  test('puts the action on the right', () => {
+    const svg = bannerBadge({
+      tone: 'violet',
+      icon: 'link',
+      text: 'Gadgets can help.',
+      action: 'Connect ›',
+    })
+    expectAccessible(svg, 'Gadgets can help. Connect ›')
+    expect(svg).toContain('text-anchor="end"')
+    expect(svg).toMatchSnapshot()
+  })
+})
+
+describe('wrapText', () => {
+  test('breaks between words and keeps every word', () => {
+    const lines = wrapText('one two three four five six seven', 60, { size: 13 })
+    expect(lines.length).toBeGreaterThan(1)
+    expect(lines.join(' ')).toBe('one two three four five six seven')
+    for (const line of lines) expect(textWidth(line, { size: 13 })).toBeLessThanOrEqual(60)
+  })
+
+  test('cuts a word wider than a line', () => {
+    const lines = wrapText('x'.repeat(40), 50, { size: 13 })
+    expect(lines.join('')).toBe('x'.repeat(40))
+    expect(lines.length).toBeGreaterThan(1)
+  })
+
+  test('keeps the face of each run across lines', () => {
+    const lines = wrapRuns(
+      [{ text: 'Bold lead here. ', weight: 600 }, { text: 'plain words follow' }],
+      90,
+      13,
+    )
+    expect(lines[0]?.runs[0]?.weight).toBe(600)
+    expect(lines.at(-1)?.runs.at(-1)?.weight).toBeUndefined()
+  })
+
+  test('measures Cyrillic letters like Latin ones of the same width', () => {
+    expect(textWidth('Ж', { size: 13 })).toBe(textWidth('W', { size: 13 }))
+    expect(textWidth('о', { size: 13, weight: 600 })).toBe(
+      textWidth('o', { size: 13, weight: 600 }),
+    )
+    expect(textWidth('Привет', { size: 13 })).toBeLessThan(textWidth('ЖЖЖЖЖЖ', { size: 13 }))
   })
 })

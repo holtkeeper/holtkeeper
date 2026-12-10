@@ -1,7 +1,19 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 
-/** Actions a signed link can trigger. */
-export const ACTIONS = ['review', 'dismiss', 'cancel', 'unapprove'] as const
+/**
+ * Actions a signed link can trigger: start a review, dismiss a finding, turn automatic review off
+ * for a merge request (`cancel`), cancel a running review and turn it off (`stop`), turn it back on
+ * (`resume`), take back an auto-approval and hide the auto-approve banner of a repository.
+ */
+export const ACTIONS = [
+  'review',
+  'dismiss',
+  'cancel',
+  'stop',
+  'resume',
+  'unapprove',
+  'hide-banner',
+] as const
 
 /** One of {@link ACTIONS}. */
 export type Action = (typeof ACTIONS)[number]
@@ -160,18 +172,40 @@ const HTML_ESCAPES: Record<string, string> = {
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c] ?? c)
 
 const SCRIPT =
-  "(function(){var m=document.getElementById('act'),d=m.dataset,s=document.getElementById('status'),b=document.getElementById('back');" +
-  "function fail(){s.textContent=d.failed;m.className='failed';b.hidden=false}" +
+  "(function(){var m=document.getElementById('act'),d=m.dataset,t=document.getElementById('title'),e=document.getElementById('detail'),h=document.getElementById('hint'),b=document.getElementById('back'),ready=false;" +
+  "function show(s){m.className=s;t.textContent=d[s+'Title'];e.textContent=d[s+'Detail']||'';e.hidden=!d[s+'Detail'];h.hidden=false;b.hidden=s!=='failed';ready=true;t.focus()}" +
+  'function close(){if(!ready)return;window.close();setTimeout(function(){location.replace(d.back)},250)}' +
+  "document.addEventListener('click',function(v){var a=v.target;while(a&&a.tagName!=='A')a=a.parentElement;if(!a)close()});" +
+  "document.addEventListener('keydown',function(v){if(v.key==='Escape'||v.key==='Enter')close()});" +
   "fetch(d.post,{method:'POST',credentials:'omit',body:new URLSearchParams({token:d.token})}).then(function(r){" +
-  "if(!r.ok)throw new Error(String(r.status));s.textContent=d.done;m.className='done';" +
-  'setTimeout(function(){window.close();setTimeout(function(){location.replace(d.back)},300)},600)}).catch(fail)})()'
+  'if(!r.ok)throw new Error(String(r.status));return r.json().catch(function(){return{}})}).then(function(j){' +
+  "show(j&&j.result==='already'?'already':'done')}).catch(function(){show('failed')})})()"
 
 const STYLE =
-  'body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#fbfafd;color:#2b2b31}' +
-  'main{text-align:center;padding:24px}.done p{color:#1f7a3d}.failed #status{color:#b42318}a{color:#2f6fb5}' +
-  'button{font:inherit;padding:8px 18px;border-radius:7px;border:1px solid #e7c48a;background:#fdf3e3;color:#8a5300;cursor:pointer}' +
-  '@media (prefers-color-scheme: dark){body{background:#111113;color:#ededef}.done p{color:#6fd08f}.failed #status{color:#f59a8f}a{color:#63a6e9}' +
+  'html,body{height:100%}body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;display:grid;place-items:center;background:#f6f6f8;color:#2b2b31;cursor:default}' +
+  'main{text-align:center;padding:32px 24px;max-width:440px}' +
+  '.icon{display:none;width:64px;height:64px;margin:0 auto 18px}' +
+  '.pending .i-pending,.done .i-done,.already .i-already,.failed .i-failed{display:block}' +
+  '.i-pending circle{stroke:#d6d6dc}.i-pending path{stroke:#6b55e0;transform-origin:32px 32px;animation:spin 1s linear infinite}' +
+  '@keyframes spin{to{transform:rotate(360deg)}}' +
+  '.i-done circle{fill:#e3f5ec}.i-done path{stroke:#1f9d63}.i-already circle{fill:#e8effc}.i-already path{stroke:#2f6fe0}' +
+  '.i-failed circle{fill:#fdeeed}.i-failed path{stroke:#d93a31}' +
+  'h1{font-size:28px;line-height:1.2;font-weight:650;margin:0 0 8px;outline:none}' +
+  '.done h1{color:#146c43}.already h1{color:#1d4fa8}.failed h1{color:#a32a22}' +
+  '#detail{margin:0 0 14px;color:#45454d}#hint{margin:22px 0 0;font-size:13px;color:#6b6b75}' +
+  'a{color:#2f6fb5}button{font:inherit;padding:8px 18px;border-radius:7px;border:1px solid #e7c48a;background:#fdf3e3;color:#8a5300;cursor:pointer}' +
+  '@media (prefers-reduced-motion: reduce){.i-pending path{animation:none}}' +
+  '@media (prefers-color-scheme: dark){body{background:#111113;color:#ededef}' +
+  '.i-pending circle{stroke:#3a3a42}.i-pending path{stroke:#b9adff}.i-done circle{fill:#16241d}.i-done path{stroke:#3ecf8e}' +
+  '.i-already circle{fill:#17203a}.i-already path{stroke:#6aa2ff}.i-failed circle{fill:#2a1718}.i-failed path{stroke:#f2665f}' +
+  '.done h1{color:#7fe0b2}.already h1{color:#a9c7ff}.failed h1{color:#f59e99}#detail{color:#c2c2c8}#hint{color:#93939b}a{color:#63a6e9}' +
   'button{background:#2a2318;border-color:#7a5a2a;color:#f5c27a}}'
+
+const ICONS =
+  '<svg class="icon i-pending" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="22" fill="none" stroke-width="5"/><path d="M32 10a22 22 0 0 1 22 22" fill="none" stroke-width="5" stroke-linecap="round"/></svg>' +
+  '<svg class="icon i-done" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32"/><path d="M20 33l8 8 16-17" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+  '<svg class="icon i-already" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32"/><path d="M32 29v15M32 20v.5" fill="none" stroke-width="5" stroke-linecap="round"/></svg>' +
+  '<svg class="icon i-failed" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32"/><path d="M32 18v17M32 44v.5" fill="none" stroke-width="5" stroke-linecap="round"/></svg>'
 
 const cspHash = (source: string) =>
   `'sha256-${createHash('sha256').update(source).digest('base64')}'`
@@ -185,6 +219,12 @@ export const ACTION_PAGE_SCRIPT_HASH = cspHash(SCRIPT)
 /** CSP source for the action page's one inline style, for `style-src` when no nonce is used. */
 export const ACTION_PAGE_STYLE_HASH = cspHash(STYLE)
 
+/** A headline and an optional one-line detail of one state of {@link actionPage}. */
+export interface ActionPageText {
+  title: string
+  detail?: string
+}
+
 /** Options of {@link actionPage}. */
 export interface ActionPageOptions {
   /** Token from {@link signAction}, sent as the `token` form field. */
@@ -195,13 +235,19 @@ export interface ActionPageOptions {
   returnUrl: string
   /** Comment to return to: replaces any fragment of `returnUrl` with `#note_<note>`. */
   note?: number
-  /** Text while the action is sent, and the no-script button. Default "Continue". */
+  /** The page title and the no-script button. Default "Continue". */
   label?: string
-  /** Text after success, e.g. "✓ Review started". Default "✓ Done". */
-  successText?: string
-  /** Text when the request fails. Default "Something went wrong. Nothing was changed." */
-  failedText?: string
-  /** Text of the link back to the merge request. Default "Back to the merge request". */
+  /** Headline while the action is sent. Default "Working…". */
+  pending?: string
+  /** After success, e.g. "Review started". Default "Done". */
+  done?: ActionPageText
+  /** When the action had been done before, e.g. "Already dismissed". Default "Already done". */
+  already?: ActionPageText
+  /** When the request fails. Default "Something went wrong" / "Nothing was changed.". */
+  failed?: ActionPageText
+  /** Shown once the action finished. Default "Click anywhere to close this tab". */
+  hint?: string
+  /** Text of the link back to the merge request after a failure. Default "Back to the merge request". */
   backLabel?: string
   /** `lang` of the page. Default `en`. */
   lang?: string
@@ -229,16 +275,22 @@ const returnTarget = (url: string, note: number | undefined): string => {
   return parsed.href
 }
 
+const stateData = (state: string, text: ActionPageText) =>
+  `data-${state}-title="${escapeHtml(text.title)}"${text.detail ? ` data-${state}-detail="${escapeHtml(text.detail)}"` : ''}`
+
 /**
  * A self-contained HTML page for a signed action link that GitLab opened in a new tab. On load its
  * script sends `token` with `fetch(postUrl, { method: 'POST', credentials: 'omit' })` without
- * navigating, shows `successText`, then calls `window.close()`; if the tab is still open 300 ms
- * later it replaces itself with `returnUrl` (plus `#note_<note>`), so history keeps one entry. On a
- * failed or non-2xx request it shows `failedText` and a link back. Without JavaScript a
+ * navigating, then shows the result in one layout: a large headline with its icon and color
+ * (`done` green check, `already` blue info when the answer's `result` is `already`, `failed` red
+ * alert with a link back), the optional detail line and "Click anywhere to close this tab". The
+ * headline is a `role="status"` live region and takes the focus. A click anywhere but a link, Enter
+ * or Escape then calls `window.close()`; if the tab is still open 250 ms later it replaces itself
+ * with `returnUrl` (plus `#note_<note>`), so history keeps one entry. Without JavaScript a
  * `<noscript>` form posts the same token. Fetching the page never performs the action, so link
- * scanners and unfurlers that only GET are harmless. No external assets; every value is
- * HTML-escaped. Throws when `postUrl` is neither an `http(s)` URL nor a same-origin path, or when
- * `returnUrl` is not an absolute `http(s)` URL.
+ * scanners and unfurlers that only GET are harmless. Inline CSS and SVG only, light and dark
+ * palettes; every value is HTML-escaped. Throws when `postUrl` is neither an `http(s)` URL nor a
+ * same-origin path, or when `returnUrl` is not an absolute `http(s)` URL.
  */
 export function actionPage(options: ActionPageOptions): string {
   if (!isSafePostUrl(options.postUrl)) throw new Error('postUrl must be http(s) or a path')
@@ -246,8 +298,14 @@ export function actionPage(options: ActionPageOptions): string {
   const post = escapeHtml(options.postUrl)
   const token = escapeHtml(options.token)
   const label = escapeHtml(options.label ?? 'Continue')
-  const done = escapeHtml(options.successText ?? '✓ Done')
-  const failed = escapeHtml(options.failedText ?? 'Something went wrong. Nothing was changed.')
+  const pending = escapeHtml(options.pending ?? 'Working…')
+  const done = options.done ?? { title: 'Done' }
+  const already = options.already ?? { title: 'Already done' }
+  const failed = options.failed ?? {
+    title: 'Something went wrong',
+    detail: 'Nothing was changed.',
+  }
+  const hint = escapeHtml(options.hint ?? 'Click anywhere to close this tab')
   const backLabel = escapeHtml(options.backLabel ?? 'Back to the merge request')
   const lang = escapeHtml(options.lang ?? 'en')
   const nonce = options.nonce === undefined ? '' : ` nonce="${escapeHtml(options.nonce)}"`
@@ -262,9 +320,12 @@ export function actionPage(options: ActionPageOptions): string {
 <style${nonce}>${STYLE}</style>
 </head>
 <body>
-<main id="act" data-post="${post}" data-token="${token}" data-back="${back}" data-done="${done}" data-failed="${failed}">
-<p id="status" role="status" aria-live="polite">${label}…</p>
+<main id="act" class="pending" data-post="${post}" data-token="${token}" data-back="${back}" ${stateData('done', done)} ${stateData('already', already)} ${stateData('failed', failed)}>
+${ICONS}
+<h1 id="title" tabindex="-1" role="status" aria-live="polite">${pending}</h1>
+<p id="detail" hidden></p>
 <p><a id="back" href="${back}" hidden>${backLabel}</a></p>
+<p id="hint" hidden>${hint}</p>
 <noscript><form method="post" action="${post}">
 <input type="hidden" name="token" value="${token}">
 <button type="submit">${label}</button>

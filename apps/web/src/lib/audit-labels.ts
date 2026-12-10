@@ -54,6 +54,7 @@ const sentences: Record<string, string> = {
   'review.finding.dismiss': 'Dismissed a review finding by link',
   'review.request': 'Asked for a merge request review',
   'review.cancel': 'Turned automatic review off for a merge request',
+  'review.resume': 'Turned automatic review back on for a merge request',
   'repo.review': 'Changed when a repository is reviewed',
   'approvals.update': 'Changed auto-approve',
   'approvals.banner': 'Hid or showed the auto-approve banner',

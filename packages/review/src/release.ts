@@ -16,8 +16,9 @@ import type { AnalysisStore } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { runTracked } from './agent.ts'
-import { BUTTON_SEPARATOR, buttonMarkdown, linkLine } from './buttons.ts'
+import { hintedButton } from './buttons.ts'
 import { isOurNote, markerOf } from './dedupe.ts'
+import { collapsed } from './format.ts'
 import { isDismissedFinding, isFixedFinding } from './format.ts'
 import type { ReviewMessages } from './messages.ts'
 import { reviewRef } from './pipeline.ts'
@@ -45,8 +46,30 @@ export interface ReleaseOverviewInput {
   botUsername?: string
   /** Open critical vulnerabilities of the repository; `undefined` when unknown. */
   criticalVulnerabilities?: () => Promise<number | undefined>
+  /**
+   * The public API changes between the release's base commit and its head checkout, as the review
+   * prompt section (`ReviewAnalyzerDeps.apiChangesFor`); its change lines become `apiChanges`.
+   */
+  apiChanges?: (baseSha: string, files: readonly string[]) => Promise<string | undefined>
   log?: (line: string) => void
 }
+
+/** At most this many public API changes are listed. */
+const API_CHANGES_SHOWN = 5
+
+/** The change lines of an API changes section, without their `file:line` references. */
+const apiChangeLines = (section: string | undefined) =>
+  (section ?? '')
+    .split('\n')
+    .filter((line) => /^\s*[-*] /.test(line))
+    .map((line) =>
+      line
+        .replace(/^\s*[-*] /, '')
+        .replace(/\s*\([^()]*:\d+\)\s*$/, '')
+        .trim(),
+    )
+    .filter(Boolean)
+    .slice(0, API_CHANGES_SHOWN)
 
 const pipelineState = (status: string | undefined): ReleaseOverview['pipeline'] => {
   if (!status) return 'none'
@@ -162,6 +185,12 @@ export async function buildReleaseOverview(
   const tag = `${style.prefix}${suggestion.version}`
   const files = diff?.files ?? []
   const paths = pathsOf(files)
+  const api =
+    input.apiChanges && diff?.refs.baseSha
+      ? apiChangeLines(
+          await input.apiChanges(diff.refs.baseSha, paths).catch(warn('reading API changes')),
+        )
+      : []
   const descriptions = new Map(inner.map((item) => [item.id, item.description]))
   const overview: ReleaseOverview = {
     source: mr.sourceBranch,
@@ -198,6 +227,7 @@ export async function buildReleaseOverview(
     commitsCapped: found?.capped ?? false,
     ...(critical !== undefined && { criticalVulnerabilities: critical }),
     outside: outsideCodeOf(files),
+    ...(api.length && { apiChanges: api }),
     blockedPaths: blockedHits(paths, input.blocked),
     paths,
     ...(unchecked.length && { unchecked }),
@@ -293,6 +323,13 @@ export interface ReleaseImages {
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
+/** `text` in a code block of `language` whose fence is longer than any backtick run inside. */
+const fence = (text: string, language: string) => {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length))
+  const ticks = '`'.repeat(longest + 1)
+  return `${ticks}${language}\n${text}\n${ticks}`
+}
+
 const daysSince = (at: string | undefined, now: Date) =>
   at ? Math.max(0, Math.floor((now.getTime() - Date.parse(at)) / 86_400_000)) : undefined
 
@@ -314,17 +351,22 @@ export const taskCount = (overview: ReleaseOverview) =>
   new Set(overview.mergeRequests.flatMap((item) => item.tickets)).size
 
 /**
- * The release overview note: summary badge (or its text) with the branches, last tag and pipeline
- * on the same line, why the version with the Create tag button next to it, what changes for users,
- * a heading and a list per group (task links when the tracker gave them, the merge request and its
- * size), changes outside code, what to check before merging and the collapsed draft notes, every
- * fixed text from `messages`. Starts with `RELEASE_MARKER`.
+ * The release overview note, short: summary badge (or its text, linked to the merge request's
+ * commits when `mergeRequestUrl` is given) with the branches, last tag and pipeline on the line
+ * under it, why the version with the Create tag button under it (its hint, naming the target
+ * branch, on the line under the button), what changes for users and what to check before merging
+ * (collapsed to "all checks pass" when nothing needs attention). Collapsed: the tasks and merge
+ * requests by group (task links when the tracker gave them, the merge request and its size), the
+ * changes outside code (dependencies, env variables, migrations with the tables they add, package
+ * API changes) and the draft notes as a markdown code block to copy. Every fixed text comes from
+ * `messages`. Starts with `RELEASE_MARKER`.
  */
 export function releaseOverviewNote(input: {
   overview: ReleaseOverview
   texts?: ReleaseTexts
   messages: ReviewMessages
   images?: ReleaseImages
+  mergeRequestUrl?: string
   now: Date
 }): string {
   const { overview, messages, images } = input
@@ -355,21 +397,16 @@ export function releaseOverviewNote(input: {
     internal: overview.counts.internal,
   })
   const tagLabel = t('release.createTag', { tag: overview.tag })
+  const tagHint = t('release.createTagHint', { branch: overview.target })
   const tag = overview.tagUrl
     ? {
         label: tagLabel,
         href: overview.tagUrl,
+        hint: tagHint,
         ...(images && { image: images.tagButton(overview.tag) }),
       }
     : undefined
-  const bumpRow = tag
-    ? [
-        [why, buttonMarkdown(tag), `<sub>${t('release.createTagHint')}</sub>`].join(
-          BUTTON_SEPARATOR,
-        ),
-        linkLine([tag]),
-      ].join('<br>\n')
-    : why
+  const bumpRow = tag ? `${why}\n\n${hintedButton(tag)}` : why
   const groups = (['features', 'fixes', 'internal'] as const).flatMap((group) => {
     const items = overview.mergeRequests.filter((item) => item.group === group)
     if (!items.length) return []
@@ -400,7 +437,17 @@ export function releaseOverviewNote(input: {
         ? t('release.envVar', { name: `\`${env.name}\``, value: `\`${env.value}\`` })
         : t('release.envVarBare', { name: `\`${env.name}\`` }),
     ),
-    ...overview.outside.migrations.map((path) => t('release.migration', { path: `\`${path}\`` })),
+    ...overview.outside.migrations.map((path) => {
+      const tables = overview.outside.migrationTables?.find((each) => each.path === path)?.tables
+      const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.\w+$/, '')
+      return tables?.length
+        ? t('release.migrationTables', {
+            name: `\`${name}\``,
+            tables: tables.map((table) => `\`${table}\``).join(', '),
+          })
+        : t('release.migration', { path: `\`${path}\`` })
+    }),
+    ...(overview.apiChanges ?? []).map((change) => t('release.apiChange', { change })),
   ]
   const missing = overview.mergeRequests.filter((item) => !item.reviewed)
   const vulnerabilities =
@@ -442,30 +489,54 @@ export function releaseOverviewNote(input: {
         : t('release.setEnvBare', { name: `\`${env.name}\`` }),
     ),
   ]
+  const attention =
+    missing.length > 0 ||
+    (overview.criticalVulnerabilities ?? 1) > 0 ||
+    overview.blockedPaths.length > 0 ||
+    overview.outside.envVars.length > 0
+  const beforeList = before.map((line) => `- ${line}`).join('\n')
   const notes = input.texts?.notes ?? fallbackNotes(overview, messages)
+  const badge = images
+    ? `![${summary}](${images.badge({ version: overview.version, mergeRequests: total, tasks, reviewed })})`
+    : `**${summary}**`
+  const commits =
+    input.mergeRequestUrl && /^https?:\/\//.test(input.mergeRequestUrl)
+      ? `${input.mergeRequestUrl.replace(/\/+$/, '')}/commits`
+      : undefined
   return [
     RELEASE_MARKER,
-    `${
-      images
-        ? `![${summary}](${images.badge({ version: overview.version, mergeRequests: total, tasks, reviewed })})`
-        : `**${summary}**`
-    } &nbsp; ${meta}`,
+    `${images && commits ? `[${badge}](${commits})` : badge}<br>\n<sub>${meta}</sub>`,
     bumpRow,
     input.texts ? `#### ${t('release.forUsers')}\n\n${input.texts.users}` : '',
-    `#### ${t('release.tasks')}`,
+    attention
+      ? `#### ${t('release.beforeMerge')}\n\n${beforeList}`
+      : collapsed(t('release.beforeMergeClear'), beforeList),
     groups.length
-      ? groups.join('\n\n')
+      ? collapsed(
+          `${t('release.tasks')}: ${t('release.tasksSummary', {
+            features: overview.counts.features,
+            fixes: overview.counts.fixes,
+            internal: overview.counts.internal,
+          })}`,
+          [
+            groups.join('\n\n'),
+            overview.commitsCapped ? `_${t('release.capped', { count: RELEASE_COMMIT_CAP })}_` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+        )
       : t('release.noMergeRequests', {
           source: `\`${overview.source}\``,
           target: `\`${overview.target}\``,
         }),
-    overview.commitsCapped ? `_${t('release.capped', { count: RELEASE_COMMIT_CAP })}_` : '',
-    `#### ${t('release.outsideCode')}${outside.length ? ` · ${outside.length}` : ''}`,
-    outside.length ? outside.map((line) => `- ${line}`).join('\n') : t('release.nothingOutside'),
-    `#### ${t('release.beforeMerge')}`,
-    before.map((line) => `- ${line}`).join('\n'),
+    outside.length
+      ? collapsed(
+          `${t('release.outsideCode')}: ${outside.length}`,
+          outside.map((line) => `- ${line}`).join('\n'),
+        )
+      : `<sub>${t('release.nothingOutside')}</sub>`,
     notes
-      ? `<details><summary>${t('release.draftNotes')}</summary>\n\n_${t('release.draftNotesHint')}_\n\n${notes}\n\n</details>`
+      ? `<details><summary>${t('release.draftNotes')}</summary>\n\n<sub>${t('release.draftNotesHint')}</sub>\n\n${fence(notes, 'markdown')}\n\n</details>`
       : '',
   ]
     .filter(Boolean)

@@ -168,4 +168,7 @@ test('outsideCodeOf reads dependencies, env examples and migrations', () => {
   ])
   expect(facts.envVars).toEqual([{ name: 'WIDGET_LINK_TTL', value: '30d', file: '.env.example' }])
   expect(facts.migrations).toEqual(['db/migrations/0042_widget_links.sql'])
+  expect(facts.migrationTables).toEqual([
+    { path: 'db/migrations/0042_widget_links.sql', tables: ['x'] },
+  ])
 })

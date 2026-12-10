@@ -191,6 +191,8 @@ export interface OutsideCode {
   envVars: { name: string; value: string; file: string }[]
   /** Added migration files. */
   migrations: string[]
+  /** Tables each added migration file creates (`CREATE TABLE`), for those that create any. */
+  migrationTables?: { path: string; tables: string[] }[]
 }
 
 const VERSION_VALUE = /^(?:[~^<>=]*\s*v?\d|workspace:|npm:|\*$|latest$|next$)/u
@@ -199,6 +201,7 @@ const GO_DEP = /^([+-])\s*(?:require\s+)?([\w.-]+\.[\w.-]+(?:\/[\w.\-~]+)*)\s+(v
 const ENV_FILE =
   /(?:^|\/)(?:\.env\.(?:example|sample|template|dist)|[\w.-]*\.env\.example|env\.example)$/iu
 const ENV_LINE = /^\+\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*)$/u
+const CREATE_TABLE = /^\+\s*create\s+table\s+(?:if\s+not\s+exists\s+)?([\w."`]+)/iu
 const MIGRATION = /(?:^|\/)(?:migrations?|migrate)\/[^/]+\.(?:sql|ts|js|go|py|rb|php|kt|java)$/iu
 const NOT_DEPS = new Set(['version', 'name', 'node', 'npm', 'pnpm', 'yarn', 'bun'])
 
@@ -251,8 +254,18 @@ export function outsideCodeOf(files: readonly DiffFile[]): OutsideCode {
         : []
     })
   })
-  const migrations = files
-    .filter((file) => file.status === 'added' && MIGRATION.test(file.newPath))
-    .map((file) => file.newPath)
-  return { dependencies, envVars, migrations }
+  const added = files.filter((file) => file.status === 'added' && MIGRATION.test(file.newPath))
+  const migrations = added.map((file) => file.newPath)
+  const migrationTables = added.flatMap((file) => {
+    const tables = [
+      ...new Set(
+        diffLines(file).flatMap((line) => {
+          const match = CREATE_TABLE.exec(line)
+          return match?.[1] ? [match[1].replace(/["`]/g, '')] : []
+        }),
+      ),
+    ]
+    return tables.length ? [{ path: file.newPath, tables }] : []
+  })
+  return { dependencies, envVars, migrations, ...(migrationTables.length && { migrationTables }) }
 }

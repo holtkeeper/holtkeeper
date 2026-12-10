@@ -46,7 +46,12 @@ export const releaseOverviewSchema = z.object({
     ),
     envVars: z.array(z.object({ name: z.string(), value: z.string(), file: z.string() })),
     migrations: z.array(z.string()),
+    migrationTables: z
+      .array(z.object({ path: z.string(), tables: z.array(z.string()) }))
+      .optional(),
   }),
+  /** Public API changes of the release, one line each, when they could be computed. */
+  apiChanges: z.array(z.string()).optional(),
   /** Changed paths of the release that the APPROVALS.md blocked list matches. */
   blockedPaths: z.array(z.string()),
   /** Changed paths of the release, for auto-approve. */

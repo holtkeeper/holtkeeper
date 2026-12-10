@@ -1,6 +1,6 @@
 import type { JobProgress, JobProgressStep } from '@holtkeeper/store'
 
-import { englishReviewMessages } from './messages.ts'
+import { type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { type ReviewStage, minutesLeft } from './stages.ts'
 
 const order = ['prepare', 'review', 'cross', 'verify', 'post'] as const
@@ -59,6 +59,116 @@ export function liveSteps(
     })
 }
 
+/** State of one box of the step panel (`boxSteps`). */
+export type BoxState = 'done' | 'running' | 'pending' | 'failed' | 'canceled' | 'skipped'
+
+/** One box of the step panel: a step of `liveSteps` with its state. */
+export interface BoxStep {
+  id: (typeof order)[number]
+  label: string
+  state: BoxState
+  detail?: string
+}
+
+/**
+ * The five boxes the step panel draws for `steps` (as `liveSteps` gives them), always Prepare,
+ * Review, Cross-check, Verify and Post so the row never jumps: a step `liveSteps` left out is
+ * `pending` while it may still come (Cross-check before the review knows its parts) and `skipped`
+ * once it will not; without steps every box is `pending`. `end` marks how the review ended: the
+ * running step (else the first one not done) becomes `failed` or `canceled` and the steps after it
+ * were never reached, so none of them is `skipped`; `done` checks every step but skipped ones.
+ */
+export function boxSteps(
+  steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
+  end?: 'done' | 'failed' | 'canceled',
+): BoxStep[] {
+  const byId = new Map(steps.map((step) => [step.id, step]))
+  const reviewStarted = (byId.get('review')?.status ?? 'pending') !== 'pending'
+  const boxes = order.map((id): BoxStep => {
+    const step = byId.get(id)
+    const state: BoxState = step
+      ? step.status
+      : steps.length === 0 || (id === 'cross' && !reviewStarted)
+        ? 'pending'
+        : 'skipped'
+    return { id, label: labels[id], state, ...(step?.detail && { detail: step.detail }) }
+  })
+  if (!end) return boxes
+  if (end === 'done')
+    return boxes.map(({ detail: _detail, ...box }) =>
+      box.state === 'skipped' ? box : { ...box, state: 'done' },
+    )
+  const running = boxes.findIndex((box) => box.state === 'running')
+  const at = Math.max(0, running >= 0 ? running : boxes.findIndex((box) => box.state !== 'done'))
+  return boxes.map((box, index) =>
+    index === at
+      ? { ...box, state: end }
+      : index > at && box.state === 'skipped'
+        ? { ...box, state: 'pending' }
+        : box,
+  )
+}
+
+/** A step detail as `liveSteps` writes it ("2 of 5 parts", "3 findings") in `messages`' words. */
+export function stepDetailText(detail: string, messages: ReviewMessages): string {
+  const parts = /^(\d+) of (\d+) parts$/.exec(detail)
+  if (parts) return messages.t('steps.parts', { done: Number(parts[1]), parts: Number(parts[2]) })
+  const found = /^(\d+) findings?$/.exec(detail)
+  if (found) return messages.t('steps.findings', { count: Number(found[1]) })
+  return detail
+}
+
+const stepKey = {
+  prepare: 'step.prepare',
+  review: 'step.review',
+  cross: 'step.cross',
+  verify: 'step.verify',
+  post: 'step.post',
+} as const
+
+/** The step panel's boxes (`boxSteps`) with labels and details in `messages`' words. */
+export function localBoxes(
+  steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
+  end: 'done' | 'failed' | 'canceled' | undefined,
+  messages: ReviewMessages,
+): BoxStep[] {
+  return boxSteps(steps, end).map((box) => ({
+    ...box,
+    label: messages.t(stepKey[box.id]),
+    ...(box.detail && { detail: stepDetailText(box.detail, messages) }),
+  }))
+}
+
+/** Words of the box states, in `messages`' language. */
+export const stepStateWords = (messages: ReviewMessages): Record<BoxState, string> => ({
+  done: messages.t('steps.state.done'),
+  running: messages.t('steps.state.running'),
+  pending: messages.t('steps.state.pending'),
+  failed: messages.t('steps.state.failed'),
+  canceled: messages.t('steps.state.canceled'),
+  skipped: messages.t('steps.state.skipped'),
+})
+
+/**
+ * The alt text of the step panel image: "Review steps: Prepare done, Review running (2 of 5
+ * parts, ~6 min left), Cross-check to do, …", in `messages`' language like the image.
+ */
+export function stepsAlt(
+  steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
+  options: { end?: 'done' | 'failed' | 'canceled'; left?: string; messages?: ReviewMessages } = {},
+): string {
+  const messages = options.messages ?? englishReviewMessages
+  const words = stepStateWords(messages)
+  const boxes = localBoxes(steps, options.end, messages).map((box) => {
+    const lines = [
+      ...(box.detail ? [box.detail] : []),
+      ...(box.state === 'running' && options.left ? [options.left] : []),
+    ]
+    return `${box.label} ${words[box.state]}${lines.length ? ` (${lines.join(', ')})` : ''}`
+  })
+  return `${messages.t('steps.title')}: ${boxes.join(', ')}`
+}
+
 /** The single step a reply run (answering threads) shows. */
 export const replySteps = (): JobProgressStep[] => [
   { id: 'reply', label: 'Answer replies', status: 'running' },
@@ -77,23 +187,42 @@ function liveAgents(
   return { running: 1, total: 1 }
 }
 
+/** How often the minutes left are reported again while one stage runs. */
+const REFRESH_MS = 60_000
+/** Refreshes stop after this many, so a run that never reports its end leaves no timer behind. */
+const MAX_REFRESHES = 90
+
 /**
  * Follows a review's stages and hands each one to `report` as job progress, with the steps, the
- * minutes left (none while preparing), the agents working (`liveAgents`), the findings being
- * verified and the merge request it reviews.
+ * minutes left (none while preparing), the agents working (`liveAgents`; the total stays the
+ * largest seen, so it never shrinks after a split review), the findings so far (candidates of the
+ * finished part passes, then the findings being verified) and the merge request it reviews. While
+ * a stage runs the same stage is reported again about once a minute, so the minutes left move;
+ * that stops at the post stage, when `signal` aborts, or after an hour and a half.
  */
 export function liveProgress(options: {
   report: (progress: Omit<JobProgress, 'updatedAt'>) => void
   subject: NonNullable<JobProgress['subject']>
   verify: boolean
   now?: () => number
+  signal?: AbortSignal
+  /** Refresh interval; default a minute. */
+  refreshMs?: number
 }): (stage: ReviewStage | 'prepare') => void {
   const now = options.now ?? Date.now
   let split = false
   let findings: number | undefined
   let total = 0
   let since: { stage: string; at: number } | undefined
-  return (stage) => {
+  let timer: ReturnType<typeof setInterval> | undefined
+  let refreshes = 0
+  let last: ReviewStage | 'prepare' | undefined
+  const stop = () => {
+    if (timer) clearInterval(timer)
+    timer = undefined
+  }
+  options.signal?.addEventListener('abort', stop, { once: true })
+  const send = (stage: ReviewStage | 'prepare') => {
     const name = stage === 'prepare' ? 'prepare' : stage.stage
     if (stage !== 'prepare' && 'parts' in stage && stage.parts > 1) split = true
     if (since?.stage !== name) since = { stage: name, at: now() }
@@ -103,8 +232,14 @@ export function liveProgress(options: {
         : minutesLeft(stage, (now() - since.at) / 60_000, options.verify)
     const working = liveAgents(stage)
     if (working) total = Math.max(total, working.total)
-    const agents = working ?? (total ? { running: 0, total } : undefined)
+    const agents = working
+      ? { running: working.running, total: Math.max(total, working.total) }
+      : total
+        ? { running: 0, total }
+        : undefined
     if (stage !== 'prepare' && stage.stage === 'verify') findings = stage.findings
+    if (stage !== 'prepare' && stage.stage === 'review' && stage.findings !== undefined)
+      findings = stage.findings
     options.report({
       steps: liveSteps(stage, { verify: options.verify, split }),
       ...(left !== undefined && { minutesLeft: left }),
@@ -112,5 +247,17 @@ export function liveProgress(options: {
       ...(findings !== undefined && { findings }),
       subject: options.subject,
     })
+  }
+  return (stage) => {
+    last = stage
+    send(stage)
+    if (stage !== 'prepare' && stage.stage === 'post') return stop()
+    if (timer || options.signal?.aborted) return
+    timer = setInterval(() => {
+      refreshes += 1
+      if (refreshes > MAX_REFRESHES || options.signal?.aborted || !last) return stop()
+      send(last)
+    }, options.refreshMs ?? REFRESH_MS)
+    timer.unref?.()
   }
 }

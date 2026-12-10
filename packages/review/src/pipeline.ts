@@ -45,7 +45,7 @@ import {
   judgeAssets,
   type ReviewAssetsConfig,
 } from './assets.ts'
-import { buttonRow, linkLine } from './buttons.ts'
+import { buttonRow, hintedButton } from './buttons.ts'
 import {
   type ReviewCheckName,
   deterministicFindings,
@@ -65,7 +65,6 @@ import { dependencySection } from './dependencies.ts'
 import { DEFAULT_REVIEW_DEPTH, type ReviewDepth, resolveReviewDepth } from './depth.ts'
 import {
   type ReviewIntro,
-  assetSummaryLines,
   commentBody,
   countByGroup,
   fixedFindingBody,
@@ -76,6 +75,7 @@ import {
   isSummaryNote,
   requestedFooter,
   rulesNotice,
+  severityGroup,
   summaryNote,
   threadNote,
 } from './format.ts'
@@ -86,7 +86,7 @@ import { humanEstimate, humanSummaryBlock } from './human.ts'
 import { impactSection } from './impact.ts'
 import { type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { withPhase } from './phase.ts'
-import type { ReviewStage } from './progress.ts'
+import { type ReviewStage, liveBadgeMarkdown } from './progress.ts'
 import { type RuleRefContext, resolveRuleRef, sourceHref } from './rule-refs.ts'
 import {
   type AssetResult,
@@ -928,14 +928,13 @@ const svgOnly = (results: readonly AssetResult[]) =>
 /**
  * The kept image check results as comments on the images themselves, one per image with its
  * dimensions known, on forges that take image comments; small images whose only result is
- * "could be an SVG" become extra lines of the first such comment. The rest stays for the summary.
+ * "could be an SVG" become extra lines of the first such comment. Each leads with the severity
+ * chip and shows the Size / Dimensions / Format cards when the intro draws them. Every image
+ * finding is also listed in the summary's findings.
  */
-function imageFindings(
-  run: ReviewRun,
-  data: ReviewData,
-): { comments: ReviewComment[]; inSummary: AssetResult[] } {
+function imageFindings(run: ReviewRun, data: ReviewData): ReviewComment[] {
   const kept = (data.assets ?? []).filter((asset) => asset.kept)
-  if (!kept.length) return { comments: [], inSummary: [] }
+  if (!kept.length) return []
   const messages = run.messages ?? englishReviewMessages
   const byPath = new Map<string, AssetResult[]>()
   for (const asset of kept) byPath.set(asset.path, [...(byPath.get(asset.path) ?? []), asset])
@@ -953,14 +952,18 @@ function imageFindings(
     })
   })
   const button = run.intro?.imageSettings
-  const footer = button
-    ? [
-        buttonRow([button], `<sub>${messages.t('assets.settingsHint')}</sub>`),
-        linkLine([button]),
-      ].join('\n\n')
-    : ''
-  const comments = main.map((results, index): ReviewComment => {
+  const footer = button ? hintedButton(button) : ''
+  return main.map((results, index): ReviewComment => {
     const [first] = results
+    const chip = run.intro?.severityChip?.(
+      severityGroup(
+        results.some((r) => r.severity === 'error')
+          ? 'major'
+          : results.some((r) => r.severity === 'warning')
+            ? 'minor'
+            : 'info',
+      ),
+    )
     return {
       path: first?.path ?? '',
       line: 1,
@@ -969,18 +972,23 @@ function imageFindings(
       body: imageFindingBody(results, {
         messages,
         ...(footer && { footer }),
+        ...(chip && { chip }),
+        ...(run.intro?.imageStats && { statsImage: run.intro.imageStats }),
+        ...(run.forge.fileWebUrl &&
+          first?.path && {
+            statsHref: run.forge.fileWebUrl(run.repo.path, first.path, data.head),
+          }),
         ...(index === 0 && also.length && { also }),
         id: imageFindingId(first?.path ?? ''),
       }),
     }
   })
-  const placed = new Set([...main, ...extras].flat())
-  return { comments, inSummary: kept.filter((asset) => !placed.has(asset)) }
 }
 
 const post: ReviewSteps['post'] = async (run, loaded, data) => {
   const comments: ReviewComment[] = data.comments.map((finding) => {
     const footer = run.findingFooter?.(finding)
+    const chip = run.intro?.severityChip?.(severityGroup(finding.severity))
     return {
       path: finding.path,
       line: finding.line,
@@ -988,6 +996,7 @@ const post: ReviewSteps['post'] = async (run, loaded, data) => {
       side: 'new' as const,
       body: commentBody(finding, {
         ...(footer && { footer }),
+        ...(chip && { chip }),
         ...(run.messages && { messages: run.messages }),
       }),
       ...(finding.suggestion
@@ -995,7 +1004,7 @@ const post: ReviewSteps['post'] = async (run, loaded, data) => {
         : {}),
     }
   })
-  const images = loaded.previous ? { comments: [], inSummary: [] } : imageFindings(run, data)
+  const images = loaded.previous ? [] : imageFindings(run, data)
   const approve = data.approved
   const worthPosting =
     data.mode === 'full' ||
@@ -1006,16 +1015,16 @@ const post: ReviewSteps['post'] = async (run, loaded, data) => {
 
   const outcome = await run.forge.submitReview(run.repo.path, loaded.mr.id, {
     refs: loaded.diff.refs,
-    comments: [...comments, ...images.comments],
+    comments: [...comments, ...images],
     summary: summaryNote(
       run.options.showCost === false ? { ...data, usage: undefined, durationMs: undefined } : data,
       run.messages,
-      { ...summaryExtras(run, loaded, data, images.inSummary), imageFindings: !loaded.previous },
+      { ...summaryExtras(run, loaded, data), imageFindings: !loaded.previous },
     ),
     event: approve ? 'approve' : 'comment',
   })
   const failed = new Map(outcome.failed.map((f) => [f.comment, f.error]))
-  for (const comment of images.comments) {
+  for (const comment of images) {
     const error = failed.get(comment)
     if (error !== undefined) run.log?.(`image comment on ${comment.path} rejected: ${error}`)
   }
@@ -1033,7 +1042,6 @@ function summaryExtras(
   run: ReviewRun,
   loaded: LoadedReview,
   data: ReviewData,
-  inSummary: readonly AssetResult[] = [],
 ): Parameters<typeof summaryNote>[2] {
   const messages = run.messages ?? englishReviewMessages
   const intro = run.intro
@@ -1046,56 +1054,61 @@ function summaryExtras(
             ...(data.hasRules !== undefined && { hasRules: data.hasRules }),
             ...(data.reviewMd && { reviewMd: data.reviewMd }),
             ...(intro?.noRules && { noRules: intro.noRules }),
+            ...(intro?.noRulesCard && { noRulesCard: intro.noRulesCard(data.head) }),
           },
           messages,
         )
       : ''
   const row = first ? introButtons(intro, data) : []
-  const buttons = row.length ? buttonRow(row, linkLine(row)) : ''
+  const buttons = row.length ? buttonRow(row) : ''
+  const settings = first && intro?.moreButtons?.length ? buttonRow(intro.moreButtons) : ''
   const mcp = first
-    ? introBlock(intro, messages, data.usage?.toolCalls, data.brief?.mcpExample)
+    ? introBlock(intro, messages, data.usage?.toolCalls, data.brief?.mcpExample, data.head)
     : ''
-  const footer = data.mode === 'skipped' ? '' : requestedFooter(intro, messages)
+  const footer = data.mode === 'skipped' ? undefined : requestedFooter(intro, messages)
   const human =
     !loaded.previous && data.human
       ? humanSummaryBlock(data.human, data.brief, messages, {
           ...(intro?.timeBadge && { timeBadge: intro.timeBadge(data.human) }),
+          ...(intro?.timeSplit && { timeSplit: intro.timeSplit(data.head) }),
+          ...(intro?.hintChip && { hintChip: intro.hintChip }),
           mergeRequestUrl: data.mergeRequest.webUrl,
         })
-      : ''
-  const badge = intro?.liveStatus
-    ? `![${messages.t('button.liveStatus')}](${intro.liveStatus})`
-    : ''
-  const live =
-    !loaded.previous && badge
-      ? intro?.liveProgress
-        ? `[${badge}](${intro.liveProgress})`
-        : badge
       : ''
   const counts = countByGroup([
     ...data.comments.filter((comment) => comment.posted),
     ...(loaded.previous ? [] : imageFindingsOf(data.assets)),
   ])
+  const found = counts.mustFix + counts.shouldFix
+  const status = intro?.liveStatusFor?.(data.head) ?? intro?.liveStatus
+  const live =
+    data.mode === 'skipped'
+      ? ''
+      : liveBadgeMarkdown(
+          intro && { ...intro, ...(status && { liveStatus: status }) },
+          messages,
+          `done, ${found ? `${found} ${found === 1 ? 'finding' : 'findings'}` : 'no findings'}`,
+        )
   const counters =
     data.mode === 'skipped'
       ? undefined
       : intro?.countersBadge?.({
-          mustFix: counts.mustFix,
-          shouldFix: counts.shouldFix,
+          ...counts,
           ...(data.assetsChecked && { images: data.assetsChecked }),
         })
-  const images = inSummary.length
-    ? `**${messages.t('assets.title')}**\n\n${assetSummaryLines(inSummary, messages)}`
-    : ''
   return {
     ...(live && { live }),
     ...(human && { human }),
-    ...(counters && { counters }),
-    ...(images && { images }),
+    ...(counters && {
+      counters,
+      countersHref: `${data.mergeRequest.webUrl.replace(/\/+$/, '')}/diffs`,
+    }),
     ...(notice && { notice }),
     ...(buttons && { buttons }),
+    ...(settings && { settings }),
     ...(mcp && { intro: mcp }),
     ...(footer && { footer }),
+    mergeRequestUrl: data.mergeRequest.webUrl,
   }
 }
 

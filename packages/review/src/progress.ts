@@ -1,7 +1,9 @@
 import type { GitForge } from '@holtkeeper/forge'
 
+import { hintedButton } from './buttons.ts'
 import { MARKER_PREFIX } from './dedupe.ts'
-import { liveSteps, stepRow } from './live.ts'
+import type { ReviewIntro } from './format.ts'
+import { liveSteps, stepRow, stepsAlt } from './live.ts'
 import type { ReviewMessages } from './messages.ts'
 import { formatDuration } from './size.ts'
 import { type ReviewStage, minutesLeft } from './stages.ts'
@@ -26,24 +28,57 @@ export interface ReviewProgress {
 
 const quiet: ReviewProgress = { update: () => {}, finish: async () => {}, fail: async () => {} }
 
+/** What the progress note draws besides its text: the parts of `ReviewIntro` it uses. */
+export type ProgressDecor = Pick<
+  ReviewIntro,
+  'liveStatus' | 'liveProgress' | 'stepsBadge' | 'cancel'
+>
+
+/** The linked live status image of a review that is `state` (`review running`, `starting`). */
+export function liveBadgeMarkdown(
+  decor: Pick<ReviewIntro, 'liveStatus' | 'liveProgress'> | undefined,
+  messages: ReviewMessages,
+  state: string,
+): string {
+  if (!decor?.liveStatus) return ''
+  const image = `![${messages.t('live.alt', { state })}](${decor.liveStatus})`
+  return decor.liveProgress ? `[${image}](${decor.liveProgress})` : image
+}
+
 /**
  * The progress note's text for `stage`, `elapsed` minutes after it started: the bold line, then
- * the step row (`stepRow` of `liveSteps`: Prepare, Review, Cross-check for split reviews, Verify
- * when findings are verified, Post) with the time left.
+ * the linked live status image, the step panel image linked to live progress (Prepare, Review,
+ * Cross-check, Verify, Post with the time left in the running step, its alt text the step row in
+ * the review language) and the Cancel review button with its hint under it when `decor` has them;
+ * without the step panel the step row (`stepRow` of `liveSteps`) with the time left as text.
  */
 export function progressText(
   stage: ReviewStage,
   elapsed: number,
   messages: ReviewMessages,
   verify = true,
+  decor?: ProgressDecor,
 ): string {
   const { t } = messages
   const split = 'parts' in stage && stage.parts > 1
-  const row = stepRow(liveSteps(stage, { verify, split }))
+  const steps = liveSteps(stage, { verify, split })
+  const minutes = minutesLeft(stage, elapsed, verify)
   const left = t('progress.left', {
-    time: formatDuration(minutesLeft(stage, elapsed, verify), messages),
+    time: formatDuration(Math.max(1, Math.round(minutes)), messages),
   })
-  return [t('progress.running'), `${row} · ${left}`].join('\n\n')
+  const row = `${stepRow(steps)} · ${left}`
+  const image = decor?.stepsBadge
+    ? `![${stepsAlt(steps, { left, messages })}](${decor.stepsBadge(steps, minutes)})`
+    : ''
+  const panel = image ? (decor?.liveProgress ? `[${image}](${decor.liveProgress})` : image) : row
+  return [
+    t('progress.running'),
+    liveBadgeMarkdown(decor, messages, 'review running'),
+    panel,
+    decor?.cancel ? hintedButton(decor.cancel) : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }
 
 /** How often the note's time left is refreshed while a stage runs. */
@@ -54,8 +89,9 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 const body = (text: string) => `${text.trim()}\n\n${PROGRESS_MARKER}`
 
 /**
- * Posts the "review is running" note on a merge request, first deleting progress notes `owner`
- * left behind (a run that crashed or failed before). Needs `postMergeRequestNote`; without it, or
+ * Posts the "review is running" note on a merge request (with the linked live status image in its
+ * starting state and the Cancel review button from `intro` right away), first deleting progress
+ * notes `owner` left behind (a run that crashed or failed before). Needs `postMergeRequestNote`; without it, or
  * when posting fails, nothing is posted and the returned handle does nothing. Never throws: every
  * forge failure is logged and the review goes on.
  */
@@ -68,6 +104,8 @@ export async function startProgress(options: {
   owner?: string
   /** Whether the review verifies its findings, which adds a step; default true. */
   verify?: boolean
+  /** The live status image, step panel and Cancel review button the note shows. */
+  intro?: ProgressDecor
   log?: (line: string) => void
 }): Promise<ReviewProgress> {
   const { forge, repo, mergeRequest, messages, log } = options
@@ -93,7 +131,19 @@ export async function startProgress(options: {
   let noteId: number
   try {
     noteId = (
-      await forge.postMergeRequestNote(repo, mergeRequest, body(messages.t('progress.running')))
+      await forge.postMergeRequestNote(
+        repo,
+        mergeRequest,
+        body(
+          [
+            messages.t('progress.running'),
+            liveBadgeMarkdown(options.intro, messages, 'starting'),
+            options.intro?.cancel ? hintedButton(options.intro.cancel) : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+        ),
+      )
     ).noteId
   } catch (error) {
     log?.(`posting the progress note failed: ${errorText(error)}`)
@@ -117,6 +167,7 @@ export async function startProgress(options: {
       (Date.now() - current.since) / 60_000,
       messages,
       options.verify !== false,
+      options.intro,
     )
     if (text === shown) return
     shown = text

@@ -1,8 +1,12 @@
-/** A linked button of a bot note: label, image (absent: a bold plain link) and target. */
+/**
+ * A linked button of a bot note: label, image (absent: a bold plain link) and target, and the
+ * hint that explains it, which `hintedButton` puts under the button as plain text.
+ */
 export interface NoteButton {
   label: string
   href: string
   image?: string
+  hint?: string
 }
 
 /**
@@ -18,10 +22,11 @@ export const buttonMarkdown = (button: NoteButton) =>
     : `**[${button.label}](${button.href})**`
 
 /**
- * `buttons` side by side as one markdown paragraph, followed by the `below` lines (small print
- * such as `linkLine`) in the same paragraph after `<br>`, so they sit right under the buttons
- * instead of a paragraph margin away. Separate the row from other blocks with a blank line.
- * `''` when there is nothing to show.
+ * `buttons` side by side as one markdown paragraph, followed by the `below` lines (small print) in
+ * the same paragraph after `<br>`, so they sit right under the buttons instead of a paragraph
+ * margin away. Separate the row from other blocks with a blank line. The image's alt text inside
+ * each link already gives email clients and screen readers a clickable label, so no plain-link
+ * copy of the row is needed. `''` when there is nothing to show.
  */
 export function buttonRow(
   buttons: readonly NoteButton[],
@@ -33,8 +38,10 @@ export function buttonRow(
     .join('<br>\n')
 }
 
-/** The buttons as plain links in one `<sub>` line, for email, notifications and screen readers. */
-export const linkLine = (buttons: readonly NoteButton[]) =>
-  buttons.length
-    ? `<sub>${buttons.map((button) => `[${button.label}](${button.href})`).join(' · ')}</sub>`
-    : ''
+/**
+ * One button with its hint on its own line right under it, as small plain text outside the
+ * button's link: GitLab cannot center text next to an inline image, and only the button itself
+ * should start its action. Without a hint, just the button.
+ */
+export const hintedButton = (button: NoteButton) =>
+  buttonRow([button], button.hint ? [`<sub>${button.hint}</sub>`] : [])

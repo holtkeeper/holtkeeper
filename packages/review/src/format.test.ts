@@ -5,6 +5,7 @@ import {
   ACTIONS_START,
   DISMISSED_MARKER,
   REVIEW_OFF_MARKER,
+  clampSentences,
   commentBody,
   commentFinding,
   dismissedFindingBody,
@@ -19,6 +20,7 @@ import {
   rulesNotice,
   sizeAdviceBlock,
   sizeCallout,
+  strikeFinding,
   summaryNote,
   summaryTitle,
 } from './format.ts'
@@ -69,10 +71,9 @@ test('commentBody leads with the group label, runs the title into the body and k
     body: 'Use a named function.',
     source: 'agent',
   })
-  expect(body.split('\n\n').slice(0, 2)).toEqual([
-    '**Should fix**',
-    '**Name the widget factory.** Use a named function.',
-  ])
+  expect(body.split('\n\n')[0]).toBe(
+    '**Should fix** · **Name the widget factory.** Use a named function.',
+  )
   expect(commentFinding(body)).toEqual({ category: 'style', severity: 'minor', findingId: 'f-12' })
   expect(findingTitle(body)).toBe('Name the widget factory')
   const major = commentBody({
@@ -83,7 +84,7 @@ test('commentBody leads with the group label, runs the title into the body and k
     body: 'Clamp it at zero.',
     source: 'lint',
   })
-  expect(major).toStartWith('**Must fix**\n\n**Widget count can go negative.** Clamp it at zero.')
+  expect(major).toStartWith('**Must fix** · **Widget count can go negative.** Clamp it at zero.')
   expect(commentFinding(major)).toEqual({ category: 'bug', severity: 'major', findingId: 'f-13' })
   expect(commentFinding('Plain reply without a marker.')).toBeUndefined()
   expect(commentFinding('Summary\n\n<!-- holtkeeper:review summary head=abc -->')).toBeUndefined()
@@ -175,7 +176,11 @@ test('summaryNote counts flagged images as findings unless this review did not p
   }
   const note = summaryNote(data)
   expect(note).toStartWith('### Review of `aaaaaaa`: 2 findings, 1 suggestion')
-  expect(note).toContain('**Must fix** 1 · **Should fix** 1 · **Images checked** 3')
+  expect(note).toContain(
+    '**Must fix** 1 · **Should fix** 1 · **Suggestions** 1 · **Images checked** 3',
+  )
+  expect(note).toContain('<summary>2 findings, 1 suggestion in 3 files</summary>')
+  expect(note).toContain('- **Should fix** · big · image')
   expect(summaryNote(data, undefined, { imageFindings: false })).toStartWith(
     '### Review of `aaaaaaa`: 1 finding\n',
   )
@@ -199,26 +204,106 @@ test('summaryNote follows the mockup order', () => {
     undefined,
     {
       live: '[![Live status](https://hk.example/badge/review/abc.svg)](https://hk.example/reviews)',
-      human: '![~2 min](https://hk.example/badge/time/2-quick.svg)',
+      human: '<details><summary>~2 min to review</summary>\n\nx\n\n</details>',
       counters: 'https://hk.example/badge/counts/1-0-2.svg',
-      notice: '**Rules used**\n\n- `REVIEW.md`',
+      notice: '<details><summary>Rules used: REVIEW.md</summary>\n\n- `REVIEW.md`\n\n</details>',
       buttons: '[![Edit REVIEW.md](e.svg)](e)',
       intro: introBlock({ mcpPromo: { url: 'https://hk.example/agents' } }),
+      mergeRequestUrl: 'https://forge.test/mr/7',
     },
   )
   const order = [
     '### Review of `aaaaaaa`: 1 finding',
     '![Live status]',
-    '![~2 min]',
     'The widget factory is fine.',
     '![Must fix 1 · Should fix 0 · Images checked 2](https://hk.example/badge/counts/1-0-2.svg)',
-    '**Rules used**',
     '[![Edit REVIEW.md]',
     'https://hk.example/agents',
+    '<summary>~2 min to review',
+    '<summary>1 finding in 1 file</summary>',
+    '<summary>Rules used: REVIEW.md',
   ].map((part) => note.indexOf(part))
   expect(order.every((index) => index >= 0)).toBe(true)
   expect(order).toEqual(order.toSorted((a, b) => a - b))
+  expect(note).toContain('- **Must fix** · [Widget 1](https://forge.test/mr/7/diffs#')
   expect(note).not.toContain('(s)')
+})
+
+const WALK = [{ files: ['src/part-0.ts'], change: 'Caches widgets.' }]
+
+const many = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    ...posted(String(index + 1), index % 3 ? 'minor' : 'major'),
+    path: `src/part-${index % 4}.ts`,
+    line: index + 10,
+  }))
+
+/** Lines a reader sees with every `<details>` block closed. */
+const visibleLines = (note: string) =>
+  note
+    .replace(/<details><summary>(.*?)<\/summary>[\s\S]*?<\/details>/g, '$1')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split('\n')
+    .filter((line) => line.trim() && line.trim() !== '>')
+
+test('a summary of 15 findings stays within 12 visible lines, the rest collapsed', () => {
+  const note = summaryNote(
+    {
+      ...base,
+      summary:
+        'The widget cache drops entries early. The shape loader retries forever. The rest reads well. Naming is consistent.',
+      comments: many(15),
+      skipped: [{ path: 'shelf.bin', reason: 'binary' as const }],
+      threads: [{ discussionId: 't1', action: 'resolved' as const, reason: 'fixed' }],
+      walkthrough: WALK,
+      usage: { turns: 3, costUsd: 0.42 },
+      durationMs: 300_000,
+    },
+    undefined,
+    {
+      live: '[![Live status: done, 15 findings](https://hk.example/badge/review/t.svg)](https://hk.example/reviews)',
+      human: '<details><summary>~25 min to review · Medium</summary>\n\nx\n\n</details>',
+      counters: 'https://hk.example/badge/counts/5-10.svg',
+      notice: '<details><summary>Rules used: REVIEW.md</summary>\n\n- `REVIEW.md`\n\n</details>',
+      buttons: '[![Edit REVIEW.md](e.svg)](e)&nbsp; [![Repository settings](r.svg)](r)',
+      intro:
+        '[![Your coding agent can ask Holtkeeper too.](https://hk.example/badge/card/mcp/t.svg)](https://hk.example/agents)',
+      mergeRequestUrl: 'https://forge.test/mr/7',
+    },
+  )
+  const lines = visibleLines(note)
+  expect(lines.length).toBeLessThanOrEqual(12)
+  expect(note).toContain(
+    'The widget cache drops entries early. The shape loader retries forever.\n',
+  )
+  expect(note).toContain('<summary>15 findings in 4 files</summary>')
+  expect(note).toContain('The rest reads well. Naming is consistent.')
+  expect(note).toContain('<summary>Not reviewed: 1 file</summary>')
+  expect(note).toContain('The review took ~5 min and cost $0.42.')
+  expect(note.indexOf('Not reviewed')).toBeGreaterThan(note.indexOf('<summary>Walkthrough'))
+})
+
+test('clampSentences cuts after whole sentences and never inside code', () => {
+  expect(clampSentences('One. Two! Three?', 2)).toEqual({ head: 'One. Two!', rest: 'Three?' })
+  expect(clampSentences('Call `a.b()` first. Then go.', 1)).toEqual({
+    head: 'Call `a.b()` first.',
+    rest: 'Then go.',
+  })
+  expect(clampSentences('Version 1.2 is out', 1)).toEqual({ head: 'Version 1.2 is out', rest: '' })
+})
+
+test('strikeFinding strikes the dismissed finding in the summary list once', () => {
+  const note = summaryNote(
+    { ...base, comments: [posted('1', 'major'), posted('2', 'minor')] },
+    undefined,
+    {
+      mergeRequestUrl: 'https://forge.test/mr/7',
+    },
+  )
+  const struck = strikeFinding(note, 'Widget 2.')
+  expect(struck).toContain('- ~~**Should fix** · [Widget 2](')
+  expect(struck).toContain('- **Must fix** · [Widget 1](')
+  expect(strikeFinding(struck, 'Widget 2')).toBe(struck)
 })
 
 test('summaryNote writes the counters as text without an image and hides details in a collapsed block', () => {
@@ -228,7 +313,9 @@ test('summaryNote writes the counters as text without an image and hides details
     stats: { ...stats, dropped: { ...stats.dropped, belowSeverity: 2 } },
   })
   expect(note).toContain('**Must fix** 0 · **Should fix** 0')
-  expect(note).toContain('<details><summary>Details</summary>')
+  expect(note).toContain(
+    '<details><summary>Not reviewed: 1 file, 2 findings below the threshold</summary>',
+  )
   expect(note).toContain('- `shelf.bin`')
   expect(note).toContain('2 findings')
   const translated = summaryNote(base, marked)
@@ -311,11 +398,13 @@ test('rulesNotice lists each source with its link, kind, rule count and topics',
     reviewMd: 'repo',
   })
   expect(notice.split('\n')).toEqual([
-    '**Rules used**',
+    '<details><summary>Rules used: REVIEW.md, AGENTS.md + 2 more</summary>',
     '',
     '- [`REVIEW.md`](https://forge.test/r) · repository · 12 rules: errors, naming · changed in this merge request, the target branch version was used',
     '- `AGENTS.md`, `CLAUDE.md` · context',
     '- Linked: `REVIEW.md` · from another repository · skipped: not readable',
+    '',
+    '</details>',
   ])
   expect(
     rulesNotice({
@@ -364,13 +453,15 @@ test('rulesNotice lists the page sources in order and leaves out blocks and unto
     reviewMd: 'virtual',
   })
   expect(notice.split('\n')).toEqual([
-    '**Rules used**',
+    '<details><summary>Rules used: REVIEW.md, docs/style.md + 3 more</summary>',
     '',
-    '- [`rules page`](https://hk.example/r) · rules page, edited in Holtkeeper · 2 rules',
+    '- `REVIEW.md` · virtual, edited in Holtkeeper · 2 rules',
     '- `docs/style.md` · included · 3 rules',
     '- `shapes/widget-core › REVIEW.md` · from another repository',
     '- `shapes/gone › REVIEW.md` · from another repository · skipped: cycle',
     '- `AGENTS.md` · context',
+    '',
+    '</details>',
   ])
 })
 
@@ -382,7 +473,7 @@ test('rulesNotice shows no callout when the rules page has rules but the reposit
     noRules: [{ label: 'Write rules in Holtkeeper', href: 'https://hk.example/w' }],
   })
   expect(notice).not.toContain('No review rules')
-  expect(notice).toContain('`rules page`')
+  expect(notice).toContain('`REVIEW.md` · virtual')
   expect(
     rulesNotice({
       sources: [{ label: 'REVIEW.md', kind: 'include', status: 'missing' }],
@@ -424,12 +515,11 @@ test('imageFindingBody measures the image and says what the suggestion would mak
     { id: 'img-1', footer: '[Image settings](x)' },
   )
   const parts = body.split('\n\n')
-  expect(parts[0]).toBe('**Must fix**')
-  expect(parts[1]).toStartWith(
-    '**This PNG image is 1.8 MB at 3000×2000.** It is above the limit of 500 kB. A modern format',
+  expect(parts[0]).toStartWith(
+    '**Must fix** · **This PNG image is 1.8 MB at 3000×2000.** The limit is 500 kB.',
   )
-  expect(parts[1]?.match(/\*\*This/g)).toHaveLength(1)
-  expect(parts[2]).toBe(
+  expect(parts[0]?.match(/\*\*This/g)).toHaveLength(1)
+  expect(parts[1]).toBe(
     '| Size | Dimensions | Format |\n| --- | --- | --- |\n| 1.8 MB → ~600 kB | 3000×2000 | PNG → WebP |',
   )
   expect(body).toContain('[Image settings](x)')
@@ -509,16 +599,28 @@ test('introButtons puts Edit REVIEW.md first: the rules page, or the forge edito
 test('introBlock and requestedFooter render only what the intro carries', () => {
   expect(introBlock(undefined)).toBe('')
   const block = introBlock({
-    preferencesUrl: 'https://panel.test/me',
     mcpPromo: {
       url: 'https://panel.test/agents',
       button: { label: 'Set up MCP', href: 'https://panel.test/agents', image: 'https://p/m.svg' },
     },
   })
   expect(block).toStartWith('> 💡 **Your coding agent can ask Holtkeeper too.**')
-  expect(block).toContain('> [![Set up MCP](https://p/m.svg)](https://panel.test/agents)')
-  expect(block).toEndWith(
-    '<sub>Shown because you have no Holtkeeper MCP token in use. Turn reviews off for your MRs in [My review preferences](https://panel.test/me).</sub>',
+  expect(block).toEndWith('> [![Set up MCP](https://p/m.svg)](https://panel.test/agents)')
+  expect(block).not.toContain('Shown because')
+  const card = introBlock(
+    {
+      mcpPromo: {
+        url: 'https://panel.test/agents',
+        card: ({ head, stats: withStats }) => `https://p/card/${head}-${withStats}.svg`,
+      },
+    },
+    undefined,
+    undefined,
+    undefined,
+    'abc1234',
+  )
+  expect(card).toMatch(
+    /^\[!\[Your coding agent can ask Holtkeeper too\. Set up MCP in 2 minutes\]\(https:\/\/p\/card\/abc1234-false\.svg\)\]\(https:\/\/panel\.test\/agents\)$/,
   )
   const tools = ['package_api', 'find_packages']
   const counted = introBlock(
@@ -536,6 +638,16 @@ test('introBlock and requestedFooter render only what the intro carries', () => 
     'code.search': 9,
   })
   expect(few).not.toContain('asked Holtkeeper')
-  expect(requestedFooter({})).toBe('')
-  expect(requestedFooter({ requested: { bot: 'shape-bot' } })).toContain('mention @shape-bot again')
+  expect(requestedFooter({})).toBeUndefined()
+  expect(requestedFooter({ requested: { bot: 'shape-bot' } })?.line).toContain(
+    'mention `@shape-bot` again',
+  )
+  expect(
+    requestedFooter({
+      requested: {
+        bot: 'shape-bot',
+        chip: { label: 'Auto-review off here', href: 'https://p/s', image: 'https://p/chip.svg' },
+      },
+    })?.chip,
+  ).toBe('[![Auto-review off here](https://p/chip.svg)](https://p/s)')
 })

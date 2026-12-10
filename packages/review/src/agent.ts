@@ -321,10 +321,11 @@ export interface AgentReviewOptions {
 /**
  * Where an agent review is: `review` when its passes start and each time a pass over a part
  * finishes (`parts` counts those passes, second passes included, and is 1 for a diff reviewed in
- * one pass), `cross` when the cross-part pass of a split review starts.
+ * one pass; `findings` counts the candidate findings of the finished passes), `cross` when the
+ * cross-part pass of a split review starts.
  */
 export type AgentProgress =
-  | { stage: 'review'; parts: number; done: number }
+  | { stage: 'review'; parts: number; done: number; findings?: number }
   | { stage: 'cross'; parts: number }
 
 /** The prompt block of the cross-part pass: its task and what the parts already found. */
@@ -1100,6 +1101,7 @@ export async function runAgentReview(options: AgentReviewOptions): Promise<Revie
   // Planned while the parts run; it only feeds the cross-part pass. Never rejects.
   const planned = planScenarios(options).catch((): ReviewScenario[] => [])
   let done = 0
+  let found = 0
   const settled = await settledInParallel(jobs, SPLIT_CONCURRENCY, options.signal, (job) =>
     reviewPass(
       options,
@@ -1109,10 +1111,15 @@ export async function runAgentReview(options: AgentReviewOptions): Promise<Revie
       REVIEW_BUDGET_SHARES.parts / jobs.length,
       `review part ${job.index + 1}/${parts.length}${job.second ? ' (second pass)' : ''}`,
       PART_EFFORT,
-    ).finally(() => {
-      done++
-      options.onProgress?.({ stage: 'review', parts: jobs.length, done })
-    }),
+    )
+      .then((pass) => {
+        found += pass.candidates.length
+        return pass
+      })
+      .finally(() => {
+        done++
+        options.onProgress?.({ stage: 'review', parts: jobs.length, done, findings: found })
+      }),
   )
   const errors = settled.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []))
   const stop = errors.find(isBudgetStop)

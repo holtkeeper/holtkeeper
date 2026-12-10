@@ -6,6 +6,13 @@ import { join } from 'node:path'
 import { createFakeRunner } from '@holtkeeper/exec/testing'
 import type { DiffFile, Discussion } from '@holtkeeper/forge'
 import type { QualityCheck } from '@holtkeeper/quality'
+import {
+  type ButtonIcon,
+  bannerBadge,
+  buttonBadge,
+  countersBadge,
+  statusBadge,
+} from '@holtkeeper/review-ui'
 import { memoryStore } from '@holtkeeper/store/memory'
 
 import { HEAD, addedFile, fakeAgent, fakeForge, guideOf } from '../test/fakes.ts'
@@ -81,6 +88,65 @@ const depLock = (deps: Record<string, string>, versions: Record<string, string>)
       ),
     },
   })
+
+const button = (name: string, label: string, icon: ButtonIcon) => ({
+  label,
+  href: `https://hk.example/${name}`,
+  image: `https://hk.example/badge/button/${name}.svg`,
+  svg: buttonBadge({ label, icon }),
+})
+
+/** About twelve text lines of a GitLab note column: what the summary may show before its first collapsed block. */
+const SUMMARY_PIXEL_BUDGET = 300
+const TEXT_LINE = 21
+const CHARS_PER_LINE = 110
+const BLOCK_GAP = 12
+const COLUMN_WIDTH = 860
+const IMAGE_GAP = 8
+
+/**
+ * Rendered height of the markdown `visible` in a note column: images at the size their SVG
+ * declares (a row of them wraps when wider than the column), text at about 21 px per wrapped
+ * line, a gap between blocks, a heading as one line.
+ */
+function visibleHeight(visible: string, images: ReadonlyMap<string, string>): number {
+  const sizeOf = (url: string) => {
+    const svg = images.get(url)
+    if (!svg) throw new Error(`no SVG for ${url}`)
+    return {
+      width: Number(/ width="([\d.]+)"/.exec(svg)?.[1]),
+      height: Number(/ height="([\d.]+)"/.exec(svg)?.[1]),
+    }
+  }
+  const imageRows = (urls: readonly string[]) => {
+    const rows: { width: number; height: number }[] = []
+    for (const size of urls.map(sizeOf)) {
+      const row = rows.at(-1)
+      if (row && row.width + IMAGE_GAP + size.width <= COLUMN_WIDTH) {
+        row.width += IMAGE_GAP + size.width
+        row.height = Math.max(row.height, size.height)
+      } else rows.push({ ...size })
+    }
+    return rows.reduce((sum, row) => sum + row.height, 0) + IMAGE_GAP * (rows.length - 1)
+  }
+  const blocks = visible
+    .split('\n\n')
+    .map((block) => block.trim())
+    .filter((block) => block && !/^<!--.*-->$/s.test(block))
+  const lineHeight = (line: string) => {
+    const urls = [...line.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((match) => match[1] ?? '')
+    if (urls.length) return imageRows(urls)
+    const plain = line.replace(/^#+ /, '').replace(/[*_`]/g, '')
+    return Math.max(1, Math.ceil(plain.length / CHARS_PER_LINE)) * TEXT_LINE
+  }
+  const heights = blocks.map((block) =>
+    block
+      .split(/<br>\n?|\n/)
+      .filter(Boolean)
+      .reduce((sum, line) => sum + lineHeight(line), 0),
+  )
+  return heights.reduce((sum, height) => sum + height, 0) + BLOCK_GAP * (heights.length - 1)
+}
 
 const runOf = (extra: Partial<ReviewRun> & Pick<ReviewRun, 'forge'>): ReviewRun => ({
   repo,
@@ -216,7 +282,7 @@ describe('reviewMergeRequest', () => {
         source: 'agent',
       }),
     )
-    expect(submission?.comments[0]?.body).toStartWith('**Must fix**\n\n**Rounding missing.**')
+    expect(submission?.comments[0]?.body).toStartWith('**Must fix** · **Rounding missing.**')
     expect(submission?.summary).toStartWith('### Review of `')
     expect(submission?.summary).toContain('**Must fix** 1 · **Should fix** 0')
     expect(submission?.summary).toContain('bun.lock')
@@ -275,7 +341,9 @@ describe('reviewMergeRequest', () => {
       expect(submissions[0]?.comments.map((c) => c.body).join('\n')).toContain(
         `Rule: [\`REVIEW.md › Money\`](https://git.example/games/a/-/blob/${HEAD}/REVIEW.md#L3)`,
       )
-      expect(submissions[0]?.summary).toContain('**Rules used**\n\n- [`REVIEW.md`](')
+      expect(submissions[0]?.summary).toContain(
+        '<details><summary>Rules used: REVIEW.md</summary>\n\n- [`REVIEW.md`](',
+      )
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -1283,7 +1351,92 @@ describe('review size', () => {
       intro: { liveStatus: 'https://hk.example/badge/review/abc.svg' },
     })
     const lines = (submissions[0]?.summary ?? '').split('\n\n')
-    expect(lines[1]).toBe('![Live status](https://hk.example/badge/review/abc.svg)')
+    expect(lines[1]).toBe(
+      '![Live status: done, no findings](https://hk.example/badge/review/abc.svg)',
+    )
+  })
+
+  test('the visible part of a full summary fits the pixel budget', async () => {
+    const { forge, submissions } = fakeForge({ files, discussions: [] })
+    const { agent } = fakeAgent({
+      review: [
+        review([
+          {
+            path: 'src/price.ts',
+            line: 2,
+            severity: 'major',
+            category: 'bug',
+            title: 'Rounding missing',
+            body: 'Money must be rounded to cents.',
+          },
+        ]),
+      ],
+    })
+    const buttons = [
+      button('edit-review', 'Edit REVIEW.md', 'edit-file'),
+      button('repo-settings', 'Repository settings', 'settings'),
+      button('no-auto-review', 'No auto-review for this MR', 'eye-off'),
+    ]
+    const images = new Map<string, string>([
+      [
+        'https://hk.example/badge/review/abc.svg',
+        statusBadge({
+          state: 'done',
+          agentsRunning: 0,
+          agentsTotal: 4,
+          elapsedMs: 312_000,
+          findings: 12,
+          images: 3,
+        }),
+      ],
+      [
+        'https://hk.example/badge/counts.svg',
+        countersBadge({
+          counters: [
+            { label: 'Must fix', count: 8, tone: 'red' },
+            { label: 'Should fix', count: 4, tone: 'amber' },
+            { label: 'Suggestions', count: 3, tone: 'violet' },
+            { label: 'Images checked', count: 3, tone: 'green' },
+          ],
+        }),
+      ],
+      [
+        'https://hk.example/badge/card/mcp.svg',
+        bannerBadge({
+          tone: 'violet',
+          icon: 'sparkle',
+          text: 'This review asked Holtkeeper 9 times. Your coding agent can too.',
+          strong: true,
+          note: 'For example: how `some-lib` is used across your repositories before removing it.',
+          action: 'Set up MCP in 2 minutes ›',
+        }),
+      ],
+      ...buttons.map((each) => [each.image, each.svg] as [string, string]),
+    ])
+    await reviewMergeRequest({
+      ...runOf({
+        forge: requireReviewForge(forge),
+        agent,
+        guide: async () => ({ ...guideOf('Check money.', ['REVIEW.md']), reviewMd: 'repo' }),
+      }),
+      intro: {
+        liveStatus: 'https://hk.example/badge/review/abc.svg',
+        liveProgress: 'https://hk.example/reviews',
+        countersBadge: () => 'https://hk.example/badge/counts.svg',
+        editReview: buttons[0]!,
+        buttons: buttons.slice(1),
+        moreButtons: [button('my-preferences', 'My review preferences', 'user')],
+        mcpPromo: {
+          url: 'https://hk.example/agents',
+          card: () => 'https://hk.example/badge/card/mcp.svg',
+        },
+      },
+    })
+    const summary = submissions[0]?.summary ?? ''
+    const visible = summary.slice(0, summary.indexOf('<details>'))
+    expect(visible).toContain('badge/card/mcp.svg')
+    expect(visible).not.toContain('my-preferences')
+    expect(visibleHeight(visible, images)).toBeLessThanOrEqual(SUMMARY_PIXEL_BUDGET)
   })
 
   test("the agent's own estimate is used within the bounds and kept by incremental runs", async () => {

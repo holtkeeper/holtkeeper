@@ -22,7 +22,16 @@ export * from './go-guidelines/index.ts'
 export * from './guidelines.ts'
 export * from './human.ts'
 export * from './impact.ts'
-export { liveSteps, stepRow } from './live.ts'
+export {
+  boxSteps,
+  liveSteps,
+  localBoxes,
+  stepDetailText,
+  stepRow,
+  stepStateWords,
+  stepsAlt,
+} from './live.ts'
+export type { BoxState, BoxStep } from './live.ts'
 export * from './messages.ts'
 export * from './outcome.ts'
 export * from './phase.ts'

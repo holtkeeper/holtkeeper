@@ -18,15 +18,23 @@ GitLab strips forms and scripts from comments, so a button is an image inside a 
 | `actionPage(options)`                               | Self-contained HTML for the tab GitLab opens. See below. A GET never acts, so link scanners and unfurlers are harmless. All values escaped; `postUrl` must be `http(s)` or a `/path`, `returnUrl` an absolute `http(s)` URL.                                      |
 | `ACTION_PAGE_SCRIPT_HASH`, `ACTION_PAGE_STYLE_HASH` | `'sha256-…'` of the page's inline script and style, for `script-src` / `style-src` when no nonce is used. The script is the same for every page; values travel in `data-` attributes.                                                                             |
 
-`actionPage({ token, postUrl, returnUrl, note?, label?, successText?, failedText?, backLabel?, lang?, nonce? })`:
-GitLab opens external links in a new tab, so the page does not navigate. Its script sends
-`fetch(postUrl, { method: 'POST', credentials: 'omit', body: token=<token> })`, shows `successText`
-(for example "✓ Review started", from `MESSAGES`) and calls `window.close()`; if the tab is still
-open 300 ms later it does `location.replace(returnUrl#note_<note>)`, so history keeps one entry. A
-failed or non-2xx request shows `failedText` and a link back to `returnUrl`. Without JavaScript a
-`<noscript>` form posts the same `token` field.
+`actionPage({ token, postUrl, returnUrl, note?, label?, pending?, done?, already?, failed?, hint?, backLabel?, lang?, nonce? })`
+(`done`, `already` and `failed` are `ActionPageText { title, detail? }`):
+GitLab opens external links in a new tab, so the page does not navigate. It shows a large headline
+with an icon (a spinner while `pending`) in an opaque card that follows the light or dark system
+theme; the headline has `role="status"` and `aria-live="polite"` and takes the focus when the state
+changes. Its script sends `fetch(postUrl, { method: 'POST', credentials: 'omit', body: token=<token> })`
+and reads the JSON answer: `result: 'already'` shows the `already` state (for example "A review is
+already running"), anything else the `done` state with its detail ("Review started" / "Findings appear
+as threads on the diff."); a failed, non-2xx or non-JSON answer shows `failed` with a link back to the
+merge request. Under the result `hint` says "Click anywhere to close this tab": a click anywhere but on
+a link, Enter or Escape calls `window.close()`, and if the tab is still open 250 ms later it does
+`location.replace(returnUrl#note_<note>)`, so history keeps one entry. Inline CSS and SVG only. Without
+JavaScript a `<noscript>` form posts the same `token` field.
 
-Payload: `{ forge, repo, mr, note?, action: 'review' | 'dismiss' | 'cancel' | 'unapprove', finding?, issuedAt }`,
+Payload: `{ forge, repo, mr, note?, action, finding?, issuedAt }` with `action` one of `ACTIONS`: `review`,
+`dismiss`, `cancel` (No auto-review for this MR), `stop` (Cancel review), `resume` (Turn back on),
+`unapprove` and `hide-banner`;
 `issuedAt` and `now` in milliseconds since the epoch. Making an action idempotent (once per head
 commit) is the caller's job.
 
@@ -35,8 +43,14 @@ commit) is the caller's job.
 Every renderer returns a standalone SVG document string with `role="img"`, `aria-label`, a
 `<title>`, and light and dark palettes switched by `@media (prefers-color-scheme: dark)` in an
 embedded `<style>` (GitLab shows external SVG as `<img>`, which keeps that style). All text is
-XML-escaped; the same input gives the same string. Labels are always English: the server never
-passes translated texts.
+XML-escaped; the same input gives the same string. Labels are always English; hints and card text are
+whatever the caller passes (the server passes the review language). Every box is opaque and bordered
+in both palettes, so badges read on GitLab's light and dark comment backgrounds whatever the system
+theme says (tests check the borders against `#ffffff` and `#1f1e24` and labels at 4.5:1).
+
+Widths of Cyrillic text come from the Latin letter of the same shape (`textWidth`). `wrapText(text,
+maxWidth, style)` and `wrapRuns(runs, maxWidth, size)` (`TextRun { text, weight?, mono? }`) break text
+into lines for the badges that wrap; `PANEL_WIDTH` (640) is the width of panels and cards.
 
 An SVG shown through `<img>` cannot load web fonts, so text is set in `BADGE_FONT`, the system UI
 stack GitLab users have (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `Roboto`,
@@ -51,14 +65,20 @@ Every button (`buttonBadge`, `countButtonBadge`) shares `BUTTON_GEOMETRY`: 28 px
 radius, 11 px padding on both sides, a 14 px icon and a 7 px gap before the 12.5 px medium label.
 `buttonWidth(label)` is the resulting width: padding + icon + gap + label + padding, rounded up.
 
-| Export                                                                             | Draws                                                                                                                                                                                                |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `buttonBadge({ label, icon, tone? })`                                              | 28 px pill button; `tone` `default`, `accent` (amber) or `danger`; icons in `BUTTON_ICONS`.                                                                                                          |
-| `countButtonBadge({ label, count, countLabel?, icon? })`                           | Button with an amber count pill ("View suggestions" + "7 waiting") 8 px after the label and 8 px before the edge. Pill padding `PILL_PADDING` on both sides; `countButtonLayout` gives its geometry. |
-| `statusBadge({ state, agentsRunning, agentsTotal, elapsedMs, findings, images? })` | Review status line: state dot (with a halo while running), agents, elapsed time, findings, chevron. Empty segments are left out.                                                                     |
-| `timeBadge({ minutes, band })`                                                     | "~25 min to review" with a four-step meter filled up to the band and the band name.                                                                                                                  |
-| `releaseBadge({ label, version, counts, status, ok })`                             | 34 px release overview summary: a tag icon, "Suggested" and the version in mono, the counts muted and the review status in a pill (green when `ok`, amber otherwise).                                |
-| `countersBadge({ counters })`                                                      | The summary's counter cards (`{ label, count, tone: 'red' \| 'amber' \| 'green' }`, e.g. Must fix, Should fix, Images checked), 52 px tall; the aria label lists them.                               |
+| Export                                                                             | Draws                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `buttonBadge({ label, icon, tone? })`                                              | 28 px pill button; `tone` `default`, `accent` (amber), `danger`, `soft` (calm blue tint, Dismiss), `violet` (MCP, auto-approve), `success` (green chip) or `muted` (state chip); icons in `BUTTON_ICONS`.                                                                                                                                                     |
+| `hintButtonBadge({ label, icon, tone?, hint, maxWidth? })`                         | The button with its hint as plain dim text beside it (no box), wrapped within `maxWidth` (default 420), as one image; the aria label is "label: hint". Kept for notes of older versions: new notes put the hint under the button as text.                                                                                                                     |
+| `chipBadge({ label, tone })`                                                       | A 22 px state or tag chip, drawn unlike a button: a pill with a colored dot and a 600-weight label, no icon; `ChipTone` `neutral`, `red`, `amber`, `green`, `violet`, `blue` or `off` (dashed border).                                                                                                                                                        |
+| `stepsBadge({ steps, left?, width?, words?, title? })`                             | The step panel: five equal boxes (`StepState` `done` ✓, `running` ●, `pending`, `failed` ✕, `canceled` ■ in its own amber tint, `skipped` struck through); the running box adds its detail ("2 of 5 parts") and `left` ("~6 min left") as wrapped lines; single-line labels are centered; `words` and `title` localize the aria label ("Review steps: …").    |
+| `cardBadge({ tone, icon, lead, title?, body?, chips?, note?, button?, width? })`   | A card (`CardTone` `violet` for the auto-approve banner, `amber` for "no review rules"): bold lead (with `title` on a line of its own), wrapped body with `code` spans in mono, `name ×count` chips, a muted note and a button drawn inside in the card's tone, after the chips when it fits; the aria label is the whole text.                               |
+| `bannerBadge({ tone, icon, text, strong?, note?, action, width? })`                | A compact card with the action right-aligned ("Set up MCP ›"): the text (bold with `strong`) and an optional dim note cut to one line. The summary's MCP suggestion and the started note's banner.                                                                                                                                                            |
+| `splitBadge({ rows, width? })`                                                     | "Where the time goes": a stacked bar with one colored segment per row (sized by minutes) and a legend in four columns (name, `12 min · 3 files`); the aria label lists the rows.                                                                                                                                                                              |
+| `countButtonBadge({ label, count, countLabel?, icon? })`                           | Button with an amber count pill ("View suggestions" + "7 waiting") 8 px after the label and 8 px before the edge. Pill padding `PILL_PADDING` on both sides; `countButtonLayout` gives its geometry.                                                                                                                                                          |
+| `statusBadge({ state, agentsRunning, agentsTotal, elapsedMs, findings, images? })` | Review status line: state dot (with a halo while running), agents, elapsed time, findings, chevron in a fixed slot at the end. Empty segments are left out. `starting` is the state before the job reports any progress.                                                                                                                                      |
+| `timeBadge({ minutes, band })`                                                     | "~25 min to review" with a four-step meter filled up to the band and the band name.                                                                                                                                                                                                                                                                           |
+| `releaseBadge({ label, version, counts, status, ok })`                             | 34 px release overview summary: a tag icon, "Suggested" and the version in mono, the counts muted and the review status in a pill (green when `ok`, amber otherwise).                                                                                                                                                                                         |
+| `countersBadge({ counters, width? })`                                              | Counter cards (`{ label, count, tone }`, `CounterTone` `red`, `amber`, `green`, `violet` or `neutral` for zeros; `count` may be a string such as `1.8 MB → ~200 kB`, drawn smaller when long), 46 px tall, the cards always sharing the full width; the aria label lists them. The summary counters and the image finding's Size / Dimensions / Format cards. |
 
 `formatElapsed` and `formatMinutes` give the texts the badges use; `escapeXml`, `textWidth` and the
 font stacks are exported for callers that draw their own SVG.

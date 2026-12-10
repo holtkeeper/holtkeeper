@@ -15,7 +15,7 @@ import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 
 import { createApp } from '../src/app.ts'
-import { autoApproveFor, revokeApproval } from '../src/auto-approve.ts'
+import { autoApproveFor, revokeApproval, syncApprovalBanners } from '../src/auto-approve.ts'
 
 let realFile: string | undefined
 let readFails = false
@@ -46,13 +46,14 @@ const forge = {
       diff: '+x',
     })),
   }),
-  listDiscussions: async () => discussions,
-  postMergeRequestNote: async (_repo: string, _id: number, body: string) => {
+  listDiscussions: async (_repo: string, id: number) =>
+    discussions.filter((discussion) => discussion.id.endsWith(`@${id}`)),
+  postMergeRequestNote: async (_repo: string, id: number, body: string) => {
     notes.push(body)
     discussions = [
       ...discussions,
       {
-        id: `n${notes.length}`,
+        id: `n${notes.length}@${id}`,
         resolvable: false,
         resolved: false,
         notes: [{ id: notes.length, author: 'hk-bot', body, createdAt: '', system: false }],
@@ -247,15 +248,42 @@ describe('/api/approvals', () => {
   })
 })
 
+const banners = () => discussions.flatMap((discussion) => discussion.notes).map((note) => note.body)
+
 describe('auto-approve', () => {
   test('an unconfigured repository gets the banner once and a would-approve decision', async () => {
     await autoApproveFor(deps)(releaseInput())
     await autoApproveFor(deps)(releaseInput())
     expect(notes.filter((note) => note.includes('A maintainer can turn on'))).toHaveLength(2)
     expect(discussions).toHaveLength(1)
+    expect(notes.at(-1)).toContain('/badge/card/en/auto-approve.svg)](https://hk.example/repos/')
+    expect(notes.at(-1)).toContain('Set up auto-approve](https://hk.example/badge/card/')
+    expect(notes.at(-1)).not.toContain('set-up-auto-approve.svg')
+    expect(notes.at(-1)).toContain('/badge/button/hide-banner.svg)](https://hk.example/act/')
     expect(approved).toEqual([])
     const decisions = await store.approvals.decisions({ repo })
     expect(decisions[0]).toMatchObject({ outcome: 'would-approve', kind: 'release' })
+  })
+
+  test('hiding the banner or saving APPROVALS.md edits it on every release MR that shows it', async () => {
+    await autoApproveFor(deps)(releaseInput())
+    await autoApproveFor(deps)({ ...releaseInput(), mergeRequest: { ...mergeRequest, id: 12 } })
+    expect(banners()).toHaveLength(2)
+    expect(await syncApprovalBanners(deps, ref, 'hidden', 9)).toBe(false)
+    for (const body of banners()) {
+      expect(body).toContain('/badge/chip/en/banner-hidden.svg')
+      expect(body).toContain('/badge/button/set-up-auto-approve.svg')
+    }
+    expect(await syncApprovalBanners(deps, ref, 'hidden', 9)).toBe(true)
+    await autoApproveFor(deps)(releaseInput())
+    expect(banners().every((body) => body.includes('banner-hidden.svg'))).toBe(true)
+    await syncApprovalBanners(deps, ref, 'set-up')
+    for (const body of banners()) {
+      expect(body).toContain('/badge/chip/en/auto-approve-on.svg')
+      expect(body).toContain('/badge/button/edit-approval-rules.svg')
+    }
+    await syncApprovalBanners(deps, ref, 'hidden')
+    expect(banners().every((body) => body.includes('auto-approve-on.svg'))).toBe(true)
   })
 
   test('approves a clean release at its head, lists the conditions and revokes on a push', async () => {
@@ -263,11 +291,13 @@ describe('auto-approve', () => {
     await autoApproveFor(deps)(releaseInput())
     expect(approved).toEqual(['9@h1'])
     const note = notes.at(-1) ?? ''
-    expect(note).toContain('✅ **Approved automatically** by the rule')
+    expect(note).toContain(
+      '[![Approved automatically](https://hk.example/badge/chip/en/approved.svg)](https://hk.example/repos/work/shapes/circle?tab=auto-approve)<br>\nby the rule',
+    )
     expect(note).toContain(
       '[`APPROVALS.md`](https://hk.example/repos/work/shapes/circle?tab=auto-approve) (virtual)',
     )
-    expect(note).toContain('- ✓ The MR inside was reviewed, 0 open findings')
+    expect(note).toContain('✓ The MR inside was reviewed, 0 open findings')
     expect(note).toContain('https://hk.example/act/')
     expect(note).not.toContain('A maintainer can turn on')
 
@@ -275,6 +305,7 @@ describe('auto-approve', () => {
     expect(await revokeApproval(deps, ref, 9, 'push', { head: 'h2' })).toBe(true)
     expect(unapproved).toEqual([9])
     expect(notes.at(-1)).toContain('new commits arrived')
+    expect(notes.at(-1)).toMatch(/\/badge\/chip\/en\/revoked\/\d{4}\.svg/)
     const [last] = await store.approvals.decisions({ repo, mergeRequest: 9 })
     expect(last).toMatchObject({ outcome: 'revoked', head: 'h1' })
     const audit = await store.audit.list({ action: 'approvals' })

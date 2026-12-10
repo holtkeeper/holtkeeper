@@ -5,7 +5,13 @@ import { memoryStore } from '@holtkeeper/store/memory'
 
 import { fakeAgent } from '../test/fakes.ts'
 import { matchApprovalRules } from './approval-match.ts'
-import { approvalBanner, approvalNote, revokedApprovalNote } from './approval-note.ts'
+import {
+  approvalBanner,
+  approvalBannerState,
+  approvalNote,
+  bannerStateOf,
+  revokedApprovalNote,
+} from './approval-note.ts'
 import { englishReviewMessages } from './messages.ts'
 import {
   RELEASE_MARKER,
@@ -205,12 +211,13 @@ describe('release overview', () => {
     })
     expect(note.startsWith(RELEASE_MARKER)).toBe(true)
     expect(note).toContain(
-      '![Suggested 2.14.0 · 2 MRs · 2 tasks · 1 of 2 reviewed](https://hk.example/badge/release.svg) &nbsp; `develop` → `main` · since v2.13.2 (12 days) · pipeline passed',
+      '![Suggested 2.14.0 · 2 MRs · 2 tasks · 1 of 2 reviewed](https://hk.example/badge/release.svg)<br>\n<sub>`develop` → `main` · since v2.13.2 (12 days) · pipeline passed</sub>',
     )
     expect(note).toContain('Minor bump: 1 feature, 1 fix, no breaking changes.')
     expect(note).toContain(
-      `[![Create tag v2.14.0](https://hk.example/badge/tag.svg)](${web}/-/tags/new?ref=main&tag_name=v2.14.0)`,
+      `[![Create tag v2.14.0](https://hk.example/badge/tag.svg)](${web}/-/tags/new?ref=main&tag_name=v2.14.0)<br>\n<sub>Opens GitLab's new-tag form with the name and the branch main filled in.</sub>`,
     )
+    expect(note).toContain('```markdown\n### Features\n\n- Sharing\n```')
     expect(note).toContain(
       `**Features · 1**\n\n- ABC-2 feat: widget | sharing · [!2](${web}/-/merge_requests/2) \`+2 −1\``,
     )
@@ -221,9 +228,38 @@ describe('release overview', () => {
     expect(note).not.toContain('(s)')
     expect(note).toContain('Set `WIDGET_TTL` in production if `30d` is not right')
     expect(note).toContain('<details><summary>Draft release notes</summary>')
-    expect(note.indexOf('#### Changes outside code')).toBeLessThan(
-      note.indexOf('#### Before you merge'),
+    expect(note).toContain(
+      '<details><summary>Tasks and merge requests: 1 feature, 1 fix, 0 internal</summary>',
     )
+    expect(note).toContain('<details><summary>Changes outside code: 1</summary>')
+    expect(note.indexOf('#### Before you merge')).toBeLessThan(
+      note.indexOf('<summary>Tasks and merge requests'),
+    )
+    const linked = releaseOverviewNote({
+      overview: {
+        ...overview,
+        mergeRequests: overview.mergeRequests.map((item) => ({
+          ...item,
+          reviewed: true,
+          openFindings: 0,
+        })),
+        blockedPaths: [],
+        criticalVulnerabilities: 0,
+        outside: { ...overview.outside, envVars: [] },
+      },
+      messages: englishReviewMessages,
+      images: {
+        badge: () => 'https://hk.example/badge/release.svg',
+        tagButton: () => 'https://hk.example/badge/tag.svg',
+      },
+      mergeRequestUrl: `${web}/-/merge_requests/9`,
+      now: new Date('2026-12-10T00:00:00Z'),
+    })
+    expect(linked).toContain(
+      `[![Suggested 2.14.0 · 2 MRs · 2 tasks · all reviewed ✓](https://hk.example/badge/release.svg)](${web}/-/merge_requests/9/commits)<br>`,
+    )
+    expect(linked).toContain('<details><summary>Before you merge: all checks pass</summary>')
+    expect(linked).not.toContain('#### Before you merge')
   })
 
   test('without texts the notes come from the titles and nothing is said for users', async () => {
@@ -326,14 +362,28 @@ describe('approval notes', () => {
     expect(note).toContain(
       '✅ **Approved automatically** by the rule “Release MRs” in `APPROVALS.md` (virtual)',
     )
-    expect(note).toContain('- ✓ Release MR: `develop` → `main`')
-    expect(note).toContain('- ✓ All 6 MRs inside were reviewed, 0 open findings')
-    expect(note).toContain('- ✓ Matches the rule: Only the lockfile changed.')
+    expect(note).toContain('✓ Release MR: `develop` → `main`<br>\n✓ Pipeline passed<br>')
+    expect(note).toContain('✓ All 6 MRs inside were reviewed, 0 open findings')
+    expect(note).toContain('✓ Matches the rule: Only the lockfile changed.')
+    expect(note).not.toContain('- ✓')
     expect(note).toContain(
       '[![Revoke approval](https://hk.example/b.svg)](https://hk.example/act/t)',
     )
-    expect(note).toContain(
-      '<sub>[Revoke approval](https://hk.example/act/t) · [Edit approval rules](https://hk.example/rules)</sub>',
+    expect(note).not.toContain('<sub>[Revoke approval]')
+    const chipped = approvalNote({
+      rule: 'Release MRs',
+      virtual: false,
+      conditions: [],
+      buttons: [],
+      messages: englishReviewMessages,
+      chip: {
+        label: 'Approved automatically',
+        href: 'https://hk.example/rules',
+        image: 'https://hk.example/badge/chip/en/approved.svg',
+      },
+    })
+    expect(chipped).toContain(
+      '[![Approved automatically](https://hk.example/badge/chip/en/approved.svg)](https://hk.example/rules)<br>\nby the rule “Release MRs”',
     )
     expect(
       revokedApprovalNote({
@@ -343,8 +393,36 @@ describe('approval notes', () => {
         messages: englishReviewMessages,
       }),
     ).toContain('new commits arrived')
+    const revoked = revokedApprovalNote({
+      why: 'link',
+      time: '10:00 UTC',
+      buttons: [{ label: 'Edit approval rules', href: 'https://hk.example/rules' }],
+      messages: englishReviewMessages,
+      chip: {
+        label: 'Approval revoked 10:00 UTC',
+        href: 'https://hk.example/rules',
+        image: 'https://hk.example/badge/chip/en/revoked/1000.svg',
+      },
+    })
+    expect(revoked).toContain(
+      '[![Approval revoked 10:00 UTC](https://hk.example/badge/chip/en/revoked/1000.svg)](https://hk.example/rules)&nbsp; **[Edit approval rules](https://hk.example/rules)**',
+    )
     expect(approvalBanner({ buttons: [], messages: englishReviewMessages })).toContain(
       'A maintainer can turn on auto-approve',
+    )
+    const hidden = approvalBannerState({
+      state: 'hidden',
+      messages: englishReviewMessages,
+      chip: {
+        label: 'Suggestion hidden',
+        href: 'https://hk.example/rules',
+        image: 'https://hk.example/badge/chip/en/banner-hidden.svg',
+      },
+    })
+    expect(bannerStateOf(hidden)).toBe('hidden')
+    expect(hidden).toContain('banner-hidden.svg')
+    expect(bannerStateOf(approvalBanner({ buttons: [], messages: englishReviewMessages }))).toBe(
+      undefined,
     )
   })
 })
