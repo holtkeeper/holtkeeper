@@ -253,6 +253,66 @@ describe('resolveMessages', () => {
   })
 })
 
+describe('messages that stay English', () => {
+  const labels = defineCatalog({
+    id: 'gadgets',
+    title: 'Gadgets',
+    messages: {
+      intro: { text: 'Your gadget is ready, {name}.' },
+      button: { text: 'Open gadget', translate: false },
+      column: { text: 'Size', note: 'Column header.', translate: false },
+    },
+  })
+
+  test('are never sent to the translator and stored translations of them are ignored', async () => {
+    const store = memoryMessageStore()
+    const terms = termsOf(labels, DEFAULT_MESSAGE_SETTINGS)
+    await store.update('gadgets', 'ru', () => ({
+      entries: {
+        button: {
+          text: 'Открыть гаджет',
+          sourceHash: sourceHash('Open gadget', terms),
+          origin: 'manual',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    }))
+    const { translator, calls } = recordingTranslator()
+    const messages = await resolveMessages({ catalog: labels, locale: 'ru', store, translator })
+    expect(calls.map((call) => call.keys)).toEqual([['intro']])
+    expect(messages.t('intro', { name: 'Ann' })).toBe('[t] Your gadget is ready, Ann.')
+    expect(messages.t('button')).toBe('Open gadget')
+    expect(messages.t('column')).toBe('Size')
+    await resolveMessages({ catalog: labels, locale: 'ru', store, translator })
+    expect(calls).toHaveLength(1)
+  })
+
+  test('show as english rows without a stored text', async () => {
+    const terms = termsOf(labels, DEFAULT_MESSAGE_SETTINGS)
+    const rows = messageRows(
+      labels,
+      {
+        entries: {
+          column: {
+            text: 'Размер',
+            sourceHash: sourceHash('Size', terms),
+            origin: 'auto',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+        },
+      },
+      terms,
+    )
+    expect(rows.map((row) => row.state)).toEqual(['missing', 'english', 'english'])
+    expect(rows[2]).toEqual({
+      key: 'column',
+      source: 'Size',
+      note: 'Column header.',
+      state: 'english',
+    })
+  })
+})
+
 describe('kvMessageStore', () => {
   test('retries an update when compareAndSet loses a race', async () => {
     const values = new Map<string, unknown>()

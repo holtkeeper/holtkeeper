@@ -66,18 +66,32 @@ describe('bot message routes', () => {
     expect(overview.available).toBe(true)
     expect(overview.settings).toEqual({ autoTranslate: true, terms: [] })
     const review = overview.catalogs.find((catalog) => catalog.id === 'review')
-    const total = Object.keys(reviewMessageCatalog.messages).length
+    const definitions = Object.values(reviewMessageCatalog.messages)
+    const english = definitions.filter((definition) => definition.translate === false).length
+    expect(english).toBeGreaterThan(0)
     expect(review?.locales).toEqual([
       {
         locale: 'ru',
         label: 'Russian',
-        counts: { translated: total - 1, manual: 0, outdated: 0, missing: 1 },
+        counts: {
+          translated: definitions.length - english - 1,
+          manual: 0,
+          outdated: 0,
+          missing: 1,
+          english,
+        },
       },
     ])
     const locale = (await (
       await app.request('/api/messages/review/ru', as('reader'))
     ).json()) as BotMessageLocale
     expect(locale.rows[0]?.state).toBe('missing')
+    expect(locale.rows.find((row) => row.key === 'button.startReview')).toEqual({
+      key: 'button.startReview',
+      source: 'Start review',
+      note: 'Button label.',
+      state: 'english',
+    })
     expect(locale.terms).toContain('Severity')
   })
 
@@ -95,6 +109,12 @@ describe('bot message routes', () => {
     )
     expect(bad.status).toBe(400)
     expect(await bad.text()).toContain('placeholders')
+    const label = await app.request(
+      '/api/messages/review/ru/button.startReview',
+      as('admin', { method: 'PUT', body: JSON.stringify({ text: 'Начать ревью' }) }),
+    )
+    expect(label.status).toBe(400)
+    expect(await label.text()).toContain('always posted in English')
     expect((await put('Ничего нового для проверки.')).status).toBe(200)
     const view = (await (
       await app.request('/api/messages/review/ru', as('admin'))

@@ -17,9 +17,11 @@ export type {
   VerifyResult,
 } from './actions.ts'
 export {
+  BUTTON_GEOMETRY,
   BUTTON_ICONS,
   PILL_PADDING,
   buttonBadge,
+  buttonWidth,
   countButtonBadge,
   countButtonLayout,
   formatElapsed,
@@ -52,7 +54,7 @@ export type {
   ReviewEstimate,
   ReviewHistory,
 } from './estimate.ts'
-export { escapeXml, textWidth } from './text.ts'
+export { BADGE_FONT, BADGE_MONO_FONT, escapeXml, textWidth } from './text.ts'
 export type { TextStyle } from './text.ts'
 export {
   CATALOG_VERSION,

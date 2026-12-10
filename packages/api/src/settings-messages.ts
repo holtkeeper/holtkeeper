@@ -1,5 +1,9 @@
-/** How the translation of one message stands in one locale. */
-export type BotMessageState = 'translated' | 'manual' | 'outdated' | 'missing'
+/**
+ * How the translation of one message stands in one locale; `english` marks interface labels
+ * (buttons, badges, table headers, headings) that are posted in English in every language and
+ * cannot be translated.
+ */
+export type BotMessageState = 'translated' | 'manual' | 'outdated' | 'missing' | 'english'
 
 /** How bot messages are translated, for every catalog. */
 export interface BotMessageSettings {
@@ -25,6 +29,8 @@ export interface BotMessageCatalogSummary {
   id: string
   title: string
   messages: number
+  /** How many of the messages are interface labels that stay English in every language. */
+  english: number
   locales: BotMessageLocaleSummary[]
 }
 

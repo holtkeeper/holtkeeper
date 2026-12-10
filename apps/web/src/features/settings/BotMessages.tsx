@@ -43,6 +43,7 @@ const stateLabel: Record<BotMessageState, string> = {
   manual: 'Edited',
   outdated: 'Outdated',
   missing: 'Missing',
+  english: 'English only',
 }
 
 const stateTone: Record<BotMessageState, StatusTone> = {
@@ -50,6 +51,7 @@ const stateTone: Record<BotMessageState, StatusTone> = {
   manual: 'accent',
   outdated: 'warning',
   missing: 'default',
+  english: 'default',
 }
 
 const states: readonly BotMessageState[] = ['translated', 'manual', 'outdated', 'missing']
@@ -113,6 +115,7 @@ function MessageEditor({
   const [draft, setDraft] = useState<string | undefined>(undefined)
   const save = useSaveBotMessage()
   const reset = useResetBotMessage()
+  const fixed = row.state === 'english'
   return (
     <tr>
       <Td valign="top" className="w-[38%]">
@@ -128,7 +131,9 @@ function MessageEditor({
         </Tag>
       </Td>
       <Td valign="top">
-        {draft === undefined ? (
+        {fixed ? (
+          <span className="text-muted">Interface label: posted in English in every language</span>
+        ) : draft === undefined ? (
           <div className="flex flex-col gap-1">
             <span
               className={`whitespace-pre-wrap ${row.state === 'outdated' ? 'text-muted line-through' : ''}`}
@@ -157,7 +162,7 @@ function MessageEditor({
         )}
       </Td>
       <Td valign="top" align="right">
-        {!canWrite ? null : draft === undefined ? (
+        {!canWrite || fixed ? null : draft === undefined ? (
           <div className="flex justify-end gap-1">
             <Button size="sm" variant="ghost" onPress={() => setDraft(row.text ?? row.source)}>
               Edit
@@ -315,7 +320,10 @@ function CatalogLocales({
       <div className="flex flex-wrap items-end justify-between gap-2">
         <h3 className="text-[13px] font-semibold">
           {catalog.title}{' '}
-          <span className="font-normal text-muted">· {catalog.messages} messages</span>
+          <span className="font-normal text-muted">
+            · {catalog.messages} messages
+            {catalog.english ? `, ${catalog.english} interface labels always in English` : ''}
+          </span>
         </h3>
         {canWrite ? (
           <div className="flex items-end gap-2">
@@ -427,8 +435,9 @@ export function BotMessages() {
     <>
       <Notice title="How the language is chosen">
         The review's <code>language</code> option wins; otherwise the language of the merge request
-        description, as the review agent writes in it. Severity labels, categories, code and the
-        terms below stay in English.
+        description, as the review agent writes in it. Only sentences are translated: buttons,
+        badges, table headers, headings, severity labels, categories, code and the terms below stay
+        in English.
       </Notice>
       <TranslationSettings
         settings={data.settings}

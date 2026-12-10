@@ -457,7 +457,10 @@ describe('review intro and MCP suggestion', () => {
     const intro = reviewIntroFor(deps())
     const mergeRequest = await fakeForge.getMergeRequest!('shapes/widget', 7)
     const automatic = await intro({ repo, mergeRequest, messages })
-    expect(automatic?.actions).toContain('https://hk.example/badge/button/no-auto-review.svg')
+    expect(automatic?.buttons?.map((button) => [button.label, button.image])).toEqual([
+      ['No auto-review for this MR', 'https://hk.example/badge/button/no-auto-review.svg'],
+      ['Auto-approve rules', 'https://hk.example/badge/button/auto-approve-rules.svg'],
+    ])
     expect(automatic?.settings?.personal).toBe('https://hk.example/account/reviews')
     expect(automatic?.mcpPromo?.url).toBe('https://hk.example/account/agents')
     expect(automatic?.mcpPromo?.tools).toContain('package_api')
@@ -472,7 +475,7 @@ describe('review intro and MCP suggestion', () => {
       request: { via: 'mention', by: 'kim' },
       messages,
     })
-    expect(requested?.actions).toBeUndefined()
+    expect(requested?.buttons).toBeUndefined()
     expect(requested?.requested).toEqual({ bot: 'holtkeeper' })
   })
 })
@@ -529,7 +532,7 @@ describe('review lifecycle', () => {
     expect(svg).toContain('1 finding')
   })
 
-  test('badges use stored translations, English otherwise', async () => {
+  test('badges stay English and ignore a stored translation and ?lang=', async () => {
     const english = reviewMessageCatalog.messages['button.startReview'].text
     await kvMessageStore(store.kv!).update('review', 'de', () => ({
       entries: {
@@ -543,12 +546,13 @@ describe('review lifecycle', () => {
     }))
     const app = createApp(deps())
     const response = await app.request('/badge/button/start-review.svg?lang=de')
-    expect(await response.text()).toContain('Review starten')
+    const body = await response.text()
+    expect(body).toContain('Start review')
+    expect(body).not.toContain('Review starten')
     expect(response.headers.get('cache-control')).toBe('public, max-age=86400')
-    const untranslated = await app.request('/badge/dismiss.svg?lang=de')
-    expect(untranslated.headers.get('cache-control')).toBe('public, max-age=300')
-    const fallback = await (await app.request('/badge/button/start-review.svg?lang=xx-nope')).text()
-    expect(fallback).toContain('Start review')
+    const dismiss = await app.request('/badge/dismiss.svg?lang=de')
+    expect(await dismiss.text()).toContain('Not relevant, dismiss')
+    expect(dismiss.headers.get('cache-control')).toBe('public, max-age=86400')
     const time = await app.request('/badge/time/25-medium.svg')
     expect(await time.text()).toContain('~25 min to review')
     expect((await app.request('/badge/time/25-huge.svg')).status).toBe(404)

@@ -298,7 +298,7 @@ export interface ReviewAnalyzerDeps {
   release?: {
     blockedPaths(repo: RepoRef): Promise<readonly string[]>
     criticalVulnerabilities?(repo: RepoRef): Promise<number | undefined>
-    images?(repo: RepoRef, messages: ReviewMessages): ReleaseImages | undefined
+    images?(repo: RepoRef): ReleaseImages | undefined
   }
   /**
    * Runs after a release overview or a review was posted: decides auto-approve for the merge
@@ -788,7 +788,7 @@ async function releaseRun(
         ...(context.signal && { signal: context.signal }),
       })
     : undefined
-  const images = release.images?.(repo, messages)
+  const images = release.images?.(repo)
   await upsertMarkedNote(
     forge,
     repo.path,

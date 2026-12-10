@@ -1,9 +1,6 @@
 import {
-  type ReviewMessageKey,
-  type ReviewMessages,
   commentFinding,
   englishReviewMessages,
-  humanTimeTexts,
   isOurNote,
   markerOf,
   replaceActions,
@@ -32,12 +29,7 @@ import {
   verifyBadgeToken,
   verifyReviewBadgeToken,
 } from '../review-actions.ts'
-import {
-  cancelReview,
-  requestReview,
-  serverReviewMessages,
-  storedReviewMessages,
-} from '../review-gate.ts'
+import { cancelReview, requestReview, serverReviewMessages } from '../review-gate.ts'
 import { reviewAnalyzerOf } from '../review-mode.ts'
 import { addProposal } from '../review-proposals.ts'
 import { repoRefOf } from '../review-rules.ts'
@@ -57,17 +49,6 @@ const RUNNING_STATES: Record<string, ReviewState> = {
   verify: 'verifying',
   post: 'posting',
 }
-
-const STATE_KEYS = {
-  queued: 'status.queued',
-  preparing: 'status.preparing',
-  reviewing: 'status.reviewing',
-  verifying: 'status.verifying',
-  posting: 'status.posting',
-  done: 'status.done',
-  failed: 'status.failed',
-  canceled: 'status.canceled',
-} as const satisfies Record<ReviewState, ReviewMessageKey>
 
 const runningState = (job: Job): ReviewState =>
   RUNNING_STATES[job.progress?.steps.find((step) => step.status === 'running')?.id ?? ''] ??
@@ -91,14 +72,7 @@ const TIME_FILE = /^(\d{1,4})-(quick|medium|long|split)\.svg$/
 const isBand = (value: string): value is TimeBand =>
   value === 'quick' || value === 'medium' || value === 'long' || value === 'split'
 
-/**
- * A day for English badges and translated ones; five minutes while `key` still waits for its
- * translation, so the badge switches language soon after it is stored.
- */
-const staticCache = (messages: ReviewMessages, key: ReviewMessageKey) =>
-  messages.locale === 'en' || messages.t(key) !== englishReviewMessages.t(key)
-    ? 'public, max-age=86400'
-    : 'public, max-age=300'
+const STATIC_CACHE = 'public, max-age=86400'
 
 const svg = (body: string, cache: string) =>
   new Response(body, {
@@ -119,77 +93,63 @@ const svg = (body: string, cache: string) =>
  * `GET /badge/release/<version>/<mrs>-<tasks>-<reviewed>.svg` the release overview summary,
  * `GET /badge/tag/<tag>.svg` the Create tag button,
  * `GET /badge/review/<token>.svg` the live status of the merge request's newest review with its
- * agents and findings (never cached). Static badges take `?lang=<locale>` and use the stored
- * translations of the review texts; the action page speaks the review language. Tokens are signed
- * with the server's action secret.
+ * agents and findings (never cached). Every badge and button is drawn in English whatever the
+ * review language; a `?lang=` left on images posted by older versions is ignored. The action page
+ * speaks the review language. Tokens are signed with the server's action secret.
  */
 export function reviewActionRoutes(deps: ServerDeps) {
   const { store, config, now } = deps
   const app = new Hono<Env>()
   const secretOf = actionSecret(deps)
-  const messagesOf = (lang: string | undefined): Promise<ReviewMessages> =>
-    storedReviewMessages(deps, lang)
+  const { t } = englishReviewMessages
 
-  app.get('/badge/dismiss.svg', async (c) => {
-    const messages = await messagesOf(c.req.query('lang'))
-    return svg(
-      buttonBadge({ label: messages.t('finding.dismiss'), icon: 'dismiss' }),
-      staticCache(messages, 'finding.dismiss'),
-    )
-  })
+  app.get('/badge/dismiss.svg', () =>
+    svg(buttonBadge({ label: t('finding.dismiss'), icon: 'dismiss' }), STATIC_CACHE),
+  )
 
-  app.get('/badge/button/:file', async (c) => {
+  app.get('/badge/button/:file', (c) => {
     const name = c.req.param('file').replace(/\.svg$/, '')
     if (!isButton(name)) return c.text('not found', 404)
-    const messages = await messagesOf(c.req.query('lang'))
     const { label, icon, tone } = BUTTONS[name]
-    return svg(buttonBadge({ label: messages.t(label), icon, tone }), staticCache(messages, label))
+    return svg(buttonBadge({ label: t(label), icon, tone }), STATIC_CACHE)
   })
 
-  app.get('/badge/release/:version/:file', async (c) => {
+  app.get('/badge/release/:version/:file', (c) => {
     const version = c.req.param('version')
     const match = RELEASE_FILE.exec(c.req.param('file'))
     if (!match || !VERSION.test(version)) return c.text('not found', 404)
     const mergeRequests = Number(match[1])
     const tasks = Number(match[2])
     const reviewed = Number(match[3])
-    const messages = await messagesOf(c.req.query('lang'))
     const ok = mergeRequests > 0 && reviewed === mergeRequests
     return svg(
       releaseBadge({
-        label: messages.t('release.badge.label'),
+        label: t('release.badge.label'),
         version,
-        counts: messages.t('release.badge.counts', { mergeRequests, tasks }),
+        counts: t('release.badge.counts', { mergeRequests, tasks }),
         status: ok
-          ? messages.t('release.badge.allReviewed')
-          : messages.t('release.badge.someReviewed', { reviewed, total: mergeRequests }),
+          ? t('release.badge.allReviewed')
+          : t('release.badge.someReviewed', { reviewed, total: mergeRequests }),
         ok,
       }),
-      staticCache(messages, 'release.badge.label'),
+      STATIC_CACHE,
     )
   })
 
-  app.get('/badge/tag/:file', async (c) => {
+  app.get('/badge/tag/:file', (c) => {
     const tag = c.req.param('file').replace(/\.svg$/, '')
     if (!TAG.test(tag)) return c.text('not found', 404)
-    const messages = await messagesOf(c.req.query('lang'))
     return svg(
-      buttonBadge({ label: messages.t('release.createTag', { tag }), icon: 'tag', tone: 'accent' }),
-      staticCache(messages, 'release.createTag'),
+      buttonBadge({ label: t('release.createTag', { tag }), icon: 'tag', tone: 'accent' }),
+      STATIC_CACHE,
     )
   })
 
-  app.get('/badge/time/:file', async (c) => {
+  app.get('/badge/time/:file', (c) => {
     const match = TIME_FILE.exec(c.req.param('file'))
     const band = match?.[2]
     if (!match || !band || !isBand(band)) return c.text('not found', 404)
-    const minutes = Number(match[1])
-    const messages = await messagesOf(c.req.query('lang'))
-    const texts = humanTimeTexts({ minutes, band }, messages)
-    return svg(
-      timeBadge({ minutes, band, headline: texts.headline, bandLabel: texts.band }),
-      staticCache(messages, 'human.time'),
-    )
+    return svg(timeBadge({ minutes: Number(match[1]), band }), STATIC_CACHE)
   })
 
   app.get('/badge/review/:file', async (c) => {
@@ -213,29 +173,13 @@ export function reviewActionRoutes(deps: ServerDeps) {
         ? data.data.comments.filter((each) => each.posted).length
         : 0
     const agents = running ? job.progress?.agents : undefined
-    const state = stateOf(job)
-    const messages = await messagesOf(c.req.query('lang'))
-    const { t } = messages
-    const total = agents?.total ?? 0
-    const labels =
-      messages.locale === 'en'
-        ? undefined
-        : {
-            state: t(STATE_KEYS[state]),
-            agents: running
-              ? t('status.agentsOf', { running: agents?.running ?? 0, total })
-              : t('status.agents', { count: total }),
-            findings:
-              findings > 0 ? t('status.findings', { count: findings }) : t('status.noFindings'),
-          }
     return svg(
       statusBadge({
-        state,
+        state: stateOf(job),
         agentsRunning: agents?.running ?? 0,
-        agentsTotal: total,
+        agentsTotal: agents?.total ?? 0,
         elapsedMs: started === undefined ? 0 : Math.max(0, ended - started),
         findings,
-        ...(labels && { labels }),
       }),
       'no-cache, no-store, must-revalidate',
     )
@@ -247,12 +191,11 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const repo = secret ? verifyBadgeToken(secret, token) : undefined
     if (!repo) return c.text('not found', 404)
     const open = await store.reviewRules.proposals({ repo, status: ['open'], limit: 1000 })
-    const messages = await messagesOf(c.req.query('lang'))
     return svg(
       countButtonBadge({
-        label: messages.t('finding.viewSuggestions'),
+        label: t('finding.viewSuggestions'),
         count: open.length,
-        countLabel: messages.t('finding.waiting', { count: open.length }),
+        countLabel: t('finding.waiting', { count: open.length }),
       }),
       'no-cache, no-store, must-revalidate',
     )

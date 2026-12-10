@@ -31,7 +31,7 @@ import { bannerHidden, effectiveApprovals, isConfigured } from './approvals.ts'
 import { appendAudit } from './audit.ts'
 import { type ServerDeps, repoKey } from './context.ts'
 import { readFindings } from './findings.ts'
-import { buttonImage, publicUrlOfConfig, rulesPageUrl, signingSecretOf } from './review-actions.ts'
+import { publicUrlOfConfig, rulesPageUrl, signingSecretOf, staticButton } from './review-actions.ts'
 import { serverReviewMessages } from './review-gate.ts'
 import { isBotAuthor } from './review-intro.ts'
 import { silentFor } from './review-mode.ts'
@@ -86,11 +86,11 @@ async function approvalButtons(
   const publicUrl = publicUrlOfConfig(deps)
   if (!publicUrl) return []
   const secret = revoke ? await signingSecretOf(deps) : undefined
-  const edit: NoteButton = {
-    label: messages.t('button.editApprovalRules'),
-    href: rulesPageUrl(publicUrl, repo, 'approvals'),
-    image: buttonImage(publicUrl, 'edit-approval-rules', messages),
-  }
+  const edit = staticButton(
+    publicUrl,
+    'edit-approval-rules',
+    rulesPageUrl(publicUrl, repo, 'approvals'),
+  )
   if (!secret) return [edit]
   const token = signAction(secret, {
     forge: repo.forge,
@@ -99,14 +99,7 @@ async function approvalButtons(
     action: 'unapprove',
     issuedAt: deps.now().getTime(),
   })
-  return [
-    {
-      label: messages.t('button.revokeApproval'),
-      href: webUrl(publicUrl, `/act/${token}`),
-      image: buttonImage(publicUrl, 'revoke-approval', messages),
-    },
-    edit,
-  ]
+  return [staticButton(publicUrl, 'revoke-approval', webUrl(publicUrl, `/act/${token}`)), edit]
 }
 
 const decisionOf = (
@@ -233,16 +226,8 @@ async function postBanner(deps: Deps, forge: GitForge, input: AutoApproveInput):
     mr.id,
     approvalBanner({
       buttons: [
-        {
-          label: messages.t('button.setUpAutoApprove'),
-          href: setUp,
-          image: buttonImage(publicUrl, 'set-up-auto-approve', messages),
-        },
-        {
-          label: messages.t('button.hideBanner'),
-          href: setUp,
-          image: buttonImage(publicUrl, 'hide-banner', messages),
-        },
+        staticButton(publicUrl, 'set-up-auto-approve', setUp),
+        staticButton(publicUrl, 'hide-banner', setUp),
       ],
       messages,
     }),

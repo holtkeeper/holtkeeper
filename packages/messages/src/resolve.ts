@@ -1,4 +1,10 @@
-import { DEFAULT_TERMS, type MessageCatalog, formatMessage, sourceHash } from './catalog.ts'
+import {
+  DEFAULT_TERMS,
+  type MessageCatalog,
+  formatMessage,
+  isTranslatable,
+  sourceHash,
+} from './catalog.ts'
 import { SOURCE_LOCALE } from './locale.ts'
 import type { LocaleTranslations, MessageSettings, MessageStore } from './store.ts'
 import type { TranslationItem, Translator } from './translate.ts'
@@ -30,6 +36,8 @@ export type MessageState =
   | 'outdated'
   /** Not translated; English is used. */
   | 'missing'
+  /** An interface label that stays English in every language (`translate: false`). */
+  | 'english'
 
 /** One message of a catalog with its translation into one locale. */
 export interface MessageRow {
@@ -44,13 +52,23 @@ export interface MessageRow {
   previous?: string
 }
 
-/** Every message of `catalog` with the state of its translation in `stored`, in catalog order. */
+/**
+ * Every message of `catalog` with the state of its translation in `stored`, in catalog order.
+ * Messages that are never translated are `english` and carry no stored text.
+ */
 export function messageRows(
   catalog: MessageCatalog,
   stored: LocaleTranslations,
   terms: readonly string[],
 ): MessageRow[] {
-  return Object.entries(catalog.messages).map(([key, definition]) => {
+  return Object.entries(catalog.messages).map(([key, definition]): MessageRow => {
+    if (!isTranslatable(definition))
+      return {
+        key,
+        source: definition.text,
+        ...(definition.note && { note: definition.note }),
+        state: 'english',
+      }
     const entry = Object.hasOwn(stored.entries, key) ? stored.entries[key] : undefined
     const current = entry?.sourceHash === sourceHash(definition.text, terms)
     const state: MessageState = !entry
@@ -87,7 +105,9 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * The texts of `catalog` in `locale`. Current translations (made from the English text as it is
- * now, with the same terms) are used as stored; every other message falls back to English. With
+ * now, with the same terms) are used as stored; every other message falls back to English.
+ * Messages with `translate: false` are always English: never sent to the translator, and stored
+ * translations of them are ignored. With
  * `autoTranslate` on and a `translator`, missing and outdated messages are first translated in one
  * call, validated (`translationProblem`) and stored, outdated manual ones with the person's text
  * as a hint; a failed call is remembered and not retried for `RETRY_AFTER_MS`. Never throws: any
@@ -116,10 +136,12 @@ export async function resolveMessages<Key extends string>(options: {
   }
   const terms = termsOf(catalog, settings)
   const isKey = (key: string): key is Key => Object.hasOwn(catalog.messages, key)
-  const keys = Object.keys(catalog.messages).filter(isKey)
+  const keys = Object.keys(catalog.messages)
+    .filter(isKey)
+    .filter((key) => isTranslatable(catalog.messages[key]))
   const hashes = new Map(keys.map((key) => [key, sourceHash(catalog.messages[key].text, terms)]))
   const isCurrent = (entries: LocaleTranslations['entries'], key: Key) =>
-    Object.hasOwn(entries, key) && entries[key]?.sourceHash === hashes.get(key)
+    hashes.has(key) && Object.hasOwn(entries, key) && entries[key]?.sourceHash === hashes.get(key)
 
   const pending = keys.filter((key) => !isCurrent(stored.entries, key))
   const waiting =

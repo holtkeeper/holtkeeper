@@ -334,9 +334,9 @@ export async function startServer(
     release: {
       blockedPaths: async (repo) => (await effectiveApprovals(deps, repo)).config.blocked,
       criticalVulnerabilities: (repo) => criticalVulnerabilitiesOf(deps, repo),
-      images: (_repo, messages) => {
+      images: () => {
         const panel = panelUrl()
-        return panel ? releaseImages(panel, messages) : undefined
+        return panel ? releaseImages(panel) : undefined
       },
     },
     autoApprove: (input) => autoApproveFor(deps)(input),

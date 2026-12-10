@@ -1,3 +1,4 @@
+import { type NoteButton, buttonRow, linkLine } from './buttons.ts'
 import type { ReviewMessages } from './messages.ts'
 
 /** Marks Holtkeeper's auto-approve note on a merge request. */
@@ -15,25 +16,8 @@ export type ApprovalNoteCondition =
       id: 'pipeline' | 'findings' | 'vulnerabilities' | 'paths' | 'hours' | 'reviewClean' | 'notBot'
     }
 
-/** A linked button of a bot note: label, image (absent: a plain link) and target. */
-export interface NoteButton {
-  label: string
-  href: string
-  image?: string
-}
-
-const button = (item: NoteButton) =>
-  item.image
-    ? `[![${item.label}](${item.image})](${item.href})`
-    : `**[${item.label}](${item.href})**`
-
-const buttonRow = (buttons: readonly NoteButton[]) =>
-  buttons.length
-    ? [
-        buttons.map(button).join(' '),
-        `<sub>${buttons.map((item) => `[${item.label}](${item.href})`).join(' · ')}</sub>`,
-      ].join('\n\n')
-    : ''
+const buttonsWithLinks = (buttons: readonly NoteButton[], extra = '') =>
+  buttonRow(buttons, [linkLine(buttons), extra])
 
 const conditionText = (condition: ApprovalNoteCondition, { t }: ReviewMessages) => {
   switch (condition.id) {
@@ -77,7 +61,7 @@ export function approvalNote(input: {
       .map((condition) => `- ✓ ${conditionText(condition, input.messages)}`)
       .join('\n'),
     `<sub>${t('approve.footer')}</sub>`,
-    buttonRow(input.buttons),
+    buttonsWithLinks(input.buttons),
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -97,7 +81,7 @@ export function revokedApprovalNote(input: {
   return [
     APPROVAL_MARKER,
     `_${input.why === 'push' ? t('approve.revokedPush', { time: input.time }) : t('approve.revokedLink', { time: input.time })}_`,
-    buttonRow(input.buttons),
+    buttonsWithLinks(input.buttons),
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -112,8 +96,7 @@ export function approvalBanner(input: {
   return [
     APPROVAL_BANNER_MARKER,
     `💡 ${t('banner.autoApprove')}`,
-    buttonRow(input.buttons),
-    `<sub>${t('banner.autoApproveNote')}</sub>`,
+    buttonsWithLinks(input.buttons, `<sub>${t('banner.autoApproveNote')}</sub>`),
   ]
     .filter(Boolean)
     .join('\n\n')

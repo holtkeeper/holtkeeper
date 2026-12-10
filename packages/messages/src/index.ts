@@ -4,6 +4,7 @@ export {
   type MessageDefinition,
   defineCatalog,
   formatMessage,
+  isTranslatable,
   placeholdersOf,
   sourceHash,
 } from './catalog.ts'

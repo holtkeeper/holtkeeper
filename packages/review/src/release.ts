@@ -16,6 +16,7 @@ import type { AnalysisStore } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { runTracked } from './agent.ts'
+import { buttonRow } from './buttons.ts'
 import { isOurNote, markerOf } from './dedupe.ts'
 import { isDismissedFinding, isFixedFinding } from './format.ts'
 import type { ReviewMessages } from './messages.ts'
@@ -346,12 +347,16 @@ export function releaseOverviewNote(input: {
   })
   const tagLabel = t('release.createTag', { tag: overview.tag })
   const tagButton = overview.tagUrl
-    ? [
-        images
-          ? `[![${tagLabel}](${images.tagButton(overview.tag)})](${overview.tagUrl})`
-          : `**[${tagLabel}](${overview.tagUrl})**`,
+    ? buttonRow(
+        [
+          {
+            label: tagLabel,
+            href: overview.tagUrl,
+            ...(images && { image: images.tagButton(overview.tag) }),
+          },
+        ],
         `<sub>${t('release.createTagHint')} · [${tagLabel}](${overview.tagUrl})</sub>`,
-      ].join('\n\n')
+      )
     : ''
   const groups = (['features', 'fixes', 'internal'] as const).flatMap((group) => {
     const items = overview.mergeRequests.filter((item) => item.group === group)

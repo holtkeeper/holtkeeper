@@ -1,4 +1,4 @@
-import { escapeXml, textWidth } from './text.ts'
+import { BADGE_FONT, BADGE_MONO_FONT, escapeXml, textWidth } from './text.ts'
 
 /** Icons {@link buttonBadge} can draw. */
 export const BUTTON_ICONS = [
@@ -43,9 +43,6 @@ const ICON_PATHS: Record<ButtonIcon, string> = {
   doc: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
 }
 
-const FONT = 'Inter,system-ui,sans-serif'
-const MONO = 'JetBrains Mono,ui-monospace,monospace'
-
 type Rule = readonly [selector: string, light: string, dark: string]
 
 const style = (rules: readonly Rule[]) => {
@@ -81,7 +78,7 @@ const text = (
 ) => {
   const weight = options.weight && options.weight !== 400 ? ` font-weight="${options.weight}"` : ''
   const anchor = options.anchor ? ` text-anchor="${options.anchor}"` : ''
-  return `<text class="${cls}" x="${num(x)}" y="${y}" font-family="${options.mono ? MONO : FONT}" font-size="${size}"${weight}${anchor}>${escapeXml(value)}</text>`
+  return `<text class="${cls}" x="${num(x)}" y="${y}" font-family="${options.mono ? BADGE_MONO_FONT : BADGE_FONT}" font-size="${size}"${weight}${anchor}>${escapeXml(value)}</text>`
 }
 
 const icon = (name: ButtonIcon, x: number, y: number, size: number, cls: string) =>
@@ -106,9 +103,37 @@ const TONES: Record<ButtonTone, readonly Rule[]> = {
 }
 
 const BUTTON_HEIGHT = 28
+const BUTTON_RADIUS = 7
 const BUTTON_SIZE = 12.5
-const BUTTON_TEXT_X = 30
-const BUTTON_PAD_END = 14
+const BUTTON_PADDING = 11
+const BUTTON_ICON = 14
+const BUTTON_ICON_GAP = 7
+const BUTTON_TEXT_X = BUTTON_PADDING + BUTTON_ICON + BUTTON_ICON_GAP
+const PILL_GAP = 8
+const PILL_END = 8
+
+/** Geometry every button shares, exposed for layout checks. */
+export const BUTTON_GEOMETRY = {
+  height: BUTTON_HEIGHT,
+  radius: BUTTON_RADIUS,
+  padding: BUTTON_PADDING,
+  icon: BUTTON_ICON,
+  iconGap: BUTTON_ICON_GAP,
+  textX: BUTTON_TEXT_X,
+  fontSize: BUTTON_SIZE,
+} as const
+
+const buttonIcon = (name: ButtonIcon) =>
+  icon(name, BUTTON_PADDING, (BUTTON_HEIGHT - BUTTON_ICON) / 2, BUTTON_ICON, 'ic')
+
+const buttonLabel = (label: string) =>
+  text(BUTTON_TEXT_X, 18, label, 'fg', BUTTON_SIZE, { weight: 500 })
+
+const labelWidth = (label: string) => textWidth(label, { size: BUTTON_SIZE, weight: 500 })
+
+/** Width of the {@link buttonBadge} with `label`: padding, icon, gap, label, padding. */
+export const buttonWidth = (label: string) =>
+  Math.ceil(BUTTON_TEXT_X + labelWidth(label) + BUTTON_PADDING)
 
 /** Input of {@link buttonBadge}. */
 export interface ButtonBadge {
@@ -118,18 +143,18 @@ export interface ButtonBadge {
 }
 
 /**
- * A 28 px tall pill button with an icon and a label, as a standalone SVG document. Its width fits
- * the label; `aria-label` and `<title>` repeat it. Light and dark palettes follow
- * `prefers-color-scheme`. The same input always gives the same string.
+ * A 28 px tall button with an icon and a label, as a standalone SVG document. Every button has the
+ * same height, corner radius, 11 px side padding and 7 px gap between the 14 px icon and the label
+ * ({@link BUTTON_GEOMETRY}); its width is {@link buttonWidth}, so the box hugs the label.
+ * `aria-label` and `<title>` repeat it. Light and dark palettes follow `prefers-color-scheme`.
+ * The same input always gives the same string.
  */
 export function buttonBadge(input: ButtonBadge): string {
-  const width = Math.ceil(
-    BUTTON_TEXT_X + textWidth(input.label, { size: BUTTON_SIZE, weight: 500 }) + BUTTON_PAD_END,
-  )
+  const width = buttonWidth(input.label)
   const body =
-    rect(width, BUTTON_HEIGHT, 7, 'bg') +
-    icon(input.icon, 10, 7, 14, 'ic') +
-    text(BUTTON_TEXT_X, 18, input.label, 'fg', BUTTON_SIZE, { weight: 500 })
+    rect(width, BUTTON_HEIGHT, BUTTON_RADIUS, 'bg') +
+    buttonIcon(input.icon) +
+    buttonLabel(input.label)
   return svg(width, BUTTON_HEIGHT, input.label, TONES[input.tone ?? 'default'], body)
 }
 
@@ -157,11 +182,15 @@ export interface PillLayout {
 /** Where {@link countButtonBadge} places its pill for the given input. */
 export function countButtonLayout(input: CountButtonBadge): PillLayout {
   const pillText = input.countLabel ?? String(input.count)
-  const labelEnd = BUTTON_TEXT_X + textWidth(input.label, { size: BUTTON_SIZE, weight: 500 })
   const pillTextWidth = textWidth(pillText, { size: PILL_SIZE, weight: 600 })
-  const pillX = labelEnd + 10
+  const pillX = BUTTON_TEXT_X + labelWidth(input.label) + PILL_GAP
   const pillWidth = pillTextWidth + 2 * PILL_PADDING
-  return { width: Math.ceil(pillX + pillWidth + 8), pillX, pillWidth, textWidth: pillTextWidth }
+  return {
+    width: Math.ceil(pillX + pillWidth + PILL_END),
+    pillX,
+    pillWidth,
+    textWidth: pillTextWidth,
+  }
 }
 
 /**
@@ -173,9 +202,9 @@ export function countButtonBadge(input: CountButtonBadge): string {
   const pillText = input.countLabel ?? String(input.count)
   const layout = countButtonLayout(input)
   const body =
-    rect(layout.width, BUTTON_HEIGHT, 7, 'bg') +
-    icon(input.icon ?? 'list-check', 10, 7, 14, 'ic') +
-    text(BUTTON_TEXT_X, 18, input.label, 'fg', BUTTON_SIZE, { weight: 500 }) +
+    rect(layout.width, BUTTON_HEIGHT, BUTTON_RADIUS, 'bg') +
+    buttonIcon(input.icon ?? 'list-check') +
+    buttonLabel(input.label) +
     `<rect class="pill" x="${num(layout.pillX + 0.5)}" y="5.5" width="${num(layout.pillWidth - 1)}" height="17" rx="8.5"/>` +
     text(layout.pillX + layout.pillWidth / 2, 17.5, pillText, 'pt', PILL_SIZE, {
       weight: 600,
@@ -208,11 +237,6 @@ export interface StatusBadge {
   elapsedMs: number
   findings: number
   images?: number
-  /**
-   * Replace the English texts, e.g. with a translation: the state, the agents segment and the
-   * findings part of the results segment.
-   */
-  labels?: { state?: string; agents?: string; findings?: string }
 }
 
 const STATE_LABELS: Record<ReviewState, string> = {
@@ -312,26 +336,21 @@ const CLOCK_ICON = '<circle cx="7" cy="7" r="6"/><path d="M7 3.5V7l2.5 1.5"/>'
 export function statusBadge(input: StatusBadge): string {
   const height = 30
   const active = ACTIVE.has(input.state)
-  const label = input.labels?.state ?? STATE_LABELS[input.state]
+  const label = STATE_LABELS[input.state]
   const segments: { icon?: string; value: string; mono?: boolean }[] = []
   if (input.agentsTotal > 0) {
     segments.push({
       icon: AGENTS_ICON,
-      value:
-        input.labels?.agents ??
-        (active
-          ? `${input.agentsRunning} of ${plural(input.agentsTotal, 'agent', 'agents')}`
-          : plural(input.agentsTotal, 'agent', 'agents')),
+      value: active
+        ? `${input.agentsRunning} of ${plural(input.agentsTotal, 'agent', 'agents')}`
+        : plural(input.agentsTotal, 'agent', 'agents'),
     })
   }
   segments.push({ icon: CLOCK_ICON, value: formatElapsed(input.elapsedMs), mono: true })
   const images = input.images ?? 0
   const results: string[] = []
   if (input.findings > 0 || input.state === 'done') {
-    results.push(
-      input.labels?.findings ??
-        (input.findings > 0 ? plural(input.findings, 'finding', 'findings') : 'No findings'),
-    )
+    results.push(input.findings > 0 ? plural(input.findings, 'finding', 'findings') : 'No findings')
   }
   if (images > 0) results.push(plural(images, 'image', 'images'))
   if (results.length > 0) segments.push({ value: results.join(' · ') })
@@ -400,10 +419,6 @@ export function formatMinutes(minutes: number): string {
 export interface TimeBadge {
   minutes: number
   band: TimeBand
-  /** Replaces "~25 min to review", e.g. with a translation. */
-  headline?: string
-  /** Replaces the band's English name. */
-  bandLabel?: string
 }
 
 /**
@@ -413,8 +428,8 @@ export interface TimeBadge {
 export function timeBadge(input: TimeBadge): string {
   const height = 34
   const level = BANDS.indexOf(input.band)
-  const headline = input.headline ?? `${formatMinutes(input.minutes)} to review`
-  const bandLabel = input.bandLabel ?? BAND_LABELS[input.band]
+  const headline = `${formatMinutes(input.minutes)} to review`
+  const bandLabel = BAND_LABELS[input.band]
   const colors = BAND_COLORS[level] ?? BAND_COLORS[0]!
   const rules: Rule[] = [
     ...TONES.default,
@@ -433,10 +448,7 @@ export function timeBadge(input: TimeBadge): string {
   x += 8
   body += text(x, 22, bandLabel, 'bl', 12.5)
   const width = Math.ceil(x + textWidth(bandLabel, { size: 12.5 }) + 12)
-  const aria =
-    input.headline || input.bandLabel
-      ? `${headline}, ${bandLabel}`
-      : `Review time for a person: ${formatMinutes(input.minutes)}, ${bandLabel.toLowerCase()}`
+  const aria = `Review time for a person: ${formatMinutes(input.minutes)}, ${bandLabel.toLowerCase()}`
   return svg(width, height, aria, rules, rect(width, height, 9, 'bg') + body)
 }
 
@@ -470,7 +482,7 @@ export function releaseBadge(input: ReleaseBadge): string {
   let body = text(x, 22, input.label, 'mu', 12.5)
   x += textWidth(input.label, { size: 12.5 }) + 6
   body += text(x, 22, input.version, 've', 13, { weight: 600, mono: true })
-  x += textWidth(input.version, { size: 13, weight: 600 }) * 1.08 + 12
+  x += textWidth(input.version, { size: 13, mono: true }) + 12
   body += `<rect class="sp" x="${num(x)}" y="9" width="1" height="16"/>`
   x += 12
   body += text(x, 22, input.counts, 'fg', 12.5)
