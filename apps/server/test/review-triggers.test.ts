@@ -552,5 +552,8 @@ describe('review lifecycle', () => {
     const time = await app.request('/badge/time/25-medium.svg')
     expect(await time.text()).toContain('~25 min to review')
     expect((await app.request('/badge/time/25-huge.svg')).status).toBe(404)
+    const tag = await app.request(`/badge/tag/${encodeURIComponent('widgets/v1.2.0')}.svg`)
+    expect(await tag.text()).toContain('widgets/v1.2.0')
+    expect((await app.request('/badge/tag/a%25b.svg')).status).toBe(404)
   })
 })

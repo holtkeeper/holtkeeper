@@ -49,6 +49,12 @@ export const releaseOverviewSchema = z.object({
   blockedPaths: z.array(z.string()),
   /** Changed paths of the release, for auto-approve. */
   paths: z.array(z.string()),
+  /**
+   * What could not be read in full: the merge requests inside (listing failed or capped), their
+   * open findings (failed, or past the first 40) or the release's changed paths. Auto-approve
+   * declines while any is listed.
+   */
+  unchecked: z.array(z.enum(['mergeRequests', 'findings', 'paths'])).optional(),
 })
 
 /** What a release overview found. */

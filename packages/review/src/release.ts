@@ -116,7 +116,8 @@ async function inBatches<T, R>(items: readonly T[], size: number, run: (item: T)
  * requests the release brings (`releaseMergeRequests`) with their size, review and open findings
  * (the first 40 in detail), the suggested version over the newest version tag in the repository's
  * tag style, the new-tag link on the default branch, the head pipeline, changes outside code, and
- * the blocked paths the release touches. Reads that fail leave their part empty.
+ * the blocked paths the release touches. Reads that fail leave their part empty and are listed in
+ * `unchecked` when auto-approve depends on them.
  */
 export async function buildReleaseOverview(
   input: ReleaseOverviewInput,
@@ -142,10 +143,17 @@ export async function buildReleaseOverview(
   const detailed = await inBatches(inner.slice(0, DETAILED_CAP), 5, async (item) => {
     const [itemDiff, open] = await Promise.all([
       forge.getMergeRequestDiff?.(repo.path, item.id).catch(() => undefined),
-      openFindingsOf(forge, repo.path, item.id, input.botUsername).catch(() => 0),
+      openFindingsOf(forge, repo.path, item.id, input.botUsername).catch(() => undefined),
     ])
     return { id: item.id, open, ...(itemDiff && lineCounts(itemDiff.files)) }
   })
+  const unchecked: NonNullable<ReleaseOverview['unchecked']> = [
+    ...(!found || found.capped ? (['mergeRequests'] as const) : []),
+    ...(inner.length > DETAILED_CAP || detailed.some((item) => item.open === undefined)
+      ? (['findings'] as const)
+      : []),
+    ...(diff ? [] : (['paths'] as const)),
+  ]
   const details = new Map(detailed.map((item) => [item.id, item]))
   const style = tagStyleOf(tags ?? [])
   const suggestion = suggestVersion(style.latest?.version, inner)
@@ -190,6 +198,7 @@ export async function buildReleaseOverview(
     outside: outsideCodeOf(files),
     blockedPaths: blockedHits(paths, input.blocked),
     paths,
+    ...(unchecked.length && { unchecked }),
   }
   return { overview, descriptions }
 }

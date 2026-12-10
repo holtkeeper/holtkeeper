@@ -1,4 +1,9 @@
-import type { ApprovalsConfig, ReleaseCondition, WorkingHours } from './approvals-md.ts'
+import {
+  APPROVALS_MD,
+  type ApprovalsConfig,
+  type ReleaseCondition,
+  type WorkingHours,
+} from './approvals-md.ts'
 
 /** The changed paths matched by any of `globs`, each once, in input order. */
 export function blockedHits(paths: readonly string[], globs: readonly string[]): string[] {
@@ -72,7 +77,12 @@ export function checkRelease(
 }
 
 /** Built-in guards no APPROVALS.md can turn off. */
-export type HardGuard = 'bot-author' | 'silent' | 'open-findings' | 'blocked-paths'
+export type HardGuard =
+  | 'bot-author'
+  | 'silent'
+  | 'approvals-file'
+  | 'open-findings'
+  | 'blocked-paths'
 
 /** What the built-in guards look at. */
 export interface GuardFacts {
@@ -80,12 +90,15 @@ export interface GuardFacts {
   silent: boolean
   openFindings: number
   blockedPaths: readonly string[]
+  /** Every changed path; one that is the root APPROVALS.md blocks, so no rule approves its own change. */
+  paths: readonly string[]
 }
 
 /** The first built-in guard that blocks auto-approve, or `undefined` when none does. */
 export function hardGuard(facts: GuardFacts): HardGuard | undefined {
   if (facts.silent) return 'silent'
   if (facts.botAuthored) return 'bot-author'
+  if (facts.paths.some((path) => path.replace(/^\/+/, '') === APPROVALS_MD)) return 'approvals-file'
   if (facts.blockedPaths.length) return 'blocked-paths'
   if (facts.openFindings > 0) return 'open-findings'
   return undefined
@@ -101,6 +114,8 @@ export function guardReason(
       return 'The repository is silent.'
     case 'bot-author':
       return 'Merge requests opened by bots are never approved automatically.'
+    case 'approvals-file':
+      return `It changes ${APPROVALS_MD}, which auto-approve never approves.`
     case 'blocked-paths':
       return `It touches blocked paths: ${facts.blockedPaths.slice(0, 5).join(', ')}.`
     default:

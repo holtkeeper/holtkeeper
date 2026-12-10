@@ -9,6 +9,7 @@ export const historyAreas = [
   { id: 'release', label: 'Releases' },
   { id: 'setting', label: 'Settings' },
   { id: 'review-rules', label: 'Review rules' },
+  { id: 'approvals', label: 'Auto-approve' },
   { id: 'user', label: 'Access' },
   { id: 'credential', label: 'Credentials' },
   { id: 'repo', label: 'Repositories' },

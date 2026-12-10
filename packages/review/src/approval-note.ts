@@ -48,7 +48,9 @@ const conditionText = (condition: ApprovalNoteCondition, { t }: ReviewMessages) 
         findings: condition.findings,
       })
     case 'rule':
-      return t('approve.condition.rule', { reason: condition.reason })
+      return t('approve.condition.rule', {
+        reason: condition.reason.replace(/@(?=\w)/g, '@\u200b'),
+      })
     default:
       return t(`approve.condition.${condition.id}`)
   }

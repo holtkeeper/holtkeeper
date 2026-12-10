@@ -188,6 +188,7 @@ describe('release overview', () => {
       { name: 'WIDGET_TTL', value: '30d', file: '.env.example' },
     ])
     expect(descriptions.get(2)).toBe('Body of 2')
+    expect(overview.unchecked).toBeUndefined()
 
     const note = releaseOverviewNote({
       overview,
@@ -344,6 +345,24 @@ describe('approval notes', () => {
   })
 })
 
+test('lists what it could not read, so auto-approve declines', async () => {
+  const forge = releaseForge([])
+  const { overview } = await buildReleaseOverview({
+    forge: {
+      ...forge,
+      getMergeRequestDiff: async (repoPath: string, id: number) =>
+        id === 50 ? Promise.reject(new Error('down')) : forge.getMergeRequestDiff!(repoPath, id),
+      listDiscussions: async () => Promise.reject(new Error('down')),
+    },
+    repo,
+    mr,
+    defaultBranch: 'main',
+    blocked: ['**/CODEOWNERS'],
+  })
+  expect(overview.paths).toEqual([])
+  expect(overview.unchecked).toEqual(['findings', 'paths'])
+})
+
 describe('matchApprovalRules', () => {
   const rules = [
     { heading: 'Dependency updates', text: 'Only versions.', never: false },
@@ -387,5 +406,18 @@ describe('matchApprovalRules', () => {
     expect(
       (await matchApprovalRules({ agent: failing, rules: [rules[1]!], ...input, usage })).reason,
     ).toBe('No rule allows approval.')
+  })
+
+  test('declines a diff too large to show whole without asking the model', async () => {
+    const { agent, tasks } = fakeAgent({
+      review: [{ decision: 'approve', rule: 'Never', reason: 'x' }],
+    })
+    const files = [{ ...input.files[0]!, diff: `+${'x'.repeat(20_000)}` }]
+    const usage = { turns: 0 }
+    expect(await matchApprovalRules({ agent, rules, ...input, files, usage })).toEqual({
+      approve: false,
+      reason: 'The diff is too large to check against the rules.',
+    })
+    expect(tasks).toHaveLength(0)
   })
 })

@@ -267,6 +267,10 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
     const forge = forgeOf(deps, repo)
     if (!forge) return
     const approvals = await effectiveApprovals(deps, repo)
+    if (approvals.unreadable) {
+      input.log?.('auto-approve skipped: the repository APPROVALS.md could not be read')
+      return
+    }
     const { config } = approvals
     const rules = approvalRules(config.rules.text)
     if (input.kind === 'review' && !rules.length) return
@@ -298,7 +302,7 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
         )
       const blockedPaths = blockedHits(overview.paths, config.blocked)
       const openFindings = overview.mergeRequests.reduce((sum, item) => sum + item.openFindings, 0)
-      const guardFacts = { botAuthored, silent, openFindings, blockedPaths }
+      const guardFacts = { botAuthored, silent, openFindings, blockedPaths, paths: overview.paths }
       const guard = hardGuard(guardFacts)
       const check = checkRelease(
         config.release,
@@ -316,6 +320,12 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
       const base = { kind: 'release' as const, rule, conditions: check.conditions }
       if (guard)
         return record({ ...base, outcome: 'declined', reason: guardReason(guard, guardFacts) })
+      if (overview.unchecked?.length)
+        return record({
+          ...base,
+          outcome: 'declined',
+          reason: `Could not check: ${overview.unchecked.join(', ')}.`,
+        })
       if (!check.ok)
         return record({
           ...base,
@@ -345,17 +355,23 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
 
     const diff = await forge.getMergeRequestDiff?.(repo.path, mr.id).catch(() => undefined)
     const files = diff?.files ?? []
-    const blockedPaths = blockedHits(
-      [...new Set(files.flatMap((file) => [file.oldPath, file.newPath]).filter(Boolean))],
-      config.blocked,
-    )
+    const paths = [
+      ...new Set(files.flatMap((file) => [file.oldPath, file.newPath]).filter(Boolean)),
+    ]
+    const blockedPaths = blockedHits(paths, config.blocked)
     const openFindings = await openFindingsOf(forge, repo.path, mr.id, bot).catch(() => 1)
-    const guardFacts = { botAuthored, silent, openFindings, blockedPaths }
+    const guardFacts = { botAuthored, silent, openFindings, blockedPaths, paths }
     const guard = hardGuard(guardFacts)
     if (guard)
       return record({ kind: 'rule', outcome: 'declined', reason: guardReason(guard, guardFacts) })
     if (!diff)
       return record({ kind: 'rule', outcome: 'declined', reason: 'The diff could not be read.' })
+    if (input.data.verdict !== 'looks-good')
+      return record({
+        kind: 'rule',
+        outcome: 'declined',
+        reason: 'The review did not come back clean.',
+      })
     if (!input.agent)
       return record({
         kind: 'rule',
@@ -400,7 +416,8 @@ const clockOf = (date: Date) => `${date.toISOString().slice(11, 16)} UTC`
 
 /**
  * Takes back Holtkeeper's approval of merge request `mergeRequest` when its newest decision is an
- * approval (at another head than `head` when given): unapproves through the forge, replaces the
+ * approval, at another head than `only.head` and made no later than `only.approvedBy` (epoch
+ * milliseconds; a link issued for an earlier approval cannot take back a newer one): unapproves through the forge, replaces the
  * approval note and records `revoked`. Returns whether it revoked.
  */
 export async function revokeApproval(
@@ -408,14 +425,16 @@ export async function revokeApproval(
   repo: RepoRef,
   mergeRequest: number,
   why: 'push' | 'link',
-  head?: string,
+  only: { head?: string; approvedBy?: number } = {},
 ): Promise<boolean> {
   const [last] = await deps.store.approvals.decisions({
     repo: repoKey(repo),
     mergeRequest,
     limit: 1,
   })
-  if (last?.outcome !== 'approved' || (head !== undefined && last.head === head)) return false
+  if (last?.outcome !== 'approved') return false
+  if (only.head !== undefined && last.head === only.head) return false
+  if (only.approvedBy !== undefined && Date.parse(last.at) > only.approvedBy) return false
   const forge = forgeOf(deps, repo)
   if (!forge?.unapproveMergeRequest) return false
   await forge.unapproveMergeRequest(repo.path, mergeRequest)

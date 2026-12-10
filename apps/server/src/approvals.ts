@@ -23,6 +23,8 @@ export interface EffectiveApprovals {
   config: ApprovalsConfig
   /** The stored virtual file, also when a real one wins. */
   virtual?: VirtualApprovalsFile
+  /** Reading the repository's own file failed (not a missing file): what applies is unknown. */
+  unreadable?: true
 }
 
 type ApprovalsDeps = Pick<ServerDeps, 'config'> & {
@@ -32,38 +34,52 @@ type ApprovalsDeps = Pick<ServerDeps, 'config'> & {
 const cachedText = z.object({ text: z.string().optional() })
 
 /**
- * The root APPROVALS.md of the repository's default branch; `undefined` when there is none or it
- * cannot be read. Kept five minutes in the KV store.
+ * The root APPROVALS.md of the repository's default branch; `text` is absent when there is none,
+ * `failed` when the forge could not be asked or the read failed. Found and missing files are kept
+ * five minutes in the KV store.
  */
-async function repoApprovalsText(deps: ApprovalsDeps, repo: RepoRef): Promise<string | undefined> {
+async function repoApprovalsText(
+  deps: ApprovalsDeps,
+  repo: RepoRef,
+): Promise<{ text?: string; failed?: true }> {
   const key = `approvals:repo-file:${repoKey(repo)}`
   const cached = cachedText.safeParse(await deps.store.kv?.get(key))
-  if (cached.success) return cached.data.text
+  if (cached.success) return cached.data.text === undefined ? {} : { text: cached.data.text }
   let forge: GitForge | undefined
   try {
     forge = deps.config.forges[repo.forge]?.create()
   } catch {
     forge = undefined
   }
-  if (!forge) return undefined
-  const text = await forge.readFile(repo.path, APPROVALS_MD).catch(() => undefined)
+  if (!forge) return { failed: true }
+  let text: string | undefined
+  try {
+    text = await forge.readFile(repo.path, APPROVALS_MD)
+  } catch {
+    return { failed: true }
+  }
   await deps.store.kv?.set(key, text === undefined ? {} : { text }, REPO_FILE_TTL_SECONDS)
-  return text
+  return text === undefined ? {} : { text }
 }
 
 /**
  * The APPROVALS.md auto-approve follows for `repo`: a real file at the repository root wins,
- * else the virtual one, else the defaults (everything off).
+ * else the virtual one, else the defaults (everything off). When the real file could not be read
+ * the fallback is returned with `unreadable`.
  */
 export async function effectiveApprovals(
   deps: ApprovalsDeps,
   repo: RepoRef,
 ): Promise<EffectiveApprovals> {
-  const [repoText, virtual] = await Promise.all([
+  const [repoFile, virtual] = await Promise.all([
     repoApprovalsText(deps, repo),
     deps.store.approvals.getFile(repoKey(repo)),
   ])
-  const base = virtual ? { virtual } : {}
+  const repoText = repoFile.text
+  const base = {
+    ...(virtual && { virtual }),
+    ...(repoFile.failed && { unreadable: true as const }),
+  }
   if (repoText !== undefined)
     return { source: 'repo', text: repoText, config: parseApprovalsMd(repoText), ...base }
   if (virtual)
@@ -73,7 +89,7 @@ export async function effectiveApprovals(
       config: parseApprovalsMd(virtual.text),
       ...base,
     }
-  return { source: 'none', text: '', config: defaultApprovalsConfig() }
+  return { source: 'none', text: '', config: defaultApprovalsConfig(), ...base }
 }
 
 /** Forgets the cached repository APPROVALS.md, so the next read asks the forge. */

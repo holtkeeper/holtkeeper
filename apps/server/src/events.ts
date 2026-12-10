@@ -499,7 +499,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       if (event.action === 'update' && event.newCommits && head)
         inBackground(
           'auto-approve: revoking failed',
-          revokeApproval(deps, repo, mr.id, 'push', head),
+          revokeApproval(deps, repo, mr.id, 'push', { head }),
         )
 
       const action =

@@ -18,6 +18,7 @@ import { createApp } from '../src/app.ts'
 import { autoApproveFor, revokeApproval } from '../src/auto-approve.ts'
 
 let realFile: string | undefined
+let readFails = false
 let discussions: Discussion[] = []
 let changed = ['src/widget.ts']
 const approved: string[] = []
@@ -25,7 +26,10 @@ const unapproved: number[] = []
 const notes: string[] = []
 
 const forge = {
-  readFile: async (_repo: string, path: string) => (path === 'APPROVALS.md' ? realFile : undefined),
+  readFile: async (_repo: string, path: string) => {
+    if (readFails) throw new Error('forge down')
+    return path === 'APPROVALS.md' ? realFile : undefined
+  },
   getMergeRequest: async (_repo: string, id: number) => ({
     id,
     title: 'Release',
@@ -156,6 +160,7 @@ const saveConfig = async (patch: (value: ReturnType<typeof defaultApprovalsConfi
 beforeEach(() => {
   store = memoryStore()
   realFile = undefined
+  readFails = false
   discussions = []
   changed = ['src/widget.ts']
   approved.length = 0
@@ -263,8 +268,8 @@ describe('auto-approve', () => {
     expect(note).toContain('https://hk.example/act/')
     expect(note).not.toContain('A maintainer can turn on')
 
-    expect(await revokeApproval(deps, ref, 9, 'push', 'h1')).toBe(false)
-    expect(await revokeApproval(deps, ref, 9, 'push', 'h2')).toBe(true)
+    expect(await revokeApproval(deps, ref, 9, 'push', { head: 'h1' })).toBe(false)
+    expect(await revokeApproval(deps, ref, 9, 'push', { head: 'h2' })).toBe(true)
     expect(unapproved).toEqual([9])
     expect(notes.at(-1)).toContain('new commits arrived')
     const [last] = await store.approvals.decisions({ repo, mergeRequest: 9 })
@@ -302,6 +307,48 @@ describe('auto-approve', () => {
     expect(decisions.find((decision) => decision.mergeRequest === 11)?.reason).toContain('pipeline')
   })
 
+  test('declines a release that changes APPROVALS.md or could not be checked in full', async () => {
+    await saveConfig((value) => {
+      value.release.enabled = true
+      value.release.conditions = []
+    })
+    await autoApproveFor(deps)(releaseInput({ paths: ['APPROVALS.md'] }))
+    await autoApproveFor(deps)({
+      ...releaseInput({ unchecked: ['findings'] }),
+      mergeRequest: { ...mergeRequest, id: 10 },
+    })
+    expect(approved).toEqual([])
+    const decisions = await store.approvals.decisions({ repo })
+    expect(Object.fromEntries(decisions.map((each) => [each.mergeRequest, each.reason]))).toEqual({
+      9: 'It changes APPROVALS.md, which auto-approve never approves.',
+      10: 'Could not check: findings.',
+    })
+  })
+
+  test('decides nothing while the repository APPROVALS.md cannot be read', async () => {
+    await saveConfig((value) => void (value.release.enabled = true))
+    readFails = true
+    await autoApproveFor(deps)(releaseInput())
+    expect(approved).toEqual([])
+    expect(await store.approvals.decisions({ repo })).toEqual([])
+  })
+
+  test('a revoke link issued for an earlier approval leaves a newer one alone', async () => {
+    await saveConfig((value) => void (value.release.enabled = true))
+    await autoApproveFor(deps)(releaseInput())
+    const issuedAt = deps.now().getTime()
+    expect(await revokeApproval(deps, ref, 9, 'push', { head: 'h2' })).toBe(true)
+    await autoApproveFor(deps)({
+      ...releaseInput(),
+      mergeRequest: { ...mergeRequest, headSha: 'h2' },
+    })
+    expect(approved).toEqual(['9@h1', '9@h2'])
+    expect(await revokeApproval(deps, ref, 9, 'link', { approvedBy: issuedAt })).toBe(false)
+    expect(await revokeApproval(deps, ref, 9, 'link', { approvedBy: deps.now().getTime() })).toBe(
+      true,
+    )
+  })
+
   test('rules approve reviewed merge requests only on a clear AI match', async () => {
     await saveConfig((value) => {
       value.rules.enabled = true
@@ -334,7 +381,16 @@ describe('auto-approve', () => {
     })
     await autoApproveFor(deps)(reviewInput(20))
     await autoApproveFor(deps)(reviewInput(21))
+    await autoApproveFor(deps)({
+      ...reviewInput(22),
+      data: { verdict: 'needs-changes', summary: 'Fix it.' } as ReviewData,
+    })
     expect(approved).toEqual(['20@h1'])
+    const [unclean] = await store.approvals.decisions({ repo, mergeRequest: 22 })
+    expect(unclean).toMatchObject({
+      outcome: 'declined',
+      reason: 'The review did not come back clean.',
+    })
     expect(notes.at(-1)).toContain('Matches the rule: Only docs changed.')
     const [declined] = await store.approvals.decisions({ repo, mergeRequest: 21 })
     expect(declined).toMatchObject({ outcome: 'declined', reason: 'Hard to tell.' })

@@ -45,7 +45,7 @@ import { repoRefOf } from '../review-rules.ts'
 const TITLE = /— \*\*(.+?)\*\*/
 const RELEASE_FILE = /^(\d{1,4})-(\d{1,4})-(\d{1,4})\.svg$/
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
-const TAG = /^[\w.\-/]{1,64}$/
+const TAG = /^[\w.\-/@+]{1,64}$/
 const ACTOR = 'review-link'
 
 const isButton = (name: string): name is keyof typeof BUTTONS => Object.hasOwn(BUTTONS, name)
@@ -170,7 +170,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
   })
 
   app.get('/badge/tag/:file', async (c) => {
-    const tag = decodeURIComponent(c.req.param('file').replace(/\.svg$/, ''))
+    const tag = c.req.param('file').replace(/\.svg$/, '')
     if (!TAG.test(tag)) return c.text('not found', 404)
     const messages = await messagesOf(c.req.query('lang'))
     return svg(
@@ -354,7 +354,9 @@ export function reviewActionRoutes(deps: ServerDeps) {
       const target = repoRefOf(`${payload.forge}:${payload.repo}`)
       if (!target || !(target.forge in config.forges))
         return c.json({ error: 'unknown repository' }, 404)
-      const revoked = await revokeApproval(deps, target, payload.mr, 'link')
+      const revoked = await revokeApproval(deps, target, payload.mr, 'link', {
+        approvedBy: payload.issuedAt,
+      })
       return c.json({ status: revoked ? 'revoked' : 'not approved' })
     }
     if (payload.action !== 'dismiss' || !payload.finding)
