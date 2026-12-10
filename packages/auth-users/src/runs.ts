@@ -13,6 +13,7 @@ export interface SignInRun {
   tracked?: number
   failure?: SignInRunFailure
   userId?: string
+  consumed?: boolean
   startedAt: string
   heartbeatAt: string
 }
@@ -21,6 +22,11 @@ export interface SignInRun {
 export interface RunStore {
   get(id: string): Promise<SignInRun | undefined>
   set(id: string, run: SignInRun): Promise<void>
+  /**
+   * Marks a finished run as handed out, once: `true` for the single caller whose `run` was still
+   * the stored record, `false` when it changed or another caller claimed it first.
+   */
+  claim(id: string, run: SignInRun): Promise<boolean>
 }
 
 /** Promises that run after a response went out; tests wait for them with `idle`. */
@@ -45,7 +51,7 @@ const isRun = (value: unknown): value is SignInRun =>
   'heartbeatAt' in value
 
 /** Runs in `kv` when there is one (shared by every process), else in this process. */
-export function runStore(kv: Pick<KvStore, 'get' | 'set'> | undefined): RunStore {
+export function runStore(kv: Pick<KvStore, 'get' | 'set' | 'compareAndSet'> | undefined): RunStore {
   if (kv)
     return {
       get: async (id) => {
@@ -53,6 +59,15 @@ export function runStore(kv: Pick<KvStore, 'get' | 'set'> | undefined): RunStore
         return isRun(value) ? value : undefined
       },
       set: (id, run) => kv.set(runKey(id), run, RUN_TTL_SECONDS),
+      async claim(id, run) {
+        if (run.consumed) return false
+        const claimed = { ...run, consumed: true }
+        if (kv.compareAndSet) return kv.compareAndSet(runKey(id), run, claimed, RUN_TTL_SECONDS)
+        const current = await kv.get(runKey(id))
+        if (!isRun(current) || current.consumed) return false
+        await kv.set(runKey(id), claimed, RUN_TTL_SECONDS)
+        return true
+      },
     }
   const local = new Map<string, { run: SignInRun; until: number }>()
   return {
@@ -63,6 +78,12 @@ export function runStore(kv: Pick<KvStore, 'get' | 'set'> | undefined): RunStore
     },
     async set(id, run) {
       local.set(id, { run, until: Date.now() + RUN_TTL_SECONDS * 1000 })
+    },
+    async claim(id, run) {
+      const hit = local.get(id)
+      if (!hit || hit.until < Date.now() || hit.run !== run || run.consumed) return false
+      hit.run = { ...run, consumed: true }
+      return true
     },
   }
 }

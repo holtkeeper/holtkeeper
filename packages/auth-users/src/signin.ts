@@ -132,8 +132,8 @@ export async function finishSignIn(
 
 /**
  * The background sign-in this browser waits for, from its `hk_signin` cookie: 401 without one,
- * 404 once the run is forgotten. A finished run hands out the session cookie and drops
- * `hk_signin`.
+ * 404 once the run is forgotten or its session was handed out. A finished run hands out the
+ * session cookie once and drops `hk_signin`.
  */
 export async function signInStatus(
   ctx: Context,
@@ -142,7 +142,7 @@ export async function signInStatus(
   const pending = await ctx.pendingSignIns.read(request)
   if (!pending) throw new HttpError(401, 'no sign-in in progress')
   const run = await ctx.runs.get(pending.id)
-  if (!run) throw new HttpError(404, 'this sign-in is over; sign in again')
+  if (!run || run.consumed) throw new HttpError(404, 'this sign-in is over; sign in again')
   const progress = progressOf(run, ctx.now(), ctx.timeoutMs)
   if (progress.state !== 'done') {
     const cookies = progress.state === 'failed' ? [ctx.pendingSignIns.clear()] : []
@@ -154,6 +154,8 @@ export async function signInStatus(
       progress: { ...progress, state: 'failed', failure: 'disabled' },
       cookies: [ctx.pendingSignIns.clear()],
     }
+  if (!(await ctx.runs.claim(pending.id, run)))
+    throw new HttpError(404, 'this sign-in is over; sign in again')
   return {
     progress: { ...progress, next: pending.r },
     cookies: [await startSession(ctx, user), ctx.pendingSignIns.clear()],

@@ -105,6 +105,26 @@ describe('background sign-in', () => {
     await auth.context.background.idle()
   })
 
+  for (const kv of [true, false])
+    test(`a finished run hands out its session once (${kv ? 'kv' : 'in process'})`, async () => {
+      const { auth, gitlab } = setup({ kv })
+      gitlab.memberships = [{ path: 'shapes/circle', level: 10 }]
+      const browser = new Browser()
+      await browser.callback(auth)
+      await auth.context.background.idle()
+      const captured = browser.jar.get('hk_signin') ?? ''
+
+      const [first, second] = await Promise.all([browser.status(auth), browser.status(auth)])
+      expect([first.status, second.status].toSorted((a, b) => a - b)).toEqual([200, 404])
+
+      const replay = new Browser()
+      replay.jar.set('hk_signin', captured)
+      const again = await replay.status(auth)
+      expect(again.status).toBe(404)
+      expect(again.headers.getSetCookie().some((c) => c.startsWith('hk_session='))).toBe(false)
+      expect(await replay.principal(auth)).toBeUndefined()
+    })
+
   test('a person without tracked repositories waits, then is refused with nothing created', async () => {
     const { auth, store, gitlab } = setup()
     gitlab.memberships = [{ path: 'other/untracked', level: 50 }]

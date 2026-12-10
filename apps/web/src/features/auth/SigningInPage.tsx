@@ -3,12 +3,14 @@ import { getRouteApi } from '@tanstack/react-router'
 import { Check, CircleX, LoaderCircle } from 'lucide-react'
 import { useEffect } from 'react'
 
+import { ApiError } from '../../api/client.ts'
 import { api } from '../../api/endpoints.ts'
 import { useMe } from '../../api/queries.ts'
 import { signInUrl } from '../../lib/signin-errors.ts'
 import {
   SIGN_IN_POLL_MS,
   type SignInStep,
+  signInGone,
   signInOutcome,
   signInSteps,
 } from '../../lib/signing-in.ts'
@@ -17,6 +19,8 @@ import { AuthCard } from './AuthCard.tsx'
 import { GitLabMark } from './GitLabMark.tsx'
 
 const route = getRouteApi('/signing-in')
+
+const statusOf = (error: unknown) => (error instanceof ApiError ? error.status : undefined)
 
 function StepIcon({ state }: { state: SignInStep['state'] }) {
   if (state === 'done') return <Check className="size-4 text-success" aria-hidden />
@@ -59,13 +63,14 @@ export function SigningInPage() {
     queryFn: ({ signal }) => api.signInStatus(signal),
     retry: false,
     refetchOnWindowFocus: false,
-    refetchInterval: (query) =>
-      query.state.status === 'error' || query.state.data?.state !== 'running'
-        ? false
-        : SIGN_IN_POLL_MS,
+    refetchInterval: (query) => {
+      if (signInGone(statusOf(query.state.error))) return false
+      const state = query.state.data?.state
+      return state === undefined || state === 'running' ? SIGN_IN_POLL_MS : false
+    },
   })
   const me = useMe()
-  const outcome = signInOutcome(status.data, status.isError)
+  const outcome = signInOutcome(status.data, statusOf(status.error))
   const goTo = outcome.kind === 'go' ? outcome.to : undefined
 
   useEffect(() => {
@@ -79,7 +84,7 @@ export function SigningInPage() {
     <AuthCard title="Signing you in" subtitle="Setting up your Holtkeeper account">
       <div className="flex flex-col gap-5" aria-live="polite">
         {status.data ? <Steps steps={signInSteps(status.data)} /> : null}
-        {!status.data && !status.isError ? <Loading label="Checking your sign-in" /> : null}
+        {!status.data && outcome.kind === 'wait' ? <Loading label="Checking your sign-in" /> : null}
         {outcome.kind === 'problem' ? (
           <>
             <Notice tone="danger" title={outcome.title}>

@@ -79,11 +79,13 @@ every path: refusal at the callback, success, a failed listing and a timeout
 ### Progress status
 
 `GET /signin/status` answers the browser holding `hk_signin`, and only it (401 without a valid
-cookie, 404 once the run is forgotten), with `SignInProgress`: `state` (`running`, `done`,
+cookie, 404 once the run is forgotten or its session was handed out), with `SignInProgress`: `state` (`running`, `done`,
 `failed`), the provider label and GitLab username, `step` (`reading` the projects, `matching`
 them, `access`), `read` projects so far, `total` when GitLab sends it, `tracked` from the `access`
 step, and `failure` (`no-access`, `disabled`, `failed`, `timeout`, `interrupted`). `done` sets the
-session cookie, adds `next` and drops `hk_signin`; `failed` drops `hk_signin`. Answers carry
+session cookie, adds `next` and drops `hk_signin`, once: the run is marked consumed atomically
+(`compareAndSet` when `kv` has it), so a replayed `hk_signin` gets 404 and no session; `failed`
+drops `hk_signin`. Answers carry
 `Cache-Control: no-store`.
 
 Runs live in `kv` (`auth:signin:<id>`, 15 minutes) so any web process answers; without `kv`, in the

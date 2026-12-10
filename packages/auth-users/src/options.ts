@@ -8,9 +8,11 @@ export interface UsersAuthOptions {
   store: UserStore
   /**
    * The server's key-value store (`store.kv`): pins super admins to their GitLab id (trust on
-   * first use),and reads the last access sweep for the People summary. Without it a configured username alone makes a super admin.
+   * first use), keeps background sign-ins so any process answers their status (`compareAndSet`
+   * makes handing out their session atomic across processes) and reads the last access sweep for
+   * the People summary. Without it a configured username alone makes a super admin.
    */
-  kv?: Pick<KvStore, 'get' | 'set'>
+  kv?: Pick<KvStore, 'get' | 'set' | 'compareAndSet'>
   /** Receives sign-ins, refused sign-ins and what users change about themselves. */
   audit?: Pick<AuditStore, 'append'>
   /** Signs session and flow cookies; at least 32 characters. */

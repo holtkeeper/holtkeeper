@@ -85,15 +85,23 @@ export type SignInOutcome =
 const expired = signInProblem('expired')!
 
 /**
- * Keep polling while the sign-in runs, open `next` once done, or show why it failed. A failed
- * request (no sign-in for this browser, or one already forgotten) reads as expired.
+ * Whether a failed status request means this browser has no sign-in to wait for any more (a 4xx:
+ * none started here, forgotten, or already handed out); other failures are worth retrying.
+ */
+export const signInGone = (errorStatus: number | undefined): boolean =>
+  errorStatus !== undefined && errorStatus >= 400 && errorStatus < 500
+
+/**
+ * Keep polling while the sign-in runs, open `next` once done, or show why it failed.
+ * `errorStatus` is the HTTP status of a failed status request: a 4xx reads as expired, while a
+ * server or network failure keeps waiting on the last known progress.
  */
 export function signInOutcome(
   progress: SignInProgress | undefined,
-  failed: boolean,
+  errorStatus?: number,
 ): SignInOutcome {
-  if (failed || !progress) return failed ? { kind: 'problem', ...expired } : { kind: 'wait' }
-  if (progress.state === 'running') return { kind: 'wait' }
+  if (signInGone(errorStatus)) return { kind: 'problem', ...expired }
+  if (!progress || progress.state === 'running') return { kind: 'wait' }
   if (progress.state === 'done') return { kind: 'go', to: safeNext(progress.next) }
   const problem = signInProblem(progress.failure) ?? signInProblem('failed')!
   return { kind: 'problem', ...problem }

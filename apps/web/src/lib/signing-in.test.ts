@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test'
 
 import type { SignInProgress } from '@holtkeeper/api'
 
-import { parseSigningInSearch, safeNext, signInOutcome, signInSteps } from './signing-in.ts'
+import {
+  parseSigningInSearch,
+  safeNext,
+  signInGone,
+  signInOutcome,
+  signInSteps,
+} from './signing-in.ts'
 
 const running = (patch: Partial<SignInProgress> = {}): SignInProgress => ({
   state: 'running',
@@ -58,30 +64,41 @@ describe('signInSteps', () => {
 
 describe('signInOutcome', () => {
   test('waits while running or loading, goes to next when done', () => {
-    expect(signInOutcome(undefined, false)).toEqual({ kind: 'wait' })
-    expect(signInOutcome(running(), false)).toEqual({ kind: 'wait' })
-    expect(signInOutcome(running({ state: 'done', next: '/repos?tab=a' }), false)).toEqual({
+    expect(signInOutcome(undefined)).toEqual({ kind: 'wait' })
+    expect(signInOutcome(running())).toEqual({ kind: 'wait' })
+    expect(signInOutcome(running({ state: 'done', next: '/repos?tab=a' }))).toEqual({
       kind: 'go',
       to: '/repos?tab=a',
     })
-    expect(signInOutcome(running({ state: 'done', next: '//evil.test' }), false)).toEqual({
+    expect(signInOutcome(running({ state: 'done', next: '//evil.test' }))).toEqual({
       kind: 'go',
       to: '/',
     })
   })
 
   test('failures carry the matching message; a failed request reads as expired', () => {
-    expect(signInOutcome(running({ state: 'failed', failure: 'no-access' }), false)).toMatchObject({
+    expect(signInOutcome(running({ state: 'failed', failure: 'no-access' }))).toMatchObject({
       kind: 'problem',
       title: 'No repositories yet',
     })
-    expect(
-      signInOutcome(running({ state: 'failed', failure: 'interrupted' }), false),
-    ).toMatchObject({ title: 'Sign-in interrupted' })
-    expect(signInOutcome(running({ state: 'failed' }), false)).toMatchObject({
+    expect(signInOutcome(running({ state: 'failed', failure: 'interrupted' }))).toMatchObject({
+      title: 'Sign-in interrupted',
+    })
+    expect(signInOutcome(running({ state: 'failed' }))).toMatchObject({
       title: 'Sign-in failed',
     })
-    expect(signInOutcome(undefined, true)).toMatchObject({ title: 'Sign-in took too long' })
+    expect(signInOutcome(undefined, 401)).toMatchObject({ title: 'Sign-in took too long' })
+    expect(signInOutcome(running(), 404)).toMatchObject({ title: 'Sign-in took too long' })
+  })
+
+  test('a server or network failure keeps waiting on the last known progress', () => {
+    expect(signInOutcome(running({ read: 40 }), 502)).toEqual({ kind: 'wait' })
+    expect(signInOutcome(undefined, 503)).toEqual({ kind: 'wait' })
+    expect(signInOutcome(running())).toEqual({ kind: 'wait' })
+    expect(signInGone(undefined)).toBe(false)
+    expect(signInGone(500)).toBe(false)
+    expect(signInGone(401)).toBe(true)
+    expect(signInGone(404)).toBe(true)
   })
 })
 
