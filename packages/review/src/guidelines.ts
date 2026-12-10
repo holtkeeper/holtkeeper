@@ -2,7 +2,13 @@ import { join } from 'node:path'
 
 import type { CommandRunner } from '@holtkeeper/exec'
 import type { GitForge } from '@holtkeeper/forge'
-import { ROOT_RULE_FILES, type RepoRuleFile, parseRuleFile, readRepoRules } from '@holtkeeper/rules'
+import {
+  ROOT_RULE_FILES,
+  type RepoRuleFile,
+  isReviewMdPath,
+  parseRuleFile,
+  readRepoRules,
+} from '@holtkeeper/rules'
 
 async function checkoutPaths(
   runner: CommandRunner,
@@ -40,8 +46,9 @@ export async function readCheckoutRules(
 
 /**
  * `files` with every REVIEW-kind file that `changed` touches replaced by its target-branch version
- * (marked `targetBranch`), so a merge request cannot weaken its own review. A file the target
- * branch lacks is dropped; when the forge read fails the checkout version stays.
+ * (marked `targetBranch`), so a merge request cannot weaken its own review: a REVIEW.md the merge
+ * request deletes or moves away is read from the target branch too. A file the target branch lacks
+ * is dropped; when the forge read fails the checkout version stays.
  */
 export async function withTargetBranchReviewFiles(
   files: readonly RepoRuleFile[],
@@ -49,17 +56,26 @@ export async function withTargetBranchReviewFiles(
   read: Pick<GitForge, 'readFile'> & { repo: string; ref: string },
 ): Promise<RepoRuleFile[]> {
   const touched = new Set(changed)
-  const out = await Promise.all(
-    files.map(async (file): Promise<RepoRuleFile | undefined> => {
-      if (file.kind !== 'review' || !touched.has(file.path)) return file
-      const text = await read.readFile(read.repo, file.path, read.ref).then(
-        (value) => value ?? '',
-        () => undefined,
-      )
-      if (text === undefined) return file
-      const parsed = text.trim() ? parseRuleFile(file.path, text) : undefined
-      return parsed && { ...parsed, targetBranch: true }
-    }),
-  )
-  return out.filter((file) => file !== undefined)
+  const targetVersion = async (path: string) => {
+    const text = await read.readFile(read.repo, path, read.ref).then(
+      (value) => value ?? '',
+      () => undefined,
+    )
+    if (text === undefined) return undefined
+    const parsed = text.trim() ? parseRuleFile(path, text) : undefined
+    return parsed ? { ...parsed, targetBranch: true } : null
+  }
+  const present = new Set(files.map((file) => file.path))
+  const gone = [...touched].filter((path) => isReviewMdPath(path) && !present.has(path))
+  const [kept, restored] = await Promise.all([
+    Promise.all(
+      files.map(async (file): Promise<RepoRuleFile | null> => {
+        if (file.kind !== 'review' || !touched.has(file.path)) return file
+        const target = await targetVersion(file.path)
+        return target === undefined ? file : target
+      }),
+    ),
+    Promise.all(gone.map((path) => targetVersion(path))),
+  ])
+  return [...kept, ...restored].filter((file): file is RepoRuleFile => Boolean(file))
 }

@@ -1,16 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
+import { ACTIONS_END, ACTIONS_START, replaceActions } from '@holtkeeper/review'
 import { verifyAction } from '@holtkeeper/review-ui'
 
-import {
-  ACTIONS_END,
-  ACTIONS_START,
-  badgeToken,
-  dismissFooter,
-  dismissedBlock,
-  replaceActions,
-  verifyBadgeToken,
-} from './review-actions.ts'
+import { badgeToken, dismissFooter, dismissedBlock, verifyBadgeToken } from './review-actions.ts'
 
 const repo = { forge: 'work', path: 'shapes/circle' }
 const secret = 's'.repeat(32)

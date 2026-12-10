@@ -327,7 +327,10 @@ describe('review analyzer', () => {
         proposal: expect.objectContaining({
           origin: 'dismissal',
           text: 'Allow floats in chart scaling code.',
-          evidence: expect.objectContaining({ mergeRequest: 7 }),
+          evidence: expect.objectContaining({
+            mergeRequest: 7,
+            noteUrl: expect.stringMatching(/#note_1$/),
+          }),
         }),
       },
     ])

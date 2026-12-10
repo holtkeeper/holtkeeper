@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -69,6 +69,16 @@ describe('image checks', () => {
       ]),
     )
     expect(assetsSection(results)).toContain('Image checks (deterministic)')
+  })
+
+  test('a symlinked image is not read', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'review-assets-'))
+    await mkdir(join(dir, 'img'))
+    await writeFile(join(dir, 'outside.png'), png(4000, 3000, 1_200_000))
+    await symlink(join(dir, 'outside.png'), join(dir, 'img/hero.png'))
+    expect(await checkImages({ dir, files: [file('img/hero.png')], ignore: [], config })).toEqual(
+      [],
+    )
   })
 
   test('the switch and per-rule settings turn checks off', async () => {

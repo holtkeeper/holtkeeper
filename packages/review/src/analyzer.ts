@@ -606,7 +606,7 @@ async function addProposals(
         text: outcome.proposal,
         evidence: {
           mergeRequest: mr.id,
-          noteUrl: `${mr.webUrl}#note_${outcome.discussionId}`,
+          ...(outcome.noteId !== undefined && { noteUrl: `${mr.webUrl}#note_${outcome.noteId}` }),
           ...(outcome.path && { path: outcome.path }),
           at: new Date().toISOString(),
         },

@@ -33,6 +33,37 @@ const skipLabel: Record<SkippedFile['reason'], ReviewMessageKey> = {
   'too-large': 'notReviewed.tooLarge',
 }
 
+/** Start of the action block of a finding comment (Dismiss button and its note). */
+export const ACTIONS_START = '<!-- holtkeeper:actions -->'
+/** End of the action block of a finding comment. */
+export const ACTIONS_END = '<!-- /holtkeeper:actions -->'
+
+/** `body` with its action block replaced by `block`; `block` added before the marker when it has none. */
+export function replaceActions(body: string, block: string): string {
+  const start = body.indexOf(ACTIONS_START)
+  const end = body.indexOf(ACTIONS_END)
+  if (start >= 0 && end > start)
+    return body.slice(0, start) + block + body.slice(end + ACTIONS_END.length)
+  const marker = body.lastIndexOf('<!--')
+  return marker >= 0
+    ? `${body.slice(0, marker).trimEnd()}\n\n${block}\n\n${body.slice(marker)}`
+    : `${body.trimEnd()}\n\n${block}`
+}
+
+/** A finding comment edited after a later push fixed it: its actions give way to "Fixed in `<sha>`". */
+export function fixedFindingBody(
+  body: string,
+  head: string,
+  messages: ReviewMessages = englishReviewMessages,
+): string {
+  const block = [
+    ACTIONS_START,
+    `_${messages.t('finding.fixedIn', { head: head.slice(0, 8) })}_`,
+    ACTIONS_END,
+  ].join('\n\n')
+  return replaceActions(body, block)
+}
+
 /**
  * The note body of one inline finding, with the marker later runs recognize: the finding, the
  * REVIEW.md rule it applies when it names one, then `footer` (e.g. action buttons) when given.

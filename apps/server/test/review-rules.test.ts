@@ -7,6 +7,7 @@ import type {
   ReviewRulesEffective,
   ReviewRulesView,
 } from '@holtkeeper/api'
+import { noAuth } from '@holtkeeper/auth-none'
 import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
@@ -110,7 +111,17 @@ beforeEach(() => {
   resolved.length = 0
   edited.length = 0
   app = createApp({
-    config,
+    config: {
+      ...config,
+      server: parseConfig({
+        server: {
+          auth: noAuth(),
+          store,
+          vaultKey: 'v'.repeat(32),
+          publicUrl: 'https://hk.example/',
+        },
+      }).server,
+    },
     auth,
     store,
     vault,
@@ -330,12 +341,14 @@ describe('review links', () => {
 
     const form = new FormData()
     form.set('token', token)
-    const done = await app.request('/act', { method: 'POST', body: form })
+    const done = await app.request('http://evil.test/act', { method: 'POST', body: form })
     expect(done.status).toBe(200)
     expect(resolved).toEqual(['d1'])
     expect(edited[0]?.noteId).toBe(41)
     expect(edited[0]?.body).toContain('Dismissed via link')
     expect(edited[0]?.body).not.toContain('/act/')
+    expect(edited[0]?.body).toContain('https://hk.example/badge/suggestions/')
+    expect(edited[0]?.body).not.toContain('evil.test')
     const [proposal] = await store.reviewRules.proposals({ repo })
     expect(proposal).toMatchObject({
       origin: 'dismissal',

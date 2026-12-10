@@ -179,6 +179,10 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'View suggestions',
       note: 'Link to the REVIEW.md suggestions of the repository.',
     },
+    'finding.fixedIn': {
+      text: 'Fixed in `{head}`',
+      note: 'Replaces the buttons of a finding comment once a later push fixed it; {head} is a short commit sha.',
+    },
     'assets.title': { text: 'Images', note: 'Heading of the image checks block of the summary.' },
     'assets.configure': {
       text: 'Configure image checks',

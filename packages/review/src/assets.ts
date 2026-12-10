@@ -1,3 +1,4 @@
+import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -29,8 +30,10 @@ export function changedImagePaths(files: readonly DiffFile[], ignore: readonly s
 }
 
 async function describe(dir: string, path: string): Promise<ChangedImage | undefined> {
-  const file = Bun.file(join(dir, path))
-  if (!(await file.exists())) return undefined
+  const full = join(dir, path)
+  const stat = await lstat(full).catch(() => undefined)
+  if (!stat?.isFile()) return undefined
+  const file = Bun.file(full)
   const bytes = file.size
   const format = path.split('.').pop()?.toLowerCase()
   const header = path.toLowerCase().endsWith('.svg')

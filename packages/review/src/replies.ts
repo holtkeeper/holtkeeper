@@ -173,6 +173,8 @@ export async function answerThreads(options: {
 /** How one pending reply ended; see `answerReplies`. */
 export interface ReplyOutcome {
   discussionId: string
+  /** Id of the thread's first note, the comment the replies answer. */
+  noteId?: number | string
   path?: string
   line?: number
   /**
@@ -226,8 +228,10 @@ export async function answerReplies(options: AnswerRepliesOptions): Promise<Repl
     outcome: Pick<ReplyOutcome, 'action' | 'replied' | 'resolved' | 'reason' | 'proposal'>,
   ) => {
     const position = item.discussion.position
+    const first = item.discussion.notes.find((note) => !note.system)
     outcomes.set(item.discussion.id, {
       discussionId: item.discussion.id,
+      ...(first && { noteId: first.id }),
       ...(position && { path: position.path, line: position.line }),
       ...outcome,
     })

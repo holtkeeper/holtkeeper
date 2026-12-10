@@ -73,7 +73,11 @@ type Mutations = ReturnType<typeof useReviewRuleMutations>
 
 /** The text the bot reads as root REVIEW.md: the virtual file when used, else the repository's. */
 const currentText = (view: ReviewRulesView) =>
-  view.useVirtual ? (view.virtual?.text ?? '') : (view.realFile?.text ?? '')
+  view.reviewMd === 'virtual'
+    ? (view.virtual?.text ?? '')
+    : view.reviewMd === 'repo'
+      ? (view.realFile?.text ?? '')
+      : ''
 
 function ForgeLink({ url, children }: { url: string | undefined; children: string }) {
   if (!url) return <span className="mono text-xs">{children}</span>
@@ -225,7 +229,7 @@ function ReviewMdSection({
       description={mode.detail}
       actions={<Tag tone={mode.tone}>{mode.label}</Tag>}
     >
-      {view.reviewMd === 'virtual' ? (
+      {view.reviewMd === 'virtual' || view.useVirtual ? (
         <VirtualEditor
           key={view.virtual?.version ?? 0}
           repo={repo}
@@ -681,12 +685,14 @@ function DraftReview({
         )}
         <TextField label="Draft" value={text} onChange={setText} multiline rows={14} mono />
         <div className="flex flex-wrap items-center gap-2">
-          {view.useVirtual ? (
+          {view.reviewMd !== 'repo' ? (
             <Button
               variant="primary"
               size="sm"
               isPending={mutations.apply.isPending}
-              onPress={() => apply(view.virtual?.version)}
+              onPress={() =>
+                apply(draft.base.kind === 'virtual' ? draft.base.version : view.virtual?.version)
+              }
             >
               Apply
             </Button>

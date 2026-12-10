@@ -79,3 +79,24 @@ test('withTargetBranchReviewFiles reads MR-changed REVIEW files from the target 
     ['AGENTS.md', 'context', undefined],
   ])
 })
+
+test('withTargetBranchReviewFiles restores a REVIEW.md the merge request deletes or moves', async () => {
+  const result = await withTargetBranchReviewFiles(
+    [],
+    ['REVIEW.md', 'docs/REVIEW.md', 'docs/moved.md', 'lib/REVIEW.md'],
+    {
+      repo: 'acme/shop-web',
+      ref: 'main',
+      readFile: async (_repo, path) =>
+        path === 'REVIEW.md'
+          ? 'Check money math.'
+          : path === 'docs/REVIEW.md'
+            ? 'Keep headings short.'
+            : undefined,
+    },
+  )
+  expect(result.map((file) => [file.path, file.text, file.kind, file.targetBranch])).toEqual([
+    ['REVIEW.md', 'Check money math.', 'review', true],
+    ['docs/REVIEW.md', 'Keep headings short.', 'review', true],
+  ])
+})

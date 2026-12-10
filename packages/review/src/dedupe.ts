@@ -27,6 +27,8 @@ export interface OpenThread {
   ours: boolean
   /** Finding id from our marker. */
   findingId?: string
+  /** Our first note as posted, so a later run can edit it. */
+  note?: { id: number | string; body: string }
   /** Category of our inline comment, read from its heading. */
   category?: ReviewCategory
   /** The latest note when a person left it after ours in a thread we started: a reply waiting for an answer. */
@@ -69,6 +71,7 @@ function diffThreads(
         text: first.body.replace(new RegExp(markerPattern.source, 'g'), '').trim(),
         ours,
         ...(marker ? { findingId: marker } : {}),
+        ...(ours && { note: { id: first.id, body: first.body } }),
         ...(category && { category }),
         ...(reply && {
           reply: { noteId: reply.id, author: reply.author, text: withoutComments(reply.body) },

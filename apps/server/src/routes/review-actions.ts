@@ -1,14 +1,9 @@
-import { commentFinding, englishReviewMessages, markerOf } from '@holtkeeper/review'
+import { commentFinding, englishReviewMessages, markerOf, replaceActions } from '@holtkeeper/review'
 import { actionPage, buttonBadge, countButtonBadge, verifyAction } from '@holtkeeper/review-ui'
 import { Hono } from 'hono'
 
 import { type Env, type ServerDeps, publicUrlOf } from '../context.ts'
-import {
-  actionSecret,
-  dismissedBlock,
-  replaceActions,
-  verifyBadgeToken,
-} from '../review-actions.ts'
+import { actionSecret, dismissedBlock, verifyBadgeToken } from '../review-actions.ts'
 import { addProposal } from '../review-proposals.ts'
 import { repoRefOf } from '../review-rules.ts'
 
@@ -104,13 +99,13 @@ export function reviewActionRoutes(deps: ServerDeps) {
     if (!first) return c.json({ status: 'already dismissed' })
     try {
       if (!thread.resolved) await forge.resolveDiscussion?.(repo.path, payload.mr, thread.id, true)
-      const publicUrl = publicUrlOf(deps, c)
-      if (typeof note.id === 'number')
+      const publicUrl = config.server?.publicUrl?.replace(/\/+$/, '')
+      if (publicUrl && secret && typeof note.id === 'number')
         await forge.updateMergeRequestNote?.(
           repo.path,
           payload.mr,
           note.id,
-          replaceActions(note.body, dismissedBlock({ publicUrl, secret: secret ?? '', repo })),
+          replaceActions(note.body, dismissedBlock({ publicUrl, secret, repo })),
         )
       const title = TITLE.exec(note.body)?.[1]?.trim()
       const found = commentFinding(note.body)

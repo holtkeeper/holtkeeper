@@ -1,7 +1,12 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 
 import type { RepoRef } from '@holtkeeper/forge'
-import { type ReviewMessages, englishReviewMessages } from '@holtkeeper/review'
+import {
+  ACTIONS_END,
+  ACTIONS_START,
+  type ReviewMessages,
+  englishReviewMessages,
+} from '@holtkeeper/review'
 import { signAction } from '@holtkeeper/review-ui'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
 import { z } from 'zod'
@@ -9,10 +14,6 @@ import { z } from 'zod'
 import { type ServerDeps, repoKey } from './context.ts'
 
 const SECRET_KEY = 'review-ui:action-secret'
-
-/** Opens the start and end of the action block of a finding comment, which Dismiss replaces. */
-export const ACTIONS_START = '<!-- holtkeeper:actions -->'
-export const ACTIONS_END = '<!-- /holtkeeper:actions -->'
 
 /**
  * The secret signed action links and badge tokens use: generated once, sealed with the vault and
@@ -127,16 +128,4 @@ export function dismissedBlock(input: {
     `<sub>[${label}](${href})</sub>`,
     ACTIONS_END,
   ].join('\n\n')
-}
-
-/** `body` with its action block replaced by `block`; `block` added before the marker when it has none. */
-export function replaceActions(body: string, block: string): string {
-  const start = body.indexOf(ACTIONS_START)
-  const end = body.indexOf(ACTIONS_END)
-  if (start >= 0 && end > start)
-    return body.slice(0, start) + block + body.slice(end + ACTIONS_END.length)
-  const marker = body.lastIndexOf('<!--')
-  return marker >= 0
-    ? `${body.slice(0, marker).trimEnd()}\n\n${block}\n\n${body.slice(marker)}`
-    : `${body.trimEnd()}\n\n${block}`
 }

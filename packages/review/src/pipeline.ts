@@ -47,7 +47,14 @@ import {
 } from './dedupe.ts'
 import { dependencySection } from './dependencies.ts'
 import { DEFAULT_REVIEW_DEPTH, type ReviewDepth, resolveReviewDepth } from './depth.ts'
-import { commentBody, isSummaryNote, rulesNotice, summaryNote, threadNote } from './format.ts'
+import {
+  commentBody,
+  fixedFindingBody,
+  isSummaryNote,
+  rulesNotice,
+  summaryNote,
+  threadNote,
+} from './format.ts'
 import { changedGoModules, goGuidelinesSection } from './go-guidelines/prompt.ts'
 import type { GoGuidelineSet } from './go-guidelines/schema.ts'
 import { readCheckoutRules, withTargetBranchReviewFiles } from './guidelines.ts'
@@ -439,7 +446,8 @@ async function guideFor(
 const plan: ReviewSteps['plan'] = async (run, loaded) => {
   const changed = loaded.diff.files.map((file) => file.newPath)
   const checkout = run.dir ? await readCheckoutRules(run.runner, run.dir, run.signal) : []
-  const ruleFiles = await withTargetBranchReviewFiles(checkout, changed, {
+  const touched = loaded.diff.files.flatMap((file) => [file.oldPath, file.newPath])
+  const ruleFiles = await withTargetBranchReviewFiles(checkout, touched, {
     readFile: (repo, path, ref) => run.forge.readFile(repo, path, ref),
     repo: run.repo.path,
     ref: loaded.mr.targetBranch,
@@ -1195,7 +1203,15 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
       threads.push({ ...base, action: 'replied', reason: verdict.note })
     else threads.push({ ...base, action: 'kept', reason: verdict.note })
   }
-  await applyThreadActions(run, loaded, threads)
+  const fixed = new Set(
+    loaded.threads.flatMap((thread) => {
+      const verdict = verdicts.get(thread.discussionId)
+      return thread.ours && verdict && verdict !== 'gone' && verdict.status === 'fixed'
+        ? [thread.discussionId]
+        : []
+    }),
+  )
+  await applyThreadActions(run, loaded, threads, fixed)
 
   const ranked = rankAndCap(
     [...fixedDeterministic.kept, ...fromAgent.kept],
@@ -1293,10 +1309,30 @@ async function postAndResolve(
   return posted
 }
 
-async function applyThreadActions(run: ReviewRun, loaded: LoadedReview, threads: ThreadAction[]) {
+async function applyThreadActions(
+  run: ReviewRun,
+  loaded: LoadedReview,
+  threads: ThreadAction[],
+  fixed: ReadonlySet<string>,
+) {
   const head = loaded.diff.refs.headSha
   for (const thread of threads) {
     if (thread.action === 'kept') continue
+    const note = loaded.threads.find((t) => t.discussionId === thread.discussionId)?.note
+    if (
+      typeof note?.id === 'number' &&
+      fixed.has(thread.discussionId) &&
+      run.forge.updateMergeRequestNote
+    )
+      // oxlint-disable-next-line no-await-in-loop
+      await run.forge
+        .updateMergeRequestNote(
+          run.repo.path,
+          loaded.mr.id,
+          note.id,
+          fixedFindingBody(note.body, head, run.messages),
+        )
+        .catch((error: unknown) => run.log?.(`fixed note not edited: ${errorText(error)}`))
     // Sequential on purpose: forges rate-limit note creation.
     // oxlint-disable-next-line no-await-in-loop
     await run.forge.replyToDiscussion?.(

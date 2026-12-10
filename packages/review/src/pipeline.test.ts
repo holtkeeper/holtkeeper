@@ -873,6 +873,7 @@ describe('reviewMergeRequest', () => {
         ],
       }
     }
+    discussions[0]!.notes[0]!.id = 501
     discussions.push(
       replied('claimed', 'Export is never imported anywhere.', 'Already used.'),
       replied('asked', 'Name shadows a global.', 'Which global do you mean?'),
@@ -929,6 +930,10 @@ describe('reviewMergeRequest', () => {
         },
       ],
     })
+    const edits: [number, string][] = []
+    forge.updateMergeRequestNote = async (_repo, _id, noteId, body) => {
+      edits.push([noteId, body])
+    }
     await forge.addNoteMark?.(repo.path, 7, 'claimed-reply', 'seen')
     await forge.addNoteMark?.(repo.path, 7, 'asked-reply', 'seen')
     const runner = createFakeRunner(() => ({ exitCode: 0 })).runner
@@ -953,6 +958,9 @@ describe('reviewMergeRequest', () => {
       ['asked', 'kept'],
     ])
     expect(resolved).toEqual(['fixed', 'gone'])
+    expect(edits.map(([noteId]) => noteId)).toEqual([501])
+    expect(edits[0]?.[1]).toContain(`_Fixed in \`${HEAD.slice(0, 8)}\`_`)
+    expect(edits[0]?.[1]).toContain(findingMarker('fixed'))
     // A waiting reply the code does not settle is left to the replies run, whatever it says.
     expect(tasks[1]?.prompt).toContain('Reply of jane:\nWhich global do you mean?')
     expect(replies.some((r) => r.discussionId === 'claimed')).toBe(false)

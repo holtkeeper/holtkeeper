@@ -128,6 +128,7 @@ describe('answerReplies', () => {
     expect(outcomes).toEqual([
       {
         discussionId: 'd1',
+        noteId: 14,
         path: 'src/area.ts',
         line: 2,
         action: 'concede',
@@ -136,6 +137,7 @@ describe('answerReplies', () => {
       },
       {
         discussionId: 'd2',
+        noteId: 16,
         path: 'src/area.ts',
         line: 2,
         action: 'explain',
@@ -144,6 +146,7 @@ describe('answerReplies', () => {
       },
       {
         discussionId: 'd3',
+        noteId: 18,
         path: 'src/area.ts',
         line: 2,
         action: 'ack',
