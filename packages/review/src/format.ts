@@ -50,6 +50,17 @@ export function replaceActions(body: string, block: string): string {
     : `${body.trimEnd()}\n\n${block}`
 }
 
+/** Marks a finding comment a later push fixed; replies in its thread are ignored. */
+export const FIXED_MARKER = '<!-- holtkeeper:actions-fixed -->'
+/** Marks a finding comment someone dismissed with its button. */
+export const DISMISSED_MARKER = '<!-- holtkeeper:actions-dismissed -->'
+
+/** Whether finding comment `body` was edited to say a later push fixed it. */
+export const isFixedFinding = (body: string) => body.includes(FIXED_MARKER)
+
+/** Whether finding comment `body` was dismissed with its button. */
+export const isDismissedFinding = (body: string) => body.includes(DISMISSED_MARKER)
+
 /** A finding comment edited after a later push fixed it: its actions give way to "Fixed in `<sha>`". */
 export function fixedFindingBody(
   body: string,
@@ -59,6 +70,7 @@ export function fixedFindingBody(
   const block = [
     ACTIONS_START,
     `_${messages.t('finding.fixedIn', { head: head.slice(0, 8) })}_`,
+    FIXED_MARKER,
     ACTIONS_END,
   ].join('\n\n')
   return replaceActions(body, block)
@@ -192,6 +204,8 @@ export interface ReviewIntro {
    * called them when that adds up to at least 3.
    */
   mcpPromo?: { url: string; tools?: readonly string[] }
+  /** The time badge image of the human review summary for a review time and band. */
+  timeBadge?: (estimate: { minutes: number; band: string }) => string
   /** The review was requested and automatic review is off: say how to review new commits. */
   requested?: { bot?: string }
 }
@@ -208,14 +222,24 @@ const mcpCalls = (
   return used.reduce((sum, item) => sum + item.count, 0) >= MCP_CALLS_SHOWN ? used : []
 }
 
+const quoted = (lines: readonly string[]) =>
+  lines
+    .filter(Boolean)
+    .flatMap((line, index) => (index ? ['>', `> ${line}`] : [`> ${line}`]))
+    .join('\n')
+
 /**
  * The lines `intro` adds to the first summary note; `''` when it has none. `toolCalls` are the
- * review's calls per tool name, listed in the MCP suggestion as `ReviewIntro.mcpPromo` says.
+ * review's calls per tool name: when the public MCP tools (`ReviewIntro.mcpPromo.tools`) add up
+ * to at least 3 calls, the MCP suggestion says how often the review asked Holtkeeper, lists the
+ * tools with their counts (most used first) and `example`, the agent's line on what they answered;
+ * otherwise it is the plain suggestion.
  */
 export function introBlock(
   intro: ReviewIntro | undefined,
   messages: ReviewMessages = englishReviewMessages,
   toolCalls?: Readonly<Record<string, number>>,
+  example?: string,
 ): string {
   if (!intro) return ''
   const { t } = messages
@@ -223,13 +247,22 @@ export function introBlock(
     ? `<sub>${t('intro.settings')} [${t('button.repoSettings')}](${intro.settings.repository}) · [${t('button.myPreferences')}](${intro.settings.personal})</sub>`
     : ''
   const used = mcpCalls(intro.mcpPromo?.tools, toolCalls)
-  const calls = used.length
-    ? `${t('mcp.calls', { tools: used.map(({ tool, count }) => `\`${tool}\` ×${count}`).join(', ') })} `
-    : ''
-  const promo = intro.mcpPromo
-    ? `> 💡 ${calls}${t('mcp.promo')} [${t('button.connectMcp')} ›](${intro.mcpPromo.url})`
-    : ''
-  return [intro.actions?.trim() ?? '', settings, promo].filter(Boolean).join('\n\n')
+  const total = used.reduce((sum, item) => sum + item.count, 0)
+  const promo = !intro.mcpPromo
+    ? ''
+    : used.length
+      ? quoted([
+          `💡 **${t('mcp.statsTitle', { count: total })}** ${t('mcp.statsBody')}`,
+          used.map(({ tool, count }) => `\`${tool} ×${count}\``).join(' '),
+          example?.trim() ? t('mcp.example', { example: example.replace(/\s+/g, ' ').trim() }) : '',
+          `[${t('button.setupMcp')} ›](${intro.mcpPromo.url})`,
+        ])
+      : `> 💡 ${t('mcp.promo')} [${t('button.connectMcp')} ›](${intro.mcpPromo.url})`
+  const why =
+    intro.mcpPromo && intro.settings
+      ? `<sub>${t('mcp.whyShown', { url: intro.settings.personal })}</sub>`
+      : ''
+  return [intro.actions?.trim() ?? '', settings, promo, why].filter(Boolean).join('\n\n')
 }
 
 /** The last line of a requested review's summary while automatic review is off. */
@@ -363,7 +396,17 @@ export function summaryNote(
   > &
     Partial<Pick<ReviewData, 'usage' | 'durationMs' | 'assets'>>,
   messages: ReviewMessages = englishReviewMessages,
-  extras: { notice?: string; intro?: string; footer?: string; assetsUrl?: string } = {},
+  extras: {
+    notice?: string
+    intro?: string
+    footer?: string
+    assetsUrl?: string
+    /**
+     * The human review summary (`humanSummaryBlock`), first under the heading; it replaces the
+     * review time callout unless that advises splitting the merge request.
+     */
+    human?: string
+  } = {},
 ): string {
   const { t } = messages
   const posted = data.comments.filter((c) => c.posted)
@@ -380,13 +423,17 @@ export function summaryNote(
           to: data.head.slice(0, 8),
         })
       : t('scope.full', { head: data.head.slice(0, 8) })
-  const callout = sizeCallout(data.size, data.mode, messages, data.effort)
+  const callout =
+    extras.human && (!data.size || data.size.level === 'ok')
+      ? ''
+      : sizeCallout(data.size, data.mode, messages, data.effort)
   const stats = [
     t('scope.stats', { scope, files: data.stats.files, lines: data.stats.changedLines }),
     data.effort && !callout ? t('scope.effort', { effort: data.effort }) : '',
   ]
   const lines = [
     `${SUMMARY_HEADING} ${verdict}`,
+    extras.human ?? '',
     extras.notice ?? '',
     extras.intro ?? '',
     callout,

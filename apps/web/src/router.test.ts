@@ -25,3 +25,7 @@ describe('router', () => {
 test('the retired Knowledge pages are gone', () => {
   for (const old of ['/knowledge/rules', '/knowledge/learnings']) expect(matched(old)).not.toBe(old)
 })
+
+test('the retired teams page redirects to the repositories', () => {
+  expect(matched('/repos/teams')).toBe('/repos/teams')
+})

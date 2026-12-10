@@ -4,6 +4,7 @@ import type { RepoRef } from '@holtkeeper/forge'
 import {
   ACTIONS_END,
   ACTIONS_START,
+  DISMISSED_MARKER,
   type ReviewMessageKey,
   type ReviewMessages,
   englishReviewMessages,
@@ -94,6 +95,27 @@ export const rulesPageUrl = (publicUrl: string, repo: RepoRef, section?: string)
 const button = (label: string, image: string, href: string) => `[![${label}](${image})](${href})`
 
 /**
+ * `url` with `?lang=<locale>` for badge images drawn in the language of `messages`; English
+ * images carry no parameter, so they share one cached file.
+ */
+const withLang = (url: string, messages?: Pick<ReviewMessages, 'locale'>) =>
+  messages && messages.locale !== 'en' ? `${url}?lang=${encodeURIComponent(messages.locale)}` : url
+
+/** Public URL of the time badge of the human review summary. */
+export const timeBadgeUrl = (
+  publicUrl: string,
+  estimate: { minutes: number; band: string },
+  messages?: Pick<ReviewMessages, 'locale'>,
+) =>
+  withLang(
+    webUrl(
+      publicUrl,
+      `/badge/time/${Math.max(0, Math.round(estimate.minutes))}-${estimate.band}.svg`,
+    ),
+    messages,
+  )
+
+/**
  * The action block under a finding: the signed Dismiss button, the note under it and the same
  * link as plain text, between `ACTIONS_START` and `ACTIONS_END`.
  */
@@ -120,7 +142,7 @@ export function dismissFooter(input: {
   const href = webUrl(input.publicUrl, `/act/${token}`)
   return [
     ACTIONS_START,
-    button(label, webUrl(input.publicUrl, '/badge/dismiss.svg'), href),
+    button(label, withLang(webUrl(input.publicUrl, '/badge/dismiss.svg'), messages), href),
     `<sub>${messages.t('finding.dismissNote', { bot: input.bot ? `@${input.bot}` : 'Holtkeeper' })} · [${label}](${href})</sub>`,
     ACTIONS_END,
   ].join('\n\n')
@@ -136,13 +158,14 @@ export function dismissedBlock(input: {
   const messages = input.messages ?? englishReviewMessages
   const label = messages.t('finding.viewSuggestions')
   const href = rulesPageUrl(input.publicUrl, input.repo, 'suggestions')
-  const image = webUrl(
-    input.publicUrl,
-    `/badge/suggestions/${badgeToken(input.secret, input.repo)}.svg`,
+  const image = withLang(
+    webUrl(input.publicUrl, `/badge/suggestions/${badgeToken(input.secret, input.repo)}.svg`),
+    messages,
   )
   return [
     ACTIONS_START,
     `_${messages.t('finding.dismissed')}_`,
+    DISMISSED_MARKER,
     button(label, image, href),
     `<sub>[${label}](${href})</sub>`,
     ACTIONS_END,
@@ -165,8 +188,8 @@ export const BUTTONS = {
 /** Name of a static button. */
 type ButtonName = keyof typeof BUTTONS
 
-const buttonImage = (publicUrl: string, name: ButtonName) =>
-  webUrl(publicUrl, `/badge/button/${name}.svg`)
+const buttonImage = (publicUrl: string, name: ButtonName, messages?: ReviewMessages) =>
+  withLang(webUrl(publicUrl, `/badge/button/${name}.svg`), messages)
 
 /** The signed `/act/<token>` link of a review action on merge request `mergeRequest`. */
 function actionLink(input: {
@@ -212,8 +235,18 @@ export function startReviewActions(
     ? ([t(BUTTONS[settingsName].label), context.settingsUrl] as const)
     : undefined
   const buttons = [
-    button(t('button.startReview'), buttonImage(context.publicUrl, 'start-review'), start),
-    settings ? button(settings[0], buttonImage(context.publicUrl, settingsName), settings[1]) : '',
+    button(
+      t('button.startReview'),
+      buttonImage(context.publicUrl, 'start-review', context.messages),
+      start,
+    ),
+    settings
+      ? button(
+          settings[0],
+          buttonImage(context.publicUrl, settingsName, context.messages),
+          settings[1],
+        )
+      : '',
   ].filter(Boolean)
   return [
     buttons.join(' '),
@@ -267,11 +300,55 @@ export function startedActions(
   return [
     `_${line}_`,
     `![${t('button.liveStatus')}](${live})`,
-    button(t('button.cancelReview'), buttonImage(context.publicUrl, 'cancel-review'), cancel),
+    button(
+      t('button.cancelReview'),
+      buttonImage(context.publicUrl, 'cancel-review', context.messages),
+      cancel,
+    ),
     subLine([[t('button.cancelReview'), cancel]]),
     context.mcpUrl
       ? `<sub>${t('mcp.compact')} [${t('button.connectMcp')} ›](${context.mcpUrl})</sub>`
       : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** How a requested review ended, as the started note says it. */
+export type ReviewEnd = 'done' | 'failed' | 'canceled'
+
+/**
+ * The block that replaces a started note's buttons once its review ended: when, the live status
+ * image (which now shows the result) and, unless it finished, the Start review button.
+ */
+export function finishedActions(context: ReviewActionContext & { end: ReviewEnd }): string {
+  const { t } = context.messages ?? englishReviewMessages
+  const time = clockOf(context.now)
+  const line =
+    context.end === 'done'
+      ? t('started.done', { time })
+      : context.end === 'failed'
+        ? t('started.failed', { time })
+        : t('started.canceled', { time })
+  const live = webUrl(
+    context.publicUrl,
+    `/badge/review/${reviewBadgeToken(context.secret, context.repo, context.mergeRequest)}.svg`,
+  )
+  const start =
+    context.end === 'done'
+      ? undefined
+      : actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() })
+  return [
+    `_${line}_`,
+    `![${t('button.liveStatus')}](${live})`,
+    start
+      ? button(
+          t('button.startReview'),
+          buttonImage(context.publicUrl, 'start-review', context.messages),
+          start,
+        )
+      : '',
+    start ? subLine([[t('button.startReview'), start]]) : '',
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -283,7 +360,11 @@ export function canceledActions(context: ReviewActionContext): string {
   const start = actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() })
   return [
     `_${t('canceled.link', { time: clockOf(context.now) })}_`,
-    button(t('button.startReview'), buttonImage(context.publicUrl, 'start-review'), start),
+    button(
+      t('button.startReview'),
+      buttonImage(context.publicUrl, 'start-review', context.messages),
+      start,
+    ),
     subLine([[t('button.startReview'), start]]),
   ].join('\n\n')
 }
@@ -292,5 +373,9 @@ export function canceledActions(context: ReviewActionContext): string {
 export function noAutoReviewActions(context: ReviewActionContext): string {
   const { t } = context.messages ?? englishReviewMessages
   const cancel = actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() })
-  return button(t('button.noAutoReview'), buttonImage(context.publicUrl, 'no-auto-review'), cancel)
+  return button(
+    t('button.noAutoReview'),
+    buttonImage(context.publicUrl, 'no-auto-review', context.messages),
+    cancel,
+  )
 }

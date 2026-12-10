@@ -159,6 +159,14 @@ const reposRoute = createRoute({
   validateSearch: parseReposSearch,
 })
 
+const oldTeamsRoute = createRoute({
+  getParentRoute: () => reposLayout,
+  path: 'teams',
+  beforeLoad: () => {
+    throw redirect({ to: '/repos', replace: true })
+  },
+})
+
 const repoRoute = createRoute({
   getParentRoute: () => reposLayout,
   path: '$',
@@ -247,7 +255,7 @@ const analysisRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     page('/', HomePage),
-    reposLayout.addChildren([reposRoute, repoRoute]),
+    reposLayout.addChildren([reposRoute, oldTeamsRoute, repoRoute]),
     reviewsRoute,
     reviewStatsRoute,
     securityRoute,

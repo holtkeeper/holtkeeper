@@ -1251,7 +1251,17 @@ describe('review size', () => {
       groups: 0,
       model: 'agent',
     })
-    expect(submissions[0]?.summary).toContain('> ⏱️ **Estimated review time: ~11 min.**')
+    expect(data.human).toMatchObject({
+      minutes: 2,
+      band: 'quick',
+      readableLines: 4,
+      excludedLines: 1,
+      leftOut: ['lockfile'],
+    })
+    const summary = submissions[0]?.summary ?? ''
+    expect(summary).toContain('**~2 min to review** · Quick')
+    expect(summary).toContain('4 lines to read in 1 file(s) · 1 lines left out: lockfile')
+    expect(summary).not.toContain('Estimated review time')
     expect(tasks.map((task) => task.taskKind)).not.toContain('review-split')
   })
 

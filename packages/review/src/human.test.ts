@@ -1,0 +1,103 @@
+import { describe, expect, test } from 'bun:test'
+
+import type { DiffFile } from '@holtkeeper/forge'
+
+import { addedFile } from '../test/fakes.ts'
+import { changedFilesOf, humanEstimate, humanSummaryBlock } from './human.ts'
+
+const file = (
+  newPath: string,
+  diff: string,
+  status: DiffFile['status'] = 'modified',
+): DiffFile => ({
+  oldPath: newPath,
+  newPath,
+  status,
+  diff,
+})
+
+const lines = (count: number, prefix = 'line') =>
+  Array.from({ length: count }, (_, index) => `${prefix} ${index}`)
+
+const edit = '@@ -1,3 +1,3 @@\n context\n-const a = 1\n+const a = 2\n context\n'
+
+describe('humanEstimate', () => {
+  const files = [
+    file('src/widget.ts', addedFile(lines(40)), 'added'),
+    file('src/shape.ts', edit),
+    file('bun.lock', addedFile(lines(300))),
+    file('src/__snapshots__/widget.test.ts.snap', addedFile(lines(80))),
+    file('logo.png', '', 'added'),
+  ]
+  files[4] = { ...files[4]!, binary: true }
+
+  test('counts added and removed lines per file', () => {
+    expect(changedFilesOf([file('src/shape.ts', edit)])).toEqual([
+      {
+        path: 'src/shape.ts',
+        additions: 1,
+        deletions: 1,
+        isNew: false,
+        isDeleted: false,
+        isBinary: false,
+      },
+    ])
+  })
+
+  test('leaves lockfiles, snapshots and binaries out and names them', () => {
+    const estimate = humanEstimate(files)
+    expect(estimate).toMatchObject({
+      readableLines: 42,
+      excludedLines: 380,
+      files: 2,
+      excludedFiles: 3,
+      leftOut: ['lockfile', 'snapshots', 'binary'],
+    })
+    expect(estimate.order.map((step) => step.path)).toEqual(['src/widget.ts', 'src/shape.ts'])
+    expect(estimate.calibrated).toBeUndefined()
+  })
+
+  test('the same diff always gives the same estimate; history scales it', () => {
+    expect(humanEstimate(files)).toEqual(humanEstimate(files))
+    const slow = humanEstimate(files, { medianMinutesPerReadableLine: 1 })
+    expect(slow.minutes).toBeGreaterThan(humanEstimate(files).minutes)
+    expect(slow.calibrated).toBe(true)
+  })
+})
+
+describe('humanSummaryBlock', () => {
+  const estimate = humanEstimate([
+    file('src/widget.ts', addedFile(lines(40)), 'added'),
+    file('yarn.lock', addedFile(lines(10))),
+  ])
+
+  test('renders the numbers and the prose the agent wrote', () => {
+    const block = humanSummaryBlock(
+      estimate,
+      {
+        does: 'Adds a widget registry.',
+        notes: [{ path: 'src/widget.ts', note: 'new registry' }],
+        worthALook: ['Registry is global state.'],
+        outsideCode: ['No new dependencies.'],
+      },
+      undefined,
+      'https://hk.example/badge/time/4-quick.svg',
+    )
+    expect(block).toContain(
+      '![~4 min to review · Quick](https://hk.example/badge/time/4-quick.svg)',
+    )
+    expect(block).toContain('40 lines to read in 1 file(s) · 10 lines left out: lockfile')
+    expect(block).toContain('**What this MR does**\n\nAdds a widget registry.')
+    expect(block).toContain('| 1 | `src/widget.ts` | new registry | +40 −0 | new code |')
+    expect(block).toContain('**Worth a human look**\n\n- Registry is global state.')
+    expect(block).toContain('**Changes outside code**\n\n- No new dependencies.')
+    expect(block).toContain('<details><summary>How the estimate is made</summary>')
+  })
+
+  test('without prose only the deterministic parts are shown', () => {
+    const block = humanSummaryBlock(estimate, undefined)
+    expect(block.startsWith('**~4 min to review** · Quick')).toBe(true)
+    expect(block).not.toContain('What this MR does')
+    expect(block).not.toContain('Worth a human look')
+  })
+})

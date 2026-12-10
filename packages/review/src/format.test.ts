@@ -275,22 +275,26 @@ test('introBlock and requestedFooter render only what the intro carries', () => 
     '[No auto-review](https://panel.test/act/y)',
     '<sub>Automatic review settings: [Repository settings](https://panel.test/repo) · [My review preferences](https://panel.test/me)</sub>',
     expect.stringContaining('[Connect MCP ›](https://panel.test/agents)'),
+    '<sub>Shown because you have no Holtkeeper MCP token in use. Turn reviews off for your MRs in [My review preferences](https://panel.test/me).</sub>',
   ])
   const tools = ['package_api', 'find_packages']
-  const counted = introBlock({ mcpPromo: { url: 'https://panel.test/agents', tools } }, undefined, {
-    package_api: 5,
-    find_packages: 1,
+  const counted = introBlock(
+    { mcpPromo: { url: 'https://panel.test/agents', tools } },
+    undefined,
+    { find_packages: 1, package_api: 5, 'code.search': 9 },
+    'which widgets still call the old shape helper',
+  )
+  expect(counted).toContain('**This review asked Holtkeeper 6 times. Your coding agent can too.**')
+  expect(counted).toContain('`package_api ×5` `find_packages ×1`')
+  expect(counted).toContain('For example: which widgets still call the old shape helper')
+  expect(counted).toContain('[Set up MCP in 2 minutes ›](https://panel.test/agents)')
+  expect(counted).not.toContain('code.search')
+  const few = introBlock({ mcpPromo: { url: 'https://panel.test/agents', tools } }, undefined, {
+    package_api: 2,
     'code.search': 9,
   })
-  expect(counted).toContain(
-    'This review called Holtkeeper MCP tools: `package_api` ×5, `find_packages` ×1.',
-  )
-  expect(
-    introBlock({ mcpPromo: { url: 'https://panel.test/agents', tools } }, undefined, {
-      package_api: 2,
-      'code.search': 9,
-    }),
-  ).not.toContain('called Holtkeeper MCP tools')
+  expect(few).not.toContain('asked Holtkeeper')
+  expect(few).toContain('Your coding agent can ask Holtkeeper too.')
   expect(requestedFooter({})).toBe('')
   expect(requestedFooter({ requested: { bot: 'shape-bot' } })).toContain('mention @shape-bot again')
 })

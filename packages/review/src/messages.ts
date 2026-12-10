@@ -179,6 +179,10 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'View suggestions',
       note: 'Link to the REVIEW.md suggestions of the repository.',
     },
+    'finding.waiting': {
+      text: '{count} waiting',
+      note: 'Count on the View suggestions button: open REVIEW.md suggestions.',
+    },
     'finding.fixedIn': {
       text: 'Fixed in `{head}`',
       note: 'Replaces the buttons of a finding comment once a later push fixed it; {head} is a short commit sha.',
@@ -211,6 +215,18 @@ export const reviewMessageCatalog = defineCatalog({
     'started.by': {
       text: 'Review requested by {user} at {time}. Findings appear as threads on the diff.',
       note: '{user} is a username such as @jane; {time} a time of day such as "14:02 UTC".',
+    },
+    'started.done': {
+      text: 'Review finished at {time}: its findings are threads on the diff and the summary is posted.',
+      note: 'Replaces the started line once the requested review ended; {time} is a time of day such as "14:02 UTC".',
+    },
+    'started.failed': {
+      text: 'The review could not finish ({time}). Start review tries again.',
+      note: 'Replaces the started line when the requested review failed; {time} is a time of day.',
+    },
+    'started.canceled': {
+      text: 'The review was stopped at {time}. Start review runs it again.',
+      note: 'Replaces the started line when the requested review was canceled; {time} is a time of day.',
     },
     'canceled.link': {
       text: "Review canceled at {time} via link. New commits won't start a review here; Start review brings it back.",
@@ -245,14 +261,95 @@ export const reviewMessageCatalog = defineCatalog({
       text: "Your coding agent can ask Holtkeeper too. Connect the MCP server and Claude Code, Cursor or Copilot get your organization's packages, their docs and usage, and vulnerability data while you write code.",
       note: 'Suggestion at the end of the first review message.',
     },
-    'mcp.calls': {
-      text: 'This review called Holtkeeper MCP tools: {tools}.',
-      note: 'Before the MCP suggestion; {tools} lists tool names with call counts, e.g. `package_api` ×5.',
+    'mcp.statsTitle': {
+      text: 'This review asked Holtkeeper {count} times. Your coding agent can too.',
+      note: 'Heading of the MCP suggestion when the review agents called public MCP tools at least 3 times.',
     },
+    'mcp.statsBody': {
+      text: 'While reviewing, the agents used the same MCP tools you can connect to Claude Code, Cursor or Copilot:',
+      note: 'After mcp.statsTitle, before the list of tools with call counts.',
+    },
+    'mcp.example': {
+      text: 'For example: {example}',
+      note: '{example} is written by the model in the review language.',
+    },
+    'mcp.whyShown': {
+      text: 'Shown because you have no Holtkeeper MCP token in use. Turn reviews off for your MRs in [My review preferences]({url}).',
+      note: 'Small print under the MCP suggestion; {url} links to the personal review preference.',
+    },
+    'button.setupMcp': { text: 'Set up MCP in 2 minutes', note: 'Link of the MCP suggestion.' },
     'mcp.compact': {
       text: 'Holtkeeper can answer your coding agent too: packages, docs, usage, vulnerabilities.',
       note: 'One-line suggestion under the review started note.',
     },
+    'human.time': {
+      text: '~{minutes} min to review',
+      note: 'Estimated time a person needs to review the merge request; top of the first review message and its badge.',
+    },
+    'human.linesToRead': {
+      text: '{lines} lines to read in {files} file(s)',
+      note: 'Under the review time.',
+    },
+    'human.linesLeftOut': {
+      text: '{lines} lines left out: {what}',
+      note: '{what} lists kinds of files such as "lockfile, snapshots".',
+    },
+    'human.whatItDoes': { text: 'What this MR does', note: 'Heading of the human review summary.' },
+    'human.whereTimeGoes': {
+      text: 'Where the time goes',
+      note: 'Heading: review time split by kind of file.',
+    },
+    'human.areaTime': {
+      text: '{minutes} min · {files} file(s)',
+      note: 'Time spent on one kind of file.',
+    },
+    'human.readOrder': { text: 'Read in this order', note: 'Heading of the reading order table.' },
+    'human.file': { text: 'File', note: 'Column of the reading order table.' },
+    'human.why': { text: 'Why', note: 'Column of the reading order table.' },
+    'human.worthLook': { text: 'Worth a human look', note: 'Heading of a short list.' },
+    'human.outsideCode': {
+      text: 'Changes outside code',
+      note: 'Heading: dependencies, environment variables, migrations, public API.',
+    },
+    'human.howEstimate': {
+      text: 'How the estimate is made',
+      note: 'Collapsed section title.',
+    },
+    'human.howEstimateBody': {
+      text: 'Lines a person has to read (generated files, lockfiles and snapshots left out), how many places they are spread over, and new files versus edits. Calibrated on how long reviews in this repository took, once there are enough of them. Bands: Quick under 10 min, Medium 10–30, Long 30–60, Split it over 60.',
+      note: 'Body of the collapsed section.',
+    },
+    'band.quick': { text: 'Quick', note: 'Review time band, under 10 minutes.' },
+    'band.medium': { text: 'Medium', note: 'Review time band, 10 to 30 minutes.' },
+    'band.long': { text: 'Long', note: 'Review time band, 30 to 60 minutes.' },
+    'band.split': { text: 'Split it', note: 'Review time band over 60 minutes.' },
+    'hint.lookClosely': { text: 'look closely', note: 'How to read a file of the reading order.' },
+    'hint.newCode': { text: 'new code', note: 'How to read a file of the reading order.' },
+    'hint.skim': { text: 'skim', note: 'How to read a file of the reading order.' },
+    'area.code': { text: 'Code', note: 'Kind of changed file.' },
+    'area.tests': { text: 'Tests', note: 'Kind of changed file.' },
+    'area.config': { text: 'Config, deps', note: 'Kind of changed file.' },
+    'area.styles': { text: 'Styles', note: 'Kind of changed file.' },
+    'area.docs': { text: 'Docs', note: 'Kind of changed file.' },
+    'leftOut.lockfile': { text: 'lockfile', note: 'Kind of file a person does not read.' },
+    'leftOut.snapshots': { text: 'snapshots', note: 'Kind of file a person does not read.' },
+    'leftOut.generated': { text: 'generated code', note: 'Kind of file a person does not read.' },
+    'leftOut.vendored': { text: 'vendored code', note: 'Kind of file a person does not read.' },
+    'leftOut.binary': { text: 'binary files', note: 'Kind of file a person does not read.' },
+    'action.reviewStarted': {
+      text: '✓ Review started',
+      note: 'Shown on the page a Start review link opens, once the review is queued.',
+    },
+    'action.dismissed': { text: '✓ Dismissed', note: 'As action.reviewStarted, for Dismiss.' },
+    'action.autoReviewOff': {
+      text: '✓ Automatic review off for this MR',
+      note: 'As action.reviewStarted, for No auto-review.',
+    },
+    'action.failed': {
+      text: 'Something went wrong. Nothing was changed.',
+      note: 'Shown on the action page when the action failed.',
+    },
+    'action.back': { text: 'Back to the merge request', note: 'Link on the action page.' },
     'assets.title': { text: 'Images', note: 'Heading of the image checks block of the summary.' },
     'assets.configure': {
       text: 'Configure image checks',

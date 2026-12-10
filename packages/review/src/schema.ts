@@ -182,6 +182,58 @@ const reviewSizeSchema = z.object({
     .optional(),
 })
 
+/** The prose of the human review summary, written by the agent; every part optional. */
+export const humanBriefSchema = z.object({
+  /** What the merge request does, in at most two sentences. */
+  does: z.string().optional(),
+  /** Why a file of the reading order deserves its place, by path, in a few words. */
+  notes: z.array(z.object({ path: z.string(), note: z.string() })).optional(),
+  /** Places a person should look at themselves. */
+  worthALook: z.array(z.string()).optional(),
+  /** Dependencies, environment variables, migrations and public API the change touches. */
+  outsideCode: z.array(z.string()).optional(),
+  /** A concrete question a public MCP tool answered in this review. */
+  mcpExample: z.string().optional(),
+})
+
+export type HumanBrief = z.infer<typeof humanBriefSchema>
+
+const areaKinds = ['code', 'tests', 'config', 'styles', 'docs'] as const
+
+/** Kinds of changed files a person does not read. */
+export const leftOutKinds = ['lockfile', 'snapshots', 'generated', 'vendored', 'binary'] as const
+
+/** The deterministic review time estimate of the first review message (`estimateReview`). */
+export const humanEstimateSchema = z.object({
+  minutes: z.number().int().nonnegative(),
+  band: z.enum(['quick', 'medium', 'long', 'split']),
+  readableLines: z.number().int().nonnegative(),
+  excludedLines: z.number().int().nonnegative(),
+  files: z.number().int().nonnegative(),
+  excludedFiles: z.number().int().nonnegative(),
+  /** Kinds of the excluded files. */
+  leftOut: z.array(z.enum(leftOutKinds)),
+  areas: z.array(
+    z.object({
+      kind: z.enum(areaKinds),
+      minutes: z.number().int().nonnegative(),
+      files: z.number().int().nonnegative(),
+    }),
+  ),
+  order: z.array(
+    z.object({
+      path: z.string(),
+      why: z.enum(['look-closely', 'new-code', 'skim']),
+      additions: z.number().int().nonnegative(),
+      deletions: z.number().int().nonnegative(),
+    }),
+  ),
+  /** The repository's past review speed scaled the estimate. */
+  calibrated: z.boolean().optional(),
+})
+
+export type HumanEstimate = z.infer<typeof humanEstimateSchema>
+
 /** What one review run did; stored as the `review` analysis with `ref` `!<iid>`. */
 export const reviewDataSchema = z.object({
   mergeRequest: z.object({
@@ -205,6 +257,10 @@ export const reviewDataSchema = z.object({
   effort: effortSchema.optional(),
   /** Estimated human review time of the whole merge request; absent when the advice is off. */
   size: reviewSizeSchema.optional(),
+  /** Deterministic human review estimate of the whole merge request, on its first review. */
+  human: humanEstimateSchema.optional(),
+  /** The agent's prose for the human review summary. */
+  brief: humanBriefSchema.optional(),
   comments: z.array(findingSchema),
   threads: z.array(threadSchema),
   skipped: z.array(skippedSchema),
@@ -309,6 +365,8 @@ export const agentReviewSchema = z.object({
   summary: z.string(),
   walkthrough: walkthroughSchema.optional(),
   effort: effortSchema.optional(),
+  /** Prose for the person who reviews the merge request after the bot. */
+  brief: humanBriefSchema.optional(),
   /** Minutes a careful human review of the diff in this pass takes, by the agent. */
   reviewMinutes: z.number().int().min(1).max(1440).optional(),
   verdict: z.enum(['looks-good', 'needs-changes']),

@@ -1,5 +1,10 @@
 import type { MergeRequest, RepoRef } from '@holtkeeper/forge'
-import { kvMessageStore, resolveMessages } from '@holtkeeper/messages'
+import {
+  agentTranslator,
+  kvMessageStore,
+  normalizeLocale,
+  resolveMessages,
+} from '@holtkeeper/messages'
 import {
   type ReviewMessages,
   englishReviewMessages,
@@ -15,14 +20,18 @@ import type {
   ReviewRequestVia,
 } from '@holtkeeper/store'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
+import { z } from 'zod'
 
 import { appendAudit } from './audit.ts'
 import { type ServerDeps, repoKey } from './context.ts'
 import { scopedAnalyzerOptions } from './jobs.ts'
+import { kvTasks } from './kv-tasks.ts'
 import { noteReviewJob } from './mr-status.ts'
 import {
   type ReviewActionContext,
+  type ReviewEnd,
   canceledActions,
+  finishedActions,
   publicUrlOfConfig,
   rulesPageUrl,
   startReviewActions,
@@ -40,13 +49,77 @@ const PENDING_NOTE_MS = 10 * 60_000
 /** Closed gates are dropped after this long. */
 const CLOSED_KEEP_MS = 30 * 86_400_000
 
+/** How long a finished background translation of the review texts keeps others from starting. */
+const TRANSLATION_KEEP_SECONDS = 3600
+
+const translationTasks = new WeakMap<object, ReturnType<typeof kvTasks<{ locale: string }>>>()
+
+/**
+ * Translates the review's fixed texts into `locale` in the background with `repo`'s automatic
+ * agent (one `fast` call for the missing texts, validated and stored like a review's own
+ * translation), at most once an hour per locale across processes. Never blocks or throws.
+ */
+function queueReviewTranslation(
+  deps: Pick<ServerDeps, 'store' | 'now' | 'automaticAgentFor' | 'onBackground'>,
+  repo: RepoRef,
+  locale: string,
+): void {
+  const kv = deps.store.kv
+  if (!kv || locale === 'en' || !deps.automaticAgentFor) return
+  const automaticAgentFor = deps.automaticAgentFor
+  let tasks = translationTasks.get(kv)
+  if (!tasks) {
+    tasks = kvTasks({
+      kv,
+      schema: z.object({ locale: z.string() }),
+      now: deps.now,
+      ...(deps.onBackground && { onBackground: deps.onBackground }),
+    })
+    translationTasks.set(kv, tasks)
+  }
+  const started = tasks.start(`review-messages:translate:${locale}`, async () => {
+    const agent = await automaticAgentFor(repo, 'agent:translate')
+    if (!agent) throw new Error('no AI provider for translations')
+    await resolveMessages({
+      catalog: reviewMessageCatalog,
+      locale,
+      store: kvMessageStore(kv),
+      translator: agentTranslator({ agent }),
+      now: deps.now,
+    })
+    return { result: { locale }, keepSeconds: TRANSLATION_KEEP_SECONDS }
+  })
+  const guarded = started.catch(() => undefined)
+  deps.onBackground?.(guarded)
+}
+
+/**
+ * The review's fixed texts in `locale` from stored translations only, English for an unknown
+ * locale or without a KV store.
+ */
+export async function storedReviewMessages(
+  deps: Pick<ServerDeps, 'store'>,
+  locale: string | undefined,
+): Promise<ReviewMessages> {
+  const kv = deps.store.kv
+  const normalized = normalizeLocale(locale)
+  if (!kv || !normalized) return englishReviewMessages
+  return resolveMessages({
+    catalog: reviewMessageCatalog,
+    locale: normalized,
+    store: kvMessageStore(kv),
+  })
+}
+
 /**
  * The review's fixed texts for notes the server posts on `repo`'s merge requests, in the language
  * a review would use (the `analyzers.review` language, else the description's), from stored
- * translations only: never an AI call on the event path, English until a review translated them.
+ * translations only: never an AI call on the event path. Missing translations are queued
+ * (`queueReviewTranslation`); English until they exist.
  */
 export async function serverReviewMessages(
-  deps: Pick<ServerDeps, 'store' | 'config'>,
+  deps: Pick<ServerDeps, 'store' | 'config'> &
+    Partial<Pick<ServerDeps, 'now' | 'automaticAgentFor' | 'onBackground'>>,
   repo: RepoRef,
   description: string,
 ): Promise<ReviewMessages> {
@@ -57,11 +130,14 @@ export async function serverReviewMessages(
     repo,
   }).catch(() => undefined)
   const language = typeof scoped?.language === 'string' ? scoped.language : undefined
-  return resolveMessages({
+  const locale = reviewLocale(language, description)
+  const messages = await resolveMessages({
     catalog: reviewMessageCatalog,
-    locale: reviewLocale(language, description),
+    locale,
     store: kvMessageStore(kv),
   })
+  if (locale !== 'en' && deps.now) queueReviewTranslation({ ...deps, now: deps.now }, repo, locale)
+  return messages
 }
 
 const botOf = (deps: Pick<ServerDeps, 'config'>, repo: RepoRef) =>
@@ -414,6 +490,49 @@ export async function cancelReview(
     details: { canceled },
   })
   return { canceled, already }
+}
+
+/**
+ * Edits the started note of a requested review once job `job` ended: says when it finished,
+ * failed or was stopped, keeps the live status image and offers Start review again unless it
+ * finished. Only for review jobs requested after the merge request's off note was posted; a
+ * failure to edit is ignored.
+ */
+export async function noteReviewEnded(deps: ServerDeps, job: Job): Promise<void> {
+  if (job.analyzer !== reviewAnalyzerOf(deps.config) || job.options.replies === true) return
+  const iid = typeof job.options.mergeRequest === 'number' ? job.options.mergeRequest : undefined
+  const request = job.options.request
+  if (iid === undefined || typeof request !== 'object' || request === null) return
+  const end: ReviewEnd | undefined =
+    job.status === 'succeeded'
+      ? 'done'
+      : job.status === 'canceled'
+        ? 'canceled'
+        : job.status === 'failed' || job.status === 'blocked'
+          ? 'failed'
+          : undefined
+  if (!end) return
+  const gate = await deps.store.reviewGates.get(job.repo, iid)
+  if (!gate?.noteId || gate.optedOutAt || !gate.requestedAt || gate.requestedAt > job.createdAt)
+    return
+  const forge = deps.config.forges[job.repo.forge]?.create()
+  if (!forge?.updateMergeRequestNote) return
+  const mr = await forge.getMergeRequest?.(job.repo.path, iid).catch(() => undefined)
+  const messages = await serverReviewMessages(deps, job.repo, mr?.description ?? '')
+  const context = await actionContext(deps, job.repo, iid, messages)
+  if (!context) return
+  const bot = botOf(deps, job.repo)
+  const body = offNote(
+    {
+      level: offLevel(gate),
+      ...(bot && { bot }),
+      actions: finishedActions({ ...context, end }),
+    },
+    messages,
+  )
+  await forge
+    .updateMergeRequestNote(job.repo.path, iid, Number(gate.noteId), body)
+    .catch(() => undefined)
 }
 
 /** Marks the gate of a closed or merged merge request; reopening clears it. */

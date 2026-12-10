@@ -5,7 +5,12 @@ import { noAuth } from '@holtkeeper/auth-none'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import type { GitForge } from '@holtkeeper/forge'
-import { REVIEW_OFF_MARKER, englishReviewMessages as messages } from '@holtkeeper/review'
+import { DEFAULT_MESSAGE_SETTINGS, kvMessageStore, sourceHash, termsOf } from '@holtkeeper/messages'
+import {
+  REVIEW_OFF_MARKER,
+  englishReviewMessages as messages,
+  reviewMessageCatalog,
+} from '@holtkeeper/review'
 import { builtinSettings } from '@holtkeeper/settings'
 import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
@@ -15,7 +20,7 @@ import { z } from 'zod'
 import { mcpTokens } from '../src/api-surface/tokens.ts'
 import { createApp } from '../src/app.ts'
 import type { JobAnalyzerInfo, ServerDeps } from '../src/context.ts'
-import { REQUEST_CAP, requestReview } from '../src/review-gate.ts'
+import { REQUEST_CAP, noteReviewEnded, requestReview } from '../src/review-gate.ts'
 import { isBotAuthor, mcpPromoUrl, reviewIntroFor } from '../src/review-intro.ts'
 import { reviewCancelReason, reviewModeFor } from '../src/review-mode.ts'
 
@@ -468,5 +473,80 @@ describe('review intro and MCP suggestion', () => {
     })
     expect(requested?.actions).toBeUndefined()
     expect(requested?.requested).toEqual({ bot: 'holtkeeper' })
+  })
+})
+
+describe('review lifecycle', () => {
+  test('an automatic review queued before the author turned it off is canceled when claimed', async () => {
+    await linkJane()
+    authorId = '2'
+    await hook('Merge Request Hook', opened(2))
+    const [job] = await reviewJobs()
+    expect(await reviewCancelReason(deps())(job!)).toBeUndefined()
+    await store.kv?.set('prefs:jane', { reviews: { automatic: false } })
+    expect(await reviewCancelReason(deps())(job!)).toBe(
+      'automatic review is off (author preference)',
+    )
+  })
+
+  test('the started note is edited again when the requested review ends', async () => {
+    await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
+    await hook('Merge Request Hook', opened())
+    await act(tokenOf(posted[0]?.body ?? '', 'Start review')!)
+    const [job] = await reviewJobs()
+    clock = new Date('2026-12-10T10:05:00.000Z')
+    await noteReviewEnded(deps(), { ...job!, status: 'succeeded' })
+    expect(edited.at(-1)?.body).toContain('Review finished at 10:05 UTC')
+    expect(edited.at(-1)?.body).toContain('/badge/review/')
+    expect(edited.at(-1)?.body).not.toContain('start-review.svg')
+    await noteReviewEnded(deps(), { ...job!, status: 'failed' })
+    expect(edited.at(-1)?.body).toContain('could not finish')
+    expect(edited.at(-1)?.body).toContain('/badge/button/start-review.svg')
+    const before = edited.length
+    await noteReviewEnded(deps(), { ...job!, options: { mergeRequest: 7 }, status: 'succeeded' })
+    expect(edited).toHaveLength(before)
+  })
+
+  test('the live badge shows the agents and findings a running review reports', async () => {
+    await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
+    await hook('Merge Request Hook', opened())
+    await hook('Note Hook', mention('@holtkeeper review'))
+    const claimed = await store.jobs.claim('worker-1', '2026-12-10T11:00:00.000Z')
+    await store.jobs.progress(claimed!.id, 'worker-1', {
+      steps: [
+        { id: 'prepare', label: 'Prepare', status: 'done' },
+        { id: 'review', label: 'Review', status: 'running' },
+      ],
+      agents: { running: 3, total: 4 },
+      findings: 1,
+      updatedAt: clock.toISOString(),
+    })
+    const badge = /\/badge\/review\/[\w.!-]+\.svg/.exec(edited[0]?.body ?? '')?.[0] ?? ''
+    const svg = await (await createApp(deps()).request(badge)).text()
+    expect(svg).toContain('Reviewing')
+    expect(svg).toContain('3 of 4 agents')
+    expect(svg).toContain('1 finding')
+  })
+
+  test('badges use stored translations, English otherwise', async () => {
+    const english = reviewMessageCatalog.messages['button.startReview'].text
+    await kvMessageStore(store.kv!).update('review', 'de', () => ({
+      entries: {
+        'button.startReview': {
+          text: 'Review starten',
+          sourceHash: sourceHash(english, termsOf(reviewMessageCatalog, DEFAULT_MESSAGE_SETTINGS)),
+          origin: 'manual',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      },
+    }))
+    const app = createApp(deps())
+    const german = await (await app.request('/badge/button/start-review.svg?lang=de')).text()
+    expect(german).toContain('Review starten')
+    const fallback = await (await app.request('/badge/button/start-review.svg?lang=xx-nope')).text()
+    expect(fallback).toContain('Start review')
+    const time = await app.request('/badge/time/25-medium.svg')
+    expect(await time.text()).toContain('~25 min to review')
+    expect((await app.request('/badge/time/25-huge.svg')).status).toBe(404)
   })
 })

@@ -5,7 +5,7 @@ import type { Discussion } from '@holtkeeper/forge'
 
 import { HEAD, fakeAgent, fakeForge } from '../test/fakes.ts'
 import { findingMarker } from './dedupe.ts'
-import { replyBody } from './format.ts'
+import { fixedFindingBody, replyBody } from './format.ts'
 import { answerReplies, pendingReplies, repliedThreads } from './replies.ts'
 import type { ReviewUsage } from './schema.ts'
 
@@ -335,5 +335,28 @@ describe('answerReplies', () => {
       ['d2', 'skipped'],
     ])
     expect(replies.map((reply) => reply.discussionId)).toEqual(['d1'])
+  })
+})
+
+describe('repliedThreads filters', () => {
+  test('with mentioned only threads asking the bot, never threads of fixed findings', () => {
+    const discussed = thread('discussed', [
+      ['bot', finding('Radius is never checked')],
+      ['ann', 'I think this is fine.'],
+    ])
+    const asked = thread('asked', [
+      ['bot', finding('Radius is never checked')],
+      ['ann', 'Hm.'],
+      ['raj', '@bot can you explain?'],
+    ])
+    const fixed = thread('fixed', [
+      ['bot', fixedFindingBody(finding('Unused import'), HEAD)],
+      ['ann', '@bot thanks'],
+    ])
+    const found = repliedThreads([discussed, asked, fixed], 'bot', { mentioned: true })
+    expect(found.map((item) => item.discussion.id)).toEqual(['asked'])
+    expect(repliedThreads([discussed, fixed], 'bot').map((item) => item.discussion.id)).toEqual([
+      'discussed',
+    ])
   })
 })

@@ -1,5 +1,6 @@
 import { FLEET_PATH } from '@holtkeeper/analyzer'
 import { type ArtifactStore, artifactCache } from '@holtkeeper/artifacts'
+import type { AuthProvider } from '@holtkeeper/auth'
 import { type HoltkeeperConfig, resolveRepo } from '@holtkeeper/core'
 import type { RepoRef } from '@holtkeeper/forge'
 import {
@@ -49,6 +50,8 @@ export interface JobsOptions {
   onFinished?: (job: Job, record?: AnalysisRecord) => void | Promise<void>
   /** Called once a job was canceled by the worker, before or while it ran. */
   onCanceled?: (job: Job) => void | Promise<void>
+  /** Links merge request authors to users, so a queued review follows its author's preference. */
+  auth?: AuthProvider
   /** What to start: the worker and/or the scheduler. Default both. */
   run?: { worker: boolean; scheduler: boolean }
   /** Worker overrides for this process (concurrency, max jobs). */
@@ -367,7 +370,7 @@ export async function startJobs(options: JobsOptions): Promise<JobEngine> {
       }),
     }),
     ...(options.admission && { admission: options.admission }),
-    cancelReason: reviewCancelReason({ store, config }),
+    cancelReason: reviewCancelReason({ store, config, auth: options.auth }),
     ...(options.worker && { worker: options.worker }),
     ...(options.onFinished && { onFinished: options.onFinished }),
     ...(options.onCanceled && { onCanceled: options.onCanceled }),

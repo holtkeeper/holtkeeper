@@ -14,6 +14,7 @@ import {
   publicUrlOfConfig,
   rulesPageUrl,
   signingSecretOf,
+  timeBadgeUrl,
 } from './review-actions.ts'
 import { linkedUserOf, reviewModeFor } from './review-mode.ts'
 import { mcpToolNames } from './tools/registry.ts'
@@ -60,8 +61,9 @@ export async function mcpPromoUrl(
 /**
  * The review analyzer's `introFor`: links to the repository's review setting and the author's
  * preference, the signed "No auto-review for this MR" button while automatic review is on, the MCP
- * suggestion with the public MCP tool names whose calls it lists, and the requested-review line when automatic review is off. Without a panel address
- * only the requested-review line.
+ * suggestion with the public MCP tool names whose calls it lists, the time badge of the human
+ * review summary in the review's language, and the requested-review line when automatic review is
+ * off. Without a panel address only the requested-review line.
  */
 export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps['introFor']> {
   return async ({ repo, mergeRequest, request, messages }) => {
@@ -92,6 +94,7 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
           }),
         }),
       ...(promo && { mcpPromo: { url: promo, tools: mcpToolNames() } }),
+      timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate, messages),
       ...requested,
     }
     return intro

@@ -79,6 +79,27 @@ describe('liveProgress', () => {
     expect(reports[2]?.steps.map((step) => step.id)).toContain('cross')
     expect(reports.every((report) => report.subject?.title === 'Add widget')).toBeTrue()
   })
+
+  test('reports the agents at work and the findings being verified', () => {
+    const reports: Omit<JobProgress, 'updatedAt'>[] = []
+    const track = liveProgress({
+      report: (progress) => reports.push(progress),
+      subject: {},
+      verify: true,
+      now: () => 0,
+    })
+    track('prepare')
+    track({ stage: 'review', parts: 4, done: 1, deep: false })
+    track({ stage: 'verify', findings: 2 })
+    track({ stage: 'post' })
+    expect(reports.map((report) => report.agents)).toEqual([
+      undefined,
+      { running: 3, total: 4 },
+      { running: 1, total: 1 },
+      undefined,
+    ])
+    expect(reports.map((report) => report.findings)).toEqual([undefined, undefined, 2, 2])
+  })
 })
 
 describe('review analyzer progress', () => {

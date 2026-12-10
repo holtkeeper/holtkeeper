@@ -323,6 +323,10 @@ export interface JobProgress {
   minutesLeft?: number
   /** What the job works on, e.g. the merge request under review. */
   subject?: { title?: string; author?: string; url?: string }
+  /** Agents of the job working right now and in its current step, when it runs several. */
+  agents?: { running: number; total: number }
+  /** Findings so far, for jobs that look for problems. */
+  findings?: number
   updatedAt: Timestamp
 }
 

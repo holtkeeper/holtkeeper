@@ -13,6 +13,7 @@ import type {
 } from '@holtkeeper/forge'
 import { type IssueDetails, issueKeysIn } from '@holtkeeper/issues'
 import type { QualityCheck } from '@holtkeeper/quality'
+import type { ReviewHistory } from '@holtkeeper/review-ui'
 import {
   type PathInstruction,
   type RepoRuleFile,
@@ -61,12 +62,14 @@ import {
 import { changedGoModules, goGuidelinesSection } from './go-guidelines/prompt.ts'
 import type { GoGuidelineSet } from './go-guidelines/schema.ts'
 import { readCheckoutRules, withTargetBranchReviewFiles } from './guidelines.ts'
+import { humanEstimate, humanSummaryBlock } from './human.ts'
 import { impactSection } from './impact.ts'
 import { type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { withPhase } from './phase.ts'
 import type { ReviewStage } from './progress.ts'
 import { type RuleRefContext, resolveRuleRef } from './rule-refs.ts'
 import {
+  type HumanBrief,
   type ReviewData,
   type ReviewFinding,
   type ReviewSeverity,
@@ -262,6 +265,10 @@ export interface ReviewRun {
    * on its first review, the requested-review line on every review that carries it.
    */
   intro?: ReviewIntro
+  /**
+   * The repository's past review speed; it scales the human review estimate of the first review.
+   */
+  reviewHistory?: ReviewHistory
   /** Replaces pipeline steps, e.g. in tests or for another review strategy. */
   steps?: Partial<ReviewSteps>
   /**
@@ -311,6 +318,8 @@ export interface AgentOutcome {
   verdict: 'looks-good' | 'needs-changes'
   walkthrough?: ReviewWalkthrough
   effort?: number
+  /** Prose for the human review summary. */
+  brief?: HumanBrief
   /** The agent's estimate of a careful human review of the diff it saw, in minutes. */
   reviewMinutes?: number
   /** Where the rules that reached the agent come from, in prompt order. */
@@ -883,7 +892,7 @@ function summaryExtras(
   run: ReviewRun,
   loaded: LoadedReview,
   data: ReviewData,
-): { notice?: string; intro?: string; footer?: string; assetsUrl?: string } {
+): { notice?: string; intro?: string; footer?: string; assetsUrl?: string; human?: string } {
   const assetsUrl = data.assets?.some((asset) => asset.kept)
     ? run.rulesPageUrl?.(run.repo, 'assets')
     : undefined
@@ -900,9 +909,16 @@ function summaryExtras(
           run.messages,
         )
       : ''
-  const intro = first ? introBlock(run.intro, run.messages, data.usage?.toolCalls) : ''
+  const intro = first
+    ? introBlock(run.intro, run.messages, data.usage?.toolCalls, data.brief?.mcpExample)
+    : ''
   const footer = data.mode === 'skipped' ? '' : requestedFooter(run.intro, run.messages)
+  const human =
+    !loaded.previous && data.human
+      ? humanSummaryBlock(data.human, data.brief, run.messages, run.intro?.timeBadge?.(data.human))
+      : ''
   return {
+    ...(human && { human }),
     ...(notice && { notice }),
     ...(intro && { intro }),
     ...(footer && { footer }),
@@ -1069,7 +1085,8 @@ export const defaultSteps: ReviewSteps = {
 const filesOf = (scope: ReviewScope) =>
   new Map<string, FileScope>(scope.files.map((f) => [f.path, f]))
 
-const baseData = (loaded: LoadedReview, planned?: ReviewPlan) => ({
+const baseData = (run: ReviewRun, loaded: LoadedReview, planned?: ReviewPlan) => ({
+  ...(loaded.previous ? {} : { human: humanEstimate(loaded.diff.files, run.reviewHistory) }),
   mergeRequest: {
     id: loaded.mr.id,
     title: loaded.mr.title,
@@ -1123,7 +1140,7 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
     const tooLarge = scope.files.length > 0
     const size = tooLarge ? await reviewSize(run, loaded, planned, usage) : undefined
     const data: ReviewData = {
-      ...baseData(loaded, planned),
+      ...baseData(run, loaded, planned),
       mode: 'skipped',
       verdict: 'skipped',
       summary: tooLarge
@@ -1280,12 +1297,13 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
       : agentOutcome?.summary
 
   const data: ReviewData = {
-    ...baseData(loaded, planned),
+    ...baseData(run, loaded, planned),
     mode: planned.mode,
     verdict,
     summary: agentSummary ?? (comments.length ? '' : 'No problems found on the changed lines.'),
     ...(agentOutcome?.walkthrough ? { walkthrough: agentOutcome.walkthrough } : {}),
     ...(agentOutcome?.effort ? { effort: agentOutcome.effort } : {}),
+    ...(agentOutcome?.brief && { brief: agentOutcome.brief }),
     ...(size ? { size } : {}),
     ...(planned.guide?.sources.length ? { ruleSources: planned.guide.sources } : {}),
     ...(planned.guide ? { reviewMd: planned.guide.reviewMd } : {}),

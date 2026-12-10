@@ -98,7 +98,8 @@ import { releaseServiceFor } from './releases.ts'
 import { repoCleanupDuty } from './repo-cleanup.ts'
 import { actionSecret, dismissFooter, rulesPageUrl } from './review-actions.ts'
 import { reviewApiChanges } from './review-api-changes.ts'
-import { pruneReviewGates } from './review-gate.ts'
+import { noteReviewEnded, pruneReviewGates } from './review-gate.ts'
+import { reviewHistoryOf } from './review-history.ts'
 import { reviewIntroFor } from './review-intro.ts'
 import { addProposal } from './review-proposals.ts'
 import { reviewAssetsOf, reviewRulesService } from './review-rules.ts'
@@ -310,7 +311,7 @@ export async function startServer(
     },
     reviewAssets: async (repo) => (await reviewAssetsOf(store, repo)).assets,
     introFor: (input) => reviewIntroFor(deps)(input),
-    findingFooter: (repo, mergeRequest, finding) => {
+    findingFooter: (repo, mergeRequest, finding, messages) => {
       const panel = panelUrl()
       if (!panel || !signingSecret) return undefined
       const bot = config.jobs.botUsernames?.[repo.forge]
@@ -321,8 +322,14 @@ export async function startServer(
         mergeRequest,
         finding: finding.id,
         now: new Date(),
+        messages,
         ...(bot && { bot }),
       })
+    },
+    reviewHistoryFor: (repo) => reviewHistoryOf(store, repo),
+    declines: {
+      claim: (key) => store.reviewSignals.claim(key, deps.now().toISOString()),
+      release: (key) => store.reviewSignals.release(key),
     },
   })
   const documentDeps = { config, store, credentials }
@@ -492,14 +499,19 @@ export async function startServer(
     artifacts,
     now: deps.now,
     run: { worker: duties.worker, scheduler: false },
+    ...(deps.auth && { auth: deps.auth }),
     ...(options.worker && { worker: options.worker }),
     onFinished: async (job, record) => {
       metrics?.observeJob(job)
       if (record) await noteLibraryUses(store.kv, record.kind, deps.now())
       noteReviewJob(deps, job)
       void announcer.indexFinished(job)
+      await noteReviewEnded(deps, job).catch(() => undefined)
     },
-    onCanceled: (job) => noteReviewJob(deps, job),
+    onCanceled: async (job) => {
+      noteReviewJob(deps, job)
+      await noteReviewEnded(deps, job).catch(() => undefined)
+    },
     log,
   })
 

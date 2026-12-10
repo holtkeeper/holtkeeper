@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { Agent, Toolset } from '@holtkeeper/agent'
+import { mentionsBot } from '@holtkeeper/chat'
 import type { Discussion, DiscussionNote, GitForge, RepoRef } from '@holtkeeper/forge'
 import { z } from 'zod'
 
 import { KEEP_ENGLISH, runTracked } from './agent.ts'
 import { isOurNote } from './dedupe.ts'
+import { isFixedFinding } from './format.ts'
 import type { ReviewMessages } from './messages.ts'
 import type { ReviewUsage } from './schema.ts'
 import {
@@ -32,15 +34,18 @@ export interface PendingReply {
 }
 
 /** Notes of Holtkeeper's other features (chat cards and the like), which are not review threads. */
-const OTHER_FEATURE = /<!-- holtkeeper:(?!review)/
+const OTHER_FEATURE = /<!-- holtkeeper:(?!review|actions)/
 
 /**
  * The threads of `discussions` that Holtkeeper's review started and a person answered last, in
- * the forge's order. Threads another Holtkeeper feature started are left out.
+ * the forge's order. Threads another Holtkeeper feature started and threads of findings a later
+ * push fixed are left out; with `mentioned` and `botUsername`, so are threads where no reply since
+ * the bot's last note mentions it (people discuss a finding among themselves).
  */
 export function repliedThreads(
   discussions: readonly Discussion[],
   botUsername?: string,
+  options: { mentioned?: boolean } = {},
 ): PendingReply[] {
   return discussions.flatMap((discussion): PendingReply[] => {
     const notes = discussion.notes.filter((note) => !note.system)
@@ -48,9 +53,16 @@ export function repliedThreads(
     const reply = notes.at(-1)
     if (!first || !reply || reply === first) return []
     if (!isOurNote(first, botUsername) || OTHER_FEATURE.test(first.body)) return []
-    if (isOurNote(reply, botUsername)) return []
+    if (isOurNote(reply, botUsername) || isFixedFinding(first.body)) return []
     const lastOurs = notes.findLastIndex((note) => isOurNote(note, botUsername))
-    return [{ discussion, reply, unanswered: notes.slice(lastOurs + 1) }]
+    const unanswered = notes.slice(lastOurs + 1)
+    if (
+      options.mentioned &&
+      botUsername &&
+      !unanswered.some((note) => mentionsBot(note.body, botUsername))
+    )
+      return []
+    return [{ discussion, reply, unanswered }]
   })
 }
 
@@ -64,10 +76,14 @@ export async function pendingReplies(options: {
   repo: RepoRef
   mr: number
   botUsername?: string
+  /** Only threads where a reply since the bot's last note mentions it (`repliedThreads`). */
+  mentioned?: boolean
 }): Promise<PendingReply[]> {
   const { forge, repo, mr } = options
   if (!forge.listDiscussions) throw new Error(`forge ${forge.kind} cannot list discussions`)
-  const replied = repliedThreads(await forge.listDiscussions(repo.path, mr), options.botUsername)
+  const replied = repliedThreads(await forge.listDiscussions(repo.path, mr), options.botUsername, {
+    ...(options.mentioned && { mentioned: true }),
+  })
   const done = await Promise.all(
     replied.map(
       async (pending) =>

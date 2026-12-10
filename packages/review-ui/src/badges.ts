@@ -384,6 +384,10 @@ export function formatMinutes(minutes: number): string {
 export interface TimeBadge {
   minutes: number
   band: TimeBand
+  /** Replaces "~25 min to review", e.g. with a translation. */
+  headline?: string
+  /** Replaces the band's English name. */
+  bandLabel?: string
 }
 
 /**
@@ -393,8 +397,8 @@ export interface TimeBadge {
 export function timeBadge(input: TimeBadge): string {
   const height = 34
   const level = BANDS.indexOf(input.band)
-  const headline = `${formatMinutes(input.minutes)} to review`
-  const bandLabel = BAND_LABELS[input.band]
+  const headline = input.headline ?? `${formatMinutes(input.minutes)} to review`
+  const bandLabel = input.bandLabel ?? BAND_LABELS[input.band]
   const colors = BAND_COLORS[level] ?? BAND_COLORS[0]!
   const rules: Rule[] = [
     ...TONES.default,
@@ -413,6 +417,9 @@ export function timeBadge(input: TimeBadge): string {
   x += 8
   body += text(x, 22, bandLabel, 'bl', 12.5)
   const width = Math.ceil(x + textWidth(bandLabel, { size: 12.5 }) + 12)
-  const aria = `Review time for a person: ${headline.replace(' to review', '')}, ${bandLabel.toLowerCase()}`
+  const aria =
+    input.headline || input.bandLabel
+      ? `${headline}, ${bandLabel}`
+      : `Review time for a person: ${formatMinutes(input.minutes)}, ${bandLabel.toLowerCase()}`
   return svg(width, height, aria, rules, rect(width, height, 9, 'bg') + body)
 }

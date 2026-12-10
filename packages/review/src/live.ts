@@ -46,8 +46,22 @@ export const replySteps = (): JobProgressStep[] => [
 ]
 
 /**
+ * Agents working at `stage`: the part passes still running of all parts while a split review
+ * runs, otherwise the one pass. `undefined` while preparing and posting.
+ */
+function liveAgents(
+  stage: ReviewStage | 'prepare',
+): { running: number; total: number } | undefined {
+  if (stage === 'prepare' || stage.stage === 'post') return undefined
+  if (stage.stage === 'review' && stage.parts > 1)
+    return { running: Math.max(0, stage.parts - stage.done), total: stage.parts }
+  return { running: 1, total: 1 }
+}
+
+/**
  * Follows a review's stages and hands each one to `report` as job progress, with the steps, the
- * minutes left (none while preparing) and the merge request it reviews.
+ * minutes left (none while preparing), the agents working (`liveAgents`), the findings being
+ * verified and the merge request it reviews.
  */
 export function liveProgress(options: {
   report: (progress: Omit<JobProgress, 'updatedAt'>) => void
@@ -57,6 +71,7 @@ export function liveProgress(options: {
 }): (stage: ReviewStage | 'prepare') => void {
   const now = options.now ?? Date.now
   let split = false
+  let findings: number | undefined
   let since: { stage: string; at: number } | undefined
   return (stage) => {
     const name = stage === 'prepare' ? 'prepare' : stage.stage
@@ -66,9 +81,13 @@ export function liveProgress(options: {
       stage === 'prepare'
         ? undefined
         : minutesLeft(stage, (now() - since.at) / 60_000, options.verify)
+    const agents = liveAgents(stage)
+    if (stage !== 'prepare' && stage.stage === 'verify') findings = stage.findings
     options.report({
       steps: liveSteps(stage, { verify: options.verify, split }),
       ...(left !== undefined && { minutesLeft: left }),
+      ...(agents && { agents }),
+      ...(findings !== undefined && { findings }),
       subject: options.subject,
     })
   }

@@ -30,7 +30,7 @@ import {
   policiesSettingKey,
 } from '@holtkeeper/mr-policies'
 import { releaseTarget } from '@holtkeeper/release'
-import { isOffNote, replyBody } from '@holtkeeper/review'
+import { isFixedFinding, isOffNote, replyBody } from '@holtkeeper/review'
 import {
   type AuditOutcome,
   type JobStatus,
@@ -187,7 +187,9 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  *   replies a person writes one after another are answered by one run: a reply arriving while
  *   such a job waits queues nothing, one arriving while it runs queues the next. Only a reply
  *   that mentions the bot (`@<bot username>`) is answered, so developers can discuss a finding
- *   among themselves; with no bot username configured every reply is.
+ *   among themselves; with no bot username configured every reply is. Replies without a mention
+ *   feed REVIEW.md suggestions at the next review run; replies in threads of findings a later
+ *   push fixed are ignored altogether.
  * - Every merge request change and note, whatever else it does, tells `deps.mergeRequestStatus`
  *   (`noteMergeRequestChange`), since resolved or answered threads change the status it shows.
  * - A merge request seen closed or merged that Holtkeeper reviewed has what became of its review
@@ -829,6 +831,8 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       const thread =
         discussionId && event.inThread ? await ourThread(forge, repo, iid, discussionId) : undefined
       if (thread) {
+        if (isFixedFinding(thread.notes[0]?.body ?? ''))
+          return ignore('the finding of this thread was fixed')
         if (bot && !mentionsBot(event.body, bot)) return ignore('reply does not mention the bot')
         if (await silentFor(deps, repo)) {
           const gate = await store.reviewGates.get(repo, iid)

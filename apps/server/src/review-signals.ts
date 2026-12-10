@@ -10,6 +10,7 @@ import {
 } from '@holtkeeper/review'
 
 import { type ServerDeps, repoKey } from './context.ts'
+import { humanReviewMinutes, recordReviewSpan } from './review-history.ts'
 import { addProposal } from './review-proposals.ts'
 
 const TITLE = /— \*\*(.+?)\*\*/
@@ -100,6 +101,18 @@ export async function harvestReviewSignals(
     return read
   }
   const discussions = await forge.listDiscussions(repo.path, mergeRequest)
+  const estimated = runs.find((run) => run.human)
+  const author = runs[0]?.mergeRequest.author
+  const minutes =
+    ended.state === 'merged' && author
+      ? humanReviewMinutes(discussions, author, ended.botUsername)
+      : undefined
+  if (estimated?.human && minutes !== undefined)
+    await recordReviewSpan(deps.store, repo, {
+      mergeRequest,
+      lines: estimated.human.readableLines,
+      minutes,
+    })
   let read = 0
   for (const discussion of discussions) {
     const first = discussion.notes.find((note) => !note.system)

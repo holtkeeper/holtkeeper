@@ -151,8 +151,8 @@ function dependencySources(input: ReviewPromptInput): string {
 export function reviewSystemPrompt(input: ReviewPromptInput): string {
   const language = `${
     input.language
-      ? `Write titles, bodies, the summary and the walkthrough in ${input.language}.`
-      : 'Write titles, bodies, the summary and the walkthrough in the language of the merge request description (English when it has none).'
+      ? `Write titles, bodies, the summary, the walkthrough and the brief in ${input.language}.`
+      : 'Write titles, bodies, the summary, the walkthrough and the brief in the language of the merge request description (English when it has none).'
   } ${KEEP_ENGLISH}`
   const parts = [
     `You review merge request !${input.mergeRequest.id} of ${input.repo}. The checkout is at the merge request head; use the read and search tools to look at surrounding code, callers and tests instead of guessing.`,
@@ -174,6 +174,7 @@ export function reviewSystemPrompt(input: ReviewPromptInput): string {
       '- verdict is `needs-changes` when any major or critical problem remains, `looks-good` otherwise.',
       '- `walkthrough`: the changes in scope grouped by logical change, most important first; each entry lists its files and says in one or two sentences what changed and why. Group related files instead of listing each one.',
       '- `effort`: how hard this change is for a human to review, 1 (trivial) to 5 (large or subtle, needs a careful look).',
+      '- `brief`: notes for the person who reviews this merge request after you. `does`: what it does, at most two plain sentences. `notes`: for up to 8 changed files worth reading, a few words on why (`path` as in the diff). `worthALook`: up to 4 places a person should check themselves, short. `outsideCode`: dependencies added, removed or upgraded, new environment variables, migrations, public API changes; one short line each, or one line saying there are none. `mcpExample`: when you used find_packages, package_*, evaluate_dependency or security tools, one short phrase naming a concrete question they answered in this review (e.g. how a package is used across the repositories before removing it); leave it out otherwise.',
       '- `reviewMinutes`: how many minutes an experienced developer of this team needs to review the diff in this prompt carefully (read it, check the logic, leave comments), not counting waiting or fixing. Judge by what the code is: declarative styles, constants, config, generated or repeated code are skimmed in minutes; new logic, state, concurrency and contracts take the time. For orientation: a trivial change takes about 5 minutes, a simple one about 10, a moderate one about 25.',
       language,
     ].join('\n'),
@@ -857,6 +858,7 @@ type ReviewPass = Pick<
   | 'duplicates'
   | 'scenarios'
   | 'assets'
+  | 'brief'
 > & {
   candidates: Candidate[]
 }
@@ -934,6 +936,7 @@ async function reviewPass(
     ...(review.duplicates?.length ? { duplicates: review.duplicates } : {}),
     ...(review.scenarios?.length ? { scenarios: review.scenarios } : {}),
     ...(review.assets?.length ? { assets: review.assets } : {}),
+    ...(review.brief && { brief: review.brief }),
   } satisfies ReviewPass
 }
 
@@ -1022,6 +1025,7 @@ async function crossPartPass(
       ...(pass.walkthrough?.length ? { walkthrough: pass.walkthrough } : {}),
       ...(pass.duplicates?.length ? { duplicates: pass.duplicates } : {}),
       ...(pass.assets?.length ? { assets: pass.assets } : {}),
+      ...(pass.brief && { brief: pass.brief }),
     }
   } catch (error) {
     options.signal?.throwIfAborted()
@@ -1141,6 +1145,7 @@ export async function runAgentReview(options: AgentReviewOptions): Promise<Revie
     ? [cross.summary.trim()]
     : passes.map((pass) => pass.summary.trim())
   const all = cross ? [...passes, cross] : passes
+  const brief = cross?.brief ?? passes.find((pass) => pass.brief)?.brief
   return {
     candidates: [
       ...dropDuplicates(
@@ -1165,6 +1170,7 @@ export async function runAgentReview(options: AgentReviewOptions): Promise<Revie
     ...(effort ? { effort } : {}),
     ...(reviewMinutes ? { reviewMinutes } : {}),
     ...(cross?.assets?.length ? { assets: cross.assets } : {}),
+    ...(brief && { brief }),
   }
 }
 

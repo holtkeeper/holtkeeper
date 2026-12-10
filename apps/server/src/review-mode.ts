@@ -119,7 +119,8 @@ const requestOf = (options: Record<string, unknown>) => {
 /**
  * Why a claimed review job must not run, for `WorkerOptions.cancelReason`: in a silent repository
  * every review but one requested after the job was queued; elsewhere an automatic review (queued
- * by a webhook or polling, not requested) once automatic review is off for its merge request.
+ * by a webhook or polling, not requested) once automatic review is off for its merge request,
+ * the author's preference included (the author is read from the forge when `auth` can link it).
  */
 export function reviewCancelReason(deps: ModeDeps) {
   return async (
@@ -142,7 +143,16 @@ export function reviewCancelReason(deps: ModeDeps) {
     }
     if (requested || job.options.replies === true || iid === undefined) return undefined
     if (job.trigger !== 'webhook' && job.trigger !== 'poll') return undefined
-    const mode = await reviewModeFor(deps, job.repo, { id: iid })
+    const authorId = deps.auth
+      ? await deps.config.forges[job.repo.forge]
+          ?.create()
+          .getMergeRequest?.(job.repo.path, iid)
+          .then(
+            (mr) => mr.authorId,
+            () => undefined,
+          )
+      : undefined
+    const mode = await reviewModeFor(deps, job.repo, { id: iid, authorId })
     return mode.mode === 'off' ? `automatic review is off (${levelText(mode.level)})` : undefined
   }
 }
