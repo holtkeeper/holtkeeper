@@ -85,7 +85,7 @@ function Repositories({ group }: { group: FindingGroup }) {
                     <Link
                       to="/repos/$"
                       params={{ _splat: repoSplat(ref) }}
-                      search={{ tab: 'supply', section: 'security' }}
+                      search={{ tab: 'security', section: 'vulnerabilities' }}
                       className="mono text-[12.5px] hover:underline"
                     >
                       {ref.path}

@@ -4,6 +4,7 @@ import type {
   Identity,
   Job,
   JobAttempt,
+  JobProgress,
   LinkToken,
   RepoAccess,
   SettingEntry,
@@ -222,6 +223,7 @@ export interface JobRow {
   actor: string | null
   schedule: string | null
   reason: string | null
+  progress: JobProgress | null
 }
 
 export const toJob = (r: JobRow): Job => {
@@ -251,6 +253,7 @@ export const toJob = (r: JobRow): Job => {
     ...(r.actor !== null && { actor: r.actor }),
     ...(r.schedule !== null && { schedule: r.schedule }),
     ...(r.reason !== null && { reason: r.reason }),
+    ...(r.progress !== null && { progress: r.progress }),
   }
 }
 

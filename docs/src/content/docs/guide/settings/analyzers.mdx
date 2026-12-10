@@ -48,34 +48,29 @@ See every analyzer with where and when it runs, how its last week went and which
   />
   <Scroll>
 
-| Analyzer                                               | State                   | Scope · runs when                            | Last 7 days                          | Overrides |
-| ------------------------------------------------------ | ----------------------- | -------------------------------------------- | ------------------------------------ | --------- |
-| **Supply chain**                                       |                         |                                              |                                      |           |
-| **Dependency graph** · `depgraph`                      | <Tag tone="ok">On</Tag> | Every repository · on change, 30m            | 312 runs, all fine                   | —         |
-| **Vulnerability audit** · `audit`                      | <Tag tone="ok">On</Tag> | Every repository · every 12h · Nightly audit | <Tag tone="bad">7 of 14 failed</Tag> | 1         |
-| **Quality**                                            |                         |                                              |                                      |           |
-| **Review** · `review` <Tag tone="acc">AI</Tag>         | <Tag tone="ok">On</Tag> | Every repository · Merge request opened      | 2 stopped by budget                  | 1         |
-| **Releases and knowledge**                             |                         |                                              |                                      |           |
-| **Rule miner** · `rule-miner` <Tag tone="acc">AI</Tag> | <Tag tone="ok">On</Tag> | Every repository · on change, 14d            | 9 runs, all fine                     | —         |
+| Analyzer                                               | State                   | Scope · runs when                 | Last 7 days                          | Overrides |
+| ------------------------------------------------------ | ----------------------- | --------------------------------- | ------------------------------------ | --------- |
+| **Security and libraries**                             |                         |                                   |                                      |           |
+| **Dependency graph** · `depgraph`                      | <Tag tone="ok">On</Tag> | Every repository · on change, 30m | 312 runs, all fine                   | —         |
+| **Vulnerability audit** · `audit`                      | <Tag tone="ok">On</Tag> | Every repository · every 12h      | <Tag tone="bad">7 of 14 failed</Tag> | 1         |
+| **Reviews and repositories**                           |                         |                                   |                                      |           |
+| **Review** · `review` <Tag tone="acc">AI</Tag>         | <Tag tone="ok">On</Tag> | Only when started                 | 2 stopped by budget                  | 1         |
+| **Releases and knowledge**                             |                         |                                   |                                      |           |
+| **Rule miner** · `rule-miner` <Tag tone="acc">AI</Tag> | <Tag tone="ok">On</Tag> | Every repository · on change, 14d | 9 runs, all fine                     | —         |
 
   </Scroll>
 </Screen>
 
 ## What the state means
 
-An analyzer has no switch of its own. Its state is read from [Automation](/guide/ops/automation/):
+An analyzer has no switch of its own. Its state comes from freshness:
 
-| State             | Means                                                                                                           |
-| ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| On                | Freshness refreshes it, or an enabled trigger, schedule or merge request policy queues it for every repository. |
-| Some repositories | Enabled rules queue it for some paths only.                                                                     |
-| Off               | It runs only when someone starts it.                                                                            |
+| State | Means                                                                                          |
+| ----- | ---------------------------------------------------------------------------------------------- |
+| On    | Freshness refreshes it on every repository.                                                    |
+| Off   | It runs only when an event starts it, such as a merge request for the review, or someone does. |
 
-Rules that only react to newly found repositories do not count. To turn an analyzer on or off, change the rules or the freshness setting in Automation; to keep it away from particular repositories, use **Analyzers off** in [Policies](/guide/settings/policies/#turn-analyzers-off).
-
-:::note
-Without `settings:read` over everything, Holtkeeper cannot show you the triggers and schedules, so every state comes from freshness alone.
-:::
+To slow or stop refreshing, change the `freshness` setting under **Settings › System › Show all keys**; to keep an analyzer away from particular repositories, use **Analyzers off** in [Policies](/guide/settings/policies/#turn-analyzers-off).
 
 ## Read the table
 
@@ -137,7 +132,6 @@ An option key the analyzer no longer reads shows a warning under the entry, nami
 
 ## Related
 
-- [Automation](/guide/ops/automation/) — the rules that decide each analyzer's state.
 - [Runs](/guide/ops/runs/) — every run with its log and cost.
 - [Policies](/guide/settings/policies/) — turn analyzers off for some repositories.
 - [Repository settings](/guide/repos/repository-settings/) — the effective options for one repository and where they come from.

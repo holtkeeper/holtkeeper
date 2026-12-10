@@ -5,7 +5,7 @@ panel: Ops › Runs
 route: /ops/runs
 permission: analyses:read
 sidebar:
-  order: 1
+  order: 2
 ---
 
 import {
@@ -74,7 +74,7 @@ The page lists the runs of every repository you can read. Three ways to narrow i
 - **Segments.** **All**, **Failures** (failed runs) and **Queue** (queued runs), each with its count. Failures and Queue fix the status, so switching to them drops the **Status** filter.
 - **Filters and search.** **Status** (in All only), **Analyzer**, **Repository** and **Trigger** pick one value each. Press <Kbd>/</Kbd> to search by run id prefix, repository, analyzer kind or label. The search covers every run you may read, not only the loaded pages, and the footer counts the matches.
 
-A link from Automation adds a **schedule** chip, and a recurring failure adds a **failure signature** chip; remove either with its ×. Filters live in the URL, so <Ui>⋯</Ui> › <Ui>Copy link</Ui> shares the same view.
+A run's schedule link adds a **schedule** chip, and a recurring failure adds a **failure signature** chip; remove either with its ×. Filters live in the URL, so <Ui>⋯</Ui> › <Ui>Copy link</Ui> shares the same view.
 
 ## What the table shows
 
@@ -154,12 +154,12 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd>. A side sheet opens with t
   </Sheet>
 </Screen>
 
-| Tab      | What it shows                                                                                                                                                                                                                                                                 |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Steps    | Status, target, ref and attempt; **why it ran** (its origin, outcome and wait reasons) with <Ui>Show on Automation</Ui> and <Ui>Runs with the same failure</Ui>; the error; one segment per attempt, and the picked attempt's step timeline and log tail; then the run facts. |
-| Logs     | The picked attempt's full log, following new lines while it runs.                                                                                                                                                                                                             |
-| Findings | The stored result's title and headline figures, with <Ui>Open result</Ui>.                                                                                                                                                                                                    |
-| Cost     | What the agent runs cost, a bar of the cost cap spent when the run has one, and each agent run with its transcript. The model's reasoning, when the provider returns it, folds out above its text.                                                                            |
+| Tab      | What it shows                                                                                                                                                                                                                                 |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Steps    | Status, target, ref and attempt; **why it ran** (its origin, outcome and wait reasons) with <Ui>Runs with the same failure</Ui>; the error; one segment per attempt, and the picked attempt's step timeline and log tail; then the run facts. |
+| Logs     | The picked attempt's full log, following new lines while it runs.                                                                                                                                                                             |
+| Findings | The stored result's title and headline figures, with <Ui>Open result</Ui>.                                                                                                                                                                    |
+| Cost     | What the agent runs cost, a bar of the cost cap spent when the run has one, and each agent run with its transcript. The model's reasoning, when the provider returns it, folds out above its text.                                            |
 
 The ⋯ menu holds <Ui>Cancel run</Ui> for a queued or running run, <Ui>Run again</Ui> for a finished one, and <Ui>Open result</Ui>. <Ui>Open as page</Ui> shows the same sections one after another on a page of its own with a link you can share.
 
@@ -223,14 +223,11 @@ A failure that hits many repositories at once usually has one cause outside them
 
 ## Why a run ran
 
-<Ui>Show on Automation</Ui> in a run's Steps tab opens the [automation
-map](/guide/ops/automation/#the-map) with the path that could have queued the run highlighted: the
-schedule, trigger, policy or freshness rule behind it. In [Chat](/guide/chat/threads/), Holtkeeper
+A run's Steps tab says why it ran: its origin (an event, a mention, freshness or a person), the outcome and what it waited for. In [Chat](/guide/chat/threads/), Holtkeeper
 answers the same question with its `why_job` and `job_log` tools.
 
 ## Related
 
-- [Automation](/guide/ops/automation/) — the schedules, triggers and freshness rules that queue runs.
 - [AI spend](/guide/ops/ai-spend/) — the budget that can block runs that call a model.
 - [Settings › Analyzers](/guide/settings/analyzers/) — every analyzer's state, health and options.
 - [Analyzers and runs](/start/concepts/analyzers-and-runs/) — how analyzers, jobs and records fit together.

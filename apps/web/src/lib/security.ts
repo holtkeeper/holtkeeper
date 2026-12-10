@@ -14,7 +14,7 @@ import { isoDay } from './format.ts'
 import { searchEntry, searchEnum, searchList, searchText } from './search-params.ts'
 import { severities, severityRank } from './severity.ts'
 
-/** Views of Supply › Security; `findings` is the default and is left out of the URL. */
+/** Views of Security › Vulnerabilities; `findings` is the default and is left out of the URL. */
 type SecurityView = 'findings' | 'allowlist'
 
 /** Sort orders of the findings table; `severity` is the default. */
@@ -24,7 +24,7 @@ const views: readonly SecurityView[] = ['findings', 'allowlist']
 const statuses: readonly FindingStatus[] = ['open', 'allowlisted']
 const sorts: readonly FindingsSort[] = ['severity', 'repos', 'seen', 'package']
 
-/** Search parameters of `/supply/security`; omitted keys are the defaults. */
+/** Search parameters of `/security`; omitted keys are the defaults. */
 export interface SecuritySearch {
   view?: Exclude<SecurityView, 'findings'>
   /** `forge:path` the page narrows to. */
@@ -42,7 +42,7 @@ export interface SecuritySearch {
   tab?: string
 }
 
-/** Reads `/supply/security` search parameters, dropping unknown values and defaults. */
+/** Reads `/security` search parameters, dropping unknown values and defaults. */
 export function parseSecuritySearch(search: Record<string, unknown>): SecuritySearch {
   const view = searchEnum(search.view, views)
   const sort = searchEnum(search.sort, sorts)

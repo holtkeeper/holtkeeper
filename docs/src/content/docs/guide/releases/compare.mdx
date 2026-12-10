@@ -64,7 +64,7 @@ Pick any two versions of a repository, or a version and the target branch, and s
 
 ## Pick the two ends
 
-Open **Compare** from the Releases tabs, <Ui>Compare versions</Ui> on the [timeline](/guide/releases/timeline/) or in a version's sheet (from the previous version to that one). The title holds the same repository switch as the timeline.
+Open **Compare** from the Releases tabs, <Ui>Compare versions</Ui> on the [timeline](/guide/releases/overview/#one-repositorys-timeline) or in a version's sheet (from the previous version to that one). The title holds the same repository switch as the timeline.
 
 - <Ui>From (older)</Ui> lists every version tag, newest first; prereleases are marked, and each
   version shows the deploy environments it runs on now, so you can pick what production or a test
@@ -104,7 +104,7 @@ Without a choice the page compares the latest stable version with the stable ver
   ]}
 />
 
-Anyone who can read the repository's releases sees a running or finished description in **What changed**. <Ui>Describe changes</Ui> needs `releases:run` on the repository and an AI agent configured for it. A finished description is shown as it is, with no button to run it again; between two versions it is kept, so opening the comparison later costs nothing. When the range ends at the target branch and new commits land while a description runs, the page keeps showing that description for an hour. Descriptions and breaking-change checks are written in the **language** option of [AI reviews](/guide/quality/reviews/), English when none is set; code, versions and package names stay as they are. After you change that language, a kept description or check in the old language is not reused.
+Anyone who can read the repository's releases sees a running or finished description in **What changed**. <Ui>Describe changes</Ui> needs `releases:run` on the repository and an AI agent configured for it. A finished description is shown as it is, with no button to run it again; between two versions it is kept, so opening the comparison later costs nothing. When the range ends at the target branch and new commits land while a description runs, the page keeps showing that description for an hour. Descriptions and breaking-change checks are written in the **language** option of [AI reviews](/guide/reviews/live/), English when none is set; code, versions and package names stay as they are. After you change that language, a kept description or check in the old language is not reused.
 
 When dependencies cannot be read, for example because the forge cannot compare the two ends, a muted line says why. A lockfile that could not be read at one end shows as a warning above its root, and the rest of the comparison still appears.
 

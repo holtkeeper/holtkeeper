@@ -8,6 +8,7 @@ import {
   type Discussion,
   type ForgeDefinition,
   type ForgeMember,
+  type ForgeRole,
   type GitForge,
   type Job,
   type JobRun,
@@ -515,6 +516,17 @@ const isDenied = (error: unknown): error is GitLabApiError =>
 
 const project = (repo: string) => `projects/${encode(repo)}`
 
+const roleOf = (level: number): ForgeRole =>
+  level >= 50
+    ? 'owner'
+    : level >= 40
+      ? 'maintainer'
+      : level >= 30
+        ? 'developer'
+        : level >= 20
+          ? 'reporter'
+          : 'guest'
+
 const mrPath = (repo: string, id: number) => `${project(repo)}/merge_requests/${id}`
 
 const awardsPath = (repo: string, id: number, noteId: number | string) =>
@@ -664,6 +676,20 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
         })
       }
       return members
+    },
+
+    async memberAccess(repo, userId) {
+      try {
+        const member = await client.json(
+          'GET',
+          `${project(repo)}/members/all/${encode(userId)}`,
+          memberSchema,
+        )
+        return member.state === 'active' ? { role: roleOf(member.access_level) } : undefined
+      } catch (error) {
+        if (isNotFound(error)) return undefined
+        throw error
+      }
     },
 
     async *listRepositoryActivity(repo, query) {

@@ -1,5 +1,5 @@
 /**
- * The tab whose `to` the pathname is at or under; the longest match wins, so `/supply/stack`
+ * The tab whose `to` the pathname is at or under; the longest match wins, so `/libraries/stack`
  * beats `/supply`. `/` only matches itself. `undefined` when no tab matches.
  */
 export function currentTab<T extends { to: string }>(

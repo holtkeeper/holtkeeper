@@ -6,7 +6,7 @@ Route `/settings/policies`, body `features/settings/sections/PoliciesSection.tsx
 
 ## Editing for a scope
 
-Every card edits the organization defaults (entries scoped `{ all: true }`): its own entry, else the setting's default. Repository overrides stay in the Resolver; merge request policies and freshness stay in Ops › Automation.
+Every card edits the organization defaults (entries scoped `{ all: true }`): its own entry, else the setting's default. Repository overrides stay in the Resolver; merge request policies and freshness are edited in Settings › System.
 
 Edits gather into one draft over every card (`PolicyDraft`: key → new value, or `null` to remove the scope's own entry with **Reset**). Setting a value back to the stored one drops it from the draft. **Save N changes** sends `draftChanges` to `POST /api/settings/draft` (all or nothing, one `setting.draft` audit event); **Discard** throws the draft away. The scope cannot change while the draft has edits. Without `settings:write` everything is read only.
 

@@ -1,13 +1,15 @@
 import type {
-  CreateJobInput,
-  RepoRef,
+  ActivityPeriod,
+  AiUsagePeriodKind,
+  JobProgress,
+  LiveReview,
   ReviewFindingCounts,
-  ReviewQuality,
   ReviewQualityRow,
   ReviewRow,
+  ReviewScope,
 } from '@holtkeeper/api'
 
-import { repoKey } from './repo.ts'
+import { ACTIVITY_PERIODS } from './repo-filter.ts'
 import { searchEntry, searchEnum, searchText } from './search-params.ts'
 import { type SortState, type SortValue, sortRows } from './table-sort.ts'
 
@@ -26,84 +28,103 @@ export const reviewModes = [
   'skipped',
 ] as const satisfies readonly ReviewRow['mode'][]
 
-/** Periods (days) Quality › Reviews looks back over; 30 is the server's default. */
+/** Periods (days) the review list looks back over; 30 is the server's default. */
 export const reviewPeriods = [7, 30, 90] as const
 
-/** Days Quality › Reviews looks back over. */
+/** Days the review list looks back over. */
 export type ReviewPeriod = (typeof reviewPeriods)[number]
-
-/** Days the outcomes card looks back over; 90 is the server's default. */
-export const outcomePeriods = [30, 90, 180] as const
-
-/** Days the outcomes card looks back over. */
-export type OutcomePeriod = (typeof outcomePeriods)[number]
-
-/** What the outcomes card groups comments by, in display order, with the words for it. */
-export const outcomeGroups = [
-  { id: 'category', label: 'Category' },
-  { id: 'severity', label: 'Severity' },
-  { id: 'model', label: 'Model' },
-  { id: 'promptVersion', label: 'Prompt version' },
-  { id: 'source', label: 'Source' },
-] as const satisfies readonly { id: ReviewQuality['by']; label: string }[]
-
-/** A grouping of the outcomes card. */
-type OutcomeGroup = (typeof outcomeGroups)[number]['id']
 
 const reviewSheetTabs = ['findings', 'summary'] as const
 
 /** A tab of the review sheet. */
 export type ReviewSheetTab = (typeof reviewSheetTabs)[number]
 
-/** Columns Quality › Reviews sorts by. */
+/** The review scopes in the order of the header switch, with their words. */
+export const reviewScopes = [
+  { id: 'mine', label: 'My MRs' },
+  { id: 'active', label: 'My repositories' },
+  { id: 'all', label: 'All I can access' },
+] as const satisfies readonly { id: ReviewScope; label: string }[]
+
+const scopeIds = reviewScopes.map((scope) => scope.id)
+
+/** The `localStorage` key that remembers the last chosen review scope. */
+export const REVIEW_SCOPE_KEY = 'holtkeeper.reviews.scope'
+
+/**
+ * The scope the Reviews pages show: the one in the URL, else the remembered one, else `mine` for a
+ * viewer with a GitLab identity and `all` otherwise.
+ */
+export function reviewScopeOf(
+  search: ReviewScope | undefined,
+  stored: string | null,
+  linked: boolean,
+): ReviewScope {
+  return search ?? searchEnum(stored, scopeIds) ?? (linked ? 'mine' : 'all')
+}
+
+/** Columns the review list sorts by. */
 export type ReviewSortKey = 'when' | 'findings' | 'cost'
 
 /**
- * Search parameters of Quality › Reviews: `repo` (`forge:path`) picks one repository; `q`,
- * `verdict`, `mode`, `author` and `days` filter the rows; `by` and `outcomes` set the grouping and
- * the period of the outcomes card; `review` opens a run in the sheet on its `tab`.
+ * Search parameters of Reviews › Live: `scope` and its activity `period` narrow every section;
+ * `q`, `verdict`, `mode`, `author` and `days` filter the review list; `review` opens a run in the
+ * sheet on its `tab`. `repo` (`forge:path`) is set by the hub's embedded list only.
  */
 export interface ReviewsSearch {
+  scope?: ReviewScope
+  period?: ActivityPeriod
   repo?: string
   q?: string
   verdict?: ReviewRow['verdict']
   mode?: ReviewRow['mode']
   author?: string
   days?: ReviewPeriod
-  /** What the outcomes card groups by; `category` when absent. */
-  by?: OutcomeGroup
-  /** Days the outcomes card covers; 90 when absent. */
-  outcomes?: OutcomePeriod
   review?: string
   tab?: ReviewSheetTab
 }
+
+const statsRanges = ['week', 'month', '30d'] as const satisfies readonly AiUsagePeriodKind[]
+
+/** Search parameters of Reviews › Statistics: the scope, its activity period and the range. */
+export interface ReviewStatsSearch {
+  scope?: ReviewScope
+  period?: ActivityPeriod
+  /** The calendar range the figures cover; `week` when absent. */
+  range?: AiUsagePeriodKind
+}
+
+/** `ReviewStatsSearch` from raw search values; unknown values are dropped. */
+export const parseReviewStatsSearch = (search: Record<string, unknown>): ReviewStatsSearch => ({
+  ...searchEntry('scope', searchEnum(search.scope, scopeIds)),
+  ...searchEntry('period', searchEnum(search.period, ACTIVITY_PERIODS)),
+  ...searchEntry('range', searchEnum(search.range, statsRanges)),
+})
 
 const period = (value: unknown): ReviewPeriod | undefined => {
   const days = typeof value === 'string' ? Number(value) : value
   return reviewPeriods.find((option) => option === days)
 }
 
-const outcomePeriod = (value: unknown): OutcomePeriod | undefined => {
-  const days = typeof value === 'string' ? Number(value) : value
-  return outcomePeriods.find((option) => option === days)
+const mergeRequestLink = (value: unknown) => {
+  const match = typeof value === 'string' ? /^(.+:.+)!(\d+)$/.exec(value) : null
+  return match ? { repo: match[1]!, q: `!${match[2]}` } : {}
 }
 
-/** `ReviewsSearch` from raw search values; unknown and empty values are dropped. */
+/**
+ * `ReviewsSearch` from raw search values; unknown and empty values are dropped. A link's `mr`
+ * (`forge:path!iid`) becomes that repository and a search for the merge request.
+ */
 export const parseReviewsSearch = (search: Record<string, unknown>): ReviewsSearch => ({
+  ...mergeRequestLink(search.mr),
+  ...searchEntry('scope', searchEnum(search.scope, scopeIds)),
+  ...searchEntry('period', searchEnum(search.period, ACTIVITY_PERIODS)),
   ...searchEntry('repo', searchText(search.repo)),
   ...searchEntry('q', searchText(search.q)),
   ...searchEntry('verdict', searchEnum(search.verdict, reviewVerdicts)),
   ...searchEntry('mode', searchEnum(search.mode, reviewModes)),
   ...searchEntry('author', searchText(search.author)),
   ...searchEntry('days', period(search.days)),
-  ...searchEntry(
-    'by',
-    searchEnum(
-      search.by,
-      outcomeGroups.map((group) => group.id),
-    ),
-  ),
-  ...searchEntry('outcomes', outcomePeriod(search.outcomes)),
   ...searchEntry('review', searchText(search.review)),
   ...searchEntry('tab', searchEnum(search.tab, reviewSheetTabs)),
 })
@@ -242,32 +263,6 @@ export function reviewTotals(rows: readonly ReviewRow[]): ReviewTotals {
   return totals
 }
 
-/**
- * The merge request number in what a person typed: `12`, `!12`, `#12`, or a merge request or
- * pull request URL. `undefined` when there is none.
- */
-export function mergeRequestNumber(input: string): number | undefined {
-  const text = input.trim()
-  const match =
-    /^[!#]?(\d+)$/.exec(text) ?? /\/(?:merge_requests|pulls?)\/(\d+)(?:[/?#]|$)/.exec(text)
-  const number = match ? Number(match[1]) : NaN
-  return Number.isSafeInteger(number) && number > 0 ? number : undefined
-}
-
-/**
- * The job that reviews merge request `mergeRequest` of `repo`; `force` reviews it again even when
- * its head was reviewed already.
- */
-export const reviewJobInput = (
-  repo: RepoRef,
-  mergeRequest: number,
-  force = false,
-): CreateJobInput => ({
-  analyzer: 'review',
-  repo: repoKey(repo),
-  options: { mergeRequest, ...(force ? { force: true } : {}) },
-})
-
 const tokens = (count: number) =>
   count >= 1_000_000
     ? `${(count / 1_000_000).toFixed(1)}M`
@@ -285,13 +280,6 @@ export const tokenText = (usage: { inputTokens?: number; outputTokens?: number; 
     .filter((part) => part !== undefined)
     .join(' · ')
 
-/**
- * The `since` of `GET /api/reviews/quality` for `days`: midnight UTC that many days ago, so the
- * query key stays the same all day instead of changing with every render.
- */
-export const outcomeSince = (days: OutcomePeriod, now: Date = new Date()) =>
-  new Date(Math.floor(now.getTime() / 86_400_000) * 86_400_000 - days * 86_400_000).toISOString()
-
 /** The bar of one group: what became of its comments, fixed first. */
 export const outcomeSegments = (row: ReviewQualityRow) => [
   { value: row.fixed, tone: 'success' as const, label: 'fixed' },
@@ -307,3 +295,52 @@ export const shareText = (share: number | undefined) =>
 /** Tone of the acceptance tag: most comments fixed is good, few is a warning. */
 export const acceptanceTone = (share: number | undefined) =>
   share === undefined ? 'default' : share >= 0.7 ? 'success' : share >= 0.4 ? 'warning' : 'danger'
+
+/** One step of the live strip: done, the running one in the accent with its detail, or pending. */
+export interface StepSegment {
+  id: string
+  label: string
+  state: 'done' | 'running' | 'pending'
+  detail?: string
+}
+
+/** The live step strip of a review: one segment per reported step, empty before the first report. */
+export const stepSegments = (progress: JobProgress | undefined): StepSegment[] =>
+  (progress?.steps ?? []).map((step) => ({
+    id: step.id,
+    label: step.label,
+    state: step.status,
+    ...(step.detail ? { detail: step.detail } : {}),
+  }))
+
+const minutesSince = (from: string, now: Date) =>
+  Math.max(0, Math.floor((now.getTime() - Date.parse(from)) / 60_000))
+
+/** A live review as a row: title, `!iid`, who and why, elapsed and remaining minutes, staleness. */
+export interface LiveRow {
+  key: string
+  title: string
+  iid: string
+  author?: string
+  trigger: string
+  /** Minutes since it started (running) or was queued. */
+  elapsed: number
+  minutesLeft?: number
+  /** Minutes without a progress update, when the server marked the run stale. */
+  staleFor?: number
+}
+
+/** `review` as a live row, times against `now`. */
+export function liveRowOf(review: LiveReview, now: Date = new Date()): LiveRow {
+  const { mergeRequest, progress } = review
+  return {
+    key: review.jobId,
+    title: mergeRequest.title ?? `!${mergeRequest.iid}`,
+    iid: `!${mergeRequest.iid}`,
+    ...(mergeRequest.author ? { author: mergeRequest.author } : {}),
+    trigger: review.kind === 'reply' ? `${review.trigger} · reply` : review.trigger,
+    elapsed: minutesSince(review.startedAt ?? review.createdAt, now),
+    ...(progress?.minutesLeft !== undefined ? { minutesLeft: progress.minutesLeft } : {}),
+    ...(review.stale && progress ? { staleFor: minutesSince(progress.updatedAt, now) } : {}),
+  }
+}

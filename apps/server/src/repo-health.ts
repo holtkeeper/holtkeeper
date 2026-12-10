@@ -1,40 +1,30 @@
 import type { Action, Principal } from '@holtkeeper/access'
-import { FLEET_PATH, metricsOf } from '@holtkeeper/analyzer'
+import { metricsOf } from '@holtkeeper/analyzer'
 import { auditAnalysis } from '@holtkeeper/analyzers'
 import type {
   HealthTone,
-  ReleaseCard,
-  RepoFreshness,
   RepoHealthCell,
   RepoHealthCellKey,
   RepoHealthCells,
   RepoHealthStatus,
+  RepoReviewSetup,
   SecuritySummary,
 } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
 import { licensesAnalysis } from '@holtkeeper/licenses'
 import { repoAnalyzersKey, resolveRepoAnalyzers, settingCascades } from '@holtkeeper/settings'
-import type { AnalysisHead, Job, SettingEntry } from '@holtkeeper/store'
+import type { AnalysisHead, SettingEntry } from '@holtkeeper/store'
 
 import { latestHeadsWithMetrics } from './analyses.ts'
 import { type ServerDeps, repoKey } from './context.ts'
 import { OFF_FALLBACK } from './repo-analyzers.ts'
 import { canSee } from './visibility.ts'
 
-const HOUR_MS = 3_600_000
-const DAY_MS = 24 * HOUR_MS
-
-/** A newest record older than this does not count as current. */
-export const STALE_ANALYSIS_DAYS = 14
-/** Jobs that ended this long ago or less count for the jobs cell. */
-const JOBS_WINDOW_MS = DAY_MS
-
-/** The permission each cell needs on the repository. */
-const cellActions: Record<RepoHealthCellKey, Action> = {
+/** The permission each cell needs on the repository; `review` needs none beyond listing it. */
+const cellActions: Record<RepoHealthCellKey, Action | undefined> = {
   security: 'audits:read',
-  jobs: 'analyses:read',
   licenses: 'analyses:read',
-  release: 'releases:read',
+  review: undefined,
 }
 
 /** The analyzer kind each cell judges, for cells that judge one analyzer's records. */
@@ -43,28 +33,25 @@ const cellAnalyzers: Partial<Record<RepoHealthCellKey, string>> = {
   licenses: 'licenses',
 }
 
-const cellOrder: RepoHealthCellKey[] = ['security', 'jobs', 'licenses', 'release']
+const cellOrder: RepoHealthCellKey[] = ['security', 'licenses', 'review']
 
 /** A repository's health over the cells the caller may read. */
 export interface RepoHealth {
   health: RepoHealthStatus
   cells: RepoHealthCells
   /** Absent when the caller may not read analyses. */
-  freshness?: RepoFreshness
   lastAnalysedAt?: string
 }
 
 /**
- * Everything health is classified from, read once per request: every setting entry, the newest
- * main-line record head per repository and kind (metrics filled in at read time for records stored
- * without), recent jobs newest first and the stored release cards.
+ * Everything health is classified from, read once per request: every setting entry and the
+ * newest main-line record head per repository and kind (metrics filled in at read time for records
+ * stored without).
  */
 export interface HealthSources {
   now: Date
   settings: readonly SettingEntry[]
   heads: readonly AnalysisHead[]
-  jobs: readonly Job[]
-  releases: readonly ReleaseCard[]
 }
 
 /** Which of the cell permissions the caller holds on one repository. */
@@ -89,21 +76,6 @@ const offCell = (reason: string | undefined) => cell('Off', reason ?? OFF_FALLBA
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`
-
-const shortAge = (from: string, now: Date) => {
-  const hours = Math.max(0, now.getTime() - Date.parse(from)) / HOUR_MS
-  if (hours < 1) return 'now'
-  if (hours < 24) return `${Math.floor(hours)}h`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d`
-  if (days < 60) return `${Math.floor(days / 7)}w`
-  if (days < 365) return `${Math.floor(days / 30)}mo`
-  return `${Math.floor(days / 365)}y`
-}
-
-/** The newest analysis head older than `STALE_ANALYSIS_DAYS` at `now`. */
-export const isStale = (head: Pick<AnalysisHead, 'createdAt'>, now: Date) =>
-  now.getTime() - Date.parse(head.createdAt) > STALE_ANALYSIS_DAYS * DAY_MS
 
 /**
  * The headline numbers of an `audit` head from its metrics; `undefined` without a head or when its
@@ -144,26 +116,6 @@ function securityCell(head: AnalysisHead | undefined): RepoHealthCell {
   return cell('None', ignored ? `${ignored} allowlisted` : '0 findings', 'ok')
 }
 
-function jobsCell(jobs: readonly Job[], now: Date): RepoHealthCell {
-  if (!jobs.length) return cell('No jobs', '', 'none')
-  const active = jobs.filter((job) => job.status === 'running' || job.status === 'queued')
-  const latest = new Map<string, Job>()
-  for (const job of jobs) {
-    const ended = job.finishedAt ?? job.createdAt
-    if (now.getTime() - Date.parse(ended) > JOBS_WINDOW_MS) continue
-    if (!latest.has(job.analyzer)) latest.set(job.analyzer, job)
-  }
-  const ended = [...latest.values()]
-  const failed = ended.filter((job) => job.status === 'failed').length
-  if (failed) return cell(`${failed} failed`, 'last 24 hours', 'bad')
-  const blocked = ended.filter((job) => job.status === 'blocked').length
-  if (blocked) return cell(`${blocked} blocked`, 'AI budget', 'warn')
-  if (active.some((job) => job.status === 'running'))
-    return cell('Running', plural(active.length, 'job'), 'info')
-  if (active.length) return cell('Queued', plural(active.length, 'job'), 'info')
-  return cell('OK', '', 'ok')
-}
-
 function licensesCell(head: AnalysisHead | undefined): RepoHealthCell {
   if (!head) return noRecord()
   const metrics = metricsOf(licensesAnalysis, head)
@@ -177,36 +129,25 @@ function licensesCell(head: AnalysisHead | undefined): RepoHealthCell {
   return cell('OK', plural(metrics.packages ?? 0, 'package'), 'ok')
 }
 
-function releaseCell(card: ReleaseCard | undefined, now: Date): RepoHealthCell {
-  if (!card) return cell('Off', 'not set up', 'none')
-  if (card.error !== undefined) return cell('Unknown', 'reading failed', 'warn')
-  const failed = card.deploy?.environments.find((env) => env.status === 'failed')
-  if (failed && card.deploy)
-    return cell('Deploy failed', `${card.deploy.tag} · ${failed.name}`, 'bad')
-  if (card.stage === 'awaiting-version')
-    return cell('Waiting', card.next ? `version ${card.next}` : 'for a version', 'warn')
-  if (card.stage === 'proposed') return cell('Candidate', card.next ?? 'open', 'info')
-  if (card.stage === 'candidate')
-    return cell(
-      'Unreleased',
-      card.next
-        ? [card.latest?.tag, card.next].filter(Boolean).join(' → ')
-        : `${plural(card.unreleased, 'unreleased commit')}${card.unreleasedCapped ? '+' : ''}`,
-      'info',
-    )
-  if (card.unreleased > 0)
-    return cell(
-      'Waiting',
-      `${plural(card.unreleased, 'commit')}${card.unreleasedCapped ? '+' : ''} unreleased`,
-      'warn',
-    )
-  const { latest } = card
-  if (!latest) return cell('Released', '', 'ok')
-  return cell(
-    'Released',
-    latest.date ? `${latest.tag} · ${shortAge(latest.date, now)}` : latest.tag,
-    'ok',
-  )
+const reviewCells: Record<RepoReviewSetup['state'], RepoHealthCell> = {
+  ready: cell('Reviewing', 'automatic', 'ok'),
+  silent: cell('Silent', 'only when mentioned', 'none'),
+  off: cell('Review off', 'automatic review is off', 'none'),
+  incomplete: cell('Not set up', '', 'warn'),
+}
+
+const missingText: Record<RepoReviewSetup['missing'][number], string> = {
+  bot: 'bot not a member',
+  webhook: 'no webhook',
+  automatic: 'automatic review off',
+}
+
+function reviewCell(setup: RepoReviewSetup | undefined): RepoHealthCell {
+  if (!setup) return cell('—', 'not checked', 'none')
+  const base = reviewCells[setup.state]
+  return setup.state === 'incomplete'
+    ? { ...base, sub: setup.missing.map((part) => missingText[part]).join(' · ') }
+    : base
 }
 
 /** Overall state of `cells`, as `RepoHealthStatus` defines it. */
@@ -236,27 +177,24 @@ export function indexSources(sources: HealthSources) {
     if (!kinds.has(head.kind)) kinds.set(head.kind, head)
     heads.set(repoKey(head.repo), kinds)
   }
-  const jobs = new Map<string, Job[]>()
-  for (const job of sources.jobs)
-    if (job.repo.path !== FLEET_PATH)
-      jobs.set(repoKey(job.repo), [...(jobs.get(repoKey(job.repo)) ?? []), job])
-  const releases = new Map(sources.releases.map((card) => [repoKey(card.repo), card]))
-  return { sources, heads, jobs, releases }
+  return { sources, heads }
 }
 
 /** Sources indexed by `indexSources`. */
 type IndexedSources = ReturnType<typeof indexSources>
 
 /**
- * Health of `repo`: the cells `access` allows (others are left out), the overall state over those
- * cells, and freshness and the last analysis time when `access` allows `analyses:read`. Thresholds
- * are this module's. A cell whose analyzer `repo.analyzers` turns off is a neutral `Off` with the
- * reason, and that analyzer's records are left out of freshness.
+ * Health of `repo`: the cells `access` allows (others are left out; the review cell from `review`
+ * is always there and only an incomplete setup moves the overall state, to `warnings`), the
+ * overall state over those cells, and the last analysis time when `access`
+ * allows `analyses:read`. Thresholds are this module's. A cell whose analyzer `repo.analyzers`
+ * turns off is a neutral `Off` with the reason.
  */
 export function repoHealth(
   indexed: IndexedSources,
   repo: RepoRef,
   access: HealthAccess,
+  review?: RepoReviewSetup,
 ): RepoHealth {
   const { sources } = indexed
   const key = repoKey(repo)
@@ -265,9 +203,8 @@ export function repoHealth(
   const options = () => (judged ??= judgedBy(sources.settings, repo))
   const build: Record<RepoHealthCellKey, () => RepoHealthCell> = {
     security: () => securityCell(heads.get('audit')),
-    jobs: () => jobsCell(indexed.jobs.get(key) ?? [], sources.now),
     licenses: () => licensesCell(heads.get('licenses')),
-    release: () => releaseCell(indexed.releases.get(key), sources.now),
+    review: () => reviewCell(review),
   }
   const allowed = new Map<Action, boolean>()
   const may = (action: Action) => {
@@ -279,62 +216,40 @@ export function repoHealth(
     const kind = cellAnalyzers[name]
     return kind !== undefined && options().off.has(kind)
   }
-  for (const name of cellOrder)
-    if (may(cellActions[name]))
+  for (const name of cellOrder) {
+    const action = cellActions[name]
+    if (action === undefined || may(action))
       cells[name] = off(name) ? offCell(options().offReason) : build[name]()
-  const health = healthOf(cells)
+  }
+  const { review: reviewed, ...analysed } = cells
+  const base = healthOf(analysed)
+  const health = reviewed?.tone === 'warn' && base !== 'failing' ? 'warnings' : base
   if (!may('analyses:read')) return { health, cells }
-  const list = [...heads.values()]
-  const lastAnalysedAt = list
+  const lastAnalysedAt = [...heads.values()]
     .map((head) => head.createdAt)
     .toSorted()
     .at(-1)
-  const tracked = list.filter((head) => !options().off.has(head.kind))
-  return {
-    health,
-    cells,
-    freshness: {
-      current: tracked.filter((head) => !isStale(head, sources.now)).length,
-      total: tracked.length,
-    },
-    ...(lastAnalysedAt && { lastAnalysedAt }),
-  }
+  return { health, cells, ...(lastAnalysedAt && { lastAnalysedAt }) }
 }
 
-/** Jobs read for the jobs cell. */
-const JOBS_READ = 500
-
 /**
- * Reads `HealthSources` once per request: every setting entry, the newest main-line heads (of
- * `repo` when given) with read-time metrics, the newest jobs of `jobRepos` (none when it is an
- * empty list, all when absent) and the cards `releases` gives (none without it). Heads of kinds `known` rejects are left out.
+ * Reads `HealthSources` once per request: every setting entry and the newest main-line heads (of
+ * `repo` when given) with read-time metrics. Heads of kinds `known` rejects are left out.
  */
 export async function readHealthSources(
   deps: Pick<ServerDeps, 'store' | 'analyses' | 'now'>,
   options: {
     /** Only heads of this repository. */
     repo?: RepoRef
-    jobRepos?: RepoRef[]
-    releases?: () => Promise<ReleaseCard[]>
     known?: (kind: string) => boolean
   } = {},
 ): Promise<HealthSources> {
   const { store } = deps
   const kinds = new Map(deps.analyses.map((kind) => [kind.kind, kind]))
-  const [settings, heads, jobs, releases] = await Promise.all([
+  const [settings, heads] = await Promise.all([
     store.settings.list(),
     latestHeadsWithMetrics(store.analyses, kinds, options.repo ? { repo: options.repo } : {}),
-    options.jobRepos?.length === 0
-      ? []
-      : store.jobs.list({ ...(options.jobRepos && { repos: options.jobRepos }), limit: JOBS_READ }),
-    options.releases ? options.releases() : [],
   ])
   const known = options.known ?? (() => true)
-  return {
-    now: deps.now(),
-    settings,
-    heads: heads.filter((head) => known(head.kind)),
-    jobs,
-    releases,
-  }
+  return { now: deps.now(), settings, heads: heads.filter((head) => known(head.kind)) }
 }

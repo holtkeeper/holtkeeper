@@ -24,7 +24,7 @@ export type PublicApiRef = 'release' | 'head'
 /** Tabs of the symbol sheet. */
 export type PublicApiPane = 'declaration' | 'history'
 
-/** Search parameters of `/supply/public-api`; omitted keys are the defaults. */
+/** Search parameters of `/libraries/public-api`; omitted keys are the defaults. */
 export interface PublicApiSearch {
   /** Symbol search when `q` is set, else the catalog, unless chosen. */
   tab?: PublicApiTab
@@ -61,7 +61,7 @@ const symbolKindValues: readonly ApiSymbolKind[] = [
 
 const flag = (value: unknown) => (value === true || value === 'true' ? (true as const) : undefined)
 
-/** Reads `/supply/public-api` search parameters, dropping unknown values and defaults. */
+/** Reads `/libraries/public-api` search parameters, dropping unknown values and defaults. */
 export function parsePublicApiSearch(search: Record<string, unknown>): PublicApiSearch {
   return {
     ...searchEntry('tab', searchEnum(search.tab, ['packages', 'search'] as const)),

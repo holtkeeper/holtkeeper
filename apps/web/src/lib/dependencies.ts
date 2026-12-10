@@ -75,7 +75,7 @@ const librariesSortKeys: readonly LibrariesSortKey[] = [
   'advisories',
 ]
 
-/** Search parameters of `/supply/libraries`; omitted keys are the defaults. */
+/** Search parameters of `/libraries`; omitted keys are the defaults. */
 export interface LibrariesSearch {
   /** `forge:path` the table narrows to. */
   repo?: string
@@ -90,7 +90,7 @@ export interface LibrariesSearch {
   dir?: 'asc' | 'desc'
 }
 
-/** Reads `/supply/libraries` search parameters, dropping unknown values and defaults. */
+/** Reads `/libraries` search parameters, dropping unknown values and defaults. */
 export function parseLibrariesSearch(search: Record<string, unknown>): LibrariesSearch {
   const segment = searchEnum(
     search.segment,
@@ -121,7 +121,7 @@ export function withLibrariesSort(
   return sort ? { ...rest, sort: sort.key, dir: sort.direction } : rest
 }
 
-/** Search parameters of `/supply/libraries/<ecosystem>/<name>`; omitted keys are the defaults. */
+/** Search parameters of `/libraries/<ecosystem>/<name>`; omitted keys are the defaults. */
 export interface LibrarySearch {
   tab?: string
   /** Used by: the export whose code is shown. */

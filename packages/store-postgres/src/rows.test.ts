@@ -76,6 +76,10 @@ describe('row mapping', () => {
       actor: null,
       schedule: null,
       reason: null,
+      progress: {
+        steps: [{ id: 'prepare', label: 'Prepare', status: 'running' }],
+        updatedAt: '2026-10-30T10:00:00.000Z',
+      },
     }
     expect(toJob(row)).toEqual({
       id: 'j1',
@@ -93,6 +97,10 @@ describe('row mapping', () => {
       workerId: 'w1',
       heartbeatAt: iso(at),
       attemptsHistory: [{ n: 1, status: 'running', startedAt: '2026-10-30T10:00:00.000Z' }],
+      progress: {
+        steps: [{ id: 'prepare', label: 'Prepare', status: 'running' }],
+        updatedAt: '2026-10-30T10:00:00.000Z',
+      },
     })
   })
 

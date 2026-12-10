@@ -1,160 +1,103 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { RepoSummary } from '@holtkeeper/api'
+import type { RepoReviewSetup, RepoSummary } from '@holtkeeper/api'
 
 import {
-  cellTarget,
-  filterRepos,
   fleetKeyCommand,
-  fleetSortValue,
-  fleetStrip,
-  folderAncestors,
-  folderLabel,
-  folderTree,
-  inFolderKey,
   parseReposSearch,
-  reposSort,
+  repoGroups,
+  rulesText,
   stepKey,
   updatesText,
-  withReposSort,
-  worstFirst,
+  vulnWidget,
 } from './repos.ts'
-import { sortRows } from './table-sort.ts'
+
+const review = (state: RepoReviewSetup['state']): RepoReviewSetup => ({
+  state,
+  automatic: state !== 'off',
+  bot: 'member',
+  webhook: 'ok',
+  missing: state === 'incomplete' ? ['bot'] : [],
+})
 
 const repo = (path: string, extra: Partial<RepoSummary> = {}): RepoSummary => ({
-  repo: { forge: 'gitlab.acme.dev', path },
+  repo: { forge: 'work', path },
   health: 'healthy',
   cells: {},
+  review: review('ready'),
+  summary: '',
   ...extra,
 })
 
-const NOW = new Date('2026-11-12T12:00:00.000Z')
-
 describe('search parameters', () => {
-  test('keeps known values and drops the rest', () => {
-    expect(
-      parseReposSearch({
-        q: 'widget',
-        health: 'failing,bogus',
-        forge: 'github.com',
-        sort: 'licenses',
-        dir: 'desc',
-      }),
-    ).toEqual({
-      q: 'widget',
-      health: ['failing'],
-      forge: ['github.com'],
-      sort: 'licenses',
-      dir: 'desc',
+  test('keeps a trimmed text and setup=missing, drops the rest', () => {
+    expect(parseReposSearch({ q: ' shapes ', setup: 'missing', sort: 'x' })).toEqual({
+      q: 'shapes',
+      setup: 'missing',
     })
-    expect(parseReposSearch({ sort: 'size', q: '' })).toEqual({})
-    expect(parseReposSearch({ sort: 'repo' })).toEqual({ sort: 'repo', dir: 'asc' })
-  })
-
-  test('the sort round-trips and clears back to worst first', () => {
-    const search = withReposSort({ q: 'a' }, { key: 'analysed', direction: 'desc' })
-    expect(search).toEqual({ q: 'a', sort: 'analysed', dir: 'desc' })
-    expect(reposSort(search)).toEqual({ key: 'analysed', direction: 'desc' })
-    expect(withReposSort(search, null)).toEqual({ q: 'a' })
-    expect(reposSort({})).toBeNull()
+    expect(parseReposSearch({ q: '', setup: 'other' })).toEqual({})
   })
 })
 
-const fleet = [
-  repo('acme/widget-kit', { repo: { forge: 'github.com', path: 'acme/widget-kit' } }),
-  repo('acme/ledger-api', { health: 'failing' }),
-  repo('acme/checkout-web', { health: 'warnings' }),
-]
+describe('groups', () => {
+  const repos = [
+    repo('shapes/circle'),
+    repo('shapes/square', { health: 'failing' }),
+    repo('toys/shelf', { review: review('incomplete') }),
+    repo('games/a', { review: review('off') }),
+    repo('games/b', { review: review('silent') }),
+  ]
 
-const paths = (search: Parameters<typeof filterRepos>[1]) =>
-  filterRepos(fleet, search).map((r) => r.repo.path)
-
-const audit = (critical: number, high: number, active: number) =>
-  ({ severities: { critical, high, medium: 0, low: 0, unknown: 0 }, active }) as never
-
-describe('filtering and sorting', () => {
-  test('filters by text over the path, health and forge', () => {
-    expect(paths({ q: 'LEDGER' })).toEqual(['acme/ledger-api'])
-    expect(paths({ q: 'github.com:acme' })).toEqual(['acme/widget-kit'])
-    expect(paths({ q: 'acme', health: ['warnings'] })).toEqual(['acme/checkout-web'])
-    expect(paths({ forge: ['gitlab.acme.dev'] })).toEqual(['acme/ledger-api', 'acme/checkout-web'])
+  test('incomplete and off go to the bottom group, worst first in both', () => {
+    const groups = repoGroups(repos, {})
+    expect(groups.main.map((r) => r.repo.path)).toEqual([
+      'shapes/square',
+      'games/b',
+      'shapes/circle',
+    ])
+    expect(groups.setup.map((r) => r.repo.path)).toEqual(['games/a', 'toys/shelf'])
   })
 
-  test('worst first by default; cells sort by tone with absent cells last', () => {
-    expect(worstFirst(fleet).map((r) => r.health)).toEqual(['failing', 'warnings', 'healthy'])
-    const cells = [
-      repo('acme/a', { cells: { licenses: { value: 'OK', sub: '', tone: 'ok' } } }),
-      repo('acme/b'),
-      repo('acme/c', { cells: { licenses: { value: '2 denied', sub: '', tone: 'bad' } } }),
-    ]
-    const sorted = (direction: 'asc' | 'desc') =>
-      sortRows(cells, { key: 'licenses', direction }, fleetSortValue).map((r) => r.repo.path)
-    expect(sorted('asc')).toEqual(['acme/c', 'acme/a', 'acme/b'])
-    expect(sorted('desc')).toEqual(['acme/a', 'acme/c', 'acme/b'])
-    expect(
-      fleetSortValue(repo('acme/x', { lastAnalysedAt: NOW.toISOString() }), 'analysed'),
-    ).toEqual(NOW)
+  test('text narrows both groups and setup=missing empties the main one', () => {
+    expect(repoGroups(repos, { q: 'GAMES' }).main.map((r) => r.repo.path)).toEqual(['games/b'])
+    expect(repoGroups(repos, { setup: 'missing' }).main).toEqual([])
+  })
+
+  test('a caller order replaces worst first', () => {
+    const groups = repoGroups(repos, {}, (list) => list.toReversed())
+    expect(groups.main.map((r) => r.repo.path)).toEqual([
+      'games/b',
+      'shapes/square',
+      'shapes/circle',
+    ])
   })
 })
 
-describe('summary strip', () => {
-  test('counts states, recent analyses, urgent findings and updates', () => {
-    const cells = fleetStrip(
-      [
-        repo('acme/a', {
-          health: 'failing',
-          freshness: { current: 1, total: 2 },
-          lastAnalysedAt: '2026-11-11T00:00:00.000Z',
-          latestAudit: audit(1, 0, 3),
-          updates: { via: 'webhook' },
-        }),
-        repo('acme/b', {
-          health: 'not-analysed',
-          freshness: { current: 0, total: 0 },
-          latestAudit: audit(0, 0, 1),
-          updates: { via: 'polling', intervalMs: 300_000 },
-        }),
-        repo('acme/c', {
-          lastAnalysedAt: '2026-10-01T00:00:00.000Z',
-          freshness: { current: 3, total: 3 },
-        }),
-      ],
-      'you were active in',
-      NOW,
-    )
-    expect(cells.map((cell) => `${cell.value as number} ${cell.label as string}`)).toEqual([
-      '3 repositories you were active in',
-      '1 healthy',
-      '0 with warnings',
-      '1 failing',
-      '1 not analysed',
-      '1 analysed this week',
-      '1 with critical or high',
-      '4 active findings',
-      '1 webhook',
-    ])
-    expect(cells.at(-1)).toMatchObject({ prefix: 'Updates', caption: '· 1 polling', end: true })
+test('card widgets', () => {
+  expect(vulnWidget(undefined)).toBeUndefined()
+  const widget = vulnWidget({
+    analysisId: 'a1',
+    createdAt: '2026-11-01T00:00:00.000Z',
+    severities: { critical: 1, high: 2, medium: 3, low: 0, unknown: 0 },
+    active: 6,
+    ignored: 0,
+    expiredAllowlist: 0,
   })
+  expect(widget?.critical).toBe(1)
+  expect(widget?.segments.map((s) => s.value)).toEqual([1, 2, 3, 0])
+  expect(rulesText({ source: 'repo', proposals: 2 })).toBe('In the repository · 2 waiting')
+  expect(rulesText({ source: 'none', proposals: 0 })).toBe('None')
+  expect(rulesText(undefined)).toBeUndefined()
+})
 
-  test('leaves out figures the viewer may not read', () => {
-    expect(fleetStrip([repo('acme/a')], undefined, NOW).map((c) => c.label)).toEqual([
-      'repository',
-      'healthy',
-      'with warnings',
-      'failing',
-      'not analysed',
-    ])
+test('texts for updates', () => {
+  expect(updatesText(undefined)).toEqual({ text: '—', tone: 'none' })
+  expect(updatesText({ via: 'polling', intervalMs: 300_000 }).text).toBe('Polling · 5m')
+  expect(updatesText({ via: 'polling', lastError: 'boom' })).toEqual({
+    text: 'Poll failed',
+    tone: 'danger',
   })
-
-  test('texts for updates', () => {
-    expect(updatesText(undefined)).toEqual({ text: '—', tone: 'none' })
-    expect(updatesText({ via: 'polling', intervalMs: 300_000 }).text).toBe('Polling · 5m')
-    expect(updatesText({ via: 'polling', lastError: 'boom' })).toEqual({
-      text: 'Poll failed',
-      tone: 'danger',
-    })
-    expect(updatesText({ via: 'webhook' })).toEqual({ text: 'Webhook', tone: 'success' })
-  })
+  expect(updatesText({ via: 'webhook' })).toEqual({ text: 'Webhook', tone: 'success' })
 })
 
 test('J and K step through rows and stop at the ends', () => {
@@ -176,70 +119,4 @@ test('J, K and Enter drive the table except while typing or in a dialog', () => 
   expect(fleetKeyCommand({ key: 'j', editable: true })).toBeUndefined()
   expect(fleetKeyCommand({ key: 'Enter', inDialog: true })).toBeUndefined()
   expect(fleetKeyCommand({ key: 'k', metaKey: true })).toBeUndefined()
-})
-
-describe('folder tree', () => {
-  const refs = [
-    { forge: 'work', path: 'acme/round/web' },
-    { forge: 'work', path: 'acme/round/api' },
-    { forge: 'work', path: 'acme/square/web' },
-    { forge: 'work', path: 'solo' },
-  ]
-
-  test('every path prefix is a folder; a single forge hides its root', () => {
-    const tree = folderTree(refs)
-    expect(tree.map((node) => [node.folder, node.total])).toEqual([['acme', 3]])
-    expect(tree[0]?.children.map((node) => [node.folder, node.name, node.total])).toEqual([
-      ['acme/round', 'round', 2],
-      ['acme/square', 'square', 1],
-    ])
-    const two = folderTree([...refs, { forge: 'home', path: 'acme/kit' }])
-    expect(two.map((node) => [node.forge, node.folder, node.total])).toEqual([
-      ['home', '', 1],
-      ['work', '', 4],
-    ])
-  })
-
-  test('folder keys select repositories below them and name their ancestors', () => {
-    expect(inFolderKey(refs[0]!, 'work:acme/round')).toBe(true)
-    expect(inFolderKey(refs[2]!, 'work:acme/round')).toBe(false)
-    expect(inFolderKey(refs[3]!, 'work:')).toBe(true)
-    expect(inFolderKey(refs[0]!, 'home:acme')).toBe(false)
-    expect(folderAncestors('work:acme/round/web')).toEqual([
-      'work:',
-      'work:acme',
-      'work:acme/round',
-    ])
-    expect(folderLabel('work:acme/round')).toBe('acme/round')
-    expect(folderLabel('work:')).toBe('forge work')
-  })
-
-  test('the selected folder is a search parameter and filters the list', () => {
-    expect(parseReposSearch({ folder: 'work:acme/round' })).toEqual({ folder: 'work:acme/round' })
-    expect(parseReposSearch({ folder: 'acme' })).toEqual({})
-    expect(
-      filterRepos(
-        refs.map((ref) => repo(ref.path, { repo: ref })),
-        { folder: 'work:acme/round' },
-      ).map((r) => r.repo.path),
-    ).toEqual(['acme/round/web', 'acme/round/api'])
-  })
-})
-
-test('health cells open the matching hub area, jobs the runs', () => {
-  const widget = { forge: 'gitlab', path: 'acme/widget' }
-  const hub = { to: '/repos/$' as const, params: { _splat: 'gitlab/acme/widget' } }
-  expect(cellTarget(widget, 'security')).toEqual({
-    ...hub,
-    search: { tab: 'supply', section: 'security' },
-  })
-  expect(cellTarget(widget, 'licenses')).toEqual({
-    ...hub,
-    search: { tab: 'supply', section: 'licenses' },
-  })
-  expect(cellTarget(widget, 'release')).toEqual({ ...hub, search: { tab: 'releases' } })
-  expect(cellTarget(widget, 'jobs')).toEqual({
-    to: '/ops/runs',
-    search: { repo: 'gitlab:acme/widget' },
-  })
 })

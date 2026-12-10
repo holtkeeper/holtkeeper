@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import { auditAnalysis } from '@holtkeeper/analyzers'
-import type { FindingGroup, HomeView, ReleaseCard, SecuritySummary } from '@holtkeeper/api'
+import type { FindingGroup, HomeView, SecuritySummary } from '@holtkeeper/api'
 import { emptySeverities } from '@holtkeeper/api'
 import { noAuth } from '@holtkeeper/auth-none'
 import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
 import { builtinSettings } from '@holtkeeper/settings'
-import type { AuditEvent, Job, ReviewProposal, SettingEntry, Store } from '@holtkeeper/store'
+import type { Job, ReviewProposal, SettingEntry, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 import { z } from 'zod'
@@ -18,13 +18,8 @@ import {
   type HomeSources,
   allowlistItems,
   attentionItems,
-  auditItems,
   failureItems,
-  notAnalysedItems,
-  releaseItems,
-  staleItems,
-  summarizeChanges,
-  urgentFindingItems,
+  vulnerabilitySummary,
 } from '../src/home.ts'
 import { addSnooze } from '../src/snoozes.ts'
 
@@ -68,34 +63,14 @@ const summary = (
   }
 }
 
-const card = (path: string, patch: Partial<ReleaseCard>): ReleaseCard => ({
-  repo: { forge: 'work', path },
-  stage: 'idle',
-  mode: 'merge-request',
-  ahead: 0,
-  aheadCapped: false,
-  unreleased: 0,
-  unreleasedCapped: false,
-  tickets: [],
-  pipelines: {},
-  reasons: [],
-  leftOut: 0,
-  tasks: 0,
-  environments: [],
-  ...patch,
-})
-
 const sources = (patch: Partial<HomeSources> = {}): HomeSources => ({
   now,
   analyzerLabel: (kind) => (kind === 'widgets' ? 'Widgets' : kind),
   failedJobs: [],
   blockedJobs: [],
-  audits: [],
-  releases: [],
-  suggestions: [],
-  analyses: [],
   allowlists: [],
-  repos: [],
+  suggestions: [],
+  setupMissing: [],
   ...patch,
 })
 
@@ -119,26 +94,6 @@ const allowlist = (id: string, value: unknown, scope: SettingEntry['scope'] = { 
   value,
   secret: false,
   updatedAt: hoursAgo(100),
-})
-
-const event = (
-  action: string,
-  at: string,
-  repo?: string,
-  actor = 'u1',
-  details?: Record<string, unknown>,
-): AuditEvent => ({
-  id: `${action}-${at}`,
-  seq: 1,
-  prevHash: '',
-  hash: '',
-  at,
-  actor: { id: actor, name: actor, provider: 'users' },
-  via: 'ui',
-  action,
-  target: { type: action.split('.')[0]!, ...(repo && { repo }) },
-  outcome: 'ok',
-  ...(details && { details }),
 })
 
 const findingGroup = (advisory: string, urgent: boolean, statuses: string[]): FindingGroup => ({
@@ -244,76 +199,27 @@ describe('Needs attention rules', () => {
     ])
   })
 
-  test('critical and high vulnerabilities name the change since the audit before', () => {
-    const items = auditItems(
-      sources({
-        audits: [
-          {
-            repo: { forge: 'work', path: 'shapes/circle' },
-            latest: summary('shapes/circle', { critical: 1, high: 2 }, { expiredAllowlist: 2 }),
-            previous: summary('shapes/circle', { high: 1 }),
-          },
-          {
-            repo: { forge: 'work', path: 'colors/red' },
-            latest: summary('colors/red', { medium: 4 }),
-          },
-        ],
-      }),
+  test('a repository list of missing review setups is one item opening the Repositories filter', () => {
+    const items = attentionItems(
+      sources({ setupMissing: ['work:shapes/circle', 'work:colors/red', 'work:shapes/circle'] }),
     )
-    expect(items.map((item) => [item.kind, item.severity, item.title, item.detail])).toEqual([
-      [
-        'vulnerabilities',
-        'critical',
-        '1 critical and 2 high vulnerabilities',
-        'Up from 1 in the audit before',
-      ],
-    ])
-    expect(items[0]?.href).toBe('/supply/security?repo=work%3Ashapes%2Fcircle')
-    expect(items[0]?.action).toEqual({
-      type: 'open',
-      label: 'Open findings',
-      href: '/supply/security?repo=work%3Ashapes%2Fcircle',
-    })
-  })
-
-  test('urgent findings come first among critical items and open the finding sheet', () => {
-    const urgentFindings = [
-      findingGroup('GHSA-1', true, ['open', 'allowlisted']),
-      findingGroup('GHSA-2', false, ['open']),
-    ]
-    expect(urgentFindingItems(sources({ urgentFindings }))).toEqual([
+    expect(items).toEqual([
       {
-        id: 'urgent-vulnerability:GHSA-1|npm|some-lib',
-        kind: 'urgent-vulnerability',
-        severity: 'critical',
-        title: 'Urgent: some-lib (GHSA-1)',
-        detail: 'Runs code from untrusted widgets.',
-        repos: [expect.objectContaining({ repo: 'work:shapes/circle' })],
-        count: 1,
-        at: '2026-10-29T10:00:00.000Z',
-        href: '/supply/security?urgent=only&finding=GHSA-1%3Asome-lib',
-        action: {
-          type: 'open',
-          label: 'Open finding',
-          href: '/supply/security?urgent=only&finding=GHSA-1%3Asome-lib',
-        },
+        id: 'review-setup',
+        kind: 'review-setup',
+        severity: 'medium',
+        title: 'Automatic review is not set up in 2 repositories',
+        detail: 'Invite the bot and set up the webhook',
+        repos: [{ repo: 'work:colors/red' }, { repo: 'work:shapes/circle' }],
+        count: 2,
+        at: NOW,
+        href: '/repos?setup=missing',
+        action: { type: 'open', label: 'Set up', href: '/repos?setup=missing' },
       },
     ])
-    const all = attentionItems(
-      sources({
-        urgentFindings,
-        audits: [
-          {
-            repo: { forge: 'work', path: 'shapes/circle' },
-            latest: summary('shapes/circle', { critical: 1 }),
-          },
-        ],
-      }),
-    )
-    expect(all.map((item) => item.kind)).toEqual(['urgent-vulnerability', 'vulnerabilities'])
   })
 
-  test('allowlist entries that expired or expire within 7 days open their Inbox item', () => {
+  test('allowlist entries that expired or expire within 7 days open the allowlist', () => {
     const items = allowlistItems(
       sources({
         allowlists: [
@@ -332,7 +238,12 @@ describe('Needs attention rules', () => {
       }),
     )
     expect(items.map((item) => [item.id, item.kind, item.severity, item.title])).toEqual([
-      ['allowlist:s1:GHSA-old', 'allowlist', 'medium', 'Allowlist entry for GHSA-old expired'],
+      [
+        'allowlist:s1:GHSA-old',
+        'allowlist-expiring',
+        'medium',
+        'Allowlist entry for GHSA-old expired',
+      ],
       [
         'allowlist:s1:GHSA-soon:some-lib',
         'allowlist-expiring',
@@ -344,64 +255,12 @@ describe('Needs attention rules', () => {
       detail: 'No fix yet',
       repos: [{ repo: 'work:shapes/circle' }],
       at: '2026-10-23T00:00:00.000Z',
-      href: '/inbox?item=allowlist%3As1%3AGHSA-old&kind=allowlist',
+      href: '/security?view=allowlist',
     })
     expect(items[1]?.action).toEqual({
       type: 'renew',
       label: 'Renew',
-      href: '/inbox?item=allowlist%3As1%3AGHSA-soon%3Asome-lib&kind=allowlist',
-    })
-  })
-
-  test('failed reads and failed deploys become items; other release states do not', () => {
-    const items = releaseItems(
-      sources({
-        releases: [
-          card('shapes/circle', { stage: 'awaiting-version', unreleased: 2, next: '1.3.0' }),
-          card('shapes/square', {
-            stage: 'released',
-            deploy: {
-              tag: 'v1.2.0',
-              environments: [
-                {
-                  name: 'prod',
-                  status: 'failed',
-                  attempts: [
-                    {
-                      jobId: 7,
-                      status: 'failed',
-                      webUrl: 'https://forge.test/j/7',
-                      finishedAt: hoursAgo(2),
-                    },
-                  ],
-                },
-              ],
-            },
-          }),
-          card('shapes/oval', { stage: 'candidate', error: 'forge timed out' }),
-          card('colors/red', { stage: 'idle' }),
-          card('colors/blue', { stage: 'proposed', ahead: 3 }),
-        ],
-      }),
-    )
-    expect(items.map((item) => [item.title, item.severity, item.href, item.at])).toEqual([
-      [
-        'Deploy of v1.2.0 to prod failed',
-        'high',
-        '/releases/timeline?repo=work%3Ashapes%2Fsquare',
-        hoursAgo(2),
-      ],
-      [
-        'Reading the release state failed',
-        'medium',
-        '/releases/timeline?repo=work%3Ashapes%2Foval',
-        now.toISOString(),
-      ],
-    ])
-    expect(items[0]?.action).toEqual({
-      type: 'open',
-      label: 'Open release',
-      href: '/releases/timeline?repo=work%3Ashapes%2Fsquare',
+      href: '/security?view=allowlist',
     })
   })
 
@@ -425,67 +284,6 @@ describe('Needs attention rules', () => {
     })
   })
 
-  test('stale analyses are counted per repository', () => {
-    const head = (path: string, kind: string, hours: number) => ({
-      id: `${path}-${kind}`,
-      repo: { forge: 'work', path },
-      kind,
-      createdAt: hoursAgo(hours),
-    })
-    const items = staleItems(
-      sources({
-        analyses: [
-          head('shapes/circle', 'widgets', 24 * 20),
-          head('shapes/circle', 'gadgets', 24 * 30),
-          head('colors/red', 'widgets', 24),
-        ],
-      }),
-    )
-    expect(items).toHaveLength(1)
-    expect(items[0]).toMatchObject({
-      title: '2 analyses older than 14 days',
-      detail: 'Widgets, gadgets',
-      at: hoursAgo(24 * 30),
-      href: '/repos/work/shapes/circle',
-      action: {
-        type: 'open',
-        label: 'Open repository',
-        href: '/repos/work/shapes/circle',
-      },
-    })
-  })
-
-  test('repositories without any record are not analysed, unless the caller cannot read analyses', () => {
-    const base = {
-      repos: ['work:shapes/square', 'work:shapes/circle', 'work:colors/red', 'work:colors/blue'],
-      analyses: [
-        {
-          id: 'a',
-          repo: { forge: 'work', path: 'shapes/circle' },
-          kind: 'widgets',
-          createdAt: NOW,
-        },
-      ],
-      audits: [{ repo: { forge: 'work', path: 'colors/red' }, latest: summary('colors/red', {}) }],
-    }
-    expect(notAnalysedItems(sources(base)).map((item) => [item.id, item.title])).toEqual([
-      ['not-analysed:work:colors/blue', 'Not analysed yet'],
-      ['not-analysed:work:shapes/square', 'Not analysed yet'],
-    ])
-    const [square] = notAnalysedItems(
-      sources({
-        ...base,
-        access: (repo) => (action) => action !== 'analyses:read' || repo.path.startsWith('shapes/'),
-      }),
-    )
-    expect(square).toMatchObject({
-      kind: 'not-analysed',
-      severity: 'low',
-      repos: [{ repo: 'work:shapes/square' }],
-      href: '/repos/work/shapes/square',
-    })
-  })
-
   test('items sort by severity, then newest first', () => {
     const items = attentionItems(
       sources({
@@ -493,24 +291,17 @@ describe('Needs attention rules', () => {
         blockedJobs: [
           job({ path: 'shapes/circle', status: 'blocked', error: 'weekly budget reached' }),
         ],
-        audits: [
-          {
-            repo: { forge: 'work', path: 'colors/red' },
-            latest: summary('colors/red', { critical: 1 }),
-          },
-        ],
-        repos: ['work:colors/teal'],
+        setupMissing: ['work:colors/teal'],
         suggestions: [suggestion('k1', 'work:colors/blue', hoursAgo(4))],
       }),
     )
     expect(items.map((item) => item.kind)).toEqual([
-      'vulnerabilities',
       'budget-blocked',
+      'review-setup',
       'job-failures',
       'review-suggestions',
-      'not-analysed',
     ])
-    expect(items[1]?.href).toBe('/ops/runs?status=blocked')
+    expect(items[0]?.href).toBe('/ops/runs?status=blocked')
     expect(items[3]).toMatchObject({
       repos: [{ repo: 'work:colors/blue' }],
       title: '1 REVIEW.md suggestion waits for review',
@@ -519,110 +310,47 @@ describe('Needs attention rules', () => {
   })
 })
 
-describe('summarizeChanges', () => {
-  test('one sentence per successful high-signal event, newest first, with a link', () => {
-    const changes = summarizeChanges([
-      event('repo.discover', hoursAgo(1), 'work:shapes/circle', 'u2'),
-      event('repo.discover', hoursAgo(5), undefined, 'u1'),
-      event('setting.update', hoursAgo(2)),
-      event('user.preferences', hoursAgo(1)),
-      event('user.login', hoursAgo(1)),
-      event('job.create', hoursAgo(1), 'work:shapes/circle'),
-      { ...event('review-rules.mode', hoursAgo(1)), outcome: 'denied' },
-    ])
-    expect(changes).toEqual([
+describe('vulnerabilitySummary', () => {
+  test('critical and urgent advisories lead; the rest count by severity with the high change', () => {
+    const groups = [
+      findingGroup('GHSA-1', true, ['open', 'open']),
+      { ...findingGroup('GHSA-2', false, ['open']), severity: 'high' as const },
+      { ...findingGroup('GHSA-3', false, ['allowlisted']), severity: 'medium' as const },
+      { ...findingGroup('GHSA-4', true, ['open']), severity: 'medium' as const, fixedIn: [] },
+    ]
+    const audits = [
       {
-        id: `repo.discover-${hoursAgo(1)}`,
-        kind: 'repo',
-        text: 'Found the new repository shapes/circle',
-        href: '/repos/work/shapes/circle',
-        at: hoursAgo(1),
-        actor: 'u2',
-        repo: { repo: 'work:shapes/circle' },
+        repo: { forge: 'work', path: 'shapes/circle' },
+        latest: summary('shapes/circle', { critical: 1, high: 2 }),
+        previous: summary('shapes/circle', { high: 1 }),
       },
-      {
-        id: `setting.update-${hoursAgo(2)}`,
-        kind: 'settings',
-        text: 'Changed a setting',
-        href: '/settings/audit',
-        at: hoursAgo(2),
-        actor: 'u1',
-      },
-      {
-        id: `repo.discover-${hoursAgo(5)}`,
-        kind: 'repo',
-        text: 'Found a new repository',
-        href: '/repos',
-        at: hoursAgo(5),
-        actor: 'u1',
-      },
-    ])
-  })
-
-  test('allowlist renewals are changes and release events are not', () => {
-    const changes = summarizeChanges([
-      event('release.dismiss', hoursAgo(2), 'work:colors/red', 'u1', { sha: 'abc123' }),
-      event('release.versioned', hoursAgo(2), 'work:colors/red', 'u1', { version: '1.0.0' }),
-      event('allowlist.renew', hoursAgo(3), undefined, 'u1', {
-        key: 'audit.allowlist',
-        advisory: 'GHSA-1234',
-      }),
-    ])
-    expect(changes.map((change) => [change.kind, change.text, change.href])).toEqual([
-      ['settings', 'Renewed the allowlist entry for GHSA-1234', '/supply/security'],
-    ])
-  })
-
-  test('review rules edits are changes', () => {
-    const changes = summarizeChanges([
-      event('review-rules.virtual.update', hoursAgo(1), 'work:shapes/circle'),
-      event('review-rules.link.add', hoursAgo(2), 'work:shapes/circle'),
-      event('review-rules.proposal.dropped', hoursAgo(3)),
-    ])
-    expect(changes.map((change) => [change.text, change.href])).toEqual([
-      ['Edited REVIEW.md for shapes/circle', '/repos/work/shapes/circle?tab=rules'],
-      ['Linked review rules for shapes/circle', '/repos/work/shapes/circle?tab=rules'],
-      ['Dropped REVIEW.md suggestions', '/repos'],
-    ])
-  })
-
-  test('access changes name the people and login links of GitLab sign-in', () => {
-    const changes = summarizeChanges([
-      event('user.create', hoursAgo(1)),
-      event('user.created', hoursAgo(2), undefined, 'system'),
-      event('user.login-link', hoursAgo(3)),
-      event('user.link_issued', hoursAgo(4), undefined, 'cli'),
-      event('user.login', hoursAgo(5)),
-    ])
-    expect(changes.map((change) => [change.kind, change.text])).toEqual([
-      ['access', 'Added an agent account'],
-      ['access', 'Added a person'],
-      ['access', 'Issued a login link'],
-      ['access', 'Issued a login link'],
-    ])
-  })
-
-  test('sentences take only whitelisted short tokens from details', () => {
-    const [updated, deleted] = summarizeChanges([
-      event('setting.update', hoursAgo(1), undefined, 'u1', {
-        key: 'releases',
-        detail: 'free text from a person',
-      }),
-      event('setting.delete', hoursAgo(2), undefined, 'u1', { key: 'Robert"); drop' }),
-    ])
-    expect(updated?.text).toBe('Changed the setting releases')
-    expect(deleted?.text).toBe('Removed a setting')
-  })
-
-  test('keeps the newest events up to the limit', () => {
-    const events = Array.from({ length: 5 }, (_, index) =>
-      event('repo.discover', hoursAgo(index + 1), `work:shapes/s${index}`, 'system'),
-    )
-    const changes = summarizeChanges(events, 2)
-    expect(changes.map((change) => [change.text, change.href])).toEqual([
-      ['Found the new repository shapes/s0', '/repos/work/shapes/s0'],
-      ['Found the new repository shapes/s1', '/repos/work/shapes/s1'],
-    ])
+      { repo: { forge: 'work', path: 'colors/red' }, latest: summary('colors/red', {}) },
+    ]
+    const result = vulnerabilitySummary(groups, audits, 3)
+    expect(result.critical).toEqual({
+      findings: 3,
+      repos: 2,
+      top: [
+        {
+          advisory: 'GHSA-1',
+          package: 'some-lib',
+          severity: 'critical',
+          repos: 2,
+          fixAvailable: true,
+          href: '/security?severity=critical&finding=GHSA-1%3Asome-lib',
+        },
+        expect.objectContaining({ advisory: 'GHSA-4', repos: 1, fixAvailable: false }),
+      ],
+    })
+    expect(result.other).toEqual({
+      severities: { high: 1, medium: 0, low: 0 },
+      findings: 1,
+      repos: 1,
+      deltaHigh: 1,
+    })
+    expect(result.scanned).toBe(2)
+    expect(result.notScanned).toBe(1)
+    expect(vulnerabilitySummary([], [], 0).other).not.toHaveProperty('deltaHigh')
   })
 })
 
@@ -670,7 +398,7 @@ describe('GET /api/home', () => {
     })
   }
 
-  const failJob = async (path: string) => {
+  const failJob = async (path: string, error = 'widget exploded') => {
     const queued = await store.jobs.enqueue({
       analyzer: 'widgets',
       repo: { forge: 'work', path },
@@ -679,7 +407,7 @@ describe('GET /api/home', () => {
       createdAt: hoursAgo(2),
     })
     await store.jobs.claim('w1', hoursAgo(2))
-    return store.jobs.fail(queued.id, { at: hoursAgo(1), error: 'widget exploded' })
+    return store.jobs.fail(queued.id, { at: hoursAgo(1), error })
   }
 
   const read = async (headers: Record<string, string>, server = app()) => {
@@ -716,20 +444,47 @@ describe('GET /api/home', () => {
     await failJob('shapes/circle')
     await failJob('colors/red')
     const home = await read(asShapes)
-    expect(home.attention.map((item) => [item.kind, item.repos.map((r) => r.repo)])).toEqual([
+    expect(home.actions.map((item) => [item.kind, item.repos.map((r) => r.repo)])).toEqual([
       ['job-failures', ['work:shapes/circle']],
-      ['not-analysed', ['work:shapes/circle']],
     ])
     expect(home.spend).toBeUndefined()
-    expect(home.changesDays).toBe(7)
-    expect('repos' in home).toBe(false)
+    expect(home.vulnerabilities).toMatchObject({ scanned: 0, notScanned: 1 })
+    expect(home.reviews).toEqual({ running: 0, queued: 0, last7d: 0, findings7d: 0 })
+  })
+
+  test('the activity filter narrows to repositories the caller was active in', async () => {
+    await failJob('shapes/circle')
+    const all = await read({}, app(noAuth()))
+    expect(all.actions.map((item) => item.kind)).toEqual(['job-failures'])
+    const response = await app(noAuth()).request('/api/home?filter=activity-3m')
+    expect(response.status).toBe(200)
+    expect(((await response.json()) as HomeView).actions).toEqual([])
+    expect((await app(noAuth()).request('/api/home?filter=yesterday')).status).toBe(400)
+  })
+
+  test('review jobs count running and queued ones the caller may read', async () => {
+    await store.jobs.enqueue({
+      analyzer: 'review',
+      repo: { forge: 'work', path: 'shapes/circle' },
+      options: { mergeRequest: 3 },
+      trigger: 'webhook',
+      createdAt: hoursAgo(1),
+    })
+    await store.jobs.enqueue({
+      analyzer: 'review',
+      repo: { forge: 'work', path: 'colors/red' },
+      options: { mergeRequest: 4 },
+      trigger: 'webhook',
+      createdAt: hoursAgo(1),
+    })
+    expect((await read(asShapes)).reviews).toMatchObject({ running: 0, queued: 1 })
   })
 
   test('Retry needs analyses:run on the repository', async () => {
     await failJob('shapes/circle')
-    const [narrow] = (await read(asShapes)).attention
+    const [narrow] = (await read(asShapes)).actions
     expect(narrow?.action.type).toBe('open')
-    const [runner] = (await read(asRunner)).attention
+    const [runner] = (await read(asRunner)).actions
     expect(runner?.action).toMatchObject({ type: 'retry', label: 'Retry', analyzer: 'widgets' })
   })
 
@@ -739,34 +494,14 @@ describe('GET /api/home', () => {
         all: true,
       }),
     )
-    expect((await read(asShapes)).attention).toEqual([])
+    expect((await read(asShapes)).actions).toEqual([])
     const home = await read({}, app(noAuth()))
-    expect(home.attention.find((item) => item.kind === 'allowlist-expiring')?.href).toBe(
-      '/inbox?item=allowlist%3As1%3AGHSA-1&kind=allowlist',
+    expect(home.actions.find((item) => item.kind === 'allowlist-expiring')?.href).toBe(
+      '/security?view=allowlist',
     )
   })
 
-  test('What changed lists one event per row with actors in people', async () => {
-    await store.audit.append({
-      at: hoursAgo(1),
-      actor: { id: 'header:jane', name: 'jane', provider: 'header' },
-      via: 'ui',
-      action: 'repo.discover',
-      target: { type: 'repo', repo: 'work:shapes/circle' },
-      outcome: 'ok',
-    })
-    const home = await read({}, app(noAuth()))
-    expect(home.changes).toMatchObject([
-      {
-        kind: 'repo',
-        text: 'Found the new repository shapes/circle',
-        actor: 'header:jane',
-        href: '/repos/work/shapes/circle',
-      },
-    ])
-  })
-
-  test('analysed repositories are not flagged as not analysed', async () => {
+  test('an audit with a critical finding fills the critical summary', async () => {
     await store.analyses.add({
       repo: { forge: 'work', path: 'shapes/circle' },
       kind: 'audit',
@@ -790,10 +525,15 @@ describe('GET /api/home', () => {
       },
     })
     const home = await read(asShapes)
-    expect(home.attention.map((item) => item.kind)).toEqual(['vulnerabilities'])
+    expect(home.vulnerabilities?.critical).toMatchObject({
+      findings: 1,
+      repos: 1,
+      top: [{ advisory: 'GHSA-1', package: 'some-lib', fixAvailable: true }],
+    })
+    expect(home.vulnerabilities).toMatchObject({ scanned: 1, notScanned: 0 })
   })
 
-  test('an audit turned off leaves its vulnerabilities and stale records out', async () => {
+  test('an audit turned off leaves its vulnerabilities out', async () => {
     const finding = {
       id: 'GHSA-1',
       aliases: [],
@@ -822,9 +562,9 @@ describe('GET /api/home', () => {
       createdAt: '2026-10-01T00:00:00.000Z',
       data: report,
     })
-    const before = (await read(asShapes)).attention
-    expect(before.map((item) => item.kind)).toEqual(['vulnerabilities', 'stale-analyses'])
-    expect(before[0]?.detail).toBe('Up from 0 in the audit before')
+    const before = (await read(asShapes)).vulnerabilities
+    expect(before?.critical.findings).toBe(1)
+    expect(before?.scanned).toBe(1)
     await store.settings.put({
       id: 'off',
       key: 'repo.analyzers',
@@ -834,12 +574,7 @@ describe('GET /api/home', () => {
       updatedAt: hoursAgo(1),
     })
     clock = new Date(now.getTime() + 60_000)
-    expect((await read(asShapes)).attention.map((item) => item.kind)).not.toContain(
-      'vulnerabilities',
-    )
-    expect((await read(asShapes)).attention.map((item) => item.kind)).not.toContain(
-      'stale-analyses',
-    )
+    expect((await read(asShapes)).vulnerabilities?.scanned).toBe(0)
   })
 
   test('spend measures this week against the default budget, by feature', async () => {
@@ -875,23 +610,18 @@ describe('GET /api/home', () => {
   test('attention items the caller snoozed are marked, at once and until the snooze runs out', async () => {
     const server = app()
     await failJob('shapes/circle')
-    const [item] = (await read(asShapes, server)).attention
-    expect(item?.id).toBe('job-failures:widgets:widget exploded')
+    await failJob('shapes/square', 'widget melted')
+    const [item, other] = (await read(asShapes, server)).actions
     expect(item?.snoozed).toBeUndefined()
     const until = new Date(now.getTime() + 3_600_000).toISOString()
     await addSnooze(store.kv!, 'header:jane', { id: item!.id, until }, now)
-    await addSnooze(
-      store.kv!,
-      'someone-else',
-      { id: 'not-analysed:work:shapes/circle', until },
-      now,
-    )
-    expect((await read(asShapes, server)).attention.map((each) => each.snoozed)).toEqual([
+    await addSnooze(store.kv!, 'someone-else', { id: other!.id, until }, now)
+    expect((await read(asShapes, server)).actions.map((each) => each.snoozed)).toEqual([
       true,
       undefined,
     ])
     clock = new Date(now.getTime() + 2 * 3_600_000)
-    expect((await read(asShapes, server)).attention.map((each) => each.snoozed)).toEqual([
+    expect((await read(asShapes, server)).actions.map((each) => each.snoozed)).toEqual([
       undefined,
       undefined,
     ])
@@ -899,10 +629,10 @@ describe('GET /api/home', () => {
 
   test('answers stay cached per principal for half a minute', async () => {
     const server = app()
-    expect((await read(asShapes, server)).attention).toEqual([])
+    expect((await read(asShapes, server)).actions).toEqual([])
     await failJob('shapes/circle')
-    expect((await read(asShapes, server)).attention).toEqual([])
+    expect((await read(asShapes, server)).actions).toEqual([])
     clock = new Date(now.getTime() + 31_000)
-    expect((await read(asShapes, server)).attention).toHaveLength(2)
+    expect((await read(asShapes, server)).actions).toHaveLength(1)
   })
 })

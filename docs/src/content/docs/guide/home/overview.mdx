@@ -1,152 +1,66 @@
 ---
 title: Overview
-description: See in one place what needs you, what changed this week, how your repositories are doing and how much of the AI budget is spent.
+description: See open vulnerabilities, the reviews running now and over the last week, what needs your action and how much of the AI budget is spent.
 panel: Home › Overview
 route: /
 sidebar:
   order: 1
 ---
 
-import {
-  Button,
-  Meter,
-  Screen,
-  Scroll,
-  Segmented,
-  Stack,
-  Strip,
-  Tag,
-  Ticks,
-  Toolbar,
-  Ui,
-} from '@ui'
+import { Button, Meter, Screen, Scroll, Segmented, Tag, Toolbar, Ui } from '@ui'
 
-See in one place what needs you, what changed this week, how your repositories are doing and how much of the AI budget is spent. Home is the first page after sign-in and is open to every role; each card shows only what your permissions let through.
+See open vulnerabilities, the reviews running now and over the last week, what needs your action and how much of the AI budget is spent. The Overview is the first page after sign-in and is open to every role; each card shows only what your permissions let through.
 
-<Screen title="Home › Overview" caption="The strip sums the repositories the filter keeps; the right end counts analyses that are not current.">
-  <Toolbar title="Home">
+<Screen title="Home › Overview" caption="Cards for vulnerabilities, reviews and spend; Needs action only when something waits for you.">
+  <Toolbar title="Overview">
     <Segmented slot="start" items={['All', 'My activity']} active={1} />
     <Tag>3 mo ▾</Tag>
-    <Button primary>Review inbox · 5</Button>
-  </Toolbar>
-  <Strip
-    items={[
-      { value: 24, label: 'repositories' },
-      { value: 15, label: 'healthy', tone: 'ok' },
-      { value: 6, label: 'with warnings', tone: 'warn' },
-      { value: 2, label: 'failing', tone: 'bad' },
-      { value: 7, label: 'need attention' },
-      { value: 5, label: 'decisions waiting' },
-    ]}
-    end="9 stale analyses"
-  />
-  <Toolbar title="Needs attention">
-    <Segmented items={['By severity', 'By kind', 'By repository']} />
-    <Tag>Snoozed 1</Tag>
   </Toolbar>
   <Scroll>
 
-| Severity                      | Item                                                                       | Repositories        | Age | Action                        |
-| ----------------------------- | -------------------------------------------------------------------------- | ------------------- | --- | ----------------------------- |
-| <Tag tone="bad">High</Tag>    | **2 critical vulnerabilities** · audit · `some-lib` 4.1.0 → fixed in 4.1.3 | `acme/checkout-web` | 3h  | <Button>Open</Button>         |
-| <Tag tone="bad">High</Tag>    | **licenses failed 3 times** · job failures · `ENOENT package.json`         | `acme/admin-ui`, +2 | 5h  | <Button>Retry</Button>        |
-| <Tag tone="warn">Medium</Tag> | **Deploy of v8.3.0 to production failed** · release                        | `acme/checkout-web` | 1d  | <Button>Open release</Button> |
-| <Tag tone="warn">Medium</Tag> | **Allowlist entry expires in 4 days** · `GHSA-xxxx-1234`                   | `acme/widget-kit`   | 2d  | <Button>Renew</Button>        |
-| <Tag>Low</Tag>                | **No licenses analysis for 16 days**                                       | `acme/docs-site`    | 16d | <Button>Open</Button>         |
+| Card                     | Shows                                                                                    |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| Critical vulnerabilities | **2** in 1 repository · `GHSA-xxxx-1234` `some-lib` · <Tag tone="ok">fix available</Tag> |
+| Other vulnerabilities    | **14** open · 3 high, 8 medium, 3 low · +1 high since the audits before                  |
+| Reviews                  | **1** now (1 running, 0 queued) · 23 in the last 7 days · 61% resolved                   |
+| AI spend this week       | <Meter value={42} /> $42 of $150 · on pace for $96                                       |
 
   </Scroll>
 </Screen>
 
 ## Pick the repositories
 
-The filter at the top narrows every card on Home at once.
+The filter at the top narrows every card at once.
 
-- **My activity** shows the repositories you worked in over the last 6, 3 or 1 months: pushes, merge requests you opened or reviewed, and comments, read from GitLab.
-- **All** shows every repository your grants reach.
+- **My activity** keeps the repositories you worked in over the last 6, 3 or 1 months: pushes, merge requests you opened or reviewed, and comments, read from GitLab.
+- **All** keeps every repository your grants reach.
 
-Your choice is remembered with your account. Items about no repository, such as a budget warning, always show; an item about several repositories shows when any of them is kept.
+Your choice is remembered with your account and shared with _Repositories_.
 
-:::tip
-With no activity in the period, _Repositories_ says so and offers <Ui>Show all</Ui>. Accounts without GitLab, such as agent accounts, cannot pick My activity.
-:::
+## Vulnerabilities
 
-## Work through Needs attention
+**Critical vulnerabilities** counts the open critical and urgent findings of the newest audits and lists up to five advisories, most repositories first, with whether a fixed version exists. A row opens the finding on [Security](/guide/security/vulnerabilities/); _Open Security_ opens the list filtered to critical findings. With none it says so, with how many repositories were scanned and how many have no audit yet.
 
-The table lists what Holtkeeper thinks a person should look at, most urgent first:
+**Other vulnerabilities** shows the open high, medium and low findings as a bar, and how the number of high findings moved since each repository's audit before. Allowlisted findings are left out of both cards. Both need `audits:read`.
 
-| Kind             | When it shows                                                                              |
-| ---------------- | ------------------------------------------------------------------------------------------ |
-| Job failures     | An analyzer failed in the last 24 hours, grouped by analyzer and error.                    |
-| Budget stops     | An AI budget stopped jobs in the last 24 hours.                                            |
-| Vulnerabilities  | Critical and high findings of a repository's latest audit, with the change since the last. |
-| Allowlist        | An allowlist entry you may edit expired or expires within 7 days.                          |
-| Releases         | A failed read of the release state or a failed deploy.                                     |
-| Suggestions      | Open REVIEW.md suggestions of a repository whose settings you may change.                  |
-| Stale or missing | The newest analysis is older than 14 days, or a repository has never been analysed.        |
+## Reviews
 
-Each row has one action:
+The Reviews card counts the review runs running and queued right now, the reviews of the last 7 days with their findings, and the share of those findings whose threads were resolved. It opens [Reviews › Live](/guide/reviews/live/). It needs `analyses:read`.
 
-- <Ui>Retry</Ui> queues the analyzer again on every repository of the item. It shows only when you
-  may run analyzers on all of them; the arrow beside it opens the item.
-- <Ui>Review</Ui> and <Ui>Renew</Ui> open the decision in the [Inbox](/guide/home/inbox/).
-- <Ui>Open</Ui> goes to the page that explains the item.
+## Needs action
 
-Group the rows with **By severity**, **By kind** or **By repository** in the card's header.
+The list shows only when something waits for you, most urgent first:
 
-### Snooze an item
+| Kind               | When it shows                                                                                                                 |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Job failures       | An analyzer failed in the last 24 hours, grouped by analyzer and error. <Ui>Retry</Ui> queues it again.                       |
+| AI budget          | A budget stopped automatic jobs in the last 24 hours.                                                                         |
+| Allowlist          | An allowlist entry you may change expires within 7 days or has expired.                                                       |
+| Review suggestions | A repository you may configure has open REVIEW.md suggestions.                                                                |
+| Review setup       | A repository you may configure has automatic review turned on but not set up: the bot is not a member or no webhook delivers. |
 
-Snooze a row for a day when you know about it and will get to it later. Snoozed rows are hidden and left out of the strip's count. Turn on **Snoozed N** in the card's header to see them again, tagged _Snoozed_ after the rest of their group, and unsnooze any of them there.
+Group the list by severity, kind or repository. <Ui>Snooze</Ui> hides an item for a day for you alone; snoozed items wait behind the <Ui>Snoozed</Ui> button.
 
-:::note
-Snoozing is private: it hides the item for you only and is not a decision. An allowlist item shares its snooze with the Inbox.
-:::
+## AI spend
 
-## Read the other cards
-
-<Screen title="Home › Overview" caption="Fleet health, the week's AI spend and the audit log of the last 7 days.">
-  <Stack>
-
-**Fleet health** · worst first
-
-<Ticks healthy={15} warnings={6} failing={2} none={1} />
-
-15 healthy · 6 with warnings · 2 failing · 1 not analysed · 9 stale analyses
-
-**AI spend this week**
-
-<Meter value={62} label={'$93.40 of $150'} />
-
-<Tag tone="warn">Projected $162</Tag> Reserve $20 · Resets Monday · Reviews $65.10 · Chat $18.30 ·
-Other $10.00
-
-**What changed** · <Ui>Full history</Ui>
-
-  </Stack>
-  <Scroll>
-
-| Event                                         | Repository          | Who     | When |
-| --------------------------------------------- | ------------------- | ------- | ---- |
-| Version `v3.14.0` was created                 | `acme/admin-ui`     | Mira K. | 2h   |
-| Setting `analyzers.licenses` was changed      | `acme/checkout-web` | Jon D.  | 1d   |
-| Release `v8.2.1` was deployed to `production` | `acme/checkout-web` | Jon D.  | 2d   |
-| REVIEW.md suggestions were applied            | `acme/widget-kit`   | Mira K. | 4d   |
-
-  </Scroll>
-</Screen>
-
-| Card               | What it shows                                                                                                                                                                            | Needs        |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| Fleet health       | One tick per repository the filter keeps, worst first, the count per status and how many analyses are stale.                                                                             | `repos:read` |
-| AI spend this week | Spend of the broadest budget you may read against its weekly limit, split by product feature, with a marker where automatic work stops, the projection, the reserve and _Resets Monday_. | `ai:read`    |
-| What changed       | One sentence per notable event of the last 7 days: versions, deploys, setting changes, accepted rules, new repositories and the like. <Ui>Full history</Ui> opens the audit log.         |              |
-| Repositories       | The ten worst repositories the filter keeps, with one cell per health area you may read.                                                                                                 | `repos:read` |
-
-In **Repositories**, a health cell opens that area of the repository hub (Security, Libraries, Licenses, CI, Releases…) and the path opens its Overview. The footer links to the full list when there are more.
-
-## Related
-
-- [Inbox](/guide/home/inbox/) — the decisions waiting for you.
-- [Repositories](/guide/repos/repositories/) — the whole fleet with every health cell.
-- [AI spend](/guide/ops/ai-spend/) — budgets, forecasts and spend per feature.
-- [Audit log](/guide/settings/audit-log/) — the full history behind _What changed_.
-- [Fleet concepts](/start/concepts/fleet/) — repositories, folders, the activity filter and health.
+With `ai:read` a compact bar shows this week's spend against the weekly budget, split by feature, and where the week is heading. <Button>Details</Button> opens [Ops › AI spend](/guide/ops/ai-spend/).

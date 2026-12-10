@@ -1,26 +1,23 @@
 import type { RepoRef } from '@holtkeeper/api'
-import { GitBranch, ListTree } from 'lucide-react'
+import { ListTree } from 'lucide-react'
 
 import { repoKey } from '../../../lib/repo.ts'
 import { LinkButton } from '../../../ui/index.ts'
-import { ReleaseTimelineView } from '../../releases/ReleaseTimelinePage.tsx'
+import { NotificationSetup } from '../../releases/NotificationSetup.tsx'
+import { ReleaseTimelineView } from '../../releases/ReleaseTimeline.tsx'
 
-/** The hub's Releases tab: the repository's release timeline, with links to its Releases pages. */
+/** The hub's Releases tab: the repository's release timeline, read only, then what it announces. */
 export function RepoReleasesTab({ repo }: { repo: RepoRef }) {
-  const search = { repo: repoKey(repo) }
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <div className="flex flex-wrap gap-2">
-        <LinkButton to="/releases/timeline" search={search} variant="ghost" size="sm">
+        <LinkButton to="/releases" search={{ repo: repoKey(repo) }} variant="ghost" size="sm">
           <ListTree className="size-3.5" />
-          Open in Releases › Timeline
-        </LinkButton>
-        <LinkButton to="/releases/setup" search={search} variant="ghost" size="sm">
-          <GitBranch className="size-3.5" />
-          Flow setup
+          Open in Releases
         </LinkButton>
       </div>
       <ReleaseTimelineView repo={repo} />
+      <NotificationSetup repo={repo} />
     </div>
   )
 }

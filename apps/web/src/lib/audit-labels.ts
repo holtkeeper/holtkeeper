@@ -33,7 +33,6 @@ const sentences: Record<string, string> = {
   'access.sync': 'Synced access from GitLab',
   'access.synced': 'Synced access from GitLab',
   'mcp_token.create': 'Created an agent token',
-  'mcp_token.toolsets': 'Changed the tools of an agent token',
   'mcp_token.delete': 'Revoked an agent token',
   'job.create': 'Ran an analyzer by hand',
   'job.cancel': 'Cancelled a job',

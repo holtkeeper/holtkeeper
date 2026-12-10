@@ -91,6 +91,28 @@ export async function webhookHealthOf(
     .map(publicEntry)
 }
 
+/**
+ * `webhookHealthOf` for many repositories with one read per forge: the hooks reaching a repository
+ * from the last health check of its forge, `undefined` before the first.
+ */
+export async function webhookHealthIndex(
+  kv: KvStore,
+  forges: readonly string[],
+): Promise<(repo: RepoRef) => WebhookHealthView[] | undefined> {
+  const stored = new Map(
+    await Promise.all(
+      [...new Set(forges)].map(async (forge) => [forge, await storedHealth(kv, forge)] as const),
+    ),
+  )
+  return (repo) =>
+    stored
+      .get(repo.forge)
+      ?.hooks.filter((entry) =>
+        entry.owner === 'repo' ? entry.repo === repoId(repo) : covers(entry, repo.path),
+      )
+      .map(publicEntry)
+}
+
 /** Counts of the last health check of `forge`'s hooks; `undefined` before the first. */
 export async function webhookHealthSummary(
   kv: KvStore,

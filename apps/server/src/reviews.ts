@@ -1,24 +1,7 @@
-import type {
-  ReviewDetail,
-  ReviewList,
-  ReviewQuality,
-  ReviewRow,
-  ReviewWindowTotals,
-} from '@holtkeeper/api'
+import type { ReviewDetail, ReviewList, ReviewRow, ReviewWindowTotals } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import {
-  type QualityGroup,
-  type ReviewData,
-  qualityRows,
-  reviewMetrics,
-  reviewMetricsSchema,
-} from '@holtkeeper/review'
-import type {
-  AnalysisHead,
-  AnalysisRecord,
-  AnalysisStore,
-  ReviewSignalStore,
-} from '@holtkeeper/store'
+import { type ReviewData, reviewMetrics, reviewMetricsSchema } from '@holtkeeper/review'
+import type { AnalysisHead, AnalysisRecord, AnalysisStore } from '@holtkeeper/store'
 
 const repoKey = (repo: RepoRef) => `${repo.forge}:${repo.path}`
 
@@ -28,8 +11,8 @@ export const REVIEWS_LIMIT = { default: 50, max: 200 }
 /** Review heads one `GET /api/reviews` request reads at most, however many it filters out. */
 export const REVIEWS_SCAN = 1000
 
-/** The Reviews table row of a review head, from its stored metrics; none without readable ones. */
-function reviewRowOf(head: Pick<AnalysisHead, 'id' | 'repo' | 'createdAt' | 'metrics'>) {
+/** The Reviews table row of a review head, from its stored metrics; `undefined` without readable ones. */
+export function reviewRowOf(head: Pick<AnalysisHead, 'id' | 'repo' | 'createdAt' | 'metrics'>) {
   const metrics = reviewMetricsSchema.safeParse(head.metrics).data
   if (!metrics) return undefined
   const row: ReviewRow = {
@@ -60,6 +43,8 @@ export interface ReviewFilter {
   repo?: RepoRef
   /** Only these repositories (`forge:path`): the caller's active ones. */
   repos?: ReadonlySet<string>
+  /** Only merge requests of these authors, lowercased. */
+  authors?: ReadonlySet<string>
   verdict?: ReviewRow['verdict']
   since: string
   before?: string
@@ -101,7 +86,7 @@ export async function listReviews(
       if (!canRead(target)) continue
       if (filter.repos && !filter.repos.has(repoKey(head.repo))) continue
       const row = reviewRowOf(head)
-      if (!row || (filter.verdict && row.verdict !== filter.verdict)) continue
+      if (!row || !matches(row, filter)) continue
       rows.push(row)
     }
     cursor = heads.at(-1)?.createdAt ?? cursor
@@ -117,8 +102,19 @@ export async function listReviews(
     totals.resolved += review.resolved
     totals.costUsd += review.costUsd ?? 0
   }
-  return { reviews, totals, ...(window ? { window } : {}), ...(nextBefore ? { nextBefore } : {}) }
+  const partial = rows.length < filter.limit && !exhausted
+  return {
+    reviews,
+    totals,
+    ...(window ? { window } : {}),
+    ...(nextBefore ? { nextBefore } : {}),
+    ...(partial && { partial: true as const }),
+  }
 }
+
+const matches = (row: ReviewRow, filter: ReviewFilter) =>
+  (!filter.verdict || row.verdict === filter.verdict) &&
+  (!filter.authors || filter.authors.has(row.mergeRequest.author?.toLowerCase() ?? ''))
 
 const WINDOW_PAGE = 200
 
@@ -158,7 +154,7 @@ async function windowTotals(
       const target = source.targetOf(head.repo)
       if (!canRead(target) || (filter.repos && !filter.repos.has(repoKey(head.repo)))) continue
       const row = reviewRowOf(head)
-      if (!row || (filter.verdict && row.verdict !== filter.verdict)) continue
+      if (!row || !matches(row, filter)) continue
       totals.reviews += 1
       totals.verdicts[row.verdict] += 1
       totals.findings += row.findings
@@ -222,46 +218,45 @@ export function reviewDetail(
   }
 }
 
-/** What `reviewQuality` filters by. */
-export interface ReviewQualityFilter {
-  by: QualityGroup
-  repo?: RepoRef
-  /** Only these repositories (`forge:path`): the caller's active ones. */
-  repos?: ReadonlySet<string>
-  /** Only signals read at or after this time. */
-  since: string
-}
-
 /**
- * How review comments fared (`qualityRows`) on repositories `canRead` allows, from the stored
- * signals only; narrowed to one repository or to the active repositories, and to signals read since `since`.
+ * Review runs per repository (`forge:path`) created at or after `since` on repositories
+ * `canRead` allows, from stored metrics, reading at most `REVIEWS_SCAN` heads.
  */
-export async function reviewQuality(
-  source: {
-    reviewSignals: Pick<ReviewSignalStore, 'reactions'>
-    targetOf: (repo: RepoRef) => RepoRef
-  },
-  canRead: (target: RepoRef) => boolean,
-  filter: ReviewQualityFilter,
-): Promise<ReviewQuality> {
-  const targets = new Map<string, RepoRef>()
-  const readable = (key: string) => {
-    const known = targets.get(key)
-    if (known) return canRead(known)
-    const split = key.indexOf(':')
-    const target = source.targetOf({ forge: key.slice(0, split), path: key.slice(split + 1) })
-    targets.set(key, target)
-    return canRead(target)
+export async function reviewTotalsByRepo(
+  analyses: Pick<AnalysisStore, 'heads'>,
+  canRead: (repo: RepoRef) => boolean,
+  since: string,
+): Promise<Map<string, { last30d: number; lastAt?: string; findings: number; resolved: number }>> {
+  const totals = new Map<
+    string,
+    { last30d: number; lastAt?: string; findings: number; resolved: number }
+  >()
+  let cursor: string | undefined
+  let scanned = 0
+  while (scanned < REVIEWS_SCAN) {
+    const take = Math.min(WINDOW_PAGE, REVIEWS_SCAN - scanned)
+    // oxlint-disable-next-line no-await-in-loop -- each page starts where the previous one ended
+    const heads = await analyses.heads({
+      kind: 'review',
+      since,
+      ...(cursor ? { before: cursor } : {}),
+      limit: take,
+    })
+    scanned += heads.length
+    for (const head of heads) {
+      if (!canRead(head.repo)) continue
+      const row = reviewRowOf(head)
+      if (!row || row.mode === 'skipped' || row.mode === 'reply') continue
+      const key = repoKey(head.repo)
+      const entry = totals.get(key) ?? { last30d: 0, findings: 0, resolved: 0 }
+      entry.last30d += 1
+      entry.findings += row.findings
+      entry.resolved += row.resolved
+      if (!entry.lastAt || head.createdAt > entry.lastAt) entry.lastAt = head.createdAt
+      totals.set(key, entry)
+    }
+    cursor = heads.at(-1)?.createdAt ?? cursor
+    if (heads.length < take) break
   }
-  const signals = (
-    await source.reviewSignals.reactions(
-      filter.repo ? { repo: `${filter.repo.forge}:${filter.repo.path}` } : {},
-    )
-  ).filter(
-    (signal) =>
-      signal.updatedAt >= filter.since &&
-      readable(signal.repo) &&
-      (!filter.repos || filter.repos.has(signal.repo)),
-  )
-  return { by: filter.by, ...qualityRows(signals, filter.by) }
+  return totals
 }

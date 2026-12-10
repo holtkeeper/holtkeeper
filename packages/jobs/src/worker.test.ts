@@ -103,6 +103,29 @@ describe('worker', () => {
     expect(await worker.runNext()).toBeUndefined()
   })
 
+  test('stores progress while the analyzer runs and clears it when the job ends', async () => {
+    let seen: Job['progress']
+    const live = analyzer('live', async ({ progress, jobId }) => {
+      progress?.({
+        steps: [{ id: 'review', label: 'Review', status: 'running' }],
+        subject: { title: 'Add widget' },
+      })
+      await Bun.sleep(5)
+      seen = (await store.jobs.get(jobId ?? ''))?.progress
+      return { data: {} }
+    })
+    const worker = createWorker({ store, analyzers: [live], contextFor, logs, now: () => clock })
+    const queued = await enqueue('live')
+    const done = await worker.runNext()
+    expect(seen).toEqual({
+      steps: [{ id: 'review', label: 'Review', status: 'running' }],
+      subject: { title: 'Add widget' },
+      updatedAt: clock.toISOString(),
+    })
+    expect(done?.id).toBe(queued.id)
+    expect(done?.progress).toBeUndefined()
+  })
+
   test('records the analysis at the time the analyzer returns', async () => {
     const release = analyzer('release', async () => ({ data: {}, at: '2026-01-15T09:00:00Z' }))
     const plain = analyzer('plain', async () => ({ data: {} }))

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import { auditAnalysis } from '@holtkeeper/analyzers'
-import type { ReleaseCard } from '@holtkeeper/api'
+import type { RepoReviewSetup } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import type { AnalysisHead, Job, SettingEntry, Store } from '@holtkeeper/store'
+import type { AnalysisHead, SettingEntry, Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 
 import {
@@ -48,39 +48,6 @@ const audit = (patch: Record<string, number> = {}, extra: object = {}) =>
     ...extra,
   })
 
-const job = (status: Job['status'], patch: Partial<Job> = {}): Job => ({
-  id: `job-${Math.random().toString(36).slice(2)}`,
-  analyzer: 'widgets',
-  repo: { forge: 'work', path: 'shapes/circle' },
-  options: {},
-  trigger: 'schedule',
-  status,
-  attempts: 1,
-  maxAttempts: 1,
-  runAfter: hoursAgo(2),
-  createdAt: hoursAgo(2),
-  finishedAt: hoursAgo(1),
-  attemptsHistory: [],
-  ...patch,
-})
-
-const card = (patch: Partial<ReleaseCard>): ReleaseCard => ({
-  repo: { forge: 'work', path: 'shapes/circle' },
-  stage: 'idle',
-  mode: 'merge-request',
-  ahead: 0,
-  aheadCapped: false,
-  unreleased: 0,
-  unreleasedCapped: false,
-  tickets: [],
-  pipelines: {},
-  reasons: [],
-  leftOut: 0,
-  tasks: 0,
-  environments: [],
-  ...patch,
-})
-
 const setting = (key: string, scope: SettingEntry['scope'], value: unknown): SettingEntry => ({
   id: `${key}-${JSON.stringify(scope)}`,
   key,
@@ -94,8 +61,6 @@ const sources = (patch: Partial<HealthSources> = {}): HealthSources => ({
   now: NOW,
   settings: [],
   heads: [],
-  jobs: [],
-  releases: [],
   ...patch,
 })
 
@@ -129,6 +94,15 @@ const licenses = (verdicts: Record<string, number>, extra: object = {}) =>
       }),
     ],
   })
+
+const setup = (patch: Partial<RepoReviewSetup>): RepoReviewSetup => ({
+  state: 'ready',
+  automatic: true,
+  bot: 'member',
+  webhook: 'ok',
+  missing: [],
+  ...patch,
+})
 
 describe('repoHealth cells', () => {
   test('security counts the worst severity of the audit metrics', () => {
@@ -179,35 +153,6 @@ describe('repoHealth cells', () => {
     ).toEqual({ value: 'Off', sub: 'turned off for this repository', tone: 'none' })
   })
 
-  test('jobs count analyzers whose latest run of the last day failed', () => {
-    expect(
-      cellOf('jobs', {
-        jobs: [
-          job('failed', { analyzer: 'graph' }),
-          job('succeeded'),
-          job('failed'),
-          job('failed', { analyzer: 'old', finishedAt: hoursAgo(30) }),
-          job('failed', { repo: { forge: 'work', path: '*' } }),
-        ],
-      }),
-    ).toEqual({ value: '1 failed', sub: 'last 24 hours', tone: 'bad' })
-    expect(cellOf('jobs', { jobs: [job('blocked')] })).toEqual({
-      value: '1 blocked',
-      sub: 'AI budget',
-      tone: 'warn',
-    })
-    expect(cellOf('jobs', { jobs: [job('running'), job('succeeded')] })).toMatchObject({
-      value: 'Running',
-      tone: 'info',
-    })
-    expect(cellOf('jobs', { jobs: [job('succeeded')] })).toEqual({
-      value: 'OK',
-      sub: '',
-      tone: 'ok',
-    })
-    expect(cellOf('jobs', {})).toEqual({ value: 'No jobs', sub: '', tone: 'none' })
-  })
-
   test('licenses read their kinds metrics', () => {
     expect(licenses({ allowed: 10 })).toEqual({ value: 'OK', sub: '10 packages', tone: 'ok' })
     expect(licenses({ unknown: 1 })).toEqual({ value: '1 to review', sub: '', tone: 'warn' })
@@ -217,59 +162,34 @@ describe('repoHealth cells', () => {
     })
   })
 
-  test('release follows the stored card', () => {
-    const release = (patch: Partial<ReleaseCard>) => cellOf('release', { releases: [card(patch)] })
-    expect(release({ stage: 'proposed' })).toEqual({
-      value: 'Candidate',
-      sub: 'open',
-      tone: 'info',
-    })
-    expect(release({ stage: 'proposed', next: 'v2.8.0' })).toMatchObject({ sub: 'v2.8.0' })
-    expect(release({ stage: 'awaiting-version', next: '2.8.0' })).toEqual({
-      value: 'Waiting',
-      sub: 'version 2.8.0',
+  test('review follows the setup, naming what is missing', () => {
+    const review = (patch: Partial<RepoReviewSetup>) =>
+      repoHealth(indexSources(sources()), circle, all, setup(patch)).cells.review
+    expect(review({})).toEqual({ value: 'Reviewing', sub: 'automatic', tone: 'ok' })
+    expect(review({ state: 'silent' })).toMatchObject({ value: 'Silent', tone: 'none' })
+    expect(review({ state: 'incomplete', missing: ['bot', 'webhook'] })).toEqual({
+      value: 'Not set up',
+      sub: 'bot not a member · no webhook',
       tone: 'warn',
     })
-    expect(release({ stage: 'candidate', unreleased: 14 })).toEqual({
-      value: 'Unreleased',
-      sub: '14 unreleased commits',
-      tone: 'info',
+    expect(repoHealth(indexSources(sources()), circle, all).cells.review).toEqual({
+      value: '—',
+      sub: 'not checked',
+      tone: 'none',
     })
-    expect(
-      release({
-        stage: 'candidate',
-        unreleased: 4,
-        next: 'v5.3.0',
-        latest: { tag: 'v5.2.0', version: '5.2.0', sha: 'abc' },
-      }),
-    ).toEqual({ value: 'Unreleased', sub: 'v5.2.0 → v5.3.0', tone: 'info' })
-    expect(release({ unreleased: 14 })).toEqual({
-      value: 'Waiting',
-      sub: '14 commits unreleased',
-      tone: 'warn',
-    })
-    expect(
-      release({
-        deploy: {
-          tag: 'v1.2.0',
-          environments: [{ name: 'prod', status: 'failed', attempts: [] }],
-        },
-      }),
-    ).toEqual({ value: 'Deploy failed', sub: 'v1.2.0 · prod', tone: 'bad' })
-    expect(release({ latest: { tag: 'v0.9.3', version: '0.9.3', sha: 'abc' } })).toEqual({
-      value: 'Released',
-      sub: 'v0.9.3',
-      tone: 'ok',
-    })
-    expect(
-      release({ latest: { tag: 'v0.9.3', version: '0.9.3', sha: 'abc', date: hoursAgo(8 * 24) } }),
-    ).toMatchObject({ sub: 'v0.9.3 · 1w' })
-    expect(cellOf('release', {})).toEqual({ value: 'Off', sub: 'not set up', tone: 'none' })
+    const incomplete = repoHealth(
+      indexSources(sources({ heads: [audit()] })),
+      circle,
+      all,
+      setup({ state: 'incomplete', missing: ['webhook'] }),
+    )
+    expect(incomplete.health).toBe('warnings')
+    expect(repoHealth(indexSources(sources()), circle, all, setup({})).health).toBe('not-analysed')
   })
 })
 
 describe('repoHealth', () => {
-  test('leaves out cells, freshness and the last analysis the access denies', () => {
+  test('leaves out cells and the last analysis the access denies', () => {
     const patch = {
       heads: [
         audit({ high: 1 }),
@@ -279,44 +199,32 @@ describe('repoHealth', () => {
           violations: 0,
         }),
       ],
-      releases: [card({ stage: 'proposed' })],
     }
     const audits = classify(patch, circle, (action) => action === 'audits:read')
-    expect(Object.keys(audits.cells)).toEqual(['security'])
+    expect(Object.keys(audits.cells)).toEqual(['security', 'review'])
     expect(audits.health).toBe('failing')
-    expect(audits.freshness).toBeUndefined()
     expect(audits.lastAnalysedAt).toBeUndefined()
 
     const analyses = classify(patch, circle, (action) => action === 'analyses:read')
-    expect(Object.keys(analyses.cells)).toEqual(['jobs', 'licenses'])
+    expect(Object.keys(analyses.cells)).toEqual(['licenses', 'review'])
     expect(analyses.health).toBe('healthy')
-    expect(analyses.freshness).toEqual({ current: 2, total: 2 })
     expect(analyses.lastAnalysedAt).toBe(hoursAgo(1))
 
-    expect(classify(patch, circle, () => false)).toEqual({ health: 'not-analysed', cells: {} })
+    expect(classify(patch, circle, () => false)).toEqual({
+      health: 'not-analysed',
+      cells: { review: { value: '—', sub: 'not checked', tone: 'none' } },
+    })
   })
 
-  test('a repository without records is not analysed; old records are not current', () => {
+  test('a repository without records is not analysed', () => {
     expect(classify({}, square).health).toBe('not-analysed')
-    const old = classify({ heads: [head('stack', undefined, { createdAt: hoursAgo(15 * 24) })] })
-    expect(old.freshness).toEqual({ current: 0, total: 1 })
-  })
-
-  test('records of analyzers turned off are left out of freshness', () => {
-    const heads = [
-      head('audit', undefined, { createdAt: hoursAgo(30 * 24) }),
-      head('stack', undefined),
-    ]
-    const settings = [setting('repo.analyzers', { repos: ['work:shapes/*'] }, { off: ['audit'] })]
-    expect(classify({ heads, settings }).freshness).toEqual({ current: 1, total: 1 })
-    expect(classify({ heads }).freshness).toEqual({ current: 1, total: 2 })
   })
 
   test('healthOf takes the worst tone', () => {
     const ok = { value: 'OK', sub: '', tone: 'ok' as const }
-    expect(healthOf({ jobs: ok, licenses: { ...ok, tone: 'warn' } })).toBe('warnings')
-    expect(healthOf({ jobs: ok, licenses: { ...ok, tone: 'info' } })).toBe('healthy')
-    expect(healthOf({ jobs: { ...ok, tone: 'none' } })).toBe('not-analysed')
+    expect(healthOf({ security: ok, licenses: { ...ok, tone: 'warn' } })).toBe('warnings')
+    expect(healthOf({ security: ok, licenses: { ...ok, tone: 'info' } })).toBe('healthy')
+    expect(healthOf({ security: { ...ok, tone: 'none' } })).toBe('not-analysed')
   })
 })
 
@@ -362,7 +270,7 @@ describe('readHealthSources', () => {
     }
     const read = await readHealthSources(
       { store: counted, analyses: [auditAnalysis], now: () => NOW },
-      { jobRepos: [] },
+      {},
     )
     const indexed = indexSources(read)
     expect(repoHealth(indexed, circle, all).cells.security).toMatchObject({ value: '1 high' })
@@ -387,10 +295,7 @@ describe('readHealthSources', () => {
       })
     await audited(0, hoursAgo(5))
     await audited(3, hoursAgo(1), 'feature/wip')
-    const read = await readHealthSources(
-      { store, analyses: [auditAnalysis], now: () => NOW },
-      { jobRepos: [] },
-    )
+    const read = await readHealthSources({ store, analyses: [auditAnalysis], now: () => NOW }, {})
     const health = repoHealth(indexSources(read), circle, all)
     expect(health.cells.security).toMatchObject({ value: 'None', tone: 'ok' })
     expect(health.health).toBe('healthy')

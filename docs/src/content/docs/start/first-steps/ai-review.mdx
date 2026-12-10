@@ -30,7 +30,7 @@ Holtkeeper's reviewer reads every merge request with the repository's rules, ope
 Models are picked per job by tier: reviews run on the main tier, re-checks of old threads on the fast one, and `deep` reviews on the largest. There is no model setting to choose.
 
 :::note[Spend]
-A fresh install has a weekly AI budget of $150, keeping the last $25 for people's own work, and blocks automatic work above it. Reviews show their cost in Quality › Reviews; the budget is in Settings › AI and Ops › AI spend.
+A fresh install has a weekly AI budget of $150, keeping the last $25 for people's own work, and blocks automatic work above it. Reviews show their cost in Reviews › Live; the budget is in Settings › AI and Ops › AI spend.
 :::
 
 ## 2. Review merge requests as they change
@@ -64,7 +64,7 @@ Open a merge request in a fleet repository, or push to one. Within a minute, or 
 
 Anyone who can comment on the merge request can ask for a review: mention the bot account (`@<bot>`) in a comment, write `/holtkeeper review` (`/holtkeeper review force=true` reviews what is normally skipped), press **Start review** on Holtkeeper's note, or let a coding agent call `code_review` over MCP. A merge request gets at most 10 requested reviews a day.
 
-In the panel, **Quality › Reviews** has <Ui>Review a merge request</Ui> (a repository and `!42` or a merge request URL) and **Review again** on any past review; both need `analyses:run`.
+In the panel, **Reviews › Live** shows the review while it runs, step by step, and every finished review after.
 
 ## What is not reviewed
 
@@ -76,7 +76,7 @@ In the panel, **Quality › Reviews** has <Ui>Review a merge request</Ui> (a rep
 
 ## Tune it per folder
 
-Choose <Button ghost>Configure</Button> on **Quality › Reviews** to edit the `analyzers.review` options, for everything, a path pattern or one repository:
+Choose <Button ghost>Configure</Button> on **Reviews › Live** to edit the `analyzers.review` options, for everything, a path pattern or one repository:
 
 | Option           | Default                         | Use it to                                                           |
 | ---------------- | ------------------------------- | ------------------------------------------------------------------- |
@@ -113,12 +113,11 @@ Automatic review can be turned off at three levels; anyone can still ask for a r
 To keep Holtkeeper off merge requests entirely, set **Merge request reviews** to _Silent_ in Settings › Policies: no review and nothing posted on those merge requests unless someone mentions the bot, while analyses and the merge requests it opens itself go on as usual. A repository entry lifts a folder entry. To keep Holtkeeper from changing a repository at all, [freeze](/start/concepts/policies/#freezes) it instead.
 
 <Screen
-  title="Quality › Reviews"
+  title="Reviews › Live"
   caption="Every review with its verdict, findings, resolved threads and cost."
 >
   <Toolbar title="Reviews">
     <Button ghost>Configure</Button>
-    <Button primary>Review a merge request</Button>
   </Toolbar>
   <Strip
     items={[
@@ -133,7 +132,6 @@ To keep Holtkeeper off merge requests entirely, set **Merge request reviews** to
 
 ## Related
 
-- [Reviews](/guide/quality/reviews/) — the review list, sheet and reactions per category.
-- [Automation](/guide/ops/automation/) — triggers, schedules and merge request policies.
+- [Reviews](/guide/reviews/live/) — the review list, sheet and reactions per category.
 - [Settings › AI](/guide/settings/ai/) — providers, budgets and caps.
 - [Analyzers and runs](/start/concepts/analyzers-and-runs/) — what queues a review.

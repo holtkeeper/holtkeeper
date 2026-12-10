@@ -1,6 +1,6 @@
 ---
 title: Repositories
-description: The whole fleet in one table — every repository of the fleet with its health per area, freshness and how it gets updates — and the place to add new ones.
+description: Every repository of the fleet as a card — its review setup, open vulnerabilities, REVIEW.md and how it gets updates — with the ones whose automatic review is not set up gathered at the bottom.
 panel: Repos › Repositories
 route: /repos
 permission: repos:read
@@ -27,70 +27,45 @@ import {
   Ui,
 } from '@ui'
 
-The whole fleet in one table — every repository of the fleet with its health per area, freshness and how it gets updates — and the place to add new ones. Every fleet repository is listed: what the forges include, also repositories that were never analysed.
+Every repository of the fleet as a card — its review setup, open vulnerabilities, REVIEW.md and how it gets updates — with the ones whose automatic review is not set up gathered at the bottom. Every fleet repository is listed: what the forges include, also repositories that were never analysed.
 
-<Screen title="Repos › Repositories" caption="No sort means worst first. A cell opens the area of the repository hub that explains it.">
+<Screen title="Repos › Repositories" caption="Worst first. Repositories whose automatic review is not set up wait in their own group at the bottom.">
   <Toolbar title="Repositories">
-    <Segmented slot="start" items={['All', 'My activity']} active={1} />
-    <Tag>3 mo ▾</Tag>
-    <Tag>Health: any</Tag>
-    <Tag>Forge: any</Tag>
-    <Button ghost>Configure</Button>
+    <Segmented slot="start" items={['All', 'Not set up']} active={0} />
+    <Tag>My activity · 3 mo</Tag>
     <Button ghost>⋯</Button>
     <Button primary>Add repository</Button>
   </Toolbar>
-  <Strip
-    items={[
-      { value: 24, label: 'repositories' },
-      { value: 15, label: 'healthy', tone: 'ok' },
-      { value: 6, label: 'warnings', tone: 'warn' },
-      { value: 2, label: 'failing', tone: 'bad' },
-      { value: 1, label: 'not analysed' },
-    ]}
-    end="Updates 19 webhook · 5 polling"
-  />
   <Scroll>
 
-| Repository           | Health                          | Security                 | Jobs                    | CI                      | Licenses                | Release                      | Fresh | Updates |
-| -------------------- | ------------------------------- | ------------------------ | ----------------------- | ----------------------- | ----------------------- | ---------------------------- | ----- | ------- |
-| **acme/round/web**   | <Tag tone="bad">Failing</Tag>   | <Tag tone="ok">ok</Tag>  | <Tag tone="bad">2</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag>      | 2h    | webhook |
-| **acme/round/api**   | <Tag tone="warn">Warnings</Tag> | <Tag tone="warn">1</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="warn">waits</Tag> | 40m   | webhook |
-| **acme/kit/ui-kit**  | <Tag tone="ok">Healthy</Tag>    | <Tag tone="ok">ok</Tag>  | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag> | <Tag tone="ok">ok</Tag>      | 1d    | polling |
-| **acme/square/docs** | <Tag>Not analysed</Tag>         |                          |                         |                         |                         |                              | —     | polling |
+| Repository                    | Review                            | Vulnerabilities     | REVIEW.md               | Updates | Audit   |
+| ----------------------------- | --------------------------------- | ------------------- | ----------------------- | ------- | ------- |
+| **acme/round/web**            | <Tag tone="ok">Reviewing</Tag>    | 1 critical · 3 high | In the repository       | webhook | 2 h ago |
+| **acme/kit/ui-kit**           | <Tag tone="ok">Reviewing</Tag>    | none open           | Virtual · 2 suggestions | webhook | 1 d ago |
+| **acme/square/docs**          | <Tag>Review off</Tag>             | no audit yet        | None                    | polling | —       |
+| _Automatic review not set up_ |                                   |                     |                         |         |         |
+| **acme/round/api**            | <Tag tone="warn">Not set up</Tag> | 2 medium            | In the repository       | polling | 3 h ago |
 
   </Scroll>
 </Screen>
 
-## Read the table
+## Read a card
 
-| Column     | Meaning                                                                                          |
-| ---------- | ------------------------------------------------------------------------------------------------ |
-| Repository | The path and avatar. Opens the [repository hub](/guide/repos/repository-hub/).                   |
-| Health     | The overall state: failing, warnings, healthy or not analysed.                                   |
-| Areas      | One cell each for Security, Jobs, CI, Licenses and Release. A cell you may not read stays empty. |
-| Fresh      | How current the newest analyses are.                                                             |
-| Updates    | How Holtkeeper learns about changes: by webhook or by polling.                                   |
+| Part            | Meaning                                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Repository      | The path and avatar. Opens the [repository hub](/guide/repos/repository-hub/).                                                                                     |
+| Review          | _Reviewing_ when automatic review works, _Not set up_ when it is on but the bot or the webhook is missing, _Review off_ or _Silent_ (reviews only when mentioned). |
+| Vulnerabilities | Open findings of the newest audit by severity, with `audits:read`.                                                                                                 |
+| REVIEW.md       | Whether the review rules come from the repository, the [Rules tab](/guide/repos/review-rules/) or nowhere, and open suggestions.                                   |
+| Updates         | How Holtkeeper learns about changes: by webhook or by polling.                                                                                                     |
 
-A cell with no analysis yet reads **no record**.
+## Filter
 
-A cell opens the hub area that explains it; **Jobs** opens the repository's runs in [Ops › Runs](/guide/ops/runs/). The strip counts repositories per state and ends with how many get updates by webhook and by polling.
-
-## Filter and sort
-
-- The **repository filter** picks _All_ or _My activity_ over 6, 3 or 1 months: the repositories you pushed to, opened or reviewed merge requests in, or commented on, most active first until you sort a column. With no activity in the period it says so and offers <Ui>Show all</Ui>. See [The fleet](/start/concepts/fleet/#your-activity).
-- The **folder tree** beside the table lists the folders of the repositories' paths with their counts, one root per forge (left out while there is one forge). Pick a folder to narrow the table to the repositories under it; <Ui>All folders</Ui> clears it.
-- **Health** and **Forge** narrow the rows; the legend next to them names the colors.
+- The **repository filter** picks _All_ or _My activity_ over 6, 3 or 1 months: the repositories you pushed to, opened or reviewed merge requests in, or commented on. With no activity in the period it says so and offers <Ui>Show all</Ui>. See [The fleet](/start/concepts/fleet/#your-activity).
+- **Not set up** shows only the repositories whose automatic review is not set up. Open one and its **Reviews** tab walks you through the setup.
 - The search in the header filters by path.
-- Click a column header to sort. With no sort the worst repositories come first.
 
-Filters and the sorted column live in the URL, so a link shows the same view.
-
-| Key                       | Does                                |
-| ------------------------- | ----------------------------------- |
-| <Kbd>J</Kbd> <Kbd>K</Kbd> | Move through the rows.              |
-| <Kbd>↵</Kbd>              | Open the selected repository's hub. |
-
-The header also has <Ui>Configure</Ui>, which opens Settings › Analyzers, and a <Ui>⋯</Ui> menu with <Ui>Copy link</Ui> and <Ui>Show runs</Ui>.
+Filters live in the URL, so a link shows the same view. The <Ui>⋯</Ui> menu has <Ui>Copy link</Ui>.
 
 ## Add a repository
 

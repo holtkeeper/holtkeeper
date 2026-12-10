@@ -60,10 +60,10 @@ interface BranchesData {
 - **By author** — candidates per head commit author, split by reason, with the oldest age.
 - **Changes** (with a previous analysis) — branches cleaned up and new candidates since then.
 
-The web panel shows it in **Quality › Branches** (`/quality/branches`).
+The web panel shows it on the repository hub (Overview › Stale branches, `?section=branches`).
 
 ## Metrics
 
 `branchesMetrics(data)` is the kind's `metrics`, stored with every record as `BranchesMetrics`: branches judged (`total`), those with an open merge request (`open`), branches to clean up (`cleanup`) and per reason (`merged`, `closed`, `stale`), `oldestDays`, the age of the oldest one to clean up, `defaultBranch`, `staleDays`, `authors` (per head commit author, as `branchAuthors(data)`: `cleanup`, `merged`, `closed`, `stale`, `oldestDays`; most first, at most 50) and `branches` (the candidates oldest first, at most 20, with their merge request's id, state, title and link; `cleanup` counts them all). `BRANCHES_METRICS_LIMITS` holds both caps.
 
-`branchesMetricsSchema` parses stored metrics; fields added after a record was stored are absent from it. The server's Quality › Branches (`GET /api/branches`) reads only these metrics: each repository's newest record and its change against the run before it.
+`branchesMetricsSchema` parses stored metrics; fields added after a record was stored are absent from it. The server's `GET /api/branches` reads only these metrics: each repository's newest record and its change against the run before it.

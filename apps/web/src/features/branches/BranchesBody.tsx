@@ -24,7 +24,7 @@ import {
   signed,
 } from '../../lib/branches.ts'
 import { formatDate, plural } from '../../lib/format.ts'
-import { parseRepoKey, repoKey, repoSplat } from '../../lib/repo.ts'
+import { repoKey, repoSplat } from '../../lib/repo.ts'
 import { selectAll, selectAllState, selectOne } from '../../lib/table-selection.ts'
 import { sortRows } from '../../lib/table-sort.ts'
 import {
@@ -143,7 +143,7 @@ function columns({
             <Link
               to="/repos/$"
               params={{ _splat: repoSplat(row.repo) }}
-              search={{ tab: 'quality', section: 'branches' }}
+              search={{ tab: 'overview', section: 'branches' }}
               className="mono truncate text-[11px] text-dim hover:text-foreground hover:underline"
             >
               {row.repo.path}
@@ -211,7 +211,7 @@ function columns({
 }
 
 /**
- * The Branches table over `GET /api/branches`, or one repository's part of it with `repo`: a
+ * One repository's branches over `GET /api/branches?repo=`: a
  * Strip with the change since the previous run, reason, author and age filters, a
  * sortable row per branch worth deleting with a checkbox, and a read-only side sheet with the
  * selection, the per-author breakdown and the changes. Nothing is deleted from here.
@@ -221,18 +221,18 @@ export function BranchesBody({
   search,
   update,
 }: {
-  repo?: RepoRef
+  repo: RepoRef
   search: BranchesSearch
   update: (patch: Partial<BranchesSearch>) => void
 }) {
-  const overview = useBranchesOverview()
+  const overview = useBranchesOverview(repo)
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
   if (overview.isPending) return <Placeholder className="h-72" />
   if (overview.isError) return <ErrorState error={overview.error} />
 
-  const key = repo ? repoKey(repo) : search.repo
-  const keyRepo = repo ?? parseRepoKey(key)
-  const filters = { ...search, ...(key ? { repo: key } : {}) }
+  const key = repoKey(repo)
+  const keyRepo = repo
+  const filters = { ...search, repo: key }
   const repos = filterBranchRepos(overview.data.repos, filters)
   const all = branchListRows(overview.data)
   const candidates = filterBranchesExceptReason(all, filters)

@@ -10,7 +10,7 @@ Lets AI agents connected over MCP report secrets (keys, tokens, passwords) that 
 2. **The agent calls `report_secret_exposure`** when a secret shows up (pasted, printed, read from a file, written by the agent). The toolset's server instructions and the tool description tell it to: report right away, masked, without naming people, then tell the user the secret needs rotating.
 3. **The tool checks the report** before it reaches the server (below) and refuses anything that looks like it holds the value, without echoing it.
 4. **The server checks that it is the organization's secret**: a fleet repository the token may read, or a service matching `security.secretReports › services` or a forge host. Anything else is refused and not stored.
-5. **Administrators** (`credentials:read` on everything) see the reports under Supply › Secret reports, change status (`new`, `acknowledged`, `rotated`, `false-positive`) and notes with `credentials:write`, and get a Slack message per report in the channels of `security.secretReports`.
+5. **Administrators** (`credentials:read` on everything) see the reports under Security › Secret reports, change status (`new`, `acknowledged`, `rotated`, `false-positive`) and notes with `credentials:write`, and get a Slack message per report in the channels of `security.secretReports`.
 
 ### Anonymous reports
 

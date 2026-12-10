@@ -31,7 +31,7 @@ export const reasonTone = {
 /** Minimum ages in days the Age filter offers. */
 export const branchAges = ['30', '90', '365'] as const
 
-/** One row of Quality › Branches: a branch worth deleting in one repository. */
+/** One row of a repository's branches: a branch worth deleting in one repository. */
 export interface BranchListRow extends BranchRow {
   /** `forge:path` of the repository and the branch name. */
   key: string
@@ -76,7 +76,7 @@ export const branchPanels = ['selection', 'authors', 'changes'] as const
 export type BranchPanel = (typeof branchPanels)[number]
 
 /**
- * Search parameters of Quality › Branches: `repo` (`forge:path`) narrows to one repository; `q`,
+ * Search parameters of a repository's branches: `repo` (`forge:path`) narrows to one repository; `q`,
  * `reason`, `author` and `age` (minimum days) filter the rows; `sort`/`dir` order them; `panel`
  * opens the side sheet on that panel.
  */

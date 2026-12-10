@@ -42,15 +42,17 @@ const repo = (
   repo: { forge: 'gitlab', path },
   health,
   cells,
+  review: { state: 'ready', automatic: true, bot: 'member', webhook: 'ok', missing: [] },
+  summary: '',
 })
 
 const repos = [
   repo('acme/checkout-web', 'failing', {
     security: { value: '1 high', sub: '', tone: 'warn' },
-    jobs: { value: '3 failed', sub: '', tone: 'bad' },
-    release: { value: 'Ready', sub: '', tone: 'ok' },
+    licenses: { value: '3 denied', sub: '', tone: 'bad' },
+    review: { value: 'Reviewing', sub: '', tone: 'ok' },
   }),
-  repo('acme/ledger-api', 'healthy', { jobs: { value: 'OK', sub: '', tone: 'ok' } }),
+  repo('acme/ledger-api', 'healthy', { licenses: { value: 'OK', sub: '', tone: 'ok' } }),
   repo('acme/widget'),
 ]
 
@@ -105,7 +107,7 @@ test('repositories carry their health and the cells that need attention', () => 
     title: 'acme/checkout-web',
     tone: 'danger',
     meta: 'Failing',
-    subtitle: 'Failing · Jobs 3 failed · Security 1 high',
+    subtitle: 'Failing · Security 1 high · Licenses 3 denied',
     link: { to: '/repos/$', params: { _splat: 'gitlab/acme/checkout-web' } },
   })
   expect(Object.keys(checkout?.repo?.cells ?? {})).toHaveLength(3)
@@ -129,7 +131,7 @@ test('libraries and symbols link to their pages', () => {
     meta: '2.0.0',
     subtitle: 'Library · npm · used in 1 repository',
     link: {
-      to: '/supply/libraries/$ecosystem/$',
+      to: '/libraries/$ecosystem/$',
       params: { ecosystem: 'npm', _splat: 'some-lib' },
     },
   })
@@ -145,7 +147,7 @@ test('libraries and symbols link to their pages', () => {
     title: 'checkRange',
     subtitle: 'function · @acme/foo-util 2.3.0',
     link: {
-      to: '/supply/public-api',
+      to: '/libraries/public-api',
       search: {
         tab: 'search',
         q: 'checkRange',
@@ -162,7 +164,7 @@ test('pages read Workspace › Page, single-page workspaces just their name', ()
     { workspace: { label: 'Home' }, items: [{ label: 'Home', key: '/', link: { to: '/' } }] },
     {
       workspace: { label: 'Supply', title: 'Supply chain' },
-      items: [{ label: 'Security', key: '/supply/security', link: { to: '/supply/security' } }],
+      items: [{ label: 'Security', key: '/security', link: { to: '/security' } }],
     },
   ])
   expect(items.map((each) => each.title)).toEqual(['Home', 'Supply chain › Security'])

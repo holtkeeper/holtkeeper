@@ -28,8 +28,6 @@ import type {
   ReviewRulesView,
   ReviewRulesVirtualBody,
   VirtualReviewFile,
-  ReviewQuality,
-  ReviewQualityQuery,
   AnalysisBackfillInput,
   AnalysisBackfillStarted,
   ChatMessageList,
@@ -65,7 +63,6 @@ import type {
   CreateMcpTokenInput,
   CreateMcpTokenResult,
   McpTokenList,
-  McpTokenToolsetsInput,
   McpUsageOverview,
   SecretReportList,
   SecretReportView,
@@ -113,9 +110,6 @@ import type {
   ReleaseCompareView,
   DeployState,
   RepoAvatarInfo,
-  FreshnessOverview,
-  ScheduleRunList,
-  ScheduleRunStarted,
   StorageOverview,
   AiCatalogProviderList,
   AnalysisDetail,
@@ -132,10 +126,12 @@ import type {
   FleetListingView,
   HistoryList,
   HomeView,
+  LiveReviews,
+  RepoFilter,
+  RepoReviewSetup,
+  ReviewScope,
   HistoryScope,
   AllowlistRenewInput,
-  InboxCount,
-  InboxFeed,
   SnoozeInput,
   SnoozeList,
   PutConfigInput,
@@ -304,15 +300,18 @@ export interface PublicApiSymbolQuery {
 export const api = {
   me: (signal?: AbortSignal) => request<MeResponse>('GET', '/api/me', signal ? { signal } : {}),
 
-  home: () => request<HomeView>('GET', '/api/home'),
-  inbox: () => request<InboxFeed>('GET', '/api/inbox'),
-  inboxCount: () => request<InboxCount>('GET', '/api/inbox/count'),
+  home: (filter: RepoFilter = 'all') =>
+    request<HomeView>('GET', '/api/home', { query: filter === 'all' ? {} : { filter } }),
   snooze: (input: SnoozeInput) => request<SnoozeList>('POST', '/api/me/snoozes', { body: input }),
   unsnooze: (itemId: string) =>
     request<SnoozeList>('DELETE', '/api/me/snoozes', { query: { id: itemId } }),
   renewAllowlist: (input: AllowlistRenewInput) =>
     request<SettingView>('POST', '/api/audits/allowlist/renew', { body: input }),
   repos: () => request<RepoList>('GET', '/api/repos'),
+  checkReviewSetup: (repo: RepoRef) =>
+    request<RepoReviewSetup>('POST', '/api/repos/review-setup/check', {
+      query: { repo: repoKey(repo) },
+    }),
   repoUpdates: (repo: string) =>
     request<RepoUpdatesView>('GET', '/api/repos/updates', { query: { repo } }),
   pollRepo: (repo: string) =>
@@ -385,8 +384,6 @@ export const api = {
     request<void>('DELETE', `/api/api-surface/mcp/tokens/${id(tokenId)}`),
   updateMcpToken: (tokenId: string, input: UpdateMcpTokenInput) =>
     request<void>('PATCH', `/api/api-surface/mcp/tokens/${id(tokenId)}`, { body: input }),
-  setMcpTokenToolsets: (tokenId: string, input: McpTokenToolsetsInput) =>
-    request<void>('PUT', `/api/api-surface/mcp/tokens/${id(tokenId)}/toolsets`, { body: input }),
   secretReports: () => request<SecretReportList>('GET', '/api/secret-reports'),
   updateSecretReport: (reportId: string, input: UpdateSecretReportInput) =>
     request<SecretReportView>('PATCH', `/api/secret-reports/${id(reportId)}`, { body: input }),
@@ -520,12 +517,6 @@ export const api = {
     request<void>('DELETE', `/api/config/${collection}/${id(entryId)}`),
   issueForgeWebhook: (forgeId: string, input: ForgeWebhookInput) =>
     request<ForgeWebhookResult>('POST', `/api/forges/${id(forgeId)}/webhook`, { body: input }),
-  scheduleRuns: (limit = 10) =>
-    request<ScheduleRunList>('GET', '/api/schedules/runs', { query: { limit } }),
-  runSchedule: (scheduleId: string) =>
-    request<ScheduleRunStarted>('POST', `/api/schedules/${id(scheduleId)}/run`),
-  runNewRepoTrigger: () => request<ScheduleRunStarted>('POST', '/api/triggers/new-repo/run'),
-  freshnessOverview: () => request<FreshnessOverview>('GET', '/api/automation/freshness'),
   backfillAnalyses: (input: AnalysisBackfillInput) =>
     request<AnalysisBackfillStarted>('POST', '/api/analyses/backfill', { body: input }),
   qaTasks: (days: number, activity?: ActivityPeriod) =>
@@ -607,10 +598,14 @@ export const api = {
     request<RepoOverview>('GET', '/api/repos/overview', { query: { repo: repoKey(repo) } }),
   reviews: (query: ReviewQuery) =>
     request<ReviewList>('GET', '/api/reviews', { query: toQuery(query) }),
-  reviewQuality: (query: ReviewQualityQuery) =>
-    request<ReviewQuality>('GET', '/api/reviews/quality', { query: toQuery(query) }),
+  reviewsLive: (query: { scope?: ReviewScope; period?: ActivityPeriod; repo?: string } = {}) =>
+    request<LiveReviews>('GET', '/api/reviews/live', { query: toQuery(query) }),
+  reviewAnalytics: (
+    query: { period?: AiUsagePeriodKind; scope?: ReviewScope; activity?: ActivityPeriod } = {},
+  ) => request<ReviewAnalytics>('GET', '/api/reviews/analytics', { query: toQuery(query) }),
   review: (analysisId: string) => request<ReviewDetail>('GET', `/api/reviews/${id(analysisId)}`),
-  branches: () => request<BranchesOverview>('GET', '/api/branches'),
+  branches: (repo: RepoRef) =>
+    request<BranchesOverview>('GET', '/api/branches', { query: { repo: repoKey(repo) } }),
 
   jobAnalyzers: () => request<JobAnalyzerList>('GET', '/api/jobs/analyzers'),
   jobs: (filter: JobQuery & { limit?: number; before?: string }) =>
@@ -648,8 +643,6 @@ export const api = {
     request<AiUsageBuckets>('GET', '/api/ai/usage', { query: toQuery(filter) }),
   aiRuns: (filter: AiUsageQuery & { before?: string; limit?: number }) =>
     request<AiRunList>('GET', '/api/ai/runs', { query: toQuery(filter) }),
-  aiReviews: (query: { period?: AiUsagePeriodKind; activity?: ActivityPeriod } = {}) =>
-    request<ReviewAnalytics>('GET', '/api/ai/reviews', { query: toQuery(query) }),
 
   history: (filter: HistoryQuery & { cursor?: string; limit?: number }) =>
     request<HistoryList>('GET', '/api/history', { query: toQuery(filter) }),

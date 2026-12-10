@@ -82,7 +82,7 @@ const kindLabel = (kind: string) =>
 
 /** The Public API page: the catalog of packages and symbol search with facets and a symbol sheet. */
 export function PublicApiPage() {
-  const search = useSearch({ from: '/app/supply/public-api' })
+  const search = useSearch({ from: '/app/libraries/public-api' })
   const navigate = useNavigate()
   const { can } = useSession()
   const rescan = usePublicApiRescan()
@@ -90,7 +90,7 @@ export function PublicApiPage() {
   const { configure, sheet } = useConfigure('Public API settings', pageSettingKeys['public-api'])
   const run = useRunJob({ analyzer: 'api-surface', label: 'Analyse now' })
   const setSearch = (next: PublicApiSearch) =>
-    void navigate({ to: '/supply/public-api', search: next, replace: true })
+    void navigate({ to: '/libraries/public-api', search: next, replace: true })
   const q = useDebounced(search.q ?? '', 300).trim()
   const tab = publicApiTab(search)
   const more: MoreMenuItem[] = [
@@ -321,7 +321,7 @@ function PackageRow({ pkg }: { pkg: PublicApiPackageSummary }) {
       <Td className="max-w-[22rem]">
         <div className="flex flex-wrap items-center gap-1.5">
           <Link
-            to="/supply/libraries/$ecosystem/$"
+            to="/libraries/$ecosystem/$"
             params={{ ecosystem: pkg.ecosystem ?? 'npm', _splat: pkg.name }}
             search={{ tab: 'api', repo: repoKey(pkg.repo) }}
             className="mono font-medium hover:underline"
@@ -672,7 +672,7 @@ const libraryLink = (
   search: { tab: string; export?: string; repo?: string },
 ) =>
   ({
-    to: '/supply/libraries/$ecosystem/$',
+    to: '/libraries/$ecosystem/$',
     params: { ecosystem, _splat: pkg },
     search,
   }) as const
@@ -926,7 +926,7 @@ function RepoName({ repo }: { repo: RepoRef }) {
     <Link
       to="/repos/$"
       params={{ _splat: repoSplat(repo) }}
-      search={{ tab: 'supply', section: 'public-api' }}
+      search={{ tab: 'libraries', section: 'public-api' }}
       className="mono hover:underline"
     >
       {repo.path}

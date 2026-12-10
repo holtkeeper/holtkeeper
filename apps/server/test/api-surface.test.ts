@@ -694,6 +694,11 @@ describe('MCP endpoint', () => {
       'evaluate_dependency',
       'check_commit_message',
       'code_review',
+      'qa_tasks',
+      'qa_task',
+      'release_rules',
+      'release_status',
+      'release_changes',
       'report_secret_exposure',
     ])
 
@@ -729,7 +734,7 @@ describe('MCP endpoint', () => {
     expect((await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, bearer)).status).toBe(401)
   })
 
-  test('never offers release_step; read tools only with the releases toolset', async () => {
+  test('never offers release_step; release read tools to every token', async () => {
     const created = await app.request('/api/api-surface/mcp/tokens', {
       method: 'POST',
       headers: { ...asAdmin, 'content-type': 'application/json' },
@@ -737,7 +742,11 @@ describe('MCP endpoint', () => {
     })
     const releaser = (await created.json()) as CreateMcpTokenResult
     const bearer = { authorization: `Bearer ${releaser.secret}` }
-    expect(await releaseToolsOf(bearer)).toEqual([])
+    expect((await releaseToolsOf(bearer)).map((tool) => tool.name)).toEqual([
+      'release_rules',
+      'release_status',
+      'release_changes',
+    ])
     const readTools = await releaseToolsOf(asAdmin)
     expect(readTools.map((tool) => tool.name)).toEqual([
       'release_rules',
@@ -749,7 +758,7 @@ describe('MCP endpoint', () => {
       await app.request('/api/api-surface/mcp/tokens', {
         method: 'POST',
         headers: { ...asAdmin, 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'reader', toolsets: ['releases'] }),
+        body: JSON.stringify({ name: 'reader' }),
       })
     ).json()) as CreateMcpTokenResult
     expect(
@@ -763,71 +772,25 @@ describe('MCP endpoint', () => {
     expect(rules.content[0]?.text).toContain('# How `work:games/a` releases')
   })
 
-  test('tokens serve the toolsets their owner picks, QA tasks off unless turned on', async () => {
-    const listed = await get<McpTokenList>('/api/api-surface/mcp/tokens', asGames)
-    expect(listed.toolsets.map((toolset) => [toolset.name, toolset.defaultOn])).toContainEqual([
-      'qa',
-      false,
-    ])
-    const plain = (await (
+  test('every token serves every tool, whatever tool choices it is sent with', async () => {
+    const created = (await (
       await app.request('/api/api-surface/mcp/tokens', {
         method: 'POST',
         headers: { ...asGames, 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'plain' }),
+        body: JSON.stringify({ name: 'plain', toolsets: ['reviews'] }),
       })
     ).json()) as CreateMcpTokenResult
-    expect(plain.token.toolsets).not.toContain('qa')
-    expect(plain.token.toolsets).toContain('packages')
-    expect(plain.token.toolsets).toContain('ask')
-    const plainTools = await toolNamesOf({ authorization: `Bearer ${plain.secret}` })
-    expect(plainTools.filter((name) => name.startsWith('qa_'))).toEqual([])
-    // Signed-in browsers read the whole reference.
-    expect(await toolNamesOf(asGames)).toContain('qa_tasks')
-
-    const created = await app.request('/api/api-surface/mcp/tokens', {
-      method: 'POST',
+    expect(Object.keys(created.token)).not.toContain('toolsets')
+    const tools = await toolNamesOf({ authorization: `Bearer ${created.secret}` })
+    expect(tools).toEqual(await toolNamesOf(asGames))
+    expect(tools).toContain('qa_tasks')
+    expect(tools).toContain('find_packages')
+    const put = await app.request(`/api/api-surface/mcp/tokens/${created.token.id}/toolsets`, {
+      method: 'PUT',
       headers: { ...asGames, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'tester', toolsets: ['qa', 'reviews'] }),
+      body: JSON.stringify({ toolsets: [] }),
     })
-    expect(created.status).toBe(201)
-    const tester = (await created.json()) as CreateMcpTokenResult
-    expect(tester.token.toolsets).toEqual(['reviews', 'qa'])
-    const bearer = { authorization: `Bearer ${tester.secret}` }
-    expect(await toolNamesOf(bearer)).toEqual([
-      'code_review',
-      'qa_tasks',
-      'qa_task',
-      'report_secret_exposure',
-    ])
-
-    const path = `/api/api-surface/mcp/tokens/${tester.token.id}/toolsets`
-    const put = (headers: Record<string, string>, body: unknown, at = path) =>
-      app.request(at, {
-        method: 'PUT',
-        headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-    expect((await put(bearer, { toolsets: [] })).status).toBe(401)
-    expect((await put(asGames, { toolsets: ['nope'] })).status).toBe(400)
-    expect(
-      (await put(asGames, { toolsets: [] }, '/api/api-surface/mcp/tokens/missing/toolsets')).status,
-    ).toBe(404)
-    expect((await put(asGames, { toolsets: ['catalog'] })).status).toBe(400)
-    expect((await put(asGames, { toolsets: ['packages'] })).status).toBe(204)
-    expect((await toolNamesOf(bearer)).filter((name) => !name.startsWith('report_'))).toEqual([
-      'find_packages',
-      'package_api',
-      'package_changes',
-      'package_usage',
-      'evaluate_dependency',
-    ])
-    const tokens = await get<McpTokenList>('/api/api-surface/mcp/tokens', asGames)
-    expect(tokens.tokens.find((token) => token.id === tester.token.id)?.toolsets).toEqual([
-      'packages',
-    ])
-    expect((await put(asGames, { toolsets: ['assets'] })).status).toBe(400)
-    const events = await store.audit.list({ action: 'mcp_token.toolsets' })
-    expect(events.events.map((event) => event.details)).toContainEqual({ toolsets: ['packages'] })
+    expect(put.status).toBe(404)
   })
 
   test('tools render APIs, versions and diffs, and usage is counted', async () => {

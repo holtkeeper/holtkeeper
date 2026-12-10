@@ -200,12 +200,20 @@ export function postgresJobs(db: () => Promise<Db>): JobStore {
         RETURNING id`
       return rows.length > 0
     },
+    async progress(id, workerId, progress) {
+      const { sql, t } = await db()
+      const rows: unknown[] = await sql`
+        UPDATE ${t.jobs} SET progress = ${sql.json(progress)}::jsonb
+        WHERE id = ${id} AND worker_id = ${workerId} AND status = 'running'
+        RETURNING id`
+      return rows.length > 0
+    },
     async complete(id, { at, analysisId }) {
       const { sql, t } = await db()
       return one(
         await sql`
           UPDATE ${t.jobs} SET status = 'succeeded', finished_at = ${at}::timestamptz, error = NULL,
-            error_signature = NULL,
+            error_signature = NULL, progress = NULL,
             attempts_history = ${endAttempt(sql, { status: 'succeeded', finishedAt: at })},
             analysis_id = COALESCE(${analysisId ?? null}::text, analysis_id)
           WHERE id = ${id} AND status = 'running'
@@ -220,7 +228,7 @@ export function postgresJobs(db: () => Promise<Db>): JobStore {
       return one(
         await sql`
           UPDATE ${t.jobs} SET error = ${error}, error_signature = ${errorSignature(error)},
-            attempts_history = ${attempt},
+            attempts_history = ${attempt}, progress = NULL,
             status = CASE WHEN ${retry()} THEN 'queued' ELSE 'failed' END,
             run_after = CASE WHEN ${retry()} THEN ${retryAt ?? null}::timestamptz ELSE run_after END,
             worker_id = CASE WHEN ${retry()} THEN NULL ELSE worker_id END,
@@ -234,7 +242,7 @@ export function postgresJobs(db: () => Promise<Db>): JobStore {
       return one(
         await sql`
           UPDATE ${t.jobs} SET status = 'blocked', finished_at = ${at}::timestamptz, error = ${error},
-            error_signature = NULL,
+            error_signature = NULL, progress = NULL,
             attempts_history = ${endAttempt(sql, { status: 'blocked', finishedAt: at, error })}
           WHERE id = ${id} AND status = 'running'
           RETURNING *`,
@@ -243,7 +251,7 @@ export function postgresJobs(db: () => Promise<Db>): JobStore {
     async cancel(id, at) {
       const { sql, t } = await db()
       const changed: JobRow[] = await sql`
-        UPDATE ${t.jobs} SET status = 'canceled', finished_at = ${at}::timestamptz,
+        UPDATE ${t.jobs} SET status = 'canceled', finished_at = ${at}::timestamptz, progress = NULL,
           attempts_history = ${endAttempt(sql, { status: 'canceled', finishedAt: at })}
         WHERE id = ${id} AND status IN ('queued', 'running')
         RETURNING *`
@@ -253,7 +261,7 @@ export function postgresJobs(db: () => Promise<Db>): JobStore {
       const { sql, t } = await db()
       const rows: JobRow[] = await sql`
         UPDATE ${t.jobs} SET error = ${STALE_JOB_ERROR},
-          error_signature = ${errorSignature(STALE_JOB_ERROR)},
+          error_signature = ${errorSignature(STALE_JOB_ERROR)}, progress = NULL,
           attempts_history = ${endAttempt(sql, { status: 'failed', finishedAt: at, error: STALE_JOB_ERROR })},
           status = CASE WHEN attempts < max_attempts THEN 'queued' ELSE 'failed' END,
           run_after = CASE WHEN attempts < max_attempts THEN ${at}::timestamptz ELSE run_after END,

@@ -1,9 +1,9 @@
 import type { AnalysisDetail } from '@holtkeeper/api'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { GitCommitHorizontal, RotateCcw } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { GitCommitHorizontal } from 'lucide-react'
+import type { ReactNode } from 'react'
 
-import { useAnalyses, useAnalysis, useReview } from '../../api/queries.ts'
+import { useAnalyses, useAnalysis } from '../../api/queries.ts'
 import {
   type AnalysisSearch,
   analysisPages,
@@ -29,7 +29,6 @@ import type { PageAction } from '../../ui/Page.tsx'
 import { useRunJob } from '../jobs/RunJobDialog.tsx'
 import { ReportContext } from '../reports/context.ts'
 import { ReportView } from '../reports/ReportView.tsx'
-import { ReviewAgainDialog, useCanReview } from '../reviews/ReviewDialogs.tsx'
 import { copyLinkItem } from '../shell/copy-link.ts'
 import { useSession } from '../shell/session.ts'
 import { RecordJobLog } from './RecordJobLog.tsx'
@@ -102,30 +101,13 @@ function useRunAgain(detail: AnalysisDetail | undefined): {
 } {
   const analysis = detail?.analysis
   const isReview = analysis?.kind === 'review'
-  const review = useReview(isReview ? analysis.id : undefined)
-  const canReview = useCanReview()
-  const [again, setAgain] = useState(false)
   const run = useRunJob({
     ...(analysis && !isReview ? { repo: analysis.repo, analyzer: analysis.kind } : {}),
     label: 'Run again',
   })
   if (!analysis) return { action: undefined, dialog: null }
   if (!isReview) return run
-  const mergeRequest = review.data?.review.mergeRequest
-  return {
-    action:
-      canReview && mergeRequest
-        ? { label: 'Review again', icon: RotateCcw, onPress: () => setAgain(true) }
-        : undefined,
-    dialog: mergeRequest ? (
-      <ReviewAgainDialog
-        isOpen={again}
-        onOpenChange={setAgain}
-        repo={analysis.repo}
-        mergeRequest={mergeRequest}
-      />
-    ) : null,
-  }
+  return { action: undefined, dialog: null }
 }
 
 /**

@@ -1,7 +1,7 @@
 import type { RepoRef, ReviewDetail, ReviewFindingView, ReviewRow } from '@holtkeeper/api'
 import { Link } from '@tanstack/react-router'
-import { ExternalLink, RotateCcw } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { ExternalLink } from 'lucide-react'
+import type { ReactNode } from 'react'
 
 import { useReview } from '../../api/queries.ts'
 import { formatUsd } from '../../lib/ai-usage.ts'
@@ -19,7 +19,6 @@ import {
 } from '../../lib/reviews.ts'
 import { httpUrl } from '../../lib/url.ts'
 import { Dot, ErrorState, KeyValue, Markdown, Placeholder, SideSheet, Tag } from '../../ui/index.ts'
-import { ReviewAgainDialog, useCanReview } from './ReviewDialogs.tsx'
 
 const lines = (text: string | undefined, sign: string) =>
   text === undefined ? [] : text.split('\n').map((line) => `${sign} ${line}`)
@@ -242,7 +241,7 @@ function ReviewBody({ detail, tab }: { detail: ReviewDetail; tab: ReviewSheetTab
 
 /**
  * One review run in the side sheet: verdict, severities, findings with suggestions, summary and
- * the run's model, tokens, cost, duration and where its rules came from. "Review again" needs `useCanReview`.
+ * the run's model, tokens, cost, duration and where its rules came from.
  */
 export function ReviewSheet({
   row,
@@ -264,8 +263,6 @@ export function ReviewSheet({
   onNext?: () => void
 }) {
   const detail = useReview(row?.analysisId)
-  const canReview = useCanReview()
-  const [isAgain, setAgain] = useState(false)
   if (!row) return null
   const current = tab ?? 'findings'
   const url = httpUrl(row.mergeRequest.url)
@@ -276,81 +273,69 @@ export function ReviewSheet({
         onPress: () => window.open(url, '_blank', 'noopener,noreferrer'),
       }
     : undefined
-  const again = canReview
-    ? { label: 'Review again', icon: RotateCcw, onPress: () => setAgain(true) }
-    : undefined
-  const quiet = [open, again].filter((action) => action !== undefined)
   return (
-    <>
-      <SideSheet
-        size="wide"
-        open
-        onClose={onClose}
-        id={`!${row.mergeRequest.iid}`}
-        copyId={row.mergeRequest.url}
-        title={row.mergeRequest.title}
-        {...(index !== undefined && total !== undefined ? { index, total } : {})}
-        {...(onPrevious ? { onPrevious } : {})}
-        {...(onNext ? { onNext } : {})}
-        openAsPage={{ to: '/analyses/$id', params: { id: row.analysisId } }}
-        progress={{
-          segments: severitySegments(row.severities),
-          label: `${row.findings} finding${row.findings === 1 ? '' : 's'}`,
-        }}
-        {...(quiet[0] ? { quietActions: quiet[1] ? [quiet[0], quiet[1]] : [quiet[0]] } : {})}
-        tabs={{
-          items: [
-            { id: 'findings', label: 'Findings', badge: row.findings },
-            { id: 'summary', label: 'Summary' },
-          ],
-          selected: current,
-          onSelect: (id) => onTab(id === 'summary' ? id : 'findings'),
-          'aria-label': 'Review details',
-        }}
-      >
-        <div className="flex flex-col gap-3.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-            <Tag tone={verdictTone[row.verdict]} dot>
-              {verdictLabel[row.verdict]}
-            </Tag>
-            <Link
-              to="/repos/$"
-              params={{ _splat: repoSplat(row.repo) }}
-              search={{ tab: 'quality', section: 'reviews' }}
-              className="mono hover:text-foreground"
-            >
-              {row.repo.path}
-            </Link>
-            {detail.data ? (
-              <>
-                <span className="text-dim">·</span>
-                <span className="mono">
-                  {detail.data.sourceBranch} → {detail.data.targetBranch}
-                </span>
-              </>
-            ) : null}
-            {row.mergeRequest.author ? (
-              <>
-                <span className="text-dim">·</span>
-                <span>{row.mergeRequest.author}</span>
-              </>
-            ) : null}
-          </div>
-          {detail.isPending ? (
-            <Placeholder className="h-64" />
-          ) : detail.isError ? (
-            <ErrorState error={detail.error} />
-          ) : (
-            <ReviewBody detail={detail.data} tab={current} />
-          )}
+    <SideSheet
+      size="wide"
+      open
+      onClose={onClose}
+      id={`!${row.mergeRequest.iid}`}
+      copyId={row.mergeRequest.url}
+      title={row.mergeRequest.title}
+      {...(index !== undefined && total !== undefined ? { index, total } : {})}
+      {...(onPrevious ? { onPrevious } : {})}
+      {...(onNext ? { onNext } : {})}
+      openAsPage={{ to: '/analyses/$id', params: { id: row.analysisId } }}
+      progress={{
+        segments: severitySegments(row.severities),
+        label: `${row.findings} finding${row.findings === 1 ? '' : 's'}`,
+      }}
+      {...(open ? { quietActions: [open] } : {})}
+      tabs={{
+        items: [
+          { id: 'findings', label: 'Findings', badge: row.findings },
+          { id: 'summary', label: 'Summary' },
+        ],
+        selected: current,
+        onSelect: (id) => onTab(id === 'summary' ? id : 'findings'),
+        'aria-label': 'Review details',
+      }}
+    >
+      <div className="flex flex-col gap-3.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <Tag tone={verdictTone[row.verdict]} dot>
+            {verdictLabel[row.verdict]}
+          </Tag>
+          <Link
+            to="/repos/$"
+            params={{ _splat: repoSplat(row.repo) }}
+            search={{ tab: 'reviews' }}
+            className="mono hover:text-foreground"
+          >
+            {row.repo.path}
+          </Link>
+          {detail.data ? (
+            <>
+              <span className="text-dim">·</span>
+              <span className="mono">
+                {detail.data.sourceBranch} → {detail.data.targetBranch}
+              </span>
+            </>
+          ) : null}
+          {row.mergeRequest.author ? (
+            <>
+              <span className="text-dim">·</span>
+              <span>{row.mergeRequest.author}</span>
+            </>
+          ) : null}
         </div>
-      </SideSheet>
-      <ReviewAgainDialog
-        isOpen={isAgain}
-        onOpenChange={setAgain}
-        repo={row.repo}
-        mergeRequest={row.mergeRequest}
-      />
-    </>
+        {detail.isPending ? (
+          <Placeholder className="h-64" />
+        ) : detail.isError ? (
+          <ErrorState error={detail.error} />
+        ) : (
+          <ReviewBody detail={detail.data} tab={current} />
+        )}
+      </div>
+    </SideSheet>
   )
 }

@@ -168,9 +168,6 @@ describe('mcpToolsets', () => {
       'evaluate_dependency',
       'check_commit_message',
     ])
-    expect(
-      mcpToolsets({ ...base, commits: { conventions: async () => undefined }, toolsets: [] }),
-    ).toEqual([])
   })
 
   test('a repository repoExists does not know is refused before the tool runs; secret reports never are', async () => {
@@ -261,15 +258,13 @@ describe('mcpToolsets', () => {
     expect(seen).toHaveLength(3)
   })
 
-  test('ask is offered only with an ask access and to tokens that kept it on', () => {
+  test('ask is offered only with an ask access', () => {
     const ask = { ask: async () => 'answer' }
     expect(mcpToolsets({ ...base, ask }).map((toolset) => toolset.name)).toEqual([
       'packages',
       'ask',
     ])
-    expect(
-      mcpToolsets({ ...base, ask, toolsets: ['packages'] }).map((toolset) => toolset.name),
-    ).toEqual(['packages'])
+    expect(mcpToolsets(base).map((toolset) => toolset.name)).toEqual(['packages'])
   })
 
   test('offers no write tools besides review requests, read-only release tools, and no fleet or ops state', () => {
@@ -417,7 +412,7 @@ const run = (name: string, input: Record<string, unknown>) =>
   })
 
 describe('qa toolset', () => {
-  test('is offered to signed-in readers and to tokens that turned it on', () => {
+  test('is offered with a QA access', () => {
     const base = {
       catalog: createApiCatalog({ analyses: memoryStore().analyses }),
       usages: createUsageIndex({ analyses: memoryStore().analyses }),
@@ -428,12 +423,6 @@ describe('qa toolset', () => {
       qa: qaAccess,
     }
     expect(mcpToolsets(base).map((toolset) => toolset.name)).toEqual(['packages', 'qa'])
-    expect(mcpToolsets({ ...base, toolsets: ['qa'] }).map((toolset) => toolset.name)).toEqual([
-      'qa',
-    ])
-    expect(mcpToolsets({ ...base, toolsets: ['packages'] }).map((toolset) => toolset.name)).toEqual(
-      ['packages'],
-    )
     expect(qaToolset(qaAccess).tools.every((each) => each.readOnly !== false)).toBe(true)
   })
 

@@ -220,7 +220,8 @@ function PollingPanel({ view }: { view: RepoUpdatesView }) {
   )
 }
 
-function WebhookPanel({ repo, view }: { repo: RepoRef; view: RepoUpdatesView }) {
+/** The webhook of a repository: its URL, who issued it, deliveries, and register, regenerate and turn off. */
+export function WebhookPanel({ repo, view }: { repo: RepoRef; view: RepoUpdatesView }) {
   const { can } = useSession()
   const writable = can('settings:write')
   const { issueWebhook, removeWebhook } = useRepoUpdateMutations(repo)

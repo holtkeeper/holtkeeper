@@ -1,7 +1,5 @@
 import type { SettingDefinitionView } from '@holtkeeper/api'
 
-import { automationSettingKeys } from './automation-flow.ts'
-
 /** The sections of Settings in display order; also the `$section` of `/settings/$section`. */
 export const settingsSectionIds = [
   'people',
@@ -124,7 +122,6 @@ const settingsPages = [
   'branches',
   'releases',
   'reviews',
-  'automation',
 ] as const
 
 /** Pages outside Settings that edit settings, each through a drawer or a section of its own. */
@@ -140,20 +137,18 @@ export const pageSettingKeys: Readonly<Record<SettingsPage, readonly string[]>> 
   branches: ['analyzers.branches'],
   releases: ['releases'],
   reviews: ['analyzers.review', 'analyzers.rule-miner', 'review.assets'],
-  automation: [...automationSettingKeys],
 }
 
 /** Where a page that owns settings lives: its place in the shell and its route. */
 export const settingsPageHomes = {
-  dependencies: { label: 'Supply › Libraries', to: '/supply/libraries' },
-  'public-api': { label: 'Supply › Public API', to: '/supply/public-api' },
-  stack: { label: 'Supply › Stack', to: '/supply/stack' },
-  audits: { label: 'Supply › Security', to: '/supply/security' },
-  licenses: { label: 'Supply › Licenses', to: '/supply/licenses' },
-  branches: { label: 'Quality › Branches', to: '/quality/branches' },
+  dependencies: { label: 'Libraries', to: '/libraries' },
+  'public-api': { label: 'Libraries › Public API', to: '/libraries/public-api' },
+  stack: { label: 'Libraries › Stack', to: '/libraries/stack' },
+  audits: { label: 'Security › Vulnerabilities', to: '/security' },
+  licenses: { label: 'Security › Licenses', to: '/security/licenses' },
+  branches: { label: 'Repos', to: '/repos' },
   releases: { label: 'Releases', to: '/releases' },
-  reviews: { label: 'Quality › Reviews', to: '/quality/reviews' },
-  automation: { label: 'Ops › Automation', to: '/ops/automation' },
+  reviews: { label: 'Reviews', to: '/reviews' },
 } as const satisfies Record<SettingsPage, { label: string; to: string }>
 
 /** Where a setting is edited: a Settings section or another page. */

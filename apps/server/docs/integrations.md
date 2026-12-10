@@ -39,10 +39,6 @@ Each row carries the effective `policy` (rates, concurrency, daily caps; no back
 - `GET /api/ai/budget`: the current budget week, this week's spend and runs over the usage the caller's grants cover, `budget` (the readable budget covering the most, as `broadestBudget` over `budgetStatuses`; the default budget is included only for a global `ai:read`), `budgetChanged` (who and when changed the global `llm.budget` entry), `byFeature` (spend per task kind, `other` for runs without one, largest first, zero-cost kinds left out) and `scopes` (readable `llm.budget` entries narrower than everything, fullest first). Features have no caps of their own; task kinds group into features by `featureOf` of `@holtkeeper/ai-usage/features`.
 - `GET /api/ai/tools`: the tool registry, built once per process from the same toolset factories internal agents and the MCP endpoint use, with an inert context, so it lists definitions only. `usedBy` names the task kinds whose agents mount the tool's toolset (`review`, `chat`, from `taskToolsets`) and `mcp` for MCP clients; a tool served under one name by both counts once. Sorted by toolset, then name. Read-only: tools cannot be switched off.
 
-## Budget warning in the Inbox
-
-`inbox.ts` adds a `budget` item for every budget (stored `llm.budget` entries and the default one) whose spend this week reached `warnPercent` of `weeklyUsd`. Its id is `budget:<setting id or default>:<week key>`, so it appears at most once per budget and week; the first time it was seen is kept in kv (`inbox:budget:<id>:<week>`, 8 days) and becomes `createdAt`. `dueAt` is the week's end. It shows to principals with `ai:read` and `settings:write` on the budget's scope. There is nothing to approve: people acknowledge it by snoozing it until the week ends.
-
 ## Known gaps
 
 - `agent.ts`, `documents.ts` and `issues.ts` open AI provider, Confluence and Jira secrets through the vault directly, so those uses do not move `lastUsedAt` yet; they should call `credentials.reveal` or `credentials.markUsed`.

@@ -5,6 +5,7 @@ import type { AnalysisRecord, AnalysisStore, Job, JobStore, KvStore } from '@hol
 
 import type { ContextFor, PreparedContext } from './context.ts'
 import { type JobLog, type JobLogOptions, createJobLog } from './log.ts'
+import { createProgressReporter } from './progress.ts'
 import { removeWorker, touchWorker } from './registry.ts'
 import { claimRulesOf } from './wait.ts'
 
@@ -41,6 +42,11 @@ export interface WorkerOptions {
   pollMs?: number
   /** Default 15 seconds. */
   heartbeatMs?: number
+  /**
+   * Least time between two progress writes of a run; a change of the running step writes at
+   * once. Default 5 seconds.
+   */
+  progressMs?: number
   /**
    * Where the worker announces itself (`touchWorker` under `WORKERS_KEY`) on `start` and every
    * `heartbeatMs` while started, and leaves on `stop` or `drain`. Without it the worker stays
@@ -219,6 +225,7 @@ export function createWorker(options: WorkerOptions): Worker {
   const concurrency = options.concurrency ?? 2
   const timeoutMs = options.timeoutMs ?? 30 * 60_000
   const heartbeatMs = options.heartbeatMs ?? 15_000
+  const progressMs = options.progressMs ?? 5000
   const staleMs = options.staleMs ?? 120_000
   const retryDelayMs = options.retryDelayMs ?? exponentialBackoff
   let collectedAt = Number.NEGATIVE_INFINITY
@@ -381,6 +388,11 @@ export function createWorker(options: WorkerOptions): Worker {
       if (!alive) controller.abort(new JobAbort('canceled', 'job was canceled'))
     }
     const heartbeat = setInterval(() => void beat(), heartbeatMs)
+    const reporter = createProgressReporter({
+      write: (progress) => store.jobs.progress(job.id, workerId, progress),
+      now,
+      intervalMs: progressMs,
+    })
 
     try {
       if (!ticket.held) await waitForAdmission(job, ticket, signal, log)
@@ -443,11 +455,13 @@ export function createWorker(options: WorkerOptions): Worker {
               signal,
               log,
               step,
+              progress: (progress) => reporter.report(progress),
             }),
             signal,
           ),
         )
       } finally {
+        reporter.stop()
         await prepared.cleanup()
       }
       if (signal.aborted) throw signal.reason
@@ -543,6 +557,7 @@ export function createWorker(options: WorkerOptions): Worker {
     } finally {
       clearTimeout(timeout)
       clearInterval(heartbeat)
+      reporter.stop()
       controllers.delete(controller)
     }
   }

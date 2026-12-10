@@ -604,6 +604,17 @@ export class FakeGitLab {
     if (method === 'GET' && s.length === 1 && s[0] === 'user')
       return json(200, { username: FAKE_USERNAME, name: 'Fake Bot' })
 
+    if (
+      method === 'GET' &&
+      s[0] === 'projects' &&
+      s[2] === 'members' &&
+      s[3] === 'all' &&
+      s[4] !== undefined
+    ) {
+      const member = this.members.get(s[1] ?? '')?.find((each) => String(each.id) === s[4])
+      if (!member) return json(404, { message: '404 Not found' })
+      return json(200, member)
+    }
     if (method === 'GET' && s[0] === 'projects' && s[2] === 'members' && s[3] === 'all') {
       const members = this.members.get(s[1] ?? '')
       if (!members) return json(404, { message: '404 Project Not Found' })

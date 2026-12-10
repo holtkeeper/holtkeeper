@@ -27,7 +27,6 @@ import type {
   AiUsageOverview,
   AiUsagePeriod,
   AiWeekBreakdown,
-  ReviewAnalytics,
 } from '@holtkeeper/api'
 import {
   type AiRunOrigin,
@@ -50,13 +49,11 @@ import {
   principalOf,
   ForbiddenException,
 } from '../context.ts'
-import { reviewAnalytics } from '../review-analytics.ts'
 import { opsToolset } from '../tools/ops.ts'
 import { packagesToolset } from '../tools/packages.ts'
 import { mcpToolsets, taskToolsets } from '../tools/registry.ts'
 import { releasesToolset } from '../tools/releases.ts'
 import { stackToolset } from '../tools/stack.ts'
-import { canSee } from '../visibility.ts'
 import { peopleOf } from './avatars.ts'
 
 const readActions = ['ai:read', 'ai:admin'] as const
@@ -148,6 +145,25 @@ async function scopesOf(deps: ServerDeps, c: AppContext): Promise<Scope[] | unde
     return !scopes || scopes.some((scope) => scopeCoversRepo(scope, repo))
   })
   return [{ repos }]
+}
+
+/**
+ * The AI usage `principal` may read as a filter, narrowed to `repos` (`forge:path`) when given;
+ * `undefined` when it may read none.
+ */
+export function aiAccessOf(
+  principal: Principal,
+  repos?: ReadonlySet<string>,
+): AiUsageFilter | undefined {
+  const scopes = aiReadScopes(principal)
+  if (scopes !== 'all' && !scopes.length) return undefined
+  if (!repos) return scopes === 'all' ? {} : { scopes }
+  const kept = [...repos].filter((key) => {
+    const split = key.indexOf(':')
+    const repo = { forge: key.slice(0, split), path: key.slice(split + 1) }
+    return scopes === 'all' || scopes.some((scope) => scopeCoversRepo(scope, repo))
+  })
+  return { scopes: [{ repos: kept }] }
 }
 
 /** What the caller may read (`scopesOf`) as a filter. */
@@ -405,32 +421,6 @@ export function aiRoutes(deps: ServerDeps) {
         ...(chatReplyAvgUsd !== undefined && { chatReplyAvgUsd }),
       } satisfies AiSpendCaps,
     })
-  })
-
-  app.get('/ai/reviews', async (c) => {
-    const principal = principalOf(c)
-    const kind = periodParam(c.req.query('period'))
-    const { current } = periodSpans(kind, now())
-    const repos = await activityRepos(deps, principal, activityParam(c.req.query('activity')))
-    return c.json<ReviewAnalytics>(
-      await reviewAnalytics(
-        {
-          aiUsage: store.aiUsage,
-          analyses: store.analyses,
-          jobs: store.jobs,
-          reviewSignals: store.reviewSignals,
-          targetOf: (repo) => repo,
-          canRead: (target) => canSee(principal, 'analyses:read', target),
-        },
-        {
-          kind,
-          from: current.from,
-          to: current.to,
-          access: await accessOf(deps, c),
-          ...(repos && { repos }),
-        },
-      ),
-    )
   })
 
   app.get('/ai/budget', async (c) => {

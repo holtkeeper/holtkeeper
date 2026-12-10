@@ -5,7 +5,7 @@ import type { AuthInfo } from '@holtkeeper/auth'
 import type { Conflict, FileDiff } from '@holtkeeper/changes'
 import type { Card } from '@holtkeeper/chat'
 import type { DependencyDiff } from '@holtkeeper/dep-diff'
-import type { RepoRef, SshKeyUsage } from '@holtkeeper/forge'
+import type { ForgeRole, RepoRef, SshKeyUsage } from '@holtkeeper/forge'
 import type { Issue } from '@holtkeeper/issues'
 import type { JobLogLine, JobLogPage, JobStep, JobWait, WaitReason } from '@holtkeeper/jobs'
 import type { QaChange, QaChangeDetail, QaStaleness, QaSummarySections } from '@holtkeeper/qa'
@@ -44,6 +44,8 @@ import type {
   ConfigRevision,
   Job as StoredJob,
   JobAttempt,
+  JobProgress,
+  JobProgressStep,
   JobFailureGroup,
   JobStatus,
   JobTrigger,
@@ -78,9 +80,7 @@ import type {
   UsageEcosystem,
   UsedExport,
 } from '@holtkeeper/usages'
-import type { AllowlistEntry, Severity } from '@holtkeeper/vuln'
-
-import type { McpToolsetInfo, McpToolsetName } from './mcp.ts'
+import type { Severity } from '@holtkeeper/vuln'
 
 /** Error body of every non-2xx JSON response. */
 export interface ApiError {
@@ -461,10 +461,10 @@ export interface RepoHealthCell {
 }
 
 /**
- * The health cells of a repository. Each one needs a permission on the repository: `security`
- * `audits:read`, `release` `releases:read`, every other one `analyses:read`.
+ * The health cells of a repository: `security` needs `audits:read` on it, `licenses`
+ * `analyses:read`; `review` (the automatic review setup) is shown to everyone who lists it.
  */
-export type RepoHealthCellKey = 'security' | 'jobs' | 'licenses' | 'release'
+export type RepoHealthCellKey = 'security' | 'licenses' | 'review'
 
 /** The cells a caller may read; cells it may not read are absent, never empty. */
 export type RepoHealthCells = Partial<Record<RepoHealthCellKey, RepoHealthCell>>
@@ -474,12 +474,6 @@ export type RepoHealthCells = Partial<Record<RepoHealthCellKey, RepoHealthCell>>
  * one is `warn`, `not-analysed` when none has anything to judge, `healthy` otherwise.
  */
 export type RepoHealthStatus = 'healthy' | 'warnings' | 'failing' | 'not-analysed'
-
-/** How many of a repository's newest records (one per kind) are recent enough to count as current. */
-export interface RepoFreshness {
-  current: number
-  total: number
-}
 
 /** How a repository learns about forge changes, in short. */
 export interface RepoUpdatesSummary {
@@ -492,23 +486,60 @@ export interface RepoUpdatesSummary {
   lastError?: string
 }
 
+/**
+ * Whether Holtkeeper reviews a repository's merge requests on its own. `ready`: automatic review
+ * is on, the bot is a member with at least Developer and webhooks arrive; `off`: the repository's
+ * `mergeRequests.review` mode is not automatic; `silent`: the repository is silent (mention-only);
+ * `incomplete`: automatic but the bot or the webhook is missing. A bot or webhook that could not
+ * be checked (`unknown`) does not make a setup incomplete.
+ */
+export interface RepoReviewSetup {
+  state: 'ready' | 'off' | 'incomplete' | 'silent'
+  /** `mergeRequests.review` is `automatic`. */
+  automatic: boolean
+  /** Why automatic review is off or silent, when the setting says so. */
+  offReason?: string
+  /** The bot's membership as last checked; `low-role` is a member below Developer. */
+  bot: 'member' | 'missing' | 'low-role' | 'unknown'
+  botRole?: ForgeRole
+  /** The bot's username on the forge, when known, for inviting it. */
+  botUsername?: string
+  webhook: 'ok' | 'missing' | 'failing' | 'unknown'
+  /** When the bot membership was last checked. */
+  checkedAt?: Timestamp
+  /** What keeps the setup from `ready`, in the order to fix it. */
+  missing: ('bot' | 'webhook' | 'automatic')[]
+}
+
+/** Holtkeeper's reviews of a repository over the last 30 days, from stored metrics. */
+export interface RepoReviewsSummary {
+  last30d: number
+  lastAt?: Timestamp
+  findings: number
+  resolved: number
+}
+
 /** One repository Holtkeeper knows about, with its health. */
 export interface RepoSummary {
   repo: RepoRef
   /** Set when the caller holds `settings:write` on this repository. */
   configurable?: true
+  /** Over the security, licenses and review cells the caller may read. */
   health: RepoHealthStatus
   cells: RepoHealthCells
-  /** Absent without `analyses:read`. */
-  freshness?: RepoFreshness
   /** When the newest record was stored; absent without records or without `analyses:read`. */
   lastAnalysedAt?: Timestamp
   /** Absent without `settings:read` on this repository (or a scope covering it). */
   updates?: RepoUpdatesSummary
   /** The newest audit's numbers, when the caller holds `audits:read` and there is one. */
   latestAudit?: SecuritySummary
-  /** The `mergeRequests.review` mode that applies to the repository. */
-  review?: { mode: MergeRequestReviewMode }
+  review: RepoReviewSetup
+  /** Absent without `analyses:read`. */
+  reviews?: RepoReviewsSummary
+  /** Where the root REVIEW.md comes from and the open proposals; absent without `analyses:read`. */
+  rules?: { source: 'repo' | 'virtual' | 'none'; proposals: number }
+  /** One deterministic sentence of at most three facts, worst first. */
+  summary: string
 }
 
 /**
@@ -1594,7 +1625,16 @@ export interface JobStats {
   workers?: JobWorkerView[]
 }
 
-export type { JobAttempt, JobFailureGroup, JobLogLine, JobStep, JobWait, WaitReason }
+export type {
+  JobAttempt,
+  JobFailureGroup,
+  JobLogLine,
+  JobProgress,
+  JobProgressStep,
+  JobStep,
+  JobWait,
+  WaitReason,
+}
 
 /** A repository (or a forge's fleet, for fleet-scope jobs) that has jobs the caller may read. */
 export interface JobTargetView {
@@ -2157,29 +2197,6 @@ export interface JobAnalyzerView {
   presets?: SettingPresetView[]
 }
 
-/** One analyzer's targets, counted by what the last freshness sweep decided. */
-export interface FreshnessCountsView {
-  analyzer: string
-  /** Due; the sweeper queues them as its hourly caps allow. */
-  stale: number
-  /** Stale or due but held back: debounce, night window, AI budget, a job already queued. */
-  waiting: number
-  fresh: number
-  /** Freshness does not run it there: a setting turned it off, or it is not set up or not used. */
-  skipped: number
-}
-
-/**
- * \`GET /api/automation/freshness\`: the last freshness sweep summed over the repositories whose
- * analyses the caller may read. \`at\` is absent before the first sweep.
- */
-export interface FreshnessOverview {
-  at?: Timestamp
-  nextAt?: Timestamp
-  sweepMinutes: number
-  analyzers: FreshnessCountsView[]
-}
-
 /** `GET /api/jobs/analyzers`. */
 export interface JobAnalyzerList {
   analyzers: JobAnalyzerView[]
@@ -2201,7 +2218,7 @@ export interface RepoStackView {
   conventions: Record<StackConventionStatus, number>
 }
 
-/** Overview cards of the repository hub, each opening its area of the Supply chain or Quality tab. */
+/** Overview cards of the repository hub, each opening its area of the Security or Libraries tab, or a sheet on Overview. */
 export type RepoCardKey =
   | 'security'
   | 'libraries'
@@ -2223,7 +2240,8 @@ export interface RepoCardSegment {
  */
 export interface RepoOverviewCard {
   key: RepoCardKey
-  section: 'supply' | 'quality'
+  /** The hub tab the card opens; `overview` cards open a sheet there (stale branches). */
+  section: 'security' | 'libraries' | 'overview'
   tone: HealthTone
   status: string
   value: string
@@ -2246,14 +2264,6 @@ export interface RepoReviewTotals {
   costUsd: number
 }
 
-/** Jobs of the repository this week (since Monday 00:00 UTC). */
-export interface RepoWorkSummary {
-  runs: number
-  failed: number
-  /** AI spend of those jobs; only with `ai:read` or `ai:admin`. */
-  costUsd?: number
-}
-
 /** What the review bot reads for the repository, as the Rules card counts it. */
 export interface RepoRulesSummary {
   /** Where the root REVIEW.md the review bot reads comes from. */
@@ -2262,15 +2272,6 @@ export interface RepoRulesSummary {
   links: number
   /** REVIEW.md proposals waiting for maintainers. */
   openProposals: number
-}
-
-/** The repository's release state from the Releases snapshot. */
-export type RepoReleaseSummary = Pick<
-  ReleaseBoardRow,
-  'stage' | 'latest' | 'next' | 'bump' | 'unreleased' | 'unreleasedCapped'
-> & {
-  /** The newest successful deploy of the latest version. */
-  deployed?: { environment: string; at: Timestamp }
 }
 
 /** One runtime or package manager the repository pins, e.g. `node` `18.20`. */
@@ -2317,10 +2318,9 @@ export interface RepoOverview {
   /** Runtimes and package managers from the newest `stack` record; empty without one. */
   toolchain: RepoToolchainEntry[]
   reviews30d: RepoReviewTotals
-  work: RepoWorkSummary
   rulesSummary: RepoRulesSummary
-  /** Absent without `releases:read` or while releases are off for the repository. */
-  release?: RepoReleaseSummary
+  /** The automatic review setup, as `GET /api/repos` reports it. */
+  review?: RepoReviewSetup
   access: RepoAccessSummary
 }
 
@@ -2355,14 +2355,25 @@ export interface ReviewRow {
 }
 
 /**
+ * Whose reviews a Reviews view shows: `mine` the merge requests the caller authored (matched by
+ * the GitLab usernames of their sign-in identities, case-insensitive), `active` the repositories
+ * the caller was active in during `period`, `all` everything they may read.
+ */
+export type ReviewScope = 'mine' | 'active' | 'all'
+
+/** Why a `mine` view is empty: the caller has no GitLab identity to match authors by. */
+export type ReviewScopeHint = 'no-gitlab-identity'
+
+/**
  * Query of `GET /api/reviews`: records created at or after `since` (default 30 days ago), newest
- * first, optionally of one repository (or of the caller's active repositories) and of one verdict.
+ * first, optionally of one repository and of one verdict, narrowed by `scope` (default `all`;
+ * `period` of `active` defaults to `6m`).
  */
 export interface ReviewQuery {
   /** `forge:path`. */
   repo?: string
-  /** Only repositories the caller was active in during this period (`MyActivity`). */
-  activity?: ActivityPeriod
+  scope?: ReviewScope
+  period?: ActivityPeriod
   verdict?: ReviewRow['verdict']
   since?: Timestamp
   /** Paging: only records created before this time. */
@@ -2390,18 +2401,47 @@ export interface ReviewList {
    */
   window?: ReviewWindowTotals
   nextBefore?: Timestamp
+  /** The scan stopped at its cap before filling the page, so it may be short. */
+  partial?: true
+  hint?: ReviewScopeHint
 }
 
-/** Query of `GET /api/reviews/quality`. */
-export interface ReviewQualityQuery {
-  /** What to group the comments by; default `category`. */
-  by?: 'category' | 'severity' | 'model' | 'promptVersion' | 'source'
-  /** `forge:path`. */
-  repo?: string
-  /** Only repositories the caller was active in during this period (`MyActivity`). */
-  activity?: ActivityPeriod
-  /** Only comments read at or after this time; default 90 days ago. */
-  since?: Timestamp
+/** One review job in the Live view. */
+export interface LiveReview {
+  jobId: string
+  repo: RepoRef
+  /**
+   * The merge request: title and author from the job's progress, else from the newest review
+   * record of the merge request; `!iid` stands in when neither has them.
+   */
+  mergeRequest: { iid: number; title?: string; author?: string; url?: string }
+  /** `reply` runs answer replies in the review's threads. */
+  kind: 'review' | 'reply'
+  /** How a person asked for it (`mention`, `button`, `command`, `mcp`), else the job trigger. */
+  trigger: string
+  status: JobStatus
+  createdAt: Timestamp
+  startedAt?: Timestamp
+  finishedAt?: Timestamp
+  progress?: JobProgress
+  /** Running with progress not updated for 2 minutes: the worker may be gone. */
+  stale?: true
+  analysisId?: string
+  verdict?: ReviewRow['verdict']
+  findings?: number
+  error?: string
+}
+
+/**
+ * `GET /api/reviews/live?scope=&period=&repo=`: review jobs running and queued now, and the ones
+ * that finished in the last 60 minutes (at most 20, newest first), on repositories the caller may
+ * read analyses of, narrowed by scope like `GET /api/reviews`. Asks no forge.
+ */
+export interface LiveReviews {
+  running: LiveReview[]
+  queued: LiveReview[]
+  finished: LiveReview[]
+  hint?: ReviewScopeHint
 }
 
 /** What happened to the review comments of one group on merged merge requests. */
@@ -2425,17 +2465,6 @@ export interface ReviewQualityRow {
   acceptance?: number
   /** `fixed + resolved` over the judged comments; absent when none is judged. */
   addressed?: number
-}
-
-/**
- * `GET /api/reviews/quality` — how Holtkeeper's review comments fared: per group, how many ended
- * in changed code, were resolved or ignored. Counts the comments of merged merge requests on
- * repositories the caller may read analyses of; no forge or model is asked.
- */
-export interface ReviewQuality {
-  by: NonNullable<ReviewQualityQuery['by']>
-  rows: ReviewQualityRow[]
-  total: ReviewQualityRow
 }
 
 /**
@@ -2476,7 +2505,8 @@ export interface ReviewMergeRequestCost {
 export interface ReviewTrendDay {
   /** `YYYY-MM-DD`. */
   day: string
-  costUsd: number
+  /** Absent without spend. */
+  costUsd?: number
   /** Comments the day's review records posted. */
   posted: number
   /** Comments of merged merge requests whose outcome was read that day, judged or not. */
@@ -2492,7 +2522,8 @@ export interface ReviewRepoRow {
   repo: string
   /** Merge requests with review spend or a review record in the period. */
   mergeRequests: number
-  costUsd: number
+  /** Absent without spend (see `ReviewAnalytics`). */
+  costUsd?: number
   /** Comments its review records posted. */
   posted: number
   /** Outcomes of its comments on merge requests merged in the period. */
@@ -2527,19 +2558,22 @@ export interface ReviewSizeRow {
 }
 
 /**
- * `GET /api/ai/reviews?period=week|month|30d&activity=` — what merge request reviews cost and
- * what came of them over the period. Needs `ai:read`; spend is limited to what the caller's
- * `ai:read` covers, review records and comments to repositories it may read analyses of, and
- * `activity` (`1m`, `3m`, `6m`) narrows both to the repositories the caller was active in.
+ * `GET /api/reviews/analytics?period=week|month|30d&scope=&period=` — what merge request reviews
+ * cost and what came of them over the period. Needs `analyses:read`; review records and comments
+ * are limited to repositories the caller may read analyses of and narrowed by `scope` as
+ * `GET /api/reviews` (the activity period is `activity`). Spend (`phases`, `days`,
+ * `mergeRequests`, every `costUsd`) is sent only to callers holding `ai:read` and limited to what
+ * it covers; under `mine` it comes from the review records' own costs, without the phase split
+ * (`phases` and `days` absent).
  */
 export interface ReviewAnalytics {
   period: { kind: 'week' | 'month' | '30d'; from: Timestamp; to: Timestamp }
   /** Review spend per phase, every phase present, in `ReviewAnalyticsPhase` order. */
-  phases: ReviewPhaseCost[]
+  phases?: ReviewPhaseCost[]
   /** Each UTC day of the period, oldest first. */
-  days: ReviewCostDay[]
+  days?: ReviewCostDay[]
   /** Spend of the merge requests whose runs recorded which one they reviewed. */
-  mergeRequests: {
+  mergeRequests?: {
     count: number
     costUsd: number
     /** Absent when `count` is 0. */
@@ -2617,6 +2651,7 @@ export interface ReviewAnalytics {
   }
   /** The review record scan stopped at its cap, so `runs` and `findings` are a lower bound. */
   partial?: true
+  hint?: ReviewScopeHint
 }
 
 /** A Reviews window in figures, for the strip above the table. */
@@ -3532,54 +3567,6 @@ export interface RepoAvatarInfo {
   updatedBy?: string
 }
 
-/** One run of a schedule: the jobs it queued at one moment and how they are doing. */
-export interface ScheduleRun {
-  /** When the run queued its jobs. */
-  at: Timestamp
-  /** Who started it by hand; absent for timed runs. */
-  actor?: string
-  jobs: number
-  queued: number
-  running: number
-  succeeded: number
-  failed: number
-  /** Jobs an AI budget refused or stopped. */
-  blocked: number
-  canceled: number
-  analyzers: string[]
-  /** First job start and, once nothing is queued or running, last job end. */
-  startedAt?: Timestamp
-  finishedAt?: Timestamp
-  /** Up to five failed jobs. */
-  failures: { id: string; analyzer: string; repo: RepoRef; error?: string }[]
-}
-
-/**
- * `GET /api/schedules/runs?limit=10`: recent runs of every schedule, newest first, and `next`, its
- * next five run times in order as `nextRuns` computes them (time zone, windows and jitter applied;
- * empty for a disabled schedule).
- */
-export interface ScheduleRunList {
-  schedules: { id: string; runs: ScheduleRun[]; next: Timestamp[] }[]
-}
-
-/**
- * `POST /api/schedules/:id/run` answers 202 at once; listing repositories and queueing goes on in
- * the background and ends in a `schedule.run_result` audit event with `ScheduleRunResult` details.
- */
-export interface ScheduleRunStarted {
-  id: string
-  startedAt: string
-}
-
-/** Details of a `schedule.run_result` audit event: what a manual run queued, or why it failed. */
-export interface ScheduleRunResult {
-  queued: number
-  /** Jobs left out because the same analyzer already waits or runs for that repository. */
-  skipped: number
-  error?: string
-}
-
 /** How one repository learns about forge changes. */
 export interface RepoUpdatesView {
   repo: RepoRef
@@ -4067,8 +4054,6 @@ export interface McpTokenView {
   expiresAt?: Timestamp
   /** Updated at most once an hour. */
   lastUsedAt?: Timestamp
-  /** Toolsets the endpoint serves the token, in catalog order (`mcpToolsetCatalog`). */
-  toolsets: McpToolsetName[]
   /**
    * How the token's agents report exposed secrets. Only the owner ever sees it: no administrator
    * view, audit event or statistic carries it.
@@ -4083,8 +4068,6 @@ export interface McpTokenList {
   available: boolean
   /** Secret reports of this deployment; absent when `server.secretReports` is `false`. */
   secretReports?: SecretReportsInfo
-  /** The toolsets a token can turn on or off, with their defaults. */
-  toolsets: McpToolsetInfo[]
 }
 
 /**
@@ -4113,16 +4096,6 @@ export interface CreateMcpTokenInput {
   expiresInDays?: number
   /** Default `SecretReportsInfo.defaultMode`. */
   secretReports?: SecretReportingMode
-  /** Toolsets to serve; default `defaultMcpToolsets` (QA tasks off). */
-  toolsets?: McpToolsetName[]
-}
-
-/**
- * `PUT /api/api-surface/mcp/tokens/:id/toolsets`: the toolsets the token serves from its next
- * call; audited.
- */
-export interface McpTokenToolsetsInput {
-  toolsets: McpToolsetName[]
 }
 
 /** Answer to `POST /api/api-surface/mcp/tokens`. */
@@ -4350,27 +4323,22 @@ export interface HomeRepoRef {
   repo: string
 }
 
-/** The rule that raised a Needs-attention item. */
+/** The rule that raised a Needs-action item. */
 export type HomeAttentionKind =
   | 'job-failures'
   | 'budget-blocked'
-  | 'urgent-vulnerability'
-  | 'vulnerabilities'
-  | 'allowlist'
   | 'allowlist-expiring'
-  | 'release'
   | 'review-suggestions'
-  | 'stale-analyses'
-  | 'not-analysed'
+  | 'review-setup'
 
 /** How urgent a Needs-attention item is; the list is sorted by it, most urgent first. */
 export type HomeSeverity = 'critical' | 'high' | 'medium' | 'low'
 
 /**
- * The one action a Needs-attention row offers. `retry` re-queues `analyzer` on every repository of
+ * The one action a Needs-action row offers. `retry` re-queues `analyzer` on every repository of
  * the item (`POST /api/jobs`), offered only when the caller holds `analyses:run` on each of them.
- * `review` and `renew` open the matching Inbox item; `open` goes
- * to the page that shows the cause. `href` is set for every type but `retry`.
+ * `review`, `renew` and `open` go to the page that shows the cause. `href` is set for every type
+ * but `retry`.
  */
 export type HomeAttentionAction =
   | { type: 'retry'; label: string; analyzer: string }
@@ -4390,37 +4358,11 @@ export interface HomeAttentionItem {
   count: number
   /** When it started or was last seen, for the age. */
   at: string
-  /**
-   * Web UI path to act on it, query string included. Pending learnings and allowlist entries open
-   * their Inbox item (`/inbox?item=<InboxItem.id>&kind=`).
-   */
+  /** Web UI path to act on it, query string included. */
   href: string
   action: HomeAttentionAction
   /** The caller snoozed `id` and the snooze has not run out; snoozed items stay in the list. */
   snoozed?: boolean
-}
-
-/** Areas of What changed, each a group of audit log actions. */
-export type HomeChangeKind = 'settings' | 'knowledge' | 'repo' | 'credentials' | 'access'
-
-/**
- * One audit log event of What changed. `text` is one deterministic sentence without the actor's
- * name, built only from whitelisted fields (the action, the repository, setting keys, advisory
- * ids), never from free text or changed values.
- */
-export interface HomeChange {
-  /** The audit event id. */
-  id: string
-  kind: HomeChangeKind
-  /** e.g. `Changed the setting releases`. */
-  text: string
-  /** Web UI path of the page that shows what changed. */
-  href: string
-  at: Timestamp
-  /** Principal id of who acted, resolved in `HomeView.people`. */
-  actor: string
-  /** Absent for instance-level events. */
-  repo?: HomeRepoRef
 }
 
 /** This week's AI spend against the budget that covers everything the caller may read. */
@@ -4443,99 +4385,54 @@ export interface HomeSpend {
   byFeature: { feature: string; costUsd: number; runs: number }[]
 }
 
+/** A critical vulnerability on Home: one advisory in one package over the repositories it is open in. */
+export interface HomeVulnRow {
+  advisory: string
+  package: string
+  severity: 'critical'
+  repos: number
+  fixAvailable: boolean
+  /** Web UI path of the finding on Security. */
+  href: string
+}
+
 /**
- * `GET /api/home`: the Home page in one read, built from stored data only (no forge calls) and
- * filtered by the caller's permissions: job items and analyses need `analyses:read`, vulnerability
- * items `audits:read`, release items `releases:read`, open REVIEW.md suggestions
- * `settings:write` on their repository, changes what History shows the caller, spend
- * `ai:read`, allowlist entries `settings:write` on their scope. Filtering by the viewer's activity is
- * left to the client: every row names its repositories. Repository health lives
- * in `/api/repos`, not here.
+ * `GET /api/home?filter=all|activity-6m|activity-3m|activity-1m`: the Overview in one read,
+ * built from stored data only (no forge calls), cached 30 seconds per principal and filter.
+ * Activity filters narrow repositories to the caller's active ones. `vulnerabilities` needs
+ * `audits:read` (open findings of the newest audits, allowlisted ones left out), `reviews`
+ * `analyses:read`, `spend` `ai:read`; `actions` are the items the caller can act on: job
+ * failures (`analyses:read`), budget stops, allowlist entries expiring within 7 days or expired
+ * (`settings:write` on their scope), open REVIEW.md suggestions and repositories whose automatic
+ * review is not set up (both `settings:write` on the repository).
  */
 export interface HomeView {
   generatedAt: string
-  attention: HomeAttentionItem[]
-  /** History of the last `changesDays` days, newest first. */
-  changes: HomeChange[]
-  changesDays: number
-  /** Absent without `ai:read`. */
+  vulnerabilities?: {
+    /** Critical and urgent advisories; `top` holds at most 5, most repositories first. */
+    critical: { findings: number; repos: number; top: HomeVulnRow[] }
+    other: {
+      severities: { high: number; medium: number; low: number }
+      findings: number
+      repos: number
+      /** Open high findings now minus in each repository's audit before; absent without one. */
+      deltaHigh?: number
+    }
+    /** Repositories with an audit, and the readable ones without. */
+    scanned: number
+    notScanned: number
+  }
+  reviews?: {
+    running: number
+    queued: number
+    last7d: number
+    findings7d: number
+    /** Share (0..1) of the last 7 days' findings whose threads are resolved; absent without findings. */
+    resolvedShare?: number
+  }
+  /** Most urgent first. */
+  actions: HomeAttentionItem[]
   spend?: HomeSpend
-  /** Names and avatars of the users among `changes` actors. */
-  people: Record<string, PersonView>
-}
-
-/** What an Inbox item asks a person to decide. */
-export type InboxKind = 'allowlist' | 'budget'
-
-/** What every Inbox item carries, whatever its kind. */
-interface InboxItemBase {
-  /** `<kind>:<source id>`, stable while the decision waits; also the id a snooze names. */
-  id: string
-  kind: InboxKind
-  title: string
-  /** Where the decision applies, as people read it: `acme/widget-kit`, `acme/**`, `All repositories`. */
-  scope: string
-  /** Repositories it concerns; empty for items above any repository. */
-  repos: HomeRepoRef[]
-  detail?: string
-  /** Web UI path that opens the item, built with `webPaths`. */
-  href: string
-  /** When the decision started waiting. */
-  createdAt: Timestamp
-  /** Principal id of whoever proposed it, resolved in `InboxFeed.people`; absent for the system. */
-  proposedBy?: string
-  /** The caller snoozed `id` and the snooze has not run out. */
-  snoozed: boolean
-  /** When the decision lapses on its own (an allowlist entry expiring); absent when it never does. */
-  dueAt?: Timestamp
-}
-
-/** An `audit.allowlist` entry that expires within 7 days or has expired. */
-export interface InboxAllowlistItem extends InboxItemBase {
-  kind: 'allowlist'
-  /** The `audit.allowlist` setting entry holding it. */
-  settingId: string
-  settingScope: Scope
-  entry: AllowlistEntry
-  /** Last day the entry applies, `YYYY-MM-DD`. */
-  expires: string
-  expired: boolean
-}
-
-/**
- * This week's AI spend passed the `llm.budget` `warnPercent`. At most one per budget and week;
- * nothing to approve, dismissing it only acknowledges the warning.
- */
-export interface InboxBudgetItem extends InboxItemBase {
-  kind: 'budget'
-  /** Monday of the week, `YYYY-MM-DD`. */
-  week: string
-  spentUsd: number
-  weeklyUsd: number
-  warnPercent: number
-  /** The `llm.budget` setting entry that applies; absent when the defaults do. */
-  settingId?: string
-}
-
-/** One decision waiting in the Inbox. */
-export type InboxItem = InboxAllowlistItem | InboxBudgetItem
-
-/**
- * `GET /api/inbox`: every decision the caller may make, oldest first. Snoozed items are included
- * with `snoozed: true`. Decisions are not available through MCP.
- */
-export interface InboxFeed {
-  items: InboxItem[]
-  /** Names and avatars of the users among `proposedBy`. */
-  people: Record<string, PersonView>
-}
-
-/**
- * `GET /api/inbox/count`: the size of `InboxFeed` without snoozed items, read from stored data only
- * (no forge calls); answers with an ETag.
- */
-export interface InboxCount {
-  total: number
 }
 
 /**
@@ -4558,7 +4455,7 @@ export interface AllowlistRenewInput {
 
 /**
  * A personal snooze: the item `id` stays visible but counts as handled until `until`. Ids are
- * `HomeAttentionItem.id` or `InboxItem.id`; a job failure is `job-failures:<analyzer>:<signature>`,
+ * `HomeAttentionItem.id`; a job failure is `job-failures:<analyzer>:<signature>`,
  * or `job-failures:<analyzer>:<repo>` when the failure has no signature.
  */
 export interface Snooze {

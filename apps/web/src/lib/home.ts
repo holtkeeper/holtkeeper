@@ -7,32 +7,14 @@ import type {
   HomeSpend,
   HomeView,
   RepoHealthCellKey,
+  RepoReviewSetup,
   RepoHealthStatus,
   RepoSummary,
 } from '@holtkeeper/api'
 
 import type { StatusTone } from '../ui/colors.ts'
 import type { DotTone } from '../ui/Legend.tsx'
-import type { Tick } from '../ui/TickStrip.tsx'
 import { repoKey } from './repo.ts'
-
-/**
- * Needs attention and What changed under the repository filter: unchanged without `active`, else
- * the rows about no repository or about one of `active` (`forge:path`). A UI default, the server
- * already filtered by permission.
- */
-export function filterHome(
-  home: Pick<HomeView, 'attention' | 'changes'>,
-  active: readonly string[] | undefined,
-): Pick<HomeView, 'attention' | 'changes'> {
-  if (!active) return { attention: home.attention, changes: home.changes }
-  const keep = new Set(active)
-  const about = (repos: readonly string[]) => !repos.length || repos.some((repo) => keep.has(repo))
-  return {
-    attention: home.attention.filter((item) => about(item.repos.map((ref) => ref.repo))),
-    changes: home.changes.filter((change) => about(change.repo ? [change.repo.repo] : [])),
-  }
-}
 
 /** Needs-attention rows in server order, snoozed ones moved after the rest. */
 export const attentionRows = (items: readonly HomeAttentionItem[]): HomeAttentionItem[] => [
@@ -44,14 +26,9 @@ export const attentionRows = (items: readonly HomeAttentionItem[]): HomeAttentio
 export const attentionKindLabel: Record<HomeAttentionKind, string> = {
   'job-failures': 'Job failure',
   'budget-blocked': 'AI budget',
-  'urgent-vulnerability': 'Urgent vulnerability',
-  vulnerabilities: 'Vulnerability',
-  allowlist: 'Allowlist',
   'allowlist-expiring': 'Allowlist',
-  release: 'Release',
   'review-suggestions': 'Review suggestions',
-  'stale-analyses': 'Stale analysis',
-  'not-analysed': 'Not analysed',
+  'review-setup': 'Review setup',
 }
 
 /** How Needs attention groups its rows. */
@@ -119,22 +96,6 @@ export const severityLabel: Record<HomeSeverity, string> = {
   low: 'Low',
 }
 
-/** Words for a repository's overall health. */
-export const healthLabels: Record<RepoHealthStatus, string> = {
-  failing: 'Failing',
-  warnings: 'With warnings',
-  'not-analysed': 'Not analysed',
-  healthy: 'Healthy',
-}
-
-/** Dot tone of a repository's overall health. */
-export const healthTones: Record<RepoHealthStatus, DotTone> = {
-  failing: 'danger',
-  warnings: 'warning',
-  'not-analysed': 'none',
-  healthy: 'success',
-}
-
 /** Dot tone of one health cell. */
 export const cellTones: Record<HealthTone, DotTone> = {
   bad: 'danger',
@@ -153,24 +114,24 @@ export const healthTagTone: Record<HealthTone, StatusTone> = {
   none: 'default',
 }
 
-/** Tag tone of a dot tone: no data reads as a plain tag. */
-export const dotToTagTone = (tone: DotTone): StatusTone => (tone === 'none' ? 'default' : tone)
-
 /** Health cells in table order, with their column names. */
 export const healthCells: readonly { key: RepoHealthCellKey; label: string }[] = [
-  { key: 'jobs', label: 'Jobs' },
   { key: 'security', label: 'Security' },
-  { key: 'release', label: 'Release' },
   { key: 'licenses', label: 'Licenses' },
+  { key: 'review', label: 'Review' },
 ]
 
-/** Health statuses worst first, the order of the fleet strip, its legend and the ranking. */
-export const healthOrder: readonly RepoHealthStatus[] = [
-  'failing',
-  'warnings',
-  'not-analysed',
-  'healthy',
-]
+/** The review state tag of a repository card, with its tone. */
+export const reviewStateTag: Record<RepoReviewSetup['state'], { label: string; tone: StatusTone }> =
+  {
+    ready: { label: 'Reviewing', tone: 'success' },
+    off: { label: 'Review off', tone: 'default' },
+    silent: { label: 'Silent', tone: 'default' },
+    incomplete: { label: 'Not set up', tone: 'warning' },
+  }
+
+/** Health statuses worst first, the order of the ranking. */
+const healthOrder: readonly RepoHealthStatus[] = ['failing', 'warnings', 'not-analysed', 'healthy']
 
 /** A repository placed in the worst-first ranking. */
 export interface RankedRepo {
@@ -201,44 +162,6 @@ export function repoHealth(repos: readonly RepoSummary[]): RankedRepo[] {
         a.key.localeCompare(b.key),
     )
 }
-
-/** Fleet totals: repositories per health status and records that are no longer current. */
-export interface FleetCounts {
-  repos: number
-  byStatus: Record<RepoHealthStatus, number>
-  /** Sum of `total - current` over the repositories' freshness the caller may read. */
-  staleAnalyses: number
-}
-
-/** Totals of `repos`; every status is present, zero when no repository has it. */
-export function fleetCounts(repos: readonly RepoSummary[]): FleetCounts {
-  const byStatus: Record<RepoHealthStatus, number> = {
-    failing: 0,
-    warnings: 0,
-    'not-analysed': 0,
-    healthy: 0,
-  }
-  let staleAnalyses = 0
-  for (const repo of repos) {
-    byStatus[repo.health] += 1
-    if (repo.freshness) staleAnalyses += Math.max(repo.freshness.total - repo.freshness.current, 0)
-  }
-  return { repos: repos.length, byStatus, staleAnalyses }
-}
-
-const tickTones: Record<RepoHealthStatus, Tick['tone']> = {
-  failing: 'danger',
-  warnings: 'warning',
-  'not-analysed': 'skipped',
-  healthy: 'success',
-}
-
-/** One tick per ranked repository, worst first, labelled with its path and health. */
-export const fleetTicks = (ranked: readonly RankedRepo[]): Tick[] =>
-  ranked.map(({ summary }) => ({
-    tone: tickTones[summary.health],
-    label: `${summary.repo.path}: ${healthLabels[summary.health]}`,
-  }))
 
 /** One feature on the spend meter, colored on a monochrome scale. */
 export interface SpendSegment {
@@ -291,3 +214,27 @@ export function spendSegments(spend: Pick<HomeSpend, 'byFeature'>, top = 4): Spe
     },
   ]
 }
+
+/** The Other vulnerabilities bar: open high, medium and low findings. */
+export const otherVulnSegments = (
+  severities: NonNullable<HomeView['vulnerabilities']>['other']['severities'],
+) => [
+  { value: severities.high, tone: 'danger' as const, label: 'high' },
+  { value: severities.medium, tone: 'warning' as const, label: 'medium' },
+  { value: severities.low, tone: 'info' as const, label: 'low' },
+]
+
+/** "+2 high since the audits before", "-1 high …", or "No change …"; `undefined` without a delta. */
+export function deltaHighText(delta: number | undefined): string | undefined {
+  if (delta === undefined) return undefined
+  if (delta === 0) return 'No change in high findings since the audits before'
+  return `${delta > 0 ? '+' : '−'}${Math.abs(delta)} high since the audits before`
+}
+
+/** Repositories worst first, the order before anyone sorts and the tie-break after. */
+export const worstFirst = (repos: readonly RepoSummary[]): RepoSummary[] =>
+  repoHealth(repos).map((ranked) => ranked.summary)
+
+/** When a snooze made now ends: `days` later, one by default. */
+export const snoozeUntil = (now: Date, days = 1): string =>
+  new Date(now.getTime() + days * 86_400_000).toISOString()

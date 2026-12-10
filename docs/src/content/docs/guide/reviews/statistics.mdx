@@ -1,0 +1,58 @@
+---
+title: Statistics
+description: See what came of review comments over time, per repository, severity and category, how people replied, how fast reviews came and, with access to spend, what reviews cost.
+panel: Reviews › Statistics
+route: /reviews/stats
+permission: analyses:read
+sidebar:
+  order: 2
+---
+
+import { Screen, Segmented, Strip, Toolbar } from '@ui'
+
+See what came of review comments over time, per repository, severity and category, how people replied, how fast reviews came and, with access to spend, what reviews cost.
+
+<Screen
+  title="Reviews › Statistics"
+  caption="The same scope switch as Live, and a range: this week, this month or the last 30 days."
+>
+  <Toolbar title="Statistics">
+    <Segmented slot="start" items={['My MRs', 'My repositories', 'All I can access']} active={2} />
+    <Segmented items={['This week', 'This month', 'Last 30 days']} active={0} />
+  </Toolbar>
+  <Strip
+    items={[
+      { value: '$18.40', label: 'review spend' },
+      { value: 37, label: 'merge requests' },
+      { value: 112, label: 'comments posted' },
+      { value: 19, label: 'replies' },
+      { value: '64%', label: 'accepted', tone: 'ok' },
+    ]}
+  />
+</Screen>
+
+## Whose reviews
+
+The switch works as on [Live](/guide/reviews/live/#whose-reviews): your merge requests, the repositories you were active in, or everything you may read. The range covers the budget week, the calendar month or the last 30 days.
+
+## What the page shows
+
+| Section                       | What it shows                                                                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Cost by phase                 | Daily review spend split into first reviews, new commits, rechecks and replies, and each phase's share.                        |
+| Cost per merge request        | Mean, median and 90th percentile cost per merge request and the most expensive ones.                                           |
+| Reviews and replies           | Full and incremental reviews, skipped runs, and how the bot answered when someone replied in a thread.                         |
+| What happened to the comments | Comments posted, findings the verification pass refuted, and what became of comments on merged merge requests.                 |
+| Usefulness over time          | Accepted and addressed shares and, per day, the comments judged fixed, resolved or ignored.                                    |
+| Noise                         | How often the bot agreed with pushback, the 👎 share, merge requests without comments, and outcomes per severity and category. |
+| Where reviews pay off         | Repositories with their merge requests, comments, outcomes and accepted share.                                                 |
+| Speed                         | How long reviews and replies took from the event to the result, queue wait and work time, and full reviews by size.            |
+
+:::note
+Spend appears only for people with `ai:read`: the strip's spend figures, Cost by phase, Cost per merge request and every cost column. Under **My MRs** spend comes from the reviews' own costs, without the split by phase.
+:::
+
+## Related
+
+- [Live](/guide/reviews/live/) — reviews running now and the review list.
+- [AI spend](/guide/ops/ai-spend/) — every AI cost against the weekly budget.

@@ -109,13 +109,13 @@ function Views({
 }
 
 /**
- * Supply › Security: the current state from the newest audit of every readable repository —
+ * Security › Vulnerabilities: the current state from the newest audit of every readable repository —
  * findings grouped by advisory and package — and the allowlist, as views kept in `?view=`.
  * `?repo=` narrows every view to one repository.
  */
 export function SecurityPage() {
-  const search = useSearch({ from: '/app/supply/security' })
-  const navigate = useNavigate({ from: '/supply/security' })
+  const search = useSearch({ from: '/app/security' })
+  const navigate = useNavigate({ from: '/security' })
   const repo = parseRepoKey(search.repo)
   const update = (patch: Partial<SecuritySearch>) =>
     void navigate({

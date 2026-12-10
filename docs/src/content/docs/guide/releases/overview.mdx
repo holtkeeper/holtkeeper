@@ -92,9 +92,13 @@ With many environments the columns fold into one strip of ticks per row:
   </Stack>
 </Screen>
 
-Repository, stage, latest, next, unreleased and CI sort; <Ui>By state</Ui> restores the default order. **Stage** filters by state and **Environment** keeps repositories that deploy to the chosen environments. A row opens the repository's [timeline](/guide/releases/timeline/).
+Repository, stage, latest, next, unreleased and CI sort; <Ui>By state</Ui> restores the default order. **Stage** filters by state and **Environment** keeps repositories that deploy to the chosen environments. A row opens the repository's [timeline](#one-repositorys-timeline).
 
 Repositories you may set up but that do not release here yet are listed under the table with a picker and <Ui>Set up</Ui>.
+
+## One repository's timeline
+
+A row opens the repository's timeline in a side sheet: the next version, every environment with what it runs, and past versions with their tasks and deploys. The repository hub's **Releases** tab shows the same timeline above the notification setup.
 
 ## Stages
 
@@ -118,7 +122,7 @@ From most to least urgent:
 Releases are off for every repository until someone sets them up.
 
 1. Choose <Ui>Set up releases</Ui>, or <Ui>Set up</Ui> under the table. You need `settings:write` on the repository.
-2. Follow the [flow setup](/guide/releases/flow-setup/) wizard; it reads the repository and suggests a flow.
+2. Follow the [notification setup](/guide/releases/notification-setup/) wizard on the repository's **Releases** tab; it reads the repository and suggests a flow.
 3. Save with **Turn releases on when I finish**. The repository joins the overview.
 
 <Ui>Configure</Ui> opens the `releases` setting for broader scopes. <Ui>⋯</Ui> ›
@@ -194,7 +198,6 @@ The impact block needs the new version's API to be read first, so a message can 
 
 ## Related
 
-- [Timeline](/guide/releases/timeline/) — one repository's next version, environments and past versions.
-- [Flow setup](/guide/releases/flow-setup/) — branches, versions and environments.
+- [Notification setup](/guide/releases/notification-setup/) — branches, versions and environments.
 - [Slack](/guide/settings/slack/) — connect the Slack app.
 - [Agents › Tools](/agents/tools/) — `release_rules` for coding agents; release state stays here and in Chat.

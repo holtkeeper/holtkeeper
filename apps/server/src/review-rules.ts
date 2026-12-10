@@ -329,3 +329,37 @@ export async function rulesSummaryOf(
     file?.useVirtual || (!real && virtual) ? (virtual ? 'virtual' : 'none') : real ? 'repo' : 'none'
   return { reviewMd, links: links.length, openProposals: open.length }
 }
+
+/**
+ * Where each repository's root REVIEW.md comes from and its open proposals, as `rulesSummaryOf`
+ * says them, with one proposals read for all of them.
+ */
+export async function rulesStatuses(
+  store: Pick<Store, 'reviewRules'> & Partial<Pick<Store, 'kv'>>,
+  repos: readonly RepoRef[],
+): Promise<Map<string, { source: 'repo' | 'virtual' | 'none'; proposals: number }>> {
+  const open = await store.reviewRules.proposals({ status: ['open'], limit: 5000 })
+  const counts = new Map<string, number>()
+  for (const proposal of open) counts.set(proposal.repo, (counts.get(proposal.repo) ?? 0) + 1)
+  const rows = await Promise.all(
+    repos.map(async (repo) => {
+      const key = repoKey(repo)
+      const [file, seen] = await Promise.all([
+        store.reviewRules.getFile(key),
+        store.kv?.get(rootSeenKey(key)),
+      ])
+      const real = seen === true
+      const virtual = Boolean(file?.text.trim())
+      const source: 'repo' | 'virtual' | 'none' =
+        file?.useVirtual || (!real && virtual)
+          ? virtual
+            ? 'virtual'
+            : 'none'
+          : real
+            ? 'repo'
+            : 'none'
+      return [key, { source, proposals: counts.get(key) ?? 0 }] as const
+    }),
+  )
+  return new Map(rows)
+}

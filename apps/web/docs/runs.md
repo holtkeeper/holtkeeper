@@ -8,10 +8,10 @@ Part of the web app's [Ops](README.md#runs) docs.
 
 ### Header
 
-- **Configure** (ghost, global `settings:read`) opens Settings › Analyzers, with the filtered analyzer's sheet open (`?item=<kind>`) when the Analyzer filter is set; the ⋯ menu has **Copy link** and, with a schedule filter, **Show on Automation**; **Run analyzer** (`analyses:run`) opens the run dialog (`useRunJob`).
+- **Configure** (ghost, global `settings:read`) opens Settings › Analyzers, with the filtered analyzer's sheet open (`?item=<kind>`) when the Analyzer filter is set; the ⋯ menu has **Copy link**; **Run analyzer** (`analyses:run`) opens the run dialog (`useRunJob`).
 - The repository filter narrows everything on the page to the repositories the viewer was active in (_My activity_) or leaves it at everything the viewer may read; a chosen repository wins over the filter, and fleet-scope runs (`forge:*`, shown as _fleet of <forge>_) stay under _My activity_. An empty activity set shows `NoActivityState`; until the filter is known (`useRepoFilter().ready`) the list shows placeholders and nothing is requested.
 - **Segments** (`runsSegment`, `?view=`): **All**, **Failures** (failed runs; the count is `queue.failed` of the stats window) and **Queue** (queued runs; the count is `queue.queued`). Failures and Queue fix the status, so switching segments drops the status filter (`runsSegmentWith`); `runsFilter` turns the params into the list filters.
-- **Filter pills** are single-choice `FilterButton`s: Status (All only), Analyzer, Repository and Trigger. A schedule (`?schedule=`, from Automation) and a failure signature (`?signature=`, from a recurring failure or a run) show as removable chips.
+- **Filter pills** are single-choice `FilterButton`s: Status (All only), Analyzer, Repository and Trigger. A schedule (`?schedule=`, from a run's facts) and a failure signature (`?signature=`, from a recurring failure or a run) show as removable chips.
 - The search field (`/` focuses it, `?q=`) is sent to the server after 300 ms (`runsFilter` passes `q` to `GET /api/jobs` and `GET /api/jobs/count`), which matches id prefix, repository and analyzer kind or label over every run the viewer may read, not only the loaded pages; the footer total counts the matches.
 
 ### Queue health
@@ -34,7 +34,7 @@ Under the table in All and Failures: `GET /api/jobs/failures` over the scope and
 
 A row opens `RunSheet` (J/K step through the shown rows, **Open as page**, the steps of the latest attempt as the progress bar, **Cancel run** or **Run again** and **Open result** in the ⋯ menu). Tabs:
 
-1. **Steps**: the status, target, ref and attempt; why it ran from `GET /api/jobs/:id/why` (origin, outcome, wait reasons) with **Show on Automation** and **Runs with the same failure**; the error; the attempt strip (one segment per attempt with its status) and the picked attempt's step timeline and log tail; then the run facts: trigger, requester, worker with the execution `mode` from `JobWhy`, attempts, created, started with the claim delay (`claimDelay`), finished, duration, cost and the options (`optionsSummary`, **Show** for the JSON).
+1. **Steps**: the status, target, ref and attempt; why it ran from `GET /api/jobs/:id/why` (origin, outcome, wait reasons) with **Runs with the same failure**; the error; the attempt strip (one segment per attempt with its status) and the picked attempt's step timeline and log tail; then the run facts: trigger, requester, worker with the execution `mode` from `JobWhy`, attempts, created, started with the claim delay (`claimDelay`), finished, duration, cost and the options (`optionsSummary`, **Show** for the JSON).
 2. **Logs**: the picked attempt's log, following live lines while it runs.
 3. **Findings**: the stored result's title and headline metrics, with **Open result**.
 4. **Cost**: what the agent runs cost and each agent run with its transcript (`JobAgentRuns`; the model's reasoning, when the provider returns it, folds out above its text).

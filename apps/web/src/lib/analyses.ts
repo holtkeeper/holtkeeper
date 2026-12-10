@@ -22,45 +22,50 @@ const exhaustive: MissingBlock extends never ? true : never = true
 void exhaustive
 
 /**
- * Workspace pages for analysis kinds: route, the workspace and repository hub area they belong to,
- * kind, title and the metrics their trend prefers.
+ * Workspace pages for analysis kinds: route, the workspace and repository hub tab and area they
+ * belong to, kind, title and the metrics their trend prefers.
  */
 export const analysisPages = [
   {
-    to: '/supply/libraries',
-    workspace: 'supply',
+    to: '/libraries',
+    workspace: 'libraries',
+    tab: 'libraries',
     section: 'libraries',
     kind: 'depgraph',
     title: 'Libraries',
     trend: [/cycle/i, /duplicate/i],
   },
   {
-    to: '/quality/branches',
-    workspace: 'quality',
+    to: '/repos',
+    workspace: 'repos',
+    tab: 'overview',
     section: 'branches',
     kind: 'branches',
     title: 'Branches',
     trend: [/clean up/i, /stale/i],
   },
   {
-    to: '/supply/licenses',
-    workspace: 'supply',
+    to: '/security/licenses',
+    workspace: 'security',
+    tab: 'security',
     section: 'licenses',
     kind: 'licenses',
     title: 'Licenses',
     trend: [/violations/i, /unknown/i],
   },
   {
-    to: '/supply/public-api',
-    workspace: 'supply',
+    to: '/libraries/public-api',
+    workspace: 'libraries',
+    tab: 'libraries',
     section: 'public-api',
     kind: 'api-surface',
     title: 'Public API',
     trend: [/documented/i, /exports/i],
   },
   {
-    to: '/quality/reviews',
-    workspace: 'quality',
+    to: '/reviews',
+    workspace: 'reviews',
+    tab: 'reviews',
     section: 'reviews',
     kind: 'review',
     title: 'Reviews',
@@ -68,18 +73,18 @@ export const analysisPages = [
   },
 ] as const
 
-/** Where records of the fleet-scoped `stack` kind belong: Supply › Stack. */
-export const stackRecords = { to: '/supply/stack', kind: 'stack', title: 'Stack' } as const
+/** Where records of the fleet-scoped `stack` kind belong: Libraries › Stack. */
+export const stackRecords = { to: '/libraries/stack', kind: 'stack', title: 'Stack' } as const
 
 /**
- * The repository hub tab and area that show records of `kind`: Quality or Supply chain and the
- * kind's area there, `undefined` for kinds without one (the hub's Overview).
+ * The repository hub tab and area that show records of `kind`, `undefined` for kinds without one
+ * (the hub's Overview).
  */
 export function recordRepoTab(
   kind: string,
-): { tab: 'quality' | 'supply'; section: string } | undefined {
+): { tab: (typeof analysisPages)[number]['tab']; section: string } | undefined {
   const page = analysisPages.find((p) => p.kind === kind)
-  return page ? { tab: page.workspace, section: page.section } : undefined
+  return page ? { tab: page.tab, section: page.section } : undefined
 }
 
 /**

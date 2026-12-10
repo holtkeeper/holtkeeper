@@ -28,7 +28,6 @@ export { SideSheet, quietActionsOf } from './SideSheet.tsx'
 export { SegmentBar } from './SegmentBar.tsx'
 export { TickStrip } from './TickStrip.tsx'
 export { Tag } from './Tag.tsx'
-export { FlowCanvas, type FlowDrawer } from './FlowCanvas.tsx'
 /** @public */
 export { Crumbs, type Crumb } from './Crumbs.tsx'
 /** @public */

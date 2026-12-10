@@ -823,6 +823,45 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(await store.jobs.heartbeat(queued.id, 'w1', t(7))).toBeFalse()
     })
 
+    test('jobs: progress is kept while running and cleared when the job stops', async () => {
+      const progress = (id: string) => ({
+        steps: [
+          { id: 'prepare', label: 'Prepare', status: 'done' as const },
+          { id, label: 'Review', status: 'running' as const, detail: '2 of 3 parts' },
+        ],
+        minutesLeft: 4,
+        subject: { title: 'Add widget', author: 'sam', url: 'https://forge.test/w/1' },
+        updatedAt: t(2),
+      })
+      const a = await store.jobs.enqueue(job('games/a', t(0)))
+      const b = await store.jobs.enqueue(job('games/b', t(0)))
+      const c = await store.jobs.enqueue(job('games/c', t(0)))
+      const d = await store.jobs.enqueue(job('games/d', t(0), { maxAttempts: 2 }))
+      expect(await store.jobs.progress(a.id, 'w1', progress('review'))).toBeFalse()
+      for (let i = 0; i < 4; i++) await store.jobs.claim('w1', t(1))
+      expect(await store.jobs.progress(a.id, 'w2', progress('review'))).toBeFalse()
+      for (const each of [a, b, c, d])
+        expect(await store.jobs.progress(each.id, 'w1', progress('review'))).toBeTrue()
+      expect((await store.jobs.get(a.id))?.progress).toEqual(progress('review'))
+      expect((await store.jobs.list({ status: 'running' }))[0]?.progress).toEqual(
+        progress('review'),
+      )
+
+      expect((await store.jobs.complete(a.id, { at: t(3) }))?.progress).toBeUndefined()
+      expect((await store.jobs.cancel(b.id, t(3)))?.progress).toBeUndefined()
+      expect(
+        (await store.jobs.block(c.id, { at: t(3), error: 'budget' }))?.progress,
+      ).toBeUndefined()
+      expect(
+        (await store.jobs.fail(d.id, { at: t(3), error: 'boom', retryAt: t(4) }))?.progress,
+      ).toBeUndefined()
+      await store.jobs.claim('w1', t(4))
+      await store.jobs.progress(d.id, 'w1', progress('verify'))
+      await store.jobs.recoverStale(t(9), t(10))
+      expect((await store.jobs.get(d.id))?.progress).toBeUndefined()
+      expect(await store.jobs.progress(a.id, 'w1', progress('review'))).toBeFalse()
+    })
+
     test('jobs: block a running job for good, not a queued or finished one', async () => {
       const queued = await store.jobs.enqueue(job('games/a', t(0), { maxAttempts: 3 }))
       expect(await store.jobs.block(queued.id, { at: t(1), error: 'budget' })).toBeUndefined()

@@ -56,8 +56,8 @@ function AgentToolsNote() {
         ))}
         , answering for the version the asking repository uses. Developers find the same docs on
         each library in{' '}
-        <Link to="/supply/libraries" className="text-foreground hover:underline">
-          Supply › Libraries
+        <Link to="/libraries" className="text-foreground hover:underline">
+          Libraries
         </Link>
         .
       </p>

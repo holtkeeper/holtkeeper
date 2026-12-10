@@ -105,8 +105,8 @@ const add = (path: string, createdAt: string, value: BranchesData, ref?: string)
     metrics: branchesMetrics(value),
   })
 
-const overview = async (headers = asAdmin) => {
-  const response = await app.request('/api/branches', { headers })
+const overview = async (headers = asAdmin, repo = 'work:shapes/circle') => {
+  const response = await app.request(`/api/branches?repo=${repo}`, { headers })
   expect(response.status).toBe(200)
   return (await response.json()) as BranchesOverview
 }
@@ -126,8 +126,9 @@ test('rows from metrics with the change against the previous run and authors', a
   await add('colors/red', daysAgo(3), data([], 4))
 
   const result = await overview()
-  expect(result.repos.map((row) => row.repo.path)).toEqual(['shapes/circle', 'colors/red'])
-  const [circle, red] = result.repos
+  expect(result.repos.map((row) => row.repo.path)).toEqual(['shapes/circle'])
+  const [circle] = result.repos
+  const [red] = (await overview(asAdmin, 'work:colors/red')).repos
   expect(circle).toMatchObject({
     analysisId: newest.id,
     createdAt: daysAgo(7),
@@ -181,11 +182,14 @@ test('merge requests and the rest beyond the stored branches', async () => {
   })
 })
 
-test('a narrow grant sees only the repositories it may read', async () => {
+test('needs a repository the caller may read', async () => {
   await add('shapes/circle', daysAgo(2), data([candidate('feat/a', 'merged', 3)]))
   await add('colors/red', daysAgo(2), data([candidate('feat/b', 'merged', 3)]))
   expect((await overview(asShapes)).repos.map((row) => row.repo.path)).toEqual(['shapes/circle'])
-  expect((await overview(asAdmin)).repos).toHaveLength(2)
+  expect(
+    (await app.request('/api/branches?repo=work:colors/red', { headers: asShapes })).status,
+  ).toBe(403)
+  expect((await app.request('/api/branches', { headers: asAdmin })).status).toBe(400)
 })
 
 const previousReads = () => headReads.filter((query) => query.repo).length

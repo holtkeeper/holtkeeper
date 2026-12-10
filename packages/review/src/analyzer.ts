@@ -22,6 +22,7 @@ import type { ReviewIntro } from './format.ts'
 import { GO_GUIDELINES_TAG, type GoGuidelineSet } from './go-guidelines/schema.ts'
 import { bundledGoGuidelines } from './go-guidelines/snapshot.ts'
 import { readCheckoutRules } from './guidelines.ts'
+import { liveProgress, replySteps } from './live.ts'
 import { type ReviewMessages, englishReviewMessages, reviewMessageCatalog } from './messages.ts'
 import { withPhase } from './phase.ts'
 import {
@@ -430,6 +431,10 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
       const forge = requireReviewForge(context.forge)
       const { options, repo } = context
       const mr = await forge.getMergeRequest(repo.path, options.mergeRequest)
+      const subject = { title: mr.title, author: mr.author, url: mr.webUrl }
+      const live = context.progress
+        ? liveProgress({ report: context.progress, subject, verify: options.verify !== false })
+        : undefined
       const botUsername =
         typeof deps.botUsername === 'function' ? deps.botUsername(repo) : deps.botUsername
       const skip =
@@ -442,6 +447,8 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
         context.log?.(`not reviewing: ${skip}`)
         return { data: skippedReview(mr, skip), ref: reviewRef(mr.id) }
       }
+      if (options.replies) context.progress?.({ steps: replySteps(), subject })
+      else live?.('prepare')
       // Posted before the checkout, which can take a while on large repositories.
       const texts = options.replies
         ? undefined
@@ -607,9 +614,10 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
           ...(context.log ? { log: context.log } : {}),
           ...(context.signal ? { signal: context.signal } : {}),
           ...(texts && { messages: texts.messages }),
-          ...(texts?.progress && {
-            onProgress: (stage: ReviewStage) => texts.progress?.update(stage),
-          }),
+          onProgress: (stage: ReviewStage) => {
+            texts?.progress?.update(stage)
+            live?.(stage)
+          },
         })
         await texts?.progress?.finish()
         return { data: texts ? addUsage(data, texts.usage) : data, ref: reviewRef(mr.id) }

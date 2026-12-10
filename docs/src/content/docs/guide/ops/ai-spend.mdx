@@ -5,7 +5,7 @@ panel: Ops › AI spend
 route: /ops/spend
 permission: ai:read
 sidebar:
-  order: 4
+  order: 1
 ---
 
 import {
@@ -98,7 +98,7 @@ The card's status reads:
 The meter shows spent, the forecast to week end hatched after it, and a marker at _Automatic work stops at $X_. A line below says when automatic work is expected to stop, or how much is left to spare at this pace. The forecast for the rest of the week is the mean of the same span over the last four full weeks.
 
 :::note
-When spend reaches the warning share, everyone who may change that budget gets one **Budget** item in the [Inbox](/guide/home/inbox/) for the week. There is nothing to approve: <Ui>Acknowledge</Ui> snoozes it until the week ends.
+When spend reaches the warning share, everyone who may change that budget sees it on the [Overview](/guide/home/overview/); once automatic work is stopped, a **Needs action** item says so. There is nothing to approve: <Ui>Acknowledge</Ui> snoozes it until the week ends.
 :::
 
 ### Narrower budgets and caps

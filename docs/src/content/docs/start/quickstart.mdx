@@ -219,9 +219,7 @@ When they finish, **Repos** fills in. Each row has an overall health and one cel
 From here on analyses stay current by themselves: polling notices new commits, merge requests and tags, and the freshness sweep re-runs what went stale. Home shows the same fleet as health ticks.
 
 <Screen title="Home">
-  <Toolbar title="Home">
-    <Button primary>Review inbox</Button>
-  </Toolbar>
+  <Toolbar title="Home"></Toolbar>
   <Stack>
     <Ticks healthy={1} warnings={1} failing={1} />
   </Stack>
@@ -237,7 +235,7 @@ From here on analyses stay current by themselves: polling notices new commits, m
     GitLab sign-in, access from GitLab roles.
   </Card>
   <Card title="Concepts" href="/start/concepts/fleet/" icon="book">
-    Forges, folders, analyzers, the Inbox and policies in a few pages.
+    Forges, folders, analyzers and policies in a few pages.
   </Card>
   <Card title="Self-host for real" href="/self-host/" icon="server">
     Postgres, S3 and workers with Compose or Kubernetes.

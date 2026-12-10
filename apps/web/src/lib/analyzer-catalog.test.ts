@@ -9,28 +9,12 @@ import {
   filterAnalyzerRows,
   healthSummary,
 } from './analyzer-catalog.ts'
-import type { AutomationRule } from './automation-flow.ts'
-
 const analyzer = (kind: string, patch: Partial<JobAnalyzerView> = {}): JobAnalyzerView => ({
   kind,
   label: kind,
   scope: 'repo',
   needs: {},
   schema: {},
-  ...patch,
-})
-
-const rule = (patch: Partial<AutomationRule>): AutomationRule => ({
-  id: 'rule',
-  ref: { type: 'schedule', id: 'nightly' },
-  title: 'Nightly',
-  chips: [],
-  enabled: true,
-  ai: false,
-  events: ['schedule'],
-  analyzers: [],
-  lanes: ['all'],
-  actions: [],
   ...patch,
 })
 
@@ -50,16 +34,9 @@ const analyzers = [
   analyzer('widgets'),
 ]
 
-const rules = [
-  rule({ analyzers: ['branches'], lanes: ['web', 'pay'], title: 'Branches nightly' }),
-  rule({ analyzers: ['review'], events: ['newRepo'], title: 'New repositories' }),
-  rule({ analyzers: ['widgets'], enabled: false }),
-]
-
-test('state, scope and triggers come from Automation; overrides from narrower entries', () => {
+test('state comes from freshness; overrides from narrower entries', () => {
   const rows = analyzerRows({
     analyzers,
-    rules,
     settings: [
       setting('analyzers.licenses', { all: true }),
       setting('analyzers.licenses', { repos: ['w:web/**'] }),
@@ -69,37 +46,37 @@ test('state, scope and triggers come from Automation; overrides from narrower en
   })
   expect(rows.map((row) => [row.kind, row.area, row.state, row.where, row.overrides])).toEqual([
     ['licenses', 'supply', 'on', 'Every repository', 2],
-    ['branches', 'quality', 'some', 'Some repositories', 0],
+    ['branches', 'quality', 'off', 'Only when started', 0],
     ['review', 'quality', 'off', 'Only when started', 0],
     ['widgets', 'other', 'off', 'Only when started', 0],
   ])
   expect(rows[0]?.when).toEqual(['Freshness on change, at most every 1d'])
-  expect(rows[1]?.when).toEqual(['Branches nightly'])
+  expect(rows[1]?.when).toEqual([])
   expect(rows[2]?.ai).toBe(true)
   expect(rows[1]?.health?.failed).toBe(1)
   expect(analyzerCounts(rows)).toEqual({
     all: 4,
     on: 1,
-    some: 1,
-    off: 2,
+    some: 0,
+    off: 3,
     overrides: 2,
     ai: 1,
     warn: 1,
   })
 })
 
-test('freshness turned off for every repository leaves only rules', () => {
+test('freshness turned off for every repository turns every analyzer off', () => {
   const [licenses] = analyzerRows({
     analyzers: [analyzers[0]!],
-    rules: [],
     settings: [setting('freshness', { all: true }, { mode: 'off' })],
   })
   expect(licenses).toMatchObject({ state: 'off', when: [] })
 })
 
 test('filters by state, area, AI and text', () => {
-  const rows = analyzerRows({ analyzers, rules, settings: [] })
+  const rows = analyzerRows({ analyzers, settings: [] })
   expect(filterAnalyzerRows(rows, { state: 'off' }).map((row) => row.kind)).toEqual([
+    'branches',
     'review',
     'widgets',
   ])

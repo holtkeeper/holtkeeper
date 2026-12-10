@@ -49,9 +49,14 @@ export const phaseInfo: Record<
 export const dayTotal = (day: ReviewCostDay) =>
   analyticsPhases.reduce((sum, phase) => sum + (day.phases[phase] ?? 0), 0)
 
-/** Total review spend of the period. */
-export const reviewSpend = (analytics: Pick<ReviewAnalytics, 'phases'>) =>
-  analytics.phases.reduce((sum, entry) => sum + entry.costUsd, 0)
+/** Total review spend of the period; `undefined` when the caller may not see spend. */
+export function reviewSpend(
+  analytics: Pick<ReviewAnalytics, 'phases' | 'mergeRequests'>,
+): number | undefined {
+  if (analytics.phases) return analytics.phases.reduce((sum, entry) => sum + entry.costUsd, 0)
+  const mergeRequests = analytics.mergeRequests
+  return mergeRequests ? mergeRequests.costUsd + mergeRequests.untrackedUsd : undefined
+}
 
 /** Replies a person drew out of the bot, however it answered. */
 export const replyCount = (replies: ReviewAnalytics['runs']['replies']) =>

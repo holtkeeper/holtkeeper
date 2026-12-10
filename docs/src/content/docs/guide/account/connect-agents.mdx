@@ -111,7 +111,7 @@ Each token has a <Ui>Report exposed secrets</Ui> choice. It decides whether your
 | Anonymously             | Reports store nothing about you and a time moved back by up to 10 minutes, and the call is left out of usage statistics. |
 | Off                     | The tool is not offered to this token.                                                                                   |
 
-Only you see the choice; administrators can neither read nor set it, and changing it is not audited. Anonymity cannot hide the token's **Last used** time (hourly), access logs of proxies in front of Holtkeeper, or that only one person may have known a secret in a small team. Next to the choice is a link to the license's Use Condition: reporting is voluntary, reports are never grounds for sanctions, and nobody may try to unmask anonymous reporters. See [Secret reports](/guide/supply-chain/secret-reports/).
+Only you see the choice; administrators can neither read nor set it, and changing it is not audited. Anonymity cannot hide the token's **Last used** time (hourly), access logs of proxies in front of Holtkeeper, or that only one person may have known a secret in a small team. Next to the choice is a link to the license's Use Condition: reporting is voluntary, reports are never grounds for sanctions, and nobody may try to unmask anonymous reporters. See [Secret reports](/guide/security/secret-reports/).
 
 With `server.secretReports: false` in the instance's config, no token gets the tool, whatever its choice.
 
@@ -214,7 +214,7 @@ A daily chart shows answered over failed calls. Tool calls do not call a model, 
 </Screen>
 
 :::note
-No MCP tool runs release steps or makes other [Inbox](/guide/home/inbox/) decisions. Agents can ask for Holtkeeper's review of a merge request and read it with `code_review`; it queues at most one review per commit.
+No MCP tool runs release steps or renews allowlist entries. Agents can ask for Holtkeeper's review of a merge request and read it with `code_review`; it queues at most one review per commit.
 :::
 
 ## Related
@@ -223,4 +223,4 @@ No MCP tool runs release steps or makes other [Inbox](/guide/home/inbox/) decisi
 - [MCP tools](/reference/mcp-tools/) — every tool and its arguments.
 - [Profile and access](/guide/account/profile/) — your grants, which tokens never exceed.
 - [AI spend](/guide/ops/ai-spend/) — everyone's MCP usage.
-- [Secret reports](/guide/supply-chain/secret-reports/) — what reporting exposed secrets means.
+- [Secret reports](/guide/security/secret-reports/) — what reporting exposed secrets means.

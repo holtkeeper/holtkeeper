@@ -1,14 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { HomeAttentionItem, HomeView, RepoSummary } from '@holtkeeper/api'
+import type { HomeAttentionItem, RepoSummary } from '@holtkeeper/api'
 
 import {
   attentionRows,
+  deltaHighText,
   groupAttention,
-  fleetCounts,
-  fleetTicks,
+  otherVulnSegments,
   repoHealth,
-  filterHome,
   spendSegments,
 } from './home.ts'
 
@@ -25,55 +24,19 @@ const attention = (id: string, extra: Partial<HomeAttentionItem> = {}): HomeAtte
   ...extra,
 })
 
-const home: Pick<HomeView, 'attention' | 'changes'> = {
-  attention: [
-    attention('a'),
-    attention('b', {
-      kind: 'review-suggestions',
-      severity: 'low',
-      title: '1 REVIEW.md suggestion',
-      repos: [],
-      href: '/repos/work/shapes/circle?tab=rules&section=suggestions',
-    }),
-  ],
-  changes: [
-    {
-      id: 'e1',
-      kind: 'repo',
-      text: 'Found the new repository colors/red',
-      href: '/repos/work/colors/red',
-      at: '2026-10-30T10:00:00.000Z',
-      actor: 'user:1',
-      repo: { repo: 'work:colors/red' },
-    },
-  ],
-}
-
 const summary = (
   path: string,
   health: RepoSummary['health'],
   cells: RepoSummary['cells'] = {},
-  freshness?: RepoSummary['freshness'],
 ): RepoSummary => ({
   repo: { forge: 'work', path },
   health,
   cells,
-  ...(freshness && { freshness }),
+  review: { state: 'ready', automatic: true, bot: 'member', webhook: 'ok', missing: [] },
+  summary: '',
 })
 
 const cell = (tone: 'ok' | 'warn' | 'bad' | 'info' | 'none') => ({ value: tone, sub: '', tone })
-
-describe('filterHome', () => {
-  test('an activity list keeps rows of its repositories and rows about no repository', () => {
-    const mine = filterHome(home, ['work:shapes/circle'])
-    expect(mine.attention.map((item) => item.id)).toEqual(['a', 'b'])
-    expect(mine.changes).toEqual([])
-  })
-
-  test('without an activity list everything stays', () => {
-    expect(filterHome(home, undefined).changes).toHaveLength(1)
-  })
-})
 
 test('snoozed attention rows move after the rest, order kept otherwise', () => {
   const rows = attentionRows([
@@ -88,12 +51,12 @@ test('snoozed attention rows move after the rest, order kept otherwise', () => {
 describe('repoHealth', () => {
   test('ranks by health, then by the score of the cells, then by path', () => {
     const ranked = repoHealth([
-      summary('shapes/square', 'healthy', { jobs: cell('ok') }),
-      summary('shapes/circle', 'warnings', { jobs: cell('warn') }),
-      summary('shapes/oval', 'failing', { jobs: cell('bad') }),
+      summary('shapes/square', 'healthy', { security: cell('ok') }),
+      summary('shapes/circle', 'warnings', { security: cell('warn') }),
+      summary('shapes/oval', 'failing', { security: cell('bad') }),
       summary('shapes/star', 'not-analysed'),
-      summary('shapes/cube', 'failing', { jobs: cell('bad'), licenses: cell('warn') }),
-      summary('shapes/cone', 'warnings', { jobs: cell('warn') }),
+      summary('shapes/cube', 'failing', { security: cell('bad'), licenses: cell('warn') }),
+      summary('shapes/cone', 'warnings', { security: cell('warn') }),
     ])
     expect(ranked.map((entry) => entry.summary.repo.path)).toEqual([
       'shapes/cube',
@@ -109,47 +72,23 @@ describe('repoHealth', () => {
   test('a failing repository outranks a warning one with more warnings', () => {
     const ranked = repoHealth([
       summary('a', 'warnings', {
-        jobs: cell('warn'),
-        release: cell('warn'),
+        security: cell('warn'),
+        review: cell('warn'),
         licenses: cell('warn'),
       }),
       summary('b', 'failing', { security: cell('bad') }),
     ])
     expect(ranked.map((entry) => entry.key)).toEqual(['work:b', 'work:a'])
   })
-
-  test('ticks follow the ranking', () => {
-    expect(fleetTicks(repoHealth([summary('a', 'healthy'), summary('b', 'not-analysed')]))).toEqual(
-      [
-        { tone: 'skipped', label: 'b: Not analysed' },
-        { tone: 'success', label: 'a: Healthy' },
-      ],
-    )
-  })
 })
 
-describe('fleetCounts', () => {
-  test('counts repositories per status and sums stale analyses', () => {
-    expect(
-      fleetCounts([
-        summary('a', 'healthy', {}, { current: 5, total: 5 }),
-        summary('b', 'healthy', {}, { current: 3, total: 5 }),
-        summary('c', 'failing', {}, { current: 0, total: 4 }),
-        summary('d', 'not-analysed'),
-      ]),
-    ).toEqual({
-      repos: 4,
-      byStatus: { failing: 1, warnings: 0, 'not-analysed': 1, healthy: 2 },
-      staleAnalyses: 6,
-    })
-  })
-
-  test('an empty fleet counts zero everywhere', () => {
-    expect(fleetCounts([])).toEqual({
-      repos: 0,
-      byStatus: { failing: 0, warnings: 0, 'not-analysed': 0, healthy: 0 },
-      staleAnalyses: 0,
-    })
+describe('vulnerability cards', () => {
+  test('the other bar runs high to low and the delta reads in words', () => {
+    expect(otherVulnSegments({ high: 2, medium: 1, low: 0 }).map((s) => s.value)).toEqual([2, 1, 0])
+    expect(deltaHighText(undefined)).toBeUndefined()
+    expect(deltaHighText(0)).toBe('No change in high findings since the audits before')
+    expect(deltaHighText(2)).toBe('+2 high since the audits before')
+    expect(deltaHighText(-1)).toBe('−1 high since the audits before')
   })
 })
 
@@ -184,7 +123,7 @@ describe('spendSegments', () => {
 describe('groupAttention', () => {
   const items = [
     attention('a', { severity: 'medium', repos: [{ repo: 'work:shapes/square' }] }),
-    attention('b', { severity: 'critical', kind: 'vulnerabilities' }),
+    attention('b', { severity: 'critical', kind: 'review-setup' }),
     attention('c', { severity: 'low', kind: 'review-suggestions', repos: [] }),
     attention('d', { severity: 'critical', snoozed: true }),
   ]
@@ -212,7 +151,7 @@ describe('groupAttention', () => {
   test('kind groups keep row order and repository groups put rows about no repository last', () => {
     expect(groupAttention(items, 'kind').map((group) => group.label)).toEqual([
       'Job failure',
-      'Vulnerability',
+      'Review setup',
       'Review suggestions',
     ])
     expect(groupAttention(items, 'repo').map((group) => group.label)).toEqual([

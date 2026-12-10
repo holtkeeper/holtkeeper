@@ -424,7 +424,7 @@ const uniqueAiProviders = (
 export const configFileSchema = z.object(fileShape).superRefine(uniqueAiProviders)
 
 const integrations = `Settings › Integrations, ${webPaths.settings('integrations')}`
-const automation = `Ops › Automation, ${webPaths.automation()}`
+const automation = 'built-in defaults; change them through the config API, /api/config/<collection>'
 
 /**
  * Keys an older config file may still have, with where they are edited now. `parseConfigFile`
@@ -436,13 +436,13 @@ export const removedConfigKeys: Readonly<Record<string, string>> = {
   teams: 'teams were removed; repository lists filter by your activity',
   repos: 'repository traits are edited in the panel',
   plugins: 'plugins were removed',
-  'jobs.schedules': `schedules are edited in the panel (${automation})`,
-  'jobs.onTag': `triggers are edited in the panel (${automation})`,
-  'jobs.onPush': `triggers are edited in the panel (${automation})`,
-  'jobs.onMergeRequest': `triggers are edited in the panel (${automation})`,
-  'jobs.onNewRepo': `triggers are edited in the panel (${automation})`,
-  'jobs.onLabel': `triggers are edited in the panel (${automation})`,
-  'jobs.commands': `commands are edited in the panel (${automation})`,
+  'jobs.schedules': `schedules come from ${automation}`,
+  'jobs.onTag': `triggers come from ${automation}`,
+  'jobs.onPush': `triggers come from ${automation}`,
+  'jobs.onMergeRequest': `triggers come from ${automation}`,
+  'jobs.onNewRepo': `triggers come from ${automation}`,
+  'jobs.onLabel': `triggers come from ${automation}`,
+  'jobs.commands': `commands come from ${automation}`,
   'jobs.botUsername': "the bot username is a forge's setting in the panel",
   'jobs.webhooks': `webhook secrets are created per panel forge (${integrations})`,
 }

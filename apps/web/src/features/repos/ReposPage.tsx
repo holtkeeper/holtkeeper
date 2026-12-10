@@ -1,53 +1,42 @@
 import type { RepoSummary } from '@holtkeeper/api'
-import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { ChevronRight, FolderGit2, History, Plus } from 'lucide-react'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import { FolderGit2, History, Plus } from 'lucide-react'
 import { useState } from 'react'
 
 import { useRepos } from '../../api/queries.ts'
-import { formatDateTime, formatRelative } from '../../lib/format.ts'
-import { cellTones, dotToTagTone, healthLabels, healthOrder, healthTones } from '../../lib/home.ts'
-import { repoKey, repoSplat, splitRepoPath } from '../../lib/repo.ts'
-import {
-  type FleetSortKey,
-  type ReposSearch,
-  cellStatusWords,
-  cellTarget,
-  filterRepos,
-  fleetCells,
-  fleetSortValue,
-  fleetStrip,
-  freshnessText,
-  healthLegend,
-  parseReposSearch,
-  reposSort,
-  updatesText,
-  withReposSort,
-  worstFirst,
-} from '../../lib/repos.ts'
-import { sortRows } from '../../lib/table-sort.ts'
+import { worstFirst } from '../../lib/home.ts'
+import { repoKey } from '../../lib/repo.ts'
+import { type ReposSearch, repoGroups } from '../../lib/repos.ts'
 import {
   Button,
+  Count,
   EmptyState,
   ErrorState,
-  FilterButton,
-  type FleetColumn,
-  FleetTable,
-  HealthCell,
+  NoActivityState,
   Page,
   Placeholder,
-  Tag,
+  Segmented,
 } from '../../ui/index.ts'
 import { copyLinkItem } from '../shell/copy-link.ts'
 import { useRepoFilter } from '../shell/repo-filter.ts'
 import { useSession } from '../shell/session.ts'
 import { AddRepoDialog } from './AddRepoDialog.tsx'
-import { FolderTree } from './FolderTree.tsx'
-import { RepoAvatar } from './RepoAvatar.tsx'
+import { RepoCard } from './RepoCard.tsx'
+
+function CardList({ repos, label }: { repos: readonly RepoSummary[]; label: string }) {
+  return (
+    <ul aria-label={label} className="m-0 flex list-none flex-col gap-2 p-0">
+      {repos.map((summary) => (
+        <RepoCard key={repoKey(summary.repo)} summary={summary} />
+      ))}
+    </ul>
+  )
+}
 
 /**
- * Every fleet repository with its health, as a sortable fleet table beside a folder tree derived
- * from the repository paths. The repository filter narrows to the viewer's recent activity,
- * ordered by it until a column is sorted.
+ * Every fleet repository as a wide card, worst first (or by the viewer's activity under an
+ * activity filter), with the repositories whose automatic review is not set up in a group of
+ * their own at the bottom. `q` filters by path; `setup=missing` shows only that group.
  */
 export function ReposPage() {
   const { can, canGlobal } = useSession()
@@ -59,29 +48,43 @@ export function ReposPage() {
   const [adding, setAdding] = useState(false)
   const repoFilter = useRepoFilter()
   const all = repos.data?.repos ?? []
-  const sort = reposSort(search)
-  const matching = filterRepos(all, search)
-  const base = repoFilter.period
-    ? repoFilter.apply(matching, (summary) => repoKey(summary.repo))
-    : worstFirst(matching)
-  const rows = sortRows(base, sort, fleetSortValue)
-  const forges = [...new Set(all.map((r) => r.repo.forge))].toSorted()
+  const order = (list: readonly RepoSummary[]) =>
+    repoFilter.period
+      ? repoFilter.apply(list, (summary) => repoKey(summary.repo))
+      : worstFirst(list)
+  const groups = repoGroups(all, search, order)
   const canAdd = canGlobal('settings:write')
-  const filtered = Boolean(search.q || search.health || search.forge || search.folder)
-
-  const open = (summary: RepoSummary) =>
-    void navigate({ to: '/repos/$', params: { _splat: repoSplat(summary.repo) } })
+  const filtered = Boolean(search.q || search.setup)
+  const empty = !groups.main.length && !groups.setup.length
 
   return (
     <Page
       crumbs={[{ label: 'Repositories' }]}
       title="Repos"
+      repoFilter={{
+        value: repoFilter.filter,
+        onChange: repoFilter.setFilter,
+        linked: repoFilter.linked,
+      }}
       search={{
         value: search.q ?? '',
         onChange: (q) => setSearch({ ...search, ...(q ? { q } : { q: undefined }) }),
         'aria-label': 'Filter repositories',
         placeholder: 'Filter by path',
       }}
+      filters={
+        <Segmented
+          aria-label="Review setup"
+          options={[
+            { id: 'all', label: 'All' },
+            { id: 'missing', label: 'Not set up' },
+          ]}
+          value={search.setup ?? 'all'}
+          onChange={(id) =>
+            setSearch({ ...search, setup: id === 'missing' ? 'missing' : undefined })
+          }
+        />
+      }
       {...(canGlobal('settings:read') && {
         configure: { link: { to: '/settings/$section', params: { section: 'analyzers' } } },
       })}
@@ -93,214 +96,41 @@ export function ReposPage() {
         ? { primary: { label: 'Add repository', icon: Plus, onPress: () => setAdding(true) } }
         : {})}
     >
-      {repos.isPending ? (
+      {repos.isPending || !repoFilter.ready ? (
         <Placeholder className="h-64" />
       ) : repos.isError ? (
         <ErrorState error={repos.error} />
+      ) : empty && repoFilter.period && !filtered ? (
+        <NoActivityState period={repoFilter.period} onShowAll={() => repoFilter.setFilter('all')} />
+      ) : empty ? (
+        <EmptyState
+          icon={<FolderGit2 />}
+          title={filtered ? 'No repository matches' : 'No repositories'}
+          {...(!filtered && canAdd
+            ? {
+                action: (
+                  <Button variant="primary" onPress={() => setAdding(true)}>
+                    Add repository
+                  </Button>
+                ),
+              }
+            : {})}
+        />
       ) : (
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-          {all.length ? (
-            <aside className="lg:sticky lg:top-4 lg:w-60 lg:shrink-0">
-              <FolderTree
-                repos={all.map((summary) => summary.repo)}
-                selected={search.folder}
-                onSelect={(folder) => setSearch({ ...search, folder })}
-              />
-            </aside>
+        <div className="flex flex-col gap-5">
+          {groups.main.length ? <CardList repos={groups.main} label="Repositories" /> : null}
+          {groups.setup.length ? (
+            <section aria-labelledby="repos-setup" className="flex flex-col gap-2">
+              <h2 id="repos-setup" className="flex items-center gap-2 text-[13px] font-semibold">
+                Automatic review not set up
+                <Count>{groups.setup.length}</Count>
+              </h2>
+              <CardList repos={groups.setup} label="Automatic review not set up" />
+            </section>
           ) : null}
-          <div className="min-w-0 flex-1">
-            <FleetTable<RepoSummary, FleetSortKey>
-              label="Repositories"
-              rows={rows}
-              rowKey={(summary) => repoKey(summary.repo)}
-              columns={repoColumns}
-              sort={sort}
-              onSort={(next) => setSearch(withReposSort(search, next))}
-              repoFilter={{
-                value: repoFilter.filter,
-                onChange: repoFilter.setFilter,
-                linked: repoFilter.linked,
-                ready: repoFilter.ready,
-              }}
-              strip={(shown) =>
-                fleetStrip(shown, repoFilter.period ? 'you were active in' : undefined)
-              }
-              legend={healthLegend}
-              toolbar={
-                <>
-                  <FilterButton
-                    label="Health"
-                    options={healthOrder.map((id) => ({ id, label: healthLabels[id] }))}
-                    value={search.health ?? []}
-                    onChange={(health) =>
-                      setSearch({
-                        ...search,
-                        health: health.length ? parseReposSearch({ health }).health : undefined,
-                      })
-                    }
-                  />
-                  {forges.length > 1 ? (
-                    <FilterButton
-                      label="Forge"
-                      options={forges.map((id) => ({ id, label: id }))}
-                      value={search.forge ?? []}
-                      onChange={(forge) =>
-                        setSearch({ ...search, forge: forge.length ? forge : undefined })
-                      }
-                    />
-                  ) : null}
-                  {sort ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onPress={() => setSearch(withReposSort(search, null))}
-                    >
-                      Sort: worst first
-                    </Button>
-                  ) : null}
-                </>
-              }
-              onOpen={open}
-              caption="· health cells open the matching tab of the repository"
-              empty={
-                <EmptyState
-                  icon={<FolderGit2 />}
-                  title={filtered ? 'No repository matches' : 'No repositories'}
-                  {...(!filtered && canAdd
-                    ? {
-                        action: (
-                          <Button variant="primary" onPress={() => setAdding(true)}>
-                            Add repository
-                          </Button>
-                        ),
-                      }
-                    : {})}
-                />
-              }
-            />
-          </div>
         </div>
       )}
       {adding ? <AddRepoDialog onClose={() => setAdding(false)} /> : null}
     </Page>
-  )
-}
-
-/** The repository list's columns. */
-const repoColumns: readonly FleetColumn<RepoSummary, FleetSortKey>[] = [
-  {
-    id: 'repo',
-    header: 'Repository',
-    sortKey: 'repo',
-    className: 'min-w-60',
-    cell: (summary) => <RepoName summary={summary} />,
-  },
-  {
-    id: 'health',
-    header: 'Health',
-    sortKey: 'health',
-    cell: (summary) => (
-      <Tag tone={dotToTagTone(healthTones[summary.health])} dot>
-        {healthLabels[summary.health]}
-      </Tag>
-    ),
-  },
-  ...fleetCells.map(({ key, label, mono }): FleetColumn<RepoSummary, FleetSortKey> => ({
-    id: key,
-    header: label,
-    sortKey: key,
-    cell: (summary) => {
-      const cell = summary.cells[key]
-      if (!cell) return <span className="text-dim">—</span>
-      return (
-        <HealthCell
-          tone={cellTones[cell.tone]}
-          value={cell.value}
-          caption={cell.sub || undefined}
-          status={cellStatusWords[cell.tone]}
-          {...(mono ? { mono } : {})}
-          link={cellTarget(summary.repo, key)}
-        />
-      )
-    },
-  })),
-  {
-    id: 'analysed',
-    header: 'Last analysed',
-    sortKey: 'analysed',
-    className: 'whitespace-nowrap',
-    cell: (summary) => (
-      <div className="flex flex-col gap-0.5 leading-tight">
-        {summary.lastAnalysedAt ? (
-          <span title={formatDateTime(summary.lastAnalysedAt)}>
-            {formatRelative(summary.lastAnalysedAt)}
-          </span>
-        ) : (
-          <span className="text-muted">Never</span>
-        )}
-        {freshnessText(summary.freshness) ? (
-          <span className="text-[11px] text-dim">{freshnessText(summary.freshness)}</span>
-        ) : null}
-      </div>
-    ),
-  },
-  {
-    id: 'updates',
-    header: 'Updates',
-    cell: (summary) => {
-      const updates = updatesText(summary.updates)
-      if (!summary.updates) return <span className="text-dim">—</span>
-      return (
-        <Link
-          to="/repos/$"
-          params={{ _splat: repoSplat(summary.repo) }}
-          search={{ tab: 'settings', section: 'updates' }}
-          className="no-underline"
-        >
-          <Tag tone={dotToTagTone(updates.tone)} dot>
-            {updates.text}
-          </Tag>
-        </Link>
-      )
-    },
-  },
-  {
-    id: 'open',
-    header: <span className="sr-only">Open</span>,
-    align: 'right',
-    cell: (summary) => (
-      <Link
-        to="/repos/$"
-        params={{ _splat: repoSplat(summary.repo) }}
-        aria-label={`Open ${summary.repo.path}`}
-        className="inline-flex text-muted hover:text-foreground"
-      >
-        <ChevronRight className="size-4" />
-      </Link>
-    ),
-  },
-]
-
-function RepoName({ summary }: { summary: RepoSummary }) {
-  const { repo } = summary
-  const { namespace, name } = splitRepoPath(repo.path)
-  return (
-    <div className="flex items-start gap-2.5">
-      <RepoAvatar repo={repo} size="sm" />
-      <div className="min-w-0">
-        <Link
-          to="/repos/$"
-          params={{ _splat: repoSplat(repo) }}
-          className="mono block truncate hover:underline"
-          title={repo.path}
-        >
-          <span className="text-muted">{namespace}</span>
-          <span className="font-medium">{name}</span>
-        </Link>
-        <div className="mt-0.5 flex flex-wrap items-center gap-1">
-          <span className="mono text-[11px] text-dim">{repo.forge}</span>
-        </div>
-      </div>
-    </div>
   )
 }

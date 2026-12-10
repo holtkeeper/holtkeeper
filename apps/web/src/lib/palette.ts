@@ -280,7 +280,7 @@ export function libraryItems(libraries: readonly DependencySearchHit[]): Palette
       ...(library.latest ? { meta: library.latest } : {}),
       mono: true,
       link: {
-        to: '/supply/libraries/$ecosystem/$',
+        to: '/libraries/$ecosystem/$',
         params: { ecosystem: library.ecosystem, _splat: library.name },
       },
     }
@@ -300,7 +300,7 @@ export function symbolItems(hits: readonly PublicApiSymbolHit[]): PaletteItem[] 
       mono: true,
       keywords: hit.package,
       link: {
-        to: '/supply/public-api',
+        to: '/libraries/public-api',
         search: {
           tab: 'search',
           q: hit.symbol.name,

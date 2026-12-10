@@ -405,15 +405,12 @@ const cellText = (cells: RepoSummary['cells']) =>
     ([key, cell]) => `${key} ${cell.value}${cell.sub ? ` (${cell.sub})` : ''} ${cell.tone}`,
   )
 
-/** One repository of the fleet in one line: path, state, the readable cells, freshness, updates. */
+/** One repository of the fleet in one line: path, state, the readable cells, updates. */
 function fleetLine(summary: RepoSummary): string {
   const parts = [
     keyOf(summary.repo),
     healthText[summary.health],
     ...cellText(summary.cells),
-    ...(summary.freshness
-      ? [`current records ${summary.freshness.current} of ${summary.freshness.total}`]
-      : []),
     ...(summary.lastAnalysedAt ? [`last analysed ${summary.lastAnalysedAt}`] : []),
     ...(summary.updates ? [`updates ${summary.updates.via}`] : []),
   ]
@@ -424,7 +421,7 @@ function fleetTool(fleet: NonNullable<OpsToolsAccess['fleet']>): RegistryTool {
   return defineTool({
     name: 'fleet_health',
     description:
-      'Every repository of the fleet you may see, worst first, with the same health the Repos page shows: overall state (failing, with warnings, not analysed, healthy) and the cells you may read (security, dependencies, jobs, CI, licenses, release; each a value, a detail and a tone), how many records are current, when it was last analysed and how it learns about changes. Repositories never analysed are listed too. Filter by state or a path fragment. Read-only.',
+      'Every repository of the fleet you may see, worst first, with the same health the Repos page shows: overall state (failing, with warnings, not analysed, healthy) and the cells you may read (security, licenses, review setup; each a value, a detail and a tone), when it was last analysed and how it learns about changes. Repositories never analysed are listed too. Filter by state or a path fragment. Read-only.',
     input: z.object({
       health: z.enum(healthStatuses).optional().describe('Only repositories in this state'),
       query: z.string().min(1).optional().describe('Only paths containing this text'),
@@ -474,11 +471,7 @@ function renderHealth(repo: string, health: RepoHealth): string[] {
   )
   return [
     `# Health of ${repo}: ${healthText[health.health]}`,
-    ...(health.freshness
-      ? [
-          `- current records: ${health.freshness.current} of ${health.freshness.total}${health.lastAnalysedAt ? `, last analysed ${health.lastAnalysedAt}` : ''}`,
-        ]
-      : []),
+    ...(health.lastAnalysedAt ? [`- last analysed ${health.lastAnalysedAt}`] : []),
     ...(cells.length ? cells : ['- no cells you may read']),
   ]
 }

@@ -1,14 +1,11 @@
-import { type PersonView, type RepoOverview as Overview, type RepoRef } from '@holtkeeper/api'
+import type { RepoOverview as Overview, RepoOverviewCard, RepoRef } from '@holtkeeper/api'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import { useRepoHistory } from '../../api/queries.ts'
-import { actionLabel, outcomeTone } from '../../lib/audit-log.ts'
 import { formatDateTime, formatRelative } from '../../lib/format.ts'
 import { freshnessLabel, freshnessTone } from '../../lib/freshness.ts'
 import { cellTones } from '../../lib/home.ts'
-import { personOf } from '../../lib/people.ts'
 import {
   type DeliveryCard,
   accessText,
@@ -22,9 +19,8 @@ import {
 } from '../../lib/repo-page.ts'
 import { repoKey } from '../../lib/repo.ts'
 import { formatValue } from '../../lib/units.ts'
-import { CopyButton, Dot, KeyValue, Placeholder, Table, Td, Th } from '../../ui/index.ts'
+import { CopyButton, Dot, KeyValue, Table, Td, Th } from '../../ui/index.ts'
 import { HubCard, HubLink, hubLinkClass } from '../repo/HubCard.tsx'
-import { useSession } from '../shell/session.ts'
 
 const shortSha = (sha: string) => sha.slice(0, 7)
 
@@ -52,19 +48,7 @@ function Block({
 }
 
 function deliveryLink(repo: RepoRef, key: DeliveryCard['key']): ReactNode {
-  if (key === 'work')
-    return (
-      <Link to="/ops/runs" search={{ repo: repoKey(repo) }} className={hubLinkClass}>
-        Open
-        <ArrowRight className="size-3" />
-      </Link>
-    )
-  const search =
-    key === 'releases'
-      ? hubSearch('releases')
-      : key === 'reviews'
-        ? hubSearch('quality', 'reviews')
-        : hubSearch('rules')
+  const search = key === 'reviews' ? hubSearch('reviews') : hubSearch('rules')
   return (
     <HubLink repo={repo} search={search}>
       Open
@@ -233,60 +217,6 @@ function Facts({ repo, overview }: { repo: RepoRef; overview: Overview }) {
   )
 }
 
-function ActivityFeed({ repo }: { repo: RepoRef }) {
-  const history = useRepoHistory(repo, 6)
-  return (
-    <section
-      aria-labelledby="hub-activity"
-      className="flex flex-col gap-2.5 rounded-[10px] border border-line bg-sunk px-3.5 py-3"
-    >
-      <div className="flex items-center gap-2">
-        <h2 id="hub-activity" className="text-[13px] font-semibold">
-          Recent activity
-        </h2>
-        <span className="ms-auto">
-          <HubLink repo={repo} search={hubSearch('activity')}>
-            Activity
-          </HubLink>
-        </span>
-      </div>
-      {history.isPending ? (
-        <Placeholder className="h-24" />
-      ) : history.isError || !history.data.events.length ? (
-        <p className="text-xs text-muted">
-          {history.isError ? 'Activity could not be read.' : 'Nothing happened here yet.'}
-        </p>
-      ) : (
-        <ul className="m-0 flex list-none flex-col gap-2.5 p-0 text-xs">
-          {history.data.events.map((event) => {
-            const person: PersonView = personOf(history.data.people, event.actor.id)
-            return (
-              <li key={event.id} className="flex items-start gap-2">
-                <span className="pt-[5px]">
-                  <Dot tone={outcomeTone(event.outcome)} />
-                </span>
-                <span className="flex min-w-0 flex-col gap-px">
-                  <span className="truncate">
-                    {actionLabel(event.action)}
-                    {event.outcome === 'ok' ? '' : ` · ${event.outcome}`}
-                  </span>
-                  <span className="text-[11.5px] text-muted">
-                    <span className="mono">{event.id.slice(0, 8)}</span> ·{' '}
-                    <time dateTime={event.at} title={formatDateTime(event.at)}>
-                      {formatRelative(event.at)}
-                    </time>{' '}
-                    · {person.name}
-                  </span>
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-    </section>
-  )
-}
-
 /**
  * The hub's health strip: one entry per health cell the caller may read, each named and with its
  * status in words, then the default-branch head freshness last saw.
@@ -325,18 +255,20 @@ export function RepoHealthStrip({ overview }: { overview: Overview | undefined }
 }
 
 /**
- * The hub's Overview tab: Supply chain and Quality cards from the server, Delivery and activity
- * cards, the freshness of every analysis, the repository's facts and its recent audit events.
+ * The hub's Overview tab: Security, Libraries and Stale branches cards from the server, Reviews and
+ * Rules cards, the freshness of every analysis and the repository's facts.
  */
 export function RepoOverview({ repo, overview }: { repo: RepoRef; overview: Overview }) {
-  const { can } = useSession()
-  const cards = (section: 'supply' | 'quality') =>
+  const cards = (section: RepoOverviewCard['section']) =>
     overview.cards
       .filter((card) => card.section === section)
       .map((card) => (
         <HubCard
           key={card.key}
-          card={{ ...card, label: cardLabels[card.key] }}
+          card={{
+            ...card,
+            label: card.key === 'branches' ? 'Stale branches' : cardLabels[card.key],
+          }}
           open={
             <HubLink repo={repo} search={cardTarget(card)}>
               Open
@@ -344,40 +276,46 @@ export function RepoOverview({ repo, overview }: { repo: RepoRef; overview: Over
           }
         />
       ))
+  const security = cards('security')
+  const libraries = cards('libraries')
   return (
     <div className="-mx-4 -mt-4 flex flex-col">
-      <Block
-        title="Supply chain"
-        hint="What the repository pulls in and whether it is safe"
-        link={
-          <HubLink repo={repo} search={hubSearch('supply')}>
-            Supply chain tab
-          </HubLink>
-        }
-      >
-        {cards('supply')}
-      </Block>
-      <Block
-        title="Quality"
-        hint="Tests, size, pipelines and branch hygiene"
-        link={
-          <HubLink repo={repo} search={hubSearch('quality')}>
-            Quality tab
-          </HubLink>
-        }
-      >
-        {cards('quality')}
-      </Block>
-      <Block title="Delivery and activity" hint="Releases, reviews, agent work and review rules">
-        {deliveryCards(overview, can('releases:read')).map((card) => (
+      {security.length ? (
+        <Block
+          title="Security"
+          hint="Known vulnerabilities and license findings"
+          link={
+            <HubLink repo={repo} search={hubSearch('security')}>
+              Security tab
+            </HubLink>
+          }
+        >
+          {security}
+        </Block>
+      ) : null}
+      {libraries.length ? (
+        <Block
+          title="Libraries"
+          hint="What the repository pulls in and offers"
+          link={
+            <HubLink repo={repo} search={hubSearch('libraries')}>
+              Libraries tab
+            </HubLink>
+          }
+        >
+          {libraries}
+        </Block>
+      ) : null}
+      <Block title="Reviews and rules" hint="Holtkeeper's merge request reviews and REVIEW.md">
+        {deliveryCards(overview).map((card) => (
           <HubCard key={card.key} card={card} open={deliveryLink(repo, card.key)} />
         ))}
+        {cards('overview')}
       </Block>
       <div className="flex flex-wrap items-start gap-3 p-3.5">
         <FreshnessTable repo={repo} overview={overview} />
         <div className="flex max-w-[400px] min-w-0 flex-[1_1_300px] flex-col gap-3">
           <Facts repo={repo} overview={overview} />
-          {can('repos:read') || can('audit:read') ? <ActivityFeed repo={repo} /> : null}
         </div>
       </div>
     </div>

@@ -1,22 +1,23 @@
 import { expect, test } from 'bun:test'
 
-import type { ReviewRow } from '@holtkeeper/api'
+import type { LiveReview, ReviewRow } from '@holtkeeper/api'
 
 import {
   acceptanceTone,
   filterReviews,
-  mergeRequestNumber,
+  liveRowOf,
   outcomeSegments,
-  outcomeSince,
+  parseReviewStatsSearch,
   parseReviewsSearch,
   reviewAuthors,
-  reviewJobInput,
+  reviewScopeOf,
   reviewSince,
   reviewTotals,
   severitySegments,
   shareText,
   severityText,
   sortReviews,
+  stepSegments,
   tokenText,
 } from './reviews.ts'
 
@@ -40,6 +41,8 @@ const row = (patch: Partial<ReviewRow> & { iid: number }): ReviewRow => {
 test('Reviews search keeps known values and drops the rest', () => {
   expect(
     parseReviewsSearch({
+      scope: 'active',
+      period: '3m',
       repo: 'acme:acme/widgets',
       q: 'cart',
       verdict: 'needs-changes',
@@ -51,6 +54,8 @@ test('Reviews search keeps known values and drops the rest', () => {
       extra: 'x',
     }),
   ).toEqual({
+    scope: 'active',
+    period: '3m',
     repo: 'acme:acme/widgets',
     q: 'cart',
     verdict: 'needs-changes',
@@ -60,8 +65,14 @@ test('Reviews search keeps known values and drops the rest', () => {
     review: 'a1',
     tab: 'summary',
   })
-  expect(parseReviewsSearch({ repo: '', verdict: 'great', days: 12, tab: 'cost' })).toEqual({})
+  expect(
+    parseReviewsSearch({ repo: '', verdict: 'great', days: 12, tab: 'cost', scope: 'team' }),
+  ).toEqual({})
   expect(parseReviewsSearch({ days: 90 })).toEqual({ days: 90 })
+  expect(parseReviewsSearch({ mr: 'acme:acme/widgets!12' })).toEqual({
+    repo: 'acme:acme/widgets',
+    q: '!12',
+  })
 })
 
 test('filters by text, mode and author on the client', () => {
@@ -134,51 +145,12 @@ test('since leaves the server default for 30 days', () => {
   expect(reviewSince(7, now)).toBe('2026-11-05T00:00:00.000Z')
 })
 
-test('reads a merge request number from text or a URL', () => {
-  expect(mergeRequestNumber('42')).toBe(42)
-  expect(mergeRequestNumber(' !42 ')).toBe(42)
-  expect(mergeRequestNumber('#7')).toBe(7)
-  expect(mergeRequestNumber('https://gitlab.acme.dev/acme/widget-kit/-/merge_requests/118')).toBe(
-    118,
-  )
-  expect(mergeRequestNumber('https://github.com/acme/widget-kit/pull/9/files')).toBe(9)
-  expect(mergeRequestNumber('0')).toBeUndefined()
-  expect(mergeRequestNumber('abc')).toBeUndefined()
-  expect(mergeRequestNumber('')).toBeUndefined()
-})
-
-test('the review job names the merge request and forces only when asked', () => {
-  const repo = { forge: 'acme', path: 'acme/widget-kit' }
-  expect(reviewJobInput(repo, 12)).toEqual({
-    analyzer: 'review',
-    repo: 'acme:acme/widget-kit',
-    options: { mergeRequest: 12 },
-  })
-  expect(reviewJobInput(repo, 12, true).options).toEqual({ mergeRequest: 12, force: true })
-})
-
 test('token usage reads compactly', () => {
   expect(tokenText({ inputTokens: 96_400, outputTokens: 812, turns: 3 })).toBe(
     '96k in · 812 out · 3 turns',
   )
   expect(tokenText({ inputTokens: 2_350_000, turns: 1 })).toBe('2.4M in · 1 turn')
   expect(tokenText({ turns: 0 })).toBe('')
-})
-
-test('Reviews search keeps the outcomes card settings and drops unknown ones', () => {
-  expect(parseReviewsSearch({ by: 'promptVersion', outcomes: '180' })).toEqual({
-    by: 'promptVersion',
-    outcomes: 180,
-  })
-  expect(parseReviewsSearch({ by: 'color', outcomes: 7 })).toEqual({})
-})
-
-test('the outcomes period starts at midnight so the query stays the same all day', () => {
-  const morning = new Date('2026-11-15T01:00:00.000Z')
-  const evening = new Date('2026-11-15T23:30:00.000Z')
-  expect(outcomeSince(90, morning)).toBe('2026-08-17T00:00:00.000Z')
-  expect(outcomeSince(90, evening)).toBe(outcomeSince(90, morning))
-  expect(outcomeSince(30, morning)).toBe('2026-10-16T00:00:00.000Z')
 })
 
 test('outcome bars list fixed first and shares read as whole percents', () => {
@@ -204,4 +176,57 @@ test('outcome bars list fixed first and shares read as whole percents', () => {
   expect(acceptanceTone(0.5)).toBe('warning')
   expect(acceptanceTone(0.1)).toBe('danger')
   expect(acceptanceTone(undefined)).toBe('default')
+})
+
+test('the scope comes from the URL, then storage, then the identity', () => {
+  expect(reviewScopeOf('active', 'all', true)).toBe('active')
+  expect(reviewScopeOf(undefined, 'all', true)).toBe('all')
+  expect(reviewScopeOf(undefined, 'bogus', true)).toBe('mine')
+  expect(reviewScopeOf(undefined, null, false)).toBe('all')
+  expect(parseReviewStatsSearch({ scope: 'mine', period: '1m', range: '30d', x: 1 })).toEqual({
+    scope: 'mine',
+    period: '1m',
+    range: '30d',
+  })
+  expect(parseReviewStatsSearch({ range: 'year' })).toEqual({})
+})
+
+test('a live review reads as a row with its step strip', () => {
+  const now = new Date('2026-11-12T10:10:00.000Z')
+  const live: LiveReview = {
+    jobId: 'j1',
+    repo: { forge: 'acme', path: 'acme/widget-kit' },
+    mergeRequest: { iid: 7, author: 'teo' },
+    kind: 'review',
+    trigger: 'mention',
+    status: 'running',
+    createdAt: '2026-11-12T10:00:00.000Z',
+    startedAt: '2026-11-12T10:02:00.000Z',
+    stale: true,
+    progress: {
+      steps: [
+        { id: 'diff', label: 'Read the diff', status: 'done' },
+        { id: 'review', label: 'Review', status: 'running', detail: '2 of 4 parts' },
+        { id: 'post', label: 'Post', status: 'pending' },
+      ],
+      minutesLeft: 3,
+      updatedAt: '2026-11-12T10:05:00.000Z',
+    },
+  }
+  expect(liveRowOf(live, now)).toEqual({
+    key: 'j1',
+    title: '!7',
+    iid: '!7',
+    author: 'teo',
+    trigger: 'mention',
+    elapsed: 8,
+    minutesLeft: 3,
+    staleFor: 5,
+  })
+  expect(stepSegments(live.progress).map((step) => [step.state, step.detail])).toEqual([
+    ['done', undefined],
+    ['running', '2 of 4 parts'],
+    ['pending', undefined],
+  ])
+  expect(stepSegments(undefined)).toEqual([])
 })

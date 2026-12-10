@@ -699,16 +699,16 @@ function MergeRequestReviewPolicy({ bound }: { bound: Bound }) {
 }
 
 const cards = [
-  { key: LICENSES, title: 'License policy', page: { label: 'Licenses', to: '/supply/licenses' } },
+  { key: LICENSES, title: 'License policy', page: { label: 'Licenses', to: '/security/licenses' } },
   {
     key: ALLOWLIST_RULES,
     title: 'Security allowlist',
-    page: { label: 'Security', to: '/supply/security' },
+    page: { label: 'Security', to: '/security' },
   },
   {
     key: 'analyzers.stack',
     title: 'Stack conventions',
-    page: { label: 'Stack', to: '/supply/stack' },
+    page: { label: 'Stack', to: '/libraries/stack' },
   },
   { key: ANALYZERS_OFF, title: 'Analyzers off' },
   { key: MR_REVIEW, title: 'Merge request reviews' },
@@ -789,14 +789,7 @@ function PoliciesBody({ data }: { data: SettingList }) {
           </span>
         ) : null}
       </div>
-      <p className="text-xs text-muted">
-        A repository can override these in the Resolver. Merge request policies and freshness live
-        in{' '}
-        <Link to="/ops/automation" className="underline">
-          Ops › Automation
-        </Link>
-        .
-      </p>
+      <p className="text-xs text-muted">A repository can override these in the Resolver.</p>
       {cards.map((card) => {
         const definition = definitionOf(card.key)
         if (!definition) return null

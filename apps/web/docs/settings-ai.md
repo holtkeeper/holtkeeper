@@ -18,7 +18,3 @@ From top to bottom:
 ## Features
 
 `featureOf` from `@holtkeeper/ai-usage/features` maps task kinds to product features: Reviews (`review`, `review-plan`, `review-verify`, `review-split`, `triage`, `translate`), Chat (`chat`, `chat-summary`, `ask`), Review rules (`review-rules-draft`, `library-digest`, `rule-miner`), Releases and QA (`release-notes`, `qa-notes`, `upgrade-plan`, `upgrade-check`), Vulnerability triage (`security-triage`), Other (anything else, and runs without a kind). `featureBreakdown` in `lib/ai-features.ts` sums `AiBudgetOverview.byFeature` per feature with each share of the total, Other always last; `featureItems` does the same for usage buckets (Ops › AI spend, Runs).
-
-## Budget warning in the Inbox
-
-A `budget` Inbox item (`InboxBudgetItem`) has nothing to approve or reject. Its sheet (`features/ai/BudgetWarning.tsx`) shows the week, spend, warning line, budget and scope, links here, and _Acknowledge_ snoozes it until the week ends (`dueAt`). The Inbox segment is _Budget_.

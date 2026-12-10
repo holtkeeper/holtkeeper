@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import type { Scope } from '@holtkeeper/access'
-import type { AgentToolList, AiBudgetOverview, InboxBudgetItem, InboxFeed } from '@holtkeeper/api'
+import type { AgentToolList, AiBudgetOverview } from '@holtkeeper/api'
 import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
@@ -164,57 +164,5 @@ describe('GET /api/ai/tools', () => {
 
   test('without ai:read it is forbidden', async () => {
     expect((await get('/ai/tools', 'web-docs')).status).toBe(403)
-  })
-})
-
-const budgetItems = async (role: string) => {
-  const feed = (await (await get('/inbox', role)).json()) as InboxFeed
-  return feed.items.filter((item): item is InboxBudgetItem => item.kind === 'budget')
-}
-
-describe('budget warnings in the Inbox', () => {
-  test('a budget past its warnPercent shows once a week to whoever may change it', async () => {
-    await budget('org', { all: true }, { weeklyUsd: 100, warnPercent: 90 })
-    await budget('web-cap', { repos: ['work:acme/*-web'] }, { weeklyUsd: 50 })
-    const items = await budgetItems('admin')
-    expect(items.map((item) => item.id)).toEqual([
-      'budget:org:2026-11-09',
-      'budget:web-cap:2026-11-09',
-    ])
-    expect(items[0]).toMatchObject({
-      title: 'AI spend reached 95% of the $100.00 weekly budget',
-      scope: 'All repositories',
-      href: '/settings/ai',
-      createdAt: '2026-11-12T12:00:00.000Z',
-      dueAt: '2026-11-16T00:00:00.000Z',
-      week: '2026-11-09',
-      spentUsd: 95,
-      weeklyUsd: 100,
-      warnPercent: 90,
-      settingId: 'org',
-    })
-
-    at = '2026-11-13T08:00:00.000Z'
-    const later = await budgetItems('admin')
-    expect(later[0]?.createdAt).toBe('2026-11-12T12:00:00.000Z')
-
-    expect((await budgetItems('web-owner')).map((item) => item.id)).toEqual([
-      'budget:web-cap:2026-11-09',
-    ])
-    expect(await budgetItems('web-ai')).toEqual([])
-  })
-
-  test('the default budget warns without a setting id and a new week starts clean', async () => {
-    await store.aiUsage.append(run('acme/ledger-api', 30))
-    const [item] = await budgetItems('admin')
-    expect(item?.id).toBe('budget:default:2026-11-09')
-    expect(item?.settingId).toBeUndefined()
-    at = '2026-11-17T12:00:00.000Z'
-    expect(await budgetItems('admin')).toEqual([])
-  })
-
-  test('nothing shows below the warning line', async () => {
-    await budget('org', { all: true }, { weeklyUsd: 1000 })
-    expect(await budgetItems('admin')).toEqual([])
   })
 })

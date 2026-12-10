@@ -514,11 +514,10 @@ describe('migrate', () => {
       'release:tags:work:shapes/a',
     ])
     expect(value("SELECT value AS v FROM kv WHERE key = 'mcp:token:h1'")).toEqual({
-      toolsets: { packages: false },
       principal: { id: 'u1', grants: [{ scope: { all: true }, actions: ['releases:read'] }] },
     })
     expect(value("SELECT value AS v FROM kv WHERE key = 'mcp:tokens:u1'")).toEqual([
-      { id: 't1', toolsets: {} },
+      { id: 't1' },
       { id: 't2' },
     ])
 
@@ -1170,7 +1169,6 @@ describe('migrate', () => {
     expect(json("SELECT grants AS v FROM users WHERE id = 'u1'")).toEqual(cleaned)
     expect(json("SELECT value AS v FROM kv WHERE key = 'mcp:token:h1'")).toEqual({
       id: 't1',
-      toolsets: { packages: true, commits: false },
       principal: { id: 'u1', grants: cleaned },
     })
     expect(json("SELECT value AS v FROM kv WHERE key = 'mcp:token:h2'")).toEqual({
@@ -1178,7 +1176,7 @@ describe('migrate', () => {
       principal: { id: 'u1', grants: [] },
     })
     expect(json("SELECT value AS v FROM kv WHERE key = 'mcp:tokens:u1'")).toEqual([
-      { id: 't1', toolsets: { packages: true, commits: false } },
+      { id: 't1' },
       { id: 't2' },
     ])
     expect(json("SELECT value AS v FROM kv WHERE key LIKE 'rules:repo-files:%'")).toBeNull()
@@ -1220,5 +1218,60 @@ describe('migrate', () => {
       sealed: { key: 'mergeRequests.comments' },
     })
     expect(await reviewGates.get({ forge: 'work', path: 'shapes/a' }, 1)).toBeUndefined()
+  })
+
+  test('v46 adds job progress, empty for existing jobs', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hk-sqlite-')), 'store.db')
+    const db = new Database(path, { create: true })
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 45),
+    )
+    db.run(
+      `INSERT INTO jobs (id, analyzer, repo_forge, repo_path, options, trigger, status, attempts,
+         max_attempts, run_after, created_at)
+       VALUES ('j1', 'review', 'work', 'shapes/a', '{}', 'manual', 'queued', 0, 3,
+         '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')`,
+    )
+    migrate(db)
+    expect(versions(db)).toContain(46)
+    db.close()
+    const { jobs } = sqliteStore({ path })
+    const job = await jobs.get('j1')
+    expect(job?.status).toBe('queued')
+    expect(job?.progress).toBeUndefined()
+  })
+
+  test('v47 drops stored MCP token tool choices and keeps the rest', () => {
+    const db = new Database(':memory:')
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 46),
+    )
+    const token = { id: 't1', name: 'laptop', secretReports: 'off', toolsets: { qa: true } }
+    db.run('INSERT INTO kv (key, value) VALUES (?, ?), (?, ?), (?, ?)', [
+      'mcp:token:abc',
+      JSON.stringify({ ...token, hash: 'abc' }),
+      'mcp:tokens:u1',
+      JSON.stringify([token, { id: 't2', name: 'desk' }]),
+      'other',
+      JSON.stringify({ toolsets: 1 }),
+    ])
+    migrate(db)
+    const value = (key: string) =>
+      JSON.parse(
+        db.query<{ value: string }, [string]>('SELECT value FROM kv WHERE key = ?').get(key)!.value,
+      )
+    expect(value('mcp:token:abc')).toEqual({
+      id: 't1',
+      name: 'laptop',
+      secretReports: 'off',
+      hash: 'abc',
+    })
+    expect(value('mcp:tokens:u1')).toEqual([
+      { id: 't1', name: 'laptop', secretReports: 'off' },
+      { id: 't2', name: 'desk' },
+    ])
+    expect(value('other')).toEqual({ toolsets: 1 })
   })
 })

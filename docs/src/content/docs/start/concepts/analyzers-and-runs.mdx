@@ -31,14 +31,11 @@ An analyzer only runs where it applies. Translations, for example, run only in r
 
 ## What queues a run
 
-| Source         | When                                                                                       | Set up in                           |
-| -------------- | ------------------------------------------------------------------------------------------ | ----------------------------------- |
-| Freshness      | An analysis went stale: a new commit on the default branch, its refresh interval passed.   | Built in; tuned in Ops › Automation |
-| New repository | A fleet listing finds a repository for the first time: every read-only analyzer runs once. | Default trigger                     |
-| Event trigger  | A tag, push, merge request (opened, updated, reopened), label or `/holtkeeper` command.    | Ops › Automation                    |
-| Schedule       | A cron or interval over some path patterns.                                                | Ops › Automation                    |
-| Policy         | A merge request policy asks for an analyzer as one of its actions.                         | Ops › Automation                    |
-| By hand        | <Button>Run analyzer</Button> on a repository, Runs or Settings › Analyzers.               | Needs `analyses:run`                |
+| Source         | When                                                                                       | Set up in                                    |
+| -------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| Freshness      | An analysis went stale: a new commit on the default branch, its refresh interval passed.   | Built in; tuned with the `freshness` setting |
+| New repository | A fleet listing finds a repository for the first time: every read-only analyzer runs once. | Default trigger                              |
+| By hand        | <Button>Run analyzer</Button> on a repository, Runs or Settings › Analyzers.               | Needs `analyses:run`                         |
 
 Freshness is what keeps the fleet current without schedules: every analyzer says how fresh its data must be, and a sweep every few minutes queues what fell behind, within hourly caps and a night window. A fresh install has two event triggers: every read-only analyzer on new repositories, and the public API snapshot on every tag. Merge request review is built in once an AI provider is set; see [Turn on AI review](/start/first-steps/ai-review/).
 
@@ -77,10 +74,9 @@ A run opens with its steps, log and, for AI runs, every model call. A failure th
 
 ## Analysis records
 
-A finished run stores a record: the analyzer's own data plus a report in one shared format, so every analysis opens in the same viewer and any two runs compare (by default against the previous release). Fleet pages such as Quality › Assets or Supply chain › Libraries read only these stored records; opening a page never starts a run.
+A finished run stores a record: the analyzer's own data plus a report in one shared format, so every analysis opens in the same viewer and any two runs compare (by default against the previous release). Fleet pages such as Quality › Assets or Libraries read only these stored records; opening a page never starts a run.
 
 ## Related
 
-- [Runs](/guide/ops/runs/) and [Automation](/guide/ops/automation/) — the screens in detail.
+- [Runs](/guide/ops/runs/) — the screen in detail.
 - [Settings › Analyzers](/guide/settings/analyzers/) — options, health and overrides per analyzer.
-- [The Inbox](/start/concepts/inbox/) — decisions that wait for people.

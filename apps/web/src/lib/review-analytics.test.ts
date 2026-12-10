@@ -27,6 +27,12 @@ test('sums days, spend and replies', () => {
       ],
     }),
   ).toBe(2.5)
+  expect(
+    reviewSpend({
+      mergeRequests: { count: 1, costUsd: 1, top: [], untrackedUsd: 0.5 },
+    }),
+  ).toBe(1.5)
+  expect(reviewSpend({})).toBeUndefined()
   expect(replyCount({ explain: 1, concede: 2, update: 3, fixed: 5, open: 6, unknown: 4 })).toBe(21)
 })
 

@@ -6,13 +6,18 @@ describe('webPaths', () => {
   test('workspace pages without search parameters', () => {
     expect(webPaths.repos()).toBe('/repos')
     expect(webPaths.runs()).toBe('/ops/runs')
-    expect(webPaths.automation()).toBe('/ops/automation')
-    expect(webPaths.security()).toBe('/supply/security')
-    expect(webPaths.security({ repo: 'work:games/a' })).toBe(
-      '/supply/security?repo=work%3Agames%2Fa',
-    )
+    expect(webPaths.reviews()).toBe('/reviews')
+    expect(webPaths.reviewStats()).toBe('/reviews/stats')
+    expect(webPaths.libraries()).toBe('/libraries')
+    expect(webPaths.security()).toBe('/security')
+    expect(webPaths.security({ repo: 'work:games/a' })).toBe('/security?repo=work%3Agames%2Fa')
     expect(webPaths.security({ urgent: 'only', finding: 'GHSA-1:some-lib' })).toBe(
-      '/supply/security?urgent=only&finding=GHSA-1%3Asome-lib',
+      '/security?urgent=only&finding=GHSA-1%3Asome-lib',
+    )
+    expect(webPaths.security({ severity: 'critical' })).toBe('/security?severity=critical')
+    expect(webPaths.repos({ setup: 'missing' })).toBe('/repos?setup=missing')
+    expect(webPaths.reviews({ mr: 'work:games/a!7', scope: 'mine' })).toBe(
+      '/reviews?mr=work%3Agames%2Fa%217&scope=mine',
     )
   })
 
@@ -20,10 +25,10 @@ describe('webPaths', () => {
     expect(
       webPaths.runs({ status: 'failed', analyzer: 'widgets', signature: undefined, repo: '' }),
     ).toBe('/ops/runs?status=failed&analyzer=widgets')
-    expect(webPaths.releaseTimeline('gitlab:acme/widget-kit')).toBe(
-      '/releases/timeline?repo=gitlab%3Aacme%2Fwidget-kit',
+    expect(webPaths.releases({ repo: 'gitlab:acme/widget-kit' })).toBe(
+      '/releases?repo=gitlab%3Aacme%2Fwidget-kit',
     )
-    expect(webPaths.automation('nightly')).toBe('/ops/automation?job=nightly')
+    expect(webPaths.releases()).toBe('/releases')
   })
 
   test('the rules tab opens a section', () => {
@@ -38,31 +43,23 @@ describe('webPaths', () => {
   })
 
   test('path parameters are encoded as single segments', () => {
-    expect(webPaths.secretReports()).toBe('/supply/secret-reports')
-    expect(webPaths.secretReports('r 1')).toBe('/supply/secret-reports?report=r+1')
+    expect(webPaths.secretReports()).toBe('/security/secret-reports')
+    expect(webPaths.secretReports('r 1')).toBe('/security/secret-reports?report=r+1')
   })
 
   test('the repository hub carries the repository in its path', () => {
     expect(webPaths.repo('gitlab:acme/widget-kit')).toBe('/repos/gitlab/acme/widget-kit')
     expect(
       webPaths.repo('gitlab:acme/sub/widget kit', {
-        tab: 'quality',
-        section: 'assets',
+        tab: 'security',
+        section: 'licenses',
         file: 'img/a b.png',
         ref: '',
       }),
-    ).toBe('/repos/gitlab/acme/sub/widget%20kit?tab=quality&section=assets&file=img%2Fa+b.png')
+    ).toBe('/repos/gitlab/acme/sub/widget%20kit?tab=security&section=licenses&file=img%2Fa+b.png')
     expect(webPaths.repo('gitlab:acme/widget-kit', { tab: 'settings', section: 'updates' })).toBe(
       '/repos/gitlab/acme/widget-kit?tab=settings&section=updates',
     )
-  })
-
-  test('inbox opens an item, a kind filter or the Snoozed tab', () => {
-    expect(webPaths.inbox()).toBe('/inbox')
-    expect(webPaths.inbox({ item: 'release:gitlab:acme/widget-kit', kind: 'release' })).toBe(
-      '/inbox?item=release%3Agitlab%3Aacme%2Fwidget-kit&kind=release',
-    )
-    expect(webPaths.inbox({ item: '', tab: 'snoozed' })).toBe('/inbox?tab=snoozed')
   })
 
   test('settings sections', () => {

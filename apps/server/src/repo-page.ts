@@ -4,7 +4,6 @@ import { auditAnalysis } from '@holtkeeper/analyzers'
 import type {
   AnalysisSummary,
   HealthTone,
-  ReleaseCard,
   RepoAccessSummary,
   RepoCardKey,
   RepoCardSegment,
@@ -12,11 +11,9 @@ import type {
   RepoHealthCells,
   RepoOverview,
   RepoOverviewCard,
-  RepoReleaseSummary,
   RepoReviewTotals,
   RepoStackView,
   RepoToolchainEntry,
-  RepoWorkSummary,
   StackConventionStatus,
   StackSupport,
 } from '@holtkeeper/api'
@@ -50,11 +47,11 @@ import {
   securitySummary,
 } from './repo-health.ts'
 import { rulesSummaryOf } from './review-rules.ts'
+import { reviewSetups } from './review-setup.ts'
 import { findingUrgencies } from './security-alert-state.ts'
 import { repoDependencies, stackFleetViews } from './stack.ts'
 
 const REVIEWS_30D_READ = 200
-const USAGE_READ = 2000
 const DAY_MS = 86_400_000
 const HOUR_MS = 3_600_000
 
@@ -221,58 +218,6 @@ async function reviewTotals(store: Store, repo: RepoRef, now: Date): Promise<Rep
 }
 
 /** Monday 00:00 UTC of the week `now` is in. */
-const mondayOf = (now: Date) =>
-  new Date(
-    Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() - ((now.getUTCDay() + 6) % 7),
-    ),
-  ).toISOString()
-
-async function workSummary(
-  store: Store,
-  repo: RepoRef,
-  now: Date,
-  reach: { spend: boolean },
-): Promise<RepoWorkSummary> {
-  const since = mondayOf(now)
-  const [counts, usage] = await Promise.all([
-    store.jobs.count({ repos: [repo], since }),
-    reach.spend ? store.aiUsage.list({ repo, from: since, limit: USAGE_READ }) : undefined,
-  ])
-  return {
-    runs: counts.total,
-    failed: counts.byStatus.failed,
-    ...(usage && {
-      costUsd: usage
-        .filter((record) => record.jobId !== undefined)
-        .reduce((sum, record) => sum + record.costUsd, 0),
-    }),
-  }
-}
-
-function releaseSummary(card: ReleaseCard): RepoReleaseSummary {
-  const deploy =
-    card.deploy && card.latest && card.deploy.tag === card.latest.tag ? card.deploy : undefined
-  const deployed = (deploy?.environments ?? [])
-    .flatMap((env) => {
-      if (env.status !== 'success') return []
-      const at = env.attempts.find((attempt) => attempt.finishedAt)?.finishedAt ?? env.current?.at
-      return at ? [{ environment: env.name, at }] : []
-    })
-    .toSorted((a, b) => b.at.localeCompare(a.at))[0]
-  return {
-    stage: card.stage,
-    ...(card.latest ? { latest: card.latest } : {}),
-    ...(card.next ? { next: card.next } : {}),
-    ...(card.bump ? { bump: card.bump } : {}),
-    unreleased: card.unreleased,
-    unreleasedCapped: card.unreleasedCapped,
-    ...(deployed ? { deployed } : {}),
-  }
-}
-
 async function accessSummary(store: Store, repo: RepoRef, now: Date): Promise<RepoAccessSummary> {
   const entries = await store.settings.list(repoFreeze.key)
   const freeze = resolveRepoFreeze(entries, repo, now)
@@ -355,13 +300,13 @@ const fromCell = (cell: RepoHealthCell | undefined) =>
 function securityCard({ heads, cells, now, urgent = [] }: CardInputs): RepoOverviewCard {
   const head = heads.get('audit')
   const counts = securitySummary(head)
-  if (!counts) return notAnalysed('security', 'supply', 'active findings')
+  if (!counts) return notAnalysed('security', 'security', 'active findings')
   const { critical, high, medium, low, unknown } = counts.severities
   const { active, createdAt: at } = counts
   const status = urgent.length
     ? { tone: 'bad' as const, status: `${urgent.length} urgent` }
     : (fromCell(cells.security) ?? { tone: 'ok' as const, status: 'None' })
-  return card('security', 'supply', {
+  return card('security', 'security', {
     ...status,
     value: String(active),
     unit: active === 1 ? 'active finding' : 'active findings',
@@ -413,9 +358,9 @@ function urgentPackages(
 
 function librariesCard({ summaries, direct, now }: CardInputs): RepoOverviewCard {
   const graph = summaries.get('depgraph')
-  if (!graph) return notAnalysed('libraries', 'supply', 'direct dependencies')
+  if (!graph) return notAnalysed('libraries', 'libraries', 'direct dependencies')
   const total = metricValue(graph, 'packages')
-  return card('libraries', 'supply', {
+  return card('libraries', 'libraries', {
     tone: 'none',
     status: 'Inventoried',
     value: direct === undefined ? '—' : String(direct),
@@ -428,9 +373,9 @@ function librariesCard({ summaries, direct, now }: CardInputs): RepoOverviewCard
 function licensesCard({ heads, cells, now }: CardInputs): RepoOverviewCard {
   const head = heads.get('licenses')
   const metrics = head ? metricsOf(licensesAnalysis, head) : undefined
-  if (!head || !metrics) return notAnalysed('licenses', 'supply', 'violations')
+  if (!head || !metrics) return notAnalysed('licenses', 'security', 'violations')
   const { allowed, internal, ignored, unknown, unlisted, denied } = metrics.verdicts
-  return card('licenses', 'supply', {
+  return card('licenses', 'security', {
     ...(fromCell(cells.licenses) ?? { tone: 'ok', status: 'Within policy' }),
     value: String(metrics.violations),
     unit: metrics.violations === 1 ? 'violation' : 'violations',
@@ -448,7 +393,7 @@ function licensesCard({ heads, cells, now }: CardInputs): RepoOverviewCard {
 }
 
 function stackCard({ stack, toolchain }: CardInputs): RepoOverviewCard {
-  if (!stack) return notAnalysed('stack', 'supply', 'not in a stack record')
+  if (!stack) return notAnalysed('stack', 'libraries', 'not in a stack record')
   const ended = stack.tools.filter((tool) => tool.support === 'eol')
   const ending = stack.tools.filter((tool) => tool.support === 'eol-soon')
   const drift = stack.conventions.drifts + stack.conventions.missing
@@ -461,7 +406,7 @@ function stackCard({ stack, toolchain }: CardInputs): RepoOverviewCard {
         : { tone: 'ok' as const, status: 'Supported' }
   const [first] = toolchain
   const worst = ended[0] ?? ending[0]
-  return card('stack', 'supply', {
+  return card('stack', 'libraries', {
     ...status,
     value: first ? `${first.name} ${first.version}` : String(stack.tools.length),
     unit: first ? 'runtime' : 'tools',
@@ -477,7 +422,7 @@ function stackCard({ stack, toolchain }: CardInputs): RepoOverviewCard {
 function publicApiCard({ summaries, now }: CardInputs): RepoOverviewCard {
   const surface = summaries.get('api-surface')
   if (!surface)
-    return notAnalysed('public-api', 'supply', 'no exports recorded', [
+    return notAnalysed('public-api', 'libraries', 'no exports recorded', [
       'Runs for published packages only',
     ])
   const exports = metricValue(surface, 'exports') ?? 0
@@ -488,7 +433,7 @@ function publicApiCard({ summaries, now }: CardInputs): RepoOverviewCard {
   const goMain = metricValue(surface, 'goMain') ?? 0
   const indexed = `Indexed ${ago(surface.createdAt, now)}`
   if (goImportable === 0 && packages <= goInternal)
-    return card('public-api', 'supply', {
+    return card('public-api', 'libraries', {
       tone: 'none',
       status: 'Internal only',
       value: '0',
@@ -500,7 +445,7 @@ function publicApiCard({ summaries, now }: CardInputs): RepoOverviewCard {
       analysisId: surface.id,
     })
   if (packages === 0)
-    return card('public-api', 'supply', {
+    return card('public-api', 'libraries', {
       tone: 'none',
       status: 'No packages',
       value: '—',
@@ -508,7 +453,7 @@ function publicApiCard({ summaries, now }: CardInputs): RepoOverviewCard {
       lines: ['No package with a resolvable entry point', indexed],
       analysisId: surface.id,
     })
-  return card('public-api', 'supply', {
+  return card('public-api', 'libraries', {
     tone: 'ok',
     status: 'Indexed',
     value: exports.toLocaleString('en-US'),
@@ -521,11 +466,11 @@ function publicApiCard({ summaries, now }: CardInputs): RepoOverviewCard {
 function branchesCard({ summaries }: CardInputs): RepoOverviewCard {
   const summary = summaries.get('branches')
   const total = metricValue(summary, 'branches')
-  if (!summary || total === undefined) return notAnalysed('branches', 'quality', 'branches')
+  if (!summary || total === undefined) return notAnalysed('branches', 'overview', 'branches')
   const cleanup = metricValue(summary, 'cleanup') ?? 0
   const merged = metricValue(summary, 'merged') ?? 0
   const stale = metricValue(summary, 'stale') ?? 0
-  return card('branches', 'quality', {
+  return card('branches', 'overview', {
     ...(cleanup
       ? { tone: 'info' as const, status: `${cleanup} to clean up` }
       : { tone: 'ok' as const, status: 'Tidy' }),
@@ -587,10 +532,7 @@ const defaultBranchOf = (records: readonly AnalysisRecord[]) => {
 export async function repoOverview(
   deps: Pick<ServerDeps, 'store' | 'analyses' | 'analyzers' | 'now'>,
   repo: RepoRef,
-  options: {
-    access: HealthAccess
-    releases?: () => Promise<ReleaseCard[]>
-  },
+  options: { access: HealthAccess },
 ): Promise<RepoOverview> {
   const { store } = deps
   const ref = { forge: repo.forge, path: repo.path }
@@ -609,30 +551,29 @@ export async function repoOverview(
     dependencies,
     toolchain,
     reviews30d,
-    work,
     rulesSummary,
     access,
     urgencyOf,
+    setups,
   ] = await Promise.all([
     store.analyses.latest({ repo: ref }),
     store.kv ? readHead(store.kv, ref) : undefined,
     readHealthSources(deps, {
       repo: ref,
-      jobRepos: [ref],
-      ...(may('releases:read') && options.releases && { releases: options.releases }),
       ...(labels.size && { known: (kind: string) => labels.has(kind) }),
     }),
     repoDependencies(store.analyses, ref),
     repoStack(store.analyses, ref),
     reviewTotals(store, ref, now),
-    workSummary(store, ref, now, { spend: may('ai:read') || may('ai:admin') }),
     rulesSummaryOf(store, repo),
     accessSummary(store, repo, now),
     may('audits:read') ? findingUrgencies(store.kv) : undefined,
+    reviewSetups(deps, [ref]),
   ])
   const indexed = indexSources(sources)
-  const { health, cells } = repoHealth(indexed, repo, may)
   const key = repoKey(repo)
+  const review = setups.get(key)
+  const { health, cells } = repoHealth(indexed, repo, may, review)
   const audit = may('audits:read')
     ? securitySummary(indexed.heads.get(key)?.get('audit'))
     : undefined
@@ -643,7 +584,6 @@ export async function repoOverview(
     .filter((record) => record.kind !== 'review' && (record.kind !== 'audit' || may('audits:read')))
     .map((record) => summarizeAnalysis(kinds, record))
   const depgraph = latest.find((record) => record.kind === 'depgraph')
-  const release = may('releases:read') ? indexed.releases.get(key) : undefined
   const defaultBranch = defaultBranchOf(latest)
   return {
     repo: ref,
@@ -677,9 +617,8 @@ export async function repoOverview(
     ...(toolchain.stack ? { stack: toolchain.stack } : {}),
     toolchain: toolchain.toolchain,
     reviews30d,
-    work,
     rulesSummary,
-    ...(release ? { release: releaseSummary(release) } : {}),
+    ...(review && { review }),
     access,
   }
 }

@@ -36,7 +36,7 @@ export type StackSegment = Extract<StackSupport, 'eol' | 'eol-soon'>
 /** Tabs of the version line sheet. */
 export type StackPane = 'where' | 'cell'
 
-/** Search parameters of `/supply/stack`; omitted keys are the defaults. */
+/** Search parameters of `/libraries/stack`; omitted keys are the defaults. */
 export interface StackSearch {
   tab?: string
   /** Support segment; every cell when omitted. */
@@ -50,7 +50,7 @@ export interface StackSearch {
   pane?: StackPane
 }
 
-/** Reads `/supply/stack` search parameters, dropping unknown values and defaults. */
+/** Reads `/libraries/stack` search parameters, dropping unknown values and defaults. */
 export const parseStackSearch = (search: Record<string, unknown>): StackSearch => ({
   ...searchEntry('tab', searchText(search.tab)),
   ...searchEntry('segment', searchEnum(search.segment, ['eol', 'eol-soon'] as const)),

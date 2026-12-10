@@ -1,5 +1,5 @@
 import type { ReleaseCard } from '@holtkeeper/api'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowDownWideNarrow, Plus, RefreshCw, Rocket } from 'lucide-react'
 import { useState } from 'react'
 
@@ -24,7 +24,7 @@ import {
   withEnvironments,
 } from '../../lib/release-overview.ts'
 import { countLabel } from '../../lib/releases.ts'
-import { repoKey } from '../../lib/repo.ts'
+import { parseRepoKey, repoKey, repoSplat } from '../../lib/repo.ts'
 import { pageSettingKeys } from '../../lib/settings-sections.ts'
 import { type SortState, sortRows } from '../../lib/table-sort.ts'
 import {
@@ -40,6 +40,7 @@ import {
   Page,
   Placeholder,
   Select,
+  SideSheet,
   Strip,
   type StripCell,
   Tag,
@@ -49,6 +50,7 @@ import { RepoLink } from '../repos/RepoLink.tsx'
 import { useConfigure } from '../settings/SettingsSheet.tsx'
 import { useRepoFilter } from '../shell/repo-filter.ts'
 import { BumpTag } from './parts.tsx'
+import { ReleaseTimelineView } from './ReleaseTimeline.tsx'
 
 type Row = ReleaseCard
 
@@ -135,7 +137,7 @@ function columnsFor(rows: readonly Row[]): FleetColumn<Row, OverviewSortKey>[] {
       header: 'Repository',
       sortKey: 'repo',
       className: 'min-w-52',
-      cell: (row) => <RepoLink repo={row.repo} to="/releases/timeline" />,
+      cell: (row) => <RepoLink repo={row.repo} to="/releases" />,
     },
     {
       id: 'stage',
@@ -220,14 +222,27 @@ function columnsFor(rows: readonly Row[]): FleetColumn<Row, OverviewSortKey>[] {
   ]
 }
 
+const hubOf = (key: string) => {
+  const ref = parseRepoKey(key)
+  return ref
+    ? ({
+        to: '/repos/$',
+        params: { _splat: repoSplat(ref) },
+        search: { tab: 'releases' },
+      } as const)
+    : undefined
+}
+
 /**
  * Releases › Overview, read only: a strip of counts by state over the repositories the filter keeps and
  * every repository with releases on in a
- * sortable `FleetTable` with one column per environment (a tick strip beyond three). Rows open
- * the repository's timeline; repositories the viewer may set up but that are not listed link to
- * the setup page.
+ * sortable `FleetTable` with one column per environment (a tick strip beyond three). A row opens
+ * the repository's timeline in a side sheet (`?repo=`); repositories the viewer may set up but
+ * that are not listed link to the Releases tab of their hub.
  */
 export function ReleasesPage() {
+  const search = useSearch({ from: '/app/releases' })
+  const open = parseRepoKey(search.repo)
   const repoFilter = useRepoFilter()
   const overview = useReleaseOverview(repoFilter.period)
   const repos = useRepos()
@@ -256,7 +271,11 @@ export function ReleasesPage() {
     .map((summary) => repoKey(summary.repo))
     .filter((key) => !listed.has(key))
     .toSorted()
-  const setUp = (key: string) => void navigate({ to: '/releases/setup', search: { repo: key } })
+  const setUp = (key: string) => {
+    const link = hubOf(key)
+    if (link) void navigate(link)
+  }
+  const firstHub = unlisted[0] ? hubOf(unlisted[0]) : undefined
 
   return (
     <Page
@@ -276,15 +295,7 @@ export function ReleasesPage() {
           isDisabled: refresh.isPending || overview.data?.refreshing === true,
         },
       ]}
-      {...(unlisted[0]
-        ? {
-            primary: {
-              label: 'Set up releases',
-              icon: Plus,
-              link: { to: '/releases/setup', search: { repo: unlisted[0] } },
-            },
-          }
-        : {})}
+      {...(firstHub ? { primary: { label: 'Set up releases', icon: Plus, link: firstHub } } : {})}
     >
       {overview.isPending ? (
         <>
@@ -348,7 +359,7 @@ export function ReleasesPage() {
               </>
             }
             onOpen={(row) =>
-              void navigate({ to: '/releases/timeline', search: { repo: repoKey(row.repo) } })
+              void navigate({ to: '/releases', search: { repo: repoKey(row.repo) } })
             }
             caption="· rows open the repository timeline"
             empty={
@@ -385,18 +396,30 @@ export function ReleasesPage() {
                   onChange={setUp}
                 />
               ) : null}
-              <LinkButton
-                to="/releases/setup"
-                search={{ repo: unlisted[0] }}
-                size="sm"
-                variant="secondary"
-              >
-                Set up {unlisted[0]}
-              </LinkButton>
+              {firstHub ? (
+                <LinkButton {...firstHub} size="sm" variant="secondary">
+                  Set up {unlisted[0]}
+                </LinkButton>
+              ) : null}
             </div>
           ) : null}
         </>
       )}
+      {open ? (
+        <SideSheet
+          open
+          size="wide"
+          onClose={() => void navigate({ to: '/releases', search: {} })}
+          title={<span className="mono">{open.path}</span>}
+          openAsPage={{
+            to: '/repos/$',
+            params: { _splat: repoSplat(open) },
+            search: { tab: 'releases' },
+          }}
+        >
+          <ReleaseTimelineView repo={open} />
+        </SideSheet>
+      ) : null}
       {settings.sheet}
     </Page>
   )

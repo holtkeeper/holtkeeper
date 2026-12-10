@@ -21,22 +21,37 @@ interface RunsSearch {
 }
 
 /**
- * What a Supply › Security link opens: `repo` (`forge:path`) narrows it to one repository,
- * `urgent: 'only'` keeps urgent findings, `finding` opens a finding group's sheet
- * (`<advisory>:<package>`).
+ * What a Security link opens: `repo` (`forge:path`) narrows it to one repository, `severity`
+ * keeps one severity, `urgent: 'only'` keeps urgent findings, `finding` opens a finding group's
+ * sheet (`<advisory>:<package>`), `view: 'allowlist'` the allowlist.
  */
 interface SecuritySearch {
+  view?: 'allowlist'
   repo?: string
+  severity?: 'critical' | 'high' | 'medium' | 'low'
   urgent?: 'only'
   finding?: string
 }
 
+/** What a Reviews link opens: the merge request (`forge:path!iid`) and whose reviews. */
+interface ReviewsSearch {
+  mr?: string
+  scope?: 'mine' | 'active' | 'all'
+}
+
 /** Tabs of the repository hub; `overview` is the default. */
-type RepoHubTab = 'overview' | 'supply' | 'quality' | 'releases' | 'activity' | 'rules' | 'settings'
+type RepoHubTab =
+  | 'overview'
+  | 'security'
+  | 'libraries'
+  | 'reviews'
+  | 'rules'
+  | 'releases'
+  | 'settings'
 
 /**
- * What a repository hub link opens: a tab, an area of it (`section`, e.g. `assets` on Quality,
- * `suggestions` on Rules or `updates` on Settings), and a file at a ref for areas that show one.
+ * What a repository hub link opens: a tab, an area of it (`section`, e.g. `licenses` on Security,
+ * `suggestions` on Rules or `review` on Settings), and a file at a ref for areas that show one.
  */
 interface RepoHubSearch {
   tab?: RepoHubTab
@@ -51,16 +66,6 @@ const repoHubPath = (repo: string) => {
   const forge = repo.slice(0, Math.max(separator, 0))
   const path = repo.slice(separator + 1)
   return `/repos/${[forge, ...path.split('/')].map(segment).join('/')}`
-}
-
-/** Kinds of Inbox items, as the Inbox's kind filter names them. */
-type InboxKindFilter = 'release' | 'allowlist' | 'budget'
-
-/** What an Inbox link opens: an item by its id, a kind filter, the Snoozed tab. */
-interface InboxSearch {
-  item?: string
-  kind?: InboxKindFilter
-  tab?: 'snoozed'
 }
 
 /** Sections of Settings. */
@@ -82,15 +87,16 @@ type AccountSection = 'profile' | 'access' | 'agents' | 'reviews' | 'preferences
  * `forge:path`; the repository hub puts them in the path as `/repos/<forge>/<path>`.
  */
 export const webPaths = {
-  inbox: (search: InboxSearch = {}) => withSearch('/inbox', { ...search }),
-  repos: () => '/repos',
+  repos: (search: { setup?: 'missing' } = {}) => withSearch('/repos', { ...search }),
   repo: (repo: string, search: RepoHubSearch = {}) => withSearch(repoHubPath(repo), { ...search }),
-  security: (search: SecuritySearch = {}) => withSearch('/supply/security', { ...search }),
-  secretReports: (report?: string) => withSearch('/supply/secret-reports', { report }),
-  releaseTimeline: (repo: string) => withSearch('/releases/timeline', { repo }),
+  reviews: (search: ReviewsSearch = {}) => withSearch('/reviews', { ...search }),
+  reviewStats: () => '/reviews/stats',
+  security: (search: SecuritySearch = {}) => withSearch('/security', { ...search }),
+  secretReports: (report?: string) => withSearch('/security/secret-reports', { report }),
+  libraries: () => '/libraries',
+  releases: (search: { repo?: string } = {}) => withSearch('/releases', { ...search }),
   chat: (thread?: string) => withSearch('/chat', { thread }),
   runs: (search: RunsSearch = {}) => withSearch('/ops/runs', { ...search }),
-  automation: (job?: string) => withSearch('/ops/automation', { job }),
   settings: (section: SettingsSection) => `/settings/${section}`,
   account: (section: AccountSection) => `/account/${section}`,
 } as const

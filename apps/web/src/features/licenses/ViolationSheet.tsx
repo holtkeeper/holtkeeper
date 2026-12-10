@@ -37,7 +37,7 @@ function Repositories({ violation }: { violation: LicenseViolation }) {
                   <Link
                     to="/repos/$"
                     params={{ _splat: repoSplat(ref) }}
-                    search={{ tab: 'supply', section: 'licenses' }}
+                    search={{ tab: 'security', section: 'licenses' }}
                     className="mono text-[12.5px] hover:underline"
                   >
                     {ref.path}

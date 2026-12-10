@@ -14,6 +14,7 @@ import type {
 import type { RepoRef } from '@holtkeeper/forge'
 import { qualityRows, replyActions, reviewMetricsSchema, reviewPhases } from '@holtkeeper/review'
 import type {
+  AiUsageDimension,
   AiUsageFilter,
   AiUsageStore,
   AnalysisStore,
@@ -119,10 +120,15 @@ export interface ReviewAnalyticsQuery {
   kind: PeriodKind
   from: string
   to: string
-  /** The caller's AI usage access; spend never reaches past it. */
-  access: AiUsageFilter
+  /** The caller's AI usage access; spend never reaches past it, and none is sent without it. */
+  access?: AiUsageFilter
   /** Repositories (`forge:path`) review records and comments are narrowed to. */
   repos?: ReadonlySet<string>
+  /**
+   * Only merge requests of these authors (lowercased): records by their author, comments by the
+   * merge requests of those records, spend from the records' own costs.
+   */
+  authors?: ReadonlySet<string>
 }
 
 const repoOf = (key: string): RepoRef => {
@@ -131,14 +137,17 @@ const repoOf = (key: string): RepoRef => {
 }
 
 /**
- * `ReviewAnalytics` over one period: spend from AI usage records of the reviews feature, runs
- * and findings from review records (at most `REVIEWS_SCAN` of them), outcomes from the comment
- * signals of merged merge requests read since the period's start. Asks no forge or model.
+ * `ReviewAnalytics` over one period: spend from AI usage records of the reviews feature (from the
+ * review records' costs under `authors`, none without `access`), runs and findings from review
+ * records (at most `REVIEWS_SCAN` of them), outcomes from the comment signals of merged merge
+ * requests read since the period's start. Asks no forge or model.
  */
 export async function reviewAnalytics(
   source: ReviewAnalyticsSource,
   query: ReviewAnalyticsQuery,
 ): Promise<ReviewAnalytics> {
+  const usageSpend = query.access !== undefined && !query.authors
+  const recordSpend = query.access !== undefined && query.authors !== undefined
   const filter: AiUsageFilter = {
     ...query.access,
     taskKinds: [...featureTaskKinds.reviews],
@@ -155,13 +164,17 @@ export async function reviewAnalytics(
     return allowed
   }
 
+  const usage = (groupBy: AiUsageDimension[]) =>
+    usageSpend ? source.aiUsage.aggregate({ ...span, groupBy, filter }) : Promise.resolve([])
   const [byPhase, byDay, byRequest, records, signals, jobs] = await Promise.all([
-    source.aiUsage.aggregate({ ...span, groupBy: ['phase'], filter }),
-    source.aiUsage.aggregate({ ...span, groupBy: ['day', 'phase'], filter }),
-    source.aiUsage.aggregate({ ...span, groupBy: ['repo', 'mergeRequest', 'phase'], filter }),
-    reviewRecords(source.analyses, readable, query.from, query.to),
+    usage(['phase']),
+    usage(['day', 'phase']),
+    usage(['repo', 'mergeRequest', 'phase']),
+    reviewRecords(source.analyses, readable, query.from, query.to, query.authors),
     source.reviewSignals ? source.reviewSignals.reactions() : Promise.resolve([]),
-    source.jobs ? reviewJobs(source.jobs, readable, query.from, query.to) : Promise.resolve([]),
+    source.jobs && !query.authors
+      ? reviewJobs(source.jobs, readable, query.from, query.to)
+      : Promise.resolve([]),
   ])
 
   const phaseCosts = new Map(phases.map((phase) => [phase, { phase, costUsd: 0, runs: 0 }]))
@@ -182,7 +195,9 @@ export async function reviewAnalytics(
     day.phases[phase] = (day.phases[phase] ?? 0) + bucket.costUsd
   }
 
-  const requests = new Map<string, ReviewMergeRequestCost>()
+  const requests = new Map<string, ReviewMergeRequestCost>(
+    recordSpend ? records.costs.map((entry) => [`${entry.repo}!${entry.mergeRequest}`, entry]) : [],
+  )
   const repoSpend = new Map<string, { costUsd: number; mergeRequests: Set<number> }>()
   const repoEntry = (repo: string) => {
     const known = repoSpend.get(repo)
@@ -192,6 +207,11 @@ export async function reviewAnalytics(
     return entry
   }
   let untrackedUsd = 0
+  if (recordSpend)
+    for (const entry of records.costs) {
+      repoEntry(entry.repo).costUsd += entry.costUsd
+      repoEntry(entry.repo).mergeRequests.add(entry.mergeRequest)
+    }
   for (const bucket of byRequest) {
     const iid = Number(bucket.key.mergeRequest)
     const repo = bucket.key.repo ?? ''
@@ -225,7 +245,8 @@ export async function reviewAnalytics(
     (signal) =>
       signal.updatedAt >= query.from &&
       signal.updatedAt < query.to &&
-      readable(repoOf(signal.repo)),
+      readable(repoOf(signal.repo)) &&
+      (!query.authors || records.requests.has(`${signal.repo}!${signal.mergeRequest}`)),
   )
   const merged = judged.filter(
     (signal) => signal.mergeRequestState === 'merged' && signal.outcome !== undefined,
@@ -241,7 +262,10 @@ export async function reviewAnalytics(
       day.day,
       {
         day: day.day,
-        costUsd: Object.values(day.phases).reduce((sum, cost) => sum + cost, 0),
+        ...(usageSpend && {
+          costUsd: Object.values(day.phases).reduce((sum, cost) => sum + cost, 0),
+        }),
+        ...(recordSpend && { costUsd: records.costByDay.get(day.day) ?? 0 }),
         posted: records.postedByDay.get(day.day) ?? 0,
         judged: 0,
         fixed: 0,
@@ -273,14 +297,17 @@ export async function reviewAnalytics(
       const row: ReviewRepoRow = {
         repo,
         mergeRequests: spend.mergeRequests.size,
-        costUsd: spend.costUsd,
+        ...(query.access && { costUsd: spend.costUsd }),
         posted: records.byRepo.get(repo)?.posted ?? 0,
         outcomes: judgedRow,
       }
-      if (judgedRow.fixed > 0) row.costPerFixedUsd = spend.costUsd / judgedRow.fixed
+      if (query.access && judgedRow.fixed > 0) row.costPerFixedUsd = spend.costUsd / judgedRow.fixed
       return row
     })
-    .toSorted((a, b) => b.costUsd - a.costUsd || a.repo.localeCompare(b.repo))
+    .toSorted(
+      (a, b) =>
+        (b.costUsd ?? 0) - (a.costUsd ?? 0) || b.posted - a.posted || a.repo.localeCompare(b.repo),
+    )
 
   const severityRows = new Map(qualityRows(merged, 'severity').rows.map((row) => [row.key, row]))
   const bySeverity = severityKeys.flatMap((key): ReviewQualityRow[] => {
@@ -292,25 +319,28 @@ export async function reviewAnalytics(
   const commented = perRequest.filter((count) => count > 0)
   const commentSpread = spread(commented)
 
-  const reviewUsd = [...phaseCosts.values()].reduce((sum, entry) => sum + entry.costUsd, 0)
+  const reviewUsd = recordSpend
+    ? requestsUsd
+    : [...phaseCosts.values()].reduce((sum, entry) => sum + entry.costUsd, 0)
   const reviewLatency = latencyOf(jobs.filter((job) => !isReply(job)))
   const replyLatency = latencyOf(jobs.filter(isReply))
   return {
     period: { kind: query.kind, from: query.from, to: query.to },
-    phases: [...phaseCosts.values()],
-    days: [...days.values()],
-    mergeRequests: {
-      count: costs.length,
-      costUsd: requestsUsd,
-      ...(costs.length && { meanUsd: requestsUsd / costs.length }),
-      ...(middle && { medianUsd: middle.median, p90Usd: middle.p90 }),
-      top,
-      untrackedUsd,
-    },
+    ...(usageSpend && { phases: [...phaseCosts.values()], days: [...days.values()] }),
+    ...(query.access && {
+      mergeRequests: {
+        count: costs.length,
+        costUsd: requestsUsd,
+        ...(costs.length && { meanUsd: requestsUsd / costs.length }),
+        ...(middle && { medianUsd: middle.median, p90Usd: middle.p90 }),
+        top,
+        untrackedUsd,
+      },
+    }),
     runs: records.runs,
     findings: records.findings,
     outcomes,
-    ...(outcomes.fixed > 0 && { costPerFixedUsd: reviewUsd / outcomes.fixed }),
+    ...(query.access && outcomes.fixed > 0 && { costPerFixedUsd: reviewUsd / outcomes.fixed }),
     trend: [...trend.values()],
     repos,
     noise: {
@@ -328,7 +358,9 @@ export async function reviewAnalytics(
     speed: {
       ...(reviewLatency && { reviews: reviewLatency }),
       ...(replyLatency && { replies: replyLatency }),
-      bySize: records.bySize,
+      bySize: query.access
+        ? records.bySize
+        : records.bySize.map(({ meanCostUsd: _cost, ...row }) => row),
     },
     ...(records.partial && { partial: true as const }),
   }
@@ -366,6 +398,7 @@ async function reviewRecords(
   readable: (repo: RepoRef) => boolean,
   from: string,
   to: string,
+  authors?: ReadonlySet<string>,
 ) {
   const runs: ReviewAnalytics['runs'] = {
     full: 0,
@@ -383,6 +416,9 @@ async function reviewRecords(
   const postedByDay = new Map<string, number>()
   const byRepo = new Map<string, { posted: number; mergeRequests: Set<number> }>()
   const commentsByRequest = new Map<string, number>()
+  const requests = new Set<string>()
+  const costByRequest = new Map<string, ReviewMergeRequestCost>()
+  const costByDay = new Map<string, number>()
   const sizes = new Map(
     sizeClasses.map((size) => [
       size,
@@ -407,8 +443,24 @@ async function reviewRecords(
       if (head.createdAt >= to || !readable(head.repo)) continue
       const metrics = reviewMetricsSchema.safeParse(head.metrics).data
       if (!metrics) continue
+      if (authors && !authors.has(metrics.author?.toLowerCase() ?? '')) continue
       const repo = `${head.repo.forge}:${head.repo.path}`
       const id = `${repo}!${metrics.mergeRequest}`
+      requests.add(id)
+      if (metrics.costUsd !== undefined) {
+        const cost = costByRequest.get(id) ?? {
+          repo,
+          mergeRequest: metrics.mergeRequest,
+          costUsd: 0,
+          runs: 0,
+          phases: {},
+        }
+        cost.costUsd += metrics.costUsd
+        cost.runs += 1
+        costByRequest.set(id, cost)
+        const day = head.createdAt.slice(0, 10)
+        costByDay.set(day, (costByDay.get(day) ?? 0) + metrics.costUsd)
+      }
       const inRepo = byRepo.get(repo) ?? { posted: 0, mergeRequests: new Set<number>() }
       inRepo.mergeRequests.add(metrics.mergeRequest)
       byRepo.set(repo, inRepo)
@@ -472,6 +524,9 @@ async function reviewRecords(
     byRepo,
     commentsByRequest,
     bySize,
+    requests,
+    costs: [...costByRequest.values()],
+    costByDay,
     partial: !exhausted,
   }
 }

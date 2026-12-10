@@ -302,6 +302,26 @@ export interface Job {
   schedule?: string
   /** Why the automation that queued the job did, e.g. `sha 1a2b3c4 != head 5d6e7f8`. */
   reason?: string
+  /** What the running attempt reported last; cleared whenever the job stops running. */
+  progress?: JobProgress
+}
+
+/** One step of a running job as its analyzer reports it. */
+export interface JobProgressStep {
+  id: string
+  label: string
+  status: 'done' | 'running' | 'pending'
+  /** Short detail of the step, e.g. `3 of 5 parts`. */
+  detail?: string
+}
+
+/** The latest progress a running job reported: its steps, an estimate and what it works on. */
+export interface JobProgress {
+  steps: JobProgressStep[]
+  minutesLeft?: number
+  /** What the job works on, e.g. the merge request under review. */
+  subject?: { title?: string; author?: string; url?: string }
+  updatedAt: Timestamp
 }
 
 /** How one attempt of a job ended; `running` while it still runs. */
@@ -465,6 +485,11 @@ export interface JobStore {
   claim(workerId: string, now: Timestamp, rules?: ClaimRules): Promise<Job | undefined>
   /** Records that `workerId` still works on the job; `false` when it no longer runs it (canceled). */
   heartbeat(id: string, workerId: string, now: Timestamp): Promise<boolean>
+  /**
+   * Replaces the progress of a job `workerId` runs; `false` when it no longer runs it. `complete`,
+   * `fail`, `block`, `cancel` and `recoverStale` clear it.
+   */
+  progress(id: string, workerId: string, progress: JobProgress): Promise<boolean>
   /** Marks a running job succeeded. */
   complete(id: string, result: { at: Timestamp; analysisId?: string }): Promise<Job | undefined>
   /**

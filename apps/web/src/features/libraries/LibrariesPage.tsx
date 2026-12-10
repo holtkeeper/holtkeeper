@@ -70,7 +70,7 @@ const columns: readonly FleetColumn<DependencyRow, LibrariesSortKey>[] = [
     cell: (row) => (
       <span className="flex flex-wrap items-center gap-2">
         <Link
-          to="/supply/libraries/$ecosystem/$"
+          to="/libraries/$ecosystem/$"
           params={{ ecosystem: row.ecosystem, _splat: row.name }}
           className="mono truncate font-medium hover:underline"
         >
@@ -291,7 +291,7 @@ export function LibrariesPage() {
   const sheet = useDependency(open)
   const run = useRunJob({ analyzer: 'depgraph', label: 'Analyse now', ...(repo ? { repo } : {}) })
   const set = (next: LibrariesSearch) =>
-    void navigate({ to: '/supply/libraries', search: next, replace: true })
+    void navigate({ to: '/libraries', search: next, replace: true })
   const state: TableState = {
     segment: search.segment ?? 'all',
     ecosystem: search.ecosystem ?? '*',
@@ -459,7 +459,7 @@ export function LibrariesPage() {
         {...(open
           ? {
               openAsPage: {
-                to: '/supply/libraries/$ecosystem/$',
+                to: '/libraries/$ecosystem/$',
                 params: { ecosystem: open.ecosystem, _splat: open.name },
                 search: tab !== 'overview' ? { tab } : {},
               },
@@ -490,7 +490,7 @@ export function LibrariesPage() {
                 {
                   label: 'Public API',
                   icon: Braces,
-                  href: `/supply/libraries/${open.ecosystem}/${open.name}?tab=api`,
+                  href: `/libraries/${open.ecosystem}/${open.name}?tab=api`,
                 },
               ],
             }
@@ -566,7 +566,7 @@ export function RepoLibraries({ repo }: { repo: RepoRef }) {
       }
       onOpen={(row) =>
         void navigate({
-          to: '/supply/libraries/$ecosystem/$',
+          to: '/libraries/$ecosystem/$',
           params: { ecosystem: row.ecosystem, _splat: row.name },
           search: { tab: 'used-by', repo: key },
         })

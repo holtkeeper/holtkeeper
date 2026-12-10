@@ -44,21 +44,21 @@ test('section anchors are safe ids', () => {
   expect(sectionAnchor('Module Cycles/2')).toBe('section-module-cycles-2')
 })
 
-test('analysis pages live under the Supply and Quality workspaces', () => {
+test('analysis pages live under their workspaces; branches under the repository hub', () => {
   expect(Object.fromEntries([...analysisPages, stackRecords].map((p) => [p.kind, p.to]))).toEqual({
-    depgraph: '/supply/libraries',
-    branches: '/quality/branches',
-    licenses: '/supply/licenses',
-    'api-surface': '/supply/public-api',
-    review: '/quality/reviews',
-    stack: '/supply/stack',
+    depgraph: '/libraries',
+    branches: '/repos',
+    licenses: '/security/licenses',
+    'api-surface': '/libraries/public-api',
+    review: '/reviews',
+    stack: '/libraries/stack',
   })
-  expect(analysisPages.every((p) => p.to === `/${p.workspace}/${p.section}`)).toBe(true)
 })
 
 test('a record links to the hub area of its kind', () => {
-  expect(recordRepoTab('review')).toEqual({ tab: 'quality', section: 'reviews' })
-  expect(recordRepoTab('licenses')).toEqual({ tab: 'supply', section: 'licenses' })
+  expect(recordRepoTab('review')).toEqual({ tab: 'reviews', section: 'reviews' })
+  expect(recordRepoTab('licenses')).toEqual({ tab: 'security', section: 'licenses' })
+  expect(recordRepoTab('branches')).toEqual({ tab: 'overview', section: 'branches' })
   expect(recordRepoTab('widgets')).toBeUndefined()
 })
 

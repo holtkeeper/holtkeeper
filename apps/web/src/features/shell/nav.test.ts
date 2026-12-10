@@ -9,7 +9,6 @@ import {
   activeNav,
   docsLinkFor,
   groupByWorkspace,
-  navBadgeWord,
   navKey,
   navLink,
   paletteNav,
@@ -33,40 +32,29 @@ const withGrant = (scope: Scope, ...actions: (Action | '*')[]) => ({
 const workspaceOf = (p: Principal, id: string, catalogReach: 'off' | 'snippets' = 'snippets') =>
   groupByWorkspace(visibleNav(p, catalogReach)).find((g) => g.workspace.id === id)
 
-test('the rail holds the seven workspaces in order, with Settings at the bottom', () => {
+test('the rail holds the workspaces in order, with Settings at the bottom', () => {
   const everything = withGrant({ all: true }, '*')
   const groups = groupByWorkspace(visibleNav(everything, 'snippets'))
   expect(groups.map((g) => [g.workspace.label, g.workspace.bottom === true])).toEqual([
     ['Home', false],
     ['Repos', false],
-    ['Chat', false],
-    ['Supply', false],
-    ['Quality', false],
+    ['Reviews', false],
+    ['Security', false],
+    ['Libraries', false],
     ['Releases', false],
+    ['Chat', false],
     ['Ops', false],
     ['Settings', true],
   ])
   expect(groups.map((g) => [g.workspace.id, g.items.map(navKey)])).toEqual([
-    ['home', ['/', '/inbox']],
+    ['home', ['/']],
     ['repos', ['/repos']],
+    ['reviews', ['/reviews', '/reviews/stats']],
+    ['security', ['/security', '/security/licenses', '/security/secret-reports']],
+    ['libraries', ['/libraries', '/libraries/stack', '/libraries/public-api']],
+    ['releases', ['/releases', '/releases/compare', '/releases/qa']],
     ['chat', ['/chat']],
-    [
-      'supply',
-      [
-        '/supply/libraries',
-        '/supply/security',
-        '/supply/secret-reports',
-        '/supply/licenses',
-        '/supply/stack',
-        '/supply/public-api',
-      ],
-    ],
-    ['quality', ['/quality/branches', '/quality/reviews']],
-    [
-      'releases',
-      ['/releases', '/releases/timeline', '/releases/compare', '/releases/qa', '/releases/setup'],
-    ],
-    ['ops', ['/ops/runs', '/ops/automation', '/ops/spend', '/ops/reviews']],
+    ['ops', ['/ops/spend', '/ops/runs']],
     [
       'settings',
       [
@@ -85,8 +73,7 @@ test('the rail holds the seven workspaces in order, with Settings at the bottom'
 test('hides entries the principal cannot use', () => {
   expect(visibleNav(principal, 'snippets').map((i) => i.label)).toEqual([
     'Overview',
-    'Inbox',
-    'Security',
+    'Vulnerabilities',
     'People & access',
   ])
   expect(
@@ -95,20 +82,19 @@ test('hides entries the principal cannot use', () => {
       g.items.map((i) => i.label),
     ]),
   ).toEqual([
-    ['home', ['Overview', 'Inbox']],
-    ['supply', ['Security']],
+    ['home', ['Overview']],
+    ['security', ['Vulnerabilities']],
     ['settings', ['People & access']],
   ])
   const analyst = withGrant({ all: true }, 'analyses:read')
   expect(visibleNav(analyst, 'snippets').map((i) => i.label)).toEqual([
     'Overview',
-    'Inbox',
-    'Libraries',
+    'Live',
+    'Statistics',
     'Licenses',
+    'Libraries',
     'Stack',
     'Public API',
-    'Branches',
-    'Reviews',
     'Runs',
   ])
 })
@@ -117,9 +103,9 @@ test('entries the server checks globally need a grant over everything', () => {
   const scoped = withGrant({ repos: ['w:games/**'] }, 'settings:read')
   const labels = visibleNav(scoped, 'snippets').map((i) => i.label)
   expect(labels).toEqual(expect.arrayContaining(['AI', 'Integrations']))
-  for (const label of ['Automation', 'System']) expect(labels).not.toContain(label)
+  expect(labels).not.toContain('System')
   const admin = withGrant({ all: true }, 'settings:read')
-  expect(workspaceOf(admin, 'ops')?.items.map((i) => i.label)).toEqual(['Automation'])
+  expect(workspaceOf(admin, 'ops')).toBeUndefined()
   expect(visibleNav(admin, 'snippets').map((i) => i.label)).toContain('System')
 })
 
@@ -161,36 +147,22 @@ test('Analyzers and Policies open for settings:read on any scope, each with its 
   expect(activeNav('/settings/policies')?.label).toBe('Policies')
 })
 
-test('AI spend and Review analytics sit under Ops for ai:read or ai:admin', () => {
+test('AI spend sits under Ops for ai:read or ai:admin; review statistics under Reviews', () => {
   for (const action of ['ai:read', 'ai:admin'] as const)
     expect(
       workspaceOf(withGrant({ repos: ['w:shapes/**'] }, action), 'ops')?.items.map(navKey),
-    ).toEqual(['/ops/spend', '/ops/reviews'])
+    ).toEqual(['/ops/spend'])
   const settingsReader = visibleNav(withGrant({ all: true }, 'settings:read'), 'off').map(navKey)
   expect(settingsReader).not.toContain('/ops/spend')
-  expect(settingsReader).not.toContain('/ops/reviews')
-  expect(activeNav('/ops/reviews')?.label).toBe('Review analytics')
+  expect(activeNav('/reviews/stats')?.label).toBe('Statistics')
+  expect(activeNav('/reviews/stats')?.workspace).toBe('reviews')
 })
 
 test('repository readers see Repos, Chat and Settings with only the Audit log', () => {
   const reader = withGrant({ repos: ['w:shop/**'] }, 'repos:read')
-  expect(visibleNav(reader, 'off').map(navKey)).toEqual([
-    '/',
-    '/inbox',
-    '/repos',
-    '/chat',
-    '/settings/audit',
-  ])
+  expect(visibleNav(reader, 'off').map(navKey)).toEqual(['/', '/repos', '/chat', '/settings/audit'])
   expect(workspaceOf(reader, 'settings', 'off')?.items.map((i) => i.label)).toEqual(['Audit log'])
   expect(visibleNav(principal, 'snippets').map((i) => i.label)).not.toContain('Chat')
-})
-
-test('only the Inbox tab carries a badge', () => {
-  const everything = visibleNav(withGrant({ all: true }, '*'), 'snippets')
-  expect(everything.filter((item) => item.badge).map((item) => [navKey(item), item.badge])).toEqual(
-    [['/inbox', 'inbox']],
-  )
-  expect(navBadgeWord.inbox).toBe('waiting')
 })
 
 test('catalog pages follow catalog reach and catalog:read', () => {
@@ -208,28 +180,24 @@ test('catalog pages follow catalog reach and catalog:read', () => {
 
 test('the active entry is the longest path prefix', () => {
   expect(activeNav('/')?.label).toBe('Overview')
-  expect(activeNav('/inbox')?.label).toBe('Inbox')
-  expect(activeNav('/inbox')?.workspace).toBe('home')
-  expect(activeNav('/inboxes')).toBeUndefined()
+  expect(activeNav('/inbox')).toBeUndefined()
   expect(activeNav('/repos/work/acme/widget-kit')?.label).toBe('Repositories')
   expect(activeNav('/chat')?.label).toBe('Chat')
-  expect(activeNav('/supply/libraries/npm/@scope/widget')?.label).toBe('Libraries')
-  expect(activeNav('/supply/security/runs/r1')?.label).toBe('Security')
-  expect(activeNav('/quality/reviews')?.label).toBe('Reviews')
+  expect(activeNav('/libraries/npm/@scope/widget')?.label).toBe('Libraries')
+  expect(activeNav('/security/runs/r1')?.label).toBe('Vulnerabilities')
+  expect(activeNav('/security/licenses')?.workspace).toBe('security')
+  expect(activeNav('/reviews')?.label).toBe('Live')
   expect(activeNav('/releases')?.label).toBe('Overview')
   expect(activeNav('/releases')?.workspace).toBe('releases')
-  expect(activeNav('/releases/timeline')?.label).toBe('Timeline')
-  expect(activeNav('/releases/setup')?.label).toBe('Flow setup')
   expect(activeNav('/releases/compare')?.label).toBe('Compare')
   expect(activeNav('/releases/qa/ABC-1')?.label).toBe('QA')
-  expect(activeNav('/releases/setup')?.workspace).toBe('releases')
-  expect(activeNav('/releases/timeline/')?.label).toBe('Timeline')
   expect(activeNav('/knowledge/learnings')).toBeUndefined()
   expect(activeNav('/ops/runs/j1')?.label).toBe('Runs')
   expect(activeNav('/ops/spend')?.label).toBe('AI spend')
   expect(activeNav('/ops/history')).toBeUndefined()
-  expect(activeNav('/ops/automationx')).toBeUndefined()
+  expect(activeNav('/ops/automation')).toBeUndefined()
   expect(activeNav('/supply')).toBeUndefined()
+  expect(activeNav('/quality/branches')).toBeUndefined()
   expect(activeNav('/account/profile')).toBeUndefined()
   for (const old of ['/jobs', '/audits', '/dependencies', '/knowledge', '/ci', '/history'])
     expect(activeNav(old)).toBeUndefined()
@@ -257,10 +225,10 @@ test('links open the entry, with the section as a route parameter', () => {
 
 test('an analysis record belongs to the page of its kind, else to Repositories', () => {
   expect(activeNav('/analyses/a1')).toBeUndefined()
-  expect(activeNav('/analyses/a1', 'branches')?.to).toBe('/quality/branches')
+  expect(activeNav('/analyses/a1', 'branches')?.to).toBe('/repos')
   expect(activeNav('/analyses/a1', 'depgraph')?.label).toBe('Libraries')
-  expect(activeNav('/analyses/a1', 'stack')?.to).toBe('/supply/stack')
-  expect(activeNav('/analyses/a1', 'review')?.to).toBe('/quality/reviews')
+  expect(activeNav('/analyses/a1', 'stack')?.to).toBe('/libraries/stack')
+  expect(activeNav('/analyses/a1', 'review')?.to).toBe('/reviews')
   expect(activeNav('/analyses/a1', 'widgets')?.label).toBe('Repositories')
 })
 
@@ -278,8 +246,11 @@ test('the palette lists each Settings section once, from the settings index', ()
 })
 
 test('docsLinkFor opens the guide page of the current workspace', () => {
-  expect(docsLinkFor('quality')).toBe('https://holtkeeper.github.io/guide/quality/branches/')
-  expect(docsLinkFor('supply')).toBe('https://holtkeeper.github.io/guide/supply-chain/libraries/')
+  expect(docsLinkFor('reviews')).toBe('https://holtkeeper.github.io/guide/reviews/live/')
+  expect(docsLinkFor('security')).toBe(
+    'https://holtkeeper.github.io/guide/security/vulnerabilities/',
+  )
+  expect(docsLinkFor('quality')).toBe('https://holtkeeper.github.io/guide/')
   expect(docsLinkFor(undefined)).toBe('https://holtkeeper.github.io/guide/')
   expect(docsLinkFor('unknown')).toBe('https://holtkeeper.github.io/guide/')
 })

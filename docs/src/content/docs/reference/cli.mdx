@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-The `holtkeeper` command is the server's entrypoint: it starts the server (`serve`, the command of the container image and the Helm chart) handles operator account tasks (`users`) and helps match [secret reports](/guide/supply-chain/secret-reports/) to stored secrets (`secrets`). Everything else happens in the web panel, or over MCP for agents. It runs from source with Bun.
+The `holtkeeper` command is the server's entrypoint: it starts the server (`serve`, the command of the container image and the Helm chart) handles operator account tasks (`users`) and helps match [secret reports](/guide/security/secret-reports/) to stored secrets (`secrets`). Everything else happens in the web panel, or over MCP for agents. It runs from source with Bun.
 
 ```sh
 holtkeeper <command> [options]
@@ -69,7 +69,7 @@ https://holtkeeper.example.com/api/auth/link/Xk3…q9/login
 
 ## secrets
 
-Helps administrators find which stored secret a [secret report](/guide/supply-chain/secret-reports/) is about, from its fingerprint, without anyone sending the value.
+Helps administrators find which stored secret a [secret report](/guide/security/secret-reports/) is about, from its fingerprint, without anyone sending the value.
 
 | Action                         | Options                                                                     | Does                                                                                                                                            |
 | ------------------------------ | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |

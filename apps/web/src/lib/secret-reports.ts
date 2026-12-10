@@ -157,13 +157,13 @@ export function reportStatusActions(
   ]
 }
 
-/** Search parameters of `/supply/secret-reports`. */
+/** Search parameters of `/security/secret-reports`. */
 export interface SecretReportsSearch {
   /** The report open in the sheet. */
   report?: string
 }
 
-/** Reads `/supply/secret-reports` search parameters, dropping unknown values. */
+/** Reads `/security/secret-reports` search parameters, dropping unknown values. */
 export function parseSecretReportsSearch(search: Record<string, unknown>): SecretReportsSearch {
   const report = searchText(search.report)
   return report ? { report } : {}

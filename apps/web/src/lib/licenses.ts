@@ -19,7 +19,7 @@ export type LicensesSort = 'verdict' | 'license' | 'package' | 'repos'
 const verdicts: readonly ViolationVerdict[] = ['denied', 'unlisted', 'unknown']
 const sorts: readonly LicensesSort[] = ['verdict', 'license', 'package', 'repos']
 
-/** Search parameters of `/supply/licenses`; omitted keys are the defaults. */
+/** Search parameters of `/security/licenses`; omitted keys are the defaults. */
 export interface LicensesSearch {
   /** `forge:path` the page narrows to. */
   repo?: string
@@ -33,7 +33,7 @@ export interface LicensesSearch {
   tab?: string
 }
 
-/** Reads `/supply/licenses` search parameters, dropping unknown values and defaults. */
+/** Reads `/security/licenses` search parameters, dropping unknown values and defaults. */
 export function parseLicensesSearch(search: Record<string, unknown>): LicensesSearch {
   const sort = searchEnum(search.sort, sorts)
   return {

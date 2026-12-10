@@ -1,6 +1,6 @@
-import type { RepoRef, ReviewRow } from '@holtkeeper/api'
+import type { ActivityPeriod, RepoRef, ReviewRow, ReviewScope } from '@holtkeeper/api'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { ExternalLink, GitPullRequestArrow, MessageSquareCode, X } from 'lucide-react'
+import { ExternalLink, MessageSquareCode, X } from 'lucide-react'
 import { useState } from 'react'
 
 import { useReviews } from '../../api/queries.ts'
@@ -46,11 +46,9 @@ import {
   buttonClass,
 } from '../../ui/index.ts'
 import { useConfigure } from '../settings/SettingsSheet.tsx'
-import { useRepoFilter } from '../shell/repo-filter.ts'
-import { ReviewMergeRequestDialog, useCanReview } from './ReviewDialogs.tsx'
-import { ReviewOutcomes } from './ReviewOutcomes.tsx'
-import { ReviewReactions } from './ReviewReactions.tsx'
+import { LiveReviews } from './LiveReviews.tsx'
 import { ReviewSheet } from './ReviewSheet.tsx'
+import { ReviewScopeSwitch, useReviewScope } from './scope.tsx'
 
 interface Row {
   review: ReviewRow
@@ -85,7 +83,7 @@ const columns = (narrowed: boolean): FleetColumn<Row, ReviewSortKey>[] => [
             <Link
               to="/repos/$"
               params={{ _splat: repoSplat(review.repo) }}
-              search={{ tab: 'quality', section: 'reviews' }}
+              search={{ tab: 'reviews' }}
               className="mono text-[12px] text-muted hover:text-foreground hover:underline"
             >
               {review.repo.path}
@@ -205,24 +203,29 @@ const periodOptions = reviewPeriods.map((days) => ({
 }))
 
 /**
- * The reviews table with its filters and sheet: every readable repository with the repository filter,
- * or one repository (`repo`) without the repository column. `search` holds filters and the open
- * run; `update` patches it.
+ * The reviews table with its filters and sheet: the reviews `scope` keeps, or one repository
+ * (`repo`) without the repository column. `search` holds filters and the open run; `update`
+ * patches it.
  */
 export function ReviewsBody({
   repo,
+  scope,
+  period,
   search,
   update,
 }: {
   repo?: RepoRef
+  scope?: ReviewScope
+  period?: ActivityPeriod
   search: ReviewsSearch
   update: (patch: Partial<ReviewsSearch>) => void
 }) {
-  const repoFilter = useRepoFilter()
   const [sort, setSort] = useState<SortState<ReviewSortKey>>(null)
   const since = reviewSince(search.days)
   const reviews = useReviews({
     ...(repo ? { repo: repoKey(repo) } : {}),
+    ...(scope ? { scope } : {}),
+    ...(scope === 'active' && period ? { period } : {}),
     ...(search.verdict ? { verdict: search.verdict } : {}),
     ...(since ? { since } : {}),
   })
@@ -231,18 +234,17 @@ export function ReviewsBody({
   if (reviews.isError) return <ErrorState error={reviews.error} />
 
   const loaded = reviews.data.pages.flatMap((page) => page.reviews)
-  const active =
-    !repo && repoFilter.period ? new Set(repoFilter.activity.map((entry) => entry.repo)) : undefined
-  const rows: Row[] = sortReviews(filterReviews(loaded, search), sort)
-    .filter((review) => !active || active.has(repoKey(review.repo)))
-    .map((review) => ({ review }))
+  const rows: Row[] = sortReviews(filterReviews(loaded, search), sort).map((review) => ({
+    review,
+  }))
   const keys = rows.map((row) => row.review.analysisId)
   const step = neighbours(keys, search.review)
   const current = rows.find((row) => row.review.analysisId === search.review)?.review
   const authors = reviewAuthors(loaded)
   const filtered = Boolean(search.q || search.verdict || search.mode || search.author)
   const window = reviews.data.pages[0]?.window
-  const narrowedHere = Boolean(search.q || search.mode || search.author || active)
+  const narrowedHere = Boolean(search.q || search.mode || search.author)
+  const noIdentity = reviews.data.pages[0]?.hint === 'no-gitlab-identity'
   const strip = (shown: readonly Row[]) =>
     window && !narrowedHere
       ? stripCells(window, window.partial ? '· at least' : undefined)
@@ -260,16 +262,6 @@ export function ReviewsBody({
         columns={columns(repo !== undefined)}
         sort={sort}
         onSort={setSort}
-        {...(repo
-          ? {}
-          : {
-              repoFilter: {
-                value: repoFilter.filter,
-                onChange: repoFilter.setFilter,
-                linked: repoFilter.linked,
-                ready: repoFilter.ready,
-              },
-            })}
         strip={strip}
         noun={{ one: 'review', many: 'reviews' }}
         onOpen={(row) => update({ review: row.review.analysisId })}
@@ -311,17 +303,25 @@ export function ReviewsBody({
           </>
         }
         empty={
-          <EmptyState
-            icon={<MessageSquareCode />}
-            title={filtered ? 'No reviews match' : 'No reviews yet'}
-            description={
-              filtered
-                ? 'Change or clear the filters to see more reviews.'
-                : repo
-                  ? "Holtkeeper's merge request reviews of this repository show up here."
-                  : "Holtkeeper's merge request reviews of every repository you can read show up here."
-            }
-          />
+          noIdentity ? (
+            <EmptyState
+              icon={<MessageSquareCode />}
+              title="No GitLab account linked"
+              description="My MRs matches merge request authors by the GitLab account you sign in with. Switch to All I can access to see every review."
+            />
+          ) : (
+            <EmptyState
+              icon={<MessageSquareCode />}
+              title={filtered ? 'No reviews match' : 'No reviews yet'}
+              description={
+                filtered
+                  ? 'Change or clear the filters to see more reviews.'
+                  : repo
+                    ? "Holtkeeper's merge request reviews of this repository show up here."
+                    : "Holtkeeper's merge request reviews show up here."
+              }
+            />
+          )
         }
       />
       {reviews.hasNextPage ? (
@@ -334,8 +334,6 @@ export function ReviewsBody({
           Show older reviews
         </LoadMore>
       ) : null}
-      <ReviewOutcomes {...(repo ? { repo } : {})} search={search} update={update} />
-      <ReviewReactions {...(repo ? { repo } : {})} />
       <ReviewSheet
         row={current}
         tab={search.tab}
@@ -349,61 +347,47 @@ export function ReviewsBody({
   )
 }
 
-/** Quality › Reviews: Holtkeeper's merge request reviews of every readable repository. */
+/**
+ * Reviews › Live (`/reviews`): review runs running and queued now with their steps, the ones that
+ * just finished, then the review list, all under the scope switch (My MRs, My repositories, All I
+ * can access).
+ */
 export function ReviewsPage() {
-  const search = useSearch({ from: '/app/quality/reviews' })
-  const navigate = useNavigate({ from: '/quality/reviews' })
+  const search = useSearch({ from: '/app/reviews' })
+  const navigate = useNavigate({ from: '/reviews' })
   const repo = parseRepoKey(search.repo)
-  const canReview = useCanReview()
-  const [asking, setAsking] = useState(false)
   const settings = useConfigure('Review settings', pageSettingKeys.reviews)
   const update = (patch: Partial<ReviewsSearch>) =>
     void navigate({
       search: (prev) => patchSearch(prev, patch),
       replace: true,
     })
+  const scope = useReviewScope(search, update)
+  const narrowed = repo ? {} : { scope: scope.scope, period: scope.period }
 
   return (
     <Page
-      crumbs={[{ label: 'Reviews' }]}
-      description={
-        repo
-          ? `Holtkeeper's merge request reviews of ${repoKey(repo)}`
-          : "Holtkeeper's merge request reviews of every repository you can see"
-      }
+      crumbs={[{ label: 'Live' }]}
       search={{
         value: search.q ?? '',
         onChange: (q) => update({ q: q || undefined }),
         'aria-label': 'Filter reviews',
         placeholder: 'Filter by merge request, repository',
       }}
-      {...(repo
-        ? {
-            filters: (
-              <Button size="sm" variant="secondary" onPress={() => update({ repo: undefined })}>
-                Repository: <span className="mono">{repo.path}</span>
-                <X aria-label="Clear repository" className="size-3.5" />
-              </Button>
-            ),
-          }
-        : {})}
+      filters={
+        repo ? (
+          <Button size="sm" variant="secondary" onPress={() => update({ repo: undefined })}>
+            Repository: <span className="mono">{repo.path}</span>
+            <X aria-label="Clear repository" className="size-3.5" />
+          </Button>
+        ) : (
+          <ReviewScopeSwitch state={scope} />
+        )
+      }
       configure={settings.configure}
-      {...(canReview
-        ? {
-            primary: {
-              label: 'Review a merge request',
-              icon: GitPullRequestArrow,
-              onPress: () => setAsking(true),
-            },
-          }
-        : {})}
     >
-      <ReviewsBody {...(repo ? { repo } : {})} search={search} update={update} />
-      <ReviewMergeRequestDialog
-        isOpen={asking}
-        onOpenChange={setAsking}
-        {...(repo ? { repo } : {})}
-      />
+      <LiveReviews {...narrowed} {...(repo ? { repo } : {})} />
+      <ReviewsBody {...narrowed} {...(repo ? { repo } : {})} search={search} update={update} />
       {settings.sheet}
     </Page>
   )

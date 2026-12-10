@@ -1381,6 +1381,19 @@ export const migrations: readonly Migration[] = [
         WHERE key = 'mergeRequests.comments' AND NOT secret;
     `,
   },
+  { version: 45, sql: 'ALTER TABLE jobs ADD COLUMN progress jsonb' },
+  {
+    version: 46,
+    sql: `
+      UPDATE kv SET value = value - 'toolsets'
+        WHERE key LIKE 'mcp:token:%' AND value -> 'toolsets' IS NOT NULL;
+      UPDATE kv SET value = (
+          SELECT jsonb_agg(t - 'toolsets' ORDER BY ord)
+          FROM jsonb_array_elements(kv.value) WITH ORDINALITY AS e(t, ord))
+        WHERE key LIKE 'mcp:tokens:%' AND jsonb_typeof(value) = 'array'
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(kv.value) t WHERE t -> 'toolsets' IS NOT NULL);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

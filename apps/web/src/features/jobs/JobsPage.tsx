@@ -12,7 +12,6 @@ import {
   Tag as TagIcon,
   Terminal,
   User,
-  Workflow,
   X,
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
@@ -300,18 +299,7 @@ export function JobsPage() {
           },
         },
       })}
-      more={[
-        copyLinkItem,
-        ...(search.schedule
-          ? [
-              {
-                label: 'Show on Automation',
-                icon: Workflow,
-                href: `/ops/automation?schedule=${encodeURIComponent(search.schedule)}`,
-              },
-            ]
-          : []),
-      ]}
+      more={[copyLinkItem]}
       primary={run.action}
       filters={
         <>

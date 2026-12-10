@@ -31,7 +31,7 @@ function RefChip({ value: ref }: { value: ChatMessageRef }) {
       <Link
         to="/repos/$"
         params={{ _splat: repoSplat(repo) }}
-        search={ref.kind === 'mr' ? { tab: 'activity' } : {}}
+        search={ref.kind === 'mr' ? { tab: 'reviews' } : {}}
         className={chipClass}
       >
         {body}

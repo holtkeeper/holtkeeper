@@ -9,7 +9,6 @@ import { type Env, ForbiddenException, type ServerDeps } from './context.ts'
 import { createEventDispatcher } from './events.ts'
 import { signInAccountOf } from './forge-actors.ts'
 import { releaseVersion } from './health.ts'
-import { inboxServiceFor } from './inbox.ts'
 import { repoHooks } from './repo-hooks.ts'
 import { accessRoutes } from './routes/access.ts'
 import { activityRoutes } from './routes/activity.ts'
@@ -20,7 +19,6 @@ import { createApiSurface } from './routes/api-surface.ts'
 import { artifactRoutes } from './routes/artifacts.ts'
 import { auditLogRoutes } from './routes/audit.ts'
 import { auditRoutes } from './routes/audits.ts'
-import { automationRoutes } from './routes/automation.ts'
 import { avatarRoutes, withAvatar } from './routes/avatars.ts'
 import { backfillRoutes } from './routes/backfill.ts'
 import { branchRoutes } from './routes/branches.ts'
@@ -30,7 +28,6 @@ import { credentialRoutes } from './routes/credentials.ts'
 import { databaseRoutes } from './routes/database.ts'
 import { egressRoutes } from './routes/egress.ts'
 import { homeRoutes, invalidateHome } from './routes/home.ts'
-import { inboxRoutes } from './routes/inbox.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { libraryIndexRoutes } from './routes/library-index.ts'
 import { licensesRoutes } from './routes/licenses.ts'
@@ -46,7 +43,6 @@ import { repoRoutes } from './routes/repos.ts'
 import { reviewActionRoutes } from './routes/review-actions.ts'
 import { reviewRuleRoutes } from './routes/review-rules.ts'
 import { reviewRoutes } from './routes/reviews.ts'
-import { scheduleRoutes } from './routes/schedules.ts'
 import { secretReportRoutes } from './routes/secret-reports.ts'
 import { settingRoutes } from './routes/settings.ts'
 import { slackEventRoutes } from './routes/slack-events.ts'
@@ -91,12 +87,10 @@ export function createApp(deps: ServerDeps) {
   })
   app.route('/api', snoozeRoutes(deps))
   app.use('*', auditMiddleware(deps))
-  const inbox = inboxServiceFor(deps)
   app.use('/api/*', async (c, next) => {
     await next()
     if (c.req.method === 'GET' || c.req.method === 'HEAD' || c.res.status >= 400) return
     if (c.req.path === '/api/slack/events') return
-    inbox.invalidate()
     invalidateHome(deps)
   })
 
@@ -133,7 +127,6 @@ export function createApp(deps: ServerDeps) {
   api.route('/', activityRoutes(deps))
   api.route('/', auditLogRoutes(deps))
   api.route('/', homeRoutes(deps))
-  api.route('/', inboxRoutes(deps))
   api.route('/', accessRoutes(deps))
   api.route('/', auditRoutes(deps, supply))
   api.route('/', repoRoutes(deps))
@@ -147,8 +140,6 @@ export function createApp(deps: ServerDeps) {
   api.route('/', messageRoutes(deps))
   api.route('/', settingRoutes(deps))
   api.route('/', jobRoutes(deps))
-  api.route('/', scheduleRoutes(deps))
-  api.route('/', automationRoutes(deps))
   api.route('/', repoAvatarRoutes(deps))
   api.route('/', releaseRoutes(deps))
   api.route('/', qaRoutes(deps))

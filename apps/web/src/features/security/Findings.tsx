@@ -58,7 +58,7 @@ function RepoCell({ row }: { row: FindingGroupRow }) {
       <Link
         to="/repos/$"
         params={{ _splat: repoSplat(ref) }}
-        search={{ tab: 'supply', section: 'security' }}
+        search={{ tab: 'security', section: 'vulnerabilities' }}
         className="mono truncate text-[12.5px] hover:underline"
       >
         {ref.path}
@@ -191,7 +191,7 @@ function strip(rows: readonly FindingGroupRow[], narrowed: boolean): StripCell[]
 }
 
 /**
- * The findings list of Supply › Security, or of one repository with `repo`: advisory and package
+ * The findings list of Security › Vulnerabilities, or of one repository with `repo`: advisory and package
  * groups with severity, status, ecosystem and text filters, a sort, and the finding sheet.
  * `search` holds the filters and the open finding; `update` merges a change into it.
  */

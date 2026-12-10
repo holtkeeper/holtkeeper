@@ -334,9 +334,12 @@ describe('ops toolset', () => {
     const mcp = opsToolset(principalOpsAccess({ ...deps(), analyzers: known }, reader), now)
     const text = await call(mcp, 'fleet_health', {})
     expect(text).toContain('# 2 repositories: 1 failing, 1 not analysed')
-    expect(text).toContain('- work:shapes/circle · failing · jobs')
-    expect(text).toContain(' · licenses 1 denied (1 violation) bad · ')
-    expect(text).toContain('current records 2 of 2 · last analysed 2026-05-06T09:00:00.000Z')
+    expect(text).toContain(
+      '- work:shapes/circle · failing · licenses 1 denied (1 violation) bad · ',
+    )
+    expect(text).toContain(
+      ' · review Reviewing (automatic) ok · last analysed 2026-05-06T09:00:00.000Z',
+    )
     expect(text).toContain('- work:shapes/square · not analysed')
     expect(text).not.toContain('security')
     expect(text).not.toContain('release')

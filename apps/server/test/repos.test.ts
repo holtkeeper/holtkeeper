@@ -121,33 +121,30 @@ describe('GET /api/repos', () => {
     const circle = repos[1]
     expect(circle?.configurable).toBe(true)
     expect(circle?.cells.licenses).toEqual({ value: 'OK', sub: '3 packages', tone: 'ok' })
-    expect(Object.keys(circle?.cells ?? {})).toEqual(['security', 'jobs', 'licenses', 'release'])
-    expect(circle?.freshness).toEqual({ current: 1, total: 1 })
+    expect(Object.keys(circle?.cells ?? {})).toEqual(['security', 'licenses', 'review'])
     expect(circle?.lastAnalysedAt).toBe(hoursAgo(2))
     expect(circle?.updates).toEqual({ via: 'off' })
   })
 
-  test('omits cells, freshness and updates the caller may not read', async () => {
+  test('omits cells and updates the caller may not read', async () => {
     await licenses('shapes/circle', 'failing')
     await audit('shapes/circle', 2)
 
     const viewer = await list('viewer')
     expect(viewer.map((r) => r.repo.path)).toEqual(['shapes/circle', 'shapes/square'])
-    expect(viewer[0]).toEqual({
+    expect(viewer[0]).toMatchObject({
       repo: { forge: 'work', path: 'shapes/circle' },
       health: 'not-analysed',
-      cells: {},
-      review: { mode: 'automatic' },
     })
+    expect(Object.keys(viewer[0]?.cells ?? {})).toEqual(['review'])
+    expect(viewer[0]).not.toHaveProperty('lastAnalysedAt')
 
     const auditor = await list('auditor')
-    expect(Object.keys(auditor[0]?.cells ?? {})).toEqual(['security'])
+    expect(Object.keys(auditor[0]?.cells ?? {})).toEqual(['security', 'review'])
     expect(auditor[0]?.cells.security).toEqual({ value: '2 high', sub: '', tone: 'bad' })
-    expect(auditor[0]?.freshness).toBeUndefined()
 
     const analyst = await list('analyst')
     expect(analyst[0]?.cells.security).toBeUndefined()
-    expect(analyst[0]?.cells.release).toBeUndefined()
     expect(analyst[0]?.cells.licenses).toEqual({
       value: '1 denied',
       sub: '1 violation',

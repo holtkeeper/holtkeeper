@@ -25,11 +25,11 @@ This page follows the current definitions in the code, which are still moving. T
 
 ## Repositories
 
-| Key              | Section      | Value                                                                                                                                           | Default        | Edited in                                       |
-| ---------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------- |
-| `repo.freeze`    | Repositories | `{ frozen, reason, until? }`: only analyze; never comment, review, open merge requests or push. A `frozen: false` entry lifts a broader freeze. | none: writable | Settings › People & access                      |
-| `repo.analyzers` | Repositories | `{ off, reason? }`: analyzer kinds that never run automatically here.                                                                           | `{ off: [] }`  | Settings › Policies                             |
-| `review.assets`  | Reviews      | Image checks of merge request reviews: `enabled`, `ignore` globs, limits for `oversized`, `dimensions`, `legacyFormat`, and `couldBeSvg`.       | all checks on  | Repos › a repository › Rules, Quality › Reviews |
+| Key              | Section      | Value                                                                                                                                           | Default        | Edited in                                    |
+| ---------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | -------------------------------------------- |
+| `repo.freeze`    | Repositories | `{ frozen, reason, until? }`: only analyze; never comment, review, open merge requests or push. A `frozen: false` entry lifts a broader freeze. | none: writable | Settings › People & access                   |
+| `repo.analyzers` | Repositories | `{ off, reason? }`: analyzer kinds that never run automatically here.                                                                           | `{ off: [] }`  | Settings › Policies                          |
+| `review.assets`  | Reviews      | Image checks of merge request reviews: `enabled`, `ignore` globs, limits for `oversized`, `dimensions`, `legacyFormat`, and `couldBeSvg`.       | all checks on  | Repos › a repository › Rules, Reviews › Live |
 
 ## Merge requests
 
@@ -41,11 +41,11 @@ This page follows the current definitions in the code, which are still moving. T
 
 ## Audit
 
-| Key                      | Section        | Value                                                                                                                                                                                                              | Default                          | Edited in               |
-| ------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | ----------------------- |
-| `audit.allowlist`        | Audit          | Advisories to ignore, each with a reason and an optional expiry.                                                                                                                                                   | none                             | Supply › Security       |
-| `audit.allowlistPolicy`  | Audit          | `{ maxDays?, requireReason }`: limits on allowlist entries.                                                                                                                                                        | `{ requireReason: true }`        | Supply › Security       |
-| `security.secretReports` | Audit · global | `{ services, channels }`: the organization's services besides forge hosts, so reports about anything else are refused, and Slack channel ids told about new [secret reports](/guide/supply-chain/secret-reports/). | `{ services: [], channels: [] }` | Settings › Integrations |
+| Key                      | Section        | Value                                                                                                                                                                                                          | Default                          | Edited in                  |
+| ------------------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | -------------------------- |
+| `audit.allowlist`        | Audit          | Advisories to ignore, each with a reason and an optional expiry.                                                                                                                                               | none                             | Security › Vulnerabilities |
+| `audit.allowlistPolicy`  | Audit          | `{ maxDays?, requireReason }`: limits on allowlist entries.                                                                                                                                                    | `{ requireReason: true }`        | Security › Vulnerabilities |
+| `security.secretReports` | Audit · global | `{ services, channels }`: the organization's services besides forge hosts, so reports about anything else are refused, and Slack channel ids told about new [secret reports](/guide/security/secret-reports/). | `{ services: [], channels: [] }` | Settings › Integrations    |
 
 ## Releases and tracking
 
@@ -70,19 +70,19 @@ This page follows the current definitions in the code, which are still moving. T
 
 Every analyzer with options has a key `analyzers.<kind>` (section Analyzers): a partial options object, validated field by field and stored without defaults. **Configure** on the page that owns the analyzer opens it; **Settings › Analyzers** lists them all.
 
-| Key                     | Analyzer            | Presets                                                                | Edited in                                                                     |
-| ----------------------- | ------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `analyzers.branches`    | Branches            |                                                                        | Quality › Branches                                                            |
-| `analyzers.review`      | Code review         |                                                                        | Quality › Reviews                                                             |
-| `analyzers.depgraph`    | Dependencies        |                                                                        | Supply › Libraries                                                            |
-| `analyzers.api-surface` | Public API          |                                                                        | Supply › Public API                                                           |
-| `analyzers.usages`      | Package usage       |                                                                        | Supply › Public API                                                           |
-| `analyzers.stack`       | Tech stack          |                                                                        | Supply › Stack                                                                |
-| `analyzers.audit`       | Vulnerability audit |                                                                        | Supply › Security                                                             |
-| `analyzers.licenses`    | Licenses            | `commercial`, `no-copyleft`, `open-source`, `internal`, `flag-missing` | Supply › Licenses, Settings › Policies                                        |
-| `analyzers.tracker`     | Tracker             |                                                                        | Settings › Integrations                                                       |
-| `analyzers.i18n`        | Translations        |                                                                        | Settings › Analyzers                                                          |
-| `analyzers.rule-miner`  | Rule miner          |                                                                        | Quality › Reviews, see [Review rules](/guide/repos/review-rules/#suggestions) |
+| Key                     | Analyzer            | Presets                                                                | Edited in                                                                  |
+| ----------------------- | ------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `analyzers.branches`    | Branches            |                                                                        | Stale branches                                                             |
+| `analyzers.review`      | Code review         |                                                                        | Reviews › Live                                                             |
+| `analyzers.depgraph`    | Dependencies        |                                                                        | Libraries                                                                  |
+| `analyzers.api-surface` | Public API          |                                                                        | Libraries › Public API                                                     |
+| `analyzers.usages`      | Package usage       |                                                                        | Libraries › Public API                                                     |
+| `analyzers.stack`       | Tech stack          |                                                                        | Libraries › Stack                                                          |
+| `analyzers.audit`       | Vulnerability audit |                                                                        | Security › Vulnerabilities                                                 |
+| `analyzers.licenses`    | Licenses            | `commercial`, `no-copyleft`, `open-source`, `internal`, `flag-missing` | Security › Licenses, Settings › Policies                                   |
+| `analyzers.tracker`     | Tracker             |                                                                        | Settings › Integrations                                                    |
+| `analyzers.i18n`        | Translations        |                                                                        | Settings › Analyzers                                                       |
+| `analyzers.rule-miner`  | Rule miner          |                                                                        | Reviews › Live, see [Review rules](/guide/repos/review-rules/#suggestions) |
 
 The defaults of each analyzer's options are in its module docs. The review options are listed on [The review agent](/agents/review-agent/#configure-it).
 

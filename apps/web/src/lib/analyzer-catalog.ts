@@ -1,7 +1,5 @@
 import type { AnalyzerHealthView, JobAnalyzerView, SettingView } from '@holtkeeper/api'
 
-import { ALL_LANE, type AutomationRule, describeRefresh, laneFreshness } from './automation-flow.ts'
-
 /** Groups of Settings › Analyzers, by the workspace their records feed. */
 export type AnalyzerArea = 'supply' | 'quality' | 'releases' | 'other'
 
@@ -9,10 +7,14 @@ export type AnalyzerArea = 'supply' | 'quality' | 'releases' | 'other'
 export const analyzerAreas: readonly { id: AnalyzerArea; label: string; feeds: string }[] = [
   {
     id: 'supply',
-    label: 'Supply chain',
-    feeds: 'Libraries, Security, Licenses, Stack, Public API',
+    label: 'Security and libraries',
+    feeds: 'Vulnerabilities, Licenses, Libraries, Stack, Public API',
   },
-  { id: 'quality', label: 'Quality', feeds: 'Branches, Reviews, REVIEW.md suggestions' },
+  {
+    id: 'quality',
+    label: 'Reviews and repositories',
+    feeds: 'Reviews, stale branches, REVIEW.md suggestions',
+  },
   { id: 'releases', label: 'Releases', feeds: 'Releases' },
   { id: 'other', label: 'Other', feeds: 'Analyses' },
 ]
@@ -67,6 +69,24 @@ export interface AnalyzerRow {
   health?: AnalyzerHealthView
 }
 
+/** When an analyzer refreshes, in a few words: `on change, at most every 6h` or `every 7d`. */
+function describeRefresh(refresh: NonNullable<JobAnalyzerView['refresh']>): string {
+  const base =
+    refresh.on === 'change'
+      ? `on change${refresh.paths?.length ? ' of its files' : ''}, at most every ${refresh.minInterval}`
+      : `every ${refresh.cadence}`
+  return refresh.heavy ? `${base}, at night` : base
+}
+
+/** Whether a `freshness` entry over every repository turns the freshness sweep off. */
+const freshnessOff = (settings: readonly SettingView[]) => {
+  const own = settings.find(
+    (entry) => entry.key === 'freshness' && !entry.secret && entry.scope.all,
+  )
+  const value = own?.value
+  return typeof value === 'object' && value !== null && Reflect.get(value, 'mode') === 'off'
+}
+
 /** The key of an analyzer's options. */
 export const analyzerSettingKey = (kind: string): string => `analyzers.${kind}`
 
@@ -74,30 +94,21 @@ export const analyzerSettingKey = (kind: string): string => `analyzers.${kind}`
 export const isOverride = (entry: Pick<SettingView, 'scope'>): boolean => entry.scope.all !== true
 
 /**
- * Every analyzer with its state, scope and triggers from `rules` (`automationRules` over the
- * stored triggers, schedules and policies), its override count from `settings` and its health,
- * grouped by area in `analyzerAreas` order and by label within a group. Rules that only run on new
- * repositories do not make an analyzer `on`.
+ * Every analyzer with its state (on where the freshness sweep refreshes it, else only when
+ * started), scope, its override count from `settings` and its health, grouped by area in
+ * `analyzerAreas` order and by label within a group.
  */
 export function analyzerRows(input: {
   analyzers: readonly JobAnalyzerView[]
-  rules: readonly AutomationRule[]
   settings: readonly SettingView[]
   health?: readonly AnalyzerHealthView[]
 }): AnalyzerRow[] {
-  const freshnessOff = laneFreshness(input.settings).mode === 'off'
+  const sweepOff = freshnessOff(input.settings)
   const order = analyzerAreas.map((area) => area.id)
   return input.analyzers
     .map((analyzer): AnalyzerRow => {
-      const automatic = input.rules.filter(
-        (rule) =>
-          rule.enabled &&
-          rule.analyzers.includes(analyzer.kind) &&
-          rule.events.some((event) => event !== 'newRepo'),
-      )
-      const fresh = analyzer.refresh !== undefined && !freshnessOff
-      const everywhere = fresh || automatic.some((rule) => rule.lanes.includes(ALL_LANE))
-      const state: AnalyzerState = everywhere ? 'on' : automatic.length ? 'some' : 'off'
+      const fresh = analyzer.refresh !== undefined && !sweepOff
+      const state: AnalyzerState = fresh ? 'on' : 'off'
       const health = input.health?.find((entry) => entry.analyzer === analyzer.kind)
       const key = analyzerSettingKey(analyzer.kind)
       return {
@@ -107,16 +118,8 @@ export function analyzerRows(input: {
         scope: analyzer.scope,
         ai: analyzer.needs.agent !== undefined,
         state,
-        where:
-          state === 'on'
-            ? 'Every repository'
-            : state === 'some'
-              ? 'Some repositories'
-              : 'Only when started',
-        when: [
-          ...(fresh && analyzer.refresh ? [`Freshness ${describeRefresh(analyzer.refresh)}`] : []),
-          ...automatic.map((rule) => rule.title),
-        ],
+        where: state === 'on' ? 'Every repository' : 'Only when started',
+        when: fresh && analyzer.refresh ? [`Freshness ${describeRefresh(analyzer.refresh)}`] : [],
         overrides: input.settings.filter(
           (entry) => entry.key === key && !entry.secret && isOverride(entry),
         ).length,

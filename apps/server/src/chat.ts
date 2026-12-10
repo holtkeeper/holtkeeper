@@ -49,7 +49,7 @@ function createServerChat(deps: ServerDeps): ServerChat {
 
   const pageOf = (repo: RepoRef) => {
     const base = config.server?.publicUrl
-    return base ? webUrl(base, webPaths.releaseTimeline(repoKey(repo))) : undefined
+    return base ? webUrl(base, webPaths.releases({ repo: repoKey(repo) })) : undefined
   }
 
   const release = releaseCommand({ deps, pageOf })

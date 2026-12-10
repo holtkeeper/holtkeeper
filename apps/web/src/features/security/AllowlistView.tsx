@@ -48,7 +48,6 @@ function useRenew() {
       Promise.all([
         client.invalidateQueries({ queryKey: keys.settings }),
         client.invalidateQueries({ queryKey: ['findings'] }),
-        client.invalidateQueries({ queryKey: keys.inbox }),
       ]),
   })
 }

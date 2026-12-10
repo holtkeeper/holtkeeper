@@ -2,38 +2,32 @@ import type { Action, CatalogReach, Principal } from '@holtkeeper/api'
 import type { LinkProps } from '@tanstack/react-router'
 import {
   Bot,
-  ChartColumn,
   ClipboardCheck,
   CircleDollarSign,
-  CircleGauge,
   CodeXml,
   FileSearch,
   FolderGit2,
-  GitBranch,
   GitCompare,
   HardDrive,
   History,
   Layers,
   LayoutDashboard,
   Library,
-  Inbox,
   KeyRound,
   ListChecks,
-  ListTree,
   type LucideIcon,
   MessageSquareCode,
   MessagesSquare,
-  Package,
   Plug,
   Radar,
   Rocket,
   Scale,
   Settings2,
   ShieldCheck,
+  ShieldHalf,
   Sparkles,
+  ChartColumn,
   Users,
-  Waypoints,
-  Workflow,
 } from 'lucide-react'
 
 import { can, canCatalog, canGlobal, visibleSettingsSections } from '../../lib/access.ts'
@@ -46,7 +40,16 @@ import {
 
 /** A group of pages that share one set of segmented tabs in the page header. */
 export interface Workspace {
-  id: 'home' | 'repos' | 'chat' | 'supply' | 'quality' | 'releases' | 'ops' | 'settings'
+  id:
+    | 'home'
+    | 'repos'
+    | 'reviews'
+    | 'security'
+    | 'libraries'
+    | 'releases'
+    | 'chat'
+    | 'ops'
+    | 'settings'
   /** Short name under the rail icon, also the tabs' accessible name. */
   label: string
   /** Name in page titles and crumbs when it differs from `label`. */
@@ -60,10 +63,11 @@ export interface Workspace {
 const workspaces: readonly Workspace[] = [
   { id: 'home', label: 'Home', icon: LayoutDashboard },
   { id: 'repos', label: 'Repos', icon: FolderGit2 },
-  { id: 'chat', label: 'Chat', icon: MessagesSquare },
-  { id: 'supply', label: 'Supply', title: 'Supply chain', icon: Package },
-  { id: 'quality', label: 'Quality', icon: ChartColumn },
+  { id: 'reviews', label: 'Reviews', icon: MessageSquareCode },
+  { id: 'security', label: 'Security', icon: ShieldCheck },
+  { id: 'libraries', label: 'Libraries', icon: Library },
   { id: 'releases', label: 'Releases', icon: Rocket },
+  { id: 'chat', label: 'Chat', icon: MessagesSquare },
   { id: 'ops', label: 'Ops', icon: Bot },
   { id: 'settings', label: 'Settings', icon: Settings2, bottom: true },
 ]
@@ -72,26 +76,21 @@ const workspaces: readonly Workspace[] = [
 export interface NavItem {
   to:
     | '/'
-    | '/inbox'
     | '/repos'
-    | '/chat'
-    | '/supply/libraries'
-    | '/supply/security'
-    | '/supply/secret-reports'
-    | '/supply/licenses'
-    | '/supply/stack'
-    | '/supply/public-api'
-    | '/quality/branches'
-    | '/quality/reviews'
+    | '/reviews'
+    | '/reviews/stats'
+    | '/security'
+    | '/security/licenses'
+    | '/security/secret-reports'
+    | '/libraries'
+    | '/libraries/stack'
+    | '/libraries/public-api'
     | '/releases'
-    | '/releases/timeline'
     | '/releases/compare'
     | '/releases/qa'
-    | '/releases/setup'
-    | '/ops/runs'
-    | '/ops/automation'
+    | '/chat'
     | '/ops/spend'
-    | '/ops/reviews'
+    | '/ops/runs'
     | '/settings/$section'
   /** The Settings section of a `/settings/$section` entry; its visibility follows `visibleSettingsSections`. */
   section?: SettingsSectionId
@@ -104,16 +103,6 @@ export interface NavItem {
   global?: boolean
   /** Catalog reach is enough (`canCatalog`), like the server's catalog check; replaces `requires`. */
   catalog?: boolean
-  /** The count its tab shows: open Inbox decisions. */
-  badge?: NavBadge
-}
-
-/** What a tab's badge counts. */
-export type NavBadge = 'inbox'
-
-/** How a tab's badge reads to screen readers after its count. */
-export const navBadgeWord: Record<NavBadge, string> = {
-  inbox: 'waiting',
 }
 
 const settingsEntries: Readonly<Record<SettingsSectionId, { icon: LucideIcon }>> = {
@@ -121,14 +110,13 @@ const settingsEntries: Readonly<Record<SettingsSectionId, { icon: LucideIcon }>>
   ai: { icon: Sparkles },
   integrations: { icon: Plug },
   analyzers: { icon: Radar },
-  policies: { icon: ShieldCheck },
+  policies: { icon: ShieldHalf },
   system: { icon: HardDrive },
   audit: { icon: History },
 }
 
 const navItems: readonly NavItem[] = [
   { workspace: 'home', to: '/', label: 'Overview', icon: LayoutDashboard },
-  { workspace: 'home', to: '/inbox', label: 'Inbox', icon: Inbox, badge: 'inbox' },
   {
     workspace: 'repos',
     to: '/repos',
@@ -137,81 +125,55 @@ const navItems: readonly NavItem[] = [
     requires: 'repos:read',
   },
   {
-    workspace: 'chat',
-    to: '/chat',
-    label: 'Chat',
-    icon: MessagesSquare,
-    requires: 'repos:read',
+    workspace: 'reviews',
+    to: '/reviews',
+    label: 'Live',
+    icon: MessageSquareCode,
+    requires: 'analyses:read',
   },
   {
-    workspace: 'supply',
-    to: '/supply/libraries',
-    label: 'Libraries',
-    icon: Library,
-    catalog: true,
+    workspace: 'reviews',
+    to: '/reviews/stats',
+    label: 'Statistics',
+    icon: ChartColumn,
+    requires: 'analyses:read',
   },
   {
-    workspace: 'supply',
-    to: '/supply/security',
-    label: 'Security',
+    workspace: 'security',
+    to: '/security',
+    label: 'Vulnerabilities',
     icon: FileSearch,
     requires: 'audits:read',
   },
   {
-    workspace: 'supply',
-    to: '/supply/secret-reports',
-    global: true,
-    label: 'Secret reports',
-    icon: KeyRound,
-    requires: 'credentials:read',
-  },
-  {
-    workspace: 'supply',
-    to: '/supply/licenses',
+    workspace: 'security',
+    to: '/security/licenses',
     label: 'Licenses',
     icon: Scale,
     requires: 'analyses:read',
   },
   {
-    workspace: 'supply',
-    to: '/supply/stack',
-    label: 'Stack',
-    icon: Layers,
-    catalog: true,
+    workspace: 'security',
+    to: '/security/secret-reports',
+    global: true,
+    label: 'Secret reports',
+    icon: KeyRound,
+    requires: 'credentials:read',
   },
+  { workspace: 'libraries', to: '/libraries', label: 'Libraries', icon: Library, catalog: true },
+  { workspace: 'libraries', to: '/libraries/stack', label: 'Stack', icon: Layers, catalog: true },
   {
-    workspace: 'supply',
-    to: '/supply/public-api',
+    workspace: 'libraries',
+    to: '/libraries/public-api',
     label: 'Public API',
     icon: CodeXml,
     catalog: true,
-  },
-  {
-    workspace: 'quality',
-    to: '/quality/branches',
-    label: 'Branches',
-    icon: GitBranch,
-    requires: 'analyses:read',
-  },
-  {
-    workspace: 'quality',
-    to: '/quality/reviews',
-    label: 'Reviews',
-    icon: MessageSquareCode,
-    requires: 'analyses:read',
   },
   {
     workspace: 'releases',
     to: '/releases',
     label: 'Overview',
     icon: Rocket,
-    requires: 'releases:read',
-  },
-  {
-    workspace: 'releases',
-    to: '/releases/timeline',
-    label: 'Timeline',
-    icon: ListTree,
     requires: 'releases:read',
   },
   {
@@ -229,26 +191,11 @@ const navItems: readonly NavItem[] = [
     requires: 'releases:read',
   },
   {
-    workspace: 'releases',
-    to: '/releases/setup',
-    label: 'Flow setup',
-    icon: Waypoints,
-    requires: 'releases:read',
-  },
-  {
-    workspace: 'ops',
-    to: '/ops/runs',
-    label: 'Runs',
-    icon: ListChecks,
-    requires: 'analyses:read',
-  },
-  {
-    workspace: 'ops',
-    to: '/ops/automation',
-    global: true,
-    label: 'Automation',
-    icon: Workflow,
-    requires: 'settings:read',
+    workspace: 'chat',
+    to: '/chat',
+    label: 'Chat',
+    icon: MessagesSquare,
+    requires: 'repos:read',
   },
   {
     workspace: 'ops',
@@ -259,10 +206,10 @@ const navItems: readonly NavItem[] = [
   },
   {
     workspace: 'ops',
-    to: '/ops/reviews',
-    label: 'Review analytics',
-    icon: CircleGauge,
-    requires: ['ai:read', 'ai:admin'],
+    to: '/ops/runs',
+    label: 'Runs',
+    icon: ListChecks,
+    requires: 'analyses:read',
   },
   ...settingsSectionIds.map((section): NavItem => ({
     workspace: 'settings',
@@ -340,11 +287,12 @@ export const docsUrl = 'https://holtkeeper.github.io'
 const workspaceGuides: Record<string, string> = {
   home: 'home/overview',
   repos: 'repos/repositories',
-  chat: 'chat/threads',
-  supply: 'supply-chain/libraries',
-  quality: 'quality/branches',
+  reviews: 'reviews/live',
+  security: 'security/vulnerabilities',
+  libraries: 'libraries/libraries',
   releases: 'releases/overview',
-  ops: 'ops/runs',
+  chat: 'chat/threads',
+  ops: 'ops/ai-spend',
   settings: 'settings/people',
 }
 

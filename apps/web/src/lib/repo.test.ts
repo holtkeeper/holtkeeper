@@ -42,8 +42,8 @@ test('hub splats round-trip and reject a missing forge or path', () => {
 
 test('hub search keeps known tabs and non-empty strings only', () => {
   expect(
-    parseRepoHubSearch({ tab: 'quality', section: 'assets', file: 'img/a.png', ref: 'abc' }),
-  ).toEqual({ tab: 'quality', section: 'assets', file: 'img/a.png', ref: 'abc' })
+    parseRepoHubSearch({ tab: 'reviews', section: 'assets', file: 'img/a.png', ref: 'abc' }),
+  ).toEqual({ tab: 'reviews', section: 'assets', file: 'img/a.png', ref: 'abc' })
   expect(parseRepoHubSearch({ tab: 'assets', section: '', file: 3, ref: undefined })).toEqual({})
   expect(parseRepoHubSearch({ tab: 'settings', section: 'updates' })).toEqual({
     tab: 'settings',

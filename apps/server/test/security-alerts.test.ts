@@ -202,7 +202,7 @@ describe('security alerts', () => {
     expect(shown(render)).toContain('<https://git.acme.test/g/app|g/app>')
     expect(shown(render)).toContain('<https://git.acme.test/g/shop|g/shop>')
     expect(shown(render)).toContain('Template injection runs attacker code on the server.')
-    expect(shown(render)).toContain('https://holtkeeper.test/supply/security')
+    expect(shown(render)).toContain('https://holtkeeper.test/security')
     const mal = posts().find((entry) => entry.text.includes('shape-utilz'))
     expect(shown(mal)).toContain('Malicious package')
     const posted = Object.values((await alerts.state()).alerts).filter(

@@ -1,8 +1,6 @@
 import type {
   ActivityPeriod,
   QaTaskView,
-  AllowlistRenewInput,
-  InboxItem,
   AnalysisBackfillInput,
   ChatMessageList,
   ChatPostInput,
@@ -17,7 +15,6 @@ import type {
   DeleteEgressCacheInput,
   CreateMcpTokenInput,
   UpdateMcpTokenInput,
-  McpTokenToolsetsInput,
   UpdateSecretReportInput,
   CreateJobInput,
   ForgeWebhookInput,
@@ -28,7 +25,8 @@ import type {
   RepoRef,
   ReviewLinkSource,
   ReviewProposal,
-  ReviewQualityQuery,
+  RepoFilter,
+  ReviewScope,
   ReviewQuery,
   Scope,
   UpdateCredentialInput,
@@ -48,14 +46,12 @@ import {
 } from '@tanstack/react-query'
 
 import { hasLiveCards, mergeMessages, withNewer, withOlder } from '../lib/chat.ts'
-import { runBulk } from '../lib/inbox.ts'
 import { browserStorage, clearRecent } from '../lib/palette.ts'
 import { repoKey } from '../lib/repo.ts'
 import { type ScopeFocus, describeScope } from '../lib/scope.ts'
 import {
   type AiOverviewQuery,
   type AiUsageQuery,
-  type ConfigCollections,
   type HistoryQuery,
   type JobQuery,
   type PublicApiSearchQuery,
@@ -68,8 +64,6 @@ export const keys = {
   me: ['me'] as const,
   preferences: ['me', 'preferences'] as const,
   home: ['home'] as const,
-  inbox: ['inbox'] as const,
-  inboxCount: ['inbox', 'count'] as const,
   repos: ['repos'] as const,
   repoUpdates: (repo: RepoRef) => ['repos', 'updates', repoKey(repo)] as const,
   fleetListing: (forge: string) => ['repos', 'updates', 'fleet', forge] as const,
@@ -150,31 +144,19 @@ export const useMe = () =>
 /** `describeScope`, for components that take it from a hook. */
 export const useDescribeScope = (): ((scope: Scope) => string) => describeScope
 
-/** The Home page in one read; refreshed every minute while it is open. */
-export const useHome = () =>
-  useQuery({ queryKey: keys.home, queryFn: api.home, refetchInterval: 60_000 })
-
-/** Inbox and Home, which list decisions; every decision refreshes both. */
-const decisionKeys = [keys.inbox, keys.home] as const
-
-const refreshDecisions = (client: ReturnType<typeof useQueryClient>) =>
-  Promise.all(decisionKeys.map((queryKey) => client.invalidateQueries({ queryKey })))
-
-/** Every decision the caller may make, both sections, snoozed ones marked. */
-export const useInbox = () =>
-  useQuery({ queryKey: [...keys.inbox, 'feed'], queryFn: api.inbox, refetchInterval: 60_000 })
-
-/** Open decisions per section, for badges; read at most every 30 seconds. */
-export const useInboxCount = (enabled = true) =>
+/** The Home page in one read for a repository filter; refreshed every minute while it is open. */
+export const useHome = (filter: RepoFilter = 'all') =>
   useQuery({
-    queryKey: keys.inboxCount,
-    queryFn: api.inboxCount,
-    enabled,
-    staleTime: 30_000,
+    queryKey: [...keys.home, filter],
+    queryFn: () => api.home(filter),
+    placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   })
 
-/** Snooze and unsnooze Inbox and Home items; each refreshes Inbox and Home. */
+const refreshDecisions = (client: ReturnType<typeof useQueryClient>) =>
+  client.invalidateQueries({ queryKey: keys.home })
+
+/** Snooze and unsnooze Home actions; each refreshes Home. */
 export function useSnoozeMutations() {
   const client = useQueryClient()
   const onSuccess = () => refreshDecisions(client)
@@ -187,93 +169,9 @@ export function useSnoozeMutations() {
   }
 }
 
-/** A decision on an Inbox item: the positive one (approve, accept, renew) or reject. */
-export type InboxDecision = 'approve' | 'reject'
-
-/** Optional parts of a decision: the renewal date and a reason that replaces the allowlist entry's. */
-export interface InboxDecisionOptions {
-  expires?: string
-  reason?: string
-}
-
-/** Sends one Inbox decision to its kind's endpoint. */
-function decideInbox(
-  item: InboxItem,
-  decision: InboxDecision,
-  options: InboxDecisionOptions = {},
-): Promise<unknown> {
-  const approve = decision === 'approve'
-  switch (item.kind) {
-    case 'budget':
-      return Promise.reject(new Error('a budget warning has nothing to decide'))
-    default: {
-      if (!approve) return Promise.reject(new Error('an allowlist entry can only be renewed'))
-      if (!options.expires) return Promise.reject(new Error('choose the new last day'))
-      const input: AllowlistRenewInput = {
-        settingId: item.settingId,
-        advisory: item.entry.id,
-        expires: options.expires,
-        ...(item.entry.package ? { package: item.entry.package } : {}),
-        ...(options.reason?.trim() ? { reason: options.reason.trim() } : {}),
-      }
-      return api.renewAllowlist(input)
-    }
-  }
-}
-
-const areaKeys: Record<InboxItem['kind'], readonly (readonly string[])[]> = {
-  allowlist: [keys.settings, ['findings']],
-  budget: [keys.ai],
-}
-
-/** Query keys a decision on items of `kinds` refreshes: Inbox, Home, then each kind's own area. */
-export const decisionQueryKeys = (kinds: readonly InboxItem['kind'][]): (readonly string[])[] => {
-  const all = [...decisionKeys, ...[...new Set(kinds)].flatMap((kind) => areaKeys[kind])]
-  return all.filter((key, index) => all.findIndex((k) => k.join('\0') === key.join('\0')) === index)
-}
-
-/**
- * Decisions on Inbox items, one at a time or in bulk. Bulk runs the rows one after another on
- * the client and reports errors per row. Every decision refreshes Inbox, Home and the queries of
- * the item's own area (releases, settings, AI).
- */
-export function useInboxDecisions() {
-  const client = useQueryClient()
-  const refresh = (kinds: readonly InboxItem['kind'][]) =>
-    Promise.all(decisionQueryKeys(kinds).map((queryKey) => client.invalidateQueries({ queryKey })))
-  return {
-    decide: useMutation({
-      mutationFn: ({
-        item,
-        decision,
-        ...options
-      }: { item: InboxItem; decision: InboxDecision } & InboxDecisionOptions) =>
-        decideInbox(item, decision, options),
-      onSuccess: (_data, { item }) => refresh([item.kind]),
-    }),
-    bulk: useMutation({
-      mutationFn: ({
-        items,
-        decision,
-        options,
-      }: {
-        items: readonly InboxItem[]
-        decision: InboxDecision
-        options?: (item: InboxItem) => InboxDecisionOptions
-      }) => runBulk(items, (item) => decideInbox(item, decision, options?.(item))),
-      onSettled: (_data, _error, { items }) => refresh(items.map((item) => item.kind)),
-    }),
-    snoozeMany: useMutation({
-      mutationFn: ({ items, until }: { items: readonly InboxItem[]; until: string }) =>
-        runBulk(items, (item) => api.snooze({ id: item.id, until })),
-      onSettled: () => refreshDecisions(client),
-    }),
-  }
-}
-
 /**
  * Retry of a Home job-failure item: queues `analyzer` again on each of `repos` (`forge:path`).
- * Refreshes jobs, Home and Inbox.
+ * Refreshes jobs and Home.
  */
 export function useRetryAttention() {
   const client = useQueryClient()
@@ -311,9 +209,27 @@ export const useAnalyses = (kind: string, repo?: RepoRef, limit = 100, enabled =
     enabled,
   })
 
-/** Branches worth deleting in every readable repository with a branches record. */
-export const useBranchesOverview = () =>
-  useQuery({ queryKey: ['branches', 'overview'], queryFn: api.branches, staleTime: 60_000 })
+/** Branches worth deleting in one repository, from its newest branches record. */
+export const useBranchesOverview = (repo: RepoRef) =>
+  useQuery({
+    queryKey: ['branches', 'overview', repoKey(repo)],
+    queryFn: () => api.branches(repo),
+    staleTime: 60_000,
+  })
+
+/** Asks the forge again whether the bot can review `repo`; refreshes repositories and Home. */
+export function useCheckReviewSetup() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (repo: RepoRef) => api.checkReviewSetup(repo),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: keys.repos }),
+        client.invalidateQueries({ queryKey: keys.home }),
+        client.invalidateQueries({ queryKey: ['repo-page'] }),
+      ]),
+  })
+}
 
 /** Direct dependencies of every readable repository, joined per library. */
 export const useDependencies = () =>
@@ -646,15 +562,6 @@ export function useReviewRuleMutations(repo: RepoRef) {
   }
 }
 
-/** 👍/👎 totals per finding category; without `repo` it needs a global `analyses:read` grant. */
-export const useReactionTotals = (repo: RepoRef | undefined, enabled = true) =>
-  useQuery({
-    queryKey: ['reviews', 'reactions', repo ? repoKey(repo) : '*'],
-    queryFn: () => api.reactions(repo),
-    enabled,
-    retry: false,
-  })
-
 /** Forges of the effective config; needs global `settings:read`. */
 export const useForges = (enabled = true) =>
   useQuery({ queryKey: [...keys.config, 'forges'], queryFn: api.forges, enabled })
@@ -729,41 +636,6 @@ export const useCheckRepoAccess = () =>
       api.checkRepoAccess(forgeId, { paths: [...paths] }),
   })
 
-/** Entries of one config collection; needs global `settings:read`. */
-export const useConfigEntries = <C extends keyof ConfigCollections>(
-  collection: C,
-  enabled = true,
-) =>
-  useQuery({
-    queryKey: [...keys.config, collection],
-    queryFn: () => api.configEntries(collection),
-    enabled,
-  })
-
-/**
- * Create, replace and remove panel documents of a collection; each refreshes the config,
- * repositories and settings, which all depend on it.
- */
-export function useConfigMutations<C extends keyof ConfigCollections>(collection: C) {
-  const client = useQueryClient()
-  const onSuccess = async () => {
-    await client.invalidateQueries({ queryKey: keys.config })
-    await client.invalidateQueries({ queryKey: keys.repos })
-    await client.invalidateQueries({ queryKey: ['explain'] })
-  }
-  return {
-    put: useMutation({
-      mutationFn: ({ id, data }: { id: string; data: PutConfigInput[ConfigCollections[C]] }) =>
-        api.putConfigEntry(collection, id, data),
-      onSuccess,
-    }),
-    remove: useMutation({
-      mutationFn: (id: string) => api.deleteConfigEntry(collection, id),
-      onSuccess,
-    }),
-  }
-}
-
 /**
  * A counter bumped after the avatar of `repo` changed, so `<img>`s showing it reload; 0 until then.
  * Lives only in the query cache.
@@ -825,16 +697,26 @@ export const useReviews = (query: Omit<ReviewQuery, 'before'> = {}, enabled = tr
   })
 
 /**
- * What became of Holtkeeper's review comments on merged merge requests, grouped by `query.by`.
- * Fails quietly for callers without `analyses:read`; the card then renders nothing.
+ * Review jobs running, queued and just finished; every 3 seconds while one runs or waits, else
+ * every 30 seconds.
  */
-export const useReviewQuality = (query: ReviewQualityQuery, enabled = true) =>
+export const useReviewsLive = (
+  query: { scope?: ReviewScope; period?: ActivityPeriod; repo?: RepoRef } = {},
+  enabled = true,
+) =>
   useQuery({
-    queryKey: ['reviews', 'quality', query],
-    queryFn: () => api.reviewQuality(query),
-    staleTime: 60_000,
+    queryKey: ['reviews', 'live', query.scope, query.period, query.repo && repoKey(query.repo)],
+    queryFn: () =>
+      api.reviewsLive({
+        ...(query.scope && { scope: query.scope }),
+        ...(query.period && { period: query.period }),
+        ...(query.repo && { repo: repoKey(query.repo) }),
+      }),
     placeholderData: keepPreviousData,
-    retry: false,
+    refetchInterval: (state) =>
+      (state.state.data?.running.length ?? 0) + (state.state.data?.queued.length ?? 0) > 0
+        ? 3_000
+        : 30_000,
     enabled,
   })
 
@@ -955,46 +837,6 @@ export function useBackfillAnalyses() {
   })
 }
 
-/**
- * The newest `limit` runs and the next five run times of every schedule; refreshes every few
- * seconds while a run is unfinished.
- */
-export const useScheduleRuns = (limit = 10) =>
-  useQuery({
-    queryKey: [...keys.jobs, 'schedule-runs', limit],
-    queryFn: () => api.scheduleRuns(limit),
-    refetchInterval: (query) =>
-      query.state.data?.schedules.some((s) => s.runs.some((run) => run.queued + run.running > 0))
-        ? 4_000
-        : 30_000,
-  })
-
-/** Queues every job of a schedule now; refreshes job lists and schedule runs. */
-export function useRunSchedule() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (scheduleId: string) => api.runSchedule(scheduleId),
-    onSuccess: () => client.invalidateQueries({ queryKey: keys.jobs }),
-  })
-}
-
-/** Runs the new repository trigger on every repository Holtkeeper already knows. */
-export function useRunNewRepoTrigger() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: () => api.runNewRepoTrigger(),
-    onSuccess: () => client.invalidateQueries({ queryKey: keys.jobs }),
-  })
-}
-
-/** The last freshness sweep summed over the readable targets; refreshes every minute. */
-export const useFreshnessOverview = () =>
-  useQuery({
-    queryKey: [...keys.jobs, 'freshness'],
-    queryFn: api.freshnessOverview,
-    refetchInterval: 60_000,
-  })
-
 /** One job with its attempts; refreshes while it is queued or running. */
 export const useJob = (jobId: string | undefined) =>
   useQuery({
@@ -1036,11 +878,14 @@ export const useAiOverview = (enabled = true, query: AiOverviewQuery = {}) =>
     enabled,
   })
 
-/** Ops › Review analytics for one period and scope; off while `enabled` is false. */
-export const useReviewAnalytics = (query: Parameters<typeof api.aiReviews>[0], enabled = true) =>
+/** Reviews › Statistics for one period and scope; off while `enabled` is false. */
+export const useReviewAnalytics = (
+  query: Parameters<typeof api.reviewAnalytics>[0],
+  enabled = true,
+) =>
   useQuery({
-    queryKey: [...keys.ai, 'reviews', query],
-    queryFn: () => api.aiReviews(query),
+    queryKey: ['reviews', 'analytics', query],
+    queryFn: () => api.reviewAnalytics(query),
     placeholderData: keepPreviousData,
     enabled,
   })
@@ -1076,14 +921,6 @@ export function useHistory(filter: HistoryQuery, enabled = true, pageSize = 50) 
     enabled,
   })
 }
-
-/** The newest audit events about one repository, for the hub's Recent activity. */
-export const useRepoHistory = (repo: RepoRef, limit = 6) =>
-  useQuery({
-    queryKey: [...keys.history, 'repo', repoKey(repo), limit],
-    queryFn: () => api.history({ repos: repoKey(repo), limit }),
-    staleTime: 60_000,
-  })
 
 /** The repositories the caller's History covers and whether it sees instance-level events. */
 export const useHistoryScope = () =>
@@ -1613,16 +1450,6 @@ export function useUpdateMcpToken() {
   return useMutation({
     mutationFn: ({ tokenId, input }: { tokenId: string; input: UpdateMcpTokenInput }) =>
       api.updateMcpToken(tokenId, input),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['mcp', 'tokens'] }),
-  })
-}
-
-/** Sets which toolsets one of the viewer's MCP tokens serves (audited). */
-export function useSetMcpTokenToolsets() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: ({ tokenId, input }: { tokenId: string; input: McpTokenToolsetsInput }) =>
-      api.setMcpTokenToolsets(tokenId, input),
     onSuccess: () => client.invalidateQueries({ queryKey: ['mcp', 'tokens'] }),
   })
 }

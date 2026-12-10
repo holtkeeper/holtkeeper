@@ -618,6 +618,7 @@ interface JobRow {
   actor: string | null
   schedule: string | null
   reason: string | null
+  progress: string | null
 }
 
 const toJob = (r: JobRow): Job => ({
@@ -643,6 +644,7 @@ const toJob = (r: JobRow): Job => ({
   ...(r.actor !== null && { actor: r.actor }),
   ...(r.schedule !== null && { schedule: r.schedule }),
   ...(r.reason !== null && { reason: r.reason }),
+  ...(r.progress !== null && { progress: JSON.parse(r.progress) }),
 })
 
 /** `attempts_history` with the patch in parameter `param` (a JSON object) merged into its running last attempt. */
@@ -752,14 +754,18 @@ function sqliteJobs(db: Database): JobStore {
       `UPDATE jobs SET heartbeat_at = ?3 WHERE id = ?1 AND worker_id = ?2 AND status = 'running'
        RETURNING id`,
     ),
+    progress: db.query<{ id: string }, [string, string, string]>(
+      `UPDATE jobs SET progress = ?3 WHERE id = ?1 AND worker_id = ?2 AND status = 'running'
+       RETURNING id`,
+    ),
     complete: db.query<JobRow, [string, string, string | null, string]>(
-      `UPDATE jobs SET status = 'succeeded', finished_at = ?2, error = NULL, error_signature = NULL,
+      `UPDATE jobs SET status = 'succeeded', finished_at = ?2, error = NULL, error_signature = NULL, progress = NULL,
          analysis_id = COALESCE(?3, analysis_id), attempts_history = ${endAttempt('?4')}
        WHERE id = ?1 AND status = 'running'
        RETURNING *`,
     ),
     fail: db.query<JobRow, [string, string, string, string | null, string, string]>(
-      `UPDATE jobs SET error = ?3, error_signature = ?5, attempts_history = ${endAttempt('?6')},
+      `UPDATE jobs SET error = ?3, error_signature = ?5, attempts_history = ${endAttempt('?6')}, progress = NULL,
          status = CASE WHEN ?4 IS NOT NULL AND attempts < max_attempts THEN 'queued' ELSE 'failed' END,
          run_after = CASE WHEN ?4 IS NOT NULL AND attempts < max_attempts THEN ?4 ELSE run_after END,
          worker_id = CASE WHEN ?4 IS NOT NULL AND attempts < max_attempts THEN NULL ELSE worker_id END,
@@ -768,18 +774,18 @@ function sqliteJobs(db: Database): JobStore {
        RETURNING *`,
     ),
     block: db.query<JobRow, [string, string, string, string]>(
-      `UPDATE jobs SET status = 'blocked', finished_at = ?2, error = ?3, error_signature = NULL,
+      `UPDATE jobs SET status = 'blocked', finished_at = ?2, error = ?3, error_signature = NULL, progress = NULL,
          attempts_history = ${endAttempt('?4')}
        WHERE id = ?1 AND status = 'running'
        RETURNING *`,
     ),
     cancel: db.query<JobRow, [string, string, string]>(
-      `UPDATE jobs SET status = 'canceled', finished_at = ?2, attempts_history = ${endAttempt('?3')}
+      `UPDATE jobs SET status = 'canceled', finished_at = ?2, attempts_history = ${endAttempt('?3')}, progress = NULL
        WHERE id = ?1 AND status IN ('queued', 'running')
        RETURNING *`,
     ),
     recover: db.query<JobRow, [string, string, string, string, string]>(
-      `UPDATE jobs SET error = ?3, error_signature = ?4, attempts_history = ${endAttempt('?5')},
+      `UPDATE jobs SET error = ?3, error_signature = ?4, attempts_history = ${endAttempt('?5')}, progress = NULL,
          status = CASE WHEN attempts < max_attempts THEN 'queued' ELSE 'failed' END,
          run_after = CASE WHEN attempts < max_attempts THEN ?2 ELSE run_after END,
          worker_id = CASE WHEN attempts < max_attempts THEN NULL ELSE worker_id END,
@@ -906,6 +912,9 @@ function sqliteJobs(db: Database): JobStore {
     },
     async heartbeat(id, workerId, now) {
       return sql.heartbeat.get(id, workerId, now) !== null
+    },
+    async progress(id, workerId, progress) {
+      return sql.progress.get(id, workerId, JSON.stringify(progress)) !== null
     },
     async complete(id, { at, analysisId }) {
       return one(

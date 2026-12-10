@@ -3,7 +3,6 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 
 import { type Env, type ServerDeps, authorize, parseRepo, principalOf } from '../context.ts'
-import { releaseServiceFor } from '../releases.ts'
 import { principalHealthAccess } from '../repo-health.ts'
 import { repoOverview } from '../repo-page.ts'
 
@@ -26,10 +25,7 @@ export function repoPageRoutes(deps: ServerDeps) {
     authorize(c, 'analyses:read', { kind: 'repo', repo: target })
     const principal = principalOf(c)
     return c.json<RepoOverview>(
-      await repoOverview(deps, target, {
-        access: principalHealthAccess(principal, target),
-        releases: () => releaseServiceFor(deps).snapshot(principal),
-      }),
+      await repoOverview(deps, target, { access: principalHealthAccess(principal, target) }),
     )
   })
 

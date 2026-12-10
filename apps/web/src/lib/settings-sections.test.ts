@@ -99,6 +99,7 @@ test('System also takes every setting no page or section claims', () => {
     'polling',
     'analyzers.widget',
     'some.plugin',
+    'mergeRequests.policies',
   ])
   expect(settingHome('analyzers.widget')).toEqual({ section: 'system' })
 })
@@ -110,8 +111,7 @@ test('analyzer options and policies live on the pages that own them', () => {
   expect(settingHome('analyzers.review')).toEqual({ page: 'reviews' })
   expect(settingHome('analyzers.rule-miner')).toEqual({ page: 'reviews' })
   expect(settingHome('review.assets')).toEqual({ page: 'reviews' })
-  expect(settingsPageHomes.reviews.to).toBe('/quality/reviews')
-  expect(settingHome('mergeRequests.policies')).toEqual({ page: 'automation' })
+  expect(settingsPageHomes.reviews.to).toBe('/reviews')
   expect(settingHome('llm.budget')).toEqual({ section: 'ai' })
   expect(settingHome('repo.freeze')).toEqual({ section: 'people' })
 })

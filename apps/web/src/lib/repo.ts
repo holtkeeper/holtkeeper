@@ -28,11 +28,11 @@ export function parseRepoSplat(splat: string | undefined): RepoRef | undefined {
 
 const repoHubTabs = [
   'overview',
-  'supply',
-  'quality',
-  'releases',
-  'activity',
+  'security',
+  'libraries',
+  'reviews',
   'rules',
+  'releases',
   'settings',
 ] as const
 

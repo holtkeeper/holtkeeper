@@ -176,7 +176,7 @@ export function ReleaseRepoSwitch({
   to,
 }: {
   repo: RepoRef | undefined
-  to: '/releases/timeline' | '/releases/compare'
+  to: '/releases/compare'
 }) {
   const overview = useReleaseOverview()
   const navigate = useNavigate()

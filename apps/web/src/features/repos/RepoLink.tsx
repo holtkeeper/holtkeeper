@@ -5,7 +5,7 @@ import { repoKey, splitRepoPath } from '../../lib/repo.ts'
 import { RepoAvatar } from './RepoAvatar.tsx'
 
 /** Repository avatar and name linking to a page that opens the repository by its `repo` search parameter (`forge:path`). */
-export function RepoLink({ repo, to }: { repo: RepoRef; to: '/releases/timeline' }) {
+export function RepoLink({ repo, to }: { repo: RepoRef; to: '/releases' }) {
   const { namespace, name } = splitRepoPath(repo.path)
   return (
     <div className="flex min-w-0 items-center gap-2.5">

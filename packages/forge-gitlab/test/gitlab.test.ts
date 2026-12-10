@@ -710,6 +710,20 @@ describe('repository members', () => {
     expect(server.calls).toHaveLength(2)
   })
 
+  test('memberAccess reads one member, inherited ones included, and undefined for strangers', async () => {
+    const { server, forge } = setup()
+    server.members.set('shapes/circle', [
+      { id: 7, username: 'bot', name: 'Bot', state: 'active', access_level: 30 },
+      { id: 8, username: 'old', name: 'Old', state: 'active', access_level: 50 },
+      { id: 9, username: 'gone', name: 'Gone', state: 'blocked', access_level: 40 },
+    ])
+    expect(await forge.memberAccess?.('shapes/circle', '7')).toEqual({ role: 'developer' })
+    expect(await forge.memberAccess?.('shapes/circle', '8')).toEqual({ role: 'owner' })
+    expect(await forge.memberAccess?.('shapes/circle', '9')).toBeUndefined()
+    expect(await forge.memberAccess?.('shapes/circle', '10')).toBeUndefined()
+    expect(server.calls[0]?.url).toContain('/projects/shapes%2Fcircle/members/all/7')
+  })
+
   test('a missing repository answers 404', async () => {
     const { forge } = setup()
     const error = await errorOf(forge.listRepositoryMembers!('shapes/gone'))

@@ -43,14 +43,14 @@ test('every setting key is findable by its key and its label', () => {
 
 test('settings edited on other pages say where they live and link there', () => {
   const [branches] = searchSettings(everything, 'analyzers.branches')
-  expect(branches).toMatchObject({ where: 'Quality › Branches', link: { to: '/quality/branches' } })
+  expect(branches).toMatchObject({ where: 'Repos', link: { to: '/repos' } })
 })
 
 test('review settings are found where they are edited, not in System', () => {
   const [review] = searchSettings(everything, 'analyzers.review')
-  expect(review).toMatchObject({ where: 'Quality › Reviews', link: { to: '/quality/reviews' } })
+  expect(review).toMatchObject({ where: 'Reviews', link: { to: '/reviews' } })
   const [miner] = searchSettings(everything, 'analyzers.rule-miner')
-  expect(miner).toMatchObject({ where: 'Quality › Reviews', link: { to: '/quality/reviews' } })
+  expect(miner).toMatchObject({ where: 'Reviews', link: { to: '/reviews' } })
 })
 
 test('settings in a section link to their entries there; unclaimed ones live in System', () => {

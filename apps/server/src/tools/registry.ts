@@ -5,7 +5,6 @@ import {
   ToolError,
   mountToolsets,
 } from '@holtkeeper/agent-tools'
-import type { McpToolsetName } from '@holtkeeper/api'
 import type { ArtifactStore } from '@holtkeeper/artifacts'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { RepoRef } from '@holtkeeper/forge'
@@ -125,12 +124,6 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
   secretReports?: SecretReportsAccess
   /** Releases › QA tasks; without it the `qa` toolset is not offered. */
   qa?: QaToolsAccess
-  /**
-   * The toggleable toolsets the caller's token serves; the others are not offered. Without it
-   * (signed-in browsers reading the tool reference) every toolset is. Secret reports follow
-   * `secretReports` instead.
-   */
-  toolsets?: readonly McpToolsetName[]
 }
 
 /**
@@ -138,12 +131,12 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
  * repository: `packages`, `commits` (with `commits`: `check_commit_message`), `reviews`
  * (with `reviews`), `qa` (with `qa`), `releases` (with `releases`: `release_rules`,
  * `release_status`, `release_changes`), `ask` (with `ask`) and `security` (with `secretReports`),
- * every one limited by the caller's grants and, but `security`, to the token's `toolsets`. Stack,
+ * every one limited by the caller's grants; every token gets all of them. Stack,
  * fleet and operations tools stay with the web panel and chat. Tools that write are left out
  * unless `MCP_WRITE_TOOLS` names them; a toolset left without tools is not offered.
  */
 export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
-  const { reviews, secretReports, qa, releases, ask, toolsets, commits } = context
+  const { reviews, secretReports, qa, releases, ask, commits } = context
   const mounted = mountToolsets(
     [
       packagesToolset(context),
@@ -154,11 +147,7 @@ export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
       ...(ask ? [askToolset(ask)] : []),
       ...(secretReports ? [secretReportsToolset(secretReports)] : []),
     ],
-    toolsets
-      ? MCP_TOOLSETS.filter(
-          (name) => name === 'security' || toolsets.some((chosen) => chosen === name),
-        )
-      : MCP_TOOLSETS,
+    MCP_TOOLSETS,
   )
   const { resolveRepo, repoExists } = context
   return mounted.flatMap((toolset) => {

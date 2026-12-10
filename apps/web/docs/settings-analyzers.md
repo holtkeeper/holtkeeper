@@ -2,19 +2,19 @@
 
 Part of the web app's [Settings](README.md#settings) docs.
 
-Route `/settings/analyzers`, body `features/settings/sections/AnalyzersSection.tsx`, logic in `lib/analyzer-catalog.ts`, endpoints and hooks in `api/settings-analyzers.ts`. Ops › Automation's ghost **Configure** leads here; the analyzer pages keep their own Configure drawers for the same `analyzers.<kind>` entries.
+Route `/settings/analyzers`, body `features/settings/sections/AnalyzersSection.tsx`, logic in `lib/analyzer-catalog.ts`, endpoints and hooks in `api/settings-analyzers.ts`. Ops › Runs' ghost **Configure** leads here; the analyzer pages keep their own Configure drawers for the same `analyzers.<kind>` entries.
 
 ## Table
 
-Every analyzer `GET /api/jobs/analyzers` lists, grouped by the workspace its records feed (`analyzerAreas`: Supply chain, Quality, Releases, Other for kinds the panel does not know), sorted by label inside a group. Columns:
+Every analyzer `GET /api/jobs/analyzers` lists, grouped by the workspace its records feed (`analyzerAreas`: Security and libraries, Reviews and repositories, Releases, Other for kinds the panel does not know), sorted by label inside a group. Columns:
 
 - **Analyzer**: label, `kind` in mono, an AI tag when it needs an agent.
-- **State**, read from Automation, never a separate switch (`analyzerRows`): **On** when freshness refreshes it (it has `refresh` and the every-repository freshness entry is not `off`) or an enabled trigger, schedule or merge request policy queues it for every repository; **Some repositories** when enabled rules queue it for some paths only; **Off** when it runs only when someone starts it. Rules that only react to new repositories do not count.
-- **Scope · runs when**: "Every repository", the groups, or "Only when started", over freshness's cadence and the titles of the rules that queue it.
+- **State**, from freshness alone, never a separate switch (`analyzerRows`): **On** when freshness refreshes it (it has `refresh` and the every-repository freshness entry is not `off`), else **Off**: it runs only when an event or someone starts it.
+- **Runs when**: freshness's cadence (`describeRefresh`), or "Only when started".
 - **Last 7 days** from `GET /api/jobs/analyzers/health` (`healthSummary`): "No runs", "4 runs, all fine", "1 of 4 failed" (danger when at least half failed) or "2 stopped by budget", with the repositories (or groups) it ran on.
 - **Overrides**: entries of `analyzers.<kind>` narrower than the organization's.
 
-Above it: state tabs with counts (All, On, Some repositories, Off), a search over label and kind, **Area** and **Uses AI** filters, and a strip with analyzers, overrides, AI analyzers, how many need a look (failed or budget-stopped runs) and the last run. Automation (triggers and schedules) is read only with global `settings:read`; without it every analyzer's state comes from freshness alone. Health needs `analyses:read` and counts only jobs the viewer may read.
+Above it: state tabs with counts (All, On, Off), a search over label and kind, **Area** and **Uses AI** filters, and a strip with analyzers, overrides, AI analyzers, how many need a look (failed or budget-stopped runs) and the last run. Health needs `analyses:read` and counts only jobs the viewer may read.
 
 ## Sheet
 

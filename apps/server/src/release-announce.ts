@@ -981,7 +981,7 @@ export function createReleaseAnnouncer(
       versions,
       ...(mode === 'pending' && { impactPending: true }),
       ...(mode === 'unavailable' && { impactUnavailable: true }),
-      ...(base && { releaseUrl: webUrl(base, webPaths.releaseTimeline(repoKey(repo))) }),
+      ...(base && { releaseUrl: webUrl(base, webPaths.releases({ repo: repoKey(repo) })) }),
     }
     return {
       message: announcementMessage(content),

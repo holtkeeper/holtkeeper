@@ -54,7 +54,7 @@ GitLab disables a hook that keeps failing, for example while Holtkeeper is down.
 | Note Hook          | `/holtkeeper <command>` on a merge request runs that command; so does `@<bot> <command>` when the forge has a bot username and the command exists. Any other comment mentioning the bot asks for a review. A reply in a thread Holtkeeper started queues an answer from the review agent and may become a learning. |
 | Pipeline Hook      | When a merge request's head pipeline ends `success` or `failed`, runs the merge request policies again, so approvals and merges deferred during the pipeline happen.                                                                                                                                                |
 
-Triggers (which analyzers run on push, tag, merge request and label events) are edited in **Ops › Automation**. Events by the forge's bot account and notes carrying Holtkeeper's hidden markers are ignored, so Holtkeeper never answers itself. A job already queued or running for the same analyzer, repository, ref and options is not queued again.
+Triggers (which analyzers run on push, tag, merge request and label events) are panel documents (`/api/config/triggers`). Events by the forge's bot account and notes carrying Holtkeeper's hidden markers are ignored, so Holtkeeper never answers itself. A job already queued or running for the same analyzer, repository, ref and options is not queued again.
 
 ### Merge request commands
 

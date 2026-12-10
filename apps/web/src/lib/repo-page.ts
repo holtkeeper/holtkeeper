@@ -6,6 +6,7 @@ import type {
   RepoCardSegment,
   RepoHealthCellKey,
   RepoOverview,
+  RepoOverviewCard,
   RepoUpdatesView,
 } from '@holtkeeper/api'
 
@@ -26,34 +27,26 @@ export interface PageTab<Id extends string> {
 /** The repository hub's tabs in display order; also its `tab` search parameter. */
 export const repoTabs = [
   { id: 'overview', label: 'Overview', requires: ['analyses:read'] },
-  { id: 'supply', label: 'Supply chain', requires: ['analyses:read', 'audits:read'] },
-  { id: 'quality', label: 'Quality', requires: ['analyses:read'] },
-  { id: 'releases', label: 'Releases', requires: ['releases:read'] },
-  { id: 'activity', label: 'Activity', requires: ['repos:read', 'audit:read'] },
+  { id: 'security', label: 'Security', requires: ['analyses:read', 'audits:read'] },
+  { id: 'libraries', label: 'Libraries', requires: ['analyses:read'] },
+  { id: 'reviews', label: 'Reviews', requires: ['analyses:read'] },
   { id: 'rules', label: 'Rules', requires: ['repos:read'] },
+  { id: 'releases', label: 'Releases', requires: ['releases:read'] },
   { id: 'settings', label: 'Settings', requires: ['settings:read'] },
 ] as const satisfies readonly PageTab<RepoHubTab>[]
 
-/** Areas of the hub's Supply chain tab, in display order; its `section` search parameter. */
-export const supplySections = [
-  { id: 'security', label: 'Security', requires: ['audits:read'] },
-  { id: 'libraries', label: 'Libraries', requires: ['analyses:read'] },
+/** Areas of the hub's Security tab, in display order; its `section` search parameter. */
+export const securitySections = [
+  { id: 'vulnerabilities', label: 'Vulnerabilities', requires: ['audits:read'] },
   { id: 'licenses', label: 'Licenses', requires: ['analyses:read'] },
+] as const satisfies readonly PageTab<string>[]
+
+/** Areas of the hub's Libraries tab, in display order; its `section` search parameter. */
+export const librariesSections = [
+  { id: 'libraries', label: 'Libraries', requires: ['analyses:read'] },
   { id: 'stack', label: 'Stack', requires: ['analyses:read'] },
   { id: 'public-api', label: 'Public API', requires: ['analyses:read'] },
 ] as const satisfies readonly PageTab<RepoCardKey>[]
-
-/** Areas of the hub's Quality tab, in display order; its `section` search parameter. */
-export const qualitySections = [
-  { id: 'branches', label: 'Branches' },
-  { id: 'reviews', label: 'Reviews' },
-] as const satisfies readonly PageTab<string>[]
-
-/** A Quality area of the hub. */
-export type QualitySection = (typeof qualitySections)[number]['id']
-
-/** A Supply chain area of the hub. */
-export type SupplySection = (typeof supplySections)[number]['id']
 
 /**
  * The hub search that opens `tab` (and `section` of it): the default tab and empty values are
@@ -64,9 +57,9 @@ export const hubSearch = (tab: RepoHubTab, section?: string): RepoHubSearch => (
   ...(section ? { section } : {}),
 })
 
-/** Where an Overview card opens: its area of the Supply chain or Quality tab. */
-export const cardTarget = (card: { key: RepoCardKey; section: 'supply' | 'quality' }) =>
-  hubSearch(card.section, card.key)
+/** Where an Overview card opens: its area of the Security or Libraries tab, or the Overview's branches. */
+export const cardTarget = (card: Pick<RepoOverviewCard, 'key' | 'section'>) =>
+  hubSearch(card.section, card.key === 'security' ? 'vulnerabilities' : card.key)
 
 /** The tabs `can` lets a person see, in display order. */
 export const visibleTabs = <T extends PageTab<string>>(
@@ -107,13 +100,12 @@ export const cardLabels: Record<RepoCardKey, string> = {
 export const stripCells: readonly { key: RepoHealthCellKey; label: string }[] = [
   { key: 'security', label: 'Security' },
   { key: 'licenses', label: 'Licenses' },
-  { key: 'jobs', label: 'Jobs' },
-  { key: 'release', label: 'Releases' },
+  { key: 'review', label: 'Review' },
 ]
 
-/** A card of the Overview's "Delivery and activity" row. */
+/** A card of the Overview's Reviews and Rules row. */
 export interface DeliveryCard {
-  key: 'releases' | 'reviews' | 'work' | 'rules'
+  key: 'reviews' | 'rules'
   label: string
   tone: HealthTone
   status: string
@@ -126,49 +118,13 @@ export interface DeliveryCard {
 const shareOf = (part: number, whole: number) => Math.round((part / whole) * 1000) / 1000
 
 /**
- * The Delivery and activity cards of an overview: Releases (with `releases:read`; `Off` while
- * releases are off), AI reviews of 30 days, this week's runs (spend only when the overview
- * carries it), and Rules (when the overview carries `rulesSummary`).
+ * The Reviews and Rules cards of an overview: AI reviews of 30 days (spend only when the overview
+ * carries it) and Rules (when the overview carries `rulesSummary`).
  */
 export function deliveryCards(
-  overview: Pick<RepoOverview, 'release' | 'cells' | 'reviews30d' | 'work'> &
-    Partial<Pick<RepoOverview, 'rulesSummary'>>,
-  canReleases: boolean,
-  now: Date = new Date(),
+  overview: Pick<RepoOverview, 'reviews30d'> & Partial<Pick<RepoOverview, 'rulesSummary'>>,
 ): DeliveryCard[] {
   const cards: DeliveryCard[] = []
-  const { release } = overview
-  if (canReleases)
-    cards.push(
-      release
-        ? {
-            key: 'releases',
-            label: 'Releases',
-            tone: overview.cells.release?.tone ?? 'info',
-            status: overview.cells.release?.value ?? release.stage,
-            value: release.latest?.tag ?? '—',
-            unit: 'latest tag',
-            lines: [
-              release.next
-                ? `Next ${release.next}${release.bump ? ` · ${release.bump}` : ''}`
-                : `${release.unreleased}${release.unreleasedCapped ? '+' : ''} unreleased commits`,
-              ...(release.deployed
-                ? [
-                    `${release.deployed.environment} deploy ${formatRelative(release.deployed.at, now)}`,
-                  ]
-                : []),
-            ],
-          }
-        : {
-            key: 'releases',
-            label: 'Releases',
-            tone: 'none',
-            status: 'Off',
-            value: '—',
-            unit: 'latest tag',
-            lines: ['Releases are off for this repository'],
-          },
-    )
   const reviews = overview.reviews30d
   const reactions = reviews.up + reviews.down
   const helpful = approvalShare(reviews)
@@ -199,22 +155,6 @@ export function deliveryCards(
     lines: [
       `${plural(reviews.posted, 'comment')} posted · ${reviews.resolved} resolved`,
       `Spend ${formatUsd(reviews.costUsd)}`,
-    ],
-  })
-  const { work } = overview
-  cards.push({
-    key: 'work',
-    label: 'Runs',
-    ...(work.failed
-      ? { tone: 'bad' as const, status: `${work.failed} failed` }
-      : work.runs
-        ? { tone: 'ok' as const, status: 'OK' }
-        : { tone: 'none' as const, status: 'Quiet' }),
-    value: String(work.runs),
-    unit: 'runs this week',
-    lines: [
-      `${work.failed} failed`,
-      ...(work.costUsd === undefined ? [] : [`AI spend this week ${formatUsd(work.costUsd)}`]),
     ],
   })
   const rules = overview.rulesSummary

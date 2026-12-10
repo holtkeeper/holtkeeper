@@ -407,7 +407,7 @@ function RepoLink({ forge, path }: { forge: string; path: string }) {
     <Link
       to="/repos/$"
       params={{ _splat: repoSplat({ forge, path }) }}
-      search={{ tab: 'supply', section: 'stack' }}
+      search={{ tab: 'libraries', section: 'stack' }}
       className="mono min-w-0 truncate text-[12.5px] hover:underline"
       title={path}
     >
@@ -1088,7 +1088,7 @@ export function RepoStack({ repo }: { repo: RepoRef }) {
 
 /** The Stack page: the repository × tool matrix, version lines and conventions of one forge's readable repositories. */
 export function StackPage() {
-  const search = useSearch({ from: '/app/supply/stack' })
+  const search = useSearch({ from: '/app/libraries/stack' })
   const navigate = useNavigate()
   const tab = parseStackTab(search.tab)
   const { configure, sheet } = useConfigure('Stack settings', pageSettingKeys.stack)
@@ -1105,7 +1105,7 @@ export function StackPage() {
         tab={tab}
         onTab={(next) =>
           void navigate({
-            to: '/supply/stack',
+            to: '/libraries/stack',
             search: { ...withoutSheet(state), ...(next === 'runtimes' ? {} : { tab: next }) },
             replace: true,
           })
@@ -1113,7 +1113,7 @@ export function StackPage() {
         search={state}
         onSearch={(next) =>
           void navigate({
-            to: '/supply/stack',
+            to: '/libraries/stack',
             search: { ...next, ...(tab === 'runtimes' ? {} : { tab }) },
             replace: true,
           })

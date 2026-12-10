@@ -118,7 +118,7 @@ Status: removed. Holtkeeper is a knowledge service and its workers never run rep
 
 ### 3. Package updates
 
-Status: removed. Holtkeeper reports how far behind each library is (**Supply › Libraries**) and what an upgrade breaks, but does not open update merge requests; repositories keep their own update bots.
+Status: removed. Holtkeeper reports how far behind each library is (**Libraries**) and what an upgrade breaks, but does not open update merge requests; repositories keep their own update bots.
 
 ### 4. Vulnerability audit
 
@@ -151,7 +151,7 @@ Ideas next: fleet drift (library versions and shared configs across repositories
 
 ## Interfaces
 
-- **Web panel** — the primary interface for people. _Started: Home, audit reports, repositories, credentials, settings, users, history, automation, releases._
+- **Web panel** — the primary interface for people. _Started: workspaces Home (vulnerabilities, reviews, what needs action, AI spend), Repos (cards with review setup, the repository hub), Reviews (live and statistics), Security, Libraries, Releases, Chat and Ops (AI spend, runs), plus Settings and Account. There is no Inbox and no automation editor: reviews start from webhooks and mentions, analyses stay current through freshness._
 - **MCP** — the interface for developers' AI agents: package APIs, usages, library docs, commit conventions, and the review state of their merge requests (`POST /mcp`, see [apps/server](../apps/server/docs/README.md)); see [MCP for developers](#mcp-for-developers) for open points.
 - **CLI** — only the server's entrypoint: `holtkeeper serve` (the Helm chart's command) and `holtkeeper users` for operator account tasks such as an agent's login link ([agent-access.md](agent-access.md)).
 - **Server** — webhook intake, scheduler, queue, API for the web app and bot. _Started: API for audits, repositories, credentials, settings and history; audit ingestion; credential rotation._

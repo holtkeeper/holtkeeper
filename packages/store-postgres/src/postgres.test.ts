@@ -621,10 +621,9 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     expect(await kv.get('chat:live-deploys:c1')).toBeUndefined()
     expect(await kv.get('release:tags:work:shapes/a')).toEqual([])
     expect(await kv.get('mcp:token:h1')).toEqual({
-      toolsets: { packages: false },
       principal: { id: 'u1', grants: [{ scope: { all: true }, actions: ['releases:read'] }] },
     })
-    expect(await kv.get('mcp:tokens:u1')).toEqual([{ id: 't1', toolsets: {} }, { id: 't2' }])
+    expect(await kv.get('mcp:tokens:u1')).toEqual([{ id: 't1' }, { id: 't2' }])
     expect(await config.get('schedule', 'ci-nightly')).toBeUndefined()
     expect(await config.get('schedule', 'mixed')).toMatchObject({
       version: 2,
@@ -1149,14 +1148,10 @@ describe.skipIf(!url || !admin)('postgres store', () => {
         ?.value
     expect(await kvValue('mcp:token:h1')).toEqual({
       id: 't1',
-      toolsets: { packages: true, commits: false },
       principal: { id: 'u1', grants: cleaned },
     })
     expect(await kvValue('mcp:token:h2')).toEqual({ id: 't2', principal: { id: 'u1', grants: [] } })
-    expect(await kvValue('mcp:tokens:u1')).toEqual([
-      { id: 't1', toolsets: { packages: true, commits: false } },
-      { id: 't2' },
-    ])
+    expect(await kvValue('mcp:tokens:u1')).toEqual([{ id: 't1' }, { id: 't2' }])
     expect(await kvValue('rules:repo-files:work:acme/a:abc')).toBeUndefined()
 
     const store = postgresStore({ url: url!, schema })

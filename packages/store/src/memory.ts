@@ -343,11 +343,18 @@ function memoryJobs(): JobStore {
       job.heartbeatAt = now
       return true
     },
+    async progress(id, workerId, progress) {
+      const job = running(id)
+      if (!job || job.workerId !== workerId) return false
+      job.progress = structuredClone(progress)
+      return true
+    },
     async complete(id, { at, analysisId }) {
       const job = running(id)
       if (!job) return undefined
       job.status = 'succeeded'
       job.finishedAt = at
+      delete job.progress
       delete job.error
       delete job.errorSignature
       endAttempt(job, { status: 'succeeded', finishedAt: at })
@@ -359,6 +366,7 @@ function memoryJobs(): JobStore {
       if (!job) return undefined
       job.error = error
       job.errorSignature = errorSignature(error)
+      delete job.progress
       endAttempt(job, { status: 'failed', finishedAt: at, error, step })
       if (retryAt !== undefined && job.attempts < job.maxAttempts) {
         job.status = 'queued'
@@ -375,6 +383,7 @@ function memoryJobs(): JobStore {
       if (!job) return undefined
       job.status = 'blocked'
       job.error = error
+      delete job.progress
       delete job.errorSignature
       job.finishedAt = at
       endAttempt(job, { status: 'blocked', finishedAt: at, error })
@@ -387,6 +396,7 @@ function memoryJobs(): JobStore {
         if (job.status === 'running') endAttempt(job, { status: 'canceled', finishedAt: at })
         job.status = 'canceled'
         job.finishedAt = at
+        delete job.progress
       }
       return clone(job)
     },
@@ -396,6 +406,7 @@ function memoryJobs(): JobStore {
         if (job.status !== 'running' || (job.heartbeatAt ?? '') >= heartbeatBefore) continue
         job.error = STALE_JOB_ERROR
         job.errorSignature = errorSignature(STALE_JOB_ERROR)
+        delete job.progress
         endAttempt(job, { status: 'failed', finishedAt: at, error: STALE_JOB_ERROR })
         if (job.attempts < job.maxAttempts) {
           job.status = 'queued'

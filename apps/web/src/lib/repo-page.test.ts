@@ -10,10 +10,10 @@ import {
   freshnessRows,
   freshnessTally,
   hubSearch,
+  librariesSections,
   pickTab,
-  qualitySections,
   repoTabs,
-  supplySections,
+  securitySections,
   updatesBadge,
   visibleTabs,
 } from './repo-page.ts'
@@ -38,12 +38,12 @@ describe('tabs', () => {
   test('hub tabs follow the reader’s permissions', () => {
     expect(visibleTabs(repoTabs, only('analyses:read')).map((t) => t.id)).toEqual([
       'overview',
-      'supply',
-      'quality',
+      'security',
+      'libraries',
+      'reviews',
     ])
-    expect(visibleTabs(repoTabs, only('audits:read')).map((t) => t.id)).toEqual(['supply'])
+    expect(visibleTabs(repoTabs, only('audits:read')).map((t) => t.id)).toEqual(['security'])
     expect(visibleTabs(repoTabs, only('repos:read', 'settings:read')).map((t) => t.id)).toEqual([
-      'activity',
       'rules',
       'settings',
     ])
@@ -53,36 +53,36 @@ describe('tabs', () => {
 
   test('an unknown or hidden tab falls back to the first visible one', () => {
     const tabs = visibleTabs(repoTabs, only('analyses:read'))
-    expect(pickTab(tabs, 'quality')).toBe('quality')
+    expect(pickTab(tabs, 'reviews')).toBe('reviews')
+    expect(pickTab(tabs, 'quality')).toBe('overview')
     expect(pickTab(tabs, 'settings')).toBe('overview')
     expect(pickTab(tabs, undefined)).toBe('overview')
     expect(pickTab([], 'overview')).toBeUndefined()
   })
 
-  test('areas of Supply chain and Quality', () => {
-    expect(visibleTabs(supplySections, only('analyses:read')).map((s) => s.id)).toEqual([
-      'libraries',
+  test('areas of Security and Libraries', () => {
+    expect(visibleTabs(securitySections, only('analyses:read')).map((s) => s.id)).toEqual([
       'licenses',
-      'stack',
-      'public-api',
     ])
-    expect(visibleTabs(supplySections, only('audits:read')).map((s) => s.id)).toEqual(['security'])
-    expect(qualitySections.map((s) => s.id)).toEqual(['branches', 'reviews'])
-    expect(pickTab(qualitySections, 'reviews')).toBe('reviews')
-    expect(pickTab(qualitySections, 'nope')).toBe('branches')
+    expect(visibleTabs(securitySections, only('audits:read')).map((s) => s.id)).toEqual([
+      'vulnerabilities',
+    ])
+    expect(librariesSections.map((s) => s.id)).toEqual(['libraries', 'stack', 'public-api'])
+    expect(pickTab(librariesSections, 'nope')).toBe('libraries')
   })
 
   test('hub links leave the default tab and empty sections out', () => {
     expect(hubSearch('overview')).toEqual({})
     expect(hubSearch('settings', 'updates')).toEqual({ tab: 'settings', section: 'updates' })
-    expect(hubSearch('quality', '')).toEqual({ tab: 'quality' })
-    expect(cardTarget({ key: 'branches', section: 'quality' })).toEqual({
-      tab: 'quality',
-      section: 'branches',
+    expect(hubSearch('reviews', '')).toEqual({ tab: 'reviews' })
+    expect(cardTarget({ key: 'branches', section: 'overview' })).toEqual({ section: 'branches' })
+    expect(cardTarget({ key: 'security', section: 'security' })).toEqual({
+      tab: 'security',
+      section: 'vulnerabilities',
     })
-    expect(cardTarget({ key: 'security', section: 'supply' })).toEqual({
-      tab: 'supply',
-      section: 'security',
+    expect(cardTarget({ key: 'stack', section: 'libraries' })).toEqual({
+      tab: 'libraries',
+      section: 'stack',
     })
   })
 })
@@ -114,65 +114,32 @@ describe('freshness', () => {
   })
 })
 
-describe('delivery cards', () => {
-  const base = {
-    cells: {},
-    reviews30d: { reviews: 0, posted: 0, resolved: 0, up: 0, down: 0, costUsd: 0 },
-    work: { runs: 0, failed: 0, costUsd: 0 },
-  }
+describe('reviews and rules cards', () => {
+  const base = { reviews30d: { reviews: 0, posted: 0, resolved: 0, up: 0, down: 0, costUsd: 0 } }
 
-  test('quiet repository without releases or a rules summary', () => {
-    expect(deliveryCards(base, false, now).map((card) => [card.key, card.status])).toEqual([
+  test('a quiet repository without a rules summary has only the reviews card', () => {
+    expect(deliveryCards(base).map((card) => [card.key, card.status])).toEqual([
       ['reviews', 'No reviews'],
-      ['work', 'Quiet'],
     ])
-    expect(deliveryCards(base, true, now)[0]).toMatchObject({ key: 'releases', status: 'Off' })
   })
 
-  test('runs without spend access leave the spend line out', () => {
-    const work = deliveryCards({ ...base, work: { runs: 3, failed: 1 } }, false, now)[1]
-    expect(work).toMatchObject({ status: '1 failed', lines: ['1 failed'] })
-  })
-
-  test('release, reviews, work and rules', () => {
-    const cards = deliveryCards(
-      {
-        cells: { release: { value: 'Waiting', sub: '', tone: 'warn' } },
-        release: {
-          stage: 'released',
-          latest: { tag: 'v2.13.2', version: '2.13.2', sha: 'a', date: '2026-11-01T00:00:00.000Z' },
-          next: '2.14.0',
-          bump: 'minor',
-          unreleased: 18,
-          unreleasedCapped: false,
-          deployed: { environment: 'production', at: '2026-11-11T10:00:00.000Z' },
-        },
-        reviews30d: { reviews: 20, posted: 57, resolved: 41, up: 6, down: 1, costUsd: 3.4 },
-        work: { runs: 23, failed: 0, costUsd: 6.4 },
-        rulesSummary: { reviewMd: 'virtual', links: 2, openProposals: 0 },
-      },
-      true,
-      now,
-    )
+  test('reviews and rules', () => {
+    const cards = deliveryCards({
+      reviews30d: { reviews: 20, posted: 57, resolved: 41, up: 6, down: 1, costUsd: 3.4 },
+      rulesSummary: { reviewMd: 'virtual', links: 2, openProposals: 0 },
+    })
     expect(cards.map((card) => [card.key, card.tone, card.status, card.value])).toEqual([
-      ['releases', 'warn', 'Waiting', 'v2.13.2'],
       ['reviews', 'ok', '86% helpful', '20'],
-      ['work', 'ok', 'OK', '23'],
       ['rules', 'ok', 'In use', 'Virtual'],
     ])
-    expect(cards[0]?.lines).toEqual(['Next 2.14.0 · minor', 'production deploy 2 hours ago'])
-    expect(cards[1]?.segments).toEqual([
+    expect(cards[0]?.segments).toEqual([
       { tone: 'ok', share: 0.857 },
       { tone: 'bad', share: 0.143 },
     ])
-    expect(cards[1]?.lines).toEqual(['57 comments posted · 41 resolved', 'Spend $3.40'])
-    expect(cards[3]?.lines).toEqual(['2 linked files · 0 waiting'])
+    expect(cards[0]?.lines).toEqual(['57 comments posted · 41 resolved', 'Spend $3.40'])
+    expect(cards[1]?.lines).toEqual(['2 linked files · 0 waiting'])
     expect(
-      deliveryCards(
-        { ...base, rulesSummary: { reviewMd: 'none', links: 0, openProposals: 3 } },
-        false,
-        now,
-      )[2],
+      deliveryCards({ ...base, rulesSummary: { reviewMd: 'none', links: 0, openProposals: 3 } })[1],
     ).toMatchObject({ key: 'rules', tone: 'warn', status: '3 suggestions', value: 'None' })
   })
 })

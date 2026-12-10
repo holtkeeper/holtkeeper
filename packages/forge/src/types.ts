@@ -546,6 +546,12 @@ export interface GitForge {
    * effective level. Errors carry the HTTP `status` (404 when the repository is gone).
    */
   listRepositoryMembers?(repo: string): Promise<ForgeMember[]>
+  /**
+   * The effective role of one user on the repository, direct or inherited through groups;
+   * `undefined` when the user is not an active member. Errors carry the HTTP `status` (403 when
+   * the credentials may not read members).
+   */
+  memberAccess?(repo: string, userId: string): Promise<{ role: ForgeRole } | undefined>
 
   /**
    * Contributions to `repo` on or after `query.sinceDay`, oldest first: pushes with their commit
@@ -783,6 +789,9 @@ export interface ForgeUser {
    */
   manageUrl?: string
 }
+
+/** A member's role on a repository, lowest first. */
+export type ForgeRole = 'guest' | 'reporter' | 'developer' | 'maintainer' | 'owner'
 
 /** One active member of a repository with their effective access level on it. */
 export interface ForgeMember {

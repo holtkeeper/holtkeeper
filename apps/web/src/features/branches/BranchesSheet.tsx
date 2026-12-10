@@ -34,7 +34,7 @@ function HubLink({ row }: { row: Pick<BranchesRepoRow, 'repo'> }) {
     <Link
       to="/repos/$"
       params={{ _splat: repoSplat(row.repo) }}
-      search={{ tab: 'quality', section: 'branches' }}
+      search={{ tab: 'overview', section: 'branches' }}
       className="mono text-[12.5px] hover:underline"
     >
       {row.repo.path}

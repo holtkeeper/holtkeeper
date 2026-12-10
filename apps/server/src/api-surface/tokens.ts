@@ -1,11 +1,6 @@
 import type { Action, Grant, Principal } from '@holtkeeper/access'
 import { grantSchema } from '@holtkeeper/access'
-import {
-  type McpToolsetName,
-  type McpTokenView,
-  type SecretReportingMode,
-  mcpToolsetCatalog,
-} from '@holtkeeper/api'
+import type { McpTokenView, SecretReportingMode } from '@holtkeeper/api'
 import { DEFAULT_REPORTING_MODE, reportingModes } from '@holtkeeper/secret-reports'
 import type { KvStore, UserStore } from '@holtkeeper/store'
 import { z } from 'zod'
@@ -37,11 +32,6 @@ const ownedTokenSchema = z.object({
   lastUsedAt: z.string().optional(),
   /** Absent on tokens issued before the choice existed: `DEFAULT_REPORTING_MODE`. */
   secretReports: z.enum(reportingModes).optional(),
-  /**
-   * Toolsets the owner turned on (`true`) or off (`false`) against their defaults; the rest
-   * follow `mcpToolsetCatalog`, so a toolset added later reaches the token when it is on by default.
-   */
-  toolsets: z.record(z.string(), z.boolean()).optional(),
   hash: z.string(),
 })
 
@@ -58,38 +48,6 @@ const storedTokenSchema = ownedTokenSchema.extend({
 })
 
 type StoredToken = z.infer<typeof storedTokenSchema>
-
-type ToolsetChoices = Record<string, boolean>
-
-/** Toolsets that were merged into another: a choice stored under the old name counts for it. */
-const MERGED_TOOLSETS: Readonly<Record<string, readonly string[]>> = {
-  packages: ['catalog', 'libraries'],
-}
-
-/**
- * The toolsets a token serves: its choices over the catalog defaults, in catalog order. A
- * toolset its owner never chose for is off when they had turned off one of the toolsets it
- * replaced (`MERGED_TOOLSETS`), so a merge never serves what the owner had removed.
- */
-const toolsetsOf = (choices: ToolsetChoices = {}): McpToolsetName[] =>
-  mcpToolsetCatalog
-    .filter(
-      (toolset) =>
-        choices[toolset.name] ??
-        ((MERGED_TOOLSETS[toolset.name] ?? []).some((old) => choices[old] === false)
-          ? false
-          : toolset.defaultOn),
-    )
-    .map((toolset) => toolset.name)
-
-/** The choices that make a token serve exactly `toolsets`: only differences from the defaults. */
-const choicesOf = (toolsets: readonly McpToolsetName[]): ToolsetChoices =>
-  Object.fromEntries(
-    mcpToolsetCatalog.flatMap((toolset) => {
-      const on = toolsets.includes(toolset.name)
-      return on === toolset.defaultOn ? [] : [[toolset.name, on]]
-    }),
-  )
 
 const toHex = (bytes: ArrayBuffer) =>
   [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -120,10 +78,8 @@ const view = ({
   expiresAt,
   lastUsedAt,
   secretReports,
-  toolsets,
-}: Omit<McpTokenView, 'secretReports' | 'toolsets'> & {
+}: Omit<McpTokenView, 'secretReports'> & {
   secretReports?: SecretReportingMode | undefined
-  toolsets?: ToolsetChoices | undefined
 }): McpTokenView => ({
   id,
   name,
@@ -131,7 +87,6 @@ const view = ({
   createdAt,
   ...(expiresAt ? { expiresAt } : {}),
   ...(lastUsedAt ? { lastUsedAt } : {}),
-  toolsets: toolsetsOf(toolsets),
   secretReports: secretReports ?? DEFAULT_REPORTING_MODE,
 })
 
@@ -176,7 +131,7 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
   const update = async (
     principalId: string,
     id: string,
-    patch: Pick<Partial<StoredToken>, 'secretReports' | 'toolsets'>,
+    patch: Pick<Partial<StoredToken>, 'secretReports'>,
   ) => {
     const tokens = await live(principalId)
     const token = tokens.find((item) => item.id === id)
@@ -229,8 +184,6 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
         name: string
         expiresInDays: number
         secretReports?: SecretReportingMode
-        /** Default the catalog defaults. */
-        toolsets?: readonly McpToolsetName[]
       },
     ) {
       const secret = randomSecret()
@@ -240,7 +193,6 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
         ? new Date(createdAt.getTime() + input.expiresInDays * 86_400_000).toISOString()
         : undefined
       const user = principal.provider === 'users' ? await users?.getUser(principal.id) : undefined
-      const toolsets = input.toolsets ? choicesOf(input.toolsets) : {}
       const token: StoredToken = {
         id: hash.slice(0, 16),
         name: input.name,
@@ -248,7 +200,6 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
         createdAt: createdAt.toISOString(),
         ...(expiresAt ? { expiresAt } : {}),
         secretReports: input.secretReports ?? DEFAULT_REPORTING_MODE,
-        ...(Object.keys(toolsets).length ? { toolsets } : {}),
         hash,
         principal: { ...principal, grants: tokenGrants(principal.grants) },
         ...(user ? { sessionVersion: user.sessionVersion } : {}),
@@ -269,13 +220,6 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
     setReporting: (principal: Principal, id: string, mode: SecretReportingMode) =>
       update(principal.id, id, { secretReports: mode }),
 
-    /**
-     * Sets which toolsets one of the caller's tokens serves; `false` when it has none with that
-     * id. Takes effect with the token's next request.
-     */
-    setToolsets: (principal: Principal, id: string, toolsets: readonly McpToolsetName[]) =>
-      update(principal.id, id, { toolsets: choicesOf(toolsets) }),
-
     /** Revokes one of the caller's tokens; `false` when it has none with that id. */
     async revoke(principal: Principal, id: string) {
       const tokens = await live(principal.id)
@@ -291,7 +235,7 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
 
     /**
      * The principal behind `Authorization: Bearer hk_mcp_…` with the token's grants, the token's
-     * id, how it reports exposed secrets and the toolsets it serves, or `undefined` when the
+     * id and how it reports exposed secrets, or `undefined` when the
      * request carries no valid token.
      */
     async authenticate(request: Request): Promise<
@@ -299,7 +243,6 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
           principal: Principal
           token: string
           secretReports: SecretReportingMode
-          toolsets: McpToolsetName[]
         }
       | undefined
     > {
@@ -344,7 +287,6 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
         principal,
         token: stored.id,
         secretReports: stored.secretReports ?? DEFAULT_REPORTING_MODE,
-        toolsets: toolsetsOf(stored.toolsets),
       }
     },
   }

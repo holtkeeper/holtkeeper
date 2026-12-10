@@ -261,7 +261,7 @@ describe('activity filters', () => {
     expect(read).toEqual({ repoFilter: 'activity-6m', reviews: { automatic: true } })
   })
 
-  test('activity= narrows reviews to the repositories the person was active in', async () => {
+  test('scope=active narrows reviews to the repositories the person was active in', async () => {
     await link()
     feeds['acme/round'] = [event('acme/round', '2026-11-28T10:00:00.000Z')]
     await createActivityService(deps()).refresh({ forge: 'work', path: 'acme/round' })
@@ -286,8 +286,8 @@ describe('activity filters', () => {
         (review) => review.repo.path,
       )
     expect((await list('')).toSorted()).toEqual(['acme/round', 'acme/square'])
-    expect(await list('?activity=1m')).toEqual(['acme/round'])
-    expect((await app.request('/api/reviews?activity=2m')).status).toBe(400)
+    expect(await list('?scope=active&period=1m')).toEqual(['acme/round'])
+    expect((await app.request('/api/reviews?scope=active&period=2m')).status).toBe(400)
   })
 
   test("activity= narrows AI runs to active repositories within the caller's scope", async () => {

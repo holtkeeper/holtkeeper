@@ -2,7 +2,7 @@ import type { Agent } from '@holtkeeper/agent'
 import type { CommandRunner } from '@holtkeeper/exec'
 import type { ForgeFetch, GitForge, RepoRef } from '@holtkeeper/forge'
 import type { AnalysisKind } from '@holtkeeper/report'
-import type { AnalysisStore } from '@holtkeeper/store'
+import type { AnalysisStore, JobProgress } from '@holtkeeper/store'
 import type { z } from 'zod'
 
 import type { Applicability } from './applies.ts'
@@ -112,6 +112,11 @@ export interface AnalyzerContext<Options> {
    * the attempt (the error is rethrown). Absent outside the task engine; then call `run` directly.
    */
   step?: <T>(name: string, run: () => Promise<T>) => Promise<T>
+  /**
+   * Reports what the run is doing for live views; fire-and-forget, the engine throttles writes
+   * and drops reports after the run. Absent outside the task engine.
+   */
+  progress?: (progress: Omit<JobProgress, 'updatedAt'>) => void
 }
 
 /** A binary file a run produced, kept outside the JSON data. */

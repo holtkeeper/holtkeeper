@@ -50,13 +50,13 @@ const kindIds = new Set<string>(Object.keys(secretKindLabels))
 const isKind = (id: string): id is SecretReportKind => kindIds.has(id)
 
 /**
- * Supply › Secret reports: secrets agents reported as exposed in their sessions, for people with
+ * Security › Secret reports: secrets agents reported as exposed in their sessions, for people with
  * `credentials:read` on everything, with status and notes for `credentials:write`. `?report=`
  * opens one report in the side sheet.
  */
 export function SecretReportsPage() {
-  const search = useSearch({ from: '/app/supply/secret-reports' })
-  const navigate = useNavigate({ from: '/supply/secret-reports' })
+  const search = useSearch({ from: '/app/security/secret-reports' })
+  const navigate = useNavigate({ from: '/security/secret-reports' })
   const reports = useSecretReports()
   const settings = useConfigure('Secret report settings', ['security.secretReports'])
   const [query, setQuery] = useState('')

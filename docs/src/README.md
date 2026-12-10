@@ -20,7 +20,7 @@ The header has one tab per reader; each is a `starlight-sidebar-topics` topic in
 | Develop   | `/develop/`   | contributors                   | `src/content/docs/develop/`, project docs from `docs/`, module READMEs |
 | Reference | `/reference/` | look-up                        | `src/content/docs/reference/`                                          |
 
-The Guide's sidebar groups follow the panel's rail (Home, Repos, Chat, Supply chain, Quality, Releases, Knowledge, Ops) plus Settings and Account; each group autogenerates from its folder and orders pages by `sidebar.order`. Group icons are the rail's (`src/components/rail-icons.ts`).
+The Guide's sidebar groups follow the panel's rail (Home, Repos, Reviews, Security, Libraries, Releases, Chat, Ops) plus Settings and Account; each group autogenerates from its folder and orders pages by `sidebar.order`. Group icons are the rail's (`src/components/rail-icons.ts`).
 
 ## Where repository markdown goes
 
@@ -40,13 +40,13 @@ The site also renders markdown where it lives in the repository; nothing is copi
 
 ## Writing a page
 
-Guide pages are `.mdx`. Start from `src/content/docs/guide/quality/branches.mdx`. Frontmatter beyond Starlight's:
+Guide pages are `.mdx`. Start from `src/content/docs/guide/repos/stale-branches.mdx`. Frontmatter beyond Starlight's:
 
-| Key          | Example             | Shows                                 |
-| ------------ | ------------------- | ------------------------------------- |
-| `panel`      | `Quality › Assets`  | "In the panel: …" tag under the title |
-| `route`      | `/quality/branches` | the panel route as a mono tag         |
-| `permission` | `analyses:read`     | "Needs …" tag                         |
+| Key          | Example          | Shows                                 |
+| ------------ | ---------------- | ------------------------------------- |
+| `panel`      | `Reviews › Live` | "In the panel: …" tag under the title |
+| `route`      | `/reviews`       | the panel route as a mono tag         |
+| `permission` | `analyses:read`  | "Needs …" tag                         |
 
 Write for the person in front of the screen: what they see, what each control does, how to get a task done. Component names, routes of the API and helper functions belong in the module's own docs, not here. Use made-up names only (`acme/checkout-web`, `@acme/widget-kit`, `ABC-123`).
 

@@ -1409,6 +1409,19 @@ export const migrations: readonly Migration[] = [
         WHERE key = 'mergeRequests.comments' AND secret = 0;
     `,
   },
+  { version: 46, sql: 'ALTER TABLE jobs ADD COLUMN progress TEXT' },
+  {
+    version: 47,
+    sql: `
+      UPDATE kv SET value = json_remove(value, '$.toolsets')
+        WHERE key LIKE 'mcp:token:%' AND json_type(value, '$.toolsets') IS NOT NULL;
+      UPDATE kv SET value = (
+          SELECT json_group_array(json(json_remove(t.value, '$.toolsets')))
+          FROM (SELECT value FROM json_each(kv.value) ORDER BY key) t)
+        WHERE key LIKE 'mcp:tokens:%' AND json_type(value) = 'array'
+          AND EXISTS (SELECT 1 FROM json_each(kv.value) t WHERE json_type(t.value, '$.toolsets') IS NOT NULL);
+    `,
+  },
 ]
 
 /**

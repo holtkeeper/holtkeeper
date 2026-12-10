@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { History, Play, Sparkles } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
-import { useConfigEntries, useJobAnalyzers, useJobs, useSettings } from '../../../api/queries.ts'
+import { useJobAnalyzers, useJobs, useSettings } from '../../../api/queries.ts'
 import { useAnalyzerHealth } from '../../../api/settings-analyzers.ts'
 import {
   type AnalyzerArea,
@@ -19,7 +19,6 @@ import {
   isOverride,
   needsLook,
 } from '../../../lib/analyzer-catalog.ts'
-import { automationRules } from '../../../lib/automation-flow.ts'
 import { neighbours } from '../../../lib/flow.ts'
 import { formatDuration, formatRelative, plural } from '../../../lib/format.ts'
 import { isFleetJob, jobStatusLabel, jobStatusTone } from '../../../lib/jobs.ts'
@@ -241,11 +240,8 @@ function AnalyzerSheet({
           ]}
         />
         <p className="text-xs text-muted">
-          What makes it run lives in{' '}
-          <Link to="/ops/automation" className="underline">
-            Ops › Automation
-          </Link>
-          . Turning an analyzer off there keeps its records.
+          What makes it run comes from the built-in triggers and schedules; turning an analyzer off
+          keeps its records.
         </p>
         {tab === 'runs' ? (
           <AnalyzerRuns kind={row.kind} />
@@ -359,15 +355,12 @@ const areaOptions = analyzerAreas.map((area) => ({ id: area.id, label: area.labe
  * for `analyzers.<kind>`) and Overrides; `?item=<kind>&tab=` keep it in the URL.
  */
 export function AnalyzersSection() {
-  const { can, canGlobal } = useSession()
+  const { can } = useSession()
   const search = useSearch({ from: '/app/settings/$section' })
   const navigate = useNavigate()
-  const automation = canGlobal('settings:read')
   const analyzers = useJobAnalyzers()
   const health = useAnalyzerHealth(can('analyses:read'))
   const settings = useSettings(can('settings:read'))
-  const triggers = useConfigEntries('triggers', automation)
-  const schedules = useConfigEntries('schedules', automation)
   const [state, setState] = useState<AnalyzerState | 'all'>('all')
   const [areas, setAreas] = useState<AnalyzerArea[]>([])
   const [ai, setAi] = useState<string[]>([])
@@ -383,21 +376,12 @@ export function AnalyzersSection() {
   const rows = useMemo(() => {
     if (!analyzers.data) return []
     const entries = settings.data?.settings ?? []
-    const rules = automation
-      ? automationRules({
-          triggers: triggers.data?.entries ?? [],
-          schedules: schedules.data?.entries ?? [],
-          settings: entries,
-          analyzers: analyzers.data.analyzers,
-        })
-      : []
     return analyzerRows({
       analyzers: analyzers.data.analyzers,
-      rules,
       settings: entries,
       ...(health.data && { health: health.data.analyzers }),
     })
-  }, [analyzers.data, settings.data, triggers.data, schedules.data, health.data, automation])
+  }, [analyzers.data, settings.data, health.data])
 
   const open = (patch: { item?: string | undefined; tab?: string | undefined }) =>
     void navigate({
@@ -488,12 +472,8 @@ export function AnalyzersSection() {
         <EmptyState title="No analyzer matches" description="Clear the filters to see every one." />
       )}
       <p className="text-xs text-muted">
-        State comes from{' '}
-        <Link to="/ops/automation" className="underline">
-          Ops › Automation
-        </Link>
-        : freshness and the rules that queue an analyzer. Every change of options is written to the
-        Audit log.
+        State comes from freshness and the built-in rules that queue an analyzer. Every change of
+        options is written to the Audit log.
         {rows.some(needsLook) ? ' Analyzers with failed or budget-stopped runs need a look.' : ''}
       </p>
       <BotMessages />

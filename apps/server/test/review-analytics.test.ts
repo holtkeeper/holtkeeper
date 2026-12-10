@@ -240,11 +240,11 @@ beforeEach(async () => {
 })
 
 const analytics = async (query: string, group = 'admin') => {
-  const response = await app.request(`/api/ai/reviews${query}`, { headers: as(group) })
+  const response = await app.request(`/api/reviews/analytics${query}`, { headers: as(group) })
   return { status: response.status, body: (await response.json()) as ReviewAnalytics }
 }
 
-describe('GET /api/ai/reviews', () => {
+describe('GET /api/reviews/analytics', () => {
   test('spend per phase and merge request, runs, findings and outcomes of the period', async () => {
     const { status, body } = await analytics('?period=30d', 'shapes-ai')
     expect(status).toBe(200)
@@ -257,7 +257,7 @@ describe('GET /api/ai/reviews', () => {
       { phase: 'other', costUsd: 0.25, runs: 1 },
     ])
     expect(body.days).toHaveLength(31)
-    expect(body.days.at(-2)).toEqual({
+    expect(body.days?.at(-2)).toEqual({
       day: '2026-11-10',
       phases: { initial: 4, recheck: 0.5, reply: 0.5 },
     })
@@ -269,7 +269,7 @@ describe('GET /api/ai/reviews', () => {
       p90Usd: 5,
       untrackedUsd: 0.25,
     })
-    expect(body.mergeRequests.top[0]).toEqual({
+    expect(body.mergeRequests?.top[0]).toEqual({
       repo: 'work:shapes/circle',
       mergeRequest: 4,
       title: 'Add widget 4',
@@ -361,30 +361,45 @@ describe('GET /api/ai/reviews', () => {
     ])
   })
 
-  test('limits spend to ai:read and records to analyses:read, and needs ai:read', async () => {
+  test('limits spend to ai:read and records to analyses:read; no spend without ai:read', async () => {
     const { body } = await analytics('?period=30d', 'shapes-ai')
-    expect(body.mergeRequests.top.map((entry) => entry.repo)).not.toContain('work:colors/red')
+    expect(body.mergeRequests?.top.map((entry) => entry.repo)).not.toContain('work:colors/red')
     expect(body.runs.full).toBe(3)
     expect(body.outcomes.comments).toBe(3)
-    expect((await analytics('?period=30d', 'shapes-reader')).status).toBe(403)
+    const reader = await analytics('?period=30d', 'shapes-reader')
+    expect(reader.status).toBe(200)
+    expect(reader.body.runs.full).toBe(3)
+    expect(reader.body).not.toHaveProperty('phases')
+    expect(reader.body).not.toHaveProperty('mergeRequests')
+    expect(reader.body).not.toHaveProperty('costPerFixedUsd')
+    expect(reader.body.repos.every((row) => row.costUsd === undefined)).toBe(true)
+    expect(reader.body.speed.bySize.every((row) => row.meanCostUsd === undefined)).toBe(true)
     expect((await analytics('?period=year')).status).toBe(400)
+  })
+
+  test('mine without a sign-in identity counts nothing and says why', async () => {
+    const { status, body } = await analytics('?period=30d&scope=mine', 'shapes-ai')
+    expect(status).toBe(200)
+    expect(body.hint).toBe('no-gitlab-identity')
+    expect(body.runs.full).toBe(0)
+    expect(body.outcomes.comments).toBe(0)
   })
 
   test('the week holds only this week, every phase present even without spend', async () => {
     const { body } = await analytics('?period=week', 'shapes-ai')
     expect(body.period.from).toBe(weekRange(now).from)
-    expect(body.days.map((day) => day.day)).toEqual(
+    expect(body.days?.map((day) => day.day)).toEqual(
       daysBetween(body.period.from, now.toISOString()),
     )
-    expect(body.days.at(-1)?.day).toBe('2026-11-11')
-    expect(body.phases.map((entry) => entry.phase)).toEqual([
+    expect(body.days?.at(-1)?.day).toBe('2026-11-11')
+    expect(body.phases?.map((entry) => entry.phase)).toEqual([
       'initial',
       'update',
       'recheck',
       'reply',
       'other',
     ])
-    expect(body.phases.find((entry) => entry.phase === 'other')).toEqual({
+    expect(body.phases?.find((entry) => entry.phase === 'other')).toEqual({
       phase: 'other',
       costUsd: 0,
       runs: 0,

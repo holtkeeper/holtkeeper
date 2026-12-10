@@ -1,12 +1,11 @@
-# Release flow setup
+# Release notification setup
 
 Part of the web app's [Releases](README.md#releases) docs.
 
-**Flow setup** (`/releases/setup?repo=<forge:path>`, `features/releases/SetupPage.tsx`) is the last tab of the Releases workspace, after Overview (`/releases`), Timeline (`/releases/timeline`), Compare (`/releases/compare`) and QA (`/releases/qa`). It edits one repository's `releases` setting. Nothing is tagged or deployed from here.
+**Notification setup** (`NotificationSetup` in `features/releases/NotificationSetup.tsx`) sits on the repository hub's **Releases** tab under the timeline; Releases › Overview links there for repositories that are not set up. It edits one repository's `releases` setting. Nothing is tagged or deployed from here.
 
 ## What the page shows
 
-- **No `repo`.** A picker of the repositories the caller may configure (`GET /api/repos`, `configurable`); picking one opens its setup.
 - **No `settings:write`** (`ReleaseRepoView.can.configure` is false). The effective flow as read-only lines (`FlowSummary`).
 - **Not configured yet.** No `releases` entry covers the repository (`GET /api/settings/resolve` → `cascade.releases` is empty), so the page runs as a wizard with three steps (`setupSteps`): **Flow** (mode and branches), **Versions** (scheme, tag format, release candidates, left-out commit types, tracker URL) and **Environments** (names and deploy jobs). The step list, the flow strip and **Back** / **Continue** move between steps. The last step has **Save the flow** and **Turn releases on when I finish** (on by default).
 - **Already configured.** Edit mode: no steps. **Releases on**, Flow, Versions and changelog, and Environments sit on one page, with the header's primary **Save** (enabled once the draft differs) and **Start over** in "⋯".

@@ -102,6 +102,7 @@ import { pruneReviewGates } from './review-gate.ts'
 import { reviewIntroFor } from './review-intro.ts'
 import { addProposal } from './review-proposals.ts'
 import { reviewAssetsOf, reviewRulesService } from './review-rules.ts'
+import { refreshReviewSetups } from './review-setup.ts'
 import { type Role, roleDuties } from './roles.ts'
 import { secretReportsEnabled } from './secret-reports.ts'
 import { createSecurityAlerts } from './security-alerts.ts'
@@ -379,10 +380,7 @@ export async function startServer(
         aiProviders,
         artifacts,
         releases: (target, requester) => agentReleaseAccess(deps, target, requester),
-        ops: (target, requester) =>
-          agentOpsAccess(deps, target, requester, () =>
-            releaseServiceFor(deps).snapshot(requester),
-          ),
+        ops: (target, requester) => agentOpsAccess(deps, target, requester),
         supply: (requester) => (supplyFor ??= supplyToolsAccess(deps))(requester),
       })
   const agentFor: AgentFor = options.agentFor ?? settingsAgent ?? (() => undefined)
@@ -546,6 +544,10 @@ export async function startServer(
       }),
       periodicDuty('webhook health', () => checkWebhookHealth(deps, {}, log), {
         intervalMs: 15 * 60_000,
+        log,
+      }),
+      periodicDuty('review setup', () => refreshReviewSetups(deps, log), {
+        intervalMs: 10 * 60_000,
         log,
       }),
       () => startLibraryIndex(deps, log),

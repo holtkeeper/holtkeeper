@@ -1,7 +1,6 @@
 import { type Principal, type Scope, can, scopeCoversRepo } from '@holtkeeper/access'
 import { budgetKey, budgetStatuses, weekBreakdown, weekRange } from '@holtkeeper/ai-usage'
 import { FLEET_PATH } from '@holtkeeper/analyzer'
-import type { ReleaseCard } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
 import { readJobLog } from '@holtkeeper/jobs'
 import type { AiUsageFilter, Job } from '@holtkeeper/store'
@@ -17,6 +16,7 @@ import {
   readHealthSources,
   repoHealth,
 } from './repo-health.ts'
+import { reviewSetups } from './review-setup.ts'
 import { aiReadScopes } from './routes/ai.ts'
 import { costReaderOf, jobTarget } from './routes/jobs.ts'
 import { repoSummaries } from './routes/repos.ts'
@@ -39,8 +39,6 @@ interface OpsToolsAccessOptions {
   usage?: AiUsageFilter
   /** Which health cells the caller may read on a repository. */
   cells: (target: RepoRef) => HealthAccess
-  /** Stored release cards for the release cell; without it the cell is left out. */
-  releaseCards?: () => Promise<ReleaseCard[]>
 }
 
 const readsAi = (principal: Principal) =>
@@ -59,7 +57,6 @@ type OpsDeps = Pick<ServerDeps, 'store' | 'config' | 'artifacts' | 'analyzers' |
   Partial<Pick<ServerDeps, 'analyses'>>
 
 /** Stored release cards `analysis_status` judges releases by; without them the cell is left out. */
-type ReleaseCards = () => Promise<ReleaseCard[]>
 
 const fleetJob = (repo: RepoRef) => repo.path === FLEET_PATH
 
@@ -106,27 +103,18 @@ function opsToolsAccess(deps: OpsDeps, options: OpsToolsAccessOptions): OpsTools
     health: async (repo) => {
       if (fleetJob(repo)) return undefined
       const target = repo
-      const allowed = options.cells(target)
-      const { releaseCards } = options
-      const access: HealthAccess = (action) =>
-        allowed(action) && (action !== 'releases:read' || releaseCards !== undefined)
+      const access: HealthAccess = options.cells(target)
       const known = new Set((deps.analyzers ?? []).map((analyzer) => analyzer.kind))
-      const sources = await readHealthSources(
-        { store, analyses: deps.analyses ?? [], now: deps.now },
-        {
-          repo,
-          jobRepos: access('analyses:read') ? [repo] : [],
-          ...(releaseCards && access('releases:read') && { releases: releaseCards }),
-          ...(known.size && { known: (kind: string) => known.has(kind) }),
-        },
-      )
-      return repoHealth(indexSources(sources), target, access)
+      const [sources, setups] = await Promise.all([
+        readHealthSources(
+          { store, analyses: deps.analyses ?? [], now: deps.now },
+          { repo, ...(known.size && { known: (kind: string) => known.has(kind) }) },
+        ),
+        reviewSetups(deps, [repo]),
+      ])
+      return repoHealth(indexSources(sources), target, access, setups.get(repoKey(repo)))
     },
-    fleet: () =>
-      repoSummaries(deps, {
-        can: (action, target) => options.cells(target)(action),
-        ...(options.releaseCards && { releases: options.releaseCards }),
-      }),
+    fleet: () => repoSummaries(deps, { can: (action, target) => options.cells(target)(action) }),
     freshness: (repo) => freshnessStatus(deps, { repo }),
     ...(canReadBudget && {
       budgets: async () =>
@@ -146,14 +134,10 @@ function opsToolsAccess(deps: OpsDeps, options: OpsToolsAccessOptions): OpsTools
 
 /**
  * The `ops` access of an MCP caller: jobs it may `analyses:read`, health cells it holds the
- * permission of (the release cell only with `releaseCards`), budgets and the week's AI usage it may
+ * permission of, budgets and the week's AI usage it may
  * `ai:read` (the default budget only with instance-wide `ai:read`).
  */
-export function principalOpsAccess(
-  deps: OpsDeps,
-  principal: Principal,
-  releaseCards?: ReleaseCards,
-): OpsToolsAccess {
+export function principalOpsAccess(deps: OpsDeps, principal: Principal): OpsToolsAccess {
   const budget = (scope: Scope) =>
     can(principal, 'ai:read', { kind: 'scope', scope }) ||
     can(principal, 'ai:admin', { kind: 'scope', scope })
@@ -162,7 +146,6 @@ export function principalOpsAccess(
     readAll: can(principal, 'analyses:read', { kind: 'global' }),
     readsCost: costReaderOf(principal),
     cells: (target) => principalHealthAccess(principal, target),
-    ...(releaseCards && { releaseCards }),
     ...(readsAi(principal) && {
       canReadBudget: budget,
       includeDefaultBudget: budget({ all: true }),
@@ -176,14 +159,13 @@ export function principalOpsAccess(
  * repository, the budgets that cover it, the default one included, and the week's AI usage of the
  * repository. When a person asked, jobs also need their
  * `analyses:read`, each health cell its own permission of theirs and budgets their `ai:read` or
- * `ai:admin` (the default budget only instance-wide). The release cell needs `releaseCards`. Who
+ * `ai:admin` (the default budget only instance-wide). Who
  * asked for a job is never part of what the tools return.
  */
 export function agentOpsAccess(
   deps: OpsDeps,
   repo: RepoRef,
   requester?: Principal,
-  releaseCards?: ReleaseCards,
 ): OpsToolsAccess {
   const own = repoKey(repo)
   const readsBudget = (scope: Scope) =>
@@ -194,7 +176,6 @@ export function agentOpsAccess(
   return opsToolsAccess(deps, {
     canRead: (other) => reach(other) && (!requester || canSee(requester, 'analyses:read', other)),
     cells: (other) => (action) => reach(other) && (!requester || canSee(requester, action, other)),
-    ...(releaseCards && { releaseCards }),
     ...((!requester || readsAi(requester)) && {
       canReadBudget: (scope: Scope) =>
         (scope.all === true || scopeCoversRepo(scope, repo)) && readsBudget(scope),

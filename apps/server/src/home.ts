@@ -1,41 +1,34 @@
+import { isExactPattern, splitPattern } from '@holtkeeper/access/paths'
 import { FLEET_PATH } from '@holtkeeper/analyzer'
 import type {
   FindingGroup,
   HomeAttentionAction,
   HomeAttentionItem,
-  HomeChange,
-  HomeChangeKind,
   HomeRepoRef,
   HomeSeverity,
-  ReleaseCard,
+  HomeView,
+  HomeVulnRow,
   SecuritySummary,
 } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import type { AnalysisHead, AuditEvent, Job, ReviewProposal, SettingEntry } from '@holtkeeper/store'
+import type { Job, ReviewProposal, SettingEntry } from '@holtkeeper/store'
+import { allowlistSchema, isExpired } from '@holtkeeper/vuln'
 import { webPaths } from '@holtkeeper/web-paths'
 
-import { parseRepo } from './context.ts'
-import { allowlistNotices, allowlistTitle } from './inbox.ts'
-import { type HealthAccess, STALE_ANALYSIS_DAYS, isStale } from './repo-health.ts'
 import { failureSnoozeId } from './snoozes.ts'
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 
-/** Failed and budget-blocked jobs count for Needs attention this long after they ended. */
+/** Failed and budget-blocked jobs count for Needs action this long after they ended. */
 const ATTENTION_WINDOW_MS = DAY_MS
 
-/** What changed covers this many days of the audit log. */
-export const CHANGES_DAYS = 7
+/** An allowlist entry shows up this long before it expires. */
+const ALLOWLIST_NOTICE_DAYS = 7
 
-/** The newest `audit` record of one repository (main line) and, when known, the one before it. */
-export interface RepoAudits {
-  repo: RepoRef
-  latest: SecuritySummary
-  previous?: SecuritySummary
-}
+const TOP_CRITICAL = 5
 
-/** Everything Needs attention is computed from, already narrowed to what the caller may read. */
+/** Everything Needs action is computed from, already narrowed to what the caller may act on. */
 export interface HomeSources {
   now: Date
   /** Label of an analyzer kind for sentences. */
@@ -44,23 +37,12 @@ export interface HomeSources {
   failedJobs: readonly Job[]
   /** Budget-blocked jobs, newest first. */
   blockedJobs: readonly Job[]
-  audits: readonly RepoAudits[]
-  /** Finding groups judged urgent that some repository has not allowlisted; none when absent. */
-  urgentFindings?: readonly FindingGroup[]
-  releases: readonly ReleaseCard[]
-  /** Open REVIEW.md suggestions of repositories whose settings the caller may change. */
-  suggestions: readonly ReviewProposal[]
-  /**
-   * The newest record head per repository and kind, of analyzers that still exist, with metrics
-   * (computed at read time for records stored without).
-   */
-  analyses: readonly AnalysisHead[]
   /** `audit.allowlist` setting entries the caller may write. */
   allowlists: readonly SettingEntry[]
-  /** Repositories (`forge:path`) the caller may see; the ones without any record are not analysed. */
-  repos: readonly string[]
-  /** What the caller may read on a repository; everything when absent. */
-  access?: (repo: RepoRef) => HealthAccess
+  /** Open REVIEW.md suggestions of repositories whose settings the caller may change. */
+  suggestions: readonly ReviewProposal[]
+  /** Repositories (`forge:path`) the caller may configure whose automatic review is not set up. */
+  setupMissing: readonly string[]
   /** Whether the caller may queue `analyzer` on the repository again; never when absent. */
   canRetry?: (repo: string, analyzer: string) => boolean
 }
@@ -79,11 +61,7 @@ const firstLine = (text: string, max = 160) => {
 
 const open = (label: string, href: string): HomeAttentionAction => ({ type: 'open', label, href })
 
-const review = (href: string): HomeAttentionAction => ({ type: 'review', label: 'Review', href })
-
 const repoRef = (repo: string): HomeRepoRef => ({ repo })
-
-const jobRepo = (job: Job): HomeRepoRef => ({ repo: keyOf(job.repo) })
 
 const endedAt = (job: Job) => job.finishedAt ?? job.createdAt
 
@@ -110,7 +88,7 @@ export function failureItems(sources: HomeSources): HomeAttentionItem[] {
   }
   return [...byId.entries()].map(([id, jobs]) => {
     const last = jobs[0]!
-    const repos = uniqueRepos(jobs.map((job) => jobRepo(job)))
+    const repos = uniqueRepos(jobs.map((job) => repoRef(keyOf(job.repo))))
     const label = sources.analyzerLabel(last.analyzer)
     const href = webPaths.runs({
       status: 'failed',
@@ -155,7 +133,7 @@ function blockedItems(sources: HomeSources): HomeAttentionItem[] {
     severity: 'high',
     title: `${plural(jobs.length, 'job')} stopped by the AI budget`,
     detail: reason,
-    repos: uniqueRepos(jobs.map((job) => jobRepo(job))),
+    repos: uniqueRepos(jobs.map((job) => repoRef(keyOf(job.repo)))),
     count: jobs.length,
     at: endedAt(jobs[0]!),
     href: webPaths.runs({ status: 'blocked' }),
@@ -163,137 +141,47 @@ function blockedItems(sources: HomeSources): HomeAttentionItem[] {
   }))
 }
 
-const urgent = (summary: SecuritySummary) => summary.severities.critical + summary.severities.high
-
-/**
- * One item per urgent finding group (`FindingGroup.urgency`), above every other critical item:
- * the package and advisory, the verdict's reason and the repositories that have not allowlisted it.
- */
-export function urgentFindingItems(sources: HomeSources): HomeAttentionItem[] {
-  return (sources.urgentFindings ?? []).flatMap((group): HomeAttentionItem[] => {
-    const repos = group.repos.filter((repo) => repo.status !== 'allowlisted')
-    if (!repos.length || !group.urgency?.urgent) return []
-    const href = webPaths.security({
-      urgent: 'only',
-      finding: `${group.advisory}:${group.package}`,
-    })
-    return [
-      {
-        id: `urgent-vulnerability:${group.advisory}|${group.ecosystem}|${group.package}`,
-        kind: 'urgent-vulnerability',
-        severity: 'critical',
-        title: `Urgent: ${group.package} (${group.advisory})`,
-        detail: firstLine(group.urgency.reason),
-        repos: repos.map((repo) => repoRef(repo.repo)),
-        count: repos.length,
-        at: group.urgency.at,
-        href,
-        action: open('Open finding', href),
-      },
-    ]
-  })
+const exactRepo = (pattern: string): RepoRef | undefined => {
+  if (!isExactPattern(pattern)) return undefined
+  const { forge, glob } = splitPattern(pattern)
+  return forge === undefined ? undefined : { forge, path: glob }
 }
 
 /**
- * Critical and high vulnerabilities of each repository's newest audit, linking to Security narrowed
- * to the repository.
- */
-export function auditItems(sources: HomeSources): HomeAttentionItem[] {
-  return sources.audits.flatMap(({ repo: ref, latest, previous }): HomeAttentionItem[] => {
-    const repo = repoRef(keyOf(ref))
-    const href = webPaths.security({ repo: repo.repo })
-    const items: HomeAttentionItem[] = []
-    const { critical, high } = latest.severities
-    if (critical + high > 0) {
-      const parts = [
-        ...(critical ? [`${critical} critical`] : []),
-        ...(high ? [`${high} high`] : []),
-      ]
-      const before = previous ? urgent(previous) : undefined
-      items.push({
-        id: `vulnerabilities:${repo.repo}`,
-        kind: 'vulnerabilities',
-        severity: critical ? 'critical' : 'high',
-        title: `${parts.join(' and ')} ${critical + high === 1 ? 'vulnerability' : 'vulnerabilities'}`,
-        ...(before !== undefined &&
-          before !== critical + high && {
-            detail: `${before < critical + high ? 'Up' : 'Down'} from ${before} in the audit before`,
-          }),
-        repos: [repo],
-        count: critical + high,
-        at: latest.createdAt,
-        href,
-        action: open('Open findings', href),
-      })
-    }
-    return items
-  })
-}
-
-/**
- * `audit.allowlist` entries that expired (`allowlist`) or expire within 7 days
- * (`allowlist-expiring`), one item per entry with the id of its Inbox item.
+ * `audit.allowlist` entries that expired or expire within 7 days, one item per entry, id
+ * `allowlist:<settingId>:<advisory>[:<package>]`; each opens the allowlist on Security.
  */
 export function allowlistItems(sources: HomeSources): HomeAttentionItem[] {
-  return sources.allowlists.flatMap((setting) =>
-    allowlistNotices(setting, sources.now).map((notice): HomeAttentionItem => {
-      const href = webPaths.inbox({ item: notice.id, kind: 'allowlist' })
-      return {
-        id: notice.id,
-        kind: notice.expired ? 'allowlist' : 'allowlist-expiring',
-        severity: notice.expired ? 'medium' : 'low',
-        title: allowlistTitle(notice),
-        detail: firstLine(notice.entry.reason),
-        repos: notice.repos.map((repo) => repoRef(repo)),
-        count: 1,
-        at: notice.since,
-        href,
-        action: { type: 'renew', label: 'Renew', href },
-      }
-    }),
-  )
-}
-
-/**
- * What a release card needs from a person, as a severity and a sentence: a failed read or a failed
- * deploy. `undefined` otherwise: the Releases page shows the rest.
- */
-function releaseNeed(
-  card: ReleaseCard,
-): { severity: HomeSeverity; title: string; at?: string } | undefined {
-  if (card.error !== undefined)
-    return { severity: 'medium', title: 'Reading the release state failed' }
-  const failed = card.deploy?.environments.find((env) => env.status === 'failed')
-  const at = failed?.attempts[0]?.finishedAt ?? failed?.attempts[0]?.startedAt
-  if (failed && card.deploy)
-    return {
-      severity: 'high',
-      title: `Deploy of ${card.deploy.tag} to ${failed.name} failed`,
-      ...(at ? { at } : {}),
-    }
-  return undefined
-}
-
-/** Releases whose state could not be read or whose latest deploy failed; each opens its timeline. */
-export function releaseItems(sources: HomeSources): HomeAttentionItem[] {
-  return sources.releases.flatMap((card): HomeAttentionItem[] => {
-    const need = releaseNeed(card)
-    if (!need) return []
-    const repo = repoRef(keyOf(card.repo))
-    const href = webPaths.releaseTimeline(repo.repo)
-    return [
-      {
-        id: `release:${repo.repo}`,
-        kind: 'release',
-        severity: need.severity,
-        title: need.title,
-        repos: [repo],
-        count: 1,
-        at: need.at ?? sources.now.toISOString(),
-        href,
-        action: open('Open release', href),
-      },
-    ]
+  return sources.allowlists.flatMap((setting) => {
+    const parsed = allowlistSchema.safeParse(setting.value)
+    if (!parsed.success) return []
+    const repos = (setting.scope.repos ?? []).flatMap((pattern) => {
+      const repo = exactRepo(pattern)
+      return repo ? [repoRef(keyOf(repo))] : []
+    })
+    return parsed.data.flatMap((entry): HomeAttentionItem[] => {
+      if (entry.expires === undefined) return []
+      const endsAt = Date.parse(`${entry.expires}T23:59:59.999Z`)
+      if (endsAt - sources.now.getTime() > ALLOWLIST_NOTICE_DAYS * DAY_MS) return []
+      const expired = isExpired(entry, sources.now)
+      const href = webPaths.security({ view: 'allowlist' })
+      return [
+        {
+          id: `allowlist:${setting.id}:${entry.id}${entry.package ? `:${entry.package}` : ''}`,
+          kind: 'allowlist-expiring',
+          severity: expired ? 'medium' : 'low',
+          title: expired
+            ? `Allowlist entry for ${entry.id} expired`
+            : `Allowlist entry for ${entry.id} expires on ${entry.expires}`,
+          detail: firstLine(entry.reason),
+          repos,
+          count: 1,
+          at: new Date(endsAt - ALLOWLIST_NOTICE_DAYS * DAY_MS + 1).toISOString(),
+          href,
+          action: { type: 'renew', label: 'Renew', href },
+        },
+      ]
+    })
   })
 }
 
@@ -319,256 +207,118 @@ function suggestionItems(sources: HomeSources): HomeAttentionItem[] {
       count: proposals.length,
       at: newestUpdate(proposals),
       href,
-      action: review(href),
+      action: { type: 'review', label: 'Review', href },
     }
   })
 }
 
-const targetOf = (repo: string): RepoRef => parseRepo(repo) ?? { forge: '', path: repo }
-
-/** Repositories whose newest analysis of some kind is older than `STALE_ANALYSIS_DAYS`. */
-export function staleItems(sources: HomeSources): HomeAttentionItem[] {
-  const byRepo = new Map<string, AnalysisHead[]>()
-  for (const head of sources.analyses) {
-    if (!isStale(head, sources.now)) continue
-    const repo = keyOf(head.repo)
-    if (sources.access?.(targetOf(repo))('analyses:read') === false) continue
-    byRepo.set(repo, [...(byRepo.get(repo) ?? []), head])
-  }
-  return [...byRepo.entries()].map(([repo, heads]) => {
-    const kinds = [...new Set(heads.map((head) => sources.analyzerLabel(head.kind)))].toSorted()
-    const oldest = heads.map((head) => head.createdAt).toSorted()[0]!
-    return {
-      id: `stale-analyses:${repo}`,
-      kind: 'stale-analyses',
-      severity: 'low',
-      title: `${plural(heads.length, 'analysis', 'analyses')} older than ${STALE_ANALYSIS_DAYS} days`,
-      detail: kinds.join(', '),
-      repos: [repoRef(repo)],
-      count: heads.length,
-      at: oldest,
-      href: webPaths.repo(repo),
-      action: open('Open repository', webPaths.repo(repo)),
-    }
-  })
-}
-
-/**
- * Repositories the caller may see and read analyses of that have no record at all: no analysis
- * head and no audit.
- */
-export function notAnalysedItems(sources: HomeSources): HomeAttentionItem[] {
-  const recorded = new Set([
-    ...sources.analyses.map((head) => keyOf(head.repo)),
-    ...sources.audits.map((audit) => keyOf(audit.repo)),
-  ])
-  return [...new Set(sources.repos)]
-    .filter(
-      (repo) => !recorded.has(repo) && sources.access?.(targetOf(repo))('analyses:read') !== false,
-    )
-    .toSorted()
-    .map((repo) => ({
-      id: `not-analysed:${repo}`,
-      kind: 'not-analysed',
-      severity: 'low',
-      title: 'Not analysed yet',
-      repos: [repoRef(repo)],
-      count: 1,
+/** One item for every repository the caller may configure whose automatic review is not set up. */
+function setupItems(sources: HomeSources): HomeAttentionItem[] {
+  const repos = [...new Set(sources.setupMissing)].toSorted()
+  if (!repos.length) return []
+  const href = webPaths.repos({ setup: 'missing' })
+  return [
+    {
+      id: 'review-setup',
+      kind: 'review-setup',
+      severity: 'medium',
+      title: `Automatic review is not set up in ${plural(repos.length, 'repository', 'repositories')}`,
+      detail: 'Invite the bot and set up the webhook',
+      repos: repos.map(repoRef),
+      count: repos.length,
       at: sources.now.toISOString(),
-      href: webPaths.repo(repo),
-      action: open('Open repository', webPaths.repo(repo)),
-    }))
+      href,
+      action: open('Set up', href),
+    },
+  ]
 }
 
-/**
- * Every Needs-attention item, most urgent first (urgent vulnerabilities before other critical
- * items), then newest first; not-analysed repositories have
- * no meaningful time and come after the other low items.
- */
+/** Every Needs-action item, most urgent first, then newest first. */
 export function attentionItems(sources: HomeSources): HomeAttentionItem[] {
   return [
     ...failureItems(sources),
     ...blockedItems(sources),
-    ...urgentFindingItems(sources),
-    ...auditItems(sources),
     ...allowlistItems(sources),
-    ...releaseItems(sources),
     ...suggestionItems(sources),
-    ...staleItems(sources),
-    ...notAnalysedItems(sources),
+    ...setupItems(sources),
   ].toSorted(
     (a, b) =>
       severityRank[a.severity] - severityRank[b.severity] ||
-      Number(b.kind === 'urgent-vulnerability') - Number(a.kind === 'urgent-vulnerability') ||
-      Number(a.kind === 'not-analysed') - Number(b.kind === 'not-analysed') ||
       b.at.localeCompare(a.at) ||
       a.id.localeCompare(b.id),
   )
 }
 
-/** What one event reads as: the sentence and the page that shows it. */
-interface ChangeLine {
-  text: string
-  href: string
+/** The newest audit of one repository and, when known, the one before it on the same line. */
+export interface RepoAudits {
+  repo: RepoRef
+  latest: SecuritySummary
+  previous?: SecuritySummary
 }
-
-interface ChangeRule {
-  kind: HomeChangeKind
-  matches: (action: string) => boolean
-  /** Action prefixes that cover every action `matches` accepts, for querying the audit log. */
-  prefixes: string[]
-  /** Reads only whitelisted fields of `event`; `path` is the repository path when there is one. */
-  line: (event: AuditEvent, path: string | undefined) => ChangeLine
-}
-
-const exactly = (...actions: string[]) => ({
-  matches: (action: string) => actions.includes(action),
-  prefixes: actions,
-})
-
-/** A detail value when it is a short token (version, tag, environment, setting key, advisory id). */
-const token = (event: AuditEvent, name: string): string | undefined => {
-  const value = event.details?.[name]
-  return typeof value === 'string' && /^[\w.@+/:-]{1,80}$/.test(value) ? value : undefined
-}
-
-const verb = (event: AuditEvent) => event.action.slice(event.action.indexOf('.') + 1)
-
-const forRepo = (path: string | undefined) => (path ? ` for ${path}` : '')
-
-const reviewRulesTexts: Record<string, string> = {
-  'virtual.update': 'Edited REVIEW.md',
-  mode: 'Switched the REVIEW.md source',
-  'link.add': 'Linked review rules',
-  'link.remove': 'Removed a review rules link',
-  'proposal.applied': 'Applied REVIEW.md suggestions',
-  'proposal.dropped': 'Dropped REVIEW.md suggestions',
-}
-
-const credentialVerbs: Record<string, string> = {
-  create: 'Added',
-  update: 'Changed',
-  delete: 'Deleted',
-  rotate: 'Rotated',
-}
-
-const accessTexts: Record<string, string> = {
-  create: 'Added an agent account',
-  created: 'Added a person',
-  'login-link': 'Issued a login link',
-  link_issued: 'Issued a login link',
-}
-
-const changeRules: ChangeRule[] = [
-  {
-    kind: 'settings',
-    ...exactly('setting.update', 'setting.delete'),
-    line: (event) => {
-      const key = token(event, 'key')
-      const action = verb(event) === 'delete' ? 'Removed' : 'Changed'
-      return {
-        text: key ? `${action} the setting ${key}` : `${action} a setting`,
-        href: webPaths.settings('audit'),
-      }
-    },
-  },
-  {
-    kind: 'settings',
-    ...exactly('setting.draft'),
-    line: (event) => {
-      const saved = event.details?.saved
-      const removed = event.details?.removed
-      const count =
-        (typeof saved === 'number' ? saved : 0) + (typeof removed === 'number' ? removed : 0)
-      return {
-        text: count > 1 ? `Saved ${count} setting changes at once` : 'Saved a setting change',
-        href: webPaths.settings('policies'),
-      }
-    },
-  },
-  {
-    kind: 'settings',
-    ...exactly('allowlist.renew'),
-    line: (event) => {
-      const advisory = token(event, 'advisory')
-      return {
-        text: `Renewed the allowlist entry${advisory ? ` for ${advisory}` : ''}`,
-        href: webPaths.security(),
-      }
-    },
-  },
-  {
-    kind: 'knowledge',
-    ...exactly(...Object.keys(reviewRulesTexts).map((action) => `review-rules.${action}`)),
-    line: (event, path) => ({
-      text: `${reviewRulesTexts[verb(event)]!}${forRepo(path)}`,
-      href: event.target.repo
-        ? webPaths.repo(event.target.repo, { tab: 'rules' })
-        : webPaths.repos(),
-    }),
-  },
-  {
-    kind: 'repo',
-    ...exactly('repo.discover'),
-    line: (event, path) => ({
-      text: path ? `Found the new repository ${path}` : 'Found a new repository',
-      href: event.target.repo ? webPaths.repo(event.target.repo) : webPaths.repos(),
-    }),
-  },
-  {
-    kind: 'repo',
-    ...exactly('repo.forget'),
-    line: (_event, path) => ({
-      text: path
-        ? `Deleted the records of ${path}, which left the fleet`
-        : 'Deleted the records of a repository that left the fleet',
-      href: webPaths.repos(),
-    }),
-  },
-  {
-    kind: 'credentials',
-    ...exactly('credential.create', 'credential.update', 'credential.delete', 'credential.rotate'),
-    line: (event) => ({
-      text: `${credentialVerbs[verb(event)]!} a credential`,
-      href: webPaths.settings('integrations'),
-    }),
-  },
-  {
-    kind: 'access',
-    ...exactly('user.create', 'user.created', 'user.login-link', 'user.link_issued'),
-    line: (event) => ({ text: accessTexts[verb(event)]!, href: webPaths.settings('people') }),
-  },
-]
-
-/** The audit log action prefixes `summarizeChanges` may list, each queried on its own. */
-export const changeActionPrefixes = [...new Set(changeRules.flatMap((rule) => rule.prefixes))]
 
 /**
- * One change per audit log event, newest first, at most `limit`: only the high-signal actions
- * (releases, deploys, settings, the allowlist, rules and learnings, new repositories,
- * credentials, access) that succeeded. Deterministic: the same events give the same sentences.
+ * The two vulnerability summaries of Home from finding groups (open repositories only) and the
+ * newest audits: critical (severity critical or judged urgent) with the top advisories by
+ * repositories, and the rest by severity with the change of high findings since each
+ * repository's audit before. `notScanned` counts `readable` repositories without an audit.
  */
-export function summarizeChanges(events: readonly AuditEvent[], limit = 40): HomeChange[] {
-  return events
-    .flatMap((event): HomeChange[] => {
-      if (event.outcome !== 'ok') return []
-      const rule = changeRules.find((each) => each.matches(event.action))
-      if (!rule) return []
-      const repo = event.target.repo
-      const parsed = repo === undefined ? undefined : parseRepo(repo)
-      const { text, href } = rule.line(event, parsed?.path)
-      return [
-        {
-          id: event.id,
-          kind: rule.kind,
-          text,
-          href,
-          at: event.at,
-          actor: event.actor.id,
-          ...(repo !== undefined && { repo: { repo } }),
-        },
-      ]
-    })
-    .toSorted((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
-    .slice(0, limit)
+export function vulnerabilitySummary(
+  groups: readonly FindingGroup[],
+  audits: readonly RepoAudits[],
+  readable: number,
+): NonNullable<HomeView['vulnerabilities']> {
+  const critical = { findings: 0, repos: new Set<string>(), rows: [] as HomeVulnRow[] }
+  const other = {
+    severities: { high: 0, medium: 0, low: 0 },
+    findings: 0,
+    repos: new Set<string>(),
+  }
+  for (const group of groups) {
+    const openRepos = group.repos.filter((repo) => repo.status === 'open')
+    if (!openRepos.length) continue
+    if (group.severity === 'critical' || group.urgency?.urgent) {
+      critical.findings += openRepos.length
+      for (const repo of openRepos) critical.repos.add(repo.repo)
+      critical.rows.push({
+        advisory: group.advisory,
+        package: group.package,
+        severity: 'critical',
+        repos: openRepos.length,
+        fixAvailable: group.fixedIn.length > 0,
+        href: webPaths.security({
+          severity: 'critical',
+          finding: `${group.advisory}:${group.package}`,
+        }),
+      })
+      continue
+    }
+    if (group.severity === 'unknown') continue
+    other.severities[group.severity] += openRepos.length
+    other.findings += openRepos.length
+    for (const repo of openRepos) other.repos.add(repo.repo)
+  }
+  const compared = audits.filter((audit) => audit.previous)
+  const deltaHigh = compared.length
+    ? compared.reduce(
+        (sum, audit) => sum + audit.latest.severities.high - (audit.previous?.severities.high ?? 0),
+        0,
+      )
+    : undefined
+  return {
+    critical: {
+      findings: critical.findings,
+      repos: critical.repos.size,
+      top: critical.rows
+        .toSorted((a, b) => b.repos - a.repos || a.advisory.localeCompare(b.advisory))
+        .slice(0, TOP_CRITICAL),
+    },
+    other: {
+      severities: other.severities,
+      findings: other.findings,
+      repos: other.repos.size,
+      ...(deltaHigh !== undefined && { deltaHigh }),
+    },
+    scanned: audits.length,
+    notScanned: Math.max(0, readable - audits.length),
+  }
 }

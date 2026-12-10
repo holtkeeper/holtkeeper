@@ -72,11 +72,11 @@ function useFacts(library: Library, detail: DependencyDetail | undefined): Strip
   ]
 }
 
-/** One library on its own page, `/supply/libraries/<ecosystem>/<name>`, with all six tabs. */
+/** One library on its own page, `/libraries/<ecosystem>/<name>`, with all six tabs. */
 export function LibraryPage() {
   const { ecosystem, _splat: name } = useParams({ strict: false })
   const library = parseLibraryKey(`${ecosystem ?? ''}:${name ?? ''}`)
-  const back: Crumb = { label: 'Libraries', link: { to: '/supply/libraries', search: {} } }
+  const back: Crumb = { label: 'Libraries', link: { to: '/libraries', search: {} } }
   if (!library)
     return (
       <Page title="Unknown library" crumbs={[back, { label: 'Unknown library' }]}>
@@ -96,7 +96,7 @@ function KnownLibrary({ library, back }: { library: Library; back: Crumb }) {
   const facts = useFacts(library, detail.data)
   const go = (next: LibrarySearch) =>
     void navigate({
-      to: '/supply/libraries/$ecosystem/$',
+      to: '/libraries/$ecosystem/$',
       params: { ecosystem: library.ecosystem, _splat: library.name },
       search: next,
       replace: true,

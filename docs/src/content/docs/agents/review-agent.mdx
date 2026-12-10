@@ -1,7 +1,7 @@
 ---
 title: The review agent
 description: How Holtkeeper's own agent reviews merge requests, which language it writes in, how its suggestions and threads work, how replies teach it rules, and how your agent asks for a review and reads it with code_review.
-panel: Quality › Reviews
+panel: Reviews › Live
 route: /quality/reviews
 permission: analyses:read
 sidebar:
@@ -10,16 +10,15 @@ sidebar:
 
 import { Button, Comment, Diff, Facts, Screen, Sheet, Tabs, Tag, Ui } from '@ui'
 
-Besides answering your agents, Holtkeeper runs an agent of its own: the review agent. It reads a merge request with the repository's rules and rules files, posts inline comments with one-click suggestions and a summary, comes back when new commits land, resolves its threads once the problem is fixed and answers when someone replies. Every review is listed in **Quality › Reviews**.
+Besides answering your agents, Holtkeeper runs an agent of its own: the review agent. It reads a merge request with the repository's rules and rules files, posts inline comments with one-click suggestions and a summary, comes back when new commits land, resolves its threads once the problem is fixed and answers when someone replies. Every review is listed in **Reviews › Live**.
 
 ## When a review runs
 
 - **Automatically**, for every non-draft merge request of a fleet repository: on open, reopen, new commits or leaving draft. Not where automatic review is off: a repository or folder set to _Only when requested_ (Settings › Policies or the repository's Rules tab), an author who turned it off in **Account › Reviews**, or a merge request whose **No auto-review for this MR** button was pressed. Those merge requests get one note from Holtkeeper with a **Start review** button instead.
 - **On request**: a comment mentioning the bot, `/holtkeeper review`, the **Start review** button or `code_review` over MCP, at most 10 times a day per merge request. The started note shows a live status badge and a **Cancel review** button.
-- **On demand**: <Ui>Review a merge request</Ui> on **Quality › Reviews** (a repository and `!N` or the merge request URL), or <Ui>Review again</Ui> on a past review. Both need `analyses:run`.
 - **On a reply** in one of its threads: the agent answers that thread only.
 
-Some merge requests are skipped by default, with the reason stored and nothing posted: merge requests between release branches (`develop → main`, `release/* → main`, back-merges like `main → develop`), whose code was reviewed on its way in, and merge requests Holtkeeper's own bot opened. <Ui>Review again</Ui> overrides both. A silent repository (**Merge request reviews** set to _Silent_, `mergeRequests.review`) is reviewed only when someone mentions the bot; a read-only repository gets no review at all.
+Some merge requests are skipped by default, with the reason stored and nothing posted: merge requests between release branches (`develop → main`, `release/* → main`, back-merges like `main → develop`), whose code was reviewed on its way in, and merge requests Holtkeeper's own bot opened. `/holtkeeper review force=true` overrides both. A silent repository (**Merge request reviews** set to _Silent_, `mergeRequests.review`) is reviewed only when someone mentions the bot; a read-only repository gets no review at all.
 
 The first review message links to the repository's review setting and the author's preference, and, for authors who do not use it yet, suggests connecting Holtkeeper's MCP server to their coding agent (switch: **MCP suggestion in reviews** in Settings › System).
 
@@ -81,7 +80,7 @@ Its own **summary threads** are resolved when a later review comes back clean (v
 
 ## Replies and suggestions
 
-Reply in one of the agent's threads and it answers that thread: it explains, concedes and resolves, or updates the suggestion. A reply that explains why a finding does not apply in general ("we always keep shape sizes in `ShapeSize`") becomes a REVIEW.md suggestion on the repository's Rules tab, and so do a **Dismiss** link under a finding and a 👎 on a finding left as it was. Nothing changes the rules until a person puts the suggestion into REVIEW.md. 👍 and 👎 reactions on comments are counted per finding category when the merge request closes; **Quality › Reviews** shows them under the table.
+Reply in one of the agent's threads and it answers that thread: it explains, concedes and resolves, or updates the suggestion. A reply that explains why a finding does not apply in general ("we always keep shape sizes in `ShapeSize`") becomes a REVIEW.md suggestion on the repository's Rules tab, and so do a **Dismiss** link under a finding and a 👎 on a finding left as it was. Nothing changes the rules until a person puts the suggestion into REVIEW.md. 👍 and 👎 reactions on comments are counted per finding category when the merge request closes; **Reviews › Live** shows them under the table.
 
 Every summary ends with this request: when a comment is wrong or misses the point, reply in its thread and say how it should be.
 
@@ -137,13 +136,12 @@ Replies to the agent's threads and reviews that found nothing new are left out o
 
 ## In the panel
 
-<Screen title="Quality › Reviews › !412">
+<Screen title="Reviews › Live › !412">
   <Sheet id="!412" title="feat(cart): [ABC-512] keep coupons after login" position="2 of 38">
     <Tag tone="warn" slot="tags">
       Needs changes
     </Tag>
     <Button slot="actions">Open merge request</Button>
-    <Button slot="actions">Review again</Button>
     <Facts
       items={[
         ['Repository', 'acme/checkout-web'],
@@ -159,7 +157,7 @@ Replies to the agent's threads and reviews that found nothing new are left out o
 
 ## Configure it
 
-Options are the `analyzers.review` setting, per repository, path pattern or everywhere; <Ui>Configure</Ui> on **Quality › Reviews** opens it.
+Options are the `analyzers.review` setting, per repository, path pattern or everywhere; <Ui>Configure</Ui> on **Reviews › Live** opens it.
 
 | Option           | Default                 | Meaning                                                                   |
 | ---------------- | ----------------------- | ------------------------------------------------------------------------- |
@@ -189,7 +187,7 @@ Options are the `analyzers.review` setting, per repository, path pattern or ever
 
 ## Related
 
-- [Quality › Reviews](/guide/quality/reviews/) — every review with its findings and cost.
+- [Reviews › Live](/guide/reviews/live/) — every review with its findings and cost.
 - [Review rules](/guide/repos/review-rules/) — REVIEW.md, linked files and suggestions.
 - [Settings › Analyzers](/guide/settings/analyzers/) — `analyzers.review` per scope.
 - [Review analyzer](/modules/review/) — the module behind it.

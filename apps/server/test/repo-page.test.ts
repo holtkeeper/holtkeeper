@@ -277,7 +277,7 @@ describe('repository hub overview', () => {
     expect(admin.health).toBe('failing')
     const card = (key: string) => admin.cards.find((entry) => entry.key === key)
     expect(card('security')).toMatchObject({
-      section: 'supply',
+      section: 'security',
       tone: 'bad',
       status: '1 high',
       value: '3',
@@ -295,10 +295,9 @@ describe('repository hub overview', () => {
     const reader = await overviewOf(asShapes)
     expect(reader.cards.map((entry) => entry.key)).not.toContain('security')
     expect(reader.cells.security).toBeUndefined()
-    expect(reader.cells.release).toBeUndefined()
-    expect(reader.cells.jobs).toBeDefined()
+    expect(reader.cells.licenses).toBeDefined()
+    expect(reader.cells.review).toBeDefined()
     expect(reader.rulesSummary).toEqual({ reviewMd: 'none', links: 0, openProposals: 0 })
-    expect(reader.release).toBeUndefined()
   })
 
   test('the security card names urgent packages first, leaving allowlisted ones out', async () => {
@@ -375,7 +374,7 @@ describe('repository hub overview', () => {
     const { cards, cells } = await overviewOf()
     expect(cards.find((card) => card.key === 'licenses')).toEqual({
       key: 'licenses',
-      section: 'supply',
+      section: 'security',
       tone: 'none',
       status: 'Off',
       value: '—',
@@ -496,7 +495,6 @@ describe('repository hub overview', () => {
       down: 0,
       costUsd: 0.25,
     })
-    expect(overview.work).toEqual({ runs: 2, failed: 1, costUsd: 0.4 })
     expect(overview.rulesSummary).toEqual({ reviewMd: 'virtual', links: 1, openProposals: 2 })
     expect(overview.defaultBranch).toBe('main')
     expect(overview.access).toEqual({
@@ -528,68 +526,6 @@ describe('repository hub overview', () => {
     })
     await store.settings.remove('group-freeze')
     expect((await overviewOf()).access).toEqual({ readOnly: false })
-    expect(overview.release).toBeUndefined()
     expect(JSON.stringify(overview)).not.toContain('title')
   })
-})
-
-test('the release card comes from the stored Releases snapshot and needs releases:read', async () => {
-  await store.kv?.set('release:board:index', { repos: [circle], readAt: at })
-  await store.settings.put({
-    id: 'releases-on',
-    key: 'releases',
-    scope: { repos: ['work:shapes/circle'] },
-    value: { enabled: true, flow: { mode: 'trunk' } },
-    secret: false,
-    updatedAt: at,
-  })
-  await store.kv?.set('release:board:row:work:shapes/circle', {
-    readAt: at,
-    head: 'h'.repeat(40),
-    row: {
-      repo: circle,
-      stage: 'released',
-      mode: 'trunk',
-      latest: { tag: 'v1.2.0', version: '1.2.0', sha: 'a'.repeat(40), date: at },
-      ahead: 0,
-      aheadCapped: false,
-      unreleased: 3,
-      unreleasedCapped: false,
-      tickets: [],
-      pipelines: {},
-      reasons: [],
-      leftOut: 0,
-      tasks: 0,
-      environments: [],
-      deploy: {
-        tag: 'v1.2.0',
-        environments: [
-          {
-            name: 'production',
-            status: 'success',
-
-            attempts: [
-              {
-                jobId: 1,
-                status: 'success',
-                webUrl: 'https://gitlab.test/j/1',
-                finishedAt: '2026-11-09T10:00:00.000Z',
-              },
-            ],
-          },
-          { name: 'staging', status: 'failed', attempts: [] },
-        ],
-      },
-    },
-  })
-  const admin = await overviewOf()
-  expect(admin.release).toEqual({
-    stage: 'released',
-    latest: { tag: 'v1.2.0', version: '1.2.0', sha: 'a'.repeat(40), date: at },
-    unreleased: 3,
-    unreleasedCapped: false,
-    deployed: { environment: 'production', at: '2026-11-09T10:00:00.000Z' },
-  })
-  expect(admin.cells.release?.value).toBe('Deploy failed')
-  expect((await overviewOf(asShapes)).release).toBeUndefined()
 })

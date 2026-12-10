@@ -1,0 +1,95 @@
+---
+title: Analysis record
+description: Open one analysis record as a full report, compare it with any earlier record of the same kind and read its job log.
+panel: … › Record
+route: /analyses/:id
+permission: analyses:read
+sidebar:
+  order: 7
+---
+
+import { Button, Screen, Scroll, Segmented, Strip, Tabs, Toolbar, Ui } from '@ui'
+
+Open one analysis record as a full report, compare it with any earlier record of the same kind and read its job log.
+
+Every analyzer run stores a record: CI, branches, reviews, and on the supply chain side dependency graphs, licenses and public API. The fleet pages show their headline numbers; the record page shows everything. Open it with <Ui>Open as page</Ui> in a side sheet, <Ui>Full record</Ui> in a repository hub, or <Ui>Details</Ui> on a row.
+
+<Screen title="Stale branches › acme/admin-ui › Record">
+  <Toolbar crumbs={['Reviews', 'Live', 'acme/admin-ui']} title="Record">
+    <Button>Run again</Button>
+    <Button ghost>⋯</Button>
+  </Toolbar>
+  <div style="padding: 0.4rem 0.75rem" class="hk-dim">acme/admin-ui · main · 3f9c2a1 · compared with 8d01e7b · 5 days ago by schedule · job 7c41e2a9 · took 4m 12s</div>
+  <Toolbar title="Version history">
+    <Segmented slot="start" items={['Branches', 'To clean up', 'Stale']} />
+    <Button ghost>Pick A</Button>
+    <Button ghost>Pick B</Button>
+    <Button ghost>Swap</Button>
+  </Toolbar>
+  <Scroll>
+
+| `v2.8.0` | `v2.9.0` |     |     | `v3.0.0` |        |
+| -------- | -------- | --- | --- | -------- | ------ |
+| 61       | 58       | 55  | 52  | 49       | **46** |
+|          |          |     |     | **A**    | **B**  |
+
+  </Scroll>
+  <Tabs items={['Report', 'Job log']} />
+  <Strip
+    items={[
+      { value: 46, label: 'branches · −3', tone: 'ok' },
+      { value: 6, label: 'to clean up · −2', tone: 'ok' },
+      { value: 11, label: 'stale' },
+    ]}
+  />
+</Screen>
+
+## Read the header
+
+The breadcrumb follows the kind: the workspace (Reviews, Security, Libraries or Repos), the kind's page, the repository, and **Record**. The repository crumb opens its hub at the matching area. Records have no sequence numbers; they are named by date, ref and commit.
+
+The line under the title names the repository, the ref, the short commit, the record it is compared against, when and how the record was made (schedule, push, by hand), the job's short id, which links to [Ops › Runs](/guide/ops/runs/), and how long the job took.
+
+## Compare two records
+
+**Version history** charts the repository's records of the same kind as bars of one metric, oldest first, with release tags above the bars. Up to 24 bars around the shown record are drawn. When the kind has several metrics, a switch picks one.
+
+- **A** is the base the report compares against: the previous record, unless you picked another.
+- **B** is the record shown.
+
+1. Click <Ui>Pick A</Ui>, then a bar. The report now shows B compared with that record.
+2. Click <Ui>Pick B</Ui>, then a bar. That record opens, still compared with A.
+3. Click <Ui>Swap</Ui> to open A compared with B.
+
+Bars that already hold A or B cannot be picked. The choice lives in the URL, so a link opens the same comparison.
+
+## Read the report
+
+The **Report** tab starts with metric cards, each with its change against A colored by whether up or down is better. Sections follow as cards with a table of contents that tracks your scroll. Depending on the kind, a section holds:
+
+| Block    | What you can do with it                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------ |
+| Metrics  | Headline numbers with their change.                                                                          |
+| Table    | Sort by any header, search, group rows. Long paths wrap after their slashes.                                 |
+| Chart    | Bars, stacked bars, lines, areas or donuts.                                                                  |
+| Treemap  | Click a tile to drill down; a breadcrumb walks back up. An accessible list sits beside it.                   |
+| Timeline | Events with repeated children folded into `×N` groups you can expand.                                        |
+| Graph    | A dependency graph with highlighted paths and a minimap; large graphs are capped at 250 nodes with a notice. |
+| Issues   | Callouts by tone.                                                                                            |
+| Text     | Formatted notes.                                                                                             |
+
+## Read the job log
+
+The **Job log** tab shows the job that made the record: its status, trigger and timings, a link to it in Ops › Runs, and the log of its latest attempt. Uploaded records and jobs whose logs were pruned say there is no log.
+
+## Run it again
+
+<Ui>Run again</Ui> opens the run dialog for the record's analyzer and repository; it needs
+`analyses:run`. Review records have no such button: ask for a review on the merge request.
+<Ui>⋯</Ui> copies the link to the record.
+
+## Related
+
+- [Branches](/guide/repos/stale-branches/), [Reviews](/guide/reviews/live/) — the fleet pages that open records.
+- [Ops › Runs](/guide/ops/runs/) — every job and its log.
+- [Analyzers and runs](/start/concepts/analyzers-and-runs/) — how analyzers produce records.

@@ -166,7 +166,7 @@ function RepoLink({ repo, section }: { repo: string; section: 'licenses' }) {
     <Link
       to="/repos/$"
       params={{ _splat: repoSplat(ref) }}
-      search={{ tab: 'supply', section }}
+      search={{ tab: 'security', section }}
       className="mono truncate text-[12.5px] hover:underline"
     >
       {ref.path}
@@ -567,7 +567,7 @@ function LicensesBody({
                 void navigate({
                   to: '/repos/$',
                   params: { _splat: repoSplat(ref) },
-                  search: { tab: 'supply', section: 'licenses' },
+                  search: { tab: 'security', section: 'licenses' },
                 })
             }}
           />
@@ -593,10 +593,10 @@ const merge = (prev: LicensesSearch, patch: Partial<LicensesSearch>): LicensesSe
     Object.entries({ ...prev, ...patch }).filter(([, value]) => value !== undefined),
   )
 
-/** Supply › Licenses: license verdicts of the newest scan of every repository you can see. */
+/** Security › Licenses: license verdicts of the newest scan of every repository you can see. */
 export function LicensesPage() {
-  const search = useSearch({ from: '/app/supply/licenses' })
-  const navigate = useNavigate({ from: '/supply/licenses' })
+  const search = useSearch({ from: '/app/security/licenses' })
+  const navigate = useNavigate({ from: '/security/licenses' })
   const update = (patch: Partial<LicensesSearch>) =>
     void navigate({ search: (prev) => merge(prev, patch), replace: true })
   const repo = parseRepoKey(search.repo)

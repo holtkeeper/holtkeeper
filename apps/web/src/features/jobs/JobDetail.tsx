@@ -232,9 +232,7 @@ export function useJobActions(
 export type RunTab = 'steps' | 'logs' | 'findings' | 'cost'
 
 function WhyNotice({ job, why, now }: { job: Job; why: JobWhy | undefined; now: Date }) {
-  const { canGlobal } = useSession()
   if (!why) return null
-  const automation = (job.trigger !== 'manual' || job.schedule) && canGlobal('settings:read')
   return (
     <div className="flex gap-2.5 rounded-[7px] border border-line bg-raise px-3 py-2.5 text-[12.5px]">
       <Info aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted" />
@@ -256,17 +254,8 @@ function WhyNotice({ job, why, now }: { job: Job; why: JobWhy | undefined; now: 
             </li>
           </ul>
         ) : null}
-        {automation || job.errorSignature ? (
+        {job.errorSignature ? (
           <span className="flex flex-wrap gap-3 text-xs">
-            {automation ? (
-              <Link
-                to="/ops/automation"
-                search={{ job: job.id }}
-                className="text-accent hover:underline"
-              >
-                Show on Automation
-              </Link>
-            ) : null}
             {job.errorSignature ? (
               <Link
                 to="/ops/runs"

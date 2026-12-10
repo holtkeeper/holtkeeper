@@ -2,19 +2,17 @@ import { Link, Outlet, useMatch, useRouterState } from '@tanstack/react-router'
 import { CircleHelp, Search } from 'lucide-react'
 import { type ComponentType, type ReactNode, useEffect, useMemo, useState } from 'react'
 
-import { useAnalysis, useChatUnread, useInboxCount } from '../../api/queries.ts'
+import { useAnalysis, useChatUnread } from '../../api/queries.ts'
 import { unreadBadge } from '../../lib/chat.ts'
 import { isPaletteShortcut } from '../../lib/palette.ts'
-import { Avatar, BrandIcon, Count } from '../../ui/index.ts'
+import { Avatar, BrandIcon } from '../../ui/index.ts'
 import { ShellContext, type ShellSlots } from '../../ui/shell.ts'
 import { CommandPalette } from './CommandPalette.tsx'
 import {
-  type NavBadge,
   type NavItem,
   activeNav,
   docsLinkFor,
   groupByWorkspace,
-  navBadgeWord,
   navKey,
   navLink,
   visibleNav,
@@ -83,7 +81,7 @@ function RailLabel({
 
 /**
  * The signed-in layout: a 60px rail of labelled workspaces with Docs (the current workspace's guide
- * page), ⌘K, Settings and the account at the bottom (a top strip on narrow screens), unread chat and open Inbox decisions as badges, the routed page in the main card, and the
+ * page), ⌘K, Settings and the account at the bottom (a top strip on narrow screens), unread chat as a badge, the routed page in the main card, and the
  * side-sheet slot beside it. ⌘K or Ctrl+K opens the command palette from any page. Pages get the
  * workspace tabs and the slot through `ShellContext`.
  */
@@ -96,8 +94,6 @@ export function AppShell() {
   const settings = groups.find((group) => group.workspace.bottom)
   const unread = useChatUnread(groups.some((group) => group.workspace.id === 'chat'))
   const chatBadge = unreadBadge(unread.data?.total ?? 0)
-  const inbox = useInboxCount(groups.some((group) => group.workspace.id === 'home'))
-  const inboxBadge = unreadBadge(inbox.data?.total ?? 0)
   const onAccount = useRouterState({
     select: (state) => /^\/account(\/|$)/.test(state.location.pathname),
   })
@@ -106,7 +102,6 @@ export function AppShell() {
   usePaletteShortcut()
 
   const slots = useMemo<ShellSlots>(() => {
-    const badges: Record<NavBadge, string> = { inbox: inboxBadge }
     return {
       sheet,
       ...(current
@@ -120,17 +115,7 @@ export function AppShell() {
               },
               items: current.items.map((item) => ({
                 id: navKey(item),
-                label:
-                  item.badge && badges[item.badge] ? (
-                    <>
-                      {item.label}
-                      <Count label={`${badges[item.badge]} ${navBadgeWord[item.badge]}`}>
-                        {badges[item.badge]}
-                      </Count>
-                    </>
-                  ) : (
-                    item.label
-                  ),
+                label: item.label,
                 link: navLink(item),
               })),
               ...(active ? { selected: navKey(active) } : {}),
@@ -138,7 +123,7 @@ export function AppShell() {
           }
         : {}),
     }
-  }, [sheet, current, active, inboxBadge])
+  }, [sheet, current, active])
 
   return (
     <ShellContext value={slots}>
@@ -162,20 +147,12 @@ export function AppShell() {
               .filter(({ workspace }) => !workspace.bottom)
               .map(({ workspace, items }) => {
                 const selected = workspace.id === current?.workspace.id
-                const badge =
-                  workspace.id === 'chat'
-                    ? chatBadge
-                    : workspace.id === 'home'
-                      ? inboxBadge
-                      : undefined
-                const badgeWord = workspace.id === 'chat' ? 'unread' : 'waiting in Inbox'
+                const badge = workspace.id === 'chat' ? chatBadge : undefined
                 return (
                   <Link
                     key={workspace.id}
                     {...navLink(items[0]!)}
-                    aria-label={
-                      badge ? `${workspace.label}, ${badge} ${badgeWord}` : workspace.label
-                    }
+                    aria-label={badge ? `${workspace.label}, ${badge} unread` : workspace.label}
                     aria-current={selected ? 'page' : undefined}
                     className={railItemClass(selected)}
                   >

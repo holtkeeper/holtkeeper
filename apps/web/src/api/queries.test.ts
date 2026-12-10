@@ -1,17 +1,12 @@
 import { afterEach, expect, test } from 'bun:test'
 
 import { api } from './endpoints.ts'
-import { decisionQueryKeys, keys } from './queries.ts'
+import { keys } from './queries.ts'
 
 const realFetch = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = realFetch
-})
-
-test('every decision refreshes Inbox, Home and its own area', () => {
-  expect(decisionQueryKeys(['budget', 'budget'])).toEqual([keys.inbox, keys.home, keys.ai])
-  expect(decisionQueryKeys(['allowlist'])).toContainEqual(keys.settings)
 })
 
 test('review rules queries of a repository share its prefix', () => {

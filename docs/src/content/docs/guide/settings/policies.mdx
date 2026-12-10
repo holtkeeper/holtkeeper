@@ -85,7 +85,7 @@ Three columns, **Allowed**, **Needs review** and **Denied**, with a preset picke
 - Whether the repository's own license file is checked, and packages to ignore.
 - **Exceptions**: package, version, license, reason, approved by and until. Add one with the inline form; you are recorded as the approver.
 
-See [Licenses](/guide/supply-chain/licenses/) for what the policy flags.
+See [Licenses](/guide/security/licenses/) for what the policy flags.
 
 ## Security allowlist
 
@@ -152,7 +152,7 @@ A folder can tighten the organization's allowlist rules but never loosen them: t
 
 - is never queued by events, policies, schedules or freshness for those repositories;
 - reads **Off** with the reason in repository health and on the hub's overview, never as failing;
-- leaves the fleet pages it feeds: with **Assets** off the repository drops out of Quality › Assets, and with the vulnerability audit off out of Security findings and library advisories;
+- leaves the fleet pages it feeds: with the vulnerability audit off the repository drops out of Security findings and library advisories;
 - still runs when someone starts it by hand, and stored records stay readable.
 
 A repository turns them back on in its own settings.
@@ -174,7 +174,7 @@ A card whose stored entries carry keys the setting no longer reads shows a warni
 ## Related
 
 - [Policies concept](/start/concepts/policies/) — scopes, inheritance and the most specific entry winning.
-- [Licenses](/guide/supply-chain/licenses/) and [Security](/guide/supply-chain/security/) — what the license policy and the allowlist act on.
+- [Licenses](/guide/security/licenses/) and [Security](/guide/security/vulnerabilities/) — what the license policy and the allowlist act on.
 - [Repository settings](/guide/repos/repository-settings/) — overrides for one repository.
-- [Automation](/guide/ops/automation/) — merge request policies and freshness.
+- [System](/guide/settings/system/) — merge request policies and freshness, under **Show all keys**.
 - [Setting keys](/reference/setting-keys/) — every key these cards write.

@@ -3,7 +3,6 @@ import { Link } from '@tanstack/react-router'
 import {
   ArrowRight,
   BookOpen,
-  Bot,
   Braces,
   FileText,
   GitBranch,
@@ -12,7 +11,6 @@ import {
   MessageSquareCode,
   Package,
   Shield,
-  Tag as TagIcon,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
@@ -33,9 +31,7 @@ const cardIcons: Record<RepoCardKey | DeliveryCard['key'], LucideIcon> = {
   stack: Layers,
   'public-api': Braces,
   branches: GitBranch,
-  releases: TagIcon,
   reviews: MessageSquareCode,
-  work: Bot,
   rules: BookOpen,
 }
 
