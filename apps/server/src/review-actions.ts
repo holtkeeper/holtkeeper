@@ -16,7 +16,6 @@ import {
   buttonMarkdown,
   buttonRow,
   englishReviewMessages,
-  hintedButton,
   linkedImage,
   liveBadgeMarkdown,
   liveSteps,
@@ -165,15 +164,15 @@ interface ButtonSpec {
   alt?: ReviewMessageKey
   icon: ButtonIcon
   tone: ButtonTone
-  /** The hint under the button, in the review language; `{command}` for Start review. */
+  /** The hint after the button, English like the label; `{command}` for Start review. */
   hint?: ReviewMessageKey
 }
 
 /**
- * Static buttons served at `/badge/button/<name>.svg`. Notes put a button's hint under it as text;
- * `/badge/hint/<locale>/<name>.svg` (the button with its hint drawn beside it), the button-styled
- * chips (`auto-review-off`, `auto-review-off-here`, `approved`), `turn-back-on` and
- * `live-progress` stay for notes posted by older versions.
+ * Static buttons served at `/badge/button/<name>.svg`. Notes put a button's hint right after it as
+ * small raised text; `/badge/hint/<locale>/<name>.svg` (the button with its hint drawn beside
+ * it), the button-styled chips (`auto-review-off`, `auto-review-off-here`, `approved`),
+ * `turn-back-on` and `live-progress` stay for notes posted by older versions.
  */
 export const BUTTONS = {
   'start-review': {
@@ -236,8 +235,8 @@ const specOf = (name: ButtonName): ButtonSpec => BUTTONS[name]
 /**
  * The static button `name` linking to `href`, its alt text in English like its image (the label,
  * or the longer alt text of a button that has one). With `messages`
- * a button that has a hint carries it in the review language (`hintedButton` puts it under the
- * button); Start review's hint names `bot` in its command.
+ * a button that has a hint carries it (English in every review language; `buttonRow` puts it right
+ * after the button); Start review's hint names `bot` in its command.
  */
 export function staticButton(
   publicUrl: string,
@@ -357,8 +356,8 @@ export function actionLink(input: {
 
 /**
  * The action block under a finding, between `ACTIONS_START` and `ACTIONS_END`: the signed Dismiss
- * button (calm blue tint) and, on the same line when `bot` is set, "Need the bot? Mention `@bot`."
- * in the review language with no-break spaces, so the phrase wraps as a whole.
+ * button (calm blue tint) and, right after it when `bot` is set, "Need the bot? Mention `@bot`."
+ * as its hint (small raised English text with no-break spaces, so it wraps as a whole).
  */
 export function dismissFooter(input: {
   publicUrl: string
@@ -381,14 +380,10 @@ export function dismissFooter(input: {
   })
   const button = staticButton(input.publicUrl, 'dismiss', webUrl(input.publicUrl, `/act/${token}`))
   const bot = input.bot && BOT_NAME.test(input.bot) ? input.bot : undefined
-  const mention = bot
-    ? messages.t('finding.mentionBot', { bot: `\`@${bot}\`` }).replace(/ /g, '\u00a0')
-    : ''
-  return [
-    ACTIONS_START,
-    [buttonMarkdown(button), mention].filter(Boolean).join(' '),
-    ACTIONS_END,
-  ].join('\n\n')
+  const hint = bot ? messages.t('finding.mentionBot', { bot: `\`@${bot}\`` }) : undefined
+  return [ACTIONS_START, buttonRow([{ ...button, ...(hint && { hint }) }]), ACTIONS_END].join(
+    '\n\n',
+  )
 }
 
 /**
@@ -483,14 +478,14 @@ function offRow(context: ReviewActionContext & OffState): NoteButton[] {
 
 /**
  * The buttons of an off note, whose heading already says why it is off: Start review with "or
- * write `@bot review` in a comment" on the line under it, then the red Auto-review off button
+ * write `@bot review` in a comment" right after it, then the red Auto-review off button
  * that turns it back on for a merge request turned off alone (`optedOut`), else Change my
  * preference (when the author's preference turned it off) and Repository settings.
  */
 export function startReviewActions(
   context: ReviewActionContext & OffState & { bot?: string },
 ): string {
-  return [hintedButton(startButton(context)), buttonRow(offRow(context))].join('\n\n')
+  return [buttonRow([startButton(context)]), buttonRow(offRow(context))].join('\n\n')
 }
 
 /**
@@ -500,7 +495,7 @@ export function startReviewActions(
 export function resumedActions(context: ReviewActionContext & { bot?: string }): string {
   return [
     (context.messages ?? englishReviewMessages).t('off.resumed'),
-    hintedButton(startButton(context)),
+    buttonRow([startButton(context)]),
     buttonRow([noAutoReviewButton(context)]),
   ].join('\n\n')
 }
@@ -765,7 +760,7 @@ export const mcpCompactSvg = (messages: ReviewMessages) =>
     action: `${englishReviewMessages.t('button.connectMcp')} ›`,
   })
 
-/** The Cancel review button, its hint under it, for a review of merge request `mergeRequest`. */
+/** The Cancel review button with its hint, for a review of merge request `mergeRequest`. */
 export const cancelButton = (context: ReviewActionContext) =>
   staticButton(
     context.publicUrl,
@@ -778,7 +773,7 @@ export const cancelButton = (context: ReviewActionContext) =>
  * The block that replaces an off note once a review started: who started it and when (bold), the
  * linked live status image, the step panel linked to live progress (`steps`, which the note is
  * edited with as stages finish; Prepare running before any progress, the time left in the running
- * step), the Cancel button with its hint under it and, when `mcpUrl` is set, the compact MCP
+ * step), the Cancel button with its hint after it and, when `mcpUrl` is set, the compact MCP
  * banner image linked to it. The live status image's URL carries a version naming the steps,
  * minutes left, `findings`, `agents` and `tick`, so every edit of the note redraws it.
  */
@@ -813,7 +808,7 @@ export function startedActions(
     line,
     liveBadge(context, context.steps ? 'review running' : 'starting', undefined, version),
     stepsImage(context, steps, { ...minutes }),
-    hintedButton(cancelButton(context)),
+    buttonRow([cancelButton(context)]),
     context.mcpUrl
       ? linkedImage(
           `${t('mcp.compact')} ${t('button.connectMcp')} ›`,
@@ -862,7 +857,7 @@ export function finishedActions(
     line,
     liveBadge(context, context.end, context.head, `${context.end}:${context.run ?? ''}`),
     stepsImage(context, context.steps ?? [], { end: context.end }),
-    hintedButton(startButton(context)),
+    buttonRow([startButton(context)]),
     buttonRow(offRow(context)),
   ]
     .filter(Boolean)
@@ -890,7 +885,7 @@ export function canceledActions(
     t('canceled.link', { time: clockOf(context.now) }),
     liveBadge(context, 'canceled', context.head, `canceled:${context.run ?? ''}`),
     stepsImage(context, context.steps ?? [], { end: 'canceled' }),
-    hintedButton(startButton(context)),
+    buttonRow([startButton(context)]),
     buttonRow([turnBackOn(context)]),
   ].join('\n\n')
 }

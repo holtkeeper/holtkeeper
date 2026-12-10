@@ -29,7 +29,7 @@ const plain = (body: string) =>
   body
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g, '')
-    .replace(/<sub>[\s\S]*?<\/sub>/g, '')
+    .replace(/<su[bp]>[\s\S]*?<\/su[bp]>/g, '')
     .trim()
     .slice(0, MAX_TEXT)
 

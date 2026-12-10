@@ -241,7 +241,9 @@ describe('automatic review', () => {
     expect(posted[0]?.body).toContain(REVIEW_OFF_MARKER)
     expect(posted[0]?.body).toContain('Large generated diffs')
     expect(posted[0]?.body).toContain('https://hk.example/badge/button/start-review.svg')
-    expect(posted[0]?.body).toContain('<sub>or write `@holtkeeper review` in a comment</sub>')
+    expect(posted[0]?.body).toContain(
+      ') <sup>or\u00a0write\u00a0`@holtkeeper\u00a0review`\u00a0in\u00a0a\u00a0comment</sup>',
+    )
     expect(await store.reviewGates.get(repo, 7)).toMatchObject({
       level: 'repository',
       noteId: '500',

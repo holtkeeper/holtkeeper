@@ -21,7 +21,7 @@ export function versionedUrl(url: string, state: string): string {
 
 /**
  * A linked button of a bot note: label, image (absent: a bold plain link) and target, and the
- * hint that explains it, which `hintedButton` puts under the button as plain text.
+ * hint that explains it, which `buttonRow` puts right after the button as small raised text.
  */
 export interface NoteButton {
   label: string
@@ -43,26 +43,30 @@ export const buttonMarkdown = (button: NoteButton) =>
     : `**[${button.label}](${button.href})**`
 
 /**
- * `buttons` side by side as one markdown paragraph, followed by the `below` lines (small print) in
- * the same paragraph after `<br>`, so they sit right under the buttons instead of a paragraph
- * margin away. Separate the row from other blocks with a blank line. The image's alt text inside
- * each link already gives email clients and screen readers a clickable label, so no plain-link
- * copy of the row is needed. `''` when there is nothing to show.
+ * `hint` as small raised text (`<sup>`, the only alignment GitLab's sanitizer keeps) with every
+ * space no-break, so it lines up with a button image beside it and wraps as a whole.
+ */
+export const hintMarkdown = (hint: string) => `<sup>${hint.trim().replace(/ /g, '\u00a0')}</sup>`
+
+const hintedMarkdown = (button: NoteButton) =>
+  button.hint?.trim()
+    ? `${buttonMarkdown(button)} ${hintMarkdown(button.hint)}`
+    : buttonMarkdown(button)
+
+/**
+ * `buttons` side by side as one markdown paragraph, each button's hint right after it (outside
+ * the button's link, so only the button starts its action), followed by the `below` lines (small
+ * print) in the same paragraph after `<br>`, so they sit right under the buttons instead of a
+ * paragraph margin away. Separate the row from other blocks with a blank line. The image's alt
+ * text inside each link already gives email clients and screen readers a clickable label, so no
+ * plain-link copy of the row is needed. `''` when there is nothing to show.
  */
 export function buttonRow(
   buttons: readonly NoteButton[],
   below: string | readonly string[] = [],
 ): string {
   const lines = (typeof below === 'string' ? [below] : below).map((line) => line.trim())
-  return [buttons.map(buttonMarkdown).join(BUTTON_SEPARATOR), ...lines]
+  return [buttons.map(hintedMarkdown).join(BUTTON_SEPARATOR), ...lines]
     .filter(Boolean)
     .join('<br>\n')
 }
-
-/**
- * One button with its hint on its own line right under it, as small plain text outside the
- * button's link: GitLab cannot center text next to an inline image, and only the button itself
- * should start its action. Without a hint, just the button.
- */
-export const hintedButton = (button: NoteButton) =>
-  buttonRow([button], button.hint ? [`<sub>${button.hint}</sub>`] : [])

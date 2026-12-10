@@ -652,7 +652,7 @@ export interface ReviewIntro {
   liveProgress?: string
   /** The step panel image of `steps` with the minutes left, for the progress note. */
   stepsBadge?: (steps: readonly JobProgressStep[], minutesLeft?: number) => string
-  /** The Cancel review button of the progress note, its hint under it. */
+  /** The Cancel review button of the progress note, its hint right after it. */
   cancel?: NoteButton
   /** The time badge image of a review time and band, in the summary's badge row. */
   timeBadge?: (estimate: { minutes: number; band: string }) => string
@@ -662,7 +662,7 @@ export interface ReviewIntro {
   severityChip?: (group: SeverityGroup) => NoteButton
   /** The Size / Dimensions / Format cards image of an image finding. */
   imageStats?: (stats: ImageStats) => string
-  /** The image check settings button under image findings, its hint under it. */
+  /** The image check settings button under image findings, its hint right after it. */
   imageSettings?: NoteButton
   /**
    * The review was requested and automatic review is off: the state chip (`chip`) with a small

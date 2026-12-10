@@ -1,6 +1,6 @@
 import type { GitForge } from '@holtkeeper/forge'
 
-import { hintedButton, linkedImage, versionedUrl } from './buttons.ts'
+import { buttonRow, linkedImage, versionedUrl } from './buttons.ts'
 import { MARKER_PREFIX } from './dedupe.ts'
 import type { ReviewIntro } from './format.ts'
 import { liveSteps, stepRow, stepsAlt, stepsLeftText } from './live.ts'
@@ -55,7 +55,7 @@ export function liveBadgeMarkdown(
  * the linked live status image (its URL versioned by the steps, the time left and the whole
  * minutes elapsed, so every edit redraws it), the step panel image linked to live progress (Prepare, Review, Cross-check,
  * Verify, Post with the time left in the running step; English like its alt text) and the Cancel
- * review button with its hint under it when `decor` has them; without the step panel the step
+ * review button with its hint after it when `decor` has them; without the step panel the step
  * row (`stepRow` of `liveSteps`) with the time left as text.
  */
 export function progressText(
@@ -78,7 +78,7 @@ export function progressText(
     t('progress.running'),
     liveBadgeMarkdown(decor, messages, 'review running', `${row} @${Math.floor(elapsed)}`),
     panel,
-    decor?.cancel ? hintedButton(decor.cancel) : '',
+    decor?.cancel ? buttonRow([decor.cancel]) : '',
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -141,7 +141,7 @@ export async function startProgress(options: {
           [
             messages.t('progress.running'),
             liveBadgeMarkdown(options.intro, messages, 'starting', 'starting'),
-            options.intro?.cancel ? hintedButton(options.intro.cancel) : '',
+            options.intro?.cancel ? buttonRow([options.intro.cancel]) : '',
           ]
             .filter(Boolean)
             .join('\n\n'),

@@ -16,7 +16,7 @@ import type { AnalysisStore } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { runTracked } from './agent.ts'
-import { hintedButton } from './buttons.ts'
+import { buttonRow } from './buttons.ts'
 import { isOurNote, markerOf } from './dedupe.ts'
 import { collapsed } from './format.ts'
 import { isDismissedFinding, isFixedFinding } from './format.ts'
@@ -354,7 +354,7 @@ export const taskCount = (overview: ReleaseOverview) =>
  * The release overview note, short: summary badge (or its text, linked to the merge request's
  * commits when `mergeRequestUrl` is given) with the branches, last tag and pipeline on the line
  * under it, why the version with the Create tag button under it (its hint, naming the target
- * branch, on the line under the button), what changes for users and what to check before merging
+ * branch, right after the button), what changes for users and what to check before merging
  * (collapsed to "all checks pass" when nothing needs attention). Collapsed: the tasks and merge
  * requests by group (task links when the tracker gave them, the merge request and its size), the
  * changes outside code (dependencies, env variables, migrations with the tables they add, package
@@ -406,7 +406,7 @@ export function releaseOverviewNote(input: {
         ...(images && { image: images.tagButton(overview.tag) }),
       }
     : undefined
-  const bumpRow = tag ? `${why}\n\n${hintedButton(tag)}` : why
+  const bumpRow = tag ? `${why}\n\n${buttonRow([tag])}` : why
   const groups = (['features', 'fixes', 'internal'] as const).flatMap((group) => {
     const items = overview.mergeRequests.filter((item) => item.group === group)
     if (!items.length) return []

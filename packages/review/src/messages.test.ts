@@ -28,6 +28,18 @@ test('sentences that name a button keep its English label as a term', () => {
   for (const label of named) expect(terms).toContain(label.toLowerCase())
 })
 
+test('button hints stay English in every review language', () => {
+  for (const key of [
+    'off.orWrite',
+    'started.cancelHint',
+    'assets.settingsHint',
+    'release.createTagHint',
+    'finding.mentionBot',
+    'finding.dismissHint',
+  ] as const)
+    expect(isTranslatable(reviewMessageCatalog.messages[key])).toBe(false)
+})
+
 const ruForms: Record<string, string> = {
   'rules.count':
     '{count, plural, one {# правило} few {# правила} many {# правил} other {# правила}}',

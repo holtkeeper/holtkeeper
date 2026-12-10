@@ -4,6 +4,7 @@ import {
   BUTTON_SEPARATOR,
   buttonMarkdown,
   buttonRow,
+  hintMarkdown,
   imageMarkdown,
   linkedImage,
   versionedUrl,
@@ -35,6 +36,26 @@ test('the lines under a row stay in its paragraph after <br>', () => {
     '<sub>Shown once.</sub>',
   ])
   expect(row).not.toContain('\n\n')
+})
+
+test('each hint follows its own button as small raised text that wraps as a whole', () => {
+  expect(hintMarkdown(' Opens the widget form. ')).toBe(
+    '<sup>Opens\u00a0the\u00a0widget\u00a0form.</sup>',
+  )
+  const row = buttonRow([
+    { ...open, hint: 'or write `/widget open`' },
+    sync,
+    { label: 'Go', href: 'https://panel.test/go', hint: 'Leaves now.' },
+  ])
+  expect(row).toBe(
+    [
+      `${buttonMarkdown(open)} <sup>or\u00a0write\u00a0\`/widget\u00a0open\`</sup>`,
+      buttonMarkdown(sync),
+      '**[Go](https://panel.test/go)** <sup>Leaves\u00a0now.</sup>',
+    ].join(BUTTON_SEPARATOR),
+  )
+  expect(row).not.toContain('\n')
+  expect(buttonRow([{ ...open, hint: ' ' }])).toBe(buttonMarkdown(open))
 })
 
 test('a button without an image is a bold link; nothing to show is empty', () => {

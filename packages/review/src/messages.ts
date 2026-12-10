@@ -8,8 +8,8 @@ import {
 /**
  * The fixed texts the review posts on merge requests, in English. Prose, headings, collapsed
  * summaries follow the review language; the summary title, labels (`Must fix`, `Should fix`,
- * `Suggestion`), button labels, the step panel and the fixed terms on badges are marked
- * `translate: false` and stay English. Counted texts use plural blocks
+ * `Suggestion`), button labels and their hints, the step panel and the fixed terms on badges are
+ * marked `translate: false` and stay English. Counted texts use plural blocks
  * (`{count, plural, one {# file} other {# files}}`), never "(s)".
  */
 export const reviewMessageCatalog = defineCatalog({
@@ -251,10 +251,12 @@ export const reviewMessageCatalog = defineCatalog({
     'finding.dismissHint': {
       text: 'Resolves the thread and suggests a REVIEW.md change to maintainers.',
       note: 'Drawn beside the Not relevant, dismiss button in images that notes of older versions link.',
+      translate: false,
     },
     'finding.mentionBot': {
       text: 'Need the bot? Mention {bot}.',
-      note: 'On the line of the Not relevant, dismiss button under a finding; {bot} is the bot mention such as `@holtkeeper-bot`. Short: it stays on one line.',
+      note: 'Small raised hint right after the Not relevant, dismiss button under a finding; {bot} is the bot mention such as `@holtkeeper-bot`.',
+      translate: false,
     },
     'finding.dismissed': {
       text: 'Dismissed via link. A suggestion to adjust {rule} is waiting for maintainers.',
@@ -299,7 +301,8 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'off.orWrite': {
       text: 'or write {command} in a comment',
-      note: 'Next to the Start review button. {command} is a code span such as `@bot review`.',
+      note: 'Small raised hint right after the Start review button. {command} is a code span such as `@bot review`.',
+      translate: false,
     },
     'off.resumed': {
       text: '**Automatic review is on again for this merge request.** New commits start a review.',
@@ -331,7 +334,8 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'started.cancelHint': {
       text: "Stops the agents now; new commits won't start a review until auto-review is turned back on.",
-      note: 'Next to the Cancel review button, inside its image.',
+      note: 'Small raised hint right after the Cancel review button.',
+      translate: false,
     },
     'canceled.link': {
       text: "**Review canceled at {time} via link.** New commits won't start a review here until auto-review is turned back on.",
@@ -613,7 +617,8 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'release.createTagHint': {
       text: "Opens GitLab's new-tag form with the name and the branch {branch} filled in.",
-      note: 'Next to the Create tag button, inside its image; {branch} is a branch name such as main.',
+      note: 'Small raised hint right after the Create tag button; {branch} is a branch name such as main.',
+      translate: false,
     },
     'release.tasksSummary': {
       text: '{features, plural, one {# feature} other {# features}}, {fixes, plural, one {# fix} other {# fixes}}, {internal} internal',
@@ -915,7 +920,8 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'assets.settingsHint': {
       text: 'Size limits, formats, or turn the check off for this repository.',
-      note: 'Next to the Image check settings button.',
+      note: 'Small raised hint right after the Image check settings button.',
+      translate: false,
     },
   },
 })

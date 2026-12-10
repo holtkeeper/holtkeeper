@@ -314,7 +314,7 @@ describe('progressText', () => {
       '**Holtkeeper is reviewing this merge request.** Its comments and the summary appear here when it finishes.',
       '[![Live status: review running](https://hk.example/badge/review/t.svg?v=c7kv6v)](https://hk.example/reviews?mr=x)',
       '[![Review steps: Prepare done, Review running (1 of 3 parts, ~6 min left), Cross-check to do, Verify to do, Post to do](https://hk.example/badge/steps/drppp~6.svg)](https://hk.example/reviews?mr=x)',
-      '[![Cancel review](https://hk.example/badge/button/cancel-review.svg)](https://hk.example/act/c)<br>\n<sub>Stops the agents now.</sub>',
+      '[![Cancel review](https://hk.example/badge/button/cancel-review.svg)](https://hk.example/act/c) <sup>Stops\u00a0the\u00a0agents\u00a0now.</sup>',
     ])
   })
 })

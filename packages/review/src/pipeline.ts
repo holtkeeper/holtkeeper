@@ -45,7 +45,7 @@ import {
   judgeAssets,
   type ReviewAssetsConfig,
 } from './assets.ts'
-import { buttonRow, hintedButton, linkedImage } from './buttons.ts'
+import { buttonRow, linkedImage } from './buttons.ts'
 import {
   type ReviewCheckName,
   deterministicFindings,
@@ -950,7 +950,7 @@ function imageFindings(run: ReviewRun, data: ReviewData): ReviewComment[] {
     })
   })
   const button = run.intro?.imageSettings
-  const footer = button ? hintedButton(button) : ''
+  const footer = button ? buttonRow([button]) : ''
   return main.map((results, index): ReviewComment => {
     const [first] = results
     const chip = run.intro?.severityChip?.(

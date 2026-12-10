@@ -215,7 +215,7 @@ describe('release overview', () => {
     )
     expect(note).toContain('Minor bump: 1 feature, 1 fix, no breaking changes.')
     expect(note).toContain(
-      `[![Create tag v2.14.0](https://hk.example/badge/tag.svg)](${web}/-/tags/new?ref=main&tag_name=v2.14.0)<br>\n<sub>Opens GitLab's new-tag form with the name and the branch main filled in.</sub>`,
+      `[![Create tag v2.14.0](https://hk.example/badge/tag.svg)](${web}/-/tags/new?ref=main&tag_name=v2.14.0) <sup>${"Opens GitLab's new-tag form with the name and the branch main filled in.".replaceAll(' ', '\u00a0')}</sup>`,
     )
     expect(note).toContain('```markdown\n### Features\n\n- Sharing\n```')
     expect(note).toContain(

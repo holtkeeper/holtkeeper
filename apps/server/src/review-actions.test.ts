@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 
+import { isTranslatable } from '@holtkeeper/messages'
 import {
   ACTIONS_END,
   ACTIONS_START,
   type ReviewMessages,
   englishReviewMessages,
   replaceActions,
+  reviewMessageCatalog,
 } from '@holtkeeper/review'
 import { verifyAction } from '@holtkeeper/review-ui'
 
@@ -69,7 +71,7 @@ describe('dismiss footer', () => {
     expect(footer.endsWith(ACTIONS_END)).toBe(true)
     expect(footer).toContain('(https://hk.example/badge/button/dismiss.svg)')
     expect(footer.split('\n\n')[1]).toMatch(
-      /^\[!\[Not relevant, dismiss\]\(https:\/\/hk\.example\/badge\/button\/dismiss\.svg\)\]\(https:\/\/hk\.example\/act\/[\w.-]+\) Need\u00a0the\u00a0bot\?\u00a0Mention\u00a0`@holtkeeper-bot`\.$/,
+      /^\[!\[Not relevant, dismiss\]\(https:\/\/hk\.example\/badge\/button\/dismiss\.svg\)\]\(https:\/\/hk\.example\/act\/[\w.-]+\) <sup>Need\u00a0the\u00a0bot\?\u00a0Mention\u00a0`@holtkeeper-bot`\.<\/sup>$/,
     )
     expect(footer).not.toContain('Resolves the thread')
     expect(footer).not.toContain('Reply in this thread')
@@ -121,10 +123,13 @@ describe('dismiss footer', () => {
   })
 })
 
-/** German texts as a review would resolve them: every message prefixed, labels left alone. */
+/** German texts as a review would resolve them: translatable messages prefixed, labels and hints left alone. */
 const german: ReviewMessages = {
   locale: 'de',
-  t: (key, params) => `DE ${englishReviewMessages.t(key, params)}`,
+  t: (key, params) => {
+    const text = englishReviewMessages.t(key, params)
+    return isTranslatable(reviewMessageCatalog.messages[key]) ? `DE ${text}` : text
+  },
 }
 
 const liveUrl = (block: string) => /\/badge\/review\/[^)]+/.exec(block)?.[0]
@@ -185,7 +190,10 @@ describe('review buttons', () => {
       expect(note).not.toContain('lang=')
       expect(note).not.toContain('/badge/hint/')
     }
-    expect(startReviewActions({ ...context, messages: german })).toContain('<br>\n<sub>DE or write')
+    expect(startReviewActions({ ...context, messages: german })).toContain(') <sup>or\u00a0write')
+    const started = startedActions({ ...context, messages: german })
+    expect(started).toContain(') <sup>Stops\u00a0the\u00a0agents\u00a0now')
+    expect(started).toContain('DE ')
   })
 
   test('the step panel stays English in every review language', () => {
@@ -223,11 +231,11 @@ describe('review buttons', () => {
     )
   })
 
-  test('the off note puts the command under Start review and the settings in a second row', () => {
+  test('the off note puts the command after Start review and the settings in a second row', () => {
     const actions = startReviewActions({ ...context, bot: 'shape-bot', personal: true })
     const [first, second] = actions.split('\n\n')
     expect(first).toMatch(
-      /^\[!\[Start review\]\(https:\/\/hk\.example\/badge\/button\/start-review\.svg\)\]\([^)]+\)<br>\n<sub>or write `@shape-bot review` in a comment<\/sub>$/,
+      /^\[!\[Start review\]\(https:\/\/hk\.example\/badge\/button\/start-review\.svg\)\]\([^)]+\) <sup>or\u00a0write\u00a0`@shape-bot\u00a0review`\u00a0in\u00a0a\u00a0comment<\/sup>$/,
     )
     expect(second).toContain('[![Change my preference]')
     expect(second).toContain('[![Repository settings]')
@@ -257,7 +265,7 @@ describe('review buttons', () => {
     )
     expect(blocks[3]).toContain('[![Cancel review, no auto-review for this MR]')
     expect(blocks[3]).toContain('/badge/button/cancel-review.svg')
-    expect(blocks[3]).toContain('<br>\n<sub>Stops the agents now')
+    expect(blocks[3]).toContain(') <sup>Stops\u00a0the\u00a0agents\u00a0now')
     expect(blocks[4]).toContain('/badge/card/en/mcp-compact.svg)](https://hk.example/agents)')
     expect(started).not.toContain('Live progress')
     const ticking = startedActions({

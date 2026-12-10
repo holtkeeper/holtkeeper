@@ -77,7 +77,7 @@ export async function mcpPromoUrl(
  * compact MCP banner in the review language; the live status image (of the reviewed head in the
  * summary), the step panel and Cancel review button of the progress note, the time badge and thin
  * count chips of the summary's badge row, severity chips (linked to live progress), the image
- * finding cards and the image check settings button (its hint in the review language) and, when
+ * finding cards and the image check settings button (with its English hint) and, when
  * automatic review is off, the requested-review chip linked to the off note. Static buttons need
  * only the panel address; without one only the requested-review line.
  */
