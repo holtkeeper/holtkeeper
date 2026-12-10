@@ -18,6 +18,7 @@ const schema = z.object({
 export const approveAction = defineAction({
   type: 'approve',
   schema,
+  posts: true,
   onceKey: headShaKey,
   async run(action, context) {
     const { forge, event, facts, botUser } = context
@@ -43,10 +44,7 @@ export const approveAction = defineAction({
     const diff = await facts.diff()
     if (!diff) return { status: 'unsupported', detail: 'the forge cannot load diff refs' }
     const submitReview = forge.submitReview.bind(forge)
-    const summary =
-      action.summary === undefined || context.commentsOff
-        ? undefined
-        : renderTemplate(action.summary, event)
+    const summary = action.summary === undefined ? undefined : renderTemplate(action.summary, event)
     return context.perform(
       'approved',
       () =>

@@ -47,12 +47,19 @@ import type { KvStore, ReviewLinkSource, Store, VirtualReviewFile } from '@holtk
 import { z } from 'zod'
 
 import { repoKey } from './context.ts'
-import { defaultsOffOf, readForgeRuleFiles, repoRefOf, reviewAssetsOf } from './review-rules.ts'
+import {
+  defaultsOffOf,
+  readForgeRuleFiles,
+  readRulesIndex,
+  repoRefOf,
+  reviewAssetsOf,
+} from './review-rules.ts'
 
 const FILE_TTL_SECONDS = 7 * 24 * 3600
 const HEADLESS_TTL_SECONDS = 10 * 60
 const PREVIEW_CHARS = 20_000
-const cachedText = z.object({ text: z.string().optional() })
+const MAX_READ_CHARS = MAX_INCLUDE_CHARS * 2
+const cachedText = z.object({ text: z.string().optional(), cut: z.literal(true).optional() })
 
 /** What `reviewPageService` needs. */
 export interface ReviewPageDeps {
@@ -88,13 +95,29 @@ interface RulesPage {
   /** The stored page; absent while computed. */
   stored?: VirtualReviewFile
   computed: boolean
+  /** Computed while the repository's files could not be read, so `@./REVIEW.md` may be missing. */
+  incomplete?: true
 }
+
+/** The repository's own rules files and whether reading them failed. */
+interface OwnFiles {
+  files: RepoRuleFile[]
+  failed: boolean
+}
+
+/** A file text cut to what an include can use, so a huge file is never kept whole. */
+const capped = (text: string): { text: string; cut?: true } =>
+  text.length > MAX_READ_CHARS ? { text: text.slice(0, MAX_READ_CHARS), cut: true } : { text }
 
 /** Rules pages, include resolution and "What the bot reads" over the store and the forges. */
 export interface ReviewPageService {
   /** The rules files of `repo`'s default branch; `[]` when unreadable. */
   repoFiles(repo: RepoRef): Promise<RepoRuleFile[]>
-  /** The stored page, or the computed one until the first save. */
+  /**
+   * The stored page, or the computed one until the first save. Without `repoFiles` it reads them;
+   * when that fails the rules index decides whether `@./REVIEW.md` is on the page, and without an
+   * index entry the page is `incomplete`.
+   */
   pageOf(repo: RepoRef, repoFiles?: readonly RepoRuleFile[]): Promise<RulesPage>
   /**
    * Reads every include of `nodes` (the page of `repo`): local files from `repoFiles` or the
@@ -168,15 +191,15 @@ const asInclude = (
   line: number,
   target: IncludeTarget,
   path: string,
-  read: { text?: string; ref?: string; failed?: true },
+  read: { text?: string; ref?: string; failed?: true; cut?: true },
   otherRepo: boolean,
 ): ResolvedInclude => {
   if (read.failed) return { line, target, status: 'unreadable' }
   if (read.text === undefined) return { line, target, status: 'missing' }
   const parsed = isRuleFilePath(path) ? parseRuleFile(path, read.text) : undefined
   const body = parsed?.text ?? parseFrontmatter(read.text).body
-  const cut = body.length > MAX_INCLUDE_CHARS
-  const text = cut ? cutText(body, MAX_INCLUDE_CHARS) : body
+  const cut = read.cut === true || body.length > MAX_INCLUDE_CHARS
+  const text = cutText(body, MAX_INCLUDE_CHARS)
   const file =
     parsed && (otherRepo ? { ...parsed, activation: 'always' as const, globs: [] } : parsed)
   return {
@@ -213,42 +236,52 @@ export function reviewPageService(deps: ReviewPageDeps): ReviewPageService {
     }
   }
 
-  const repoFiles = async (repo: RepoRef): Promise<RepoRuleFile[]> => {
+  const readOwn = async (repo: RepoRef): Promise<OwnFiles> => {
     const forge = forgeOf(repo.forge)
-    if (!forge) return []
+    if (!forge) return { files: [], failed: true }
     return readForgeRuleFiles({
       forge,
       forgeId: repo.forge,
       repo: repo.path,
       ...(kv && { kv }),
       now: deps.now,
-    }).catch(() => [])
+    }).then(
+      (files) => ({ files, failed: false }),
+      () => ({ files: [], failed: true }),
+    )
   }
 
-  const pageOf: ReviewPageService['pageOf'] = async (repo, files) => {
+  const repoFiles = async (repo: RepoRef): Promise<RepoRuleFile[]> => (await readOwn(repo)).files
+
+  const pageFrom = async (repo: RepoRef, own: OwnFiles): Promise<RulesPage> => {
     const key = repoKey(repo)
     const stored = await store.reviewRules.getFile(key)
     if (stored?.kind === 'page') return { text: stored.text, stored, computed: false }
-    const [own, links] = await Promise.all([
-      files ? Promise.resolve(files) : repoFiles(repo),
+    const [links, indexed] = await Promise.all([
       store.reviewRules.links(key),
+      own.failed ? readRulesIndex(kv, key) : Promise.resolve(undefined),
     ])
+    const paths = own.failed ? (indexed?.reviewMd ? [{ path: REVIEW_MD }] : []) : own.files
     return {
       text: computePage({
         self: key,
-        repoFiles: own,
+        repoFiles: paths,
         ...(stored && { virtual: { text: stored.text, useVirtual: stored.useVirtual } }),
         links: links.map((link) => ({ source: link.source, createdAt: link.createdAt })),
       }),
       computed: true,
+      ...(own.failed && !indexed && { incomplete: true as const }),
     }
   }
+
+  const pageOf: ReviewPageService['pageOf'] = async (repo, files) =>
+    pageFrom(repo, files ? { files: [...files], failed: false } : await readOwn(repo))
 
   const readRemote = async (
     repo: RepoRef,
     path: string,
     context: IncludeContext,
-  ): Promise<{ text?: string; ref?: string; failed?: true }> => {
+  ): Promise<{ text?: string; ref?: string; failed?: true; cut?: true }> => {
     const forge = forgeOf(repo.forge)
     if (!forge) return { failed: true }
     const head = await headOf(context, repo, forge)
@@ -257,15 +290,16 @@ export function reviewPageService(deps: ReviewPageDeps): ReviewPageService {
       : `rules:file:${repoKey(repo)}:${path}`
     const cached = kv && cachedText.safeParse(await kv.get(key)).data
     if (cached)
-      return { ...(cached.text !== undefined && { text: cached.text }), ...(head && { ref: head }) }
+      return {
+        ...(cached.text !== undefined && { text: cached.text }),
+        ...(cached.cut && { cut: true as const }),
+        ...(head && { ref: head }),
+      }
     try {
-      const text = await forge.readFile(repo.path, path, head)
-      await kv?.set(
-        key,
-        text === undefined ? {} : { text },
-        head ? FILE_TTL_SECONDS : HEADLESS_TTL_SECONDS,
-      )
-      return { ...(text !== undefined && { text }), ...(head && { ref: head }) }
+      const read = await forge.readFile(repo.path, path, head)
+      const value = read === undefined ? {} : capped(read)
+      await kv?.set(key, value, head ? FILE_TTL_SECONDS : HEADLESS_TTL_SECONDS)
+      return { ...value, ...(head && { ref: head }) }
     } catch {
       return { failed: true }
     }
@@ -275,12 +309,12 @@ export function reviewPageService(deps: ReviewPageDeps): ReviewPageService {
     repo: RepoRef,
     path: string,
     ref: string | undefined,
-  ): Promise<{ text?: string; failed?: true }> => {
+  ): Promise<{ text?: string; failed?: true; cut?: true }> => {
     const forge = forgeOf(repo.forge)
     if (!forge) return { failed: true }
     try {
       const text = await forge.readFile(repo.path, path, ref)
-      return text === undefined ? {} : { text }
+      return text === undefined ? {} : capped(text)
     } catch {
       return { failed: true }
     }
@@ -384,12 +418,16 @@ export function reviewPageService(deps: ReviewPageDeps): ReviewPageService {
     repo: RepoRef,
     request: {
       repoFiles: readonly RepoRuleFile[]
+      filesFailed?: boolean
       files?: readonly string[]
       targetBranch?: string
       canRead?: CanRead
     },
   ) => {
-    const page = await pageOf(repo, request.repoFiles)
+    const page = await pageFrom(repo, {
+      files: [...request.repoFiles],
+      failed: request.filesFailed === true,
+    })
     const nodes = parseRulesPage(page.text)
     const [includes, blocks] = await Promise.all([
       resolveIncludes(repo, nodes, {
@@ -416,8 +454,10 @@ export function reviewPageService(deps: ReviewPageDeps): ReviewPageService {
     (await resolve(repo, request)).resolved
 
   const effective: ReviewPageService['effective'] = async (repo, request) => {
+    const own = await readOwn(repo)
     const { nodes, resolved } = await resolve(repo, {
-      repoFiles: await repoFiles(repo),
+      repoFiles: own.files,
+      filesFailed: own.failed,
       ...(request.files && { files: request.files }),
       canRead: request.canRead,
     })
@@ -516,9 +556,10 @@ export function reviewPageService(deps: ReviewPageDeps): ReviewPageService {
 
   const view: ReviewPageService['view'] = async (repo, canRead) => {
     const key = repoKey(repo)
-    const files = await repoFiles(repo)
+    const own = await readOwn(repo)
+    const files = own.files
     const [{ page, nodes, includes, blocks }, open] = await Promise.all([
-      resolve(repo, { repoFiles: files, canRead }),
+      resolve(repo, { repoFiles: files, filesFailed: own.failed, canRead }),
       store.reviewRules.proposals({ repo: key, status: ['open'], limit: 200 }),
     ])
     const suggestions = open.map((proposal): PageSuggestionView => {
@@ -545,6 +586,11 @@ export function reviewPageService(deps: ReviewPageDeps): ReviewPageService {
       }
     })
     const warnings: ReviewRulesPageView['warnings'] = []
+    if (page.incomplete)
+      warnings.push({
+        message:
+          "The repository's files could not be read, so this page may miss @./REVIEW.md. Saving waits until they can be read.",
+      })
     if (!nodes.some((node) => node.kind === 'block' && node.id === 'defaults'))
       warnings.push({ message: 'Holtkeeper defaults are not on the page: they are read first.' })
     const directives = directiveViews(repo, nodes, includes, files)
@@ -576,11 +622,12 @@ export function reviewPageService(deps: ReviewPageDeps): ReviewPageService {
 
   const preview: ReviewPageService['preview'] = async (repo, at, canRead) => {
     const self = repoKey(repo)
-    const files = await repoFiles(repo)
+    const own = await readOwn(repo)
+    const files = own.files
     const nodes =
       'include' in at
         ? parseRulesPage(at.include.trim())
-        : parseRulesPage((await pageOf(repo, files)).text)
+        : parseRulesPage((await pageFrom(repo, own)).text)
     const node = nodes.find(
       (item) => item.kind === 'include' && ('include' in at || item.line === at.line),
     )

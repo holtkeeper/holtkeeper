@@ -46,6 +46,11 @@ export interface RulesEditorController {
   setProblems(lines: readonly number[]): void
   /** Moves the cursor to the start of a 1-based line and scrolls it into view. */
   goToLine(line: number): void
+  /**
+   * Scrolls the card of suggestion `id`, or the first one on the page, into view, even when it is
+   * not drawn yet.
+   */
+  scrollToSuggestion(id?: string): void
   /** The cursor, as an empty range for the picker's toolbar button. */
   cursor(): { from: number; to: number }
   /** Where `pos` is drawn, relative to the editor's box. */
@@ -194,6 +199,20 @@ export function RulesEditor({
           effects: EditorView.scrollIntoView(target.from, { y: 'center' }),
         })
         editor.focus()
+      },
+      scrollToSuggestion(id) {
+        const editor = current()
+        if (!editor) return
+        const placed = editor.state
+          .field(suggestionsField)
+          .filter((item) => id === undefined || item.id === id)
+          .toSorted((a, b) => a.pos - b.pos)[0]
+        if (!placed) return
+        editor.dispatch({
+          effects: EditorView.scrollIntoView(Math.min(placed.pos, editor.state.doc.length), {
+            y: 'center',
+          }),
+        })
       },
       cursor() {
         const head = current()?.state.selection.main.head ?? 0

@@ -44,7 +44,7 @@ const byCreation = (a: ReviewLink, b: ReviewLink) =>
 /** `ReviewRulesStore.includeCounts` over every link row. */
 export function includeCountsOf(
   rows: readonly Pick<ReviewLink, 'repo' | 'source'>[],
-): Map<string, { repos: number; files: Map<string, number> }> {
+): Map<string, { repos: number; includers: string[]; files: Map<string, number> }> {
   const repos = new Map<string, Set<string>>()
   const files = new Map<string, Map<string, Set<string>>>()
   for (const row of rows) {
@@ -63,6 +63,7 @@ export function includeCountsOf(
       key,
       {
         repos: set.size,
+        includers: [...set].toSorted(binary),
         files: new Map([...(files.get(key) ?? [])].map(([path, by]) => [path, by.size])),
       },
     ]),

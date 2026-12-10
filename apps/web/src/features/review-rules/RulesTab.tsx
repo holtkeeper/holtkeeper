@@ -78,7 +78,6 @@ function RulesPage({
 }) {
   const mutations = useReviewRuleMutations(repo)
   const editor = useRef<RulesEditorController | null>(null)
-  const surface = useRef<HTMLDivElement>(null)
   const hintId = useId()
   const [base, setBase] = useState(() => ({ version: view.version, text: normalize(view.text) }))
   const [text, setText] = useState(base.text)
@@ -140,10 +139,7 @@ function RulesPage({
     const target = Number(line)
     const timer = setTimeout(() => {
       if (target > 0) editor.current?.goToLine(target)
-      else if (section === 'suggestions')
-        surface.current
-          ?.querySelector('[data-suggestion]')
-          ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      else if (section === 'suggestions') editor.current?.scrollToSuggestion()
     }, 150)
     return () => clearTimeout(timer)
   }, [line, section])
@@ -291,15 +287,7 @@ function RulesPage({
         {!canManage ? <Tag>Read only</Tag> : null}
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           {open.length ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onPress={() =>
-                surface.current
-                  ?.querySelector('[data-suggestion]')
-                  ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-              }
-            >
+            <Button size="sm" variant="ghost" onPress={() => editor.current?.scrollToSuggestion()}>
               <span aria-hidden className="size-1.5 rounded-full bg-warning" />
               {plural(open.length, 'suggestion')}
             </Button>
@@ -382,7 +370,7 @@ function RulesPage({
           </ul>
         </Notice>
       ) : null}
-      <div ref={surface} className="relative rounded-xl border border-line bg-panel">
+      <div className="relative rounded-xl border border-line bg-panel">
         <RulesEditor
           key={canManage ? 'edit' : 'read'}
           initial={base.text}
@@ -439,9 +427,18 @@ function RulesPage({
         <HistorySheet
           repo={repo}
           canManage={canManage}
-          onRestore={(restored) =>
-            editor.current?.reset(normalize(restored), placementsOf(normalize(restored), open))
-          }
+          onRestore={(restored) => {
+            const restoredText = normalize(restored)
+            editor.current?.reset(
+              restoredText,
+              placementsOf(
+                restoredText,
+                view.suggestions.filter((item) => !gone.has(item.id)),
+              ),
+            )
+            setApplied([])
+            setProblems([])
+          }}
           onClose={() => setPanel(undefined)}
         />
       ) : null}

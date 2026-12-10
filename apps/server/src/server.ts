@@ -270,11 +270,6 @@ export async function startServer(
     })
     if (seeded.length > 0) log(`config: seeded defaults ${seeded.join(', ')}`)
   }
-  await migrateReviewModes({ store, now: () => new Date(), log }).catch((error: unknown) =>
-    log(
-      `settings: review mode migration failed: ${error instanceof Error ? error.message : String(error)}`,
-    ),
-  )
   const managed = await startManagedConfig({
     file: fileConfig,
     store,
@@ -285,6 +280,25 @@ export async function startServer(
   })
   // Everything below reads the effective config through this live view.
   const config = liveConfig(managed.source)
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- retried before anything can post
+      await migrateReviewModes({
+        store,
+        now: () => new Date(),
+        repos: () => listedRepos(store.kv, config).catch(() => []),
+        log,
+      })
+      break
+    } catch (error) {
+      log(
+        `settings: review mode migration failed (attempt ${attempt}): ${error instanceof Error ? error.message : String(error)}`,
+      )
+      if (attempt >= 3) throw error
+      // oxlint-disable-next-line no-await-in-loop -- retried before anything can post
+      await Bun.sleep(2_000)
+    }
+  }
   const artifacts = options.artifacts ?? artifactStoreFor(server)
   const reviewRules = reviewPageService({
     store,
@@ -588,7 +602,7 @@ export async function startServer(
             await listedRepos(store.kv, config),
           )
         },
-        { intervalMs: 6 * 3600_000, log },
+        { intervalMs: 3600_000, log },
       ),
       () => startLibraryIndex(deps, log),
       vulnIndexDuty(deps, { log }),

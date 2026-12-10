@@ -271,6 +271,23 @@ export function pickerKey(
   return { state: current, handled: false }
 }
 
+/** The picker text the server matches repositories against: without a leading `@`. */
+export const pickerSearchText = (query: string) => query.replace(/^@+/, '')
+
+/**
+ * Opens the repository a typed `<repo>/` jumps to once per jump target (`applied` is the last one
+ * opened): going back with Esc or opening another repository afterwards sticks until the typed
+ * target changes.
+ */
+export function pickerJump(
+  current: PickerState,
+  jump: string | undefined,
+  applied: string | undefined,
+): { state: PickerState; applied: string | undefined } {
+  if (!jump || jump === applied) return { state: current, applied: jump }
+  return { state: { ...current, column: 'files', open: jump, fileIndex: 0 }, applied: jump }
+}
+
 /**
  * The repository a typed `<repo>/<rest>` jumps into and the text that filters its files, when the
  * picker answer names exactly one (`jump`); `undefined` otherwise.

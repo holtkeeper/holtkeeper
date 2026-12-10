@@ -13,6 +13,7 @@ const schema = z.object({
 export const draftAction = defineAction({
   type: 'draft',
   schema,
+  posts: true,
   async run(action, context) {
     const { forge, event } = context
     const blocked = notOpen(context)

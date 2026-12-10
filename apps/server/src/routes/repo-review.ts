@@ -83,7 +83,9 @@ function repoReviewView(
  * `GET /api/repos/review?repo=` (`repos:read`) and `PUT /api/repos/review?repo=`
  * (`settings:write` on the repository): the repository's `mergeRequests.review` mode, and the
  * repository-exact entry people who manage the repository set to `automatic` or `requested`
- * (with or without the offer on new merge requests), or remove (`inherit`).
+ * (with or without the offer on new merge requests), or remove (`inherit`). Under a broader entry
+ * that offers nothing, a value that posts more (automatic, or with the offer) also needs
+ * `settings:write` on that entry's scope.
  */
 export function repoReviewRoutes(deps: ServerDeps) {
   const app = new Hono<Env>()
@@ -110,6 +112,21 @@ export function repoReviewRoutes(deps: ServerDeps) {
     const input: RepoReviewInput = await readBody(c, inputSchema)
     const entries = await deps.store.settings.list(KEY)
     const own = entries.filter((entry) => isOwnEntry(entry, repo))
+    const broader = resolveMergeRequestReview(
+      entries.filter((entry) => !isOwnEntry(entry, repo)),
+      repo,
+    )
+    const louder = 'inherit' in input ? false : input.mode === 'automatic' || input.offer !== false
+    if (
+      louder &&
+      broader.entry &&
+      broader.mode === 'requested' &&
+      !broader.offer &&
+      !can(principal, 'settings:write', { kind: 'scope', scope: broader.entry.scope })
+    )
+      throw new HTTPException(403, {
+        message: `${patternOf(broader.entry)} is reviewed only when asked, with nothing offered; only someone who manages ${patternOf(broader.entry)} can change that for this repository`,
+      })
     const before = repoReviewView(entries, repo, true)
     for (const entry of own.slice(1)) await deps.store.settings.remove(entry.id)
     if ('inherit' in input) {

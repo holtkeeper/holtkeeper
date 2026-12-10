@@ -188,6 +188,28 @@ describe('merge request policies in webhooks', () => {
     expect(events).toContain('mr_policy.intent "docs"')
   })
 
+  test('a quiet repository neither approves nor labels on its own', async () => {
+    await store.settings.put({
+      id: 'quiet',
+      key: 'mergeRequests.review',
+      scope: { all: true },
+      value: { mode: 'requested', offer: false },
+      secret: false,
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    })
+    pipeline = 'success'
+    mr.sourceBranch = 'release/1.2'
+    await hook('Merge Request Hook', mergeRequestHook('open'))
+    mr.sourceBranch = 'feature/docs'
+    await hook('Merge Request Hook', mergeRequestHook('open'))
+    expect(reviews).toEqual([])
+    expect(labelUpdates).toEqual([])
+    const skipped = (await store.audit.list()).events
+      .filter((e) => e.action === 'mr_policy.skipped')
+      .map((e) => e.details?.action)
+    expect(skipped).toEqual(expect.arrayContaining(['approve', 'label']))
+  })
+
   test('a green pipeline on the head fires a deferred approval once', async () => {
     mr.sourceBranch = 'release/1.2'
     mr.title = 'Release 1.2'

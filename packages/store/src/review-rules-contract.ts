@@ -178,6 +178,11 @@ export function reviewRulesStoreTests(store: () => Store): void {
     )
     const counts = await rules.includeCounts()
     expect(counts.get(core.repo)?.repos).toBe(3)
+    expect(counts.get(core.repo)?.includers).toEqual([
+      'work:acme/shop-api',
+      'work:acme/shop-cli',
+      'work:acme/shop-web',
+    ])
     expect(Object.fromEntries(counts.get(core.repo)?.files ?? [])).toEqual({
       'REVIEW.md': 2,
       'docs/a.md': 1,

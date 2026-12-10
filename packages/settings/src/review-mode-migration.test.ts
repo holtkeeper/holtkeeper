@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { SettingEntry } from '@holtkeeper/store'
 
+import { resolveMergeRequestReview } from './merge-request-review.ts'
 import { planReviewModeMigration, type ReviewModeMigration } from './review-mode-migration.ts'
 
 const now = new Date('2026-12-10T12:00:00.000Z')
@@ -170,5 +171,91 @@ describe('planReviewModeMigration', () => {
     const again = planReviewModeMigration(apply(entries, plan), now)
     expect(again.puts).toEqual([])
     expect(again.removes).toEqual([])
+  })
+
+  describe('keeps what each repository did before', () => {
+    const shapes = { repos: ['acme:shapes/**'] }
+    const widgetScope = { repos: ['acme:shapes/widget'] }
+    const widgetRepo = { forge: 'acme', path: 'shapes/widget' }
+    const gadgetRepo = { forge: 'acme', path: 'shapes/gadget' }
+    const modeOf = (entries: readonly SettingEntry[], repo: typeof widgetRepo) => {
+      const { entry: _, ...value } = resolveMergeRequestReview(entries, repo)
+      return value
+    }
+
+    test('a narrower automatic entry under a freeze stays quiet', () => {
+      const entries = [
+        entry('f', 'repo.freeze', { frozen: true, reason: 'Freeze' }, shapes),
+        entry('a', 'mergeRequests.review', { mode: 'automatic' }, widgetScope),
+      ]
+      const plan = planReviewModeMigration(entries, now)
+      const after = apply(entries, plan)
+      expect(modeOf(after, widgetRepo)).toEqual({
+        mode: 'requested',
+        offer: false,
+        reason: 'Freeze',
+      })
+      expect(plan.notes).toContainEqual(expect.objectContaining({ id: 'a', action: 'tightened' }))
+      expect(planReviewModeMigration(after, now, [widgetRepo])).toEqual({
+        puts: [],
+        removes: [],
+        notes: [],
+      })
+    })
+
+    test('a lift becomes the review value that applied under the freeze', () => {
+      const entries = [
+        entry('f', 'repo.freeze', { frozen: true, reason: 'Freeze' }, shapes),
+        entry('r', 'mergeRequests.review', { mode: 'requested' }, shapes),
+        entry('l', 'repo.freeze', { frozen: false }, widgetScope),
+      ]
+      const after = apply(entries, planReviewModeMigration(entries, now))
+      expect(modeOf(after, widgetRepo)).toEqual({ mode: 'requested', offer: true })
+      expect(modeOf(after, gadgetRepo)).toEqual({
+        mode: 'requested',
+        offer: false,
+        reason: 'Freeze',
+      })
+    })
+
+    test('a newer lift at the same scope beats an older freeze', () => {
+      const entries = [
+        entry('f', 'repo.freeze', { reason: 'Old' }, widgetScope, '2026-10-01T00:00:00.000Z'),
+        entry('l', 'repo.freeze', { frozen: false }, widgetScope, '2026-11-01T00:00:00.000Z'),
+      ]
+      const plan = planReviewModeMigration(entries, now)
+      expect(plan.notes).toContainEqual(
+        expect.objectContaining({ id: 'f', action: 'dropped-overridden' }),
+      )
+      expect(modeOf(apply(entries, plan), widgetRepo)).toEqual({ mode: 'automatic' })
+    })
+
+    test('a listed repository that would get louder is pinned to its former value', () => {
+      const entries = [
+        entry('f', 'repo.freeze', { reason: 'Freeze' }, { repos: ['acme:shapes/*'] }),
+        entry(
+          'a',
+          'mergeRequests.review',
+          { mode: 'automatic' },
+          {
+            repos: ['acme:shapes/widget', 'acme:other/x'],
+          },
+        ),
+      ]
+      const plan = planReviewModeMigration(entries, now, [widgetRepo, gadgetRepo])
+      const after = apply(entries, plan)
+      expect(plan.puts).toContainEqual(
+        expect.objectContaining({
+          id: 'review-mode-migration:acme:shapes/widget',
+          scope: { repos: ['acme:shapes/widget'] },
+          value: { mode: 'requested', offer: false, reason: 'Freeze' },
+        }),
+      )
+      expect(modeOf(after, widgetRepo).mode).toBe('requested')
+      expect(modeOf(after, gadgetRepo).mode).toBe('requested')
+      expect(modeOf(after, { forge: 'acme', path: 'other/x' })).toEqual({ mode: 'automatic' })
+      const again = planReviewModeMigration(after, now, [widgetRepo, gadgetRepo])
+      expect(again.puts).toEqual([])
+    })
   })
 })

@@ -7,7 +7,9 @@ import {
   initialPickerState,
   jumpOf,
   pickerFileSections,
+  pickerJump,
   pickerKey,
+  pickerSearchText,
   pickerRepoSections,
   repoRowDetail,
   typedDirective,
@@ -151,6 +153,17 @@ describe('picker keyboard', () => {
       fileIndex: 0,
     })
     expect(press(opened, 'Escape').state.column).toBe('repos')
+  })
+
+  test('a jump opens its repository once; Esc and another repository stick', () => {
+    const jumped = pickerJump(initialPickerState, 'work:shapes/price-lib', undefined)
+    expect(jumped.state).toMatchObject({ column: 'files', open: 'work:shapes/price-lib' })
+    const back = press(jumped.state, 'Escape').state
+    expect(pickerJump(back, 'work:shapes/price-lib', jumped.applied).state).toBe(back)
+    const other = { ...back, column: 'files' as const, open: 'work:shapes/storefront' }
+    expect(pickerJump(other, 'work:shapes/price-lib', jumped.applied).state).toBe(other)
+    expect(pickerJump(back, undefined, jumped.applied).applied).toBeUndefined()
+    expect(pickerSearchText('@price-lib/')).toBe('price-lib/')
   })
 
   test('Esc in the repositories column closes the picker', () => {

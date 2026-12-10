@@ -36,7 +36,7 @@ describe('evaluatePolicies', () => {
     expect(pushed.outcomes.map((o) => o.status)).toEqual(['done', 'done'])
   })
 
-  test('with comments off, comment and label are skipped and approval goes without a summary', async () => {
+  test('in a quiet repository, actions that write on the merge request are skipped', async () => {
     const { forge, calls } = fakeForge({ files: [diffFile('a')] })
     const result = await evaluatePolicies({
       policies: [
@@ -51,15 +51,14 @@ describe('evaluatePolicies', () => {
       event: mrEvent({ mr: { headSha: 'sha1' } }),
       forge,
       memory: createMemory(),
-      commentsOff: true,
+      quiet: true,
     })
     expect(result.outcomes.map((o) => [o.action, o.status, o.detail])).toEqual([
-      ['comment', 'skipped', 'merge request comments are off'],
-      ['label', 'skipped', 'merge request comments are off'],
-      ['approve', 'done', 'approved'],
+      ['comment', 'skipped', 'the repository is reviewed only when asked'],
+      ['label', 'skipped', 'the repository is reviewed only when asked'],
+      ['approve', 'skipped', 'the repository is reviewed only when asked'],
     ])
-    expect(calls.map((call) => call.method)).toEqual(['submitReview'])
-    expect(calls[0]?.args[2]).toMatchObject({ event: 'approve', comments: [], summary: undefined })
+    expect(calls).toEqual([])
   })
 
   test('deferred, failed and dry-run actions are not remembered', async () => {

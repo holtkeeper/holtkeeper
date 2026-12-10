@@ -60,7 +60,7 @@ import {
 import { reviewPageService } from '../review-page.ts'
 import { setProposalsStatus } from '../review-proposals.ts'
 import { reviewDrafts, writeReviewDraft } from '../review-rules-draft.ts'
-import { readRulesIndex, repoRefOf } from '../review-rules.ts'
+import { readRulesIndex, readRulesSummaries, repoRefOf } from '../review-rules.ts'
 import { rulesIndex } from '../rules-index.ts'
 import { commitConventionsReader } from '../tools/commits.ts'
 import { listedRepos } from '../updates.ts'
@@ -70,6 +70,7 @@ const idField = z.string().min(1).max(100)
 const DEFAULTS_KEY = 'review.defaults'
 const RECENT_MAX = 20
 const RECENT_TTL_SECONDS = 180 * 24 * 3600
+const INCLUDERS_TTL_MS = 30_000
 
 const pageSchema = z.object({
   repo: repoField,
@@ -205,6 +206,19 @@ export function reviewRuleRoutes(deps: ServerDeps) {
   }
   const recentOf = async (principal: Principal) =>
     recentSchema.safeParse(await store.kv?.get(recentKey(principal))).data ?? []
+  let includers: { at: number; value: Promise<Map<string, string[]>> } | undefined
+  const includersOf = () => {
+    if (!includers || Date.now() - includers.at > INCLUDERS_TTL_MS) {
+      const value = store.reviewRules
+        .includeCounts()
+        .then((counts) => new Map([...counts].map(([key, count]) => [key, count.includers])))
+      value.catch(() => {
+        includers = undefined
+      })
+      includers = { at: Date.now(), value }
+    }
+    return includers.value
+  }
 
   app.get('/review-rules/page', async (c) => {
     const repo = reader(c, c.req.query('repo') ?? '')
@@ -228,6 +242,11 @@ export function reviewRuleRoutes(deps: ServerDeps) {
     const text = normalizePageText(body.text)
     const nodes = parseRulesPage(text)
     const before = await pages.pageOf(repo)
+    if (before.computed && before.incomplete)
+      throw new HTTPException(503, {
+        message:
+          "the repository's files could not be read, so the page it starts from is not known yet; try again in a moment",
+      })
     const previous = new Set(
       parseRulesPage(before.text).flatMap((node) =>
         node.kind === 'include' ? [includeKey(node.target, self)] : [],
@@ -246,12 +265,12 @@ export function reviewRuleRoutes(deps: ServerDeps) {
         })
         continue
       }
+      if (previous.has(key)) continue
       // oxlint-disable-next-line no-await-in-loop -- at most 30 directives
       if (!(ref.forge in config.forges) || !(await knownRepo(ref))) {
         problems.push({ line: node.line, message: `Holtkeeper does not know ${ref.path}.` })
         continue
       }
-      if (previous.has(key)) continue
       added.push(key)
       if (!can(principal, 'repos:read', { kind: 'repo', repo: ref }))
         problems.push({ line: node.line, message: `You cannot read ${ref.path}` })
@@ -483,21 +502,33 @@ export function reviewRuleRoutes(deps: ServerDeps) {
     const repo = reader(c, query.repo)
     const principal = principalOf(c)
     const self = repoKey(repo)
-    const q = (query.q ?? '').trim()
+    const q = (query.q ?? '').trim().replace(/^@+/, '')
     const candidates = (await listed()).filter(
       (item) =>
         item.forge === repo.forge && can(principal, 'repos:read', { kind: 'repo', repo: item }),
     )
     if (!candidates.some((item) => repoKey(item) === self)) candidates.push(repo)
-    const [counts, recent] = await Promise.all([
-      store.reviewRules.includeCounts(),
+    const [byIncluded, recent, summaries] = await Promise.all([
+      includersOf(),
       recentOf(principal),
+      readRulesSummaries(store.kv, repo.forge),
     ])
     const recentSet = new Set(recent)
-    const rowOf = async (item: RepoRef): Promise<PickerRepoRow> => {
+    const canRead = canReadOf(principal)
+    const readable = new Map<string, boolean>()
+    const readableIncluder = (key: string) => {
+      let known = readable.get(key)
+      if (known === undefined) {
+        const ref = repoRefOf(key)
+        known = Boolean(ref && canRead(ref))
+        readable.set(key, known)
+      }
+      return known
+    }
+    const rowOf = (item: RepoRef): PickerRepoRow => {
       const key = repoKey(item)
-      const entry = await readRulesIndex(store.kv, key)
-      const included = counts.get(key)?.repos ?? 0
+      const entry = summaries.get(item.path)
+      const included = (byIncluded.get(key) ?? []).filter(readableIncluder).length
       return {
         repo: key,
         name: nameOf(key),
@@ -508,7 +539,7 @@ export function reviewRuleRoutes(deps: ServerDeps) {
         ...(recentSet.has(key) && { recent: true as const }),
       }
     }
-    const rows = await Promise.all(candidates.map(rowOf))
+    const rows = candidates.map(rowOf)
     const scored = rows
       .map((row) => ({ row, score: pickerScore(q, row.repo) }))
       .filter(({ row, score }) => score > 0 || row.repo === self)
@@ -568,8 +599,7 @@ export function reviewRuleRoutes(deps: ServerDeps) {
             row.name.toLowerCase() === jumpTo || repoPathOf(row.repo).toLowerCase() === jumpTo,
         )
       : []
-    const unknown = candidates.filter((_, i) => rows[i]?.reviewMd === 'unknown')
-    if (index && unknown.length) background(index.ensure(unknown, { max: 20 }))
+    if (index) background(index.ensure(candidates, { max: 20 }))
     return c.json<PickerReposAnswer>({
       query: q,
       total: candidates.length,
@@ -593,10 +623,16 @@ export function reviewRuleRoutes(deps: ServerDeps) {
     const query = readQuery(c, pickerFilesQuery)
     const repo = reader(c, query.repo)
     const target = reader(c, query.target)
+    if (
+      target.forge !== repo.forge ||
+      !(target.forge in config.forges) ||
+      !(await knownRepo(target))
+    )
+      throw new HTTPException(404, { message: 'Holtkeeper does not list this repository' })
     const self = repoKey(repo)
     const key = repoKey(target)
     let entry = await readRulesIndex(store.kv, key)
-    if (!entry && index) {
+    if ((!entry || Date.parse(entry.checkedAt) === 0) && index) {
       await Promise.race([index.ensure([target], { max: 1 }), Bun.sleep(10_000)])
       entry = await readRulesIndex(store.kv, key)
     }

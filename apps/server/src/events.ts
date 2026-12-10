@@ -209,8 +209,8 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  * tags also to the release announcements (`releaseAnnouncerFor`).
  * In a repository reviewed only when asked with nothing offered (`mergeRequests.review` mode
  * `requested`, `offer: false`) nothing queues a review or posts by itself and policies run with
- * `commentsOff` (their comment and label actions are skipped) unless a person triggered them with
- * a command; mentions, `/holtkeeper review`, other commands and thread replies are answered as
+ * `quiet` (actions that write on the merge request are skipped) unless a person triggered them
+ * with a command; mentions, `/holtkeeper review`, other commands and thread replies are answered as
  * anywhere else. Events by
  * the forge's bot username or carrying Holtkeeper's note marker are ignored. A job already
  * queued or running with the same ref and options is not queued again, so the same change seen
@@ -390,7 +390,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           memory,
           ...(botUser !== undefined && { botUser }),
           bots: [...(botUser ? [botUser] : []), ...DEFAULT_BOT_GLOBS],
-          commentsOff: input.action !== 'command' && (await quietFor(deps, repo)) !== undefined,
+          quiet: input.action !== 'command' && (await quietFor(deps, repo)) !== undefined,
         })
         for (const outcome of result.outcomes)
           await audit(

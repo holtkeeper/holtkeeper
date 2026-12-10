@@ -50,13 +50,55 @@ describe('migrateReviewModes', () => {
     expect(await migrateReviewModes({ store, now })).toMatchObject({ status: 'already' })
   })
 
-  test('a lease held by another process skips the run', async () => {
+  test('a lease held by another process waits for its marker, or fails', async () => {
     const store = memoryStore()
     await seed(store)
     await store.kv?.acquireLease?.('migration:review-modes', 'other', 120, now())
-    expect(await migrateReviewModes({ store, now, holder: 'me' })).toMatchObject({
-      status: 'elsewhere',
+    const waited = await migrateReviewModes({
+      store,
+      now,
+      holder: 'me',
+      sleep: async () => store.kv?.set(REVIEW_MODE_MIGRATION_MARKER, { at: now().toISOString() }),
     })
+    expect(waited).toMatchObject({ status: 'already' })
+    await store.kv?.delete(REVIEW_MODE_MIGRATION_MARKER)
+    const failed = await migrateReviewModes({ store, now, holder: 'me', waitMs: 0 }).catch(
+      (error: unknown) => String(error),
+    )
+    expect(failed).toContain('another process holds')
     expect(await store.settings.list('repo.freeze')).toHaveLength(1)
+  })
+
+  test('repositories that would get louder keep their former mode', async () => {
+    const store = memoryStore()
+    await store.settings.put({
+      id: 'freeze',
+      key: 'repo.freeze',
+      scope: { repos: ['acme:shapes/*'] },
+      value: { frozen: true, reason: 'Vendored' },
+      secret: false,
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    })
+    await store.settings.put({
+      id: 'fast',
+      key: 'mergeRequests.review',
+      scope: { repos: ['acme:shapes/widget', 'acme:other/tool'] },
+      value: { mode: 'automatic' },
+      secret: false,
+      updatedAt: '2026-11-02T00:00:00.000Z',
+    })
+    const lines: string[] = []
+    await migrateReviewModes({
+      store,
+      now,
+      repos: async () => [{ forge: 'acme', path: 'shapes/widget' }],
+      log: (line) => lines.push(line),
+    })
+    expect(
+      (await store.settings.list('mergeRequests.review')).find(
+        (entry) => entry.id === 'review-mode-migration:acme:shapes/widget',
+      )?.value,
+    ).toEqual({ mode: 'requested', offer: false, reason: 'Vendored' })
+    expect(lines.some((line) => line.includes('pinned'))).toBe(true)
   })
 })

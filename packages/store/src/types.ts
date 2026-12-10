@@ -681,9 +681,12 @@ export interface ReviewRulesStore {
   ): Promise<void>
   /**
    * How many other repositories include each source repository, keyed by its `forge:path`:
-   * distinct including repositories in all, and per file path (`''` for its rules page).
+   * distinct including repositories in all, which ones (`includers`, sorted), and per file path
+   * (`''` for its rules page).
    */
-  includeCounts(): Promise<Map<string, { repos: number; files: Map<string, number> }>>
+  includeCounts(): Promise<
+    Map<string, { repos: number; includers: string[]; files: Map<string, number> }>
+  >
   /** Most recently updated first; `limit` defaults to 200. */
   proposals(filter: ProposalFilter): Promise<ReviewProposal[]>
   getProposal(id: string): Promise<ReviewProposal | undefined>

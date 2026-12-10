@@ -145,6 +145,25 @@ describe('repository review mode', () => {
     })
   })
 
+  test('only who manages a broader quiet scope makes one repository louder', async () => {
+    await store.settings.put({
+      id: 'everything',
+      key: 'mergeRequests.review',
+      scope: { all: true },
+      value: { mode: 'requested', offer: false, reason: 'Ask first' },
+      secret: false,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    })
+    expect((await call('PUT', 'maintainer', { mode: 'automatic' })).status).toBe(403)
+    expect((await call('PUT', 'maintainer', { mode: 'requested' })).status).toBe(403)
+    expect(
+      await view(call('PUT', 'maintainer', { mode: 'requested', offer: false, reason: 'Ours' })),
+    ).toMatchObject({ source: 'repository', offer: false })
+    expect(await view(call('PUT', 'admin', { mode: 'automatic' }))).toMatchObject({
+      mode: 'automatic',
+    })
+  })
+
   test('the generic settings API leaves review modes to admins', async () => {
     await store.settings.put({
       id: 'quiet',

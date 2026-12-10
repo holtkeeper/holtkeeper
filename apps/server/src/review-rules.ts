@@ -47,8 +47,64 @@ const rulesIndexSchema = z.object({
  */
 export type RepoRulesIndex = z.infer<typeof rulesIndexSchema>
 
-/** The kv key of a repository's rules index entry. */
-export const rulesIndexKey = (repo: string) => `rules:summary:${repo}`
+const rulesIndexKey = (repo: string) => `rules:summary:${repo}`
+
+const summaryRowSchema = z.object({
+  reviewMd: z.boolean(),
+  rules: z.number(),
+  docsTotal: z.number(),
+  checkedAt: z.string(),
+  head: z.string().optional(),
+})
+const summariesSchema = z.object({ repos: z.record(z.string(), summaryRowSchema) })
+
+/** The part of a repository's rules index entry the picker lists, kept for a whole forge at once. */
+export type RulesSummaryRow = z.infer<typeof summaryRowSchema>
+
+const summariesKey = (forge: string) => `rules:summaries:${forge}`
+
+/** Every `RulesSummaryRow` of `forge`, keyed by repository path, read with one kv call. */
+export async function readRulesSummaries(
+  kv: Pick<KvStore, 'get'> | undefined,
+  forge: string,
+): Promise<Map<string, RulesSummaryRow>> {
+  if (!kv) return new Map()
+  const parsed = summariesSchema.safeParse(await kv.get(summariesKey(forge))).data
+  return new Map(Object.entries(parsed?.repos ?? {}))
+}
+
+type IndexKv = Pick<KvStore, 'get' | 'set'> & Partial<Pick<KvStore, 'compareAndSet'>>
+
+/**
+ * Stores `entry` as the rules index entry of `repo` and its row of the forge's summaries
+ * (`readRulesSummaries`). The summaries are updated with `compareAndSet` where the store has it,
+ * retried a few times; a lost update only leaves the row missing, so the repository is indexed
+ * again.
+ */
+export async function writeRulesIndex(kv: IndexKv, repo: RepoRef, entry: RepoRulesIndex) {
+  await kv.set(rulesIndexKey(`${repo.forge}:${repo.path}`), entry, INDEX_TTL_SECONDS)
+  const row: RulesSummaryRow = {
+    reviewMd: entry.reviewMd,
+    rules: entry.rules,
+    docsTotal: entry.docsTotal,
+    checkedAt: entry.checkedAt,
+    ...(entry.head && { head: entry.head }),
+  }
+  const key = summariesKey(repo.forge)
+  for (let attempt = 0; attempt < 5; attempt++) {
+    // oxlint-disable-next-line no-await-in-loop -- compare-and-set retries
+    const raw = await kv.get(key)
+    const repos = summariesSchema.safeParse(raw).data?.repos ?? {}
+    const next = { repos: { ...repos, [repo.path]: row } }
+    if (!kv.compareAndSet) {
+      // oxlint-disable-next-line no-await-in-loop -- compare-and-set retries
+      await kv.set(key, next, INDEX_TTL_SECONDS)
+      return
+    }
+    // oxlint-disable-next-line no-await-in-loop -- compare-and-set retries
+    if (await kv.compareAndSet(key, raw, next, INDEX_TTL_SECONDS)) return
+  }
+}
 
 /** The stored rules index entry of `repo` (`forge:path`); `undefined` when none is valid. */
 export async function readRulesIndex(
@@ -64,13 +120,13 @@ export async function readRulesIndex(
  * order). Lists the whole tree when the forge can, else reads only the root files. With a head
  * sha and `kv` the texts are kept under that sha for seven days and served from there while the
  * head stays; without a head sha every call reads the forge. With `kv` it also writes the
- * repository's rules index entry (`readRulesIndex`) unless one for the same head is stored.
+ * repository's rules index entry (`writeRulesIndex`) unless one for the same head is stored.
  */
 export async function readForgeRuleFiles(input: {
   forge: RuleFilesForge
   forgeId: string
   repo: string
-  kv?: Pick<KvStore, 'get' | 'set'>
+  kv?: IndexKv
   now?: () => Date
 }): Promise<RepoRuleFile[]> {
   const head = await input.forge.headCommit?.(input.repo)
@@ -119,7 +175,7 @@ export async function readForgeRuleFiles(input: {
       docs: docs.paths,
       docsTotal: docs.total,
     }
-    await input.kv.set(rulesIndexKey(indexKey), entry, INDEX_TTL_SECONDS)
+    await writeRulesIndex(input.kv, { forge: input.forgeId, path: input.repo }, entry)
   }
   return parsed
 }

@@ -49,11 +49,14 @@ Built in: `llm.provider` (global; the id or name of an AI provider credential, s
 
 ## Review mode migration
 
-`planReviewModeMigration(entries, now)` is the pure plan the server applies once to move the retired read-only and silent settings into `mergeRequests.review` (`ReviewModeMigration { puts, removes, notes }`):
+`planReviewModeMigration(entries, now, repos?)` is the pure plan the server applies once to move the retired read-only and silent settings into `mergeRequests.review` (`ReviewModeMigration { puts, removes, notes }`):
 
 - `repo.freeze` entries in force with `frozen` true, true `repo.readOnly` entries and silent `mergeRequests.review` entries become `{ mode: 'requested', offer: false }` at the same scope, with the same reason;
-- a lift (`frozen: false`) becomes `{ mode: 'automatic' }` only where no `mergeRequests.review` entry exists at its scope, else it is dropped;
+- of `repo.freeze` entries at one scope only the newest counts, as it did before: an older freeze under a newer lift is dropped (`dropped-overridden`);
+- a lift (`frozen: false`) becomes, where no `mergeRequests.review` entry exists at its scope, the review value that applied without the freeze (for a lift naming one repository; `automatic` for wider ones), else it is dropped;
 - entries of one scope merge into one, the stricter value winning (requested without offer, then requested, then automatic); the existing review entry keeps its id;
+- a review entry narrower than a freeze that covered it, and not lifted, becomes requested without an offer (`tightened`), since the freeze used to win over it;
+- then every repository of `repos` and every repository an entry names exactly is compared before and after: where the plan would treat it less strictly than before, its exact entry gets the former value (`tightened`), or a new exact entry `review-mode-migration:<forge>:<path>` holds it (`pinned`);
 - expired entries are dropped; an `until` still ahead is lost (`until-lost` note), the converted entry lasting until removed;
 - running it on its own output changes nothing.
 

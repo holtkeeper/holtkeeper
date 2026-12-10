@@ -9,6 +9,7 @@ const schema = z.object({ type: z.literal('close') })
 export const closeAction = defineAction({
   type: 'close',
   schema,
+  posts: true,
   async run(_action, context) {
     const { forge, event } = context
     const blocked = notOpen(context)

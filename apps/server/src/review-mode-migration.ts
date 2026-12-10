@@ -1,3 +1,4 @@
+import type { RepoRef } from '@holtkeeper/forge'
 import { planReviewModeMigration, type ReviewModeMigrationNote } from '@holtkeeper/settings'
 import { SYSTEM_ACTOR, type Store } from '@holtkeeper/store'
 
@@ -6,47 +7,65 @@ export const REVIEW_MODE_MIGRATION_MARKER = 'migration:review-modes:v1'
 
 const LEASE_KEY = 'migration:review-modes'
 const LEASE_SECONDS = 120
+const WAIT_STEP_MS = 1_000
 
 const KEYS = ['mergeRequests.review', 'repo.freeze', 'repo.readOnly'] as const
 
 const ownEvent = (note: ReviewModeMigrationNote) =>
   note.action === 'dropped-expired' ||
   note.action === 'dropped-lift' ||
+  note.action === 'dropped-overridden' ||
   note.action === 'until-lost'
 
 /** What `migrateReviewModes` did. */
 export interface ReviewModeMigrationResult {
-  status: 'done' | 'already' | 'elsewhere'
+  status: 'done' | 'already'
   converted: number
   removed: number
 }
 
 /**
  * Moves the retired read-only and silent settings into `mergeRequests.review` once
- * (`planReviewModeMigration`): writes the planned entries, removes the merged and dropped ones,
- * appends one `settings.migrate` audit event per written entry and per dropped or shortened
- * entry, logs every `until` that could not be kept, then sets a kv marker. A process that finds
- * the marker, or a lease held by another process, does nothing. Without kv it runs on every
- * start, which changes nothing once the store is migrated.
+ * (`planReviewModeMigration`, checking `repos` one by one): writes the planned entries, removes
+ * the merged and dropped ones, appends one `settings.migrate` audit event per written entry and
+ * per dropped or shortened entry, logs every `until` that could not be kept and every repository
+ * kept from getting louder, then sets a kv marker. A process that finds the marker does nothing;
+ * one that finds the lease held by another process waits for the marker (or the lease to free) up
+ * to `waitMs` (default the lease's two minutes) and throws when neither comes, so the caller never
+ * goes on unmigrated. Without kv it runs on every start, which changes nothing once the store is
+ * migrated.
  */
 export async function migrateReviewModes(deps: {
   store: Pick<Store, 'settings' | 'audit'> & Partial<Pick<Store, 'kv'>>
   now: () => Date
+  repos?: () => Promise<readonly RepoRef[]>
   log?: (line: string) => void
   holder?: string
+  waitMs?: number
+  sleep?: (ms: number) => Promise<unknown>
 }): Promise<ReviewModeMigrationResult> {
   const { store, now } = deps
   const kv = store.kv
-  if (kv && (await kv.get(REVIEW_MODE_MIGRATION_MARKER)) !== undefined)
-    return { status: 'already', converted: 0, removed: 0 }
   const holder = deps.holder ?? crypto.randomUUID()
-  if (kv?.acquireLease) {
+  const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms))
+  const deadline = Date.now() + (deps.waitMs ?? LEASE_SECONDS * 1000)
+  for (;;) {
+    // oxlint-disable-next-line no-await-in-loop -- polls until the marker or the lease
+    if (kv && (await kv.get(REVIEW_MODE_MIGRATION_MARKER)) !== undefined)
+      return { status: 'already', converted: 0, removed: 0 }
+    if (!kv?.acquireLease) break
+    // oxlint-disable-next-line no-await-in-loop -- polls until the marker or the lease
     const lease = await kv.acquireLease(LEASE_KEY, holder, LEASE_SECONDS, now())
-    if (lease.holder !== holder) return { status: 'elsewhere', converted: 0, removed: 0 }
+    if (lease.holder === holder) break
+    if (Date.now() >= deadline)
+      throw new Error('another process holds the review mode migration and did not finish it')
+    // oxlint-disable-next-line no-await-in-loop -- polls until the marker or the lease
+    await sleep(WAIT_STEP_MS)
   }
   try {
     const entries = (await Promise.all(KEYS.map((key) => store.settings.list(key)))).flat()
-    const plan = planReviewModeMigration(entries, now())
+    const repos = (await deps.repos?.()) ?? []
+    const plan = planReviewModeMigration(entries, now(), repos)
     const byId = new Map(entries.map((entry) => [entry.id, entry]))
     const at = now().toISOString()
     for (const put of plan.puts) await store.settings.put(put)
@@ -88,6 +107,11 @@ export async function migrateReviewModes(deps: {
           `settings: ${note.key} entry ${note.id} ended at ${note.detail}; the converted review mode lasts until removed`,
         )
     }
+    for (const note of plan.notes)
+      if (note.action === 'tightened' || note.action === 'pinned')
+        deps.log?.(
+          `settings: ${note.action} mergeRequests.review entry ${note.id} so ${note.detail} keeps its former review mode`,
+        )
     if (plan.puts.length || plan.removes.length)
       deps.log?.(
         `settings: moved read-only and silent entries to mergeRequests.review (${plan.puts.length} written, ${plan.removes.length} removed)`,

@@ -41,8 +41,10 @@ const edited: { noteId: number; body: string }[] = []
 
 const forge = {
   readFile: async (repo: string, path: string) => files[repo]?.[path],
-  listFiles: async (repo: string) =>
-    Object.keys(files[repo] ?? {}).map((path) => ({ path, type: 'file' })),
+  listFiles: async (repo: string) => {
+    if (repo === 'shapes/broken') throw new Error('forge is down')
+    return Object.keys(files[repo] ?? {}).map((path) => ({ path, type: 'file' }))
+  },
   headCommit: async () => 'abc123',
   fileWebUrl: (repo: string, path: string, ref: string) =>
     `https://forge.test/${repo}/-/blob/${ref}/${path}`,
@@ -138,12 +140,11 @@ beforeEach(() => {
   })
 })
 
-const listFleet = () =>
+const listFleet = (
+  paths = ['shapes/circle', 'shapes/base', 'shapes/square', 'colors/red', 'shapes/broken'],
+) =>
   store.kv?.set('poll-fleet:work', {
-    repos: ['shapes/circle', 'shapes/base', 'shapes/square', 'colors/red'].map((path) => ({
-      forge: 'work',
-      path,
-    })),
+    repos: paths.map((path) => ({ forge: 'work', path })),
     attempts: [],
   })
 
@@ -301,6 +302,38 @@ describe('PUT /api/review-rules/page', () => {
   })
 })
 
+describe('pages of repositories that changed', () => {
+  test('an include of a repository that left the listing does not block a save', async () => {
+    await listFleet()
+    const text = '@work:shapes/square//REVIEW.md\n'
+    await json(call('PUT', '/review-rules/page', 'maintainer', { repo, text, expectedVersion: 0 }))
+    await listFleet(['shapes/circle', 'shapes/base'])
+    await json(
+      call('PUT', '/review-rules/page', 'maintainer', {
+        repo,
+        text: `# Widgets\n\n${text}`,
+        expectedVersion: 1,
+      }),
+    )
+  })
+
+  test('a computed page whose files cannot be read warns and is not saved', async () => {
+    const broken = 'work:shapes/broken'
+    const view = await json<ReviewRulesPageView>(
+      call('GET', `/review-rules/page?repo=${broken}`, 'maintainer'),
+    )
+    expect(view.warnings.map((item) => item.message)).toContainEqual(
+      expect.stringContaining('could not be read'),
+    )
+    const refused = await call('PUT', '/review-rules/page', 'maintainer', {
+      repo: broken,
+      text: '@@defaults\n',
+      expectedVersion: 0,
+    })
+    expect(refused.status).toBe(503)
+  })
+})
+
 describe('defaults', () => {
   test('turning an item off is stamped and kept at repository scope', async () => {
     const off = await json<ReviewDefaultsView>(
@@ -338,13 +371,21 @@ describe('picker', () => {
     const answer = await json<PickerReposAnswer>(
       call('GET', `/review-rules/picker/repos?repo=${repo}&hasReviewMd=0`, 'reader'),
     )
-    expect(answer.total).toBe(3)
+    expect(answer.total).toBe(4)
     expect(answer.this?.repo).toBe(repo)
-    expect(answer.other.map((row) => row.repo)).toEqual(['work:shapes/base', 'work:shapes/square'])
+    expect(answer.other.map((row) => row.repo)).toEqual([
+      'work:shapes/base',
+      'work:shapes/broken',
+      'work:shapes/square',
+    ])
     const matched = await json<PickerReposAnswer>(
       call('GET', `/review-rules/picker/repos?repo=${repo}&hasReviewMd=0&q=bas`, 'reader'),
     )
     expect(matched.other.map((row) => row.repo)).toEqual(['work:shapes/base'])
+    const typed = await json<PickerReposAnswer>(
+      call('GET', `/review-rules/picker/repos?repo=${repo}&hasReviewMd=0&q=@base/`, 'reader'),
+    )
+    expect(typed.jump).toBe('work:shapes/base')
     const filesOf = await json<PickerFilesAnswer>(
       call('GET', `/review-rules/picker/files?repo=${repo}&target=work:shapes/base`, 'reader'),
     )
@@ -360,6 +401,38 @@ describe('picker', () => {
         )
       ).status,
     ).toBe(403)
+    expect(
+      (
+        await call(
+          'GET',
+          `/review-rules/picker/files?repo=${repo}&target=work:shapes/unlisted`,
+          'reader',
+        )
+      ).status,
+    ).toBe(404)
+  })
+
+  test('included in counts only repositories the reader can see', async () => {
+    await listFleet()
+    const include = '@work:shapes/base//docs/widgets.md\n'
+    await json(
+      call('PUT', '/review-rules/page', 'admin', { repo, text: include, expectedVersion: 0 }),
+    )
+    await json(
+      call('PUT', '/review-rules/page', 'admin', {
+        repo: 'work:colors/red',
+        text: include,
+        expectedVersion: 0,
+      }),
+    )
+    const rowOf = async (role: string) => {
+      const answer = await json<PickerReposAnswer>(
+        call('GET', `/review-rules/picker/repos?repo=work:shapes/square&hasReviewMd=0`, role),
+      )
+      return answer.usedByTeam.find((row) => row.repo === 'work:shapes/base')?.includedIn
+    }
+    expect(await rowOf('admin')).toBe(2)
+    expect(await rowOf('reader')).toBe(1)
   })
 })
 

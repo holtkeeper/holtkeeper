@@ -31,8 +31,6 @@ export interface ActionContext {
   botUser?: string
   /** Whether the policy's scope covers the event's repository. */
   scopeCovers: boolean
-  /** Merge request comments are off for the repository: post nothing on the merge request. */
-  commentsOff: boolean
   fetch: (input: string, init?: RequestInit) => Promise<Response>
   /**
    * Runs `effect` unless this is a dry run. Returns `done` with `detail`, `dry-run` with
@@ -52,7 +50,10 @@ export interface ActionContext {
 export interface ActionProvider {
   readonly type: string
   readonly schema: z.ZodType<PolicyAction>
-  /** Writes on the merge request itself (comments, labels); skipped while its comments are off. */
+  /**
+   * Writes on the merge request itself (comments, labels, approvals, state, reviewers); skipped in
+   * quiet repositories.
+   */
   readonly posts?: boolean
   run(action: PolicyAction, context: ActionContext): Promise<ActionResult>
   /**

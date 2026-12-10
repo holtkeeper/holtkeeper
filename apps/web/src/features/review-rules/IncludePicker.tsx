@@ -3,6 +3,7 @@ import { repoPathOf } from '@holtkeeper/rules'
 import { ChevronRight } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { messageOf } from '../../api/client.ts'
 import { usePickerFiles, usePickerRepos, useRulesPreview } from '../../api/queries.ts'
 import { plural } from '../../lib/format.ts'
 import { repoKey } from '../../lib/repo.ts'
@@ -17,8 +18,10 @@ import {
   initialPickerState,
   jumpOf,
   pickerFileSections,
+  pickerJump,
   pickerKey,
   pickerRepoSections,
+  pickerSearchText,
   repoRowDetail,
   typedDirective,
 } from './picker-state.ts'
@@ -87,6 +90,10 @@ function FilePreview({
       </p>
       {preview.isPending ? (
         <Placeholder className="h-16" />
+      ) : preview.isError ? (
+        <p className="text-xs text-danger">
+          Could not load the preview: {messageOf(preview.error)}
+        </p>
       ) : data && data.status === 'ok' && data.text.trim() ? (
         (() => {
           const { shown, moreRules } = previewSlice(data.text, 12)
@@ -136,11 +143,14 @@ export function IncludePicker({
   const [group, setGroup] = useState<string | undefined>(undefined)
   const [recent, setRecent] = useState(false)
   const [state, setState] = useState<PickerState>(initialPickerState)
-  const q = useDebounced(query, 200)
+  const search = pickerSearchText(query)
+  const q = useDebounced(search, 200)
   const repos = usePickerRepos(repo, { q, hasReviewMd, group, recent }, true)
   const pages = repos.data?.pages ?? []
   const first = pages[0]
-  const jump = jumpOf(query, first?.jump)
+  const jump = jumpOf(search, first?.jump)
+  const jumpRepo = jump?.repo
+  const appliedJump = useRef<string | undefined>(undefined)
   const fileFilter = jump && jump.repo === state.open ? jump.filter : ''
   const files = usePickerFiles(repo, state.open, useDebounced(fileFilter, 200))
   const repoSections = pickerRepoSections(pages, query, onPage)
@@ -157,9 +167,10 @@ export function IncludePicker({
   )
 
   useEffect(() => {
-    if (jump && jump.repo !== state.open)
-      setState((current) => ({ ...current, column: 'files', open: jump.repo, fileIndex: 0 }))
-  }, [jump, state.open])
+    const applied = appliedJump.current
+    appliedJump.current = jumpRepo
+    setState((current) => pickerJump(current, jumpRepo, applied).state)
+  }, [jumpRepo])
 
   useEffect(() => {
     const away = (event: MouseEvent) => {
@@ -392,7 +403,16 @@ export function IncludePicker({
                 ) : null}
               </SectionGroup>
             ))}
-            {!repos.isPending && !repoItems.length ? (
+            {repos.isError ? (
+              <li role="presentation" className="flex flex-col gap-1.5 px-2.5 py-3 text-xs">
+                <span className="text-danger">
+                  Could not load repositories: {messageOf(repos.error)}
+                </span>
+                <Button size="sm" variant="ghost" onPress={() => void repos.refetch()}>
+                  Try again
+                </Button>
+              </li>
+            ) : !repos.isPending && !repoItems.length ? (
               <li role="presentation" className="px-2.5 py-3 text-xs text-muted">
                 No repository matches.
                 {hasReviewMd ? ' Turn off Has REVIEW.md to see the rest.' : ''}
@@ -414,6 +434,15 @@ export function IncludePicker({
             ) : files.isPending ? (
               <li role="presentation" className="p-2">
                 <Placeholder className="h-24" />
+              </li>
+            ) : files.isError ? (
+              <li role="presentation" className="flex flex-col gap-1.5 px-2.5 py-3 text-xs">
+                <span className="text-danger">
+                  Could not load the files: {messageOf(files.error)}
+                </span>
+                <Button size="sm" variant="ghost" onPress={() => void files.refetch()}>
+                  Try again
+                </Button>
               </li>
             ) : !fileItems.length ? (
               <li role="presentation" className="px-2.5 py-3 text-xs text-muted">

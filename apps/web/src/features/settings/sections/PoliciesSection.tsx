@@ -29,6 +29,7 @@ import {
   withEdit,
   withReset,
 } from '../../../lib/policy-draft.ts'
+import { readReviewMode } from '../../../lib/review-mode.ts'
 import { editorFor } from '../../../lib/schema.ts'
 import { definitionsOf, settingAnchor } from '../../../lib/settings-sections.ts'
 import {
@@ -656,10 +657,7 @@ const reviewModes = [
 type ReviewModeId = (typeof reviewModes)[number]['id']
 
 function MergeRequestReviewPolicy({ bound }: { bound: Bound }) {
-  const value = recordOf(bound.value)
-  const mode: ReviewModeId = value.mode === 'requested' ? 'requested' : 'automatic'
-  const offer = value.offer !== false
-  const reason = typeof value.reason === 'string' ? value.reason : ''
+  const { mode, offer, reason } = readReviewMode(bound.value)
   const write = (next: { mode: ReviewModeId; offer: boolean; reason: string }) => {
     const base =
       next.mode === 'automatic' ? { mode: 'automatic' } : { mode: 'requested', offer: next.offer }
