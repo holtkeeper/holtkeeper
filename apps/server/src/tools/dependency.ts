@@ -14,6 +14,7 @@ import type {
 } from '@holtkeeper/store'
 
 import type { ApiCatalog, RepoFilter } from '../api-surface/catalog.ts'
+import { type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
 import type { UsageIndex } from '../api-surface/usages.ts'
 import {
   advisoriesByLibrary,
@@ -40,6 +41,8 @@ export interface DependencyContext {
   libraries?: Pick<LibraryStore, 'getLibrary' | 'listVersions'>
   /** Latest registry versions, the source of "behind". */
   latest?: Pick<LatestVersions, 'all'>
+  /** How the answer names a repository; default `plainRepoLabel`. */
+  repoLabel?: RepoLabel
 }
 
 export interface DependencyQuery {
@@ -59,6 +62,8 @@ interface Resolved {
 
 const repoKey = (repo: { forge: string; path: string }) => `${repo.forge}:${repo.path}`
 const code = (value: string) => `\`${value}\``
+const repoCode = (context: DependencyContext) => (repo: string | { forge: string; path: string }) =>
+  code((context.repoLabel ?? plainRepoLabel)(repo))
 
 const kb = (bytes: number) =>
   bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(2)} MB` : `${(bytes / 1000).toFixed(1)} kB`
@@ -84,7 +89,7 @@ async function fleetSection(context: DependencyContext, query: Resolved) {
   }
   for (const pkg of published.values())
     lines.push(
-      `- Published by ${code(repoKey(pkg.repo))}${pkg.version ? ` at ${pkg.version}` : ''}: an internal ${pkg.ecosystem === 'Go' ? `Go ${pkg.name === query.package ? 'package' : `module (${pkg.module})`}` : 'package'}, see package_api.${pkg.removed ? ' **Removed** from its repository: do not add it.' : ''}`,
+      `- Published by ${repoCode(context)(pkg.repo)}${pkg.version ? ` at ${pkg.version}` : ''}: an internal ${pkg.ecosystem === 'Go' ? `Go ${pkg.name === query.package ? 'package' : `module (${pkg.module})`}` : 'package'}, see package_api.${pkg.removed ? ' **Removed** from its repository: do not add it.' : ''}`,
     )
 
   const [record, versions, fleet, latest] = await Promise.all([
@@ -138,7 +143,7 @@ async function fleetSection(context: DependencyContext, query: Resolved) {
           ...(behind ? [`${behind} major${behind === 1 ? '' : 's'} behind`] : []),
           ...(counts.has(origin) ? [counts.get(origin) ?? ''] : []),
         ]
-        return `  - ${code(origin)}${origin === query.repo ? ' (yours)' : ''}: ${details.join('; ')}`
+        return `  - ${repoCode(context)(origin)}${origin === query.repo ? ' (yours)' : ''}: ${details.join('; ')}`
       })
     lines.push(
       `- A direct dependency of ${users.size} repositor${users.size === 1 ? 'y' : 'ies'} (the license section also counts repositories that get it through another package):`,
@@ -170,7 +175,7 @@ async function vulnerabilitySection(context: DependencyContext, query: Resolved)
     ]
   return advisories.map((advisory) => {
     const mark = advisory.versions.includes(query.version) ? ` **affects ${query.version}**,` : ''
-    return `- ${advisory.severity} ${code(advisory.id)} ${advisory.summary} —${mark} seen at ${advisory.versions.join(', ')} in ${advisory.repos.map(code).join(', ')}; ${advisory.fixedVersions.length ? `fixed in ${advisory.fixedVersions.join(', ')}` : 'no fix yet'} (${advisory.url})`
+    return `- ${advisory.severity} ${code(advisory.id)} ${advisory.summary} —${mark} seen at ${advisory.versions.join(', ')} in ${advisory.repos.map(repoCode(context)).join(', ')}; ${advisory.fixedVersions.length ? `fixed in ${advisory.fixedVersions.join(', ')}` : 'no fix yet'} (${advisory.url})`
   })
 }
 
@@ -184,7 +189,7 @@ async function licenseSection(context: DependencyContext, query: Resolved) {
     ]
   const lines = licensesOf(seen).map(
     (item) =>
-      `- ${item.version}: ${item.licenses.join(' AND ') || 'unknown'} — ${item.verdicts.map(({ verdict, repos }) => `${verdict} in ${repos.map(code).join(', ')}`).join('; ')}`,
+      `- ${item.version}: ${item.licenses.join(' AND ') || 'unknown'} — ${item.verdicts.map(({ verdict, repos }) => `${verdict} in ${repos.map(repoCode(context)).join(', ')}`).join('; ')}`,
   )
   const inRepo = seen.some(({ origin }) => origin === query.repo)
   const policyOfRepo = policies.get(query.repo)
@@ -197,7 +202,7 @@ async function licenseSection(context: DependencyContext, query: Resolved) {
     )
     if (judged)
       lines.push(
-        `- Under the license policy of ${code(query.repo)}: ${judged.verdict}${judged.culprits?.length ? ` (${judged.culprits.join(', ')})` : ''}.`,
+        `- Under the license policy of ${repoCode(context)(query.repo)}: ${judged.verdict}${judged.culprits?.length ? ` (${judged.culprits.join(', ')})` : ''}.`,
       )
   }
   return lines

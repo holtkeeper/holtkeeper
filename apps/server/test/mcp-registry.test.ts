@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { type RegistryToolset, ToolError, defineTool } from '@holtkeeper/agent-tools'
 import { parseConfig } from '@holtkeeper/core'
+import { releaseSettingsDefinition } from '@holtkeeper/release'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -9,7 +10,7 @@ import { z } from 'zod'
 
 import { createApiCatalog } from '../src/api-surface/catalog.ts'
 import { registryServer } from '../src/api-surface/mcp.ts'
-import { repoArgResolver } from '../src/api-surface/repo-arg.ts'
+import { repoArgChoices, repoArgResolver, repoLabel } from '../src/api-surface/repo-arg.ts'
 import type { McpCall } from '../src/api-surface/usage.ts'
 import { createUsageIndex } from '../src/api-surface/usages.ts'
 import { type QaToolsAccess, qaToolset } from '../src/tools/qa.ts'
@@ -17,6 +18,8 @@ import { mcpToolsets, taskToolsets } from '../src/tools/registry.ts'
 
 const now = () => new Date('2026-11-01T10:00:00.000Z')
 const principal = { id: 'header:sam', name: 'Sam', provider: 'header', grants: [] }
+
+const fakeForge = (url: string) => ({ kind: 'fake', url, create: () => ({}) as never })
 
 const forgeConfig = parseConfig({
   forges: { work: { kind: 'fake', url: 'https://forge.test', create: () => ({}) as never } },
@@ -162,6 +165,7 @@ describe('mcpToolsets', () => {
     expect(withCommits.map((toolset) => toolset.name)).toEqual(['packages', 'commits'])
     expect(withCommits.flatMap((toolset) => toolset.tools.map((tool) => tool.name))).toEqual([
       'find_packages',
+      'package_location',
       'package_api',
       'package_changes',
       'package_usage',
@@ -202,14 +206,14 @@ describe('mcpToolsets', () => {
         toolOf('check_commit_message').run({ repo: 'toys/typo', message: 'feat: add kite' }, ctx),
       ),
     ).toBe(
-      'Holtkeeper knows no repository work:toys/typo: check the path (as group/app, a git remote URL or forge:path).',
+      'Holtkeeper knows no repository toys/typo: check the path (as group/app or a git remote URL).',
     )
     expect(asked).toEqual([])
     expect(
       await failure(() =>
         toolOf('check_commit_message').run({ repo: 'toys/kite', message: 'feat: add kite' }, ctx),
       ),
-    ).toContain('No readable repository work:toys/kite')
+    ).toContain('No readable repository toys/kite')
     expect(asked).toEqual(['work:toys/kite'])
     expect(await toolOf('find_packages').run({}, ctx)).toBe('No package is indexed yet.')
     expect(
@@ -227,6 +231,87 @@ describe('mcpToolsets', () => {
       ),
     ).toContain('nothing was stored: noted')
     expect(reported).toEqual([expect.objectContaining({ repo: 'work:toys/typo' })])
+  })
+
+  test('answers name a repository by its path, by its forge address only when the path is ambiguous', async () => {
+    const twoForges = parseConfig({
+      forges: { work: fakeForge('https://forge.test'), open: fakeForge('https://code.example') },
+      fleet: { open: { include: ['kits/*'], exclude: [] } },
+    })
+    const toolsets = mcpToolsets({
+      ...base,
+      commits: { conventions: async () => undefined },
+      releases: {
+        repoOf: (value) => {
+          const [forge = '', path = ''] = value.split(':')
+          return { forge, path }
+        },
+        settings: async () => releaseSettingsDefinition.default,
+        status: async () => ({}) as never,
+        changes: async () => ({}) as never,
+      },
+      resolveRepo: repoArgResolver(() => twoForges),
+      repoLabel: repoLabel(() => twoForges),
+    })
+    const toolOf = (name: string) =>
+      toolsets.flatMap((toolset) => toolset.tools).find((tool) => tool.name === name)!
+    const ctx = { dir: '.', signal: new AbortController().signal }
+    const rules = (repo: string) => toolOf('release_rules').run({ repo }, ctx)
+    expect(await rules('kits/kite')).toContain('# How `kits/kite` releases')
+    expect(await rules('forge.test/toys/kite')).toContain('# How `forge.test/toys/kite` releases')
+    expect(await rules('work:toys/kite')).toContain('# How `forge.test/toys/kite` releases')
+    expect(
+      await failure(() =>
+        toolOf('check_commit_message').run(
+          { repo: 'forge.test/toys/kite', message: 'feat: add kite' },
+          ctx,
+        ),
+      ),
+    ).toContain('No readable repository toys/kite;')
+    expect(toolOf('check_commit_message').input.shape['repo']?.description).toBe(
+      'The repository, by its path such as acme/app (a git remote or web URL works too)',
+    )
+  })
+
+  test('a path two forges cover is refused, naming each repository by its forge address', async () => {
+    const shared = parseConfig({
+      forges: {
+        work: fakeForge('https://forge.test'),
+        open: fakeForge('https://code.example/sub'),
+      },
+      fleet: {
+        work: { include: ['dup/*'], exclude: [] },
+        open: { include: ['dup/*'], exclude: [] },
+      },
+    })
+    const seen: string[] = []
+    const ran: string[] = []
+    const [commits] = mcpToolsets({
+      ...base,
+      commits: {
+        conventions: async (repo) => {
+          ran.push(repo)
+          return undefined
+        },
+      },
+      resolveRepo: repoArgResolver(() => shared),
+      repoChoices: repoArgChoices(() => shared),
+      repoLabel: repoLabel(() => shared),
+      repoExists: async (repo) => {
+        seen.push(repo)
+        return repo
+      },
+    }).filter((toolset) => toolset.name === 'commits')
+    const ctx = { dir: '.', signal: new AbortController().signal }
+    const check = (repo: string) =>
+      failure(() => commits?.tools[0]?.run({ repo, message: 'feat: add kite' }, ctx) ?? '')
+    expect(await check('dup/kite')).toBe(
+      'dup/kite is on several forges; pass forge.test/dup/kite or code.example/sub/dup/kite.',
+    )
+    expect(seen).toEqual([])
+    expect(await check('code.example/sub/dup/kite')).toContain('No readable repository dup/kite;')
+    expect(await check('work:dup/kite')).toContain('No readable repository dup/kite;')
+    expect(ran).toEqual(['open:dup/kite', 'work:dup/kite'])
   })
 
   test('repo arguments: forge prefix in any case, web suffixes, unknown forges and the forge spelling', async () => {
@@ -429,7 +514,7 @@ describe('qa toolset', () => {
     expect(text).toContain('## QA tasks of the last 30 days (1)')
     expect(text).toContain('1 of 2 repositories are still being read')
     expect(text).toContain(
-      '- **ABC-1** Round the widget corners — work:shapes/app · 1 merged, 1 direct · last 2026-10-30T10:00:00.000Z · test notes outdated',
+      '- **ABC-1** Round the widget corners — shapes/app · 1 merged, 1 direct · last 2026-10-30T10:00:00.000Z · test notes outdated',
     )
     expect(text).not.toContain('ABC-2')
     expect(text).toContain('3 changes name no task')
@@ -437,7 +522,7 @@ describe('qa toolset', () => {
 
   test('qa_task shows changes per repository and the stored notes', async () => {
     const text = await run('qa_task', { key: 'ABC-1' })
-    expect(text).toContain('### work:shapes/app')
+    expect(text).toContain('### shapes/app')
     expect(text).toContain('**abc12345** ABC-1 fix corner radius (direct commit, no review)')
     expect(text).toContain('`src/Widget.tsx` +3/−1')
     expect(text).toContain('**Outdated:** 1 new, 0 updated, 0 gone')

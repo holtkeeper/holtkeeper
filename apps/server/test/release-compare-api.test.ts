@@ -288,7 +288,7 @@ describe('release comparison of one dependency', () => {
     expect(found.found).toBe(true)
     expect(found.markdown).toContain('@widgets/dial 1.0.0 → 1.1.0 (organization package')
     expect(found.markdown).toContain('## Uses the upgrade affects')
-    expect(found.markdown).toContain('work:g/panel')
+    expect(found.markdown).toContain('g/panel')
   })
 
   test('says when the package is not indexed and checks the input', async () => {

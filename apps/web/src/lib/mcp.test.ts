@@ -56,6 +56,7 @@ test('groupTools splits tools by what they are about and drops empty groups', ()
   expect(
     groupTools([
       tool('find_packages'),
+      tool('package_location'),
       tool('check_commit_message'),
       tool('package_source'),
       tool('evaluate_dependency'),
@@ -64,7 +65,7 @@ test('groupTools splits tools by what they are about and drops empty groups', ()
       tool('qa_task'),
     ]).map((group) => [group.id, group.tools.map((t) => t.name)]),
   ).toEqual([
-    ['packages', ['find_packages', 'package_source', 'evaluate_dependency']],
+    ['packages', ['find_packages', 'package_location', 'package_source', 'evaluate_dependency']],
     ['repository', ['check_commit_message', 'code_review']],
     ['ask', ['ask']],
     ['qa', ['qa_task']],

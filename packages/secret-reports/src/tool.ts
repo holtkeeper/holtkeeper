@@ -74,7 +74,9 @@ const input = z.object({
     .string()
     .max(300)
     .optional()
-    .describe('The repository the secret belongs to or was found in, as forge:path'),
+    .describe(
+      'The repository the secret belongs to or was found in, by its path such as acme/app (a git remote or web URL works too)',
+    ),
   circumstances: z
     .string()
     .max(600)

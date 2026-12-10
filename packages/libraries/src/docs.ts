@@ -212,12 +212,13 @@ export function libraryDocs(options: LibraryDocsOptions): LibraryDocs {
       ].filter(Boolean)
       if (links.length) answer.add(links.join(' · '))
       const indexed = versions.filter((record) => record.roles.length)
+      const repoName = caller?.label ?? ((repo: string) => repo)
       if (caller?.repo) {
         const own = indexed.filter((record) => record.usedBy.includes(caller.repo ?? ''))
         answer.add(
           own.length
-            ? `${caller.repo} uses ${own.map((record) => record.version).join(', ')}.`
-            : `${caller.repo} does not use ${library.name} as far as the index knows.`,
+            ? `${repoName(caller.repo)} uses ${own.map((record) => record.version).join(', ')}.`
+            : `${repoName(caller.repo)} does not use ${library.name} as far as the index knows.`,
         )
       }
       answer.add('')
@@ -230,7 +231,7 @@ export function libraryDocs(options: LibraryDocsOptions): LibraryDocs {
           .map(([source]) => source)
           .join(', ')
         const used = visible.length
-          ? `${visible.slice(0, 5).join(', ')}${visible.length > 5 ? ` +${visible.length - 5}` : ''}`
+          ? `${visible.slice(0, 5).map(repoName).join(', ')}${visible.length > 5 ? ` +${visible.length - 5}` : ''}`
           : ''
         if (
           !answer.add(

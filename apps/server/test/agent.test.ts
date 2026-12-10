@@ -464,6 +464,19 @@ describe('settingsAgentFor', () => {
   })
 })
 
+const agentLibrary = (answer: (input: unknown, caller?: { repo?: string }) => Promise<string>) => ({
+  api: { versions: async () => [], get: async () => undefined },
+  store: memoryStore().libraries as NonNullable<Store['libraries']>,
+  docs: {
+    versions: answer,
+    search: answer,
+    read: answer,
+    changes: answer,
+    issues: answer,
+    source: answer,
+  },
+})
+
 describe('withServerDefaults', () => {
   const target = { ...repo, repos: ['work:games/*'] }
 
@@ -497,18 +510,7 @@ describe('withServerDefaults', () => {
       now,
       packages: {
         ...packages,
-        library: {
-          api: { versions: async () => [], get: async () => undefined },
-          store: memoryStore().libraries as NonNullable<Store['libraries']>,
-          docs: {
-            versions: answer,
-            search: answer,
-            read: answer,
-            changes: answer,
-            issues: answer,
-            source: answer,
-          },
-        },
+        library: agentLibrary(answer),
       },
     })
     await agent.run({ dir: '/r', prompt: 'p' })
@@ -524,6 +526,44 @@ describe('withServerDefaults', () => {
       { dir: '/r', signal },
     )
     expect(asked.at(-1)).toBe('gitlab:acme/other')
+    await tool('package_docs')?.run(
+      { package: 'some-lib', repo: 'games/other' },
+      { dir: '/r', signal },
+    )
+    expect(asked.at(-1)).toBe('work:games/other')
+
+    const shared = parseConfig({
+      forges: {
+        work: config.forges['work']!,
+        open: { kind: 'fake', url: 'https://code.example', create: () => ({}) as never },
+      },
+      fleet: {
+        work: { include: ['dup/*'], exclude: [] },
+        open: { include: ['dup/*'], exclude: [] },
+      },
+    })
+    const twoForges = withServerDefaults(inner, {
+      repo: target,
+      store,
+      config: shared,
+      now,
+      packages: { ...packages, library: agentLibrary(answer) },
+    })
+    seen.length = 0
+    await twoForges.run({ dir: '/r', prompt: 'p' })
+    const docs = seen[0]?.toolsets
+      ?.find((item) => item.name === 'packages')
+      ?.tools.find((item) => item.name === 'package_docs')
+    const before = asked.length
+    const refused = await Promise.resolve(
+      docs?.run({ package: 'some-lib', repo: 'dup/kite' }, { dir: '/r', signal }),
+    ).catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+    expect(refused).toBe(
+      'dup/kite is on several forges; pass forge.test/dup/kite or code.example/dup/kite.',
+    )
+    expect(asked).toHaveLength(before)
+    await docs?.run({ package: 'some-lib', repo: 'code.example/dup/kite' }, { dir: '/r', signal })
+    expect(asked.at(-1)).toBe('open:dup/kite')
   })
 
   test('hands the task estimate to the budget check; a bootstrap task mounts no toolsets', async () => {
@@ -738,6 +778,7 @@ describe('withServerDefaults', () => {
     expect(mounted?.instructions).toContain('find_packages')
     expect(mounted?.tools.map((tool) => tool.name)).toEqual([
       'find_packages',
+      'package_location',
       'package_api',
       'package_changes',
       'package_usage',
@@ -747,6 +788,12 @@ describe('withServerDefaults', () => {
     const signal = new AbortController().signal
     const findPackages = mounted?.tools.find((tool) => tool.name === 'find_packages')
     expect(await findPackages?.run({}, { dir: '/r', signal })).toBe('No package is indexed yet.')
+    const repoStack = review
+      ?.find((toolset) => toolset.name === 'stack')
+      ?.tools.find((tool) => tool.name === 'repo_stack')
+    expect(repoStack?.run({ repo: 'games/chess' }, { dir: '/r', signal })).rejects.toThrow(
+      'No stack record or dependency inventory of games/chess you can see',
+    )
     const dumped = await review?.at(-1)?.tools[0]?.run({}, { dir: '/r', signal })
     expect(dumped?.length).toBeLessThan(RESULT_CAPS.maxChars + 100)
     expect(dumped).toContain('output cut at about 4000 tokens')

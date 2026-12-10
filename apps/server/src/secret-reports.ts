@@ -16,6 +16,7 @@ import {
 } from '@holtkeeper/secret-reports'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
 
+import { plainRepoLabel } from './api-surface/repo-arg.ts'
 import { appendAudit } from './audit.ts'
 import { type ServerDeps, parseRepo } from './context.ts'
 import { slackWebPoster } from './slack/client.ts'
@@ -111,12 +112,12 @@ export function secretReportsFor(
     input: SecretReportInput,
   ): Promise<string | undefined> => {
     if (input.repo) {
-      const repo = parseRepo(input.repo)
+      const repo = /^[^:]+:./.test(input.repo) ? parseRepo(input.repo) : undefined
       const known =
         repo !== undefined && inFleet(config, repo) && canSee(principal, 'repos:read', repo)
       return known
         ? undefined
-        : `\`${input.repo}\` is not a repository of the organization you can read; name it as forge:path, or leave repo out and name the service.`
+        : `\`${plainRepoLabel(input.repo)}\` is not a repository of the organization you can read; name it by its path such as group/app, or leave repo out and name the service.`
     }
     const settings = await secretReportsSettingsOf(store)
     if (

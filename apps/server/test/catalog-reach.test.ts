@@ -242,9 +242,7 @@ describe('MCP catalog tools', () => {
     expect(result.text).toContain(
       '# widget-kit (npm): a direct dependency of 2 repositories, latest 3.0.0',
     )
-    expect(result.text).toContain(
-      '- `work:colors/red` 3.0.0\n- `work:shapes/circle` 1.2.0 (2 majors behind)',
-    )
+    expect(result.text).toContain('- `colors/red` 3.0.0\n- `shapes/circle` 1.2.0 (2 majors behind)')
     const tool = await callTool('package_usage', { package: 'node' }, asShapes)
     expect(tool.text).not.toContain('Node.js')
     const go = await callTool('package_usage', { package: 'widget-kit', ecosystem: 'Go' }, asShapes)
@@ -292,7 +290,7 @@ describe('MCP catalog tools', () => {
     expect(text).not.toContain('## Repositories')
     expect(text.match(/repositor(y|ies)/g)).toHaveLength(1)
     expect(text).toEndWith(
-      'No code use of it was read in `work:colors/red`: they depend on it without importing it, or their usage record is missing.',
+      'No code use of it was read in `colors/red`: they depend on it without importing it, or their usage record is missing.',
     )
   })
 
@@ -343,7 +341,7 @@ describe('MCP catalog tools', () => {
       { package: 'widget-kit', repo: 'work:shapes/circle', code: false },
       asAdmin,
     )
-    expect(summary.text).toContain('`work:shapes/circle`')
+    expect(summary.text).toContain('`shapes/circle`')
     expect(summary.text).toContain('## Exports used\n- **Widget** from `widget-kit`')
     expect(summary.text).not.toContain('```')
     expect(summary.text).not.toContain('colors/red')
@@ -353,7 +351,7 @@ describe('MCP catalog tools', () => {
       asAdmin,
     )
     expect(unknown.isError).toBe(true)
-    expect(unknown.text).toContain('No usage record of work:shapes/square')
+    expect(unknown.text).toContain('No usage record of shapes/square')
   })
 
   test('package_usage lists code imports without a resolved version once, apart from the rest', async () => {
@@ -391,11 +389,11 @@ describe('MCP catalog tools', () => {
     })
     const { text } = await callTool('package_usage', { package: 'widget-kit' }, asAdmin)
     expect(text).toContain('# widget-kit (npm): a direct dependency of 2 repositories')
-    expect(text).not.toContain('- `work:shapes/square` 1.2.0')
+    expect(text).not.toContain('- `shapes/square` 1.2.0')
     expect(text).toContain(
-      'Also imported, without a resolved registry version (an own workspace, a replaced module or no lockfile entry):\n- `work:shapes/square` — ^1.2.0, 3 uses in 2 files',
+      'Also imported, without a resolved registry version (an own workspace, a replaced module or no lockfile entry):\n- `shapes/square` — ^1.2.0, 3 uses in 2 files',
     )
-    expect(text.match(/work:shapes\/square/g)).toHaveLength(1)
+    expect(text.match(/shapes\/square/g)).toHaveLength(1)
   })
 
   test('package_usage stays within the caller when the policy is off', async () => {
@@ -414,7 +412,7 @@ describe('MCP catalog tools', () => {
     ).tools.find((tool) => tool.name === 'stack_usage')!
     const ctx = { dir: '.', signal: new AbortController().signal }
     const result = await usage.run({ tool: 'node', version: '18' }, ctx)
-    expect(result).toContain('- `work:shapes/circle` 18 in `.nvmrc` (version-file), end of life')
+    expect(result).toContain('- `shapes/circle` 18 in `.nvmrc` (version-file), end of life')
     expect(result).not.toContain('colors/red')
     expect(await usage.run({ tool: 'deno' }, ctx)).toContain('Known tools: node')
     const viaMcp = await callTool('stack_usage', { tool: 'node' }, asShapes)
@@ -430,7 +428,7 @@ describe('MCP catalog tools', () => {
     ).tools.find((tool) => tool.name === 'repo_stack')!
     const ctx = { dir: '.', signal: new AbortController().signal }
     const text = await repoStack.run({ repo: 'work:colors/red' }, ctx)
-    expect(text).toContain('# `work:colors/red`')
+    expect(text).toContain('# `colors/red`')
     expect(text).toContain('- Node.js 26 (latest 26.1.0)')
     expect(text).toContain('- `.editorconfig`: matches')
     expect(text).toContain('- widget-kit 3.0.0 (npm)')
@@ -448,7 +446,7 @@ describe('MCP catalog tools', () => {
   test('callers without any read grant reach nothing', async () => {
     const result = await callTool('package_usage', { package: 'widget-kit' }, asOutsider)
     expect(result.text).not.toContain('# widget-kit (npm)')
-    expect(result.text).not.toContain('work:')
+    expect(result.text).not.toMatch(/colors\/|shapes\//)
   })
 })
 

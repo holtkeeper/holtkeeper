@@ -2,7 +2,14 @@ import { describe, expect, test } from 'bun:test'
 
 import type { LibraryRecord } from '@holtkeeper/store'
 
-import { htmlToMarkdown, parseRobots, robotsAllows, siteSource, splitSections } from './site.ts'
+import {
+  htmlToMarkdown,
+  isDocsHost,
+  parseRobots,
+  robotsAllows,
+  siteSource,
+  splitSections,
+} from './site.ts'
 
 type Route = string | { body: string; type?: string; status?: number }
 
@@ -33,6 +40,18 @@ const library = (homepage?: string): LibraryRecord => ({
 const now = () => new Date('2026-10-31T00:00:00.000Z')
 const html = (body: string, title = 'Page') =>
   `<!doctype html><html><head><title>${title}</title><style>x{}</style></head><body>${body}</body></html>`
+
+describe('isDocsHost', () => {
+  test('accepts an own docs site and refuses code hosts, registries and other schemes', () => {
+    expect(isDocsHost('https://some-lib.example.dev/guide')).toBe(true)
+    expect(isDocsHost('http://docs.example.org')).toBe(true)
+    expect(isDocsHost('https://github.com/some-org/some-lib#readme')).toBe(false)
+    expect(isDocsHost('https://WWW.NPMJS.COM/package/some-lib')).toBe(false)
+    expect(isDocsHost('https://pkg.go.dev/example.com/kit')).toBe(false)
+    expect(isDocsHost('ftp://files.example.com')).toBe(false)
+    expect(isDocsHost('not a url')).toBe(false)
+  })
+})
 
 describe('siteSource', () => {
   test('skips homepages that are not docs sites', async () => {

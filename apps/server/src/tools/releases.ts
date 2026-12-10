@@ -16,6 +16,7 @@ import type {
 } from '@holtkeeper/release'
 import { z } from 'zod'
 
+import { REPO_FORMS, type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
 import type { ReleaseChanges, ReleaseChangesWithDependencies } from '../releases.ts'
 
 /** What the `releases` toolset reads, for one caller. */
@@ -60,10 +61,10 @@ function stageText(row: ReleaseBoardRow): string {
   return stageSentences[row.stage]
 }
 
-const repoArg = z.string().min(1).describe('The repository, as forge:path')
+const repoArg = z.string().min(1).describe(`The repository, ${REPO_FORMS}`)
 
 const noRepo = (repo: string) =>
-  new ToolError(`No readable repository ${repo}; pass forge:path, e.g. gitlab:group/app.`)
+  new ToolError(`No readable repository ${repo}; pass its path, e.g. group/app.`)
 
 const modes: Record<ReleaseSettings['flow']['mode'], string> = {
   'merge-request': 'merge request flow',
@@ -224,38 +225,45 @@ type ReleaseRulesAccess = Pick<ReleaseToolsAccess, 'repoOf' | 'settings'>
  * How a repository the caller may read releases, from its release settings, as Markdown. Throws
  * a `ToolError` for a repository they may not read.
  */
-async function releaseRules(access: ReleaseRulesAccess, repo: string): Promise<string> {
+async function releaseRules(
+  access: ReleaseRulesAccess,
+  repo: string,
+  nameOf: RepoLabel,
+): Promise<string> {
   const target = access.repoOf(repo)
-  if (!target) throw noRepo(repo)
-  return renderReleaseRules(repo, await access.settings(target))
+  if (!target) throw noRepo(plainRepoLabel(repo))
+  return renderReleaseRules(nameOf(target), await access.settings(target))
 }
 
 /** `release_rules` of the `releases` toolset: `releaseRules` as a tool. */
-function releaseRulesTool(access: ReleaseRulesAccess): RegistryTool {
+function releaseRulesTool(access: ReleaseRulesAccess, nameOf: RepoLabel): RegistryTool {
   return defineTool({
     name: 'release_rules',
     description:
       'How a repository releases, in plain language: branches, merge request or trunk flow, tag format and version scheme, how the bump is derived from commit conventions, and environments in order.',
     input: z.object({ repo: repoArg }),
-    run: ({ repo }) => releaseRules(access, repo),
+    run: ({ repo }) => releaseRules(access, repo, nameOf),
     subject: ({ repo }) => repo,
   })
 }
 
-function readTools(access: ReleaseToolsAccess): RegistryTool[] {
+function readTools(access: ReleaseToolsAccess, nameOf: RepoLabel): RegistryTool[] {
   const repoOf = (value: string) => {
     const repo = access.repoOf(value)
-    if (!repo) throw noRepo(value)
+    if (!repo) throw noRepo(plainRepoLabel(value))
     return repo
   }
   return [
-    releaseRulesTool(access),
+    releaseRulesTool(access, nameOf),
     defineTool({
       name: 'release_status',
       description:
         'Where a repository is in its release flow: stage, latest version, suggested next version and why, unreleased commits, the release candidate merge request, the version on each environment and the deploy state per environment.',
       input: z.object({ repo: repoArg }),
-      run: async ({ repo }) => renderReleaseStatus(repo, await access.status(repoOf(repo))),
+      run: async ({ repo }) => {
+        const target = repoOf(repo)
+        return renderReleaseStatus(nameOf(target), await access.status(target))
+      },
       subject: ({ repo }) => repo,
     }),
     defineTool({
@@ -275,14 +283,16 @@ function readTools(access: ReleaseToolsAccess): RegistryTool[] {
           .optional()
           .describe('End: a version or tag; default the target branch (unreleased changes)'),
       }),
-      run: async ({ repo, from, to }) =>
-        renderReleaseChanges(
-          repo,
-          await access.changes(repoOf(repo), {
+      run: async ({ repo, from, to }) => {
+        const target = repoOf(repo)
+        return renderReleaseChanges(
+          nameOf(target),
+          await access.changes(target, {
             ...(from ? { from } : {}),
             ...(to ? { to } : {}),
           }),
-        ),
+        )
+      },
       subject: ({ repo }) => repo,
     }),
   ]
@@ -290,13 +300,16 @@ function readTools(access: ReleaseToolsAccess): RegistryTool[] {
 
 /**
  * The `releases` toolset: `release_rules`, `release_status` and `release_changes` over the
- * repositories `access` lets the caller read. Read only.
+ * repositories `access` lets the caller read, naming them by `nameOf`. Read only.
  */
-export function releasesToolset(access: ReleaseToolsAccess): RegistryToolset {
+export function releasesToolset(
+  access: ReleaseToolsAccess,
+  nameOf: RepoLabel = plainRepoLabel,
+): RegistryToolset {
   return {
     name: 'releases',
     instructions:
       'Before releasing, call release_rules and release_status; release_changes lists tasks and the changelog between versions.',
-    tools: readTools(access),
+    tools: readTools(access, nameOf),
   }
 }

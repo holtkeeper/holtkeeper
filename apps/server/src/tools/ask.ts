@@ -2,6 +2,8 @@ import type { ToolContext } from '@holtkeeper/agent'
 import { type RegistryToolset, defineTool } from '@holtkeeper/agent-tools'
 import { z } from 'zod'
 
+import { REPO_FORMS } from '../api-surface/repo-arg.ts'
+
 /** A question as `ask` takes it. */
 export interface AskInput {
   question: string
@@ -49,7 +51,7 @@ export function askToolset(access: AskAccess): RegistryToolset {
             .string()
             .min(1)
             .optional()
-            .describe('The repository you work in, as forge:path: its versions apply'),
+            .describe(`The repository you work in, ${REPO_FORMS}: its versions apply`),
           files: z
             .array(z.string().min(1))
             .max(50)

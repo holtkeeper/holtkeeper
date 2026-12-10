@@ -29,7 +29,12 @@ import { z } from 'zod'
 
 import { type RepoFilter, cachedCatalog, createApiCatalog } from '../api-surface/catalog.ts'
 import { handleMcpRequest } from '../api-surface/mcp.ts'
-import { knownRepoChecker, repoArgResolver } from '../api-surface/repo-arg.ts'
+import {
+  knownRepoChecker,
+  repoArgChoices,
+  repoArgResolver,
+  repoLabel,
+} from '../api-surface/repo-arg.ts'
 import { type McpTokens, mcpTokens } from '../api-surface/tokens.ts'
 import { type McpPersonCalls, mcpUsage } from '../api-surface/usage.ts'
 import { createUsageIndex } from '../api-surface/usages.ts'
@@ -176,6 +181,7 @@ export function createApiSurface(deps: ServerDeps) {
     ? { defaultMode: DEFAULT_REPORTING_MODE, licenseName: LICENSE_NAME }
     : undefined
 
+  const labelRepo = repoLabel(() => deps.config)
   const conventions = commitConventionsReader({
     forgeOf: (forge) => forgeFor(config, forge),
     now: deps.now,
@@ -219,6 +225,7 @@ export function createApiSurface(deps: ServerDeps) {
         catalog,
         filter: canRead,
         forgeOf: (name) => config.forges[name]?.create(),
+        repoLabel: labelRepo,
       }),
     })
     return { docs, api: libraryApi({ store: libraries, artifacts }), store: libraries }
@@ -239,6 +246,8 @@ export function createApiSurface(deps: ServerDeps) {
       auditOff: () => analyzerOffFilter(store, (repo) => repo, 'audit'),
       ...(store.kv ? { latest: latestVersions(store.kv) } : {}),
       ...(library ? { library } : {}),
+      forgeOf: (name) => config.forges[name]?.create(),
+      repoLabel: labelRepo,
     }
   }
 
@@ -471,9 +480,9 @@ export function createApiSurface(deps: ServerDeps) {
   const repoExistsFor =
     (principal: Principal) =>
     async (value: string): Promise<string | undefined> => {
-      const repo = parseRepo(value)
-      if (!repo) return value
-      if (!config.forges[repo.forge]) return undefined
+      const separator = value.indexOf(':')
+      const repo = { forge: value.slice(0, separator), path: value.slice(separator + 1) }
+      if (separator < 1 || !repo.path || !config.forges[repo.forge]) return undefined
       return canSee(principal, 'repos:read', repo) ? knownRepo(value) : value
     }
 
@@ -512,6 +521,11 @@ export function createApiSurface(deps: ServerDeps) {
     return handleMcpRequest(c.req.raw, {
       ...(ask && { ask }),
       resolveRepo,
+      repoChoices: repoArgChoices(
+        () => deps.config,
+        (repo) => canSee(principal, 'repos:read', repo),
+      ),
+      repoLabel: labelRepo,
       repoExists: repoExistsFor(principal),
       qa: qaToolsAccess(deps, principal),
       ...(reports && { secretReports: reports }),
@@ -548,11 +562,13 @@ export function createApiSurface(deps: ServerDeps) {
       stack: storedStackTools(store.analyses, {
         canRead: scope.catalog,
         canDetail: analysesOf(principal),
+        repoLabel: labelRepo,
       }),
       ...(store.kv ? { latest: latestVersions(store.kv) } : {}),
       canReadAnalyses: analysesOf(principal),
       canReadAudits: (repo) => canSee(principal, 'audits:read', repo),
       auditOff: () => analyzerOffFilter(store, (repo) => repo, 'audit'),
+      forgeOf: (name) => config.forges[name]?.create(),
       ...(client ? { client } : {}),
       ...(token ? { token } : {}),
       now: deps.now,

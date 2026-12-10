@@ -8,6 +8,7 @@ import type { StackFleetView, StackUse } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
 import { z } from 'zod'
 
+import { REPO_FORMS, type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
 import { repoKey } from '../context.ts'
 
 /** What the `stack` tools read, limited to what one caller may see. */
@@ -16,6 +17,8 @@ export interface StackToolsContext {
   views: () => Promise<StackFleetView[]>
   /** Direct dependencies of a repository at their resolved versions, for `repo_stack`. */
   dependencies?: (repo: RepoRef) => Promise<{ ecosystem: string; name: string; version: string }[]>
+  /** How answers name a repository; default `plainRepoLabel`. */
+  repoLabel?: RepoLabel
 }
 
 /** One use of a tool by one repository, with the tool and the repository's forge. */
@@ -80,6 +83,7 @@ const matchesVersion = (use: StackUse, version: string) => {
 function renderStackUsage(
   rows: readonly StackUseRow[],
   query: { tool: string; version?: string | undefined },
+  nameOf: RepoLabel,
 ): string {
   const matching = rows.filter(
     (row) =>
@@ -109,7 +113,7 @@ function renderStackUsage(
   const listed = Math.min(sorted.length, MAX_ROWS)
   for (const row of sorted.slice(0, listed))
     lines.push(
-      `- \`${row.forge}:${row.use.repo}\` ${row.use.declared} in \`${row.use.file}\` (${row.use.via}), ${supportLabel[row.use.support]}${row.use.eolDate ? ` (${row.use.eolDate})` : ''}`,
+      `- \`${nameOf({ forge: row.forge, path: row.use.repo })}\` ${row.use.declared} in \`${row.use.file}\` (${row.use.via}), ${supportLabel[row.use.support]}${row.use.eolDate ? ` (${row.use.eolDate})` : ''}`,
     )
   if (matching.length > listed)
     lines.push('', `…and ${matching.length - listed} more uses; pass \`version\` to narrow.`)
@@ -119,6 +123,7 @@ function renderStackUsage(
 /** Markdown of one repository's runtimes, images, conventions status and key dependencies. */
 function renderRepoStack(
   repo: string,
+  label: string,
   views: readonly StackFleetView[],
   dependencies: readonly { ecosystem: string; name: string; version: string }[] | undefined,
 ): string | undefined {
@@ -139,7 +144,7 @@ function renderRepoStack(
     .map((view) => view.checkedAt)
     .toSorted()
     .at(-1)
-  const lines = [`# \`${repo}\`${checked ? `, stack checked ${checked.slice(0, 10)}` : ''}`]
+  const lines = [`# \`${label}\`${checked ? `, stack checked ${checked.slice(0, 10)}` : ''}`]
   if (rows.length) {
     lines.push('', '## Runtimes, tools and images')
     for (const row of rows.toSorted((a, b) => a.toolName.localeCompare(b.toolName)))
@@ -183,7 +188,11 @@ function stackUsageTool(context: StackToolsContext): RegistryTool {
       version: z.string().min(1).optional().describe('Version or release line, e.g. 20'),
     }),
     run: async ({ tool, version }) =>
-      renderStackUsage(stackUseRows(await context.views()), { tool, version }),
+      renderStackUsage(
+        stackUseRows(await context.views()),
+        { tool, version },
+        context.repoLabel ?? plainRepoLabel,
+      ),
     subject: ({ tool }) => tool,
   })
 }
@@ -195,6 +204,7 @@ function stackUsageTool(context: StackToolsContext): RegistryTool {
  * limited to what `context` lets the caller see.
  */
 export function stackToolset(context: StackToolsContext): RegistryToolset {
+  const nameOf = context.repoLabel ?? plainRepoLabel
   return {
     name: 'stack',
     instructions: [
@@ -209,18 +219,21 @@ export function stackToolset(context: StackToolsContext): RegistryToolset {
         name: 'repo_stack',
         description:
           'One repository’s runtimes, tools and images with support status, its conventions status (matches, drifts, missing) and its key direct dependencies.',
-        input: z.object({ repo: z.string().min(1).describe('Repository as forge:path') }),
+        input: z.object({ repo: z.string().min(1).describe(`The repository, ${REPO_FORMS}`) }),
         run: async ({ repo }) => {
           const ref = parseRepo(repo)
-          if (!ref) throw new ToolError(`${repo} is not a forge:path.`)
+          if (!ref)
+            throw new ToolError(
+              `Holtkeeper knows no repository ${repo}; pass its path, e.g. group/app.`,
+            )
           const [views, dependencies] = await Promise.all([
             context.views(),
             context.dependencies?.(ref),
           ])
-          const text = renderRepoStack(repoKey(ref), views, dependencies)
+          const text = renderRepoStack(repoKey(ref), nameOf(ref), views, dependencies)
           if (!text)
             throw new ToolError(
-              `No stack record or dependency inventory of ${repo} you can see; check the forge:path.`,
+              `No stack record or dependency inventory of ${nameOf(ref)} you can see; check the path.`,
             )
           return text
         },

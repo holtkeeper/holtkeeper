@@ -55,6 +55,8 @@ export interface IndexedRecord {
   id: string
   repo: RepoRef
   ref?: string
+  /** Commit the analysis ran on, when the record names it. */
+  sha?: string
   createdAt: string
   packages: IndexedPackage[]
 }
@@ -74,6 +76,7 @@ function indexRecord(record: {
   id: string
   repo: RepoRef
   ref?: string
+  sha?: string
   createdAt: string
   data: unknown
 }): IndexedRecord | undefined {
@@ -83,6 +86,7 @@ function indexRecord(record: {
     id: record.id,
     repo: record.repo,
     ...(record.ref ? { ref: record.ref } : {}),
+    ...(record.sha ? { sha: record.sha } : {}),
     createdAt: record.createdAt,
     packages: parsed.data.packages.map((pkg) => {
       const totals = apiTotals([pkg])

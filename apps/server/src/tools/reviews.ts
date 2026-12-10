@@ -2,6 +2,7 @@ import { type RegistryToolset, ToolError, defineTool } from '@holtkeeper/agent-t
 import type { ReviewData } from '@holtkeeper/review'
 import { z } from 'zod'
 
+import { REPO_FORMS, type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
 import type { MergeRequestReviewStatus } from '../review-status.ts'
 
 /** What `review` did about a review of the merge request's head, when one was missing. */
@@ -120,10 +121,14 @@ function nextSteps(status: MergeRequestReviewStatus, request?: ReviewRequest): s
 }
 
 /** The Markdown answer of `code_review`. */
-function renderReviewStatus(status: MergeRequestReviewStatus, request?: ReviewRequest): string {
+function renderReviewStatus(
+  status: MergeRequestReviewStatus,
+  nameOf: RepoLabel,
+  request?: ReviewRequest,
+): string {
   const { repo, mergeRequest: mr, runs, openThreads } = status
   const lines = [
-    `## ${repo.forge}:${repo.path}!${mr.id} ${mr.title}`,
+    `## ${nameOf(repo)}!${mr.id} ${mr.title}`,
     `${mr.state}${mr.draft ? ', draft' : ''} · \`${mr.sourceBranch}\` → \`${mr.targetBranch}\` · head ${short(mr.headSha)} · ${mr.webUrl}`,
   ]
   const latest = runs[0]
@@ -183,9 +188,13 @@ export const CODE_REVIEW_TOOL = 'code_review'
  * The `reviews` toolset: `code_review` asks for Holtkeeper's review of a merge request (by number
  * or source branch) and tells how it stands: verdict, findings, open threads, earlier runs, a
  * review that is queued, running or failed, and what to do next. It queues a review only when
- * none covers the head (`ReviewToolsAccess.review`), so it is safe to call repeatedly.
+ * none covers the head (`ReviewToolsAccess.review`), so it is safe to call repeatedly. Answers
+ * name repositories by `nameOf`.
  */
-export function reviewsToolset(access: ReviewToolsAccess): RegistryToolset {
+export function reviewsToolset(
+  access: ReviewToolsAccess,
+  nameOf: RepoLabel = plainRepoLabel,
+): RegistryToolset {
   return {
     name: 'reviews',
     instructions:
@@ -196,7 +205,7 @@ export function reviewsToolset(access: ReviewToolsAccess): RegistryToolset {
         description:
           "Asks for Holtkeeper's code review of a merge request and reports how it stands; one call does both, so call it after a push and again a few minutes later. Pass the repository and the source branch (or the merge request number). It needs a merge request: without one it says to open it. If no review covers the newest commit it makes sure one is coming (it never starts a second one, and leaves it to the automatic review where that is on), then returns the verdict and summary of the newest run, its findings with file and line, unresolved Holtkeeper threads, which earlier threads were resolved, earlier runs and what to do next. It also says when Holtkeeper has no access to the merge request or reviews are off.",
         input: z.object({
-          repo: z.string().min(3).describe('The repository, as forge:path'),
+          repo: z.string().min(3).describe(`The repository, ${REPO_FORMS}`),
           branch: z.string().min(1).optional().describe('The source branch of the merge request'),
           mergeRequest: z
             .number()
@@ -213,7 +222,7 @@ export function reviewsToolset(access: ReviewToolsAccess): RegistryToolset {
             ...(branch !== undefined && { branch }),
             ...(mergeRequest !== undefined && { mergeRequest }),
           })
-          return renderReviewStatus(status, request)
+          return renderReviewStatus(status, nameOf, request)
         },
         subject: ({ repo }) => repo,
       }),

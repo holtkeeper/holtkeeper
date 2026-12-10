@@ -482,8 +482,19 @@ export interface GitForge {
    * repository or the forge edition has no push rules, `denied` when the token may not read them.
    */
   getPushRules?(repo: string): Promise<PushRulesResult>
-  /** Link to a file of the repository at `ref` in the forge's web UI, at `line` when given. */
+  /**
+   * Link to a file of the repository at `ref` in the forge's web UI, at `line` when given; `..`
+   * segments of `path` are dropped, so the link stays inside the repository.
+   */
   fileWebUrl?(repo: string, path: string, ref: string, line?: number): string
+  /** Link to the repository's home page in the forge's web UI; built locally, no request. */
+  repoWebUrl?(repo: string): string
+  /**
+   * Link to the folder `path` (relative to the repository root, `''` or `.` for the root) at `ref`
+   * in the forge's web UI; built locally, no request. `ref` may hold `/` and `@`; `..` segments of
+   * `path` are dropped, so the link stays inside the repository.
+   */
+  treeWebUrl?(repo: string, path: string, ref: string): string
   /** Web URL of the forge's editor for the file `path` on branch `ref`. */
   fileEditUrl?(repo: string, path: string, ref: string): string
 

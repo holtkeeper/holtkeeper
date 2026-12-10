@@ -110,6 +110,12 @@ describe('libraryDocs', () => {
     expect(text).toContain('Deprecated 3.0.0: use 4')
     expect(text).toContain('Leaving the index (no longer in the matrix): 0.9.0')
     expect(await docs.versions({ package: 'nope' })).toContain('nope (npm) is not indexed')
+    const labeled = await docs.versions(
+      { package: 'lib' },
+      { repo: 'gl:a', label: (repo) => repo.replace('gl:', '') },
+    )
+    expect(labeled).toContain('\na uses 1.0.0.')
+    expect(labeled).toContain('| archive | a, secret |')
   })
 
   test('an organization package missing from the index points to the package tools', async () => {

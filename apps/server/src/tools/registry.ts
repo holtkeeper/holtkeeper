@@ -18,6 +18,7 @@ import type { CatalogReach as CatalogReachLevel } from '@holtkeeper/settings'
 import type { Store } from '@holtkeeper/store'
 
 import type { ApiCatalog, RepoFilter } from '../api-surface/catalog.ts'
+import { type RepoLabel, plainRepoLabel, repoLabel } from '../api-surface/repo-arg.ts'
 import type { UsageIndex } from '../api-surface/usages.ts'
 import { repoKey } from '../context.ts'
 import { analyzerOffFilter } from '../repo-analyzers.ts'
@@ -102,8 +103,9 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
   /** Answers questions with an agent; without it (no provider, `mcp.ask` off) `ask` is not offered. */
   ask?: AskAccess
   /**
-   * Turns a `repo` argument as the caller wrote it (a bare path, a git remote URL) into
-   * `forge:path`; without it tools take `forge:path` only.
+   * Turns a `repo` argument as the caller wrote it (a bare path, a git remote or web URL) into
+   * the internal `forge:path` key; without it tools take that key only. Answers name
+   * repositories by `repoLabel`.
    */
   resolveRepo?: (value: string) => string
   /**
@@ -112,6 +114,11 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
    * refused before the tool runs. Without it every name is passed on as written.
    */
   repoExists?: (repo: string) => Promise<string | undefined>
+  /**
+   * The names of every repository a `repo` argument `resolveRepo` cannot pick one for could
+   * mean (`repoArgChoices`): with two or more the call is refused, listing them.
+   */
+  repoChoices?: (value: string) => string[]
   /** Merge request review state; without it the `reviews` toolset is not offered. */
   reviews?: ReviewToolsAccess
   /**
@@ -134,30 +141,31 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
  */
 export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
   const { reviews, secretReports, qa, releases, ask, commits } = context
+  const nameOf: RepoLabel = context.repoLabel ?? plainRepoLabel
   const mounted = mountToolsets(
     [
       packagesToolset(context),
-      ...(commits ? [commitsToolset(commits)] : []),
-      ...(reviews ? [reviewsToolset(reviews)] : []),
-      ...(qa ? [qaToolset(qa)] : []),
-      ...(releases ? [releasesToolset(releases)] : []),
+      ...(commits ? [commitsToolset(commits, nameOf)] : []),
+      ...(reviews ? [reviewsToolset(reviews, nameOf)] : []),
+      ...(qa ? [qaToolset(qa, nameOf)] : []),
+      ...(releases ? [releasesToolset(releases, nameOf)] : []),
       ...(ask ? [askToolset(ask)] : []),
       ...(secretReports ? [secretReportsToolset(secretReports)] : []),
     ],
     MCP_TOOLSETS,
   )
-  const { resolveRepo, repoExists } = context
+  const { resolveRepo, repoExists, repoChoices } = context
   return mounted.flatMap((toolset) => {
     const tools = toolset.tools
       .filter((tool) => tool.readOnly !== false || MCP_WRITE_TOOLS.has(tool.name))
       .map((tool) =>
-        resolveRepo || repoExists
-          ? withRepoResolved(
-              tool,
-              resolveRepo ?? ((value) => value),
+        resolveRepo || repoExists || repoChoices
+          ? withRepoResolved(tool, {
+              resolve: resolveRepo ?? ((value) => value),
               // A secret report must never be lost to a misspelled repository.
-              tool.name === REPORT_TOOL ? undefined : repoExists,
-            )
+              ...(repoExists && tool.name !== REPORT_TOOL && { exists: repoExists }),
+              ...(repoChoices && { choices: repoChoices }),
+            })
           : tool,
       )
     return tools.length ? [{ ...toolset, tools }] : []
@@ -178,42 +186,55 @@ export const inert: never = new Proxy(() => {}, {
 export const mcpToolNames = (): string[] =>
   mcpToolsets(inert).flatMap((toolset) => toolset.tools.map((tool) => tool.name))
 
-const REPO_HINT = 'its path such as acme/app (forge:path and a git remote URL work too)'
+/** How `withRepoResolved` reads a tool's `repo` argument. */
+export interface RepoArgHandling {
+  /** Turns the argument as the caller wrote it into the `forge:path` the tool takes. */
+  resolve: (value: string) => string
+  /**
+   * The repository a resolved argument names as Holtkeeper knows it, or `undefined` when it
+   * knows none; without it every name is passed on as written.
+   */
+  exists?: (repo: string) => Promise<string | undefined>
+  /**
+   * The names of every repository an argument `resolve` cannot pick one for could mean
+   * (`repoArgChoices`); with two or more the call is refused, listing them.
+   */
+  choices?: (value: string) => string[]
+}
 
 /**
  * `tool` taking its `repo` argument in any form `resolve` understands: the argument is resolved
- * before the tool and its usage subject see it, a repository `exists` does not know is refused
- * (one it knows under another spelling is passed on in that spelling),
- * and its description says what may be passed.
- * Tools without a `repo` argument are returned as they are.
+ * before the tool and its usage subject see it; one several repositories fit is refused, naming
+ * them as `choices` gives them; a repository `exists` does not know is refused, naming it as the
+ * caller wrote it (one it knows under another spelling is passed on in that spelling). Tools
+ * without a `repo` argument are returned as they are.
  */
-function withRepoResolved(
-  tool: RegistryTool,
-  resolve: (value: string) => string,
-  exists?: (repo: string) => Promise<string | undefined>,
-): RegistryTool {
+export function withRepoResolved(tool: RegistryTool, handling: RepoArgHandling): RegistryTool {
   const field = tool.input.shape['repo']
   if (!field) return tool
+  const { resolve, exists, choices } = handling
   const resolved = (input: Record<string, unknown>) =>
     typeof input['repo'] === 'string' ? { ...input, repo: resolve(input['repo']) } : input
   const run: RegistryTool['run'] = async (input, ctx) => {
     const args = resolved(input)
     const repo = args['repo']
-    if (typeof repo !== 'string' || !exists) return tool.run(args, ctx)
+    if (typeof repo !== 'string') return tool.run(args, ctx)
+    const written = String(input['repo']).trim()
+    const fits = choices?.(written) ?? []
+    if (fits.length > 1)
+      throw new ToolError(
+        `${written} is on several forges; pass ${fits.slice(0, -1).join(', ')} or ${fits.at(-1)}.`,
+      )
+    if (!exists) return tool.run(args, ctx)
     const known = await exists(repo)
     if (!known)
       throw new ToolError(
-        `Holtkeeper knows no repository ${repo}: check the path (as group/app, a git remote URL or forge:path).`,
+        `Holtkeeper knows no repository ${written}: check the path (as group/app or a git remote URL).`,
       )
     return tool.run({ ...args, repo: known }, ctx)
   }
   return {
     ...tool,
-    input: tool.input.extend({
-      repo: field.describe(
-        (field.description ?? 'The repository').replace('forge:path', REPO_HINT),
-      ),
-    }),
     run,
     ...(tool.subject && { subject: (input) => tool.subject?.(resolved(input)) }),
   }
@@ -228,6 +249,8 @@ export const storedStackTools = (
   access: {
     canRead: RepoFilter
     canDetail: RepoFilter
+    /** How answers name a repository; default `plainRepoLabel`. */
+    repoLabel?: RepoLabel
   },
 ): StackToolsContext => ({
   views: () =>
@@ -237,6 +260,7 @@ export const storedStackTools = (
       canDetail: access.canDetail,
     }),
   dependencies: async (repo) => (access.canRead(repo) ? repoDependencies(analyses, repo) : []),
+  ...(access.repoLabel && { repoLabel: access.repoLabel }),
 })
 
 /** Inputs of `agentCatalogContext`. */
@@ -280,11 +304,13 @@ export function agentCatalogContext(options: AgentCatalogOptions): PackageToolsC
     : (other) => policy === 'snippets' || own(other)
   const canReadAnalyses: RepoFilter = (other) =>
     requester ? can(requester, 'analyses:read', { kind: 'repo', repo: other }) : own(other)
+  const nameOf = repoLabel(() => options.config)
   return {
     catalog: options.catalog,
     usages: options.usages,
     store,
     defaultRepo: key,
+    repoLabel: nameOf,
     canRead,
     canReadSnippets,
     canReadAnalyses,
@@ -296,8 +322,10 @@ export function agentCatalogContext(options: AgentCatalogOptions): PackageToolsC
     stack: storedStackTools(store.analyses, {
       canRead,
       canDetail: canReadAnalyses,
+      repoLabel: nameOf,
     }),
     ...(requester && options.supply ? { supply: options.supply(requester) } : {}),
+    forgeOf: (name) => options.config.forges[name]?.create(),
     ...(store.libraries && artifacts
       ? {
           library: {

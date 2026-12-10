@@ -719,6 +719,8 @@ export function ownPackageSource(options: {
   catalog: Pick<ApiCatalog, 'resolve'>
   filter: RepoFilter
   forgeOf: (forge: string) => GitForge | undefined
+  /** How answers name the package's repository; default its `forge:path`. */
+  repoLabel?: (repo: RepoRef) => string
   maxChars?: number
 }): LibraryDocs['source'] {
   const maxChars = options.maxChars ?? 20_000
@@ -735,7 +737,7 @@ export function ownPackageSource(options: {
     if (!found)
       return `${input.package}${input.version ? `@${input.version}` : ''} is not in the catalog.`
     const { record, package: pkg, version } = found
-    const repo = `${record.repo.forge}:${record.repo.path}`
+    const repo = options.repoLabel?.(record.repo) ?? `${record.repo.forge}:${record.repo.path}`
     const forge = options.forgeOf(record.repo.forge)
     if (!forge)
       return `The forge of ${repo} is not configured, so the source of ${pkg.name} cannot be read.`

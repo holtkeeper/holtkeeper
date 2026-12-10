@@ -156,7 +156,7 @@ describe('releases toolset over MCP', () => {
   test('release_rules explains the flow', async () => {
     const { call } = await connect(reader)
     const { text } = await call('release_rules', { repo })
-    expect(text).toContain('# How `work:g/app` releases')
+    expect(text).toContain('# How `g/app` releases')
     expect(text).toContain('Changes land on `the default branch` directly')
     expect(text).toContain('`feat` is minor')
     expect((await call('release_rules', { repo: 'work:t/kite' })).isError).toBe(true)

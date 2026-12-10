@@ -570,7 +570,7 @@ describe('removed packages', () => {
       text.indexOf('**@acme/ui**'),
     )
     expect(text).toContain(
-      '**Removed:** `work:libs/ui` dropped @acme/ui on 2026-10-25; do not use it in new code',
+      '**Removed:** `libs/ui` dropped @acme/ui on 2026-10-25; do not use it in new code',
     )
     const api = await callTool('package_api', { package: '@acme/ui' }, asAdmin)
     expect(api.content[0]?.text).toStartWith('**Removed:**')
@@ -639,7 +639,7 @@ describe('MCP endpoint', () => {
     )
     expect(own.isError).toBe(true)
     expect(own.content[0]?.text).toBe(
-      'Holtkeeper knows no repository work:games/typo: check the path (as group/app, a git remote URL or forge:path).',
+      'Holtkeeper knows no repository games/typo: check the path (as group/app or a git remote URL).',
     )
     const known = await callTool('check_commit_message', { repo: 'games/a', message: 'x' }, asAdmin)
     expect(known.content[0]?.text).not.toContain('knows no repository')
@@ -650,7 +650,7 @@ describe('MCP endpoint', () => {
     )
     expect(outside.isError).toBe(true)
     expect(outside.content[0]?.text).not.toContain('knows no repository')
-    expect(outside.content[0]?.text).toContain('No readable repository work:games/typo')
+    expect(outside.content[0]?.text).toContain('No readable repository games/typo')
   })
 
   test('rejects anonymous requests and answers tools for token holders', async () => {
@@ -688,6 +688,7 @@ describe('MCP endpoint', () => {
     }
     expect(list.result.tools.map((t) => t.name)).toEqual([
       'find_packages',
+      'package_location',
       'package_api',
       'package_changes',
       'package_usage',
@@ -769,7 +770,7 @@ describe('MCP endpoint', () => {
       { repo: 'work:games/a' },
       { authorization: `Bearer ${chosen.secret}` },
     )
-    expect(rules.content[0]?.text).toContain('# How `work:games/a` releases')
+    expect(rules.content[0]?.text).toContain('# How `games/a` releases')
   })
 
   test('every token serves every tool, whatever tool choices it is sent with', async () => {
@@ -833,6 +834,21 @@ describe('MCP endpoint', () => {
     const own = await get<McpUsageOverview>('/api/api-surface/mcp/usage', asGames)
     expect(own.people).toEqual([])
     expect(own.recent).toEqual([])
+  })
+
+  test('package_location answers over MCP and counts the package, not the path below it', async () => {
+    const found = await callTool(
+      'package_location',
+      { package: '@acme/ui@1.1.0', symbol: 'card' },
+      asAdmin,
+    )
+    const text = found.content[0]?.text ?? ''
+    expect(text).toContain('# @acme/ui 1.1.0 (organization, npm)')
+    expect(text).toContain('Repository: `libs/ui`\n')
+    expect(text).toContain('Ref: tag v1.1.0, commit unknown')
+    expect(text).toContain('Symbol: card (function) at packages/ui/src/index.ts:1')
+    const usage = await get<McpUsageOverview>('/api/api-surface/mcp/usage?days=7')
+    expect(usage.packages[0]).toEqual({ name: '@acme/ui', calls: 1 })
   })
 
   // src bug: same fromToken lookup as above; token calls are not counted.
@@ -1026,14 +1042,14 @@ describe('usage routes and tools', () => {
       data: gameUsage('1.0.0'),
     })
     const consumer = await affectedOf({ repo: 'work:games/a' })
-    expect(consumer).toContain('### `work:games/a` (1.0.0) — 1 uses')
-    expect(consumer).not.toContain('work:games/b')
+    expect(consumer).toContain('### `games/a` (1.0.0) — 1 uses')
+    expect(consumer).not.toContain('games/b')
     expect(consumer).toEndWith(
       "1 other repository is affected too; call with `from: '1.0.0'`, `to: '1.1.0'` and without `repo` for all of them.",
     )
     const publisher = await affectedOf({ repo: 'work:libs/ui' })
-    expect(publisher).toContain('### `work:games/a` (1.0.0) — 1 uses')
-    expect(publisher).toContain('### `work:games/b` (1.0.0) — 1 uses')
+    expect(publisher).toContain('### `games/a` (1.0.0) — 1 uses')
+    expect(publisher).toContain('### `games/b` (1.0.0) — 1 uses')
     expect(publisher).not.toContain('affected too')
     expect(await affectedOf({})).toBe(publisher)
   })
@@ -1109,7 +1125,7 @@ describe('usage routes and tools', () => {
       asAdmin,
     )
     const changes = text.content[0]?.text ?? ''
-    expect(changes).toStartWith('@acme/ui 1.0.0 → 1.1.0 (organization package, `work:libs/ui`)')
+    expect(changes).toStartWith('@acme/ui 1.0.0 → 1.1.0 (organization package, `libs/ui`)')
     expect(changes).toContain('## removed: `@acme/ui → link`')
     expect(changes).not.toContain('## Changelog and migration notes')
     const affected = changes.slice(changes.indexOf('## Uses the upgrade affects'))
@@ -1130,7 +1146,7 @@ describe('usage routes and tools', () => {
     expect(fromConsumer.content[0]?.text).toBe(changes)
 
     const used = await callTool('package_usage', { package: '@acme/ui' }, asAdmin)
-    expect(used.content[0]?.text).toContain('- `work:games/a` 1.0.0')
+    expect(used.content[0]?.text).toContain('- `games/a` 1.0.0')
     expect(used.content[0]?.text).toContain('## Exports used\n- **button** from `@acme/ui`')
     expect(used.content[0]?.text?.match(/repositor(y|ies)/g)).toHaveLength(1)
     expect(used.content[0]?.text).not.toContain('`src/hud.tsx:9`')
@@ -1223,12 +1239,12 @@ describe('evaluate_dependency', () => {
       asAdmin,
     )
     const text = result.content[0]?.text ?? ''
-    expect(text).toContain('  - `work:games/a`: 2.29.1; 4 uses in 3 files\n')
+    expect(text).toContain('  - `games/a`: 2.29.1; 4 uses in 3 files\n')
     expect(text).toContain(
-      '- high `GHSA-wc69-rhjr-hc9g` Inefficient parsing of RFC 2822 dates — **affects 2.29.1**, seen at 2.29.1 in `work:games/a`; fixed in 2.29.4',
+      '- high `GHSA-wc69-rhjr-hc9g` Inefficient parsing of RFC 2822 dates — **affects 2.29.1**, seen at 2.29.1 in `games/a`; fixed in 2.29.4',
     )
-    expect(text).toContain('- 2.29.1: MIT — allowed in `work:games/a`')
-    expect(text).toContain('- Under the license policy of `work:libs/ui`: denied (MIT).')
+    expect(text).toContain('- 2.29.1: MIT — allowed in `games/a`')
+    expect(text).toContain('- Under the license policy of `libs/ui`: denied (MIT).')
     expect(text).not.toContain('## Package size')
     expect(text).not.toContain('Repository rules')
   })
@@ -1237,7 +1253,7 @@ describe('evaluate_dependency', () => {
     const result = await callTool('evaluate_dependency', { package: 'moment' }, asGames)
     const text = result.content[0]?.text ?? ''
     expect(text).toContain('No advisory in the newest audits of 0 repositories')
-    expect(text).toContain('`work:games/a`: 2.29.1')
+    expect(text).toContain('`games/a`: 2.29.1')
   })
 
   test('audits repo.analyzers turns off are left out', async () => {
@@ -1307,6 +1323,22 @@ describe('evaluate_dependency', () => {
 })
 
 describe('API catalog index', () => {
+  test('keeps the commit a record ran on, so links can be pinned to it', async () => {
+    await store.analyses.add({
+      repo: { forge: 'work', path: 'libs/ui' },
+      kind: 'api-surface',
+      createdAt: '2026-10-25T00:00:00.000Z',
+      ref: 'v1.2.0',
+      sha: 'abc123def4567890',
+      data: { packages: [ui('1.2.0', ['button'])] },
+    })
+    const catalog = createApiCatalog({ analyses: store.analyses })
+    const found = await catalog.resolve(() => true, '@acme/ui', { version: '1.2.0' })
+    expect(found?.record.sha).toBe('abc123def4567890')
+    const older = await catalog.resolve(() => true, '@acme/ui', { version: '1.1.0' })
+    expect(older?.record).not.toHaveProperty('sha')
+  })
+
   test('rescans read the data of new records only', async () => {
     const reads: string[] = []
     const analyses = {
@@ -1341,7 +1373,7 @@ describe('commit conventions', () => {
   test('are derived from history and push rules and check messages', async () => {
     const listed = await callTool('check_commit_message', { repo: 'work:games/a' }, asGames)
     const text = listed.content[0]?.text ?? ''
-    expect(text).toContain('# Commit conventions of work:games/a')
+    expect(text).toContain('# Commit conventions of games/a')
     expect(text.match(/# Commit conventions of/g)).toHaveLength(1)
     expect(text).toContain('Template: `<type>(<scope>): [<TICKET>] <subject>`')
     expect(text).toContain('`feat(scene): [GAME-0] add level 0`')
@@ -1615,7 +1647,7 @@ describe('Go packages', () => {
 
     const who = await callTool('package_usage', { package: geomModule }, asAdmin)
     expect(who.content[0]?.text).toContain(`# ${geomModule} (Go, internal package)`)
-    expect(who.content[0]?.text).toContain('`work:games/a` v1.2.0')
+    expect(who.content[0]?.text).toContain('`games/a` v1.2.0')
 
     const evaluated = await callTool(
       'evaluate_dependency',
