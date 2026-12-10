@@ -27,6 +27,8 @@ import {
   reviewBadgeUrl,
   startReviewActions,
   startedActions,
+  stateChip,
+  staticButton,
   stepsBadgeUrl,
   stepsPanelSvg,
   timeBadgeUrl,
@@ -40,6 +42,8 @@ import {
 const repo = { forge: 'work', path: 'shapes/circle' }
 const secret = 's'.repeat(32)
 const now = new Date('2026-12-01T10:00:00.000Z')
+const rowMarkdown = (buttons: { label: string; image?: string; href: string }[]) =>
+  buttons.map((button) => `[![${button.label}](${button.image})](${button.href})`).join('&nbsp; ')
 
 describe('badge tokens', () => {
   test('name one repository and fail with another secret or an edit', () => {
@@ -230,7 +234,10 @@ describe('review buttons', () => {
     expect(second).not.toContain('<sub>')
     const optedOut = startReviewActions({ ...context, optedOut: true })
     expect(optedOut).not.toContain('auto-review-off.svg')
-    expect(optedOut).toContain('/badge/button/turn-back-on.svg')
+    expect(optedOut).toContain(
+      '[![Auto-review off for this MR: click to turn it back on](https://hk.example/badge/button/resume-auto-review.svg)](https://hk.example/act/',
+    )
+    expect(optedOut).not.toContain('turn-back-on.svg')
     const resumed = resumedActions({ ...context, bot: 'shape-bot' })
     expect(resumed).toContain('[![Start review]')
     expect(resumed).toContain('/badge/button/no-auto-review.svg')
@@ -303,7 +310,7 @@ describe('review buttons', () => {
     })
     const optedOutDone = finishedActions({ ...context, end: 'done', optedOut: true })
     expect(optedOutDone).not.toContain('/auto-review-off.svg')
-    expect(optedOutDone).toContain('/badge/button/turn-back-on.svg')
+    expect(optedOutDone).toContain('/badge/button/resume-auto-review.svg')
     expect(finishedActions({ ...context, end: 'failed' })).toContain('[![Start review]')
     expect(
       finishedActions({
@@ -317,19 +324,43 @@ describe('review buttons', () => {
     ).toContain('/badge/steps/df-2of5ppp.svg')
     const canceled = canceledActions(context)
     expect(canceled).toStartWith('**Review canceled at 10:00 UTC via link.**')
-    expect(canceled).toContain('/badge/button/turn-back-on.svg')
-    expect(canceled).not.toContain('auto-review-off')
+    expect(canceled).toContain('/badge/button/resume-auto-review.svg')
+    expect(canceled).not.toContain('auto-review-off.svg')
+    expect(canceled).not.toContain('turn-back-on.svg')
   })
 
-  test('the summary swaps No auto-review for the off chip and back', () => {
+  test('the summary swaps No auto-review for the red off button in its place and back', () => {
     const row = introButtonsFor({ ...context, noAutoReview: { secret, now } })
-    const body = `### Review\n\n${row.map((button) => `[![${button.label}](${button.image})](${button.href})`).join('&nbsp; ')}`
-    const off = withAutoReviewState(body, 'off', context, 'https://forge.test/mr/7#note_5') ?? ''
-    expect(off).toContain('/badge/chip/en/auto-review-off.svg)](https://forge.test/mr/7#note_5)')
+    const body = `### Review\n\n${rowMarkdown(row)}`
+    const off = withAutoReviewState(body, 'off', context) ?? ''
+    const offRow = off.split('\n\n')[1]?.split('&nbsp; ') ?? []
+    expect(offRow).toHaveLength(row.length)
+    expect(offRow[1]).toMatch(
+      /^\[!\[Auto-review off for this MR: click to turn it back on\]\(https:\/\/hk\.example\/badge\/button\/resume-auto-review\.svg\)\]\(https:\/\/hk\.example\/act\/[\w.-]+\)$/,
+    )
     expect(off).not.toContain('no-auto-review.svg')
+    expect(off).not.toContain('turn-back-on.svg')
     expect(withAutoReviewState(off, 'off', context)).toBeUndefined()
     const on = withAutoReviewState(off, 'on', context) ?? ''
+    expect(on).toBe(body)
+    expect(withAutoReviewState(on, 'on', context)).toBeUndefined()
+  })
+
+  test('the off chip and Turn back on of older summaries swap back to No auto-review', () => {
+    const row = introButtonsFor({ ...context, noAutoReview: { secret, now } })
+    const legacy = row.flatMap((button) =>
+      button.image?.endsWith('/no-auto-review.svg')
+        ? [
+            stateChip('https://hk.example', 'auto-review-off', 'https://forge.test/mr/7#note_5'),
+            staticButton('https://hk.example', 'turn-back-on', 'https://hk.example/act/old'),
+          ]
+        : [button],
+    )
+    const body = `### Review\n\n${rowMarkdown(legacy)}`
+    const on = withAutoReviewState(body, 'on', context) ?? ''
     expect(on).toContain('no-auto-review.svg')
+    expect(on).not.toContain('auto-review-off.svg')
+    expect(on).not.toContain('turn-back-on.svg')
     expect(on).toContain('Auto-approve rules')
   })
 

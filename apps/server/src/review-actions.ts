@@ -156,9 +156,13 @@ export const timeBadgeUrl = (publicUrl: string, estimate: { minutes: number; ban
     `/badge/time/${Math.max(0, Math.min(9999, Math.round(estimate.minutes)))}-${estimate.band}.svg`,
   )
 
-/** A static button: its English label key, icon, tone and, for buttons with one, its hint. */
+/**
+ * A static button: its English label key, icon, tone and, for buttons with one, its alt text when
+ * it differs from the label and its hint.
+ */
 interface ButtonSpec {
   label: ReviewMessageKey
+  alt?: ReviewMessageKey
   icon: ButtonIcon
   tone: ButtonTone
   /** The hint under the button, in the review language; `{command}` for Start review. */
@@ -168,8 +172,8 @@ interface ButtonSpec {
 /**
  * Static buttons served at `/badge/button/<name>.svg`. Notes put a button's hint under it as text;
  * `/badge/hint/<locale>/<name>.svg` (the button with its hint drawn beside it), the button-styled
- * chips (`auto-review-off`, `auto-review-off-here`, `approved`) and `live-progress` stay for notes
- * posted by older versions.
+ * chips (`auto-review-off`, `auto-review-off-here`, `approved`), `turn-back-on` and
+ * `live-progress` stay for notes posted by older versions.
  */
 export const BUTTONS = {
   'start-review': {
@@ -187,6 +191,12 @@ export const BUTTONS = {
   'no-auto-review': { label: 'button.noAutoReview', icon: 'stop', tone: 'default' },
   'turn-back-on': { label: 'button.turnBackOn', icon: 'play', tone: 'default' },
   'auto-review-off': { label: 'button.autoReviewOff', icon: 'stop', tone: 'muted' },
+  'resume-auto-review': {
+    label: 'button.autoReviewOff',
+    alt: 'button.autoReviewOffAlt',
+    icon: 'power',
+    tone: 'off',
+  },
   'auto-review-off-here': { label: 'button.autoReviewOffHere', icon: 'stop', tone: 'muted' },
   dismiss: { label: 'finding.dismiss', icon: 'dismiss', tone: 'soft', hint: 'finding.dismissHint' },
   'edit-review': { label: 'button.editReview', icon: 'edit-file', tone: 'accent' },
@@ -224,7 +234,8 @@ export const BOT_NAME = /^[\w.-]{1,64}$/
 const specOf = (name: ButtonName): ButtonSpec => BUTTONS[name]
 
 /**
- * The static button `name` linking to `href`, labeled in English like its image. With `messages`
+ * The static button `name` linking to `href`, its alt text in English like its image (the label,
+ * or the longer alt text of a button that has one). With `messages`
  * a button that has a hint carries it in the review language (`hintedButton` puts it under the
  * button); Start review's hint names `bot` in its command.
  */
@@ -236,7 +247,7 @@ export function staticButton(
   options: { bot?: string } = {},
 ): NoteButton {
   const spec = specOf(name)
-  const label = englishReviewMessages.t(spec.label)
+  const label = englishReviewMessages.t(spec.alt ?? spec.label)
   const image = webUrl(publicUrl, `/badge/button/${name}.svg`)
   if (!messages || !spec.hint) return { label, image, href }
   const bot = options.bot && BOT_NAME.test(options.bot) ? options.bot : undefined
@@ -419,29 +430,13 @@ export interface ReviewActionContext {
   messages?: ReviewMessages
 }
 
-/** The signed Turn back on button (`resume`). */
+/** The signed red Auto-review off for this MR button, which turns it back on (`resume`). */
 const turnBackOn = (context: ReviewActionContext) =>
   staticButton(
     context.publicUrl,
-    'turn-back-on',
+    'resume-auto-review',
     actionLink({ ...context, action: 'resume', issuedAt: context.now.getTime() }),
   )
-
-/**
- * The Auto-review off for this MR chip, linked to `chipHref` (the off note that explains it) or
- * the repository's automatic review settings, then Turn back on.
- */
-function offButtons(context: ReviewActionContext, chipHref?: string): NoteButton[] {
-  return [
-    stateChip(
-      context.publicUrl,
-      'auto-review-off',
-      chipHref ?? repoTabUrl(context.publicUrl, context.repo, 'automatic-review'),
-      context.messages,
-    ),
-    turnBackOn(context),
-  ]
-}
 
 /** The signed Start review button with "or write `@bot review` in a comment" as its hint. */
 const startButton = (context: ReviewActionContext & { bot?: string }) =>
@@ -463,8 +458,8 @@ export interface OffState {
 
 /**
  * The settings row of an off note, whose heading already says why it is off: for a merge request
- * turned off alone (`optedOut`), Turn back on, else Change my preference (when the author's
- * preference turned it off) and Repository settings.
+ * turned off alone (`optedOut`), the red Auto-review off button that turns it back on, else
+ * Change my preference (when the author's preference turned it off) and Repository settings.
  */
 function offRow(context: ReviewActionContext & OffState): NoteButton[] {
   if (context.optedOut) return [turnBackOn(context)]
@@ -488,9 +483,9 @@ function offRow(context: ReviewActionContext & OffState): NoteButton[] {
 
 /**
  * The buttons of an off note, whose heading already says why it is off: Start review with "or
- * write `@bot review` in a comment" on the line under it, then Turn back on for a merge request
- * turned off alone (`optedOut`), else Change my preference (when the author's preference turned it
- * off) and Repository settings.
+ * write `@bot review` in a comment" on the line under it, then the red Auto-review off button
+ * that turns it back on for a merge request turned off alone (`optedOut`), else Change my
+ * preference (when the author's preference turned it off) and Repository settings.
  */
 export function startReviewActions(
   context: ReviewActionContext & OffState & { bot?: string },
@@ -499,8 +494,8 @@ export function startReviewActions(
 }
 
 /**
- * The buttons of an off note after Turn back on, when automatic review is on again: Start review
- * (with its hint) and the signed No auto-review for this MR.
+ * The buttons of an off note once automatic review was turned back on: Start review (with its
+ * hint) and the signed No auto-review for this MR.
  */
 export function resumedActions(context: ReviewActionContext & { bot?: string }): string {
   return [
@@ -841,8 +836,8 @@ export type ReviewEnd = 'done' | 'failed' | 'canceled'
  * the step panel in its final state (every
  * step checked when it finished; the step it stopped at marked failed or canceled, from the job's
  * last `steps`), then the buttons of the merge request's off state (the note's heading already
- * says it is off): Start review (with its hint) and, for one turned off alone, Turn back on, else
- * Change my preference (personal) and Repository settings.
+ * says it is off): Start review (with its hint) and, for one turned off alone, the red Auto-review
+ * off button, else Change my preference (personal) and Repository settings.
  */
 export function finishedActions(
   context: ReviewActionContext &
@@ -878,7 +873,8 @@ export function finishedActions(
  * The block that replaces the buttons once someone canceled a running review via link: when and
  * that auto-review stays off (bold line), the live status image of that run (`head`, versioned
  * by `run` like `finishedActions`), the step
- * panel with the step it stopped at canceled, then Start review (with its hint) and Turn back on.
+ * panel with the step it stopped at canceled, then Start review (with its hint) and the red
+ * Auto-review off button that turns it back on.
  */
 export function canceledActions(
   context: ReviewActionContext & {
@@ -939,25 +935,28 @@ const noAutoReviewButton = (context: ReviewActionContext) =>
   )
 
 const NO_AUTO_REVIEW = /\[!\[[^\]]*\]\([^)\s]*\/badge\/button\/no-auto-review\.svg\)\]\([^)\s]*\)/
-const AUTO_OFF =
+const AUTO_OFF = /\[!\[[^\]]*\]\([^)\s]*\/badge\/button\/resume-auto-review\.svg\)\]\([^)\s]*\)/
+const LEGACY_AUTO_OFF =
   /\[!\[[^\]]*\]\([^)\s]*\/badge\/(?:button|chip\/[\w-]+)\/auto-review-off\.svg\)\]\([^)\s]*\)(?:&nbsp; )?\[!\[[^\]]*\]\([^)\s]*\/badge\/button\/turn-back-on\.svg\)\]\([^)\s]*\)/
 
 /**
- * A summary note with its No auto-review for this MR button swapped for the Auto-review off chip
- * (linked to `chipHref`, the off note) and Turn back on (`off`), or back (`on`); `undefined` when
- * the note has no such button to swap.
+ * A summary note with its No auto-review for this MR button swapped for the red Auto-review off
+ * for this MR button that turns it back on (`off`), or back (`on`, also from the off chip and
+ * Turn back on pair of notes posted by older versions); `undefined` when the note has no such
+ * button to swap.
  */
 export function withAutoReviewState(
   body: string,
   state: 'on' | 'off',
   context: ReviewActionContext,
-  chipHref?: string,
 ): string | undefined {
-  const [from, to] =
-    state === 'off'
-      ? [NO_AUTO_REVIEW, buttonRow(offButtons(context, chipHref))]
-      : [AUTO_OFF, buttonMarkdown(noAutoReviewButton(context))]
-  return from.test(body) ? body.replace(from, () => to) : undefined
+  if (state === 'off') {
+    const to = buttonMarkdown(turnBackOn(context))
+    return NO_AUTO_REVIEW.test(body) ? body.replace(NO_AUTO_REVIEW, () => to) : undefined
+  }
+  const to = buttonMarkdown(noAutoReviewButton(context))
+  const from = [LEGACY_AUTO_OFF, AUTO_OFF].find((pattern) => pattern.test(body))
+  return from ? body.replace(from, () => to) : undefined
 }
 
 /**

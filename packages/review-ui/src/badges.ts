@@ -29,6 +29,7 @@ export const BUTTON_ICONS = [
   'sparkle',
   'warning',
   'eye-off',
+  'power',
 ] as const
 
 /** One of {@link BUTTON_ICONS}. */
@@ -37,9 +38,18 @@ export type ButtonIcon = (typeof BUTTON_ICONS)[number]
 /**
  * Color scheme of a button: neutral, amber call to action, red for destructive actions, a calm
  * blue tint (`soft`) that stands out without alarming, violet for the MCP and auto-approve
- * suggestions, and the green and gray state chips (`success`, `muted`).
+ * suggestions, the green and gray state chips (`success`, `muted`) and a soft red tint (`off`) for
+ * a switch that is off and turns back on when clicked.
  */
-export type ButtonTone = 'default' | 'accent' | 'danger' | 'soft' | 'violet' | 'success' | 'muted'
+export type ButtonTone =
+  | 'default'
+  | 'accent'
+  | 'danger'
+  | 'soft'
+  | 'violet'
+  | 'success'
+  | 'muted'
+  | 'off'
 
 const ICON_PATHS: Record<ButtonIcon, string> = {
   'edit-file':
@@ -65,6 +75,7 @@ const ICON_PATHS: Record<ButtonIcon, string> = {
   warning: '<path d="M12 3 2 21h20z"/><path d="M12 10v5M12 18h.01"/>',
   'eye-off':
     '<path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-2.6 3.2M6.6 6.6C4.2 8.2 3 12 3 12s4 6 9 6a8.8 8.8 0 0 0 4.4-1.2"/>',
+  power: '<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
 }
 
 type Rule = readonly [selector: string, light: string, dark: string]
@@ -143,6 +154,11 @@ const TONES: Record<ButtonTone, readonly Rule[]> = {
     ['.bg', 'fill:#f4f4f6;stroke:#d6d6dc', 'fill:#1d1d22;stroke:#3a3a42'],
     ['.fg', 'fill:#45454d', 'fill:#c2c2c8'],
     ['.ic', 'stroke:#45454d', 'stroke:#c2c2c8'],
+  ],
+  off: [
+    ['.bg', 'fill:#fdf5f4;stroke:#efc4c0', 'fill:#241a1b;stroke:#633836'],
+    ['.fg', 'fill:#a3362c', 'fill:#f2aca6'],
+    ['.ic', 'stroke:#a3362c', 'stroke:#f2aca6'],
   ],
 }
 

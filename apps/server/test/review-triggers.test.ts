@@ -414,21 +414,21 @@ describe('action links', () => {
     expect(off).toContain('Review canceled at 10:00 UTC via link.')
     expect(off).toContain('/badge/steps/')
     expect(off).not.toContain('auto-review-off.svg')
-    expect(off).toContain('/badge/button/turn-back-on.svg')
+    expect(off).toContain('/badge/button/resume-auto-review.svg')
     expect(await (await act(cancel!)).json()).toMatchObject({ result: 'already' })
 
-    const resume = tokenOf(off, 'Turn back on')
+    const resume = tokenOf(off, 'Auto-review off for this MR')
     expect(resume).toBeDefined()
     expect(await (await act(resume!)).json()).toMatchObject({ result: 'done' })
     expect((await store.reviewGates.get(repo, 7))?.optedOutAt).toBeUndefined()
     const resumed = edited.at(-1)?.body ?? ''
     expect(resumed).toContain('/badge/button/start-review.svg')
-    expect(resumed).not.toContain('turn-back-on.svg')
+    expect(resumed).not.toContain('resume-auto-review.svg')
     expect(await (await act(resume!)).json()).toMatchObject({ result: 'already' })
     expect((await store.audit.list({ action: 'review.resume' })).events).toHaveLength(1)
   })
 
-  test('No auto-review swaps the summary button for the off chip; Turn back on swaps it back', async () => {
+  test('No auto-review swaps the summary button for the red off button, which swaps it back', async () => {
     const secret = await signingSecretOf(deps())
     const row = introButtonsFor({
       publicUrl: 'https://hk.example',
@@ -441,24 +441,30 @@ describe('action links', () => {
     const noAuto = tokenOf(body, 'No auto-review for this MR')
     expect(await (await act(noAuto!)).json()).toMatchObject({ result: 'done' })
     const swapped = edited.find((each) => each.noteId === 900)?.body ?? ''
-    expect(swapped).toMatch(/\/badge\/chip\/en\/auto-review-off\.svg\)\]\([^)]*#note_\d+\)/)
+    expect(swapped).toMatch(
+      /\[!\[Auto-review off for this MR: click to turn it back on\]\(https:\/\/hk\.example\/badge\/button\/resume-auto-review\.svg\)\]\(https:\/\/hk\.example\/act\//,
+    )
+    expect(swapped).not.toContain('auto-review-off.svg')
+    expect(swapped).not.toContain('turn-back-on.svg')
     expect(swapped).not.toContain('no-auto-review.svg')
     discussions = [summaryOf(swapped)]
-    expect(await (await act(tokenOf(swapped, 'Turn back on')!)).json()).toMatchObject({
+    expect(
+      await (await act(tokenOf(swapped, 'Auto-review off for this MR')!)).json(),
+    ).toMatchObject({
       result: 'done',
     })
     expect(edited.at(-1)?.body).toContain('no-auto-review.svg')
     const offNote = edited.findLast((each) => each.body.includes(REVIEW_OFF_MARKER))?.body ?? ''
     expect(offNote).toContain('/badge/button/start-review.svg')
     expect(offNote).toContain('/badge/button/no-auto-review.svg')
-    expect(offNote).not.toContain('turn-back-on.svg')
+    expect(offNote).not.toContain('resume-auto-review.svg')
   })
 
   test('a review started after No auto-review still edits its note as it runs and ends', async () => {
     await hook('Merge Request Hook', opened())
     await cancelReview(deps(), repo, 7)
     const offNote = posted.at(-1)?.body ?? ''
-    expect(offNote).toContain('/badge/button/turn-back-on.svg')
+    expect(offNote).toContain('/badge/button/resume-auto-review.svg')
     clock = new Date('2026-12-10T10:02:00.000Z')
     await act(tokenOf(offNote, 'Start review')!)
     const job = (await reviewJobs()).find((each) => each.status === 'queued')

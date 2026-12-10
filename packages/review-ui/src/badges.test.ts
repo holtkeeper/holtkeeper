@@ -348,9 +348,9 @@ const labelPair = (part: string) => ({
 describe('light and dark palettes', () => {
   const samples: Record<string, string> = {
     ...Object.fromEntries(
-      (['default', 'accent', 'danger', 'soft', 'violet', 'success', 'muted'] as ButtonTone[]).map(
-        (tone) => [`button ${tone}`, buttonBadge({ label: 'Widget', icon: 'plus', tone })],
-      ),
+      (
+        ['default', 'accent', 'danger', 'soft', 'violet', 'success', 'muted', 'off'] as ButtonTone[]
+      ).map((tone) => [`button ${tone}`, buttonBadge({ label: 'Widget', icon: 'plus', tone })]),
     ),
     hint: hintButtonBadge({ label: 'Widget', icon: 'plus', hint: 'Opens the widget panel.' }),
     steps: stepsBadge({
@@ -388,7 +388,16 @@ describe('light and dark palettes', () => {
   })
 
   test('button labels keep a 4.5:1 contrast on their own fill', () => {
-    for (const tone of ['default', 'accent', 'danger', 'soft', 'violet', 'success', 'muted']) {
+    for (const tone of [
+      'default',
+      'accent',
+      'danger',
+      'soft',
+      'violet',
+      'success',
+      'muted',
+      'off',
+    ]) {
       const svg = buttonBadge({ label: 'Widget', icon: 'plus', tone: tone as ButtonTone })
       const [light, dark] = svg.split('@media')
       for (const { fill, text } of [labelPair(light!), labelPair(dark!)])

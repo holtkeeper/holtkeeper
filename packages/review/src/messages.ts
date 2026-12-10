@@ -370,12 +370,17 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'button.autoReviewOff': {
       text: 'Auto-review off for this MR',
-      note: 'State chip that replaces the No auto-review button once it was used.',
+      note: 'Label of the red button that replaces the No auto-review button once it was used; clicking it turns automatic review back on.',
+      translate: false,
+    },
+    'button.autoReviewOffAlt': {
+      text: 'Auto-review off for this MR: click to turn it back on',
+      note: 'Alt text of the red Auto-review off for this MR button.',
       translate: false,
     },
     'button.turnBackOn': {
       text: 'Turn back on',
-      note: 'Button label: turns automatic review back on for this merge request.',
+      note: 'Title of the action page of the red Auto-review off for this MR button, which turns automatic review back on.',
       translate: false,
     },
     'button.autoReviewOffHere': {
@@ -501,7 +506,7 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Headline after No auto-review for this MR.',
     },
     'action.cancel.doneDetail': {
-      text: "New commits won't start a review. Turn back on brings it back.",
+      text: "New commits won't start a review. Click Auto-review off for this MR to turn it back on.",
       note: 'Under action.cancel.done and action.stop.done.',
     },
     'action.cancel.already': {
@@ -518,7 +523,7 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'action.resume.done': {
       text: 'Auto-review back on',
-      note: 'Headline after Turn back on.',
+      note: 'Headline after the red Auto-review off for this MR button turned automatic review back on.',
     },
     'action.resume.doneDetail': {
       text: 'New commits start a review again.',

@@ -395,7 +395,8 @@ export async function requestReview(
 
 /**
  * The summary notes of merge request `iid` with their No auto-review for this MR button swapped
- * for the Auto-review off chip and Turn back on (`off`) or back (`on`). Failures are ignored.
+ * for the red Auto-review off for this MR button that turns it back on (`off`) or back (`on`).
+ * Failures are ignored.
  */
 async function syncSummaryButtons(
   deps: ServerDeps,
@@ -403,7 +404,6 @@ async function syncSummaryButtons(
   iid: number,
   state: 'on' | 'off',
   context: ReviewActionContext | undefined,
-  chipHref?: string,
 ): Promise<void> {
   const forge = deps.config.forges[repo.forge]?.create()
   if (!context || !forge?.listDiscussions || !forge.updateMergeRequestNote) return
@@ -411,7 +411,7 @@ async function syncSummaryButtons(
   const discussions = await forge.listDiscussions(repo.path, iid).catch(() => [])
   for (const note of discussions.flatMap((discussion) => discussion.notes)) {
     if (!isSummaryNote(note.body) || !isOurNote(note, bot) || typeof note.id !== 'number') continue
-    const body = withAutoReviewState(note.body, state, context, chipHref)
+    const body = withAutoReviewState(note.body, state, context)
     if (body)
       // oxlint-disable-next-line no-await-in-loop -- a merge request has one summary or two
       await forge.updateMergeRequestNote(repo.path, iid, note.id, body).catch(() => undefined)
@@ -428,10 +428,10 @@ const headOf = (job: Job | undefined) =>
 /**
  * Turns automatic review off for merge request `iid` alone (No auto-review for this MR, and Cancel
  * review, which says so in its hint): records the opt-out, cancels its queued and running reviews,
- * swaps the No auto-review button of its summary for the Auto-review off chip with Turn back on,
+ * swaps the No auto-review button of its summary for the red Auto-review off button,
  * and edits the off note (posting one when the merge request has none): the canceled note with the
  * step panel stopped where the review was when something was canceled, else the off note with
- * Start review, the chip and Turn back on. Start review still works.
+ * Start review and the red Auto-review off button. Start review still works.
  */
 export async function cancelReview(
   deps: ServerDeps,
@@ -497,20 +497,17 @@ export async function cancelReview(
     },
     messages,
   )
-  let noteId = gate.noteId
   if (gate.noteId && forge?.updateMergeRequestNote)
     await forge.updateMergeRequestNote(repo.path, iid, Number(gate.noteId), body).catch(() => {})
   else if (!gate.noteId && gate.level !== 'no-offer' && forge?.postMergeRequestNote) {
     const posted = await forge.postMergeRequestNote(repo.path, iid, body).catch(() => undefined)
     if (posted) {
-      noteId = String(posted.noteId)
       await updateGate(deps, repo, iid, (current) =>
         current.noteId ? undefined : { ...current, noteId: String(posted.noteId) },
       )
     }
   }
-  const chipHref = noteId && mr?.webUrl ? `${mr.webUrl}#note_${noteId}` : undefined
-  if (!already) await syncSummaryButtons(deps, repo, iid, 'off', context, chipHref)
+  if (!already) await syncSummaryButtons(deps, repo, iid, 'off', context)
   await appendAudit(deps.store, {
     at,
     actor: { id: 'review-link', name: 'review-link', provider: 'link' },
@@ -524,10 +521,11 @@ export async function cancelReview(
 }
 
 /**
- * Turns automatic review back on for merge request `iid` (Turn back on): clears the opt-out, puts
- * the No auto-review button back into its summary and edits the off note to say new commits start
- * a review again, with Start review and No auto-review for this MR, or, when the repository or the author's preference still keeps
- * automatic review off, to the off note with Start review. `already` when it was not turned off.
+ * Turns automatic review back on for merge request `iid` (the red Auto-review off button): clears
+ * the opt-out, puts the No auto-review button back into its summary and edits the off note to say
+ * new commits start a review again, with Start review and No auto-review for this MR, or, when the
+ * repository or the author's preference still keeps automatic review off, to the off note with
+ * Start review. `already` when it was not turned off.
  */
 export async function resumeReview(
   deps: ServerDeps,
@@ -617,9 +615,9 @@ const followsJob = (
 /**
  * Edits the started note of a requested review once job `job` ended: says when it finished,
  * failed or was stopped, shows that run's live status image and the step panel in its final
- * state, and keeps the buttons of the merge request's off state (Start review, and Turn back on or
- * the settings buttons). Only for review jobs requested after the merge request's off note was
- * posted and after any opt-out; a failure to edit is ignored.
+ * state, and keeps the buttons of the merge request's off state (Start review, and the red
+ * Auto-review off button or the settings buttons). Only for review jobs requested after the merge
+ * request's off note was posted and after any opt-out; a failure to edit is ignored.
  */
 export async function noteReviewEnded(deps: ServerDeps, job: Job): Promise<void> {
   if (job.analyzer !== reviewAnalyzerOf(deps.config) || job.options.replies === true) return
