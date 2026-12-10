@@ -507,7 +507,7 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'mcp.example': {
       text: 'For example: {example}',
-      note: '{example} is written by the model in the review language.',
+      note: '{example} is written by the model in English.',
     },
     'button.setupMcp': {
       text: 'Set up MCP in 2 minutes',

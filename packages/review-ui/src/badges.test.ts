@@ -426,6 +426,11 @@ describe('stepsBadge', () => {
     ].map((m) => m[1])
     expect(new Set(widths).size).toBe(1)
     expect(svg).toContain('2 of 5 parts')
+    const labelYs = [
+      ...svg.matchAll(/<text class="t-\w+" x="[\d.]+" y="([\d.]+)"[^>]*font-size="12"/g),
+    ]
+    expect(new Set(labelYs.map((m) => m[1]))).toEqual(new Set(['19']))
+    expect(svg.match(/<circle class="g-pending"[^>]*fill="none"/g)).toHaveLength(3)
     expect(svg).toMatchSnapshot()
   })
 
@@ -444,7 +449,7 @@ describe('stepsBadge', () => {
     expect(svg).toContain('.s-canceled{fill:#fbf1e4')
     expect(Number(/ height="(\d+)"/.exec(svg)?.[1])).toBe(32)
     const label = /<text class="t-done" x="[\d.]+" y="([\d.]+)"/.exec(svg)?.[1]
-    expect(Number(label)).toBe(32 / 2 + 4.5)
+    expect(Number(label)).toBe(19)
   })
 
   test('speaks the words and title it is given', () => {
@@ -511,6 +516,10 @@ describe('cardBadge', () => {
       'This shelf asked for gadgets 9 times. The widgets used these tools: gadget_count ×4, shape_docs ×5 For example: how some-lib is used. Open the shelf',
     )
     expect(svg).toContain('font-weight="600">This shelf asked for gadgets 9 times.</tspan>')
+    const button = /<g transform="translate\(([\d.]+) ([\d.]+)\)"><rect class="bg"/.exec(svg)
+    const note = Number(/<text class="kn" x="40" y="([\d.]+)"/.exec(svg)?.[1])
+    expect(Number(button?.[1])).toBe(40)
+    expect(Number(button?.[2])).toBeGreaterThan(note)
     expect(svg).toMatchSnapshot()
   })
 

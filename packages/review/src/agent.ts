@@ -178,8 +178,8 @@ function notesRule(input: ReviewPromptInput): string {
 export function reviewSystemPrompt(input: ReviewPromptInput): string {
   const language = `${
     input.language
-      ? `Write titles, bodies, the summary, the walkthrough, the brief (\`mcpExample\` included) and image notes in ${input.language}.`
-      : 'Write titles, bodies, the summary, the walkthrough, the brief (`mcpExample` included) and image notes in the language of the merge request description (English when it has none).'
+      ? `Write titles, bodies, the summary, the walkthrough, the brief and image notes in ${input.language}; \`mcpExample\` always in English.`
+      : 'Write titles, bodies, the summary, the walkthrough, the brief and image notes in the language of the merge request description (English when it has none); `mcpExample` always in English.'
   } ${KEEP_ENGLISH}`
   const parts = [
     `You review merge request !${input.mergeRequest.id} of ${input.repo}. The checkout is at the merge request head; use the read and search tools to look at surrounding code, callers and tests instead of guessing.`,

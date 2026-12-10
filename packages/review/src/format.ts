@@ -790,9 +790,10 @@ export function introButtons(
  * `toolCalls` are the review's calls per tool name: when the public MCP tools
  * (`ReviewIntro.mcpPromo.tools`) add up to at least 3 calls, it says how often the review asked
  * Holtkeeper, lists the tools with their counts (most used first) and `example`, the agent's line
- * on what they answered; otherwise a bold lead and the plain suggestion. With `mcpPromo.card` it
- * is that compact banner image (the lead, then the example or else the tools) linked to the setup
- * page, its alt text what the banner says; without one, a quote with the setup button.
+ * on what they answered, always in English whatever the review language; otherwise a bold lead
+ * and the plain suggestion in the review language. With `mcpPromo.card` it is that card image
+ * linked to the setup page, its alt text what the card says; without one, a quote with the setup
+ * button.
  */
 export function introBlock(
   intro: ReviewIntro | undefined,
@@ -807,14 +808,15 @@ export function introBlock(
   const button: NoteButton = promo.button ?? { label: t('button.setupMcp'), href: promo.url }
   const used = mcpCalls(promo.tools, toolCalls)
   const total = used.reduce((sum, item) => sum + item.count, 0)
+  const en = englishReviewMessages.t
   const exampleText = example?.trim()
-    ? t('mcp.example', { example: example.replace(/\s+/g, ' ').trim() })
+    ? en('mcp.example', { example: example.replace(/\s+/g, ' ').trim() })
     : ''
   const chips = used.map(({ tool, count }) => `\`${tool} ×${count}\``).join(' ')
   if (promo.card && head) {
     const alt = altText(
       (used.length
-        ? [t('mcp.statsTitle', { count: total }), exampleText || chips]
+        ? [en('mcp.statsTitle', { count: total }), chips.replaceAll('`', ''), exampleText]
         : [t('mcp.promoLead')]
       )
         .concat(t('button.setupMcp'))
@@ -824,7 +826,7 @@ export function introBlock(
     return `[![${alt}](${promo.card({ head, stats: used.length > 0 })})](${promo.url})`
   }
   const lines = used.length
-    ? [`**${t('mcp.statsTitle', { count: total })}** ${t('mcp.statsBody')}`, chips, exampleText]
+    ? [`**${en('mcp.statsTitle', { count: total })}** ${en('mcp.statsBody')}`, chips, exampleText]
     : [`**${t('mcp.promoLead')}** ${t('mcp.promoBody')}`]
   return quoted([...lines.map((line, index) => (index ? line : `💡 ${line}`)), buttonRow([button])])
 }

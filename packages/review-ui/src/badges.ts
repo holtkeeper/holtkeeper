@@ -794,6 +794,7 @@ const STEP_RULES: readonly Rule[] = [
   ['.g-running', 'fill:#2f6fe0', 'fill:#6aa2ff'],
   ['.s-pending', 'fill:#f6f6f8;stroke:#dcdce2', 'fill:#19181e;stroke:#3a3a42'],
   ['.t-pending', 'fill:#5b5b64', 'fill:#a9a9b1'],
+  ['.g-pending', 'stroke:#8a8a93', 'stroke:#85858e'],
   ['.s-failed', 'fill:#fdeeed;stroke:#eaa9a5', 'fill:#2a1718;stroke:#7a3532'],
   ['.t-failed', 'fill:#a32a22', 'fill:#f59e99'],
   ['.g-failed', 'stroke:#a32a22', 'stroke:#f59e99'],
@@ -837,6 +838,8 @@ const stepGlyph = (state: StepState, x: number, y: number) => {
       ' fill="none" stroke-width="1.8" stroke-linecap="round"',
     )
   if (state === 'running') return `<circle class="g-running" cx="${num(x)}" cy="${num(y)}" r="4"/>`
+  if (state === 'pending')
+    return `<circle class="g-pending" cx="${num(x)}" cy="${num(y)}" r="3.6" fill="none" stroke-width="1.6"/>`
   if (state === 'canceled')
     return `<rect class="g-canceled" x="${num(x - 3.5)}" y="${num(y - 3.5)}" width="7" height="7" rx="1.5"/>`
   return ''
@@ -845,9 +848,9 @@ const stepGlyph = (state: StepState, x: number, y: number) => {
 /**
  * The review's steps as a row of equal boxes spanning `width`: `done` green with a check,
  * `running` blue with a dot, its detail ("2 of 5 parts", "4 findings") and the time left as lines
- * under the label, `pending` neutral, `failed` red with a cross, `canceled` amber-gray with a stop
- * square, `skipped` dimmed and struck through, as one standalone SVG document. Labels of boxes
- * without lines under them are centered vertically. Opaque, bordered boxes stay readable on light
+ * under the label, `pending` neutral with an empty circle, `failed` red with a cross, `canceled` amber-gray with a stop
+ * square, `skipped` dimmed and struck through, as one standalone SVG document. Every box's label
+ * sits on the same top line. Opaque, bordered boxes stay readable on light
  * and dark comment backgrounds. `aria-label` and `<title>` read the steps with their states.
  */
 export function stepsBadge(input: StepsBadge): string {
@@ -869,7 +872,7 @@ export function stepsBadge(input: StepsBadge): string {
   input.steps.forEach((step, index) => {
     const x = index * (box + STEP_GAP)
     const lines = drawnLines(step)
-    const labelY = lines.length ? 19 : height / 2 + 4.5
+    const labelY = 19
     const glyph = stepGlyph(step.state, x + 15, labelY - 4.2)
     const textX = x + (glyph ? 10 + GLYPH_SPACE : 10)
     const label = clip(step.label, x + box - 8 - textX, { size: STEP_SIZE, weight: 600 })
@@ -919,10 +922,7 @@ export interface CardBadge {
   chips?: readonly { name: string; count: number }[]
   /** A dimmer last paragraph, e.g. an example; `` `code` `` spans are drawn monospaced. */
   note?: string
-  /**
-   * A button drawn inside the card, in the card's tone: after the chips when it fits on their row,
-   * else on a row of its own.
-   */
+  /** A button drawn inside the card, in the card's tone, on a row of its own at the left. */
   button?: { label: string; icon: ButtonIcon }
   /** Default {@link PANEL_WIDTH}. */
   width?: number
@@ -1022,13 +1022,10 @@ export function cardBadge(input: CardBadge): string {
     }
   })
   const button = input.button
-  const buttonW = button ? buttonWidth(button.label) : 0
-  let buttonPlaced = false
   if (input.chips?.length) {
     y += 7
     let x = left
-    const rowHeight = button ? BUTTON_HEIGHT : TAG_HEIGHT
-    const chipY = () => y + (rowHeight - TAG_HEIGHT) / 2
+    const rowHeight = TAG_HEIGHT
     for (const chip of input.chips) {
       const count = `×${chip.count}`
       const nameWidth = textWidth(chip.name, { size: 12, mono: true })
@@ -1037,15 +1034,11 @@ export function cardBadge(input: CardBadge): string {
         x = left
         y += rowHeight + 6
       }
-      const top = chipY()
+      const top = y
       body += `<rect class="kc" x="${num(x + 0.5)}" y="${num(top + 0.5)}" width="${chipWidth - 1}" height="${TAG_HEIGHT - 1}" rx="6"/>`
       body += `<text class="kcn" x="${num(x + 9)}" y="${num(top + 16)}" font-family="${BADGE_MONO_FONT}" font-size="12">${escapeXml(chip.name)}</text>`
       body += `<text class="kcc" x="${num(x + 9 + nameWidth + 6)}" y="${num(top + 16)}" font-family="${BADGE_FONT}" font-size="11" font-weight="600">${escapeXml(count)}</text>`
       x += chipWidth + 6
-    }
-    if (button && x + 6 + buttonW <= right) {
-      body += cardButton(button.label, button.icon, right - buttonW, y)
-      buttonPlaced = true
     }
     y += rowHeight
   }
@@ -1056,7 +1049,7 @@ export function cardBadge(input: CardBadge): string {
       y += CARD_NOTE_LINE
     }
   }
-  if (button && !buttonPlaced) {
+  if (button) {
     y += 9
     body += cardButton(button.label, button.icon, left, y)
     y += BUTTON_HEIGHT

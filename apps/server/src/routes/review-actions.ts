@@ -464,23 +464,21 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const used = mcpToolCalls(mcpToolNames(), data?.usage?.toolCalls)
     const total = used.reduce((sum, item) => sum + item.count, 0)
     const example = data?.brief?.mcpExample?.replace(/\s+/g, ' ').trim()
-    const action = `${t('button.setupMcp')} ›`
-    const tools = used.map(({ tool, count }) => `\`${tool}\` ×${count}`).join(' · ')
     return svg(
       used.length
-        ? bannerBadge({
+        ? cardBadge({
             tone: 'violet',
             icon: 'sparkle',
-            text: messages.t('mcp.statsTitle', { count: total }),
-            strong: true,
-            note: example ? messages.t('mcp.example', { example }) : tools,
-            action,
+            lead: t('mcp.statsTitle', { count: total }),
+            chips: used.map(({ tool, count }) => ({ name: tool, count })),
+            ...(example && { note: t('mcp.example', { example }) }),
+            button: { label: t('button.setupMcp'), icon: 'link' },
           })
         : bannerBadge({
             tone: 'violet',
             icon: 'sparkle',
             text: messages.t('mcp.promoLead'),
-            action,
+            action: `${t('button.setupMcp')} ›`,
           }),
       cache,
     )
