@@ -115,7 +115,8 @@ export interface ReleaseMergeRequest {
   breaking: boolean
 }
 
-const COMMIT_CAP = 300
+/** Most commits `releaseMergeRequests` reads; past it the result is `capped`. */
+export const RELEASE_COMMIT_CAP = 300
 const MR_CAP = 200
 
 /**
@@ -133,9 +134,9 @@ export async function releaseMergeRequests(
   const commits = await forge.listCommits(repo.path, {
     ref: branches.source,
     since: branches.target,
-    limit: COMMIT_CAP + 1,
+    limit: RELEASE_COMMIT_CAP + 1,
   })
-  const range = commits.slice(0, COMMIT_CAP)
+  const range = commits.slice(0, RELEASE_COMMIT_CAP)
   if (!range.length) return { mergeRequests: [], commits: 0, capped: false }
   const shas = new Set(range.map((commit) => commit.sha))
   const named = new Set(
@@ -171,7 +172,7 @@ export async function releaseMergeRequests(
       tickets: findTickets(`${mr.title}\n${mr.sourceBranch}`).filter((id) => !id.startsWith('#')),
       ...changeGroupOf(mr),
     }))
-  return { mergeRequests, commits: range.length, capped: commits.length > COMMIT_CAP }
+  return { mergeRequests, commits: range.length, capped: commits.length > RELEASE_COMMIT_CAP }
 }
 
 /** A dependency a release adds, removes or moves to another version. */

@@ -4,6 +4,7 @@ import type { Agent } from '@holtkeeper/agent'
 import { blockedHits } from '@holtkeeper/approvals'
 import type { DiffFile, GitForge, MergeRequest, RepoRef } from '@holtkeeper/forge'
 import {
+  RELEASE_COMMIT_CAP,
   type ReleaseMergeRequest,
   newTagUrl,
   outsideCodeOf,
@@ -443,7 +444,7 @@ export function releaseOverviewNote(input: {
           source: `\`${overview.source}\``,
           target: `\`${overview.target}\``,
         }),
-    overview.commitsCapped ? `_${t('release.capped', { count: 300 })}_` : '',
+    overview.commitsCapped ? `_${t('release.capped', { count: RELEASE_COMMIT_CAP })}_` : '',
     `#### ${t('release.outsideCode')}${outside.length ? ` · ${outside.length}` : ''}`,
     outside.length ? outside.map((line) => `- ${line}`).join('\n') : t('release.nothingOutside'),
     `#### ${t('release.beforeMerge')}`,

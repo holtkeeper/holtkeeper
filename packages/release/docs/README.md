@@ -87,7 +87,7 @@ The changelog rules, all pure:
 
 The pure and forge-reading parts of the release overview the review bot posts on release merge requests (see [@holtkeeper/review](../../review/docs/README.md#release-merge-requests)):
 
-- `releaseMergeRequests(forge, repo, { source, target })` → `{ mergeRequests, capped }`: the merge requests merged into `source` whose merge, squash or head commit is among the commits `target` lacks (at most 300 commits, `capped` beyond), or that those commits' messages name; oldest merge first, each with its `group`, `breaking` and ticket keys. Empty when the forge cannot list commits or merge requests.
+- `releaseMergeRequests(forge, repo, { source, target })` → `{ mergeRequests, capped }`: the merge requests merged into `source` whose merge, squash or head commit is among the commits `target` lacks (at most `RELEASE_COMMIT_CAP`, 300, commits; `capped` beyond), or that those commits' messages name; oldest merge first, each with its `group`, `breaking` and ticket keys. Empty when the forge cannot list commits or merge requests.
 - `changeGroupOf({ title, description?, sourceBranch? })` → `{ group, breaking }`: `features`, `fixes` or `internal` from the Conventional Commits title, else the branch prefix; `breaking` for `type!:` and `BREAKING CHANGE:`.
 - `suggestVersion(latest, changes)` → `{ version, bump, features, fixes, internal, breaking }`: breaking bumps major (minor while major is 0), a feature minor, anything else patch; `0.1.0` without a latest version.
 - `tagStyleOf(tags)` → `{ prefix, latest? }`: the most common prefix of the repository's plain version tags (`v` when none) and its newest version.

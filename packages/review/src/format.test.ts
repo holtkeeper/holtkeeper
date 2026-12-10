@@ -155,6 +155,48 @@ test('summaryNote counts earlier threads that stay without a reply as still open
   expect(note).toContain('Earlier threads: 1 resolved, 3 still open.')
 })
 
+test('summaryNote puts the summary first, then the rules used, the buttons and the MCP suggestion', () => {
+  const note = summaryNote(
+    {
+      head: 'c'.repeat(40),
+      mode: 'full',
+      verdict: 'looks-good',
+      summary: 'The gadget is fine.',
+      comments: [],
+      threads: [],
+      skipped: [],
+      stats: {
+        files: 1,
+        changedLines: 3,
+        dropped: { belowSeverity: 0, overLimit: 0, duplicates: 0, invalid: 0 },
+      },
+      checks: [],
+    },
+    undefined,
+    {
+      live: '![Live status](https://hk.example/badge/review/abc.svg)',
+      human: '**~2 min to review** · Quick',
+      notice: '<sub>Rules: `REVIEW.md`</sub>',
+      intro: introBlock({
+        actions: '[No auto-review](https://hk.example/act/x)',
+        mcpPromo: { url: 'https://hk.example/agents' },
+      }),
+    },
+  )
+  const order = [
+    '![Live status]',
+    '~2 min to review',
+    'The gadget is fine.',
+    '| Severity |',
+    'Rules: `REVIEW.md`',
+    '[No auto-review]',
+    'https://hk.example/agents',
+    'A comment is wrong',
+  ].map((part) => note.indexOf(part))
+  expect(order.every((index) => index >= 0)).toBe(true)
+  expect(order).toEqual(order.toSorted((a, b) => a - b))
+})
+
 test('summaryNote gives the review time in the review language, for the whole merge request when incremental', () => {
   const data = {
     head: 'b'.repeat(40),

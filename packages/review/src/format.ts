@@ -99,7 +99,7 @@ export function commentBody(
 }
 
 /**
- * The short rules line at the top of the first review summary: every source the review read
+ * The short rules line of the first review summary, after the findings: every source the review read
  * ("Rules: REVIEW.md · src/api/REVIEW.md · AGENTS.md"), MR-changed REVIEW files and unreadable
  * links marked; with no REVIEW.md, a warning pointing at the panel's rules page.
  */
@@ -373,11 +373,13 @@ export function sizeCallout(
 }
 
 /**
- * The summary note: verdict, the estimated review time (or the advice to split the merge request)
- * as a callout right under the heading, the agent's summary, a table of findings by severity, what happened to earlier threads,
- * what was not reviewed and, after a review, how long it took and what it cost (when `durationMs`
- * and `usage.costUsd` are set) and the request to answer wrong comments. Fixed texts
- * come from `messages` (English by default); the heading, severity labels and markers never change.
+ * The summary note: verdict, the live status image and the human review summary (`extras`), the
+ * estimated review time (or the advice to split the merge request) as a callout, the agent's
+ * summary, a table of findings by severity, what happened to earlier threads, what was not
+ * reviewed, after a review how long it took and what it cost (when `durationMs` and
+ * `usage.costUsd` are set), then the rules used (`extras.notice`), the buttons and MCP suggestion
+ * (`extras.intro`) and the request to answer wrong comments. Fixed texts come from `messages`
+ * (English by default); the heading, severity labels and markers never change.
  */
 export function summaryNote(
   data: Pick<
@@ -439,8 +441,6 @@ export function summaryNote(
     `${SUMMARY_HEADING} ${verdict}`,
     extras.live ?? '',
     extras.human ?? '',
-    extras.notice ?? '',
-    extras.intro ?? '',
     callout,
     data.summary.trim(),
     stats.filter(Boolean).join(' '),
@@ -495,6 +495,8 @@ export function summaryNote(
         cost: cost.toFixed(2),
       })}</sub>`,
     )
+  if (extras.notice) lines.push(extras.notice)
+  if (extras.intro) lines.push(extras.intro)
   if (data.mode !== 'skipped') lines.push(t('summary.feedback'))
   if (extras.footer) lines.push(extras.footer)
   lines.push(summaryMarker(data.head))
