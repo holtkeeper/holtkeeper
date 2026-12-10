@@ -2333,9 +2333,13 @@ export function describeStoreContract(name: string, create: () => Store | Promis
           syncedAt: 'now',
         },
       ])
+      await store.audit.append(
+        auditInput(1, { actor: { id: 'u1', name: 'User u1', provider: 'users' } }),
+      )
       await store.users.removeUser('u1')
       await store.users.removeUser('missing')
       expect((await store.users.listUsers()).map((each) => each.id)).toEqual(['u2'])
+      expect((await store.audit.list({ actor: 'u1' })).events).toHaveLength(1)
       expect(await store.users.listIdentities('u2')).toHaveLength(1)
       expect(await store.users.listRepoAccess('u2')).toHaveLength(1)
     })

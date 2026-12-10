@@ -475,6 +475,7 @@ describe('deleting accounts', () => {
     await signInAs({ id: '9', username: 'back', email: 'back@example.com' })
     const user = (await store.users.getUser('l1'))!
     expect(await accountKind(store.users, user)).toBe('gitlab')
+    expect(user.legacy).toBeUndefined()
   })
 })
 

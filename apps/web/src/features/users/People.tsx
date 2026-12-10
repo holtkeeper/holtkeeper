@@ -19,7 +19,7 @@ import {
   userStatusOf,
   userStatusTone,
 } from '../../lib/people.ts'
-import { userRoleLabels, userRoleTone } from '../../lib/roles.ts'
+import { agentPresetOf, userRoleLabels, userRoleTone } from '../../lib/roles.ts'
 import { parseSettingsSearch } from '../../lib/settings-sections.ts'
 import { useNow } from '../../lib/use-now.ts'
 import {
@@ -141,7 +141,7 @@ function ForgeWarning() {
  * for disabled people, the agent dialog and a side sheet per person.
  */
 export function People() {
-  const { auth, principal, canGlobal } = useSession()
+  const { auth, principal, canGlobal, superAdmin } = useSession()
   const enabled = auth.provider === 'users'
   const users = useUsers(enabled)
   const now = useNow()
@@ -164,7 +164,9 @@ export function People() {
   const [clearing, setClearing] = useState(false)
   const { removeLegacy } = useUserMutations()
   const list = users.data?.users ?? []
-  const legacy = list.filter((user) => user.role === 'legacy').length
+  const legacy = list.filter(
+    (user) => user.role === 'legacy' && (superAdmin || agentPresetOf(user.grants) !== 'admin'),
+  ).length
   useSectionHeader(
     enabled && canGlobal('users:write')
       ? {

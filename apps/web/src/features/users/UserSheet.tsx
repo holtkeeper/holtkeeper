@@ -457,6 +457,9 @@ export function UserSheet({
       >
         The account of {user.name} ({accountLine(user)}) goes with its sessions, tokens and
         preferences. The audit log keeps what it did. This cannot be undone.
+        {user.role === 'member' || user.role === 'admin'
+          ? ' If they still have GitLab access, signing in again creates a new account.'
+          : null}
       </ConfirmDialog>
     </SideSheet>
   )

@@ -218,8 +218,8 @@ async function deleteRefusal(
 async function remove(ctx: Context, caller: Principal, user: User, kind: AccountKind) {
   await ctx.store.removeUser(user.id)
   ctx.access.invalidate(user.id)
-  await ctx.host()?.forgetUser?.(user.id)
   await ctx.log(caller.id, 'user.deleted', user.id, { name: user.name, kind })
+  await ctx.host()?.forgetUser?.(user.id)
 }
 
 /**

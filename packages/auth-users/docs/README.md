@@ -99,7 +99,7 @@ migration set it once for users without any identity whose audit history shows a
 registration, a recovery, an OIDC sign-up or link, or a sign-in other than by login link. Their
 role is `legacy`; they cannot sign in, get no login links (409) and no admin or preset changes
 (400), but can be renamed, disabled and deleted. A legacy account that signs in with GitLab
-(matched by email) has an identity again and reads as a person.
+(matched by email) loses the marker and reads as a person again.
 
 ## Deleting accounts
 
