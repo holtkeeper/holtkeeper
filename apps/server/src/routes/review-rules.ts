@@ -88,7 +88,10 @@ const proposalQuery = z.object({
   status: z.enum(['open', 'dropped', 'applied']).optional(),
 })
 const effectiveQuery = z.object({ repo: repoField, files: z.string().max(20_000).optional() })
-const previewQuery = z.object({ repo: repoField, line: z.coerce.number().int().min(1) })
+const previewQuery = z.union([
+  z.object({ repo: repoField, line: z.coerce.number().int().min(1) }),
+  z.object({ repo: repoField, include: z.string().trim().min(2).max(2_000) }),
+])
 const defaultsSchema = z.union([
   z.object({ repo: repoField, allOn: z.literal(true) }),
   z.object({
@@ -328,8 +331,15 @@ export function reviewRuleRoutes(deps: ServerDeps) {
   app.get('/review-rules/preview', async (c) => {
     const query = readQuery(c, previewQuery)
     const repo = reader(c, query.repo)
-    const found = await pages.preview(repo, query.line, canReadOf(principalOf(c)))
-    if (!found) throw new HTTPException(404, { message: `no include on line ${query.line}` })
+    const found = await pages.preview(
+      repo,
+      'line' in query ? { line: query.line } : { include: query.include },
+      canReadOf(principalOf(c)),
+    )
+    if (!found)
+      throw new HTTPException(404, {
+        message: 'line' in query ? `no include on line ${query.line}` : 'not an include line',
+      })
     return c.json<ReviewRulesPreview>(found)
   })
 

@@ -1,6 +1,6 @@
 ---
 title: Review rules
-description: Tell the review bot what matters in a repository on one rules page, include REVIEW.md and shared files from other repositories, turn suggestions from reviewers into rules, tune Holtkeeper's defaults and image checks and choose whether reviews run on their own.
+description: Tell the review bot what matters in a repository on one rules page, include REVIEW.md and shared files from other repositories with @, turn suggestions from reviewers into rules, tune Holtkeeper's defaults and image checks, and choose whether reviews run on their own.
 panel: Repos › a repository › Rules
 route: /repos/<forge>/<path>?tab=rules
 permission: repos:read
@@ -8,16 +8,18 @@ sidebar:
   order: 4
 ---
 
-The **Rules** tab of a repository shows everything the review bot reads before it reviews a merge request, and lets people who may change the repository's settings edit it.
+The **Rules** tab of a repository is one page: a large editor holding everything the review bot reads before it reviews a merge request. People who may change the repository's settings edit it; everyone else reads it. Whether reviews run on their own, auto-approve and commit conventions have their own tabs: [Automatic review](#automatic-review), [Auto-approve](#auto-approve) and [Commit conventions](#commit-conventions).
 
-## Rules page
+## The rules page
 
-Each repository has one **rules page**: Markdown kept in Holtkeeper, edited on this tab with history. Write rules on it directly, and pull in files with include lines, one per line:
+Each repository has one **rules page**: Markdown kept in Holtkeeper, with history. Write rules on it directly, and pull in files with include lines, one per line:
 
 ```md title="Rules page"
 @@defaults
 
 @./REVIEW.md
+
+## Shared UI
 
 @work:shapes/widget-core//docs/review-guide.md
 
@@ -36,19 +38,43 @@ Each repository has one **rules page**: Markdown kept in Holtkeeper, edited on t
 | `@@defaults`                          | Holtkeeper's default review practice                                 |
 | `@@image-checks`                      | the image check limits                                               |
 
-**What comes later wins.** When two rules disagree, the bot follows the one further down the page. Blocks you do not place come first, so your page overrides them; nested REVIEW.md files of folders the merge request touches come after the page.
+The editor draws every include line as a card:
 
-Until someone saves it, the page is computed: Holtkeeper's defaults, the repository's own `REVIEW.md` when it has one, shared files linked before, then the image checks. The first save keeps it as it is.
+- **Holtkeeper defaults** and **Image checks** show how many of their items are on ("9 of 12 on"); a click opens their panel.
+- A file of this repository shows its name, the branch and how many rules it has. A nested `REVIEW.md` says which folders it is for ("for `web/gallery/**`"), `AGENTS.md` and other agent files say _background only_.
+- A file or page of **another repository** is marked as such, with its group, branch and rules count. **Show** opens a read-only preview of how the file reads to the bot (frontmatter removed, the first 40 lines, "+ 3 more rules"), with a link to open it in its repository.
+- A card that cannot be read turns amber and says why: the file is not on the default branch, you cannot read the repository (the bot still reads it), it is on another forge, Holtkeeper does not track the repository, or it is a loop of pages.
+
+The cursor steps over a card as one unit; **Backspace** or **Delete** next to it removes the whole line, and **Enter** at its start opens it. **Ctrl+S** (⌘S) saves.
+
+**What comes later wins.** The bot reads the page from top to bottom; when two rules disagree, it follows the one further down. Moving a card moves what wins over it: put `@@defaults` first so your own rules override Holtkeeper's practice, or place `@./REVIEW.md` below a shared guide so the repository's own rules win. Blocks you do not place are read before the page. Nested REVIEW.md files keep applying to their folders even when they are not on the page; placing one on the page only changes what wins over it.
+
+Until someone saves it, the page is computed: Holtkeeper's defaults first, then `@./REVIEW.md` when the repository has a root REVIEW.md (else the panel-kept REVIEW.md it had before), then the shared files linked before, then the image checks. The header says _Not saved yet: computed from the repository_; the first save keeps the page as it is.
 
 A `REVIEW.md` in the repository keeps working: include it with `@./REVIEW.md`. Write it for a reviewer and name each concern under a `##` heading, so a finding can point at the section it applies; `## Ignore` lists paths the review skips and `## Paths` gives rules for matching files. A merge request that changes REVIEW.md is reviewed with the target branch's version, so it cannot loosen its own rules.
 
-Including another repository needs read access to it. An include that cannot be read (a missing file, a repository Holtkeeper does not track, another forge, a loop of pages) is skipped with a warning; the review still runs. Pages of other repositories are followed up to three levels deep.
+Including another repository needs read access to it. An include that cannot be read is skipped with a warning; the review still runs. Pages of other repositories are followed up to three levels deep, and a review reads at most 30 repositories.
 
-**What the bot reads** lists every source in reading order for the files you name, with what was cut. All of it shares a budget of 16,000 characters. Context files the repository already has (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md` and the rule folders of Copilot, Cursor, Claude, Windsurf and Continue) are read as background and never override a rule.
+### Including a file
+
+Type `@` at the start of a line, or after a space, or press **Include** in the header. A picker opens with two columns:
+
+- **Left: repositories.** The header reads _All repositories › storefront_ and _matching "pri" · 4 of 128 repositories_. The text you type filters the list; chips narrow it to repositories that **Have a REVIEW.md** (on by default), to your group, or to the ones you used **Recently**. Sections list **This repository** (with the files of it that match), **Already used by your team** (repositories other pages include, "included in 6 repositories") and **Other matches**, each with its group and "REVIEW.md · 5 rules" or a dimmed "no REVIEW.md". **Holtkeeper blocks** appear when the text is empty or names them.
+- **Right: files** of the open repository: rule files first (REVIEW.md, nested REVIEW.md with the folders they are for, AGENTS.md as background), its rules page kept in Holtkeeper when there is one, then other documents, with a preview of the active file.
+
+Keyboard: **↑ ↓** move, **→** or **Tab** opens a repository, **Enter** includes (on a repository it opens it with its REVIEW.md ready, a second **Enter** includes it), **Shift+Enter** includes the repository's rules page, **Esc** goes back and then closes, leaving the `@`. Typing `pricing-lib/` jumps straight into that repository and the rest filters its files. An include line typed in full (`./docs/guide.md`, `work:shapes/widget-core//REVIEW.md`) is taken as it is.
+
+The include lands on its own line where you typed `@`.
+
+### What the bot reads
+
+**What the bot reads** in the header lists every source in reading order, before the page, the page and after it, for the files you name, with what was shortened and the full rules block. All of it shares a budget of 16,000 characters. Context files the repository already has (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md` and the rule folders of Copilot, Cursor, Claude, Windsurf and Continue) are read as background and never override a rule.
+
+**History** lists the saved versions; **Restore** puts one in the editor without saving it. When someone saved a newer version meanwhile, saving says so and offers to copy your text and reload.
 
 ## Holtkeeper defaults
 
-The default review practice: error paths, edge cases, concurrency, callers, tests, dependencies and public API, language guides and tickets. Switch off the items that do not fit this repository, with a reason; the tab shows who turned an item off and when. The core rules (only real problems, every finding grounded in code the bot read) cannot be turned off.
+The **Holtkeeper defaults** card opens a panel with the default review practice as switches, grouped into Correctness, Tests, Dependencies and public API, and Language guides and tickets. Switch off the items that do not fit this repository; the panel asks why (optional) and then shows who turned the item off, when and why. **Turn all on** brings every item back. The core rules (only real problems, every finding grounded in code the bot read, no nitpicks a linter catches) cannot be turned off.
 
 ## Suggestions
 
@@ -57,17 +83,31 @@ Holtkeeper never changes the rules by itself. It collects suggestions instead:
 - the rule miner reads review threads of merged merge requests and suggests rules reviewers kept asking for;
 - a reply that explains why a finding does not apply, a **Dismiss** link under a finding, or a 👎 on a finding that was left as it was suggests a rule that would have avoided it.
 
-Similar suggestions are merged and counted, each with links to the comments behind it. They show next to the rule they are about, or at the end of the section they fit; **Accept** puts the line there and saving the page applies it, **Reject** drops it.
+Similar suggestions are merged and counted. Each one sits on the page right where it belongs, next to the rule it is about or at the end of the section it fits: the suggested line as an added line, where it came from ("from 3 dismissed findings in !471, !476"), the quoted reply that led to it, and **Accept** / **Reject**. The header's _2 suggestions_ button scrolls to them. **Accept** puts the line on the page and saving applies it; **Reject** drops it at once.
+
+## Image checks
+
+Reviews check the images a merge request adds or changes: file size, dimensions, legacy formats that WebP would shrink, and flat artwork that could be SVG. The AI reviewer keeps what matters in the summary's **Images** block. The **Image checks** card on the page opens the panel: set the limits, turn checks off or ignore paths for this repository; **Reset to default** goes back to the inherited value (`review.assets`).
 
 ## Automatic review
 
-Whether new merge requests and pushes of this repository are reviewed on their own (`mergeRequests.review`). The area shows the mode and where it comes from: this repository, a pattern it inherits from, or the default. People who may change the repository's settings pick one of three (with an optional reason the bot quotes), **Use for this repository** to pin the inherited mode here, or **Use the inherited mode** to drop this repository's own choice:
+The **Automatic review** tab decides when Holtkeeper reviews merge requests (`mergeRequests.review`):
 
-- **Automatic**: every merge request and push is reviewed.
-- **Offer on new MRs**: each new merge request gets one note with a **Start review** button.
-- **Only when asked**: Holtkeeper posts nothing by itself, but answers when someone mentions the bot, writes `/holtkeeper review` or replies in its threads. It never auto-approves here.
+- **Automatic**: every new merge request and every push gets a review.
+- **Only when someone asks**: a review starts from the **Start review** button, a mention `@<bot> review` or `/holtkeeper review`.
+  - With **Offer a review on new merge requests** ticked (the default), each new merge request gets one comment with a **Start review** button.
+  - Unticked, Holtkeeper writes nothing on merge requests on its own, but still answers mentions, `/holtkeeper review`, the other merge request commands and replies in its threads. Such a repository is never auto-approved. This replaces the former read-only repositories and the _Silent_ mode.
 
-Authors can turn automatic review off for their own merge requests in **Account › Reviews**.
+An optional reason is shown in the comment and on the tab. The tab previews the comment and has a table of what happens on a merge request in each mode:
+
+|                   | Automatic | Ask + offer | Ask only  |
+| ----------------- | --------- | ----------- | --------- |
+| New MR            | Review    | Offer       | Nothing   |
+| New push          | Review    | Nothing     | Nothing   |
+| Someone asks      | Review    | Review      | Review    |
+| Pushes after that | Review    | Ask again   | Ask again |
+
+The line under the heading says where the setting comes from: _Set here for this repository. The group `shapes` says Automatic._ with **Use the group's setting**, or _Inherited from `work:shapes/*`_ with **Set for this repository**. Authors can still turn reviews off for their own merge requests in **Account › Reviews**, or for one merge request with its **No auto-review** button.
 
 ## Auto-approve
 
@@ -77,16 +117,14 @@ What Holtkeeper may approve on its own, kept in an `APPROVALS.md`: at the reposi
 - **Rules.** Plain-language rules, one `##` section each, with templates for small changes, dependency updates, docs only and translations only. After a review, the AI approves only a clear match; when it is unsure, it does not approve. Sections whose heading starts with _Never_ forbid.
 - **Blocked paths.** Globs that block any auto-approve; by default `**/CODEOWNERS`, `.gitlab-ci.yml`, `.gitlab/**` and `**/*.env*`. **Reset to defaults** brings them back.
 
-Never approved, whatever the file says: merge requests opened by bots (Holtkeeper included), repositories reviewed only when asked, merge requests with open findings, merge requests that change the root `APPROVALS.md`, and releases Holtkeeper could not check in full. A push after an approval takes it back, and the new head is checked again. The approval comment names the rule and the conditions met, with **Revoke approval** and **Edit approval rules**.
+Never approved, whatever the file says: merge requests opened by bots (Holtkeeper included), repositories reviewed only when someone asks with no review offered, merge requests with open findings, merge requests that change the root `APPROVALS.md`, and releases Holtkeeper could not check in full. A push after an approval takes it back, and the new head is checked again. The approval comment names the rule and the conditions met, with **Revoke approval** and **Edit approval rules**.
 
 Every decision is recorded, switched on or not, so the dry run shows what would have happened over the last 30 days ("would have approved 14 of 61 MRs", with the list). Only maintainers of the repository and super admins change auto-approve; every change goes to the audit log. Everyone else sees the tab read-only.
 
 Release merge requests also get an overview from Holtkeeper instead of a review: the suggested version with a **Create tag** link, the merge requests inside grouped into features, fixes and internal changes, changes outside code, what to check before merging and draft release notes. Until auto-approve is set up, they carry a note that a maintainer can turn it on.
 
-## Image checks
-
-Reviews check the images a merge request adds or changes: file size, dimensions, legacy formats that WebP would shrink, and flat artwork that could be SVG. The AI reviewer keeps what matters in the summary's **Images** block. Set the limits, turn checks off or ignore paths here for this repository; **Reset** goes back to the inherited value (`review.assets`).
-
 ## Commit conventions
 
-How the repository names commits and branches, worked out from its history and the forge's push rules, with a box to check a message. Nothing to configure: agents and `check_commit_message` read the same conventions.
+The **Commit conventions** tab shows how the repository names commits and branches, worked out from its history and the forge's push rules, with a box to check a message and a branch name. Nothing to configure: agents and `check_commit_message` read the same conventions.
+
+Links posted on merge requests before these tabs existed keep working: they open the tab that now holds what they pointed at.

@@ -37,14 +37,29 @@ describe('tabs', () => {
   test('hub tabs follow the reader’s permissions', () => {
     expect(visibleTabs(repoTabs, only('analyses:read')).map((t) => t.id)).toEqual([
       'overview',
+      'reviews',
       'security',
       'libraries',
-      'reviews',
     ])
     expect(visibleTabs(repoTabs, only('audits:read')).map((t) => t.id)).toEqual(['security'])
     expect(visibleTabs(repoTabs, only('repos:read', 'settings:read')).map((t) => t.id)).toEqual([
       'rules',
+      'automatic-review',
+      'auto-approve',
+      'commits',
       'settings',
+    ])
+    expect(repoTabs.map((t) => t.label)).toEqual([
+      'Overview',
+      'Reviews',
+      'Rules',
+      'Automatic review',
+      'Auto-approve',
+      'Commit conventions',
+      'Security',
+      'Libraries',
+      'Releases',
+      'Settings',
     ])
     expect(visibleTabs(repoTabs, only('releases:read')).map((t) => t.id)).toEqual(['releases'])
     expect(visibleTabs(repoTabs, only())).toEqual([])

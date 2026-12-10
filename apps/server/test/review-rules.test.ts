@@ -248,6 +248,23 @@ describe('PUT /api/review-rules/page', () => {
       status: 'ok',
       rules: 1,
     })
+    const unsaved = await json<ReviewRulesPreview>(
+      call(
+        'GET',
+        `/review-rules/preview?repo=${repo}&include=${encodeURIComponent('@work:shapes/base//docs/widgets.md')}`,
+        'reader',
+      ),
+    )
+    expect(unsaved).toMatchObject({ label: 'shapes/base › docs/widgets.md', status: 'ok' })
+    expect(
+      (
+        await call(
+          'GET',
+          `/review-rules/preview?repo=${repo}&include=${encodeURIComponent('# Widgets')}`,
+          'reader',
+        )
+      ).status,
+    ).toBe(404)
   })
 
   test('a new include of a repository the saver cannot read is refused; readers see it as forbidden', async () => {

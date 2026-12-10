@@ -5,12 +5,17 @@ import type { ReviewAssetsView } from '@holtkeeper/api'
 import {
   assetsFormOf,
   assetsValueOf,
-  insertAfterLine,
+  includeStatusText,
+  offerCommentOf,
   parseFiles,
-  pickRulesSection,
-  reviewModeLabel,
-  reviewSourceText,
+  previewSlice,
   pushRulesLabel,
+  reviewModeColumn,
+  reviewModeColumns,
+  reviewModeLabel,
+  reviewModeTable,
+  reviewSourceText,
+  suggestionSourceText,
 } from './review-rules.ts'
 
 const assets: ReviewAssetsView = {
@@ -22,32 +27,68 @@ const assets: ReviewAssetsView = {
   couldBeSvg: { enabled: true },
 }
 
-describe('sections and modes', () => {
-  test('an unknown section falls back to the rules page', () => {
-    expect(pickRulesSection('defaults')).toBe('defaults')
-    expect(pickRulesSection('suggestions')).toBe('page')
-    expect(pickRulesSection(undefined)).toBe('page')
-    expect(pickRulesSection('review')).toBe('review')
-  })
-
+describe('review modes', () => {
   test('the review mode and its source read in plain words', () => {
-    expect(reviewModeLabel('requested')).toBe('Offer on new MRs')
-    expect(reviewModeLabel('requested', false)).toBe('Only when asked')
+    expect(reviewModeLabel({ mode: 'automatic' })).toBe('Automatic')
+    expect(reviewModeLabel({ mode: 'requested' })).toBe('Only when asked · offer')
+    expect(reviewModeLabel({ mode: 'requested', offer: true })).toBe('Only when asked · offer')
+    expect(reviewModeLabel({ mode: 'requested', offer: false })).toBe('Only when asked')
+    expect(reviewModeColumn({ mode: 'automatic', offer: false })).toBe('automatic')
     expect(reviewSourceText({ source: 'inherited', pattern: 'work:shapes/*' })).toBe(
       'Inherited from work:shapes/*',
     )
     expect(reviewSourceText({ source: 'repository' })).toBe('Set for this repository')
     expect(reviewSourceText({ source: 'default' })).toBe('Default')
   })
+
+  test('what happens on a merge request per mode', () => {
+    expect(reviewModeColumns.map((column) => column.label)).toEqual([
+      'Automatic',
+      'Ask + offer',
+      'Ask only',
+    ])
+    expect(reviewModeTable.map((row) => [row.event].concat(Object.values(row.outcome)))).toEqual([
+      ['New MR', 'Review', 'Offer', 'Nothing'],
+      ['New push', 'Review', 'Nothing', 'Nothing'],
+      ['Someone asks', 'Review', 'Review', 'Review'],
+      ['Pushes after that', 'Review', 'Ask again', 'Ask again'],
+    ])
+  })
+
+  test('the offer comment names the reason and the bot', () => {
+    expect(offerCommentOf({ reason: ' Generated code ', bot: 'widget-bot' })).toBe(
+      '**Automatic review is off for this repository.** Reason: Generated code\n\nAnyone can start one: press Start review, mention @widget-bot in a comment or write `/holtkeeper review`.',
+    )
+    expect(offerCommentOf({})).toContain('mention Holtkeeper in a comment')
+  })
 })
 
-describe('suggestions', () => {
-  test('an accepted suggestion goes on its own line after the anchor', () => {
-    expect(insertAfterLine('# Widgets\n- Round.\n', 2, '- Even.')).toBe(
-      '# Widgets\n- Round.\n- Even.\n',
+describe('rules page cards', () => {
+  test('suggestions say where they come from without naming people', () => {
+    expect(
+      suggestionSourceText({ count: 3, origin: 'dismissal', mergeRequests: [471, 476, 480] }),
+    ).toBe('from 3 dismissed findings in !471, !476, !480')
+    expect(suggestionSourceText({ count: 1, origin: 'downvote', mergeRequests: [] })).toBe(
+      'from 1 down-voted finding',
     )
-    expect(insertAfterLine('- Round.', 0, '- First.')).toBe('- First.\n- Round.')
-    expect(insertAfterLine('- Round.\n', 9, '- Last.')).toBe('- Round.\n- Last.\n')
+    expect(suggestionSourceText({ count: 2, origin: 'miner', mergeRequests: [9] })).toBe(
+      'from the rule miner in !9',
+    )
+  })
+
+  test('include statuses read in words', () => {
+    expect(includeStatusText('ok')).toBeUndefined()
+    expect(includeStatusText('missing', 'main')).toBe('File not found on main')
+    expect(includeStatusText('cycle')).toBe('Already included above (cycle)')
+    expect(includeStatusText('forbidden')).toContain('the bot still does')
+  })
+
+  test('a preview shows the first lines and counts the rules left out', () => {
+    const text = ['# Money', ...Array.from({ length: 45 }, (_, i) => `- Rule ${i + 1}.`)].join('\n')
+    const slice = previewSlice(text)
+    expect(slice.shown.split('\n')).toHaveLength(40)
+    expect(slice.moreRules).toBe(6)
+    expect(previewSlice('- One.')).toEqual({ shown: '- One.', moreRules: 0 })
   })
 })
 

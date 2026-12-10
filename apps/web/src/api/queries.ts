@@ -50,6 +50,7 @@ import {
   type AiUsageQuery,
   type HistoryQuery,
   type JobQuery,
+  type PickerReposParams,
   type PublicApiSearchQuery,
   type PublicApiSymbolQuery,
   api,
@@ -463,6 +464,46 @@ export const useReviewDefaults = (repo: RepoRef) =>
   useQuery({
     queryKey: [...keys.reviewRules(repo), 'defaults'],
     queryFn: () => api.reviewDefaults(repo),
+  })
+
+/** What the bot gets from one include line of `repo`'s page, saved or not; off without a line. */
+export const useRulesPreview = (repo: RepoRef, include: string | undefined) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'preview', include ?? ''],
+    queryFn: () => api.rulesPreview(repo, include ?? ''),
+    enabled: include !== undefined,
+    staleTime: 60_000,
+  })
+
+/** Saved versions of `repo`'s rules page, newest first; loaded only while `enabled`. */
+export const useReviewHistory = (repo: RepoRef, enabled: boolean) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'history'],
+    queryFn: () => api.reviewHistory(repo),
+    enabled,
+  })
+
+/** Repositories the include picker offers for `params`, page by page ("Load more"). */
+export const usePickerRepos = (repo: RepoRef, params: PickerReposParams, enabled: boolean) =>
+  useInfiniteQuery({
+    queryKey: [...keys.reviewRules(repo), 'picker', 'repos', params],
+    queryFn: ({ pageParam }) =>
+      api.pickerRepos(repo, { ...params, ...(pageParam ? { cursor: pageParam } : {}) }),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor,
+    placeholderData: keepPreviousData,
+    enabled,
+    staleTime: 30_000,
+  })
+
+/** The rules files and documents of `target` as the picker lists them; off without a target. */
+export const usePickerFiles = (repo: RepoRef, target: string | undefined, q: string) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'picker', 'files', target ?? '', q],
+    queryFn: () => api.pickerFiles(repo, target ?? '', q),
+    enabled: target !== undefined,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
   })
 
 /** Commit conventions derived for `repo`; `null` when none are derived. */

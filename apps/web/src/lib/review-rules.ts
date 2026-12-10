@@ -1,38 +1,73 @@
 import type {
   MergeRequestReviewMode,
+  PageDirectiveView,
+  PageSuggestionView,
   RepoReviewSettings,
   ReviewAssetsView,
-  ReviewProposal,
   ReviewRulesConventions,
 } from '@holtkeeper/api'
+import { countRules } from '@holtkeeper/rules'
 
-/** Areas of the hub's Rules tab, in display order; its `section` search parameter. */
-export const rulesSections = [
-  { id: 'page', label: 'Rules page' },
-  { id: 'defaults', label: 'Holtkeeper defaults' },
-  { id: 'effective', label: 'What the bot reads' },
-  { id: 'assets', label: 'Image checks' },
-  { id: 'commits', label: 'Commit conventions' },
-  { id: 'review', label: 'Automatic review' },
-  { id: 'approvals', label: 'Auto-approve' },
-] as const
+import { plural } from './format.ts'
 
-export type RulesSection = (typeof rulesSections)[number]['id']
+/** The review mode a form or a stored value describes; `offer` only matters with `requested`. */
+export interface ReviewModeChoice {
+  mode: MergeRequestReviewMode
+  offer?: boolean | undefined
+}
 
-/** `value` as a Rules section, the first one for anything else. */
-export const pickRulesSection = (value: string | undefined): RulesSection =>
-  rulesSections.find((section) => section.id === value)?.id ?? 'page'
+/** One of the three ways a repository can treat its merge requests. */
+export type ReviewModeColumn = 'automatic' | 'offer' | 'asked'
 
-/** How a `mergeRequests.review` mode reads in the panel; `offer: false` posts nothing unasked. */
-export const reviewModeLabel = (mode: MergeRequestReviewMode, offer = true) =>
-  mode === 'automatic' ? 'Automatic' : offer ? 'Offer on new MRs' : 'Only when asked'
+/** The column of `choice`: `requested` without an offer is "Ask only". */
+export const reviewModeColumn = (choice: ReviewModeChoice): ReviewModeColumn =>
+  choice.mode === 'automatic' ? 'automatic' : choice.offer === false ? 'asked' : 'offer'
 
-/** The page text with `insert` on a new line after line `afterLine` (0: before the first line). */
-export function insertAfterLine(text: string, afterLine: number, insert: string): string {
-  const lines = text.split('\n')
-  const trailing = lines.at(-1) === '' ? lines.pop() : undefined
-  lines.splice(Math.min(Math.max(afterLine, 0), lines.length), 0, insert)
-  return `${lines.join('\n')}${trailing === undefined ? '' : '\n'}`
+const modeLabels: Record<ReviewModeColumn, string> = {
+  automatic: 'Automatic',
+  offer: 'Only when asked · offer',
+  asked: 'Only when asked',
+}
+
+/** How a `mergeRequests.review` mode reads in the panel. */
+export const reviewModeLabel = (choice: ReviewModeChoice): string =>
+  modeLabels[reviewModeColumn(choice)]
+
+/** One row of "What happens on a merge request": the event and what each mode does. */
+export interface ReviewModeRow {
+  event: string
+  outcome: Record<ReviewModeColumn, string>
+}
+
+/** The columns of the table, in display order, with their headings. */
+export const reviewModeColumns: readonly { id: ReviewModeColumn; label: string }[] = [
+  { id: 'automatic', label: 'Automatic' },
+  { id: 'offer', label: 'Ask + offer' },
+  { id: 'asked', label: 'Ask only' },
+]
+
+/** What each mode does on the events of a merge request, as the Automatic review tab shows it. */
+export const reviewModeTable: readonly ReviewModeRow[] = [
+  { event: 'New MR', outcome: { automatic: 'Review', offer: 'Offer', asked: 'Nothing' } },
+  { event: 'New push', outcome: { automatic: 'Review', offer: 'Nothing', asked: 'Nothing' } },
+  { event: 'Someone asks', outcome: { automatic: 'Review', offer: 'Review', asked: 'Review' } },
+  {
+    event: 'Pushes after that',
+    outcome: { automatic: 'Review', offer: 'Ask again', asked: 'Ask again' },
+  },
+]
+
+/**
+ * The comment Holtkeeper posts on a new merge request when it only offers reviews, as Markdown in
+ * the bot's own words; the Start review button follows it.
+ */
+export function offerCommentOf(input: { reason?: string; bot?: string }): string {
+  const reason = input.reason?.trim()
+  const bot = input.bot ? `@${input.bot}` : 'Holtkeeper'
+  return [
+    `**Automatic review is off for this repository.**${reason ? ` Reason: ${reason}` : ''}`,
+    `Anyone can start one: press Start review, mention ${bot} in a comment or write \`/holtkeeper review\`.`,
+  ].join('\n\n')
 }
 
 /** Where a repository's review mode comes from, in one line. */
@@ -43,14 +78,46 @@ export function reviewSourceText(view: Pick<RepoReviewSettings, 'source' | 'patt
   return 'Default'
 }
 
-const origins: Record<ReviewProposal['origin'], string> = {
-  dismissal: 'Dismissed finding',
-  downvote: 'Down-voted finding',
-  miner: 'Rule miner',
+/** Where a suggestion comes from: "from 3 dismissed findings in !471, !476"; never names people. */
+export function suggestionSourceText(
+  item: Pick<PageSuggestionView, 'count' | 'origin' | 'mergeRequests'>,
+): string {
+  const source =
+    item.origin === 'dismissal'
+      ? `from ${plural(item.count, 'dismissed finding')}`
+      : item.origin === 'downvote'
+        ? `from ${plural(item.count, 'down-voted finding')}`
+        : 'from the rule miner'
+  const refs = item.mergeRequests.map((id) => `!${id}`).join(', ')
+  return refs ? `${source} in ${refs}` : source
 }
 
-/** The label of a proposal's origin chip. */
-export const proposalOriginLabel = (origin: ReviewProposal['origin']): string => origins[origin]
+const statusTexts: Record<Exclude<PageDirectiveView['status'], 'ok' | 'missing'>, string> = {
+  unreadable: 'Could not be read; the bot skips it for now',
+  forbidden: 'You cannot read this repository; the bot still does',
+  'other-forge': 'Not on this forge',
+  'unknown-repo': 'Repository unknown',
+  cycle: 'Already included above (cycle)',
+  'too-deep': 'Included too deep: pages nest 3 levels at most',
+}
+
+/** Why an include card is in the warning tone, in words; `undefined` for a readable include. */
+export function includeStatusText(
+  status: PageDirectiveView['status'],
+  branch?: string,
+): string | undefined {
+  if (status === 'ok') return undefined
+  if (status === 'missing') return branch ? `File not found on ${branch}` : 'File not found'
+  return statusTexts[status]
+}
+
+/** The start of a previewed file (its first `lines` lines) and how many rules come after it. */
+export function previewSlice(text: string, lines = 40): { shown: string; moreRules: number } {
+  const all = text.split('\n')
+  if (all.length <= lines) return { shown: text, moreRules: 0 }
+  const shown = all.slice(0, lines).join('\n')
+  return { shown, moreRules: Math.max(countRules(text) - countRules(shown), 0) }
+}
 
 /** Words for whether push rules fed the commit conventions. */
 export function pushRulesLabel(status: ReviewRulesConventions['pushRules']): string {

@@ -27,10 +27,13 @@ export interface PageTab<Id extends string> {
 /** The repository hub's tabs in display order; also its `tab` search parameter. */
 export const repoTabs = [
   { id: 'overview', label: 'Overview', requires: ['analyses:read'] },
-  { id: 'security', label: 'Security', requires: ['analyses:read', 'audits:read'] },
-  { id: 'libraries', label: 'Libraries', requires: ['analyses:read'] },
   { id: 'reviews', label: 'Reviews', requires: ['analyses:read'] },
   { id: 'rules', label: 'Rules', requires: ['repos:read'] },
+  { id: 'automatic-review', label: 'Automatic review', requires: ['repos:read'] },
+  { id: 'auto-approve', label: 'Auto-approve', requires: ['repos:read'] },
+  { id: 'commits', label: 'Commit conventions', requires: ['repos:read'] },
+  { id: 'security', label: 'Security', requires: ['analyses:read', 'audits:read'] },
+  { id: 'libraries', label: 'Libraries', requires: ['analyses:read'] },
   { id: 'releases', label: 'Releases', requires: ['releases:read'] },
   { id: 'settings', label: 'Settings', requires: ['settings:read'] },
 ] as const satisfies readonly PageTab<RepoHubTab>[]

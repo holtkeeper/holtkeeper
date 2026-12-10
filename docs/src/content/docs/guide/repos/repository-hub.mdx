@@ -1,6 +1,6 @@
 ---
 title: Repository hub
-description: One repository in depth — its health, how fresh every analysis is, and tabs for security, libraries, reviews, review rules, releases and settings.
+description: One repository in depth — its health, how fresh every analysis is, and tabs for reviews, review rules, automatic review, auto-approve, commit conventions, security, libraries, releases and settings.
 panel: Repos › Repositories › a repository
 route: /repos/<forge>/<path>
 permission: analyses:read
@@ -22,7 +22,7 @@ import {
   Ui,
 } from '@ui'
 
-One repository in depth — its health, how fresh every analysis is, and tabs for security, libraries, reviews, review rules, releases and settings. Open it from any repository link: the [Repositories](/guide/repos/repositories/) table, a health cell, or the [command palette](/guide/home/command-palette/). The page reads stored records only; opening it never asks the forge or a model.
+One repository in depth — its health, how fresh every analysis is, and tabs for reviews, review rules, automatic review, auto-approve, commit conventions, security, libraries, releases and settings. Open it from any repository link: the [Repositories](/guide/repos/repositories/) table, a health cell, or the [command palette](/guide/home/command-palette/). The page reads stored records only; opening it never asks the forge or a model.
 
 <Screen title="Repos › acme/checkout-web" caption="The strip has one entry per health area you may read, then the head commit Holtkeeper last saw.">
   <Toolbar title="acme/checkout-web" crumbs={['Repos']}>
@@ -42,7 +42,20 @@ One repository in depth — its health, how fresh every analysis is, and tabs fo
     end="Head 4e1c9a2 · seen 40 min ago"
   />
   <Stack>
-    <Segmented items={['Overview', 'Security', 'Libraries', 'Reviews', 'Rules', 'Releases', 'Settings']} />
+    <Segmented
+      items={[
+        'Overview',
+        'Reviews',
+        'Rules',
+        'Automatic review',
+        'Auto-approve',
+        'Commit conventions',
+        'Security',
+        'Libraries',
+        'Releases',
+        'Settings',
+      ]}
+    />
   </Stack>
   <Split>
     <Stack>
@@ -68,7 +81,7 @@ One repository in depth — its health, how fresh every analysis is, and tabs fo
 <Facts
   items={[
     ['Reviews, 30 days', '42 merge requests · 118 comments'],
-    ['Rules', 'Virtual REVIEW.md · 2 suggestions'],
+    ['Rules', 'Page saved · 2 suggestions'],
     ['Stale branches', '7 to clean up'],
   ]}
 />
@@ -78,7 +91,6 @@ One repository in depth — its health, how fresh every analysis is, and tabs fo
 <Facts
   items={[
     ['Toolchain', 'Node 22 · pnpm 9'],
-    ['Access', 'Writable here'],
     ['Default branch', 'main'],
   ]}
 />
@@ -105,15 +117,18 @@ The avatar comes from an upload, the forge's project or group avatar, or generat
 
 The tab and its area live in the URL, so a link opens the same view. A tab you may not see is hidden; a link to it opens the first one you can.
 
-| Tab       | What it shows                                                                                                                                                                        | Needs                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| Overview  | Security, Libraries and Reviews and rules cards, the freshness of every analysis and facts. The **Stale branches** card expands the [stale branches](/guide/repos/stale-branches/).  | `analyses:read`                                         |
-| Security  | One area at a time: Vulnerabilities and Licenses.                                                                                                                                    | Vulnerabilities `audits:read`, Licenses `analyses:read` |
-| Libraries | One area at a time: Libraries, Stack and Public API.                                                                                                                                 | `analyses:read`                                         |
-| Reviews   | The automatic review setup while it is not complete, the reviews running now and every review of this repository, see [Live](/guide/reviews/live/).                                  | `analyses:read`                                         |
-| Rules     | Its rules page with includes, Holtkeeper defaults, suggestions, image checks, commit conventions, automatic review and auto-approve, see [Review rules](/guide/repos/review-rules/). | `repos:read`                                            |
-| Releases  | The release timeline and the [notification setup](/guide/releases/notification-setup/).                                                                                              | `releases:read`                                         |
-| Settings  | Every setting as it applies here. See [Repository settings](/guide/repos/repository-settings/).                                                                                      | `settings:read`                                         |
+| Tab                | What it shows                                                                                                                                                                       | Needs                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Overview           | Security, Libraries and Reviews and rules cards, the freshness of every analysis and facts. The **Stale branches** card expands the [stale branches](/guide/repos/stale-branches/). | `analyses:read`                                         |
+| Reviews            | The automatic review setup while it is not complete, the reviews running now and every review of this repository, see [Live](/guide/reviews/live/).                                 | `analyses:read`                                         |
+| Rules              | The rules page: one editor with includes, the Holtkeeper defaults and image checks blocks and suggestions in place, see [Review rules](/guide/repos/review-rules/).                 | `repos:read`                                            |
+| Automatic review   | Whether merge requests are reviewed on their own or only when someone asks, and whether new ones get an offer, see [Automatic review](/guide/repos/review-rules/#automatic-review). | `repos:read`                                            |
+| Auto-approve       | What Holtkeeper may approve on its own and the 30-day dry run, see [Auto-approve](/guide/repos/review-rules/#auto-approve).                                                         | `repos:read`                                            |
+| Commit conventions | How commits and branches are named here, with a message checker, see [Commit conventions](/guide/repos/review-rules/#commit-conventions).                                           | `repos:read`                                            |
+| Security           | One area at a time: Vulnerabilities and Licenses.                                                                                                                                   | Vulnerabilities `audits:read`, Licenses `analyses:read` |
+| Libraries          | One area at a time: Libraries, Stack and Public API.                                                                                                                                | `analyses:read`                                         |
+| Releases           | The release timeline and the [notification setup](/guide/releases/notification-setup/).                                                                                             | `releases:read`                                         |
+| Settings           | Every setting as it applies here. See [Repository settings](/guide/repos/repository-settings/).                                                                                     | `settings:read`                                         |
 
 Each Security and Libraries area is the fleet page's table narrowed to this repository, with a link to the fleet page filtered to it.
 
@@ -123,7 +138,7 @@ While automatic review is on but not working, the **Reviews** tab starts with a 
 
 1. **Invite the bot.** The bot's username is shown to copy; add it to the project as Developer or higher in GitLab, then press <Ui>Check again</Ui>.
 2. **Deliver events.** The webhook panel shows the URL to register, or registers it on GitLab for you.
-3. **Turn automatic review on.** A link opens **Rules › Automatic review** when `mergeRequests.review` is not automatic here.
+3. **Turn automatic review on.** A link opens the **Automatic review** tab when `mergeRequests.review` is not automatic here.
 
 Each step turns green as it is done; the checklist disappears once reviews can run.
 

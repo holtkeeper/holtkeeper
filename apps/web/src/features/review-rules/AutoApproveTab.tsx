@@ -100,12 +100,12 @@ function DryRun({ view }: { view: ApprovalsView }) {
 }
 
 /**
- * The Rules tab's Auto-approve area: the repository's APPROVALS.md as switches, conditions,
+ * The hub's Auto-approve tab: the repository's APPROVALS.md as switches, conditions,
  * plain-language rules with templates and blocked paths, plus the 30-day dry run. Only people who
  * manage the repository change it; everyone else sees it read-only with a lock note. A real
  * APPROVALS.md at the repository root wins and is shown read-only.
  */
-export function AutoApproveCard({ repo }: { repo: RepoRef }) {
+export function AutoApproveTab({ repo }: { repo: RepoRef }) {
   const view = useApprovals(repo)
   const save = useSaveApprovals(repo)
   const banner = useSetApprovalsBanner(repo)
@@ -131,7 +131,7 @@ export function AutoApproveCard({ repo }: { repo: RepoRef }) {
   return (
     <div className="flex flex-col gap-4">
       {!data.canManage ? (
-        <Notice title="Read-only">
+        <Notice title="You can view this only">
           <span className="inline-flex items-center gap-1">
             <Lock className="size-3.5" aria-hidden />
             Only maintainers of this repository and super admins change auto-approve.
@@ -280,8 +280,8 @@ export function AutoApproveCard({ repo }: { repo: RepoRef }) {
         </Panel>
         <p className="text-xs text-muted">
           Never approved, whatever the rules say: MRs by bots (Holtkeeper included), repositories
-          reviewed only when asked, MRs with open findings, and a push after the approval, which
-          takes it back and checks again.
+          reviewed only when someone asks with no review offered, MRs with open findings, and a push
+          after the approval, which takes it back and checks again.
         </p>
         {editable ? (
           <div className="flex flex-wrap gap-2">

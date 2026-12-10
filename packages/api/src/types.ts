@@ -501,7 +501,7 @@ export interface RepoUpdatesSummary {
 /**
  * Whether Holtkeeper reviews a repository's merge requests on its own. `ready`: automatic review
  * is on, the bot is a member with at least Developer and webhooks arrive; `off`: the repository's
- * `mergeRequests.review` mode is not automatic; `silent`: the repository is silent (mention-only);
+ * `mergeRequests.review` mode is not automatic;
  * `incomplete`: automatic but the bot or the webhook is missing. A bot or webhook that could not
  * be checked (`unknown`) does not make a setup incomplete.
  */
@@ -2783,9 +2783,10 @@ export interface ReviewRulesPageProblems {
 }
 
 /**
- * `GET /api/review-rules/preview?repo=&line=` — the text the bot gets from one directive of the
- * page: frontmatter removed, cut to 20 000 characters; for a rules page its include lines are
- * shown as labels. `text` is empty unless `status` is `ok`.
+ * `GET /api/review-rules/preview?repo=&line=` (or `&include=<include line>` for a line that is
+ * not saved yet) — the text the bot gets from one include: frontmatter removed, cut to 20 000
+ * characters; for a rules page its include lines are shown as labels. `text` is empty unless
+ * `status` is `ok`.
  */
 export interface ReviewRulesPreview {
   label: string

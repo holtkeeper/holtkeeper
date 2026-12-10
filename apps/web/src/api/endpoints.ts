@@ -23,6 +23,9 @@ import type {
   ReviewRulesPageBody,
   ReviewRulesPageView,
   ReviewRulesHistory,
+  ReviewRulesPreview,
+  PickerFilesAnswer,
+  PickerReposAnswer,
   RepoReviewInput,
   RepoReviewSettings,
   AnalysisBackfillInput,
@@ -262,6 +265,15 @@ const toQuery = (value: object): Query =>
     ),
   )
 
+/** What the include picker asks for: the typed text and its filter chips. */
+export interface PickerReposParams {
+  q: string
+  hasReviewMd: boolean
+  group?: string
+  recent: boolean
+  cursor?: string
+}
+
 /** Filters of `GET /api/api-surface/search`; facet counts come back for the whole match set. */
 export interface PublicApiSearchQuery {
   q: string
@@ -432,6 +444,25 @@ export const api = {
     }),
   setReviewDefaults: (input: ReviewDefaultsBody) =>
     request<ReviewDefaultsView>('PUT', '/api/review-rules/defaults', { body: input }),
+  rulesPreview: (repo: RepoRef, include: string) =>
+    request<ReviewRulesPreview>('GET', '/api/review-rules/preview', {
+      query: { repo: repoKey(repo), include },
+    }),
+  pickerRepos: (repo: RepoRef, params: PickerReposParams) =>
+    request<PickerReposAnswer>('GET', '/api/review-rules/picker/repos', {
+      query: {
+        repo: repoKey(repo),
+        q: params.q || undefined,
+        hasReviewMd: params.hasReviewMd ? '1' : '0',
+        group: params.group,
+        recent: params.recent ? '1' : undefined,
+        cursor: params.cursor,
+      },
+    }),
+  pickerFiles: (repo: RepoRef, target: string, q?: string) =>
+    request<PickerFilesAnswer>('GET', '/api/review-rules/picker/files', {
+      query: { repo: repoKey(repo), target, q: q || undefined },
+    }),
   commitConventions: (repo: RepoRef) =>
     request<ReviewRulesConventions | null>('GET', '/api/review-rules/conventions', {
       query: { repo: repoKey(repo) },

@@ -57,14 +57,13 @@ Check the instance's health, see what storage, the proxy cache and the database 
 
 The strip has one cell per check, with a status (`ok`, `needs a look`, `failing`) and a detail, then the running version and when it was checked. <Ui>Check health now</Ui> checks again.
 
-| Check             | Listed when                     | Needs a look or fails when                                                                                                                         |
-| ----------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Store             | always                          | a simple query fails.                                                                                                                              |
-| Migrations        | on Postgres                     | migrations are not applied.                                                                                                                        |
-| Artifacts         | an artifact store is configured | it cannot be reached.                                                                                                                              |
-| Workers           | always with a key-value store   | no worker reported its disks in 15 minutes.                                                                                                        |
-| Library index     | the library index is on         | it waits for GitHub quota, or its last run failed.                                                                                                 |
-| Retired read-only | old read-only entries exist     | always: those entries no longer stop writes; set them again as a freeze in [People & access](/guide/settings/people/#make-repositories-read-only). |
+| Check         | Listed when                     | Needs a look or fails when                         |
+| ------------- | ------------------------------- | -------------------------------------------------- |
+| Store         | always                          | a simple query fails.                              |
+| Migrations    | on Postgres                     | migrations are not applied.                        |
+| Artifacts     | an artifact store is configured | it cannot be reached.                              |
+| Workers       | always with a key-value store   | no worker reported its disks in 15 minutes.        |
+| Library index | the library index is on         | it waits for GitHub quota, or its last run failed. |
 
 ## Storage and caches
 

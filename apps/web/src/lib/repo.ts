@@ -28,10 +28,13 @@ export function parseRepoSplat(splat: string | undefined): RepoRef | undefined {
 
 const repoHubTabs = [
   'overview',
-  'security',
-  'libraries',
   'reviews',
   'rules',
+  'automatic-review',
+  'auto-approve',
+  'commits',
+  'security',
+  'libraries',
   'releases',
   'settings',
 ] as const
@@ -40,14 +43,15 @@ const repoHubTabs = [
 export type RepoHubTab = (typeof repoHubTabs)[number]
 
 /**
- * Search parameters of the repository hub: a tab, an area of it (`section`, e.g. `assets` or
- * `updates`), and a file at a ref for areas that show one.
+ * Search parameters of the repository hub: a tab, an area of it (`section`, e.g. `image-checks`
+ * or `updates`), a file at a ref for areas that show one, and a line of the Rules page.
  */
 export interface RepoHubSearch {
   tab?: RepoHubTab
   section?: string
   file?: string
   ref?: string
+  line?: string
 }
 
 /** Whether `value` names a hub tab. */
@@ -56,17 +60,41 @@ export const isRepoHubTab = (value: unknown): value is RepoHubTab =>
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
 
+const legacyRulesSections: Record<string, Pick<RepoHubSearch, 'tab' | 'section'>> = {
+  review: { tab: 'automatic-review' },
+  approvals: { tab: 'auto-approve' },
+  commits: { tab: 'commits' },
+  assets: { tab: 'rules', section: 'image-checks' },
+  suggestions: { tab: 'rules', section: 'suggestions' },
+  'image-checks': { tab: 'rules', section: 'image-checks' },
+  defaults: { tab: 'rules', section: 'defaults' },
+}
+
+/**
+ * Where a hub link from before the Rules tab became one page opens: `?tab=rules&section=review`
+ * is the Automatic review tab, `approvals` Auto-approve, `commits` Commit conventions, `assets`
+ * the image checks panel, `suggestions` the first suggestion and `defaults` the defaults panel;
+ * other Rules sections open the page. Links already posted on merge requests keep working this way.
+ */
+export function legacyHubSearch(search: RepoHubSearch): RepoHubSearch {
+  if (search.tab !== 'rules' || !search.section) return search
+  const { section, ...rest } = search
+  return { ...rest, tab: 'rules', ...legacyRulesSections[section] }
+}
+
 /** The hub's search parameters from a URL; unknown tabs and empty values are dropped. */
 export function parseRepoHubSearch(search: Record<string, unknown>): RepoHubSearch {
   const section = text(search.section)
   const file = text(search.file)
   const ref = text(search.ref)
-  return {
+  const line = typeof search.line === 'number' ? String(search.line) : text(search.line)
+  return legacyHubSearch({
     ...(isRepoHubTab(search.tab) ? { tab: search.tab } : {}),
     ...(section ? { section } : {}),
     ...(file ? { file } : {}),
     ...(ref ? { ref } : {}),
-  }
+    ...(line && /^\d+$/.test(line) ? { line } : {}),
+  })
 }
 
 /** Last path segment, for compact labels. */

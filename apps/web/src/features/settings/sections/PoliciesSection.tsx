@@ -33,6 +33,7 @@ import { editorFor } from '../../../lib/schema.ts'
 import { definitionsOf, settingAnchor } from '../../../lib/settings-sections.ts'
 import {
   Button,
+  Checkbox,
   EmptyState,
   ErrorState,
   Notice,
@@ -649,30 +650,19 @@ function AnalyzersOffPolicy({ bound }: { bound: Bound }) {
 
 const reviewModes = [
   { id: 'automatic', label: 'Automatic' },
-  { id: 'requested', label: 'Offer on new MRs' },
-  { id: 'quiet', label: 'Only when asked' },
+  { id: 'requested', label: 'Only when someone asks' },
 ] as const
 
 type ReviewModeId = (typeof reviewModes)[number]['id']
 
-const reviewModeHelp: Record<ReviewModeId, string> = {
-  automatic: 'Every new merge request and push is reviewed.',
-  requested:
-    'One note with a Start review button on each new merge request; a review runs when someone presses it or mentions the bot.',
-  quiet:
-    'Holtkeeper posts nothing on its own; mentions, commands and thread replies are answered, and nothing is auto-approved.',
-}
-
 function MergeRequestReviewPolicy({ bound }: { bound: Bound }) {
   const value = recordOf(bound.value)
-  const mode: ReviewModeId =
-    value.mode === 'requested' ? (value.offer === false ? 'quiet' : 'requested') : 'automatic'
+  const mode: ReviewModeId = value.mode === 'requested' ? 'requested' : 'automatic'
+  const offer = value.offer !== false
   const reason = typeof value.reason === 'string' ? value.reason : ''
-  const write = (next: { mode: ReviewModeId; reason: string }) => {
+  const write = (next: { mode: ReviewModeId; offer: boolean; reason: string }) => {
     const base =
-      next.mode === 'automatic'
-        ? { mode: 'automatic' }
-        : { mode: 'requested', offer: next.mode === 'requested' }
+      next.mode === 'automatic' ? { mode: 'automatic' } : { mode: 'requested', offer: next.offer }
     bound.onChange(
       next.mode === 'automatic' || !next.reason.trim() ? base : { ...base, reason: next.reason },
     )
@@ -686,17 +676,33 @@ function MergeRequestReviewPolicy({ bound }: { bound: Bound }) {
         aria-label="Merge request review mode"
         options={reviewModes}
         value={mode}
-        onChange={(next) => write({ mode: next, reason })}
+        onChange={(next) => write({ mode: next, offer, reason })}
       />
-      <span className="text-xs text-muted">{reviewModeHelp[mode]}</span>
+      <span className="text-xs text-muted">
+        {mode === 'automatic'
+          ? 'Every new merge request and push is reviewed.'
+          : 'A review runs when someone presses Start review, mentions the bot or writes /holtkeeper review.'}
+      </span>
       {mode === 'automatic' ? null : (
-        <TextField
-          label="Reason"
-          value={reason}
-          onChange={(next) => write({ mode, reason: next })}
-          placeholder="Reviews by hand"
-          className="max-w-md"
-        />
+        <>
+          <Checkbox
+            label="Offer a review on new merge requests"
+            isSelected={offer}
+            onChange={(next) => write({ mode, offer: next, reason })}
+          />
+          <span className="text-xs text-muted">
+            {offer
+              ? 'One comment with a Start review button on each new merge request.'
+              : 'Nothing is posted on its own and nothing is auto-approved; mentions, commands and thread replies are still answered.'}
+          </span>
+          <TextField
+            label="Reason"
+            value={reason}
+            onChange={(next) => write({ mode, offer, reason: next })}
+            placeholder="Reviews by hand"
+            className="max-w-md"
+          />
+        </>
       )}
     </div>
   )

@@ -56,7 +56,8 @@ Set the organization's rules in one place — licenses, the security allowlist, 
       </Tag>
     </Toolbar>
     <Fields>
-      <Field label="Review and comment on merge requests" toggle={false} />
+      <Field label="Mode" value="Only when someone asks" />
+      <Field label="Offer a review on new merge requests" toggle={false} />
       <Field label="Reason" value="This folder reviews in its own tool until Q1" />
     </Fields>
   </Stack>
@@ -159,13 +160,12 @@ A repository turns them back on in its own settings.
 
 ## Merge request reviews
 
-**Review and comment on merge requests**, with a reason while off. When off for a repository:
+When Holtkeeper reviews merge requests (`mergeRequests.review`), for everyone or for a folder of repositories:
 
-- no AI review is queued, whatever asks for it, and manual reviews are refused;
-- Holtkeeper posts nothing on its merge requests: no comments, reviews or replies; policy comments and labels are skipped;
-- merge requests Holtkeeper opens itself (dependency updates) are still created.
+- **Automatic**: every new merge request and every push is reviewed.
+- **Only when someone asks**: a review runs when someone presses **Start review**, mentions the bot or writes `/holtkeeper review`. **Offer a review on new merge requests** (on by default) posts one comment with a **Start review** button on each new merge request. Turned off, Holtkeeper posts nothing on those merge requests on its own and never auto-approves them, but still answers mentions, commands and replies in its threads. This is what the former read-only repositories and the _Silent_ mode became.
 
-Nothing else changes, and no badge shows: the repository simply gets no reviews. Unlike a freeze, analyses of the default branch go on. A repository entry that is on lifts a folder entry that is off.
+A reason is optional; the offer comment and the repository's **Automatic review** tab show it. The most specific entry wins, so a repository can go back to automatic under a folder that only reviews when asked. People who manage a repository change the same setting on its [Automatic review](/guide/repos/review-rules/#automatic-review) tab.
 
 :::tip
 A card whose stored entries carry keys the setting no longer reads shows a warning under its header, naming each key and where a moved one lives now. Nothing is migrated for you.

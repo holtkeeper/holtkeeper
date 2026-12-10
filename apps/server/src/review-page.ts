@@ -122,8 +122,15 @@ export interface ReviewPageService {
   ): Promise<ReviewRulesEffective>
   /** The Rules tab's page view, without `canManage`. */
   view(repo: RepoRef, canRead: CanRead): Promise<Omit<ReviewRulesPageView, 'canManage'>>
-  /** The text the bot gets from the directive on `line` of the page. */
-  preview(repo: RepoRef, line: number, canRead: CanRead): Promise<ReviewRulesPreview | undefined>
+  /**
+   * The text the bot gets from the include on `line` of the stored or computed page, or from an
+   * include line that is not saved yet (`include`, e.g. one the picker offers).
+   */
+  preview(
+    repo: RepoRef,
+    at: { line: number } | { include: string },
+    canRead: CanRead,
+  ): Promise<ReviewRulesPreview | undefined>
   /** Link sources of the page's includes of other repositories' files and pages. */
   includesOf(repo: RepoRef, nodes: readonly PageNode[]): ReviewLinkSource[]
 }
@@ -567,13 +574,18 @@ export function reviewPageService(deps: ReviewPageDeps): ReviewPageService {
     }
   }
 
-  const preview: ReviewPageService['preview'] = async (repo, line, canRead) => {
+  const preview: ReviewPageService['preview'] = async (repo, at, canRead) => {
     const self = repoKey(repo)
     const files = await repoFiles(repo)
-    const page = await pageOf(repo, files)
-    const nodes = parseRulesPage(page.text)
-    const node = nodes.find((item) => item.kind === 'include' && item.line === line)
+    const nodes =
+      'include' in at
+        ? parseRulesPage(at.include.trim())
+        : parseRulesPage((await pageOf(repo, files)).text)
+    const node = nodes.find(
+      (item) => item.kind === 'include' && ('include' in at || item.line === at.line),
+    )
     if (node?.kind !== 'include') return undefined
+    const { line } = node
     const { target } = node
     const local =
       target.kind === 'local' ? files.find((file) => file.path === target.path) : undefined
