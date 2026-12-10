@@ -1,6 +1,7 @@
 export {
   ACTION_MAX_AGE_MS,
   ACTION_PAGE_SCRIPT_HASH,
+  ACTION_PAGE_STYLE_HASH,
   ACTIONS,
   MAX_TOKEN_LENGTH,
   actionPage,
@@ -51,3 +52,19 @@ export type {
 } from './estimate.ts'
 export { escapeXml, textWidth } from './text.ts'
 export type { TextStyle } from './text.ts'
+export {
+  CATALOG_VERSION,
+  MESSAGES,
+  format,
+  resolveMessages,
+  translationCacheKey,
+  translationPrompt,
+  validateTranslation,
+} from './messages.ts'
+export type {
+  Catalog,
+  MessageKey,
+  MessageParams,
+  TranslationCheck,
+  Translations,
+} from './messages.ts'

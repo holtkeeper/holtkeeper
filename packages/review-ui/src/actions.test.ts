@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { createHmac } from 'node:crypto'
+import { runInNewContext } from 'node:vm'
 
 import {
   ACTION_MAX_AGE_MS,
   ACTION_PAGE_SCRIPT_HASH,
+  ACTION_PAGE_STYLE_HASH,
   MAX_TOKEN_LENGTH,
   actionPage,
   signAction,
@@ -134,37 +136,150 @@ describe('verifyAction', () => {
   })
 })
 
+const MR = 'https://gitlab.example/acme/widgets/-/merge_requests/12'
+
+const scriptOf = (html: string) => {
+  const match = /<script[^>]*>([\s\S]*?)<\/script>/.exec(html)
+  if (!match?.[1]) throw new Error('no script')
+  return match[1]
+}
+
+const dataOf = (html: string) => {
+  const data: Record<string, string> = {}
+  const main = /<main ([^>]*)>/.exec(html)?.[1] ?? ''
+  for (const [, key, value] of main.matchAll(/data-(\w+)="([^"]*)"/g)) {
+    if (key && value !== undefined) data[key] = value.replaceAll('&amp;', '&')
+  }
+  return data
+}
+
+const runPage = async (html: string, response: Promise<{ ok: boolean; status: number }>) => {
+  const main = { dataset: dataOf(html), className: '' }
+  const status = { textContent: '' }
+  const back = { hidden: true }
+  const calls: { fetch: [string, RequestInit][]; closed: number; replaced: string[] } = {
+    fetch: [],
+    closed: 0,
+    replaced: [],
+  }
+  const timers: (() => void)[] = []
+  const elements: Record<string, object> = { act: main, status, back }
+  runInNewContext(scriptOf(html), {
+    URLSearchParams,
+    document: { getElementById: (id: string) => elements[id] },
+    fetch: (url: string, init: RequestInit) => {
+      calls.fetch.push([url, init])
+      return response
+    },
+    setTimeout: (fn: () => void) => timers.push(fn),
+    window: {
+      close: () => {
+        calls.closed++
+      },
+    },
+    location: { replace: (url: string) => calls.replaced.push(url) },
+  })
+  await Promise.resolve(response).catch(() => undefined)
+  await new Promise((resolve) => setImmediate(resolve))
+  return { main, status, back, calls, timers }
+}
+
 describe('actionPage', () => {
-  test('posts the token with a fallback button and noscript', () => {
-    const html = actionPage({ token: 'abc.def', postUrl: '/act' })
-    expect(html).toContain('<form id="act" method="post" action="/act">')
-    expect(html).toContain('<input type="hidden" name="token" value="abc.def">')
-    expect(html).toContain('<button type="submit">Continue</button>')
-    expect(html).toContain('<noscript>')
-    expect(html).toContain("document.getElementById('act').submit()")
-    expect(html).not.toMatch(/(src|href)=/)
+  const base = { token: 'abc.def', postUrl: '/act', returnUrl: MR, note: 345 }
+
+  test('keeps a noscript form fallback and no external assets', () => {
+    const html = actionPage(base)
+    expect(html).toContain(
+      '<noscript><form method="post" action="/act">\n<input type="hidden" name="token" value="abc.def">\n<button type="submit">Continue</button>\n</form></noscript>',
+    )
+    expect(html).not.toMatch(/src=/)
+    expect(html).toContain(
+      `<a id="back" href="${MR}#note_345" hidden>Back to the merge request</a>`,
+    )
+  })
+
+  test('posts with fetch, shows success, closes and falls back to the comment', async () => {
+    const html = actionPage({ ...base, successText: '✓ Review started' })
+    const page = await runPage(html, Promise.resolve({ ok: true, status: 200 }))
+    const [url, init] = page.calls.fetch[0] ?? []
+    expect(url).toBe('/act')
+    expect(init?.method).toBe('POST')
+    expect(init?.credentials).toBe('omit')
+    expect(init?.body instanceof URLSearchParams ? init.body.toString() : '').toBe('token=abc.def')
+    expect(page.status.textContent).toBe('✓ Review started')
+    expect(page.main.className).toBe('done')
+    expect(page.calls.closed).toBe(0)
+    page.timers.shift()?.()
+    expect(page.calls.closed).toBe(1)
+    expect(page.calls.replaced).toEqual([])
+    page.timers.shift()?.()
+    expect(page.calls.replaced).toEqual([`${MR}#note_345`])
+  })
+
+  test('shows the error and the link back when the request fails', async () => {
+    const failedText = 'Could not dismiss.'
+    for (const response of [
+      () => Promise.resolve({ ok: false, status: 403 }),
+      () => Promise.reject(new Error('offline')),
+    ]) {
+      const page = await runPage(actionPage({ ...base, failedText }), response())
+      expect(page.status.textContent).toBe(failedText)
+      expect(page.main.className).toBe('failed')
+      expect(page.back.hidden).toBe(false)
+      expect(page.timers).toEqual([])
+      expect(page.calls.replaced).toEqual([])
+    }
+  })
+
+  test('replaces an existing fragment and keeps the url without a note', () => {
+    expect(actionPage({ ...base, returnUrl: `${MR}#old`, note: 7 })).toContain(
+      `data-back="${MR}#note_7"`,
+    )
+    const { note: _note, ...withoutNote } = base
+    expect(actionPage(withoutNote)).toContain(`data-back="${MR}"`)
   })
 
   test('escapes every value', () => {
     const html = actionPage({
       token: '"><script>x()</script>',
       postUrl: 'https://holtkeeper.example/act?a=1&b="2"',
+      returnUrl: MR,
       label: '<b>Go</b>',
+      successText: '<i>ok</i>',
+      failedText: '"bad"',
+      backLabel: '<u>back</u>',
+      lang: 'r"u',
       nonce: 'n"1',
     })
     expect(html).not.toContain('<script>x()')
     expect(html).toContain('value="&quot;&gt;&lt;script&gt;x()&lt;/script&gt;"')
+    expect(html).toContain('data-token="&quot;&gt;&lt;script&gt;x()&lt;/script&gt;"')
     expect(html).toContain('action="https://holtkeeper.example/act?a=1&amp;b=&quot;2&quot;"')
     expect(html).toContain('&lt;b&gt;Go&lt;/b&gt;')
+    expect(html).toContain('data-done="&lt;i&gt;ok&lt;/i&gt;"')
+    expect(html).toContain('data-failed="&quot;bad&quot;"')
+    expect(html).toContain('&lt;u&gt;back&lt;/u&gt;')
+    expect(html).toContain('<html lang="r&quot;u">')
     expect(html).toContain('<script nonce="n&quot;1">')
+    expect(html).toContain('<style nonce="n&quot;1">')
   })
 
-  test('refuses script and protocol-relative urls', () => {
-    expect(() => actionPage({ token: 't', postUrl: 'javascript:alert(1)' })).toThrow()
-    expect(() => actionPage({ token: 't', postUrl: '//evil.example/act' })).toThrow()
+  test('refuses unsafe post and return urls', () => {
+    expect(() => actionPage({ ...base, postUrl: 'javascript:alert(1)' })).toThrow()
+    expect(() => actionPage({ ...base, postUrl: '//evil.example/act' })).toThrow()
+    expect(() => actionPage({ ...base, returnUrl: 'javascript:alert(1)' })).toThrow()
+    expect(() => actionPage({ ...base, returnUrl: '/relative' })).toThrow()
+    expect(() => actionPage({ ...base, returnUrl: 'data:text/html,x' })).toThrow()
+    expect(() => actionPage({ ...base, note: -1 })).toThrow()
   })
 
-  test('exposes the inline script hash for CSP', () => {
+  test('uses one script for every page and exposes its CSP hashes', () => {
+    const a = actionPage(base)
+    const b = actionPage({ ...base, token: 'x.y', successText: '✓ Dismissed', nonce: 'n' })
+    expect(scriptOf(a)).toBe(scriptOf(b))
     expect(ACTION_PAGE_SCRIPT_HASH).toMatch(/^'sha256-[A-Za-z0-9+/]+=*'$/)
+    expect(ACTION_PAGE_STYLE_HASH).toMatch(/^'sha256-[A-Za-z0-9+/]+=*'$/)
+    const hash = new Bun.CryptoHasher('sha256').update(scriptOf(a)).digest('base64')
+    expect(ACTION_PAGE_SCRIPT_HASH).toBe(`'sha256-${hash}'`)
   })
 })

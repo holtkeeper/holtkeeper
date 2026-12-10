@@ -2,7 +2,8 @@
 
 Pure building blocks for the review bot's merge request comments: signed action links behind
 comment buttons, the SVG images those buttons and status lines are drawn with, and the estimate of
-how long a person needs to review a merge request. No I/O, no store, no routes: the server wires
+how long a person needs to review a merge request, and the catalog of bot texts with its
+translation helpers. No I/O, no store, no routes: the server wires
 them up.
 
 ## Signed action links
@@ -10,12 +11,20 @@ them up.
 GitLab strips forms and scripts from comments, so a button is an image inside a link to
 `/act/<token>`. The token proves the link came from Holtkeeper without a sign-in.
 
-| Export                                           | Guarantee                                                                                                                                                                                                                                                         |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `signAction(secret, payload)`                    | URL-safe `base64url(canonical JSON).base64url(HMAC-SHA256)`. Same inputs, same token. Throws on an empty secret, unknown action or a payload too large for a link.                                                                                                |
-| `verifyAction(secret, token, now, opts?)`        | `{ ok: true, payload }` or `{ ok: false, reason }` with `oversized`, `malformed`, `bad-signature`, `unknown-action`, `expired`, `not-yet-valid`. Constant-time signature compare; non-canonical JSON is refused. Lifetime 30 days (`maxAgeMs`), 5 min clock skew. |
-| `actionPage({ token, postUrl, label?, nonce? })` | Self-contained HTML that POSTs `token` on load, with a fallback button and `<noscript>`. A GET never acts, so link scanners and unfurlers are harmless. All values escaped; `postUrl` must be `http(s)` or a `/path`.                                             |
-| `ACTION_PAGE_SCRIPT_HASH`                        | `'sha256-…'` of the page's inline script, for `script-src` when no nonce is used.                                                                                                                                                                                 |
+| Export                                              | Guarantee                                                                                                                                                                                                                                                         |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `signAction(secret, payload)`                       | URL-safe `base64url(canonical JSON).base64url(HMAC-SHA256)`. Same inputs, same token. Throws on an empty secret, unknown action or a payload too large for a link.                                                                                                |
+| `verifyAction(secret, token, now, opts?)`           | `{ ok: true, payload }` or `{ ok: false, reason }` with `oversized`, `malformed`, `bad-signature`, `unknown-action`, `expired`, `not-yet-valid`. Constant-time signature compare; non-canonical JSON is refused. Lifetime 30 days (`maxAgeMs`), 5 min clock skew. |
+| `actionPage(options)`                               | Self-contained HTML for the tab GitLab opens. See below. A GET never acts, so link scanners and unfurlers are harmless. All values escaped; `postUrl` must be `http(s)` or a `/path`, `returnUrl` an absolute `http(s)` URL.                                      |
+| `ACTION_PAGE_SCRIPT_HASH`, `ACTION_PAGE_STYLE_HASH` | `'sha256-…'` of the page's inline script and style, for `script-src` / `style-src` when no nonce is used. The script is the same for every page; values travel in `data-` attributes.                                                                             |
+
+`actionPage({ token, postUrl, returnUrl, note?, label?, successText?, failedText?, backLabel?, lang?, nonce? })`:
+GitLab opens external links in a new tab, so the page does not navigate. Its script sends
+`fetch(postUrl, { method: 'POST', credentials: 'omit', body: token=<token> })`, shows `successText`
+(for example "✓ Review started", from `MESSAGES`) and calls `window.close()`; if the tab is still
+open 300 ms later it does `location.replace(returnUrl#note_<note>)`, so history keeps one entry. A
+failed or non-2xx request shows `failedText` and a link back to `returnUrl`. Without JavaScript a
+`<noscript>` form posts the same `token` field.
 
 Payload: `{ forge, repo, mr, note?, action: 'review' | 'dismiss' | 'cancel', finding?, issuedAt }`,
 `issuedAt` and `now` in milliseconds since the epoch. Making an action idempotent (once per head
@@ -69,3 +78,22 @@ The model:
 styles, docs, config and tests, each by weighted size. Up to three of the largest edits to existing
 code (a quarter of them, at least one, of 10+ weighted lines) are `look-closely`, other new code
 files `new-code`, the rest `skim`.
+
+## Bot texts and translations
+
+`MESSAGES` holds every fixed text the bot posts (notes, headings, summary labels, MCP banner,
+button labels, action page states), in English, under stable keys such as `button.startReview` or
+`review.started`. `{name}` marks a placeholder (`{count}`, `{time}`, `{sha}`, ...). This package
+makes no AI calls; the server translates and stores.
+
+| Export                              | Guarantee                                                                                                                                                        |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CATALOG_VERSION`                   | 12 hex characters hashed from every key and English text; changes when any text does.                                                                            |
+| `format(catalog, key, params)`      | Text with placeholders filled; `params` is typed from the English text. Missing values leave the placeholder; inserted values are not expanded. Escapes nothing. |
+| `translationPrompt(lang)`           | Instructions for a fast model plus the English texts as JSON: answer one JSON object, keep placeholders and product names, short UI tone.                        |
+| `validateTranslation(source, text)` | `{ ok: true }` only for a non-empty string with exactly the source's placeholders (order free); otherwise `empty`, `not-a-string` or `placeholders` with lists.  |
+| `translationCacheKey(lang)`         | Storage key for a translation; includes `CATALOG_VERSION`, so edited English texts miss the cache. Case and spacing of `lang` are ignored.                       |
+| `resolveMessages(lang, stored?)`    | Full `Catalog`: English for English (`en`, `en-*`, `English`), otherwise each valid stored text with English for missing or invalid keys.                        |
+
+Types: `MessageKey`, `Catalog` (all keys), `Translations` (`Record<MessageKey, string>`),
+`MessageParams<K>`, `TranslationCheck`. Callers escape the result for markdown or SVG (`escapeXml`).
