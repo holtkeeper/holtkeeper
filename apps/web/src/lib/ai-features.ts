@@ -111,7 +111,7 @@ export function capStatus(cap: { percent: number; warnPercent: number }): {
 export function toolUsers(usedBy: readonly string[]): string {
   const names: Record<string, string> = {
     review: 'Reviews',
-    chat: 'Chat',
+    ask: 'MCP answers',
     mcp: 'MCP clients',
   }
   return usedBy.map((user) => names[user] ?? user).join(', ')

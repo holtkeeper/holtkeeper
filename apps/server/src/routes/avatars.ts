@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { type Env, type ServerDeps, principalOf, readBody } from '../context.ts'
 
 /** URL of the generated avatar for `seed`. */
-export const avatarUrl = (seed: string) => `/api/avatars/${encodeURIComponent(seed)}.svg`
+const avatarUrl = (seed: string) => `/api/avatars/${encodeURIComponent(seed)}.svg`
 
 const MAX_SEED = 128
 const MIN_SIZE = 16

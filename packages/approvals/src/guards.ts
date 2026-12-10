@@ -79,7 +79,7 @@ export function checkRelease(
 /** Built-in guards no APPROVALS.md can turn off. */
 export type HardGuard =
   | 'bot-author'
-  | 'silent'
+  | 'asked-only'
   | 'approvals-file'
   | 'open-findings'
   | 'blocked-paths'
@@ -87,7 +87,8 @@ export type HardGuard =
 /** What the built-in guards look at. */
 export interface GuardFacts {
   botAuthored: boolean
-  silent: boolean
+  /** The repository is reviewed only when someone asks, with nothing offered on its own. */
+  askedOnly: boolean
   openFindings: number
   blockedPaths: readonly string[]
   /** Every changed path; one that is the root APPROVALS.md blocks, so no rule approves its own change. */
@@ -96,7 +97,7 @@ export interface GuardFacts {
 
 /** The first built-in guard that blocks auto-approve, or `undefined` when none does. */
 export function hardGuard(facts: GuardFacts): HardGuard | undefined {
-  if (facts.silent) return 'silent'
+  if (facts.askedOnly) return 'asked-only'
   if (facts.botAuthored) return 'bot-author'
   if (facts.paths.some((path) => path.replace(/^\/+/, '') === APPROVALS_MD)) return 'approvals-file'
   if (facts.blockedPaths.length) return 'blocked-paths'
@@ -110,8 +111,8 @@ export function guardReason(
   facts: Pick<GuardFacts, 'openFindings' | 'blockedPaths'>,
 ): string {
   switch (guard) {
-    case 'silent':
-      return 'The repository is silent.'
+    case 'asked-only':
+      return 'The repository is reviewed only when someone asks, with nothing offered on its own.'
     case 'bot-author':
       return 'Merge requests opened by bots are never approved automatically.'
     case 'approvals-file':

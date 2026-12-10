@@ -172,7 +172,7 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'rules.skipped': {
       text: 'skipped: {reason}',
-      note: 'After a linked rules file that could not be read. {reason} is "missing" or "unreadable".',
+      note: 'After an included rules file that could not be read; {reason} stays in English, e.g. "missing" or "no access".',
     },
     'rules.title': {
       text: 'Rules used',
@@ -199,9 +199,19 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Kind of a rules file: AGENTS.md, CLAUDE.md, editor rules.',
       translate: false,
     },
+    'rules.kind.page': {
+      text: 'rules page, edited in Holtkeeper',
+      note: 'Kind of a rules source: the text written on the repository rules page.',
+      translate: false,
+    },
+    'rules.kind.include': {
+      text: 'included',
+      note: 'Kind of a rules source: a file the rules page includes.',
+      translate: false,
+    },
     'rules.kind.linked': {
       text: 'from another repository',
-      note: 'Kind of a linked rules file.',
+      note: 'Kind of a rules source read from another repository.',
       translate: false,
     },
     'rules.linked': {
@@ -216,15 +226,15 @@ export const reviewMessageCatalog = defineCatalog({
     },
     'rules.noneTitle': {
       text: 'No review rules for this repository',
-      note: 'Bold heading of the callout shown instead of the rules list when there is no REVIEW.md.',
+      note: 'Bold heading of the callout shown instead of the rules list when no review rule was read.',
       translate: false,
     },
     'rules.noneBody': {
-      text: 'Holtkeeper reviewed with general practices and {files} only. Add a `REVIEW.md` to the repository, or write one in Holtkeeper without a commit.',
+      text: "Holtkeeper reviewed with general practices and {files} only. Write rules on the repository's rules page in Holtkeeper without a commit, or add a `REVIEW.md` and include it there.",
       note: 'Under rules.noneTitle. {files} lists the context files used, e.g. `AGENTS.md`.',
     },
     'rules.noneBodyBare': {
-      text: 'Holtkeeper reviewed with general practices only. Add a `REVIEW.md` to the repository, or write one in Holtkeeper without a commit.',
+      text: "Holtkeeper reviewed with general practices only. Write rules on the repository's rules page in Holtkeeper without a commit, or add a `REVIEW.md` and include it there.",
       note: 'Under rules.noneTitle when no context file was used either.',
     },
     'finding.rule': {
@@ -354,7 +364,7 @@ export const reviewMessageCatalog = defineCatalog({
       translate: false,
     },
     'button.writeReview': {
-      text: 'Write REVIEW.md in Holtkeeper',
+      text: 'Write rules in Holtkeeper',
       note: 'Button label.',
       translate: false,
     },

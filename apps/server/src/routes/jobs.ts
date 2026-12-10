@@ -36,7 +36,6 @@ import {
 import { type CostReader, analyzerHealth, jobCosts, jobStats, waitHints } from '../job-stats.ts'
 import { explainJob } from '../job-why.ts'
 import { noteReviewJob } from '../mr-status.ts'
-import { isReviewAnalyzer, silentFor } from '../review-mode.ts'
 import { readTranscript } from '../transcripts.ts'
 import { canSee } from '../visibility.ts'
 import { peopleOf } from './avatars.ts'
@@ -128,7 +127,7 @@ export const RUN_ONLY_ANALYZERS: ReadonlySet<string> = new Set(Object.keys(RUN_O
 export const jobTarget = (job: { repo: RepoRef }): RepoRef => job.repo
 
 /** The jobs whose agent cost `principal` may read: `ai:read` or `ai:admin` on the job's target. */
-export function costReaderOf(principal: Principal): CostReader {
+function costReaderOf(principal: Principal): CostReader {
   const readsAi = principal.grants.some((grant) =>
     grant.actions.some((action) => action === '*' || action === 'ai:read' || action === 'ai:admin'),
   )
@@ -392,13 +391,6 @@ export function jobRoutes(deps: ServerDeps) {
     })
     const parsed = analyzer.options.safeParse(input.options ?? {})
     if (!parsed.success) throw new HTTPException(400, { message: z.prettifyError(parsed.error) })
-    if (
-      isReviewAnalyzer(config, analyzer.kind) &&
-      (await silentFor(deps, target.repo)) !== undefined
-    )
-      throw new HTTPException(409, {
-        message: `${target.repo.path} is silent (mergeRequests.review): merge requests are reviewed only when someone mentions the bot`,
-      })
 
     const now = deps.now().toISOString()
     const job = await store.jobs.enqueue({

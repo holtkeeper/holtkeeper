@@ -1,16 +1,17 @@
 import type { LinkResponse, UserRole } from '@holtkeeper/api'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { Bot, RefreshCw, Users } from 'lucide-react'
+import { Bot, RefreshCw, Trash2, Users } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useAccessStatus, useSyncAccess, useUsers } from '../../api/queries.ts'
+import { useAccessStatus, useSyncAccess, useUserMutations, useUsers } from '../../api/queries.ts'
 import { usePeopleSummary } from '../../api/settings-people.ts'
 import { formatRelative, plural } from '../../lib/format.ts'
 import {
   type PeopleFilter,
   type UserStatus,
   accessLabel,
+  accountLine,
   defaultPeopleFilter,
   lastSeenLabel,
   matchesPeople,
@@ -18,12 +19,13 @@ import {
   userStatusOf,
   userStatusTone,
 } from '../../lib/people.ts'
-import { userRoleLabels, userRoleTone } from '../../lib/roles.ts'
+import { agentPresetOf, userRoleLabels, userRoleTone } from '../../lib/roles.ts'
 import { parseSettingsSearch } from '../../lib/settings-sections.ts'
 import { useNow } from '../../lib/use-now.ts'
 import {
   Avatar,
   Button,
+  ConfirmDialog,
   EmptyState,
   ErrorState,
   FilterButton,
@@ -45,7 +47,7 @@ import { AgentDialog } from './AgentDialog.tsx'
 import { LinkDialog } from './LoginLinkDialog.tsx'
 import { type UserSheetTab, UserSheet, isUserSheetTab } from './UserSheet.tsx'
 
-const roleFilter = (['super-admin', 'admin', 'member', 'agent'] as const).map((id) => ({
+const roleFilter = (['super-admin', 'admin', 'member', 'agent', 'legacy'] as const).map((id) => ({
   id,
   label: userRoleLabels[id],
 }))
@@ -68,6 +70,15 @@ function PeopleStrip() {
     { value: s.superAdmins + s.admins, label: s.superAdmins + s.admins === 1 ? 'admin' : 'admins' },
     { value: s.members, label: s.members === 1 ? 'member' : 'members' },
     { value: s.agents, label: s.agents === 1 ? 'agent' : 'agents' },
+    ...(s.legacy
+      ? [
+          {
+            value: s.legacy,
+            label: s.legacy === 1 ? 'legacy account' : 'legacy accounts',
+            tone: 'warning' as const,
+          },
+        ]
+      : []),
     ...(s.noAccess
       ? [{ value: s.noAccess, label: 'without access', tone: 'warning' as const }]
       : []),
@@ -130,7 +141,7 @@ function ForgeWarning() {
  * for disabled people, the agent dialog and a side sheet per person.
  */
 export function People() {
-  const { auth, principal, canGlobal } = useSession()
+  const { auth, principal, canGlobal, superAdmin } = useSession()
   const enabled = auth.provider === 'users'
   const users = useUsers(enabled)
   const now = useNow()
@@ -150,15 +161,32 @@ export function People() {
   const setTab = (next: UserSheetTab) => go({ tab: next === 'access' ? undefined : next })
   const [adding, setAdding] = useState(false)
   const [link, setLink] = useState<LinkResponse | null>(null)
+  const [clearing, setClearing] = useState(false)
+  const { removeLegacy } = useUserMutations()
+  const list = users.data?.users ?? []
+  const legacy = list.filter(
+    (user) => user.role === 'legacy' && (superAdmin || agentPresetOf(user.grants) !== 'admin'),
+  ).length
   useSectionHeader(
     enabled && canGlobal('users:write')
-      ? { primary: { label: 'Add agent account', icon: Bot, onPress: () => setAdding(true) } }
+      ? {
+          primary: { label: 'Add agent account', icon: Bot, onPress: () => setAdding(true) },
+          more: legacy
+            ? [
+                {
+                  label: 'Delete legacy accounts',
+                  icon: Trash2,
+                  danger: true,
+                  onAction: () => setClearing(true),
+                },
+              ]
+            : [],
+        }
       : undefined,
   )
 
   if (!enabled) return null
 
-  const list = users.data?.users ?? []
   const shown = list.filter((user) => matchesPeople(user, filter))
   const disabled = list.filter((user) => user.disabled).length
   const showsDisabled = filter.statuses.length === 0 || filter.statuses.includes('disabled')
@@ -254,7 +282,7 @@ export function People() {
                           {user.id === principal.id ? <Tag>you</Tag> : null}
                         </span>
                         <span className="mono truncate text-xs text-muted">
-                          {user.gitlab ? `@${user.gitlab.username}` : 'agent account'}
+                          {accountLine(user)}
                         </span>
                       </span>
                     </span>
@@ -305,6 +333,31 @@ export function People() {
       ) : null}
       {adding ? <AgentDialog onClose={() => setAdding(false)} onLink={setLink} /> : null}
       {link ? <LinkDialog link={link} onClose={() => setLink(null)} /> : null}
+      <ConfirmDialog
+        isOpen={clearing}
+        onOpenChange={setClearing}
+        title={`Delete ${plural(legacy, 'legacy account', 'legacy accounts')}?`}
+        confirmLabel="Delete for good"
+        isPending={removeLegacy.isPending}
+        onConfirm={() =>
+          removeLegacy.mutate(undefined, {
+            onSuccess: (result) => {
+              setClearing(false)
+              notify.success(
+                `${plural(result.deleted.length, 'legacy account', 'legacy accounts')} deleted`,
+                result.skipped.length
+                  ? `${plural(result.skipped.length, 'account', 'accounts')} kept: ${result.skipped[0]?.reason ?? ''}`
+                  : undefined,
+              )
+            },
+            onError: (error) => notify.error('Not deleted', messageOf(error)),
+          })
+        }
+      >
+        Every account from before GitLab sign-in that is not an agent account goes, with its
+        sessions, tokens and preferences. Agent accounts and people who sign in with GitLab stay.
+        The audit log keeps what they did. This cannot be undone.
+      </ConfirmDialog>
     </section>
   )
 }

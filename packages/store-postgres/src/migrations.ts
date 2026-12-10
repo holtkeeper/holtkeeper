@@ -1442,6 +1442,38 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX approval_decisions_repo_at ON approval_decisions (repo, at);
     `,
   },
+  {
+    version: 48,
+    sql: `
+      DROP TABLE chat_thread_mutes;
+      DROP TABLE chat_thread_reads;
+      DROP TABLE chat_messages;
+      DROP TABLE chat_threads;
+    `,
+  },
+  {
+    version: 49,
+    sql: `
+      ALTER TABLE users ADD COLUMN legacy boolean NOT NULL DEFAULT false;
+      UPDATE users SET legacy = true
+        WHERE id NOT IN (SELECT user_id FROM identities)
+          AND id IN (
+            SELECT target_id FROM audit_events
+            WHERE target_type = 'user' AND target_id IS NOT NULL
+              AND (action IN ('passkey.registered', 'user.recovered', 'user.signed_up', 'identity.linked', 'account.linked')
+                OR (action = 'user.login'
+                  AND coalesce(event -> 'details' ->> 'method', '') NOT IN ('link', 'login'))));
+    `,
+  },
+  {
+    version: 50,
+    sql: `
+      ALTER TABLE review_files ADD COLUMN kind text NOT NULL DEFAULT 'virtual';
+      ALTER TABLE review_file_history ADD COLUMN kind text NOT NULL DEFAULT 'virtual';
+      UPDATE review_gates SET level = 'no-offer' WHERE level = 'silent';
+      CREATE INDEX review_links_source_repo ON review_links (source_repo);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

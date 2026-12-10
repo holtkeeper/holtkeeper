@@ -1,6 +1,6 @@
 # @holtkeeper/notify
 
-Sends short messages to people: a channel-independent `Notification`, a generic JSON webhook notifier, and the Slack mrkdwn text helpers `@holtkeeper/chat-slack` renders cards with.
+Sends short messages to people: a channel-independent `Notification`, a generic JSON webhook notifier, and Slack mrkdwn text helpers.
 
 ## Contract
 

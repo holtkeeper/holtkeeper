@@ -42,7 +42,6 @@ test('the rail holds the workspaces in order, with Settings at the bottom', () =
     ['Security', false],
     ['Libraries', false],
     ['Releases', false],
-    ['Chat', false],
     ['Ops', false],
     ['Settings', true],
   ])
@@ -53,7 +52,6 @@ test('the rail holds the workspaces in order, with Settings at the bottom', () =
     ['security', ['/security', '/security/licenses', '/security/secret-reports']],
     ['libraries', ['/libraries', '/libraries/stack', '/libraries/public-api']],
     ['releases', ['/releases', '/releases/compare', '/releases/qa']],
-    ['chat', ['/chat']],
     ['ops', ['/ops/spend', '/ops/runs']],
     [
       'settings',
@@ -158,11 +156,10 @@ test('AI spend sits under Ops for ai:read or ai:admin; review statistics under R
   expect(activeNav('/reviews/stats')?.workspace).toBe('reviews')
 })
 
-test('repository readers see Repos, Chat and Settings with only the Audit log', () => {
+test('repository readers see Repos and Settings with only the Audit log', () => {
   const reader = withGrant({ repos: ['w:shop/**'] }, 'repos:read')
-  expect(visibleNav(reader, 'off').map(navKey)).toEqual(['/', '/repos', '/chat', '/settings/audit'])
+  expect(visibleNav(reader, 'off').map(navKey)).toEqual(['/', '/repos', '/settings/audit'])
   expect(workspaceOf(reader, 'settings', 'off')?.items.map((i) => i.label)).toEqual(['Audit log'])
-  expect(visibleNav(principal, 'snippets').map((i) => i.label)).not.toContain('Chat')
 })
 
 test('catalog pages follow catalog reach and catalog:read', () => {
@@ -182,7 +179,7 @@ test('the active entry is the longest path prefix', () => {
   expect(activeNav('/')?.label).toBe('Overview')
   expect(activeNav('/inbox')).toBeUndefined()
   expect(activeNav('/repos/work/acme/widget-kit')?.label).toBe('Repositories')
-  expect(activeNav('/chat')?.label).toBe('Chat')
+  expect(activeNav('/chat')).toBeUndefined()
   expect(activeNav('/libraries/npm/@scope/widget')?.label).toBe('Libraries')
   expect(activeNav('/security/runs/r1')?.label).toBe('Vulnerabilities')
   expect(activeNav('/security/licenses')?.workspace).toBe('security')

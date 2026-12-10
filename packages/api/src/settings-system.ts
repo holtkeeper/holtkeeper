@@ -4,7 +4,7 @@ import type { PersonView } from './types.ts'
 
 /** One component of `SystemHealth`: `error` when it does not answer, `warn` when it needs a look. */
 export interface SystemHealthCheck {
-  id: 'store' | 'migrations' | 'artifacts' | 'workers' | 'library-index' | 'retired-read-only'
+  id: 'store' | 'migrations' | 'artifacts' | 'workers' | 'library-index'
   label: string
   status: 'ok' | 'warn' | 'error'
   /** What the status means in words, e.g. `answering`, `3 workers`, `indexing 142 of 412`. */

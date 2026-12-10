@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  legacyHubSearch,
   parsePastedPaths,
   parseRepoHubSearch,
   parseRepoKey,
@@ -48,6 +49,32 @@ test('hub search keeps known tabs and non-empty strings only', () => {
   expect(parseRepoHubSearch({ tab: 'settings', section: 'updates' })).toEqual({
     tab: 'settings',
     section: 'updates',
+  })
+})
+
+test('hub links from before the one-page Rules tab open their new place', () => {
+  expect(parseRepoHubSearch({ tab: 'rules', section: 'review' })).toEqual({
+    tab: 'automatic-review',
+  })
+  expect(parseRepoHubSearch({ tab: 'rules', section: 'approvals' })).toEqual({
+    tab: 'auto-approve',
+  })
+  expect(parseRepoHubSearch({ tab: 'rules', section: 'commits' })).toEqual({ tab: 'commits' })
+  expect(parseRepoHubSearch({ tab: 'rules', section: 'assets' })).toEqual({
+    tab: 'rules',
+    section: 'image-checks',
+  })
+  expect(parseRepoHubSearch({ tab: 'rules', section: 'suggestions' })).toEqual({
+    tab: 'rules',
+    section: 'suggestions',
+  })
+  for (const section of ['review-md', 'sources', 'links'])
+    expect(parseRepoHubSearch({ tab: 'rules', section })).toEqual({ tab: 'rules' })
+  expect(parseRepoHubSearch({ tab: 'rules', line: '12' })).toEqual({ tab: 'rules', line: '12' })
+  expect(parseRepoHubSearch({ tab: 'rules', line: 'x' })).toEqual({ tab: 'rules' })
+  expect(legacyHubSearch({ tab: 'security', section: 'review' })).toEqual({
+    tab: 'security',
+    section: 'review',
   })
 })
 

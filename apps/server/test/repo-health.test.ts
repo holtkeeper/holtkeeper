@@ -166,7 +166,11 @@ describe('repoHealth cells', () => {
     const review = (patch: Partial<RepoReviewSetup>) =>
       repoHealth(indexSources(sources()), circle, all, setup(patch)).cells.review
     expect(review({})).toEqual({ value: 'Reviewing', sub: 'automatic', tone: 'ok' })
-    expect(review({ state: 'silent' })).toMatchObject({ value: 'Silent', tone: 'none' })
+    expect(review({ state: 'off', automatic: false, offer: false })).toMatchObject({
+      value: 'Review off',
+      sub: 'only when asked',
+      tone: 'none',
+    })
     expect(review({ state: 'incomplete', missing: ['bot', 'webhook'] })).toEqual({
       value: 'Not set up',
       sub: 'bot not a member · no webhook',

@@ -1,6 +1,6 @@
 ---
 title: Settings and policies
-description: Scoped settings, the policies built from them, and freezes that keep Holtkeeper from changing a repository.
+description: Scoped settings and the policies built from them.
 sidebar:
   order: 4
 ---
@@ -56,32 +56,11 @@ Allowlist rules only tighten downwards: a folder may require shorter expiries th
 
 A few settings answer yes-or-no questions about a repository, each with an optional reason:
 
-| Setting               | Off means                                                                                          |
-| --------------------- | -------------------------------------------------------------------------------------------------- |
-| Merge request reviews | No AI review and no comments on the repository's merge requests. Everything else goes on as usual. |
-| Tests                 | The repository has no tests by design: reviews and agents do not ask for tests.                    |
-| Analyzers off         | The listed analyzers never run automatically there; their health cell reads **Off**.               |
-
-## Freezes
-
-**Read-only** freezes a repository, a path pattern or everything: Holtkeeper still analyses it but never changes it. No comments, reviews, branches, merge requests or pushes, and merge request events are ignored. A freeze needs a reason and may have an end date, after which it lapses on its own.
-
-A narrower entry with **frozen** switched off **lifts** a broader freeze for its scope, for example one repository of a frozen folder. Anyone with `settings:write` on that repository or folder may lift a freeze set above it, even one for everything.
-
-<Screen title="Settings › People & access › Read-only repositories">
-  <Fields>
-    <Field label="Scope" value="Path acme/kit/**" />
-    <Field label="Frozen" toggle />
-    <Field label="Reason" value="Code freeze until the platform migration lands" wide />
-    <Field label="Until" value="2026-12-01 18:00" mono />
-  </Fields>
-</Screen>
-
-The repository hub shows the result in words: _Read-only · reason_, or _Writable here_ when a lift applies.
-
-:::tip
-Use a freeze to try Holtkeeper on repositories you do not want touched yet: every analysis, health cell and MCP answer works, and nothing is written to the forge.
-:::
+| Setting               | Off means                                                                                                      |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Merge request reviews | _Only when asked_: no review and no comment unless someone mentions the bot. Everything else goes on as usual. |
+| Tests                 | The repository has no tests by design: reviews and agents do not ask for tests.                                |
+| Analyzers off         | The listed analyzers never run automatically there; their health cell reads **Off**.                           |
 
 ## Related
 

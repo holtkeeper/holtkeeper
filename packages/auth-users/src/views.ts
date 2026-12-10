@@ -12,7 +12,7 @@ export interface PersonView {
 }
 
 /** Matches `UserRole` in `@holtkeeper/api`. */
-export type UserRole = 'super-admin' | 'admin' | 'member' | 'agent'
+export type UserRole = 'super-admin' | 'admin' | 'member' | 'agent' | 'legacy'
 
 /** A user as the admin API returns it; matches `UserView` in `@holtkeeper/api`. */
 export interface UserView {
@@ -74,6 +74,8 @@ export interface PeopleSummary {
   admins: number
   members: number
   agents: number
+  /** Accounts from before GitLab sign-in that are not agent accounts, enabled or not. */
+  legacy: number
   disabled: number
   /** Enabled GitLab members without any repository access left. */
   noAccess: number
@@ -101,6 +103,12 @@ export interface LinkResponse {
   user: UserView
   link: string
   expiresAt: Timestamp
+}
+
+/** Matches `DeleteUsersResult` in `@holtkeeper/api`. */
+export interface DeleteResult {
+  deleted: { id: string; name: string; kind: 'gitlab' | 'agent' | 'legacy' }[]
+  skipped: { id: string; name: string; reason: string }[]
 }
 
 /** Matches `UserList` in `@holtkeeper/api`. */
@@ -132,7 +140,9 @@ export async function toUserView(ctx: Context, user: User): Promise<UserView> {
   const role: UserRole = superAdmin
     ? 'super-admin'
     : identities.length === 0
-      ? 'agent'
+      ? user.legacy
+        ? 'legacy'
+        : 'agent'
       : hasAdminGrant(user.grants)
         ? 'admin'
         : 'member'

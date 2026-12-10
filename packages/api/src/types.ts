@@ -4,7 +4,6 @@ import type { ApiEcosystem, ApiPackage, ApiSymbol, PackageDiff } from '@holtkeep
 import type { ApprovalTemplate, ApprovalsConfig } from '@holtkeeper/approvals'
 import type { AuthInfo } from '@holtkeeper/auth'
 import type { Conflict, FileDiff } from '@holtkeeper/changes'
-import type { Card } from '@holtkeeper/chat'
 import type { DependencyDiff } from '@holtkeeper/dep-diff'
 import type { ForgeRole, RepoRef, SshKeyUsage } from '@holtkeeper/forge'
 import type { Issue } from '@holtkeeper/issues'
@@ -23,7 +22,13 @@ import type {
   VersionTag,
 } from '@holtkeeper/release'
 import type { Metric, Report } from '@holtkeeper/report'
-import type { LinkStatus, ResolvedReviewRules } from '@holtkeeper/rules'
+import type {
+  IncludeStatus,
+  IncludeTarget,
+  PageBlockId,
+  RuleSourceRef,
+  SuggestionAnchor,
+} from '@holtkeeper/rules'
 import type {
   AiUsageBucket,
   AiUsageDimension,
@@ -31,15 +36,11 @@ import type {
   AiUsageTotals,
   ApprovalDecision,
   AuditEvent,
-  ChatMessageRef,
   ProposalOrigin,
   ProposalStatus,
   ReviewFileRevision,
-  ReviewLink,
-  ReviewLinkSource,
   ReviewProposal,
   VirtualApprovalsFile,
-  VirtualReviewFile,
   AuditVerification,
   CredentialCapabilities,
   ConfigDocumentType,
@@ -148,28 +149,37 @@ export interface UserPreferencesInput {
   reviews?: { automatic: boolean }
 }
 
-/** How Holtkeeper treats a repository's merge requests (`mergeRequests.review`). */
-export type MergeRequestReviewMode = 'automatic' | 'requested' | 'silent'
+/**
+ * How Holtkeeper treats a repository's merge requests (`mergeRequests.review`): `automatic`
+ * reviews every push; `requested` reviews when someone asks, and with `offer` set also offers a
+ * review on each new merge request.
+ */
+export type MergeRequestReviewMode = 'automatic' | 'requested'
 
 /**
- * `GET /api/repos/review?repo=`: the `mergeRequests.review` mode that applies to the repository,
- * where it comes from (`repository`: an entry for exactly this repository; `inherited`: a broader
- * entry, `pattern` names its scope; `default`: no entry), and whether the caller may change it.
+ * `GET /api/repos/review?repo=`: the `mergeRequests.review` mode that applies to the repository
+ * (`offer` only with `requested`), where it comes from (`repository`: an entry for exactly this
+ * repository; `inherited`: a broader entry, `pattern` names its scope; `default`: no entry),
+ * what removing the repository's own entry would fall back to (`inherited`, only with source
+ * `repository`), and whether the caller may change it.
  */
 export interface RepoReviewSettings {
   mode: MergeRequestReviewMode
+  offer?: boolean
   reason?: string
   source: 'repository' | 'inherited' | 'default'
   pattern?: string
+  inherited?: { mode: MergeRequestReviewMode; offer?: boolean; reason?: string; pattern?: string }
   canEdit: boolean
 }
 
 /**
- * `PUT /api/repos/review?repo=`: sets the repository's own entry (`automatic` or `requested`) or
- * removes it (`inherit: true`). The silent list is edited in Settings.
+ * `PUT /api/repos/review?repo=`: sets the repository's own entry or removes it (`inherit: true`).
+ * `offer` defaults to `true`.
  */
 export type RepoReviewInput =
-  | { mode: 'automatic' | 'requested'; reason?: string }
+  | { mode: 'automatic'; reason?: string }
+  | { mode: 'requested'; offer?: boolean; reason?: string }
   | { inherit: true }
 
 /** A window of the caller's own activity: the last 30, 91 or 182 days. */
@@ -491,15 +501,17 @@ export interface RepoUpdatesSummary {
 /**
  * Whether Holtkeeper reviews a repository's merge requests on its own. `ready`: automatic review
  * is on, the bot is a member with at least Developer and webhooks arrive; `off`: the repository's
- * `mergeRequests.review` mode is not automatic; `silent`: the repository is silent (mention-only);
+ * `mergeRequests.review` mode is not automatic;
  * `incomplete`: automatic but the bot or the webhook is missing. A bot or webhook that could not
  * be checked (`unknown`) does not make a setup incomplete.
  */
 export interface RepoReviewSetup {
-  state: 'ready' | 'off' | 'incomplete' | 'silent'
+  state: 'ready' | 'off' | 'incomplete'
   /** `mergeRequests.review` is `automatic`. */
   automatic: boolean
-  /** Why automatic review is off or silent, when the setting says so. */
+  /** With `requested`: whether new merge requests get an offer; `false` posts nothing unasked. */
+  offer?: boolean
+  /** Why automatic review is off, when the setting says so. */
   offReason?: string
   /** The bot's membership as last checked; `low-role` is a member below Developer. */
   bot: 'member' | 'missing' | 'low-role' | 'unknown'
@@ -539,7 +551,7 @@ export interface RepoSummary {
   /** Absent without `analyses:read`. */
   reviews?: RepoReviewsSummary
   /** Where the root REVIEW.md comes from and the open proposals; absent without `analyses:read`. */
-  rules?: { source: 'repo' | 'virtual' | 'none'; proposals: number }
+  rules?: { page: 'stored' | 'computed'; reviewMd: boolean; proposals: number }
   /** One deterministic sentence of at most three facts, worst first. */
   summary: string
 }
@@ -551,235 +563,6 @@ export interface RepoSummary {
  */
 export interface RepoList {
   repos: RepoSummary[]
-}
-
-export type {
-  Card as ChatCard,
-  CardAction as ChatCardAction,
-  CardBlock as ChatCardBlock,
-  CardStep as ChatCardStep,
-  CardTone as ChatCardTone,
-  Form as ChatForm,
-  FormField as ChatFormField,
-  StepStatus as ChatStepStatus,
-} from '@holtkeeper/chat'
-
-/** Someone in a chat thread, as people see them; the model only ever gets `label`. */
-export interface ChatParticipantView {
-  /** Principal id. */
-  id: string
-  /** Stable per thread, by first appearance: `Participant A`, `Participant B`, … */
-  label: string
-  /** Set for accounts of the `users` provider. */
-  name?: string
-  avatarUrl: string
-}
-
-/** A chat thread the caller can see. */
-export interface ChatThreadView {
-  id: string
-  title: string
-  /**
-   * Present while `title` is a placeholder: the thread was created without a title and is named
-   * from its first message shortly after it is posted.
-   */
-  titlePending?: true
-  /** `forge:path` of the repository it is about. */
-  repo?: string
-  createdBy: string
-  createdAt: string
-  /** Time of the last message or change. */
-  updatedAt: string
-  archived: boolean
-  /** The agent answers every message, not only `@holtkeeper` mentions. */
-  autoReply: boolean
-  /** The agent is writing a reply. */
-  replying: boolean
-  /** Messages others wrote after the caller's read marker. */
-  unread: number
-  participants: ChatParticipantView[]
-  /** Whether older messages are summarized for the agent. */
-  summarized: boolean
-  /** Messages in the thread, every author counted. */
-  messageCount: number
-  /**
-   * Repositories (`forge:path`) attached as context that the caller may read, in the thread's
-   * order; the others are left out without a trace.
-   */
-  contextRepos: string[]
-  /** The caller muted the thread: it never counts toward their unread badge. Per person. */
-  muted: boolean
-}
-
-/** One tool the agent used for a reply and how often. */
-export interface ChatToolUseView {
-  tool: string
-  calls: number
-}
-
-/** One message of a chat thread. */
-export interface ChatMessageView {
-  id: string
-  threadId: string
-  /** Orders messages; the cursor of `before` and `after`. */
-  seq: number
-  authorType: 'human' | 'agent' | 'system'
-  /** Principal id of a human author. */
-  authorId?: string
-  /** Participant label of a human author. */
-  authorLabel?: string
-  /** Markdown. */
-  body: string
-  card?: Card
-  toolTrace?: ChatToolUseView[]
-  costUsd?: number
-  /** Transcript of the agent run that wrote the reply; read it at `GET /api/chat/messages/:id/transcript`. */
-  transcriptRef?: string
-  mentions: string[]
-  /**
-   * What the message refers to, as stored with it (never parsed from the body), minus refs whose
-   * `repo` the caller may not read; empty when nothing.
-   */
-  refs: ChatMessageRef[]
-  createdAt: string
-  /** When a card was last changed in place, e.g. a deploy that moved on. */
-  updatedAt?: string
-}
-
-/** A command people can run from the chat, for hints. */
-export interface ChatCommandView {
-  name: string
-  summary: string
-  usage?: string
-}
-
-/**
- * `GET /api/chat/threads?archived=&q=` — threads the caller can see, newest activity first, and
- * the commands. `q` keeps threads whose title contains it, ignoring case.
- */
-export interface ChatThreadList {
-  threads: ChatThreadView[]
-  commands: ChatCommandView[]
-  /** Archived threads the caller can see that match `q`; counted whatever `archived` asked for. */
-  archivedCount: number
-}
-
-/** Someone the composer can mention: an enabled account of the `users` provider that can see the thread. */
-export interface ChatPersonView {
-  id: string
-  /** What follows `@` to mention them: the part of the email before `@`, else the name without spaces. */
-  handle: string
-  name: string
-  avatarUrl: string
-}
-
-/** `GET /api/chat/threads/:id/people` — people who can be mentioned in a thread, by name. */
-export interface ChatPeopleView {
-  people: ChatPersonView[]
-}
-
-/**
- * `POST /api/chat/threads` — a new thread, optionally about one repository, with
- * repositories (`forge:path`) attached as context; each must be readable by the caller (403).
- */
-export interface ChatThreadInput {
-  /**
-   * Optional: when missing or blank the thread starts with a placeholder title (`titlePending`)
-   * and the server names it from its first message, in that message's language, at most 60
-   * characters. A title set later with `PATCH` is never replaced.
-   */
-  title?: string
-  repo?: string
-  autoReply?: boolean
-  contextRepos?: string[]
-}
-
-/**
- * `PATCH /api/chat/threads/:id`. `contextRepos` replaces the repositories the caller can read and
- * keeps those they cannot see, so nobody drops context they never saw; each given repository must
- * be readable by the caller (403). `muted` applies to the caller only.
- */
-export interface ChatThreadPatchInput {
-  title?: string
-  archived?: boolean
-  autoReply?: boolean
-  contextRepos?: string[]
-  muted?: boolean
-}
-
-/** One human author in a thread's context column, with how many messages they wrote. */
-export interface ChatContextParticipantView extends ChatParticipantView {
-  messages: number
-}
-
-/**
- * `GET /api/chat/threads/:id/context` — totals over the whole thread for its context column.
- * Answers 404 for threads the caller cannot see.
- */
-export interface ChatThreadContextView {
-  messageCount: number
-  /** Sum of the messages' AI cost; present only when the caller holds `ai:read`. */
-  costUsd?: number
-  /**
-   * Repositories the thread is about that the caller may read: its context repositories first,
-   * then those its messages refer to, in order of first mention.
-   */
-  repos: string[]
-  /** Repositories of the thread the caller may not read; only their number is told. */
-  hiddenRepoCount: number
-  /** Calls per tool over every agent reply, most calls first. */
-  tools: ChatToolUseView[]
-  /** Human authors in order of their first message. */
-  participants: ChatContextParticipantView[]
-}
-
-/**
- * `GET /api/chat/threads/:id/messages?before=&after=&changedSince=&limit=` — a page of messages,
- * oldest first: the newest page (or the one before `before`), or the messages after `after` for
- * polling, plus those changed in place since `changedSince`.
- */
-export interface ChatMessageList {
-  thread: ChatThreadView
-  messages: ChatMessageView[]
-  /** Older messages exist before the first one returned. */
-  hasMore: boolean
-  /**
-   * Pass as `after` on the next poll: the newest `seq` of the page (or the `after` given). Never
-   * advance it from a message received any other way, or messages stored in between are skipped.
-   */
-  cursor: number
-  /**
-   * Pass as `changedSince` on the next poll; a little behind the server's clock, so changes
-   * committed late still show up (repeated messages are expected).
-   */
-  serverTime: string
-}
-
-/**
- * `POST /api/chat/threads/:id/messages` — a message. A body starting with `/` runs a command
- * (about `repo`, else the thread's repository) whose answer is a card message; a message that
- * mentions `@holtkeeper`, or any message in a thread with `autoReply`, asks the agent to reply.
- */
-export interface ChatPostInput {
-  body: string
-  repo?: string
-}
-
-/** What posting did; command answers are already stored, the agent's reply comes later. */
-export interface ChatPostResult {
-  message: ChatMessageView
-  replying: boolean
-}
-
-/** `POST /api/chat/threads/:id/read` */
-export interface ChatReadInput {
-  messageId: string
-}
-
-/** `GET /api/chat/unread` — unread messages per visible thread with any, and their sum. */
-export interface ChatUnreadView {
-  threads: Record<string, number>
-  total: number
 }
 
 /** A review status a Slack message can show, from in progress to done. */
@@ -1457,8 +1240,11 @@ export interface PersonView {
 
 // Users (only with the `users` auth provider), under `/api/auth`.
 
-/** How a user reads in the panel: a config super admin, an admin, a GitLab member or an agent account. */
-export type UserRole = 'super-admin' | 'admin' | 'member' | 'agent'
+/**
+ * How a user reads in the panel: a config super admin, an admin, a GitLab member, an agent account,
+ * or a legacy account from before GitLab sign-in that cannot sign in any more.
+ */
+export type UserRole = 'super-admin' | 'admin' | 'member' | 'agent' | 'legacy'
 
 /** A user as `GET /api/auth/admin/users` lists them. */
 export interface UserView {
@@ -1481,6 +1267,16 @@ export interface UserView {
   avatarUrl: string
   /** When the user last made a signed-in request (recorded at most once a minute). */
   lastSeenAt?: Timestamp
+}
+
+/**
+ * `DELETE /api/auth/admin/users/:id` (one account) and `DELETE /api/auth/admin/legacy-users`
+ * (every legacy account the caller may delete): who was deleted, as which kind of account, and
+ * which legacy accounts were kept and why.
+ */
+export interface DeleteUsersResult {
+  deleted: { id: string; name: string; kind: 'gitlab' | 'agent' | 'legacy' }[]
+  skipped: { id: string; name: string; reason: string }[]
 }
 
 /** One repository a user may reach through their forge role. */
@@ -1640,7 +1436,7 @@ export interface JobWorkerView {
  * `sampled` of them) by every reason holding each back. `running.costUsd` is what the running jobs'
  * agent runs spent so far, over those the caller may `ai:read` or `ai:admin`; absent without any AI
  * read permission. `workers` (live workers, most recently seen first) is present only for
- * callers with `analyses:read` over everything. MCP and chat `queue_stats` return the same numbers.
+ * callers with `analyses:read` over everything.
  */
 export interface JobStats {
   at: Timestamp
@@ -1711,7 +1507,7 @@ export interface JobRunList {
 }
 
 /**
- * `GET /api/jobs/:id/transcripts/:ref`, `GET /api/chat/messages/:id/transcript`: one agent run's
+ * `GET /api/jobs/:id/transcripts/:ref`: one agent run's
  * transcript (`ref` is its artifact id). Lines are its start, model messages, tool calls, tool
  * results cut to a few thousand characters, and the outcome with usage and cost; secrets are
  * redacted before anything is stored.
@@ -2293,29 +2089,22 @@ export interface RepoReviewTotals {
 
 /** What the review bot reads for the repository, as the Rules card counts it. */
 export interface RepoRulesSummary {
-  /** Where the root REVIEW.md the review bot reads comes from. */
-  reviewMd: 'repo' | 'virtual' | 'none'
-  /** Linked review files. */
-  links: number
-  /** REVIEW.md proposals waiting for maintainers. */
+  /** `stored` once someone saved the rules page; `computed` before. */
+  page: 'stored' | 'computed'
+  /** Whether the repository has a root REVIEW.md, as last indexed. */
+  reviewMd: boolean
+  /** Includes of other repositories' files and pages on the page. */
+  includes: number
+  /** Suggestions waiting for maintainers. */
   openProposals: number
+  /** Holtkeeper default items turned off for the repository. */
+  defaultsOff: number
 }
 
 /** One runtime or package manager the repository pins, e.g. `node` `18.20`. */
 export interface RepoToolchainEntry {
   name: string
   version: string
-}
-
-/** What Holtkeeper may do in the repository. */
-export interface RepoAccessSummary {
-  /** Agents and analyzers only read; nothing writes to the forge. */
-  readOnly: boolean
-  /** A narrower `repo.freeze` lift keeps it writable under a broader freeze that is in force. */
-  lifted?: true
-  /** Why it is read-only or lifted and until when that entry counts, when someone said so. */
-  reason?: string
-  until?: Timestamp
 }
 
 /**
@@ -2349,7 +2138,6 @@ export interface RepoOverview {
   rulesSummary: RepoRulesSummary
   /** The automatic review setup, as `GET /api/repos` reports it. */
   review?: RepoReviewSetup
-  access: RepoAccessSummary
 }
 
 /** Posted review findings of one run per severity. */
@@ -2917,20 +2705,6 @@ export interface DeleteEgressCacheResult {
   bytes: number
 }
 
-/** A repository file the review reads, with its forge link. */
-export interface ReviewRulesFileRef {
-  path: string
-  url?: string
-}
-
-/** A linked review file with whether it could be read. */
-export interface ReviewRulesLinkView extends ReviewLink {
-  label: string
-  status: LinkStatus
-  /** Forge link of a linked real file. */
-  url?: string
-}
-
 /** Image check limits of one repository (`review.assets`), every field set. */
 export interface ReviewAssetsView {
   enabled: boolean
@@ -2950,75 +2724,207 @@ export interface ReviewRulesConventions {
   historyCommits?: number
 }
 
+/** One include or block line of a rules page, as the editor shows it. */
+export interface PageDirectiveView {
+  line: number
+  raw: string
+  target: IncludeTarget | { block: PageBlockId }
+  label: string
+  /** How reading it went for the viewer; `forbidden` still reaches the bot. */
+  status: IncludeStatus
+  kind: 'review' | 'nested-review' | 'context' | 'doc' | 'page' | 'block'
+  otherRepo: boolean
+  /** Group path of the repository it comes from, for another repository. */
+  group?: string
+  /** Branch or commit it was read at. */
+  ref?: string
+  /** List items in the file or page. */
+  rules?: number
+  /** Folder glob a nested REVIEW.md applies to. */
+  appliesTo?: string
+  url?: string
+  canPreview: boolean
+}
+
+/** A suggestion placed next to the part of the page it belongs to; it never names people. */
+export interface PageSuggestionView {
+  id: string
+  text: string
+  /** The line to insert: `- ` and the text. */
+  insert: string
+  anchor: SuggestionAnchor
+  count: number
+  origin: ProposalOrigin
+  /** Distinct merge requests the evidence comes from. */
+  mergeRequests: number[]
+  quote?: { excerpt: string; mergeRequest?: number; noteUrl?: string }
+}
+
 /**
- * `GET /api/review-rules?repo=` — what the review bot reads for a repository and what a person
- * can change: the real and virtual REVIEW.md, nested REVIEW.md and context files, links, proposal
- * count, image checks and derived commit conventions. Needs `repos:read`; `canManage` is
- * `settings:write` on the repository.
+ * `GET /api/review-rules/page?repo=` — the repository's rules page: the stored text, or the
+ * computed one before the first save (`stored: false`, `version: 0`), its directives with read
+ * status, the defaults and image checks counts, open suggestions anchored on the page and
+ * warnings. Needs `repos:read`; `canManage` is `settings:write` on the repository.
  */
-export interface ReviewRulesView {
+export interface ReviewRulesPageView {
   repo: string
   canManage: boolean
-  reviewMd: 'repo' | 'virtual' | 'none'
-  /** The repository's own root REVIEW.md at the default branch. */
-  realFile?: { path: string; text: string; url?: string }
-  virtual?: VirtualReviewFile
-  useVirtual: boolean
-  nested: ReviewRulesFileRef[]
-  context: ReviewRulesFileRef[]
-  links: ReviewRulesLinkView[]
-  /** Repositories that link this repository's real or virtual REVIEW.md. */
-  linkedBy: ReviewLink[]
-  openProposals: number
+  text: string
+  stored: boolean
+  version: number
+  updatedAt?: Timestamp
+  updatedBy?: string
+  updatedByName?: string
+  directives: PageDirectiveView[]
+  defaults: { on: number; total: number }
+  imageChecks: { enabled: boolean; on: number; total: number }
+  suggestions: PageSuggestionView[]
+  warnings: { line?: number; message: string }[]
+  defaultBranch?: string
+  /** Image check limits (`review.assets`), for the Image checks card. */
   assets: ReviewAssetsView
-  /** No entry for this repository: the organization default applies. */
+  /** No `review.assets` entry for this repository: the organization default applies. */
   assetsInherited: boolean
-  /** The `review.assets` entry scoped to exactly this repository; deleting it resets to the default. */
+  /** The entry scoped to exactly this repository; deleting it resets to the default. */
   assetsSettingId?: string
-  conventions?: ReviewRulesConventions
 }
 
-/** `GET /api/review-rules/effective?repo=&files=` — the rules block the review bot gets. */
-export type ReviewRulesEffective = Pick<
-  ResolvedReviewRules,
-  'text' | 'sources' | 'reviewMd' | 'warnings'
->
-
-/** `PUT /api/review-rules/virtual` — 409 when `expectedVersion` is not the stored version. */
-export interface ReviewRulesVirtualBody {
+/**
+ * `PUT /api/review-rules/page` — saves the page; 409 when `expectedVersion` is not the stored
+ * version (0 before the first save), 400 with `problems` when a line cannot be saved. Ids in
+ * `appliedProposalIds` are marked applied.
+ */
+export interface ReviewRulesPageBody {
   repo: string
   text: string
-  expectedVersion?: number
+  expectedVersion: number
+  appliedProposalIds?: string[]
 }
 
-/** `PUT /api/review-rules/mode` — `seedFromRepo` copies the real REVIEW.md into the virtual one. */
-export interface ReviewRulesModeBody {
+/** The 400 answer of `PUT /api/review-rules/page`. */
+export interface ReviewRulesPageProblems {
+  message: string
+  problems: { line: number; message: string }[]
+}
+
+/**
+ * `GET /api/review-rules/preview?repo=&line=` (or `&include=<include line>` for a line that is
+ * not saved yet) — the text the bot gets from one include: frontmatter removed, cut to 20 000
+ * characters; for a rules page its include lines are shown as labels. `text` is empty unless
+ * `status` is `ok`.
+ */
+export interface ReviewRulesPreview {
+  label: string
+  text: string
+  sections: string[]
+  rules: number
+  url?: string
+  ref?: string
+  status: IncludeStatus
+}
+
+/** One source of "What the bot reads", in reading order. */
+export type EffectiveSourceView = RuleSourceRef & {
+  position: 'before' | 'page' | 'after'
+  reason?: string
+}
+
+/**
+ * `GET /api/review-rules/effective?repo=&files=` — what the review bot reads for a merge request
+ * touching `files` (every file when absent): the rules block, its sources in reading order and
+ * notes on how the order works. Sources the viewer cannot read are listed as `forbidden`.
+ */
+export interface ReviewRulesEffective {
+  text: string
+  warnings: string[]
+  order: EffectiveSourceView[]
+  notes: string[]
+}
+
+/** One default practice item and, when it is off, who turned it off. */
+export interface ReviewDefaultItemView {
+  id: string
+  label: string
+  detail?: string
+  appliesTo?: 'go'
+  on: boolean
+  off?: { by: string; byName?: string; at: Timestamp; reason?: string }
+}
+
+/** `GET /api/review-rules/defaults?repo=` — Holtkeeper's default review practice for a repository. */
+export interface ReviewDefaultsView {
+  groups: { id: string; label: string; items: ReviewDefaultItemView[] }[]
+  /** The sentence about what is always on. */
+  core: string
+  on: number
+  total: number
+  source: 'repository' | 'inherited' | 'default'
+  pattern?: string
+  canManage: boolean
+}
+
+/** `PUT /api/review-rules/defaults` — turns one item off or on, or every item on. */
+export type ReviewDefaultsBody =
+  | { repo: string; id: string; on: false; reason?: string }
+  | { repo: string; id: string; on: true }
+  | { repo: string; allOn: true }
+
+/** One repository in the include picker. */
+export interface PickerRepoRow {
   repo: string
-  useVirtual: boolean
-  seedFromRepo?: boolean
+  name: string
+  /** The path without its last segment. */
+  group: string
+  reviewMd: boolean | 'unknown'
+  rules?: number
+  docs?: number
+  /** Other repositories whose pages include it. */
+  includedIn?: number
+  recent?: true
+  /** Only on `this`: files of the current repository matching the query. */
+  fileMatches?: string[]
 }
 
-/** `GET /api/review-rules/history?repo=` — virtual REVIEW.md versions, newest first. */
+/** `GET /api/review-rules/picker/repos` — repositories to include from, best match first. */
+export interface PickerReposAnswer {
+  query: string
+  total: number
+  matching: number
+  /** Matching repositories not indexed yet, hidden by the REVIEW.md filter. */
+  unchecked: number
+  this?: PickerRepoRow
+  usedByTeam: PickerRepoRow[]
+  other: PickerRepoRow[]
+  nextCursor?: string
+  /** `forge:path` when the query is `<repo>/<rest>` and names exactly one repository. */
+  jump?: string
+  groups: { id: string; count: number }[]
+}
+
+/** One file in the include picker, with the line to insert. */
+export interface PickerFileRow {
+  path: string
+  kind: 'review' | 'nested-review' | 'context' | 'doc'
+  rules?: number
+  appliesTo?: string
+  directive: string
+}
+
+/** `GET /api/review-rules/picker/files` — the rules files and documents of one repository. */
+export interface PickerFilesAnswer {
+  repo: string
+  name: string
+  ref?: string
+  rules: PickerFileRow[]
+  docs: PickerFileRow[]
+  /** The target's rules page, for another repository. */
+  page?: { stored: boolean; rules: number }
+  docsTotal: number
+}
+
+/** `GET /api/review-rules/history?repo=` — page and older virtual REVIEW.md versions, newest first. */
 export interface ReviewRulesHistory {
   revisions: ReviewFileRevision[]
-}
-
-/** `POST /api/review-rules/links` — needs `repos:read` on the source repository. */
-export interface ReviewRulesLinkBody {
-  repo: string
-  source: ReviewLinkSource
-}
-
-/** `POST /api/review-rules/links/bulk` — links `source` to each repository the caller manages. */
-export interface ReviewRulesBulkLinkBody {
-  source: ReviewLinkSource
-  repos: string[]
-}
-
-/** Answer of `POST /api/review-rules/links/bulk`. */
-export interface ReviewRulesBulkLinkResult {
-  linked: ReviewLink[]
-  skipped: { repo: string; reason: string }[]
 }
 
 /** `GET /api/review-rules/proposals?repo=&status=` — newest first. */
@@ -3058,17 +2964,6 @@ export type ReviewDraftState =
 export interface ReviewDraftBody {
   repo: string
   proposalIds: string[]
-}
-
-/**
- * `POST /api/review-rules/apply` — writes `text` as the virtual REVIEW.md and marks the proposals
- * applied; 409 in real-file mode or when `baseVersion` is stale.
- */
-export interface ReviewRulesApplyBody {
-  repo: string
-  text: string
-  proposalIds: string[]
-  baseVersion?: number
 }
 
 /** Origins of proposals, for filters. */
@@ -3296,20 +3191,6 @@ export interface AiForecastDay {
   automaticUsd: number
 }
 
-/**
- * Spend caps fixed in code, outside the weekly budgets: what one chat reply may spend. Read-only;
- * budgets narrow spend further.
- */
-export interface AiSpendCaps {
-  /** Cap of one chat reply, in USD. */
-  chatReplyUsd: number
-  /**
-   * Mean cost of a chat reply that ran in the overview's current period, over what the caller may
-   * read (narrowing filters left out); absent without replies.
-   */
-  chatReplyAvgUsd?: number
-}
-
 /** The spans `GET /api/ai/overview` reports: this budget week, this UTC month, the last 30 days. */
 export type AiUsagePeriodKind = 'week' | 'month' | '30d'
 
@@ -3329,7 +3210,7 @@ export interface AiUsagePeriod {
  * period at a glance, limited to what the caller may see; `activity` (`1m`, `3m`, `6m`) narrows it
  * to the repositories the caller was active in and never widens it. `feature` (a feature's task kinds), `origin`, `model` and
  * `taskKind` narrow the totals, top lists and forecast as well; `budgets` (and so
- * `automaticStopsAt`) and `caps` always show the real, unnarrowed figures. The default period is
+ * `automaticStopsAt`) always show the real, unnarrowed figures. The default period is
  * `week`.
  */
 export interface AiUsageOverview {
@@ -3359,13 +3240,12 @@ export interface AiUsageOverview {
   automaticStopsAt?: Timestamp
   /** This budget week's forecast over everything the overview covers, whatever `period` is. */
   forecast: AiSpendForecast
-  caps: AiSpendCaps
 }
 
 /**
  * `GET /api/ai/week?week=YYYY-MM-DD&activity=`: one budget week (default: the current one) split by
  * task kind, analyzer and provider, limited to what the caller may see. Each list is most expensive
- * first; runs without an analyzer (chat, other work people start) share the bucket with an empty
+ * first; runs without an analyzer (MCP questions, other work people start) share the bucket with an empty
  * `analyzer` key.
  */
 export interface AiWeekBreakdown {
@@ -4394,7 +4274,7 @@ export interface HomeSpend {
   /** As `AiBudgetStatus.automaticStopsAt`. */
   automaticStopsAt?: string
   action: 'block' | 'warn'
-  /** Spend by task kind (`review`, `chat`, ...) over the caller's readable usage, largest first. */
+  /** Spend by task kind (`review`, `ask`, ...) over the caller's readable usage, largest first. */
   byFeature: { feature: string; costUsd: number; runs: number }[]
 }
 

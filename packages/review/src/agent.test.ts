@@ -123,28 +123,28 @@ const crossFails = (error: Error): Agent => ({
 })
 
 describe('reviewSystemPrompt', () => {
-  test('asks for a deliberate pass that reports every distinct problem', () => {
+  test('keeps the core rules and leaves the switchable defaults to the rules block', () => {
     const prompt = reviewSystemPrompt(inputOf([fileOf('src/widget.ts', 3)]))
     expect(prompt).toContain('Go through every changed file')
-    expect(prompt).toContain('callers')
-    expect(prompt).toContain('retries and idempotency')
-    expect(prompt).toContain('concurrency')
-    expect(prompt).toContain('Report every distinct problem')
     expect(prompt).toContain('`reviewMinutes`')
-    expect(prompt).toContain('do not stop after the first one')
     expect(prompt).toContain('At most 15 comments')
     expect(prompt).toContain('Comment only on lines marked `+`')
-  })
-
-  test('asks to ground findings in code read, to flag open suspicions and to look for tests', () => {
-    const prompt = reviewSystemPrompt(inputOf([fileOf('src/widget.ts', 3)]))
     expect(prompt).toContain('Ground findings in code you read')
     expect(prompt).toContain('`evidence`')
     expect(prompt).toContain('report it with `unverified: true`')
-    expect(prompt).toContain('Investigate every suspicious pattern')
-    expect(prompt).toContain('Before saying tests are missing')
-    expect(prompt).toContain('code.symbol with `references: true`')
     expect(prompt).toContain('set `rule`: `source` is the exact `source` attribute')
+    for (const moved of [
+      'retries and idempotency',
+      'Investigate every suspicious pattern',
+      'Before saying tests are missing',
+      'code.symbol with `references: true`',
+      'call package_changes',
+      'Never claim that a lockfile lacks a package',
+      'missing tests for new logic',
+    ])
+      expect(prompt).not.toContain(moved)
+    const go = reviewSystemPrompt(inputOf([fileOf('shapes/circle.go', 3)]))
+    expect(go).not.toContain('Go: packages under `internal/`')
   })
 
   test('points dependency versions at the manifests of the languages in scope', () => {
@@ -155,27 +155,6 @@ describe('reviewSystemPrompt', () => {
     expect(go).not.toContain('package.json')
     const mixed = reviewSystemPrompt(inputOf([fileOf('web/app.tsx', 2), fileOf('api/main.go', 2)]))
     expect(mixed).toContain('package.json, lockfiles.resolve (Go code: the go.mod')
-  })
-
-  test('sends version changes and public API changes to the package tools', () => {
-    const npm = reviewSystemPrompt(inputOf([fileOf('src/widget.ts', 3)]))
-    expect(npm).toContain('call package_changes with `package`, `from` = a and `to` = b')
-    expect(npm).toContain('for a third-party library its changelog')
-    expect(npm).toContain('call package_usage for the package, then with `export`')
-    expect(npm).toContain('find_packages for an organization package that already offers it')
-    expect(npm).not.toContain('Go: packages under `internal/`')
-    const go = reviewSystemPrompt(inputOf([fileOf('shapes/circle.go', 3)]))
-    expect(go).toContain('Go: packages under `internal/` and `main` packages cannot be imported')
-    expect(go).toContain('adding a method to an exported interface breaks every type')
-    expect(go).toContain('Pass it as `version` to package_api')
-  })
-
-  test('forbids lockfile claims the computed section or lockfiles.resolve does not back', () => {
-    const prompt = reviewSystemPrompt(inputOf([fileOf('src/widget.ts', 3)]))
-    expect(prompt).toContain('Never claim that a lockfile lacks a package')
-    expect(prompt).toContain(
-      'when the section says a lockfile is consistent, do not ask to update it',
-    )
   })
 
   test('places the computed dependency section before the diff', () => {

@@ -14,10 +14,9 @@ test('review rules queries of a repository share its prefix', () => {
     'review-rules',
     'gl:acme/widget-kit',
   ])
-  expect(keys.chatContext('t-1')).toEqual([...keys.chat, 'context', 't-1'])
 })
 
-test('chat threads send q only when it has text, and the export link names the thread', async () => {
+test('endpoints encode repositories, ids and query values', async () => {
   const calls: string[] = []
   globalThis.fetch = Object.assign(
     async (input: string | URL | Request) => {
@@ -26,19 +25,14 @@ test('chat threads send q only when it has text, and the export link names the t
     },
     { preconnect: realFetch.preconnect },
   )
-  await api.chatThreads(true, '  widget ')
-  await api.chatThreads(false, '   ')
   await api.reviewProposals({ forge: 'gl', path: 'acme/widget-kit' })
-  await api.removeReviewLink({ forge: 'gl', path: 'acme/widget-kit' }, 'l 1')
+  await api.rulesPage({ forge: 'gl', path: 'acme/widget-kit' })
   await api.myActivity('3m')
   await api.effectiveReviewRules({ forge: 'gl', path: 'acme/widget-kit' }, ['a.ts', 'b.ts'])
   expect(calls).toEqual([
-    '/api/chat/threads?archived=true&q=widget',
-    '/api/chat/threads',
     '/api/review-rules/proposals?repo=gl%3Aacme%2Fwidget-kit&status=open',
-    '/api/review-rules/links/l%201?repo=gl%3Aacme%2Fwidget-kit',
+    '/api/review-rules/page?repo=gl%3Aacme%2Fwidget-kit',
     '/api/me/activity?period=3m',
     '/api/review-rules/effective?repo=gl%3Aacme%2Fwidget-kit&files=a.ts%2Cb.ts',
   ])
-  expect(api.chatExportUrl('t 1')).toBe('/api/chat/threads/t%201/export')
 })

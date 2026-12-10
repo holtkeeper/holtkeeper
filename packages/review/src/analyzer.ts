@@ -197,15 +197,20 @@ export interface ReviewAnalyzerDeps {
    */
   checksFor?: (repo: RepoRef) => Promise<Partial<Record<ReviewCheckName, QualityCheck>>>
   /**
-   * The rules of a review or thread reply (`resolveReviewRules` with the virtual REVIEW.md and
-   * linked files), from the repository's rules files (read from the checkout) and the merge
-   * request's changed files (absent for thread replies: every scoped file may apply); they become
-   * the agent's stable context, and their sources are stored with the review as `ruleSources`.
-   * Without it the review follows the repository's rules files alone.
+   * The rules of a review or thread reply (the repository's rules page resolved with its
+   * includes and blocks), from the repository's rules files (read from the checkout), the merge
+   * request's changed files (absent for thread replies: every scoped file may apply) and its
+   * target branch (local includes are read there); they become the agent's stable context, and
+   * their sources are stored with the review as `ruleSources`. Without it the review follows the
+   * Holtkeeper defaults and the repository's REVIEW.md.
    */
   guideFor?: (
     repo: RepoRef,
-    request: { repoFiles: readonly RepoRuleFile[]; files?: readonly string[] },
+    request: {
+      repoFiles: readonly RepoRuleFile[]
+      files?: readonly string[]
+      targetBranch?: string
+    },
   ) => Promise<ReviewGuide | undefined>
   /**
    * Takes REVIEW.md suggestions: a thread reply that conceded or accepted a decline with a reason
@@ -217,8 +222,8 @@ export interface ReviewAnalyzerDeps {
       proposal: { origin: ProposalOrigin; text: string; evidence: ProposalEvidence },
     ): Promise<unknown>
   }
-  /** Panel URL of a repository's rules page at `section`; links of the notice and image checks. */
-  rulesPageUrl?: (repo: RepoRef, section?: string) => string | undefined
+  /** Panel URL of a repository's rules page at `section` or page `line`; links of the notice, rules and image checks. */
+  rulesPageUrl?: (repo: RepoRef, section?: string, line?: number) => string | undefined
   /** The `review.assets` setting of a repository; without it images are not checked. */
   reviewAssets?: (repo: RepoRef) => Promise<ReviewAssetsConfig | undefined>
   /**
@@ -679,7 +684,10 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
               findingFooter(repo, mr.id, finding, texts?.messages ?? englishReviewMessages) ?? '',
           }),
           ...(guideFor
-            ? { guide: (repoFiles, files) => guideFor(repo, { repoFiles, files }) }
+            ? {
+                guide: (repoFiles, files, targetBranch) =>
+                  guideFor(repo, { repoFiles, files, ...(targetBranch && { targetBranch }) }),
+              }
             : {}),
           ...(toolsets ? { toolsets } : {}),
           ...(apiChangesFor ? { apiChanges: (request) => apiChangesFor(repo, request) } : {}),
@@ -910,6 +918,7 @@ async function addProposals(
           mergeRequest: mr.id,
           ...(outcome.noteId !== undefined && { noteUrl: `${mr.webUrl}#note_${outcome.noteId}` }),
           ...(outcome.path && { path: outcome.path }),
+          ...(outcome.rule && { rule: outcome.rule }),
           at: new Date().toISOString(),
         },
       })

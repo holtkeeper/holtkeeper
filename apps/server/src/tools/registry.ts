@@ -49,7 +49,6 @@ const BASE_TOOLSETS = ['code', 'docs', 'packages']
 /**
  * Extra toolsets by task kind; tool schemas cost prompt tokens, so tasks mount only what they use.
  * One-shot kinds mount none, so they stay off the agent tool loop.
- * Chat replies run without a checkout, so they mount no `code` or `docs`.
  * `git` (read-only history of the checkout) is for reviews, their thread replies and the
  * verification of their findings (`review-verify`). The verification checks a finding against the
  * checkout, so it skips the cross-repository `stack`. Both leave out `docs`: dependencies are not
@@ -63,9 +62,7 @@ const TASK_TOOLSETS: Record<string, readonly string[]> = {
   review: ['code', 'packages', 'git', 'stack'],
   'review-verify': ['code', 'packages', 'git'],
   'review-plan': [],
-  chat: ['packages', 'stack', 'releases', 'ops'],
   ask: ['packages', 'stack'],
-  'chat-summary': [],
   'review-rules-draft': [],
   'release-notes': [],
   'qa-notes': [],
@@ -132,7 +129,7 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
  * (with `reviews`), `qa` (with `qa`), `releases` (with `releases`: `release_rules`,
  * `release_status`, `release_changes`), `ask` (with `ask`) and `security` (with `secretReports`),
  * every one limited by the caller's grants; every token gets all of them. Stack,
- * fleet and operations tools stay with the web panel and chat. Tools that write are left out
+ * fleet and operations tools stay with the web panel. Tools that write are left out
  * unless `MCP_WRITE_TOOLS` names them; a toolset left without tools is not offered.
  */
 export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
@@ -266,7 +263,7 @@ export interface AgentCatalogOptions {
  * without a `repo` are made for `repo`. Without a
  * `requester`, the agent reads every repository's packages, usages, stack and shared notes while
  * `policy` is not `off` (usage snippets only under `snippets`), and only `repo` itself when it is
- * `off`. With a `requester` (chat), reach is exactly theirs: `canSeeCatalog` and `canSeeSnippets`
+ * `off`. With a `requester` (`ask`), reach is exactly theirs: `canSeeCatalog` and `canSeeSnippets`
  * under `policy`. Audits stay
  * limited to `repo` (and the requester's `audits:read`); with `supply`, a
  * requester also gets the fleet's findings and licenses exactly as the HTTP endpoints answer them.

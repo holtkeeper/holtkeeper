@@ -29,7 +29,7 @@ interface GateRow {
 const toGate = (row: GateRow): ReviewGate => ({
   repo: { forge: row.forge, path: row.repo },
   mergeRequest: row.merge_request,
-  level: row.level,
+  level: (row.level as string) === 'silent' ? 'no-offer' : row.level,
   ...(row.note_id !== null && { noteId: row.note_id }),
   ...(row.opted_out_at !== null && { optedOutAt: iso(row.opted_out_at) }),
   ...(row.requested_at !== null && { requestedAt: iso(row.requested_at) }),

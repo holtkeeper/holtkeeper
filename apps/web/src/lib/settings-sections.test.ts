@@ -113,7 +113,7 @@ test('analyzer options and policies live on the pages that own them', () => {
   expect(settingHome('review.assets')).toEqual({ page: 'reviews' })
   expect(settingsPageHomes.reviews.to).toBe('/reviews')
   expect(settingHome('llm.budget')).toEqual({ section: 'ai' })
-  expect(settingHome('repo.freeze')).toEqual({ section: 'people' })
+  expect(settingHome('review.defaults')).toEqual({ page: 'reviews' })
 })
 
 test('no key has two homes', () => {

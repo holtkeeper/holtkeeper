@@ -10,6 +10,7 @@ import {
   replaceActions,
   type ReviewData,
   reviewDataSchema,
+  ruleOfComment,
 } from '@holtkeeper/review'
 import {
   type ReviewState,
@@ -385,6 +386,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
         .filter(Boolean)
       const excerpt = replies.join(' / ').slice(0, 500)
       const at = now().toISOString()
+      const rule = ruleOfComment(note.body)
       if (title)
         await addProposal(deps, repo, {
           origin: 'dismissal',
@@ -397,6 +399,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
             ...(found && { category: found.category }),
             ...(thread.position && { path: thread.position.path }),
             ...(excerpt && { excerpt }),
+            ...(rule && { rule }),
             at,
           },
         })

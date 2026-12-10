@@ -315,7 +315,7 @@ test('rulesNotice lists each source with its link, kind, rule count and topics',
     '',
     '- [`REVIEW.md`](https://forge.test/r) · repository · 12 rules: errors, naming · changed in this merge request, the target branch version was used',
     '- `AGENTS.md`, `CLAUDE.md` · context',
-    '- Linked: `REVIEW.md` · from another repository · skipped: unreadable',
+    '- Linked: `REVIEW.md` · from another repository · skipped: not readable',
   ])
   expect(
     rulesNotice({
@@ -339,6 +339,57 @@ test('rulesNotice warns in an amber callout with its buttons when there is no RE
     '> [![Write REVIEW.md](https://hk.example/w.svg)](https://hk.example/w)',
   )
   expect(rulesNotice({ sources: [], reviewMd: 'none' })).toContain('general practices only')
+})
+
+test('rulesNotice lists the page sources in order and leaves out blocks and untouched files', () => {
+  const notice = rulesNotice({
+    sources: [
+      { label: 'Holtkeeper defaults', kind: 'defaults' },
+      { label: 'AGENTS.md', kind: 'context', path: 'AGENTS.md', background: true },
+      { label: 'rules page', kind: 'page', line: 1, href: 'https://hk.example/r', rules: 2 },
+      { label: 'rules page', kind: 'page', line: 9 },
+      { label: 'docs/style.md', kind: 'include', path: 'docs/style.md', status: 'ok', rules: 3 },
+      {
+        label: 'shapes/widget-core › REVIEW.md',
+        kind: 'include',
+        path: 'REVIEW.md',
+        otherRepo: true,
+        status: 'ok',
+      },
+      { label: 'shapes/gone › REVIEW.md', kind: 'include', otherRepo: true, status: 'cycle' },
+      { label: 'web/REVIEW.md', kind: 'nested-review', skipped: 'not-touched' },
+      { label: 'Image checks', kind: 'image-checks' },
+    ],
+    hasRules: true,
+    reviewMd: 'virtual',
+  })
+  expect(notice.split('\n')).toEqual([
+    '**Rules used**',
+    '',
+    '- [`rules page`](https://hk.example/r) · rules page, edited in Holtkeeper · 2 rules',
+    '- `docs/style.md` · included · 3 rules',
+    '- `shapes/widget-core › REVIEW.md` · from another repository',
+    '- `shapes/gone › REVIEW.md` · from another repository · skipped: cycle',
+    '- `AGENTS.md` · context',
+  ])
+})
+
+test('rulesNotice shows no callout when the rules page has rules but the repository has no REVIEW.md', () => {
+  const notice = rulesNotice({
+    sources: [{ label: 'rules page', kind: 'page', rules: 1 }],
+    hasRules: true,
+    reviewMd: 'none',
+    noRules: [{ label: 'Write rules in Holtkeeper', href: 'https://hk.example/w' }],
+  })
+  expect(notice).not.toContain('No review rules')
+  expect(notice).toContain('`rules page`')
+  expect(
+    rulesNotice({
+      sources: [{ label: 'REVIEW.md', kind: 'include', status: 'missing' }],
+      hasRules: false,
+      reviewMd: 'none',
+    }),
+  ).toContain('> ⚠️ **No review rules for this repository**')
 })
 
 test('imageFindingBody measures the image and says what the suggestion would make of it', () => {
@@ -415,7 +466,7 @@ test('offNote says why automatic review is off, how to ask and keeps its buttons
   )
 })
 
-test('introButtons puts Edit REVIEW.md first, pointing at the forge editor for a repository file', () => {
+test('introButtons puts Edit REVIEW.md first: the rules page, or the forge editor when the page only includes REVIEW.md', () => {
   const intro = {
     editReview: {
       label: 'Edit REVIEW.md',
@@ -424,13 +475,30 @@ test('introButtons puts Edit REVIEW.md first, pointing at the forge editor for a
     },
     buttons: [{ label: 'Repository settings', href: 'https://panel.test/repo' }],
   }
-  expect(introButtons(intro, 'repo').map((button) => button.href)).toEqual([
-    'https://forge.test/-/edit/main/REVIEW.md',
-    'https://panel.test/repo',
+  const included = { label: 'REVIEW.md', kind: 'review' as const, path: 'REVIEW.md' }
+  const page = { label: 'rules page', kind: 'page' as const }
+  expect(
+    introButtons(intro, { reviewMd: 'repo', hasRules: true, ruleSources: [included] }).map(
+      (button) => button.href,
+    ),
+  ).toEqual(['https://forge.test/-/edit/main/REVIEW.md', 'https://panel.test/repo'])
+  expect(
+    introButtons(intro, { reviewMd: 'repo', hasRules: true, ruleSources: [page, included] })[0]
+      ?.href,
+  ).toBe('https://panel.test/rules')
+  expect(
+    introButtons(intro, { reviewMd: 'virtual', hasRules: true, ruleSources: [page] })[0]?.href,
+  ).toBe('https://panel.test/rules')
+  expect(introButtons(intro, { reviewMd: 'none', hasRules: true, ruleSources: [] })[0]?.href).toBe(
+    'https://panel.test/rules',
+  )
+  expect(
+    introButtons(intro, { reviewMd: 'none', hasRules: false }).map((button) => button.label),
+  ).toEqual(['Repository settings'])
+  expect(introButtons(intro, { reviewMd: 'none' }).map((button) => button.label)).toEqual([
+    'Repository settings',
   ])
-  expect(introButtons(intro, 'virtual')[0]?.href).toBe('https://panel.test/rules')
-  expect(introButtons(intro, 'none').map((button) => button.label)).toEqual(['Repository settings'])
-  expect(introButtons(undefined, 'repo')).toEqual([])
+  expect(introButtons(undefined, { reviewMd: 'repo' })).toEqual([])
 })
 
 test('introBlock and requestedFooter render only what the intro carries', () => {

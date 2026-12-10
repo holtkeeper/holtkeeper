@@ -17,10 +17,12 @@ import type { QualityCheck } from '@holtkeeper/quality'
 import type { ReviewHistory } from '@holtkeeper/review-ui'
 import {
   type PathInstruction,
+  parseRulesPage,
   type RepoRuleFile,
+  REVIEW_MD,
   type ResolvedReviewRules,
   type RuleSourceRef,
-  resolveReviewRules,
+  resolvePageRules,
   rulesBlockOf,
   rulesSummaryOf,
 } from '@holtkeeper/rules'
@@ -31,6 +33,8 @@ import {
   type RecheckVerdict,
   reviseSummary,
   recheckThreads,
+  isGoPath,
+  isNpmPath,
   reviewPromptVersion,
   runAgentReview,
 } from './agent.ts'
@@ -56,6 +60,7 @@ import {
   settledThreads,
   severityRank,
 } from './dedupe.ts'
+import { defaultsBlock } from './defaults.ts'
 import { dependencySection } from './dependencies.ts'
 import { DEFAULT_REVIEW_DEPTH, type ReviewDepth, resolveReviewDepth } from './depth.ts'
 import {
@@ -211,7 +216,7 @@ export function requireReviewForge(forge: GitForge): ReviewForge {
   )
 }
 
-/** The rules a review follows: REVIEW.md, linked and context files, resolved for its files. */
+/** The rules a review follows: its rules page with includes, blocks and context files, resolved for its files. */
 export type ReviewGuide = ResolvedReviewRules
 
 /** Everything one review run uses. */
@@ -230,21 +235,24 @@ export interface ReviewRun {
    */
   findingFooter?: (finding: ReviewFinding) => string
   /**
-   * The panel URL of a repository's rules page, at `section` (`review-md`, `assets`, ...); the
-   * notice, rule links of virtual files and the image checks link point there.
+   * The panel URL of a repository's rules page, at `section` (`image-checks`, `suggestions`) or
+   * at a 1-based page `line`; the notice, rule links of the page and the image checks link point
+   * there.
    */
-  rulesPageUrl?: (repo: RepoRef, section?: string) => string | undefined
+  rulesPageUrl?: (repo: RepoRef, section?: string, line?: number) => string | undefined
   /** The `review.assets` setting of the repository; without it images are not checked. */
   assets?: ReviewAssetsConfig
   checks?: Partial<Record<ReviewCheckName, QualityCheck>>
   /**
-   * Resolves the rules of the review from the checkout's rules files and the changed files (the
-   * virtual REVIEW.md and linked files on top). Without it, or when it fails, the review follows
-   * the repository's rules files alone.
+   * Resolves the rules of the review from the repository's rules page, the checkout's rules files
+   * and the changed files; local includes the merge request does not carry are read at
+   * `targetBranch`. Without it, or when it fails, the review follows the Holtkeeper defaults and
+   * the repository's REVIEW.md.
    */
   guide?: (
     repoFiles: readonly RepoRuleFile[],
     files: readonly string[],
+    targetBranch?: string,
   ) => Promise<ReviewGuide | undefined>
   /** Passed to the agent as `toolsets`, e.g. code navigation and knowledge tools. */
   toolsets?: readonly Toolset[]
@@ -466,18 +474,47 @@ export async function withFreshThreads(
   }
 }
 
+/**
+ * The rules a review follows without a host page: the Holtkeeper defaults with nothing off, then
+ * the repository's REVIEW.md when it has one, then its nested and context files.
+ */
+export function fallbackGuide(
+  ruleFiles: readonly RepoRuleFile[],
+  files: readonly string[],
+  self = 'local:repository',
+): ReviewGuide {
+  const page = ruleFiles.some((file) => file.path === REVIEW_MD)
+    ? `@@defaults\n\n@./${REVIEW_MD}\n`
+    : '@@defaults\n'
+  return resolvePageRules({
+    self,
+    nodes: parseRulesPage(page),
+    includes: [],
+    repoFiles: ruleFiles,
+    files,
+    blocks: {
+      defaults: defaultsBlock(new Set(), {
+        go: files.some(isGoPath),
+        npm: files.some(isNpmPath),
+      }),
+    },
+    page: 'computed',
+  })
+}
+
 async function guideFor(
   run: ReviewRun,
   ruleFiles: readonly RepoRuleFile[],
   files: readonly string[],
+  targetBranch?: string,
 ): Promise<ReviewGuide> {
   const resolved = run.guide
-    ? await run.guide(ruleFiles, files).catch((error: unknown) => {
+    ? await run.guide(ruleFiles, files, targetBranch).catch((error: unknown) => {
         run.log?.(`rules lookup failed: ${errorText(error)}`)
         return undefined
       })
     : undefined
-  return resolved ?? resolveReviewRules({ files, repoFiles: ruleFiles, useVirtual: false })
+  return resolved ?? fallbackGuide(ruleFiles, files, `${run.repo.forge}:${run.repo.path}`)
 }
 
 const plan: ReviewSteps['plan'] = async (run, loaded) => {
@@ -489,7 +526,7 @@ const plan: ReviewSteps['plan'] = async (run, loaded) => {
     repo: run.repo.path,
     ref: loaded.mr.targetBranch,
   })
-  const guide = await guideFor(run, ruleFiles, changed)
+  const guide = await guideFor(run, ruleFiles, changed, loaded.mr.targetBranch)
   const ignore = [...run.options.ignore, ...guide.ignore]
   const head = loaded.diff.refs.headSha
   const last = loaded.previous?.head
@@ -547,10 +584,18 @@ const deterministic: ReviewSteps['deterministic'] = async (run, planned) => {
   return { candidates, checks: tools }
 }
 
-/** The modern Go guidelines section for the Go modules the scope changes; `''` when none apply. */
-async function goGuidelinesFor(run: ReviewRun, files: readonly FileScope[]): Promise<string> {
+/**
+ * The modern Go guidelines section for the Go modules the scope changes; `''` when none apply or
+ * the repository turned the `go-guidelines` default off.
+ */
+async function goGuidelinesFor(
+  run: ReviewRun,
+  files: readonly FileScope[],
+  guide?: ReviewGuide,
+): Promise<string> {
   const settings = run.options.goGuidelines
   if (!run.goGuidelines || !run.dir || settings?.enabled === false) return ''
+  if (guide?.defaultsOff.includes('go-guidelines')) return ''
   const goFiles = files.filter((file) => file.path.endsWith('.go'))
   if (!goFiles.length) return ''
   try {
@@ -600,9 +645,14 @@ export const REVIEW_TICKETS_MAX = 2
 /**
  * The readable tickets the merge request names: keys from its title, source branch (upper-cased,
  * so `feature/abc-1-x` counts) and description, in that order, at most `REVIEW_TICKETS_MAX`.
+ * None when the repository turned the `tickets` default off.
  */
-async function ticketsFor(run: ReviewRun, loaded: LoadedReview): Promise<IssueDetails[]> {
-  if (!run.tickets) return []
+async function ticketsFor(
+  run: ReviewRun,
+  loaded: LoadedReview,
+  guide?: ReviewGuide,
+): Promise<IssueDetails[]> {
+  if (!run.tickets || guide?.defaultsOff.includes('tickets')) return []
   const { title, sourceBranch, description } = loaded.mr
   const keys = issueKeysIn(title, sourceBranch.toUpperCase(), description).slice(
     0,
@@ -649,18 +699,19 @@ async function apiChangesFor(
 const agentReview: ReviewSteps['agentReview'] = async (run, loaded, planned, usage) => {
   if (!run.agent || !run.dir) return undefined
   const dir = run.dir
-  const goGuidelines = await goGuidelinesFor(run, planned.scope.files)
-  const dependencies = await dependenciesFor(run, loaded)
-  const apiChanges = await apiChangesFor(run, loaded, planned.scope.files)
-  const tickets = await ticketsFor(run, loaded)
-  const instructions = run.options.instructions?.trim()
   const guide =
     planned.guide ??
     (await guideFor(
       run,
       planned.ruleFiles,
       planned.scope.files.map((f) => f.path),
+      loaded.mr.targetBranch,
     ))
+  const goGuidelines = await goGuidelinesFor(run, planned.scope.files, guide)
+  const dependencies = await dependenciesFor(run, loaded)
+  const apiChanges = await apiChangesFor(run, loaded, planned.scope.files)
+  const tickets = await ticketsFor(run, loaded, guide)
+  const instructions = run.options.instructions?.trim()
   const images = run.assets
     ? await checkImages({
         dir,
@@ -988,17 +1039,18 @@ function summaryExtras(
   const intro = run.intro
   const first = !loaded.previous && data.mode !== 'skipped'
   const notice =
-    first && data.reviewMd
+    first && (data.reviewMd || data.hasRules !== undefined)
       ? rulesNotice(
           {
             sources: data.ruleSources ?? [],
-            reviewMd: data.reviewMd,
+            ...(data.hasRules !== undefined && { hasRules: data.hasRules }),
+            ...(data.reviewMd && { reviewMd: data.reviewMd }),
             ...(intro?.noRules && { noRules: intro.noRules }),
           },
           messages,
         )
       : ''
-  const row = first ? introButtons(intro, data.reviewMd) : []
+  const row = first ? introButtons(intro, data) : []
   const buttons = row.length ? buttonRow(row, linkLine(row)) : ''
   const mcp = first
     ? introBlock(intro, messages, data.usage?.toolCalls, data.brief?.mcpExample)
@@ -1047,6 +1099,8 @@ function summaryExtras(
   }
 }
 
+const NOT_LISTED = new Set<RuleSourceRef['kind']>(['defaults', 'image-checks'])
+
 /** The rules sources of a review as records keep them: with their link, rule count and topics. */
 function describedSources(
   run: ReviewRun,
@@ -1056,9 +1110,13 @@ function describedSources(
 ): ReviewData['ruleSources'] {
   const context = ruleRefContext(run, loaded, planned, guide)
   return guide.sources.map((source) => {
-    const text = source.kind === 'context' ? undefined : rulesBlockOf(guide.text, source.label)
+    const listed = !source.background && source.kind !== 'context' && !NOT_LISTED.has(source.kind)
+    const text = listed
+      ? (guide.sourceTexts?.[source.label] ?? rulesBlockOf(guide.text, source.label))
+      : undefined
     const summary = text ? rulesSummaryOf(text) : undefined
-    const href = sourceHref(source, context)
+    const page = source.kind === 'page' && !source.otherRepo ? run.rulesPageUrl?.(run.repo) : ''
+    const href = page && /^https?:\/\//.test(page) ? page : sourceHref(source, context)
     return {
       ...source,
       ...(href && { href }),
@@ -1066,6 +1124,14 @@ function describedSources(
       ...(summary?.topics.length && { topics: summary.topics }),
     }
   })
+}
+
+const sourceRepoOf = (source: RuleSourceRef): RepoRef | undefined => {
+  if (!source.repo) return undefined
+  const separator = source.repo.indexOf(':')
+  return separator > 0
+    ? { forge: source.repo.slice(0, separator), path: source.repo.slice(separator + 1) }
+    : undefined
 }
 
 function ruleRefContext(
@@ -1079,27 +1145,23 @@ function ruleRefContext(
   return {
     sources: guide.sources,
     textOf: (source) =>
-      source.kind === 'linked'
-        ? undefined
-        : source.kind === 'virtual'
-          ? rulesBlockOf(guide.text, source.label)
-          : texts.get(source.path ?? ''),
+      guide.sourceTexts?.[source.label] ??
+      (source.otherRepo ? undefined : texts.get(source.path ?? '')),
     fileUrl: (source, line) => {
       if (!run.forge.fileWebUrl || !source.path) return undefined
-      if (source.kind === 'linked') {
-        const [forge, ...rest] = (source.repo ?? '').split(':')
-        if (forge !== run.repo.forge || !rest.length) return undefined
-        return run.forge.fileWebUrl(rest.join(':'), source.path, 'HEAD', line)
+      if (source.otherRepo || source.kind === 'linked') {
+        const other = sourceRepoOf(source)
+        if (!other || other.forge !== run.repo.forge) return undefined
+        return run.forge.fileWebUrl(other.path, source.path, 'HEAD', line)
       }
       const ref = source.targetBranch ? loaded.mr.targetBranch : head
       return run.forge.fileWebUrl(run.repo.path, source.path, ref, line)
     },
-    rulesPageUrl: (source) => {
-      if (source.kind !== 'linked') return run.rulesPageUrl?.(run.repo, 'review-md')
-      const [forge, ...rest] = (source.repo ?? '').split(':')
-      return forge && rest.length
-        ? run.rulesPageUrl?.({ forge, path: rest.join(':') }, 'review-md')
-        : undefined
+    rulesPageUrl: (source, line) => {
+      const owner = source.otherRepo ? sourceRepoOf(source) : run.repo
+      if (!owner) return undefined
+      const pageLine = source.otherRepo ? line : (line ?? source.line)
+      return run.rulesPageUrl?.(owner, undefined, pageLine)
     },
   }
 }
@@ -1478,7 +1540,9 @@ async function reviewOnce(input: ReviewRun, started: number): Promise<ReviewData
     ...(planned.guide?.sources.length
       ? { ruleSources: describedSources(run, loaded, planned, planned.guide) }
       : {}),
-    ...(planned.guide ? { reviewMd: planned.guide.reviewMd } : {}),
+    ...(planned.guide
+      ? { reviewMd: planned.guide.reviewMd, hasRules: planned.guide.hasRules }
+      : {}),
     ...(agentOutcome?.promptVersion ? { promptVersion: agentOutcome.promptVersion } : {}),
     ...(agentOutcome?.assets?.length ? { assets: agentOutcome.assets } : {}),
     ...(agentOutcome?.assetsChecked ? { assetsChecked: agentOutcome.assetsChecked } : {}),

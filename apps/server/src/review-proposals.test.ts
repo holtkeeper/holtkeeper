@@ -7,7 +7,6 @@ import {
   addProposal,
   cleanProposalText,
   setProposalsStatus,
-  wordOverlap,
 } from './review-proposals.ts'
 
 const repo = { forge: 'work', path: 'shapes/circle' }
@@ -24,13 +23,6 @@ describe('cleanProposalText', () => {
     expect(cleanProposalText('  @dev-one   Widgets   keep @bot.name their size ')).toBe(
       'Widgets keep their size',
     )
-  })
-})
-
-describe('wordOverlap', () => {
-  test('counts shared words over the longer text', () => {
-    expect(wordOverlap('a b c d', 'a b c d e')).toBe(0.8)
-    expect(wordOverlap('', '')).toBe(0)
   })
 })
 

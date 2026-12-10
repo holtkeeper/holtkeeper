@@ -12,7 +12,7 @@ const domainLabels: Record<DatabaseDomain, string> = {
   ai: 'AI usage',
   knowledge: 'Knowledge base',
   libraries: 'Library index',
-  chat: 'Chat',
+  slack: 'Slack',
   config: 'Config and credentials',
   accounts: 'Users and accounts',
   other: 'Other',

@@ -153,23 +153,48 @@ export function dismissedFindingBody(body: string, block: string): string {
   return [title ? `~~${title}~~` : '', block.trim(), ...markers].filter(Boolean).join('\n\n')
 }
 
+const isContextSource = (source: StoredRuleSource) =>
+  source.kind === 'context' || source.background === true
+
+const isOtherRepoSource = (source: StoredRuleSource) =>
+  source.kind === 'linked' || source.otherRepo === true
+
 /** The pieces of a rules list entry a source becomes. */
 const ruleLabel = (source: StoredRuleSource) => {
-  const name = source.kind === 'virtual' ? 'REVIEW.md' : (source.path ?? source.label)
+  const name =
+    source.kind === 'virtual'
+      ? 'REVIEW.md'
+      : source.kind === 'linked'
+        ? (source.path ?? source.label)
+        : source.label
   const label = `\`${name.replace(/`/g, '')}\``
   return source.href ? `[${label}](${source.href})` : label
 }
 
-const ruleKind: Partial<Record<NonNullable<StoredRuleSource['kind']>, ReviewMessageKey>> = {
-  review: 'rules.kind.review',
-  virtual: 'rules.kind.virtual',
-  'nested-review': 'rules.kind.nested',
+const ruleKindOf = (source: StoredRuleSource): ReviewMessageKey | undefined => {
+  if (isOtherRepoSource(source)) return 'rules.kind.linked'
+  if (source.kind === 'review') return 'rules.kind.review'
+  if (source.kind === 'nested-review') return 'rules.kind.nested'
+  if (source.kind === 'virtual') return 'rules.kind.virtual'
+  if (source.kind === 'page') return 'rules.kind.page'
+  if (source.kind === 'include') return 'rules.kind.include'
+  return undefined
+}
+
+const SKIP_REASONS: Record<Exclude<NonNullable<StoredRuleSource['status']>, 'ok'>, string> = {
+  missing: 'missing',
+  unreadable: 'not readable',
+  forbidden: 'no access',
+  'other-forge': 'other forge',
+  'unknown-repo': 'unknown repository',
+  cycle: 'cycle',
+  'too-deep': 'too deep',
 }
 
 const ruleExtras = (source: StoredRuleSource, messages: ReviewMessages) => {
   const { t } = messages
-  if (source.status === 'missing' || source.status === 'unreadable')
-    return [t('rules.skipped', { reason: source.status })]
+  if (source.status && source.status !== 'ok')
+    return [t('rules.skipped', { reason: SKIP_REASONS[source.status] })]
   const count = source.rules
     ? source.topics?.length
       ? `${t('rules.count', { count: source.rules })}: ${source.topics.join(', ')}`
@@ -178,35 +203,44 @@ const ruleExtras = (source: StoredRuleSource, messages: ReviewMessages) => {
   return [count, source.targetBranch ? t('rules.targetBranch') : ''].filter(Boolean)
 }
 
-/** Buttons of the callout shown when a repository has no REVIEW.md. */
-export interface NoRulesButtons {
-  buttons: readonly NoteButton[]
-}
-
 /**
- * The "Rules used" block of the first review message: one list item per REVIEW.md the review read
- * (repository, virtual, nested), each linked with its kind, rule count and first topics, then the
- * context files on one line, then the linked files; MR-changed REVIEW files and unreadable links
- * are marked. With no REVIEW.md, an amber callout instead: no review rules, the context files that
- * were used, and `noRules` buttons (write one in Holtkeeper, how to write one) with their plain
- * links. `''` when there is nothing to say.
+ * The "Rules used" block of the first review message, in the order the bot read them: one list
+ * item per review source (the rules page text, included files, REVIEW.md files of the repository
+ * and nested ones, sources of other repositories), each linked with its kind, rule count and first
+ * topics, then the context files on one line, then links of older records; MR-changed REVIEW files
+ * and includes that could not be read are marked. The Holtkeeper defaults and image checks blocks
+ * and files scoped to untouched folders are left out. When no review rule reached the prompt
+ * (`hasRules`; older records only have `reviewMd`), an amber callout instead: no review rules, the
+ * context files that were used, and `noRules` buttons (write rules in Holtkeeper, how to write
+ * them) with their plain links. `''` when there is nothing to say.
  */
 export function rulesNotice(
   input: {
     sources: readonly StoredRuleSource[]
-    reviewMd: 'repo' | 'virtual' | 'none'
+    /** Whether any review rule reached the prompt; older records only have `reviewMd`. */
+    hasRules?: boolean
+    reviewMd?: 'repo' | 'virtual' | 'none'
     noRules?: readonly NoteButton[]
   },
   messages: ReviewMessages = englishReviewMessages,
 ): string {
   const { t } = messages
-  const review = input.sources.filter(
-    (source) => source.kind !== 'context' && source.kind !== 'linked',
-  )
-  const context = input.sources.filter((source) => source.kind === 'context')
-  const linked = input.sources.filter((source) => source.kind === 'linked')
+  const seen = new Set<string>()
+  const shown = input.sources.filter((source) => {
+    if (source.kind === 'defaults' || source.kind === 'image-checks' || source.skipped) return false
+    if (seen.has(source.label)) return false
+    seen.add(source.label)
+    return true
+  })
+  const context = shown.filter(isContextSource)
+  const review = shown.filter((source) => !isContextSource(source) && source.kind !== 'linked')
+  const linked = shown.filter((source) => !isContextSource(source) && source.kind === 'linked')
   const contextNames = context.map(ruleLabel).join(', ')
-  if (input.reviewMd === 'none' && !linked.length && !review.length) {
+  const noRules =
+    input.hasRules === undefined
+      ? input.reviewMd === 'none' && !linked.length && !review.length
+      : !input.hasRules
+  if (noRules) {
     const body = context.length
       ? t('rules.noneBody', { files: contextNames })
       : t('rules.noneBodyBare')
@@ -219,7 +253,7 @@ export function rulesNotice(
   }
   const items = [
     ...review.map((source) => {
-      const kind = source.kind && ruleKind[source.kind]
+      const kind = ruleKindOf(source)
       return [ruleLabel(source), kind ? t(kind) : '', ...ruleExtras(source, messages)]
         .filter(Boolean)
         .join(' · ')
@@ -456,11 +490,11 @@ export interface ReviewIntro {
   /** Buttons after Edit REVIEW.md, in order. */
   buttons?: readonly NoteButton[]
   /**
-   * The Edit REVIEW.md button, pointing at the rules page; when the repository has its own
-   * REVIEW.md, `editFileUrl` replaces its target with the forge's edit page of that file.
+   * The Edit REVIEW.md button, pointing at the rules page; when the page reads nothing but the
+   * repository's REVIEW.md, `editFileUrl` replaces its target with the forge's edit page of it.
    */
   editReview?: NoteButton & { editFileUrl?: (path: string) => string | undefined }
-  /** The buttons of the "no review rules" callout: write REVIEW.md in Holtkeeper, how to write one. */
+  /** The buttons of the "no review rules" callout: write rules in Holtkeeper, how to write them. */
   noRules?: readonly NoteButton[]
   /**
    * The MCP suggestion. `tools` names the public MCP tools; the review lists how often its agents
@@ -504,18 +538,24 @@ const quoted = (lines: readonly string[]) =>
 
 /**
  * The first message's buttons as one row with their plain links under it; `editReview` comes
- * first and, when `reviewMd` is `repo`, points at the forge's edit page of `REVIEW.md`. With no
- * REVIEW.md at all it is left out (the rules callout has its own buttons).
+ * first and points at the rules page, or at the forge's edit page of `REVIEW.md` when that file
+ * is all the page reads (it includes the repository's REVIEW.md and has no text of its own).
+ * Without review rules it is left out (the rules callout has its own buttons).
  */
 export function introButtons(
   intro: ReviewIntro | undefined,
-  reviewMd: 'repo' | 'virtual' | 'none' | undefined,
+  rules: Pick<ReviewData, 'reviewMd' | 'hasRules' | 'ruleSources'>,
 ): NoteButton[] {
   if (!intro) return []
   const edit = intro.editReview
-  const editHref = reviewMd === 'repo' ? edit?.editFileUrl?.('REVIEW.md') : undefined
+  const hasRules = rules.hasRules ?? (rules.reviewMd !== undefined && rules.reviewMd !== 'none')
+  const ownText = (rules.ruleSources ?? []).some(
+    (source) => (source.kind === 'page' || source.kind === 'virtual') && !source.otherRepo,
+  )
+  const editHref =
+    rules.reviewMd === 'repo' && !ownText ? edit?.editFileUrl?.('REVIEW.md') : undefined
   const editButton: NoteButton | undefined =
-    edit && reviewMd !== 'none'
+    edit && hasRules
       ? { label: edit.label, href: editHref ?? edit.href, ...(edit.image && { image: edit.image }) }
       : undefined
   return [...(editButton ? [editButton] : []), ...(intro.buttons ?? [])]

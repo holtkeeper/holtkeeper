@@ -31,10 +31,10 @@ import { bannerHidden, effectiveApprovals, isConfigured } from './approvals.ts'
 import { appendAudit } from './audit.ts'
 import { type ServerDeps, repoKey } from './context.ts'
 import { readFindings } from './findings.ts'
-import { publicUrlOfConfig, rulesPageUrl, signingSecretOf, staticButton } from './review-actions.ts'
+import { publicUrlOfConfig, repoTabUrl, signingSecretOf, staticButton } from './review-actions.ts'
 import { serverReviewMessages } from './review-gate.ts'
 import { isBotAuthor } from './review-intro.ts'
-import { silentFor } from './review-mode.ts'
+import { quietFor } from './review-mode.ts'
 
 const ACTOR = { id: 'auto-approve', name: 'auto-approve', provider: 'system' }
 
@@ -89,7 +89,7 @@ async function approvalButtons(
   const edit = staticButton(
     publicUrl,
     'edit-approval-rules',
-    rulesPageUrl(publicUrl, repo, 'approvals'),
+    repoTabUrl(publicUrl, repo, 'auto-approve'),
   )
   if (!secret) return [edit]
   const token = signAction(secret, {
@@ -223,7 +223,7 @@ function approvalsFileUrl(
   virtual: boolean,
 ): string | undefined {
   const publicUrl = publicUrlOfConfig(deps)
-  if (virtual) return publicUrl ? rulesPageUrl(publicUrl, repo, 'approvals') : undefined
+  if (virtual) return publicUrl ? repoTabUrl(publicUrl, repo, 'auto-approve') : undefined
   return forge.fileWebUrl?.(repo.path, 'APPROVALS.md', 'HEAD')
 }
 
@@ -233,7 +233,7 @@ async function postBanner(deps: Deps, forge: GitForge, input: AutoApproveInput):
   if (await bannerHidden(deps, repo)) return
   const publicUrl = publicUrlOfConfig(deps)
   if (!publicUrl) return
-  const setUp = rulesPageUrl(publicUrl, repo, 'approvals')
+  const setUp = repoTabUrl(publicUrl, repo, 'auto-approve')
   await upsertMarkedNote(
     forge,
     repo.path,
@@ -249,7 +249,7 @@ async function postBanner(deps: Deps, forge: GitForge, input: AutoApproveInput):
 
 /**
  * The review analyzer's `autoApprove`: reads the repository's APPROVALS.md (a real root file wins
- * over the virtual one), applies the built-in guards (silent repository, bot author including
+ * over the virtual one), applies the built-in guards (a repository reviewed only when asked with nothing offered, bot author including
  * Holtkeeper, blocked paths, open findings), then the release conditions for release merge
  * requests or the plain-language rules (one AI check, unsure declines) for reviewed ones. Approves
  * through the forge only while the matching switch is on; otherwise records `would-approve` for
@@ -279,7 +279,7 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
     if (last?.head === mr.headSha && (last.outcome === 'revoked' || last.outcome === 'approved'))
       return
     const bot = deps.config.jobs.botUsernames?.[repo.forge]
-    const silent = Boolean(await silentFor(deps, repo))
+    const askedOnly = Boolean(await quietFor(deps, repo))
     const botAuthored = isBotAuthor(mr.author, bot)
     const virtual = approvals.source === 'virtual'
     const record = (
@@ -296,14 +296,20 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
         overview.mergeRequests.every((item) => item.reviewed) &&
         overview.pipeline === 'success' &&
         blockedPaths.length === 0
-      if (!isConfigured(approvals) && !silent && bannerFacts)
+      if (!isConfigured(approvals) && !askedOnly && bannerFacts)
         await postBanner(deps, forge, input).catch((error: unknown) =>
           input.log?.(
             `banner not posted: ${error instanceof Error ? error.message : String(error)}`,
           ),
         )
       const openFindings = overview.mergeRequests.reduce((sum, item) => sum + item.openFindings, 0)
-      const guardFacts = { botAuthored, silent, openFindings, blockedPaths, paths: overview.paths }
+      const guardFacts = {
+        botAuthored,
+        askedOnly,
+        openFindings,
+        blockedPaths,
+        paths: overview.paths,
+      }
       const guard = hardGuard(guardFacts)
       const check = checkRelease(
         config.release,
@@ -361,7 +367,7 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
     ]
     const blockedPaths = blockedHits(paths, config.blocked)
     const openFindings = await openFindingsOf(forge, repo.path, mr.id, bot).catch(() => 1)
-    const guardFacts = { botAuthored, silent, openFindings, blockedPaths, paths }
+    const guardFacts = { botAuthored, askedOnly, openFindings, blockedPaths, paths }
     const guard = hardGuard(guardFacts)
     if (guard)
       return record({ kind: 'rule', outcome: 'declined', reason: guardReason(guard, guardFacts) })

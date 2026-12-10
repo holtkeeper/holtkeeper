@@ -1,16 +1,16 @@
 # @holtkeeper/chat
 
-One conversation model for every place people talk to Holtkeeper: merge request comments and the web panel. Commands are written once and answered with surface-independent cards; each surface renders them as well as it can.
+Commands people write in merge request comments (`/holtkeeper <command>`), answered with surface-independent cards. Merge request notes are the only surface; the MCP server, not this package, is where people and coding agents ask Holtkeeper questions.
 
 ```
-surface (MR notes, web) ──ChatMessage──▶ router ──▶ command.run(context)
+surface (MR notes) ──ChatMessage──▶ router ──▶ command.run(context)
           ▲                                             │
           └───── render(Card) ◀── reply / LiveMessage ◀─┘
 ```
 
 ## Cards
 
-`Card` is plain JSON (`title?`, `subtitle?` — one line under the title, `tone?`, `url?`, `blocks`), so it can be stored and sent to the panel as it is. Blocks:
+`Card` is plain JSON (`title?`, `subtitle?` — one line under the title, `tone?`, `url?`, `blocks`). Blocks:
 
 | Block     | Shows                                                                                                                                                                                                                                                                   |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

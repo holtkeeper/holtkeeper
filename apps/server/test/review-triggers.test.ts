@@ -246,6 +246,7 @@ describe('automatic review', () => {
     expect(await reviewModeFor(deps(), repo, { id: 8, authorId: '2' })).toEqual({
       mode: 'off',
       level: 'personal',
+      offer: true,
     })
     expect(await reviewModeFor(deps(), repo, { id: 8, authorId: '4' })).toEqual({
       mode: 'automatic',
@@ -345,12 +346,12 @@ describe('review requests', () => {
     expect(event?.actor).toEqual({ id: 'user-kim', name: 'Kim', provider: 'gitlab' })
   })
 
-  test('MCP requests are refused in silent repositories, mentions are not', async () => {
-    await mode({ mode: 'silent' }, { all: true })
-    expect((await requestReview(deps(), repo, 7, { via: 'mcp', by: 'Kim' })).status).toBe('refused')
-    await hook('Note Hook', mention('could you look, @holtkeeper?'))
+  test('where nothing is offered, an MCP request still queues a review', async () => {
+    await mode({ mode: 'requested', offer: false }, { all: true })
+    expect((await requestReview(deps(), repo, 7, { via: 'mcp', by: 'Kim' })).status).toBe('queued')
+    expect(posted).toEqual([])
     const [job] = await reviewJobs()
-    expect(job?.options.request).toEqual({ via: 'mention', by: 'kim' })
+    expect(job?.options.request).toEqual({ via: 'mcp', by: 'Kim' })
     expect(await reviewCancelReason(deps())(job!)).toBeUndefined()
     expect(
       await reviewCancelReason(deps())({
@@ -384,6 +385,7 @@ describe('action links', () => {
     expect(await reviewModeFor(deps(), repo, { id: 7 })).toEqual({
       mode: 'off',
       level: 'merge-request',
+      offer: true,
     })
     expect((await store.audit.list({ action: 'review.cancel' })).events).toHaveLength(1)
   })
@@ -465,7 +467,7 @@ describe('review intro and MCP suggestion', () => {
     ])
     expect(automatic?.editReview?.label).toBe('Edit REVIEW.md')
     expect(automatic?.noRules?.map((button) => button.label)).toEqual([
-      'Write REVIEW.md in Holtkeeper',
+      'Write rules in Holtkeeper',
       'How to write one',
     ])
     expect(automatic?.preferencesUrl).toBe('https://hk.example/account/reviews')

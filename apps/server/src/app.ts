@@ -23,7 +23,6 @@ import { auditRoutes } from './routes/audits.ts'
 import { avatarRoutes, withAvatar } from './routes/avatars.ts'
 import { backfillRoutes } from './routes/backfill.ts'
 import { branchRoutes } from './routes/branches.ts'
-import { chatRoutes } from './routes/chat.ts'
 import { configRoutes } from './routes/config.ts'
 import { credentialRoutes } from './routes/credentials.ts'
 import { databaseRoutes } from './routes/database.ts'
@@ -162,7 +161,6 @@ export function createApp(deps: ServerDeps) {
   )
   api.route('/', slackSettingsRoutes(deps))
   api.route('/', slackEventRoutes(deps))
-  api.route('/', chatRoutes(deps))
   api.route('/', configRoutes(deps))
   api.route('/', egressRoutes(deps))
   api.route('/', aiRoutes(deps))

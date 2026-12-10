@@ -126,7 +126,6 @@ export const reviewStateTag: Record<RepoReviewSetup['state'], { label: string; t
   {
     ready: { label: 'Reviewing', tone: 'success' },
     off: { label: 'Review off', tone: 'default' },
-    silent: { label: 'Silent', tone: 'default' },
     incomplete: { label: 'Not set up', tone: 'warning' },
   }
 

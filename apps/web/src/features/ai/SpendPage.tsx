@@ -117,7 +117,6 @@ function Body({ overview, filter }: { overview: AiUsageOverview; filter: SpendRu
           <BudgetCard
             budget={budget}
             narrower={overview.budgets.filter((entry) => entry !== budget)}
-            caps={overview.caps}
             writable={canGlobal('settings:write')}
           />
         ) : (
@@ -153,7 +152,7 @@ const featureOptions = filterableFeatures.map((feature) => ({
 }))
 
 /**
- * Ops › AI spend: the period's figures, the weekly budget with its inline editor and caps, four
+ * Ops › AI spend: the period's figures, the weekly budget with its inline editor, four
  * weeks of daily cost split into people and automatic work with forecast bars for the rest of the
  * week, spend by feature, repository and model, every model run and MCP usage by person. The
  * repository filter, Feature, Model and Started by narrow everything but the budget card, which always shows

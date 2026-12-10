@@ -66,7 +66,7 @@ test('checkRelease checks each asked condition', () => {
 test('hardGuard names the first guard that blocks', () => {
   const clean = {
     botAuthored: false,
-    silent: false,
+    askedOnly: false,
     openFindings: 0,
     blockedPaths: [],
     paths: ['docs/APPROVALS.md'],
@@ -75,6 +75,7 @@ test('hardGuard names the first guard that blocks', () => {
   expect(hardGuard({ ...clean, paths: ['APPROVALS.md'], openFindings: 1 })).toBe('approvals-file')
   expect(hardGuard({ ...clean, botAuthored: true, openFindings: 2 })).toBe('bot-author')
   expect(hardGuard({ ...clean, openFindings: 1 })).toBe('open-findings')
+  expect(hardGuard({ ...clean, askedOnly: true, botAuthored: true })).toBe('asked-only')
   expect(guardReason('blocked-paths', { openFindings: 0, blockedPaths: ['CODEOWNERS'] })).toBe(
     'It touches blocked paths: CODEOWNERS.',
   )

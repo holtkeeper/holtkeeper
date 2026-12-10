@@ -14,7 +14,7 @@ await store.close()
 
 `sqliteStore({ path })` opens (and creates) the file, sets `journal_mode=WAL`, `foreign_keys=ON` and `busy_timeout=5000`, and applies pending migrations before returning. The parent directory must exist.
 
-Identities, link tokens and repository access reference their user with a foreign key: saving one for an unknown user fails, and `removeUser` cascades to all three. v8 also adds `users.avatar_seed`.
+Identities, link tokens and repository access reference their user with a foreign key: saving one for an unknown user fails, and `removeUser` cascades to all three. v8 also adds `users.avatar_seed`. v50 adds `users.legacy` and sets it for users without an identity whose audit events show a passkey registration, a recovery, an OIDC sign-up or link, or a sign-in other than by login link (`User.legacy`).
 
 `audit.summary` groups days by the first ten characters of `at` (timestamps are stored as UTC ISO strings) and reads actor names from the stored event JSON.
 
@@ -28,7 +28,7 @@ Columns that are queried or filtered are real columns; nested data is JSON text.
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `credentials`                  | `id`, `name`, `kind`, `url`, `secret`, `expires_at`, `last_rotated_at`, `last_error`, `last_used_at` (v27), timestamps                                                  | `scope`, `rotation`, `options` (v5), `capabilities` (v17)  |
 | `settings`                     | `id`, `key`, `secret`, `updated_at`, `updated_by`                                                                                                                       | `scope`, `value`                                           |
-| `users`                        | `id`, `name`, `email`, `email_lower`, `disabled`, `session_version`, `created_*`, `last_seen_at` (v27)                                                                  | `grants`                                                   |
+| `users`                        | `id`, `name`, `email`, `email_lower`, `disabled`, `session_version`, `created_*`, `last_seen_at` (v27), `legacy` (v50)                                                  | `grants`                                                   |
 | `identities`                   | `(provider, subject)`, `user_id`, `email`, `username` (index `(provider, username COLLATE NOCASE)`), `avatar_url`, `updated_at`                                         |                                                            |
 | `forge_activity` (v42)         | `(forge, repo_path, day, user_id)`, `username`, `commits`, `merge_requests`, `reviews`, `comments`, `last_at`; indexes `(forge, user_id, day)`, `(day)`                 |                                                            |
 | `repo_access` (v41)            | `(user_id, forge, path)`, `level`, `source`, `synced_at`; index `(forge, path)`                                                                                         |                                                            |
@@ -48,10 +48,6 @@ Columns that are queried or filtered are real columns; nested data is JSON text.
 | `library_issues` (v11)         | `seq`, `id`, `ecosystem`, `name`, `state`, `updated_at`, `title`, `digest_text`, `body_text`                                                                            | `data` (the whole issue)                                   |
 | `review_claims` (v16, v44)     | `key`, `at` (`learning_claims` before v44)                                                                                                                              |                                                            |
 | `review_reactions` (v16)       | `(repo, merge_request, note_id)`                                                                                                                                        | `data` (the counts)                                        |
-| `chat_threads` (v18)           | `id`, `updated_at`, `archived` (index on `archived, updated_at`)                                                                                                        | `data` (the thread), `context_repos` (v26, `[]` for older) |
-| `chat_messages` (v18)          | `seq` (the cursor), `id` unique, `thread_id`, `author_id`, `created_at`, `updated_at` (indexes on `thread_id, seq` and changed messages)                                | `data` (the message), `refs` (v26, `[]` for older)         |
-| `chat_thread_reads` (v18)      | `(thread_id, user_id)`, `last_read_message_id`, `last_read_seq`                                                                                                         |                                                            |
-| `chat_thread_mutes` (v26)      | `(user_id, thread_id)`                                                                                                                                                  |                                                            |
 | `slack_messages` (v28)         | `(channel, ts, repo, merge_request)`, `created_at` (indexes on `repo, merge_request` and `created_at`)                                                                  | `data` (the whole link)                                    |
 | `slack_replies` (v29)          | `(channel, ts)`, `created_at` (index)                                                                                                                                   | `data` (the whole status reply)                            |
 
@@ -84,6 +80,8 @@ Migration 43 removes teams, keeping what they covered: it snapshots every team d
 Migration 44 replaces panel rules and learnings with REVIEW.md storage: it drops `rules`, `rule_history`, `learnings` and their FTS tables and triggers, renames `learning_claims` to `review_claims`, creates `review_files`, `review_file_history`, `review_links` and `review_proposals`, deletes the settings rows of `learnings.approvalDelayDays`, `learnings.expiryDays`, `repo.tests` and `commits.conventions` and the cached rules files in kv, and removes `knowledge:read` and `knowledge:write` from user grants and MCP token principals.
 
 Migration 48 adds `approval_files` (one virtual APPROVALS.md per repository), `approval_file_history` and `approval_decisions` (index on `(repo, at)`) for `ApprovalStore`.
+
+Migration 49 drops the chat tables (`chat_thread_mutes`, `chat_thread_reads`, `chat_messages`, `chat_threads`): Holtkeeper has no chat any more. The Slack tables stay.
 
 Migration 46 adds `jobs.progress` (JSON text, `Job.progress`). Migration 47 strips the per-token toolset choices (`toolsets`) from stored MCP tokens (`mcp:token:*`, `mcp:tokens:*` in `kv`): every token now gets every tool, and only its secret reporting choice stays.
 

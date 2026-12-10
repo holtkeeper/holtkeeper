@@ -1,6 +1,6 @@
 ---
 title: CLI
-description: The holtkeeper command — serve starts the server and its workers, users manages agent accounts, secrets matches reported secrets — with every option.
+description: The holtkeeper command — serve starts the server and its workers, users manages agent accounts and deletes old ones, secrets matches reported secrets — with every option.
 sidebar:
   order: 3
 ---
@@ -40,15 +40,16 @@ See [Environment variables](/reference/environment/) for everything else the ser
 
 ## users
 
-Manages agent accounts of GitLab sign-in directly in the config's store, without permission checks: whoever can read the config and its secrets is an operator. People sign in with GitLab and are never created here. Every change is logged in the audit log with actor `cli`. `<user>` is an id, an email or a name only one user has.
+Manages accounts of GitLab sign-in directly in the config's store, without permission checks: whoever can read the config and its secrets is an operator. People sign in with GitLab and are never created here. Every change is logged in the audit log with actor `cli`. `<user>` is an id, an email or a name only one user has.
 
-| Action                    | Options                        | Does                                                                                                                      |
-| ------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `users list`              | `--json`                       | One tab-separated line per user: id, name, email, `admin` or grant count, state. `--json` prints the stored users.        |
-| `users add <name>`        | `--admin`                      | An enabled agent account with the Viewer preset (reads everything), or Admin (every action on everything) with `--admin`. |
-| `users login-link <user>` | `--ttl <time>` (default `15m`) | A single-use link that signs an agent account in and opens the panel. People with a GitLab account are refused.           |
+| Action                    | Options                        | Does                                                                                                                                                                                                       |
+| ------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users list`              | `--json`                       | One tab-separated line per user: id, name, email, `admin` or grant count, state, kind (`gitlab`, `agent`, `legacy`). `--json` adds `kind` to the stored users.                                             |
+| `users add <name>`        | `--admin`                      | An enabled agent account with the Viewer preset (reads everything), or Admin (every action on everything) with `--admin`.                                                                                  |
+| `users login-link <user>` | `--ttl <time>` (default `15m`) | A single-use link that signs an agent account in and opens the panel. People with a GitLab account and legacy accounts are refused.                                                                        |
+| `users delete <user>`     | `--json`                       | Deletes the account for good with its sessions, tokens and preferences; the audit log keeps its events and records `user.deleted`. Super admins from the config and names several users share are refused. |
 
-`--ttl` takes durations such as `15m` or `2h`. Links need `server.publicUrl` in the config.
+`--ttl` takes durations such as `15m` or `2h`. Links need `server.publicUrl` in the config. A `legacy` account is one from before GitLab sign-in that is not an agent account: it cannot sign in, and `users delete` (or [Delete legacy accounts](/guide/settings/people/#delete-accounts) in the panel) removes it. Unlike the panel, `users delete` does not protect admins.
 
 :::caution
 A login link is a password until it expires or is used. Hand it only to the agent it is for, and prefer a short `--ttl`.

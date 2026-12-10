@@ -99,7 +99,7 @@ Your last choice is remembered in this browser. Without a remembered choice the 
 When a merge request opens or gets new commits, Holtkeeper reviews it and posts on the merge request itself:
 
 - **Inline comments** on changed lines, each labeled _Must fix_ (critical and major findings), _Should fix_ (minor) or _Suggestion_ (info), with the rule it applies and often a one-click suggestion. Image findings go on the image file itself, with its size, dimensions and format.
-- **A summary note** titled `Review of <commit>: 2 findings, 1 suggestion`, with the live status badge, on the first review a summary for the person who reviews next (time to review, what the merge request does, where the time goes, the files in reading order), the review result in a sentence or two, the Must fix / Should fix counters, the rules used and the buttons to edit REVIEW.md and the settings. What was not reviewed and the cost sit in a collapsed _Details_ block.
+- **A summary note** titled `Review of <commit>: 2 findings, 1 suggestion`, with the live status badge, on the first review a summary for the person who reviews next (time to review, what the merge request does, where the time goes, the files in reading order), the review result in a sentence or two, the Must fix / Should fix counters, the rules used and the buttons to edit the rules page and the settings. What was not reviewed and the cost sit in a collapsed _Details_ block.
 
 Later pushes get an **incremental** review of the new lines only. Holtkeeper re-checks its own open threads whose file changed and resolves the fixed ones with a short note; when the verdict comes back clean, it also resolves its earlier summary threads. A reply in one of its threads gets an answer: an explanation, a concession that resolves the thread, or an updated suggestion.
 
@@ -225,7 +225,7 @@ Click a row, or move with <Kbd>J</Kbd> / <Kbd>K</Kbd> and press <Kbd>↵</Kbd>.
 | Findings | One card per finding: `path:line` linking to the comment, category, severity, title, body, the suggested replacement as a diff, whether the forge accepted it and why not, and its source. Below it, the REVIEW.md rule it applies, with a link. |
 | Summary  | The summary as posted, with an Images block when image checks kept results.                                                                                                                                                                      |
 
-Under both Findings and Summary sit the run's facts: mode, reviewed commit, model, tokens, cost, duration, whether REVIEW.md came from the repository or the [Rules tab](/guide/repos/review-rules/), the sources it read and the analysis record. The copy button next to the `!` number copies the merge request link. <Ui>Open as page</Ui> opens the [analysis record](/guide/repos/analysis-record/).
+Under both Findings and Summary sit the run's facts: mode, reviewed commit, model, tokens, cost, duration, the sources of its [rules](/guide/repos/review-rules/) it read and the analysis record. The copy button next to the `!` number copies the merge request link. <Ui>Open as page</Ui> opens the [analysis record](/guide/repos/analysis-record/).
 
 ## Review status in Slack
 
@@ -331,7 +331,7 @@ Nothing is posted when the repository has merge request reviews turned off or is
 }
 ```
 
-Rules about what to flag belong in the repository's `REVIEW.md`, in the repository or virtual on its [Rules tab](/guide/repos/review-rules/); every review reads it first.
+Rules about what to flag belong on the repository's [rules page](/guide/repos/review-rules/), written there or included from its `REVIEW.md`; every review reads it.
 
 ### Modern Go guidelines
 
@@ -369,7 +369,7 @@ The repository hub's **Reviews** tab shows the automatic review setup, the repos
 ## Related
 
 - [Statistics](/guide/reviews/statistics/) — what reviews cost and what came of their comments.
-- [Review rules](/guide/repos/review-rules/) — REVIEW.md, linked files, suggestions and image checks.
+- [Review rules](/guide/repos/review-rules/) — the rules page, its includes, suggestions and image checks.
 - [Slack settings](/guide/settings/slack/) — the Slack app, channels and status emoji.
 - [AI spend](/guide/ops/ai-spend/) — what reviews cost against the weekly budget.
 - [Review analyzer](/modules/review/) — the review flow step by step.

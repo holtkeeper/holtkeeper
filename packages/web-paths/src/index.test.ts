@@ -31,15 +31,16 @@ describe('webPaths', () => {
     expect(webPaths.releases()).toBe('/releases')
   })
 
-  test('the rules tab opens a section', () => {
+  test('the rules tab opens a section or a line, review modes have their own tabs', () => {
     expect(webPaths.repo('work:acme/web', { tab: 'rules', section: 'suggestions' })).toBe(
       '/repos/work/acme/web?tab=rules&section=suggestions',
     )
-  })
-
-  test('chat opens a thread when given one', () => {
-    expect(webPaths.chat()).toBe('/chat')
-    expect(webPaths.chat('t 1')).toBe('/chat?thread=t+1')
+    expect(webPaths.repo('work:acme/web', { tab: 'rules', line: '12' })).toBe(
+      '/repos/work/acme/web?tab=rules&line=12',
+    )
+    expect(webPaths.repo('work:acme/web', { tab: 'automatic-review' })).toBe(
+      '/repos/work/acme/web?tab=automatic-review',
+    )
   })
 
   test('path parameters are encoded as single segments', () => {

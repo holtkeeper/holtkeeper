@@ -114,12 +114,6 @@ describe('403 body', () => {
         'missing permission ai:read',
       ],
       [
-        'reader',
-        'repos:read',
-        (repo) => ({ path: '/api/chat/threads', method: 'POST', body: { title: 'Widgets', repo } }),
-        'missing permission repos:read',
-      ],
-      [
         'spender',
         'repos:read',
         (repo) => ({ path: `/api/review-rules/effective?repo=${repo}` }),

@@ -10,11 +10,15 @@ import { preferencesKey, storedPreferences } from './preferences.ts'
 /** The built-in review analyzer. */
 const REVIEW_ANALYZER = 'review'
 
-/** How the bot treats one merge request right now. */
+/**
+ * How the bot treats one merge request right now. `offer` says whether the bot offers a review on
+ * its own (an off note with a Start review button); only a repository reviewed when someone asks
+ * can turn it off.
+ */
 export type ReviewMode =
   | { mode: 'automatic' }
-  | { mode: 'off'; level: 'repository' | 'personal' | 'merge-request'; reason?: string }
-  | { mode: 'silent'; reason?: string }
+  | { mode: 'off'; level: 'repository'; offer: boolean; reason?: string }
+  | { mode: 'off'; level: 'personal' | 'merge-request'; offer: true; reason?: string }
 
 type ModeDeps = {
   store: Pick<Store, 'settings' | 'reviewGates' | 'users'> & Partial<Pick<Store, 'kv'>>
@@ -35,10 +39,12 @@ export const reviewAnalyzerOf = (config: HoltkeeperConfig) =>
   config.jobs?.commands?.review?.analyzer ?? REVIEW_ANALYZER
 
 /**
- * Whether `repo` is silent (`mergeRequests.review` mode `silent`): `{ reason? }` when it is.
- * Reads the settings on every call, so a change in the panel applies to the next event or write.
+ * Whether `repo` is quiet: reviewed only when someone asks, with nothing offered on its own
+ * (`mergeRequests.review` mode `requested`, `offer: false`); `{ reason? }` when it is. The bot
+ * still answers mentions and commands there. Reads the settings on every call, so a change in the
+ * panel applies to the next event.
  */
-export async function silentFor(
+export async function quietFor(
   deps: { store: Pick<Store, 'settings'> },
   repo: RepoRef,
 ): Promise<{ reason?: string } | undefined> {
@@ -46,7 +52,7 @@ export async function silentFor(
     await deps.store.settings.list(mergeRequestReview.key),
     repo,
   )
-  if (resolved.mode !== 'silent') return undefined
+  if (resolved.mode !== 'requested' || resolved.offer) return undefined
   return resolved.reason === undefined ? {} : { reason: resolved.reason }
 }
 
@@ -82,9 +88,10 @@ export async function linkedUserOf(
 }
 
 /**
- * How the bot treats merge request `mr` of `repo`, strongest first: a silent repository, the
- * merge request's own opt-out, the repository's `requested` mode, the author's preference, else
- * automatic. Without `mr` only the repository counts.
+ * How the bot treats merge request `mr` of `repo`, strongest first: a repository reviewed only
+ * when asked with nothing offered, the merge request's own opt-out, the repository's `requested`
+ * mode with an offer, the author's preference, else automatic. Without `mr` only the repository
+ * counts.
  */
 export async function reviewModeFor(
   deps: ModeDeps,
@@ -97,15 +104,17 @@ export async function reviewModeFor(
     repo,
   )
   const reason = resolved.reason === undefined ? {} : { reason: resolved.reason }
-  if (resolved.mode === 'silent') return { mode: 'silent', ...reason }
+  if (resolved.mode === 'requested' && !resolved.offer)
+    return { mode: 'off', level: 'repository', offer: false, ...reason }
   if (mr) {
     const current = gate ?? (await deps.store.reviewGates.get(repo, mr.id))
-    if (current?.optedOutAt) return { mode: 'off', level: 'merge-request' }
+    if (current?.optedOutAt) return { mode: 'off', level: 'merge-request', offer: true }
   }
-  if (resolved.mode === 'requested') return { mode: 'off', level: 'repository', ...reason }
+  if (resolved.mode === 'requested')
+    return { mode: 'off', level: 'repository', offer: true, ...reason }
   if (mr?.authorId) {
     const preference = await reviewPreferenceOf(deps, repo, mr.authorId)
-    if (preference && !preference.automatic) return { mode: 'off', level: 'personal' }
+    if (preference && !preference.automatic) return { mode: 'off', level: 'personal', offer: true }
   }
   return { mode: 'automatic' }
 }
@@ -117,10 +126,10 @@ const requestOf = (options: Record<string, unknown>) => {
 }
 
 /**
- * Why a claimed review job must not run, for `WorkerOptions.cancelReason`: in a silent repository
- * every review but one requested after the job was queued; elsewhere an automatic review (queued
- * by a webhook or polling, not requested) once automatic review is off for its merge request,
- * the author's preference included (the author is read from the forge when `auth` can link it).
+ * Why a claimed review job must not run, for `WorkerOptions.cancelReason`: an automatic review
+ * (queued by a webhook or polling, not requested) once automatic review is off for its merge
+ * request, the author's preference included (the author is read from the forge when `auth` can
+ * link it). Requested reviews and thread replies always run.
  */
 export function reviewCancelReason(deps: ModeDeps) {
   return async (
@@ -129,18 +138,6 @@ export function reviewCancelReason(deps: ModeDeps) {
     if (!isReviewAnalyzer(deps.config, job.analyzer)) return undefined
     const iid = typeof job.options.mergeRequest === 'number' ? job.options.mergeRequest : undefined
     const requested = requestOf(job.options) !== undefined
-    const silent = await silentFor(deps, job.repo)
-    if (silent) {
-      if (requested && iid !== undefined) {
-        const gate = await deps.store.reviewGates.get(job.repo, iid)
-        if (gate?.requestedAt && gate.requestedAt <= job.createdAt) return undefined
-      }
-      if (job.options.replies === true && iid !== undefined) {
-        const gate = await deps.store.reviewGates.get(job.repo, iid)
-        if (gate?.requestedAt) return undefined
-      }
-      return `merge request reviews are silent${silent.reason ? `: ${silent.reason}` : ''}`
-    }
     if (requested || job.options.replies === true || iid === undefined) return undefined
     if (job.trigger !== 'webhook' && job.trigger !== 'poll') return undefined
     const authorId = deps.auth

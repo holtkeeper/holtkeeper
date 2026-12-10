@@ -297,7 +297,13 @@ describe('repository hub overview', () => {
     expect(reader.cells.security).toBeUndefined()
     expect(reader.cells.licenses).toBeDefined()
     expect(reader.cells.review).toBeDefined()
-    expect(reader.rulesSummary).toEqual({ reviewMd: 'none', links: 0, openProposals: 0 })
+    expect(reader.rulesSummary).toEqual({
+      page: 'computed',
+      reviewMd: false,
+      includes: 0,
+      openProposals: 0,
+      defaultsOff: 0,
+    })
   })
 
   test('the security card names urgent packages first, leaving allowlisted ones out', async () => {
@@ -477,15 +483,6 @@ describe('repository hub overview', () => {
         createdAt: at,
         updatedAt: at,
       })
-    await store.settings.put({
-      id: 'ro',
-      key: 'repo.freeze',
-      scope: { repos: ['work:shapes/circle'] },
-      value: { reason: 'Vendored widget kit', until: '2099-01-01T00:00:00+00:00' },
-      secret: false,
-      updatedAt: at,
-    })
-
     const overview = await overviewOf()
     expect(overview.reviews30d).toEqual({
       reviews: 1,
@@ -495,37 +492,14 @@ describe('repository hub overview', () => {
       down: 0,
       costUsd: 0.25,
     })
-    expect(overview.rulesSummary).toEqual({ reviewMd: 'virtual', links: 1, openProposals: 2 })
+    expect(overview.rulesSummary).toEqual({
+      page: 'computed',
+      reviewMd: false,
+      includes: 1,
+      openProposals: 2,
+      defaultsOff: 0,
+    })
     expect(overview.defaultBranch).toBe('main')
-    expect(overview.access).toEqual({
-      readOnly: true,
-      reason: 'Vendored widget kit',
-      until: '2099-01-01T00:00:00.000Z',
-    })
-    await store.settings.remove('ro')
-    await store.settings.put({
-      id: 'group-freeze',
-      key: 'repo.freeze',
-      scope: { repos: ['work:shapes/*'] },
-      value: { reason: 'Code freeze' },
-      secret: false,
-      updatedAt: at,
-    })
-    await store.settings.put({
-      id: 'lift',
-      key: 'repo.freeze',
-      scope: { repos: ['work:shapes/circle'] },
-      value: { frozen: false, reason: 'Reviewed widget kit' },
-      secret: false,
-      updatedAt: '2026-11-02T00:00:00.000Z',
-    })
-    expect((await overviewOf()).access).toMatchObject({
-      readOnly: false,
-      lifted: true,
-      reason: 'Reviewed widget kit',
-    })
-    await store.settings.remove('group-freeze')
-    expect((await overviewOf()).access).toEqual({ readOnly: false })
     expect(JSON.stringify(overview)).not.toContain('title')
   })
 })

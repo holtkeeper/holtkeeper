@@ -215,7 +215,7 @@ describe('review analyzer', () => {
     expect(asked).toEqual([
       {
         target: repo,
-        request: { repoFiles: [], files: ['a.ts'] },
+        request: { repoFiles: [], files: ['a.ts'], targetBranch: 'main' },
       },
     ])
     expect(submissions).toHaveLength(1)

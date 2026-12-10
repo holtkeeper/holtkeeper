@@ -18,7 +18,7 @@ export interface MessageDefinition {
 export const isTranslatable = (definition: MessageDefinition) => definition.translate !== false
 
 /**
- * The fixed texts one module shows to people outside the panel (merge request notes, chat
+ * The fixed texts one module shows to people outside the panel (merge request notes, Slack
  * messages), in English. Translations are keyed by `id` and the message key, so both must stay
  * stable; changing a message's `text` makes its translations outdated.
  */

@@ -8,7 +8,6 @@ import {
   FolderGit2,
   LogOut,
   type LucideIcon,
-  MessageSquarePlus,
   Moon,
   Package,
   PanelsTopLeft,
@@ -62,7 +61,6 @@ import { settingsIndex } from '../../lib/settings-search.ts'
 import { useDebounced } from '../../lib/use-debounced.ts'
 import type { StatusTone } from '../../ui/colors.ts'
 import { Count, Dot, notify, Tag, useTheme } from '../../ui/index.ts'
-import { NewThreadDialog } from '../chat/ThreadList.tsx'
 import { docsUrl, groupByWorkspace, navKey, navLink, paletteNav, visibleNav } from './nav.ts'
 import { setPaletteOpen, usePaletteOpen } from './palette.ts'
 import { useSession } from './session.ts'
@@ -91,7 +89,6 @@ function itemIcon(item: PaletteItem, theme: 'light' | 'dark'): LucideIcon {
   if (item.action === 'theme') return theme === 'dark' ? Sun : Moon
   if (item.action === 'docs') return BookOpen
   if (item.action === 'sign-out') return LogOut
-  if (item.action === 'new-thread') return MessageSquarePlus
   return kindIcons[item.kind]
 }
 
@@ -274,7 +271,7 @@ function Kbd({ children }: { children: ReactNode }) {
   )
 }
 
-function PaletteBody({ onClose, onNewThread }: { onClose: () => void; onNewThread: () => void }) {
+function PaletteBody({ onClose }: { onClose: () => void }) {
   const { principal, auth, catalogReach, can } = useSession()
   const navigate = useNavigate()
   const { theme, setPreference } = useTheme()
@@ -327,7 +324,6 @@ function PaletteBody({ onClose, onNewThread }: { onClose: () => void; onNewThrea
       actions: actionItems({
         theme,
         signOut: auth.logoutUrl !== undefined,
-        chat: visible.some((item) => item.to === '/chat'),
       }),
       people: peopleItems(users.data?.users ?? []),
     }
@@ -381,7 +377,6 @@ function PaletteBody({ onClose, onNewThread }: { onClose: () => void; onNewThrea
     onClose()
     if (item.action === 'theme') setPreference(theme === 'dark' ? 'light' : 'dark')
     if (item.action === 'docs') window.open(docsUrl, '_blank', 'noopener,noreferrer')
-    if (item.action === 'new-thread') onNewThread()
     if (item.action === 'sign-out' && auth.logoutUrl)
       logout.mutate(auth.logoutUrl, {
         onError: (error) => notify.error('Sign-out failed', messageOf(error)),
@@ -550,19 +545,6 @@ function PaletteBody({ onClose, onNewThread }: { onClose: () => void; onNewThrea
   )
 }
 
-function NewThread({ onClose }: { onClose: () => void }) {
-  const navigate = useNavigate()
-  return (
-    <NewThreadDialog
-      isOpen
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-      onCreated={(thread) => void navigate({ to: '/chat', search: { thread } })}
-    />
-  )
-}
-
 /**
  * The ⌘K command palette: repositories with their health, libraries and exported symbols,
  * pages, settings, actions, people and recently opened items, filtered by chips or a `>`, `#`,
@@ -570,7 +552,6 @@ function NewThread({ onClose }: { onClose: () => void }) {
  */
 export function CommandPalette() {
   const open = usePaletteOpen()
-  const [newThread, setNewThread] = useState(false)
   return (
     <>
       <Modal.Backdrop isOpen={open} onOpenChange={setPaletteOpen} variant="blur">
@@ -582,11 +563,10 @@ export function CommandPalette() {
             aria-label="Command palette"
             className="w-full max-w-none! overflow-hidden rounded-[14px] border border-line-strong bg-panel p-0! shadow-[0_24px_64px_rgba(0,0,0,.45),0_2px_8px_rgba(0,0,0,.25)]"
           >
-            <PaletteBody onClose={closePalette} onNewThread={() => setNewThread(true)} />
+            <PaletteBody onClose={closePalette} />
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-      {newThread ? <NewThread onClose={() => setNewThread(false)} /> : null}
     </>
   )
 }

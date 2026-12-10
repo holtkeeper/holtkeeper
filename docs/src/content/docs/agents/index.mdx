@@ -8,7 +8,7 @@ sidebar:
 
 import { Card, Cards } from '@ui'
 
-Holtkeeper gives coding agents (Claude Code, Cursor or any MCP client) what a developer needs from the fleet while working in one repository: which packages exist and how they are used, which libraries and versions the repository runs, the team's rules and knowledge, and Holtkeeper's review of their merge request. Agents read all of it over one MCP endpoint before and after they change code; fleet-wide views, release state and jobs stay in the panel and in Chat. Over MCP an agent reads, asks for a review of its merge request, and proposes knowledge and rules for people to review; changes Holtkeeper makes itself, tasks and release steps, are started by people in the panel and in Chat.
+Holtkeeper gives coding agents (Claude Code, Cursor or any MCP client) what a developer needs from the fleet while working in one repository: which packages exist and how they are used, which libraries and versions the repository runs, the team's rules and knowledge, and Holtkeeper's review of their merge request. Agents read all of it over one MCP endpoint before and after they change code; fleet-wide views and jobs stay in the panel. Over MCP an agent reads, asks for a review of its merge request, and proposes knowledge and rules for people to review; changes Holtkeeper makes itself, tasks and release steps, are started by people in the panel.
 
 ## What an agent gets
 
@@ -29,7 +29,7 @@ Holtkeeper gives coding agents (Claude Code, Cursor or any MCP client) what a de
 3. **Code changes stay with the agent and its person.** Holtkeeper never changes code: your agent edits the repository in front of it, and can ask for Holtkeeper's review of its merge request with `code_review`. No MCP tool runs a release step.
 
 :::note
-Nothing an agent does over MCP is a decision on behalf of a person. No tool runs a release step, changes review rules, or renews an allowlist entry; those stay in the panel and in Chat.
+Nothing an agent does over MCP is a decision on behalf of a person. No tool runs a release step, changes review rules, or renews an allowlist entry; those stay in the panel.
 :::
 
 ## Pages

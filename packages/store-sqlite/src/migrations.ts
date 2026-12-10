@@ -1467,6 +1467,38 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX approval_decisions_repo_at ON approval_decisions (repo, at);
     `,
   },
+  {
+    version: 49,
+    sql: `
+      DROP TABLE chat_thread_mutes;
+      DROP TABLE chat_thread_reads;
+      DROP TABLE chat_messages;
+      DROP TABLE chat_threads;
+    `,
+  },
+  {
+    version: 50,
+    sql: `
+      ALTER TABLE users ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0;
+      UPDATE users SET legacy = 1
+        WHERE id NOT IN (SELECT user_id FROM identities)
+          AND id IN (
+            SELECT target_id FROM audit_events
+            WHERE target_type = 'user' AND target_id IS NOT NULL
+              AND (action IN ('passkey.registered', 'user.recovered', 'user.signed_up', 'identity.linked', 'account.linked')
+                OR (action = 'user.login'
+                  AND coalesce(json_extract(event, '$.details.method'), '') NOT IN ('link', 'login'))));
+    `,
+  },
+  {
+    version: 51,
+    sql: `
+      ALTER TABLE review_files ADD COLUMN kind TEXT NOT NULL DEFAULT 'virtual';
+      ALTER TABLE review_file_history ADD COLUMN kind TEXT NOT NULL DEFAULT 'virtual';
+      UPDATE review_gates SET level = 'no-offer' WHERE level = 'silent';
+      CREATE INDEX IF NOT EXISTS review_links_source_repo ON review_links (source_repo);
+    `,
+  },
 ]
 
 /**

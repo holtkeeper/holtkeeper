@@ -38,8 +38,11 @@ export interface EvaluatePoliciesInput {
   bots?: string[]
   /** Used by the `webhook` action; global `fetch` when omitted. */
   fetch?: ActionContext['fetch']
-  /** Merge request comments are off for the repository: actions that `post` are skipped. */
-  commentsOff?: boolean
+  /**
+   * The repository is reviewed only when asked, without an offer: actions that write on the merge
+   * request (`posts`) are skipped.
+   */
+  quiet?: boolean
 }
 
 /** What the policies decided for one event. */
@@ -85,8 +88,8 @@ function mergeSkips(current: '*' | string[], next: Policy['skipAnalyzers']): '*'
  * Evaluates merge request policies for one event and runs the actions of those that match.
  * Deterministic: policies run in `orderPolicies` order, actions in list order, and a matching
  * policy with `stop` ends evaluation. Actions with a once-key (approve, comment) that
- * already happened for the same head commit are skipped, and so are actions that post on the merge
- * request (comment, label) when `commentsOff` is set. The engine never enqueues jobs; it
+ * already happened for the same head commit are skipped, and so are actions that write on the merge
+ * request (comment, label, approve, close, draft, reviewers) when `quiet` is set. The engine never enqueues jobs; it
  * returns `skipAnalyzers` and `enqueue` for the caller.
  */
 export async function evaluatePolicies(input: EvaluatePoliciesInput): Promise<PolicyEvaluation> {
@@ -144,7 +147,6 @@ export async function evaluatePolicies(input: EvaluatePoliciesInput): Promise<Po
         scopeCoversRepo(policy.scope, repo) &&
         (!policy.within || scopeCoversRepo(policy.within, repo)),
       fetch: doFetch,
-      commentsOff: input.commentsOff ?? false,
       async perform(detail, effect, data) {
         if (dryRun) return { status: 'dry-run', detail: `would be ${detail}`, data }
         try {
@@ -177,8 +179,8 @@ export async function evaluatePolicies(input: EvaluatePoliciesInput): Promise<Po
         record({ status: 'failed', detail: `unknown action ${action.type}` })
         continue
       }
-      if (input.commentsOff && provider.posts) {
-        record({ status: 'skipped', detail: 'merge request comments are off' })
+      if (input.quiet && provider.posts) {
+        record({ status: 'skipped', detail: 'the repository is reviewed only when asked' })
         continue
       }
       try {

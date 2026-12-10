@@ -7,6 +7,8 @@ import { createAccess } from './access.ts'
 import {
   createAgent,
   createAgentSchema,
+  deleteAccount,
+  deleteLegacyAccounts,
   listUsers,
   loginLink,
   loginLinkSchema,
@@ -215,6 +217,18 @@ function routes(ctx: Context): Route<Principal | undefined>[] {
         const caller = signedIn(principal)
         return json(await updateUser(ctx, caller, id, await readBody(request, updateSchema)))
       },
+    },
+    {
+      method: 'DELETE',
+      pattern: '/admin/users/:id',
+      handler: async (_request, { id = '' }, principal) =>
+        json(await deleteAccount(ctx, signedIn(principal), id)),
+    },
+    {
+      method: 'DELETE',
+      pattern: '/admin/legacy-users',
+      handler: async (_request, _params, principal) =>
+        json(await deleteLegacyAccounts(ctx, signedIn(principal))),
     },
     {
       method: 'POST',

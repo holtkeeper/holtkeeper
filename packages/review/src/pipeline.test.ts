@@ -298,21 +298,22 @@ describe('reviewMergeRequest', () => {
       const data = await reviewMergeRequest(runOf({ forge: requireReviewForge(forge), agent, dir }))
       expect(tasks[0]?.context).toContain('Prices are integer cents.')
       expect(tasks[0]?.context).not.toContain('Anything goes.')
-      expect(data.ruleSources?.[0]).toMatchObject({ label: 'REVIEW.md', targetBranch: true })
+      expect(data.ruleSources?.find((source) => source.label === 'REVIEW.md')).toMatchObject({
+        targetBranch: true,
+      })
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
   })
 
-  test('the first review warns when there is no REVIEW.md, with a link to the rules page', async () => {
+  test('the first review warns in a callout when there are no review rules', async () => {
     const { forge, submissions } = fakeForge({ files, discussions: [] })
     const { agent } = fakeAgent({ review: [review([])] })
     await reviewMergeRequest(
       runOf({
         forge: requireReviewForge(forge),
         agent,
-        rulesPageUrl: (target, section) =>
-          `https://hk.example/repos/${target.path}/rules#${section}`,
+        rulesPageUrl: (target) => `https://hk.example/repos/${target.path}?tab=rules`,
       }),
     )
     expect(submissions[0]?.summary).toContain('> ⚠️ **No review rules for this repository**')
@@ -343,7 +344,11 @@ describe('reviewMergeRequest', () => {
         }),
       )
       expect(tasks[0]?.context).toContain('<rules source="REVIEW.md"')
-      expect(data.ruleSources?.map((source) => source.label)).toEqual(['REVIEW.md'])
+      expect(data.ruleSources?.map((source) => source.label)).toEqual([
+        'Holtkeeper defaults',
+        'REVIEW.md',
+      ])
+      expect(tasks[0]?.context).toContain('Correctness:')
 
       expect(tasks[0]?.prompt).toContain('- `src/**` (src/price.ts): money is integer cents.')
       expect(tasks[0]?.prompt).not.toContain('reversible only')

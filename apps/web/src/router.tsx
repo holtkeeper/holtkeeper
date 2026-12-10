@@ -52,7 +52,6 @@ const signingInRoute = createRoute({
 const page = <P extends string>(path: P, component: ReturnType<typeof lazyRouteComponent>) =>
   createRoute({ getParentRoute: () => appRoute, path, component })
 
-const ChatPage = lazyRouteComponent(() => import('./features/chat/ChatPage.tsx'), 'ChatPage')
 const ReleasesPage = lazyRouteComponent(
   () => import('./features/releases/ReleasesPage.tsx'),
   'ReleasesPage',
@@ -140,14 +139,6 @@ const licensesRoute = createRoute({
   path: 'security/licenses',
   component: LicensesPage,
   validateSearch: parseLicensesSearch,
-})
-
-const chatRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: 'chat',
-  component: ChatPage,
-  validateSearch: (search: Record<string, unknown>): { thread?: string } =>
-    typeof search.thread === 'string' && search.thread ? { thread: search.thread } : {},
 })
 
 const accountRoute = createRoute({
@@ -278,7 +269,6 @@ const routeTree = rootRoute.addChildren([
     releaseCompareRoute,
     page('releases/qa', QaTasksPage),
     page('releases/qa/$key', QaTaskPage),
-    chatRoute,
     page('ops/spend', AiSpendPage),
     runsRoute,
     page('ops/runs/$jobId', JobPage),

@@ -21,6 +21,7 @@ import { automaticJobBlocker } from './jobs.ts'
 import { forgeLimitKey } from './limits.ts'
 import { offText } from './repo-analyzers.ts'
 import { jobTarget } from './routes/jobs.ts'
+import { rulesIndex } from './rules-index.ts'
 import { listedRepos } from './updates.ts'
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'expected HH:MM')
@@ -136,7 +137,8 @@ export async function noteHead(kv: KvStore, repo: RepoRef, sha: string, now: Dat
 
 /**
  * Records the head a push to the repository's default branch reported (from the event, else the
- * forge's `getRepository`), so the sweeper sees the move without polling. Pushes to other branches
+ * forge's `getRepository`), so the sweeper sees the move without polling, and drops the rules
+ * index's head of the repository so its next read indexes it again. Pushes to other branches
  * and failures are ignored.
  */
 export async function noteDefaultBranchPush(
@@ -155,6 +157,7 @@ export async function noteDefaultBranchPush(
     }
   if (branch !== event.branch) return
   await noteHead(kv, event.repo, event.sha, deps.now())
+  await rulesIndex({ kv, config: deps.config, now: deps.now }).forget(event.repo)
 }
 
 /** Freshness settings resolved for one sweep. */
@@ -358,8 +361,6 @@ async function notApplicable(
   const request = { analyzer: analyzer.kind, ...target }
   const blocked = await automaticJobBlocker(deps.config, deps.store, analyzer, request)
   if (blocked?.blocker === 'off') return offText(blocked)
-  if (blocked?.blocker === 'frozen')
-    return 'the repository is read-only for Holtkeeper (repo.freeze) and the analyzer would change it'
   if (blocked?.blocker === 'options')
     return `its options are not set up for this ${isFleet(target) ? 'fleet' : 'repository'}`
   if (!analyzer.appliesTo || isFleet(target) || !forge) return undefined

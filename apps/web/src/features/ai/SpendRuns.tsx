@@ -236,7 +236,7 @@ export function SpendRuns({
         <EmptyState
           icon={<Sparkles />}
           title="No model runs"
-          description="Runs appear here once an analyzer, a task or chat calls a model."
+          description="Runs appear here once an analyzer, a task or an MCP question calls a model."
         />
       ) : (
         <div className="flex flex-col">

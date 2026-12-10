@@ -1,1193 +1,481 @@
-import type {
-  CommitConventionsCheckResult,
-  RepoRef,
-  ReviewDraftState,
-  ReviewProposal,
-  ReviewRulesView,
-} from '@holtkeeper/api'
-import { textDiff } from '@holtkeeper/changes'
-import { useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, Link2, Sparkles, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import type { PageSuggestionView, RepoRef, ReviewRulesPageView } from '@holtkeeper/api'
+import type { PageBlockId } from '@holtkeeper/rules'
+import { AtSign, History, ListOrdered } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { ApiError, messageOf } from '../../api/client.ts'
-import {
-  useEffectiveReviewRules,
-  useRepos,
-  useReviewDraft,
-  useReviewHistory,
-  useReviewProposals,
-  useReviewRuleMutations,
-  useReviewRules,
-  useSettingMutations,
-} from '../../api/queries.ts'
-import { useCheckCommitConventions } from '../../api/settings-analyzers.ts'
-import { formatRelative, plural } from '../../lib/format.ts'
-import { repoKey } from '../../lib/repo.ts'
-import {
-  type AssetsForm,
-  type LinkChoice,
-  type RulesSection,
-  assetsFormOf,
-  assetsValueOf,
-  draftStep,
-  linkSourceLabel,
-  linkSourceOf,
-  ownSourceOf,
-  parseFiles,
-  pickRulesSection,
-  proposalCounts,
-  proposalOriginLabel,
-  pushRulesLabel,
-  reviewMdMode,
-  rulesSections,
-} from '../../lib/review-rules.ts'
+import { useReviewRuleMutations, useRulesPage } from '../../api/queries.ts'
+import { formatDateTime, formatRelative, plural } from '../../lib/format.ts'
 import {
   Button,
-  Checkbox,
-  ConfirmDialog,
   CopyButton,
-  Dialog,
-  EmptyState,
   ErrorState,
-  Markdown,
+  Kbd,
   Notice,
-  Panel,
   Placeholder,
-  Segmented,
-  Select,
-  Switch,
   Tag,
-  TagInput,
-  TextField,
   notify,
 } from '../../ui/index.ts'
-import { FileDiffView } from '../reports/blocks/DiffView.tsx'
-import { AutoApproveCard } from './AutoApproveCard.tsx'
-import { AutomaticReviewCard } from './AutomaticReviewCard.tsx'
+import { DirectiveCard, type PickedInfo, SuggestionCard } from './cards.tsx'
+import { DefaultsPanel } from './DefaultsPanel.tsx'
+import type { PlacedSuggestion } from './editor/extensions.ts'
+import { directiveRanges, lineEndOffset } from './editor/page-lines.ts'
+import { type RulesEditorController, RulesEditor } from './editor/RulesEditor.tsx'
+import { HistorySheet } from './HistorySheet.tsx'
+import { ImageChecksPanel } from './ImageChecksPanel.tsx'
+import { IncludePicker } from './IncludePicker.tsx'
+import { WhatTheBotReadsSheet } from './WhatTheBotReadsSheet.tsx'
 
-const isConflict = (error: unknown) => error instanceof ApiError && error.status === 409
+type Panel = PageBlockId | 'history' | 'reads'
 
-const preClass =
-  'mono max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-raise p-3 text-xs'
+const normalize = (text: string) => text.replace(/\r\n?/g, '\n')
 
-type Mutations = ReturnType<typeof useReviewRuleMutations>
-
-/** The text the bot reads as root REVIEW.md: the virtual file when used, else the repository's. */
-const currentText = (view: ReviewRulesView) =>
-  view.reviewMd === 'virtual'
-    ? (view.virtual?.text ?? '')
-    : view.reviewMd === 'repo'
-      ? (view.realFile?.text ?? '')
-      : ''
-
-function ForgeLink({ url, children }: { url: string | undefined; children: string }) {
-  if (!url) return <span className="mono text-xs">{children}</span>
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      className="mono inline-flex items-center gap-1 text-xs hover:underline"
-    >
-      {children}
-      <ExternalLink className="size-3 text-muted" />
-    </a>
+const problemsOf = (body: unknown): { line: number; message: string }[] => {
+  if (typeof body !== 'object' || body === null || !('problems' in body)) return []
+  const { problems } = body
+  if (!Array.isArray(problems)) return []
+  return problems.flatMap((item: unknown) =>
+    typeof item === 'object' &&
+    item !== null &&
+    'line' in item &&
+    'message' in item &&
+    typeof item.line === 'number' &&
+    typeof item.message === 'string'
+      ? [{ line: item.line, message: item.message }]
+      : [],
   )
 }
 
-function VirtualEditor({
+const placementsOf = (
+  text: string,
+  suggestions: readonly PageSuggestionView[],
+): PlacedSuggestion[] =>
+  suggestions.map((item) => ({
+    id: item.id,
+    pos: lineEndOffset(text, item.anchor.afterLine),
+    ...(item.anchor.afterLine <= 0 && { before: true }),
+  }))
+
+function savedLine(view: ReviewRulesPageView): string {
+  if (!view.stored) return 'Not saved yet: computed from the repository'
+  if (!view.updatedAt) return `Version ${view.version}`
+  const who = view.updatedByName ?? view.updatedBy
+  return `Saved ${formatRelative(view.updatedAt)}${who ? ` by ${who}` : ''}`
+}
+
+function RulesPage({
   repo,
   view,
-  mutations,
+  section,
+  line,
+  reload,
 }: {
   repo: RepoRef
-  view: ReviewRulesView
-  mutations: Mutations
+  view: ReviewRulesPageView
+  section: string | undefined
+  line: string | undefined
+  reload: () => Promise<ReviewRulesPageView | undefined>
 }) {
-  const [text, setText] = useState(view.virtual?.text ?? '')
-  const [stopping, setStopping] = useState(false)
-  const history = useReviewHistory(repo)
-  const save = (next: string) =>
-    mutations.putVirtual.mutate(
-      { text: next, ...(view.virtual ? { expectedVersion: view.virtual.version } : {}) },
+  const mutations = useReviewRuleMutations(repo)
+  const editor = useRef<RulesEditorController | null>(null)
+  const hintId = useId()
+  const [base, setBase] = useState(() => ({ version: view.version, text: normalize(view.text) }))
+  const [text, setText] = useState(base.text)
+  const [applied, setApplied] = useState<string[]>([])
+  const [rejecting, setRejecting] = useState<string | undefined>(undefined)
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set())
+  const [problems, setProblems] = useState<{ line: number; message: string }[]>([])
+  const [conflict, setConflict] = useState(false)
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const [picked, setPicked] = useState<ReadonlyMap<string, PickedInfo>>(new Map())
+  const [panel, setPanel] = useState<Panel | undefined>(
+    section === 'image-checks' || section === 'defaults' ? section : undefined,
+  )
+  const [picker, setPicker] = useState<{ range: { from: number; to: number }; top: number }>()
+  const dirty = text !== base.text || applied.length > 0
+  const canManage = view.canManage
+
+  const infoByRaw = useMemo(
+    () => new Map(view.directives.map((item) => [item.raw.replace(/\r$/, '').trim(), item])),
+    [view.directives],
+  )
+  const suggestionsById = useMemo(
+    () => new Map(view.suggestions.map((item) => [item.id, item])),
+    [view.suggestions],
+  )
+  const open = view.suggestions.filter((item) => !applied.includes(item.id) && !gone.has(item.id))
+  const onPage = useMemo(
+    () => new Set(picker ? directiveRanges(text).map((range) => range.raw.trim()) : []),
+    [picker, text],
+  )
+
+  useEffect(() => {
+    const incoming = normalize(view.text)
+    const controller = editor.current
+    if (!controller) return
+    if (view.version === base.version && incoming === base.text) {
+      const ids = new Set(view.suggestions.map((item) => item.id))
+      const shown = controller.suggestionIds()
+      for (const id of shown) if (!ids.has(id)) controller.dropSuggestion(id)
+      if (controller.text() === base.text) {
+        const missing = view.suggestions.filter(
+          (item) => !shown.includes(item.id) && !applied.includes(item.id) && !gone.has(item.id),
+        )
+        if (missing.length)
+          controller.setSuggestions([
+            ...placementsOf(base.text, view.suggestions).filter((item) => shown.includes(item.id)),
+            ...placementsOf(base.text, missing),
+          ])
+      }
+      return
+    }
+    if (dirty) return
+    controller.reset(incoming, placementsOf(incoming, view.suggestions))
+    setBase({ version: view.version, text: incoming })
+    setText(incoming)
+  }, [view, base, dirty, applied, gone])
+
+  useEffect(() => {
+    const target = Number(line)
+    const timer = setTimeout(() => {
+      if (target > 0) editor.current?.goToLine(target)
+      else if (section === 'suggestions') editor.current?.scrollToSuggestion()
+    }, 150)
+    return () => clearTimeout(timer)
+  }, [line, section])
+
+  const save = () => {
+    const controller = editor.current
+    if (!canManage || !controller || mutations.savePage.isPending) return
+    const current = controller.text()
+    mutations.savePage.mutate(
       {
-        onSuccess: (file) => {
-          setText(file.text)
-          notify.success('REVIEW.md saved', `Version ${file.version}`)
+        text: current,
+        expectedVersion: base.version,
+        ...(applied.length && { appliedProposalIds: applied }),
+      },
+      {
+        onSuccess: (saved) => {
+          const stored = normalize(saved.text)
+          setBase({ version: saved.version, text: stored })
+          setApplied([])
+          setProblems([])
+          setConflict(false)
+          setPicked(new Map())
+          if (stored !== current) controller.reset(stored, placementsOf(stored, saved.suggestions))
+          else setText(stored)
+          notify.success('Rules saved')
         },
-        onError: (error) =>
-          notify.error(
-            isConflict(error) ? 'Changed meanwhile' : 'Not saved',
-            isConflict(error)
-              ? 'Someone saved a newer version. Reload the tab and apply your edit again.'
-              : messageOf(error),
-          ),
+        onError: (error) => {
+          if (error instanceof ApiError && error.status === 409) {
+            setConflict(true)
+            return
+          }
+          if (error instanceof ApiError && error.status === 400) {
+            const found = problemsOf(error.body)
+            setProblems(found)
+            controller.setProblems(found.map((problem) => problem.line))
+          }
+          notify.error('Not saved', messageOf(error))
+        },
       },
     )
+  }
+
+  const discard = () => {
+    editor.current?.reset(
+      base.text,
+      placementsOf(
+        base.text,
+        view.suggestions.filter((item) => !gone.has(item.id)),
+      ),
+    )
+    setApplied([])
+    setProblems([])
+  }
+
+  const reloadLatest = async () => {
+    const latest = await reload()
+    if (!latest) return
+    const incoming = normalize(latest.text)
+    editor.current?.reset(incoming, placementsOf(incoming, latest.suggestions))
+    setBase({ version: latest.version, text: incoming })
+    setText(incoming)
+    setApplied([])
+    setConflict(false)
+  }
+
+  const openPicker = (range: { from: number; to: number }) => {
+    const coords = editor.current?.coordsAt(range.from)
+    setPicker({ range, top: (coords?.top ?? 0) + 6 })
+  }
+
+  const activate = (raw: string) => {
+    const trimmed = raw.trim()
+    if (trimmed === '@@defaults') setPanel('defaults')
+    else if (trimmed === '@@image-checks') setPanel('image-checks')
+    else
+      setExpanded((current) => {
+        const next = new Set(current)
+        if (next.has(raw)) next.delete(raw)
+        else next.add(raw)
+        return next
+      })
+  }
+
+  const reject = (id: string) => {
+    setRejecting(id)
+    mutations.setStatus.mutate(
+      { ids: [id], status: 'dropped' },
+      {
+        onSuccess: () => {
+          editor.current?.dropSuggestion(id)
+          setGone((current) => new Set([...current, id]))
+        },
+        onError: (error) => notify.error('Not rejected', messageOf(error)),
+        onSettled: () => setRejecting(undefined),
+      },
+    )
+  }
+
+  const renderHost = (
+    spec: { kind: 'directive'; raw: string } | { kind: 'suggestion'; id: string },
+    element: HTMLElement,
+  ) => {
+    if (spec.kind === 'suggestion') {
+      const item = suggestionsById.get(spec.id)
+      if (!item) return null
+      return (
+        <SuggestionCard
+          item={item}
+          canManage={canManage}
+          isRejecting={rejecting === item.id}
+          onAccept={() => {
+            editor.current?.acceptSuggestion(item.id, item.insert)
+            setApplied((current) => [...current, item.id])
+          }}
+          onReject={() => reject(item.id)}
+        />
+      )
+    }
+    const key = spec.raw.trim()
+    return (
+      <DirectiveCard
+        raw={spec.raw}
+        repo={repo}
+        view={view}
+        info={infoByRaw.get(key)}
+        picked={picked.get(key)}
+        expanded={expanded.has(spec.raw)}
+        onToggle={() => activate(spec.raw)}
+        onOpenBlock={setPanel}
+        onRemove={canManage ? () => editor.current?.removeDirective(element) : undefined}
+      />
+    )
+  }
+
   return (
     <div className="flex flex-col gap-3">
-      <TextField
-        label="Virtual REVIEW.md"
-        value={text}
-        onChange={setText}
-        multiline
-        rows={16}
-        mono
-        isDisabled={!view.canManage}
-      />
-      {view.canManage ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="primary"
-            size="sm"
-            isDisabled={text === (view.virtual?.text ?? '')}
-            isPending={mutations.putVirtual.isPending}
-            onPress={() => save(text)}
-          >
-            Save
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 className="text-[15px] font-semibold">Review rules</h2>
+        <span
+          className="text-xs text-muted"
+          title={view.updatedAt && formatDateTime(view.updatedAt)}
+        >
+          {savedLine(view)}
+        </span>
+        {!canManage ? <Tag>Read only</Tag> : null}
+        <span className="ml-auto flex flex-wrap items-center gap-1.5">
+          {open.length ? (
+            <Button size="sm" variant="ghost" onPress={() => editor.current?.scrollToSuggestion()}>
+              <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+              {plural(open.length, 'suggestion')}
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" onPress={() => setPanel('history')}>
+            <History className="size-3.5" />
+            History
           </Button>
-          {view.virtual ? (
-            <span className="text-xs text-muted">
-              Version {view.virtual.version} · {formatRelative(view.virtual.updatedAt)}
-            </span>
-          ) : null}
-          <span className="flex-1" />
-          {view.realFile ? (
-            <Button size="sm" variant="ghost" onPress={() => setStopping(true)}>
-              Stop using the virtual file
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {history.data?.revisions.length ? (
-        <section className="flex flex-col gap-1.5">
-          <h3 className="text-[11.5px] font-medium text-muted">History</h3>
-          <ul className="flex flex-col divide-y divide-line rounded-xl border border-line">
-            {history.data.revisions.map((revision) => (
-              <li key={revision.version} className="flex items-center gap-2 px-3 py-1.5 text-xs">
-                <span className="mono">v{revision.version}</span>
-                <span className="text-muted">{formatRelative(revision.at)}</span>
-                {revision.note ? (
-                  <span className="truncate text-muted">{revision.note}</span>
-                ) : null}
-                <span className="flex-1" />
-                {view.canManage && revision.version !== view.virtual?.version ? (
-                  <Button size="sm" variant="ghost" onPress={() => setText(revision.text)}>
-                    Restore
-                  </Button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      <ConfirmDialog
-        isOpen={stopping}
-        onOpenChange={setStopping}
-        title="Stop using the virtual file?"
-        confirmLabel="Use the repository file"
-        isPending={mutations.setMode.isPending}
-        onConfirm={() =>
-          mutations.setMode.mutate(
-            { useVirtual: false },
-            {
-              onSuccess: () => setStopping(false),
-              onError: (error) => notify.error('Not changed', messageOf(error)),
-            },
-          )
-        }
-      >
-        The review bot reads the repository&apos;s REVIEW.md again. The virtual file and its history
-        stay, so you can switch back.
-      </ConfirmDialog>
-    </div>
-  )
-}
-
-function ReviewMdSection({
-  repo,
-  view,
-  mutations,
-}: {
-  repo: RepoRef
-  view: ReviewRulesView
-  mutations: Mutations
-}) {
-  const [switching, setSwitching] = useState(false)
-  const mode = reviewMdMode(view)
-  const start = (seedFromRepo: boolean) =>
-    mutations.setMode.mutate(
-      { useVirtual: true, seedFromRepo },
-      {
-        onSuccess: () => setSwitching(false),
-        onError: (error) => notify.error('Not changed', messageOf(error)),
-      },
-    )
-  return (
-    <Panel
-      variant="flush"
-      title="REVIEW.md"
-      description={mode.detail}
-      actions={<Tag tone={mode.tone}>{mode.label}</Tag>}
-    >
-      {view.reviewMd === 'virtual' || view.useVirtual ? (
-        <VirtualEditor
-          key={view.virtual?.version ?? 0}
-          repo={repo}
-          view={view}
-          mutations={mutations}
-        />
-      ) : view.realFile ? (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <ForgeLink url={view.realFile.url}>{view.realFile.path}</ForgeLink>
-            <span className="flex-1" />
-            {view.canManage ? (
-              <Button size="sm" variant="secondary" onPress={() => setSwitching(true)}>
-                Switch to the virtual file
-              </Button>
-            ) : null}
-          </div>
-          <div className="rounded-xl border border-line p-3">
-            <Markdown text={view.realFile.text} className="text-[12.5px]" />
-          </div>
-        </div>
-      ) : (
-        <EmptyState
-          title="No REVIEW.md yet"
-          description="Add a REVIEW.md to the repository's default branch, or keep one in Holtkeeper as a virtual file. Either way the bot reads it in every review."
-          {...(view.canManage
-            ? {
-                action: (
-                  <Button size="sm" variant="primary" onPress={() => start(false)}>
-                    Start a virtual file
-                  </Button>
-                ),
-              }
-            : {})}
-        />
-      )}
-      <ConfirmDialog
-        isOpen={switching}
-        onOpenChange={setSwitching}
-        title="Switch to the virtual file?"
-        confirmLabel="Switch"
-        isPending={mutations.setMode.isPending}
-        onConfirm={() => start(true)}
-      >
-        The virtual file starts as a copy of the repository&apos;s REVIEW.md and the bot reads it
-        instead. Nested REVIEW.md files in folders keep applying.
-      </ConfirmDialog>
-    </Panel>
-  )
-}
-
-function SourcesSection({ repo, view }: { repo: RepoRef; view: ReviewRulesView }) {
-  const [filesText, setFilesText] = useState('')
-  const files = parseFiles(filesText)
-  const effective = useEffectiveReviewRules(repo, files)
-  return (
-    <div className="flex flex-col gap-5">
-      <Panel
-        variant="flush"
-        title="Nested REVIEW.md"
-        description="Apply to changes inside their folder."
-      >
-        {view.nested.length ? (
-          <ul className="flex flex-col gap-1">
-            {view.nested.map((file) => (
-              <li key={file.path}>
-                <ForgeLink url={file.url}>{file.path}</ForgeLink>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted">None.</p>
-        )}
-      </Panel>
-      <Panel
-        variant="flush"
-        title="Context files"
-        description="AGENTS.md, CLAUDE.md and similar files the bot reads after REVIEW.md, budget allowing."
-      >
-        {view.context.length ? (
-          <ul className="flex flex-col gap-1">
-            {view.context.map((file) => (
-              <li key={file.path}>
-                <ForgeLink url={file.url}>{file.path}</ForgeLink>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted">None.</p>
-        )}
-      </Panel>
-      <Panel
-        variant="flush"
-        title="What the bot gets"
-        description="The rules block of a review, for the changed files you name."
-      >
-        <div className="flex flex-col gap-3">
-          <TextField
-            label="Changed files"
-            value={filesText}
-            onChange={setFilesText}
-            placeholder="src/api/widget.ts, docs/guide.md"
-            mono
-          />
-          {effective.isError ? <ErrorState error={effective.error} /> : null}
-          {effective.data ? (
-            <>
-              <div className="flex flex-wrap gap-1.5">
-                {effective.data.sources.map((source) => (
-                  <Tag key={source.label} tone={source.cut ? 'warning' : 'default'} mono>
-                    {source.label}
-                    {source.cut ? ' (cut)' : ''}
-                  </Tag>
-                ))}
-              </div>
-              {effective.data.warnings.length ? (
-                <Notice tone="warning" title="Warnings">
-                  <ul className="list-disc pl-4">
-                    {effective.data.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                </Notice>
-              ) : null}
-              {effective.data.text ? (
-                <pre className={preClass}>{effective.data.text}</pre>
-              ) : (
-                <p className="text-sm text-muted">The bot gets no rules for these files.</p>
-              )}
-            </>
-          ) : effective.isPending ? (
-            <Placeholder className="h-32" />
-          ) : null}
-        </div>
-      </Panel>
-    </div>
-  )
-}
-
-function BulkLinkDialog({
-  view,
-  repoOptions,
-  isOpen,
-  onOpenChange,
-  mutations,
-}: {
-  view: ReviewRulesView
-  repoOptions: readonly string[]
-  isOpen: boolean
-  onOpenChange: (open: boolean) => void
-  mutations: Mutations
-}) {
-  const [selected, setSelected] = useState<string[]>([])
-  const source = ownSourceOf(view)
-  const result = mutations.bulkLink.data
-  const choices = repoOptions.filter((key) => key !== view.repo)
-  return (
-    <Dialog
-      isOpen={isOpen}
-      onOpenChange={onOpenChange}
-      title="Link this file to repositories"
-      description={source ? `Their reviews also read ${linkSourceLabel(source)}.` : undefined}
-      footer={
-        <Button
-          variant="primary"
-          isDisabled={!source || !selected.length}
-          isPending={mutations.bulkLink.isPending}
-          onPress={() =>
-            source &&
-            mutations.bulkLink.mutate(
-              { source, repos: selected },
-              { onError: (error) => notify.error('Not linked', messageOf(error)) },
-            )
-          }
-        >
-          Link to {plural(selected.length, 'repository', 'repositories')}
-        </Button>
-      }
-    >
-      <TagInput
-        label="Repositories"
-        values={selected}
-        onChange={setSelected}
-        suggestions={choices}
-        validate={(value) => (choices.includes(value) ? undefined : 'Pick a known repository')}
-        placeholder="work:shapes/square"
-      />
-      {result ? (
-        <Notice
-          tone={result.skipped.length ? 'warning' : 'success'}
-          title={`Linked to ${plural(result.linked.length, 'repository', 'repositories')}`}
-        >
-          {result.skipped.length ? (
-            <ul className="list-disc pl-4">
-              {result.skipped.map((skip) => (
-                <li key={skip.repo}>
-                  <span className="mono">{skip.repo}</span>: {skip.reason}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </Notice>
-      ) : null}
-    </Dialog>
-  )
-}
-
-function LinksSection({ view, mutations }: { view: ReviewRulesView; mutations: Mutations }) {
-  const repos = useRepos()
-  const repoOptions = (repos.data?.repos ?? []).map((row) => repoKey(row.repo))
-  const [sourceRepo, setSourceRepo] = useState<string>()
-  const [choice, setChoice] = useState<LinkChoice>('review-md')
-  const [path, setPath] = useState('')
-  const [bulk, setBulk] = useState(false)
-  const source = linkSourceOf(sourceRepo, choice, path)
-  return (
-    <div className="flex flex-col gap-5">
-      <Panel
-        variant="flush"
-        title="Linked files"
-        description="Review files of other repositories this repository's reviews also read, after its own REVIEW.md."
-        actions={
-          view.canManage && ownSourceOf(view) ? (
-            <Button size="sm" variant="secondary" onPress={() => setBulk(true)}>
-              <Link2 className="size-3.5" />
-              Link this file to repositories…
-            </Button>
-          ) : null
-        }
-      >
-        {view.links.length ? (
-          <ul className="flex flex-col divide-y divide-line rounded-xl border border-line">
-            {view.links.map((link) => (
-              <li key={link.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
-                <ForgeLink url={link.url}>{linkSourceLabel(link.source)}</ForgeLink>
-                <Tag tone={link.status === 'ok' ? 'success' : 'warning'}>{link.status}</Tag>
-                <span className="flex-1" />
-                {view.canManage ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    isIconOnly
-                    aria-label={`Remove ${linkSourceLabel(link.source)}`}
-                    onPress={() =>
-                      mutations.removeLink.mutate(link.id, {
-                        onError: (error) => notify.error('Not removed', messageOf(error)),
-                      })
-                    }
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted">No linked files.</p>
-        )}
-        {view.canManage ? (
-          <div className="mt-3 flex flex-wrap items-end gap-2">
-            <Select
-              label="Repository"
-              options={repoOptions.map((key) => ({ id: key, label: key }))}
-              value={sourceRepo}
-              onChange={setSourceRepo}
-              className="w-64"
-            />
-            <Segmented
-              aria-label="Which file"
-              options={[
-                { id: 'review-md', label: 'Its REVIEW.md' },
-                { id: 'virtual', label: 'Its virtual file' },
-                { id: 'path', label: 'Another file' },
-              ]}
-              value={choice}
-              onChange={setChoice}
-            />
-            {choice === 'path' ? (
-              <TextField
-                label="Path"
-                value={path}
-                onChange={setPath}
-                mono
-                placeholder="docs/review.md"
-              />
-            ) : null}
+          <Button size="sm" variant="ghost" onPress={() => setPanel('reads')}>
+            <ListOrdered className="size-3.5" />
+            What the bot reads
+          </Button>
+          {canManage ? (
             <Button
               size="sm"
-              variant="primary"
-              isDisabled={!source}
-              isPending={mutations.addLink.isPending}
-              onPress={() =>
-                source &&
-                mutations.addLink.mutate(source, {
-                  onSuccess: () => setPath(''),
-                  onError: (error) => notify.error('Not linked', messageOf(error)),
-                })
-              }
+              variant="ghost"
+              onPress={() => {
+                const range = editor.current?.cursor()
+                if (range) openPicker(range)
+              }}
             >
-              Link
+              <AtSign className="size-3.5" />
+              Include
             </Button>
-          </div>
-        ) : null}
-      </Panel>
-      <Panel
-        variant="flush"
-        title="Linked by"
-        description="Repositories whose reviews read this repository's file."
-      >
-        {view.linkedBy.length ? (
-          <ul className="flex flex-col gap-1">
-            {view.linkedBy.map((link) => (
-              <li key={link.id} className="mono text-xs">
-                {link.repo}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted">No repository links it.</p>
-        )}
-      </Panel>
-      <BulkLinkDialog
-        view={view}
-        repoOptions={repoOptions}
-        isOpen={bulk}
-        onOpenChange={setBulk}
-        mutations={mutations}
-      />
-    </div>
-  )
-}
-
-function ProposalRow({
-  proposal,
-  selected,
-  onSelect,
-  selectable,
-}: {
-  proposal: ReviewProposal
-  selected: boolean
-  onSelect: (selected: boolean) => void
-  selectable: boolean
-}) {
-  const [open, setOpen] = useState(false)
-  return (
-    <li className="flex flex-col gap-1.5 px-3 py-2 text-[12.5px]">
-      <div className="flex flex-wrap items-start gap-2">
-        {selectable ? (
-          <Checkbox
-            label={<span className="sr-only">Select</span>}
-            isSelected={selected}
-            onChange={onSelect}
-          />
-        ) : null}
-        <span className="min-w-0 flex-1">{proposal.text}</span>
-        <Tag>{proposalOriginLabel(proposal.origin)}</Tag>
-        {proposal.count > 1 ? <Tag tone="info">×{proposal.count}</Tag> : null}
-        <span className="text-xs text-muted">{formatRelative(proposal.updatedAt)}</span>
-        {proposal.evidence.length ? (
-          <Button size="sm" variant="ghost" onPress={() => setOpen((value) => !value)}>
-            {open ? 'Hide' : 'Evidence'}
-          </Button>
-        ) : null}
-      </div>
-      {open ? (
-        <ul className="flex flex-col gap-1 pl-6 text-xs text-muted">
-          {proposal.evidence.map((item) => (
-            <li key={`${item.at}:${item.noteUrl ?? item.mergeRequest ?? ''}`}>
-              {item.noteUrl ? (
-                <a href={item.noteUrl} target="_blank" rel="noreferrer" className="hover:underline">
-                  {item.mergeRequest ? `!${item.mergeRequest}` : 'Comment'}
-                </a>
-              ) : item.mergeRequest ? (
-                `!${item.mergeRequest}`
-              ) : null}
-              {item.findingTitle ? ` · ${item.findingTitle}` : ''}
-              {item.path ? <span className="mono"> · {item.path}</span> : null}
-              {item.excerpt ? ` · “${item.excerpt}”` : ''}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </li>
-  )
-}
-
-const failed = (error: unknown) =>
-  notify.error(
-    isConflict(error) ? 'Changed meanwhile' : 'Not applied',
-    isConflict(error)
-      ? 'REVIEW.md changed since the draft started. Draft again.'
-      : messageOf(error),
-  )
-
-function DraftReview({
-  view,
-  draft,
-  mutations,
-}: {
-  view: ReviewRulesView
-  draft: Extract<ReviewDraftState, { status: 'done' }>
-  mutations: Mutations
-}) {
-  const before = currentText(view)
-  const [text, setText] = useState(draft.text)
-  const diff = textDiff('REVIEW.md', before, text)
-  const done = () =>
-    notify.success('REVIEW.md updated', plural(draft.proposalIds.length, 'suggestion') + ' applied')
-  const apply = (baseVersion: number | undefined) =>
-    mutations.apply.mutate(
-      {
-        text,
-        proposalIds: draft.proposalIds,
-        ...(baseVersion === undefined ? {} : { baseVersion }),
-      },
-      { onSuccess: done, onError: failed },
-    )
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }))
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = 'REVIEW.md'
-    anchor.click()
-    URL.revokeObjectURL(url)
-  }
-  return (
-    <Panel
-      variant="flush"
-      title="Draft review"
-      description="Edit the draft; the diff follows your edits. Holtkeeper never opens a merge request."
-    >
-      <div className="flex flex-col gap-3">
-        {draft.changes.length ? (
-          <ul className="flex flex-col gap-1 text-[12.5px]">
-            {draft.changes.map((change) => (
-              <li key={`${change.kind}:${change.summary}`} className="flex gap-2">
-                <Tag
-                  tone={
-                    change.kind === 'remove' ? 'danger' : change.kind === 'add' ? 'success' : 'info'
-                  }
-                >
-                  {change.kind}
-                </Tag>
-                <span>{change.summary}</span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {diff.hunks.length ? (
-          <FileDiffView file={diff} mode="split" formatted={false} defaultOpen />
-        ) : (
-          <p className="text-sm text-muted">The draft matches the current file.</p>
-        )}
-        <TextField label="Draft" value={text} onChange={setText} multiline rows={14} mono />
-        <div className="flex flex-wrap items-center gap-2">
-          {view.reviewMd !== 'repo' ? (
-            <Button
-              variant="primary"
-              size="sm"
-              isPending={mutations.apply.isPending}
-              onPress={() =>
-                apply(draft.base.kind === 'virtual' ? draft.base.version : view.virtual?.version)
-              }
-            >
-              Apply
-            </Button>
-          ) : (
+          ) : null}
+          {canManage && dirty ? (
             <>
-              <CopyButton text={() => text}>Copy text</CopyButton>
-              <Button size="sm" variant="secondary" onPress={download}>
-                Download REVIEW.md
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                isPending={mutations.setStatus.isPending}
-                onPress={() =>
-                  mutations.setStatus.mutate(
-                    { ids: draft.proposalIds, status: 'applied' },
-                    { onSuccess: done, onError: failed },
-                  )
-                }
-              >
-                Mark suggestions applied
+              <Button size="sm" variant="ghost" onPress={discard}>
+                Discard
               </Button>
               <Button
                 size="sm"
                 variant="primary"
-                isPending={mutations.setMode.isPending || mutations.apply.isPending}
-                onPress={() =>
-                  mutations.setMode.mutate(
-                    { useVirtual: true, seedFromRepo: true },
-                    { onSuccess: (file) => apply(file.version), onError: failed },
-                  )
-                }
+                onPress={save}
+                isPending={mutations.savePage.isPending}
               >
-                Switch to virtual and apply
+                Save
               </Button>
             </>
-          )}
-        </div>
+          ) : null}
+        </span>
       </div>
-    </Panel>
-  )
-}
-
-function SuggestionsSection({
-  repo,
-  view,
-  mutations,
-}: {
-  repo: RepoRef
-  view: ReviewRulesView
-  mutations: Mutations
-}) {
-  const [status, setStatus] = useState<ReviewProposal['status']>('open')
-  const [selected, setSelected] = useState<string[]>([])
-  const proposals = useReviewProposals(repo, status)
-  const draft = useReviewDraft(repo, view.canManage)
-  const rows = proposals.data?.proposals ?? []
-  const step = draftStep(draft.data)
-  const toggle = (id: string, on: boolean) =>
-    setSelected((current) => (on ? [...current, id] : current.filter((each) => each !== id)))
-  const move = (next: ReviewProposal['status']) =>
-    mutations.setStatus.mutate(
-      { ids: selected, status: next },
-      {
-        onSuccess: () => setSelected([]),
-        onError: (error) => notify.error('Not changed', messageOf(error)),
-      },
-    )
-  return (
-    <div className="flex flex-col gap-5">
-      <Panel
-        variant="flush"
-        title="Suggestions"
-        description="Changes to REVIEW.md that dismissed and down-voted findings and the rule miner suggest."
-        actions={
-          <Segmented
-            aria-label="Suggestion status"
-            options={[
-              { id: 'open', label: 'Waiting' },
-              { id: 'dropped', label: 'Dropped' },
-              { id: 'applied', label: 'Applied' },
-            ]}
-            value={status}
-            onChange={(next) => {
-              setStatus(next)
-              setSelected([])
-            }}
-          />
-        }
-      >
-        {proposals.isError ? <ErrorState error={proposals.error} /> : null}
-        {status === 'open' && rows.length ? (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {proposalCounts(rows).map((each) => (
-              <Tag key={each.origin}>
-                {each.label}: {each.count}
-              </Tag>
-            ))}
-          </div>
-        ) : null}
-        {rows.length ? (
-          <ul className="flex flex-col divide-y divide-line rounded-xl border border-line">
-            {rows.map((proposal) => (
-              <ProposalRow
-                key={proposal.id}
-                proposal={proposal}
-                selectable={view.canManage}
-                selected={selected.includes(proposal.id)}
-                onSelect={(on) => toggle(proposal.id, on)}
-              />
-            ))}
-          </ul>
-        ) : proposals.isPending ? (
-          <Placeholder className="h-24" />
-        ) : (
-          <p className="text-sm text-muted">Nothing here.</p>
-        )}
-        {view.canManage && selected.length ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted">
-              {plural(selected.length, 'selected', 'selected')}
-            </span>
-            {status === 'open' ? (
-              <>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  isDisabled={step === 'running'}
-                  isPending={mutations.startDraft.isPending}
-                  onPress={() =>
-                    mutations.startDraft.mutate(selected, {
-                      onError: (error) => notify.error('No draft', messageOf(error)),
-                    })
-                  }
-                >
-                  <Sparkles className="size-3.5" />
-                  Update file
-                </Button>
-                <Button size="sm" variant="ghost" onPress={() => move('dropped')}>
-                  Drop
-                </Button>
-              </>
-            ) : (
-              <Button size="sm" variant="ghost" onPress={() => move('open')}>
-                Restore
-              </Button>
-            )}
-          </div>
-        ) : null}
-      </Panel>
-      {step === 'running' ? (
-        <Notice title="Drafting REVIEW.md">The AI is writing a draft; this takes a minute.</Notice>
-      ) : null}
-      {draft.data?.status === 'failed' ? (
-        <Notice tone="danger" title="The draft failed">
-          {draft.data.error}
+      {conflict ? (
+        <Notice tone="warning" title="Someone saved a newer version">
+          <span className="flex flex-wrap items-center gap-2">
+            Reload to see it; copy your text first to keep your changes.
+            <CopyButton text={() => editor.current?.text() ?? text}>Copy my text</CopyButton>
+            <Button size="sm" variant="secondary" onPress={() => void reloadLatest()}>
+              Reload
+            </Button>
+          </span>
         </Notice>
       ) : null}
-      {draft.data?.status === 'done' ? (
-        <DraftReview key={draft.data.text} view={view} draft={draft.data} mutations={mutations} />
-      ) : null}
-    </div>
-  )
-}
-
-function NumberField({
-  label,
-  value,
-  onChange,
-  error,
-  isDisabled,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  error: string | undefined
-  isDisabled: boolean
-}) {
-  return (
-    <TextField
-      label={label}
-      value={value}
-      onChange={onChange}
-      mono
-      className="w-36"
-      isDisabled={isDisabled}
-      {...(error ? { error } : {})}
-    />
-  )
-}
-
-function ImagesSection({ view }: { view: ReviewRulesView }) {
-  const [form, setForm] = useState<AssetsForm>(() => assetsFormOf(view.assets))
-  const settings = useSettingMutations()
-  const client = useQueryClient()
-  const refresh = (message: string) => {
-    notify.success(message)
-    void client.invalidateQueries({ queryKey: ['review-rules'] })
-  }
-  const result = assetsValueOf(form)
-  const problems = 'problems' in result ? result.problems : {}
-  const locked = !view.canManage
-  const patch = <K extends keyof AssetsForm>(key: K, value: AssetsForm[K]) =>
-    setForm((current) => ({ ...current, [key]: value }))
-  const save = () =>
-    'value' in result &&
-    settings.put.mutate(
-      {
-        ...(view.assetsSettingId ? { id: view.assetsSettingId } : {}),
-        key: 'review.assets',
-        scope: { repos: [view.repo] },
-        value: result.value,
-      },
-      {
-        onSuccess: () => refresh('Image checks saved'),
-        onError: (error) => notify.error('Not saved', messageOf(error)),
-      },
-    )
-  return (
-    <Panel
-      variant="flush"
-      title="Image checks"
-      description="Checks of added or changed images in merge request reviews."
-      actions={
-        view.assetsInherited ? (
-          <Tag>Inherits the organization default</Tag>
-        ) : (
-          <Tag tone="info">Set for this repository</Tag>
-        )
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <Switch
-          label="Check images"
-          isSelected={form.enabled}
-          onChange={(on) => patch('enabled', on)}
-          isDisabled={locked}
-        />
-        <div className="flex flex-wrap items-end gap-3">
-          <Switch
-            label="Oversized files"
-            isSelected={form.oversized.enabled}
-            onChange={(on) => patch('oversized', { ...form.oversized, enabled: on })}
-            isDisabled={locked}
-          />
-          <NumberField
-            label="Warn above KB"
-            value={form.oversized.warnKb}
-            onChange={(warnKb) => patch('oversized', { ...form.oversized, warnKb })}
-            error={problems['oversized.warnKb']}
-            isDisabled={locked}
-          />
-          <NumberField
-            label="Error above KB"
-            value={form.oversized.errorKb}
-            onChange={(errorKb) => patch('oversized', { ...form.oversized, errorKb })}
-            error={problems['oversized.errorKb']}
-            isDisabled={locked}
-          />
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <Switch
-            label="Large dimensions"
-            isSelected={form.dimensions.enabled}
-            onChange={(on) => patch('dimensions', { ...form.dimensions, enabled: on })}
-            isDisabled={locked}
-          />
-          <NumberField
-            label="Max pixels"
-            value={form.dimensions.maxPx}
-            onChange={(maxPx) => patch('dimensions', { ...form.dimensions, maxPx })}
-            error={problems['dimensions.maxPx']}
-            isDisabled={locked}
-          />
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <Switch
-            label="Legacy formats"
-            isSelected={form.legacyFormat.enabled}
-            onChange={(on) => patch('legacyFormat', { ...form.legacyFormat, enabled: on })}
-            isDisabled={locked}
-          />
-          <NumberField
-            label="Min saving %"
-            value={form.legacyFormat.minSavingPct}
-            onChange={(minSavingPct) =>
-              patch('legacyFormat', { ...form.legacyFormat, minSavingPct })
-            }
-            error={problems['legacyFormat.minSavingPct']}
-            isDisabled={locked}
-          />
-          <NumberField
-            label="Min bytes"
-            value={form.legacyFormat.minBytes}
-            onChange={(minBytes) => patch('legacyFormat', { ...form.legacyFormat, minBytes })}
-            error={problems['legacyFormat.minBytes']}
-            isDisabled={locked}
-          />
-        </div>
-        <Switch
-          label="Could be SVG"
-          isSelected={form.couldBeSvg.enabled}
-          onChange={(on) => patch('couldBeSvg', { enabled: on })}
-          isDisabled={locked}
-        />
-        <TagInput
-          label="Never check"
-          values={form.ignore}
-          onChange={(ignore) => patch('ignore', ignore)}
-          placeholder="fixtures/**"
-          isDisabled={locked}
-        />
-        {view.canManage ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              isDisabled={!('value' in result)}
-              isPending={settings.put.isPending}
-              onPress={save}
-            >
-              Save for this repository
-            </Button>
-            {view.assetsSettingId ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                isPending={settings.remove.isPending}
-                onPress={() =>
-                  view.assetsSettingId &&
-                  settings.remove.mutate(view.assetsSettingId, {
-                    onSuccess: () => refresh('Back to the organization default'),
-                    onError: (error) => notify.error('Not reset', messageOf(error)),
-                  })
-                }
-              >
-                Reset to default
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </Panel>
-  )
-}
-
-function TryMessage({ repo }: { repo: string }) {
-  const [message, setMessage] = useState('')
-  const [branch, setBranch] = useState('')
-  const check = useCheckCommitConventions()
-  const result: CommitConventionsCheckResult | undefined = check.data
-  const reset = () => check.reset()
-  return (
-    <div className="flex flex-col gap-2 rounded-lg border border-line px-3 py-2.5">
-      <div className="flex flex-wrap items-end gap-2">
-        <TextField
-          label="Try a message"
-          value={message}
-          onChange={(next) => {
-            setMessage(next)
-            reset()
-          }}
-          mono
-          placeholder="feat(widget): [ABC-123] add the round shape"
-          className="min-w-64 flex-1"
-        />
-        <TextField
-          label="Branch"
-          value={branch}
-          onChange={(next) => {
-            setBranch(next)
-            reset()
-          }}
-          mono
-          placeholder="feature/ABC-123-round-widget"
-          className="w-64"
-        />
-        <Button
-          size="sm"
-          isDisabled={(!message.trim() && !branch.trim()) || check.isPending}
-          onPress={() =>
-            check.mutate({
-              repo,
-              ...(message.trim() ? { message } : {}),
-              ...(branch.trim() ? { branch } : {}),
-            })
-          }
-        >
-          Check
-        </Button>
-      </div>
-      {check.isError ? <span className="text-xs text-danger">{messageOf(check.error)}</span> : null}
-      {result ? (
-        result.problems.length ? (
-          <ul className="flex flex-col gap-0.5 text-xs">
-            {result.problems.map((problem) => (
-              <li key={`${problem.target}:${problem.rule}:${problem.message}`}>
-                <Tag tone={problem.severity === 'error' ? 'danger' : 'warning'}>
-                  {problem.severity === 'error' ? 'Fails' : 'Unusual'}
-                </Tag>{' '}
-                {problem.message}
+      {problems.length ? (
+        <Notice tone="danger" title="Lines that cannot be saved">
+          <ul className="flex flex-col gap-0.5">
+            {problems.map((problem) => (
+              <li key={`${problem.line}:${problem.message}`}>
+                <button
+                  type="button"
+                  className="text-left hover:underline"
+                  onClick={() => editor.current?.goToLine(problem.line)}
+                >
+                  Line {problem.line}: {problem.message}
+                </button>
               </li>
             ))}
           </ul>
-        ) : (
-          <span className="text-xs text-success">Passes every known rule.</span>
-        )
+        </Notice>
+      ) : null}
+      {view.warnings.length ? (
+        <Notice tone="warning" title={plural(view.warnings.length, 'warning')}>
+          <ul className="flex flex-col gap-0.5">
+            {view.warnings.map((warning) => (
+              <li key={`${warning.line ?? ''}:${warning.message}`}>
+                {warning.line ? `Line ${warning.line}: ` : ''}
+                {warning.message}
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      ) : null}
+      <div className="relative rounded-xl border border-line bg-panel">
+        <RulesEditor
+          key={canManage ? 'edit' : 'read'}
+          initial={base.text}
+          readOnly={!canManage}
+          label="Review rules"
+          describedBy={hintId}
+          controllerRef={editor}
+          callbacks={{
+            onChange: setText,
+            onPick: openPicker,
+            onActivate: activate,
+            onSave: save,
+          }}
+          renderHost={renderHost}
+        />
+        {picker ? (
+          <IncludePicker
+            repo={repo}
+            top={picker.top}
+            onPage={onPage}
+            onInclude={(directive, info) => {
+              editor.current?.placeDirective(picker.range, directive)
+              if (info) setPicked((current) => new Map(current).set(directive, info))
+              setPicker(undefined)
+            }}
+            onClose={() => {
+              setPicker(undefined)
+              editor.current?.focus()
+            }}
+          />
+        ) : null}
+      </div>
+      <p id={hintId} className="text-xs text-muted">
+        Type <Kbd>@</Kbd> to include a file from this or another repository, or a Holtkeeper block.
+        The bot reads this page from top to bottom; where two places disagree, the later one wins.
+        {canManage ? (
+          <>
+            {' '}
+            <Kbd>Ctrl</Kbd>+<Kbd>S</Kbd> or <Kbd>⌘</Kbd>+<Kbd>S</Kbd> saves.
+          </>
+        ) : null}
+      </p>
+      {panel === 'defaults' ? (
+        <DefaultsPanel repo={repo} onClose={() => setPanel(undefined)} />
+      ) : null}
+      {panel === 'image-checks' ? (
+        <ImageChecksPanel
+          key={JSON.stringify(view.assets)}
+          view={view}
+          onClose={() => setPanel(undefined)}
+        />
+      ) : null}
+      {panel === 'history' ? (
+        <HistorySheet
+          repo={repo}
+          canManage={canManage}
+          onRestore={(restored) => {
+            const restoredText = normalize(restored)
+            editor.current?.reset(
+              restoredText,
+              placementsOf(
+                restoredText,
+                view.suggestions.filter((item) => !gone.has(item.id)),
+              ),
+            )
+            setApplied([])
+            setProblems([])
+          }}
+          onClose={() => setPanel(undefined)}
+        />
+      ) : null}
+      {panel === 'reads' ? (
+        <WhatTheBotReadsSheet repo={repo} onClose={() => setPanel(undefined)} />
       ) : null}
     </div>
-  )
-}
-
-function CommitsSection({ view }: { view: ReviewRulesView }) {
-  const conventions = view.conventions
-  return (
-    <Panel
-      variant="flush"
-      title="Commit conventions"
-      description="Derived from the default branch history and the forge's push rules; nothing to edit here."
-    >
-      <div className="flex flex-col gap-3">
-        {conventions ? (
-          <>
-            <div className="flex flex-wrap gap-1.5">
-              {conventions.historyCommits !== undefined ? (
-                <Tag>History: {plural(conventions.historyCommits, 'commit')}</Tag>
-              ) : null}
-              <Tag tone={conventions.pushRules === 'denied' ? 'warning' : 'default'}>
-                {pushRulesLabel(conventions.pushRules)}
-              </Tag>
-            </div>
-            {conventions.text ? (
-              <Markdown text={conventions.text} className="text-[12.5px]" />
-            ) : (
-              <p className="text-sm text-muted">No conventions found.</p>
-            )}
-          </>
-        ) : (
-          <p className="text-sm text-muted">Not derived yet.</p>
-        )}
-        <TryMessage repo={view.repo} />
-      </div>
-    </Panel>
   )
 }
 
 /**
- * The hub's Rules tab: the REVIEW.md the review bot reads (repository or virtual file), nested and
- * context files with the effective rules, linked files, REVIEW.md suggestions with the AI draft,
- * image checks, derived commit conventions and the automatic review mode, one area at a time (`section`). Write controls
- * show only with `canManage`.
+ * The hub's Rules tab: the repository's review rules as one editable page. Include and block
+ * lines show as cards (Holtkeeper defaults and Image checks open their panels; files of this or
+ * another repository show a preview), suggestions sit next to the rule they belong to with Accept
+ * and Reject, `@` opens the include picker, and the header has History and What the bot reads.
+ * `section` opens `image-checks` or `defaults`, or scrolls to the first suggestion; `line` moves
+ * to a page line. Changing anything needs `canManage`.
  */
 export function RulesTab({
   repo,
   section,
-  onSection,
+  line,
 }: {
   repo: RepoRef
-  section?: string
-  onSection: (section: RulesSection) => void
+  section?: string | undefined
+  line?: string | undefined
 }) {
-  const view = useReviewRules(repo)
-  const mutations = useReviewRuleMutations(repo)
-  const current = pickRulesSection(section)
-  if (view.isError) return <ErrorState error={view.error} />
-  if (!view.data) return <Placeholder className="h-64" />
-  const data = view.data
+  const page = useRulesPage(repo)
+  if (page.isError) return <ErrorState error={page.error} />
+  if (!page.data) return <Placeholder className="h-96" />
   return (
-    <div className="flex flex-col gap-4">
-      <Segmented
-        aria-label="Rules areas"
-        options={rulesSections.map(({ id, label }) => ({
-          id,
-          label:
-            id === 'suggestions' && data.openProposals ? `${label} (${data.openProposals})` : label,
-        }))}
-        value={current}
-        onChange={onSection}
-      />
-      {current === 'review-md' ? (
-        <ReviewMdSection repo={repo} view={data} mutations={mutations} />
-      ) : null}
-      {current === 'sources' ? <SourcesSection repo={repo} view={data} /> : null}
-      {current === 'links' ? <LinksSection view={data} mutations={mutations} /> : null}
-      {current === 'suggestions' ? (
-        <SuggestionsSection repo={repo} view={data} mutations={mutations} />
-      ) : null}
-      {current === 'assets' ? (
-        <ImagesSection key={JSON.stringify(data.assets)} view={data} />
-      ) : null}
-      {current === 'commits' ? <CommitsSection view={data} /> : null}
-      {current === 'review' ? <AutomaticReviewCard repo={repo} /> : null}
-      {current === 'approvals' ? <AutoApproveCard repo={repo} /> : null}
-    </div>
+    <RulesPage
+      repo={repo}
+      view={page.data}
+      section={section}
+      line={line}
+      reload={async () => (await page.refetch()).data}
+    />
   )
 }

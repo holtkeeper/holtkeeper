@@ -137,7 +137,6 @@ export default defineConfig({
               group('Security', 'guide/security', true),
               group('Libraries', 'guide/libraries', true),
               group('Releases', 'guide/releases', true),
-              group('Chat', 'guide/chat', true),
               group('Ops', 'guide/ops', true),
               group('Settings', 'guide/settings', true),
               group('Account', 'guide/account', true),

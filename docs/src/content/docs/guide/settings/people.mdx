@@ -67,8 +67,8 @@ Search matches name, email, GitLab username; **Role** and **Status** narrow it, 
 
 | Column       | Meaning                                                                                                   |
 | ------------ | --------------------------------------------------------------------------------------------------------- |
-| Person       | Avatar, name, GitLab username (or _agent account_), and `you` on your own row.                            |
-| Role         | Super admin, Admin, Member or Agent.                                                                      |
+| Person       | Avatar, name, GitLab username (or _Agent account_, _Legacy account_), and `you` on your own row.          |
+| Role         | Super admin, Admin, Member, Agent or Legacy.                                                              |
 | Repositories | How many tracked repositories the person manages and reads through GitLab roles; _Everything_ for admins. |
 | Last seen    | Their last signed-in request.                                                                             |
 | Status       | Active, No access (their GitLab roles reach no tracked repository), Disabled.                             |
@@ -83,6 +83,7 @@ The strip ends with the last access sync. <Ui>Sync access now</Ui> (admins) read
 | Admin       | People a super admin promoted                     | Everything on every repository: people, credentials, AI budget.                                                 |
 | Member      | Everyone else who signed in with GitLab           | Read the repositories they have any GitLab role in, manage those where their role is the manage role or higher. |
 | Agent       | Accounts without GitLab for AI agents and scripts | Their preset: Viewer reads everything, Admin does everything.                                                   |
+| Legacy      | Accounts from before GitLab sign-in               | Nothing: they cannot sign in. Delete them, or they become people again when they sign in with GitLab.           |
 
 Repository access comes from GitLab: change it there. Holtkeeper reads it at each sign-in and every 6 hours. See [Permissions](/reference/permissions/) for every action.
 
@@ -127,6 +128,23 @@ the panel: a name and a preset, Viewer or Admin (super admins only). Its first l
 once; later ones come from <Ui>Issue login link</Ui> on its sheet, valid 15 minutes, 1 hour or 24
 hours. A link works once. See [Agent access to the panel](/develop/agent-access/).
 
+## Delete accounts
+
+<Ui>Delete</Ui> in a person's ⋯ menu (admins) removes the account for good after a confirmation that
+names it: its sessions end and its agent tokens stop working at once, and its preferences go with
+it. The [Audit log](/guide/settings/audit-log/) keeps what it did and shows it as _(deleted)_.
+Nobody deletes themselves or a super admin; only super admins delete admins, and the last admin
+stays. A GitLab person who still reaches a tracked repository gets a new account at their next
+sign-in.
+
+**Legacy accounts** are accounts from before GitLab sign-in that are not agent accounts. They show
+the role <Tag tone="warn">Legacy</Tag>, _Legacy account_ under the name and _Cannot sign in_ as
+repositories; the **Role** filter finds them and the strip counts them. While any exist, the
+section's ⋯ menu offers <Ui>Delete legacy accounts</Ui>: it says how many go, deletes only legacy
+accounts, and tells you which it kept (legacy admins, unless you are a super admin). Agent
+accounts and GitLab people are never part of it. Operators can do the same per account with
+[`holtkeeper users delete`](/reference/cli/#users).
+
 ## Set the catalog reach
 
 **Reach** is one level for every person and agent, without exceptions. It decides what people see of repositories outside their own access:
@@ -150,19 +168,9 @@ hours. A link works once. See [Agent access to the panel](/develop/agent-access/
 
 Changing it needs `settings:write` over everything. Findings, audits, jobs, releases, review output and source code never reach past a person's access at any level.
 
-## Make repositories read-only
-
-**Read-only repositories** lists freezes: while a repository is frozen, Holtkeeper only analyzes it and never changes it.
-
-1. Add an entry, pick the path patterns and give a reason. A new entry starts frozen.
-2. Optionally set an end date; without one the freeze lasts until removed.
-3. To keep one repository of a frozen folder writable, add an entry for it with **frozen** switched off. The most specific entry wins.
-
-Anyone with `settings:write` on a folder or repository can lift a broader freeze there.
-
 ## Who sees this section
 
-The people list needs `users:read` over everything. With only `settings:read` you see Reach and read-only repositories. Agent accounts, disabling and syncing access need `users:write` over everything; admins are made by super admins.
+The people list needs `users:read` over everything. With only `settings:read` you see Reach. Agent accounts, disabling, deleting and syncing access need `users:write` over everything; admins are made, and deleted, by super admins.
 
 ## Related
 

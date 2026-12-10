@@ -4,6 +4,8 @@ import {
   FieldError,
   Input,
   Label,
+  Radio as HeroRadio,
+  RadioGroup as HeroRadioGroup,
   Switch as HeroSwitch,
   TextArea,
   TextField as HeroTextField,
@@ -156,5 +158,47 @@ export function Checkbox({
         <Label>{label}</Label>
       </HeroCheckbox.Content>
     </HeroCheckbox>
+  )
+}
+
+/** Exactly one of a few options, each a labelled radio with an optional description. */
+export function RadioGroup<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  isDisabled,
+  className,
+}: {
+  label: ReactNode
+  options: readonly { id: T; label: ReactNode; description?: ReactNode }[]
+  value: T
+  onChange: (value: T) => void
+  isDisabled?: boolean
+  className?: string
+}) {
+  return (
+    <HeroRadioGroup
+      value={value}
+      onChange={(next: string) => {
+        const option = options.find((each) => each.id === next)
+        if (option) onChange(option.id)
+      }}
+      isDisabled={isDisabled === true}
+      className={`flex flex-col gap-3 ${className ?? ''}`}
+    >
+      <Label>{label}</Label>
+      {options.map((option) => (
+        <HeroRadio key={option.id} value={option.id}>
+          <HeroRadio.Content>
+            <HeroRadio.Control>
+              <HeroRadio.Indicator />
+            </HeroRadio.Control>
+            <Label>{option.label}</Label>
+          </HeroRadio.Content>
+          {option.description ? <Description>{option.description}</Description> : null}
+        </HeroRadio>
+      ))}
+    </HeroRadioGroup>
   )
 }

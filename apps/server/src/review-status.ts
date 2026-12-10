@@ -15,7 +15,7 @@ import type { Job, JobStatus, Store } from '@holtkeeper/store'
 import { inFleet } from './access-sync.ts'
 import { reviewTargetOf } from './mr-status.ts'
 import type { RequestOutcome } from './review-gate.ts'
-import { levelText, reviewAnalyzerOf, reviewModeFor, silentFor } from './review-mode.ts'
+import { levelText, reviewAnalyzerOf, reviewModeFor } from './review-mode.ts'
 import type { ReviewToolsAccess } from './tools/reviews.ts'
 
 /** Review records of a repository `mergeRequestReviewStatus` reads, newest first. */
@@ -72,16 +72,16 @@ interface OpenReviewThread {
 export interface MergeRequestReviewStatus {
   repo: RepoRef
   mergeRequest: MergeRequest & { headSha?: string }
-  /** Set while the repository is silent (`mergeRequests.review` mode `silent`). */
-  off?: { reason?: string }
   /**
    * Whether new commits queue a review by themselves, and why not when they do not; `level` when
-   * automatic review is off for this merge request (repository, author preference or its own).
+   * automatic review is off for this merge request (repository, author preference or its own),
+   * and `offer: false` when the repository offers nothing on its own.
    */
   automatic: {
     enabled: boolean
     reason?: string
     level?: 'repository' | 'personal' | 'merge-request'
+    offer?: boolean
   }
   active?: ActiveReviewJob
   failed?: FailedReviewJob
@@ -119,8 +119,6 @@ interface ReviewStatusDeps {
 export interface ReviewToolsDeps {
   store: ReviewStatusDeps['store'] & Partial<Pick<Store, 'kv'>>
   config: HoltkeeperConfig
-  /** Repositories Holtkeeper must not change; no review is queued for them. */
-  readOnly?: (repo: RepoRef) => Promise<boolean>
   /** Told about a queued review job. */
   onQueued?: (job: Job) => void
   /**
@@ -180,12 +178,12 @@ async function automaticReview(
   if (!inFleet(deps.config, repo.forge, repo.path))
     return { enabled: false, reason: 'Holtkeeper does not track this repository' }
   const mode = await reviewModeFor(deps, repo, { id: mr.id, authorId: mr.authorId })
-  if (mode.mode === 'silent') return { enabled: false, reason: 'the repository is silent' }
   if (mode.mode === 'off')
     return {
       enabled: false,
       level: mode.level,
-      reason: `automatic review is off (${levelText(mode.level)})${mode.reason ? `: ${mode.reason}` : ''}`,
+      offer: mode.offer,
+      reason: `automatic review is off (${mode.offer ? levelText(mode.level) : 'reviews only when someone asks'})${mode.reason ? `: ${mode.reason}` : ''}`,
     }
   if (mr.draft)
     return { enabled: false, reason: 'draft merge requests are not reviewed automatically' }
@@ -240,10 +238,9 @@ async function mergeRequestReviewStatus(
 ): Promise<MergeRequestReviewStatus> {
   const { store, config, forge } = deps
   const ref = reviewRef(mergeRequest.id)
-  const [records, jobs, off, automatic, discussions] = await Promise.all([
+  const [records, jobs, automatic, discussions] = await Promise.all([
     store.analyses.list({ repo, kind: 'review', limit: RECORD_SCAN }),
     store.jobs.list({ repo, limit: JOB_SCAN }),
-    silentFor(deps, repo),
     automaticReview(deps, repo, mergeRequest),
     forge.listDiscussions?.(repo.path, mergeRequest.id).catch(() => undefined),
   ])
@@ -304,7 +301,6 @@ async function mergeRequestReviewStatus(
   return {
     repo,
     mergeRequest,
-    ...(off && { off }),
     automatic,
     ...(running && {
       active: {
@@ -359,8 +355,7 @@ const parseRepo = (value: string): RepoRef | undefined => {
  * `code_review` for one caller: repositories the caller may read analyses of (`canRead`) on a
  * configured forge, merge requests found through the forge, the state from
  * `mergeRequestReviewStatus`. `review` also makes sure a review of the head is coming: when the
- * merge request is open, reviews are on, the repository is not read-only, no review job waits or
- * runs and no run covers the head, it queues a plain review of the head (trigger `command`, the
+ * merge request is open, no review job waits or runs and no run covers the head, it queues a plain review of the head (trigger `command`, the
  * same job a webhook queues, so the two never run twice). A run that found nothing new since an
  * earlier head covers the head too. While reviews start by themselves on new commits it first
  * waits `AUTOMATIC_REVIEW_GRACE_MS` from the first request for that head (remembered in
@@ -415,16 +410,9 @@ export function reviewToolsAccess(
       const { repo, forge, mr } = await find(value, query)
       const current = await mergeRequestReviewStatus({ ...deps, forge }, repo, mr)
       const head = mr.headSha
-      if (
-        current.off ||
-        mr.state !== 'open' ||
-        current.active ||
-        !head ||
-        current.reviewedHead === head
-      )
+      if (mr.state !== 'open' || current.active || !head || current.reviewedHead === head)
         return { status: current }
       if (!current.runsComplete) return { status: current, request: 'unknown' }
-      if (await deps.readOnly?.(repo)) return { status: current, request: 'read-only' }
 
       const { kv } = deps.store
       const key = (what: string) => `review-${what}:${repo.forge}:${repo.path}!${mr.id}:${head}`

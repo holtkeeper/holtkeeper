@@ -135,7 +135,7 @@ beforeEach(async () => {
     run('shapes/square', { mergeRequest: 9, phase: 'update', costUsd: 1, at: daysAgo(3) }),
     run('shapes/square', { costUsd: 0.25, at: daysAgo(20) }),
     run('colors/red', { mergeRequest: 2, phase: 'initial', costUsd: 10 }),
-    run('shapes/circle', { taskKind: 'chat', costUsd: 50 }),
+    run('shapes/circle', { taskKind: 'ask', costUsd: 50 }),
     run('shapes/circle', { mergeRequest: 4, phase: 'initial', at: daysAgo(40), costUsd: 70 }),
   ])
     // oxlint-disable-next-line no-await-in-loop -- records keep their order

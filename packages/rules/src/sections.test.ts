@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  countRules,
   headingPathOf,
   lineOfSection,
   rulesBlockOf,
@@ -88,4 +89,8 @@ describe('rulesBlockOf', () => {
     expect(rulesBlockOf(prompt, 'AGENTS.md')).toBe('b')
     expect(rulesBlockOf(prompt, 'missing')).toBeUndefined()
   })
+})
+
+test('countRules counts list items outside fences', () => {
+  expect(countRules('- a\n  - b\n1. c\n* d\n+ e\n```\n- f\n```\n-not\n')).toBe(5)
 })

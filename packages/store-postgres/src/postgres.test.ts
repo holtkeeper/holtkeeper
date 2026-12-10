@@ -223,58 +223,25 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     await store.close()
   })
 
-  test('migration 25 adds chat context; old rows read empty', async () => {
+  test('migration 48 drops the chat tables and keeps the Slack ones', async () => {
     const schema = nextSchema()
     await migrate(
       admin!,
       schema,
-      migrations.filter((step) => step.version <= 23),
-    )
-    const at = '2026-11-01T00:00:00.000Z'
-    await admin!.unsafe(
-      `INSERT INTO ${schema}.chat_threads (id, updated_at, archived, data) VALUES ($1, $2, false, $3)`,
-      [
-        't1',
-        at,
-        {
-          id: 't1',
-          title: 'Widget rollout',
-          createdBy: 'user-1',
-          createdAt: at,
-          updatedAt: at,
-          archived: false,
-          autoReply: false,
-          participants: ['user-1'],
-        },
-      ],
+      migrations.filter((step) => step.version <= 47),
     )
     await admin!.unsafe(
-      `INSERT INTO ${schema}.chat_messages (id, thread_id, author_id, created_at, data)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [
-        'm1',
-        't1',
-        'user-1',
-        at,
-        {
-          id: 'm1',
-          threadId: 't1',
-          authorType: 'human',
-          authorId: 'user-1',
-          body: 'Hi',
-          mentions: [],
-          createdAt: at,
-        },
-      ],
+      `INSERT INTO ${schema}.chat_threads (id, updated_at, archived, data)
+       VALUES ('t1', '2026-11-01T00:00:00.000Z', false, '{}'::jsonb)`,
     )
-    expect(await migrate(admin!, schema)).toEqual(
-      migrations.filter((step) => step.version > 23).map((step) => step.version),
+    expect(await migrate(admin!, schema)).toContain(48)
+    const tables: { name: string }[] = await admin!.unsafe(
+      'SELECT table_name AS name FROM information_schema.tables WHERE table_schema = $1',
+      [schema],
     )
-    const store = postgresStore({ url: url!, schema })
-    expect((await store.chat.getThread('t1'))?.contextRepos).toEqual([])
-    expect((await store.chat.getMessage('m1'))?.refs).toEqual([])
-    expect(await store.chat.context('t1')).toMatchObject({ messageCount: 1, repos: [] })
-    await store.close()
+    const names = tables.map((row) => row.name)
+    expect(names.filter((name) => name.startsWith('chat_'))).toEqual([])
+    expect(names).toEqual(expect.arrayContaining(['slack_messages', 'slack_replies']))
   })
 
   test('migration 21 removes what retired analyzers and settings left behind', async () => {
@@ -1210,6 +1177,71 @@ describe.skipIf(!url || !admin)('postgres store', () => {
     ])
     expect(await value('mcp:tokens:u2')).toEqual([{ id: 't3' }])
     expect(await value('other')).toEqual({ toolsets: 1 })
+  })
+
+  test('migration 49 marks users without an identity who signed in with a passkey as legacy', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 48),
+    )
+    const exec = (query: string, params: unknown[] = []) =>
+      admin!.unsafe(query.replaceAll('$schema', schema), params)
+    for (const id of ['person', 'enrolled', 'agent', 'gitlab', 'quiet'])
+      await exec(
+        `INSERT INTO $schema.users (id, name, grants, disabled, session_version, created_at)
+         VALUES ($1, $1, '[]', false, 1, now())`,
+        [id],
+      )
+    await exec(
+      `INSERT INTO $schema.identities (provider, subject, user_id) VALUES ('gitlab', '7', 'gitlab')`,
+    )
+    const events: [string, string, Record<string, unknown> | undefined][] = [
+      ['person', 'user.login', { method: 'passkey' }],
+      ['enrolled', 'passkey.registered', undefined],
+      ['agent', 'user.login', { method: 'login' }],
+      ['agent', 'user.login', { method: 'link' }],
+      ['gitlab', 'passkey.registered', undefined],
+      ['quiet', 'user.update', undefined],
+    ]
+    for (const [index, [target, action, details]] of events.entries())
+      // oxlint-disable-next-line no-await-in-loop -- seq must follow insertion order
+      await exec(
+        `INSERT INTO $schema.audit_events (seq, id, at, actor_id, action, target_type, target_id, outcome, via, event)
+         VALUES ($1, $2, now(), $3, $4, 'user', $3, 'ok', 'ui', ${json({ action, details })})`,
+        [index + 1, `e${index}`, target, action],
+      )
+    expect(await migrate(admin!, schema)).toContain(49)
+    const store = postgresStore({ url: url!, schema })
+    const legacy = (await store.users.listUsers()).filter((u) => u.legacy).map((u) => u.id)
+    expect(legacy).toEqual(['person', 'enrolled'])
+    await store.close()
+  })
+
+  test('migration 50 adds the rules page kind and turns silent gates into no-offer ones', async () => {
+    const schema = nextSchema()
+    await migrate(
+      admin!,
+      schema,
+      migrations.filter((step) => step.version <= 49),
+    )
+    const exec = (query: string) => admin!.unsafe(query.replaceAll('$schema', schema))
+    await exec(
+      `INSERT INTO $schema.review_files (repo, text, use_virtual, version, updated_at, updated_by)
+       VALUES ('work:acme/widget', '- Old.', true, 1, now(), 'u1')`,
+    )
+    await exec(
+      `INSERT INTO $schema.review_gates (forge, repo, merge_request, level, requests, created_at, updated_at)
+       VALUES ('work', 'acme/widget', 3, 'silent', 0, now(), now())`,
+    )
+    expect(await migrate(admin!, schema)).toContain(50)
+    const store = postgresStore({ url: url!, schema })
+    expect(await store.reviewRules.getFile('work:acme/widget')).toMatchObject({ kind: 'virtual' })
+    expect(await store.reviewGates.get({ forge: 'work', path: 'acme/widget' }, 3)).toMatchObject({
+      level: 'no-offer',
+    })
+    await store.close()
   })
 })
 

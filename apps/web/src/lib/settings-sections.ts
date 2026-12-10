@@ -25,7 +25,7 @@ export const settingsSections: Readonly<
     label: 'People & access',
     description:
       'Who can sign in, what each person may do, and what people and agents read past their grants',
-    keys: ['access.catalogReach', 'repo.freeze'],
+    keys: ['access.catalogReach'],
   },
   ai: {
     label: 'AI',
@@ -136,7 +136,7 @@ export const pageSettingKeys: Readonly<Record<SettingsPage, readonly string[]>> 
   licenses: ['analyzers.licenses'],
   branches: ['analyzers.branches'],
   releases: ['releases'],
-  reviews: ['analyzers.review', 'analyzers.rule-miner', 'review.assets'],
+  reviews: ['analyzers.review', 'analyzers.rule-miner', 'review.assets', 'review.defaults'],
 }
 
 /** Where a page that owns settings lives: its place in the shell and its route. */

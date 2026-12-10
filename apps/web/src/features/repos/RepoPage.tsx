@@ -21,6 +21,9 @@ import { RepoReleasesTab } from '../repo/tabs/RepoReleasesTab.tsx'
 import { RepoReviewsTab } from '../repo/tabs/RepoReviewsTab.tsx'
 import { RepoSecurityTab } from '../repo/tabs/RepoSecurityTab.tsx'
 import { RepoSettingsTab } from '../repo/tabs/RepoSettingsTab.tsx'
+import { AutoApproveTab } from '../review-rules/AutoApproveTab.tsx'
+import { AutomaticReviewTab } from '../review-rules/AutomaticReviewTab.tsx'
+import { CommitConventionsTab } from '../review-rules/CommitConventionsTab.tsx'
 import { RulesTab } from '../review-rules/RulesTab.tsx'
 import { RepoNotFound } from '../shell/NotFound.tsx'
 import { useSession } from '../shell/session.ts'
@@ -175,12 +178,16 @@ function Hub({
       ) : null}
       {tab === 'releases' ? <RepoReleasesTab repo={repo} /> : null}
       {tab === 'rules' ? (
-        <RulesTab
+        <RulesTab repo={repo} section={search.section} line={search.line} />
+      ) : null}
+      {tab === 'automatic-review' ? (
+        <AutomaticReviewTab
           repo={repo}
-          {...(search.section ? { section: search.section } : {})}
-          onSection={(section) => go('rules', section)}
+          bot={(summary?.review ?? overview?.data?.review)?.botUsername}
         />
       ) : null}
+      {tab === 'auto-approve' ? <AutoApproveTab repo={repo} /> : null}
+      {tab === 'commits' ? <CommitConventionsTab repo={repo} /> : null}
       {tab === 'settings' ? (
         <RepoSettingsTab repo={repo} {...(search.section ? { section: search.section } : {})} />
       ) : null}
@@ -191,8 +198,9 @@ function Hub({
 
 /**
  * The repository hub: header with avatar, path, forge, default branch and the Updates tag,
- * the health strip, then the tabs Overview, Security, Libraries, Reviews, Rules, Releases and
- * Settings as the `tab`, `section`, `file` and `ref` search parameters choose. The overview behind
+ * the health strip, then the tabs Overview, Reviews, Rules, Automatic review, Auto-approve,
+ * Commit conventions, Security, Libraries, Releases and Settings as the `tab`, `section`, `file`,
+ * `ref` and `line` search parameters choose. The overview behind
  * the strip and the Overview tab is read only with `analyses:read`.
  */
 export function RepoPage() {

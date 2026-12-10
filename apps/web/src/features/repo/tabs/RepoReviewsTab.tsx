@@ -36,8 +36,8 @@ export function RepoReviewsTab({
             <ReviewSetupCard repo={repo} setup={setup} configurable={configurable} />
           ) : (
             <p className="text-xs text-muted">
-              {setup.state === 'silent'
-                ? (setup.offReason ?? 'Reviews run without posting comments.')
+              {setup.offer === false
+                ? (setup.offReason ?? 'Reviews run only when someone asks.')
                 : 'Every merge request is reviewed when it opens and when new commits arrive.'}
             </p>
           )}

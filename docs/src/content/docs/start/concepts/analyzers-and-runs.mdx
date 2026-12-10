@@ -25,7 +25,7 @@ flowchart LR
 
 Each analyzer has a kind (`review`, `audit`, `licenses`, `stack`, `api-surface`, ...), options and a scope: most work on one repository, a few on a forge's whole fleet. Options are ordinary scoped settings named `analyzers.<kind>`, so a folder can set its own asset budgets or review strictness while the rest of the fleet keeps the defaults. You find them on the page that owns the analyzer (its <Button ghost>Configure</Button> button) and all together in **Settings › Analyzers**.
 
-Some analyzers only read: they produce data and reports. Others write: the review posts comments on merge requests. Writing analyzers respect [freezes and review switches](/start/concepts/policies/).
+Some analyzers only read: they produce data and reports. Others write: the review posts comments on merge requests. Writing analyzers respect the [review mode](/start/concepts/policies/): a repository reviewed only when someone asks gets nothing posted on its own.
 
 An analyzer only runs where it applies. Translations, for example, run only in repositories with translation files, so an analyzer added to every repository still skips repositories with nothing to do.
 

@@ -29,7 +29,7 @@ export type PaletteKind = (typeof paletteKinds)[number]
 export type PaletteFilter = 'all' | PaletteKind
 
 /** Commands the palette runs instead of opening a page. */
-type PaletteActionId = 'theme' | 'docs' | 'sign-out' | 'new-thread'
+type PaletteActionId = 'theme' | 'docs' | 'sign-out'
 
 /** The status a repository result shows, from its overall health. */
 export type PaletteTone = 'ok' | 'warning' | 'danger' | 'none'
@@ -361,12 +361,8 @@ export function peopleItems(users: readonly UserView[]): PaletteItem[] {
   }))
 }
 
-/** The actions available: theme, docs, sign out when the provider has sessions, a new chat thread. */
-export function actionItems(options: {
-  theme: 'light' | 'dark'
-  signOut: boolean
-  chat: boolean
-}): PaletteItem[] {
+/** The actions available: theme, docs, sign out when the provider has sessions. */
+export function actionItems(options: { theme: 'light' | 'dark'; signOut: boolean }): PaletteItem[] {
   const next = options.theme === 'dark' ? 'light' : 'dark'
   return [
     {
@@ -385,18 +381,6 @@ export function actionItems(options: {
       keywords: 'docs help',
       action: 'docs',
     },
-    ...(options.chat
-      ? [
-          {
-            id: 'actions:new-thread',
-            kind: 'actions',
-            title: 'New chat thread',
-            subtitle: 'Start a thread for everyone or one repository',
-            keywords: 'chat ask',
-            action: 'new-thread',
-          } satisfies PaletteItem,
-        ]
-      : []),
     ...(options.signOut
       ? [
           {

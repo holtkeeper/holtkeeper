@@ -1,35 +1,74 @@
 import type {
   MergeRequestReviewMode,
+  PageDirectiveView,
+  PageSuggestionView,
   RepoReviewSettings,
   ReviewAssetsView,
-  ReviewDraftState,
-  ReviewLinkSource,
-  ReviewProposal,
   ReviewRulesConventions,
-  ReviewRulesView,
 } from '@holtkeeper/api'
+import { countRules } from '@holtkeeper/rules'
 
-/** Areas of the hub's Rules tab, in display order; its `section` search parameter. */
-export const rulesSections = [
-  { id: 'review-md', label: 'REVIEW.md' },
-  { id: 'sources', label: 'Other sources' },
-  { id: 'links', label: 'Linked files' },
-  { id: 'suggestions', label: 'Suggestions' },
-  { id: 'assets', label: 'Image checks' },
-  { id: 'commits', label: 'Commit conventions' },
-  { id: 'review', label: 'Automatic review' },
-  { id: 'approvals', label: 'Auto-approve' },
-] as const
+import { plural } from './format.ts'
 
-export type RulesSection = (typeof rulesSections)[number]['id']
+/** The review mode a form or a stored value describes; `offer` only matters with `requested`. */
+export interface ReviewModeChoice {
+  mode: MergeRequestReviewMode
+  offer?: boolean | undefined
+}
 
-/** `value` as a Rules section, the first one for anything else. */
-export const pickRulesSection = (value: string | undefined): RulesSection =>
-  rulesSections.find((section) => section.id === value)?.id ?? 'review-md'
+/** One of the three ways a repository can treat its merge requests. */
+export type ReviewModeColumn = 'automatic' | 'offer' | 'asked'
+
+/** The column of `choice`: `requested` without an offer is "Ask only". */
+export const reviewModeColumn = (choice: ReviewModeChoice): ReviewModeColumn =>
+  choice.mode === 'automatic' ? 'automatic' : choice.offer === false ? 'asked' : 'offer'
+
+const modeLabels: Record<ReviewModeColumn, string> = {
+  automatic: 'Automatic',
+  offer: 'Only when asked · offer',
+  asked: 'Only when asked',
+}
 
 /** How a `mergeRequests.review` mode reads in the panel. */
-export const reviewModeLabel = (mode: MergeRequestReviewMode) =>
-  mode === 'automatic' ? 'Automatic' : mode === 'requested' ? 'Only when requested' : 'Silent'
+export const reviewModeLabel = (choice: ReviewModeChoice): string =>
+  modeLabels[reviewModeColumn(choice)]
+
+/** One row of "What happens on a merge request": the event and what each mode does. */
+export interface ReviewModeRow {
+  event: string
+  outcome: Record<ReviewModeColumn, string>
+}
+
+/** The columns of the table, in display order, with their headings. */
+export const reviewModeColumns: readonly { id: ReviewModeColumn; label: string }[] = [
+  { id: 'automatic', label: 'Automatic' },
+  { id: 'offer', label: 'Ask + offer' },
+  { id: 'asked', label: 'Ask only' },
+]
+
+/** What each mode does on the events of a merge request, as the Automatic review tab shows it. */
+export const reviewModeTable: readonly ReviewModeRow[] = [
+  { event: 'New MR', outcome: { automatic: 'Review', offer: 'Offer', asked: 'Nothing' } },
+  { event: 'New push', outcome: { automatic: 'Review', offer: 'Nothing', asked: 'Nothing' } },
+  { event: 'Someone asks', outcome: { automatic: 'Review', offer: 'Review', asked: 'Review' } },
+  {
+    event: 'Pushes after that',
+    outcome: { automatic: 'Review', offer: 'Ask again', asked: 'Ask again' },
+  },
+]
+
+/**
+ * The comment Holtkeeper posts on a new merge request when it only offers reviews, as Markdown in
+ * the bot's own words; the Start review button follows it.
+ */
+export function offerCommentOf(input: { reason?: string; bot?: string }): string {
+  const reason = input.reason?.trim()
+  const bot = input.bot ? `@${input.bot}` : 'Holtkeeper'
+  return [
+    `**Automatic review is off for this repository.**${reason ? ` Reason: ${reason}` : ''}`,
+    `Anyone can start one: press Start review, mention ${bot} in a comment or write \`/holtkeeper review\`.`,
+  ].join('\n\n')
+}
 
 /** Where a repository's review mode comes from, in one line. */
 export function reviewSourceText(view: Pick<RepoReviewSettings, 'source' | 'pattern'>): string {
@@ -39,92 +78,45 @@ export function reviewSourceText(view: Pick<RepoReviewSettings, 'source' | 'patt
   return 'Default'
 }
 
-/** How the root REVIEW.md the review bot reads is described, with a tone for its tag. */
-export function reviewMdMode(view: Pick<ReviewRulesView, 'reviewMd' | 'realFile'>): {
-  label: string
-  tone: 'success' | 'info' | 'warning'
-  detail: string
-} {
-  if (view.reviewMd === 'repo')
-    return {
-      label: 'Repository file',
-      tone: 'success',
-      detail: `The bot reads ${view.realFile?.path ?? 'REVIEW.md'} from the default branch.`,
-    }
-  if (view.reviewMd === 'virtual')
-    return {
-      label: 'Virtual file',
-      tone: 'info',
-      detail: view.realFile
-        ? 'The bot reads the file kept in Holtkeeper instead of the repository file.'
-        : 'The bot reads the file kept in Holtkeeper; the repository has none.',
-    }
-  return {
-    label: 'None',
-    tone: 'warning',
-    detail: 'No REVIEW.md: the bot reviews with context files and linked files only.',
-  }
+/** Where a suggestion comes from: "from 3 dismissed findings in !471, !476"; never names people. */
+export function suggestionSourceText(
+  item: Pick<PageSuggestionView, 'count' | 'origin' | 'mergeRequests'>,
+): string {
+  const source =
+    item.origin === 'dismissal'
+      ? `from ${plural(item.count, 'dismissed finding')}`
+      : item.origin === 'downvote'
+        ? `from ${plural(item.count, 'down-voted finding')}`
+        : 'from the rule miner'
+  const refs = item.mergeRequests.map((id) => `!${id}`).join(', ')
+  return refs ? `${source} in ${refs}` : source
 }
 
-/** How a linked file reads: `acme/base › docs/review.md`, `acme/base › virtual REVIEW.md`. */
-export function linkSourceLabel(source: ReviewLinkSource): string {
-  const path = source.repo.slice(source.repo.indexOf(':') + 1)
-  return `${path} › ${source.kind === 'virtual' ? 'virtual REVIEW.md' : (source.path ?? 'REVIEW.md')}`
+const statusTexts: Record<Exclude<PageDirectiveView['status'], 'ok' | 'missing'>, string> = {
+  unreadable: 'Could not be read; the bot skips it for now',
+  forbidden: 'You cannot read this repository; the bot still does',
+  'other-forge': 'Not on this forge',
+  'unknown-repo': 'Repository unknown',
+  cycle: 'Already included above (cycle)',
+  'too-deep': 'Included too deep: pages nest 3 levels at most',
 }
 
-/** What a person picks in the add-link form: the source's REVIEW.md, its virtual file or a path. */
-export type LinkChoice = 'review-md' | 'virtual' | 'path'
-
-/** The link source of an add-link form; undefined while it is incomplete. */
-export function linkSourceOf(
-  repo: string | undefined,
-  choice: LinkChoice,
-  path: string,
-): ReviewLinkSource | undefined {
-  if (!repo) return undefined
-  if (choice === 'virtual') return { repo, kind: 'virtual' }
-  const file = choice === 'review-md' ? 'REVIEW.md' : path.trim().replace(/^\/+/, '')
-  return file ? { repo, kind: 'file', path: file } : undefined
+/** Why an include card is in the warning tone, in words; `undefined` for a readable include. */
+export function includeStatusText(
+  status: PageDirectiveView['status'],
+  branch?: string,
+): string | undefined {
+  if (status === 'ok') return undefined
+  if (status === 'missing') return branch ? `File not found on ${branch}` : 'File not found'
+  return statusTexts[status]
 }
 
-/** The source others link to share this repository's own file: its virtual file or REVIEW.md. */
-export const ownSourceOf = (
-  view: Pick<ReviewRulesView, 'repo' | 'reviewMd' | 'realFile'>,
-): ReviewLinkSource | undefined =>
-  view.reviewMd === 'virtual'
-    ? { repo: view.repo, kind: 'virtual' }
-    : view.reviewMd === 'repo'
-      ? { repo: view.repo, kind: 'file', path: view.realFile?.path ?? 'REVIEW.md' }
-      : undefined
-
-const origins: Record<ReviewProposal['origin'], string> = {
-  dismissal: 'Dismissed finding',
-  downvote: 'Down-voted finding',
-  miner: 'Rule miner',
-}
-
-const originOrder: readonly ReviewProposal['origin'][] = ['dismissal', 'downvote', 'miner']
-
-/** The label of a proposal's origin chip. */
-export const proposalOriginLabel = (origin: ReviewProposal['origin']): string => origins[origin]
-
-/** Open proposals per origin, in chip order, leaving out origins with none. */
-export function proposalCounts(
-  proposals: readonly Pick<ReviewProposal, 'origin'>[],
-): { origin: ReviewProposal['origin']; label: string; count: number }[] {
-  return originOrder.flatMap((origin) => {
-    const count = proposals.filter((proposal) => proposal.origin === origin).length
-    return count ? [{ origin, label: origins[origin], count }] : []
-  })
-}
-
-/** What the draft area shows for a draft state. */
-export function draftStep(
-  state: ReviewDraftState | undefined,
-): 'idle' | 'running' | 'failed' | 'ready' {
-  if (!state || state.status === 'none') return 'idle'
-  if (state.status === 'done') return 'ready'
-  return state.status
+/** The start of a previewed file (its first `lines` lines) and how many rules come after it. */
+export function previewSlice(text: string, lines = 40): { shown: string; moreRules: number } {
+  const all = text.split('\n')
+  if (all.length <= lines) return { shown: text, moreRules: 0 }
+  const shown = all.slice(0, lines).join('\n')
+  return { shown, moreRules: Math.max(countRules(text) - countRules(shown), 0) }
 }
 
 /** Words for whether push rules fed the commit conventions. */

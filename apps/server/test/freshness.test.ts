@@ -14,7 +14,6 @@ import {
   noteHead,
   sweepFreshness,
 } from '../src/freshness.ts'
-import { opsToolset } from '../src/tools/ops.ts'
 
 let store: Store
 let clock: Date
@@ -261,31 +260,6 @@ describe('freshness sweeper', () => {
     })
   })
 
-  test('writing analyzers are skipped on frozen repositories unless they only report', async () => {
-    const options = z.object({ dryRun: z.boolean().default(false) })
-    const list = [
-      analyzer('bumper', { on: 'time', cadence: '1d' }, { exclusive: true, options }),
-      analyzer('reporter', { on: 'time', cadence: '1d' }, { exclusive: true, options }),
-      analyzer('translate', { on: 'time', cadence: '1d' }),
-    ]
-    await putSetting('repo.freeze', { reason: 'Shared library' }, { repos: ['work:games/a'] })
-    await putSetting('analyzers.reporter', { dryRun: true }, { all: true })
-    await sweep(list)
-    expect(await queued()).toEqual([
-      'bumper tools/b',
-      'reporter games/a',
-      'reporter tools/b',
-      'translate games/a',
-      'translate tools/b',
-    ])
-    const status = await freshnessStatus(deps(list), { repo: { forge: 'work', path: 'games/a' } })
-    expect(status.find((entry) => entry.analyzer === 'bumper')?.decision).toEqual({
-      action: 'skip',
-      reason:
-        'the repository is read-only for Holtkeeper (repo.freeze) and the analyzer would change it',
-    })
-  })
-
   test('an analyzer turned off reads as skipped even while its record is fresh', async () => {
     const list = [analyzer('audit', { on: 'time', cadence: '7d' })]
     await record('games/a', 'audit', '2026-11-11T00:00:00.000Z')
@@ -409,36 +383,5 @@ describe('freshness sweeper', () => {
     expect(all.analyzers).toEqual([
       { analyzer: 'weekly', stale: 1, waiting: 0, fresh: 1, skipped: 0 },
     ])
-  })
-
-  test('analysis_status reports per analyzer for readable repositories only', async () => {
-    await record('games/a', 'weekly', '2026-11-01T00:00:00.000Z', sha('a'))
-    const tools = opsToolset({
-      repoOf: (value) =>
-        value === 'work:games/a' ? { forge: 'work', path: 'games/a' } : undefined,
-      jobs: async () => [],
-      job: async () => undefined,
-      log: async () => ({ total: 0, offset: 0, lines: [], complete: false, steps: [] }),
-      why: async () => ({ origin: '', mode: 'host' }),
-      stats: async () => {
-        throw new Error('not used')
-      },
-      freshness: (repo) => freshnessStatus(deps(), { repo }, { timezone: 'UTC' }),
-    }).tools
-    const call = async (repo: string) => {
-      const tool = tools.find((candidate) => candidate.name === 'analysis_status')
-      if (!tool) throw new Error('analysis_status missing')
-      return tool.run({ repo }, { dir: '.', signal: new AbortController().signal })
-    }
-    const text = await call('work:games/a')
-    expect(text).toContain('weekly: stale, due (cadence 7d elapsed)')
-    expect(text).toContain('record sha aaaaaaa')
-    expect(text).toContain('would run now: yes')
-    expect(text).toContain(
-      'shapes: stale or due, waiting (the default-branch head is not known yet)',
-    )
-    expect(await call('work:tools/b').catch((error: Error) => error.message)).toContain(
-      'No readable',
-    )
   })
 })

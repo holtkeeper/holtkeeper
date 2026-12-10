@@ -11,7 +11,7 @@ const triggers: Record<JobTrigger, (job: Job) => string> = {
   schedule: (job) => `Schedule ${job.schedule ?? 'unknown'} queued it`,
   manual: (job) =>
     job.schedule ? `A person ran schedule ${job.schedule} by hand` : 'A person queued it by hand',
-  command: () => 'A chat or merge request command queued it',
+  command: () => 'A merge request command queued it',
   webhook: () => 'A forge webhook queued it',
   tag: (job) => (job.ref ? `The tag ${job.ref} queued it` : 'A new tag queued it'),
   push: (job) => `A push to ${job.ref ?? 'the default branch'} queued it`,

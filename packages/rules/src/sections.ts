@@ -133,3 +133,15 @@ export function rulesBlockOf(prompt: string, label: string): string | undefined 
   const end = prompt.indexOf('\n</rules>', start)
   return start < 0 || end < 0 ? undefined : prompt.slice(start + 2, end)
 }
+
+/** The list items of `text` outside code fences, top-level and nested: what "N rules" counts. */
+export function countRules(text: string): number {
+  let fence = false
+  let count = 0
+  for (const line of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence
+    if (fence) continue
+    if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) count++
+  }
+  return count
+}

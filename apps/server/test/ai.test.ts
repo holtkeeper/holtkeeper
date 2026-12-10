@@ -122,7 +122,7 @@ async function seedWeeks(budget: { weeklyUsd: number; reserveUsd: number }) {
   await store.aiUsage.append(
     run('2026-11-11T12:00:00.000Z', 'tools/cli', {
       costUsd: 3,
-      taskKind: 'chat',
+      taskKind: 'ask',
       actor: 'jane',
       interactive: true,
       subject: 'thread about widgets',
@@ -258,7 +258,7 @@ describe('ai routes', () => {
       ['', 3],
       ['review', 2],
     ])
-    expect(body.topTaskKinds.map((b) => b.key.taskKind)).toEqual(['chat', 'review'])
+    expect(body.topTaskKinds.map((b) => b.key.taskKind)).toEqual(['ask', 'review'])
     expect(body.forecast).toMatchObject({ spentUsd: 5, automaticUsd: 2, forecastUsd: 9, weeks: 1 })
     expect(body.cacheHitRatio).toBeCloseTo(0.75)
     expect(body.errorRate).toBe(0)
@@ -307,14 +307,10 @@ describe('ai routes', () => {
     expect((await get(app, '/api/ai/overview?activity=6m', as('games-knowledge'))).status).toBe(403)
   })
 
-  test('overview: feature, origin and model narrow everything but budgets and caps', async () => {
+  test('overview: feature, origin and model narrow everything but budgets', async () => {
     await seedWeeks({ weeklyUsd: 10, reserveUsd: 2 })
     const app = setup(noAuth(), thursday)
     const all = await getOverview(app, '/api/ai/overview')
-    expect(all.body.caps).toEqual({
-      chatReplyUsd: 0.4,
-      chatReplyAvgUsd: 3,
-    })
     const days = all.body.forecast.days ?? []
     expect(days.length).toBeGreaterThan(0)
     expect(days.reduce((sum, day) => sum + day.usd, 0)).toBeCloseTo(
@@ -322,14 +318,13 @@ describe('ai routes', () => {
       10,
     )
 
-    const chat = await getOverview(app, '/api/ai/overview?feature=chat')
-    expect(chat.status).toBe(200)
-    expect(chat.body.current).toMatchObject({ automaticUsd: 0, totals: { runs: 1, costUsd: 3 } })
-    expect(chat.body.topTaskKinds.map((b) => b.key.taskKind)).toEqual(['chat'])
-    expect(chat.body.forecast).toMatchObject({ spentUsd: 3, weeks: 0 })
-    expect(chat.body.budgets.find((b) => b.id === 'global-budget')).toMatchObject({ spentUsd: 5 })
-    expect(chat.body.automaticStopsAt).toBe(all.body.automaticStopsAt)
-    expect(chat.body.caps).toEqual(all.body.caps)
+    const ask = await getOverview(app, '/api/ai/overview?feature=ask')
+    expect(ask.status).toBe(200)
+    expect(ask.body.current).toMatchObject({ automaticUsd: 0, totals: { runs: 1, costUsd: 3 } })
+    expect(ask.body.topTaskKinds.map((b) => b.key.taskKind)).toEqual(['ask'])
+    expect(ask.body.forecast).toMatchObject({ spentUsd: 3, weeks: 0 })
+    expect(ask.body.budgets.find((b) => b.id === 'global-budget')).toMatchObject({ spentUsd: 5 })
+    expect(ask.body.automaticStopsAt).toBe(all.body.automaticStopsAt)
 
     const people = await getOverview(app, '/api/ai/overview?origin=interactive')
     expect(people.body.current).toMatchObject({ automaticUsd: 0, totals: { costUsd: 3 } })
@@ -344,8 +339,8 @@ describe('ai routes', () => {
       '/api/ai/usage?from=2026-11-01T00:00:00Z&feature=reviews&groupBy=taskKind',
     )
     expect(usage.body.buckets.map((b) => [b.key.taskKind, b.runs])).toEqual([['review', 4]])
-    const runs = await getRuns(app, '/api/ai/runs?feature=chat')
-    expect(runs.body.runs.map((r) => r.taskKind)).toEqual(['chat'])
+    const runs = await getRuns(app, '/api/ai/runs?feature=ask')
+    expect(runs.body.runs.map((r) => r.taskKind)).toEqual(['ask'])
   })
 
   test('week: spend by task kind, analyzer and provider within what the caller may read', async () => {
@@ -356,7 +351,7 @@ describe('ai routes', () => {
     expect(all.body.week).toEqual(week)
     expect(all.body.totals).toMatchObject({ runs: 3, costUsd: 5, unknownCost: 1 })
     expect(all.body.byTaskKind.map((b) => [b.key.taskKind, b.costUsd])).toEqual([
-      ['chat', 3],
+      ['ask', 3],
       ['review', 2],
     ])
     expect(all.body.byAnalyzer.map((b) => [b.key.analyzer, b.runs])).toEqual([

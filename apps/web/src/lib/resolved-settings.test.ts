@@ -154,16 +154,12 @@ describe('orgRows', () => {
   })
 })
 
-test('repo.freeze reads as read-only or writable here', () => {
-  expect(settingValueText('repo.freeze', { reason: 'Vendored kit' })).toBe(
-    'Read-only: Vendored kit',
-  )
-  expect(settingValueText('repo.freeze', { frozen: false, reason: 'Reviewed lib' })).toBe(
-    'Writable here: Reviewed lib',
-  )
+test('mergeRequests.review reads as its mode and reason', () => {
+  expect(settingValueText('mergeRequests.review', { mode: 'automatic' })).toBe('Automatic')
   expect(
-    settingValueText('repo.freeze', { frozen: false, until: '2026-12-01T00:00:00.000Z' }),
-  ).toBe('Writable here · until 2026-12-01T00:00:00.000Z')
+    settingValueText('mergeRequests.review', { mode: 'requested', offer: false, reason: 'Kit' }),
+  ).toBe('Only when asked: Kit')
+  expect(settingValueText('mergeRequests.review', { mode: 'requested' })).toBe('Offer on new MRs')
   expect(settingValueText('repo.tests', { expected: false })).toBeUndefined()
 })
 

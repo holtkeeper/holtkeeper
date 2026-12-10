@@ -21,7 +21,6 @@ import { z } from 'zod'
 
 import { egressJobEnv, goPrivateJobEnv } from './go-private.ts'
 import { librariesConfigOf } from './libraries.ts'
-import { type ReadOnlyRepos, readOnlyRepos } from './read-only.ts'
 import { analyzerOffFor } from './repo-analyzers.ts'
 import { reviewCancelReason } from './review-mode.ts'
 import { RUN_ONLY_ANALYZERS, jobTarget } from './routes/jobs.ts'
@@ -35,8 +34,6 @@ export interface JobsOptions {
   agentFor?: AgentFor
   /** The SSH key of each forge, for job checkouts. */
   gitKeyFor?: GitKeyFor
-  /** Repositories nothing may be pushed to over git (the `repo.freeze` setting). */
-  readOnly?: ReadOnlyRepos
   now: () => Date
   /**
    * Where artifacts returned by analyzer runs are stored; without it they are dropped. Also backs
@@ -239,18 +236,15 @@ export async function scopedAnalyzerOptions(
  * Why an automatically queued job should not be queued, or `undefined` when it may: `off` (with
  * the entry's `reason`) for an analyzer `repo.analyzers` turns off on the repository, `options` when its
  * own options merged with the `analyzers.<kind>` setting that applies to it (as the worker merges
- * them for non-manual jobs) do not validate, `frozen` for an `exclusive` analyzer (one that pushes
- * or opens merge requests) on a repository `repo.freeze` makes read-only, unless those options
- * keep it from writing (`dryRun: true` or `mode: 'report'`) or it needs `forgeAccess`, whose
- * `readOnly` makes it stop writing by itself. Triggers can leave it out instead of
- * queuing a job bound to fail.
+ * them for non-manual jobs) do not validate. Triggers can leave it out instead of queuing a job
+ * bound to fail.
  */
 export async function automaticJobBlocker(
   config: HoltkeeperConfig,
   store: Store,
-  analyzer: { options: z.ZodType } & WritingTraits,
+  analyzer: { options: z.ZodType },
   request: Pick<Job, 'analyzer' | 'repo'> & { options?: Record<string, unknown> },
-): Promise<{ blocker: 'off' | 'options' | 'frozen'; reason?: string } | undefined> {
+): Promise<{ blocker: 'off' | 'options'; reason?: string } | undefined> {
   const off =
     request.repo.path === FLEET_PATH
       ? undefined
@@ -259,44 +253,17 @@ export async function automaticJobBlocker(
   const scoped = (await scopedAnalyzerOptions(config, store, request)) ?? {}
   const parsed = analyzer.options.safeParse({ ...request.options, ...scoped })
   if (!parsed.success) return { blocker: 'options' }
-  if (
-    writesWhenFrozen(analyzer) &&
-    request.repo.path !== FLEET_PATH &&
-    !reportOnly(parsed.data) &&
-    (await readOnlyRepos(store, () => config)(request.repo))
-  )
-    return { blocker: 'frozen' }
   return undefined
 }
 
-type WritingTraits = Partial<Pick<AnyAnalyzer, 'exclusive'>> & { needs?: object }
-
-const writesWhenFrozen = (analyzer: WritingTraits) =>
-  analyzer.exclusive === true &&
-  !(analyzer.needs && 'forgeAccess' in analyzer.needs && analyzer.needs.forgeAccess)
-
-const reportOnly = (options: unknown) =>
-  isRecord(options) && (options.dryRun === true || options.mode === 'report')
-
 /**
- * The `skip` a schedule uses: `true` for analyzers in `RUN_ONLY_ANALYZERS`, for an analyzer
- * `repo.analyzers` turns off on the repository and for `exclusive`
- * ones of `analyzers` on a repository `repo.freeze` makes read-only, unless the
- * `analyzers.<kind>` setting keeps them from writing (`dryRun: true` or `mode: 'report'`) or they
- * need `forgeAccess`, which tells them the repository is read-only.
+ * The `skip` a schedule uses: `true` for analyzers in `RUN_ONLY_ANALYZERS` and for an analyzer
+ * `repo.analyzers` turns off on the repository.
  */
-export function automaticSkip(
-  store: Store,
-  config: HoltkeeperConfig,
-  analyzers: readonly (Pick<AnyAnalyzer, 'kind'> & WritingTraits)[] = [],
-) {
-  const writing = new Set(analyzers.filter(writesWhenFrozen).map((each) => each.kind))
+export function automaticSkip(store: Store, config: HoltkeeperConfig) {
   return async (analyzer: string, repo: RepoRef): Promise<boolean> =>
     RUN_ONLY_ANALYZERS.has(analyzer) ||
-    (await analyzerOffFor(store, config, repo, analyzer)) !== undefined ||
-    (writing.has(analyzer) &&
-      !reportOnly(await scopedAnalyzerOptions(config, store, { analyzer, repo })) &&
-      (await readOnlyRepos(store, () => config)(repo)))
+    (await analyzerOffFor(store, config, repo, analyzer)) !== undefined
 }
 
 /** Whether an automatically queued job may be queued: `automaticJobBlocker` finds nothing. */
@@ -354,7 +321,6 @@ export async function startJobs(options: JobsOptions): Promise<JobEngine> {
     analyzers: options.analyzers,
     ...(options.agentFor && { agentFor: options.agentFor }),
     ...(options.gitKeyFor && { gitKeyFor: options.gitKeyFor }),
-    ...(options.readOnly && { readOnly: options.readOnly }),
     now,
     log,
     settingOptions: (job) => scopedAnalyzerOptions(config, store, job),
@@ -363,7 +329,7 @@ export async function startJobs(options: JobsOptions): Promise<JobEngine> {
     jobEnv: cachedFor(60_000, now, async () =>
       goPrivateJobEnv(store, config, (await librariesConfigOf(store.settings))?.goPrivate ?? []),
     ),
-    skip: automaticSkip(store, config, options.analyzers),
+    skip: automaticSkip(store, config),
     ...(options.artifacts && {
       logs: options.artifacts,
       persistArtifacts: persistArtifactsTo(options.artifacts),

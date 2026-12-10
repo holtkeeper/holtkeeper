@@ -2,7 +2,6 @@ import { memoryActivity } from './activity.ts'
 import { memoryAiUsage } from './ai-usage.ts'
 import { memoryApprovals } from './approvals.ts'
 import { memoryAudit } from './audit.ts'
-import { memoryChat } from './chat.ts'
 import { memoryConfig, memoryKv } from './config.ts'
 import {
   claimDueBy,
@@ -228,7 +227,6 @@ export function memoryStore(): Store {
     reviewGates: memoryReviewGates(),
     approvals: memoryApprovals(),
     aiUsage: memoryAiUsage(),
-    chat: memoryChat(),
     config: memoryConfig(),
     kv: memoryKv(),
     audit: memoryAudit(),

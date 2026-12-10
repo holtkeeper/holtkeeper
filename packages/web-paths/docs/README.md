@@ -1,6 +1,6 @@
 # @holtkeeper/web-paths
 
-Paths of the web panel's pages, for everything outside `apps/web` that links into the panel: Home's Needs action items, chat cards, merge request comments, analysis reports, MCP tool answers and config warnings. It has no dependencies, so any package can use it.
+Paths of the web panel's pages, for everything outside `apps/web` that links into the panel: Home's Needs action items, Slack messages, merge request comments, analysis reports, MCP tool answers and config warnings. It has no dependencies, so any package can use it.
 
 ```ts
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
@@ -8,7 +8,6 @@ import { webPaths, webUrl } from '@holtkeeper/web-paths'
 webPaths.runs({ status: 'failed', analyzer: 'widgets' }) // '/ops/runs?status=failed&analyzer=widgets'
 webPaths.releases({ repo: 'gitlab:acme/widget-kit' }) // '/releases?repo=gitlab%3Aacme%2Fwidget-kit'
 webPaths.repo('gitlab:acme/widget-kit', { tab: 'overview', section: 'branches' }) // '/repos/gitlab/acme/widget-kit?tab=overview&section=branches'
-webUrl('https://hk.acme.dev/', webPaths.chat('t-2')) // 'https://hk.acme.dev/chat?thread=t-2'
 ```
 
 ## Guarantees
@@ -30,7 +29,6 @@ webUrl('https://hk.acme.dev/', webPaths.chat('t-2')) // 'https://hk.acme.dev/cha
 | `secretReports(report?)`                                                      | `/security/secret-reports[?report=<id>]`                                            |
 | `libraries()`                                                                 | `/libraries`                                                                        |
 | `releases({ repo? })`                                                         | `/releases?repo=` (the repository's timeline in a side sheet)                       |
-| `chat(thread?)`                                                               | `/chat?thread=`                                                                     |
 | `runs({ repo?, status?, analyzer?, trigger?, schedule?, signature?, view? })` | `/ops/runs`                                                                         |
 | `account(section)`                                                            | `/account/<section>` (`profile`, `access`, `agents`, `reviews`, `preferences`)      |
 | `settings(section)`                                                           | `/settings/people\|ai\|integrations\|analyzers\|policies\|system\|audit`            |

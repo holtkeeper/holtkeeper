@@ -7,7 +7,7 @@ describe('featureOf', () => {
     expect(featureOf('review')).toBe('reviews')
     expect(featureOf('triage')).toBe('reviews')
     expect(featureOf('write-task')).toBe('other')
-    expect(featureOf('chat-summary')).toBe('chat')
+    expect(featureOf('ask')).toBe('ask')
     expect(featureOf('review-rules-draft')).toBe('knowledge')
     expect(featureOf('rule-miner')).toBe('knowledge')
     expect(featureOf('release-notes')).toBe('releases')

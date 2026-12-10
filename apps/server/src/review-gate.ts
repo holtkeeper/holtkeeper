@@ -156,7 +156,7 @@ export async function ensureOffNote(
   if (existing) {
     const pending =
       existing.noteId === undefined &&
-      existing.level !== 'silent' &&
+      existing.level !== 'no-offer' &&
       existing.optedOutAt === undefined &&
       existing.requestedAt === undefined &&
       existing.requests === 0 &&
@@ -267,11 +267,11 @@ async function gateFor(
 
 /**
  * Queues one review of the current head of merge request `iid` because someone asked: by
- * mentioning the bot, a command, the Start review button or MCP. MCP requests are refused in
- * silent repositories. Where automatic review is off (or the repository is silent) the request is
- * recorded on the merge request's gate, which lets the bot write on it, at most `REQUEST_CAP`
- * times in 24 hours; the off note then says the review started. A review of the merge request
- * already queued or running is not queued again.
+ * mentioning the bot, a command, the Start review button or MCP. Where automatic review is off the
+ * request is recorded on the merge request's gate (level `no-offer` in a repository that offers
+ * nothing on its own), at most `REQUEST_CAP` times in 24 hours; an off note, where there is one,
+ * then says the review started. A review of the merge request already queued or running is not
+ * queued again.
  */
 export async function requestReview(
   deps: ServerDeps,
@@ -292,14 +292,6 @@ export async function requestReview(
   const mode = await reviewModeFor(deps, repo, { id: iid, authorId: mr?.authorId })
   if (mr && mr.state !== 'open')
     return { status: 'refused', mode, reason: `the merge request is ${mr.state}` }
-  if (await deps.readOnly?.(repo))
-    return { status: 'refused', mode, reason: `${repo.path} is read-only` }
-  if (mode.mode === 'silent' && input.via === 'mcp')
-    return {
-      status: 'refused',
-      mode,
-      reason: `${repo.path} is silent: Holtkeeper reviews its merge requests only when someone mentions the bot on the merge request`,
-    }
   const analyzer = reviewAnalyzerOf(deps.config)
   const active = await deps.store.jobs.list({
     status: ['queued', 'running'],
@@ -312,7 +304,7 @@ export async function requestReview(
   const head = input.head ?? mr?.headSha
   let gate: ReviewGate | undefined
   if (mode.mode !== 'automatic') {
-    const level: ReviewGateLevel = mode.mode === 'silent' ? 'silent' : mode.level
+    const level: ReviewGateLevel = mode.offer ? mode.level : 'no-offer'
     const created = await gateFor(deps, repo, iid, level)
     if (!created) return { status: 'refused', mode, reason: 'the request could not be recorded' }
     let capped = 0
@@ -445,7 +437,7 @@ export async function cancelReview(
   )
   if (gate.noteId && forge?.updateMergeRequestNote)
     await forge.updateMergeRequestNote(repo.path, iid, Number(gate.noteId), body).catch(() => {})
-  else if (!gate.noteId && gate.level !== 'silent' && forge?.postMergeRequestNote) {
+  else if (!gate.noteId && gate.level !== 'no-offer' && forge?.postMergeRequestNote) {
     const posted = await forge.postMergeRequestNote(repo.path, iid, body).catch(() => undefined)
     if (posted)
       await updateGate(deps, repo, iid, (current) =>

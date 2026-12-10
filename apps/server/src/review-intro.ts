@@ -63,8 +63,7 @@ export async function mcpPromoUrl(
 }
 
 /** Panel page the "How to write one" button opens until the docs site is deployed. */
-const howToWriteUrl = (publicUrl: string, repo: RepoRef) =>
-  rulesPageUrl(publicUrl, repo, 'review-md')
+const howToWriteUrl = (publicUrl: string, repo: RepoRef) => rulesPageUrl(publicUrl, repo)
 
 /**
  * The review analyzer's `introFor`: the first message's buttons in the approved order (Edit
@@ -88,11 +87,11 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
     const secret = await signingSecretOf(deps)
     const promo = await mcpPromoUrl(deps, repo, mergeRequest).catch(() => undefined)
     const forge = deps.config.forges[repo.forge]?.create()
-    const reviewMdPage = rulesPageUrl(publicUrl, repo, 'review-md')
+    const rulesPage = rulesPageUrl(publicUrl, repo)
     const intro: ReviewIntro = {
       preferencesUrl: webUrl(publicUrl, webPaths.account('reviews')),
       editReview: {
-        ...staticButton(publicUrl, 'edit-review', reviewMdPage),
+        ...staticButton(publicUrl, 'edit-review', rulesPage),
         ...(forge?.fileEditUrl && {
           editFileUrl: (path: string) =>
             forge.fileEditUrl?.(repo.path, path, mergeRequest.targetBranch),
@@ -105,7 +104,7 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
         ...(mode.mode === 'automatic' && secret && { noAutoReview: { secret, now: deps.now() } }),
       }),
       noRules: [
-        staticButton(publicUrl, 'write-review', reviewMdPage),
+        staticButton(publicUrl, 'write-review', rulesPage),
         staticButton(publicUrl, 'how-to-review', howToWriteUrl(publicUrl, repo)),
       ],
       ...(promo && {
@@ -124,7 +123,7 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
       imageSettings: staticButton(
         publicUrl,
         'image-settings',
-        rulesPageUrl(publicUrl, repo, 'assets'),
+        rulesPageUrl(publicUrl, repo, 'image-checks'),
       ),
       ...requested,
     }

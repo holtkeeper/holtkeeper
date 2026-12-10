@@ -13,7 +13,14 @@ const proposal = (id: string, overrides: Partial<ReviewProposal> = {}): ReviewPr
   origin: 'dismissal',
   text: 'Allow magic numbers in widget presets.',
   count: 1,
-  evidence: [{ mergeRequest: 7, findingTitle: 'Magic number', at: at(0) }],
+  evidence: [
+    {
+      mergeRequest: 7,
+      findingTitle: 'Magic number',
+      rule: { source: 'rules page', section: 'Numbers' },
+      at: at(0),
+    },
+  ],
   createdAt: at(0),
   updatedAt: at(0),
   ...overrides,
@@ -43,6 +50,7 @@ export function reviewRulesStoreTests(store: () => Store): void {
     expect(first).toEqual({
       repo,
       text: '- One.',
+      kind: 'virtual',
       useVirtual: false,
       version: 1,
       updatedAt: at(1),
@@ -62,12 +70,21 @@ export function reviewRulesStoreTests(store: () => Store): void {
         repo,
         version: 2,
         text: '- Two.',
+        kind: 'virtual',
         useVirtual: true,
         author: 'u2',
         at: at(2),
         note: 'applied 2 proposals',
       },
-      { repo, version: 1, text: '- One.', useVirtual: false, author: 'u1', at: at(1) },
+      {
+        repo,
+        version: 1,
+        text: '- One.',
+        kind: 'virtual',
+        useVirtual: false,
+        author: 'u1',
+        at: at(1),
+      },
     ])
     expect(await rules.history(repo, 1)).toHaveLength(1)
     expect(await rules.history('work:acme/other')).toEqual([])
@@ -120,6 +137,60 @@ export function reviewRulesStoreTests(store: () => Store): void {
     expect(await rules.removeLink('l1')).toBe(true)
     expect(await rules.removeLink('l1')).toBe(false)
     expect((await rules.linkedTo(source)).map((item) => item.id)).toEqual(['l3'])
+  })
+
+  test('review rules: a page continues the versions of the virtual file', async () => {
+    const rules = store().reviewRules
+    const repo = 'work:acme/shop-web'
+    await rules.putFile({ repo, text: '- Old.', useVirtual: true, at: at(1), by: 'u1' })
+    const page = await rules.putFile(
+      { repo, text: '@@defaults\n', kind: 'page', useVirtual: false, at: at(2), by: 'u2' },
+      1,
+    )
+    expect(page).toMatchObject({ kind: 'page', version: 2, useVirtual: false })
+    expect((await rules.history(repo)).map((item) => item.kind)).toEqual(['page', 'virtual'])
+  })
+
+  test('review rules: replaceLinks sets the include index and keeps rows that stay', async () => {
+    const rules = store().reviewRules
+    const core = { repo: 'work:acme/widget-core', kind: 'file' as const, path: 'REVIEW.md' }
+    const base = { repo: 'work:acme/widget-base', kind: 'virtual' as const }
+    await rules.replaceLinks('work:acme/shop-web', [core, base], at(1), 'u1')
+    const first = await rules.links('work:acme/shop-web')
+    expect(first.map((link) => link.source)).toEqual(expect.arrayContaining([core, base]))
+    const kept = first.find((link) => link.source.repo === core.repo)
+    await rules.replaceLinks('work:acme/shop-web', [core], at(2), 'u2')
+    expect(await rules.links('work:acme/shop-web')).toEqual(
+      [kept].filter((link) => link !== undefined),
+    )
+    await rules.replaceLinks(
+      'work:acme/shop-api',
+      [core, { ...core, path: 'docs/a.md' }],
+      at(3),
+      'u3',
+    )
+    await rules.replaceLinks('work:acme/widget-core', [core], at(4), 'u4')
+    await rules.replaceLinks(
+      'work:acme/shop-cli',
+      [{ repo: core.repo, kind: 'virtual' }],
+      at(5),
+      'u5',
+    )
+    const counts = await rules.includeCounts()
+    expect(counts.get(core.repo)?.repos).toBe(3)
+    expect(counts.get(core.repo)?.includers).toEqual([
+      'work:acme/shop-api',
+      'work:acme/shop-cli',
+      'work:acme/shop-web',
+    ])
+    expect(Object.fromEntries(counts.get(core.repo)?.files ?? [])).toEqual({
+      'REVIEW.md': 2,
+      'docs/a.md': 1,
+      '': 1,
+    })
+    expect(counts.has(base.repo)).toBe(false)
+    await rules.replaceLinks('work:acme/shop-web', [], at(6), 'u1')
+    expect(await rules.links('work:acme/shop-web')).toEqual([])
   })
 
   test('review rules: proposals filter, sort, round-trip and change status', async () => {

@@ -95,9 +95,23 @@ export function verifyBadgeToken(secret: string, token: string): string | undefi
   return Buffer.from(body, 'base64url').toString()
 }
 
-/** Panel URL of the Rules tab of `repo` at `section`. */
-export const rulesPageUrl = (publicUrl: string, repo: RepoRef, section?: string) =>
-  webUrl(publicUrl, webPaths.repo(repoKey(repo), { tab: 'rules', ...(section && { section }) }))
+/** Panel URL of the Rules tab of `repo` at `section` (`suggestions`, `image-checks`) or page `line`. */
+export const rulesPageUrl = (publicUrl: string, repo: RepoRef, section?: string, line?: number) =>
+  webUrl(
+    publicUrl,
+    webPaths.repo(repoKey(repo), {
+      tab: 'rules',
+      ...(section && { section }),
+      ...(line && { line: String(line) }),
+    }),
+  )
+
+/** Panel URL of a tab of the repository hub of `repo`. */
+export const repoTabUrl = (
+  publicUrl: string,
+  repo: RepoRef,
+  tab: 'automatic-review' | 'auto-approve' | 'commits',
+) => webUrl(publicUrl, webPaths.repo(repoKey(repo), { tab }))
 
 /** Public URL of the time badge of the human review summary; badges are always English. */
 export const timeBadgeUrl = (publicUrl: string, estimate: { minutes: number; band: string }) =>
@@ -263,7 +277,7 @@ export function startReviewActions(
     staticButton(
       context.publicUrl,
       'repo-settings',
-      rulesPageUrl(context.publicUrl, context.repo, 'review'),
+      repoTabUrl(context.publicUrl, context.repo, 'automatic-review'),
     ),
   ]
   const command = `\`${context.bot ? `@${context.bot} review` : '/holtkeeper review'}\``
@@ -427,7 +441,7 @@ export function introButtonsFor(context: {
 }): NoteButton[] {
   const { publicUrl, repo, mergeRequest } = context
   return [
-    staticButton(publicUrl, 'repo-settings', rulesPageUrl(publicUrl, repo, 'review')),
+    staticButton(publicUrl, 'repo-settings', repoTabUrl(publicUrl, repo, 'automatic-review')),
     staticButton(publicUrl, 'my-preferences', webUrl(publicUrl, webPaths.account('reviews'))),
     staticButton(publicUrl, 'live-progress', liveProgressUrl(publicUrl, repo, mergeRequest)),
     ...(context.noAutoReview

@@ -30,14 +30,39 @@ describe('mergeRequests.review', () => {
   })
 
   test('a repository entry beats a group entry', () => {
-    const group = entry('g', { repos: ['shapes/**'] }, { mode: 'silent', reason: 'Quiet folder' })
-    const own = entry('r', { repos: ['shapes/widget-core'] }, { mode: 'requested' })
+    const group = entry('g', { repos: ['shapes/**'] }, { mode: 'requested', reason: 'Ask first' })
+    const own = entry('r', { repos: ['shapes/widget-core'] }, { mode: 'automatic' })
     expect(resolveMergeRequestReview([group, own], widget)).toEqual({
-      mode: 'silent',
-      reason: 'Quiet folder',
+      mode: 'requested',
+      offer: true,
+      reason: 'Ask first',
       entry: group,
     })
-    expect(resolveMergeRequestReview([group, own], core)).toEqual({ mode: 'requested', entry: own })
+    expect(resolveMergeRequestReview([group, own], core)).toEqual({ mode: 'automatic', entry: own })
+  })
+
+  test('a leftover silent value reads as requested without an offer', () => {
+    const quiet = entry('q', { all: true }, { mode: 'silent', reason: 'Vendored' })
+    expect(resolveMergeRequestReview([quiet], widget)).toEqual({
+      mode: 'requested',
+      offer: false,
+      reason: 'Vendored',
+      entry: quiet,
+    })
+    expect(mergeRequestReview.schema.parse({ mode: 'silent', reason: ' ' })).toEqual({
+      mode: 'requested',
+      offer: false,
+    })
+  })
+
+  test('offer defaults on and is dropped for automatic', () => {
+    expect(mergeRequestReview.schema.parse({ mode: 'requested' })).toEqual({
+      mode: 'requested',
+      offer: true,
+    })
+    expect(mergeRequestReview.schema.parse({ mode: 'automatic', offer: false })).toEqual({
+      mode: 'automatic',
+    })
   })
 
   test('invalid and secret values count as the default', () => {
@@ -45,11 +70,13 @@ describe('mergeRequests.review', () => {
       { mode: 'automatic' },
     )
     expect(
-      resolveMergeRequestReview([entry('s', { all: true }, { mode: 'silent' }, true)], widget),
+      resolveMergeRequestReview([entry('s', { all: true }, { mode: 'requested' }, true)], widget),
     ).toEqual({ mode: 'automatic' })
   })
 
-  test('the old comments key is retired', () => {
+  test('the old comments and read-only keys are retired', () => {
     expect(isRetiredSetting('mergeRequests.comments')).toBe(true)
+    expect(isRetiredSetting('repo.freeze')).toBe(true)
+    expect(isRetiredSetting('repo.readOnly')).toBe(true)
   })
 })

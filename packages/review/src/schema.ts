@@ -50,13 +50,38 @@ export type RuleRef = z.infer<typeof ruleRefSchema>
 
 const ruleSourceSchema = z.object({
   label: z.string(),
-  kind: z.enum(['review', 'nested-review', 'virtual', 'linked', 'context']).optional(),
+  kind: z
+    .enum([
+      'review',
+      'nested-review',
+      'context',
+      'page',
+      'include',
+      'defaults',
+      'image-checks',
+      'virtual',
+      'linked',
+    ])
+    .optional()
+    .catch(undefined),
   path: z.string().optional(),
   repo: z.string().optional(),
-  linkKind: z.enum(['file', 'virtual']).optional(),
+  linkKind: z.enum(['file', 'virtual']).optional().catch(undefined),
   chars: z.number().optional(),
   cut: z.boolean().optional(),
-  status: z.enum(['ok', 'missing', 'unreadable']).optional(),
+  status: z
+    .enum([
+      'ok',
+      'missing',
+      'unreadable',
+      'forbidden',
+      'other-forge',
+      'unknown-repo',
+      'cycle',
+      'too-deep',
+    ])
+    .optional()
+    .catch(undefined),
   targetBranch: z.boolean().optional(),
   /** Where a person reads or edits it: the forge file or the panel rules page. */
   href: z.url({ protocol: /^https?$/ }).optional(),
@@ -64,6 +89,12 @@ const ruleSourceSchema = z.object({
   rules: z.number().int().nonnegative().optional(),
   /** Its first topics, lowercased. */
   topics: z.array(z.string()).optional(),
+  line: z.number().optional(),
+  implicit: z.literal(true).optional().catch(undefined),
+  background: z.literal(true).optional().catch(undefined),
+  otherRepo: z.literal(true).optional().catch(undefined),
+  skipped: z.literal('not-touched').optional().catch(undefined),
+  position: z.enum(['before', 'page', 'after']).optional().catch(undefined),
 })
 
 /** A rules source as records keep it; records before REVIEW.md sources stored plain labels. */
@@ -336,6 +367,8 @@ export const reviewDataSchema = z.object({
   ruleSources: storedRuleSourcesSchema.optional(),
   /** Where the root REVIEW.md of the review came from. */
   reviewMd: z.enum(['repo', 'virtual', 'none']).optional(),
+  /** Whether any review rule reached the prompt (page text or an included review file). */
+  hasRules: z.boolean().optional(),
   /** Image check results of the changed images. */
   assets: z.array(assetResultSchema).optional(),
   /** How many changed images were checked; absent in older records. */

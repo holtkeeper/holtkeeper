@@ -9,6 +9,8 @@ import {
   type ReviewAssetsConfig,
   assetsSection,
   changedImagePaths,
+  imageChecksBlock,
+  imageChecksCount,
   checkImages,
   judgeAssets,
 } from './assets.ts'
@@ -127,5 +129,18 @@ describe('image checks', () => {
     expect(judged.map((item) => item.kept)).toEqual([false, true])
     expect(judged[1]).toMatchObject({ bytes: 3000, format: 'png', note: 'It is a logo.' })
     expect(assetSummaryLines(judged.filter((item) => item.kept))).toContain('`b.png`')
+  })
+})
+
+describe('imageChecksBlock', () => {
+  test('describes the checks that are on, or nothing', () => {
+    expect(imageChecksBlock({ enabled: true, ignore: [], dimensions: { enabled: false } })).toBe(
+      'Image checks run on changed images: oversized above 500 KB (error 1000 KB); PNG, JPEG, GIF or BMP that would save at least 5% as WebP or AVIF; small palette images, icons and logos that could be SVG. Their results are listed before the diff.',
+    )
+    expect(imageChecksBlock({ enabled: false, ignore: [] })).toBe('')
+    expect(imageChecksCount({ enabled: true, ignore: [], couldBeSvg: { enabled: false } })).toEqual(
+      { on: 3, total: 4 },
+    )
+    expect(imageChecksCount({ enabled: false, ignore: [] })).toEqual({ on: 0, total: 4 })
   })
 })

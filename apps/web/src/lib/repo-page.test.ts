@@ -4,7 +4,6 @@ import type { Action, AnalysisSummary } from '@holtkeeper/api'
 
 import {
   approvalShare,
-  accessText,
   cardTarget,
   deliveryCards,
   freshnessRows,
@@ -38,14 +37,29 @@ describe('tabs', () => {
   test('hub tabs follow the reader’s permissions', () => {
     expect(visibleTabs(repoTabs, only('analyses:read')).map((t) => t.id)).toEqual([
       'overview',
+      'reviews',
       'security',
       'libraries',
-      'reviews',
     ])
     expect(visibleTabs(repoTabs, only('audits:read')).map((t) => t.id)).toEqual(['security'])
     expect(visibleTabs(repoTabs, only('repos:read', 'settings:read')).map((t) => t.id)).toEqual([
       'rules',
+      'automatic-review',
+      'auto-approve',
+      'commits',
       'settings',
+    ])
+    expect(repoTabs.map((t) => t.label)).toEqual([
+      'Overview',
+      'Reviews',
+      'Rules',
+      'Automatic review',
+      'Auto-approve',
+      'Commit conventions',
+      'Security',
+      'Libraries',
+      'Releases',
+      'Settings',
     ])
     expect(visibleTabs(repoTabs, only('releases:read')).map((t) => t.id)).toEqual(['releases'])
     expect(visibleTabs(repoTabs, only())).toEqual([])
@@ -126,21 +140,36 @@ describe('reviews and rules cards', () => {
   test('reviews and rules', () => {
     const cards = deliveryCards({
       reviews30d: { reviews: 20, posted: 57, resolved: 41, up: 6, down: 1, costUsd: 3.4 },
-      rulesSummary: { reviewMd: 'virtual', links: 2, openProposals: 0 },
+      rulesSummary: {
+        page: 'stored',
+        reviewMd: false,
+        includes: 2,
+        openProposals: 0,
+        defaultsOff: 0,
+      },
     })
     expect(cards.map((card) => [card.key, card.tone, card.status, card.value])).toEqual([
       ['reviews', 'ok', '86% helpful', '20'],
-      ['rules', 'ok', 'In use', 'Virtual'],
+      ['rules', 'ok', 'In use', 'Page'],
     ])
     expect(cards[0]?.segments).toEqual([
       { tone: 'ok', share: 0.857 },
       { tone: 'bad', share: 0.143 },
     ])
     expect(cards[0]?.lines).toEqual(['57 comments posted · 41 resolved', 'Spend $3.40'])
-    expect(cards[1]?.lines).toEqual(['2 linked files · 0 waiting'])
+    expect(cards[1]?.lines).toEqual(['2 includes · REVIEW.md none'])
     expect(
-      deliveryCards({ ...base, rulesSummary: { reviewMd: 'none', links: 0, openProposals: 3 } })[1],
-    ).toMatchObject({ key: 'rules', tone: 'warn', status: '3 suggestions', value: 'None' })
+      deliveryCards({
+        ...base,
+        rulesSummary: {
+          page: 'computed',
+          reviewMd: false,
+          includes: 0,
+          openProposals: 3,
+          defaultsOff: 0,
+        },
+      })[1],
+    ).toMatchObject({ key: 'rules', tone: 'warn', status: '3 suggestions', value: 'Page' })
   })
 })
 
@@ -188,15 +217,6 @@ describe('header and facts', () => {
         now,
       ),
     ).toEqual({ tone: 'bad', text: 'Webhook disabled' })
-  })
-
-  test('access in words', () => {
-    expect(accessText({ readOnly: true, reason: 'Code freeze' })).toBe('Read-only · Code freeze')
-    expect(accessText({ readOnly: false })).toBe('Read and write')
-    expect(accessText({ readOnly: false, lifted: true, reason: 'Reviewed lib' })).toBe(
-      'Read and write · Writable here: Reviewed lib',
-    )
-    expect(accessText({ readOnly: false, lifted: true })).toBe('Read and write · Writable here')
   })
 })
 

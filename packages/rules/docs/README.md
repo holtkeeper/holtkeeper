@@ -1,6 +1,25 @@
 # @holtkeeper/rules
 
-What the review bot follows on a merge request. People write the rules in Markdown: a root `REVIEW.md` in the repository (or a virtual one kept in Holtkeeper), nested `REVIEW.md` files for folders, files linked from other repositories, and the context files agents already read (`AGENTS.md`, `CLAUDE.md`, editor rules). Nothing is learned behind people's backs: suggestions from dismissed and down-voted findings wait in a queue until a maintainer edits REVIEW.md (see [apps/server](../../../apps/server/docs/README.md#review-rules)).
+What the review bot follows on a merge request. Each repository has one **rules page** kept in Holtkeeper: Markdown with include lines for files of the repository (`REVIEW.md`, docs), files and pages of other repositories, and Holtkeeper's own blocks. Nested `REVIEW.md` files and the context files agents already read (`AGENTS.md`, `CLAUDE.md`, editor rules) apply without being placed. Nothing is learned behind people's backs: suggestions from dismissed and down-voted findings wait next to the page until a maintainer accepts them (see [apps/server](../../../apps/server/docs/README.md#review-rules)).
+
+## Rules page
+
+`parseRulesPage(text)` splits a page into `PageNode`s and `printRulesPage(nodes)` gives the same text back, character for character. A directive is a whole line outside code fences, indented at most three spaces:
+
+| Line                                  | Target                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------ |
+| `@./docs/review-guide.md`             | a file of this repository (`local`)                                      |
+| `@work:shapes/widget-core//REVIEW.md` | a file of another repository (`remote`)                                  |
+| `@work:shapes/widget-core`            | another repository's rules page (`page`)                                 |
+| `@@defaults`, `@@image-checks`        | Holtkeeper's default review practice and image checks (`PAGE_BLOCK_IDS`) |
+
+Any other line is text. `directiveOf` writes the canonical line for a target, `includeKey(target, self)` names an include for comparisons, `includeLabel` gives the label the model cites (`docs/review-guide.md`, `shapes/widget-core › REVIEW.md`, `shapes/widget-core › rules page`).
+
+`pageProblems(nodes, self)` lists what keeps a page from being saved: a block placed twice, more than `MAX_PAGE_DIRECTIVES` (30) directives, a local path with `..` or a leading `/`, another-repository syntax for the repository itself, the same include twice. `MAX_PAGE_CHARS` is 100 000. `normalizePageText` stores LF line breaks and one trailing line break.
+
+`computePage({ self, repoFiles, virtual?, links })` is the page a repository has until someone saves one: `@@defaults`, then `@./REVIEW.md` when the repository has a root REVIEW.md that the old virtual REVIEW.md did not replace (or else the virtual text), then the former links (files oldest first, then pages), then `@@image-checks`. Former links used to be weaker than the root REVIEW.md; on the computed page they come after it, so they win.
+
+`anchorSuggestion(page, nodes, proposal, self)` places a suggestion: next to the rule its evidence cites (the last item of the cited section, or the cited include's line), else at the end of the section whose heading and text hold at least a quarter of its words (`wordCoverage`), else at the end of the page. `wordOverlap` is the proposal dedupe measure. `countRules` counts list items outside code fences.
 
 ## Sources
 
@@ -26,16 +45,19 @@ A nested REVIEW.md prefixes its globs with its folder. `sectionsOf` lists headin
 
 ## Resolver
 
-`resolveReviewRules(input)` is pure and deterministic. Blocks, strongest first:
+`resolvePageRules(input)` is pure and deterministic. The host reads the page's includes first (`ResolvedInclude`: `status`, `text`, the parsed `file` for rules files, a page target's own nodes and includes one level down) and renders the Holtkeeper blocks. Blocks, weakest first (the later block wins):
 
-1. the effective root REVIEW.md: the virtual one when `useVirtual` is set, or when the repository has none and the virtual text is not blank; otherwise the repository's own (`reviewMd` is `repo`, `virtual` or `none`);
-2. linked files in link order, each with its read `status` (`ok`, `missing`, `unreadable`) — unreadable ones only add a warning;
-3. nested REVIEW.md files of touched folders (all of them without `files`);
-4. root context files;
-5. nested and scoped context files that match the touched files.
+1. Holtkeeper blocks the page does not place (`implicit`, `position: 'before'`);
+2. context files of the repository not on the page, as background;
+3. the page top to bottom: text runs labelled `rules page`, each include as its own block, another repository's page expanded in place (its blocks dropped), placed blocks where they stand (`position: 'page'`);
+4. nested REVIEW.md files of touched folders that the page does not place (`position: 'after'`).
 
-Every block is wrapped in `<rules source="…">` with a stable label (`REVIEW.md`, `virtual REVIEW.md`, `linked: work:acme/base docs/review.md`, `src/api/REVIEW.md`, `AGENTS.md`) under `REVIEW_RULES_HEADER`. The model cites a rule as `rule: { source, section }`; the review package turns that into a link.
+A local include not in `includes` falls back to the repository's rules files; a file that is not there is `missing`. An include that could not be read (`IncludeStatus`: `missing`, `unreadable`, `forbidden`, `other-forge`, `unknown-repo`, `cycle`, `too-deep`) is listed with its status and a warning; the review never fails on it. Context files carry the `background` attribute and never override a review rule. `MAX_INCLUDE_DEPTH` is 3 pages deep, `MAX_INCLUDE_CHARS` 40 000 per read file.
 
-`DEFAULT_REVIEW_RULES_BUDGET`: 16 000 characters in all, REVIEW-kind sources (root, virtual, linked, nested) share up to 11 000, context files fill what is left. A block that does not fit is cut at a line break (`cutText`), or left out with less than 200 characters of room, and marked `cut` with a warning. `sources` lists every block read with its `kind`, `chars` and `cut`.
+Every block is wrapped in `<rules source="…">` with a stable label under `REVIEW_RULES_HEADER`. The model cites a rule as `rule: { source, section }`; the review package turns that into a link. `ResolvedReviewRules` also carries `hasRules` (page text or an included review file reached the prompt), `defaultsOff`, `sourceTexts` (full text per label) and `page` (`stored` or `computed`).
 
-When a merge request changes a REVIEW.md, callers pass the target branch's version (`targetBranch: true`), so a merge request cannot loosen the rules it is reviewed by.
+`DEFAULT_REVIEW_RULES_BUDGET`: 16 000 characters in all, review sources share up to 12 000 and are fitted from the last (strongest) one back, background files fill what is left; Holtkeeper blocks are not counted. A block that does not fit is cut at a line break (`cutText`), or left out with less than 200 characters of room, and marked `cut` with a warning.
+
+When a merge request changes a REVIEW.md, callers pass the target branch's version (`targetBranch: true`), so a merge request cannot loosen the rules it is reviewed by. Local includes are read at the target branch for the same reason.
+
+`docPaths(paths)` lists up to 200 documents of a listing that are not rules files, for the include picker.

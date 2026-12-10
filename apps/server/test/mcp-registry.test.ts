@@ -306,17 +306,15 @@ describe('mcpToolsets', () => {
       expect(names).not.toContain(name)
   })
 
-  test('internal tasks mount packages everywhere but one-shots, a checkout-free set for chat and ask', () => {
+  test('internal tasks mount packages everywhere but one-shots, a checkout-free set for ask', () => {
     expect(taskToolsets('review')).toEqual(['code', 'packages', 'git', 'stack'])
     expect(taskToolsets('rule-miner')).toEqual([])
     expect(taskToolsets('release-notes')).toEqual([])
     expect(taskToolsets('upgrade-plan')).toEqual([])
     expect(taskToolsets('upgrade-check')).toEqual(['code', 'packages', 'git'])
     expect(taskToolsets('library-digest')).toEqual([])
-    expect(taskToolsets('chat')).toEqual(['packages', 'stack', 'releases', 'ops'])
     expect(taskToolsets('ask')).toEqual(['packages', 'stack'])
     expect(taskToolsets('review-rules-draft')).toEqual([])
-    expect(taskToolsets('chat-summary')).toEqual([])
     expect(taskToolsets('triage')).toEqual(['code', 'docs', 'packages'])
     expect(taskToolsets('agent')).not.toContain('stack')
   })

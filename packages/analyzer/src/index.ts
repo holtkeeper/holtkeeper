@@ -51,8 +51,6 @@ export interface ForgeAccess {
    */
   fetch?: ForgeFetch
   signing?: { privateKey: string; name: string; email: string }
-  /** The repository is read-only for Holtkeeper: the tool must not push or open merge requests. */
-  readOnly: boolean
 }
 
 /** Everything an analyzer may use; what is present depends on its `needs`. */

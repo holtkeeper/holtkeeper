@@ -3,7 +3,7 @@ import type { Timestamp } from '@holtkeeper/store'
 
 import type { AiBudgetStatus, AiBudgetWeek, WebhookHealthSummary } from './types.ts'
 
-/** One task kind's share of this week's AI spend, e.g. `review`, `chat`, `learning`. */
+/** One task kind's share of this week's AI spend, e.g. `review`, `ask`, `release-notes`. */
 export interface AiFeatureSpend {
   /** The task kind runs recorded, `other` when they recorded none. */
   feature: string
@@ -52,7 +52,7 @@ export interface AgentToolView {
   /** The tool changes nothing. */
   readOnly: boolean
   /**
-   * Who gets the tool: task kinds whose agents mount its toolset (`review`, `chat`)
+   * Who gets the tool: task kinds whose agents mount its toolset (`review`, `ask`)
    * and `mcp` for MCP clients.
    */
   usedBy: string[]

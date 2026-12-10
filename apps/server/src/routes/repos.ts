@@ -31,7 +31,7 @@ type FleetDeps = Pick<ServerDeps, 'store' | 'config' | 'analyzers' | 'now'> &
   Partial<Pick<ServerDeps, 'analyses'>>
 
 /** Who reads the fleet: the permissions it holds per repository. */
-export interface FleetReader {
+interface FleetReader {
   can(action: Action, target: RepoRef): boolean
 }
 
@@ -42,7 +42,7 @@ export interface FleetReader {
  * is absent. Stored data only: the forge is never asked. A repository whose audit
  * `repo.analyzers` turns off has no `latestAudit`.
  */
-export async function repoSummaries(deps: FleetDeps, reader: FleetReader): Promise<RepoSummary[]> {
+async function repoSummaries(deps: FleetDeps, reader: FleetReader): Promise<RepoSummary[]> {
   const { config, store } = deps
   const members = new Map<string, RepoRef>()
   for (const repo of await listedRepos(store.kv, config)) members.set(repoKey(repo), repo)

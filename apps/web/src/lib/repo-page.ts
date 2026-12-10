@@ -27,10 +27,13 @@ export interface PageTab<Id extends string> {
 /** The repository hub's tabs in display order; also its `tab` search parameter. */
 export const repoTabs = [
   { id: 'overview', label: 'Overview', requires: ['analyses:read'] },
-  { id: 'security', label: 'Security', requires: ['analyses:read', 'audits:read'] },
-  { id: 'libraries', label: 'Libraries', requires: ['analyses:read'] },
   { id: 'reviews', label: 'Reviews', requires: ['analyses:read'] },
   { id: 'rules', label: 'Rules', requires: ['repos:read'] },
+  { id: 'automatic-review', label: 'Automatic review', requires: ['repos:read'] },
+  { id: 'auto-approve', label: 'Auto-approve', requires: ['repos:read'] },
+  { id: 'commits', label: 'Commit conventions', requires: ['repos:read'] },
+  { id: 'security', label: 'Security', requires: ['analyses:read', 'audits:read'] },
+  { id: 'libraries', label: 'Libraries', requires: ['analyses:read'] },
   { id: 'releases', label: 'Releases', requires: ['releases:read'] },
   { id: 'settings', label: 'Settings', requires: ['settings:read'] },
 ] as const satisfies readonly PageTab<RepoHubTab>[]
@@ -164,12 +167,14 @@ export function deliveryCards(
       label: 'Rules',
       ...(rules.openProposals
         ? { tone: 'warn' as const, status: plural(rules.openProposals, 'suggestion') }
-        : rules.reviewMd === 'none'
-          ? { tone: 'none' as const, status: 'No REVIEW.md' }
+        : rules.page === 'computed' && !rules.reviewMd
+          ? { tone: 'none' as const, status: 'No rules' }
           : { tone: 'ok' as const, status: 'In use' }),
-      value: rules.reviewMd === 'repo' ? 'Repo' : rules.reviewMd === 'virtual' ? 'Virtual' : 'None',
-      unit: 'REVIEW.md',
-      lines: [`${plural(rules.links, 'linked file')} · ${rules.openProposals} waiting`],
+      value: 'Page',
+      unit: rules.page === 'stored' ? 'saved' : 'computed',
+      lines: [
+        `${plural(rules.includes, 'include')} · REVIEW.md ${rules.reviewMd ? 'in repository' : 'none'}`,
+      ],
     })
   return cards
 }
@@ -200,16 +205,6 @@ export function updatesBadge(
         : 'Polling',
     }
   return { tone: 'none', text: 'Off' }
-}
-
-/**
- * What the facts say about Holtkeeper's access to the repository; a lift of a broader freeze reads
- * "Writable here" with its reason.
- */
-export const accessText = (access: RepoOverview['access']): string => {
-  if (access.readOnly) return `Read-only${access.reason ? ` · ${access.reason}` : ''}`
-  if (!access.lifted) return 'Read and write'
-  return `Read and write · Writable here${access.reason ? `: ${access.reason}` : ''}`
 }
 
 /** Freshness rows tallied for the table's legend: failed and month-old records count as `bad`. */

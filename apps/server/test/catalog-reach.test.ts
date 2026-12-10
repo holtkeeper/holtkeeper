@@ -511,7 +511,13 @@ describe('repository fields', () => {
     expect(overview.cells.security).toBeUndefined()
     expect(overview.cards.map((card) => card.key)).not.toContain('security')
     expect(overview).not.toHaveProperty('audit')
-    expect(overview.rulesSummary).toEqual({ reviewMd: 'none', links: 0, openProposals: 0 })
+    expect(overview.rulesSummary).toEqual({
+      page: 'computed',
+      reviewMd: false,
+      includes: 0,
+      openProposals: 0,
+      defaultsOff: 0,
+    })
     expect(overview.analyses.map((record) => record.kind)).not.toContain('audit')
 
     const full = (await getJson('/api/repos/overview?repo=work:shapes/circle', asAdmin))
@@ -581,11 +587,11 @@ describe('internal agents', () => {
     expect(closed.canRead({ forge: 'work', path: 'shapes/circle' })).toBe(true)
   })
 
-  test('chat follows the asker: their reach under the policy', () => {
+  test('an asker’s reach under the policy decides', () => {
     const asker = principal([{ scope: { repos: ['work:shapes/*'] }, actions: ['ai:read'] }])
-    const chat = agentCatalogContext({ ...base(), policy: 'snippets', requester: asker })
-    expect(chat.canRead(colors)).toBe(false)
-    expect(chat.canRead({ forge: 'work', path: 'shapes/circle' })).toBe(false)
+    const asked = agentCatalogContext({ ...base(), policy: 'snippets', requester: asker })
+    expect(asked.canRead(colors)).toBe(false)
+    expect(asked.canRead({ forge: 'work', path: 'shapes/circle' })).toBe(false)
     const reader = principal([{ scope: { repos: ['work:shapes/*'] }, actions: ['repos:read'] }])
     expect(
       agentCatalogContext({ ...base(), policy: 'snippets', requester: reader }).canRead(colors),

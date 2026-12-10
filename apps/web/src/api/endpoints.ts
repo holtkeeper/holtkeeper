@@ -13,37 +13,23 @@ import type {
   ReviewList,
   ReviewQuery,
   AgentTranscriptView,
-  ReviewDraftBody,
-  ReviewDraftState,
-  ReviewLink,
   ReviewProposal,
   ReviewProposalList,
   ReviewProposalStatusBody,
-  ReviewRulesApplyBody,
-  ReviewRulesBulkLinkBody,
-  ReviewRulesBulkLinkResult,
+  ReviewDefaultsBody,
+  ReviewDefaultsView,
+  ReviewRulesConventions,
   ReviewRulesEffective,
+  ReviewRulesPageBody,
+  ReviewRulesPageView,
   ReviewRulesHistory,
-  ReviewRulesLinkBody,
-  ReviewRulesModeBody,
+  ReviewRulesPreview,
+  PickerFilesAnswer,
+  PickerReposAnswer,
   RepoReviewInput,
   RepoReviewSettings,
-  ReviewRulesView,
-  ReviewRulesVirtualBody,
-  VirtualReviewFile,
   AnalysisBackfillInput,
   AnalysisBackfillStarted,
-  ChatMessageList,
-  ChatPeopleView,
-  ChatPostInput,
-  ChatPostResult,
-  ChatReadInput,
-  ChatThreadInput,
-  ChatThreadContextView,
-  ChatThreadList,
-  ChatThreadPatchInput,
-  ChatThreadView,
-  ChatUnreadView,
   SlackConnectInput,
   SlackEmojiInput,
   SlackSettingsView,
@@ -177,6 +163,7 @@ import type {
   AccessSyncStatus,
   AccountView,
   CreateAgentInput,
+  DeleteUsersResult,
   LoginLinkInput,
   RenameSelfInput,
   SignInProgress,
@@ -278,6 +265,15 @@ const toQuery = (value: object): Query =>
         typeof entry[1] === 'string' || typeof entry[1] === 'number',
     ),
   )
+
+/** What the include picker asks for: the typed text and its filter chips. */
+export interface PickerReposParams {
+  q: string
+  hasReviewMd: boolean
+  group?: string
+  recent: boolean
+  cursor?: string
+}
 
 /** Filters of `GET /api/api-surface/search`; facet counts come back for the whole match set. */
 export interface PublicApiSearchQuery {
@@ -439,8 +435,41 @@ export const api = {
       query: { repo: repoKey(focus.repo) },
     }),
 
-  reviewRules: (repo: RepoRef) =>
-    request<ReviewRulesView>('GET', '/api/review-rules', { query: { repo: repoKey(repo) } }),
+  rulesPage: (repo: RepoRef) =>
+    request<ReviewRulesPageView>('GET', '/api/review-rules/page', {
+      query: { repo: repoKey(repo) },
+    }),
+  putRulesPage: (input: ReviewRulesPageBody) =>
+    request<ReviewRulesPageView>('PUT', '/api/review-rules/page', { body: input }),
+  reviewDefaults: (repo: RepoRef) =>
+    request<ReviewDefaultsView>('GET', '/api/review-rules/defaults', {
+      query: { repo: repoKey(repo) },
+    }),
+  setReviewDefaults: (input: ReviewDefaultsBody) =>
+    request<ReviewDefaultsView>('PUT', '/api/review-rules/defaults', { body: input }),
+  rulesPreview: (repo: RepoRef, include: string) =>
+    request<ReviewRulesPreview>('GET', '/api/review-rules/preview', {
+      query: { repo: repoKey(repo), include },
+    }),
+  pickerRepos: (repo: RepoRef, params: PickerReposParams) =>
+    request<PickerReposAnswer>('GET', '/api/review-rules/picker/repos', {
+      query: {
+        repo: repoKey(repo),
+        q: params.q || undefined,
+        hasReviewMd: params.hasReviewMd ? '1' : '0',
+        group: params.group,
+        recent: params.recent ? '1' : undefined,
+        cursor: params.cursor,
+      },
+    }),
+  pickerFiles: (repo: RepoRef, target: string, q?: string) =>
+    request<PickerFilesAnswer>('GET', '/api/review-rules/picker/files', {
+      query: { repo: repoKey(repo), target, q: q || undefined },
+    }),
+  commitConventions: (repo: RepoRef) =>
+    request<ReviewRulesConventions | null>('GET', '/api/review-rules/conventions', {
+      query: { repo: repoKey(repo) },
+    }),
   approvals: (repo: RepoRef) =>
     request<ApprovalsView>('GET', '/api/approvals', { query: { repo: repoKey(repo) } }),
   putApprovals: (input: ApprovalsUpdateBody) =>
@@ -458,20 +487,8 @@ export const api = {
     request<ReviewRulesEffective>('GET', '/api/review-rules/effective', {
       query: { repo: repoKey(repo), files: files.length ? files.join(',') : undefined },
     }),
-  putVirtualReview: (input: ReviewRulesVirtualBody) =>
-    request<VirtualReviewFile>('PUT', '/api/review-rules/virtual', { body: input }),
-  setReviewMode: (input: ReviewRulesModeBody) =>
-    request<VirtualReviewFile>('PUT', '/api/review-rules/mode', { body: input }),
   reviewHistory: (repo: RepoRef) =>
     request<ReviewRulesHistory>('GET', '/api/review-rules/history', {
-      query: { repo: repoKey(repo) },
-    }),
-  addReviewLink: (input: ReviewRulesLinkBody) =>
-    request<ReviewLink>('POST', '/api/review-rules/links', { body: input }),
-  bulkReviewLink: (input: ReviewRulesBulkLinkBody) =>
-    request<ReviewRulesBulkLinkResult>('POST', '/api/review-rules/links/bulk', { body: input }),
-  removeReviewLink: (repo: RepoRef, linkId: string) =>
-    request<void>('DELETE', `/api/review-rules/links/${id(linkId)}`, {
       query: { repo: repoKey(repo) },
     }),
   reviewProposals: (repo: RepoRef, status: ReviewProposal['status'] = 'open') =>
@@ -480,12 +497,6 @@ export const api = {
     }),
   setProposalStatus: (input: ReviewProposalStatusBody) =>
     request<{ count: number }>('POST', '/api/review-rules/proposals/status', { body: input }),
-  reviewDraft: (repo: RepoRef) =>
-    request<ReviewDraftState>('GET', '/api/review-rules/draft', { query: { repo: repoKey(repo) } }),
-  startReviewDraft: (input: ReviewDraftBody) =>
-    request<ReviewDraftState>('POST', '/api/review-rules/draft', { body: input }),
-  applyReviewDraft: (input: ReviewRulesApplyBody) =>
-    request<VirtualReviewFile>('POST', '/api/review-rules/apply', { body: input }),
 
   forges: () => request<ConfigEntryList<'forge'>>('GET', '/api/config/forges'),
   putForge: (forgeId: string, data: PutConfigInput['forge']) =>
@@ -688,31 +699,6 @@ export const api = {
   setSlackEmoji: (input: SlackEmojiInput) =>
     request<SlackSettingsView>('PUT', '/api/slack/emoji', { body: input }),
 
-  chatThreads: (archived = false, q?: string) =>
-    request<ChatThreadList>('GET', '/api/chat/threads', {
-      query: { archived: archived ? 'true' : undefined, q: q?.trim() || undefined },
-    }),
-  chatContext: (threadId: string) =>
-    request<ChatThreadContextView>('GET', `/api/chat/threads/${id(threadId)}/context`),
-  chatExportUrl: (threadId: string) => urlOf(`/api/chat/threads/${id(threadId)}/export`),
-  createChatThread: (input: ChatThreadInput) =>
-    request<ChatThreadView>('POST', '/api/chat/threads', { body: input }),
-  updateChatThread: (threadId: string, input: ChatThreadPatchInput) =>
-    request<ChatThreadView>('PATCH', `/api/chat/threads/${id(threadId)}`, { body: input }),
-  chatMessages: (
-    threadId: string,
-    query: { before?: number; after?: number; changedSince?: string; limit?: number } = {},
-  ) => request<ChatMessageList>('GET', `/api/chat/threads/${id(threadId)}/messages`, { query }),
-  chatPeople: (threadId: string) =>
-    request<ChatPeopleView>('GET', `/api/chat/threads/${id(threadId)}/people`),
-  chatTranscript: (messageId: string) =>
-    request<AgentTranscriptView>('GET', `/api/chat/messages/${id(messageId)}/transcript`),
-  postChat: (threadId: string, input: ChatPostInput) =>
-    request<ChatPostResult>('POST', `/api/chat/threads/${id(threadId)}/messages`, { body: input }),
-  markChatRead: (threadId: string, input: ChatReadInput) =>
-    request<void>('POST', `/api/chat/threads/${id(threadId)}/read`, { body: input }),
-  chatUnread: () => request<ChatUnreadView>('GET', '/api/chat/unread'),
-
   artifactUrl: (artifactId: string) => urlOf(`/api/artifacts/${id(artifactId)}`),
 
   logout: (url: string) => request<void>('POST', url),
@@ -735,6 +721,9 @@ export const api = {
     request<LinkResponse>('POST', '/api/auth/admin/users', { body: input }),
   updateUser: (userId: string, input: UpdateUserInput) =>
     request<UserView>('PATCH', `/api/auth/admin/users/${id(userId)}`, { body: input }),
+  deleteUser: (userId: string) =>
+    request<DeleteUsersResult>('DELETE', `/api/auth/admin/users/${id(userId)}`),
+  deleteLegacyUsers: () => request<DeleteUsersResult>('DELETE', '/api/auth/admin/legacy-users'),
   loginLink: (userId: string, input: LoginLinkInput) =>
     request<LinkResponse>('POST', `/api/auth/admin/users/${id(userId)}/login-link`, {
       body: input,

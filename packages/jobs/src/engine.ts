@@ -29,8 +29,6 @@ export interface JobEngineOptions {
   contextFor?: ContextFor
   /** The SSH key of each forge, for checkouts; see `ContextFactoryOptions.gitKeyFor`. */
   gitKeyFor?: GitKeyFor
-  /** Repositories nothing may be pushed to; see `ContextFactoryOptions.readOnly`. */
-  readOnly?: ContextFactoryOptions['readOnly']
   /** Scoped `toolchain` setting per repository, for `jobs.execution` modes `mise` and `container`. */
   toolchainFor?: ToolchainFor
   /** Variables for job commands behind an egress proxy; see `ContextFactoryOptions.egressEnv`. */
@@ -104,7 +102,6 @@ export function createJobEngine(options: JobEngineOptions): JobEngine {
         ...(options.egressEnv && { egressEnv: options.egressEnv }),
         ...(options.jobEnv && { jobEnv: options.jobEnv }),
         ...(options.gitKeyFor && { gitKeyFor: options.gitKeyFor }),
-        ...(options.readOnly && { readOnly: options.readOnly }),
         ...(options.cache && { cache: options.cache }),
       }),
     concurrency: jobs.concurrency,

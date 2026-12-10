@@ -20,7 +20,7 @@ The header has one tab per reader; each is a `starlight-sidebar-topics` topic in
 | Develop   | `/develop/`   | contributors                   | `src/content/docs/develop/`, project docs from `docs/`, module READMEs |
 | Reference | `/reference/` | look-up                        | `src/content/docs/reference/`                                          |
 
-The Guide's sidebar groups follow the panel's rail (Home, Repos, Reviews, Security, Libraries, Releases, Chat, Ops) plus Settings and Account; each group autogenerates from its folder and orders pages by `sidebar.order`. Group icons are the rail's (`src/components/rail-icons.ts`).
+The Guide's sidebar groups follow the panel's rail (Home, Repos, Reviews, Security, Libraries, Releases, Ops) plus Settings and Account; each group autogenerates from its folder and orders pages by `sidebar.order`. Group icons are the rail's (`src/components/rail-icons.ts`).
 
 ## Where repository markdown goes
 

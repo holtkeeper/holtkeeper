@@ -82,6 +82,7 @@ describe('repository review mode', () => {
     })
     expect(await view(call('GET', 'maintainer'))).toEqual({
       mode: 'requested',
+      offer: true,
       reason: 'Generated code',
       source: 'inherited',
       pattern: 'work:shapes/*',
@@ -111,26 +112,56 @@ describe('repository review mode', () => {
     expect(await store.settings.list('mergeRequests.review')).toEqual([])
   })
 
-  test('refuses silent, readers and unknown repositories', async () => {
+  test('refuses retired modes, readers and unknown repositories', async () => {
     expect((await call('PUT', 'maintainer', { mode: 'silent' })).status).toBe(400)
     expect((await call('PUT', 'reader', { mode: 'requested' })).status).toBe(403)
     expect((await call('GET', 'reader', undefined, 'other:x/y')).status).toBe(404)
   })
 
-  test('leaves a silent repository alone', async () => {
+  test('sets requested without the offer and shows what removing it falls back to', async () => {
     await store.settings.put({
-      id: 'quiet',
+      id: 'group',
       key: 'mergeRequests.review',
-      scope: { repos: ['work:shapes/widget'] },
-      value: { mode: 'silent' },
+      scope: { repos: ['work:shapes/*'] },
+      value: { mode: 'automatic' },
       secret: false,
       updatedAt: '2026-12-01T00:00:00.000Z',
     })
-    expect((await call('PUT', 'maintainer', { mode: 'automatic' })).status).toBe(409)
-    expect((await call('PUT', 'maintainer', { inherit: true })).status).toBe(409)
-    expect(await store.settings.list('mergeRequests.review')).toMatchObject([
-      { id: 'quiet', value: { mode: 'silent' } },
-    ])
+    expect(
+      await view(
+        call('PUT', 'maintainer', { mode: 'requested', offer: false, reason: 'Vendored' }),
+      ),
+    ).toEqual({
+      mode: 'requested',
+      offer: false,
+      reason: 'Vendored',
+      source: 'repository',
+      inherited: { mode: 'automatic', pattern: 'work:shapes/*' },
+      canEdit: true,
+    })
+    expect((await store.audit.list({ action: 'repo.review' })).events[0]?.changes).toContainEqual({
+      field: 'offer',
+      after: false,
+    })
+  })
+
+  test('only who manages a broader quiet scope makes one repository louder', async () => {
+    await store.settings.put({
+      id: 'everything',
+      key: 'mergeRequests.review',
+      scope: { all: true },
+      value: { mode: 'requested', offer: false, reason: 'Ask first' },
+      secret: false,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    })
+    expect((await call('PUT', 'maintainer', { mode: 'automatic' })).status).toBe(403)
+    expect((await call('PUT', 'maintainer', { mode: 'requested' })).status).toBe(403)
+    expect(
+      await view(call('PUT', 'maintainer', { mode: 'requested', offer: false, reason: 'Ours' })),
+    ).toMatchObject({ source: 'repository', offer: false })
+    expect(await view(call('PUT', 'admin', { mode: 'automatic' }))).toMatchObject({
+      mode: 'automatic',
+    })
   })
 
   test('the generic settings API leaves review modes to admins', async () => {

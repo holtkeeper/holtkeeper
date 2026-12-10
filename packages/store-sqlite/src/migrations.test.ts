@@ -107,55 +107,49 @@ describe('migrate', () => {
     expect(old).not.toHaveProperty('subject')
   })
 
-  test('v26 adds chat context; old rows read empty', async () => {
-    const path = join(mkdtempSync(join(tmpdir(), 'hk-sqlite-')), 'store.db')
-    const db = new Database(path, { create: true })
+  test('v49 drops the chat tables and keeps the Slack ones', () => {
+    const db = new Database(':memory:')
     migrate(
       db,
-      migrations.filter((m) => m.version <= 24),
+      migrations.filter((m) => m.version <= 48),
     )
-    const at = '2026-11-01T00:00:00.000Z'
-    db.run('INSERT INTO chat_threads (id, updated_at, archived, data) VALUES (?, ?, 0, ?)', [
-      't1',
-      at,
-      JSON.stringify({
-        id: 't1',
-        title: 'Widget rollout',
-        createdBy: 'user-1',
-        createdAt: at,
-        updatedAt: at,
-        archived: false,
-        autoReply: false,
-        participants: ['user-1'],
-      }),
-    ])
     db.run(
-      'INSERT INTO chat_messages (id, thread_id, author_id, created_at, data) VALUES (?, ?, ?, ?, ?)',
-      [
-        'm1',
-        't1',
-        'user-1',
-        at,
-        JSON.stringify({
-          id: 'm1',
-          threadId: 't1',
-          authorType: 'human',
-          authorId: 'user-1',
-          body: 'Hi',
-          mentions: [],
-          createdAt: at,
-        }),
-      ],
+      `INSERT INTO chat_threads (id, updated_at, archived, data) VALUES ('t1', '2026-11-01', 0, '{}')`,
     )
     migrate(db)
-    expect(versions(db)).toEqual(expect.arrayContaining([25, 26]))
+    expect(versions(db)).toContain(49)
+    const tables = db
+      .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => row.name)
+    expect(tables.filter((name) => name.startsWith('chat_'))).toEqual([])
+    expect(tables).toEqual(expect.arrayContaining(['slack_messages', 'slack_replies']))
     db.close()
+  })
 
-    const { chat } = sqliteStore({ path })
-    expect((await chat.getThread('t1'))?.contextRepos).toEqual([])
-    expect((await chat.getMessage('m1'))?.refs).toEqual([])
-    expect(await chat.context('t1')).toMatchObject({ messageCount: 1, repos: [] })
-    expect(await chat.mutedThreads('user-1')).toEqual([])
+  test('v51 adds the rules page kind and turns silent gates into no-offer ones', async () => {
+    const db = new Database(':memory:')
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 50),
+    )
+    db.run(
+      `INSERT INTO review_files (repo, text, use_virtual, version, updated_at, updated_by)
+       VALUES ('work:acme/widget', '- Old.', 1, 1, '2026-11-01', 'u1')`,
+    )
+    db.run(
+      `INSERT INTO review_gates (forge, repo, merge_request, level, requests, created_at, updated_at)
+       VALUES ('work', 'acme/widget', 3, 'silent', 0, '2026-11-01', '2026-11-01')`,
+    )
+    migrate(db)
+    expect(versions(db)).toContain(51)
+    expect(db.query<{ kind: string }, []>('SELECT kind FROM review_files').get()?.kind).toBe(
+      'virtual',
+    )
+    expect(db.query<{ level: string }, []>('SELECT level FROM review_gates').get()?.level).toBe(
+      'no-offer',
+    )
+    db.close()
   })
 
   test('v7 adds config documents, their history and kv to a v6 database', () => {
@@ -1305,5 +1299,47 @@ describe('migrate', () => {
     const { approvals } = sqliteStore({ path })
     expect(await approvals.getFile('work:shapes/a')).toBeUndefined()
     expect(await approvals.decisions({ repo: 'work:shapes/a' })).toEqual([])
+  })
+
+  test('v50 marks users without an identity who signed in with a passkey as legacy', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hk-sqlite-')), 'store.db')
+    const db = new Database(path, { create: true })
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 49),
+    )
+    for (const id of ['person', 'enrolled', 'agent', 'gitlab', 'quiet'])
+      db.run(
+        `INSERT INTO users (id, name, grants, disabled, session_version, created_at)
+         VALUES (?, ?, '[]', 0, 1, 'now')`,
+        [id, id],
+      )
+    db.run(`INSERT INTO identities (provider, subject, user_id) VALUES ('gitlab', '7', 'gitlab')`)
+    const events: [string, string, Record<string, unknown> | undefined][] = [
+      ['person', 'user.login', { method: 'passkey' }],
+      ['enrolled', 'passkey.registered', undefined],
+      ['agent', 'user.login', { method: 'login' }],
+      ['agent', 'user.login', { method: 'link' }],
+      ['gitlab', 'passkey.registered', undefined],
+      ['quiet', 'user.update', undefined],
+    ]
+    for (const [index, [target, action, details]] of events.entries())
+      db.run(
+        `INSERT INTO audit_events (seq, id, at, actor_id, via, action, target_type, target_id, outcome, event, prev_hash, hash)
+         VALUES (?, ?, 'now', ?, 'ui', ?, 'user', ?, 'ok', ?, '', '')`,
+        [
+          index + 1,
+          `e${index}`,
+          target,
+          action,
+          target,
+          JSON.stringify({ action, target: { type: 'user', id: target }, details }),
+        ],
+      )
+    migrate(db)
+    db.close()
+    const { users } = sqliteStore({ path })
+    const legacy = (await users.listUsers()).filter((u) => u.legacy).map((u) => u.id)
+    expect(legacy).toEqual(['person', 'enrolled'])
   })
 })

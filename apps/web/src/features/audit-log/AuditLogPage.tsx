@@ -28,7 +28,7 @@ import {
   targetLabel,
 } from '../../lib/audit-log.ts'
 import { formatDateTime } from '../../lib/format.ts'
-import { personOf } from '../../lib/people.ts'
+import { actorPersonOf } from '../../lib/people.ts'
 import { settingsSections } from '../../lib/settings-sections.ts'
 import { sheetCommand } from '../../lib/sheet.ts'
 import { isEditableTarget } from '../../lib/slash-focus.ts'
@@ -168,10 +168,7 @@ export function AuditLogPage() {
   const events = loaded.filter((event) => auditEventMatches(event, text))
   const people: Record<string, PersonView> = { ...summary.data?.people }
   for (const page of history.data?.pages ?? []) Object.assign(people, page.people)
-  const personFor = (event: AuditEvent) => {
-    const known = personOf(people, event.actor.id)
-    return known.known ? known : { ...known, name: event.actor.name }
-  }
+  const personFor = (event: AuditEvent) => actorPersonOf(people, event.actor)
 
   const index = events.findIndex((event) => event.id === openId)
   const open = index >= 0 ? events[index] : undefined

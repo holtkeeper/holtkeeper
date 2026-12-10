@@ -279,7 +279,7 @@ describe('breaking-change check routes', () => {
       options: { from: first, to: second },
     })
     expect(response.status).toBe(400)
-    const skip = automaticSkip(store, deps.config, deps.analyzers)
+    const skip = automaticSkip(store, deps.config)
     expect(await skip('upgrade-check', repoRef)).toBe(true)
   })
 })

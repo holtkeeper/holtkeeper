@@ -42,7 +42,8 @@ A used or expired link redirects to `/?signin=link-used` or `/?signin=link-expir
 - Settings › Audit log records `user.created` and `user.link_issued` with actor `cli`, then `user.login` (method `link`) and everything the agent does under its own user id.
 - To end the agent's sessions, disable the account or change its preset in the web UI. Both bump its `sessionVersion`, so existing cookies and tokens stop working at once.
 - `POST /api/auth/logout` ends the session on that browser only.
+- To remove the agent for good, delete its account: **Delete** in its sheet, or `holtkeeper users delete Claude`. Its sessions and tokens stop working at once; the audit log keeps what it did and records `user.deleted`.
 
 ## In Settings › People & access
 
-The agent's account is a row with the role Agent and "agent account" instead of a GitLab username; its repositories read "Reads everything" for the viewer preset. Last seen moves with its signed-in requests (at most once a minute), and its sheet's Activity tab lists what it did.
+The agent's account is a row with the role Agent and "Agent account" instead of a GitLab username (accounts from before GitLab sign-in read Legacy and "Legacy account" instead, and **Delete legacy accounts** in the section's ⋯ menu removes them without touching agents); its repositories read "Reads everything" for the viewer preset. Last seen moves with its signed-in requests (at most once a minute), and its sheet's Activity tab lists what it did.

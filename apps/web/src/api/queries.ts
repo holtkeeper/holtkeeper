@@ -3,9 +3,6 @@ import type {
   ActivityPeriod,
   QaTaskView,
   AnalysisBackfillInput,
-  ChatMessageList,
-  ChatPostInput,
-  ChatThreadPatchInput,
   SlackSettingsView,
   DeployState,
   ReleaseCompareCheckInput,
@@ -24,7 +21,6 @@ import type {
   PutConfigInput,
   PutSettingInput,
   RepoRef,
-  ReviewLinkSource,
   ReviewProposal,
   RepoFilter,
   ReviewScope,
@@ -46,7 +42,6 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 
-import { hasLiveCards, mergeMessages, withNewer, withOlder } from '../lib/chat.ts'
 import { browserStorage, clearRecent } from '../lib/palette.ts'
 import { repoKey } from '../lib/repo.ts'
 import { type ScopeFocus, describeScope } from '../lib/scope.ts'
@@ -55,6 +50,7 @@ import {
   type AiUsageQuery,
   type HistoryQuery,
   type JobQuery,
+  type PickerReposParams,
   type PublicApiSearchQuery,
   type PublicApiSymbolQuery,
   api,
@@ -88,8 +84,6 @@ export const keys = {
   database: ['database'] as const,
   egressCache: ['egress-cache'] as const,
   libraries: ['libraries'] as const,
-  chat: ['chat'] as const,
-  chatContext: (threadId: string) => ['chat', 'context', threadId] as const,
   slack: ['slack'] as const,
   users: ['users'] as const,
   account: ['account'] as const,
@@ -461,9 +455,63 @@ export function useSettingMutations() {
   }
 }
 
-/** What the review bot reads for `repo` and what a person may change there. */
-export const useReviewRules = (repo: RepoRef) =>
-  useQuery({ queryKey: keys.reviewRules(repo), queryFn: () => api.reviewRules(repo) })
+/** The rules page of `repo` with its directives, suggestions and what a person may change. */
+export const useRulesPage = (repo: RepoRef) =>
+  useQuery({ queryKey: keys.reviewRules(repo), queryFn: () => api.rulesPage(repo) })
+
+/** Holtkeeper's default review practice for `repo`. */
+export const useReviewDefaults = (repo: RepoRef) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'defaults'],
+    queryFn: () => api.reviewDefaults(repo),
+  })
+
+/** What the bot gets from one include line of `repo`'s page, saved or not; off without a line. */
+export const useRulesPreview = (repo: RepoRef, include: string | undefined) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'preview', include ?? ''],
+    queryFn: () => api.rulesPreview(repo, include ?? ''),
+    enabled: include !== undefined,
+    staleTime: 60_000,
+  })
+
+/** Saved versions of `repo`'s rules page, newest first; loaded only while `enabled`. */
+export const useReviewHistory = (repo: RepoRef, enabled: boolean) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'history'],
+    queryFn: () => api.reviewHistory(repo),
+    enabled,
+  })
+
+/** Repositories the include picker offers for `params`, page by page ("Load more"). */
+export const usePickerRepos = (repo: RepoRef, params: PickerReposParams, enabled: boolean) =>
+  useInfiniteQuery({
+    queryKey: [...keys.reviewRules(repo), 'picker', 'repos', params],
+    queryFn: ({ pageParam }) =>
+      api.pickerRepos(repo, { ...params, ...(pageParam ? { cursor: pageParam } : {}) }),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor,
+    placeholderData: keepPreviousData,
+    enabled,
+    staleTime: 30_000,
+  })
+
+/** The rules files and documents of `target` as the picker lists them; off without a target. */
+export const usePickerFiles = (repo: RepoRef, target: string | undefined, q: string) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'picker', 'files', target ?? '', q],
+    queryFn: () => api.pickerFiles(repo, target ?? '', q),
+    enabled: target !== undefined,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+
+/** Commit conventions derived for `repo`; `null` when none are derived. */
+export const useCommitConventions = (repo: RepoRef) =>
+  useQuery({
+    queryKey: [...keys.reviewRules(repo), 'conventions'],
+    queryFn: () => api.commitConventions(repo),
+  })
 
 /** The Auto-approve tab of `repo`: its APPROVALS.md, templates and dry run. */
 export const useApprovals = (repo: RepoRef) =>
@@ -512,31 +560,6 @@ export const useEffectiveReviewRules = (repo: RepoRef, files: readonly string[] 
     placeholderData: keepPreviousData,
   })
 
-/** Versions of the virtual REVIEW.md of `repo`, newest first. */
-export const useReviewHistory = (repo: RepoRef, enabled = true) =>
-  useQuery({
-    queryKey: [...keys.reviewRules(repo), 'history'],
-    queryFn: () => api.reviewHistory(repo),
-    enabled,
-  })
-
-/** REVIEW.md proposals of `repo` with one status, newest first. */
-export const useReviewProposals = (repo: RepoRef, status: ReviewProposal['status'] = 'open') =>
-  useQuery({
-    queryKey: [...keys.reviewRules(repo), 'proposals', status],
-    queryFn: () => api.reviewProposals(repo, status),
-    placeholderData: keepPreviousData,
-  })
-
-/** The AI draft of `repo`'s REVIEW.md, polled while it runs. */
-export const useReviewDraft = (repo: RepoRef, enabled = true) =>
-  useQuery({
-    queryKey: [...keys.reviewRules(repo), 'draft'],
-    queryFn: () => api.reviewDraft(repo),
-    enabled,
-    refetchInterval: (query) => (query.state.data?.status === 'running' ? 2000 : false),
-  })
-
 /** Every write of the Rules tab; each refreshes the repository's rules queries, and Home. */
 export function useReviewRuleMutations(repo: RepoRef) {
   const client = useQueryClient()
@@ -547,41 +570,33 @@ export function useReviewRuleMutations(repo: RepoRef) {
     ])
   const target = repoKey(repo)
   return {
-    putVirtual: useMutation({
-      mutationFn: (input: { text: string; expectedVersion?: number }) =>
-        api.putVirtualReview({ repo: target, ...input }),
+    savePage: useMutation({
+      mutationFn: (input: {
+        text: string
+        expectedVersion: number
+        appliedProposalIds?: string[]
+      }) => api.putRulesPage({ repo: target, ...input }),
       onSuccess,
     }),
-    setMode: useMutation({
-      mutationFn: (input: { useVirtual: boolean; seedFromRepo?: boolean }) =>
-        api.setReviewMode({ repo: target, ...input }),
-      onSuccess,
-    }),
-    addLink: useMutation({
-      mutationFn: (source: ReviewLinkSource) => api.addReviewLink({ repo: target, source }),
-      onSuccess,
-    }),
-    bulkLink: useMutation({
-      mutationFn: (input: { source: ReviewLinkSource; repos: string[] }) =>
-        api.bulkReviewLink(input),
-      onSuccess,
-    }),
-    removeLink: useMutation({
-      mutationFn: (linkId: string) => api.removeReviewLink(repo, linkId),
+    setDefault: useMutation({
+      mutationFn: (input: { id: string; on: boolean; reason?: string } | { allOn: true }) =>
+        api.setReviewDefaults(
+          'allOn' in input
+            ? { repo: target, allOn: true }
+            : input.on
+              ? { repo: target, id: input.id, on: true }
+              : {
+                  repo: target,
+                  id: input.id,
+                  on: false,
+                  ...(input.reason && { reason: input.reason }),
+                },
+        ),
       onSuccess,
     }),
     setStatus: useMutation({
       mutationFn: (input: { ids: string[]; status: ReviewProposal['status'] }) =>
         api.setProposalStatus({ repo: target, ...input }),
-      onSuccess,
-    }),
-    startDraft: useMutation({
-      mutationFn: (proposalIds: string[]) => api.startReviewDraft({ repo: target, proposalIds }),
-      onSuccess,
-    }),
-    apply: useMutation({
-      mutationFn: (input: { text: string; proposalIds: string[]; baseVersion?: number }) =>
-        api.applyReviewDraft({ repo: target, ...input }),
       onSuccess,
     }),
   }
@@ -1060,158 +1075,6 @@ export function useSlackMutations() {
   }
 }
 
-/**
- * Chat threads the caller can see, optionally only titles containing `q`; polls every 10 s
- * for new activity and unread counts.
- */
-export const useChatThreads = (archived = false, q = '') =>
-  useQuery({
-    queryKey: [...keys.chat, 'threads', archived, q.trim()],
-    queryFn: () => api.chatThreads(archived, q),
-    placeholderData: keepPreviousData,
-    refetchInterval: 10_000,
-  })
-
-/** Totals of one thread for its context column; polls every 30 s, off without a thread. */
-export const useChatContext = (threadId: string | undefined) =>
-  useQuery({
-    queryKey: threadId ? keys.chatContext(threadId) : ['chat', 'context', 'none'],
-    queryFn: () => api.chatContext(threadId!),
-    enabled: threadId !== undefined,
-    refetchInterval: 30_000,
-  })
-
-/** Unread chat messages across visible threads, for the rail badge; polls every 30 s. */
-export const useChatUnread = (enabled = true) =>
-  useQuery({
-    queryKey: [...keys.chat, 'unread'],
-    queryFn: api.chatUnread,
-    enabled,
-    refetchInterval: 30_000,
-  })
-
-const chatMessagesKey = (threadId: string | undefined) => [...keys.chat, 'messages', threadId]
-
-/**
- * The messages of an open thread: the newest page once, then a poll every few seconds (faster
- * while the agent writes or a card is live) that folds in new and changed messages with `after`
- * and `changedSince`. `loadOlder` puts the page before the first message in front.
- */
-export function useChatThread(threadId: string | undefined) {
-  const client = useQueryClient()
-  const key = chatMessagesKey(threadId)
-  const messages = useQuery({
-    queryKey: key,
-    queryFn: () => api.chatMessages(threadId ?? '', { limit: 50 }),
-    enabled: threadId !== undefined,
-    staleTime: Number.POSITIVE_INFINITY,
-  })
-  const data = messages.data
-  useQuery({
-    queryKey: [...keys.chat, 'poll', threadId],
-    enabled: data !== undefined,
-    queryFn: async () => {
-      const current = client.getQueryData<ChatMessageList>(key)
-      if (!current || !threadId) return null
-      const poll = await api.chatMessages(threadId, {
-        after: current.cursor,
-        changedSince: current.serverTime,
-        limit: 200,
-      })
-      client.setQueryData<ChatMessageList>(key, (now) => now && withNewer(now, poll))
-      return poll.serverTime
-    },
-    refetchInterval:
-      data?.thread.replying || hasLiveCards(data?.messages ?? [], new Date()) ? 1_500 : 3_000,
-  })
-  const loadOlder = useMutation({
-    mutationFn: async () => {
-      const current = client.getQueryData<ChatMessageList>(key)
-      const first = current?.messages[0]
-      if (!threadId || !first) return
-      const older = await api.chatMessages(threadId, { before: first.seq, limit: 50 })
-      client.setQueryData<ChatMessageList>(key, (now) => now && withOlder(now, older))
-    },
-  })
-  return { messages, loadOlder }
-}
-
-/** People who can be mentioned in a thread. */
-export const useChatPeople = (threadId: string | undefined) =>
-  useQuery({
-    queryKey: [...keys.chat, 'people', threadId],
-    queryFn: () => api.chatPeople(threadId ?? ''),
-    enabled: threadId !== undefined,
-    staleTime: 60_000,
-  })
-
-/** The transcript of an agent reply, loaded when its tool trace is opened. */
-export const useChatTranscript = (messageId: string, enabled: boolean) =>
-  useQuery({
-    queryKey: [...keys.chat, 'transcript', messageId],
-    queryFn: () => api.chatTranscript(messageId),
-    enabled,
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
-  })
-
-/**
- * Creates and changes threads, posts messages and moves read markers. A posted message goes
- * straight into the open thread and the next poll runs at once; thread lists and unread counts
- * refresh after each change.
- */
-export function useChatMutations() {
-  const client = useQueryClient()
-  const refreshLists = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: [...keys.chat, 'threads'] }),
-      client.invalidateQueries({ queryKey: [...keys.chat, 'unread'] }),
-    ])
-  return {
-    create: useMutation({ mutationFn: api.createChatThread, onSuccess: refreshLists }),
-    update: useMutation({
-      mutationFn: ({ id, ...input }: { id: string } & ChatThreadPatchInput) =>
-        api.updateChatThread(id, input),
-      onSuccess: (thread) => {
-        client.setQueryData<ChatMessageList>(
-          chatMessagesKey(thread.id),
-          (now) => now && { ...now, thread },
-        )
-        void client.invalidateQueries({ queryKey: keys.chatContext(thread.id) })
-        return refreshLists()
-      },
-    }),
-    post: useMutation({
-      mutationFn: ({ id, ...input }: { id: string } & ChatPostInput) => api.postChat(id, input),
-      onSuccess: (result, { id }) => {
-        client.setQueryData<ChatMessageList>(
-          chatMessagesKey(id),
-          (now) =>
-            now && {
-              ...now,
-              thread: { ...now.thread, replying: now.thread.replying || result.replying },
-              messages: mergeMessages(now.messages, [result.message]),
-            },
-        )
-        void client.invalidateQueries({ queryKey: [...keys.chat, 'poll', id] })
-        void client.invalidateQueries({ queryKey: keys.chatContext(id) })
-        return refreshLists()
-      },
-    }),
-    read: useMutation({
-      mutationFn: ({ id, messageId }: { id: string; messageId: string }) =>
-        api.markChatRead(id, { messageId }),
-      onSuccess: (_, { id }) => {
-        client.setQueryData<ChatMessageList>(
-          chatMessagesKey(id),
-          (now) => now && { ...now, thread: { ...now.thread, unread: 0 } },
-        )
-        return refreshLists()
-      },
-    }),
-  }
-}
-
 export const useUsers = (enabled = true) =>
   useQuery({ queryKey: keys.users, queryFn: api.users, enabled })
 
@@ -1234,6 +1097,8 @@ export function useUserMutations() {
         api.loginLink(id, input),
       onSuccess,
     }),
+    remove: useMutation({ mutationFn: (id: string) => api.deleteUser(id), onSuccess }),
+    removeLegacy: useMutation({ mutationFn: () => api.deleteLegacyUsers(), onSuccess }),
   }
 }
 

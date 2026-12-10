@@ -4,7 +4,6 @@ import { auditAnalysis } from '@holtkeeper/analyzers'
 import type {
   AnalysisSummary,
   HealthTone,
-  RepoAccessSummary,
   RepoCardKey,
   RepoCardSegment,
   RepoHealthCell,
@@ -20,13 +19,7 @@ import type {
 import type { RepoRef } from '@holtkeeper/forge'
 import { licensesAnalysis } from '@holtkeeper/licenses'
 import { type ReviewData, reviewDataSchema } from '@holtkeeper/review'
-import {
-  repoAnalyzersKey,
-  repoFreeze,
-  resolveRepoAnalyzers,
-  resolveRepoFreeze,
-  settingCascades,
-} from '@holtkeeper/settings'
+import { repoAnalyzersKey, resolveRepoAnalyzers, settingCascades } from '@holtkeeper/settings'
 import type {
   AnalysisHead,
   AnalysisRecord,
@@ -215,19 +208,6 @@ async function reviewTotals(store: Store, repo: RepoRef, now: Date): Promise<Rep
     totals.costUsd += review.costUsd ?? 0
   }
   return totals
-}
-
-/** Monday 00:00 UTC of the week `now` is in. */
-async function accessSummary(store: Store, repo: RepoRef, now: Date): Promise<RepoAccessSummary> {
-  const entries = await store.settings.list(repoFreeze.key)
-  const freeze = resolveRepoFreeze(entries, repo, now)
-  const decides = freeze.frozen || freeze.lifted
-  return {
-    readOnly: freeze.frozen,
-    ...(freeze.lifted && { lifted: true }),
-    ...(decides && freeze.reason !== undefined && { reason: freeze.reason }),
-    ...(decides && freeze.until !== undefined && { until: new Date(freeze.until).toISOString() }),
-  }
 }
 
 /** The analyzer options the Quality cards are judged by, as the health cells judge them. */
@@ -552,7 +532,6 @@ export async function repoOverview(
     toolchain,
     reviews30d,
     rulesSummary,
-    access,
     urgencyOf,
     setups,
   ] = await Promise.all([
@@ -566,7 +545,6 @@ export async function repoOverview(
     repoStack(store.analyses, ref),
     reviewTotals(store, ref, now),
     rulesSummaryOf(store, repo),
-    accessSummary(store, repo, now),
     may('audits:read') ? findingUrgencies(store.kv) : undefined,
     reviewSetups(deps, [ref]),
   ])
@@ -619,6 +597,5 @@ export async function repoOverview(
     reviews30d,
     rulesSummary,
     ...(review && { review }),
-    access,
   }
 }

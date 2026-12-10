@@ -123,7 +123,7 @@ There is no model setting. Holtkeeper asks for a **tier** and runs the newest mo
 | Tier   | Model                | Effort | Used for                                            |
 | ------ | -------------------- | ------ | --------------------------------------------------- |
 | `fast` | newest Claude Haiku  | low    | summaries, release notes, classification, one-shots |
-| `main` | newest Claude Sonnet | medium | reviews, thread replies, chat; the default          |
+| `main` | newest Claude Sonnet | medium | reviews, thread replies, MCP `ask`; the default     |
 | `deep` | newest Claude Opus   | high   | reviews whose depth setting asks for deep           |
 
 <Ui>Models</Ui> on a card lists what the provider offers. When it lists no model of a tier's family,
@@ -156,7 +156,7 @@ The **Budgets** block (needs `ai:read`) shows the broadest budget you may read: 
     <Facts
       items={[
         ['Reviews', '$46.00'],
-        ['Chat', '$9.10'],
+        ['MCP answers', '$9.10'],
         ['Review rules', '$6.30'],
         ['Release notes', '$2.00'],
       ]}
@@ -190,7 +190,7 @@ Features have no caps of their own; their rows show spend and share only. A **Pr
 
 ## Agent tools
 
-**Advanced: agent tools** lists every tool agents can call, read only: its toolset, who gets it (Reviews, Chat, MCP clients) and whether it writes. Tools cannot be switched off.
+**Advanced: agent tools** lists every tool agents can call, read only: its toolset, who gets it (Reviews, MCP answers, MCP clients) and whether it writes. Tools cannot be switched off.
 
 ## Who sees this section
 

@@ -584,7 +584,7 @@ describe('GET /api/home', () => {
 
   test('spend measures this week against the default budget, by feature', async () => {
     await usage('review', 3)
-    await usage('chat', 1)
+    await usage('ask', 1)
     await usage('review', 2)
     const home = await read({}, app(noAuth()))
     expect(home.spend).toMatchObject({
@@ -595,7 +595,7 @@ describe('GET /api/home', () => {
       action: 'block',
       byFeature: [
         { feature: 'review', costUsd: 5, runs: 2 },
-        { feature: 'chat', costUsd: 1, runs: 1 },
+        { feature: 'ask', costUsd: 1, runs: 1 },
       ],
     })
     expect(home.spend?.forecastUsd).toBeGreaterThan(6)

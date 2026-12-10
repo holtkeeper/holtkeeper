@@ -30,13 +30,13 @@ describe('featureBreakdown', () => {
     const rows = featureBreakdown([
       { feature: 'other', costUsd: 9, runs: 3 },
       { feature: 'review', costUsd: 20, runs: 4 },
-      { feature: 'chat', costUsd: 6, runs: 10 },
+      { feature: 'ask', costUsd: 6, runs: 10 },
       { feature: 'triage', costUsd: 5, runs: 1 },
       { feature: 'widget-digest', costUsd: 10, runs: 2 },
     ])
     expect(rows.map((row) => [row.feature, row.label, row.costUsd, row.runs, row.kinds])).toEqual([
       ['reviews', 'Reviews', 25, 5, ['review', 'triage']],
-      ['chat', 'Chat', 6, 10, ['chat']],
+      ['ask', 'MCP answers', 6, 10, ['ask']],
       ['other', 'Other', 19, 5, ['', 'widget-digest']],
     ])
     expect(rows.map((row) => row.share)).toEqual([0.5, 0.12, 0.38])
@@ -44,7 +44,7 @@ describe('featureBreakdown', () => {
 
   test('nothing spent gives no rows, zero cost gives zero shares', () => {
     expect(featureBreakdown([])).toEqual([])
-    expect(featureBreakdown([{ feature: 'chat', costUsd: 0, runs: 2 }])[0]?.share).toBe(0)
+    expect(featureBreakdown([{ feature: 'ask', costUsd: 0, runs: 2 }])[0]?.share).toBe(0)
   })
 })
 
@@ -52,12 +52,12 @@ describe('featureItems', () => {
   test('sums usage buckets the same way and keeps unknown costs', () => {
     const items = featureItems([
       bucket('review', 2, 3),
-      bucket('chat', 4, 10, 2),
+      bucket('ask', 4, 10, 2),
       bucket('triage', 3, 1),
     ])
     expect(items.map((item) => [item.feature, item.costUsd, item.runs, item.unknownCost])).toEqual([
       ['reviews', 5, 4, 0],
-      ['chat', 4, 10, 2],
+      ['ask', 4, 10, 2],
     ])
   })
 })
@@ -65,7 +65,7 @@ describe('featureItems', () => {
 describe('meter', () => {
   test('colors darken by rank and Other stays lightest', () => {
     expect(featureColor('reviews', 0)).toContain('88%')
-    expect(featureColor('chat', 9)).toContain('20%')
+    expect(featureColor('ask', 9)).toContain('20%')
     expect(featureColor('other', 0)).toContain('12%')
   })
 
@@ -93,6 +93,8 @@ describe('caps and tools', () => {
   })
 
   test('names who gets a tool', () => {
-    expect(toolUsers(['review', 'chat', 'mcp', 'lint'])).toBe('Reviews, Chat, MCP clients, lint')
+    expect(toolUsers(['review', 'ask', 'mcp', 'lint'])).toBe(
+      'Reviews, MCP answers, MCP clients, lint',
+    )
   })
 })

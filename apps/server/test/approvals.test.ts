@@ -265,7 +265,7 @@ describe('auto-approve', () => {
     const note = notes.at(-1) ?? ''
     expect(note).toContain('✅ **Approved automatically** by the rule')
     expect(note).toContain(
-      '[`APPROVALS.md`](https://hk.example/repos/work/shapes/circle?tab=rules&section=approvals) (virtual)',
+      '[`APPROVALS.md`](https://hk.example/repos/work/shapes/circle?tab=auto-approve) (virtual)',
     )
     expect(note).toContain('- ✓ The MR inside was reviewed, 0 open findings')
     expect(note).toContain('https://hk.example/act/')

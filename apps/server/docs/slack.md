@@ -92,10 +92,10 @@ Every channel the app is invited to is watched; there is no per-channel setting 
 Nothing happens (no emoji, no reply, nothing stored) when:
 
 - the link's host is not a configured forge, or the repository is not in its fleet;
-- the repository is silent (**Merge request reviews** `mergeRequests.review` mode `silent`); repositories in `requested` mode keep their status;
+- the repository is reviewed only when asked (**Merge request reviews** `mergeRequests.review` `{ mode: 'requested', offer: false }`); repositories that offer a review keep their status;
 - no Slack credential is stored.
 
-When a repository becomes silent after a message got its emoji, the emoji is removed and the message forgotten at the merge request's next review change (a review queued, canceled or finished); its status reply then lists the merge requests left, and stays unchanged once none is left.
+When a repository switches to only when asked after a message got its emoji, the emoji is removed and the message forgotten at the merge request's next review change (a review queued, canceled or finished); its status reply then lists the merge requests left, and stays unchanged once none is left.
 
 ## Emoji
 

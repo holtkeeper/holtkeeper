@@ -52,32 +52,31 @@ const webhookState = (
  * receives updates and the hooks reaching it, as `RepoReviewSetup` defines the states.
  */
 export function reviewSetupOf(input: {
-  review: { mode: 'automatic' | 'requested' | 'silent'; reason?: string }
+  review: ({ mode: 'automatic' } | { mode: 'requested'; offer: boolean }) & { reason?: string }
   check?: BotCheck
   updates?: RepoUpdatesSummary
   hooks?: readonly WebhookHealthView[]
 }): RepoReviewSetup {
   const { review, check } = input
+  const { reason } = review
   const automatic = review.mode === 'automatic'
   const bot = check?.bot ?? 'unknown'
   const webhook = webhookState(input.updates, input.hooks)
   const missing: RepoReviewSetup['missing'] = [
     ...(bot === 'missing' || bot === 'low-role' ? (['bot'] as const) : []),
     ...(webhook === 'missing' || webhook === 'failing' ? (['webhook'] as const) : []),
-    ...(!automatic && review.mode !== 'silent' ? (['automatic'] as const) : []),
+    ...(!automatic ? (['automatic'] as const) : []),
   ]
-  const state: RepoReviewSetup['state'] =
-    review.mode === 'silent'
-      ? 'silent'
-      : !automatic
-        ? 'off'
-        : missing.length
-          ? 'incomplete'
-          : 'ready'
+  const state: RepoReviewSetup['state'] = !automatic
+    ? 'off'
+    : missing.length
+      ? 'incomplete'
+      : 'ready'
   return {
     state,
     automatic,
-    ...(!automatic && review.reason !== undefined && { offReason: review.reason }),
+    ...(review.mode === 'requested' && { offer: review.offer }),
+    ...(!automatic && reason !== undefined && { offReason: reason }),
     bot,
     ...(check?.botRole && { botRole: check.botRole }),
     ...(check?.botUsername && { botUsername: check.botUsername }),

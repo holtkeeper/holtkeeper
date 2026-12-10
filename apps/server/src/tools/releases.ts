@@ -45,7 +45,7 @@ const stageSentences: Record<ReleaseStage, string> = {
  * failed deploy, then what waits for a release, then a deploy that is ready or running, else the
  * stage.
  */
-export function stageText(row: ReleaseBoardRow): string {
+function stageText(row: ReleaseBoardRow): string {
   if (row.error) return 'Could not read the forge'
   const env = (statuses: readonly string[]) =>
     row.environments.find((candidate) => statuses.includes(candidate.status))

@@ -121,7 +121,7 @@ If you narrow `workerEgress.cidrs`, keep these destinations reachable:
 | ------------------------------------- | ------------------------------------ | --------------------------------------------------------- |
 | GitLab (`gitlab.example.com`)         | web, workers, proxy                  | API, git over HTTPS (port 22 for SSH), package registries |
 | Package registries and tool downloads | proxy, workers                       | Dependency installs, mise                                 |
-| Your AI provider's API                | workers                              | Reviews, chat and other agent runs                        |
+| Your AI provider's API                | workers                              | Reviews, MCP answers and other agent runs                 |
 | `slack.com`                           | web and workers                      | Slack messages and review status emoji                    |
 | Postgres and the object store         | every Holtkeeper pod (`extraEgress`) | Store and artifacts                                       |
 

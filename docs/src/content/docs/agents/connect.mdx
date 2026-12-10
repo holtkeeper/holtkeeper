@@ -181,7 +181,7 @@ The rest of the screen fills in as the agent works:
 | A tool answers with a missing permission           | Your account lacks it on that repository. The answer names the permission; ask an admin, see [Permissions](/reference/permissions/).                  |
 | Fewer tools than a colleague                       | Some tools depend on the instance and your access, for example `package_docs` needs the library index and `ask` the `mcp.ask` setting.                |
 | No `release_step` tool                             | Holtkeeper only reads releases; tag and deploy on the forge.                                                                                          |
-| No `jobs`, `release_status` or `security_findings` | MCP serves developer tools only. Jobs, release state, findings, licenses and stack usage are in the panel and in Chat.                                |
+| No `jobs`, `release_status` or `security_findings` | MCP serves developer tools only. Jobs, findings, licenses and stack usage are in the panel.                                                           |
 | "Tokens are unavailable" in the panel              | The instance runs without a key–value store. Ask whoever runs it.                                                                                     |
 | A tool "is not a tool of this server any more"     | Holtkeeper renamed or merged it after your client connected; clients keep the tool list they read then. Reconnect the server (`/mcp` in Claude Code). |
 | "Holtkeeper knows no repository …"                 | The repository path is misspelled, or Holtkeeper has never seen it. Check the path (`group/app`, a git remote URL or `forge:path`).                   |
