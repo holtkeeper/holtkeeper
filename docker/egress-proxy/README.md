@@ -52,7 +52,7 @@ A rule needs `headers`, `replace` or both. The first matching rule sets its head
 
 Trade-off: every job can read every repository the token can read, not only packages. Scope the forge token accordingly.
 
-The URL is read with `Authorization: Bearer $EGRESS_RULES_TOKEN` at start, every `EGRESS_RULES_REFRESH` seconds (default 60), and at once (at most every 5 seconds) when an upstream answers a request it added URL credentials to with 401 or 403, which is how a rotated token is picked up. A failed read is logged and keeps the previous rules.
+The URL is read with `Authorization: Bearer $EGRESS_RULES_TOKEN` at start, every `EGRESS_RULES_REFRESH` seconds (default 60), and at once (at most every 5 seconds) when an upstream answers a request it added URL credentials to with 401 or 403, which is how a rotated token is picked up. A failed read is logged and keeps the previous rules. Until the first read succeeds the proxy retries sooner (after 2 s, doubling up to 30 s), and for the first 2 minutes logs those failures at info level, since the server usually starts alongside it.
 
 ## Download cache
 

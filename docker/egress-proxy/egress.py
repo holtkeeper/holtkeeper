@@ -29,6 +29,9 @@ from cache import Cache, CacheRule, parse_cache_rules  # noqa: E402
 DEFAULT_METHODS = ("GET", "HEAD")
 TARGETS = ("headers", "url", "body")
 MIN_PLACEHOLDER = 8
+STARTUP_GRACE = 120.0
+STARTUP_RETRY = 2.0
+STARTUP_RETRY_MAX = 30.0
 MIN_REFRESH_GAP = 5.0
 
 
@@ -168,6 +171,8 @@ class Egress:
         self.cache: Cache | None = None
         self.wake = asyncio.Event()
         self.refreshed_at = 0.0
+        self.started_at = time.monotonic()
+        self.url_loaded = False
         self.task: asyncio.Task | None = None
 
     @property
@@ -199,24 +204,34 @@ class Egress:
         hosts = sorted({rule.host for rule in rules})
         logging.info(f"egress: {len(rules)} {source} rules for {', '.join(hosts) or 'no hosts'}")
 
-    async def refresh(self) -> None:
+    async def refresh(self) -> bool:
         url = ctx.options.egress_rules_url
         self.refreshed_at = time.monotonic()
         try:
             rules, cache_rules = await asyncio.to_thread(fetch_rules, url, os.environ.get("EGRESS_RULES_TOKEN", ""))
         except Exception as error:
-            logging.warning(f"egress: reading rules from {url} failed, keeping the previous ones: {error}")
-            return
+            # Web usually starts alongside the proxy; refused connections then are expected.
+            if not self.url_loaded and time.monotonic() - self.started_at < STARTUP_GRACE:
+                logging.info(f"egress: rules at {url} not available yet, retrying: {error}")
+            else:
+                logging.warning(f"egress: reading rules from {url} failed, keeping the previous ones: {error}")
+            return False
+        self.url_loaded = True
         if cache_rules != self.url_cache_rules:
             self.url_cache_rules = cache_rules
             self.update_cache_rules()
         if rules != self.url_rules:
             self.url_rules = rules
             self.report("URL", rules)
+        return True
 
     async def poll(self) -> None:
+        retry = STARTUP_RETRY
         while True:
-            await self.refresh()
+            if not await self.refresh() and not self.url_loaded:
+                await asyncio.sleep(min(retry, ctx.options.egress_rules_refresh))
+                retry = min(retry * 2, STARTUP_RETRY_MAX)
+                continue
             try:
                 await asyncio.wait_for(self.wake.wait(), ctx.options.egress_rules_refresh)
             except TimeoutError:
