@@ -90,6 +90,7 @@ const mergeRequestHookSchema = z.object({
     /** Present on `update` when commits were pushed. */
     oldrev: z.string().optional(),
     last_commit: z.object({ id: z.string() }).optional(),
+    author_id: z.number().int().optional(),
   }),
   changes: z
     .object({
@@ -236,6 +237,7 @@ async function parseGitlab(
           draft: mr.draft ?? mr.work_in_progress ?? false,
           labels: (hook.labels ?? hook.changes?.labels?.current ?? []).map((l) => l.title),
           author: '',
+          ...(mr.author_id !== undefined && { authorId: String(mr.author_id) }),
           webUrl: mr.url ?? '',
           ...(head && { headSha: head }),
         },

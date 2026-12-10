@@ -98,6 +98,8 @@ import { releaseServiceFor } from './releases.ts'
 import { repoCleanupDuty } from './repo-cleanup.ts'
 import { actionSecret, dismissFooter, rulesPageUrl } from './review-actions.ts'
 import { reviewApiChanges } from './review-api-changes.ts'
+import { pruneReviewGates } from './review-gate.ts'
+import { reviewIntroFor } from './review-intro.ts'
 import { addProposal } from './review-proposals.ts'
 import { reviewAssetsOf, reviewRulesService } from './review-rules.ts'
 import { type Role, roleDuties } from './roles.ts'
@@ -306,6 +308,7 @@ export async function startServer(
       return panel ? rulesPageUrl(panel, repo, section) : undefined
     },
     reviewAssets: async (repo) => (await reviewAssetsOf(store, repo)).assets,
+    introFor: (input) => reviewIntroFor(deps)(input),
     findingFooter: (repo, mergeRequest, finding) => {
       const panel = panelUrl()
       if (!panel || !signingSecret) return undefined
@@ -531,6 +534,10 @@ export async function startServer(
       accessSyncDuty(deps, log),
       periodicDuty('activity', () => activityServiceFor(deps).tick(), {
         intervalMs: 5 * 60_000,
+        log,
+      }),
+      periodicDuty('review gates prune', () => pruneReviewGates(deps), {
+        intervalMs: 24 * 3_600_000,
         log,
       }),
       periodicDuty('activity prune', () => activityServiceFor(deps).prune(), {

@@ -23,6 +23,8 @@ import type {
   ReviewRulesHistory,
   ReviewRulesLinkBody,
   ReviewRulesModeBody,
+  RepoReviewInput,
+  RepoReviewSettings,
   ReviewRulesView,
   ReviewRulesVirtualBody,
   VirtualReviewFile,
@@ -436,6 +438,13 @@ export const api = {
 
   reviewRules: (repo: RepoRef) =>
     request<ReviewRulesView>('GET', '/api/review-rules', { query: { repo: repoKey(repo) } }),
+  repoReview: (repo: RepoRef) =>
+    request<RepoReviewSettings>('GET', '/api/repos/review', { query: { repo: repoKey(repo) } }),
+  setRepoReview: (repo: RepoRef, input: RepoReviewInput) =>
+    request<RepoReviewSettings>('PUT', '/api/repos/review', {
+      query: { repo: repoKey(repo) },
+      body: input,
+    }),
   effectiveReviewRules: (repo: RepoRef, files: readonly string[] = []) =>
     request<ReviewRulesEffective>('GET', '/api/review-rules/effective', {
       query: { repo: repoKey(repo), files: files.length ? files.join(',') : undefined },

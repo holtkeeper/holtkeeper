@@ -78,7 +78,7 @@ test('Analyzers and Policies show keys their pages keep as home', () => {
   ])
   expect(settingHome('analyzers.branches')).toEqual({ page: 'branches' })
   expect(settingHome('repo.analyzers')).toEqual({ section: 'policies' })
-  expect(settingHome('mergeRequests.comments')).toEqual({ section: 'policies' })
+  expect(settingHome('mergeRequests.review')).toEqual({ section: 'policies' })
   expect(settingHome('audit.allowlistPolicy')).toEqual({ page: 'audits' })
   expect(settingHome('analyzers.licenses')).toEqual({ page: 'licenses' })
 })
@@ -106,7 +106,7 @@ test('System also takes every setting no page or section claims', () => {
 test('analyzer options and policies live on the pages that own them', () => {
   expect(settingHome('analyzers.branches')).toEqual({ page: 'branches' })
   expect(settingHome('audit.allowlist')).toEqual({ page: 'audits' })
-  expect(settingHome('mergeRequests.comments')).toEqual({ section: 'policies' })
+  expect(settingHome('mergeRequests.review')).toEqual({ section: 'policies' })
   expect(settingHome('analyzers.review')).toEqual({ page: 'reviews' })
   expect(settingHome('analyzers.rule-miner')).toEqual({ page: 'reviews' })
   expect(settingHome('review.assets')).toEqual({ page: 'reviews' })

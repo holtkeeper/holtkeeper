@@ -33,6 +33,7 @@ import type {
   Scope,
   UpdateCredentialInput,
   UpdateUserInput,
+  RepoReviewInput,
   UserPreferencesInput,
   CreateAgentInput,
   LoginLinkInput,
@@ -82,6 +83,7 @@ export const keys = {
   settings: ['settings'] as const,
   resolved: (focus: ScopeFocus) => ['settings', 'resolve', repoKey(focus.repo)] as const,
   reviewRules: (repo: RepoRef) => ['review-rules', repoKey(repo)] as const,
+  repoReview: (repo: RepoRef) => ['repo-review', repoKey(repo)] as const,
   config: ['config'] as const,
   jobs: ['jobs'] as const,
   ai: ['ai'] as const,
@@ -544,6 +546,22 @@ export function useSettingMutations() {
 /** What the review bot reads for `repo` and what a person may change there. */
 export const useReviewRules = (repo: RepoRef) =>
   useQuery({ queryKey: keys.reviewRules(repo), queryFn: () => api.reviewRules(repo) })
+
+/** The `mergeRequests.review` mode that applies to `repo`, and whether the caller may change it. */
+export const useRepoReview = (repo: RepoRef) =>
+  useQuery({ queryKey: keys.repoReview(repo), queryFn: () => api.repoReview(repo) })
+
+/** Sets `repo`'s own review mode or removes it; refreshes the repository list's modes. */
+export function useSetRepoReview(repo: RepoRef) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: RepoReviewInput) => api.setRepoReview(repo, input),
+    onSuccess: async (saved) => {
+      client.setQueryData(keys.repoReview(repo), saved)
+      await client.invalidateQueries({ queryKey: keys.repos })
+    },
+  })
+}
 
 /** The rules block the review bot gets on `repo` for changes touching `files`. */
 export const useEffectiveReviewRules = (repo: RepoRef, files: readonly string[] = []) =>

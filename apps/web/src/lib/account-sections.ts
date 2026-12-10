@@ -1,5 +1,5 @@
 /** The sections of `/account/$section`, in sub-navigation order. */
-const accountSectionIds = ['profile', 'access', 'agents', 'preferences'] as const
+const accountSectionIds = ['profile', 'access', 'agents', 'reviews', 'preferences'] as const
 
 /** One section of the Account page. */
 export type AccountSectionId = (typeof accountSectionIds)[number]
@@ -17,6 +17,10 @@ export const accountSections: Readonly<
     label: 'Connect agents',
     description:
       'Give AI agents access to your packages and the libraries you use through the MCP server. Tokens read by default and act as you.',
+  },
+  reviews: {
+    label: 'Reviews',
+    description: 'Whether Holtkeeper reviews your merge requests on its own',
   },
   preferences: { label: 'Preferences', description: 'Theme and the repositories list pages show' },
 }

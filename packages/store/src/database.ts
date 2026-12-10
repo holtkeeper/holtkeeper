@@ -27,6 +27,7 @@ const domainOf: Record<string, DatabaseDomain> = {
   review_proposals: 'knowledge',
   review_claims: 'knowledge',
   review_reactions: 'knowledge',
+  review_gates: 'knowledge',
   chat_threads: 'chat',
   chat_messages: 'chat',
   chat_thread_reads: 'chat',

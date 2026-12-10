@@ -12,6 +12,8 @@ import {
   ownSourceOf,
   parseFiles,
   pickRulesSection,
+  reviewModeLabel,
+  reviewSourceText,
   proposalCounts,
   pushRulesLabel,
   reactionSum,
@@ -32,6 +34,16 @@ describe('sections and modes', () => {
     expect(pickRulesSection('suggestions')).toBe('suggestions')
     expect(pickRulesSection('learnings')).toBe('review-md')
     expect(pickRulesSection(undefined)).toBe('review-md')
+    expect(pickRulesSection('review')).toBe('review')
+  })
+
+  test('the review mode and its source read in plain words', () => {
+    expect(reviewModeLabel('requested')).toBe('Only when requested')
+    expect(reviewSourceText({ source: 'inherited', pattern: 'work:shapes/*' })).toBe(
+      'Inherited from work:shapes/*',
+    )
+    expect(reviewSourceText({ source: 'repository' })).toBe('Set for this repository')
+    expect(reviewSourceText({ source: 'default' })).toBe('Default')
   })
 
   test('the mode banner names where the root file comes from', () => {

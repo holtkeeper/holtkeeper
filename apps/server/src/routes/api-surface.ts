@@ -64,6 +64,7 @@ import { noteReviewJob } from '../mr-status.ts'
 import { qaToolsAccess } from '../qa.ts'
 import { releaseToolsAccess } from '../release-access.ts'
 import { analyzerOffFilter } from '../repo-analyzers.ts'
+import { requestReview } from '../review-gate.ts'
 import { reviewToolsAccess } from '../review-status.ts'
 import { secretReportsFor } from '../secret-reports.ts'
 import { type CommitConventionsAccess, commitConventionsReader } from '../tools/commits.ts'
@@ -558,6 +559,9 @@ export function createApiSurface(deps: ServerDeps) {
           config,
           ...(deps.readOnly && { readOnly: deps.readOnly }),
           onQueued: (job) => noteReviewJob(deps, job),
+          request: (repo, mergeRequest) =>
+            requestReview(deps, repo, mergeRequest, { via: 'mcp', by: principal.name }),
+          auth: deps.auth,
           now: deps.now,
         },
         (target) => canSee(principal, 'analyses:read', target),

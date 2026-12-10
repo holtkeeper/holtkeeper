@@ -4,10 +4,11 @@ import type { RepoRef } from '@holtkeeper/forge'
 import {
   ACTIONS_END,
   ACTIONS_START,
+  type ReviewMessageKey,
   type ReviewMessages,
   englishReviewMessages,
 } from '@holtkeeper/review'
-import { signAction } from '@holtkeeper/review-ui'
+import { type ButtonIcon, signAction } from '@holtkeeper/review-ui'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
 import { z } from 'zod'
 
@@ -47,6 +48,24 @@ export function actionSecret(
     return cached
   }
 }
+
+const secrets = new WeakMap<object, () => Promise<string | undefined>>()
+
+/** The server's action-link secret, loaded once per store; `undefined` without one. */
+export async function signingSecretOf(
+  deps: Pick<ServerDeps, 'store' | 'vault'>,
+): Promise<string | undefined> {
+  let load = secrets.get(deps.store)
+  if (!load) {
+    load = actionSecret(deps)
+    secrets.set(deps.store, load)
+  }
+  return load().catch(() => undefined)
+}
+
+/** The panel's public URL without a trailing slash, when configured. */
+export const publicUrlOfConfig = (deps: Pick<ServerDeps, 'config'>) =>
+  deps.config.server?.publicUrl?.replace(/\/+$/, '') || undefined
 
 const mac = (secret: string, value: string) =>
   createHmac('sha256', `badge:${secret}`).update(value).digest('base64url')
@@ -128,4 +147,150 @@ export function dismissedBlock(input: {
     `<sub>[${label}](${href})</sub>`,
     ACTIONS_END,
   ].join('\n\n')
+}
+
+/** Static buttons served at `/badge/button/<name>.svg`, with their label key and icon. */
+export const BUTTONS = {
+  'start-review': { label: 'button.startReview', icon: 'play', tone: 'accent' },
+  'cancel-review': { label: 'button.cancelReview', icon: 'stop', tone: 'danger' },
+  'no-auto-review': { label: 'button.noAutoReview', icon: 'stop', tone: 'default' },
+  'repo-settings': { label: 'button.repoSettings', icon: 'settings', tone: 'default' },
+  'my-preferences': { label: 'button.myPreferences', icon: 'user', tone: 'default' },
+  'connect-mcp': { label: 'button.connectMcp', icon: 'plus', tone: 'default' },
+} as const satisfies Record<
+  string,
+  { label: ReviewMessageKey; icon: ButtonIcon; tone: 'default' | 'accent' | 'danger' }
+>
+
+/** Name of a static button. */
+type ButtonName = keyof typeof BUTTONS
+
+const buttonImage = (publicUrl: string, name: ButtonName) =>
+  webUrl(publicUrl, `/badge/button/${name}.svg`)
+
+/** The signed `/act/<token>` link of a review action on merge request `mergeRequest`. */
+function actionLink(input: {
+  publicUrl: string
+  secret: string
+  repo: RepoRef
+  mergeRequest: number
+  action: 'review' | 'cancel'
+  issuedAt: number
+}): string {
+  const token = signAction(input.secret, {
+    forge: input.repo.forge,
+    repo: input.repo.path,
+    mr: input.mergeRequest,
+    action: input.action,
+    issuedAt: input.issuedAt,
+  })
+  return webUrl(input.publicUrl, `/act/${token}`)
+}
+
+/** What the review-flow action blocks need. */
+export interface ReviewActionContext {
+  publicUrl: string
+  secret: string
+  repo: RepoRef
+  mergeRequest: number
+  now: Date
+  messages?: ReviewMessages
+}
+
+const subLine = (links: readonly (readonly [string, string])[]) =>
+  `<sub>${links.map(([label, href]) => `[${label}](${href})`).join(' · ')}</sub>`
+
+/** The buttons of an off note: Start review, then the setting that turned it off. */
+export function startReviewActions(
+  context: ReviewActionContext & { settingsUrl?: string; settingsLabel?: 'repo' | 'personal' },
+): string {
+  const { t } = context.messages ?? englishReviewMessages
+  const start = actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() })
+  const settingsName: ButtonName =
+    context.settingsLabel === 'personal' ? 'my-preferences' : 'repo-settings'
+  const settings = context.settingsUrl
+    ? ([t(BUTTONS[settingsName].label), context.settingsUrl] as const)
+    : undefined
+  const buttons = [
+    button(t('button.startReview'), buttonImage(context.publicUrl, 'start-review'), start),
+    settings ? button(settings[0], buttonImage(context.publicUrl, settingsName), settings[1]) : '',
+  ].filter(Boolean)
+  return [
+    buttons.join(' '),
+    subLine([[t('button.startReview'), start], ...(settings ? [settings] : [])]),
+  ].join('\n\n')
+}
+
+/** A token naming one merge request for its live review status badge. */
+function reviewBadgeToken(secret: string, repo: RepoRef, mergeRequest: number): string {
+  const body = Buffer.from(`${repoKey(repo)}!${mergeRequest}`).toString('base64url')
+  return `${body}.${mac(secret, `review:${body}`)}`
+}
+
+/** The merge request a review badge token names, or `undefined` when it was not signed with `secret`. */
+export function verifyReviewBadgeToken(
+  secret: string,
+  token: string,
+): { repo: string; mergeRequest: number } | undefined {
+  const [body, signature, ...rest] = token.split('.')
+  if (!body || !signature || rest.length || token.length > 512) return undefined
+  const expected = Buffer.from(mac(secret, `review:${body}`))
+  const given = Buffer.from(signature)
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return undefined
+  const text = Buffer.from(body, 'base64url').toString()
+  const at = text.lastIndexOf('!')
+  const mergeRequest = Number(text.slice(at + 1))
+  if (at < 0 || !Number.isInteger(mergeRequest) || mergeRequest <= 0) return undefined
+  return { repo: text.slice(0, at), mergeRequest }
+}
+
+/** `HH:MM UTC` of `date`, as the edited notes say it. */
+const clockOf = (date: Date) => `${date.toISOString().slice(11, 16)} UTC`
+
+/**
+ * The block that replaces an off note's buttons once a review started: who started it and when,
+ * the live status image, the Cancel button and, when `mcpUrl` is set, the one-line MCP banner.
+ */
+export function startedActions(
+  context: ReviewActionContext & { by?: string; mcpUrl?: string },
+): string {
+  const { t } = context.messages ?? englishReviewMessages
+  const time = clockOf(context.now)
+  const line = context.by
+    ? t('started.by', { user: `@${context.by}`, time })
+    : t('started.button', { time })
+  const live = webUrl(
+    context.publicUrl,
+    `/badge/review/${reviewBadgeToken(context.secret, context.repo, context.mergeRequest)}.svg`,
+  )
+  const cancel = actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() })
+  return [
+    `_${line}_`,
+    `![${t('button.liveStatus')}](${live})`,
+    button(t('button.cancelReview'), buttonImage(context.publicUrl, 'cancel-review'), cancel),
+    subLine([[t('button.cancelReview'), cancel]]),
+    context.mcpUrl
+      ? `<sub>${t('mcp.compact')} [${t('button.connectMcp')} ›](${context.mcpUrl})</sub>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** The block that replaces the buttons once someone canceled the review via link. */
+export function canceledActions(context: ReviewActionContext): string {
+  const { t } = context.messages ?? englishReviewMessages
+  const start = actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() })
+  return [
+    `_${t('canceled.link', { time: clockOf(context.now) })}_`,
+    button(t('button.startReview'), buttonImage(context.publicUrl, 'start-review'), start),
+    subLine([[t('button.startReview'), start]]),
+  ].join('\n\n')
+}
+
+/** The "No auto-review for this MR" button of a first review message. */
+export function noAutoReviewActions(context: ReviewActionContext): string {
+  const { t } = context.messages ?? englishReviewMessages
+  const cancel = actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() })
+  return button(t('button.noAutoReview'), buttonImage(context.publicUrl, 'no-auto-review'), cancel)
 }

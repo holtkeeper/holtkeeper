@@ -1,7 +1,11 @@
 import type { ForgeDefinition, GitForge } from './types.ts'
 
-/** Whether Holtkeeper must not comment on merge requests of the repository at `repo` (full path). */
-export type CommentsOffCheck = (repo: string) => boolean | Promise<boolean>
+/**
+ * Whether Holtkeeper must not comment on merge requests of the repository at `repo` (full path):
+ * the repository is silent. `mergeRequest` is the merge request a write targets, when the method
+ * names one, so a check may let writes through for one merge request (a review someone asked for).
+ */
+export type CommentsOffCheck = (repo: string, mergeRequest?: number) => boolean | Promise<boolean>
 
 /** Thrown instead of a comment, review or thread change on a merge request whose comments are off. */
 export class MergeRequestCommentsOffError extends Error {
@@ -41,7 +45,7 @@ const posts: Record<string, (args: readonly unknown[]) => boolean> = {
 }
 
 /**
- * `forge` with every note on a merge request of a repository whose comments are off rejected with
+ * `forge` with every note on a merge request of a silent repository rejected with
  * `MergeRequestCommentsOffError` before it reaches the forge: comments, reviews, thread replies,
  * note edits and resolved threads. A bare approval (a review with no comments and no summary), merge request updates (title, draft, labels, state),
  * account changes such as the avatar and everything else pass through. Optional methods stay absent when `forge` lacks them.
@@ -55,7 +59,8 @@ export function commentsOffForge(forge: GitForge, isOff: CommentsOffCheck): GitF
       if (!postsNote) return value.bind(target)
       return async (...args: unknown[]) => {
         const repo = args[0]
-        if (typeof repo === 'string' && postsNote(args) && (await isOff(repo)))
+        const mergeRequest = typeof args[1] === 'number' ? args[1] : undefined
+        if (typeof repo === 'string' && postsNote(args) && (await isOff(repo, mergeRequest)))
           throw new MergeRequestCommentsOffError(repo, String(key))
         return Reflect.apply(value, target, args)
       }

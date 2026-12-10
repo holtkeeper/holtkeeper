@@ -782,6 +782,52 @@ export interface ReviewSignalStore {
   }): Promise<ReactionSignal[]>
 }
 
+/**
+ * Why the bot does not review a merge request on its own: the repository setting, the author's
+ * preference, the per-merge-request opt-out, or a silent repository.
+ */
+export type ReviewGateLevel = 'repository' | 'personal' | 'merge-request' | 'silent'
+
+/** How someone asked for a review of a merge request automatic review leaves alone. */
+export type ReviewRequestVia = 'mention' | 'button' | 'command' | 'mcp'
+
+/**
+ * The "automatic review is off" state of one merge request: its single off note, the per-merge-
+ * request opt-out and the review requests it got.
+ */
+export interface ReviewGate {
+  repo: RepoRef
+  mergeRequest: number
+  level: ReviewGateLevel
+  /** The note that says automatic review is off; absent while it is being posted and in silent repositories. */
+  noteId?: string
+  /** Set when someone turned automatic review off for this merge request alone. */
+  optedOutAt?: Timestamp
+  requestedAt?: Timestamp
+  requestedBy?: string
+  requestedVia?: ReviewRequestVia
+  requestedHead?: string
+  /** Requests in the window starting at `requestsSince`. */
+  requests: number
+  requestsSince?: Timestamp
+  /** Set when the merge request is closed or merged; cleared on reopen. */
+  closedAt?: Timestamp
+  createdAt: Timestamp
+  updatedAt: Timestamp
+}
+
+/** One `ReviewGate` per merge request. */
+export interface ReviewGateStore {
+  get(repo: RepoRef, mergeRequest: number): Promise<ReviewGate | undefined>
+  /** Inserts when absent; `false` when a gate already exists, atomically across processes. */
+  create(gate: ReviewGate): Promise<boolean>
+  /** Writes only when the stored `updatedAt` equals `expectedUpdatedAt`; `false` otherwise. */
+  update(gate: ReviewGate, expectedUpdatedAt: Timestamp): Promise<boolean>
+  remove(repo: RepoRef, mergeRequest: number): Promise<void>
+  /** Drops gates closed before `before`; returns how many. */
+  prune(before: Timestamp): Promise<number>
+}
+
 /** Where an AI run's `costUsd` came from: the provider's report, our price table, or nowhere. */
 export type AiCostSource = 'reported' | 'computed' | 'unknown'
 
@@ -1956,6 +2002,8 @@ export interface Store {
   reviewRules: ReviewRulesStore
   /** Reply claims and reaction counts of review comments. */
   reviewSignals: ReviewSignalStore
+  /** Off notes, per-merge-request opt-outs and review requests of merge requests. */
+  reviewGates: ReviewGateStore
   aiUsage: AiUsageStore
   chat: ChatStore
   /** Panel-managed configuration; servers without it have no forges or triggers. */

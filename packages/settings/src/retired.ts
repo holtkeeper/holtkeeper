@@ -26,6 +26,7 @@ export const retiredSettingKeys: ReadonlySet<string> = new Set([
   'learnings.expiryDays',
   'repo.tests',
   'commits.conventions',
+  'mergeRequests.comments',
 ])
 
 /** Whether `key` is in `retiredSettingKeys`. */

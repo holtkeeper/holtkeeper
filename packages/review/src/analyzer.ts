@@ -1,6 +1,6 @@
 import type { Toolset } from '@holtkeeper/agent'
 import { type AnalyzerContext, defineAnalyzer } from '@holtkeeper/analyzer'
-import type { GitForge, RepoRef } from '@holtkeeper/forge'
+import type { GitForge, MergeRequest, RepoRef } from '@holtkeeper/forge'
 import { type IssueTracker, issueDetails } from '@holtkeeper/issues'
 import {
   type MessageStore,
@@ -18,6 +18,7 @@ import { reviewAnalysis } from './analysis.ts'
 import type { ReviewAssetsConfig } from './assets.ts'
 import { type ReviewCheckName, reviewCheckNames } from './checks.ts'
 import { DEFAULT_DEEP_FROM_MINUTES, DEFAULT_REVIEW_DEPTH, reviewDepths } from './depth.ts'
+import type { ReviewIntro } from './format.ts'
 import { GO_GUIDELINES_TAG, type GoGuidelineSet } from './go-guidelines/schema.ts'
 import { bundledGoGuidelines } from './go-guidelines/snapshot.ts'
 import { readCheckoutRules } from './guidelines.ts'
@@ -108,6 +109,13 @@ export const reviewOptionsSchema = z.object({
   language: z.string().min(1).optional(),
   instructions: z.string().optional(),
   replies: flag.default(false),
+  request: z
+    .object({
+      via: z.enum(['mention', 'button', 'command', 'mcp']),
+      by: z.string().max(100),
+    })
+    .optional()
+    .describe('Who asked for this review and how; set by the server for requested reviews.'),
   releaseBranches: list(z.string().regex(/^[^:]+:[^:]+$/)).default([...DEFAULT_RELEASE_BRANCHES]),
   force: flag.default(false),
   progressNote: z
@@ -238,6 +246,17 @@ export interface ReviewAnalyzerDeps {
    * with the run's agent when the store's settings allow it.
    */
   messages?: MessageStore
+  /**
+   * What the summary of a merge request review adds (`ReviewIntro`): settings links, actions and
+   * the MCP suggestion on the first review, the requested-review line on requested ones. Called
+   * once per review with the review's fixed texts; a failure leaves it out.
+   */
+  introFor?: (input: {
+    repo: RepoRef
+    mergeRequest: MergeRequest
+    request?: { via: string; by: string }
+    messages: ReviewMessages
+  }) => Promise<ReviewIntro | undefined>
   steps?: Partial<ReviewSteps>
 }
 
@@ -543,6 +562,21 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
           ? await deps.reviewAssets(repo).catch(() => undefined)
           : undefined
         const { apiChangesFor, issueTrackerFor, findingFooter, rulesPageUrl } = deps
+        const intro = deps.introFor
+          ? await deps
+              .introFor({
+                repo,
+                mergeRequest: mr,
+                ...(options.request && { request: options.request }),
+                messages: texts?.messages ?? englishReviewMessages,
+              })
+              .catch((error: unknown) => {
+                context.log?.(
+                  `review intro failed: ${error instanceof Error ? error.message : String(error)}`,
+                )
+                return undefined
+              })
+          : undefined
         const data = await reviewMergeRequest({
           repo,
           forge,
@@ -554,6 +588,7 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
           ...(checks ? { checks } : {}),
           ...(assets && { assets }),
           ...(rulesPageUrl && { rulesPageUrl }),
+          ...(intro && { intro }),
           ...(findingFooter && {
             findingFooter: (finding: ReviewData['comments'][number]) =>
               findingFooter(repo, mr.id, finding) ?? '',

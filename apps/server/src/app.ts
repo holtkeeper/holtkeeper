@@ -41,6 +41,7 @@ import { qaRoutes } from './routes/qa.ts'
 import { releaseRoutes } from './routes/releases.ts'
 import { repoAvatarRoutes } from './routes/repo-avatars.ts'
 import { repoPageRoutes } from './routes/repo-page.ts'
+import { repoReviewRoutes } from './routes/repo-review.ts'
 import { repoRoutes } from './routes/repos.ts'
 import { reviewActionRoutes } from './routes/review-actions.ts'
 import { reviewRuleRoutes } from './routes/review-rules.ts'
@@ -156,6 +157,7 @@ export function createApp(deps: ServerDeps) {
   api.route('/', repoPageRoutes(deps))
   api.route('/', backfillRoutes(deps))
   api.route('/', reviewRuleRoutes(deps))
+  api.route('/', repoReviewRoutes(deps))
   api.route('/', secretReportRoutes(apiSurface.secretReports))
   const dispatch = createEventDispatcher(deps)
   const hooks = deps.store.kv ? repoHooks(deps.store.kv, deps.vault) : undefined

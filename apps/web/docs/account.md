@@ -6,7 +6,7 @@ Route `/account/$section`, page `features/account/AccountPage.tsx`, sections in 
 
 ## Sections
 
-Profile, My access, Connect agents and Preferences, for every provider. The header shows the role (`callerRoleOf` in `lib/roles.ts` with the `users` provider: Super admin, Admin, Member or Agent; otherwise `roleLabel` of the grants) and the GitLab account (`signIn` from `/api/me`) or the provider's name.
+Profile, My access, Connect agents, Reviews and Preferences, for every provider. The header shows the role (`callerRoleOf` in `lib/roles.ts` with the `users` provider: Super admin, Admin, Member or Agent; otherwise `roleLabel` of the grants) and the GitLab account (`signIn` from `/api/me`) or the provider's name.
 
 ## Profile
 
@@ -15,6 +15,10 @@ Profile, My access, Connect agents and Preferences, for every provider. The head
 ## My access
 
 `features/account/MyAccess.tsx`: a note for super admins ("from config") and admins, then for people signed in with GitLab **Repositories** from `GET /api/auth/me` (`AccountView.repos`): repository, GitLab role (`forgeLevelLabel`; sign-in levels read "or higher" until the sync stores the exact one), Holtkeeper level (Manage or Read, `repoRoleLabel`), source and sync time. **Refresh from GitLab** signs in again through `/api/auth/gitlab/login?returnTo=/account/access`, which recomputes access. Agents, admins and other providers also see every grant with where it applies and what it allows.
+
+## Reviews
+
+`features/account/ReviewPreferences.tsx`: the switch **Review my merge requests automatically** (`reviews.automatic` of `GET`/`PUT /api/me/preferences` through `usePreferences` and `useSetPreferences`). Off: Holtkeeper posts one note with a Start review button on the person's new merge requests instead of reviewing every push; repository settings and a merge request's own No auto-review come first, and anyone can still ask by mentioning the bot. It names the GitLab account the preference applies to (`reviews.gitlab.username`), or warns that no GitLab account is linked yet. Review notes link here (`webPaths.account('reviews')`).
 
 ## Connect agents
 

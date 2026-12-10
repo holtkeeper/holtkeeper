@@ -1,16 +1,16 @@
 ---
 title: Turn on AI review
-description: Add an AI provider, add a merge request trigger for the review analyzer, and tune or switch off reviews per folder.
-panel: Ops › Automation
-route: /ops/automation
+description: Add an AI provider; every merge request is then reviewed. Tune it per folder, or review only on request.
+panel: Settings › AI
+route: /settings/ai
 permission: settings:write
 sidebar:
   order: 4
 ---
 
-import { Button, Comment, Diff, Field, Fields, Screen, Stack, Strip, Tag, Toolbar, Ui } from '@ui'
+import { Button, Comment, Diff, Screen, Strip, Toolbar, Ui } from '@ui'
 
-Holtkeeper's reviewer reads every merge request with the repository's rules, opens the surrounding code itself, and posts findings on the changed lines, with suggestions GitLab applies in one click, plus a summary. On the next push it reviews only what is new, resolves its own threads once they are fixed, and answers replies in its threads. Turning it on takes an AI provider and one event trigger.
+Holtkeeper's reviewer reads every merge request with the repository's rules, opens the surrounding code itself, and posts findings on the changed lines, with suggestions GitLab applies in one click, plus a summary. On the next push it reviews only what is new, resolves its own threads once they are fixed, and answers replies in its threads. Turning it on takes an AI provider.
 
 ## Before you start
 
@@ -35,35 +35,9 @@ A fresh install has a weekly AI budget of $150, keeping the last $25 for people'
 
 ## 2. Review merge requests as they change
 
-A fresh install reviews nothing on its own: add a trigger.
+The review is built in: once an AI provider is set, every merge request of a repository in the fleet is reviewed when it is opened, reopened, gets new commits or leaves draft. Drafts wait until they are marked ready. No trigger is needed, and triggers in **Ops › Automation** do not queue the review.
 
-1. Open **Ops › Automation** and choose <Ui>New rule</Ui>.
-2. On the **Event trigger** tab, set **Event** to merge request.
-3. Under **Merge request events**, keep **Opened**, **New commits** and **Reopened**.
-4. Leave **Include drafts** off unless the team wants reviews on drafts.
-5. Set **Analyzers** to `review`, and limit it to some path patterns if you want to start small.
-6. Save.
-
-<Screen
-  title="Ops › Automation › New rule"
-  caption="An event trigger that queues the review on every merge request change under `acme/round/**`."
->
-  <Stack>
-    <Toolbar title="New rule" crumbs={['Ops', 'Automation']}>
-      <Tag>Event trigger</Tag>
-    </Toolbar>
-    <Fields>
-      <Field label="Event" value="Merge request" />
-      <Field label="Merge request events" value="Opened, New commits, Reopened" />
-      <Field label="Include drafts" toggle />
-      <Field label="Analyzers" value="review" mono />
-      <Field label="Repositories" value="acme/round/**" mono wide />
-    </Fields>
-    <Button primary>Save</Button>
-  </Stack>
-</Screen>
-
-Open a merge request in one of those repositories, or push to one. Within a minute, or as soon as polling sees it, the review runs and the comments appear in GitLab.
+Open a merge request in a fleet repository, or push to one. Within a minute, or as soon as polling sees it, the review runs and the comments appear in GitLab.
 
 <Screen
   title="Merge request !42 in acme/checkout-web"
@@ -86,9 +60,9 @@ Open a merge request in one of those repositories, or push to one. Within a minu
   </Comment>
 </Screen>
 
-## 3. Let people ask for a review (optional)
+## 3. Ask for a review
 
-Add a second event trigger with **Event** set to command, **Command** `review` and **Analyzer** `review`. Anyone can then write `/holtkeeper review` (or mention the bot account, `@<bot> review`) in a merge request comment, and `/holtkeeper review force=true` reviews what is normally skipped.
+Anyone who can comment on the merge request can ask for a review: mention the bot account (`@<bot>`) in a comment, write `/holtkeeper review` (`/holtkeeper review force=true` reviews what is normally skipped), press **Start review** on Holtkeeper's note, or let a coding agent call `code_review` over MCP. A merge request gets at most 10 requested reviews a day.
 
 In the panel, **Quality › Reviews** has <Ui>Review a merge request</Ui> (a repository and `!42` or a merge request URL) and **Review again** on any past review; both need `analyses:run`.
 
@@ -97,7 +71,8 @@ In the panel, **Quality › Reviews** has <Ui>Review a merge request</Ui> (a rep
 - Merge requests between release branches, such as `develop → main` or `main → develop`: their code was reviewed on the way in.
 - Merge requests opened by the bot account.
 - Diffs larger than 3,000 changed lines (a short note says so); lockfiles, generated files, snapshots and build output are always left out.
-- Repositories where **Merge request reviews** is off.
+- Merge requests where automatic review is off (see below), until someone asks.
+- Silent repositories, unless someone mentions the bot.
 
 ## Tune it per folder
 
@@ -127,9 +102,15 @@ Rules for what to look for belong in the repository, not in options. A `REVIEW.m
 
 When authors reply to a finding with a lasting rule ("we always do X here"), Holtkeeper adds a suggestion for REVIEW.md on the repository's Rules tab; once someone puts it in, the next review knows it.
 
-## Switch reviews off
+## Review only on request
 
-Set **Merge request reviews** to off for a path pattern or a repository, with a reason. Holtkeeper then queues no review and posts nothing on those merge requests, while analyses and the merge requests it opens itself go on as usual. A repository entry that is on lifts a folder entry that is off. To keep Holtkeeper from changing a repository at all, [freeze](/start/concepts/policies/#freezes) it instead.
+Automatic review can be turned off at three levels; anyone can still ask for a review.
+
+- **A repository or folder**: set **Merge request reviews** to _Only when requested_ in **Settings › Policies**, or on the repository's [Rules tab](/guide/repos/review-rules/) (people who manage the repository). New merge requests get one note from Holtkeeper saying automatic review is off, with a **Start review** button.
+- **A person**: **Account › Reviews › Review my merge requests automatically** off. It applies to merge requests they open, recognised by the GitLab account they sign in with.
+- **One merge request**: the **No auto-review for this MR** button on Holtkeeper's first review message, or **Cancel review** while a requested review runs.
+
+To keep Holtkeeper off merge requests entirely, set **Merge request reviews** to _Silent_ in Settings › Policies: no review and nothing posted on those merge requests unless someone mentions the bot, while analyses and the merge requests it opens itself go on as usual. A repository entry lifts a folder entry. To keep Holtkeeper from changing a repository at all, [freeze](/start/concepts/policies/#freezes) it instead.
 
 <Screen
   title="Quality › Reviews"

@@ -3,7 +3,7 @@ import type { RepoRef } from '@holtkeeper/forge'
 import type { Job } from '@holtkeeper/store'
 
 import type { ServerDeps } from './context.ts'
-import { isReviewAnalyzer } from './mr-comments.ts'
+import { isReviewAnalyzer } from './review-mode.ts'
 
 /** A merge request of a repository. */
 export interface MergeRequestTarget {

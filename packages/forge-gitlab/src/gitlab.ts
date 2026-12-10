@@ -63,7 +63,7 @@ const mergeRequestSchema = z.object({
   draft: z.boolean().optional(),
   work_in_progress: z.boolean().optional(),
   labels: z.array(z.string()).optional(),
-  author: z.object({ username: z.string() }).nullable().optional(),
+  author: z.object({ username: z.string(), id: z.number().optional() }).nullable().optional(),
   web_url: z.string(),
 })
 
@@ -306,6 +306,7 @@ const toMergeRequest = (mr: z.infer<typeof mergeRequestSchema>): MergeRequest =>
   draft: mr.draft ?? mr.work_in_progress ?? false,
   labels: mr.labels ?? [],
   author: mr.author?.username ?? '',
+  ...(mr.author?.id !== undefined && { authorId: String(mr.author.id) }),
   webUrl: mr.web_url,
 })
 

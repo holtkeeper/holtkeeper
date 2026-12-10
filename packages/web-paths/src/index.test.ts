@@ -69,6 +69,7 @@ describe('webPaths', () => {
     expect(webPaths.settings('integrations')).toBe('/settings/integrations')
     expect(webPaths.settings('audit')).toBe('/settings/audit')
     expect(webPaths.settings('policies')).toBe('/settings/policies')
+    expect(webPaths.account('reviews')).toBe('/account/reviews')
   })
 })
 

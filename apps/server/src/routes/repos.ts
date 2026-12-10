@@ -1,7 +1,7 @@
 import type { Action } from '@holtkeeper/access'
 import type { ReleaseCard, RepoList, RepoSummary } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
-import { analyzerOff } from '@holtkeeper/settings'
+import { analyzerOff, resolveMergeRequestReview } from '@holtkeeper/settings'
 import { Hono } from 'hono'
 
 import { type Env, type ServerDeps, principalOf, repoKey } from '../context.ts'
@@ -29,7 +29,8 @@ export interface FleetReader {
  * `reader` holds a listing permission on, sorted by `forge:path`, with the health cells, freshness,
  * updates and newest audit numbers it may read; whatever it may not read is absent. Repositories
  * without any record are listed as `not-analysed`.
- * A repository whose audit `repo.analyzers` turns off has no `latestAudit`.
+ * A repository whose audit `repo.analyzers` turns off has no `latestAudit`. Every repository
+ * carries its `mergeRequests.review` mode.
  */
 export async function repoSummaries(deps: FleetDeps, reader: FleetReader): Promise<RepoSummary[]> {
   const { config, store } = deps
@@ -75,6 +76,7 @@ export async function repoSummaries(deps: FleetDeps, reader: FleetReader): Promi
       ...health,
       ...(updated && { updates: updated }),
       ...(audit && { latestAudit: audit }),
+      review: { mode: resolveMergeRequestReview(sources.settings, target).mode },
     }
   })
 }

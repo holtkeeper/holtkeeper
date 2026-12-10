@@ -373,41 +373,71 @@ For an analyzer that is off:
   })
 }
 
+/** How Holtkeeper treats merge requests of a repository: on its own, when asked, or silently. */
+export const mergeRequestReviewModes = ['automatic', 'requested', 'silent'] as const
+
+/** One of `mergeRequestReviewModes`. */
+export type MergeRequestReviewMode = (typeof mergeRequestReviewModes)[number]
+
 /**
- * Value of `mergeRequests.comments`: whether Holtkeeper reviews and comments on merge requests of
- * the repository and, when it does not, why. The most specific entry wins.
+ * Value of `mergeRequests.review`: whether merge requests of the repository are reviewed on their
+ * own (`automatic`), only when someone asks (`requested`) or with nothing posted unless the bot is
+ * mentioned (`silent`), and why. The most specific entry wins.
  */
-export const mergeRequestCommentsSchema = z.object({
-  enabled: z.boolean().default(true),
+export const mergeRequestReviewSchema = z.object({
+  mode: z
+    .enum(mergeRequestReviewModes)
+    .default('automatic')
+    .meta({
+      'x-labels': {
+        automatic: 'Automatic',
+        requested: 'Only when requested',
+        silent: 'Silent',
+      },
+    }),
   reason: z.string().trim().min(1).max(500).optional(),
 })
 
-/** A parsed `mergeRequests.comments` value; `enabled` is always set, `reason` only when given. */
-export type MergeRequestComments = z.infer<typeof mergeRequestCommentsSchema>
+/** A parsed `mergeRequests.review` value; `mode` is always set, `reason` only when given. */
+export type MergeRequestReview = z.infer<typeof mergeRequestReviewSchema>
 
-/** Per-repository `mergeRequests.comments` setting: the most specific entry wins; on by default. */
-export const mergeRequestComments = defineSetting({
-  key: 'mergeRequests.comments',
+/** Per-repository `mergeRequests.review` setting: the most specific entry wins; automatic by default. */
+export const mergeRequestReview = defineSetting({
+  key: 'mergeRequests.review',
   label: 'Merge request reviews',
   description:
-    'Whether Holtkeeper reviews and comments on merge requests. Off: no AI review runs and nothing is posted on merge requests of the covered repositories.',
+    'Whether Holtkeeper reviews merge requests on its own, only when someone asks, or stays silent unless mentioned.',
   section: 'Merge requests',
-  help: `Turn merge request reviews off for repositories whose owners do not want Holtkeeper in their merge requests.
+  help: `How Holtkeeper treats the merge requests of the covered repositories.
 
-- **enabled** (default on): off stops reviews and merge request comments in the covered repositories.
-- **reason** says why, for whoever wonders where the reviews went.
+- **automatic** (default): every non-draft merge request is reviewed when it opens, reopens, gets new commits or leaves draft.
+- **requested**: no automatic review. On each merge request the bot posts one note saying automatic review is off, linking this setting, with a **Start review** button; anyone can press it, mention the bot or comment \`/holtkeeper review\` to review the current commit.
+- **silent**: Holtkeeper posts nothing on its own: no review, no note, no answers to commands. Mentioning the bot or \`/holtkeeper review\` still reviews that merge request.
+- **reason** says why, shown in the panel and in the note.
 
-Set it for everything, a folder or a repository pattern. The most specific entry wins, so a repository entry that is on lifts a folder entry that is off.
+Set it for everything, a folder or a repository pattern. The most specific entry wins, so a repository entry \`automatic\` lifts a folder entry \`silent\`. Repository managers switch between automatic and requested on the repository's Rules tab; the silent list is kept here by admins. People can also turn automatic review off for their own merge requests on their Account page.
 
-When it is off:
-- The AI review is never queued: not on merge request events, labels, policies, \`/holtkeeper\` commands, replies to review threads or review requests.
-- Holtkeeper posts nothing on the repository's merge requests: no comments, review threads, thread replies, resolved threads, command answers, and merge request policies skip their comment and label actions.
-- Merge request policies still approve, merge, close or queue other analyzers, and analyses of the default branch keep running.
-- Merge requests Holtkeeper opens itself (release candidates) still carry their own title, description and labels.
+Unlike **Read-only** (\`repo.freeze\`), which refuses every change through the forge, this only decides when reviews run and what the bot says on merge requests.`,
+  default: { mode: 'automatic' },
+  schema: mergeRequestReviewSchema,
+})
 
-Unlike **Read-only** (\`repo.freeze\`), which refuses every change through the forge (branches, commits, merge requests, tags) and ignores merge request events, this only keeps reviews and comments off merge requests.`,
+/** Value of `mergeRequests.mcpPromo`. */
+export const mergeRequestMcpPromoSchema = z.object({ enabled: z.boolean().default(true) })
+
+/** Global `mergeRequests.mcpPromo` setting: whether first review messages suggest the MCP server. */
+export const mergeRequestMcpPromo = defineSetting({
+  key: 'mergeRequests.mcpPromo',
+  label: 'MCP suggestion in reviews',
+  description:
+    'Whether the first review message of a merge request suggests the MCP server to authors who do not use it yet.',
+  section: 'Merge requests',
+  global: true,
+  help: `The first review message of a merge request ends with a short suggestion to connect a coding agent to Holtkeeper's MCP server, linking its setup page, when the author is not a Holtkeeper user yet or has no MCP token used in the last 30 days. Bot authors never see it.
+
+- **enabled** (default on): off removes the suggestion everywhere.`,
   default: { enabled: true },
-  schema: mergeRequestCommentsSchema,
+  schema: mergeRequestMcpPromoSchema,
 })
 
 /** Value of `mcp.ask`; every field has a default, so `{ enabled: true }` is enough. */
@@ -483,7 +513,8 @@ export const builtinSettings: SettingDefinition[] = [
   auditAllowlistPolicy,
   repoFreeze,
   reviewAssets,
-  mergeRequestComments,
+  mergeRequestReview,
+  mergeRequestMcpPromo,
   accessCatalogReach,
   mcpAsk,
 ]

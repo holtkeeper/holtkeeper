@@ -1,8 +1,8 @@
 import { ToolError } from '@holtkeeper/agent-tools'
 import { weekRange } from '@holtkeeper/ai-usage'
+import type { AuthProvider } from '@holtkeeper/auth'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { Discussion, GitForge, MergeRequest, RepoRef } from '@holtkeeper/forge'
-import { selectionCovers } from '@holtkeeper/jobs'
 import {
   type ReviewData,
   type ReviewFinding,
@@ -12,9 +12,10 @@ import {
 } from '@holtkeeper/review'
 import type { Job, JobStatus, Store } from '@holtkeeper/store'
 
-import { commentsOffFor, isReviewAnalyzer } from './mr-comments.ts'
+import { inFleet } from './access-sync.ts'
 import { reviewTargetOf } from './mr-status.ts'
-import { analyzerOffFor } from './repo-analyzers.ts'
+import type { RequestOutcome } from './review-gate.ts'
+import { levelText, reviewAnalyzerOf, reviewModeFor, silentFor } from './review-mode.ts'
 import type { ReviewToolsAccess } from './tools/reviews.ts'
 
 /** Review records of a repository `mergeRequestReviewStatus` reads, newest first. */
@@ -71,10 +72,17 @@ interface OpenReviewThread {
 export interface MergeRequestReviewStatus {
   repo: RepoRef
   mergeRequest: MergeRequest & { headSha?: string }
-  /** Set while `mergeRequests.comments` or `repo.analyzers` keeps reviews off the repository. */
+  /** Set while the repository is silent (`mergeRequests.review` mode `silent`). */
   off?: { reason?: string }
-  /** Whether new commits queue a review by themselves, and why not when they do not. */
-  automatic: { enabled: boolean; reason?: string }
+  /**
+   * Whether new commits queue a review by themselves, and why not when they do not; `level` when
+   * automatic review is off for this merge request (repository, author preference or its own).
+   */
+  automatic: {
+    enabled: boolean
+    reason?: string
+    level?: 'repository' | 'personal' | 'merge-request'
+  }
   active?: ActiveReviewJob
   failed?: FailedReviewJob
   /** Runs that reviewed the merge request (or skipped it), newest first; thread replies left out. */
@@ -98,8 +106,11 @@ export interface MergeRequestReviewStatus {
 
 /** What `mergeRequestReviewStatus` reads. */
 interface ReviewStatusDeps {
-  store: Pick<Store, 'analyses' | 'jobs' | 'settings'>
+  store: Pick<Store, 'analyses' | 'jobs' | 'settings' | 'reviewGates' | 'users'> &
+    Partial<Pick<Store, 'kv'>>
   config: HoltkeeperConfig
+  /** Matches merge request authors to Holtkeeper users for their review preference. */
+  auth?: AuthProvider
   /** The forge client of the repository's forge. */
   forge: GitForge
 }
@@ -112,6 +123,12 @@ export interface ReviewToolsDeps {
   readOnly?: (repo: RepoRef) => Promise<boolean>
   /** Told about a queued review job. */
   onQueued?: (job: Job) => void
+  /**
+   * Records a review request where automatic review is off (`requestReview` with `via: 'mcp'`);
+   * without it nothing is queued there.
+   */
+  request?: (repo: RepoRef, mergeRequest: number) => Promise<RequestOutcome>
+  auth?: AuthProvider
   now?: () => Date
 }
 
@@ -154,20 +171,23 @@ async function findMergeRequest(
   return forge.getMergeRequest(repo.path, found.id)
 }
 
-/** Whether a new commit on `mr` queues a review through `jobs.onMergeRequest`, and why not. */
-function automaticReview(
-  config: HoltkeeperConfig,
+/** Whether a new commit on `mr` queues the built-in automatic review, and why not. */
+async function automaticReview(
+  deps: Pick<ReviewStatusDeps, 'store' | 'config' | 'auth'>,
   repo: RepoRef,
-  mr: Pick<MergeRequest, 'draft'>,
-): MergeRequestReviewStatus['automatic'] {
-  const trigger = config.jobs?.onMergeRequest
-  if (!trigger || !trigger.analyzers.some((kind) => isReviewAnalyzer(config, kind)))
-    return { enabled: false, reason: 'merge requests are not reviewed automatically' }
-  if (!(trigger.actions ?? ['open', 'update', 'reopen']).includes('update'))
-    return { enabled: false, reason: 'new commits do not queue a review' }
-  if (!selectionCovers(trigger, repo))
-    return { enabled: false, reason: 'automatic reviews do not cover this repository' }
-  if (mr.draft && !trigger.draft)
+  mr: Pick<MergeRequest, 'id' | 'draft' | 'authorId'>,
+): Promise<MergeRequestReviewStatus['automatic']> {
+  if (!inFleet(deps.config, repo.forge, repo.path))
+    return { enabled: false, reason: 'Holtkeeper does not track this repository' }
+  const mode = await reviewModeFor(deps, repo, { id: mr.id, authorId: mr.authorId })
+  if (mode.mode === 'silent') return { enabled: false, reason: 'the repository is silent' }
+  if (mode.mode === 'off')
+    return {
+      enabled: false,
+      level: mode.level,
+      reason: `automatic review is off (${levelText(mode.level)})${mode.reason ? `: ${mode.reason}` : ''}`,
+    }
+  if (mr.draft)
     return { enabled: false, reason: 'draft merge requests are not reviewed automatically' }
   return { enabled: true }
 }
@@ -220,11 +240,11 @@ async function mergeRequestReviewStatus(
 ): Promise<MergeRequestReviewStatus> {
   const { store, config, forge } = deps
   const ref = reviewRef(mergeRequest.id)
-  const [records, jobs, commentsOff, analyzerOff, discussions] = await Promise.all([
+  const [records, jobs, off, automatic, discussions] = await Promise.all([
     store.analyses.list({ repo, kind: 'review', limit: RECORD_SCAN }),
     store.jobs.list({ repo, limit: JOB_SCAN }),
-    commentsOffFor(store, config, repo),
-    analyzerOffFor(store, config, repo, 'review'),
+    silentFor(deps, repo),
+    automaticReview(deps, repo, mergeRequest),
     forge.listDiscussions?.(repo.path, mergeRequest.id).catch(() => undefined),
   ])
 
@@ -281,12 +301,11 @@ async function mergeRequestReviewStatus(
       (job.finishedAt ?? job.createdAt) > lastRun,
   )
 
-  const off = commentsOff ?? analyzerOff
   return {
     repo,
     mergeRequest,
     ...(off && { off }),
-    automatic: automaticReview(config, repo, mergeRequest),
+    automatic,
     ...(running && {
       active: {
         id: running.id,
@@ -428,7 +447,27 @@ export function reviewToolsAccess(
           return { status: current, request: 'automatic' }
       }
 
-      const analyzer = deps.config.jobs?.commands?.review?.analyzer ?? 'review'
+      if (current.automatic.level) {
+        if (!deps.request) return { status: current, request: 'off' }
+        const outcome = await deps.request(repo, mr.id)
+        if (outcome.status === 'capped') return { status: current, request: 'capped' }
+        if (outcome.status === 'refused') return { status: current, request: 'off' }
+        const createdAt = now().toISOString()
+        return {
+          status: {
+            ...current,
+            active: {
+              id: outcome.status === 'queued' ? (outcome.jobs[0] ?? '') : '',
+              status: 'queued',
+              createdAt,
+              ref: head,
+            },
+          },
+          ...(outcome.status === 'queued' && { request: 'requested' as const }),
+        }
+      }
+
+      const analyzer = reviewAnalyzerOf(deps.config)
       const claim = `${key('queued')}:${ended ? `after:${ended.id}` : 'first'}`
       const claimed =
         !kv?.compareAndSet ||

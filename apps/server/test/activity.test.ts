@@ -258,7 +258,7 @@ describe('activity filters', () => {
     })
     expect(((await saved.json()) as UserPreferences).repoFilter).toBe('activity-6m')
     const read = (await (await app.request('/api/me/preferences')).json()) as UserPreferences
-    expect(read).toEqual({ repoFilter: 'activity-6m' })
+    expect(read).toEqual({ repoFilter: 'activity-6m', reviews: { automatic: true } })
   })
 
   test('activity= narrows reviews to the repositories the person was active in', async () => {

@@ -48,9 +48,12 @@ import {
 import { dependencySection } from './dependencies.ts'
 import { DEFAULT_REVIEW_DEPTH, type ReviewDepth, resolveReviewDepth } from './depth.ts'
 import {
+  type ReviewIntro,
   commentBody,
   fixedFindingBody,
+  introBlock,
   isSummaryNote,
+  requestedFooter,
   rulesNotice,
   summaryNote,
   threadNote,
@@ -135,6 +138,8 @@ export interface ReviewOptions {
   instructions?: string
   /** Answer the replies people left in our threads instead of reviewing. */
   replies?: boolean
+  /** Who asked for this review and how, when someone did. */
+  request?: { via: 'mention' | 'button' | 'command' | 'mcp'; by: string }
   /** `source:target` branch globs of release merge requests the analyzer does not review. */
   releaseBranches?: string[]
   /** Review even what `releaseBranches` would skip. */
@@ -252,6 +257,11 @@ export interface ReviewRun {
    * language. Default: English.
    */
   messages?: ReviewMessages
+  /**
+   * What the summary adds for this merge request: settings links, actions and the MCP suggestion
+   * on its first review, the requested-review line on every review that carries it.
+   */
+  intro?: ReviewIntro
   /** Replaces pipeline steps, e.g. in tests or for another review strategy. */
   steps?: Partial<ReviewSteps>
   /**
@@ -873,7 +883,7 @@ function summaryExtras(
   run: ReviewRun,
   loaded: LoadedReview,
   data: ReviewData,
-): { notice?: string; assetsUrl?: string } {
+): { notice?: string; intro?: string; footer?: string; assetsUrl?: string } {
   const assetsUrl = data.assets?.some((asset) => asset.kept)
     ? run.rulesPageUrl?.(run.repo, 'assets')
     : undefined
@@ -890,7 +900,14 @@ function summaryExtras(
           run.messages,
         )
       : ''
-  return { ...(notice && { notice }), ...(assetsUrl && { assetsUrl }) }
+  const intro = first ? introBlock(run.intro, run.messages) : ''
+  const footer = data.mode === 'skipped' ? '' : requestedFooter(run.intro, run.messages)
+  return {
+    ...(notice && { notice }),
+    ...(intro && { intro }),
+    ...(footer && { footer }),
+    ...(assetsUrl && { assetsUrl }),
+  }
 }
 
 function ruleRefContext(

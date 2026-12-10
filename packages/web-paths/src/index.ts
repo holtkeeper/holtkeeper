@@ -73,6 +73,9 @@ type SettingsSection =
   | 'system'
   | 'audit'
 
+/** Sections of the Account page. */
+type AccountSection = 'profile' | 'access' | 'agents' | 'reviews' | 'preferences'
+
 /**
  * Paths of panel pages, relative to the panel's origin and starting with `/`. Search parameters
  * that are empty or `undefined` are left out; values are URL-encoded. Repository keys are
@@ -89,6 +92,7 @@ export const webPaths = {
   runs: (search: RunsSearch = {}) => withSearch('/ops/runs', { ...search }),
   automation: (job?: string) => withSearch('/ops/automation', { job }),
   settings: (section: SettingsSection) => `/settings/${section}`,
+  account: (section: AccountSection) => `/account/${section}`,
 } as const
 
 /** `path` of `webPaths` as an absolute URL on the panel at `publicUrl`; trailing slashes are ignored. */

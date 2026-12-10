@@ -1,9 +1,15 @@
 import { expect, test } from 'bun:test'
 
 import {
+  ACTIONS_START,
+  REVIEW_OFF_MARKER,
   commentBody,
   commentFinding,
+  introBlock,
+  isOffNote,
   isSummaryNote,
+  offNote,
+  requestedFooter,
   rulesNotice,
   sizeAdviceBlock,
   sizeCallout,
@@ -236,4 +242,40 @@ test('commentBody adds the rule line and a footer before the marker', () => {
   )
   expect(body).toContain('Rule: REVIEW.md › Errors\n\n[Dismiss](https://hk.example/act/x)')
   expect(commentFinding(body)?.findingId).toBe('f1')
+})
+
+test('offNote says why automatic review is off, how to ask and keeps its buttons replaceable', () => {
+  const note = offNote({
+    level: 'repository',
+    reason: 'Generated widgets',
+    bot: 'shape-bot',
+    actions: '[Start](https://panel.test/act/x)',
+  })
+  expect(note).toContain(
+    '**Automatic review is off for this repository.** Reason: Generated widgets',
+  )
+  expect(note).toContain('press Start review, mention @shape-bot')
+  expect(note).toContain(ACTIONS_START)
+  expect(note.endsWith(REVIEW_OFF_MARKER)).toBe(true)
+  expect(isOffNote(note)).toBe(true)
+  const plain = offNote({ level: 'personal' })
+  expect(plain).toContain('their preference')
+  expect(plain).toContain('mention Holtkeeper in a comment')
+  expect(plain).not.toContain(ACTIONS_START)
+})
+
+test('introBlock and requestedFooter render only what the intro carries', () => {
+  expect(introBlock(undefined)).toBe('')
+  const block = introBlock({
+    actions: '[No auto-review](https://panel.test/act/y)',
+    settings: { personal: 'https://panel.test/me', repository: 'https://panel.test/repo' },
+    mcpPromo: { url: 'https://panel.test/agents' },
+  })
+  expect(block.split('\n\n')).toEqual([
+    '[No auto-review](https://panel.test/act/y)',
+    '<sub>Automatic review settings: [Repository settings](https://panel.test/repo) · [My review preferences](https://panel.test/me)</sub>',
+    expect.stringContaining('[Connect MCP ›](https://panel.test/agents)'),
+  ])
+  expect(requestedFooter({})).toBe('')
+  expect(requestedFooter({ requested: { bot: 'shape-bot' } })).toContain('mention @shape-bot again')
 })

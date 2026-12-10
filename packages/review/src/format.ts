@@ -138,6 +138,86 @@ export function assetsBlock(
   return `**${t('assets.title')}**\n\n${rows.join('\n')}${link}`
 }
 
+/** Marker of the note that says automatic review is off for a merge request. */
+export const REVIEW_OFF_MARKER = `<!-- ${MARKER_PREFIX} review-off -->`
+
+/** Whether `body` is a note `offNote` wrote. */
+export const isOffNote = (body: string) => body.includes(REVIEW_OFF_MARKER)
+
+/**
+ * The single note on a merge request automatic review leaves alone: why (repository setting,
+ * the author's preference or this merge request's opt-out, with the reason when given), how to
+ * ask for a review, and `actions` (e.g. the signed Start review button and settings links)
+ * between `ACTIONS_START` and `ACTIONS_END`, so a later edit can replace them.
+ */
+export function offNote(
+  input: {
+    level: 'repository' | 'personal' | 'merge-request'
+    reason?: string
+    bot?: string
+    actions?: string
+  },
+  messages: ReviewMessages = englishReviewMessages,
+): string {
+  const { t } = messages
+  const heading =
+    input.level === 'personal'
+      ? t('off.personal')
+      : input.level === 'merge-request'
+        ? t('off.mergeRequest')
+        : t('off.repository')
+  const reason = input.reason ? ` ${t('off.reason', { reason: input.reason.trim() })}` : ''
+  const bot = input.bot ? `@${input.bot}` : 'Holtkeeper'
+  return [
+    `**${heading}**${reason}`,
+    input.actions ? t('off.howTo', { bot }) : t('off.howToNoButton', { bot }),
+    input.actions ? [ACTIONS_START, input.actions.trim(), ACTIONS_END].join('\n\n') : '',
+    REVIEW_OFF_MARKER,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/**
+ * What the first review message of a merge request adds under the rules line: links to the
+ * repository's review setting and the author's preference, `actions` (e.g. the signed
+ * "No auto-review for this MR" button) and the MCP suggestion. Later reviews only get
+ * `requested`: the line under a review someone asked for while automatic review is off.
+ */
+export interface ReviewIntro {
+  settings?: { personal: string; repository: string }
+  actions?: string
+  mcpPromo?: { url: string }
+  /** The review was requested and automatic review is off: say how to review new commits. */
+  requested?: { bot?: string }
+}
+
+/** The lines `intro` adds to the first summary note; `''` when it has none. */
+export function introBlock(
+  intro: ReviewIntro | undefined,
+  messages: ReviewMessages = englishReviewMessages,
+): string {
+  if (!intro) return ''
+  const { t } = messages
+  const settings = intro.settings
+    ? `<sub>${t('intro.settings')} [${t('button.repoSettings')}](${intro.settings.repository}) · [${t('button.myPreferences')}](${intro.settings.personal})</sub>`
+    : ''
+  const promo = intro.mcpPromo
+    ? `> 💡 ${t('mcp.promo')} [${t('button.connectMcp')} ›](${intro.mcpPromo.url})`
+    : ''
+  return [intro.actions?.trim() ?? '', settings, promo].filter(Boolean).join('\n\n')
+}
+
+/** The last line of a requested review's summary while automatic review is off. */
+export function requestedFooter(
+  intro: ReviewIntro | undefined,
+  messages: ReviewMessages = englishReviewMessages,
+): string {
+  if (!intro?.requested) return ''
+  const bot = intro.requested.bot ? `@${intro.requested.bot}` : 'Holtkeeper'
+  return `<sub>${messages.t('requested.footer', { bot })}</sub>`
+}
+
 /**
  * The category, severity and finding id of an inline comment `commentBody` wrote; `undefined` for
  * other notes, ours or not.
@@ -259,7 +339,7 @@ export function summaryNote(
   > &
     Partial<Pick<ReviewData, 'usage' | 'durationMs' | 'assets'>>,
   messages: ReviewMessages = englishReviewMessages,
-  extras: { notice?: string; assetsUrl?: string } = {},
+  extras: { notice?: string; intro?: string; footer?: string; assetsUrl?: string } = {},
 ): string {
   const { t } = messages
   const posted = data.comments.filter((c) => c.posted)
@@ -284,6 +364,7 @@ export function summaryNote(
   const lines = [
     `${SUMMARY_HEADING} ${verdict}`,
     extras.notice ?? '',
+    extras.intro ?? '',
     callout,
     data.summary.trim(),
     stats.filter(Boolean).join(' '),
@@ -339,6 +420,7 @@ export function summaryNote(
       })}</sub>`,
     )
   if (data.mode !== 'skipped') lines.push(t('summary.feedback'))
+  if (extras.footer) lines.push(extras.footer)
   lines.push(summaryMarker(data.head))
   return lines.filter(Boolean).join('\n\n')
 }

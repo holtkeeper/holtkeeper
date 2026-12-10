@@ -12,6 +12,7 @@ import {
   STALE_JOB_ERROR,
 } from './jobs.ts'
 import { memoryLibraries } from './libraries.ts'
+import { memoryReviewGates } from './review-gates.ts'
 import { memoryReviewRules } from './review-rules.ts'
 import { memoryReviewSignals } from './review-signals.ts'
 import { memorySlackMessages } from './slack.ts'
@@ -209,6 +210,7 @@ export function memoryStore(): Store {
     jobs,
     reviewRules: memoryReviewRules(),
     reviewSignals: memoryReviewSignals(),
+    reviewGates: memoryReviewGates(),
     aiUsage: memoryAiUsage(),
     chat: memoryChat(),
     config: memoryConfig(),

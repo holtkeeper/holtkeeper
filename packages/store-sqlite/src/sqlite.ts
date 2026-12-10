@@ -31,6 +31,7 @@ import { sqliteConfig, sqliteKv } from './config.ts'
 import { sqliteDatabase } from './database.ts'
 import { sqliteLibraries } from './libraries.ts'
 import { migrate } from './migrations.ts'
+import { sqliteReviewGates } from './review-gates.ts'
 import { sqliteReviewRules } from './review-rules.ts'
 import { sqliteReviewSignals } from './review-signals.ts'
 import { sqliteSlackMessages } from './slack.ts'
@@ -577,6 +578,7 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
     jobs: sqliteJobs(db),
     reviewRules: sqliteReviewRules(db),
     reviewSignals: sqliteReviewSignals(db),
+    reviewGates: sqliteReviewGates(db),
     aiUsage: sqliteAiUsage(db),
     chat: sqliteChat(db),
     config: sqliteConfig(db),

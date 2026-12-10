@@ -14,11 +14,14 @@ Besides answering your agents, Holtkeeper runs an agent of its own: the review a
 
 ## When a review runs
 
-- **On merge request events**, when a merge request trigger in **Ops › Automation** lists the review analyzer: on open, reopen, new commits or leaving draft.
+- **Automatically**, for every non-draft merge request of a fleet repository: on open, reopen, new commits or leaving draft. Not where automatic review is off: a repository or folder set to _Only when requested_ (Settings › Policies or the repository's Rules tab), an author who turned it off in **Account › Reviews**, or a merge request whose **No auto-review for this MR** button was pressed. Those merge requests get one note from Holtkeeper with a **Start review** button instead.
+- **On request**: a comment mentioning the bot, `/holtkeeper review`, the **Start review** button or `code_review` over MCP, at most 10 times a day per merge request. The started note shows a live status badge and a **Cancel review** button.
 - **On demand**: <Ui>Review a merge request</Ui> on **Quality › Reviews** (a repository and `!N` or the merge request URL), or <Ui>Review again</Ui> on a past review. Both need `analyses:run`.
 - **On a reply** in one of its threads: the agent answers that thread only.
 
-Some merge requests are skipped by default, with the reason stored and nothing posted: merge requests between release branches (`develop → main`, `release/* → main`, back-merges like `main → develop`), whose code was reviewed on its way in, and merge requests Holtkeeper's own bot opened. <Ui>Review again</Ui> overrides both. A repository with **Merge request reviews** off (`mergeRequests.comments`) or a read-only repository gets no review at all.
+Some merge requests are skipped by default, with the reason stored and nothing posted: merge requests between release branches (`develop → main`, `release/* → main`, back-merges like `main → develop`), whose code was reviewed on its way in, and merge requests Holtkeeper's own bot opened. <Ui>Review again</Ui> overrides both. A silent repository (**Merge request reviews** set to _Silent_, `mergeRequests.review`) is reviewed only when someone mentions the bot; a read-only repository gets no review at all.
+
+The first review message links to the repository's review setting and the author's preference, and, for authors who do not use it yet, suggests connecting Holtkeeper's MCP server to their coding agent (switch: **MCP suggestion in reviews** in Settings › System).
 
 ## How it reviews
 

@@ -20,9 +20,9 @@ import { z } from 'zod'
 
 import { egressJobEnv, goPrivateJobEnv } from './go-private.ts'
 import { librariesConfigOf } from './libraries.ts'
-import { reviewCancelReason } from './mr-comments.ts'
 import { type ReadOnlyRepos, readOnlyRepos } from './read-only.ts'
 import { analyzerOffFor } from './repo-analyzers.ts'
+import { reviewCancelReason } from './review-mode.ts'
 import { RUN_ONLY_ANALYZERS, jobTarget } from './routes/jobs.ts'
 
 export type { AgentFor, AnyAnalyzer } from '@holtkeeper/jobs'
@@ -159,12 +159,18 @@ export function analyzerSettings(analyzers: AnyAnalyzer[]): SettingDefinition[] 
 
 /**
  * The `repo.analyzers` definition over the repository analyzers that run automatically: every
- * repository-scope analyzer but those in `RUN_ONLY_ANALYZERS`. Register next to `analyzerSettings`.
+ * repository-scope analyzer but those in `RUN_ONLY_ANALYZERS` and `review`, which
+ * `mergeRequests.review` and personal preferences turn off instead. Register next to `analyzerSettings`.
  */
 export function repoAnalyzersDefinition(analyzers: AnyAnalyzer[]): SettingDefinition {
   return repoAnalyzersSetting(
     analyzers
-      .filter((analyzer) => analyzer.scope === 'repo' && !RUN_ONLY_ANALYZERS.has(analyzer.kind))
+      .filter(
+        (analyzer) =>
+          analyzer.scope === 'repo' &&
+          !RUN_ONLY_ANALYZERS.has(analyzer.kind) &&
+          analyzer.kind !== 'review',
+      )
       .map((analyzer) => ({ kind: analyzer.kind, label: analyzer.analysis.label })),
   )
 }
@@ -361,7 +367,7 @@ export async function startJobs(options: JobsOptions): Promise<JobEngine> {
       }),
     }),
     ...(options.admission && { admission: options.admission }),
-    cancelReason: reviewCancelReason(store, config),
+    cancelReason: reviewCancelReason({ store, config }),
     ...(options.worker && { worker: options.worker }),
     ...(options.onFinished && { onFinished: options.onFinished }),
     ...(options.onCanceled && { onCanceled: options.onCanceled }),

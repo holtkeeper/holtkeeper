@@ -714,8 +714,8 @@ describe('slack review status and threads', () => {
 })
 
 describe('slack review gates', () => {
-  test('merge request reviews off: no reaction at all', async () => {
-    await setting('off', 'mergeRequests.comments', { repos: ['acme:shapes/*'] }, { enabled: false })
+  test('silent repositories: no reaction at all', async () => {
+    await setting('off', 'mergeRequests.review', { repos: ['acme:shapes/*'] }, { mode: 'silent' })
     await storeReview(review())
     await message(link())
     await queueReview()
@@ -723,10 +723,10 @@ describe('slack review gates', () => {
     expect(await store.slackMessages?.ofMergeRequest('acme:shapes/widget', 7)).toEqual([])
   })
 
-  test('turning reviews off later removes the emoji', async () => {
+  test('making the repository silent later removes the emoji', async () => {
     await message(link())
     await queueReview()
-    await setting('off', 'mergeRequests.comments', { repos: ['acme:shapes/*'] }, { enabled: false })
+    await setting('off', 'mergeRequests.review', { repos: ['acme:shapes/*'] }, { mode: 'silent' })
     await deps.mergeRequestStatus?.reviewChanged({ repo: widget, mergeRequest: 7 })
     expect(reactions).toEqual([
       `+eyes ${BOUND}/1700000000.000100`,
@@ -890,7 +890,7 @@ describe('slack status reply', () => {
     await storeReview(review())
     await message(`${link('shapes/widget', 7)} ${link('tools/gizmo', 3)}`)
     expect(posts).toHaveLength(1)
-    await setting('off', 'mergeRequests.comments', { repos: ['acme:tools/*'] }, { enabled: false })
+    await setting('off', 'mergeRequests.review', { repos: ['acme:tools/*'] }, { mode: 'silent' })
     await deps.mergeRequestStatus?.reviewChanged({
       repo: { forge: 'acme', path: 'tools/gizmo' },
       mergeRequest: 3,

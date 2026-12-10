@@ -17,7 +17,7 @@ export type SettingsSectionId = (typeof settingsSectionIds)[number]
 
 /**
  * Label, summary and the setting keys each Settings section is the home of, in display order.
- * Analyzers homes no key and Policies only `repo.analyzers` and `mergeRequests.comments`: otherwise they are a
+ * Analyzers homes no key and Policies only `repo.analyzers` and `mergeRequests.review`: otherwise they are a
  * second way into keys their pages own (see `sharedSectionKeys`).
  */
 export const settingsSections: Readonly<
@@ -56,12 +56,12 @@ export const settingsSections: Readonly<
     label: 'Policies',
     description:
       'License policy, the security allowlist and other rules repositories are judged by',
-    keys: ['repo.analyzers', 'mergeRequests.comments'],
+    keys: ['repo.analyzers', 'mergeRequests.review'],
   },
   system: {
     label: 'System',
     description: 'Storage, database, caches, the library index and background limits',
-    keys: ['libraries', 'polling', 'toolchain', 'freshness.sweep'],
+    keys: ['libraries', 'polling', 'toolchain', 'freshness.sweep', 'mergeRequests.mcpPromo'],
   },
   audit: {
     label: 'Audit log',

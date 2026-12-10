@@ -58,6 +58,8 @@ Arguments become options before `options` validates them: `key=value` by name, `
 
 A `help` command listing the commands that are not `hidden` is added unless one is given.
 
+`mentionsBot(text, username)` tells whether a message mentions `@<username>` outside fenced code, inline code and `>` quotes, case-insensitively; `@<username>-other` or `@<username>.dev` are other accounts. The server treats such a note on a merge request as a review request.
+
 `authorize(actor, action, repo?)` answers `{ allowed: true, principal }` or `{ allowed: false, reason }`; the server answers `not-linked` (no Holtkeeper user signed in with this forge account), `no-principal` (disabled or no access left) or `forbidden`. The server resolves the actor through the user whose GitLab identity has the actor's numeric id, only on forges that serve the sign-in GitLab.
 
 ## Messages and surfaces

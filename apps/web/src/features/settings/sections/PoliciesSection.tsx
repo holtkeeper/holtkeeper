@@ -56,7 +56,7 @@ import { ValueEditor } from '../ValueEditor.tsx'
 
 const LICENSES = 'analyzers.licenses'
 const ANALYZERS_OFF = 'repo.analyzers'
-const MR_COMMENTS = 'mergeRequests.comments'
+const MR_REVIEW = 'mergeRequests.review'
 const ALLOWLIST = 'audit.allowlist'
 const ALLOWLIST_RULES = 'audit.allowlistPolicy'
 
@@ -647,32 +647,50 @@ function AnalyzersOffPolicy({ bound }: { bound: Bound }) {
   )
 }
 
-function MergeRequestCommentsPolicy({ bound }: { bound: Bound }) {
+const reviewModes = [
+  { id: 'automatic', label: 'Automatic' },
+  { id: 'requested', label: 'Only when requested' },
+  { id: 'silent', label: 'Silent' },
+] as const
+
+type ReviewModeId = (typeof reviewModes)[number]['id']
+
+const reviewModeHelp: Record<ReviewModeId, string> = {
+  automatic: 'Every new merge request and push is reviewed.',
+  requested:
+    'One note with a Start review button on each new merge request; a review runs when someone presses it or mentions the bot.',
+  silent:
+    'Holtkeeper writes nothing on merge requests unless someone mentions the bot there; branches, merge requests it opens and default-branch analyses keep working.',
+}
+
+function MergeRequestReviewPolicy({ bound }: { bound: Bound }) {
   const value = recordOf(bound.value)
-  const enabled = value.enabled !== false
+  const mode: ReviewModeId = reviewModes.find((each) => each.id === value.mode)?.id ?? 'automatic'
   const reason = typeof value.reason === 'string' ? value.reason : ''
-  const write = (next: { enabled: boolean; reason: string }) =>
+  const write = (next: { mode: ReviewModeId; reason: string }) =>
     bound.onChange(
-      next.enabled || !next.reason.trim()
-        ? { enabled: next.enabled }
-        : { enabled: false, reason: next.reason },
+      next.mode === 'automatic' || !next.reason.trim()
+        ? { mode: next.mode }
+        : { mode: next.mode, reason: next.reason },
     )
   return (
-    <div className="flex flex-col gap-3">
-      <Switch
-        label="Review and comment on merge requests"
-        description="Off: no AI review runs and Holtkeeper posts nothing on merge requests. Unlike Read-only, branches, merge requests Holtkeeper opens and default-branch analyses keep working. A repository can turn it back on in the Resolver."
-        isSelected={enabled}
-        isDisabled={!bound.writable}
-        onChange={(next) => write({ enabled: next, reason })}
+    <div
+      className={`flex flex-col gap-3 ${bound.writable ? '' : 'opacity-70'}`}
+      inert={!bound.writable}
+    >
+      <Segmented
+        aria-label="Merge request review mode"
+        options={reviewModes}
+        value={mode}
+        onChange={(next) => write({ mode: next, reason })}
       />
-      {enabled ? null : (
+      <span className="text-xs text-muted">{reviewModeHelp[mode]}</span>
+      {mode === 'automatic' ? null : (
         <TextField
           label="Reason"
           value={reason}
-          onChange={(next) => write({ enabled: false, reason: next })}
+          onChange={(next) => write({ mode, reason: next })}
           placeholder="Reviews by hand"
-          isDisabled={!bound.writable}
           className="max-w-md"
         />
       )}
@@ -693,7 +711,7 @@ const cards = [
     page: { label: 'Stack', to: '/supply/stack' },
   },
   { key: ANALYZERS_OFF, title: 'Analyzers off' },
-  { key: MR_COMMENTS, title: 'Merge request reviews' },
+  { key: MR_REVIEW, title: 'Merge request reviews' },
 ] as const
 
 const CARD_KEYS: Readonly<Record<string, readonly string[]>> = {
@@ -836,10 +854,10 @@ function PoliciesBody({ data }: { data: SettingList }) {
               <AnalyzersOffPolicy key={resetKey} bound={bound} />
             </PolicyCard>
           )
-        if (card.key === MR_COMMENTS)
+        if (card.key === MR_REVIEW)
           return (
             <PolicyCard key={card.key} {...common}>
-              <MergeRequestCommentsPolicy key={resetKey} bound={bound} />
+              <MergeRequestReviewPolicy key={resetKey} bound={bound} />
             </PolicyCard>
           )
         return (
@@ -860,7 +878,7 @@ function PoliciesBody({ data }: { data: SettingList }) {
 /**
  * Settings › Policies: the rules analyzers check against (license policy, security allowlist and
  * its rules, stack conventions, analyzers turned off (`repo.analyzers`) and merge request reviews
- * (`mergeRequests.comments`)) for the organization. Edits gather into one draft over several keys, saved at once
+ * (`mergeRequests.review`)) for the organization. Edits gather into one draft over several keys, saved at once
  * through `POST /api/settings/draft`; their pages keep editing the same entries.
  */
 export function PoliciesSection() {

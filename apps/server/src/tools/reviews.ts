@@ -18,6 +18,12 @@ type ReviewRequest =
   | 'failed'
   /** It could not tell whether the head was reviewed, so it queued nothing. */
   | 'unknown'
+  /** Automatic review is off for the merge request; this request queued one review. */
+  | 'requested'
+  /** Automatic review is off and the merge request had too many requested reviews today. */
+  | 'capped'
+  /** Automatic review is off and requests cannot be recorded here. */
+  | 'off'
 
 /** What the `reviews` toolset reads and asks for one caller. */
 export interface ReviewToolsAccess {
@@ -66,7 +72,7 @@ function nextSteps(status: MergeRequestReviewStatus, request?: ReviewRequest): s
   const { mergeRequest: mr, runs, active, failed, off, openThreads } = status
   if (off)
     return [
-      `Holtkeeper does not review merge requests of this repository${off.reason ? `: ${off.reason}` : ''}.`,
+      `This repository is silent${off.reason ? ` (${off.reason})` : ''}: Holtkeeper reviews its merge requests only when someone mentions the bot on the merge request, so code_review queued nothing.`,
     ]
   if (mr.state !== 'open')
     return [`The merge request is ${mr.state}; nothing more will be reviewed.`]
@@ -76,6 +82,18 @@ function nextSteps(status: MergeRequestReviewStatus, request?: ReviewRequest): s
   if (request === 'queued')
     steps.push(
       `${failed ? `The last review job ${failed.status === 'blocked' ? 'was stopped by the AI budget' : failed.status}${failed.error ? ` (${failed.error})` : ''}. ` : ''}A review of ${short(mr.headSha)} was queued just now; ${again}.`,
+    )
+  else if (request === 'requested')
+    steps.push(
+      `${status.automatic.reason ? `${status.automatic.reason[0]?.toUpperCase()}${status.automatic.reason.slice(1)}` : 'Automatic review is off'}; this request queued one review of ${short(mr.headSha)}; ${again}. New commits are not reviewed by themselves: call code_review again after pushing.`,
+    )
+  else if (request === 'capped')
+    steps.push(
+      'Automatic review is off here and this merge request already had the most requested reviews for today; try again tomorrow.',
+    )
+  else if (request === 'off')
+    steps.push(
+      `${status.automatic.reason ?? 'Automatic review is off'}; mention the bot on the merge request to ask for a review.`,
     )
   else if (request === 'automatic')
     steps.push(

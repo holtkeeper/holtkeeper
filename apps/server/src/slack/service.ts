@@ -10,12 +10,12 @@ import type {
 
 import { inFleet } from '../access-sync.ts'
 import { type ServerDeps, repoKey } from '../context.ts'
-import { commentsOffFor } from '../mr-comments.ts'
 import {
   type MergeRequestStatusSink,
   type MergeRequestTarget,
   reviewTargetOf,
 } from '../mr-status.ts'
+import { silentFor } from '../review-mode.ts'
 import { type SlackApi, type SlackPoster, slackWebApi, slackWebPoster } from './client.ts'
 import { type SlackConnection, slackConnection } from './connection.ts'
 import { type SlackEmojiChoice, slackEmojiCatalog } from './emoji.ts'
@@ -139,8 +139,8 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 /**
  * The Slack review status over the server's store, settings and the stored Slack credential.
  * A message in any channel the app receives is followed for merge requests of connected
- * repositories (configured forge, in the fleet) whose reviews are on
- * (`mergeRequests.comments`); everything else is ignored without a trace, and a message whose
+ * repositories (configured forge, in the fleet) that are not silent
+ * (`mergeRequests.review`); everything else is ignored without a trace, and a message whose
  * gate closes later loses its emoji. The message carries one emoji, the worst
  * status of its merge requests. A message following several merge requests also gets one reply
  * in its thread listing each one's status and `path!iid` (never its title, so nothing beyond the
@@ -204,7 +204,7 @@ export function createSlackReviews(
   const followed = async (repo: RepoRef): Promise<boolean> => {
     if (!(repo.forge in config.forges)) return false
     if (!inFleet(config, repo.forge, repo.path)) return false
-    return !(await commentsOffFor(store, config, repo))
+    return !(await silentFor({ store }, repo))
   }
 
   /**

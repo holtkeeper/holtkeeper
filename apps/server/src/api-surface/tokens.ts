@@ -208,6 +208,20 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
         .length
     },
 
+    /**
+     * When any unexpired token of `principalId` was last used; `undefined` when none was. Read-only.
+     * Use is recorded at most once an hour per token, so the value is hour-granular.
+     */
+    lastUsedAt: async (principalId: string): Promise<string | undefined> => {
+      const at = now().toISOString()
+      return (await listOf(principalId))
+        .filter((token) => !token.expiresAt || token.expiresAt > at)
+        .map((token) => token.lastUsedAt)
+        .filter((value): value is string => value !== undefined)
+        .toSorted()
+        .at(-1)
+    },
+
     /** Issues a token; `expiresInDays` 0 never expires. Returns the secret once. */
     async create(
       principal: Principal,

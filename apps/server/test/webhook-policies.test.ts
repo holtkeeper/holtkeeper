@@ -193,7 +193,7 @@ describe('merge request policies in webhooks', () => {
     mr.title = 'Release 1.2'
     expect(await (await hook('Merge Request Hook', mergeRequestHook('open'))).json()).toEqual({
       enqueued: [],
-      ignored: 'policies skipped every analyzer',
+      ignored: 'policies skipped the review',
     })
     expect(reviews).toEqual([])
     expect((await store.audit.list()).events.map((e) => e.action)).toContain('mr_policy.deferred')

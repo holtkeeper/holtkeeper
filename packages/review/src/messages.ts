@@ -183,6 +183,72 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'Fixed in `{head}`',
       note: 'Replaces the buttons of a finding comment once a later push fixed it; {head} is a short commit sha.',
     },
+    'off.repository': {
+      text: 'Automatic review is off for this repository.',
+      note: 'First line of the note posted on a merge request that is not reviewed on its own.',
+    },
+    'off.personal': {
+      text: "Automatic review is off for this author's merge requests (their preference).",
+      note: 'As off.repository, when the merge request author turned automatic review off.',
+    },
+    'off.mergeRequest': {
+      text: 'Automatic review is off for this merge request.',
+      note: 'As off.repository, when someone turned it off for this merge request alone.',
+    },
+    'off.reason': { text: 'Reason: {reason}', note: '{reason} is written by a person.' },
+    'off.howTo': {
+      text: 'Anyone can start one: press Start review, mention {bot} in a comment or write `/holtkeeper review`.',
+      note: '{bot} is the bot mention such as @holtkeeper-bot.',
+    },
+    'off.howToNoButton': {
+      text: 'Anyone can start one: mention {bot} in a comment or write `/holtkeeper review`.',
+      note: 'As off.howTo, when the panel address is unknown and there is no button.',
+    },
+    'started.button': {
+      text: 'Review started at {time} from the button in this comment. Findings appear as threads on the diff.',
+      note: '{time} is a time of day such as "14:02 UTC".',
+    },
+    'started.by': {
+      text: 'Review requested by {user} at {time}. Findings appear as threads on the diff.',
+      note: '{user} is a username such as @jane; {time} a time of day such as "14:02 UTC".',
+    },
+    'canceled.link': {
+      text: "Review canceled at {time} via link. New commits won't start a review here; Start review brings it back.",
+      note: '{time} is a time of day such as "14:02 UTC".',
+    },
+    'requested.footer': {
+      text: 'Automatic review is off here: mention {bot} again to review new commits.',
+      note: 'Last line of the summary of a review someone asked for; {bot} is the bot mention.',
+    },
+    'request.capped': {
+      text: 'This merge request already had {count} requested reviews in the last 24 hours; ask again later.',
+      note: 'Reply when someone asks for too many reviews.',
+    },
+    'button.startReview': { text: 'Start review', note: 'Button label.' },
+    'button.cancelReview': {
+      text: 'Cancel review, no auto-review for this MR',
+      note: 'Button label: stops a running review and turns automatic review off for this merge request.',
+    },
+    'button.noAutoReview': {
+      text: 'No auto-review for this MR',
+      note: 'Button label: turns automatic review off for this merge request.',
+    },
+    'button.repoSettings': { text: 'Repository settings', note: 'Button label.' },
+    'button.myPreferences': { text: 'My review preferences', note: 'Button label.' },
+    'button.liveStatus': { text: 'Live status', note: 'Alt text of the live review status image.' },
+    'button.connectMcp': { text: 'Connect MCP', note: 'Button label.' },
+    'intro.settings': {
+      text: 'Automatic review settings:',
+      note: 'Before the links to the repository settings and the personal preference.',
+    },
+    'mcp.promo': {
+      text: "Your coding agent can ask Holtkeeper too. Connect the MCP server and Claude Code, Cursor or Copilot get your organization's packages, their docs and usage, and vulnerability data while you write code.",
+      note: 'Suggestion at the end of the first review message.',
+    },
+    'mcp.compact': {
+      text: 'Holtkeeper can answer your coding agent too: packages, docs, usage, vulnerabilities.',
+      note: 'One-line suggestion under the review started note.',
+    },
     'assets.title': { text: 'Images', note: 'Heading of the image checks block of the summary.' },
     'assets.configure': {
       text: 'Configure image checks',

@@ -35,6 +35,8 @@ export interface MergeRequest {
   draft: boolean
   labels: string[]
   author: string
+  /** The author's stable user id (numeric on GitLab), when the source reports it. */
+  authorId?: string
   webUrl: string
 }
 

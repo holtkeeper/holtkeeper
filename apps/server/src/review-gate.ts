@@ -1,0 +1,422 @@
+import type { MergeRequest, RepoRef } from '@holtkeeper/forge'
+import { kvMessageStore, resolveMessages } from '@holtkeeper/messages'
+import {
+  type ReviewMessages,
+  englishReviewMessages,
+  offNote,
+  reviewLocale,
+  reviewMessageCatalog,
+} from '@holtkeeper/review'
+import type { Job, ReviewGate, ReviewGateLevel, ReviewRequestVia } from '@holtkeeper/store'
+import { webPaths, webUrl } from '@holtkeeper/web-paths'
+
+import { appendAudit } from './audit.ts'
+import { type ServerDeps, repoKey } from './context.ts'
+import { scopedAnalyzerOptions } from './jobs.ts'
+import { noteReviewJob } from './mr-status.ts'
+import {
+  type ReviewActionContext,
+  canceledActions,
+  publicUrlOfConfig,
+  rulesPageUrl,
+  startReviewActions,
+  signingSecretOf,
+  startedActions,
+} from './review-actions.ts'
+import { mcpPromoUrl } from './review-intro.ts'
+import { type ReviewMode, levelText, reviewAnalyzerOf, reviewModeFor } from './review-mode.ts'
+
+/** Requested reviews one merge request may get in `REQUEST_WINDOW_MS`. */
+export const REQUEST_CAP = 10
+const REQUEST_WINDOW_MS = 86_400_000
+/** A gate whose off note was never recorded is retried after this long (a crash mid-post). */
+const PENDING_NOTE_MS = 10 * 60_000
+/** Closed gates are dropped after this long. */
+const CLOSED_KEEP_MS = 30 * 86_400_000
+
+/**
+ * The review's fixed texts for notes the server posts on `repo`'s merge requests, in the language
+ * a review would use (the `analyzers.review` language, else the description's), from stored
+ * translations only: never an AI call on the event path, English until a review translated them.
+ */
+export async function serverReviewMessages(
+  deps: Pick<ServerDeps, 'store' | 'config'>,
+  repo: RepoRef,
+  description: string,
+): Promise<ReviewMessages> {
+  const kv = deps.store.kv
+  if (!kv) return englishReviewMessages
+  const scoped = await scopedAnalyzerOptions(deps.config, deps.store, {
+    analyzer: 'review',
+    repo,
+  }).catch(() => undefined)
+  const language = typeof scoped?.language === 'string' ? scoped.language : undefined
+  return resolveMessages({
+    catalog: reviewMessageCatalog,
+    locale: reviewLocale(language, description),
+    store: kvMessageStore(kv),
+  })
+}
+
+const botOf = (deps: Pick<ServerDeps, 'config'>, repo: RepoRef) =>
+  deps.config.jobs.botUsernames?.[repo.forge]
+
+const offLevel = (gate: ReviewGate): 'repository' | 'personal' | 'merge-request' =>
+  gate.optedOutAt || gate.level === 'merge-request'
+    ? 'merge-request'
+    : gate.level === 'personal'
+      ? 'personal'
+      : 'repository'
+
+const settingsLinkOf = (
+  publicUrl: string,
+  repo: RepoRef,
+  level: 'repository' | 'personal' | 'merge-request',
+) =>
+  level === 'personal'
+    ? {
+        settingsUrl: webUrl(publicUrl, webPaths.account('reviews')),
+        settingsLabel: 'personal' as const,
+      }
+    : { settingsUrl: rulesPageUrl(publicUrl, repo, 'review'), settingsLabel: 'repo' as const }
+
+async function actionContext(
+  deps: Pick<ServerDeps, 'store' | 'vault' | 'config' | 'now'>,
+  repo: RepoRef,
+  mergeRequest: number,
+  messages: ReviewMessages,
+): Promise<ReviewActionContext | undefined> {
+  const publicUrl = publicUrlOfConfig(deps)
+  const secret = publicUrl ? await signingSecretOf(deps) : undefined
+  if (!publicUrl || !secret) return undefined
+  return { publicUrl, secret, repo, mergeRequest, now: deps.now(), messages }
+}
+
+/**
+ * Posts the single "automatic review is off" note on merge request `mr`, with the Start review
+ * button when the panel address and a signing secret are known. The gate row is inserted first,
+ * so only one caller (webhook or polling, any process) ever posts; a failed post removes it so the
+ * next event retries. Returns whether this call posted the note.
+ */
+export async function ensureOffNote(
+  deps: ServerDeps,
+  repo: RepoRef,
+  mr: Pick<MergeRequest, 'id' | 'description'>,
+  mode: Extract<ReviewMode, { mode: 'off' }>,
+): Promise<boolean> {
+  const gates = deps.store.reviewGates
+  const existing = await gates.get(repo, mr.id)
+  if (existing) {
+    const pending =
+      existing.noteId === undefined &&
+      existing.level !== 'silent' &&
+      deps.now().getTime() - Date.parse(existing.createdAt) > PENDING_NOTE_MS
+    if (!pending) return false
+    await gates.remove(repo, mr.id)
+  }
+  const forge = deps.config.forges[repo.forge]?.create()
+  if (!forge?.postMergeRequestNote) return false
+  const at = deps.now().toISOString()
+  const gate: ReviewGate = {
+    repo,
+    mergeRequest: mr.id,
+    level: mode.level,
+    requests: 0,
+    createdAt: at,
+    updatedAt: at,
+  }
+  if (!(await gates.create(gate))) return false
+  try {
+    const messages = await serverReviewMessages(deps, repo, mr.description)
+    const context = await actionContext(deps, repo, mr.id, messages)
+    const bot = botOf(deps, repo)
+    const body = offNote(
+      {
+        level: mode.level,
+        ...(mode.reason && { reason: mode.reason }),
+        ...(bot && { bot }),
+        ...(context && {
+          actions: startReviewActions({
+            ...context,
+            ...settingsLinkOf(context.publicUrl, repo, mode.level),
+          }),
+        }),
+      },
+      messages,
+    )
+    const posted = await forge.postMergeRequestNote(repo.path, mr.id, body)
+    await updateGate(deps, repo, mr.id, (current) => ({
+      ...current,
+      noteId: String(posted.noteId),
+    }))
+    if (forge.addNoteMark)
+      await forge.addNoteMark(repo.path, mr.id, posted.noteId, 'seen').catch(() => undefined)
+    return true
+  } catch (error) {
+    await gates.remove(repo, mr.id)
+    throw error
+  }
+}
+
+/** What `requestReview` did. */
+export type RequestOutcome =
+  | { status: 'queued'; jobs: string[]; mode: ReviewMode }
+  | { status: 'already'; mode: ReviewMode }
+  | { status: 'capped'; count: number; mode: ReviewMode }
+  | { status: 'refused'; reason: string; mode: ReviewMode }
+
+const isActiveReviewOf = (job: Job, mergeRequest: number) =>
+  job.options.mergeRequest === mergeRequest && job.options.replies !== true
+
+/** Writes `change(gate)` with a compare-and-set on `updatedAt`, re-reading once when it lost. */
+async function updateGate(
+  deps: Pick<ServerDeps, 'store' | 'now'>,
+  repo: RepoRef,
+  mergeRequest: number,
+  change: (gate: ReviewGate, at: string) => ReviewGate | undefined,
+): Promise<ReviewGate | undefined> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    // oxlint-disable-next-line no-await-in-loop -- retries of one compare-and-set
+    const current = await deps.store.reviewGates.get(repo, mergeRequest)
+    if (!current) return undefined
+    let at = deps.now().toISOString()
+    if (at <= current.updatedAt) at = new Date(Date.parse(current.updatedAt) + 1).toISOString()
+    const next = change(current, at)
+    if (!next) return current
+    // oxlint-disable-next-line no-await-in-loop -- retries of one compare-and-set
+    if (await deps.store.reviewGates.update({ ...next, updatedAt: at }, current.updatedAt))
+      return { ...next, updatedAt: at }
+  }
+  return undefined
+}
+
+/** The gate of merge request `iid`, created at `level` when it has none. */
+async function gateFor(
+  deps: Pick<ServerDeps, 'store' | 'now'>,
+  repo: RepoRef,
+  iid: number,
+  level: ReviewGateLevel,
+): Promise<ReviewGate | undefined> {
+  const existing = await deps.store.reviewGates.get(repo, iid)
+  if (existing) return existing
+  const at = deps.now().toISOString()
+  await deps.store.reviewGates.create({
+    repo,
+    mergeRequest: iid,
+    level,
+    requests: 0,
+    createdAt: at,
+    updatedAt: at,
+  })
+  return deps.store.reviewGates.get(repo, iid)
+}
+
+/**
+ * Queues one review of the current head of merge request `iid` because someone asked: by
+ * mentioning the bot, a command, the Start review button or MCP. MCP requests are refused in
+ * silent repositories. Where automatic review is off (or the repository is silent) the request is
+ * recorded on the merge request's gate, which lets the bot write on it, at most `REQUEST_CAP`
+ * times in 24 hours; the off note then says the review started. A review of the merge request
+ * already queued or running is not queued again.
+ */
+export async function requestReview(
+  deps: ServerDeps,
+  repo: RepoRef,
+  iid: number,
+  input: {
+    via: ReviewRequestVia
+    by: string
+    head?: string
+    /** Extra review options, e.g. from command arguments. */
+    options?: Record<string, unknown>
+  },
+): Promise<RequestOutcome> {
+  const forge = deps.config.forges[repo.forge]?.create()
+  const mr = await forge?.getMergeRequest?.(repo.path, iid).catch(() => undefined)
+  const mode = await reviewModeFor(deps, repo, { id: iid, authorId: mr?.authorId })
+  if (mode.mode === 'silent' && input.via === 'mcp')
+    return {
+      status: 'refused',
+      mode,
+      reason: `${repo.path} is silent: Holtkeeper reviews its merge requests only when someone mentions the bot on the merge request`,
+    }
+  const analyzer = reviewAnalyzerOf(deps.config)
+  const active = await deps.store.jobs.list({
+    status: ['queued', 'running'],
+    repo,
+    analyzer,
+    limit: 500,
+  })
+  if (active.some((job) => isActiveReviewOf(job, iid))) return { status: 'already', mode }
+
+  const head = input.head ?? mr?.headSha
+  let gate: ReviewGate | undefined
+  if (mode.mode !== 'automatic') {
+    const level: ReviewGateLevel = mode.mode === 'silent' ? 'silent' : mode.level
+    const created = await gateFor(deps, repo, iid, level)
+    if (!created) return { status: 'refused', mode, reason: 'the request could not be recorded' }
+    let capped = 0
+    gate = await updateGate(deps, repo, iid, (current, at) => {
+      const fresh =
+        current.requestsSince !== undefined &&
+        Date.parse(at) - Date.parse(current.requestsSince) < REQUEST_WINDOW_MS
+      const count = fresh ? current.requests : 0
+      if (count >= REQUEST_CAP) {
+        capped = count
+        return undefined
+      }
+      return {
+        ...current,
+        requestedAt: at,
+        requestedBy: input.by,
+        requestedVia: input.via,
+        ...(head ? { requestedHead: head } : {}),
+        requests: count + 1,
+        requestsSince: fresh && current.requestsSince ? current.requestsSince : at,
+      }
+    })
+    if (capped) return { status: 'capped', count: capped, mode }
+    if (!gate) return { status: 'refused', mode, reason: 'the request could not be recorded' }
+  }
+
+  const job = await deps.store.jobs.enqueue({
+    analyzer,
+    repo,
+    ...(head ? { ref: head } : {}),
+    options: { ...input.options, mergeRequest: iid, request: { via: input.via, by: input.by } },
+    trigger: 'command',
+    createdAt: gate?.requestedAt ?? deps.now().toISOString(),
+    reason: `review requested by ${input.by} (${input.via})`,
+  })
+  noteReviewJob(deps, job)
+
+  if (gate?.noteId && forge?.updateMergeRequestNote) {
+    const messages = await serverReviewMessages(deps, repo, mr?.description ?? '')
+    const context = await actionContext(deps, repo, iid, messages)
+    if (context) {
+      const mcpUrl = await mcpPromoUrl(deps, repo, mr).catch(() => undefined)
+      const bot = botOf(deps, repo)
+      const body = offNote(
+        {
+          level: offLevel(gate),
+          ...(bot && { bot }),
+          actions: startedActions({
+            ...context,
+            ...(input.via !== 'button' && { by: input.by }),
+            ...(mcpUrl && { mcpUrl }),
+          }),
+        },
+        messages,
+      )
+      await forge
+        .updateMergeRequestNote(repo.path, iid, Number(gate.noteId), body)
+        .catch(() => undefined)
+    }
+  }
+  await appendAudit(deps.store, {
+    at: deps.now().toISOString(),
+    actor:
+      input.via === 'button'
+        ? { id: 'review-link', name: 'review-link', provider: 'link' }
+        : { id: `${repo.forge}:${input.by}`, name: input.by, provider: repo.forge },
+    via: input.via === 'mcp' || input.via === 'button' ? 'api' : 'webhook',
+    action: 'review.request',
+    target: { type: 'merge_request', id: String(iid), repo: repoKey(repo) },
+    outcome: 'ok',
+    details: {
+      via: input.via,
+      by: input.by,
+      jobs: [job.id],
+      mode: mode.mode === 'off' ? `off (${levelText(mode.level)})` : mode.mode,
+    },
+  })
+  return { status: 'queued', jobs: [job.id], mode }
+}
+
+/**
+ * Turns automatic review off for merge request `iid` alone (the "No auto-review" / "Cancel
+ * review" button): records the opt-out, cancels its queued and running reviews and edits the off
+ * note to say so, posting one when the merge request has none. Start review still works.
+ */
+export async function cancelReview(
+  deps: ServerDeps,
+  repo: RepoRef,
+  iid: number,
+): Promise<{ canceled: string[]; already: boolean }> {
+  const created = await gateFor(deps, repo, iid, 'merge-request')
+  if (!created) throw new Error('the opt-out could not be recorded')
+  const already = created.optedOutAt !== undefined
+  const gate = already
+    ? created
+    : await updateGate(deps, repo, iid, (current, at) => ({ ...current, optedOutAt: at }))
+  if (!gate) throw new Error('the opt-out could not be recorded')
+  const analyzer = reviewAnalyzerOf(deps.config)
+  const at = deps.now().toISOString()
+  const active = await deps.store.jobs.list({
+    status: ['queued', 'running'],
+    repo,
+    analyzer,
+    limit: 500,
+  })
+  const canceled: string[] = []
+  for (const job of active.filter((each) => isActiveReviewOf(each, iid))) {
+    // oxlint-disable-next-line no-await-in-loop -- a merge request has a job or two
+    await deps.store.jobs.cancel(job.id, at)
+    canceled.push(job.id)
+  }
+  if (already && canceled.length === 0) return { canceled, already }
+
+  const forge = deps.config.forges[repo.forge]?.create()
+  const mr = await forge?.getMergeRequest?.(repo.path, iid).catch(() => undefined)
+  const messages = await serverReviewMessages(deps, repo, mr?.description ?? '')
+  const context = await actionContext(deps, repo, iid, messages)
+  const bot = botOf(deps, repo)
+  const body = offNote(
+    {
+      level: 'merge-request',
+      ...(bot && { bot }),
+      ...(context && { actions: canceledActions(context) }),
+    },
+    messages,
+  )
+  if (gate.noteId && forge?.updateMergeRequestNote)
+    await forge.updateMergeRequestNote(repo.path, iid, Number(gate.noteId), body).catch(() => {})
+  else if (!gate.noteId && gate.level !== 'silent' && forge?.postMergeRequestNote) {
+    const posted = await forge.postMergeRequestNote(repo.path, iid, body).catch(() => undefined)
+    if (posted)
+      await updateGate(deps, repo, iid, (current) =>
+        current.noteId ? undefined : { ...current, noteId: String(posted.noteId) },
+      )
+  }
+  await appendAudit(deps.store, {
+    at,
+    actor: { id: 'review-link', name: 'review-link', provider: 'link' },
+    via: 'api',
+    action: 'review.cancel',
+    target: { type: 'merge_request', id: String(iid), repo: repoKey(repo) },
+    outcome: 'ok',
+    details: { canceled },
+  })
+  return { canceled, already }
+}
+
+/** Marks the gate of a closed or merged merge request; reopening clears it. */
+export async function noteGateState(
+  deps: Pick<ServerDeps, 'store' | 'now'>,
+  repo: RepoRef,
+  iid: number,
+  state: MergeRequest['state'],
+): Promise<void> {
+  const closed = state === 'closed' || state === 'merged'
+  await updateGate(deps, repo, iid, (current, at) => {
+    if (closed === (current.closedAt !== undefined)) return undefined
+    if (closed) return { ...current, closedAt: at }
+    const { closedAt: _closed, ...open } = current
+    return open
+  })
+}
+
+/** Drops gates of merge requests closed more than 30 days ago; the leader runs it daily. */
+export async function pruneReviewGates(deps: Pick<ServerDeps, 'store' | 'now'>): Promise<number> {
+  return deps.store.reviewGates.prune(new Date(deps.now().getTime() - CLOSED_KEEP_MS).toISOString())
+}

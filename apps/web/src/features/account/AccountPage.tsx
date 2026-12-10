@@ -2,6 +2,7 @@ import { Link, useParams } from '@tanstack/react-router'
 import {
   BookText,
   Bot,
+  GitPullRequest,
   LogOut,
   Plus,
   ShieldCheck,
@@ -39,11 +40,13 @@ import { useSession } from '../shell/session.ts'
 import { MyAccess } from './MyAccess.tsx'
 import { Preferences } from './Preferences.tsx'
 import { Profile } from './Profile.tsx'
+import { ReviewPreferences } from './ReviewPreferences.tsx'
 
 const icons: Record<AccountSectionId, ComponentType<{ className?: string }>> = {
   profile: UserRound,
   access: ShieldCheck,
   agents: Bot,
+  reviews: GitPullRequest,
   preferences: SlidersHorizontal,
 }
 
@@ -57,6 +60,7 @@ const bodies: Record<AccountSectionId, ComponentType<BodyProps>> = {
   profile: Profile,
   access: MyAccess,
   agents: McpServer,
+  reviews: ReviewPreferences,
   preferences: Preferences,
 }
 

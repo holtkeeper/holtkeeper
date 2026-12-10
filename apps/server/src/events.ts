@@ -2,6 +2,7 @@ import { FLEET_PATH } from '@holtkeeper/analyzer'
 import {
   type ChatCommand,
   commandOptions,
+  mentionsBot,
   mergeRequestThread,
   parseCommandLine,
   textCard,
@@ -29,6 +30,7 @@ import {
   policiesSettingKey,
 } from '@holtkeeper/mr-policies'
 import { releaseTarget } from '@holtkeeper/release'
+import { isOffNote, replyBody } from '@holtkeeper/review'
 import {
   type AuditOutcome,
   type JobStatus,
@@ -38,6 +40,7 @@ import {
 } from '@holtkeeper/store'
 import { z } from 'zod'
 
+import { inFleet } from './access-sync.ts'
 import { activityServiceFor } from './activity.ts'
 import { appendAudit } from './audit.ts'
 import { CHAT_MARKER, chatFor } from './chat.ts'
@@ -45,11 +48,24 @@ import { type ServerDeps } from './context.ts'
 import { signInProviderFor } from './forge-actors.ts'
 import { noteDefaultBranchPush } from './freshness.ts'
 import { automaticJobReady } from './jobs.ts'
-import { commentsOffFor, isReviewAnalyzer } from './mr-comments.ts'
 import { noteMergeRequestChange, noteReviewJob } from './mr-status.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
 import { releaseServiceFor } from './releases.ts'
-import { analyzerOffFor } from './repo-analyzers.ts'
+import {
+  REQUEST_CAP,
+  type RequestOutcome,
+  ensureOffNote,
+  noteGateState,
+  requestReview,
+  serverReviewMessages,
+} from './review-gate.ts'
+import {
+  isReviewAnalyzer,
+  levelText,
+  reviewAnalyzerOf,
+  reviewModeFor,
+  silentFor,
+} from './review-mode.ts'
 import { harvestReviewSignals } from './review-signals.ts'
 import { RUN_ONLY_ANALYZERS } from './routes/jobs.ts'
 
@@ -92,12 +108,6 @@ interface EventSource {
 export type EventDispatcher = (event: ForgeEvent, source: EventSource) => Promise<EventOutcome>
 
 const ignore = (reason: string): EventOutcome => ({ enqueued: [], ignored: reason })
-
-const mentions = (body: string, username: string) =>
-  body
-    .toLowerCase()
-    .split(/[^\w@.-]+/)
-    .some((word) => word.replace(/[.]+$/, '') === `@${username.toLowerCase()}`)
 
 /** The policy event for a merge request change, or `undefined` for actions policies do not see. */
 export function mergeRequestAction(
@@ -161,8 +171,15 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  * - Merge request changes run merge request policies (`mergeRequests.policies`), write every
  *   outcome to the audit log, then queue `jobs.onMergeRequest.analyzers` (open, new commits,
  *   reopen) and `jobs.onLabel[label]` for added labels minus the policies' `skipAnalyzers`, plus
- *   their `enqueue` intents, with `{ mergeRequest: iid }` and `ref` = head sha.
- * - Notes: `/holtkeeper <command>`, or `@<bot> <command>` naming a known command or one a policy
+ *   their `enqueue` intents, with `{ mergeRequest: iid }` and `ref` = head sha. The review is
+ *   built in and never comes from those lists: every non-draft merge request of a tracked
+ *   repository is reviewed on open, reopen, new commits and leaving draft while `reviewModeFor`
+ *   says automatic; where automatic review is off (repository `requested` mode, the author's
+ *   preference, the merge request's own opt-out) one off note with a Start review button is
+ *   posted instead (`ensureOffNote`); silent repositories get nothing.
+ * - Notes: `/holtkeeper review` and any other note mentioning the bot (outside code and quotes)
+ *   request a review (`requestReview`, capped per merge request where automatic review is off).
+ *   `/holtkeeper <command>`, or `@<bot> <command>` naming a known command or one a policy
  *   matches, runs policies as a `command` event, then goes to the chat router
  *   (see `chatFor`): `jobs.commands[command]` queues its analyzer, built-in commands (`release`,
  *   `verify`, `help`) answer in the merge request; a reply in a review thread Holtkeeper started
@@ -179,8 +196,7 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  * - Finished merge request pipelines for the head run policies as `update`, so deferred approvals
  *   and merges happen; only `enqueue` intents are queued.
  *
- * Event and policy jobs of an analyzer `repo.analyzers` turns off on the repository (a thread
- * reply then queues no `review`), and those whose options stay invalid with the repository's
+ * Event and policy jobs of an analyzer `repo.analyzers` turns off on the repository, and those whose options stay invalid with the repository's
  * `analyzers.<kind>` setting (an analyzer not set up there), are left out rather than queued to
  * fail, and so is every job that would carry a ref for an analyzer that reads only the default
  * branch (`defaultBranchOnly`). `RUN_ONLY_ANALYZERS` are never
@@ -188,9 +204,10 @@ const stub = (iid: number, state: MergeRequest['state'], headSha?: string) => ({
  *
  * Tags, pushes, merge request changes and pipelines also go to the release assistant, in the background;
  * tags also to the release announcements (`releaseAnnouncerFor`).
- * Where `mergeRequests.comments` is off, `review` is never queued, policies run with `commentsOff`
- * (their comment and label actions are skipped), and notes queue only policy intents: commands
- * and thread replies get no answer.
+ * In a silent repository (`mergeRequests.review` mode `silent`) nothing queues a review by itself,
+ * policies run with `commentsOff` (their comment and label actions are skipped), other commands
+ * get no answer and thread replies are answered only on a merge request someone asked to review;
+ * a mention or `/holtkeeper review` still queues one.
  * Events of repositories `deps.readOnly` marks read-only are ignored, except tags and pushes. Events by
  * the forge's bot username or carrying Holtkeeper's note marker are ignored. A job already
  * queued or running with the same ref and options is not queued again, so the same change seen
@@ -215,11 +232,6 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       if (deps.analyzers && !analyzers.has(request.analyzer)) continue
       if (RUN_ONLY_ANALYZERS.has(request.analyzer)) continue
       if (request.ref !== undefined && analyzers.get(request.analyzer)?.defaultBranchOnly) continue
-      if (
-        isReviewAnalyzer(config, request.analyzer) &&
-        (await commentsOffFor(store, config, request.repo)) !== undefined
-      )
-        continue
       const active = await store.jobs.list({
         status: how.against ?? ['queued', 'running'],
         repo: request.repo,
@@ -273,7 +285,8 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
     )
     const notes = discussion?.notes.filter((note) => !note.system) ?? []
     const first = notes[0]
-    if (!first || notes.length < 2 || first.body.includes(CHAT_MARKER)) return undefined
+    if (!first || notes.length < 2 || first.body.includes(CHAT_MARKER) || isOffNote(first.body))
+      return undefined
     const bot = botUsername(repo)
     return first.body.includes(OWN_MARKER) || (bot !== undefined && first.author === bot)
       ? discussion
@@ -374,7 +387,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           memory,
           ...(botUser !== undefined && { botUser }),
           bots: [...(botUser ? [botUser] : []), ...DEFAULT_BOT_GLOBS],
-          commentsOff: (await commentsOffFor(store, config, repo)) !== undefined,
+          commentsOff: (await silentFor(deps, repo)) !== undefined,
         })
         for (const outcome of result.outcomes)
           await audit(
@@ -468,6 +481,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         : undefined
       if (mr.state === 'closed' || mr.state === 'merged') {
         const bot = botUsername(repo)
+        inBackground('review gate: closing failed', noteGateState(deps, repo, mr.id, mr.state))
         inBackground(
           'review signals: reading failed',
           harvestReviewSignals(deps, config.forges[repo.forge]?.create(), repo, mr.id, {
@@ -478,47 +492,108 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         )
         return ignore(`merge request is ${mr.state}`)
       }
+      if (event.action === 'reopen') await noteGateState(deps, repo, mr.id, 'open')
+
+      const action =
+        event.action === 'open' || event.action === 'reopen'
+          ? event.action
+          : event.action === 'update' && (event.newCommits || event.leftDraft)
+            ? 'update'
+            : undefined
+      const builtIn = await builtInReview(event, action, policy)
 
       const kinds = new Set<string>()
-      const reasons: string[] = []
+      const reasons: string[] = builtIn.reason ? [builtIn.reason] : []
       const onMergeRequest = config.jobs?.onMergeRequest
-      if (onMergeRequest) {
-        const action =
-          event.action === 'open' || event.action === 'reopen'
-            ? event.action
-            : event.action === 'update' && (event.newCommits || event.leftDraft)
-              ? 'update'
-              : undefined
+      const others = (list: readonly string[]) =>
+        repoAnalyzers(list).filter((kind) => !isReviewAnalyzer(config, kind))
+      const configured = others(onMergeRequest?.analyzers ?? [])
+      if (onMergeRequest && configured.length) {
         const actions = onMergeRequest.actions ?? ['open', 'update', 'reopen']
         if (!action) reasons.push(`action ${event.action || '(none)'} brings no new commits`)
         else if (!actions.includes(action)) reasons.push(`action ${action} is not configured`)
         else if (mr.draft && !onMergeRequest.draft) reasons.push('merge request is a draft')
         else if (!selectionCovers(onMergeRequest, repo))
           reasons.push('repository is not in jobs.onMergeRequest.repos')
-        else for (const kind of repoAnalyzers(onMergeRequest.analyzers)) kinds.add(kind)
+        else for (const kind of configured) kinds.add(kind)
       }
       for (const label of event.labelsAdded)
-        for (const kind of repoAnalyzers(config.jobs?.onLabel?.[label] ?? [])) kinds.add(kind)
+        for (const kind of others(config.jobs?.onLabel?.[label] ?? [])) kinds.add(kind)
 
       const planned = withPolicies(kinds, policy)
-      if (planned.length === 0)
+      const enqueued = planned.length
+        ? await enqueue(
+            await setUp(
+              planned.map(({ analyzer, options }) => ({
+                analyzer,
+                repo,
+                ...(head ? { ref: head } : {}),
+                options: { ...options, mergeRequest: mr.id },
+              })),
+            ),
+            trigger('webhook'),
+          )
+        : []
+      const all = [...builtIn.enqueued, ...enqueued]
+      if (all.length === 0)
         return ignore(
-          kinds.size > 0
-            ? 'policies skipped every analyzer'
-            : reasons.join('; ') || 'no analyzers configured for this event',
+          [...new Set(reasons)].join('; ') ||
+            (kinds.size > 0 ? 'policies skipped every analyzer' : 'no analyzers for this event'),
         )
+      return { enqueued: all }
+    }
+
+    /**
+     * The built-in automatic review: every non-draft merge request of a tracked repository on
+     * open, reopen, new commits or leaving draft, unless automatic review is off for it (then the
+     * single off note) or the repository is silent.
+     */
+    const builtInReview = async (
+      event: MergeRequestChangedEvent,
+      action: 'open' | 'reopen' | 'update' | undefined,
+      policy: PolicyEvaluation | undefined,
+    ): Promise<{ enqueued: string[]; reason?: string }> => {
+      const { repo, mr } = event
+      const analyzer = reviewAnalyzerOf(config)
+      if (!action)
+        return { enqueued: [], reason: `action ${event.action || '(none)'} brings no new commits` }
+      if (mr.draft) return { enqueued: [], reason: 'merge request is a draft' }
+      if (!inFleet(config, repo.forge, repo.path))
+        return { enqueued: [], reason: 'repository is not tracked' }
+      if (deps.analyzers && !analyzers.has(analyzer))
+        return { enqueued: [], reason: `analyzer ${analyzer} is not available` }
+      const skip = policy?.skipAnalyzers ?? []
+      if (skip === '*' || skip.includes(analyzer))
+        return { enqueued: [], reason: 'policies skipped the review' }
+      const forge = config.forges[repo.forge]?.create()
+      const full =
+        mr.authorId === undefined
+          ? await forge?.getMergeRequest?.(repo.path, mr.id).catch(() => undefined)
+          : undefined
+      const authorId = mr.authorId ?? full?.authorId
+      const mode = await reviewModeFor(deps, repo, { id: mr.id, authorId })
+      if (mode.mode === 'silent') return { enqueued: [], reason: 'repository is silent' }
+      if (mode.mode === 'off') {
+        await ensureOffNote(
+          deps,
+          repo,
+          { id: mr.id, description: full?.description ?? mr.description },
+          mode,
+        ).catch((error: unknown) =>
+          console.error(
+            `review gate: off note failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        )
+        return { enqueued: [], reason: `automatic review is off (${levelText(mode.level)})` }
+      }
+      const head = mr.headSha ?? full?.headSha
       const enqueued = await enqueue(
-        await setUp(
-          planned.map(({ analyzer, options }) => ({
-            analyzer,
-            repo,
-            ...(head ? { ref: head } : {}),
-            options: { ...options, mergeRequest: mr.id },
-          })),
-        ),
+        await setUp([
+          { analyzer, repo, ...(head ? { ref: head } : {}), options: { mergeRequest: mr.id } },
+        ]),
         trigger('webhook'),
       )
-      return { enqueued }
+      return enqueued.length ? { enqueued } : { enqueued, reason: 'review is already queued' }
     }
 
     const handleNote = async (event: NoteAddedEvent): Promise<EventOutcome> => {
@@ -529,7 +604,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         event.body.includes(CHAT_MARKER)
       )
         return ignore('event from the bot user')
-      const request = (analyzer: string, options: Record<string, unknown>): JobRequest => ({
+      const jobRequest = (analyzer: string, options: Record<string, unknown>): JobRequest => ({
         analyzer,
         repo,
         ...(head ? { ref: head } : {}),
@@ -550,6 +625,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           })
         : undefined
       const knownCommand = (name: string) =>
+        name === 'review' ||
         name in (config.jobs?.commands ?? {}) ||
         chatFor(deps)
           .router()
@@ -557,18 +633,103 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       const isCommand =
         slash !== undefined ||
         (mentioned !== undefined && (knownCommand(mentioned.name) || !!policy?.matched.length))
+      const forge = config.forges[repo.forge]?.create()
+
+      /** Answers on the merge request, in the note's thread when it is in one. */
+      const answer = async (text: string) => {
+        const body = replyBody(text)
+        if (event.inThread && event.discussionId && forge?.replyToDiscussion)
+          await forge.replyToDiscussion(repo.path, iid, event.discussionId, body)
+        else await forge?.commentOnMergeRequest(repo.path, iid, body)
+      }
+
+      /** A review request by command or mention, with the answer it needs. */
+      const request = async (
+        via: 'command' | 'mention',
+        options: Record<string, unknown> = {},
+      ): Promise<EventOutcome> => {
+        const outcome: RequestOutcome = await requestReview(deps, repo, iid, {
+          via,
+          by: event.author,
+          ...(head && { head }),
+          ...(Object.keys(options).length && { options }),
+        })
+        if (event.noteId !== undefined && forge?.addNoteMark)
+          inBackground(
+            'review request: marking the note failed',
+            forge.addNoteMark(repo.path, iid, event.noteId, 'seen'),
+          )
+        const silent = outcome.mode.mode === 'silent'
+        if (outcome.status === 'capped') {
+          if (!silent) {
+            const messages = await serverReviewMessages(deps, repo, '')
+            inBackground(
+              'review request: answering failed',
+              answer(messages.t('request.capped', { count: REQUEST_CAP })),
+            )
+          }
+          return ignore(`over ${REQUEST_CAP} requested reviews in 24 hours`)
+        }
+        if (outcome.status === 'refused') return ignore(outcome.reason)
+        if (outcome.status === 'already') {
+          if (via === 'command' && !silent)
+            inBackground(
+              'review request: answering failed',
+              answer('`review` is already queued for this merge request.'),
+            )
+          return ignore('a review of this merge request is already queued')
+        }
+        if (via === 'command')
+          inBackground(
+            'review request: answering failed',
+            answer(`Queued \`review\` (job ${outcome.jobs.join(', ')}).`),
+          )
+        await audit(
+          'job.command',
+          repo,
+          { mergeRequest: iid, command: 'review', via, jobs: outcome.jobs },
+          { author: event.author },
+        )
+        return { enqueued: outcome.jobs }
+      }
+
       if (line && isCommand) {
         const intents = withPolicies([], policy)
         const fromPolicies = intents.length
           ? await enqueue(
-              await setUp(intents.map(({ analyzer, options }) => request(analyzer, options ?? {}))),
+              await setUp(
+                intents.map(({ analyzer, options }) => jobRequest(analyzer, options ?? {})),
+              ),
               trigger('webhook'),
             )
           : []
-        if (await commentsOffFor(store, config, repo))
+        if (line.name === 'review') {
+          const skip = policy?.skipAnalyzers ?? []
+          const analyzer = reviewAnalyzerOf(config)
+          if (skip === '*' || skip.includes(analyzer))
+            return fromPolicies.length
+              ? { enqueued: fromPolicies }
+              : ignore('policies skipped the review')
+          const options = commandOptions(line.args, config.jobs?.commands?.review?.args)
+          const checked = analyzers
+            .get(analyzer)
+            ?.options.safeParse({ ...options, mergeRequest: iid })
+          if (checked && !checked.success) {
+            inBackground(
+              'review request: answering failed',
+              answer(
+                `**Could not run review**\n\n${z.prettifyError(checked.error)}\n\nUsage: \`/holtkeeper review\``,
+              ),
+            )
+            return ignore('invalid command options')
+          }
+          const outcome = await request('command', options)
           return fromPolicies.length
-            ? { enqueued: fromPolicies }
-            : ignore('merge request comments are off')
+            ? { enqueued: [...fromPolicies, ...outcome.enqueued] }
+            : outcome
+        }
+        if (await silentFor(deps, repo))
+          return fromPolicies.length ? { enqueued: fromPolicies } : ignore('repository is silent')
 
         let queued: string[] = []
         const jobCommand = (
@@ -590,7 +751,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
                   check.addIssue({ code: 'custom', message: issue.message, path: issue.path })
             }),
             run: async (context) => {
-              const job = request(
+              const job = jobRequest(
                 definition.analyzer,
                 commandOptions(context.line.args, definition.args),
               )
@@ -665,29 +826,34 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       }
 
       const discussionId = event.discussionId
-      if (!discussionId || !event.inThread) return ignore('note is not a reply in a thread')
-      const forge = config.forges[repo.forge]?.create()
-      const thread = await ourThread(forge, repo, iid, discussionId)
-      if (!thread) return ignore('thread was not started by Holtkeeper')
-      if (bot && !mentions(event.body, bot)) return ignore('reply does not mention the bot')
-      if (await commentsOffFor(store, config, repo)) return ignore('merge request comments are off')
-      const analyzer = config.jobs?.commands?.review?.analyzer ?? 'review'
-      if (await analyzerOffFor(store, config, repo, analyzer))
-        return ignore(`${analyzer} is turned off for this repository`)
-      // No `ref`: the run answers at whatever the head is by then, and replies before and after
-      // a push still share one job. A running job has already read the threads, so only a
-      // waiting one covers this reply.
-      const enqueued = await enqueue(
-        [{ analyzer, repo, options: { mergeRequest: iid, replies: true } }],
-        'command',
-        { delayMs: REPLY_DELAY_MS, against: ['queued'] },
-      )
-      if (event.noteId !== undefined && forge?.addNoteMark)
-        inBackground(
-          'replies: marking the note failed',
-          forge.addNoteMark(repo.path, iid, event.noteId, 'seen'),
+      const thread =
+        discussionId && event.inThread ? await ourThread(forge, repo, iid, discussionId) : undefined
+      if (thread) {
+        if (bot && !mentionsBot(event.body, bot)) return ignore('reply does not mention the bot')
+        if (await silentFor(deps, repo)) {
+          const gate = await store.reviewGates.get(repo, iid)
+          if (!gate?.requestedAt) return ignore('repository is silent')
+        }
+        const analyzer = reviewAnalyzerOf(config)
+        // No `ref`: the run answers at whatever the head is by then, and replies before and after
+        // a push still share one job. A running job has already read the threads, so only a
+        // waiting one covers this reply.
+        const enqueued = await enqueue(
+          [{ analyzer, repo, options: { mergeRequest: iid, replies: true } }],
+          'command',
+          { delayMs: REPLY_DELAY_MS, against: ['queued'] },
         )
-      return { enqueued }
+        if (event.noteId !== undefined && forge?.addNoteMark)
+          inBackground(
+            'replies: marking the note failed',
+            forge.addNoteMark(repo.path, iid, event.noteId, 'seen'),
+          )
+        return { enqueued }
+      }
+      if (bot && mentionsBot(event.body, bot)) return request('mention')
+      return ignore(
+        event.inThread ? 'thread was not started by Holtkeeper' : 'note does not mention the bot',
+      )
     }
 
     const handlePipeline = async (event: PipelineDoneEvent): Promise<EventOutcome> => {

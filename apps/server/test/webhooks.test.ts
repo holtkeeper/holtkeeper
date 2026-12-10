@@ -279,10 +279,10 @@ describe('merge request events', () => {
       await ignored(
         await hook('Merge Request Hook', {
           ...mergeRequestEvent({ action: 'open' }),
-          project: project('tools/x'),
+          project: project('other/x'),
         }),
       ),
-    ).toContain('onMergeRequest.repos')
+    ).toContain('not tracked')
     expect((await hook('Merge Request Hook', { object_kind: 'merge_request' })).status).toBe(400)
     expect(await jobs()).toEqual([])
   })
@@ -331,7 +331,11 @@ describe('note events', () => {
 
   test('review command with options; unknown and invalid commands are answered', async () => {
     await hook('Note Hook', noteEvent('/holtkeeper review mode=full'))
-    expect((await jobs())[0]?.options).toEqual({ mergeRequest: 7, mode: 'full' })
+    expect((await jobs())[0]?.options).toEqual({
+      mergeRequest: 7,
+      mode: 'full',
+      request: { via: 'command', by: 'jane' },
+    })
 
     expect(await ignored(await hook('Note Hook', noteEvent('/holtkeeper deploy')))).toContain(
       'unknown command',
@@ -351,12 +355,16 @@ describe('note events', () => {
   test('a mention of the bot runs a command like the slash prefix', async () => {
     const response = await hook('Note Hook', noteEvent('@Holtkeeper review mode=full'))
     expect(response.status).toBe(202)
-    expect((await jobs())[0]?.options).toEqual({ mergeRequest: 7, mode: 'full' })
+    expect((await jobs())[0]?.options).toEqual({
+      mergeRequest: 7,
+      mode: 'full',
+      request: { via: 'command', by: 'jane' },
+    })
     expect(notes.at(-1)?.body).toContain('Queued `review`')
     expect(await ignored(await hook('Note Hook', noteEvent('@holtkeeper why?')))).toContain(
-      'not a reply',
+      'already queued',
     )
-    expect(notes).toHaveLength(1)
+    expect(await jobs()).toHaveLength(1)
   })
 
   test('a mention that is not a command in our thread is a question for the agent', async () => {
@@ -523,7 +531,9 @@ describe('note events', () => {
     expect(
       await ignored(await hook('Note Hook', noteEvent('Yes', { type: 'DiffNote' }))),
     ).toContain('not started by Holtkeeper')
-    expect(await ignored(await hook('Note Hook', noteEvent('LGTM')))).toContain('not a reply')
+    expect(await ignored(await hook('Note Hook', noteEvent('LGTM')))).toContain(
+      'does not mention the bot',
+    )
     expect(
       await ignored(await hook('Note Hook', noteEvent('/holtkeeper review', {}, 'holtkeeper'))),
     ).toContain('bot')
@@ -546,17 +556,18 @@ describe('note events', () => {
     expect(await jobs()).toEqual([])
   })
 
-  test('analyzers repo.analyzers turns off are not queued by events or thread replies', async () => {
+  test('silent repositories queue nothing by themselves and answer no thread replies', async () => {
     await store.settings.put({
-      id: 'off',
-      key: 'repo.analyzers',
+      id: 'quiet',
+      key: 'mergeRequests.review',
       scope: { repos: ['work:games/*'] },
-      value: { off: ['review'], reason: 'Values only' },
+      value: { mode: 'silent', reason: 'Values only' },
       secret: false,
       updatedAt: '2026-10-01T00:00:00.000Z',
     })
-    await hook('Merge Request Hook', mergeRequestEvent({ action: 'open' }))
-    expect(await jobs()).toEqual([])
+    expect(
+      await ignored(await hook('Merge Request Hook', mergeRequestEvent({ action: 'open' }))),
+    ).toContain('silent')
     discussions = [
       {
         id: 'disc-1',
@@ -574,9 +585,21 @@ describe('note events', () => {
         ],
       },
     ]
-    expect(
-      await ignored(await hook('Note Hook', noteEvent('Why, @holtkeeper?', { type: 'DiffNote' }))),
-    ).toContain('turned off')
+    await hook('Note Hook', noteEvent('Why, @holtkeeper?', { type: 'DiffNote' }))
     expect(await jobs()).toEqual([])
+    expect(notes).toEqual([])
+  })
+
+  test('repo.analyzers cannot turn the review off', async () => {
+    await store.settings.put({
+      id: 'off',
+      key: 'repo.analyzers',
+      scope: { repos: ['work:games/*'] },
+      value: { off: ['review'] },
+      secret: false,
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    })
+    await hook('Merge Request Hook', mergeRequestEvent({ action: 'open' }))
+    expect((await jobs()).map((job) => job.analyzer)).toEqual(['review'])
   })
 })

@@ -49,11 +49,10 @@ const forge = {
   listDiscussions: async () => discussions,
 }
 
-const config = (onMergeRequest?: object) =>
+const config = (tracked = false) =>
   parseConfig({
     forges: { work: { kind: 'gitlab', url: 'https://forge.test', create: () => forge as never } },
-    fleet: { work: { include: ['shapes/*', 'colors/*'], exclude: [] } },
-    ...(onMergeRequest && { jobs: { onMergeRequest } }),
+    fleet: { work: { include: tracked ? ['shapes/*', 'colors/*'] : ['colors/*'], exclude: [] } },
   })
 
 const review = (fields: Partial<ReviewData>): ReviewData => ({
@@ -93,13 +92,19 @@ const queued: string[] = []
 
 const statusText = async (
   args: Record<string, unknown>,
-  options: { onMergeRequest?: object; canRead?: boolean; readOnly?: boolean } = {},
+  options: {
+    tracked?: boolean
+    canRead?: boolean
+    readOnly?: boolean
+    request?: Parameters<typeof reviewToolsAccess>[0]['request']
+  } = {},
 ) => {
   const access = reviewToolsAccess(
     {
       store,
-      config: config(options.onMergeRequest),
+      config: config(options.tracked),
       readOnly: async () => options.readOnly ?? false,
+      ...(options.request && { request: options.request }),
       onQueued: (job) => void queued.push(job.id),
       now: () => clock,
     },
@@ -177,7 +182,7 @@ describe('code_review', () => {
     ]
     const text = await statusText(
       { repo: 'work:shapes/widget', branch: 'feature/round-widgets' },
-      { onMergeRequest: { analyzers: ['review'] } },
+      { tracked: true },
     )
     expect(text).toContain('## work:shapes/widget!7 Round the widget corners')
     expect(text).toContain(
@@ -245,9 +250,60 @@ describe('code_review', () => {
     expect(await reviewJobs()).toHaveLength(1)
   })
 
+  test('where automatic review is off, code_review records a request instead', async () => {
+    await store.settings.put({
+      id: 'asked',
+      key: 'mergeRequests.review',
+      scope: { repos: ['work:shapes/*'] },
+      value: { mode: 'requested' },
+      secret: false,
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    })
+    const args = { repo: 'work:shapes/widget', mergeRequest: 7 }
+    const asked: number[] = []
+    const text = await statusText(args, {
+      tracked: true,
+      request: async (_repo, mergeRequest) => {
+        asked.push(mergeRequest)
+        return { status: 'queued', jobs: ['j1'], mode: { mode: 'off', level: 'repository' } }
+      },
+    })
+    expect(text).toContain('Automatic review is off (repository)')
+    expect(text).toContain('this request queued one review of bbbbbbbb')
+    expect(asked).toEqual([7])
+    expect(
+      await statusText(args, {
+        tracked: true,
+        request: async () => ({
+          status: 'capped',
+          count: 10,
+          mode: { mode: 'off', level: 'repository' },
+        }),
+      }),
+    ).toContain('most requested reviews for today')
+    expect(await reviewJobs()).toHaveLength(0)
+  })
+
+  test('a silent repository queues nothing', async () => {
+    await store.settings.put({
+      id: 'quiet',
+      key: 'mergeRequests.review',
+      scope: { all: true },
+      value: { mode: 'silent' },
+      secret: false,
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    })
+    const text = await statusText(
+      { repo: 'work:shapes/widget', mergeRequest: 7 },
+      { tracked: true },
+    )
+    expect(text).toContain('This repository is silent')
+    expect(await reviewJobs()).toHaveLength(0)
+  })
+
   test('leaves new commits to the automatic review, then queues one if it never came', async () => {
     const args = { repo: 'work:shapes/widget', mergeRequest: 7 }
-    const options = { onMergeRequest: { analyzers: ['review'] } }
+    const options = { tracked: true }
     expect(await statusText(args, options)).toContain('Reviews start by themselves')
     clock = new Date(clock.getTime() + 30_000)
     expect(await statusText(args, options)).toContain('Reviews start by themselves')
@@ -303,7 +359,7 @@ describe('code_review', () => {
   test('a failed review of the head is tried once more, then left', async () => {
     const args = { repo: 'work:shapes/widget', mergeRequest: 7 }
     await endJob('fail')
-    expect(await statusText(args, { onMergeRequest: { analyzers: ['review'] } })).toContain(
+    expect(await statusText(args, { tracked: true })).toContain(
       'The last review job failed (provider error). A review of bbbbbbbb was queued just now',
     )
     const [retry] = await queuedJobs()

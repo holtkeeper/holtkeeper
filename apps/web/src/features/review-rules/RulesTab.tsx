@@ -63,6 +63,7 @@ import {
   notify,
 } from '../../ui/index.ts'
 import { FileDiffView } from '../reports/blocks/DiffView.tsx'
+import { AutomaticReviewCard } from './AutomaticReviewCard.tsx'
 
 const isConflict = (error: unknown) => error instanceof ApiError && error.status === 409
 
@@ -1142,7 +1143,7 @@ function CommitsSection({ view }: { view: ReviewRulesView }) {
 /**
  * The hub's Rules tab: the REVIEW.md the review bot reads (repository or virtual file), nested and
  * context files with the effective rules, linked files, REVIEW.md suggestions with the AI draft,
- * image checks and derived commit conventions, one area at a time (`section`). Write controls
+ * image checks, derived commit conventions and the automatic review mode, one area at a time (`section`). Write controls
  * show only with `canManage`.
  */
 export function RulesTab({
@@ -1184,6 +1185,7 @@ export function RulesTab({
         <ImagesSection key={JSON.stringify(data.assets)} view={data} />
       ) : null}
       {current === 'commits' ? <CommitsSection view={data} /> : null}
+      {current === 'review' ? <AutomaticReviewCard repo={repo} /> : null}
     </div>
   )
 }

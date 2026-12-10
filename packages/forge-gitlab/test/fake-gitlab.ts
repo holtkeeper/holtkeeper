@@ -18,7 +18,7 @@ interface FakeMergeRequest {
   state: 'opened' | 'closed' | 'merged' | 'locked'
   labels: string[]
   reviewer_ids: number[]
-  author: { username: string }
+  author: { username: string; id?: number }
   notes: string[]
   merge: Record<string, unknown> | undefined
   versions: FakeVersion[]

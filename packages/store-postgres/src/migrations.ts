@@ -1347,6 +1347,40 @@ export const migrations: readonly Migration[] = [
       DROP FUNCTION pg_temp.grants_without_knowledge(jsonb);
     `,
   },
+  {
+    version: 44,
+    sql: `
+      CREATE TABLE review_gates (
+        forge text NOT NULL,
+        repo text NOT NULL,
+        merge_request integer NOT NULL,
+        level text NOT NULL,
+        note_id text,
+        opted_out_at timestamptz,
+        requested_at timestamptz,
+        requested_by text,
+        requested_via text,
+        requested_head text,
+        requests integer NOT NULL DEFAULT 0,
+        requests_since timestamptz,
+        closed_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        PRIMARY KEY (forge, repo, merge_request)
+      );
+      CREATE INDEX review_gates_closed ON review_gates (closed_at) WHERE closed_at IS NOT NULL;
+      UPDATE settings SET key = 'mergeRequests.review',
+          value = CASE
+            WHEN jsonb_typeof(value) = 'object' AND value -> 'enabled' = 'false'::jsonb
+              AND jsonb_typeof(value -> 'reason') = 'string'
+              THEN jsonb_build_object('mode', 'silent', 'reason', value -> 'reason')
+            WHEN jsonb_typeof(value) = 'object' AND value -> 'enabled' = 'false'::jsonb
+              THEN jsonb_build_object('mode', 'silent')
+            ELSE jsonb_build_object('mode', 'automatic')
+          END
+        WHERE key = 'mergeRequests.comments' AND NOT secret;
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

@@ -10,6 +10,7 @@ import { postgresDatabase } from './database.ts'
 import { postgresJobs } from './jobs.ts'
 import { postgresLibraries } from './libraries.ts'
 import { checkSchemaName, migrate } from './migrations.ts'
+import { postgresReviewGates } from './review-gates.ts'
 import { postgresReviewRules } from './review-rules.ts'
 import { postgresReviewSignals } from './review-signals.ts'
 import {
@@ -111,6 +112,7 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     jobs: postgresJobs(db),
     reviewRules: postgresReviewRules(db, schema),
     reviewSignals: postgresReviewSignals(db),
+    reviewGates: postgresReviewGates(db),
     aiUsage: postgresAiUsage(db),
     chat: postgresChat(db),
     config: postgresConfig(db, schema),

@@ -57,6 +57,18 @@ describe('merge request and diff', () => {
     const result = await forge.getMergeRequest('g/a', 1)
     expect(result.headSha).toBe(version.head_commit_sha)
     expect(result.title).toBe('feat: x')
+    expect(result.authorId).toBeUndefined()
+  })
+
+  test('getMergeRequest reads the author id', async () => {
+    const { server, forge, project } = setup()
+    const other = server.addMergeRequest(project, {
+      title: 'feat: y',
+      author: { username: 'dev-two', id: 42 },
+    })
+    server.addVersion(other, DIFFS)
+    const result = await forge.getMergeRequest('g/a', other.iid)
+    expect(result).toMatchObject({ author: 'dev-two', authorId: '42' })
   })
 
   test('getMergeRequestDiff reads the latest version with statuses and flags', async () => {

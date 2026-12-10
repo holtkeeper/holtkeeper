@@ -16,6 +16,7 @@ export interface Tables {
   reviewProposals: SQL.Query<unknown>
   reviewClaims: SQL.Query<unknown>
   reviewReactions: SQL.Query<unknown>
+  reviewGates: SQL.Query<unknown>
   aiUsage: SQL.Query<unknown>
   chatThreads: SQL.Query<unknown>
   chatMessages: SQL.Query<unknown>
@@ -55,6 +56,7 @@ export function tables(sql: SQL, schema: string): Tables {
     reviewProposals: name('review_proposals'),
     reviewClaims: name('review_claims'),
     reviewReactions: name('review_reactions'),
+    reviewGates: name('review_gates'),
     aiUsage: name('ai_usage'),
     chatThreads: name('chat_threads'),
     chatMessages: name('chat_messages'),

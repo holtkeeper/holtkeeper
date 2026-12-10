@@ -11,8 +11,10 @@ import type { SettingEntry, Store } from '@holtkeeper/store'
 import type { Vault } from '@holtkeeper/vault'
 
 import { globalLimits, limitedFetch } from './limits.ts'
-import { commentsOffFor } from './mr-comments.ts'
 import { type ReadOnlyRepos, readOnlyRepos } from './read-only.ts'
+import { silentFor } from './review-mode.ts'
+
+const GATE_CACHE_MS = 30_000
 
 export interface ManagedConfigOptions {
   file: HoltkeeperFileConfig
@@ -39,7 +41,8 @@ export interface ManagedConfig {
  * The server's `ConfigSource`: the file config plus the store's panel documents, panel GitLab
  * forges built with their credential's token and a `fetch` limited under the credential id. Every forge client refuses
  * changes to repositories `repo.freeze` keeps read-only (the most specific entry in force is a freeze, not a lift), and notes on merge
- * requests of repositories whose `mergeRequests.comments` is off.
+ * requests of silent repositories (`mergeRequests.review` mode `silent`), except on a merge request
+ * someone asked the bot to review (its gate has a request; looked up at most every 30 seconds).
  */
 export async function startManagedConfig(options: ManagedConfigOptions): Promise<ManagedConfig> {
   const { store, vault, credentials, limiter } = options
@@ -60,14 +63,29 @@ export async function startManagedConfig(options: ManagedConfigOptions): Promise
     if (!current) throw new Error('the config is not loaded yet')
     return current()
   })
-  const commentsOff = async (id: string, path: string) => {
-    if (!current) throw new Error('the config is not loaded yet')
-    return (await commentsOffFor(store, current(), { forge: id, path })) !== undefined
+  const requested = new Map<string, { at: number; value: Promise<boolean> }>()
+  const wasRequested = (id: string, path: string, mergeRequest: number) => {
+    const key = `${id}:${path}!${mergeRequest}`
+    const at = Date.now()
+    const cached = requested.get(key)
+    if (cached && at - cached.at < GATE_CACHE_MS) return cached.value
+    const value = store.reviewGates
+      .get({ forge: id, path }, mergeRequest)
+      .then((gate) => gate?.requestedAt !== undefined)
+    requested.set(key, { at, value })
+    if (requested.size > 1000)
+      for (const [old, entry] of requested)
+        if (at - entry.at >= GATE_CACHE_MS) requested.delete(old)
+    return value
+  }
+  const silent = async (id: string, path: string, mergeRequest?: number) => {
+    if ((await silentFor({ store }, { forge: id, path })) === undefined) return false
+    return mergeRequest === undefined || !(await wasRequested(id, path, mergeRequest))
   }
   const guarded = (id: string, definition: ForgeDefinition) =>
     commentsOffDefinition(
       readOnlyDefinition(definition, (path) => readOnly({ forge: id, path })),
-      (path) => commentsOff(id, path),
+      (path, mergeRequest) => silent(id, path, mergeRequest),
     )
   const gitlab = gitlabForgeFactory({
     fetchFor: (doc) => {

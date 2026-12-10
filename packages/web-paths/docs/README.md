@@ -31,6 +31,7 @@ webUrl('https://hk.acme.dev/', webPaths.chat('t-2')) // 'https://hk.acme.dev/cha
 | `chat(thread?)`                                                               | `/chat?thread=`                                                                 |
 | `runs({ repo?, status?, analyzer?, trigger?, schedule?, signature?, view? })` | `/ops/runs`                                                                     |
 | `automation(job?)`                                                            | `/ops/automation?job=`                                                          |
+| `account(section)`                                                            | `/account/<section>` (`profile`, `access`, `agents`, `reviews`, `preferences`)  |
 | `settings(section)`                                                           | `/settings/people\|ai\|integrations\|analyzers\|policies\|system\|audit`        |
 
 Builders exist only for pages something outside `apps/web` links to; a module that starts linking to another page adds its builder here. The web app's router must serve each of these paths. A renamed page changes its builder here, and links already posted (merge request comments, reports) stop working: there are no redirects.

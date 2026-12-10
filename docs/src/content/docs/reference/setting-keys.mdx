@@ -33,10 +33,11 @@ This page follows the current definitions in the code, which are still moving. T
 
 ## Merge requests
 
-| Key                      | Section        | Value                                                                                                                        | Default             | Edited in           |
-| ------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------- | ------------------- |
-| `mergeRequests.comments` | Merge requests | `{ enabled, reason? }`: off means no AI review and nothing posted on merge requests.                                         | `{ enabled: true }` | Settings › Policies |
-| `mergeRequests.policies` | Merge requests | Rules run on merge request events: approve, merge, label, comment or skip analyzers. Policies of every covering scope apply. | none                | Ops › Automation    |
+| Key                      | Section        | Value                                                                                                                                             | Default                 | Edited in                                 |
+| ------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------- |
+| `mergeRequests.review`   | Merge requests | `{ mode, reason? }`: `automatic`, `requested` (a Start review note, reviews on request) or `silent` (nothing posted unless the bot is mentioned). | `{ mode: 'automatic' }` | Settings › Policies, repository Rules tab |
+| `mergeRequests.mcpPromo` | Merge requests | `{ enabled }`, global: whether review messages suggest the MCP server to authors who do not use it.                                               | `{ enabled: true }`     | Settings › System                         |
+| `mergeRequests.policies` | Merge requests | Rules run on merge request events: approve, merge, label, comment or skip analyzers. Policies of every covering scope apply.                      | none                    | Ops › Automation                          |
 
 ## Audit
 

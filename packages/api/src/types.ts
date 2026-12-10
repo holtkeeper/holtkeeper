@@ -133,12 +133,42 @@ export interface SetAvatarInput {
 export interface UserPreferences {
   /** The repository filter the person last picked; absent until they pick one. */
   repoFilter?: RepoFilter
+  /**
+   * Whether Holtkeeper reviews the person's merge requests on its own (default `true`), and the
+   * forge account it recognizes them by; without `gitlab` the preference cannot apply yet.
+   */
+  reviews: { automatic: boolean; gitlab?: { username: string } }
 }
 
 /** `PUT /api/me/preferences`; `repoFilter: null` forgets the picked filter. */
 export interface UserPreferencesInput {
   repoFilter?: RepoFilter | null
+  reviews?: { automatic: boolean }
 }
+
+/** How Holtkeeper treats a repository's merge requests (`mergeRequests.review`). */
+export type MergeRequestReviewMode = 'automatic' | 'requested' | 'silent'
+
+/**
+ * `GET /api/repos/review?repo=`: the `mergeRequests.review` mode that applies to the repository,
+ * where it comes from (`repository`: an entry for exactly this repository; `inherited`: a broader
+ * entry, `pattern` names its scope; `default`: no entry), and whether the caller may change it.
+ */
+export interface RepoReviewSettings {
+  mode: MergeRequestReviewMode
+  reason?: string
+  source: 'repository' | 'inherited' | 'default'
+  pattern?: string
+  canEdit: boolean
+}
+
+/**
+ * `PUT /api/repos/review?repo=`: sets the repository's own entry (`automatic` or `requested`) or
+ * removes it (`inherit: true`). The silent list is edited in Settings.
+ */
+export type RepoReviewInput =
+  | { mode: 'automatic' | 'requested'; reason?: string }
+  | { inherit: true }
 
 /** A window of the caller's own activity: the last 30, 91 or 182 days. */
 export type ActivityPeriod = '1m' | '3m' | '6m'
@@ -477,6 +507,8 @@ export interface RepoSummary {
   updates?: RepoUpdatesSummary
   /** The newest audit's numbers, when the caller holds `audits:read` and there is one. */
   latestAudit?: SecuritySummary
+  /** The `mergeRequests.review` mode that applies to the repository. */
+  review?: { mode: MergeRequestReviewMode }
 }
 
 /**

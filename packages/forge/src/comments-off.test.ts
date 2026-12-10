@@ -69,6 +69,21 @@ describe('commentsOffForge', () => {
     expect('submitReview' in guarded).toBe(false)
   })
 
+  test('passes the merge request to the check so one request can be allowed', async () => {
+    const { forge, calls } = fakeForge()
+    const seen: (number | undefined)[] = []
+    const guarded = commentsOffForge(forge, (repo, mergeRequest) => {
+      seen.push(mergeRequest)
+      return quiet(repo) && mergeRequest !== 4
+    })
+    await guarded.commentOnMergeRequest('quiet/app', 4, 'requested')
+    expect(
+      await guarded.commentOnMergeRequest('quiet/app', 5, 'hi').catch((e: unknown) => e),
+    ).toBeInstanceOf(MergeRequestCommentsOffError)
+    expect(seen).toEqual([4, 5])
+    expect(calls).toEqual(['commentOnMergeRequest'])
+  })
+
   test('guards every client of a definition', async () => {
     const { forge } = fakeForge()
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only create is used

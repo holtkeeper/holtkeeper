@@ -137,6 +137,7 @@ describe('GET /api/repos', () => {
       repo: { forge: 'work', path: 'shapes/circle' },
       health: 'not-analysed',
       cells: {},
+      review: { mode: 'automatic' },
     })
 
     const auditor = await list('auditor')

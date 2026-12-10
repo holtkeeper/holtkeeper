@@ -1188,4 +1188,37 @@ describe('migrate', () => {
     expect(await reviewSignals.claim('work:a!1#2', at)).toBe(false)
     expect(await reviewRules.getFile('work:acme/a')).toBeUndefined()
   })
+
+  test('v45 adds review gates and turns merge request comment switches into review modes', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hk-sqlite-')), 'store.db')
+    const db = new Database(path, { create: true })
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 44),
+    )
+    const insert = (id: string, value: unknown, secret = 0) =>
+      db.run(
+        `INSERT INTO settings (id, key, scope, value, secret, updated_at)
+         VALUES (?, 'mergeRequests.comments', '{"all":true}', ?, ?, '2026-10-01T00:00:00.000Z')`,
+        [id, JSON.stringify(value), secret],
+      )
+    insert('quiet', { enabled: false, reason: 'By hand' })
+    insert('bare', { enabled: false })
+    insert('on', { enabled: true })
+    insert('sealed', 'v1:abc', 1)
+    migrate(db)
+    expect(versions(db)).toContain(45)
+    db.close()
+    const { settings, reviewGates } = sqliteStore({ path })
+    const byId = Object.fromEntries(
+      (await settings.list()).map((entry) => [entry.id, { key: entry.key, value: entry.value }]),
+    )
+    expect(byId).toMatchObject({
+      quiet: { key: 'mergeRequests.review', value: { mode: 'silent', reason: 'By hand' } },
+      bare: { key: 'mergeRequests.review', value: { mode: 'silent' } },
+      on: { key: 'mergeRequests.review', value: { mode: 'automatic' } },
+      sealed: { key: 'mergeRequests.comments' },
+    })
+    expect(await reviewGates.get({ forge: 'work', path: 'shapes/a' }, 1)).toBeUndefined()
+  })
 })

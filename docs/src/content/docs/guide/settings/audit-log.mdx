@@ -62,7 +62,7 @@ See who did what and when — people, agents and Holtkeeper itself — check tha
 | ---------------------- | ------------ | ----------------------------------------------- | ------------------------ | ----------------- |
 | **Today**              |              |                                                 |                          |                   |
 | 10:42 · `#48,243`      | Mira K.      | Approved a learning                             | Render through ShapeBase | Organization      |
-| 10:31 · `#48,241`      | Jon D.       | Saved 2 setting changes at once                 | `mergeRequests.comments` | `acme/square/**`  |
+| 10:31 · `#48,241`      | Jon D.       | Saved 2 setting changes at once                 | `mergeRequests.review`   | `acme/square/**`  |
 | 09:58 · `#48,236`      | agent:ci-bot | Ran an analyzer · <Tag tone="warn">denied</Tag> | licenses                 | `acme/widget-kit` |
 | 03:12 · `#48,206`      | system       | Checked the audit chain                         | audit                    | Organization      |
 | **Yesterday** · Nov 11 |              |                                                 |                          |                   |
@@ -88,6 +88,8 @@ The server enforces this; the page only hides what you could not use.
 3. Search the loaded events by action, target, `#seq` or the start of an event id.
 
 A repository's **Activity** tab links here already filtered to that repository. The strip counts events in the range, the denied and failed ones, and how many people and agents acted, plus Holtkeeper itself when it did.
+
+Merge request reviews leave their own events: <Ui>Asked for a merge request review</Ui> (`review.request`, from a mention, `/holtkeeper review`, the Start review button or `code_review` over MCP), <Ui>Turned automatic review off for a merge request</Ui> (`review.cancel`, the No auto-review or Cancel review button) and <Ui>Changed when a repository is reviewed</Ui> (`repo.review`, the repository's Rules tab).
 
 The table shows the time with the event's sequence number, the actor (click to filter by them), the action as a sentence (with the outcome when it was not a success), the target and the scope (a repository or _Organization_). The footer says how many of the total are shown and loads older events.
 

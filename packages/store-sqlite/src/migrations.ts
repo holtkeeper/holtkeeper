@@ -1375,6 +1375,40 @@ export const migrations: readonly Migration[] = [
               OR json_type(t.value, '$.toolsets.knowledge') IS NOT NULL);
     `,
   },
+  {
+    version: 45,
+    sql: `
+      CREATE TABLE review_gates (
+        forge TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        merge_request INTEGER NOT NULL,
+        level TEXT NOT NULL,
+        note_id TEXT,
+        opted_out_at TEXT,
+        requested_at TEXT,
+        requested_by TEXT,
+        requested_via TEXT,
+        requested_head TEXT,
+        requests INTEGER NOT NULL DEFAULT 0,
+        requests_since TEXT,
+        closed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (forge, repo, merge_request)
+      );
+      CREATE INDEX review_gates_closed ON review_gates (closed_at) WHERE closed_at IS NOT NULL;
+      UPDATE settings SET key = 'mergeRequests.review',
+          value = CASE
+            WHEN json_valid(value) AND json_extract(value, '$.enabled') = 0
+              AND json_type(value, '$.reason') = 'text'
+              THEN json_object('mode', 'silent', 'reason', json_extract(value, '$.reason'))
+            WHEN json_valid(value) AND json_extract(value, '$.enabled') = 0
+              THEN json_object('mode', 'silent')
+            ELSE json_object('mode', 'automatic')
+          END
+        WHERE key = 'mergeRequests.comments' AND secret = 0;
+    `,
+  },
 ]
 
 /**

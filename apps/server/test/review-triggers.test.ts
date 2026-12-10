@@ -1,0 +1,431 @@
+import { beforeEach, describe, expect, test } from 'bun:test'
+
+import type { AuthProvider } from '@holtkeeper/auth'
+import { noAuth } from '@holtkeeper/auth-none'
+import { parseConfig } from '@holtkeeper/core'
+import { createCredentialService } from '@holtkeeper/credentials'
+import type { GitForge } from '@holtkeeper/forge'
+import { REVIEW_OFF_MARKER, englishReviewMessages as messages } from '@holtkeeper/review'
+import { builtinSettings } from '@holtkeeper/settings'
+import type { Store } from '@holtkeeper/store'
+import { memoryStore } from '@holtkeeper/store/memory'
+import { aesVault } from '@holtkeeper/vault'
+import { z } from 'zod'
+
+import { mcpTokens } from '../src/api-surface/tokens.ts'
+import { createApp } from '../src/app.ts'
+import type { JobAnalyzerInfo, ServerDeps } from '../src/context.ts'
+import { REQUEST_CAP, requestReview } from '../src/review-gate.ts'
+import { isBotAuthor, mcpPromoUrl, reviewIntroFor } from '../src/review-intro.ts'
+import { reviewCancelReason, reviewModeFor } from '../src/review-mode.ts'
+
+const HEAD = 'c'.repeat(40)
+
+let store: Store
+let posted: { noteId: number; body: string }[]
+let edited: { noteId: number; body: string }[]
+let comments: string[]
+let authorId: string | undefined
+
+const fakeForge = {
+  kind: 'gitlab',
+  getMergeRequest: async (_repo: string, id: number) => ({
+    id,
+    title: 'Round the widgets',
+    description: '',
+    sourceBranch: 'feature/round',
+    targetBranch: 'main',
+    state: 'open',
+    draft: false,
+    labels: [],
+    author: 'jane',
+    ...(authorId && { authorId }),
+    webUrl: `https://gitlab.test/shapes/widget/-/merge_requests/${id}`,
+    headSha: HEAD,
+  }),
+  listDiscussions: async () => [],
+  postMergeRequestNote: async (_repo: string, _id: number, body: string) => {
+    const noteId = 500 + posted.length
+    posted.push({ noteId, body })
+    return { noteId }
+  },
+  updateMergeRequestNote: async (_repo: string, _id: number, noteId: number, body: string) =>
+    void edited.push({ noteId, body }),
+  commentOnMergeRequest: async (_repo: string, _id: number, body: string) =>
+    void comments.push(body),
+  replyToDiscussion: async (_r: string, _id: number, _d: string, body: string) =>
+    void comments.push(body),
+  addNoteMark: async () => {},
+} as unknown as GitForge
+
+const baseConfig = parseConfig({
+  forges: { work: { kind: 'gitlab', url: 'https://gitlab.test', create: () => fakeForge } },
+  fleet: { work: { include: ['shapes/*'], exclude: [] } },
+  jobs: { webhookSecret: 'hook-secret', botUsernames: { work: 'holtkeeper' } },
+})
+const config = {
+  ...baseConfig,
+  server: parseConfig({
+    server: {
+      auth: noAuth(),
+      store: memoryStore(),
+      vaultKey: 'v'.repeat(32),
+      publicUrl: 'https://hk.example/',
+    },
+  }).server,
+}
+
+const analyzers: JobAnalyzerInfo[] = [
+  {
+    kind: 'review',
+    scope: 'repo',
+    options: z.object({
+      mergeRequest: z.coerce.number(),
+      mode: z.enum(['auto', 'full', 'incremental']).optional(),
+      replies: z.boolean().optional(),
+      request: z.object({ via: z.string(), by: z.string() }).optional(),
+    }),
+  },
+]
+
+const auth: AuthProvider = {
+  ...noAuth(),
+  signIn: { provider: 'gitlab', url: 'https://gitlab.test' },
+}
+
+const repo = { forge: 'work', path: 'shapes/widget' }
+let clock: Date
+
+const deps = (): ServerDeps => {
+  const vault = aesVault('v'.repeat(32))
+  return {
+    config,
+    auth,
+    store,
+    vault,
+    credentials: createCredentialService({ credentials: store.credentials, vault }),
+    settings: builtinSettings,
+    analyses: [],
+    analyzers,
+    now: () => clock,
+  }
+}
+
+const hook = (event: string, body: unknown) =>
+  createApp(deps()).request('/api/webhooks/gitlab', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-gitlab-token': 'hook-secret',
+      'x-gitlab-event': event,
+    },
+    body: JSON.stringify(body),
+  })
+
+const project = {
+  id: 1,
+  name: 'widget',
+  path_with_namespace: 'shapes/widget',
+  web_url: 'https://gitlab.test/shapes/widget',
+}
+
+const opened = (author = 2) => ({
+  object_kind: 'merge_request',
+  event_type: 'merge_request',
+  user: { id: author, name: 'Jane', username: 'jane' },
+  project,
+  object_attributes: {
+    id: 99,
+    iid: 7,
+    title: 'Round the widgets',
+    description: '',
+    state: 'opened',
+    action: 'open',
+    draft: false,
+    work_in_progress: false,
+    author_id: author,
+    last_commit: { id: HEAD, message: 'feat: round', author: { name: 'Jane' } },
+  },
+  labels: [],
+  changes: {},
+})
+
+const mention = (note: string, user = 'kim') => ({
+  object_kind: 'note',
+  event_type: 'note',
+  user: { id: 3, name: user, username: user },
+  project,
+  object_attributes: {
+    id: 1300 + comments.length,
+    note,
+    noteable_type: 'MergeRequest',
+    discussion_id: 'disc-9',
+    type: null,
+  },
+  merge_request: { id: 99, iid: 7, state: 'opened', last_commit: { id: HEAD } },
+})
+
+const mode = (value: Record<string, unknown>, scope: { repos?: string[]; all?: boolean }) =>
+  store.settings.put({
+    id: `review-${JSON.stringify(scope)}`,
+    key: 'mergeRequests.review',
+    scope,
+    value,
+    secret: false,
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  })
+
+const reviewJobs = () => store.jobs.list({ repo, analyzer: 'review', limit: 50 })
+const tokenOf = (body: string, label: string) =>
+  new RegExp(`\\[!\\[${label}\\]\\([^)]*\\)\\]\\(https://hk\\.example/act/([\\w.-]+)\\)`).exec(
+    body,
+  )?.[1]
+
+const act = (token: string) => {
+  const form = new FormData()
+  form.set('token', token)
+  return createApp(deps()).request('/act', { method: 'POST', body: form })
+}
+
+beforeEach(() => {
+  store = memoryStore()
+  posted = []
+  edited = []
+  comments = []
+  authorId = undefined
+  clock = new Date('2026-12-10T10:00:00.000Z')
+})
+
+describe('automatic review', () => {
+  test('a new merge request of an automatic repository is reviewed, without a note', async () => {
+    expect((await hook('Merge Request Hook', opened())).status).toBe(202)
+    expect((await reviewJobs()).map((job) => job.trigger)).toEqual(['webhook'])
+    expect(posted).toEqual([])
+  })
+
+  test('a requested repository gets one off note with a Start review button', async () => {
+    await mode({ mode: 'requested', reason: 'Large generated diffs' }, { repos: ['work:shapes/*'] })
+    await hook('Merge Request Hook', opened())
+    await hook('Merge Request Hook', {
+      ...opened(),
+      object_attributes: { ...opened().object_attributes, action: 'reopen' },
+    })
+    expect(await reviewJobs()).toEqual([])
+    expect(posted).toHaveLength(1)
+    expect(posted[0]?.body).toContain(REVIEW_OFF_MARKER)
+    expect(posted[0]?.body).toContain('Large generated diffs')
+    expect(posted[0]?.body).toContain('https://hk.example/badge/button/start-review.svg')
+    expect(await store.reviewGates.get(repo, 7)).toMatchObject({
+      level: 'repository',
+      noteId: '500',
+      requests: 0,
+    })
+  })
+
+  test('the author preference turns automatic review off for their merge requests', async () => {
+    await store.users.putUser({
+      id: 'jane',
+      name: 'Jane',
+      grants: [],
+      disabled: false,
+      sessionVersion: 1,
+      createdAt: '2026-11-01T00:00:00.000Z',
+    })
+    await store.users.putIdentity({ provider: 'gitlab', subject: '2', userId: 'jane' })
+    await store.kv?.set('prefs:jane', { reviews: { automatic: false } })
+    await hook('Merge Request Hook', opened(2))
+    expect(await reviewJobs()).toEqual([])
+    expect(posted[0]?.body).toContain('https://hk.example/account/reviews')
+    expect(await reviewModeFor(deps(), repo, { id: 8, authorId: '2' })).toEqual({
+      mode: 'off',
+      level: 'personal',
+    })
+    expect(await reviewModeFor(deps(), repo, { id: 8, authorId: '4' })).toEqual({
+      mode: 'automatic',
+    })
+  })
+
+  test('a silent repository posts nothing and queues nothing', async () => {
+    await mode({ mode: 'silent' }, { all: true })
+    await hook('Merge Request Hook', opened())
+    expect(await reviewJobs()).toEqual([])
+    expect(posted).toEqual([])
+  })
+})
+
+describe('review requests', () => {
+  test('a mention requests one review and the off note says it started', async () => {
+    await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
+    await hook('Merge Request Hook', opened())
+    expect((await hook('Note Hook', mention('@holtkeeper please have a look'))).status).toBe(202)
+    const [job] = await reviewJobs()
+    expect(job).toMatchObject({
+      trigger: 'command',
+      ref: HEAD,
+      options: { mergeRequest: 7, request: { via: 'mention', by: 'kim' } },
+    })
+    expect(edited[0]?.noteId).toBe(500)
+    expect(edited[0]?.body).toContain('10:00 UTC')
+    expect(edited[0]?.body).toContain('/badge/review/')
+    expect(await store.reviewGates.get(repo, 7)).toMatchObject({
+      requestedBy: 'kim',
+      requestedVia: 'mention',
+      requests: 1,
+    })
+    expect((await store.audit.list({ action: 'review.request' })).events).toHaveLength(1)
+
+    await hook('Note Hook', mention('@holtkeeper again?'))
+    expect(await reviewJobs()).toHaveLength(1)
+  })
+
+  test('quoted or code mentions do not request a review', async () => {
+    await hook('Note Hook', mention('> @holtkeeper said so\n\n`@holtkeeper`'))
+    expect(await reviewJobs()).toEqual([])
+  })
+
+  test(`at most ${REQUEST_CAP} requested reviews a day per merge request`, async () => {
+    await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
+    await store.reviewGates.create({
+      repo,
+      mergeRequest: 7,
+      level: 'repository',
+      requests: REQUEST_CAP,
+      requestsSince: '2026-12-10T08:00:00.000Z',
+      createdAt: '2026-12-10T08:00:00.000Z',
+      updatedAt: '2026-12-10T08:00:00.000Z',
+    })
+    await hook('Note Hook', mention('@holtkeeper review it'))
+    expect(await reviewJobs()).toEqual([])
+    expect(comments.at(-1)).toContain(String(REQUEST_CAP))
+    clock = new Date('2026-12-11T09:00:00.000Z')
+    expect((await requestReview(deps(), repo, 7, { via: 'mcp', by: 'Kim' })).status).toBe('queued')
+  })
+
+  test('MCP requests are refused in silent repositories, mentions are not', async () => {
+    await mode({ mode: 'silent' }, { all: true })
+    expect((await requestReview(deps(), repo, 7, { via: 'mcp', by: 'Kim' })).status).toBe('refused')
+    await hook('Note Hook', mention('could you look, @holtkeeper?'))
+    const [job] = await reviewJobs()
+    expect(job?.options.request).toEqual({ via: 'mention', by: 'kim' })
+    expect(await reviewCancelReason(deps())(job!)).toBeUndefined()
+    expect(
+      await reviewCancelReason(deps())({
+        ...job!,
+        options: { mergeRequest: 8 },
+        trigger: 'webhook',
+      }),
+    ).toBeDefined()
+  })
+})
+
+describe('action links', () => {
+  test('Start review queues a review; Cancel review stops it and opts the MR out', async () => {
+    await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
+    await hook('Merge Request Hook', opened())
+    const start = tokenOf(posted[0]?.body ?? '', 'Start review')
+    expect(start).toBeDefined()
+    const page = await createApp(deps()).request(`/act/${start}`)
+    expect(page.status).toBe(200)
+    expect(await reviewJobs()).toEqual([])
+
+    expect((await act(start!)).status).toBe(200)
+    const [job] = await reviewJobs()
+    expect(job?.options.request).toEqual({ via: 'button', by: 'link' })
+    const cancel = tokenOf(edited.at(-1)?.body ?? '', '[^\\]]*')
+    expect(cancel).toBeDefined()
+
+    expect((await act(cancel!)).status).toBe(200)
+    expect((await store.jobs.get(job!.id))?.status).toBe('canceled')
+    expect((await store.reviewGates.get(repo, 7))?.optedOutAt).toBeDefined()
+    expect(await reviewModeFor(deps(), repo, { id: 7 })).toEqual({
+      mode: 'off',
+      level: 'merge-request',
+    })
+    expect((await store.audit.list({ action: 'review.cancel' })).events).toHaveLength(1)
+  })
+
+  test('the button images and the live status badge render', async () => {
+    const app = createApp(deps())
+    const button = await app.request('/badge/button/start-review.svg')
+    expect(button.headers.get('content-type')).toContain('svg')
+    expect(button.headers.get('cache-control')).toContain('max-age')
+    expect((await app.request('/badge/button/nope.svg')).status).toBe(404)
+    expect((await app.request('/badge/review/forged.svg')).status).toBe(404)
+
+    await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
+    await hook('Merge Request Hook', opened())
+    await hook('Note Hook', mention('@holtkeeper review'))
+    const badge = /\/badge\/review\/[\w.!-]+\.svg/.exec(edited[0]?.body ?? '')?.[0] ?? ''
+    const live = await app.request(badge)
+    expect(live.status).toBe(200)
+    expect(live.headers.get('cache-control')).toContain('no-cache')
+  })
+})
+
+const linkJane = async () => {
+  await store.users.putUser({
+    id: 'jane',
+    name: 'Jane',
+    grants: [],
+    disabled: false,
+    sessionVersion: 1,
+    createdAt: '2026-11-01T00:00:00.000Z',
+  })
+  await store.users.putIdentity({ provider: 'gitlab', subject: '2', userId: 'jane' })
+}
+
+describe('review intro and MCP suggestion', () => {
+  const mr = { author: 'jane', authorId: '2' }
+
+  test('bots never get the suggestion', () => {
+    expect(isBotAuthor('project_12_bot_ab12')).toBe(true)
+    expect(isBotAuthor('renovate[bot]')).toBe(true)
+    expect(isBotAuthor('Holtkeeper', 'holtkeeper')).toBe(true)
+    expect(isBotAuthor('jane', 'holtkeeper')).toBe(false)
+  })
+
+  test('authors without a recently used MCP token get the setup link, unless it is off', async () => {
+    expect(await mcpPromoUrl(deps(), repo, mr)).toBe('https://hk.example/account/agents')
+    await linkJane()
+    const tokens = mcpTokens({ kv: store.kv!, now: () => clock })
+    const { secret } = await tokens.create(
+      { id: 'jane', name: 'Jane', provider: 'users', grants: [] },
+      { name: 'laptop', expiresInDays: 0 },
+    )
+    await tokens.authenticate(
+      new Request('https://hk.example/mcp', { headers: { authorization: `Bearer ${secret}` } }),
+    )
+    expect(await mcpPromoUrl(deps(), repo, mr)).toBeUndefined()
+    clock = new Date('2027-01-20T10:00:00.000Z')
+    expect(await mcpPromoUrl(deps(), repo, mr)).toBe('https://hk.example/account/agents')
+    await store.settings.put({
+      id: 'promo',
+      key: 'mergeRequests.mcpPromo',
+      scope: { all: true },
+      value: { enabled: false },
+      secret: false,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    })
+    expect(await mcpPromoUrl(deps(), repo, mr)).toBeUndefined()
+  })
+
+  test('the first review of an automatic MR offers No auto-review; a requested one says so', async () => {
+    const intro = reviewIntroFor(deps())
+    const mergeRequest = await fakeForge.getMergeRequest!('shapes/widget', 7)
+    const automatic = await intro({ repo, mergeRequest, messages })
+    expect(automatic?.actions).toContain('https://hk.example/badge/button/no-auto-review.svg')
+    expect(automatic?.settings?.personal).toBe('https://hk.example/account/reviews')
+    expect(automatic?.mcpPromo?.url).toBe('https://hk.example/account/agents')
+    expect(automatic?.requested).toBeUndefined()
+
+    await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
+    const requested = await intro({
+      repo,
+      mergeRequest,
+      request: { via: 'mention', by: 'kim' },
+      messages,
+    })
+    expect(requested?.actions).toBeUndefined()
+    expect(requested?.requested).toEqual({ bot: 'holtkeeper' })
+  })
+})

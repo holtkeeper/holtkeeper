@@ -81,7 +81,7 @@ export function SystemSection() {
       <SystemPanel
         id="background"
         title="Background work"
-        description="How often Holtkeeper looks for changes, which tool versions jobs use, and how stale analyses get swept"
+        description="How often Holtkeeper looks for changes, which tool versions jobs use, how stale analyses get swept, and whether review messages suggest the MCP server"
       >
         <BackgroundWork />
       </SystemPanel>

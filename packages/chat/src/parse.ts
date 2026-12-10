@@ -87,3 +87,20 @@ export function commandOptions(
   })
   return options
 }
+
+/**
+ * Whether `text` mentions `@username` outside code (fenced blocks and inline code spans) and
+ * quoted lines (`> ...`): case-insensitive, and `@username-other` or `@username.dev` are other
+ * accounts, not a mention.
+ */
+export function mentionsBot(text: string, username: string): boolean {
+  const visible = text
+    .replace(/```[\s\S]*?(?:```|$)/g, ' ')
+    .replace(/~~~[\s\S]*?(?:~~~|$)/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .split('\n')
+    .filter((line) => !/^\s*>/.test(line))
+    .join('\n')
+  const pattern = new RegExp(`(^|[^\\w@.-])@${escapeRegExp(username)}(?![\\w-]|\\.[\\w])`, 'i')
+  return pattern.test(visible)
+}

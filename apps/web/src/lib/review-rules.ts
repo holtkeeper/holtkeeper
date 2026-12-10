@@ -1,5 +1,7 @@
 import type {
+  MergeRequestReviewMode,
   ReactionTotals,
+  RepoReviewSettings,
   ReviewAssetsView,
   ReviewDraftState,
   ReviewLinkSource,
@@ -16,6 +18,7 @@ export const rulesSections = [
   { id: 'suggestions', label: 'Suggestions' },
   { id: 'assets', label: 'Image checks' },
   { id: 'commits', label: 'Commit conventions' },
+  { id: 'review', label: 'Automatic review' },
 ] as const
 
 export type RulesSection = (typeof rulesSections)[number]['id']
@@ -23,6 +26,18 @@ export type RulesSection = (typeof rulesSections)[number]['id']
 /** `value` as a Rules section, the first one for anything else. */
 export const pickRulesSection = (value: string | undefined): RulesSection =>
   rulesSections.find((section) => section.id === value)?.id ?? 'review-md'
+
+/** How a `mergeRequests.review` mode reads in the panel. */
+export const reviewModeLabel = (mode: MergeRequestReviewMode) =>
+  mode === 'automatic' ? 'Automatic' : mode === 'requested' ? 'Only when requested' : 'Silent'
+
+/** Where a repository's review mode comes from, in one line. */
+export function reviewSourceText(view: Pick<RepoReviewSettings, 'source' | 'pattern'>): string {
+  if (view.source === 'repository') return 'Set for this repository'
+  if (view.source === 'inherited')
+    return view.pattern ? `Inherited from ${view.pattern}` : 'Inherited'
+  return 'Default'
+}
 
 /** How the root REVIEW.md the review bot reads is described, with a tone for its tag. */
 export function reviewMdMode(view: Pick<ReviewRulesView, 'reviewMd' | 'realFile'>): {

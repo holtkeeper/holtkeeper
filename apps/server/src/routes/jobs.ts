@@ -35,8 +35,8 @@ import {
 } from '../context.ts'
 import { type CostReader, analyzerHealth, jobCosts, jobStats, waitHints } from '../job-stats.ts'
 import { explainJob } from '../job-why.ts'
-import { commentsOffFor, isReviewAnalyzer } from '../mr-comments.ts'
 import { noteReviewJob } from '../mr-status.ts'
+import { isReviewAnalyzer, silentFor } from '../review-mode.ts'
 import { readTranscript } from '../transcripts.ts'
 import { canSee } from '../visibility.ts'
 import { peopleOf } from './avatars.ts'
@@ -394,10 +394,10 @@ export function jobRoutes(deps: ServerDeps) {
     if (!parsed.success) throw new HTTPException(400, { message: z.prettifyError(parsed.error) })
     if (
       isReviewAnalyzer(config, analyzer.kind) &&
-      (await commentsOffFor(store, config, target.repo)) !== undefined
+      (await silentFor(deps, target.repo)) !== undefined
     )
       throw new HTTPException(409, {
-        message: `merge request reviews are off in ${target.repo.path} (mergeRequests.comments)`,
+        message: `${target.repo.path} is silent (mergeRequests.review): merge requests are reviewed only when someone mentions the bot`,
       })
 
     const now = deps.now().toISOString()

@@ -40,7 +40,7 @@ An analyzer only runs where it applies. Translations, for example, run only in r
 | Policy         | A merge request policy asks for an analyzer as one of its actions.                         | Ops › Automation                    |
 | By hand        | <Button>Run analyzer</Button> on a repository, Runs or Settings › Analyzers.               | Needs `analyses:run`                |
 
-Freshness is what keeps the fleet current without schedules: every analyzer says how fresh its data must be, and a sweep every few minutes queues what fell behind, within hourly caps and a night window. A fresh install has two event triggers: every read-only analyzer on new repositories, and the public API snapshot on every tag. Merge request review needs a trigger you add; see [Turn on AI review](/start/first-steps/ai-review/).
+Freshness is what keeps the fleet current without schedules: every analyzer says how fresh its data must be, and a sweep every few minutes queues what fell behind, within hourly caps and a night window. A fresh install has two event triggers: every read-only analyzer on new repositories, and the public API snapshot on every tag. Merge request review is built in once an AI provider is set; see [Turn on AI review](/start/first-steps/ai-review/).
 
 ## Runs
 
