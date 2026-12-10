@@ -1,4 +1,5 @@
 import type { OAuthSignIn } from '@holtkeeper/auth'
+import { type Secret, resolveSecret } from '@holtkeeper/forge'
 import { z } from 'zod'
 
 import { type GitLabApi, currentUser, memberships } from './api.ts'
@@ -8,8 +9,10 @@ import { GitLabSignInError } from './errors.ts'
 export interface GitLabSignInOptions {
   /** Base URL of the GitLab instance, e.g. `https://gitlab.com`. */
   url: string
-  clientId: string
-  clientSecret: string
+  /** The application id, as a value or an `env()` reference; resolved when the sign-in is built. */
+  clientId: Secret
+  /** The application secret, as a value or an `env()` reference; resolved when the sign-in is built. */
+  clientSecret: Secret
   /** Defaults to the global `fetch`. */
   fetch?: typeof fetch
   /** Membership pages read per access level before giving up. Default 50. */
@@ -35,6 +38,8 @@ const form = (fields: Record<string, string>) => ({
 
 export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
   const url = new URL(options.url).origin
+  const clientId = resolveSecret(options.clientId)
+  const clientSecret = resolveSecret(options.clientSecret)
   const api: GitLabApi = {
     url,
     fetch: options.fetch ?? fetch,
@@ -45,7 +50,7 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
     try {
       await api.fetch(
         `${url}/oauth/revoke`,
-        form({ client_id: options.clientId, client_secret: options.clientSecret, token }),
+        form({ client_id: clientId, client_secret: clientSecret, token }),
       )
     } catch {}
   }
@@ -56,7 +61,7 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
     url,
     authorizeUrl({ state, codeChallenge, redirectUri }) {
       const params = new URLSearchParams({
-        client_id: options.clientId,
+        client_id: clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
         scope: SCOPES,
@@ -70,8 +75,8 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
       const response = await api.fetch(
         `${url}/oauth/token`,
         form({
-          client_id: options.clientId,
-          client_secret: options.clientSecret,
+          client_id: clientId,
+          client_secret: clientSecret,
           code,
           grant_type: 'authorization_code',
           redirect_uri: redirectUri,

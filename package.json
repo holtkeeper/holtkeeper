@@ -6,6 +6,7 @@
     "apps/*",
     "packages/*",
     "examples",
+    "deploy",
     "docs"
   ],
   "type": "module",

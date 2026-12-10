@@ -145,6 +145,20 @@
         "vite": "^8.3.5",
       },
     },
+    "deploy": {
+      "name": "@holtkeeper/deploy",
+      "version": "0.0.0",
+      "dependencies": {
+        "@holtkeeper/access": "workspace:*",
+        "@holtkeeper/ai-waibee": "workspace:*",
+        "@holtkeeper/auth-gitlab": "workspace:*",
+        "@holtkeeper/auth-users": "workspace:*",
+        "@holtkeeper/core": "workspace:*",
+        "@holtkeeper/forge": "workspace:*",
+        "@holtkeeper/store-postgres": "workspace:*",
+        "@holtkeeper/store-sqlite": "workspace:*",
+      },
+    },
     "docs": {
       "name": "@holtkeeper/docs",
       "dependencies": {
@@ -351,6 +365,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@holtkeeper/auth": "workspace:*",
+        "@holtkeeper/forge": "workspace:*",
         "zod": "^4.6.7",
       },
     },
@@ -1187,6 +1202,8 @@
     "@holtkeeper/depgraph-go": ["@holtkeeper/depgraph-go@workspace:packages/depgraph-go"],
 
     "@holtkeeper/depgraph-js": ["@holtkeeper/depgraph-js@workspace:packages/depgraph-js"],
+
+    "@holtkeeper/deploy": ["@holtkeeper/deploy@workspace:deploy"],
 
     "@holtkeeper/docs": ["@holtkeeper/docs@workspace:docs"],
 

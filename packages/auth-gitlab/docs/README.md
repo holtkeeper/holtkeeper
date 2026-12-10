@@ -15,12 +15,12 @@ gitlabSignIn({
 
 ## Public API
 
-| Export                  | What it guarantees                                                                                        |
-| ----------------------- | --------------------------------------------------------------------------------------------------------- |
-| `gitlabSignIn(options)` | `OAuthSignIn` with id `gitlab`. Label `GitLab`, or `GitLab (<host>)` for instances other than gitlab.com. |
-| `GitLabSignInOptions`   | `url`, `clientId`, `clientSecret`; optional `fetch`, `maxPages` (default 50 per access level), `warn`.    |
-| `GitLabSignInError`     | Thrown for any non-2xx answer; `status` holds the HTTP status.                                            |
-| `gitlabLevels`          | GitLab's numeric access levels (`minimal` 5 to `owner` 50).                                               |
+| Export                  | What it guarantees                                                                                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `gitlabSignIn(options)` | `OAuthSignIn` with id `gitlab`. Label `GitLab`, or `GitLab (<host>)` for instances other than gitlab.com.                                                                            |
+| `GitLabSignInOptions`   | `url`, `clientId`, `clientSecret` (values or `env()` references, resolved when built; an unset variable throws); optional `fetch`, `maxPages` (default 50 per access level), `warn`. |
+| `GitLabSignInError`     | Thrown for any non-2xx answer; `status` holds the HTTP status.                                                                                                                       |
+| `gitlabLevels`          | GitLab's numeric access levels (`minimal` 5 to `owner` 50).                                                                                                                          |
 
 ## Flow
 

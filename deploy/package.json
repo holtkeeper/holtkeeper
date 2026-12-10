@@ -1,0 +1,17 @@
+{
+  "name": "@holtkeeper/deploy",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@holtkeeper/access": "workspace:*",
+    "@holtkeeper/ai-waibee": "workspace:*",
+    "@holtkeeper/auth-gitlab": "workspace:*",
+    "@holtkeeper/auth-users": "workspace:*",
+    "@holtkeeper/core": "workspace:*",
+    "@holtkeeper/forge": "workspace:*",
+    "@holtkeeper/store-postgres": "workspace:*",
+    "@holtkeeper/store-sqlite": "workspace:*"
+  }
+}

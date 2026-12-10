@@ -196,6 +196,30 @@ describe('gitlabSignIn', () => {
     expect(warnings).toHaveLength(1)
   })
 
+  test('client id and secret may be env() references', async () => {
+    process.env.HK_TEST_GITLAB_ID = 'app-id'
+    process.env.HK_TEST_GITLAB_SECRET = 'app-secret'
+    const { calls, fetcher } = fakeGitLab(standardRoutes())
+    const signIn = gitlabSignIn({
+      url: 'https://forge.example.com',
+      clientId: { env: 'HK_TEST_GITLAB_ID' },
+      clientSecret: { env: 'HK_TEST_GITLAB_SECRET' },
+      fetch: fetcher,
+    })
+    const url = new URL(signIn.authorizeUrl({ state: 's', codeChallenge: 'c', redirectUri: 'r' }))
+    expect(url.searchParams.get('client_id')).toBe('app-id')
+    await signIn.finish(finishInput)
+    expect(calls[0]?.body).toContain('client_id=app-id')
+    expect(calls[0]?.body).toContain('client_secret=app-secret')
+    expect(() =>
+      gitlabSignIn({
+        url: 'https://x.example',
+        clientId: { env: 'HK_TEST_UNSET' },
+        clientSecret: 's',
+      }),
+    ).toThrow('HK_TEST_UNSET')
+  })
+
   test('loads counted pages and levels side by side, capped with a warning', async () => {
     const warnings: string[] = []
     let open = 0

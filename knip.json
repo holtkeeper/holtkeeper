@@ -4,9 +4,6 @@
     "apps/web": {
       "project": ["src/**/*.{ts,tsx,css}"]
     },
-    ".": {
-      "entry": ["deploy/holtkeeper.config.ts", "deploy/helm/*/files/*.ts"]
-    },
     "docs": {
       "ignoreDependencies": [
         "@astrojs/check",
@@ -16,6 +13,9 @@
     },
     "examples": {
       "entry": ["dev/*.ts"]
+    },
+    "deploy": {
+      "entry": ["holtkeeper.config.ts", "helm/*/files/*.ts"]
     }
   }
 }
