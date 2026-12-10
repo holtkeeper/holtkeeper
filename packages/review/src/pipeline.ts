@@ -1088,6 +1088,7 @@ function summaryExtras(
           intro && { ...intro, ...(status && { liveStatus: status }) },
           messages,
           `done, ${found ? `${found} ${found === 1 ? 'finding' : 'findings'}` : 'no findings'}`,
+          `done:${found}`,
         )
   const counters =
     data.mode === 'skipped'

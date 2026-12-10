@@ -1,6 +1,7 @@
 import type { JobProgress, JobProgressStep } from '@holtkeeper/store'
 
-import { type ReviewMessages, englishReviewMessages } from './messages.ts'
+import { englishReviewMessages } from './messages.ts'
+import { formatDuration } from './size.ts'
 import { type ReviewStage, minutesLeft } from './stages.ts'
 
 const order = ['prepare', 'review', 'cross', 'verify', 'post'] as const
@@ -109,64 +110,63 @@ export function boxSteps(
   )
 }
 
-/** A step detail as `liveSteps` writes it ("2 of 5 parts", "3 findings") in `messages`' words. */
-export function stepDetailText(detail: string, messages: ReviewMessages): string {
+const english = englishReviewMessages
+
+/** A step detail as `liveSteps` writes it ("2 of 5 parts", "3 findings"), as the step panel says it. */
+export function stepDetailText(detail: string): string {
   const parts = /^(\d+) of (\d+) parts$/.exec(detail)
-  if (parts) return messages.t('steps.parts', { done: Number(parts[1]), parts: Number(parts[2]) })
+  if (parts) return english.t('steps.parts', { done: Number(parts[1]), parts: Number(parts[2]) })
   const found = /^(\d+) findings?$/.exec(detail)
-  if (found) return messages.t('steps.findings', { count: Number(found[1]) })
+  if (found) return english.t('steps.findings', { count: Number(found[1]) })
   return detail
 }
 
-const stepKey = {
-  prepare: 'step.prepare',
-  review: 'step.review',
-  cross: 'step.cross',
-  verify: 'step.verify',
-  post: 'step.post',
-} as const
-
-/** The step panel's boxes (`boxSteps`) with labels and details in `messages`' words. */
+/**
+ * The step panel's boxes (`boxSteps`) with labels and details as the panel draws them; the panel
+ * is English in every review language.
+ */
 export function localBoxes(
   steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
   end: 'done' | 'failed' | 'canceled' | undefined,
-  messages: ReviewMessages,
 ): BoxStep[] {
   return boxSteps(steps, end).map((box) => ({
     ...box,
-    label: messages.t(stepKey[box.id]),
-    ...(box.detail && { detail: stepDetailText(box.detail, messages) }),
+    ...(box.detail && { detail: stepDetailText(box.detail) }),
   }))
 }
 
-/** Words of the box states, in `messages`' language. */
-export const stepStateWords = (messages: ReviewMessages): Record<BoxState, string> => ({
-  done: messages.t('steps.state.done'),
-  running: messages.t('steps.state.running'),
-  pending: messages.t('steps.state.pending'),
-  failed: messages.t('steps.state.failed'),
-  canceled: messages.t('steps.state.canceled'),
-  skipped: messages.t('steps.state.skipped'),
-})
+/** Words of the box states in the step panel's alt text. */
+export const stepStateWords: Readonly<Record<BoxState, string>> = {
+  done: english.t('steps.state.done'),
+  running: english.t('steps.state.running'),
+  pending: english.t('steps.state.pending'),
+  failed: english.t('steps.state.failed'),
+  canceled: english.t('steps.state.canceled'),
+  skipped: english.t('steps.state.skipped'),
+}
+
+/** "~6 min left": the time left the step panel draws in the running step, at least a minute. */
+export const stepsLeftText = (minutes: number) =>
+  english.t('progress.left', {
+    time: formatDuration(Math.max(1, Math.round(minutes)), english),
+  })
 
 /**
  * The alt text of the step panel image: "Review steps: Prepare done, Review running (2 of 5
- * parts, ~6 min left), Cross-check to do, …", in `messages`' language like the image.
+ * parts, ~6 min left), Cross-check to do, …", English like the image.
  */
 export function stepsAlt(
   steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
-  options: { end?: 'done' | 'failed' | 'canceled'; left?: string; messages?: ReviewMessages } = {},
+  options: { end?: 'done' | 'failed' | 'canceled'; left?: string } = {},
 ): string {
-  const messages = options.messages ?? englishReviewMessages
-  const words = stepStateWords(messages)
-  const boxes = localBoxes(steps, options.end, messages).map((box) => {
+  const boxes = localBoxes(steps, options.end).map((box) => {
     const lines = [
       ...(box.detail ? [box.detail] : []),
       ...(box.state === 'running' && options.left ? [options.left] : []),
     ]
-    return `${box.label} ${words[box.state]}${lines.length ? ` (${lines.join(', ')})` : ''}`
+    return `${box.label} ${stepStateWords[box.state]}${lines.length ? ` (${lines.join(', ')})` : ''}`
   })
-  return `${messages.t('steps.title')}: ${boxes.join(', ')}`
+  return `${english.t('steps.title')}: ${boxes.join(', ')}`
 }
 
 /** The single step a reply run (answering threads) shows. */

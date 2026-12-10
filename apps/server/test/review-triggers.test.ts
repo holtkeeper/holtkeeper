@@ -470,7 +470,7 @@ describe('action links', () => {
       ],
       updatedAt: clock.toISOString(),
     })
-    expect(edited.at(-1)?.body).toContain('/badge/steps/en/dr-1of3')
+    expect(edited.at(-1)?.body).toContain('/badge/steps/dr-1of3')
     const progress = (minutesLeft: number) =>
       noteReviewProgress(deps(), job!, {
         steps: [
@@ -490,7 +490,7 @@ describe('action links', () => {
     clock = new Date('2026-12-10T10:09:00.000Z')
     await noteReviewEnded(deps(), { ...job!, status: 'succeeded' })
     expect(edited.at(-1)?.body).toContain('Review finished at 10:09 UTC')
-    expect(edited.at(-1)?.body).toContain('/badge/steps/en/ddddd.svg')
+    expect(edited.at(-1)?.body).toContain('/badge/steps/ddddd.svg')
   })
 
   test('action pages speak the action and answer done or already', async () => {
@@ -517,13 +517,15 @@ describe('action links', () => {
     await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
     await hook('Merge Request Hook', opened())
     await hook('Note Hook', mention('@holtkeeper review'))
-    const badge = /\/badge\/review\/[\w.!-]+\.svg/.exec(edited[0]?.body ?? '')?.[0] ?? ''
+    const badge = /\/badge\/review\/[\w.!-]+\.svg\?v=\w+/.exec(edited[0]?.body ?? '')?.[0] ?? ''
+    expect(badge).not.toBe('')
     const live = await app.request(badge)
     expect(live.status).toBe(200)
     expect(live.headers.get('cache-control')).toContain('no-cache')
+    expect(await live.text()).toBe(await (await app.request(badge.replace(/\?v=\w+$/, ''))).text())
   })
 
-  test('chips, the localized step panel, image cards and counters render', async () => {
+  test('chips, the English step panel, image cards and counters render', async () => {
     const app = createApp(deps())
     const svgOf = async (path: string) => {
       const response = await app.request(path)
@@ -539,6 +541,9 @@ describe('action links', () => {
     expect(steps).toContain('2 of 5 parts')
     expect(await svgOf('/badge/steps/en/dr-1of3ppp~6.svg')).toContain('~6 min left')
     expect(await svgOf('/badge/steps/dr-1of3ppp~6.svg')).toContain('~6 min left')
+    expect(await svgOf('/badge/steps/de/dr-1of3ppp~6.svg')).toBe(
+      await svgOf('/badge/steps/dr-1of3ppp~6.svg'),
+    )
     const image = await svgOf('/badge/image/en/2000000-400000/4000x3000-1600x1200/png-webp.svg')
     expect(image).toContain('Size')
     expect(image).toContain('Dimensions')

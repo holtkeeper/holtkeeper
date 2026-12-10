@@ -111,7 +111,7 @@ const IMAGE_GAP = 8
  */
 function visibleHeight(visible: string, images: ReadonlyMap<string, string>): number {
   const sizeOf = (url: string) => {
-    const svg = images.get(url)
+    const svg = images.get(url.replace(/\?v=\w+$/, ''))
     if (!svg) throw new Error(`no SVG for ${url}`)
     return {
       width: Number(/ width="([\d.]+)"/.exec(svg)?.[1]),
@@ -1351,8 +1351,8 @@ describe('review size', () => {
       intro: { liveStatus: 'https://hk.example/badge/review/abc.svg' },
     })
     const lines = (submissions[0]?.summary ?? '').split('\n\n')
-    expect(lines[1]).toBe(
-      '![Live status: done, no findings](https://hk.example/badge/review/abc.svg)',
+    expect(lines[1]).toMatch(
+      /^!\[Live status: done, no findings\]\(https:\/\/hk\.example\/badge\/review\/abc\.svg\?v=\w+\)$/,
     )
   })
 

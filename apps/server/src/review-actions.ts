@@ -15,19 +15,25 @@ import {
   buttonMarkdown,
   buttonRow,
   englishReviewMessages,
-  formatDuration,
   hintedButton,
+  linkedImage,
   liveBadgeMarkdown,
   liveSteps,
+  localBoxes,
   reviewCommand,
+  stepDetailText,
+  stepStateWords,
   stepsAlt,
+  stepsLeftText,
 } from '@holtkeeper/review'
 import {
   type Action,
   type ButtonIcon,
   type ButtonTone,
   type ChipTone,
+  bannerBadge,
   signAction,
+  stepsBadge,
 } from '@holtkeeper/review-ui'
 import type { JobProgressStep } from '@holtkeeper/store'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
@@ -144,7 +150,10 @@ export const repoTabUrl = (
 
 /** Public URL of the time badge of the human review summary; badges are always English. */
 export const timeBadgeUrl = (publicUrl: string, estimate: { minutes: number; band: string }) =>
-  webUrl(publicUrl, `/badge/time/${Math.max(0, Math.round(estimate.minutes))}-${estimate.band}.svg`)
+  webUrl(
+    publicUrl,
+    `/badge/time/${Math.max(0, Math.min(9999, Math.round(estimate.minutes)))}-${estimate.band}.svg`,
+  )
 
 /** A static button: its English label key, icon, tone and, for buttons with one, its hint. */
 interface ButtonSpec {
@@ -620,19 +629,16 @@ export const STATE_OF_CODE: Readonly<Record<string, BoxState>> = {
   s: 'skipped',
 }
 
-/**
- * Public URL of the step panel image of `steps` (as `liveSteps` gives them) with `minutesLeft`,
- * or ended (`end`), drawn in `locale`; the state travels in the path, so the image is cacheable
- * like other badges: `/badge/steps/<locale>/<one letter per box>[-<done>of<parts>|-<n>f][~<minutes>].svg`,
- * e.g. `en/dr-2of5ppp~6.svg`.
- */
-export function stepsBadgeUrl(
-  publicUrl: string,
+/** The file name of a step panel image: one letter per box, details, then the minutes left. */
+const STEPS_FILE = /^((?:[drpfcs](?:-\d{1,3}of\d{1,3}|-\d{1,4}f)?){5})(?:~(\d{1,3}))?\.svg$/
+const STEP_BOX = /([drpfcs])(?:-(\d{1,3})of(\d{1,3})|-(\d{1,4})f)?/g
+
+/** The file name `stepsBadgeUrl` gives the step panel of `steps`. */
+function stepsFile(
   steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
-  options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled'; locale?: string } = {},
+  options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled' },
 ): string {
-  const boxes = boxSteps(steps, options.end)
-  const code = boxes
+  const code = boxSteps(steps, options.end)
     .map((box) => {
       const parts = /^(\d+) of (\d+) parts$/.exec(box.detail ?? '')
       const found = /^(\d+) findings?$/.exec(box.detail ?? '')
@@ -644,32 +650,73 @@ export function stepsBadgeUrl(
     options.minutesLeft !== undefined && !options.end
       ? `~${Math.max(1, Math.min(999, Math.round(options.minutesLeft)))}`
       : ''
-  const locale = options.locale && LOCALE.test(options.locale) ? options.locale : 'en'
-  return webUrl(publicUrl, `/badge/steps/${locale}/${code}${left}.svg`)
+  return `${code}${left}.svg`
 }
 
-/** "~6 min left" in `messages`' words, for the step panel and its alt text. */
-const minutesLeftText = (minutes: number, messages: ReviewMessages) =>
-  messages.t('progress.left', { time: formatDuration(Math.max(1, Math.round(minutes)), messages) })
+/**
+ * The step panel SVG a `/badge/steps/…` file name describes, always English; `undefined` for a
+ * name that is not one.
+ */
+export function stepsPanelSvg(file: string): string | undefined {
+  const match = STEPS_FILE.exec(file)
+  if (!match?.[1]) return undefined
+  const codes = [...match[1].matchAll(STEP_BOX)]
+  const boxes = localBoxes([], undefined).map((box, index) => {
+    const code = codes[index]
+    const detail = code?.[2]
+      ? `${code[2]} of ${code[3]} parts`
+      : code?.[4]
+        ? `${code[4]} ${code[4] === '1' ? 'finding' : 'findings'}`
+        : undefined
+    return {
+      label: box.label,
+      state: STATE_OF_CODE[code?.[1] ?? ''] ?? 'pending',
+      ...(detail && { detail: stepDetailText(detail) }),
+    }
+  })
+  const left = match[2] ? stepsLeftText(Number(match[2])) : undefined
+  return stepsBadge({
+    steps: boxes,
+    ...(left && { left }),
+    words: stepStateWords,
+    title: englishReviewMessages.t('steps.title'),
+  })
+}
 
-/** The step panel of `steps` as markdown: the image linked to `href`, its alt text the step row. */
+/**
+ * Public URL of the step panel image of `steps` (as `liveSteps` gives them) with `minutesLeft`,
+ * or ended (`end`), English in every review language; the state travels in the path, so the
+ * image is cacheable like other badges and an edited note showing other steps gets another URL:
+ * `/badge/steps/<one letter per box>[-<done>of<parts>|-<n>f][~<minutes>].svg`, e.g.
+ * `dr-2of5ppp~6.svg`.
+ */
+export function stepsBadgeUrl(
+  publicUrl: string,
+  steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
+  options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled' } = {},
+): string {
+  return webUrl(publicUrl, `/badge/steps/${stepsFile(steps, options)}`)
+}
+
+/** The step panel of `steps` as markdown: the image linked to live progress, its alt text the steps. */
 const stepsImage = (
   context: ReviewActionContext,
   steps: readonly JobProgressStep[],
   options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled' } = {},
 ) => {
-  const messages = context.messages ?? englishReviewMessages
   const left =
     options.minutesLeft !== undefined && !options.end
-      ? minutesLeftText(options.minutesLeft, messages)
+      ? stepsLeftText(options.minutesLeft)
       : undefined
   const alt = stepsAlt(steps, {
-    messages,
     ...(options.end && { end: options.end }),
     ...(left && { left }),
   })
-  const image = `![${alt}](${stepsBadgeUrl(context.publicUrl, steps, { ...options, locale: messages.locale })})`
-  return `[${image}](${liveProgressUrl(context.publicUrl, context.repo, context.mergeRequest)})`
+  return linkedImage(
+    alt,
+    stepsBadgeUrl(context.publicUrl, steps, options),
+    liveProgressUrl(context.publicUrl, context.repo, context.mergeRequest),
+  )
 }
 
 /** `HH:MM UTC` of `date`, as the edited notes say it. */
@@ -677,9 +724,15 @@ const clockOf = (date: Date) => `${date.toISOString().slice(11, 16)} UTC`
 
 /**
  * The live status image of the merge request's newest review (or with `head` of that commit's
- * review), linked to its live progress.
+ * review), linked to its live progress; `version` names what a note still being edited shows, so
+ * each edit gets a new image URL (`liveBadgeMarkdown`).
  */
-function liveBadge(context: ReviewActionContext, state: string, head?: string): string {
+function liveBadge(
+  context: ReviewActionContext,
+  state: string,
+  head?: string,
+  version?: string,
+): string {
   return liveBadgeMarkdown(
     {
       liveStatus: reviewBadgeUrl(
@@ -693,6 +746,7 @@ function liveBadge(context: ReviewActionContext, state: string, head?: string): 
     },
     context.messages ?? englishReviewMessages,
     state,
+    version,
   )
 }
 
@@ -706,6 +760,15 @@ export type BannerCard = 'mcp-compact' | 'auto-approve'
 /** Public URL of the `card` drawn in `locale` (English when `locale` is not a locale). */
 export const cardBannerUrl = (publicUrl: string, locale: string, card: BannerCard) =>
   webUrl(publicUrl, `/badge/card/${LOCALE.test(locale) ? locale : 'en'}/${card}.svg`)
+
+/** The compact MCP banner in `messages`' language, as `/badge/card/<locale>/mcp-compact.svg` draws it. */
+export const mcpCompactSvg = (messages: ReviewMessages) =>
+  bannerBadge({
+    tone: 'violet',
+    icon: 'link',
+    text: messages.t('mcp.compact'),
+    action: `${englishReviewMessages.t('button.connectMcp')} ›`,
+  })
 
 /** The Cancel review button, its hint under it, for a review of merge request `mergeRequest`. */
 export const cancelButton = (context: ReviewActionContext) =>
@@ -721,7 +784,8 @@ export const cancelButton = (context: ReviewActionContext) =>
  * linked live status image, the step panel linked to live progress (`steps`, which the note is
  * edited with as stages finish; Prepare running before any progress, the time left in the running
  * step), the Cancel button with its hint under it and, when `mcpUrl` is set, the compact MCP
- * banner image linked to it.
+ * banner image linked to it. The live status image's URL carries a version naming the steps,
+ * minutes left, `findings`, `agents` and `tick`, so every edit of the note redraws it.
  */
 export function startedActions(
   context: ReviewActionContext & {
@@ -729,6 +793,10 @@ export function startedActions(
     mcpUrl?: string
     steps?: readonly JobProgressStep[]
     minutesLeft?: number
+    findings?: number
+    agents?: { running: number; total: number }
+    /** The whole minute the shown progress was reported in, so the elapsed time redraws too. */
+    tick?: number
     at?: Date
   },
 ): string {
@@ -739,15 +807,24 @@ export function startedActions(
     ? t('started.by', { user: `@${context.by}`, time })
     : t('started.button', { time })
   const steps = context.steps ?? liveSteps('prepare', { verify: true, split: false })
+  const minutes = context.minutesLeft !== undefined && { minutesLeft: context.minutesLeft }
+  const version = [
+    stepsFile(steps, { ...minutes }),
+    context.findings ?? '',
+    context.agents ? `${context.agents.running}/${context.agents.total}` : '',
+    context.tick ?? '',
+  ].join(':')
   return [
     line,
-    liveBadge(context, context.steps ? 'review running' : 'starting'),
-    stepsImage(context, steps, {
-      ...(context.minutesLeft !== undefined && { minutesLeft: context.minutesLeft }),
-    }),
+    liveBadge(context, context.steps ? 'review running' : 'starting', undefined, version),
+    stepsImage(context, steps, { ...minutes }),
     hintedButton(cancelButton(context)),
     context.mcpUrl
-      ? `[![${t('mcp.compact')} ${t('button.connectMcp')} ›](${cardBannerUrl(context.publicUrl, messages.locale, 'mcp-compact')})](${context.mcpUrl})`
+      ? linkedImage(
+          `${t('mcp.compact')} ${t('button.connectMcp')} ›`,
+          cardBannerUrl(context.publicUrl, messages.locale, 'mcp-compact'),
+          context.mcpUrl,
+        )
       : '',
   ]
     .filter(Boolean)
@@ -759,7 +836,9 @@ export type ReviewEnd = 'done' | 'failed' | 'canceled'
 
 /**
  * The block that replaces a started note once its review ended: when (bold), the live status
- * image of that run (`head`) linked to live progress, the step panel in its final state (every
+ * image of that run (`head`) linked to live progress (its URL versioned by the end and `run`,
+ * fixed once written, so a later run edited into the same note does not show this one's picture),
+ * the step panel in its final state (every
  * step checked when it finished; the step it stopped at marked failed or canceled, from the job's
  * last `steps`), then the buttons of the merge request's off state (the note's heading already
  * says it is off): Start review (with its hint) and, for one turned off alone, Turn back on, else
@@ -771,6 +850,8 @@ export function finishedActions(
       end: ReviewEnd
       steps?: readonly JobProgressStep[]
       head?: string
+      /** The job id of the run that ended. */
+      run?: string
       bot?: string
     },
 ): string {
@@ -784,7 +865,7 @@ export function finishedActions(
         : t('started.canceled', { time })
   return [
     line,
-    liveBadge(context, context.end, context.head),
+    liveBadge(context, context.end, context.head, `${context.end}:${context.run ?? ''}`),
     stepsImage(context, context.steps ?? [], { end: context.end }),
     hintedButton(startButton(context)),
     buttonRow(offRow(context)),
@@ -795,20 +876,23 @@ export function finishedActions(
 
 /**
  * The block that replaces the buttons once someone canceled a running review via link: when and
- * that auto-review stays off (bold line), the live status image of that run (`head`), the step
+ * that auto-review stays off (bold line), the live status image of that run (`head`, versioned
+ * by `run` like `finishedActions`), the step
  * panel with the step it stopped at canceled, then Start review (with its hint) and Turn back on.
  */
 export function canceledActions(
   context: ReviewActionContext & {
     steps?: readonly JobProgressStep[]
     head?: string
+    /** The job id of the run that was canceled. */
+    run?: string
     bot?: string
   },
 ): string {
   const { t } = context.messages ?? englishReviewMessages
   return [
     t('canceled.link', { time: clockOf(context.now) }),
-    liveBadge(context, 'canceled', context.head),
+    liveBadge(context, 'canceled', context.head, `canceled:${context.run ?? ''}`),
     stepsImage(context, context.steps ?? [], { end: 'canceled' }),
     hintedButton(startButton(context)),
     buttonRow([turnBackOn(context)]),

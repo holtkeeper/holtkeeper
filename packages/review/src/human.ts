@@ -8,6 +8,7 @@ import {
   estimateReview,
 } from '@holtkeeper/review-ui'
 
+import { imageMarkdown } from './buttons.ts'
 import { parseHunks } from './diff.ts'
 import { type ReviewMessages, englishReviewMessages } from './messages.ts'
 import type { HumanBrief, HumanEstimate } from './schema.ts'
@@ -262,7 +263,7 @@ function readingList(
       mergeRequestUrl && first
         ? `${mergeRequestUrl.replace(/\/+$/, '')}/diffs#${diffAnchor(first)}`
         : undefined
-    const chip = hintChip ? `![${t(hintKey[hint])}](${hintChip(hint)})` : ''
+    const chip = hintChip ? imageMarkdown(t(hintKey[hint]), hintChip(hint)) : ''
     const hintText = chip
       ? target
         ? `[${chip}](${target})`
@@ -406,7 +407,7 @@ export function humanSummaryBlock(
     ? `${options.mergeRequestUrl.replace(/\/+$/, '')}/diffs`
     : undefined
   const badge = options.timeBadge
-    ? `![${texts.headline} · ${texts.band}](${options.timeBadge})`
+    ? imageMarkdown(`${texts.headline} · ${texts.band}`, options.timeBadge)
     : undefined
   const time = badge
     ? diffs

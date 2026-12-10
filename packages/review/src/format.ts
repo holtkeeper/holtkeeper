@@ -1,7 +1,13 @@
 import { SUGGESTION_SLOT } from '@holtkeeper/forge'
 import type { JobProgressStep } from '@holtkeeper/store'
 
-import { BUTTON_SEPARATOR, type NoteButton, buttonMarkdown, buttonRow } from './buttons.ts'
+import {
+  BUTTON_SEPARATOR,
+  type NoteButton,
+  buttonMarkdown,
+  buttonRow,
+  linkedImage,
+} from './buttons.ts'
 import { findingMarker, findingMeta, MARKER_PREFIX, markerOf } from './dedupe.ts'
 import { diffAnchor } from './human.ts'
 import { type ReviewMessageKey, type ReviewMessages, englishReviewMessages } from './messages.ts'
@@ -369,9 +375,6 @@ export function imageStatsCells(
   ]
 }
 
-const linkedImage = (image: string, href: string | undefined) =>
-  href ? `[${image}](${href})` : image
-
 /**
  * Image check results of one image as the finding comment on that image says them, short: its
  * label (the `chip` image, else bold `Must fix` for errors, `Should fix` for warnings,
@@ -483,7 +486,8 @@ export function imageFindingBody(
     ? ''
     : options.statsImage
       ? linkedImage(
-          `![${cells.map((cell) => `${cell.label} ${cell.value}`).join(' · ')}](${options.statsImage(stats)})`,
+          cells.map((cell) => `${cell.label} ${cell.value}`).join(' · '),
+          options.statsImage(stats),
           options.statsHref,
         )
       : [
@@ -972,8 +976,7 @@ export function countersLine(
     counts.images ? `${t('label.imagesChecked')} ${counts.images}` : '',
   ].filter(Boolean)
   if (!image) return cells.map((text) => text.replace(/^(.*) (\d+)$/, '**$1** $2')).join(' · ')
-  const md = `![${cells.join(' · ')}](${image})`
-  return href ? `[${md}](${href})` : md
+  return linkedImage(cells.join(' · '), image, href)
 }
 
 /**

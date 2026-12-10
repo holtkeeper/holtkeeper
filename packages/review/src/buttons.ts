@@ -1,3 +1,24 @@
+/** An image as markdown, `![alt](url)`. */
+export const imageMarkdown = (alt: string, url: string) => `![${alt}](${url})`
+
+/** The image at `url` linked to `href`, or the bare image without a target. */
+export const linkedImage = (alt: string, url: string, href?: string) =>
+  href ? `[${imageMarkdown(alt, url)}](${href})` : imageMarkdown(alt, url)
+
+/**
+ * `url` with a `v` query parameter that names `state` (any text describing what the image
+ * shows), so an edited note whose image may look different uses a new URL and the browser does
+ * not reuse the copy it drew before. The same `state` always gives the same URL.
+ */
+export function versionedUrl(url: string, state: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < state.length; index += 1) {
+    hash ^= state.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `${url}${url.includes('?') ? '&' : '?'}v=${(hash >>> 0).toString(36)}`
+}
+
 /**
  * A linked button of a bot note: label, image (absent: a bold plain link) and target, and the
  * hint that explains it, which `hintedButton` puts under the button as plain text.
@@ -18,7 +39,7 @@ export const BUTTON_SEPARATOR = '&nbsp; '
 /** One button as markdown: the image inside a link, or a bold link without an image. */
 export const buttonMarkdown = (button: NoteButton) =>
   button.image
-    ? `[![${button.label}](${button.image})](${button.href})`
+    ? linkedImage(button.label, button.image, button.href)
     : `**[${button.label}](${button.href})**`
 
 /**

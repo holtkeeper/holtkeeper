@@ -7,8 +7,8 @@ import {
 
 /**
  * The fixed texts the review posts on merge requests, in English. Prose, headings, collapsed
- * summaries and step names follow the review language; the summary title, labels (`Must fix`,
- * `Should fix`, `Suggestion`), button labels and the fixed terms on badges are marked
+ * summaries follow the review language; the summary title, labels (`Must fix`, `Should fix`,
+ * `Suggestion`), button labels, the step panel and the fixed terms on badges are marked
  * `translate: false` and stay English. Counted texts use plural blocks
  * (`{count, plural, one {# file} other {# files}}`), never "(s)".
  */
@@ -24,36 +24,66 @@ export const reviewMessageCatalog = defineCatalog({
     'progress.left': {
       text: '{time} left',
       note: 'After the step row of the progress note. {time} is a duration such as "~5 min".',
+      translate: false,
     },
-    'step.prepare': { text: 'Prepare', note: 'Step of the review step row.' },
-    'step.review': { text: 'Review', note: 'Step of the review step row.' },
+    'step.prepare': { text: 'Prepare', note: 'Step of the review step row.', translate: false },
+    'step.review': { text: 'Review', note: 'Step of the review step row.', translate: false },
     'step.cross': {
       text: 'Cross-check',
       note: 'Step of the review step row: a pass over the whole merge request after a split review.',
+      translate: false,
     },
     'step.verify': {
       text: 'Verify',
       note: 'Step of the review step row: a second reviewer tries to disprove each finding.',
+      translate: false,
     },
-    'step.post': { text: 'Post', note: 'Step of the review step row.' },
-    'steps.title': { text: 'Review steps', note: 'Start of the alt text of the step panel image.' },
+    'step.post': { text: 'Post', note: 'Step of the review step row.', translate: false },
+    'steps.title': {
+      text: 'Review steps',
+      note: 'Start of the alt text of the step panel image.',
+      translate: false,
+    },
     'steps.parts': {
       text: '{done} of {parts} parts',
       note: 'Under the running Review step of the step panel when the review is split into parts.',
+      translate: false,
     },
     'steps.findings': {
       text: '{count, plural, one {# finding} other {# findings}}',
       note: 'Under the running Verify step of the step panel: findings being verified.',
+      translate: false,
     },
-    'steps.state.done': { text: 'done', note: 'State of a step in the step panel alt text.' },
-    'steps.state.running': { text: 'running', note: 'State of a step in the step panel alt text.' },
-    'steps.state.pending': { text: 'to do', note: 'State of a step in the step panel alt text.' },
-    'steps.state.failed': { text: 'failed', note: 'State of a step in the step panel alt text.' },
+    'steps.state.done': {
+      text: 'done',
+      note: 'State of a step in the step panel alt text.',
+      translate: false,
+    },
+    'steps.state.running': {
+      text: 'running',
+      note: 'State of a step in the step panel alt text.',
+      translate: false,
+    },
+    'steps.state.pending': {
+      text: 'to do',
+      note: 'State of a step in the step panel alt text.',
+      translate: false,
+    },
+    'steps.state.failed': {
+      text: 'failed',
+      note: 'State of a step in the step panel alt text.',
+      translate: false,
+    },
     'steps.state.canceled': {
       text: 'canceled',
       note: 'State of a step in the step panel alt text.',
+      translate: false,
     },
-    'steps.state.skipped': { text: 'skipped', note: 'State of a step in the step panel alt text.' },
+    'steps.state.skipped': {
+      text: 'skipped',
+      note: 'State of a step in the step panel alt text.',
+      translate: false,
+    },
     'details.findingsIn': {
       text: '{counts} in {files, plural, one {# file} other {# files}}',
       note: 'Summary line of the collapsed list of findings by file; {counts} such as "4 findings, 2 suggestions".',

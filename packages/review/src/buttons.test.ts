@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { BUTTON_SEPARATOR, buttonMarkdown, buttonRow } from './buttons.ts'
+import {
+  BUTTON_SEPARATOR,
+  buttonMarkdown,
+  buttonRow,
+  imageMarkdown,
+  linkedImage,
+  versionedUrl,
+} from './buttons.ts'
 
 const open = {
   label: 'Open widget',
@@ -36,4 +43,21 @@ test('a button without an image is a bold link; nothing to show is empty', () =>
   )
   expect(buttonRow([])).toBe('')
   expect(buttonRow([], '<sub>Only this.</sub>')).toBe('<sub>Only this.</sub>')
+})
+
+test('an image is markdown, linked when it has a target', () => {
+  expect(imageMarkdown('Widget', 'https://panel.test/w.svg')).toBe(
+    '![Widget](https://panel.test/w.svg)',
+  )
+  expect(linkedImage('Widget', 'https://panel.test/w.svg', 'https://panel.test')).toBe(
+    '[![Widget](https://panel.test/w.svg)](https://panel.test)',
+  )
+})
+
+test('a versioned URL follows the state it names and nothing else', () => {
+  const first = versionedUrl('https://panel.test/w.svg', 'dr ~6')
+  expect(first).toMatch(/^https:\/\/panel\.test\/w\.svg\?v=[0-9a-z]+$/)
+  expect(versionedUrl('https://panel.test/w.svg', 'dr ~6')).toBe(first)
+  expect(versionedUrl('https://panel.test/w.svg', 'dr ~5')).not.toBe(first)
+  expect(versionedUrl('https://panel.test/w.svg?x=1', 'dr ~6')).toMatch(/\?x=1&v=/)
 })

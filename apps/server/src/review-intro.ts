@@ -154,10 +154,7 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
         cancel: cancelButton(context),
       }),
       stepsBadge: (steps, minutesLeft) =>
-        stepsBadgeUrl(publicUrl, steps, {
-          locale: messages.locale,
-          ...(minutesLeft !== undefined && { minutesLeft }),
-        }),
+        stepsBadgeUrl(publicUrl, steps, { ...(minutesLeft !== undefined && { minutesLeft }) }),
       timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate),
       hintChip: (hint) => chipUrl(publicUrl, hint, messages),
       countersBadge: (counts) => countersBadgeUrl(publicUrl, counts),

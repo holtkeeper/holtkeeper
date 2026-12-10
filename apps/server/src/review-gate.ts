@@ -483,6 +483,7 @@ export async function cancelReview(
                   ...context,
                   steps,
                   ...(head && { head }),
+                  ...(stopped && { run: stopped.id }),
                   ...(bot && { bot }),
                 }),
               },
@@ -655,6 +656,7 @@ export async function noteReviewEnded(deps: ServerDeps, job: Job): Promise<void>
           end,
           steps: stepsOf(job),
           ...(head && { head }),
+          run: job.id,
           ...(bot && { bot }),
           optedOut: offLevel(gate) === 'merge-request',
           personal: offLevel(gate) === 'personal',
@@ -672,9 +674,10 @@ const shownSteps = new Map<string, string>()
 
 /**
  * Edits the started note of a requested review as its job moves through its stages: the step
- * panel follows `progress.steps` and the minutes left, the rest of the note stays as
- * `requestReview` wrote it. Only when the steps or the whole minutes left changed; failures are
- * ignored.
+ * panel follows `progress.steps` and the minutes left, the live status image gets a new URL
+ * version, the rest of the note stays as `requestReview` wrote it. Only when the steps, the whole
+ * minutes left, the findings, the agents or the minute of the report changed (at most about once
+ * a minute while a stage runs); failures are ignored.
  */
 export async function noteReviewProgress(
   deps: ServerDeps,
@@ -686,10 +689,18 @@ export async function noteReviewProgress(
   const request = job.options.request
   if (iid === undefined || typeof request !== 'object' || request === null) return
   const steps = stepRow(progress.steps)
-  const row =
-    steps && progress.minutesLeft !== undefined
-      ? `${steps} ~${Math.max(1, Math.round(progress.minutesLeft))}`
-      : steps
+  const tick = Math.floor(Date.parse(progress.updatedAt) / 60_000) || 0
+  const row = steps
+    ? [
+        steps,
+        progress.minutesLeft !== undefined
+          ? `~${Math.max(1, Math.round(progress.minutesLeft))}`
+          : '',
+        progress.findings ?? '',
+        progress.agents ? `${progress.agents.running}/${progress.agents.total}` : '',
+        `@${tick}`,
+      ].join(' ')
+    : ''
   if (!row || shownSteps.get(job.id) === row) return
   shownSteps.set(job.id, row)
   if (shownSteps.size > 200) shownSteps.delete(shownSteps.keys().next().value ?? '')
@@ -716,6 +727,9 @@ export async function noteReviewProgress(
           ...(mcpUrl && { mcpUrl }),
           steps: progress.steps,
           ...(progress.minutesLeft !== undefined && { minutesLeft: progress.minutesLeft }),
+          ...(progress.findings !== undefined && { findings: progress.findings }),
+          ...(progress.agents && { agents: progress.agents }),
+          tick,
         }),
       },
     },

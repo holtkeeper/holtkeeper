@@ -1,11 +1,10 @@
 import type { GitForge } from '@holtkeeper/forge'
 
-import { hintedButton } from './buttons.ts'
+import { hintedButton, linkedImage, versionedUrl } from './buttons.ts'
 import { MARKER_PREFIX } from './dedupe.ts'
 import type { ReviewIntro } from './format.ts'
-import { liveSteps, stepRow, stepsAlt } from './live.ts'
+import { liveSteps, stepRow, stepsAlt, stepsLeftText } from './live.ts'
 import type { ReviewMessages } from './messages.ts'
-import { formatDuration } from './size.ts'
 import { type ReviewStage, minutesLeft } from './stages.ts'
 
 export { type ReviewStage, STAGE_MINUTES, minutesLeft } from './stages.ts'
@@ -34,23 +33,30 @@ export type ProgressDecor = Pick<
   'liveStatus' | 'liveProgress' | 'stepsBadge' | 'cancel'
 >
 
-/** The linked live status image of a review that is `state` (`review running`, `starting`). */
+/**
+ * The linked live status image of a review that is `state` (`review running`, `starting`). With
+ * `version` (text naming what the
+ * running review shows at this edit) the URL carries it (`versionedUrl`), so each edit of a note
+ * draws the image afresh; notes that no longer change leave it out and keep one URL.
+ */
 export function liveBadgeMarkdown(
   decor: Pick<ReviewIntro, 'liveStatus' | 'liveProgress'> | undefined,
   messages: ReviewMessages,
   state: string,
+  version?: string,
 ): string {
   if (!decor?.liveStatus) return ''
-  const image = `![${messages.t('live.alt', { state })}](${decor.liveStatus})`
-  return decor.liveProgress ? `[${image}](${decor.liveProgress})` : image
+  const url = version === undefined ? decor.liveStatus : versionedUrl(decor.liveStatus, version)
+  return linkedImage(messages.t('live.alt', { state }), url, decor.liveProgress)
 }
 
 /**
  * The progress note's text for `stage`, `elapsed` minutes after it started: the bold line, then
- * the linked live status image, the step panel image linked to live progress (Prepare, Review,
- * Cross-check, Verify, Post with the time left in the running step, its alt text the step row in
- * the review language) and the Cancel review button with its hint under it when `decor` has them;
- * without the step panel the step row (`stepRow` of `liveSteps`) with the time left as text.
+ * the linked live status image (its URL versioned by the steps, the time left and the whole
+ * minutes elapsed, so every edit redraws it), the step panel image linked to live progress (Prepare, Review, Cross-check,
+ * Verify, Post with the time left in the running step; English like its alt text) and the Cancel
+ * review button with its hint under it when `decor` has them; without the step panel the step
+ * row (`stepRow` of `liveSteps`) with the time left as text.
  */
 export function progressText(
   stage: ReviewStage,
@@ -63,17 +69,14 @@ export function progressText(
   const split = 'parts' in stage && stage.parts > 1
   const steps = liveSteps(stage, { verify, split })
   const minutes = minutesLeft(stage, elapsed, verify)
-  const left = t('progress.left', {
-    time: formatDuration(Math.max(1, Math.round(minutes)), messages),
-  })
+  const left = stepsLeftText(minutes)
   const row = `${stepRow(steps)} · ${left}`
-  const image = decor?.stepsBadge
-    ? `![${stepsAlt(steps, { left, messages })}](${decor.stepsBadge(steps, minutes)})`
-    : ''
-  const panel = image ? (decor?.liveProgress ? `[${image}](${decor.liveProgress})` : image) : row
+  const panel = decor?.stepsBadge
+    ? linkedImage(stepsAlt(steps, { left }), decor.stepsBadge(steps, minutes), decor.liveProgress)
+    : row
   return [
     t('progress.running'),
-    liveBadgeMarkdown(decor, messages, 'review running'),
+    liveBadgeMarkdown(decor, messages, 'review running', `${row} @${Math.floor(elapsed)}`),
     panel,
     decor?.cancel ? hintedButton(decor.cancel) : '',
   ]
@@ -137,7 +140,7 @@ export async function startProgress(options: {
         body(
           [
             messages.t('progress.running'),
-            liveBadgeMarkdown(options.intro, messages, 'starting'),
+            liveBadgeMarkdown(options.intro, messages, 'starting', 'starting'),
             options.intro?.cancel ? hintedButton(options.intro.cancel) : '',
           ]
             .filter(Boolean)

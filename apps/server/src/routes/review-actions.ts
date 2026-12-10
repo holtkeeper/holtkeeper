@@ -8,12 +8,10 @@ import {
   dismissedFindingBody,
   englishReviewMessages,
   findingTitle,
-  formatDuration,
   imageFindingsOf,
   isOurNote,
   imageStatsCells,
   isSummaryNote,
-  localBoxes,
   markerOf,
   mcpToolCalls,
   noRulesBody,
@@ -23,8 +21,6 @@ import {
   reviewMessageCatalog,
   reviewRef,
   ruleOfComment,
-  stepDetailText,
-  stepStateWords,
   strikeFinding,
   timeAreaDetail,
   timeAreaRows,
@@ -32,7 +28,6 @@ import {
 import {
   type Action,
   type ReviewState,
-  type StepState,
   type TimeBand,
   actionPage,
   bannerBadge,
@@ -45,7 +40,6 @@ import {
   releaseBadge,
   splitBadge,
   statusBadge,
-  stepsBadge,
   timeBadge,
   verifyAction,
 } from '@holtkeeper/review-ui'
@@ -60,11 +54,12 @@ import {
   BUTTONS,
   CHIPS,
   LOCALE,
-  STATE_OF_CODE,
   actionSecret,
   dismissedBlock,
   isChip,
+  mcpCompactSvg,
   opaqueId,
+  stepsPanelSvg,
   verifyBadgeTarget,
   verifyCardToken,
   verifyReviewBadgeToken,
@@ -175,8 +170,6 @@ const STATIC_CACHE = 'public, max-age=86400'
 /** Images drawn from stored translations, which may still be missing on the first request. */
 const TRANSLATED_CACHE = 'public, max-age=3600'
 const NO_CACHE = 'no-cache, no-store, must-revalidate'
-const STEPS_FILE = /^((?:[drpfcs](?:-\d{1,3}of\d{1,3}|-\d{1,4}f)?){5})(?:~(\d{1,3}))?\.svg$/
-const STEP_BOX = /([drpfcs])(?:-(\d{1,3})of(\d{1,3})|-(\d{1,4})f)?/g
 
 const svg = (body: string, cache: string) =>
   new Response(body, {
@@ -187,7 +180,7 @@ const svg = (body: string, cache: string) =>
  * Public routes the bot's merge request comments link to, outside `/api` and without sign-in.
  * Images: `GET /badge/button/<name>.svg` (static buttons, English),
  * `GET /badge/chip/<locale>/<name>.svg` (state and tag chips; `revoked/<HHMM>.svg` with the
- * time), `GET /badge/steps/<locale>/<boxes>[~<minutes>].svg` (the step panel in the review
+ * time), `GET /badge/steps/<boxes>[~<minutes>].svg` (the step panel, English in every review
  * language; the state is in the path), `GET /badge/card/<locale>/<mcp-compact|auto-approve>.svg`
  * (catalog-only cards), `GET /badge/card/<mcp|no-rules|split>/<token>.svg` (cards and the "Where
  * the time goes" bar drawn from the stored review the signed token names; no user text travels in
@@ -196,11 +189,13 @@ const svg = (body: string, cache: string) =>
  * `GET /badge/counts/<must>-<should>-<suggestions>-<images>.svg`,
  * `GET /badge/release/<version>/<mrs>-<tasks>-<reviewed>.svg`, `GET /badge/tag/<tag>.svg`,
  * `GET /badge/review/<token>.svg` (live status of the merge request's newest review, or of the
- * review of the commit the token names; never cached; Starting while the job has no progress yet)
+ * review of the commit the token names; never cached; Starting while the job has no progress yet;
+ * the `?v=` notes add while a review runs only changes the URL and is ignored)
  * and `GET /badge/suggestions/<token>.svg` (open REVIEW.md suggestions, never cached). Routes kept
  * for notes posted by older versions: `/badge/hint/<locale>/<name>.svg`,
- * `/badge/steps/<boxes>.svg`, `/badge/tag/<locale>/<branch>/<tag>.svg`. Button labels are always
- * English; chips, steps and cards speak the review language from stored translations. Actions: `GET /act/<token>` shows a page that posts
+ * `/badge/steps/<locale>/<boxes>.svg` (drawn in English like the rest),
+ * `/badge/tag/<locale>/<branch>/<tag>.svg`. Button labels are always
+ * English, and so are the step panel and the live status; chips and cards speak the review language from stored translations. Actions: `GET /act/<token>` shows a page that posts
  * the token (GET never acts) and `POST /act` runs it, answering `{ result: 'done' | 'already' }`:
  * `dismiss` resolves the finding's thread, replaces its buttons with the dismissed note, strikes
  * it in the summary and adds a REVIEW.md suggestion, once per finding; `review` requests a review
@@ -217,41 +212,6 @@ const findingCount = (data: ReviewData) => {
     ...(data.previousHead ? [] : imageFindingsOf(data.assets)),
   ])
   return counts.mustFix + counts.shouldFix
-}
-
-/** The step panel a `/badge/steps/…` file name describes, drawn in `messages`' words. */
-const stepsSvg = (file: string, messages: ReviewMessages) => {
-  const match = STEPS_FILE.exec(file)
-  if (!match?.[1]) return undefined
-  const codes = [...match[1].matchAll(STEP_BOX)]
-  const steps = codes.map((box) => ({
-    id: '',
-    label: '',
-    status: STATE_OF_CODE[box[1] ?? ''] ?? 'pending',
-    ...(box[2]
-      ? { detail: `${box[2]} of ${box[3]} parts` }
-      : box[4]
-        ? { detail: `${box[4]} ${box[4] === '1' ? 'finding' : 'findings'}` }
-        : {}),
-  }))
-  const boxes = localBoxes([], undefined, messages).map((box, index) => {
-    const step = steps[index]
-    const state: StepState = step?.status ?? 'pending'
-    return {
-      label: box.label,
-      state,
-      ...(step?.detail && { detail: stepDetailText(step.detail, messages) }),
-    }
-  })
-  const left = match[2]
-    ? messages.t('progress.left', { time: formatDuration(Number(match[2]), messages) })
-    : undefined
-  return stepsBadge({
-    steps: boxes,
-    ...(left && { left }),
-    words: stepStateWords(messages),
-    title: messages.t('steps.title'),
-  })
 }
 
 /** A number in a badge path; `0` means unknown. */
@@ -310,15 +270,14 @@ export function reviewActionRoutes(deps: ServerDeps) {
   })
 
   app.get('/badge/steps/:file', (c) => {
-    const drawn = stepsSvg(c.req.param('file'), englishReviewMessages)
+    const drawn = stepsPanelSvg(c.req.param('file'))
     return drawn ? svg(drawn, STATIC_CACHE) : c.text('not found', 404)
   })
 
-  app.get('/badge/steps/:locale/:file', async (c) => {
-    const locale = c.req.param('locale')
-    if (!LOCALE.test(locale)) return c.text('not found', 404)
-    const drawn = stepsSvg(c.req.param('file'), await messagesIn(locale))
-    return drawn ? svg(drawn, TRANSLATED_CACHE) : c.text('not found', 404)
+  app.get('/badge/steps/:locale/:file', (c) => {
+    if (!LOCALE.test(c.req.param('locale'))) return c.text('not found', 404)
+    const drawn = stepsPanelSvg(c.req.param('file'))
+    return drawn ? svg(drawn, STATIC_CACHE) : c.text('not found', 404)
   })
 
   const chip = async (locale: string, name: string, time?: string) => {
@@ -405,16 +364,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
     if (kind !== 'mcp' && kind !== 'no-rules' && kind !== 'split') {
       if (!LOCALE.test(kind)) return c.text('not found', 404)
       const messages = await messagesIn(kind)
-      if (file === 'mcp-compact')
-        return svg(
-          bannerBadge({
-            tone: 'violet',
-            icon: 'link',
-            text: messages.t('mcp.compact'),
-            action: `${t('button.connectMcp')} ›`,
-          }),
-          TRANSLATED_CACHE,
-        )
+      if (file === 'mcp-compact') return svg(mcpCompactSvg(messages), TRANSLATED_CACHE)
       if (file === 'auto-approve')
         return svg(
           cardBadge({
