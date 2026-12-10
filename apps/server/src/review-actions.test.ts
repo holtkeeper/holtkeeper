@@ -277,9 +277,18 @@ describe('review buttons', () => {
     expect(ticking).toContain('~7 min left')
     const moved = startedActions({
       ...context,
-      steps: [{ id: 'review', label: 'Review', status: 'running' }],
+      steps: [{ id: 'review', label: 'Review', status: 'running', detail: '1 of 3 parts' }],
       minutesLeft: 6,
     })
+    expect(liveUrl(moved)).not.toBe(
+      liveUrl(
+        startedActions({
+          ...context,
+          steps: [{ id: 'review', label: 'Review', status: 'running', detail: '2 of 3 parts' }],
+          minutesLeft: 6,
+        }),
+      ),
+    )
     const found = startedActions({
       ...context,
       steps: [{ id: 'review', label: 'Review', status: 'running' }],
@@ -292,7 +301,7 @@ describe('review buttons', () => {
         startedActions({
           ...context,
           steps: [{ id: 'review', label: 'Review', status: 'running' }],
-          minutesLeft: 7,
+          minutesLeft: 3,
         }),
       ),
     ).toBe(liveUrl(ticking))

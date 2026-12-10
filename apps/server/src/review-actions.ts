@@ -791,8 +791,9 @@ export const cancelButton = (context: ReviewActionContext) =>
  * linked live status image, the step panel linked to live progress (`steps`, which the note is
  * edited with as stages finish; Prepare running before any progress, the time left in the running
  * step), the Cancel button with its hint after it and, when `mcpUrl` is set, the compact MCP
- * banner image linked to it. The live status image's URL carries a version naming the steps,
- * minutes left, `findings`, `agents` and `tick`, so every edit of the note redraws it.
+ * banner image linked to it. The live status image's URL carries a version naming the steps
+ * (states and details), `findings` and `agents`, never the time, so an edit that shows other
+ * progress redraws it and the minutes left (shown as of the edit) alone never change it.
  */
 export function startedActions(
   context: ReviewActionContext & {
@@ -802,8 +803,6 @@ export function startedActions(
     minutesLeft?: number
     findings?: number
     agents?: { running: number; total: number }
-    /** The whole minute the shown progress was reported in, so the elapsed time redraws too. */
-    tick?: number
     at?: Date
   },
 ): string {
@@ -816,10 +815,9 @@ export function startedActions(
   const steps = context.steps ?? liveSteps('prepare', { verify: true, split: false })
   const minutes = context.minutesLeft !== undefined && { minutesLeft: context.minutesLeft }
   const version = [
-    stepsFile(steps, { ...minutes }),
+    stepsFile(steps, {}),
     context.findings ?? '',
     context.agents ? `${context.agents.running}/${context.agents.total}` : '',
-    context.tick ?? '',
   ].join(':')
   return [
     line,

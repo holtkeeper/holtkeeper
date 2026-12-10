@@ -141,6 +141,76 @@ describe('startProgress', () => {
     expect([...notes.values()][0]).toContain('has finished')
   })
 
+  test('time passing alone never edits the note; a new part or finding count does', async () => {
+    const { forge, events, notes } = noteForge({ canDelete: false })
+    const realNow = Date.now
+    let clock = realNow()
+    Date.now = () => clock
+    try {
+      const progress = await startProgress({
+        forge,
+        repo: repo.path,
+        mergeRequest: 7,
+        messages: englishReviewMessages,
+        intro: {
+          liveStatus: 'https://hk.example/badge/review/t.svg',
+          stepsBadge: (_steps, minutes) => `https://hk.example/badge/steps/x~${minutes}.svg`,
+        },
+      })
+      const review = { stage: 'review', parts: 3, done: 1, deep: false } as const
+      progress.update(review)
+      await Bun.sleep(0)
+      const first = [...notes.values()][0]
+      for (const minutes of [1, 2, 3]) {
+        clock += 60_000 * minutes
+        progress.update(review)
+      }
+      await Bun.sleep(0)
+      expect(events).toEqual(['post', 'update'])
+      expect([...notes.values()][0]).toBe(first)
+      progress.update({ ...review, done: 2 })
+      progress.update({ stage: 'verify', findings: 2 })
+      progress.update({ stage: 'verify', findings: 2 })
+      progress.update({ stage: 'verify', findings: 3 })
+      await Bun.sleep(0)
+      expect(events).toEqual(['post', 'update', 'update', 'update', 'update'])
+      expect([...notes.values()][0]).toContain('Verify running (3 findings')
+      await progress.finish()
+    } finally {
+      Date.now = realNow
+    }
+  })
+
+  test('a failed edit is tried again by the next update of the same stage', async () => {
+    const { forge, events } = noteForge({ canDelete: false })
+    let failing = 1
+    const logs: string[] = []
+    const progress = await startProgress({
+      forge: {
+        ...forge,
+        updateMergeRequestNote: async (...args) => {
+          if (failing-- > 0) throw new Error('gateway timeout')
+          await forge.updateMergeRequestNote?.(...args)
+        },
+      },
+      repo: repo.path,
+      mergeRequest: 7,
+      messages: englishReviewMessages,
+      log: (line) => logs.push(line),
+    })
+    const review = { stage: 'review', parts: 3, done: 1, deep: false } as const
+    progress.update(review)
+    await Bun.sleep(0)
+    expect(logs[0]).toContain('gateway timeout')
+    expect(events).toEqual(['post'])
+    progress.update(review)
+    await Bun.sleep(0)
+    progress.update(review)
+    await Bun.sleep(0)
+    expect(events).toEqual(['post', 'update'])
+    await progress.finish()
+  })
+
   test('a forge that refuses notes does not stop the review', async () => {
     const { forge } = noteForge()
     const logs: string[] = []
@@ -312,7 +382,7 @@ describe('progressText', () => {
     )
     expect(text.split('\n\n')).toEqual([
       '**Holtkeeper is reviewing this merge request.** Its comments and the summary appear here when it finishes.',
-      '[![Live status: review running](https://hk.example/badge/review/t.svg?v=c7kv6v)](https://hk.example/reviews?mr=x)',
+      '[![Live status: review running](https://hk.example/badge/review/t.svg?v=855ak)](https://hk.example/reviews?mr=x)',
       '[![Review steps: Prepare done, Review running (1 of 3 parts, ~6 min left), Cross-check to do, Verify to do, Post to do](https://hk.example/badge/steps/drppp~6.svg)](https://hk.example/reviews?mr=x)',
       '[![Cancel review](https://hk.example/badge/button/cancel-review.svg)](https://hk.example/act/c) <sup>Stops\u00a0the\u00a0agents\u00a0now.</sup>',
     ])
@@ -337,8 +407,11 @@ describe('progressText images', () => {
   test('the live status URL changes with what the note shows and stays put otherwise', () => {
     const review = { stage: 'review', parts: 3, done: 1, deep: true } as const
     expect(live(at(review, 1))).toBe(live(at(review, 1)))
-    expect(live(at(review, 1))).not.toBe(live(at(review, 3)))
+    expect(live(at(review, 1))).toBe(live(at(review, 3)))
     expect(live(at(review, 1))).not.toBe(live(at({ ...review, done: 2 }, 1)))
+    expect(live(at({ stage: 'verify', findings: 2 }, 0))).not.toBe(
+      live(at({ stage: 'verify', findings: 3 }, 0)),
+    )
   })
 
   test('the step panel is English in any review language', () => {

@@ -672,10 +672,10 @@ const shownSteps = new Map<string, string>()
 
 /**
  * Edits the started note of a requested review as its job moves through its stages: the step
- * panel follows `progress.steps` and the minutes left, the live status image gets a new URL
- * version, the rest of the note stays as `requestReview` wrote it. Only when the steps, the whole
- * minutes left, the findings, the agents or the minute of the report changed (at most about once
- * a minute while a stage runs); failures are ignored.
+ * panel follows `progress.steps` (with the minutes left at that edit), the live status image gets
+ * a new URL version, the rest of the note stays as `requestReview` wrote it. Only when the steps
+ * (states and the running step's detail), the findings or the agents changed; reports that only
+ * move the time edit nothing, so the note is not redrawn every minute. Failures are ignored.
  */
 export async function noteReviewProgress(
   deps: ServerDeps,
@@ -687,29 +687,35 @@ export async function noteReviewProgress(
   const request = job.options.request
   if (iid === undefined || typeof request !== 'object' || request === null) return
   const steps = stepRow(progress.steps)
-  const tick = Math.floor(Date.parse(progress.updatedAt) / 60_000) || 0
   const row = steps
     ? [
         steps,
-        progress.minutesLeft !== undefined
-          ? `~${Math.max(1, Math.round(progress.minutesLeft))}`
-          : '',
         progress.findings ?? '',
         progress.agents ? `${progress.agents.running}/${progress.agents.total}` : '',
-        `@${tick}`,
       ].join(' ')
     : ''
   if (!row || shownSteps.get(job.id) === row) return
   shownSteps.set(job.id, row)
   if (shownSteps.size > 200) shownSteps.delete(shownSteps.keys().next().value ?? '')
+  const edited = await editStartedNote(deps, job, iid, request, progress).catch(() => false)
+  if (!edited && shownSteps.get(job.id) === row) shownSteps.delete(job.id)
+}
+
+async function editStartedNote(
+  deps: ServerDeps,
+  job: Job,
+  iid: number,
+  request: object,
+  progress: JobProgress,
+): Promise<boolean> {
   const gate = await deps.store.reviewGates.get(job.repo, iid)
-  if (!followsJob(gate, job)) return
+  if (!followsJob(gate, job)) return false
   const forge = deps.config.forges[job.repo.forge]?.create()
-  if (!forge?.updateMergeRequestNote) return
+  if (!forge?.updateMergeRequestNote) return false
   const mr = await forge.getMergeRequest?.(job.repo.path, iid).catch(() => undefined)
   const messages = await serverReviewMessages(deps, job.repo, mr?.description ?? '')
   const context = await actionContext(deps, job.repo, iid, messages)
-  if (!context) return
+  if (!context) return false
   const by = 'by' in request && typeof request.by === 'string' ? request.by : undefined
   const via = 'via' in request && typeof request.via === 'string' ? request.via : undefined
   const mcpUrl = await mcpPromoUrl(deps, job.repo, mr).catch(() => undefined)
@@ -727,15 +733,13 @@ export async function noteReviewProgress(
           ...(progress.minutesLeft !== undefined && { minutesLeft: progress.minutesLeft }),
           ...(progress.findings !== undefined && { findings: progress.findings }),
           ...(progress.agents && { agents: progress.agents }),
-          tick,
         }),
       },
     },
     messages,
   )
-  await forge
-    .updateMergeRequestNote(job.repo.path, iid, Number(gate.noteId), body)
-    .catch(() => undefined)
+  await forge.updateMergeRequestNote(job.repo.path, iid, Number(gate.noteId), body)
+  return true
 }
 
 /** Marks the gate of a closed or merged merge request; reopening clears it. */

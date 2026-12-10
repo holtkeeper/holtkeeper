@@ -15,8 +15,9 @@ export const PROGRESS_MARKER = `<!-- ${MARKER_PREFIX} progress -->`
 /** The note that says a review is running, once posted. */
 export interface ReviewProgress {
   /**
-   * Shows `stage` with the steps done and left and the estimated time left, refreshed about once a
-   * minute until the review ends. Returns at once and never throws.
+   * Shows `stage` with the steps done and left and the estimated time left as of this edit. The
+   * note is edited only when the steps it shows (states, the running step's detail) change, never
+   * because time passed. Returns at once and never throws.
    */
   update(stage: ReviewStage): void
   /** Removes the note (or, on forges that cannot delete notes, says the review finished). */
@@ -50,13 +51,17 @@ export function liveBadgeMarkdown(
   return linkedImage(messages.t('live.alt', { state }), url, decor.liveProgress)
 }
 
+const stageSteps = (stage: ReviewStage, verify: boolean) =>
+  liveSteps(stage, { verify, split: 'parts' in stage && stage.parts > 1 })
+
 /**
  * The progress note's text for `stage`, `elapsed` minutes after it started: the bold line, then
- * the linked live status image (its URL versioned by the steps, the time left and the whole
- * minutes elapsed, so every edit redraws it), the step panel image linked to live progress (Prepare, Review, Cross-check,
- * Verify, Post with the time left in the running step; English like its alt text) and the Cancel
- * review button with its hint after it when `decor` has them; without the step panel the step
- * row (`stepRow` of `liveSteps`) with the time left as text.
+ * the linked live status image (its URL versioned by the step row alone, so an edit showing other
+ * steps redraws it and the time never changes it), the step panel image linked to live progress
+ * (Prepare, Review, Cross-check, Verify, Post with the time left in the running step as of this
+ * text; English like its alt text) and the Cancel review button with its hint after it when
+ * `decor` has them; without the step panel the step row (`stepRow` of `liveSteps`) with the time
+ * left as text.
  */
 export function progressText(
   stage: ReviewStage,
@@ -66,8 +71,7 @@ export function progressText(
   decor?: ProgressDecor,
 ): string {
   const { t } = messages
-  const split = 'parts' in stage && stage.parts > 1
-  const steps = liveSteps(stage, { verify, split })
+  const steps = stageSteps(stage, verify)
   const minutes = minutesLeft(stage, elapsed, verify)
   const left = stepsLeftText(minutes)
   const row = `${stepRow(steps)} · ${left}`
@@ -76,16 +80,13 @@ export function progressText(
     : row
   return [
     t('progress.running'),
-    liveBadgeMarkdown(decor, messages, 'review running', `${row} @${Math.floor(elapsed)}`),
+    liveBadgeMarkdown(decor, messages, 'review running', stepRow(steps)),
     panel,
     decor?.cancel ? buttonRow([decor.cancel]) : '',
   ]
     .filter(Boolean)
     .join('\n\n')
 }
-
-/** How often the note's time left is refreshed while a stage runs. */
-const REFRESH_MS = 60_000
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -158,29 +159,32 @@ export async function startProgress(options: {
   }
   // Updates go out one at a time and stop once the review ends, so a late edit never overwrites
   // the final state.
+  const verify = options.verify !== false
   let current: { stage: ReviewStage; since: number } | undefined
   let shown = ''
   let ended = false
   let queue = Promise.resolve()
-  let timer: ReturnType<typeof setInterval> | undefined
   const show = () => {
     if (!current || ended) return
+    const key = stepRow(stageSteps(current.stage, verify))
+    if (key === shown) return
+    shown = key
     const text = progressText(
       current.stage,
       (Date.now() - current.since) / 60_000,
       messages,
-      options.verify !== false,
+      verify,
       options.intro,
     )
-    if (text === shown) return
-    shown = text
     queue = queue
       .then(() => (ended ? undefined : update(text)))
-      .catch((error: unknown) => log?.(`updating the progress note failed: ${errorText(error)}`))
+      .catch((error: unknown) => {
+        if (shown === key) shown = ''
+        log?.(`updating the progress note failed: ${errorText(error)}`)
+      })
   }
   const end = async () => {
     ended = true
-    if (timer) clearInterval(timer)
     await queue
   }
   return {
@@ -188,10 +192,6 @@ export async function startProgress(options: {
       if (ended || !forge.updateMergeRequestNote) return
       const sameStage = current?.stage.stage === stage.stage
       current = { stage, since: sameStage && current ? current.since : Date.now() }
-      if (!timer) {
-        timer = setInterval(show, REFRESH_MS)
-        timer.unref?.()
-      }
       show()
     },
     async finish() {

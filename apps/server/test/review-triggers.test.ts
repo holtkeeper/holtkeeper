@@ -41,6 +41,7 @@ const HEAD = 'c'.repeat(40)
 let store: Store
 let posted: { noteId: number; body: string }[]
 let edited: { noteId: number; body: string }[]
+let failingEdits: number
 let comments: string[]
 let authorId: string | undefined
 let mrState: string
@@ -72,8 +73,13 @@ const fakeForge = {
     posted.push({ noteId, body })
     return { noteId }
   },
-  updateMergeRequestNote: async (_repo: string, _id: number, noteId: number, body: string) =>
-    void edited.push({ noteId, body }),
+  updateMergeRequestNote: async (_repo: string, _id: number, noteId: number, body: string) => {
+    if (failingEdits > 0) {
+      failingEdits--
+      throw new Error('gateway timeout')
+    }
+    edited.push({ noteId, body })
+  },
   commentOnMergeRequest: async (_repo: string, _id: number, body: string) =>
     void comments.push(body),
   replyToDiscussion: async (_r: string, _id: number, _d: string, body: string) =>
@@ -220,6 +226,7 @@ beforeEach(() => {
   store = memoryStore()
   posted = []
   edited = []
+  failingEdits = 0
   comments = []
   authorId = undefined
   mrState = 'open'
@@ -484,26 +491,73 @@ describe('action links', () => {
       updatedAt: clock.toISOString(),
     })
     expect(edited.at(-1)?.body).toContain('/badge/steps/dr-1of3')
-    const progress = (minutesLeft: number) =>
+    const progress = (
+      minutesLeft: number,
+      at: string,
+      extra: { detail?: string; findings?: number; agents?: number } = {},
+    ) =>
       noteReviewProgress(deps(), job!, {
         steps: [
           { id: 'prepare', label: 'Prepare', status: 'done' },
-          { id: 'review', label: 'Review', status: 'running', detail: '1 of 3 parts' },
+          {
+            id: 'review',
+            label: 'Review',
+            status: 'running',
+            detail: extra.detail ?? '1 of 3 parts',
+          },
         ],
         minutesLeft,
-        updatedAt: clock.toISOString(),
+        ...(extra.findings !== undefined && { findings: extra.findings }),
+        ...(extra.agents !== undefined && { agents: { running: extra.agents, total: 3 } }),
+        updatedAt: at,
       })
-    await progress(7)
-    expect(edited.at(-1)?.body).toContain('~7.svg')
-    const ticks = edited.length
-    await progress(7.2)
-    expect(edited).toHaveLength(ticks)
-    await progress(6)
-    expect(edited.at(-1)?.body).toContain('~6.svg')
+    const shown = edited.length
+    await progress(7, '2026-12-10T10:03:00.000Z')
+    await progress(6, '2026-12-10T10:04:00.000Z')
+    await progress(5.2, '2026-12-10T10:05:00.000Z')
+    expect(edited).toHaveLength(shown)
+    await progress(5, '2026-12-10T10:05:30.000Z', { detail: '2 of 3 parts' })
+    expect(edited).toHaveLength(shown + 1)
+    expect(edited.at(-1)?.body).toContain('/badge/steps/dr-2of3sss~5.svg')
+    expect(edited.at(-1)?.body).toContain('~5 min left')
+    await progress(4, '2026-12-10T10:06:00.000Z', { detail: '2 of 3 parts' })
+    expect(edited).toHaveLength(shown + 1)
+    await progress(4, '2026-12-10T10:06:10.000Z', { detail: '2 of 3 parts', findings: 2 })
+    expect(edited).toHaveLength(shown + 2)
+    await progress(3, '2026-12-10T10:06:20.000Z', {
+      detail: '2 of 3 parts',
+      findings: 2,
+      agents: 1,
+    })
+    expect(edited).toHaveLength(shown + 3)
     clock = new Date('2026-12-10T10:09:00.000Z')
     await noteReviewEnded(deps(), { ...job!, status: 'succeeded' })
     expect(edited.at(-1)?.body).toContain('Review finished at 10:09 UTC')
     expect(edited.at(-1)?.body).toContain('/badge/steps/ddddd.svg')
+  })
+
+  test('a failed edit of the started note is retried by the next report of the same step', async () => {
+    await hook('Merge Request Hook', opened())
+    await cancelReview(deps(), repo, 7)
+    await act(tokenOf(posted.at(-1)?.body ?? '', 'Start review')!)
+    const job = (await reviewJobs()).find((each) => each.status === 'queued')
+    const report = (at: string) =>
+      noteReviewProgress(deps(), job!, {
+        steps: [
+          { id: 'prepare', label: 'Prepare', status: 'done' },
+          { id: 'review', label: 'Review', status: 'running' },
+        ],
+        minutesLeft: 6,
+        updatedAt: at,
+      })
+    const shown = edited.length
+    failingEdits = 1
+    await report('2026-12-10T10:03:00.000Z')
+    expect(edited).toHaveLength(shown)
+    await report('2026-12-10T10:04:00.000Z')
+    expect(edited).toHaveLength(shown + 1)
+    await report('2026-12-10T10:05:00.000Z')
+    expect(edited).toHaveLength(shown + 1)
   })
 
   test('action pages speak the action and answer done or already', async () => {

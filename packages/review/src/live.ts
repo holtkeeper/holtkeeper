@@ -197,8 +197,9 @@ const MAX_REFRESHES = 90
  * minutes left (none while preparing), the agents working (`liveAgents`; the total stays the
  * largest seen, so it never shrinks after a split review), the findings so far (candidates of the
  * finished part passes, then the findings being verified) and the merge request it reviews. While
- * a stage runs the same stage is reported again about once a minute, so the minutes left move;
- * that stops at the post stage, when `signal` aborts, or after an hour and a half.
+ * a stage runs the same stage is reported again about once a minute, so the minutes left move in
+ * live views (notes ignore reports that only move the time); that stops at the post stage, when
+ * `signal` aborts, or after an hour and a half.
  */
 export function liveProgress(options: {
   report: (progress: Omit<JobProgress, 'updatedAt'>) => void
