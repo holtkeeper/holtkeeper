@@ -539,7 +539,7 @@ const quoted = (lines: readonly string[]) =>
 /**
  * The first message's buttons as one row with their plain links under it; `editReview` comes
  * first and points at the rules page, or at the forge's edit page of `REVIEW.md` when that file
- * is all the page reads (it includes the repository's REVIEW.md and has no text of its own).
+ * is all the page reads (no page text, no other include; nested and context files aside).
  * Without review rules it is left out (the rules callout has its own buttons).
  */
 export function introButtons(
@@ -549,11 +549,20 @@ export function introButtons(
   if (!intro) return []
   const edit = intro.editReview
   const hasRules = rules.hasRules ?? (rules.reviewMd !== undefined && rules.reviewMd !== 'none')
-  const ownText = (rules.ruleSources ?? []).some(
-    (source) => (source.kind === 'page' || source.kind === 'virtual') && !source.otherRepo,
+  const onlyReviewMd = (rules.ruleSources ?? []).every(
+    (source) =>
+      isContextSource(source) ||
+      source.skipped !== undefined ||
+      source.kind === 'defaults' ||
+      source.kind === 'image-checks' ||
+      source.kind === 'nested-review' ||
+      (source.kind === 'review' &&
+        source.path === 'REVIEW.md' &&
+        !source.otherRepo &&
+        (source.status ?? 'ok') === 'ok'),
   )
   const editHref =
-    rules.reviewMd === 'repo' && !ownText ? edit?.editFileUrl?.('REVIEW.md') : undefined
+    rules.reviewMd === 'repo' && onlyReviewMd ? edit?.editFileUrl?.('REVIEW.md') : undefined
   const editButton: NoteButton | undefined =
     edit && hasRules
       ? { label: edit.label, href: editHref ?? edit.href, ...(edit.image && { image: edit.image }) }

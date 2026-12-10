@@ -486,6 +486,11 @@ test('introButtons puts Edit REVIEW.md first: the rules page, or the forge edito
     introButtons(intro, { reviewMd: 'repo', hasRules: true, ruleSources: [page, included] })[0]
       ?.href,
   ).toBe('https://panel.test/rules')
+  const style = { label: 'docs/style.md', kind: 'include' as const, path: 'docs/style.md' }
+  expect(
+    introButtons(intro, { reviewMd: 'repo', hasRules: true, ruleSources: [included, style] })[0]
+      ?.href,
+  ).toBe('https://panel.test/rules')
   expect(
     introButtons(intro, { reviewMd: 'virtual', hasRules: true, ruleSources: [page] })[0]?.href,
   ).toBe('https://panel.test/rules')
