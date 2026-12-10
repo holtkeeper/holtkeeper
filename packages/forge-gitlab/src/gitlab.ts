@@ -1048,9 +1048,27 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
     },
 
     fileWebUrl(repo, path, ref, line) {
-      const file = path.split('/').map(encodeURIComponent).join('/')
+      const file = path
+        .split('/')
+        .filter((part) => part !== '..')
+        .map(encodeURIComponent)
+        .join('/')
       const base = `${options.url.replace(/\/+$/, '')}/${repo}/-/blob/${encodeURIComponent(ref)}/${file}`
       return line ? `${base}#L${line}` : base
+    },
+
+    repoWebUrl(repo) {
+      return `${options.url.replace(/\/+$/, '')}/${repo}`
+    },
+
+    treeWebUrl(repo, path, ref) {
+      const folder = path
+        .split('/')
+        .filter((part) => part && part !== '.' && part !== '..')
+        .map(encodeURIComponent)
+        .join('/')
+      const base = `${options.url.replace(/\/+$/, '')}/${repo}/-/tree/${encodeURIComponent(ref)}`
+      return folder ? `${base}/${folder}` : base
     },
 
     fileEditUrl(repo, path, ref) {

@@ -13,6 +13,7 @@ import {
 import type { Job, JobStatus, Store } from '@holtkeeper/store'
 
 import { inFleet } from './access-sync.ts'
+import { plainRepoLabel, repoLabel } from './api-surface/repo-arg.ts'
 import { reviewTargetOf } from './mr-status.ts'
 import type { RequestOutcome } from './review-gate.ts'
 import { levelText, reviewAnalyzerOf, reviewModeFor } from './review-mode.ts'
@@ -371,11 +372,16 @@ export function reviewToolsAccess(
 ): ReviewToolsAccess {
   const now = deps.now ?? (() => new Date())
 
-  const find = async (value: string, query: { mergeRequest?: number; branch?: string }) => {
-    const repo = parseRepo(value)
+  const nameOf = repoLabel(() => deps.config)
+
+  const find = async (input: string, query: { mergeRequest?: number; branch?: string }) => {
+    const repo = parseRepo(input)
     const forge = repo && deps.config.forges[repo.forge]?.create()
     if (!repo || !forge || !canRead(repo))
-      throw new ToolError(`No repository ${value} you may read reviews of; pass forge:path.`)
+      throw new ToolError(
+        `No repository ${plainRepoLabel(input)} you may read reviews of; pass its path, e.g. group/app.`,
+      )
+    const value = nameOf(input)
     const bot = deps.config.jobs?.botUsernames?.[repo.forge]
     const who = `Holtkeeper${bot ? ` (forge user ${bot})` : ''}`
     const mr = await findMergeRequest(forge, repo, query).catch((error: unknown) => {

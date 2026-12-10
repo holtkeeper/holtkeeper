@@ -182,7 +182,7 @@ describe('code_review', () => {
       { repo: 'work:shapes/widget', branch: 'feature/round-widgets' },
       { tracked: true },
     )
-    expect(text).toContain('## work:shapes/widget!7 Round the widget corners')
+    expect(text).toContain('## shapes/widget!7 Round the widget corners')
     expect(text).toContain(
       '**Review: Needs changes** (full, 2026-11-10T10:00:00.000Z, reviewed aaaaaaaa, older than the head)',
     )
@@ -325,13 +325,13 @@ describe('code_review', () => {
 
   test('tells a missing merge request, missing access and a forge outage apart', async () => {
     expect(statusText({ repo: 'work:shapes/widget', mergeRequest: 8 })).rejects.toThrow(
-      'Holtkeeper sees no merge request !8 in work:shapes/widget',
+      'Holtkeeper sees no merge request !8 in shapes/widget',
     )
     expect(statusText({ repo: 'work:shapes/widget', mergeRequest: 403 })).rejects.toThrow(
-      'Holtkeeper could not read merge requests of work:shapes/widget: forbidden. Ask a maintainer to give it access',
+      'Holtkeeper could not read merge requests of shapes/widget: forbidden. Ask a maintainer to give it access',
     )
     expect(statusText({ repo: 'work:shapes/widget', mergeRequest: 500 })).rejects.toThrow(
-      'The forge did not answer for work:shapes/widget: bad gateway. Try again in a moment.',
+      'The forge did not answer for shapes/widget: bad gateway. Try again in a moment.',
     )
   })
 
@@ -416,14 +416,14 @@ describe('code_review', () => {
   })
 
   test('refuses unreadable repositories, unknown branches and missing arguments', async () => {
-    expect(statusText({ repo: 'work:colors/red', branch: 'x' })).rejects.toThrow(
-      'No repository work:colors/red you may read reviews of',
+    expect(statusText({ repo: 'colors/red', branch: 'x' })).rejects.toThrow(
+      'No repository colors/red you may read reviews of',
     )
     expect(
       statusText({ repo: 'work:shapes/widget', branch: 'x' }, { canRead: false }),
     ).rejects.toThrow('you may read reviews of')
     expect(statusText({ repo: 'work:shapes/widget', branch: 'feature/none' })).rejects.toThrow(
-      'there is none from branch feature/none in work:shapes/widget. Push the branch, open a merge request',
+      'there is none from branch feature/none in shapes/widget. Push the branch, open a merge request',
     )
     expect(statusText({ repo: 'work:shapes/widget' })).rejects.toThrow(
       'Pass branch or mergeRequest.',

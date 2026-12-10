@@ -13,7 +13,7 @@ import { type AskDeps, askService, buildAskPrompt, mcpAskOf, renderAnswer } from
 const principal: Principal = { id: 'u1', name: 'Uma', provider: 'test', grants: [] }
 
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only what resolving a repository target reads
-const config = { forges: { gitlab: {} }, repos: {} } as unknown as HoltkeeperConfig
+const config = { forges: { gitlab: {} }, fleet: {}, repos: {} } as unknown as HoltkeeperConfig
 
 const entry = (value: unknown): SettingEntry =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the fields `mcpAskOf` reads
@@ -118,7 +118,7 @@ describe('buildAskPrompt', () => {
         repo: 'gitlab:acme/shop',
         files: ['a.ts'],
       }),
-    ).toBe('Repository: gitlab:acme/shop\nFiles: a.ts\nQuestion: Where do sizes live?')
+    ).toBe('Repository: acme/shop\nFiles: a.ts\nQuestion: Where do sizes live?')
   })
 })
 
@@ -168,7 +168,7 @@ describe('askService', () => {
       taskKind: 'ask',
       capabilities: [],
       maxCostUsd: 0.3,
-      prompt: 'Repository: gitlab:acme/shop\nQuestion: Where do widget sizes live?',
+      prompt: 'Repository: acme/shop\nQuestion: Where do widget sizes live?',
     })
     expect(await access?.ask({ ...input, question: ' where do widget sizes LIVE? ' }, ctx())).toBe(
       text ?? '',

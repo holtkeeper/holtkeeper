@@ -177,7 +177,7 @@ describe('security_findings', () => {
       body.groups.map((group) => `${group.advisory} ${group.package}`),
     )
     expect(repoLines(text)).toEqual(
-      body.groups.flatMap((group) => group.repos.map((repo) => repo.repo)),
+      body.groups.flatMap((group) => group.repos.map((repo) => repo.repo.replace('work:', ''))),
     )
   })
 
@@ -223,7 +223,7 @@ describe('license_overview', () => {
       `# Licenses across ${body.kpi.repos} repositories: ${body.kpi.packages} packages, ${body.kpi.denied} denied, ${body.kpi.review} need review`,
     )
     expect(section(text, 'Repositories').map((line) => /`([^`]+)`/.exec(line)?.[1])).toEqual(
-      body.repos.map((row) => row.repo),
+      body.repos.map((row) => row.repo.replace('work:', '')),
     )
     expect(section(text, 'Violations').map((line) => /\*\*(\S+)\*\*/.exec(line)?.[1])).toEqual(
       body.violations.map((violation) => violation.package),
@@ -232,9 +232,9 @@ describe('license_overview', () => {
 
   test('narrows to one repository', async () => {
     const text = await run('license_overview', 'admin', { repo: 'work:acme/pay-core' })
-    expect(text).toStartWith('# Licenses of `work:acme/pay-core`')
+    expect(text).toStartWith('# Licenses of `acme/pay-core`')
     expect(section(text, 'Violations')).toEqual([
-      '- **sprocket** (npm) unlisted: MPL-2.0, versions 1.0.0, because of MPL-2.0; in `work:acme/pay-core`',
+      '- **sprocket** (npm) unlisted: MPL-2.0, versions 1.0.0, because of MPL-2.0; in `acme/pay-core`',
     ])
   })
 
@@ -243,14 +243,14 @@ describe('license_overview', () => {
     const text = await run('license_overview', 'web')
     expect(body.repos.map((row) => row.repo)).toEqual(['work:acme/web-shop'])
     expect(section(text, 'Repositories').map((line) => /`([^`]+)`/.exec(line)?.[1])).toEqual([
-      'work:acme/web-shop',
+      'acme/web-shop',
     ])
     expect(text).not.toContain('sprocket')
     expect(body.policy).toBeUndefined()
     expect(text).not.toContain('Policy')
     expect(await run('license_overview', 'admin')).toContain('Policy')
     expect(await run('license_overview', 'web', { repo: 'work:acme/pay-core' })).toBe(
-      'No license scan of `work:acme/pay-core` you may read.',
+      'No license scan of `acme/pay-core` you may read.',
     )
   })
 })

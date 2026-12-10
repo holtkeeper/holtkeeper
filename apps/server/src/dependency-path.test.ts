@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { dependencyPath } from './external-files.ts'
+import { dependencyPath } from './dependency-path.ts'
 
 describe('dependencyPath', () => {
   test('names the package a node_modules path points into', () => {

@@ -3,6 +3,8 @@ import type { QaChangeView, QaSummaryView, QaTaskList, QaTaskView } from '@holtk
 import type { QaChangeKind } from '@holtkeeper/qa'
 import { z } from 'zod'
 
+import { type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
+
 /** What the `qa` toolset reads for one caller. */
 export interface QaToolsAccess {
   /** Tasks with changes in the last `days`, as `GET /api/qa/tasks` answers the caller. */
@@ -26,7 +28,7 @@ const kindLabels: Record<QaChangeKind, string> = {
   merge: 'local merge, no review',
 }
 
-const repoName = (repo: { forge: string; path: string }) => `${repo.forge}:${repo.path}`
+const repoKey = (repo: { forge: string; path: string }) => `${repo.forge}:${repo.path}`
 
 const counts = ({ merged, open, direct }: QaTaskList['tasks'][number]['counts']) =>
   [merged ? `${merged} merged` : '', open ? `${open} open` : '', direct ? `${direct} direct` : '']
@@ -34,7 +36,7 @@ const counts = ({ merged, open, direct }: QaTaskList['tasks'][number]['counts'])
     .join(', ')
 
 /** The Markdown answer of `qa_tasks`. */
-function renderTasks(list: QaTaskList, query: string): string {
+function renderTasks(list: QaTaskList, query: string, nameOf: RepoLabel): string {
   const needle = query.trim().toLowerCase()
   const rows = list.tasks.filter(
     (task) =>
@@ -49,11 +51,13 @@ function renderTasks(list: QaTaskList, query: string): string {
       `${list.repos.pending} of ${list.repos.listed} repositories are still being read; call again in a minute for the full list.`,
     )
   if (list.repos.failed.length)
-    lines.push(`Could not read: ${list.repos.failed.map((repo) => `\`${repo}\``).join(', ')}.`)
+    lines.push(
+      `Could not read: ${list.repos.failed.map((repo) => `\`${nameOf(repo)}\``).join(', ')}.`,
+    )
   if (!rows.length) lines.push('', needle ? 'No task matches.' : 'No task has changes.')
   for (const task of rows.slice(0, TASKS_MAX))
     lines.push(
-      `- **${task.key}** ${task.title || '(no title)'}${task.issue?.status ? ` [${task.issue.status}]` : ''} — ${task.repos.map(repoName).join(', ')} · ${counts(task.counts)} · last ${task.lastAt}${task.summary ? ` · test notes ${task.summary === 'stale' ? 'outdated' : 'current'}` : ''}`,
+      `- **${task.key}** ${task.title || '(no title)'}${task.issue?.status ? ` [${task.issue.status}]` : ''} — ${task.repos.map(nameOf).join(', ')} · ${counts(task.counts)} · last ${task.lastAt}${task.summary ? ` · test notes ${task.summary === 'stale' ? 'outdated' : 'current'}` : ''}`,
     )
   if (rows.length > TASKS_MAX)
     lines.push(`… and ${rows.length - TASKS_MAX} more; pass query to narrow.`)
@@ -128,14 +132,14 @@ function renderSummary(summary: QaSummaryView): string[] {
 }
 
 /** The Markdown answer of `qa_task`. */
-function renderTask(task: QaTaskView): string {
+function renderTask(task: QaTaskView, nameOf: RepoLabel): string {
   const lines = [
     `## ${task.key} ${task.title}`,
     [
       task.issue?.type,
       task.issue?.status,
       task.url,
-      `${task.changes.length} changes in ${task.repos.map(repoName).join(', ')}`,
+      `${task.changes.length} changes in ${task.repos.map(nameOf).join(', ')}`,
     ]
       .filter(Boolean)
       .join(' · '),
@@ -143,9 +147,9 @@ function renderTask(task: QaTaskView): string {
   if (task.pending)
     lines.push(`${task.pending} repositories are still being read; the task may have more changes.`)
   for (const repo of task.repos) {
-    const key = repoName(repo)
-    lines.push('', `### ${key}`)
-    for (const change of task.changes.filter((item) => repoName(item.repo) === key))
+    const key = repoKey(repo)
+    lines.push('', `### ${nameOf(repo)}`)
+    for (const change of task.changes.filter((item) => repoKey(item.repo) === key))
       lines.push(...renderChange(change))
   }
   if (task.summary) lines.push(...renderSummary(task.summary))
@@ -162,8 +166,12 @@ function renderTask(task: QaTaskView): string {
  * repositories, `qa_task` shows one task's merge requests and direct commits per repository with
  * their files and the newest stored test notes. Read-only: test notes are
  * written on request in the web panel, never by these tools, so agents spend no AI tokens here.
+ * Answers name repositories by `nameOf`.
  */
-export function qaToolset(access: QaToolsAccess): RegistryToolset {
+export function qaToolset(
+  access: QaToolsAccess,
+  nameOf: RepoLabel = plainRepoLabel,
+): RegistryToolset {
   return {
     name: 'qa',
     instructions:
@@ -180,7 +188,8 @@ export function qaToolset(access: QaToolsAccess): RegistryToolset {
             .describe('Period in days: 7, 30 or 90'),
           query: z.string().max(100).optional().describe('Filter by key, title or repository path'),
         }),
-        run: async ({ days, query }) => renderTasks(await access.tasks({ days }), query ?? ''),
+        run: async ({ days, query }) =>
+          renderTasks(await access.tasks({ days }), query ?? '', nameOf),
         subject: ({ query }) => query || undefined,
       }),
       defineTool({
@@ -190,7 +199,7 @@ export function qaToolset(access: QaToolsAccess): RegistryToolset {
         input: z.object({
           key: z.string().trim().min(1).max(100).describe('Ticket key, e.g. ABC-123'),
         }),
-        run: async ({ key }) => renderTask(await access.task(key)),
+        run: async ({ key }) => renderTask(await access.task(key), nameOf),
         subject: ({ key }) => key,
       }),
     ],

@@ -8,11 +8,13 @@ export interface LibraryQuery {
 
 /**
  * Who asks: `repo` (`forge:path`) picks the default version, the one that repository resolves;
- * `canRead` hides repositories the caller may not read from `usedBy` lists.
+ * `canRead` hides repositories the caller may not read from `usedBy` lists; `label` is how
+ * answers name a repository key (default: the key itself).
  */
 export interface LibraryCaller {
   repo?: string
   canRead?: (repo: string) => boolean
+  label?: (repo: string) => string
 }
 
 /**

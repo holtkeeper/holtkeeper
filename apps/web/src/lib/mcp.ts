@@ -104,6 +104,7 @@ export const toolParams = (tool: McpTool): McpToolParam[] => {
 
 const packageTools = new Set([
   'find_packages',
+  'package_location',
   'package_api',
   'package_changes',
   'package_usage',

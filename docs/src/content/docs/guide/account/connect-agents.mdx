@@ -196,13 +196,17 @@ A daily chart shows answered over failed calls. Tool calls do not call a model, 
 
 ## Browse the tool reference
 
-**Tool reference** is read live from the endpoint, so it lists exactly the tools you get. Tools are split into **Packages** (API, docs, source, versions, changes and usages of your own packages and of third-party libraries at the version each repository uses), **Repository** (commit conventions, code review, release rules, status and changes), **Ask** (where the `mcp.ask` setting is on) and **QA tasks**. Every token gets every tool your access allows; the only choice per token is whether it reports exposed secrets. Each tool shows its description and arguments, and the list can be filtered.
+**Tool reference** is read live from the endpoint, so it lists exactly the tools you get. Tools are split into **Packages** (where a package lives, API, docs, source, versions, changes and usages of your own packages and of third-party libraries at the version each repository uses), **Repository** (commit conventions, code review, release rules, status and changes), **Ask** (where the `mcp.ask` setting is on) and **QA tasks**. Every token gets every tool your access allows; the only choice per token is whether it reports exposed secrets. Each tool shows its description and arguments, and the list can be filtered.
 
 <Screen title="Account › Connect agents › Tool reference">
   <Stack>
     <Facts
       items={[
         ['find_packages', 'Find packages and exports · query, repo, kind, limit'],
+        [
+          'package_location',
+          'Where a package lives: repository, folder, files and docs links · package, symbol',
+        ],
         [
           'evaluate_dependency',
           'What the organization knows about a dependency before adding or upgrading it',

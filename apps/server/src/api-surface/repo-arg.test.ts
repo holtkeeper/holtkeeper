@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 
 import { parseConfig } from '@holtkeeper/core'
+import { liveConfig } from '@holtkeeper/managed-config'
 
-import { knownRepoChecker, repoArgResolver } from './repo-arg.ts'
+import {
+  knownRepoChecker,
+  plainRepoLabel,
+  repoArgChoices,
+  repoArgResolver,
+  repoLabel,
+} from './repo-arg.ts'
 
 const forge = (url: string) => ({ kind: 'gitlab', url, create: () => ({}) as never })
 
@@ -72,6 +79,90 @@ describe('repoArgResolver forms', () => {
     expect(resolve('https://forge.test/shapes/widget/-/tree/main')).toBe('work:shapes/widget')
     expect(resolve('forge.test/shapes/widget')).toBe('work:shapes/widget')
     expect(resolve('shapes/widget/-/blob/main/a.ts')).toBe('work:shapes/widget')
+  })
+})
+
+describe('repoLabel', () => {
+  test('names a repository by its plain path while that path resolves back to it', () => {
+    const label = repoLabel(() => two)
+    expect(label('work:shapes/widget')).toBe('shapes/widget')
+    expect(label({ forge: 'open', path: 'kits/some-lib' })).toBe('kits/some-lib')
+    expect(label('not a key')).toBe('not a key')
+  })
+
+  test('falls back to the forge web address when the path alone is ambiguous', () => {
+    const config = parseConfig({
+      forges: {
+        work: forge('https://forge.test'),
+        open: forge('https://code.example:8443/gitlab/'),
+      },
+    })
+    const label = repoLabel(() => config)
+    const resolve = repoArgResolver(() => config)
+    expect(label('work:shapes/widget')).toBe('forge.test/shapes/widget')
+    expect(label('open:shapes/widget')).toBe('https://code.example:8443/gitlab/shapes/widget')
+    for (const key of ['work:shapes/widget', 'open:shapes/widget'])
+      expect(resolve(label(key))).toBe(key)
+  })
+
+  test('keeps forge:path when nothing else resolves back, and follows config changes', () => {
+    let config = parseConfig({
+      forges: { work: forge('https://forge.test'), copy: forge('https://forge.test') },
+    })
+    const label = repoLabel(() => config)
+    expect(label('copy:shapes/widget')).toBe('copy:shapes/widget')
+    expect(label('gone:shapes/widget')).toBe('gone:shapes/widget')
+    config = one
+    expect(label('work:shapes/widget')).toBe('shapes/widget')
+  })
+
+  test('follows a live config, which stays one object while its forges change', () => {
+    let current = one
+    const live = liveConfig({ current: () => current })
+    const label = repoLabel(() => live)
+    const resolve = repoArgResolver(() => live)
+    expect(label('work:shapes/widget')).toBe('shapes/widget')
+    current = parseConfig({
+      forges: { work: forge('https://forge.test'), open: forge('https://code.example') },
+    })
+    expect(label('work:shapes/widget')).toBe('forge.test/shapes/widget')
+    expect(resolve(label('work:shapes/widget'))).toBe('work:shapes/widget')
+  })
+
+  test('plainRepoLabel drops the forge', () => {
+    expect(plainRepoLabel('work:shapes/widget')).toBe('shapes/widget')
+    expect(plainRepoLabel({ forge: 'work', path: 'shapes/widget' })).toBe('shapes/widget')
+    expect(plainRepoLabel('https://elsewhere.test/shapes/widget')).toBe(
+      'https://elsewhere.test/shapes/widget',
+    )
+    expect(plainRepoLabel('git@forge.test:shapes/widget')).toBe('git@forge.test:shapes/widget')
+  })
+})
+
+describe('repoArgChoices', () => {
+  test('names every repository a path several forges fit could mean', () => {
+    const shared = parseConfig({
+      forges: { work: forge('https://forge.test'), open: forge('https://code.example/sub') },
+      fleet: {
+        work: { include: ['dup/*'], exclude: [] },
+        open: { include: ['dup/*', 'kits/*'], exclude: [] },
+      },
+    })
+    const choices = repoArgChoices(() => shared)
+    expect(choices('dup/kite')).toEqual(['forge.test/dup/kite', 'code.example/sub/dup/kite'])
+    expect(choices('toys/kite')).toEqual(['forge.test/toys/kite', 'code.example/sub/toys/kite'])
+    expect(choices('kits/kite')).toEqual([])
+    expect(choices('work:dup/kite')).toEqual([])
+    expect(choices('https://elsewhere.test/dup/kite')).toEqual([])
+    expect(repoArgChoices(() => one)('dup/kite')).toEqual([])
+    expect(
+      repoArgChoices(
+        () => shared,
+        (repo) => repo.forge === 'work',
+      )('dup/kite'),
+    ).toEqual(['forge.test/dup/kite'])
+    const resolve = repoArgResolver(() => shared)
+    expect(choices('dup/kite').map(resolve)).toEqual(['work:dup/kite', 'open:dup/kite'])
   })
 })
 

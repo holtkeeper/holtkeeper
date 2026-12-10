@@ -4,6 +4,7 @@ import type { FindingsResponse, LicensePolicySummary, LicensesOverview } from '@
 import { z } from 'zod'
 
 import type { RepoFilter } from '../api-surface/catalog.ts'
+import { REPO_FORMS, type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
 import type { ServerDeps } from '../context.ts'
 import { type FindingsFilter, readFindings } from '../findings.ts'
 import { createFleetCache } from '../fleet-cache.ts'
@@ -74,7 +75,8 @@ export function supplyToolsAccess(
 
 const day = (timestamp: string) => timestamp.slice(0, 10)
 const list = (values: readonly string[]) => values.join(', ')
-const code = (values: readonly string[]) => values.map((value) => `\`${value}\``).join(', ')
+const code = (values: readonly string[], nameOf: RepoLabel) =>
+  values.map((value) => `\`${nameOf(value)}\``).join(', ')
 
 const findingStatuses = ['open', 'allowlisted'] as const
 const severities = ['critical', 'high', 'medium', 'low', 'unknown'] as const
@@ -82,6 +84,7 @@ const severities = ['critical', 'high', 'medium', 'low', 'unknown'] as const
 function renderFindings(
   response: FindingsResponse,
   options: { severity?: string; status?: string; limit: number },
+  nameOf: RepoLabel,
 ): string {
   const { severities: counts } = response
   const groups = response.groups.filter(
@@ -102,7 +105,7 @@ function renderFindings(
       `- **${group.advisory}**${group.aliases.length ? ` (${list(group.aliases)})` : ''} ${group.package} (${group.ecosystem}) — ${group.severity}, ${group.status}${group.summary ? `: ${group.summary}` : ''}. ${group.fixedIn.length ? `Fixed in ${list(group.fixedIn)}` : 'No fix'}; first seen ${day(group.firstSeenAt)}${group.url ? `; ${group.url}` : ''}`,
       ...group.repos.map(
         (repo) =>
-          `  - \`${repo.repo}\`: ${list(repo.versions)} in ${code(repo.sources)}, ${repo.status}`,
+          `  - \`${nameOf(repo.repo)}\`: ${list(repo.versions)} in ${repo.sources.map((source) => `\`${source}\``).join(', ')}, ${repo.status}`,
       ),
     ]),
     ...(groups.length > shown.length
@@ -116,18 +119,22 @@ function renderPolicy(policy: LicensePolicySummary): string {
   return `Policy${policy.preset ? ` (${policy.preset})` : ''}: allow ${list(policy.allow) || 'nothing'}; deny ${list(policy.deny) || 'nothing'}${policy.review.length ? `; needs review ${list(policy.review)}` : ''}${policy.ignore.length ? `; ignore ${list(policy.ignore)}` : ''}; unknown licenses ${policy.unknown === 'violation' ? 'are violations' : 'warn'}${policy.devDependencies === 'ignore' ? '; dev-only dependencies are not judged' : ''}${policy.requireProjectLicense ? '; a project license file is required' : ''}${policy.overrides ? `; ${policy.overrides} narrower override${policy.overrides === 1 ? '' : 's'}` : ''}.${exceptions.length ? `\nExceptions: ${exceptions.map((exception) => `${exception.package}${exception.version ? `@${exception.version}` : ''}${exception.license ? ` (${exception.license})` : ''}: ${exception.reason}${exception.expires ? `, until ${exception.expires}` : ''}`).join('; ')}.` : ''}`
 }
 
-function renderLicenses(overview: LicensesOverview, repo: string | undefined): string {
+function renderLicenses(
+  overview: LicensesOverview,
+  repo: string | undefined,
+  nameOf: RepoLabel,
+): string {
   const rows = repo ? overview.repos.filter((row) => row.repo === repo) : overview.repos
   const violations = repo
     ? overview.violations.filter((violation) => violation.repos.includes(repo))
     : overview.violations
   if (!rows.length)
     return repo
-      ? `No license scan of \`${repo}\` you may read.`
+      ? `No license scan of \`${nameOf(repo)}\` you may read.`
       : 'No license scan of a repository you may read.'
   const { kpi, policy } = overview
   const header = repo
-    ? `# Licenses of \`${repo}\``
+    ? `# Licenses of \`${nameOf(repo)}\``
     : `# Licenses across ${kpi.repos} repositories: ${kpi.packages} packages, ${kpi.denied} denied, ${kpi.review} need review, ${kpi.unknown} unknown, ${kpi.licenses} licenses (${kpi.allowedLicenses} allowed), ${kpi.internal} internal, ${kpi.missingLicenseFile} missing a license file`
   return [
     header,
@@ -137,14 +144,14 @@ function renderLicenses(overview: LicensesOverview, repo: string | undefined): s
     ...(violations.length
       ? violations.map(
           (violation) =>
-            `- **${violation.package}** (${violation.ecosystem}) ${violation.verdict}: ${list(violation.licenses) || 'no license'}, versions ${list(violation.versions)}${violation.culprits.length ? `, because of ${list(violation.culprits)}` : ''}${violation.dev ? ', dev only' : ''}; in ${code(violation.repos)}`,
+            `- **${violation.package}** (${violation.ecosystem}) ${violation.verdict}: ${list(violation.licenses) || 'no license'}, versions ${list(violation.versions)}${violation.culprits.length ? `, because of ${list(violation.culprits)}` : ''}${violation.dev ? ', dev only' : ''}; in ${code(violation.repos, nameOf)}`,
         )
       : ['None.']),
     '',
     '## Repositories',
     ...rows.map(
       (row) =>
-        `- \`${row.repo}\`: ${row.packages} packages — ${row.verdicts.denied} denied, ${row.verdicts.unlisted} need review, ${row.verdicts.unknown} unknown, ${row.verdicts.allowed} allowed, ${row.verdicts.ignored} ignored, ${row.verdicts.internal} internal${row.verdicts.excepted ? `, ${row.verdicts.excepted} excepted` : ''}${row.licenseFile === 'missing' ? '; license file missing' : ''}; scanned ${day(row.createdAt)}`,
+        `- \`${nameOf(row.repo)}\`: ${row.packages} packages — ${row.verdicts.denied} denied, ${row.verdicts.unlisted} need review, ${row.verdicts.unknown} unknown, ${row.verdicts.allowed} allowed, ${row.verdicts.ignored} ignored, ${row.verdicts.internal} internal${row.verdicts.excepted ? `, ${row.verdicts.excepted} excepted` : ''}${row.licenseFile === 'missing' ? '; license file missing' : ''}; scanned ${day(row.createdAt)}`,
     ),
     ...(repo
       ? []
@@ -158,26 +165,33 @@ function renderLicenses(overview: LicensesOverview, repo: string | undefined): s
 
 /**
  * `security_findings` and `license_overview` over `access`: the same groups, rows and narrowing
- * as `GET /api/audits/findings` and `GET /api/licenses`, as text.
+ * as `GET /api/audits/findings` and `GET /api/licenses`, as text, naming repositories by `nameOf`.
  */
-export function supplyTools(access: SupplyToolsAccess): RegistryTool[] {
+export function supplyTools(
+  access: SupplyToolsAccess,
+  nameOf: RepoLabel = plainRepoLabel,
+): RegistryTool[] {
   return [
     defineTool({
       name: 'security_findings',
       description:
         'Vulnerability findings from the newest audit of every repository you may read audits of, one entry per advisory and package with severity, fixed versions, the affected repositories and whether a fix is running or the finding is allowlisted. Narrow with repo, severity or status.',
       input: z.object({
-        repo: z.string().optional().describe('Only this repository, as forge:path'),
+        repo: z.string().optional().describe(`Only this repository, ${REPO_FORMS}`),
         severity: z.enum(severities).optional(),
         status: z.enum(findingStatuses).optional(),
         limit: z.number().int().min(1).max(200).optional().describe('Default 50'),
       }),
       run: async ({ repo, severity, status, limit }) =>
-        renderFindings(await access.findings(repo ? { repos: [repo] } : {}), {
-          ...(severity ? { severity } : {}),
-          ...(status ? { status } : {}),
-          limit: limit ?? 50,
-        }),
+        renderFindings(
+          await access.findings(repo ? { repos: [repo] } : {}),
+          {
+            ...(severity ? { severity } : {}),
+            ...(status ? { status } : {}),
+            limit: limit ?? 50,
+          },
+          nameOf,
+        ),
       subject: ({ repo }) => repo,
     }),
     defineTool({
@@ -185,9 +199,9 @@ export function supplyTools(access: SupplyToolsAccess): RegistryTool[] {
       description:
         'License compliance from the newest license scan of every repository you may read analyses of: totals, the license policy, packages it denies or wants reviewed, a row per repository and the license mix. Pass repo for one repository.',
       input: z.object({
-        repo: z.string().optional().describe('Only this repository, as forge:path'),
+        repo: z.string().optional().describe(`Only this repository, ${REPO_FORMS}`),
       }),
-      run: async ({ repo }) => renderLicenses(await access.licenses(), repo),
+      run: async ({ repo }) => renderLicenses(await access.licenses(), repo, nameOf),
       subject: ({ repo }) => repo,
     }),
   ]

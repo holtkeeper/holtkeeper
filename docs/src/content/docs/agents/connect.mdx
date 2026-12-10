@@ -131,8 +131,8 @@ Agents get server instructions that tell them when to use which tool, so a plain
 
 ● holtkeeper - package_usage (package: "@acme/widget-kit")
   ⎿ @acme/widget-kit — used by 7 repositories
-    - gitlab:acme/checkout-web 4.2.0 — Modal ×12 (jsx; props: open, onClose, size)
-    - gitlab:acme/admin-ui 3.9.1 — Modal ×31 (jsx; props: open, onClose, footer)
+    - acme/checkout-web 4.2.0 — Modal ×12 (jsx; props: open, onClose, size)
+    - acme/admin-ui 3.9.1 — Modal ×31 (jsx; props: open, onClose, footer)
     …
 
 ● Seven repositories use Modal. admin-ui is still on 3.9.1 and passes `footer`,
@@ -184,7 +184,7 @@ The rest of the screen fills in as the agent works:
 | No `jobs`, `release_status` or `security_findings` | MCP serves developer tools only. Jobs, findings, licenses and stack usage are in the panel.                                                           |
 | "Tokens are unavailable" in the panel              | The instance runs without a key–value store. Ask whoever runs it.                                                                                     |
 | A tool "is not a tool of this server any more"     | Holtkeeper renamed or merged it after your client connected; clients keep the tool list they read then. Reconnect the server (`/mcp` in Claude Code). |
-| "Holtkeeper knows no repository …"                 | The repository path is misspelled, or Holtkeeper has never seen it. Check the path (`group/app`, a git remote URL or `forge:path`).                   |
+| "Holtkeeper knows no repository …"                 | The repository path is misspelled, or Holtkeeper has never seen it. Check the path (`group/app` or a git remote URL).                                 |
 
 ## Related
 

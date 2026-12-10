@@ -2,6 +2,7 @@ import { type LatestVersions, majorsBehind } from '@holtkeeper/libraries'
 import type { AnalysisStore, LibraryEcosystem } from '@holtkeeper/store'
 
 import type { ApiCatalog, RepoFilter } from '../api-surface/catalog.ts'
+import { type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
 import type { UsageIndex } from '../api-surface/usages.ts'
 import { groupUses, libraryKeyOf } from '../dependencies.ts'
 import { fleetLibraryUses } from '../libraries.ts'
@@ -14,6 +15,8 @@ export interface PackageUsersContext {
   /** Repositories in the caller's catalog reach. */
   canRead: RepoFilter
   latest?: Pick<LatestVersions, 'all'>
+  /** How the text names a repository; default `plainRepoLabel`. */
+  repoLabel?: RepoLabel
 }
 
 const MAX_ROWS = 40
@@ -33,7 +36,7 @@ const goModuleKey = (keys: Iterable<string>, name: string) => {
 /**
  * Markdown of who uses a library or an internal package: repositories → versions, with
  * how far each is behind the latest release, in at most `MAX_ROWS` rows, and the repositories
- * (`forge:path`) it counted; `undefined` when no
+ * (`forge:path`, the text names them by `repoLabel`) it counted; `undefined` when no
  * repository the caller can see uses it. Without `ecosystem`, the name is looked up as an npm
  * package, then a Go module (a name with a `/` and no `@scope` is tried as Go first; a Go package
  * import path counts as its module). Reads stored records only.
@@ -69,6 +72,7 @@ export async function packageUsers(
     return {
       text: renderLibraryUsers(users.ref.name, candidate, users.repos, {
         internal,
+        nameOf: context.repoLabel ?? plainRepoLabel,
         ...(latestVersion ? { latest: latestVersion } : {}),
       }),
       repos: [...users.repos.keys()],
@@ -81,7 +85,7 @@ function renderLibraryUsers(
   name: string,
   ecosystem: LibraryEcosystem,
   repos: ReadonlyMap<string, readonly string[]>,
-  options: { internal: boolean; latest?: string },
+  options: { internal: boolean; nameOf: RepoLabel; latest?: string },
 ): string {
   const versions = new Map<string, number>()
   for (const used of repos.values())
@@ -101,7 +105,7 @@ function renderLibraryUsers(
       ? Math.max(0, ...used.map((version) => majorsBehind(version, options.latest ?? version)))
       : 0
     lines.push(
-      `- \`${origin}\` ${used.join(', ')}${behind ? ` (${behind} major${behind === 1 ? '' : 's'} behind)` : ''}`,
+      `- \`${options.nameOf(origin)}\` ${used.join(', ')}${behind ? ` (${behind} major${behind === 1 ? '' : 's'} behind)` : ''}`,
     )
   }
   if (repos.size > listed) lines.push('', `…and ${repos.size - listed} more repositories.`)

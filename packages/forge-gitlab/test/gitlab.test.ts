@@ -398,6 +398,26 @@ describe('pipelines, jobs and tags', () => {
     expect(forge.fileWebUrl!('acme/shop-web', 'docs/a b.md', 'abc123')).toBe(
       'https://gitlab.test/acme/shop-web/-/blob/abc123/docs/a%20b.md',
     )
+    expect(forge.fileWebUrl!('acme/shop-web', '../../other/x/-/blob/main/a.md', 'main')).toBe(
+      'https://gitlab.test/acme/shop-web/-/blob/main/other/x/-/blob/main/a.md',
+    )
+  })
+
+  test('links the repository and its folders, encoding refs with @ and /', () => {
+    const { forge } = setup({ url: 'https://gitlab.test/' })
+    expect(forge.repoWebUrl!('acme/shapes')).toBe('https://gitlab.test/acme/shapes')
+    expect(forge.treeWebUrl!('acme/shapes', 'packages/widget-kit', 'widget-kit@2.4.0')).toBe(
+      'https://gitlab.test/acme/shapes/-/tree/widget-kit%402.4.0/packages/widget-kit',
+    )
+    expect(forge.treeWebUrl!('acme/shapes', 'packages/a b', 'release/2.x')).toBe(
+      'https://gitlab.test/acme/shapes/-/tree/release%2F2.x/packages/a%20b',
+    )
+    expect(forge.treeWebUrl!('acme/shapes', '.', 'HEAD')).toBe(
+      'https://gitlab.test/acme/shapes/-/tree/HEAD',
+    )
+    expect(forge.treeWebUrl!('acme/shapes', '../../other/x', 'HEAD')).toBe(
+      'https://gitlab.test/acme/shapes/-/tree/HEAD/other/x',
+    )
   })
 })
 

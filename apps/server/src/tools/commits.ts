@@ -10,6 +10,8 @@ import {
 import type { RepoRef } from '@holtkeeper/forge'
 import { z } from 'zod'
 
+import { REPO_FORMS, type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
+
 /** Commit conventions as `check_commit_message` reads them, for one caller. */
 export interface CommitConventionsAccess {
   /** The conventions of `repo` (`forge:path`), or `undefined` when the caller may not read it. */
@@ -56,18 +58,21 @@ export function commitConventionsReader(deps: CommitConventionsDeps) {
 }
 
 const noRepo = (repo: string) =>
-  new ToolError(`No readable repository ${repo}; pass forge:path, e.g. gitlab:acme/app.`)
+  new ToolError(`No readable repository ${repo}; pass its path, e.g. acme/app.`)
 
 /**
  * The `commits` toolset: `check_commit_message` checks a commit message, branch name or merge
  * request title against the conventions of a repository; without `message` and `branch` it
- * answers the conventions themselves.
+ * answers the conventions themselves. Answers name repositories by `nameOf`.
  */
-export function commitsToolset(access: CommitConventionsAccess): RegistryToolset {
+export function commitsToolset(
+  access: CommitConventionsAccess,
+  nameOf: RepoLabel = plainRepoLabel,
+): RegistryToolset {
   const conventionsOf = async (repo: string) => {
     const found = await access.conventions(repo)
-    if (!found) throw noRepo(repo)
-    return found
+    if (!found) throw noRepo(plainRepoLabel(repo))
+    return { ...found, repo: nameOf(repo) }
   }
   return {
     name: 'commits',
@@ -79,7 +84,7 @@ export function commitsToolset(access: CommitConventionsAccess): RegistryToolset
         description:
           'Checks commit messages, branch names and merge request titles against conventions derived from history and GitLab push rules; errors break push rules, warnings only differ from what recent history does. Without message and branch it returns the conventions with examples.',
         input: z.object({
-          repo: z.string().min(1).describe('The repository, as forge:path'),
+          repo: z.string().min(1).describe(`The repository, ${REPO_FORMS}`),
           message: z
             .string()
             .min(1)

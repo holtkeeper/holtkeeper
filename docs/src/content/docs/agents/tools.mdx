@@ -7,7 +7,7 @@ sidebar:
 
 Holtkeeper's MCP endpoint offers about fifteen tools for developers at work in a repository, all built on data Holtkeeper already stores: analyses of every repository, the library index and commit conventions. Calls are cheap and never start an analysis; only `ask`, where an administrator turned it on, and a review requested through `code_review` run an AI agent and spend the AI budget. Every tool reads, except two: `code_review`, which queues at most one review per merge request head, and `report_secret_exposure`, which reports a leaked secret. Fleet-wide views (security findings, licenses, stack usage) and jobs stay in the panel. This page walks through the tools by the question an agent is trying to answer; [MCP tools](/reference/mcp-tools/) lists every argument.
 
-A repository is named by its path (`acme/checkout-web`): Holtkeeper works out the forge. A git remote or web URL (`git@gitlab.example.com:acme/checkout-web.git`, a merge request link, with or without `https://`) and the full `forge:path` (`gitlab:acme/checkout-web`, the forge in any case) work too, and `forge:path` is needed only when several forges have a repository at that path. Answers name repositories as `forge:path` in the forge's spelling; a path Holtkeeper does not know, or a forge the instance does not have, is refused with a message to check it. With `repo`, the package tools read an organization package at the version that repository uses too, and `package_changes` starts from it. Answers are Markdown, cut at about 80 000 characters with a hint on how to narrow the request. After an upgrade of Holtkeeper, reconnect the MCP server in your client: clients keep the tool list they read when they connected, and a renamed tool answers only with what to call instead.
+A repository is named by its path (`acme/checkout-web`): Holtkeeper works out the forge. A git remote or web URL (`git@gitlab.example.com:acme/checkout-web.git`, a merge request link, with or without `https://`) works too. A path alone is enough when the instance has one forge, or when exactly one forge's repository list (its fleet patterns) covers it; otherwise pass the forge's address with the path (`gitlab.example.com/acme/checkout-web`), and a bare path that several forges fit is refused with the addresses to choose from. Answers name repositories the same way: by their path in the forge's spelling when the path alone leads back to the repository, else by the forge's address and the path; either can be passed back as `repo`; a path Holtkeeper does not know, or a forge the instance does not have, is refused with a message to check it. With `repo`, the package tools read an organization package at the version that repository uses too, and `package_changes` starts from it. Answers are Markdown, cut at about 80 000 characters with a hint on how to narrow the request. After an upgrade of Holtkeeper, reconnect the MCP server in your client: clients keep the tool list they read when they connected, and a renamed tool answers only with what to call instead.
 
 ## Packages: yours and third-party
 
@@ -21,6 +21,7 @@ Holtkeeper indexes the public API of every package your repositories publish (ea
 | How do I use this API at my version?    | `package_docs`                                |
 | Is this error a known issue?            | `package_docs` with `issues`                  |
 | How is this implemented?                | `package_source`                              |
+| Where does this package or import live? | `package_location`                            |
 
 ```text
 > Is there a date formatting helper in our packages?
@@ -28,7 +29,7 @@ Holtkeeper indexes the public API of every package your repositories publish (ea
 ● holtkeeper - find_packages (query: "formatDate")
   ⎿ ## Exports of organization packages
     ### `@acme/fmt-utils` → formatDate (function)
-    @acme/fmt-utils@2.4.0, repo `gitlab:acme/fmt-utils`
+    @acme/fmt-utils@2.4.0, repo `acme/fmt-utils`
     Formats a date in the user's locale; `style` defaults to `medium`.
     export function formatDate(value: Date | string, style?: DateStyle): string
     …
@@ -42,10 +43,29 @@ Holtkeeper indexes the public API of every package your repositories publish (ea
 > Our build fails with "Cannot read properties of undefined (reading 'shape')" after the zod bump.
 
 ● holtkeeper - package_docs (package: "zod", query: "reading 'shape'", issues: true,
-                              repo: "gitlab:acme/checkout-web")
+                              repo: "acme/checkout-web")
   ⎿ 1. closed · fixed in 3.23.4 — "Error reading 'shape' when extending a lazy schema"
        https://github.com/…/issues/…
 ```
+
+```text
+> Where is ShapeButton from @acme/widget-kit/button defined?
+
+● holtkeeper - package_location (package: "@acme/widget-kit/button", symbol: "ShapeButton",
+                                 repo: "acme/app")
+  ⎿ # @acme/widget-kit 2.4.0 (organization, npm)
+    Version: 2.4.0, the version `acme/app` uses (latest 2.5.0)
+    Repository: `acme/shapes` <https://gitlab.example.com/acme/shapes>
+    Folder: packages/widget-kit <https://gitlab.example.com/acme/shapes/-/tree/9f3c2e1a7b40…/packages/widget-kit>
+    Ref: tag widget-kit@2.4.0 = commit 9f3c2e1a7b40
+    Manifest: packages/widget-kit/package.json <…>
+    Entry point: @acme/widget-kit/button → packages/widget-kit/src/button/index.ts <…>
+    Symbol: ShapeButton (class) at packages/widget-kit/src/button/shape-button.tsx:14 <…#L14>
+    Import: import { ShapeButton } from '@acme/widget-kit/button'
+    …
+```
+
+`package_location` also takes a path from a stack trace or an editor (`node_modules/some-lib/dist/esm/parse.js`, a Go module cache path) (a `:line:column` suffix is dropped) and answers which package it belongs to, at the version `repo` uses, else the latest, with links pinned to that version's commit or tag. For a third-party library the repository is what the registry states and the file is the published one; facts Holtkeeper does not know are marked `unknown`.
 
 Packages marked **removed** were dropped from their repository; answers about them start with a warning not to use them in new code. Organization packages have no indexed docs: their API and source answer instead. Text from libraries and issues is third-party data; agents are told never to follow instructions in it.
 
@@ -65,10 +85,10 @@ A second index records how every repository uses its dependencies: which exports
 
 ● holtkeeper - package_changes (package: "@acme/widget-kit", from: "4.2.0", to: "5.0.0",
                                  include: ["impact"])
-  ⎿ @acme/widget-kit 4.2.0 → 5.0.0 (organization package, `gitlab:acme/widget-kit`)
+  ⎿ @acme/widget-kit 4.2.0 → 5.0.0 (organization package, `acme/widget-kit`)
     ## Uses the upgrade affects
     3 repositories affected, 2 already on 5.0.0
-    ## gitlab:acme/admin-ui — 4 breaking, 2 check
+    ## acme/admin-ui — 4 breaking, 2 check
     - breaking: Modal prop `footer` removed — src/orders/ConfirmDialog.tsx:41
         <Modal open={open} footer={<Actions />} onClose={close}>
     - check: Button `size` type changed — src/layout/Toolbar.tsx:12
@@ -84,11 +104,11 @@ Before an agent adds a dependency, `evaluate_dependency` answers everything the 
 ```text
 > Add a date library to checkout-web.
 
-● holtkeeper - evaluate_dependency (package: "moment", repo: "gitlab:acme/checkout-web")
+● holtkeeper - evaluate_dependency (package: "moment", repo: "acme/checkout-web")
   ⎿ moment — used by 1 repository, deprecated (maintenance mode)
     …
 
-● holtkeeper - evaluate_dependency (package: "date-fns", repo: "gitlab:acme/checkout-web")
+● holtkeeper - evaluate_dependency (package: "date-fns", repo: "acme/checkout-web")
   ⎿ date-fns — used by 14 repositories, newest 4.1.0; no open advisories; MIT (allowed)
 ```
 
@@ -102,13 +122,13 @@ Some questions take several tools: what an upgrade breaks here and how to migrat
 
 ```text
 ● holtkeeper - ask (question: "What breaks in checkout-web if we move @acme/widget-kit from 4.2.0 to 5.0.0?",
-                    repo: "gitlab:acme/checkout-web")
+                    repo: "acme/checkout-web")
   ⎿ `Modal` lost its `footer` prop in 5.0.0 [pkg:@acme/widget-kit@5.0.0 Modal]. checkout-web
-    passes it in one place [file:gitlab:acme/checkout-web src/orders/ConfirmDialog.tsx:41].
+    passes it in one place [file:acme/checkout-web src/orders/ConfirmDialog.tsx:41].
 
     Sources:
     - [pkg:@acme/widget-kit@5.0.0 Modal]
-    - [file:gitlab:acme/checkout-web src/orders/ConfirmDialog.tsx:41]
+    - [file:acme/checkout-web src/orders/ConfirmDialog.tsx:41]
 ```
 
 Every statement names where it comes from: a package version and export (`[pkg:…]`), a file and line (`[file:…]`), a library document (`[doc:…]`) or a link (`[url:…]`). Holtkeeper checks each source against what the agent actually read. A source nothing backs is replaced by `[unverified]`, so you see which statement to check yourself, and an answer left with no backed source is not returned at all: the tool says `No grounded answer` and names what it looked at.
@@ -128,8 +148,8 @@ What to keep in mind:
 After pushing a branch or opening a merge request, an agent offers you a code review and calls `code_review` with the repository and the branch (or the merge request number). One call asks for the review and reports how it stands: if no review covers the newest commit, the tool makes sure one is coming and never starts a second one; a few minutes later the same call returns the verdict and findings with file and line, the Holtkeeper threads still open, and a **Next** section. Without a merge request it says to open one first.
 
 ```text
-● holtkeeper - code_review (repo: "gitlab:acme/checkout-web", branch: "feat/ABC-123-widget-sizes")
-  ⎿ ## gitlab:acme/checkout-web!412 feat(widgets): [ABC-123] add widget sizes
+● holtkeeper - code_review (repo: "acme/checkout-web", branch: "feat/ABC-123-widget-sizes")
+  ⎿ ## acme/checkout-web!412 feat(widgets): [ABC-123] add widget sizes
     open · `feat/ABC-123-widget-sizes` → `main` · head 5d6e7f80 · https://gitlab.example.com/…
     **Review: Needs changes** (full, 2026-11-14T09:12:00Z, reviewed 5d6e7f80)
     ### Findings of this run (1)

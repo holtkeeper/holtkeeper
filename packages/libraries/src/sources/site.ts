@@ -40,6 +40,19 @@ const notDocsHosts = new Set([
 ])
 const preferredPath = /(^|\/)(docs?|guides?|api|reference)(\/|$)/i
 
+/**
+ * Whether `url` may be a library's own docs site: an http(s) URL whose host is not a code host,
+ * a registry or a package docs host (GitHub, GitLab, Bitbucket, npm, pkg.go.dev, godoc.org).
+ */
+export function isDocsHost(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return /^https?:$/.test(parsed.protocol) && !notDocsHosts.has(parsed.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
 interface RobotsRule {
   allow: boolean
   pattern: string

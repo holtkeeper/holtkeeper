@@ -572,6 +572,7 @@ describe('library MCP tools', () => {
     expect(names).toEqual(
       expect.arrayContaining([
         'find_packages',
+        'package_location',
         'package_api',
         'package_changes',
         'package_usage',
@@ -588,8 +589,8 @@ describe('library MCP tools', () => {
     await catalogReachOff()
     const versions = await callTool('package_changes', { package: 'zod' }, asGames)
     expect(versions.text).toContain('3.22.0')
-    expect(versions.text).toContain('work:games/a')
-    expect(versions.text).not.toContain('work:libs/ui')
+    expect(versions.text).toContain('games/a')
+    expect(versions.text).not.toContain('libs/ui')
 
     const search = await callTool('package_docs', {
       package: 'zod',
@@ -690,7 +691,7 @@ describe('library MCP tools', () => {
     const own = await callTool('package_api', { package: '@acme/widgets', symbol: 'RoundWidget' })
     expect(own.text).toContain("import { RoundWidget } from '@acme/widgets'")
     const versions = await callTool('package_changes', { package: '@acme/widgets' })
-    expect(versions.text).toContain('# @acme/widgets in `work:libs/ui` (organization package)')
+    expect(versions.text).toContain('# @acme/widgets in `libs/ui` (organization package)')
     const found = await callTool('find_packages', { query: 'widget' })
     expect(found.text).toContain('## Organization packages\n- **@acme/widgets**@2.0.0')
     expect(found.text).toContain('## Exports of organization packages')
@@ -742,7 +743,7 @@ describe('library MCP tools', () => {
     expect(list.text).toContain('# zod (npm, third-party; versions with an indexed API)')
     expect(list.text).toContain('4.0.0 (latest, major)')
     expect(list.text).toContain('since 3.22.0: 1 removed, 0 changed, 1 added')
-    expect(list.text).toContain('work:libs/ui')
+    expect(list.text).toContain('libs/ui')
 
     await store.analyses.add({
       repo: { forge: 'work', path: 'games/a' },
@@ -788,7 +789,7 @@ describe('library MCP tools', () => {
       data: usage('zod', '3.22.0', 'nativeEnum'),
     })
     const summary = await callTool('package_usage', { package: 'zod' })
-    expect(summary.text).toContain('work:games/a')
+    expect(summary.text).toContain('games/a')
     expect(summary.text).toContain('nativeEnum')
     expect(summary.text).not.toContain('src/schema.ts')
     for (const narrowed of [{ code: true }, { export: 'nativeEnum' }, { repo: 'work:games/a' }]) {
@@ -802,7 +803,7 @@ describe('library MCP tools', () => {
     expect(stranger.isError).toBe(true)
 
     const imports = await callTool('find_packages', { repo: 'work:games/a' })
-    expect(imports.text).toStartWith('# `work:games/a`: 1 packages')
+    expect(imports.text).toStartWith('# `games/a`: 1 packages')
     expect(imports.text).toContain('- **zod** 3.22.0 — 1 uses in 1 files, 1 exports')
     expect((await callTool('find_packages', { repo: 'work:libs/none' })).isError).toBe(true)
   })
@@ -829,12 +830,12 @@ describe('library MCP tools', () => {
     const api = await callTool('package_api', { package: '@acme/widgets', repo: 'work:games/a' })
     expect(api.isError).toBeUndefined()
     expect(api.text).toContain('# @acme/widgets@2.0.0')
-    expect(api.text).toContain('Repository: `work:libs/ui`')
+    expect(api.text).toContain('Repository: `libs/ui`')
     const versions = await callTool('package_changes', {
       package: '@acme/widgets',
       repo: 'work:games/a',
     })
-    expect(versions.text).toContain('# @acme/widgets in `work:libs/ui` (organization package)')
+    expect(versions.text).toContain('# @acme/widgets in `libs/ui` (organization package)')
   })
 
   test('package_changes targets the newest release and starts from what the repository uses', async () => {
@@ -893,12 +894,12 @@ describe('library MCP tools', () => {
     const ctx = { dir: '.', signal: new AbortController().signal }
     const args = { package: 'zod', from: '3.22.0', to: '4.0.0', include: ['impact'] }
     const fleet = await changes.run(args, ctx)
-    expect(fleet).toContain('`work:games/a`')
-    expect(fleet).toContain('`work:libs/ui`')
+    expect(fleet).toContain('`games/a`')
+    expect(fleet).toContain('`libs/ui`')
     expect(fleet).not.toContain('affected too')
     const narrowed = await changes.run({ ...args, repo: 'work:games/a' }, ctx)
-    expect(narrowed).toContain('`work:games/a`')
-    expect(narrowed).not.toContain('`work:libs/ui`')
+    expect(narrowed).toContain('`games/a`')
+    expect(narrowed).not.toContain('`libs/ui`')
     expect(narrowed).toEndWith(
       "1 other repository is affected too; call with `from: '3.22.0'`, `to: '4.0.0'` and without `repo` for all of them.",
     )
@@ -993,9 +994,7 @@ describe('library MCP tools', () => {
     await useWidgets('games/a', '1.0.0')
     await useWidgets('games/b', '1.5.0')
     const api = await callTool('package_api', { package: '@acme/widgets', repo: 'work:games/a' })
-    expect(api.text).toStartWith(
-      '`work:games/a` uses @acme/widgets 1.0.0; the newest release is 2.0.0.',
-    )
+    expect(api.text).toStartWith('`games/a` uses @acme/widgets 1.0.0; the newest release is 2.0.0.')
     expect(api.text).toContain('# @acme/widgets@1.0.0')
     expect(api.text).toContain('SquareWidget')
     const symbol = await callTool('package_api', {
@@ -1003,7 +1002,7 @@ describe('library MCP tools', () => {
       symbol: 'RoundWidget',
       repo: 'work:games/a',
     })
-    expect(symbol.text).toStartWith('`work:games/a` uses @acme/widgets 1.0.0')
+    expect(symbol.text).toStartWith('`games/a` uses @acme/widgets 1.0.0')
     const plain = await callTool('package_api', { package: '@acme/widgets' })
     expect(plain.text).toStartWith('# @acme/widgets@2.0.0')
 
@@ -1012,7 +1011,7 @@ describe('library MCP tools', () => {
       repo: 'work:games/b',
     })
     expect(missing.text).toStartWith(
-      '`work:games/b` uses @acme/widgets 1.5.0, which has no recorded API; this is 2.0.0.',
+      '`games/b` uses @acme/widgets 1.5.0, which has no recorded API; this is 2.0.0.',
     )
   })
 
@@ -1024,7 +1023,7 @@ describe('library MCP tools', () => {
       repo: 'work:games/a',
     })
     expect(versions.text).toContain(
-      "`work:games/a` uses 1.0.0; pass `from: '1.0.0'` (or just `to`) for what changed since.",
+      "`games/a` uses 1.0.0; pass `from: '1.0.0'` (or just `to`) for what changed since.",
     )
     expect(versions.text).toMatch(/^- 1\.0\.0 \(used\)/m)
     const toOnly = await callTool('package_changes', {
@@ -1058,7 +1057,7 @@ describe('library MCP tools', () => {
       repo: 'work:libs/ui',
     })
     expect(changes.isError).toBeUndefined()
-    expect(changes.text).toBe('`work:libs/ui` already uses left-pad 1.3.0: nothing changed.')
+    expect(changes.text).toBe('`libs/ui` already uses left-pad 1.3.0: nothing changed.')
     await libraries.putVersion({
       ...left,
       version: '1.0.0',

@@ -62,6 +62,7 @@ import type { Vault } from '@holtkeeper/vault'
 import { z } from 'zod'
 
 import { createApiCatalog } from './api-surface/catalog.ts'
+import { repoArgChoices, repoArgResolver, repoLabel } from './api-surface/repo-arg.ts'
 import { createUsageIndex } from './api-surface/usages.ts'
 import { externalFiles } from './external-files.ts'
 import {
@@ -73,7 +74,12 @@ import {
   serverLibraryDocs,
 } from './libraries.ts'
 import { type PackageToolsContext, packagesToolset } from './tools/packages.ts'
-import { agentCatalogContext, dependenciesMissing, taskToolsets } from './tools/registry.ts'
+import {
+  agentCatalogContext,
+  dependenciesMissing,
+  taskToolsets,
+  withRepoResolved,
+} from './tools/registry.ts'
 import type { SupplyToolsAccess } from './tools/repos.ts'
 import { stackToolset } from './tools/stack.ts'
 import { storeTranscript } from './transcripts.ts'
@@ -186,7 +192,9 @@ const merge = (ours: Toolset[], theirs: readonly Toolset[] = []): Toolset[] => {
  * stays within `RESULT_CAPS`. Review tasks that mount `packages` also get `externalFiles` over it:
  * their checkouts have no dependencies installed, so reads of them are answered from the package
  * index. Other tasks install dependencies and read them from disk. Only the review bot reads
- * repository rules, and it brings them as its own `context`. No external MCP server is added. `budgets` may deny a run before it starts and caps the cost of the runs it allows
+ * repository rules, and it brings them as its own `context`. A `repo` argument of the
+ * `packages` and `stack` tools may name a repository in any form `repoArgResolver` reads, the
+ * plain path their answers print included. No external MCP server is added. `budgets` may deny a run before it starts and caps the cost of the runs it allows
  * (`maxCostUsd`). With `artifacts`, every run that reached the provider stores its JSONL
  * transcript there and reports it as `transcriptRef` (on the result and to `onRun`); a failing
  * store is reported to `onRunError` and never fails the run. `onRun` hears about every run:
@@ -197,6 +205,10 @@ export function withServerDefaults(
   options: ServerDefaultsOptions,
 ): Agent {
   const { repo, now } = options
+  const repoArg = {
+    resolve: repoArgResolver(() => options.config),
+    choices: repoArgChoices(() => options.config),
+  }
   const providerKind = options.providerKind ?? ('provider' in agent ? agent.provider : agent.name)
   const provider = options.provider ?? providerKind
   const modelOf = (task: AgentTask) => {
@@ -274,8 +286,13 @@ export function withServerDefaults(
           }),
           docsTools(options.runner ? { runner: options.runner } : {}),
           gitTools({ runner: options.runner ?? localRunner }),
-          ...(options.packages ? [packagesToolset(options.packages)] : []),
-          ...(options.packages?.stack ? [stackToolset(options.packages.stack)] : []),
+          ...[
+            ...(options.packages ? [packagesToolset(options.packages)] : []),
+            ...(options.packages?.stack ? [stackToolset(options.packages.stack)] : []),
+          ].map((toolset) => ({
+            ...toolset,
+            tools: toolset.tools.map((tool) => withRepoResolved(tool, repoArg)),
+          })),
         ]
         const { onEvidence } = options
         const mounted = capToolsets(
@@ -682,6 +699,7 @@ export function settingsAgentFor(options: SettingsAgentOptions): ServerAgentFor 
               catalog: apiCatalog,
               filter: catalogContext.canRead,
               forgeOf: (name) => config.forges[name]?.create(),
+              repoLabel: repoLabel(() => config),
             }),
           })
         : undefined
