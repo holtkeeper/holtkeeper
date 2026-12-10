@@ -24,10 +24,13 @@ export async function issueLink(
   return { link: `${input.origin}/api/auth/link/${token}/login`, expiresAt }
 }
 
-/** Why a link cannot sign in: `used`, `expired`, or unknown (`missing`, including disabled users). */
+/**
+ * Why a link cannot sign in: `used`, `expired`, or unknown (`missing`, including disabled users
+ * and accounts that sign in through a provider since the link was issued).
+ */
 export type LinkProblem = 'used' | 'expired' | 'missing'
 
-/** The unused, unexpired login link behind `token` and its enabled user. */
+/** The unused, unexpired login link behind `token` and its enabled agent account. */
 export async function openLink(
   store: UserStore,
   token: string,
@@ -36,6 +39,7 @@ export async function openLink(
   const link = looksLikeToken(token) ? await store.getLinkToken(hashToken(token)) : undefined
   const user = link && (await store.getUser(link.userId))
   if (!link || !user || link.purpose !== 'login' || user.disabled) return { problem: 'missing' }
+  if ((await store.listIdentities(user.id)).length > 0) return { problem: 'missing' }
   if (link.usedAt) return { problem: 'used' }
   if (link.expiresAt <= now.toISOString()) return { problem: 'expired' }
   return { link, user }

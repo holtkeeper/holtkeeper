@@ -74,9 +74,11 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * Refreshes every signed-in person's repository access from the forge's member lists, with the
- * bot token. Authoritative for removals: a repository answering 404 loses its rows; one that
- * fails otherwise (5xx, 429, network) keeps the previous rows, and so do the repositories of a
- * forge that could not be listed. Without a forge serving the sign-in provider nothing changes.
+ * bot token. Authoritative for removals: a repository answering 404 or no longer tracked loses its
+ * rows, and so do rows of forges that no longer serve the sign-in provider; a repository whose
+ * member list fails otherwise (5xx, 429, network) keeps the previous rows, and so do the
+ * repositories of a forge that could not be listed. Without a forge serving the sign-in provider
+ * nothing changes.
  */
 export async function sweepRepoAccess(
   deps: Deps,
@@ -102,6 +104,7 @@ export async function sweepRepoAccess(
   const listing = await (options.listRepos ?? knownRepos)(config)
   const failed = listing.failed.map((line) => ({ repo: line.split(':')[0] ?? line, error: line }))
   const unlisted = new Set(failed.map((entry) => entry.repo))
+  const listed = new Set(listing.repos.map(key))
 
   const identities = await deps.store.users.listIdentitiesByProvider(provider)
   const userOf = new Map(identities.map((identity) => [identity.subject, identity.userId]))
@@ -151,7 +154,9 @@ export async function sweepRepoAccess(
     // oxlint-disable-next-line no-await-in-loop -- one user after another keeps the store calm
     const previous = await deps.store.users.listRepoAccess(userId)
     const kept = previous.filter(
-      (row) => !forges.includes(row.forge) || unlisted.has(row.forge) || !settled.has(key(row)),
+      (row) =>
+        forges.includes(row.forge) &&
+        (unlisted.has(row.forge) || (listed.has(key(row)) && !settled.has(key(row)))),
     )
     const keptKeys = new Set(kept.map(key))
     const next = [...kept, ...(fresh.get(userId) ?? []).filter((row) => !keptKeys.has(key(row)))]

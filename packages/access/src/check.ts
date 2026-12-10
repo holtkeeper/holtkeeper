@@ -129,8 +129,3 @@ export function grantsWithin(
     )
   })
 }
-
-/** Whether the principal may hand out `grants` to someone else. */
-export const canDelegate = (principal: Principal, grants: readonly Grant[]): boolean =>
-  grants.every((grant) => can(principal, 'users:invite', { kind: 'scope', scope: grant.scope })) &&
-  grantsWithin(grants, principal.grants, principal.teamDefs ?? {})

@@ -82,8 +82,9 @@ applies when the 30 s cache expires.
 Agent accounts have no GitLab identity and a preset: `viewer` (read actions everywhere) or
 `admin`. `GET /link/:token/login` consumes a single-use link, logs `user.login` with method `link`,
 sets the session cookie and redirects to `/`; a used or expired link redirects to
-`/?signin=link-used` or `/?signin=link-expired`. Link tokens are 32 random bytes; only their
-SHA-256 hash is stored.
+`/?signin=link-used` or `/?signin=link-expired`. A link whose account has gained a GitLab
+identity since it was issued (by the email link at sign-in) no longer signs in. Link tokens are 32
+random bytes; only their SHA-256 hash is stored.
 
 ## Routes
 

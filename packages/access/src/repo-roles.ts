@@ -25,7 +25,8 @@ export const manageLevels: Readonly<Record<ManageRole, number>> = {
 }
 
 /** Whether `value` names a `ManageRole`. */
-export const isManageRole = (value: string): value is ManageRole => value in manageLevels
+export const isManageRole = (value: string): value is ManageRole =>
+  Object.hasOwn(manageLevels, value)
 
 /** What a repository member below the manage level may do on that repository. */
 export const READ_ACTIONS: readonly Action[] = [

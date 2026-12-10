@@ -133,6 +133,26 @@ describe('sweepRepoAccess', () => {
     expect(status.removed).toBe(1)
   })
 
+  test('repositories no longer tracked and forges no longer serving sign-in lose their rows', async () => {
+    const row = {
+      userId: 'ann',
+      forge: 'work',
+      path: 'shapes/circle',
+      level: 30,
+      source: 'sweep' as const,
+      syncedAt: 'x',
+    }
+    await store.users.replaceRepoAccess('ann', [
+      row,
+      { ...row, path: 'shapes/archived' },
+      { ...row, forge: 'other', path: 'gizmos/x' },
+    ])
+    members = { 'shapes/circle': [member('1', 30)] }
+    const status = await sweepRepoAccess(deps(), { listRepos })
+    expect(await levels('ann')).toEqual(['shapes/circle:30:sweep'])
+    expect(status.removed).toBe(2)
+  })
+
   test('a forge that cannot be listed keeps every row on it', async () => {
     await store.users.replaceRepoAccess('ann', [
       {

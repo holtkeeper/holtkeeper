@@ -22,7 +22,6 @@ describe('forbidden', () => {
     expect(relatedActions(grants, 'audits:run')).toEqual([])
     expect(relatedActions([{ scope: { all: true }, actions: ['*'] }], 'users:write')).toEqual([
       'users:read',
-      'users:invite',
       'users:write',
     ])
   })

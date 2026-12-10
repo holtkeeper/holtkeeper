@@ -19,7 +19,6 @@ export const actions = [
   'ai:read',
   'ai:admin',
   'users:read',
-  'users:invite',
   'users:write',
   'audit:read',
 ] as const

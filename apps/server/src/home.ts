@@ -488,10 +488,10 @@ const credentialVerbs: Record<string, string> = {
 }
 
 const accessTexts: Record<string, string> = {
-  invited: 'Invited a user',
-  signed_up: 'Signed up',
-  recovered: 'Recovered access with a link',
-  link_issued: 'Issued a sign-in link',
+  create: 'Added an agent account',
+  created: 'Added a person',
+  'login-link': 'Issued a login link',
+  link_issued: 'Issued a login link',
 }
 
 const changeRules: ChangeRule[] = [
@@ -579,7 +579,7 @@ const changeRules: ChangeRule[] = [
   },
   {
     kind: 'access',
-    ...exactly('user.invited', 'user.signed_up', 'user.recovered', 'user.link_issued'),
+    ...exactly('user.create', 'user.created', 'user.login-link', 'user.link_issued'),
     line: (event) => ({ text: accessTexts[verb(event)]!, href: webPaths.settings('people') }),
   },
 ]

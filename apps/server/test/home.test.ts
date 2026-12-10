@@ -615,6 +615,25 @@ describe('summarizeChanges', () => {
     ])
   })
 
+  test('access changes name the people and login links of GitLab sign-in', () => {
+    const changes = summarizeChanges(
+      [
+        event('user.create', hoursAgo(1)),
+        event('user.created', hoursAgo(2), undefined, 'system'),
+        event('user.login-link', hoursAgo(3)),
+        event('user.link_issued', hoursAgo(4), undefined, 'cli'),
+        event('user.login', hoursAgo(5)),
+      ],
+      teamsOf,
+    )
+    expect(changes.map((change) => [change.kind, change.text])).toEqual([
+      ['access', 'Added an agent account'],
+      ['access', 'Added a person'],
+      ['access', 'Issued a login link'],
+      ['access', 'Issued a login link'],
+    ])
+  })
+
   test('sentences take only whitelisted short tokens from details', () => {
     const [updated, deleted] = summarizeChanges(
       [

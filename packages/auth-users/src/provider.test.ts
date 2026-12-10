@@ -319,4 +319,16 @@ describe('operator api', () => {
     const user = (await store.users.getUser(principal.id))!
     expect(issueUserLink(manage, { user, origin, ttlMs: 60_000 })).rejects.toThrow('agent accounts')
   })
+
+  test('a link issued before the account got a GitLab identity no longer signs in', async () => {
+    const { auth, store } = setup()
+    const manage = { store: store.users, actor: 'cli' }
+    const agent = await createUser(manage, { name: 'Ann', grants: viewerGrants })
+    const { link } = await issueUserLink(manage, { user: agent, origin, ttlMs: 60_000 })
+    await store.users.putIdentity({ provider: 'gitlab', subject: '7', userId: agent.id })
+    const browser = new Browser()
+    const response = await browser.send(auth, 'GET', `/link/${tokenOf(link)}/login`)
+    expect(response.headers.get('location')).toBe('/?signin=link-expired')
+    expect(await browser.principal(auth)).toBeUndefined()
+  })
 })

@@ -5,6 +5,7 @@ import {
   MANAGE_ACTIONS,
   READ_ACTIONS,
   accessGrants,
+  isManageRole,
   manageLevels,
   repoRoleOf,
 } from './repo-roles.ts'
@@ -60,4 +61,11 @@ test('repoRoleOf', () => {
   expect(repoRoleOf(5, 30)).toBe('none')
   expect(repoRoleOf(15, 30)).toBe('read')
   expect(repoRoleOf(30, 30)).toBe('manage')
+})
+
+test('isManageRole accepts the four roles only, not inherited object keys', () => {
+  expect(['reporter', 'developer', 'maintainer', 'owner'].every(isManageRole)).toBe(true)
+  expect(isManageRole('guest')).toBe(false)
+  expect(isManageRole('toString')).toBe(false)
+  expect(isManageRole('constructor')).toBe(false)
 })

@@ -1,13 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import {
-  can,
-  canDelegate,
-  grantsWithin,
-  scopeCoversRepo,
-  scopeSpecificity,
-  scopeWithin,
-} from './check.ts'
+import { can, grantsWithin, scopeCoversRepo, scopeSpecificity, scopeWithin } from './check.ts'
 import { type Grant, type Principal, rootPrincipal } from './model.ts'
 
 const repo = (path: string, teams: string[] = [], forge = 'work') => ({ forge, path, teams })
@@ -184,37 +177,8 @@ describe('catalog:read', () => {
   })
 })
 
-describe('delegation', () => {
-  const gamesAdmin = principal([{ scope: { repos: ['games/**'] }, actions: ['*'] }])
-  const reader = principal([{ scope: { all: true }, actions: ['audits:read'] }])
-
-  test('allows handing out a subset of own access', () => {
-    const grants: Grant[] = [{ scope: { repos: ['games/app/**'] }, actions: ['*'] }]
-    expect(grantsWithin(grants, gamesAdmin.grants)).toBe(true)
-    expect(canDelegate(gamesAdmin, grants)).toBe(true)
-    expect(canDelegate(gamesAdmin, [{ scope: { repos: ['games/*/web'] }, actions: ['*'] }])).toBe(
-      true,
-    )
-  })
-
-  test('rejects wider scopes, extra actions and missing invite rights', () => {
-    expect(canDelegate(gamesAdmin, [{ scope: { all: true }, actions: ['audits:read'] }])).toBe(
-      false,
-    )
-    expect(
-      canDelegate(reader, [{ scope: { repos: ['games/**'] }, actions: ['audits:read'] }]),
-    ).toBe(false)
-    expect(grantsWithin([{ scope: { all: true }, actions: ['*'] }], reader.grants)).toBe(false)
-  })
-
-  test('lets a team maintainer delegate folders of the team only', () => {
-    const maintainer = principal([{ scope: { teams: ['gizmo'] }, actions: ['*'] }], {
-      gizmo: { owns: ['acme/round/**'] },
-    })
-    const folder: Grant[] = [{ scope: { repos: ['acme/round/web/**'] }, actions: ['*'] }]
-    expect(canDelegate(maintainer, folder)).toBe(true)
-    expect(canDelegate(maintainer, [{ scope: { teams: ['gizmo'] }, actions: ['*'] }])).toBe(true)
-    expect(canDelegate(maintainer, [{ scope: { teams: ['other'] }, actions: ['*'] }])).toBe(false)
-    expect(canDelegate(maintainer, [{ scope: { repos: ['acme/**'] }, actions: ['*'] }])).toBe(false)
-  })
+test('grantsWithin allows a subset of the parent and rejects wider scopes', () => {
+  const parent: Grant[] = [{ scope: { repos: ['games/**'] }, actions: ['*'] }]
+  expect(grantsWithin([{ scope: { repos: ['games/app/**'] }, actions: ['*'] }], parent)).toBe(true)
+  expect(grantsWithin([{ scope: { all: true }, actions: ['audits:read'] }], parent)).toBe(false)
 })

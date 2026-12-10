@@ -22,7 +22,6 @@ export const actions = [
   'ai:read',
   'ai:admin',
   'users:read',
-  'users:invite',
   'users:write',
   'audit:read',
 ] as const satisfies readonly Action[]
@@ -121,7 +120,6 @@ export const actionLabels: Readonly<Record<Action, string>> = {
   'ai:read': 'read AI spend',
   'ai:admin': 'manage AI spend',
   'users:read': 'see people',
-  'users:invite': 'invite people',
   'users:write': 'change people and their access',
   'audit:read': 'read the whole audit log',
 }
