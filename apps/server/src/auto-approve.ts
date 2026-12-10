@@ -1,0 +1,450 @@
+import { rootPrincipal } from '@holtkeeper/access'
+import {
+  type CheckedCondition,
+  approvalRules,
+  blockedHits,
+  checkRelease,
+  guardReason,
+  hardGuard,
+} from '@holtkeeper/approvals'
+import type { GitForge, MergeRequest, RepoRef } from '@holtkeeper/forge'
+import {
+  APPROVAL_BANNER_MARKER,
+  APPROVAL_MARKER,
+  type ApprovalNoteCondition,
+  type AutoApproveInput,
+  type NoteButton,
+  type ReviewAnalyzerDeps,
+  type ReviewMessages,
+  approvalBanner,
+  approvalNote,
+  matchApprovalRules,
+  openFindingsOf,
+  revokedApprovalNote,
+  upsertMarkedNote,
+} from '@holtkeeper/review'
+import { signAction } from '@holtkeeper/review-ui'
+import type { ApprovalDecision, ApprovalOutcome } from '@holtkeeper/store'
+import { webUrl } from '@holtkeeper/web-paths'
+
+import { bannerHidden, effectiveApprovals, isConfigured } from './approvals.ts'
+import { appendAudit } from './audit.ts'
+import { type ServerDeps, repoKey } from './context.ts'
+import { readFindings } from './findings.ts'
+import { buttonImage, publicUrlOfConfig, rulesPageUrl, signingSecretOf } from './review-actions.ts'
+import { serverReviewMessages } from './review-gate.ts'
+import { isBotAuthor } from './review-intro.ts'
+import { silentFor } from './review-mode.ts'
+
+const ACTOR = { id: 'auto-approve', name: 'auto-approve', provider: 'system' }
+
+type Deps = Pick<
+  ServerDeps,
+  'store' | 'config' | 'vault' | 'now' | 'analyses' | 'onBackground' | 'automaticAgentFor'
+>
+
+const forgeOf = (deps: Pick<ServerDeps, 'config'>, repo: RepoRef): GitForge | undefined => {
+  try {
+    return deps.config.forges[repo.forge]?.create()
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Open critical vulnerabilities of `repo` from its newest audit (allowlisted ones left out);
+ * `undefined` when the repository has no audit yet.
+ */
+export async function criticalVulnerabilitiesOf(
+  deps: Pick<ServerDeps, 'store' | 'config' | 'analyses' | 'now'>,
+  repo: RepoRef,
+): Promise<number | undefined> {
+  const audits = await deps.store.analyses.latestHeads({ repo, kind: 'audit' })
+  if (!audits.length) return undefined
+  const { groups } = await readFindings(
+    {
+      config: deps.config,
+      store: deps.store,
+      kinds: new Map(deps.analyses.map((kind) => [kind.kind, kind])),
+      today: deps.now().toISOString().slice(0, 10),
+    },
+    rootPrincipal('system', 'auto-approve'),
+    { repos: [repoKey(repo)] },
+  )
+  return groups.filter((group) => group.severity === 'critical' && group.status !== 'allowlisted')
+    .length
+}
+
+/** The buttons of the approval note: Revoke approval (signed link) and Edit approval rules. */
+async function approvalButtons(
+  deps: Deps,
+  repo: RepoRef,
+  mergeRequest: number,
+  messages: ReviewMessages,
+  revoke: boolean,
+): Promise<NoteButton[]> {
+  const publicUrl = publicUrlOfConfig(deps)
+  if (!publicUrl) return []
+  const secret = revoke ? await signingSecretOf(deps) : undefined
+  const edit: NoteButton = {
+    label: messages.t('button.editApprovalRules'),
+    href: rulesPageUrl(publicUrl, repo, 'approvals'),
+    image: buttonImage(publicUrl, 'edit-approval-rules', messages),
+  }
+  if (!secret) return [edit]
+  const token = signAction(secret, {
+    forge: repo.forge,
+    repo: repo.path,
+    mr: mergeRequest,
+    action: 'unapprove',
+    issuedAt: deps.now().getTime(),
+  })
+  return [
+    {
+      label: messages.t('button.revokeApproval'),
+      href: webUrl(publicUrl, `/act/${token}`),
+      image: buttonImage(publicUrl, 'revoke-approval', messages),
+    },
+    edit,
+  ]
+}
+
+const decisionOf = (
+  deps: Deps,
+  repo: RepoRef,
+  mr: MergeRequest & { headSha: string },
+  fields: Pick<ApprovalDecision, 'kind' | 'outcome' | 'reason'> &
+    Partial<Pick<ApprovalDecision, 'rule' | 'conditions'>>,
+): ApprovalDecision => ({
+  id: crypto.randomUUID(),
+  repo: repoKey(repo),
+  mergeRequest: mr.id,
+  title: mr.title,
+  author: mr.author,
+  webUrl: mr.webUrl,
+  head: mr.headSha,
+  at: deps.now().toISOString(),
+  ...fields,
+})
+
+const audited = (deps: Deps, decision: ApprovalDecision, action: string) =>
+  appendAudit(deps.store, {
+    at: decision.at,
+    actor: ACTOR,
+    via: 'api',
+    action,
+    target: { type: 'merge-request', id: String(decision.mergeRequest), repo: decision.repo },
+    outcome: 'ok',
+    details: {
+      kind: decision.kind,
+      ...(decision.rule && { rule: decision.rule }),
+      reason: decision.reason,
+      head: decision.head,
+    },
+  })
+
+const failedConditions = (conditions: readonly CheckedCondition[]) =>
+  conditions
+    .filter((condition) => !condition.ok)
+    .map((condition) => condition.id)
+    .join(', ')
+
+const noteConditions = (
+  input: Extract<AutoApproveInput, { kind: 'release' }>,
+  conditions: readonly CheckedCondition[],
+): ApprovalNoteCondition[] => {
+  const findings = input.overview.mergeRequests.reduce((sum, item) => sum + item.openFindings, 0)
+  return [
+    { id: 'release', source: input.overview.source, target: input.overview.target },
+    ...conditions.flatMap((condition): ApprovalNoteCondition[] =>
+      condition.id === 'reviewed'
+        ? [{ id: 'reviewed', count: input.overview.mergeRequests.length, findings }]
+        : condition.id === 'findings' && conditions.some((each) => each.id === 'reviewed')
+          ? []
+          : [{ id: condition.id }],
+    ),
+  ]
+}
+
+/**
+ * Approves `mr` through the forge at its head, posts or edits the approval note and records the
+ * decision; a refused approval is recorded as declined instead.
+ */
+async function approve(
+  deps: Deps,
+  forge: GitForge,
+  input: AutoApproveInput,
+  decision: Omit<ApprovalDecision, 'outcome'>,
+  note: { conditions: ApprovalNoteCondition[]; virtual: boolean },
+): Promise<void> {
+  const { repo, mergeRequest: mr, messages } = input
+  if (!forge.approveMergeRequest) {
+    await deps.store.approvals.record({
+      ...decision,
+      outcome: 'declined',
+      reason: 'The forge cannot approve merge requests.',
+    })
+    return
+  }
+  try {
+    await forge.approveMergeRequest(repo.path, mr.id, { sha: mr.headSha })
+  } catch (error) {
+    await deps.store.approvals.record({
+      ...decision,
+      outcome: 'declined',
+      reason: `The forge refused the approval: ${error instanceof Error ? error.message : String(error)}`,
+    })
+    return
+  }
+  const approved: ApprovalDecision = { ...decision, outcome: 'approved' }
+  await deps.store.approvals.record(approved)
+  await audited(deps, approved, 'approvals.approve')
+  const bot = deps.config.jobs.botUsernames?.[repo.forge]
+  await upsertMarkedNote(
+    forge,
+    repo.path,
+    mr.id,
+    approvalNote({
+      rule: decision.rule ?? '',
+      virtual: note.virtual,
+      conditions: note.conditions,
+      buttons: await approvalButtons(deps, repo, mr.id, messages, true),
+      messages,
+    }),
+    APPROVAL_MARKER,
+    bot,
+  ).catch((error: unknown) =>
+    input.log?.(
+      `approval note not posted: ${error instanceof Error ? error.message : String(error)}`,
+    ),
+  )
+}
+
+/** Posts the "Set up auto-approve" banner on a release merge request when it is due. */
+async function postBanner(deps: Deps, forge: GitForge, input: AutoApproveInput): Promise<void> {
+  const { repo, mergeRequest: mr, messages } = input
+  if (await bannerHidden(deps, repo)) return
+  const publicUrl = publicUrlOfConfig(deps)
+  if (!publicUrl) return
+  const setUp = rulesPageUrl(publicUrl, repo, 'approvals')
+  await upsertMarkedNote(
+    forge,
+    repo.path,
+    mr.id,
+    approvalBanner({
+      buttons: [
+        {
+          label: messages.t('button.setUpAutoApprove'),
+          href: setUp,
+          image: buttonImage(publicUrl, 'set-up-auto-approve', messages),
+        },
+        {
+          label: messages.t('button.hideBanner'),
+          href: setUp,
+          image: buttonImage(publicUrl, 'hide-banner', messages),
+        },
+      ],
+      messages,
+    }),
+    APPROVAL_BANNER_MARKER,
+    deps.config.jobs.botUsernames?.[repo.forge],
+  )
+}
+
+/**
+ * The review analyzer's `autoApprove`: reads the repository's APPROVALS.md (a real root file wins
+ * over the virtual one), applies the built-in guards (silent repository, bot author including
+ * Holtkeeper, blocked paths, open findings), then the release conditions for release merge
+ * requests or the plain-language rules (one AI check, unsure declines) for reviewed ones. Approves
+ * through the forge only while the matching switch is on; otherwise records `would-approve` for
+ * the dry run. Every decision is recorded; nothing is decided again for a head whose approval was
+ * revoked. Unconfigured repositories get the "Set up auto-approve" banner on release merge
+ * requests until a maintainer hides it.
+ */
+export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['autoApprove']> {
+  return async (input) => {
+    const { repo, mergeRequest: mr } = input
+    const forge = forgeOf(deps, repo)
+    if (!forge) return
+    const approvals = await effectiveApprovals(deps, repo)
+    const { config } = approvals
+    const rules = approvalRules(config.rules.text)
+    if (input.kind === 'review' && !rules.length) return
+    const earlier = await deps.store.approvals.decisions({
+      repo: repoKey(repo),
+      mergeRequest: mr.id,
+      limit: 1,
+    })
+    const last = earlier[0]
+    if (last?.head === mr.headSha && (last.outcome === 'revoked' || last.outcome === 'approved'))
+      return
+    const bot = deps.config.jobs.botUsernames?.[repo.forge]
+    const silent = Boolean(await silentFor(deps, repo))
+    const botAuthored = isBotAuthor(mr.author, bot)
+    const virtual = approvals.source === 'virtual'
+    const record = (
+      fields: Pick<ApprovalDecision, 'kind' | 'reason'> & {
+        outcome: Exclude<ApprovalOutcome, 'approved' | 'revoked'>
+      } & Partial<Pick<ApprovalDecision, 'rule' | 'conditions'>>,
+    ) => deps.store.approvals.record(decisionOf(deps, repo, mr, fields))
+
+    if (input.kind === 'release') {
+      const { overview } = input
+      if (!isConfigured(approvals) && !silent)
+        await postBanner(deps, forge, input).catch((error: unknown) =>
+          input.log?.(
+            `banner not posted: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        )
+      const blockedPaths = blockedHits(overview.paths, config.blocked)
+      const openFindings = overview.mergeRequests.reduce((sum, item) => sum + item.openFindings, 0)
+      const guardFacts = { botAuthored, silent, openFindings, blockedPaths }
+      const guard = hardGuard(guardFacts)
+      const check = checkRelease(
+        config.release,
+        {
+          pipelinePassed: overview.pipeline === 'success',
+          mergeRequests: overview.mergeRequests.length,
+          reviewed: overview.mergeRequests.filter((item) => item.reviewed).length,
+          openFindings,
+          criticalVulnerabilities: overview.criticalVulnerabilities,
+          blockedPaths,
+        },
+        deps.now(),
+      )
+      const rule = input.messages.t('approve.releaseRule')
+      const base = { kind: 'release' as const, rule, conditions: check.conditions }
+      if (guard)
+        return record({ ...base, outcome: 'declined', reason: guardReason(guard, guardFacts) })
+      if (!check.ok)
+        return record({
+          ...base,
+          outcome: 'declined',
+          reason: `Conditions not met: ${failedConditions(check.conditions)}.`,
+        })
+      if (!config.release.enabled)
+        return record({
+          ...base,
+          outcome: 'would-approve',
+          reason: 'Every release condition holds.',
+        })
+      return approve(
+        deps,
+        forge,
+        input,
+        {
+          ...decisionOf(deps, repo, mr, {
+            ...base,
+            outcome: 'approved',
+            reason: 'Every release condition holds.',
+          }),
+        },
+        { conditions: noteConditions(input, check.conditions), virtual },
+      )
+    }
+
+    const diff = await forge.getMergeRequestDiff?.(repo.path, mr.id).catch(() => undefined)
+    const files = diff?.files ?? []
+    const blockedPaths = blockedHits(
+      [...new Set(files.flatMap((file) => [file.oldPath, file.newPath]).filter(Boolean))],
+      config.blocked,
+    )
+    const openFindings = await openFindingsOf(forge, repo.path, mr.id, bot).catch(() => 1)
+    const guardFacts = { botAuthored, silent, openFindings, blockedPaths }
+    const guard = hardGuard(guardFacts)
+    if (guard)
+      return record({ kind: 'rule', outcome: 'declined', reason: guardReason(guard, guardFacts) })
+    if (!diff)
+      return record({ kind: 'rule', outcome: 'declined', reason: 'The diff could not be read.' })
+    if (!input.agent)
+      return record({
+        kind: 'rule',
+        outcome: 'declined',
+        reason: 'No AI provider to check the rules.',
+      })
+    const match = await matchApprovalRules({
+      agent: input.agent,
+      rules,
+      mergeRequest: { title: mr.title, description: mr.description },
+      files,
+      review: { verdict: input.data.verdict, summary: input.data.summary, findings: openFindings },
+      usage: input.usage,
+      ...(input.dir && { dir: input.dir }),
+      ...(input.log && { log: input.log }),
+      ...(input.signal && { signal: input.signal }),
+    })
+    const base = { kind: 'rule' as const, ...(match.rule && { rule: match.rule }) }
+    if (!match.approve) return record({ ...base, outcome: 'declined', reason: match.reason })
+    if (!config.rules.enabled)
+      return record({ ...base, outcome: 'would-approve', reason: match.reason })
+    return approve(
+      deps,
+      forge,
+      input,
+      decisionOf(deps, repo, mr, { ...base, outcome: 'approved', reason: match.reason }),
+      {
+        conditions: [
+          { id: 'reviewClean' },
+          { id: 'notBot' },
+          { id: 'paths' },
+          { id: 'rule', reason: match.reason },
+        ],
+        virtual,
+      },
+    )
+  }
+}
+
+/** `HH:MM UTC` of `date`. */
+const clockOf = (date: Date) => `${date.toISOString().slice(11, 16)} UTC`
+
+/**
+ * Takes back Holtkeeper's approval of merge request `mergeRequest` when its newest decision is an
+ * approval (at another head than `head` when given): unapproves through the forge, replaces the
+ * approval note and records `revoked`. Returns whether it revoked.
+ */
+export async function revokeApproval(
+  deps: Deps,
+  repo: RepoRef,
+  mergeRequest: number,
+  why: 'push' | 'link',
+  head?: string,
+): Promise<boolean> {
+  const [last] = await deps.store.approvals.decisions({
+    repo: repoKey(repo),
+    mergeRequest,
+    limit: 1,
+  })
+  if (last?.outcome !== 'approved' || (head !== undefined && last.head === head)) return false
+  const forge = forgeOf(deps, repo)
+  if (!forge?.unapproveMergeRequest) return false
+  await forge.unapproveMergeRequest(repo.path, mergeRequest)
+  const revoked: ApprovalDecision = {
+    ...last,
+    id: crypto.randomUUID(),
+    outcome: 'revoked',
+    reason:
+      why === 'push'
+        ? 'New commits arrived after the approval.'
+        : 'Revoked from the link in the approval note.',
+    at: deps.now().toISOString(),
+  }
+  await deps.store.approvals.record(revoked)
+  await audited(deps, revoked, 'approvals.revoke')
+  const mr = await forge.getMergeRequest?.(repo.path, mergeRequest).catch(() => undefined)
+  const messages = await serverReviewMessages(deps, repo, mr?.description ?? '')
+  await upsertMarkedNote(
+    forge,
+    repo.path,
+    mergeRequest,
+    revokedApprovalNote({
+      why,
+      time: clockOf(deps.now()),
+      buttons: await approvalButtons(deps, repo, mergeRequest, messages, false),
+      messages,
+    }),
+    APPROVAL_MARKER,
+    deps.config.jobs.botUsernames?.[repo.forge],
+  ).catch(() => undefined)
+  return true
+}

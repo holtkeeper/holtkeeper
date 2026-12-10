@@ -13,6 +13,9 @@ export const BUTTON_ICONS = [
   'image-settings',
   'plus',
   'doc',
+  'tag',
+  'check',
+  'undo',
 ] as const
 
 /** One of {@link BUTTON_ICONS}. */
@@ -34,6 +37,9 @@ const ICON_PATHS: Record<ButtonIcon, string> = {
   'list-check': '<path d="M3 6h14M3 12h10M3 18h7"/><path d="M15 17l2.5 2.5L22 14.5"/>',
   'image-settings': '<path d="M4 6h16M4 12h10M4 18h6"/><circle cx="18" cy="16" r="3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+  check: '<path d="M4 12l5 5L20 6"/>',
+  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
   doc: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
 }
 
@@ -432,4 +438,52 @@ export function timeBadge(input: TimeBadge): string {
       ? `${headline}, ${bandLabel}`
       : `Review time for a person: ${formatMinutes(input.minutes)}, ${bandLabel.toLowerCase()}`
   return svg(width, height, aria, rules, rect(width, height, 9, 'bg') + body)
+}
+
+/** Input of {@link releaseBadge}. */
+export interface ReleaseBadge {
+  /** Words before the version, e.g. `Suggested`. */
+  label: string
+  version: string
+  /** Middle part, e.g. `6 MRs · 5 tasks`. */
+  counts: string
+  /** Last part, e.g. `all reviewed ✓`; green when `ok`, amber otherwise. */
+  status: string
+  ok: boolean
+}
+
+/**
+ * The 34 px tall summary pill of a release overview: label, the suggested version in mono, the
+ * counts and the review status, as a standalone SVG document whose width fits the texts. Light
+ * and dark palettes follow `prefers-color-scheme`. The same input always gives the same string.
+ */
+export function releaseBadge(input: ReleaseBadge): string {
+  const height = 34
+  const rules: Rule[] = [
+    ...TONES.default,
+    ['.mu', 'fill:#6b6b75', 'fill:#93939b'],
+    ['.ve', 'fill:#8a5300', 'fill:#f5c27a'],
+    ['.sp', 'fill:#d6d6dc', 'fill:#3a3a42'],
+    ['.st', input.ok ? 'fill:#0f8a5a' : 'fill:#9a5b00', input.ok ? 'fill:#3ecf8e' : 'fill:#f0b03a'],
+  ]
+  let x = 14
+  let body = text(x, 22, input.label, 'mu', 12.5)
+  x += textWidth(input.label, { size: 12.5 }) + 6
+  body += text(x, 22, input.version, 've', 13, { weight: 600, mono: true })
+  x += textWidth(input.version, { size: 13, weight: 600 }) * 1.08 + 12
+  body += `<rect class="sp" x="${num(x)}" y="9" width="1" height="16"/>`
+  x += 12
+  body += text(x, 22, input.counts, 'fg', 12.5)
+  x += textWidth(input.counts, { size: 12.5 }) + 12
+  body += `<rect class="sp" x="${num(x)}" y="9" width="1" height="16"/>`
+  x += 12
+  body += text(x, 22, input.status, 'st', 12.5, { weight: 600 })
+  const width = Math.ceil(x + textWidth(input.status, { size: 12.5, weight: 600 }) + 14)
+  return svg(
+    width,
+    height,
+    `${input.label} ${input.version} · ${input.counts} · ${input.status}`,
+    rules,
+    rect(width, height, 9, 'bg') + body,
+  )
 }

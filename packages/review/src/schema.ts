@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { releaseOverviewSchema } from './release-schema.ts'
+
 /** Severity of a review finding, lowest first. */
 export const severities = ['info', 'minor', 'major', 'critical'] as const
 export type ReviewSeverity = (typeof severities)[number]
@@ -316,6 +318,8 @@ export const reviewDataSchema = z.object({
   promptVersion: z.string().optional(),
   /** Wall time of the run, posting included. */
   durationMs: z.number().int().nonnegative().optional(),
+  /** The release overview posted instead of a review on a release merge request. */
+  release: releaseOverviewSchema.optional(),
 })
 
 export type ReviewData = z.infer<typeof reviewDataSchema>

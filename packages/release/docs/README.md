@@ -83,6 +83,17 @@ The changelog rules, all pure:
 - Release tools for monorepos tag every package they publish: `@scope/name@1.2.3` and `name@1.2.3` (changesets, lerna), `path/to/module/v1.2.3` (Go modules), `name-v1.2.3` (release-please). `parsePackageTag(tag)` reads them into `{ tag, package, version }`; plain versions such as `v1.2.3` are not package tags (`isPackageTag`).
 - `releaseTarget(tag)` is the ref a job for a tag should run on: the commit sha for package tags, so the tags of one commit are one release, and the tag itself otherwise.
 
+## Release merge requests
+
+The pure and forge-reading parts of the release overview the review bot posts on release merge requests (see [@holtkeeper/review](../../review/docs/README.md#release-merge-requests)):
+
+- `releaseMergeRequests(forge, repo, { source, target })` → `{ mergeRequests, capped }`: the merge requests merged into `source` whose merge, squash or head commit is among the commits `target` lacks (at most 300 commits, `capped` beyond), or that those commits' messages name; oldest merge first, each with its `group`, `breaking` and ticket keys. Empty when the forge cannot list commits or merge requests.
+- `changeGroupOf({ title, description?, sourceBranch? })` → `{ group, breaking }`: `features`, `fixes` or `internal` from the Conventional Commits title, else the branch prefix; `breaking` for `type!:` and `BREAKING CHANGE:`.
+- `suggestVersion(latest, changes)` → `{ version, bump, features, fixes, internal, breaking }`: breaking bumps major (minor while major is 0), a feature minor, anything else patch; `0.1.0` without a latest version.
+- `tagStyleOf(tags)` → `{ prefix, latest? }`: the most common prefix of the repository's plain version tags (`v` when none) and its newest version.
+- `newTagUrl(webUrl, ref, tag)` → `<webUrl>/-/tags/new?ref=<ref>&tag_name=<tag>`, both values URL-encoded.
+- `outsideCodeOf(files)` → dependency changes of `package.json` and `go.mod`, variables added to env example files, added migration files.
+
 ## Deploys
 
 `readDeployState(forge, repo, settings, tag)` → `DeployState`: the newest pipeline of the tag and, per configured environment, its status (`no-pipeline`, `missing`, `ready`, `pending`, `running`, `success`, `failed`, `canceled`, `skipped`), every attempt of its job including retried ones (`listJobRuns` when the forge has it), and what the forge reports deployed there now. `deployState` is the pure part.

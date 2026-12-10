@@ -15,6 +15,7 @@ import {
   actionPage,
   buttonBadge,
   countButtonBadge,
+  releaseBadge,
   statusBadge,
   timeBadge,
   verifyAction,
@@ -22,6 +23,7 @@ import {
 import type { Job } from '@holtkeeper/store'
 import { Hono } from 'hono'
 
+import { revokeApproval } from '../auto-approve.ts'
 import { type Env, type ServerDeps, publicUrlOf } from '../context.ts'
 import {
   BUTTONS,
@@ -41,6 +43,9 @@ import { addProposal } from '../review-proposals.ts'
 import { repoRefOf } from '../review-rules.ts'
 
 const TITLE = /— \*\*(.+?)\*\*/
+const RELEASE_FILE = /^(\d{1,4})-(\d{1,4})-(\d{1,4})\.svg$/
+const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
+const TAG = /^[\w.\-/]{1,64}$/
 const ACTOR = 'review-link'
 
 const isButton = (name: string): name is keyof typeof BUTTONS => Object.hasOwn(BUTTONS, name)
@@ -108,8 +113,11 @@ const svg = (body: string, cache: string) =>
  * resolves the finding's thread, replaces its buttons with the dismissed note and adds a REVIEW.md
  * suggestion, once per finding; `review` requests a review of the merge request (`requestReview`,
  * capped per merge request); `cancel` turns automatic review off for the merge request and cancels
- * its running review (`cancelReview`)). `GET /badge/button/<name>.svg` draws the static review
+ * its running review (`cancelReview`); `unapprove` takes back Holtkeeper's auto-approval
+ * (`revokeApproval`)). `GET /badge/button/<name>.svg` draws the static review
  * buttons, `GET /badge/time/<minutes>-<band>.svg` the time badge of the human review summary,
+ * `GET /badge/release/<version>/<mrs>-<tasks>-<reviewed>.svg` the release overview summary,
+ * `GET /badge/tag/<tag>.svg` the Create tag button,
  * `GET /badge/review/<token>.svg` the live status of the merge request's newest review with its
  * agents and findings (never cached). Static badges take `?lang=<locale>` and use the stored
  * translations of the review texts; the action page speaks the review language. Tokens are signed
@@ -136,6 +144,39 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const messages = await messagesOf(c.req.query('lang'))
     const { label, icon, tone } = BUTTONS[name]
     return svg(buttonBadge({ label: messages.t(label), icon, tone }), staticCache(messages, label))
+  })
+
+  app.get('/badge/release/:version/:file', async (c) => {
+    const version = c.req.param('version')
+    const match = RELEASE_FILE.exec(c.req.param('file'))
+    if (!match || !VERSION.test(version)) return c.text('not found', 404)
+    const mergeRequests = Number(match[1])
+    const tasks = Number(match[2])
+    const reviewed = Number(match[3])
+    const messages = await messagesOf(c.req.query('lang'))
+    const ok = mergeRequests > 0 && reviewed === mergeRequests
+    return svg(
+      releaseBadge({
+        label: messages.t('release.badge.label'),
+        version,
+        counts: messages.t('release.badge.counts', { mergeRequests, tasks }),
+        status: ok
+          ? messages.t('release.badge.allReviewed')
+          : messages.t('release.badge.someReviewed', { reviewed, total: mergeRequests }),
+        ok,
+      }),
+      staticCache(messages, 'release.badge.label'),
+    )
+  })
+
+  app.get('/badge/tag/:file', async (c) => {
+    const tag = decodeURIComponent(c.req.param('file').replace(/\.svg$/, ''))
+    if (!TAG.test(tag)) return c.text('not found', 404)
+    const messages = await messagesOf(c.req.query('lang'))
+    return svg(
+      buttonBadge({ label: messages.t('release.createTag', { tag }), icon: 'tag', tone: 'accent' }),
+      staticCache(messages, 'release.createTag'),
+    )
   })
 
   app.get('/badge/time/:file', async (c) => {
@@ -265,7 +306,12 @@ export function reviewActionRoutes(deps: ServerDeps) {
               label: messages.t('button.noAutoReview'),
               successText: messages.t('action.autoReviewOff'),
             }
-          : { label: messages.t('finding.dismiss'), successText: messages.t('action.dismissed') }
+          : payload.action === 'unapprove'
+            ? {
+                label: messages.t('button.revokeApproval'),
+                successText: messages.t('action.approvalRevoked'),
+              }
+            : { label: messages.t('finding.dismiss'), successText: messages.t('action.dismissed') }
     return c.html(
       actionPage({
         token,
@@ -303,6 +349,13 @@ export function reviewActionRoutes(deps: ServerDeps) {
         status: outcome.status,
         ...(outcome.status === 'queued' && { jobs: outcome.jobs }),
       })
+    }
+    if (payload.action === 'unapprove') {
+      const target = repoRefOf(`${payload.forge}:${payload.repo}`)
+      if (!target || !(target.forge in config.forges))
+        return c.json({ error: 'unknown repository' }, 404)
+      const revoked = await revokeApproval(deps, target, payload.mr, 'link')
+      return c.json({ status: revoked ? 'revoked' : 'not approved' })
     }
     if (payload.action !== 'dismiss' || !payload.finding)
       return c.json({ error: 'unsupported action' }, 400)

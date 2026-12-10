@@ -1,4 +1,5 @@
 import type {
+  ApprovalsUpdateBody,
   ActivityPeriod,
   QaTaskView,
   AnalysisBackfillInput,
@@ -78,6 +79,7 @@ export const keys = {
   resolved: (focus: ScopeFocus) => ['settings', 'resolve', repoKey(focus.repo)] as const,
   reviewRules: (repo: RepoRef) => ['review-rules', repoKey(repo)] as const,
   repoReview: (repo: RepoRef) => ['repo-review', repoKey(repo)] as const,
+  approvals: (repo: RepoRef) => ['approvals', repoKey(repo)] as const,
   config: ['config'] as const,
   jobs: ['jobs'] as const,
   ai: ['ai'] as const,
@@ -462,6 +464,29 @@ export function useSettingMutations() {
 /** What the review bot reads for `repo` and what a person may change there. */
 export const useReviewRules = (repo: RepoRef) =>
   useQuery({ queryKey: keys.reviewRules(repo), queryFn: () => api.reviewRules(repo) })
+
+/** The Auto-approve tab of `repo`: its APPROVALS.md, templates and dry run. */
+export const useApprovals = (repo: RepoRef) =>
+  useQuery({ queryKey: keys.approvals(repo), queryFn: () => api.approvals(repo) })
+
+/** Saves the virtual APPROVALS.md of `repo` and reloads the tab. */
+export function useSaveApprovals(repo: RepoRef) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: Omit<ApprovalsUpdateBody, 'repo'>) =>
+      api.putApprovals({ ...input, repo: repoKey(repo) }),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.approvals(repo) }),
+  })
+}
+
+/** Hides or shows the "Set up auto-approve" banner of `repo`. */
+export function useSetApprovalsBanner(repo: RepoRef) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (hidden: boolean) => api.setApprovalsBanner({ repo: repoKey(repo), hidden }),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.approvals(repo) }),
+  })
+}
 
 /** The `mergeRequests.review` mode that applies to `repo`, and whether the caller may change it. */
 export const useRepoReview = (repo: RepoRef) =>

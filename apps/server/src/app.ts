@@ -16,6 +16,7 @@ import { aiCatalogRoutes } from './routes/ai-catalog.ts'
 import { aiRoutes } from './routes/ai.ts'
 import { analysisRoutes } from './routes/analyses.ts'
 import { createApiSurface } from './routes/api-surface.ts'
+import { approvalRoutes } from './routes/approvals.ts'
 import { artifactRoutes } from './routes/artifacts.ts'
 import { auditLogRoutes } from './routes/audit.ts'
 import { auditRoutes } from './routes/audits.ts'
@@ -148,6 +149,7 @@ export function createApp(deps: ServerDeps) {
   api.route('/', repoPageRoutes(deps))
   api.route('/', backfillRoutes(deps))
   api.route('/', reviewRuleRoutes(deps))
+  api.route('/', approvalRoutes(deps))
   api.route('/', repoReviewRoutes(deps))
   api.route('/', secretReportRoutes(apiSurface.secretReports))
   const dispatch = createEventDispatcher(deps)

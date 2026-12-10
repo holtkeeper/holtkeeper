@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
+import { approvalStoreTests } from './approvals-contract.ts'
 import { AUDIT_GENESIS_HASH, auditHash } from './audit.ts'
 import { chatStoreTests } from './chat-contract.ts'
 import { reviewGateStoreTests } from './review-gates-contract.ts'
@@ -210,6 +211,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
     reviewRulesStoreTests(() => store)
     reviewSignalStoreTests(() => store)
     reviewGateStoreTests(() => store)
+    approvalStoreTests(() => store)
     chatStoreTests(() => store)
     slackMessageStoreTests(() => store)
 

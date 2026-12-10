@@ -1438,6 +1438,35 @@ export const migrations: readonly Migration[] = [
           AND EXISTS (SELECT 1 FROM json_each(kv.value) t WHERE json_type(t.value, '$.toolsets') IS NOT NULL);
     `,
   },
+  {
+    version: 48,
+    sql: `
+      CREATE TABLE approval_files (
+        repo TEXT PRIMARY KEY,
+        text TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      );
+      CREATE TABLE approval_file_history (
+        repo TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        author TEXT NOT NULL,
+        at TEXT NOT NULL,
+        note TEXT,
+        PRIMARY KEY (repo, version)
+      );
+      CREATE TABLE approval_decisions (
+        id TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        merge_request INTEGER NOT NULL,
+        at TEXT NOT NULL,
+        data TEXT NOT NULL
+      );
+      CREATE INDEX approval_decisions_repo_at ON approval_decisions (repo, at);
+    `,
+  },
 ]
 
 /**

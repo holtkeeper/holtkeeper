@@ -1,5 +1,6 @@
 import { memoryActivity } from './activity.ts'
 import { memoryAiUsage } from './ai-usage.ts'
+import { memoryApprovals } from './approvals.ts'
 import { memoryAudit } from './audit.ts'
 import { memoryChat } from './chat.ts'
 import { memoryConfig, memoryKv } from './config.ts'
@@ -225,6 +226,7 @@ export function memoryStore(): Store {
     reviewRules: memoryReviewRules(),
     reviewSignals: memoryReviewSignals(),
     reviewGates: memoryReviewGates(),
+    approvals: memoryApprovals(),
     aiUsage: memoryAiUsage(),
     chat: memoryChat(),
     config: memoryConfig(),

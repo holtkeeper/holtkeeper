@@ -24,6 +24,7 @@ export {
   countButtonLayout,
   formatElapsed,
   formatMinutes,
+  releaseBadge,
   statusBadge,
   timeBadge,
 } from './badges.ts'
@@ -33,6 +34,7 @@ export type {
   ButtonTone,
   CountButtonBadge,
   PillLayout,
+  ReleaseBadge,
   ReviewState,
   StatusBadge,
   TimeBadge,

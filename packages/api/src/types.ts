@@ -1,6 +1,7 @@
 import type { Action, Grant, Principal, Scope } from '@holtkeeper/access'
 import type { TranscriptLine } from '@holtkeeper/agent'
 import type { ApiEcosystem, ApiPackage, ApiSymbol, PackageDiff } from '@holtkeeper/api-surface'
+import type { ApprovalTemplate, ApprovalsConfig } from '@holtkeeper/approvals'
 import type { AuthInfo } from '@holtkeeper/auth'
 import type { Conflict, FileDiff } from '@holtkeeper/changes'
 import type { Card } from '@holtkeeper/chat'
@@ -28,6 +29,7 @@ import type {
   AiUsageDimension,
   AiUsageRecord,
   AiUsageTotals,
+  ApprovalDecision,
   AuditEvent,
   ChatMessageRef,
   ProposalOrigin,
@@ -36,6 +38,7 @@ import type {
   ReviewLink,
   ReviewLinkSource,
   ReviewProposal,
+  VirtualApprovalsFile,
   VirtualReviewFile,
   AuditVerification,
   CredentialCapabilities,
@@ -4580,6 +4583,52 @@ export interface SecretReportsLicense {
   name: string
   text: string
 }
+
+/**
+ * `GET /api/approvals?repo=` — the Auto-approve tab: the APPROVALS.md that applies (a real root
+ * file wins over the virtual one), its parsed settings, the rule templates, whether the setup
+ * banner is hidden and the dry run of the last 30 days. Needs `repos:read`; `canManage` is
+ * `settings:write` on the repository.
+ */
+export interface ApprovalsView {
+  repo: string
+  canManage: boolean
+  source: 'repo' | 'virtual' | 'none'
+  text: string
+  config: ApprovalsConfig
+  /** The repository's own root APPROVALS.md, when there is one. */
+  realFile?: { path: string; text: string }
+  virtual?: VirtualApprovalsFile
+  templates: readonly ApprovalTemplate[]
+  defaultBlocked: readonly string[]
+  bannerHidden: boolean
+  dryRun: ApprovalsDryRun
+}
+
+/** What auto-approve decided over the last `days` days. */
+export interface ApprovalsDryRun {
+  days: number
+  /** Merge requests with a decision, each counted once by its newest decision. */
+  total: number
+  /** Of those, approved or would have been approved. */
+  approvable: number
+  decisions: ApprovalDecision[]
+}
+
+/** `PUT /api/approvals` — 409 when `expectedVersion` is not the stored version. */
+export interface ApprovalsUpdateBody {
+  repo: string
+  config: ApprovalsConfig
+  expectedVersion?: number
+}
+
+/** `PUT /api/approvals/banner` — hides or shows the "Set up auto-approve" banner. */
+export interface ApprovalsBannerBody {
+  repo: string
+  hidden: boolean
+}
+
+export type { ApprovalDecision, VirtualApprovalsFile } from '@holtkeeper/store'
 
 export type {
   ProposalEvidence,

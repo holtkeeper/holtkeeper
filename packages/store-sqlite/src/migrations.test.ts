@@ -1291,4 +1291,19 @@ describe('migrate', () => {
     ])
     expect(value('other')).toEqual({ toolsets: 1 })
   })
+
+  test('v48 adds the approvals tables to an existing database', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hk-sqlite-')), 'store.db')
+    const db = new Database(path, { create: true })
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 47),
+    )
+    migrate(db)
+    expect(versions(db)).toContain(48)
+    db.close()
+    const { approvals } = sqliteStore({ path })
+    expect(await approvals.getFile('work:shapes/a')).toBeUndefined()
+    expect(await approvals.decisions({ repo: 'work:shapes/a' })).toEqual([])
+  })
 })

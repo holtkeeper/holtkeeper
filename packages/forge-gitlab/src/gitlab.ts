@@ -1127,6 +1127,31 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       )
     },
 
+    async approveMergeRequest(repo, id, approval) {
+      try {
+        await client.json('POST', `${mrPath(repo, id)}/approve`, anySchema, {
+          body: withoutUndefined({ sha: approval?.sha }),
+        })
+      } catch (error) {
+        if (!(error instanceof GitLabApiError) || error.status !== 401) throw error
+        ownUsername ??= client.json('GET', 'user', currentUserSchema).then((user) => user.username)
+        const [self, approvals] = await Promise.all([
+          ownUsername,
+          client.json('GET', `${mrPath(repo, id)}/approvals`, approvalsSchema),
+        ])
+        if (!(approvals.approved_by ?? []).some((entry) => entry.user?.username === self))
+          throw error
+      }
+    },
+
+    async unapproveMergeRequest(repo, id) {
+      try {
+        await client.json('POST', `${mrPath(repo, id)}/unapprove`, anySchema)
+      } catch (error) {
+        if (!isNotFound(error)) throw error
+      }
+    },
+
     async listNoteReactions(repo, id, noteId) {
       const list = client.paginate(awardsPath(repo, id, noteId), awardSchema)
       return (await take(list, undefined)).map((award) => ({

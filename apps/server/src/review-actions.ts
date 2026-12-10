@@ -5,6 +5,7 @@ import {
   ACTIONS_END,
   ACTIONS_START,
   DISMISSED_MARKER,
+  type ReleaseImages,
   type ReviewMessageKey,
   type ReviewMessages,
   englishReviewMessages,
@@ -180,6 +181,11 @@ export const BUTTONS = {
   'repo-settings': { label: 'button.repoSettings', icon: 'settings', tone: 'default' },
   'my-preferences': { label: 'button.myPreferences', icon: 'user', tone: 'default' },
   'connect-mcp': { label: 'button.connectMcp', icon: 'plus', tone: 'default' },
+  'auto-approve-rules': { label: 'button.autoApproveRules', icon: 'check', tone: 'default' },
+  'revoke-approval': { label: 'button.revokeApproval', icon: 'undo', tone: 'danger' },
+  'edit-approval-rules': { label: 'button.editApprovalRules', icon: 'settings', tone: 'default' },
+  'set-up-auto-approve': { label: 'button.setUpAutoApprove', icon: 'check', tone: 'accent' },
+  'hide-banner': { label: 'button.hideBanner', icon: 'stop', tone: 'default' },
 } as const satisfies Record<
   string,
   { label: ReviewMessageKey; icon: ButtonIcon; tone: 'default' | 'accent' | 'danger' }
@@ -188,7 +194,8 @@ export const BUTTONS = {
 /** Name of a static button. */
 type ButtonName = keyof typeof BUTTONS
 
-const buttonImage = (publicUrl: string, name: ButtonName, messages?: ReviewMessages) =>
+/** Public URL of the static button `name`, drawn in the language of `messages`. */
+export const buttonImage = (publicUrl: string, name: ButtonName, messages?: ReviewMessages) =>
   withLang(webUrl(publicUrl, `/badge/button/${name}.svg`), messages)
 
 /** The signed `/act/<token>` link of a review action on merge request `mergeRequest`. */
@@ -391,13 +398,34 @@ export function canceledActions(context: ReviewActionContext): string {
   ].join('\n\n')
 }
 
-/** The "No auto-review for this MR" button of a first review message. */
+/**
+ * The "No auto-review for this MR" button of a first review message, followed by "Auto-approve
+ * rules", which opens the Auto-approve tab of `context.repo`.
+ */
 export function noAutoReviewActions(context: ReviewActionContext): string {
   const { t } = context.messages ?? englishReviewMessages
   const cancel = actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() })
-  return button(
-    t('button.noAutoReview'),
-    buttonImage(context.publicUrl, 'no-auto-review', context.messages),
-    cancel,
-  )
+  return [
+    button(
+      t('button.noAutoReview'),
+      buttonImage(context.publicUrl, 'no-auto-review', context.messages),
+      cancel,
+    ),
+    button(
+      t('button.autoApproveRules'),
+      buttonImage(context.publicUrl, 'auto-approve-rules', context.messages),
+      rulesPageUrl(context.publicUrl, context.repo, 'approvals'),
+    ),
+  ].join(' ')
 }
+
+/** Public URLs of the release overview's summary badge and Create tag button. */
+export const releaseImages = (publicUrl: string, messages?: ReviewMessages): ReleaseImages => ({
+  badge: ({ version, mergeRequests, tasks, reviewed }) =>
+    withLang(
+      webUrl(publicUrl, `/badge/release/${version}/${mergeRequests}-${tasks}-${reviewed}.svg`),
+      messages,
+    ),
+  tagButton: (tag) =>
+    withLang(webUrl(publicUrl, `/badge/tag/${encodeURIComponent(tag)}.svg`), messages),
+})

@@ -18,6 +18,7 @@ export const rulesSections = [
   { id: 'assets', label: 'Image checks' },
   { id: 'commits', label: 'Commit conventions' },
   { id: 'review', label: 'Automatic review' },
+  { id: 'approvals', label: 'Auto-approve' },
 ] as const
 
 export type RulesSection = (typeof rulesSections)[number]['id']

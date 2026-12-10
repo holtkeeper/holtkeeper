@@ -10,6 +10,7 @@
     "@holtkeeper/access": "workspace:*",
     "@holtkeeper/agent": "workspace:*",
     "@holtkeeper/api-surface": "workspace:*",
+    "@holtkeeper/approvals": "workspace:*",
     "@holtkeeper/auth": "workspace:*",
     "@holtkeeper/changes": "workspace:*",
     "@holtkeeper/chat": "workspace:*",

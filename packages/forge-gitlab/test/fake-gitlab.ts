@@ -942,8 +942,18 @@ export class FakeGitLab {
       }
       if (body['sha'] !== undefined && body['sha'] !== this.latestVersion(mr)?.head_commit_sha)
         return json(409, { message: 'SHA does not match HEAD of source branch' })
+      if (mr.approvals.some((approval) => (approval.user ?? FAKE_USERNAME) === FAKE_USERNAME))
+        return json(401, { message: '401 Unauthorized' })
       mr.approvals.push({ sha: body['sha'] })
       return json(201, { approved: true })
+    }
+    if (method === 'POST' && path === 'unapprove') {
+      const own = mr.approvals.findIndex(
+        (approval) => (approval.user ?? FAKE_USERNAME) === FAKE_USERNAME,
+      )
+      if (own < 0) return json(404, { message: '404 Not Found' })
+      mr.approvals.splice(own, 1)
+      return json(201, {})
     }
     if (rest[0] === 'draft_notes') {
       if (method === 'POST' && rest.length === 1) {

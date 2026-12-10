@@ -29,6 +29,8 @@ const writes: Record<string, (args: readonly unknown[]) => string | undefined> =
   updateMergeRequest: firstArgument,
   commentOnMergeRequest: firstArgument,
   submitReview: firstArgument,
+  approveMergeRequest: firstArgument,
+  unapproveMergeRequest: firstArgument,
   replyToDiscussion: firstArgument,
   postMergeRequestNote: firstArgument,
   updateMergeRequestNote: firstArgument,
@@ -51,7 +53,7 @@ const writes: Record<string, (args: readonly unknown[]) => string | undefined> =
 
 /**
  * `forge` with every change to a read-only repository rejected with `ReadOnlyRepositoryError`
- * before it reaches the forge: merge request updates, comments, reviews, threads, note marks,
+ * before it reaches the forge: merge request updates, comments, reviews, approvals, threads, note marks,
  * deploy keys and project webhooks. Reads, user keys, group webhooks, removals of
  * keys and hooks and the token account's avatar (an admin change to the bot account, not to a
  * repository) pass through. Optional methods stay absent when `forge` lacks them.

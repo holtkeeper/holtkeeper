@@ -3,6 +3,7 @@ import { SQL } from 'bun'
 
 import { postgresActivity } from './activity.ts'
 import { postgresAiUsage } from './ai-usage.ts'
+import { postgresApprovals } from './approvals.ts'
 import { postgresAudit } from './audit.ts'
 import { postgresChat } from './chat.ts'
 import { postgresConfig, postgresKv } from './config.ts'
@@ -113,6 +114,7 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     reviewRules: postgresReviewRules(db, schema),
     reviewSignals: postgresReviewSignals(db),
     reviewGates: postgresReviewGates(db),
+    approvals: postgresApprovals(db, schema),
     aiUsage: postgresAiUsage(db),
     chat: postgresChat(db),
     config: postgresConfig(db, schema),

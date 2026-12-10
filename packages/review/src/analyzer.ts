@@ -1,4 +1,4 @@
-import type { Toolset } from '@holtkeeper/agent'
+import type { Agent, Toolset } from '@holtkeeper/agent'
 import { type AnalyzerContext, defineAnalyzer } from '@holtkeeper/analyzer'
 import type { GitForge, MergeRequest, RepoRef } from '@holtkeeper/forge'
 import { type IssueTracker, issueDetails } from '@holtkeeper/issues'
@@ -39,6 +39,15 @@ import {
   reviewRef,
 } from './pipeline.ts'
 import { type ReviewStage, startProgress } from './progress.ts'
+import type { ReleaseOverview } from './release-schema.ts'
+import {
+  RELEASE_MARKER,
+  type ReleaseImages,
+  buildReleaseOverview,
+  releaseOverviewNote,
+  releaseTexts,
+  upsertMarkedNote,
+} from './release.ts'
 import { type ReplyOutcome, answerReplies, pendingReplies } from './replies.ts'
 import { type ReviewData, type ReviewUsage, type ThreadAction, severities } from './schema.ts'
 import { DEFAULT_IGNORE } from './scope.ts'
@@ -48,7 +57,12 @@ import {
   reviewTimeModelInfo,
   reviewTimeModels,
 } from './size.ts'
-import { DEFAULT_RELEASE_BRANCHES, skipReason, skippedReview } from './skip.ts'
+import {
+  DEFAULT_RELEASE_BRANCHES,
+  isReleaseMergeRequest,
+  skipReason,
+  skippedReview,
+} from './skip.ts'
 
 const flag = z.preprocess(
   (value) => (value === 'true' ? true : value === 'false' ? false : value),
@@ -275,8 +289,36 @@ export interface ReviewAnalyzerDeps {
    * turned into REVIEW.md suggestions.
    */
   declines?: { claim(key: string): Promise<boolean>; release(key: string): Promise<void> }
+  /**
+   * Release merge requests (a `releaseBranches` pair into the default branch) get a release
+   * overview note instead of a review when this is set: `blockedPaths` are the APPROVALS.md
+   * blocked globs, `criticalVulnerabilities` the repository's open critical vulnerabilities
+   * (`undefined` when unknown), `images` where the summary badge and Create tag button are served.
+   */
+  release?: {
+    blockedPaths(repo: RepoRef): Promise<readonly string[]>
+    criticalVulnerabilities?(repo: RepoRef): Promise<number | undefined>
+    images?(repo: RepoRef, messages: ReviewMessages): ReleaseImages | undefined
+  }
+  /**
+   * Runs after a release overview or a review was posted: decides auto-approve for the merge
+   * request and acts on it. Agent runs add to `usage`. A failure is logged and never fails the run.
+   */
+  autoApprove?: (input: AutoApproveInput) => Promise<void>
   steps?: Partial<ReviewSteps>
 }
+
+/** What `ReviewAnalyzerDeps.autoApprove` gets: the merge request and what the run found. */
+export type AutoApproveInput = {
+  repo: RepoRef
+  mergeRequest: MergeRequest & { headSha: string }
+  messages: ReviewMessages
+  agent?: Agent
+  dir?: string
+  usage: ReviewUsage
+  log?: (line: string) => void
+  signal?: AbortSignal
+} & ({ kind: 'release'; overview: ReleaseOverview } | { kind: 'review'; data: ReviewData })
 
 /**
  * The language of a review's fixed texts as a base language code: `language` when it names one,
@@ -462,7 +504,21 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
             })
       if (skip) {
         context.log?.(`not reviewing: ${skip}`)
-        return { data: skippedReview(mr, skip), ref: reviewRef(mr.id) }
+        const release = deps.release
+          ? await releaseRun(context, deps, forge, mr, botUsername).catch((error: unknown) => {
+              context.log?.(
+                `release overview failed: ${error instanceof Error ? error.message : String(error)}`,
+              )
+              return undefined
+            })
+          : undefined
+        const skipped = skippedReview(mr, skip)
+        return {
+          data: release
+            ? addUsage({ ...skipped, release: release.overview }, release.usage)
+            : skipped,
+          ref: reviewRef(mr.id),
+        }
       }
       if (options.replies) context.progress?.({ steps: replySteps(), subject })
       else live?.('prepare')
@@ -642,11 +698,32 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
           },
         })
         await texts?.progress?.finish()
+        const approveUsage: ReviewUsage = { turns: 0 }
+        if (deps.autoApprove && data.mode !== 'skipped')
+          await deps
+            .autoApprove({
+              kind: 'review',
+              data,
+              repo,
+              mergeRequest: mr,
+              messages: texts?.messages ?? englishReviewMessages,
+              ...(context.agent && { agent: context.agent }),
+              ...(dir && { dir }),
+              usage: approveUsage,
+              ...(context.log && { log: context.log }),
+              ...(context.signal && { signal: context.signal }),
+            })
+            .catch((error: unknown) => {
+              context.signal?.throwIfAborted()
+              context.log?.(
+                `auto-approve failed: ${error instanceof Error ? error.message : String(error)}`,
+              )
+            })
         const declined =
           dir && context.agent && data.mode !== 'skipped'
             ? await collectDeclinesOf(deps, context, forge, mr, dir, botUsername)
             : undefined
-        const withDeclines = declined ? addUsage(data, declined) : data
+        const withDeclines = addUsage(declined ? addUsage(data, declined) : data, approveUsage)
         return {
           data: texts ? addUsage(withDeclines, texts.usage) : withDeclines,
           ref: reviewRef(mr.id),
@@ -660,6 +737,92 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
       }
     },
   })
+}
+
+/**
+ * The release overview of a release merge request into the default branch: built, written with
+ * the run's agent, posted (or the earlier overview edited), then handed to `autoApprove`.
+ * `undefined` when `mr` is not such a merge request.
+ */
+async function releaseRun(
+  context: AnalyzerContext<ReviewOptions>,
+  deps: ReviewAnalyzerDeps,
+  forge: ReviewForge,
+  mr: MergeRequest & { headSha: string },
+  botUsername: string | undefined,
+): Promise<{ overview: ReleaseOverview; usage: ReviewUsage } | undefined> {
+  const release = deps.release
+  const { repo, options } = context
+  if (!release || options.replies || options.force) return undefined
+  if (!isReleaseMergeRequest(mr, options.releaseBranches ?? DEFAULT_RELEASE_BRANCHES))
+    return undefined
+  const repository = await forge.getRepository(repo.path)
+  if (mr.targetBranch !== repository.defaultBranch || mr.sourceBranch === repository.defaultBranch)
+    return undefined
+  const { messages, usage } = await reviewTexts(context, deps, mr)
+  const { overview, descriptions } = await buildReleaseOverview({
+    forge,
+    repo,
+    mr,
+    ...(context.history && { analyses: context.history.analyses }),
+    defaultBranch: repository.defaultBranch,
+    webUrl: repository.webUrl,
+    blocked: await release.blockedPaths(repo).catch(() => []),
+    ...(botUsername && { botUsername }),
+    ...(release.criticalVulnerabilities && {
+      criticalVulnerabilities: () => release.criticalVulnerabilities!(repo),
+    }),
+    ...(context.log && { log: context.log }),
+  })
+  const texts = context.agent
+    ? await releaseTexts({
+        agent: context.agent,
+        overview,
+        descriptions,
+        ...((options.language ?? (messages.locale === 'en' ? undefined : messages.locale)) && {
+          language: options.language ?? messages.locale,
+        }),
+        ...(context.dir && { dir: context.dir }),
+        usage,
+        ...(context.log && { log: context.log }),
+        ...(context.signal && { signal: context.signal }),
+      })
+    : undefined
+  const images = release.images?.(repo, messages)
+  await upsertMarkedNote(
+    forge,
+    repo.path,
+    mr.id,
+    releaseOverviewNote({
+      overview,
+      ...(texts && { texts }),
+      messages,
+      ...(images && { images }),
+      now: new Date(),
+    }),
+    RELEASE_MARKER,
+    botUsername,
+  )
+  if (deps.autoApprove)
+    await deps
+      .autoApprove({
+        kind: 'release',
+        overview,
+        repo,
+        mergeRequest: mr,
+        messages,
+        ...(context.agent && { agent: context.agent }),
+        usage,
+        ...(context.log && { log: context.log }),
+        ...(context.signal && { signal: context.signal }),
+      })
+      .catch((error: unknown) => {
+        context.signal?.throwIfAborted()
+        context.log?.(
+          `auto-approve failed: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      })
+  return { overview, usage }
 }
 
 /** `collectDeclines` with the analyzer's dependencies; `undefined` when it cannot run. */

@@ -8,6 +8,7 @@ import {
   countButtonLayout,
   formatElapsed,
   formatMinutes,
+  releaseBadge,
   statusBadge,
   timeBadge,
   type ReviewState,
@@ -212,5 +213,28 @@ describe('timeBadge', () => {
     expect(formatMinutes(25)).toBe('~25 min')
     expect(formatMinutes(60)).toBe('~1 h')
     expect(formatMinutes(75)).toBe('~1 h 15 min')
+  })
+})
+
+describe('releaseBadge', () => {
+  test('fits the texts and colors the status', () => {
+    const ok = releaseBadge({
+      label: 'Suggested',
+      version: '2.14.0',
+      counts: '6 MRs · 5 tasks',
+      status: 'all reviewed ✓',
+      ok: true,
+    })
+    expect(ok).toContain('aria-label="Suggested 2.14.0 · 6 MRs · 5 tasks · all reviewed ✓"')
+    expect(ok).toContain('fill:#0f8a5a')
+    const partial = releaseBadge({
+      label: 'Suggested',
+      version: '2.14.0',
+      counts: '6 MRs · 5 tasks',
+      status: '4 of 6 reviewed',
+      ok: false,
+    })
+    expect(partial).toContain('fill:#9a5b00')
+    expect(partial).toMatchSnapshot()
   })
 })

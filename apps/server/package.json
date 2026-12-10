@@ -17,6 +17,7 @@
     "@holtkeeper/analyzers": "workspace:*",
     "@holtkeeper/api": "workspace:*",
     "@holtkeeper/api-surface": "workspace:*",
+    "@holtkeeper/approvals": "workspace:*",
     "@holtkeeper/artifacts": "workspace:*",
     "@holtkeeper/auth": "workspace:*",
     "@holtkeeper/branches": "workspace:*",

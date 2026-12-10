@@ -26,7 +26,7 @@ open 300 ms later it does `location.replace(returnUrl#note_<note>)`, so history 
 failed or non-2xx request shows `failedText` and a link back to `returnUrl`. Without JavaScript a
 `<noscript>` form posts the same `token` field.
 
-Payload: `{ forge, repo, mr, note?, action: 'review' | 'dismiss' | 'cancel', finding?, issuedAt }`,
+Payload: `{ forge, repo, mr, note?, action: 'review' | 'dismiss' | 'cancel' | 'unapprove', finding?, issuedAt }`,
 `issuedAt` and `now` in milliseconds since the epoch. Making an action idempotent (once per head
 commit) is the caller's job.
 
@@ -44,6 +44,7 @@ table for Inter-like fonts that errs wide, so labels and pills do not clip.
 | `countButtonBadge({ label, count, countLabel?, icon? })`                                    | Button with an amber count pill ("View suggestions" + "7 waiting"). Pill padding `PILL_PADDING` on both sides; `countButtonLayout` gives its geometry.                                          |
 | `statusBadge({ state, agentsRunning, agentsTotal, elapsedMs, findings, images?, labels? })` | Review status line: state dot (with a halo while running), agents, elapsed time, findings, chevron. Empty segments are left out; `labels` replace the English state, agents and findings texts. |
 | `timeBadge({ minutes, band, headline?, bandLabel? })`                                       | "~25 min to review" with a four-step meter filled up to the band and the band name; `headline` and `bandLabel` replace the English words.                                                       |
+| `releaseBadge({ label, version, counts, status, ok })`                                      | 34 px release overview summary: "Suggested", the version in mono, the counts and the review status (green when `ok`, amber otherwise).                                                          |
 
 `formatElapsed` and `formatMinutes` give the texts the badges use; `escapeXml` and `textWidth` are
 exported for callers that draw their own SVG.

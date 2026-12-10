@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 
 /** Actions a signed link can trigger. */
-export const ACTIONS = ['review', 'dismiss', 'cancel'] as const
+export const ACTIONS = ['review', 'dismiss', 'cancel', 'unapprove'] as const
 
 /** One of {@link ACTIONS}. */
 export type Action = (typeof ACTIONS)[number]

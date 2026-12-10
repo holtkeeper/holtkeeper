@@ -17,6 +17,7 @@ export {
   sameLinkSource,
 } from './review-rules.ts'
 export { reactionKey, reactionsOf } from './review-signals.ts'
+export { ApprovalsFileVersionConflictError } from './approvals.ts'
 export {
   aggregateAiUsage,
   aggregateFilter,

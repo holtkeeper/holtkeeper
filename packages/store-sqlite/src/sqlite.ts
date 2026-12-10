@@ -25,6 +25,7 @@ import {
 
 import { sqliteActivity } from './activity.ts'
 import { sqliteAiUsage } from './ai-usage.ts'
+import { sqliteApprovals } from './approvals.ts'
 import { sqliteAudit } from './audit.ts'
 import { sqliteChat } from './chat.ts'
 import { sqliteConfig, sqliteKv } from './config.ts'
@@ -585,6 +586,7 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
     reviewRules: sqliteReviewRules(db),
     reviewSignals: sqliteReviewSignals(db),
     reviewGates: sqliteReviewGates(db),
+    approvals: sqliteApprovals(db),
     aiUsage: sqliteAiUsage(db),
     chat: sqliteChat(db),
     config: sqliteConfig(db),

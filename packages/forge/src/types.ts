@@ -489,6 +489,14 @@ export interface GitForge {
   listDiscussions?(repo: string, id: number): Promise<Discussion[]>
   /** Usernames of the accounts that approved the merge request now; empty when nobody did. */
   listApprovals?(repo: string, id: number): Promise<string[]>
+  /**
+   * Approves the merge request as the token's account. With `sha` the forge refuses when the
+   * source branch head is no longer that commit, so an approval never covers commits nobody
+   * checked. Approving again is not an error.
+   */
+  approveMergeRequest?(repo: string, id: number, options?: { sha?: string }): Promise<void>
+  /** Takes back the token account's approval; a merge request it did not approve is not an error. */
+  unapproveMergeRequest?(repo: string, id: number): Promise<void>
   /** Emoji reactions on one note of a merge request; forges without reactions leave it out. */
   listNoteReactions?(repo: string, id: number, noteId: number | string): Promise<NoteReaction[]>
   /** The marks the token's own account left on a note; forges without reactions leave it out. */

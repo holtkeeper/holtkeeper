@@ -63,6 +63,7 @@ import {
   notify,
 } from '../../ui/index.ts'
 import { FileDiffView } from '../reports/blocks/DiffView.tsx'
+import { AutoApproveCard } from './AutoApproveCard.tsx'
 import { AutomaticReviewCard } from './AutomaticReviewCard.tsx'
 
 const isConflict = (error: unknown) => error instanceof ApiError && error.status === 409
@@ -1186,6 +1187,7 @@ export function RulesTab({
       ) : null}
       {current === 'commits' ? <CommitsSection view={data} /> : null}
       {current === 'review' ? <AutomaticReviewCard repo={repo} /> : null}
+      {current === 'approvals' ? <AutoApproveCard repo={repo} /> : null}
     </div>
   )
 }

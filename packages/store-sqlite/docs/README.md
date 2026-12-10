@@ -83,6 +83,8 @@ Migration 43 removes teams, keeping what they covered: it snapshots every team d
 
 Migration 44 replaces panel rules and learnings with REVIEW.md storage: it drops `rules`, `rule_history`, `learnings` and their FTS tables and triggers, renames `learning_claims` to `review_claims`, creates `review_files`, `review_file_history`, `review_links` and `review_proposals`, deletes the settings rows of `learnings.approvalDelayDays`, `learnings.expiryDays`, `repo.tests` and `commits.conventions` and the cached rules files in kv, and removes `knowledge:read` and `knowledge:write` from user grants and MCP token principals.
 
+Migration 48 adds `approval_files` (one virtual APPROVALS.md per repository), `approval_file_history` and `approval_decisions` (index on `(repo, at)`) for `ApprovalStore`.
+
 Migration 46 adds `jobs.progress` (JSON text, `Job.progress`). Migration 47 strips the per-token toolset choices (`toolsets`) from stored MCP tokens (`mcp:token:*`, `mcp:tokens:*` in `kv`): every token now gets every tool, and only its secret reporting choice stays.
 
 ## Backup

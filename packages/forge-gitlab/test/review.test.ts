@@ -148,6 +148,25 @@ describe('approvals', () => {
     mr.approvals.push({ sha: undefined, user: 'dev' }, { sha: undefined })
     expect(await forge.listApprovals('g/a', 1)).toEqual(['dev', 'fake-bot'])
   })
+
+  test('approves at a head sha, approves again without an error and takes it back', async () => {
+    const { server, forge, mr } = setup()
+    const version = server.addVersion(mr, DIFFS)
+    await forge.approveMergeRequest('g/a', 1, { sha: version.head_commit_sha })
+    expect(mr.approvals).toEqual([{ sha: version.head_commit_sha }])
+    await forge.approveMergeRequest('g/a', 1, { sha: version.head_commit_sha })
+    expect(mr.approvals).toHaveLength(1)
+    expect(forge.approveMergeRequest('g/a', 1, { sha: 'other' })).rejects.toThrow('409')
+    await forge.unapproveMergeRequest('g/a', 1)
+    expect(mr.approvals).toEqual([])
+    await forge.unapproveMergeRequest('g/a', 1)
+  })
+
+  test('a refused approval of a merge request nobody approved is an error', async () => {
+    const { forge, mr } = setup()
+    mr.approveError = { status: 401, message: '401 Unauthorized' }
+    expect(forge.approveMergeRequest('g/a', 1)).rejects.toBeInstanceOf(GitLabApiError)
+  })
 })
 
 describe('discussions', () => {

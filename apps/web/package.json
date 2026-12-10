@@ -15,6 +15,7 @@
     "@heroui/react": "^3.2.7",
     "@holtkeeper/ai-usage": "workspace:*",
     "@holtkeeper/api": "workspace:*",
+    "@holtkeeper/approvals": "workspace:*",
     "@holtkeeper/brand": "workspace:*",
     "@holtkeeper/changes": "workspace:*",
     "@internationalized/date": "^3.12.4",

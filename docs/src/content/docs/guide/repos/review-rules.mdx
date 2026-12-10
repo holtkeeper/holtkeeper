@@ -60,6 +60,20 @@ Whether new merge requests and pushes of this repository are reviewed on their o
 
 A **silent** repository gets no messages unless someone mentions the bot; only an admin sets or lifts that, in Settings › Policies. Authors can turn automatic review off for their own merge requests in **Account › Reviews**.
 
+## Auto-approve
+
+What Holtkeeper may approve on its own, kept in an `APPROVALS.md`: at the repository root, or virtual on this tab when the repository cannot carry the file. A file in the repository wins and shows here read-only.
+
+- **Release MRs.** Merge requests from `develop` or `release/*` into the default branch are approved when every chosen condition holds: the pipeline passed, Holtkeeper reviewed every merge request inside, none of them has open findings, the repository has no open critical vulnerabilities, and no blocked path is touched. Optionally only during working hours.
+- **Rules.** Plain-language rules, one `##` section each, with templates for small changes, dependency updates, docs only and translations only. After a review, the AI approves only a clear match; when it is unsure, it does not approve. Sections whose heading starts with _Never_ forbid.
+- **Blocked paths.** Globs that block any auto-approve; by default `**/CODEOWNERS`, `.gitlab-ci.yml`, `.gitlab/**` and `**/*.env*`. **Reset to defaults** brings them back.
+
+Never approved, whatever the file says: merge requests opened by bots (Holtkeeper included), silent repositories and merge requests with open findings. A push after an approval takes it back, and the new head is checked again. The approval comment names the rule and the conditions met, with **Revoke approval** and **Edit approval rules**.
+
+Every decision is recorded, switched on or not, so the dry run shows what would have happened over the last 30 days ("would have approved 14 of 61 MRs", with the list). Only maintainers of the repository and super admins change auto-approve; every change goes to the audit log. Everyone else sees the tab read-only.
+
+Release merge requests also get an overview from Holtkeeper instead of a review: the suggested version with a **Create tag** link, the merge requests inside grouped into features, fixes and internal changes, changes outside code, what to check before merging and draft release notes. Until auto-approve is set up, they carry a note that a maintainer can turn it on.
+
 ## Image checks
 
 Reviews check the images a merge request adds or changes: file size, dimensions, legacy formats that WebP would shrink, and flat artwork that could be SVG. The AI reviewer keeps what matters in the summary's **Images** block. Set the limits, turn checks off or ignore paths here for this repository; **Reset** goes back to the inherited value (`review.assets`).

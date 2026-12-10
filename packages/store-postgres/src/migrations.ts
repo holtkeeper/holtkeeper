@@ -1413,6 +1413,35 @@ export const migrations: readonly Migration[] = [
           AND EXISTS (SELECT 1 FROM jsonb_array_elements(kv.value) t WHERE t -> 'toolsets' IS NOT NULL);
     `,
   },
+  {
+    version: 47,
+    sql: `
+      CREATE TABLE approval_files (
+        repo text PRIMARY KEY,
+        text text NOT NULL,
+        version integer NOT NULL,
+        updated_at timestamptz NOT NULL,
+        updated_by text NOT NULL
+      );
+      CREATE TABLE approval_file_history (
+        repo text NOT NULL,
+        version integer NOT NULL,
+        text text NOT NULL,
+        author text NOT NULL,
+        at timestamptz NOT NULL,
+        note text,
+        PRIMARY KEY (repo, version)
+      );
+      CREATE TABLE approval_decisions (
+        id text PRIMARY KEY,
+        repo text NOT NULL,
+        merge_request integer NOT NULL,
+        at timestamptz NOT NULL,
+        data jsonb NOT NULL
+      );
+      CREATE INDEX approval_decisions_repo_at ON approval_decisions (repo, at);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

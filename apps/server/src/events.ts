@@ -43,6 +43,7 @@ import { z } from 'zod'
 import { inFleet } from './access-sync.ts'
 import { activityServiceFor } from './activity.ts'
 import { appendAudit } from './audit.ts'
+import { revokeApproval } from './auto-approve.ts'
 import { CHAT_MARKER, chatFor } from './chat.ts'
 import { type ServerDeps } from './context.ts'
 import { signInProviderFor } from './forge-actors.ts'
@@ -495,6 +496,11 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         return ignore(`merge request is ${mr.state}`)
       }
       if (event.action === 'reopen') await noteGateState(deps, repo, mr.id, 'open')
+      if (event.action === 'update' && event.newCommits && head)
+        inBackground(
+          'auto-approve: revoking failed',
+          revokeApproval(deps, repo, mr.id, 'push', head),
+        )
 
       const action =
         event.action === 'open' || event.action === 'reopen'

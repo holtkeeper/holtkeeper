@@ -64,8 +64,10 @@ import { settingsAgentFor } from './agent.ts'
 import { builtinAnalyses } from './analyses.ts'
 import { createUsageIndex } from './api-surface/usages.ts'
 import { createApp } from './app.ts'
+import { effectiveApprovals } from './approvals.ts'
 import { verifyAuditChainIfDue } from './audit-verify.ts'
 import { startAuditRetention } from './audit.ts'
+import { autoApproveFor, criticalVulnerabilitiesOf } from './auto-approve.ts'
 import { type ServerDeps } from './context.ts'
 import { startDatabaseSnapshots } from './database.ts'
 import { documentSinksFor, documentSourcesFor, trackerDefinitionsFor } from './documents.ts'
@@ -96,7 +98,7 @@ import { agentReleaseAccess } from './release-access.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
 import { releaseServiceFor } from './releases.ts'
 import { repoCleanupDuty } from './repo-cleanup.ts'
-import { actionSecret, dismissFooter, rulesPageUrl } from './review-actions.ts'
+import { actionSecret, dismissFooter, releaseImages, rulesPageUrl } from './review-actions.ts'
 import { reviewApiChanges } from './review-api-changes.ts'
 import { noteReviewEnded, pruneReviewGates } from './review-gate.ts'
 import { reviewHistoryOf } from './review-history.ts'
@@ -331,6 +333,15 @@ export async function startServer(
       claim: (key) => store.reviewSignals.claim(key, deps.now().toISOString()),
       release: (key) => store.reviewSignals.release(key),
     },
+    release: {
+      blockedPaths: async (repo) => (await effectiveApprovals(deps, repo)).config.blocked,
+      criticalVulnerabilities: (repo) => criticalVulnerabilitiesOf(deps, repo),
+      images: (_repo, messages) => {
+        const panel = panelUrl()
+        return panel ? releaseImages(panel, messages) : undefined
+      },
+    },
+    autoApprove: (input) => autoApproveFor(deps)(input),
   })
   const documentDeps = { config, store, credentials }
   const documentSinks = documentSinksFor(documentDeps)

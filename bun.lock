@@ -48,6 +48,7 @@
         "@holtkeeper/analyzers": "workspace:*",
         "@holtkeeper/api": "workspace:*",
         "@holtkeeper/api-surface": "workspace:*",
+        "@holtkeeper/approvals": "workspace:*",
         "@holtkeeper/artifacts": "workspace:*",
         "@holtkeeper/auth": "workspace:*",
         "@holtkeeper/branches": "workspace:*",
@@ -117,6 +118,7 @@
         "@heroui/react": "^3.2.7",
         "@holtkeeper/ai-usage": "workspace:*",
         "@holtkeeper/api": "workspace:*",
+        "@holtkeeper/approvals": "workspace:*",
         "@holtkeeper/brand": "workspace:*",
         "@holtkeeper/changes": "workspace:*",
         "@internationalized/date": "^3.12.4",
@@ -290,6 +292,7 @@
         "@holtkeeper/access": "workspace:*",
         "@holtkeeper/agent": "workspace:*",
         "@holtkeeper/api-surface": "workspace:*",
+        "@holtkeeper/approvals": "workspace:*",
         "@holtkeeper/auth": "workspace:*",
         "@holtkeeper/changes": "workspace:*",
         "@holtkeeper/chat": "workspace:*",
@@ -319,6 +322,10 @@
         "oxc-parser": "^0.155.0",
         "zod": "^4.6.7",
       },
+    },
+    "packages/approvals": {
+      "name": "@holtkeeper/approvals",
+      "version": "0.0.0",
     },
     "packages/artifacts": {
       "name": "@holtkeeper/artifacts",
@@ -687,6 +694,7 @@
         "@holtkeeper/agent": "workspace:*",
         "@holtkeeper/agent-tools": "workspace:*",
         "@holtkeeper/analyzer": "workspace:*",
+        "@holtkeeper/approvals": "workspace:*",
         "@holtkeeper/assets": "workspace:*",
         "@holtkeeper/changes": "workspace:*",
         "@holtkeeper/chat": "workspace:*",
@@ -697,6 +705,7 @@
         "@holtkeeper/issues": "workspace:*",
         "@holtkeeper/messages": "workspace:*",
         "@holtkeeper/quality": "workspace:*",
+        "@holtkeeper/release": "workspace:*",
         "@holtkeeper/report": "workspace:*",
         "@holtkeeper/review-ui": "workspace:*",
         "@holtkeeper/rules": "workspace:*",
@@ -1136,6 +1145,8 @@
     "@holtkeeper/api": ["@holtkeeper/api@workspace:packages/api"],
 
     "@holtkeeper/api-surface": ["@holtkeeper/api-surface@workspace:packages/api-surface"],
+
+    "@holtkeeper/approvals": ["@holtkeeper/approvals@workspace:packages/approvals"],
 
     "@holtkeeper/artifacts": ["@holtkeeper/artifacts@workspace:packages/artifacts"],
 

@@ -849,6 +849,95 @@ export interface ReviewGateStore {
   prune(before: Timestamp): Promise<number>
 }
 
+/** A repository's virtual APPROVALS.md: auto-approve settings and rules edited in Holtkeeper. */
+export interface VirtualApprovalsFile {
+  /** `forge:path`. */
+  repo: string
+  /** The whole file, frontmatter included; may be empty. */
+  text: string
+  /** Starts at 1, grows by one with every `putFile`. */
+  version: number
+  updatedAt: Timestamp
+  updatedBy: string
+}
+
+/** One stored version of a virtual APPROVALS.md. */
+export interface ApprovalsFileRevision {
+  repo: string
+  version: number
+  text: string
+  author: string
+  at: Timestamp
+  note?: string
+}
+
+/** What `ApprovalStore.putFile` takes. */
+export interface VirtualApprovalsFileInput {
+  repo: string
+  text: string
+  at: Timestamp
+  by: string
+  /** Kept on the revision. */
+  note?: string
+}
+
+/**
+ * What auto-approve decided for one merge request at one head: `approved` (Holtkeeper approved),
+ * `declined` (a guard, condition or rule said no, or the AI was unsure), `would-approve` (the
+ * switch is off; the dry run counts it), `revoked` (an approval was taken back).
+ */
+export type ApprovalOutcome = 'approved' | 'declined' | 'would-approve' | 'revoked'
+
+/** One auto-approve decision, kept for the dry run and the audit. */
+export interface ApprovalDecision {
+  id: string
+  /** `forge:path`. */
+  repo: string
+  mergeRequest: number
+  title: string
+  author: string
+  webUrl?: string
+  /** The head commit the decision was made at. */
+  head: string
+  /** `release`: the release conditions; `rule`: the plain-language rules. */
+  kind: 'release' | 'rule'
+  outcome: ApprovalOutcome
+  /** The rule that matched, e.g. `Release MRs` or a rule section heading. */
+  rule?: string
+  /** One sentence on why. */
+  reason: string
+  /** Each condition that was checked and whether it held. */
+  conditions?: { id: string; ok: boolean }[]
+  at: Timestamp
+}
+
+/** Which decisions `ApprovalStore.decisions` returns. */
+export interface ApprovalDecisionFilter {
+  repo: string
+  mergeRequest?: number
+  /** Only decisions at or after this time. */
+  since?: Timestamp
+  /** Newest first; default 500. */
+  limit?: number
+}
+
+/** Virtual APPROVALS.md files with their history, and auto-approve decisions. */
+export interface ApprovalStore {
+  getFile(repo: string): Promise<VirtualApprovalsFile | undefined>
+  /**
+   * Writes the virtual file and a revision of it, bumping `version`. With `expectedVersion`,
+   * throws `ApprovalsFileVersionConflictError` unless the stored version (0 for none) equals it,
+   * and writes nothing.
+   */
+  putFile(input: VirtualApprovalsFileInput, expectedVersion?: number): Promise<VirtualApprovalsFile>
+  /** Revisions, newest first; `limit` defaults to 50. */
+  history(repo: string, limit?: number): Promise<ApprovalsFileRevision[]>
+  /** Adds a decision; one with the same id replaces it. */
+  record(decision: ApprovalDecision): Promise<void>
+  /** Decisions of a repository, newest first, then by id. */
+  decisions(filter: ApprovalDecisionFilter): Promise<ApprovalDecision[]>
+}
+
 /** Where an AI run's `costUsd` came from: the provider's report, our price table, or nowhere. */
 export type AiCostSource = 'reported' | 'computed' | 'unknown'
 
@@ -2025,6 +2114,8 @@ export interface Store {
   reviewSignals: ReviewSignalStore
   /** Off notes, per-merge-request opt-outs and review requests of merge requests. */
   reviewGates: ReviewGateStore
+  /** Virtual APPROVALS.md files and auto-approve decisions. */
+  approvals: ApprovalStore
   aiUsage: AiUsageStore
   chat: ChatStore
   /** Panel-managed configuration; servers without it have no forges or triggers. */

@@ -15,6 +15,8 @@ function fakeForge() {
     listPipelineJobs: async () => [{ id: 1, name: 'deploy', manual: true }],
     commentOnMergeRequest: record('commentOnMergeRequest'),
     resolveDiscussion: record('resolveDiscussion'),
+    approveMergeRequest: record('approveMergeRequest'),
+    unapproveMergeRequest: record('unapproveMergeRequest'),
     registerSshKey: async () => {
       calls.push('registerSshKey')
       return { id: '1' }
@@ -45,6 +47,12 @@ describe('readOnlyForge', () => {
     expect(error).toBeInstanceOf(ReadOnlyRepositoryError)
     expect(error).toMatchObject({ repo: 'libs/ui', operation: 'commentOnMergeRequest' })
     expect(await failure(guarded.resolveDiscussion?.('libs/ui', 1, 'd1', true))).toBeInstanceOf(
+      ReadOnlyRepositoryError,
+    )
+    expect(await failure(guarded.approveMergeRequest?.('libs/ui', 1))).toBeInstanceOf(
+      ReadOnlyRepositoryError,
+    )
+    expect(await failure(guarded.unapproveMergeRequest?.('libs/ui', 1))).toBeInstanceOf(
       ReadOnlyRepositoryError,
     )
     expect(calls).toEqual([])

@@ -379,6 +379,227 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'Configure image checks',
       note: 'Link to the image check settings of the repository.',
     },
+    'release.badge.label': {
+      text: 'Suggested',
+      note: 'Release overview badge: word before the suggested version, e.g. "Suggested 2.14.0".',
+    },
+    'release.badge.counts': {
+      text: '{mergeRequests} MR(s) · {tasks} task(s)',
+      note: 'Release overview badge: merge requests and tracker tasks inside the release.',
+    },
+    'release.badge.allReviewed': {
+      text: 'all reviewed ✓',
+      note: 'Release overview badge: every merge request inside was reviewed by Holtkeeper.',
+    },
+    'release.badge.someReviewed': {
+      text: '{reviewed} of {total} reviewed',
+      note: 'Release overview badge: how many merge requests inside Holtkeeper reviewed.',
+    },
+    'release.since': {
+      text: 'since {tag} ({days} days)',
+      note: 'Release overview: the last version tag and how long ago it was made.',
+    },
+    'release.firstRelease': {
+      text: 'first release',
+      note: 'Release overview: the repository has no version tag yet.',
+    },
+    'release.pipeline.success': { text: 'pipeline passed', note: 'Release overview line.' },
+    'release.pipeline.failed': { text: 'pipeline failed', note: 'Release overview line.' },
+    'release.pipeline.running': { text: 'pipeline running', note: 'Release overview line.' },
+    'release.pipeline.none': { text: 'no pipeline', note: 'Release overview line.' },
+    'release.bump.major': {
+      text: 'Major bump: {breaking} breaking change(s), {features} feature(s), {fixes} fix(es). The version is yours to pick.',
+      note: 'Why the suggested version: a breaking change.',
+    },
+    'release.bump.minor': {
+      text: 'Minor bump: {features} feature(s), {fixes} fix(es), no breaking changes. The version is yours to pick.',
+      note: 'Why the suggested version: a feature and no breaking change.',
+    },
+    'release.bump.patch': {
+      text: 'Patch bump: {fixes} fix(es), {internal} other change(s), no features. The version is yours to pick.',
+      note: 'Why the suggested version: no feature and no breaking change.',
+    },
+    'release.createTag': {
+      text: 'Create tag {tag}',
+      note: "Button that opens the forge's new-tag form; {tag} is a tag name such as v2.14.0.",
+    },
+    'release.createTagHint': {
+      text: "Opens GitLab's new-tag form with the name and the branch filled in.",
+      note: 'Small line under the Create tag button.',
+    },
+    'release.forUsers': { text: 'What changes for users', note: 'Release overview heading.' },
+    'release.tasks': { text: 'Tasks and merge requests', note: 'Release overview heading.' },
+    'release.group.features': { text: 'Features', note: 'Group of merge requests.' },
+    'release.group.fixes': { text: 'Fixes', note: 'Group of merge requests.' },
+    'release.group.internal': { text: 'Internal', note: 'Group of merge requests.' },
+    'release.column.task': { text: 'Task', note: 'Column of the release table.' },
+    'release.column.change': { text: 'Change', note: 'Column of the release table.' },
+    'release.column.mr': { text: 'MR', note: 'Column of the release table.' },
+    'release.noTask': {
+      text: 'no task',
+      note: 'Release table: the merge request names no tracker task.',
+    },
+    'release.breaking': { text: 'breaking', note: 'Marks a breaking change in the release table.' },
+    'release.noMergeRequests': {
+      text: 'No merged merge requests were found between {source} and {target}.',
+      note: 'Release overview when nothing could be matched.',
+    },
+    'release.capped': {
+      text: 'Only the newest {count} commits were read.',
+      note: 'Release overview: the release is too long to read whole.',
+    },
+    'release.outsideCode': { text: 'Changes outside code', note: 'Release overview heading.' },
+    'release.dependencyUpdated': {
+      text: 'Dependency updated: {name} {from} → {to}',
+      note: 'Changes outside code.',
+    },
+    'release.dependencyAdded': {
+      text: 'Dependency added: {name} {to}',
+      note: 'Changes outside code.',
+    },
+    'release.dependencyRemoved': {
+      text: 'Dependency removed: {name}',
+      note: 'Changes outside code.',
+    },
+    'release.envVar': {
+      text: 'New env variable {name}, default {value}',
+      note: 'Changes outside code; {value} is the value from the example file.',
+    },
+    'release.envVarBare': { text: 'New env variable {name}', note: 'Changes outside code.' },
+    'release.migration': { text: 'Migration {path}', note: 'Changes outside code.' },
+    'release.nothingOutside': {
+      text: 'Nothing found outside code: no dependency, env variable or migration changes.',
+      note: 'Changes outside code when there are none.',
+    },
+    'release.beforeMerge': { text: 'Before you merge', note: 'Release overview heading.' },
+    'release.reviewedAll': {
+      text: 'All {count} MR(s) were reviewed by Holtkeeper; {findings} open finding(s)',
+      note: 'Before you merge.',
+    },
+    'release.reviewedSome': {
+      text: '{reviewed} of {count} MR(s) were reviewed by Holtkeeper ({missing} not); {findings} open finding(s)',
+      note: 'Before you merge; {missing} lists merge request references.',
+    },
+    'release.vulnerabilitiesNone': {
+      text: 'No critical vulnerabilities in the repository',
+      note: 'Before you merge.',
+    },
+    'release.vulnerabilitiesSome': {
+      text: '{count} critical vulnerability(ies) open in the repository',
+      note: 'Before you merge.',
+    },
+    'release.vulnerabilitiesUnknown': {
+      text: 'Critical vulnerabilities unknown: the repository has no recent audit',
+      note: 'Before you merge.',
+    },
+    'release.blockedPaths': {
+      text: 'Touches paths that block auto-approve: {paths}',
+      note: 'Before you merge; {paths} lists file paths.',
+    },
+    'release.setEnv': {
+      text: 'Set {name} in production if {value} is not right',
+      note: 'Before you merge, for a new env variable with a default.',
+    },
+    'release.setEnvBare': { text: 'Set {name} in production', note: 'Before you merge.' },
+    'release.draftNotes': { text: 'Draft release notes', note: 'Collapsed block title.' },
+    'release.draftNotesHint': {
+      text: 'Copy-ready notes for the changelog and chat.',
+      note: 'First line inside the collapsed release notes.',
+    },
+    'approve.title': {
+      text: 'Approved automatically by the rule “{rule}” in {file}',
+      note: 'Heading of the approval comment; {file} is APPROVALS.md, maybe with "(virtual)".',
+    },
+    'approve.virtual': {
+      text: 'virtual',
+      note: 'After APPROVALS.md when the file lives only in Holtkeeper.',
+    },
+    'approve.releaseRule': { text: 'Release MRs', note: 'Name of the built-in release rule.' },
+    'approve.condition.release': {
+      text: 'Release MR: {source} → {target}',
+      note: 'A condition that held for the approval.',
+    },
+    'approve.condition.pipeline': { text: 'Pipeline passed', note: 'A condition that held.' },
+    'approve.condition.reviewed': {
+      text: 'All {count} MR(s) inside were reviewed, {findings} open finding(s)',
+      note: 'A condition that held.',
+    },
+    'approve.condition.findings': {
+      text: 'No open review findings',
+      note: 'A condition that held.',
+    },
+    'approve.condition.vulnerabilities': {
+      text: 'No critical vulnerabilities',
+      note: 'A condition that held.',
+    },
+    'approve.condition.paths': {
+      text: 'No changes in blocked paths',
+      note: 'A condition that held.',
+    },
+    'approve.condition.hours': {
+      text: 'Inside the approval hours',
+      note: 'A condition that held.',
+    },
+    'approve.condition.reviewClean': {
+      text: 'Reviewed by Holtkeeper with no open findings',
+      note: 'A condition that held for a rule approval.',
+    },
+    'approve.condition.notBot': {
+      text: 'Opened by a person, not a bot',
+      note: 'A condition that held for a rule approval.',
+    },
+    'approve.condition.rule': {
+      text: 'Matches the rule: {reason}',
+      note: 'A condition that held; {reason} is written by the model.',
+    },
+    'approve.footer': {
+      text: "The approval counts toward the project's approval rules. Merging is still up to you.",
+      note: 'Last line of the approval comment.',
+    },
+    'approve.revokedPush': {
+      text: 'Approval revoked at {time}: new commits arrived after it. Holtkeeper checks again after the next review.',
+      note: 'Replaces the approval comment after a push.',
+    },
+    'approve.revokedLink': {
+      text: 'Approval revoked at {time} from the link in this comment.',
+      note: 'Replaces the approval comment after someone revoked it.',
+    },
+    'button.revokeApproval': {
+      text: 'Revoke approval',
+      note: 'Button under the approval comment.',
+    },
+    'button.editApprovalRules': {
+      text: 'Edit approval rules',
+      note: 'Button that opens the Auto-approve tab of the repository.',
+    },
+    'button.autoApproveRules': {
+      text: 'Auto-approve rules',
+      note: 'Button of the first review message next to "No auto-review for this MR".',
+    },
+    'button.setUpAutoApprove': {
+      text: 'Set up auto-approve',
+      note: 'Button of the auto-approve banner on release merge requests.',
+    },
+    'button.hideBanner': {
+      text: 'Hide',
+      note: 'Hides the auto-approve banner for the repository.',
+    },
+    'banner.autoApprove': {
+      text: 'Release MRs here could be approved automatically once every MR inside was reviewed, the pipeline passed and nothing touches blocked paths. A maintainer can turn on auto-approve for release MRs, and for other MRs that match simple rules, such as dependency-only updates.',
+      note: 'Banner on release merge requests of repositories without auto-approve.',
+    },
+    'banner.autoApproveNote': {
+      text: 'Shown once per repository until a maintainer sets it up or hides it.',
+      note: 'Small line under the banner buttons.',
+    },
+    'action.approvalRevoked': {
+      text: '✓ Approval revoked',
+      note: 'As action.reviewStarted, for Revoke approval.',
+    },
+    'action.bannerHidden': {
+      text: '✓ Hidden for this repository',
+      note: 'As action.reviewStarted, for hiding the auto-approve banner.',
+    },
     'thread.resolved': {
       text: 'Resolved at `{head}`: {note}',
       note: 'Reply that closes a fixed review comment; {note} is written by the model.',

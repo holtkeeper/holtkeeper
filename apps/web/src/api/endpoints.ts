@@ -1,4 +1,8 @@
 import type {
+  VirtualApprovalsFile,
+  ApprovalsBannerBody,
+  ApprovalsUpdateBody,
+  ApprovalsView,
   ActivityPeriod,
   MyActivity,
   QaSummaryView,
@@ -434,6 +438,12 @@ export const api = {
 
   reviewRules: (repo: RepoRef) =>
     request<ReviewRulesView>('GET', '/api/review-rules', { query: { repo: repoKey(repo) } }),
+  approvals: (repo: RepoRef) =>
+    request<ApprovalsView>('GET', '/api/approvals', { query: { repo: repoKey(repo) } }),
+  putApprovals: (input: ApprovalsUpdateBody) =>
+    request<VirtualApprovalsFile>('PUT', '/api/approvals', { body: input }),
+  setApprovalsBanner: (input: ApprovalsBannerBody) =>
+    request<{ hidden: boolean }>('PUT', '/api/approvals/banner', { body: input }),
   repoReview: (repo: RepoRef) =>
     request<RepoReviewSettings>('GET', '/api/repos/review', { query: { repo: repoKey(repo) } }),
   setRepoReview: (repo: RepoRef, input: RepoReviewInput) =>

@@ -1,0 +1,110 @@
+import { tmpdir } from 'node:os'
+
+import type { Agent } from '@holtkeeper/agent'
+import type { ApprovalRule } from '@holtkeeper/approvals'
+import type { DiffFile } from '@holtkeeper/forge'
+import { z } from 'zod'
+
+import { runTracked } from './agent.ts'
+import type { ReviewUsage } from './schema.ts'
+
+const DIFF_CHARS = 14_000
+
+/** What the rule check decided: approve only for a clear match of an allowing rule. */
+export interface RuleMatch {
+  approve: boolean
+  /** Heading of the matched rule. */
+  rule?: string
+  /** One sentence on why. */
+  reason: string
+}
+
+const answerSchema = z.object({
+  decision: z.enum(['approve', 'decline', 'unsure']),
+  rule: z.string().optional(),
+  reason: z.string(),
+})
+
+function diffText(files: readonly DiffFile[]): { text: string; cut: boolean } {
+  let text = ''
+  for (const file of files) {
+    const header = `--- ${file.oldPath}\n+++ ${file.newPath} (${file.status})\n`
+    const body = file.binary || file.collapsed ? '(binary or too large)\n' : `${file.diff}\n`
+    if (text.length + header.length + body.length > DIFF_CHARS)
+      return { text: `${text}${header}(cut)\n`, cut: true }
+    text += header + body
+  }
+  return { text, cut: false }
+}
+
+/**
+ * Checks one reviewed merge request against the plain-language auto-approve rules in one `fast`
+ * call. It approves only when the model names an allowing rule that clearly matches, no "Never"
+ * rule applies and it saw enough of the diff; an unsure answer, an unknown rule or a failed call
+ * declines.
+ */
+export async function matchApprovalRules(options: {
+  agent: Agent
+  rules: readonly ApprovalRule[]
+  mergeRequest: { title: string; description: string }
+  files: readonly DiffFile[]
+  review: { verdict: string; summary: string; findings: number }
+  usage: ReviewUsage
+  dir?: string
+  log?: (line: string) => void
+  signal?: AbortSignal
+}): Promise<RuleMatch> {
+  const allowing = options.rules.filter((rule) => !rule.never)
+  if (!allowing.length) return { approve: false, reason: 'No rule allows approval.' }
+  const diff = diffText(options.files)
+  const rules = options.rules
+    .map((rule) => `<rule heading="${rule.heading.replace(/"/g, "'")}">\n${rule.text}\n</rule>`)
+    .join('\n')
+  try {
+    const result = await runTracked(
+      options.agent,
+      {
+        dir: options.dir ?? tmpdir(),
+        system: [
+          'You decide whether a merge request may be approved automatically under the repository rules below. A wrong approval is far worse than a missed one.',
+          '`approve` only when one rule whose heading does not start with "Never" clearly matches the whole merge request; set `rule` to its exact heading.',
+          'Rules whose heading starts with "Never" forbid approval when they apply: answer `decline` then.',
+          '`unsure` when the diff was cut and the rule depends on what is not shown, when the rule is vague for this change, or when you cannot tell. `decline` when no rule matches.',
+          '`reason`: one short sentence for the people on the merge request. Never name people.',
+        ].join('\n'),
+        prompt: [
+          `Rules:\n${rules}`,
+          `Merge request: ${options.mergeRequest.title}\n${options.mergeRequest.description.slice(0, 1500)}`,
+          `Holtkeeper's review: ${options.review.verdict}, ${options.review.findings} open finding(s). ${options.review.summary.slice(0, 800)}`,
+          `Diff${diff.cut ? ' (cut)' : ''}:\n${diff.text}`,
+        ].join('\n\n'),
+        capabilities: [],
+        output: answerSchema,
+        taskKind: 'review',
+        phase: 'approve',
+        tier: 'fast',
+        maxTurns: 1,
+        ...(options.signal && { signal: options.signal }),
+      },
+      options.usage,
+      { label: 'approval rules', log: options.log },
+    )
+    const answer = result.output
+    if (!answer) return { approve: false, reason: 'The rule check gave no answer.' }
+    const reason = answer.reason.replace(/\s+/g, ' ').trim() || 'No reason given.'
+    const rule = allowing.find(
+      (each) => each.heading.trim().toLowerCase() === answer.rule?.trim().toLowerCase(),
+    )
+    if (answer.decision !== 'approve')
+      return { approve: false, reason, ...(rule && { rule: rule.heading }) }
+    if (!rule)
+      return { approve: false, reason: `The matched rule is not in APPROVALS.md: ${reason}` }
+    return { approve: true, rule: rule.heading, reason }
+  } catch (error) {
+    options.signal?.throwIfAborted()
+    options.log?.(
+      `approval rules failed: ${error instanceof Error ? error.message : String(error)}`,
+    )
+    return { approve: false, reason: 'The rule check failed.' }
+  }
+}
