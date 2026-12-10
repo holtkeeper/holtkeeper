@@ -1,3 +1,4 @@
+import { type NoteButton, buttonRow } from './buttons.ts'
 import { findingMarker, MARKER_PREFIX, markerOf } from './dedupe.ts'
 import { type ReviewMessageKey, type ReviewMessages, englishReviewMessages } from './messages.ts'
 import { ruleLine } from './rule-refs.ts'
@@ -191,14 +192,14 @@ export function offNote(
 }
 
 /**
- * What the first review message of a merge request adds under the rules line: links to the
- * repository's review setting and the author's preference, `actions` (e.g. the signed
- * "No auto-review for this MR" button) and the MCP suggestion. Later reviews only get
+ * What the first review message of a merge request adds under the rules line: `buttons` (e.g. the
+ * signed "No auto-review for this MR" button) with the links to the repository's review setting
+ * and the author's preference right under them, and the MCP suggestion. Later reviews only get
  * `requested`: the line under a review someone asked for while automatic review is off.
  */
 export interface ReviewIntro {
   settings?: { personal: string; repository: string }
-  actions?: string
+  buttons?: readonly NoteButton[]
   /**
    * The MCP suggestion. `tools` names the public MCP tools; the review lists how often its agents
    * called them when that adds up to at least 3.
@@ -264,7 +265,7 @@ export function introBlock(
     intro.mcpPromo && intro.settings
       ? `<sub>${t('mcp.whyShown', { url: intro.settings.personal })}</sub>`
       : ''
-  return [intro.actions?.trim() ?? '', settings, promo, why].filter(Boolean).join('\n\n')
+  return [buttonRow(intro.buttons ?? [], settings), promo, why].filter(Boolean).join('\n\n')
 }
 
 /** The last line of a requested review's summary while automatic review is off. */

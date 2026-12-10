@@ -5,10 +5,13 @@ import {
   ACTIONS_END,
   ACTIONS_START,
   DISMISSED_MARKER,
+  type NoteButton,
   type ReleaseImages,
   type ReviewMessageKey,
   type ReviewMessages,
+  buttonRow,
   englishReviewMessages,
+  linkLine,
 } from '@holtkeeper/review'
 import { type ButtonIcon, signAction } from '@holtkeeper/review-ui'
 import { webPaths, webUrl } from '@holtkeeper/web-paths'
@@ -92,29 +95,9 @@ export function verifyBadgeToken(secret: string, token: string): string | undefi
 export const rulesPageUrl = (publicUrl: string, repo: RepoRef, section?: string) =>
   webUrl(publicUrl, webPaths.repo(repoKey(repo), { tab: 'rules', ...(section && { section }) }))
 
-/** An image button wrapped in a link, as the bot posts it. */
-const button = (label: string, image: string, href: string) => `[![${label}](${image})](${href})`
-
-/**
- * `url` with `?lang=<locale>` for badge images drawn in the language of `messages`; English
- * images carry no parameter, so they share one cached file.
- */
-const withLang = (url: string, messages?: Pick<ReviewMessages, 'locale'>) =>
-  messages && messages.locale !== 'en' ? `${url}?lang=${encodeURIComponent(messages.locale)}` : url
-
-/** Public URL of the time badge of the human review summary. */
-export const timeBadgeUrl = (
-  publicUrl: string,
-  estimate: { minutes: number; band: string },
-  messages?: Pick<ReviewMessages, 'locale'>,
-) =>
-  withLang(
-    webUrl(
-      publicUrl,
-      `/badge/time/${Math.max(0, Math.round(estimate.minutes))}-${estimate.band}.svg`,
-    ),
-    messages,
-  )
+/** Public URL of the time badge of the human review summary; badges are always English. */
+export const timeBadgeUrl = (publicUrl: string, estimate: { minutes: number; band: string }) =>
+  webUrl(publicUrl, `/badge/time/${Math.max(0, Math.round(estimate.minutes))}-${estimate.band}.svg`)
 
 /**
  * The action block under a finding: the signed Dismiss button, the note under it and the same
@@ -143,8 +126,10 @@ export function dismissFooter(input: {
   const href = webUrl(input.publicUrl, `/act/${token}`)
   return [
     ACTIONS_START,
-    button(label, withLang(webUrl(input.publicUrl, '/badge/dismiss.svg'), messages), href),
-    `<sub>${messages.t('finding.dismissNote', { bot: input.bot ? `@${input.bot}` : 'Holtkeeper' })} · [${label}](${href})</sub>`,
+    buttonRow(
+      [{ label, image: webUrl(input.publicUrl, '/badge/dismiss.svg'), href }],
+      `<sub>${messages.t('finding.dismissNote', { bot: input.bot ? `@${input.bot}` : 'Holtkeeper' })} · [${label}](${href})</sub>`,
+    ),
     ACTIONS_END,
   ].join('\n\n')
 }
@@ -159,16 +144,15 @@ export function dismissedBlock(input: {
   const messages = input.messages ?? englishReviewMessages
   const label = messages.t('finding.viewSuggestions')
   const href = rulesPageUrl(input.publicUrl, input.repo, 'suggestions')
-  const image = withLang(
-    webUrl(input.publicUrl, `/badge/suggestions/${badgeToken(input.secret, input.repo)}.svg`),
-    messages,
+  const image = webUrl(
+    input.publicUrl,
+    `/badge/suggestions/${badgeToken(input.secret, input.repo)}.svg`,
   )
   return [
     ACTIONS_START,
     `_${messages.t('finding.dismissed')}_`,
     DISMISSED_MARKER,
-    button(label, image, href),
-    `<sub>[${label}](${href})</sub>`,
+    buttonRow([{ label, image, href }], linkLine([{ label, href }])),
     ACTIONS_END,
   ].join('\n\n')
 }
@@ -194,9 +178,16 @@ export const BUTTONS = {
 /** Name of a static button. */
 type ButtonName = keyof typeof BUTTONS
 
-/** Public URL of the static button `name`, drawn in the language of `messages`. */
-export const buttonImage = (publicUrl: string, name: ButtonName, messages?: ReviewMessages) =>
-  withLang(webUrl(publicUrl, `/badge/button/${name}.svg`), messages)
+/** Public URL of the static button `name`; buttons are always English. */
+const buttonImage = (publicUrl: string, name: ButtonName) =>
+  webUrl(publicUrl, `/badge/button/${name}.svg`)
+
+/** The static button `name` linking to `href`, labeled in English like its image. */
+export const staticButton = (publicUrl: string, name: ButtonName, href: string): NoteButton => ({
+  label: englishReviewMessages.t(BUTTONS[name].label),
+  image: buttonImage(publicUrl, name),
+  href,
+})
 
 /** The signed `/act/<token>` link of a review action on merge request `mergeRequest`. */
 function actionLink(input: {
@@ -227,38 +218,20 @@ export interface ReviewActionContext {
   messages?: ReviewMessages
 }
 
-const subLine = (links: readonly (readonly [string, string])[]) =>
-  `<sub>${links.map(([label, href]) => `[${label}](${href})`).join(' · ')}</sub>`
-
 /** The buttons of an off note: Start review, then the setting that turned it off. */
 export function startReviewActions(
   context: ReviewActionContext & { settingsUrl?: string; settingsLabel?: 'repo' | 'personal' },
 ): string {
-  const { t } = context.messages ?? englishReviewMessages
   const start = actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() })
   const settingsName: ButtonName =
     context.settingsLabel === 'personal' ? 'my-preferences' : 'repo-settings'
-  const settings = context.settingsUrl
-    ? ([t(BUTTONS[settingsName].label), context.settingsUrl] as const)
-    : undefined
   const buttons = [
-    button(
-      t('button.startReview'),
-      buttonImage(context.publicUrl, 'start-review', context.messages),
-      start,
-    ),
-    settings
-      ? button(
-          settings[0],
-          buttonImage(context.publicUrl, settingsName, context.messages),
-          settings[1],
-        )
-      : '',
-  ].filter(Boolean)
-  return [
-    buttons.join(' '),
-    subLine([[t('button.startReview'), start], ...(settings ? [settings] : [])]),
-  ].join('\n\n')
+    staticButton(context.publicUrl, 'start-review', start),
+    ...(context.settingsUrl
+      ? [staticButton(context.publicUrl, settingsName, context.settingsUrl)]
+      : []),
+  ]
+  return buttonRow(buttons, linkLine(buttons))
 }
 
 /** A token naming one merge request for its live review status badge. */
@@ -267,21 +240,13 @@ function reviewBadgeToken(secret: string, repo: RepoRef, mergeRequest: number): 
   return `${body}.${mac(secret, `review:${body}`)}`
 }
 
-/**
- * Public URL of the live status image of merge request `mergeRequest`'s newest review, drawn in
- * the language of `messages`.
- */
+/** Public URL of the live status image of merge request `mergeRequest`'s newest review. */
 export const reviewBadgeUrl = (
   publicUrl: string,
   secret: string,
   repo: RepoRef,
   mergeRequest: number,
-  messages?: Pick<ReviewMessages, 'locale'>,
-) =>
-  withLang(
-    webUrl(publicUrl, `/badge/review/${reviewBadgeToken(secret, repo, mergeRequest)}.svg`),
-    messages,
-  )
+) => webUrl(publicUrl, `/badge/review/${reviewBadgeToken(secret, repo, mergeRequest)}.svg`)
 
 /** The merge request a review badge token names, or `undefined` when it was not signed with `secret`. */
 export function verifyReviewBadgeToken(
@@ -315,29 +280,27 @@ export function startedActions(
   const line = context.by
     ? t('started.by', { user: `@${context.by}`, time })
     : t('started.button', { time })
-  const live = reviewBadgeUrl(
+  const live = reviewBadgeUrl(context.publicUrl, context.secret, context.repo, context.mergeRequest)
+  const cancel = staticButton(
     context.publicUrl,
-    context.secret,
-    context.repo,
-    context.mergeRequest,
-    context.messages,
+    'cancel-review',
+    actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() }),
   )
-  const cancel = actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() })
   return [
     `_${line}_`,
     `![${t('button.liveStatus')}](${live})`,
-    button(
-      t('button.cancelReview'),
-      buttonImage(context.publicUrl, 'cancel-review', context.messages),
-      cancel,
+    buttonRow(
+      [cancel],
+      [
+        linkLine([cancel]),
+        context.mcpUrl
+          ? `<sub>${t('mcp.compact')} [${t('button.connectMcp')} ›](${context.mcpUrl})</sub>`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('<br>\n'),
     ),
-    subLine([[t('button.cancelReview'), cancel]]),
-    context.mcpUrl
-      ? `<sub>${t('mcp.compact')} [${t('button.connectMcp')} ›](${context.mcpUrl})</sub>`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n')
+  ].join('\n\n')
 }
 
 /** How a requested review ended, as the started note says it. */
@@ -356,28 +319,19 @@ export function finishedActions(context: ReviewActionContext & { end: ReviewEnd 
       : context.end === 'failed'
         ? t('started.failed', { time })
         : t('started.canceled', { time })
-  const live = reviewBadgeUrl(
-    context.publicUrl,
-    context.secret,
-    context.repo,
-    context.mergeRequest,
-    context.messages,
-  )
+  const live = reviewBadgeUrl(context.publicUrl, context.secret, context.repo, context.mergeRequest)
   const start =
     context.end === 'done'
       ? undefined
-      : actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() })
+      : staticButton(
+          context.publicUrl,
+          'start-review',
+          actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() }),
+        )
   return [
     `_${line}_`,
     `![${t('button.liveStatus')}](${live})`,
-    start
-      ? button(
-          t('button.startReview'),
-          buttonImage(context.publicUrl, 'start-review', context.messages),
-          start,
-        )
-      : '',
-    start ? subLine([[t('button.startReview'), start]]) : '',
+    start ? buttonRow([start], linkLine([start])) : '',
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -386,46 +340,39 @@ export function finishedActions(context: ReviewActionContext & { end: ReviewEnd 
 /** The block that replaces the buttons once someone canceled the review via link. */
 export function canceledActions(context: ReviewActionContext): string {
   const { t } = context.messages ?? englishReviewMessages
-  const start = actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() })
+  const start = staticButton(
+    context.publicUrl,
+    'start-review',
+    actionLink({ ...context, action: 'review', issuedAt: context.now.getTime() }),
+  )
   return [
     `_${t('canceled.link', { time: clockOf(context.now) })}_`,
-    button(
-      t('button.startReview'),
-      buttonImage(context.publicUrl, 'start-review', context.messages),
-      start,
-    ),
-    subLine([[t('button.startReview'), start]]),
+    buttonRow([start], linkLine([start])),
   ].join('\n\n')
 }
 
 /**
  * The "No auto-review for this MR" button of a first review message, followed by "Auto-approve
- * rules", which opens the Auto-approve tab of `context.repo`.
+ * rules", which opens the Auto-approve tab of `context.repo`. The caller puts the line under them.
  */
-export function noAutoReviewActions(context: ReviewActionContext): string {
-  const { t } = context.messages ?? englishReviewMessages
-  const cancel = actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() })
+export function noAutoReviewButtons(context: ReviewActionContext): NoteButton[] {
   return [
-    button(
-      t('button.noAutoReview'),
-      buttonImage(context.publicUrl, 'no-auto-review', context.messages),
-      cancel,
+    staticButton(
+      context.publicUrl,
+      'no-auto-review',
+      actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() }),
     ),
-    button(
-      t('button.autoApproveRules'),
-      buttonImage(context.publicUrl, 'auto-approve-rules', context.messages),
+    staticButton(
+      context.publicUrl,
+      'auto-approve-rules',
       rulesPageUrl(context.publicUrl, context.repo, 'approvals'),
     ),
-  ].join(' ')
+  ]
 }
 
-/** Public URLs of the release overview's summary badge and Create tag button. */
-export const releaseImages = (publicUrl: string, messages?: ReviewMessages): ReleaseImages => ({
+/** Public URLs of the release overview's summary badge and Create tag button; always English. */
+export const releaseImages = (publicUrl: string): ReleaseImages => ({
   badge: ({ version, mergeRequests, tasks, reviewed }) =>
-    withLang(
-      webUrl(publicUrl, `/badge/release/${version}/${mergeRequests}-${tasks}-${reviewed}.svg`),
-      messages,
-    ),
-  tagButton: (tag) =>
-    withLang(webUrl(publicUrl, `/badge/tag/${encodeURIComponent(tag)}.svg`), messages),
+    webUrl(publicUrl, `/badge/release/${version}/${mergeRequests}-${tasks}-${reviewed}.svg`),
+  tagButton: (tag) => webUrl(publicUrl, `/badge/tag/${encodeURIComponent(tag)}.svg`),
 })

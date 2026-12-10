@@ -10,7 +10,7 @@ import { webPaths, webUrl } from '@holtkeeper/web-paths'
 import { mcpTokens } from './api-surface/tokens.ts'
 import type { ServerDeps } from './context.ts'
 import {
-  noAutoReviewActions,
+  noAutoReviewButtons,
   publicUrlOfConfig,
   reviewBadgeUrl,
   rulesPageUrl,
@@ -63,11 +63,11 @@ export async function mcpPromoUrl(
  * The review analyzer's `introFor`: links to the repository's review setting and the author's
  * preference, the signed "No auto-review for this MR" button while automatic review is on, the MCP
  * suggestion with the public MCP tool names whose calls it lists, the live status image, the time badge of the human
- * review summary in the review's language, and the requested-review line when automatic review is
+ * review summary (badges are always English), and the requested-review line when automatic review is
  * off. Without a panel address only the requested-review line.
  */
 export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps['introFor']> {
-  return async ({ repo, mergeRequest, request, messages }) => {
+  return async ({ repo, mergeRequest, request }) => {
     const mode = await reviewModeFor(deps, repo, {
       id: mergeRequest.id,
       authorId: mergeRequest.authorId,
@@ -85,20 +85,19 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
       },
       ...(mode.mode === 'automatic' &&
         secret && {
-          actions: noAutoReviewActions({
+          buttons: noAutoReviewButtons({
             publicUrl,
             secret,
             repo,
             mergeRequest: mergeRequest.id,
             now: deps.now(),
-            messages,
           }),
         }),
       ...(promo && { mcpPromo: { url: promo, tools: mcpToolNames() } }),
       ...(secret && {
-        liveStatus: reviewBadgeUrl(publicUrl, secret, repo, mergeRequest.id, messages),
+        liveStatus: reviewBadgeUrl(publicUrl, secret, repo, mergeRequest.id),
       }),
-      timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate, messages),
+      timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate),
       ...requested,
     }
     return intro

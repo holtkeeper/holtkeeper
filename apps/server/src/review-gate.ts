@@ -1,10 +1,5 @@
 import type { MergeRequest, RepoRef } from '@holtkeeper/forge'
-import {
-  agentTranslator,
-  kvMessageStore,
-  normalizeLocale,
-  resolveMessages,
-} from '@holtkeeper/messages'
+import { agentTranslator, kvMessageStore, resolveMessages } from '@holtkeeper/messages'
 import {
   type ReviewMessages,
   englishReviewMessages,
@@ -91,24 +86,6 @@ function queueReviewTranslation(
   })
   const guarded = started.catch(() => undefined)
   deps.onBackground?.(guarded)
-}
-
-/**
- * The review's fixed texts in `locale` from stored translations only, English for an unknown
- * locale or without a KV store.
- */
-export async function storedReviewMessages(
-  deps: Pick<ServerDeps, 'store'>,
-  locale: string | undefined,
-): Promise<ReviewMessages> {
-  const kv = deps.store.kv
-  const normalized = normalizeLocale(locale)
-  if (!kv || !normalized) return englishReviewMessages
-  return resolveMessages({
-    catalog: reviewMessageCatalog,
-    locale: normalized,
-    store: kvMessageStore(kv),
-  })
 }
 
 /**

@@ -6,7 +6,16 @@ export interface MessageDefinition {
   text: string
   /** Where the message appears and what it means, for translators and the admin panel. */
   note?: string
+  /**
+   * `false` for interface labels that stay English in every language (button and badge labels,
+   * table headers, headings): never sent to a translator, stored translations of it are ignored and
+   * the panel does not offer to edit it.
+   */
+  translate?: false
 }
+
+/** Whether `definition` is translated at all; see `MessageDefinition.translate`. */
+export const isTranslatable = (definition: MessageDefinition) => definition.translate !== false
 
 /**
  * The fixed texts one module shows to people outside the panel (merge request notes, chat

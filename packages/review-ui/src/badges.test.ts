@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  BUTTON_GEOMETRY,
   BUTTON_ICONS,
   PILL_PADDING,
   buttonBadge,
+  buttonWidth,
   countButtonBadge,
   countButtonLayout,
   formatElapsed,
@@ -13,7 +15,7 @@ import {
   timeBadge,
   type ReviewState,
 } from './badges.ts'
-import { textWidth } from './text.ts'
+import { BADGE_FONT, textWidth } from './text.ts'
 
 const widthOf = (svg: string) => Number(/ width="([\d.]+)"/.exec(svg)?.[1])
 
@@ -24,7 +26,32 @@ const expectAccessible = (svg: string, label: string) => {
   expect(svg).toContain('@media (prefers-color-scheme: dark)')
 }
 
+// Advance widths CoreText reports for these labels in San Francisco and Arial (bold for 600).
+const MEASURED = [
+  { text: 'Open widget panel', size: 12.5, weight: 500, sf: 112.42, arial: 104.24 },
+  { text: 'Sync gadgets', size: 12.5, weight: 500, sf: 81.93, arial: 75.74 },
+  { text: 'Archive 12 shapes', size: 12.5, weight: 500, sf: 108.58, arial: 102.84 },
+  { text: 'Widget settings', size: 12.5, weight: 500, sf: 94.95, arial: 85.46 },
+  { text: 'Hide', size: 12.5, weight: 500, sf: 27.72, arial: 25.71 },
+  { text: '3 of 5 agents', size: 12.5, weight: 400, sf: 77.45, arial: 72.28 },
+  { text: 'Shape count', size: 12.5, weight: 400, sf: 73.61, arial: 70.2 },
+  { text: '~25 min to review', size: 13, weight: 600, sf: 112.4, arial: 108.74 },
+] as const
+
 describe('textWidth', () => {
+  test('hugs the system UI fonts: never narrower, at most 4% wider than the widest', () => {
+    for (const { text, size, weight, sf, arial } of MEASURED) {
+      const widest = Math.max(sf, arial)
+      const width = textWidth(text, { size, weight })
+      expect(width).toBeGreaterThanOrEqual(widest)
+      expect(width).toBeLessThanOrEqual(widest * 1.04)
+    }
+  })
+
+  test('accented letters measure like their base letter', () => {
+    expect(textWidth('Café', { size: 12 })).toBe(textWidth('Cafe', { size: 12 }))
+  })
+
   test('grows with every character and with weight', () => {
     let previous = 0
     for (const text of ['7', '7 ', '7 w', '7 wa', '7 waiting', '77 waiting', '777 waiting']) {
@@ -36,7 +63,7 @@ describe('textWidth', () => {
       textWidth('Mmm', { size: 12 }),
     )
     expect(textWidth('WWW', { size: 12 })).toBeGreaterThan(textWidth('iii', { size: 12 }))
-    expect(textWidth('ab', { size: 10, mono: true })).toBe(12)
+    expect(textWidth('ab', { size: 10, mono: true })).toBe(12.2)
   })
 })
 
@@ -54,6 +81,22 @@ describe('buttonBadge', () => {
       const svg = buttonBadge({ label: 'Go', icon })
       expect(svg).toContain('<g class="ic"')
       expect(buttonBadge({ label: 'Go', icon })).toBe(svg)
+    }
+  })
+
+  test('every button shares height, radius, padding and the icon gap', () => {
+    const { height, radius, padding, icon, iconGap, textX } = BUTTON_GEOMETRY
+    for (const label of ['Go', 'Open widget panel', 'Sync gadgets and shapes']) {
+      const svg = buttonBadge({ label, icon: 'play' })
+      expect(svg).toContain(` height="${height}" viewBox="0 0 ${widthOf(svg)} ${height}"`)
+      expect(svg).toContain(`rx="${radius}"`)
+      expect(svg).toContain(`transform="translate(${padding} ${(height - icon) / 2}) scale(`)
+      expect(svg).toContain(`<text class="fg" x="${padding + icon + iconGap}" y="18"`)
+      expect(svg).toContain(`font-family="${BADGE_FONT}"`)
+      const right = widthOf(svg) - textX - textWidth(label, { size: 12.5, weight: 500 })
+      expect(right).toBeGreaterThanOrEqual(padding)
+      expect(right).toBeLessThan(padding + 1)
+      expect(widthOf(svg)).toBe(buttonWidth(label))
     }
   })
 
@@ -138,17 +181,6 @@ describe('statusBadge', () => {
       findings: 0,
     })
     expect(queued).toContain('aria-label="Review status: queued, 0m 00s"')
-    const translated = statusBadge({
-      state: 'reviewing',
-      agentsRunning: 1,
-      agentsTotal: 2,
-      elapsedMs: 0,
-      findings: 1,
-      labels: { state: 'Prüfung', agents: '1 von 2 Agenten', findings: '1 Befund' },
-    })
-    expect(translated).toContain(
-      'aria-label="Review status: prüfung, 1 von 2 Agenten, 0m 00s, 1 Befund"',
-    )
     expect(queued).not.toContain('class="halo"')
     const done = statusBadge({
       state: 'done',

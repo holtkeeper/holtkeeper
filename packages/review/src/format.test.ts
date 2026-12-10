@@ -178,7 +178,7 @@ test('summaryNote puts the summary first, then the rules used, the buttons and t
       human: '**~2 min to review** · Quick',
       notice: '<sub>Rules: `REVIEW.md`</sub>',
       intro: introBlock({
-        actions: '[No auto-review](https://hk.example/act/x)',
+        buttons: [{ label: 'No auto-review', href: 'https://hk.example/act/x' }],
         mcpPromo: { url: 'https://hk.example/agents' },
       }),
     },
@@ -189,7 +189,7 @@ test('summaryNote puts the summary first, then the rules used, the buttons and t
     'The gadget is fine.',
     '| Severity |',
     'Rules: `REVIEW.md`',
-    '[No auto-review]',
+    '**[No auto-review]',
     'https://hk.example/agents',
     'A comment is wrong',
   ].map((part) => note.indexOf(part))
@@ -309,13 +309,15 @@ test('offNote says why automatic review is off, how to ask and keeps its buttons
 test('introBlock and requestedFooter render only what the intro carries', () => {
   expect(introBlock(undefined)).toBe('')
   const block = introBlock({
-    actions: '[No auto-review](https://panel.test/act/y)',
+    buttons: [
+      { label: 'No widgets', href: 'https://panel.test/act/y', image: 'https://panel.test/a.svg' },
+      { label: 'Shape rules', href: 'https://panel.test/rules', image: 'https://panel.test/b.svg' },
+    ],
     settings: { personal: 'https://panel.test/me', repository: 'https://panel.test/repo' },
     mcpPromo: { url: 'https://panel.test/agents' },
   })
   expect(block.split('\n\n')).toEqual([
-    '[No auto-review](https://panel.test/act/y)',
-    '<sub>Automatic review settings: [Repository settings](https://panel.test/repo) · [My review preferences](https://panel.test/me)</sub>',
+    '[![No widgets](https://panel.test/a.svg)](https://panel.test/act/y)&nbsp; [![Shape rules](https://panel.test/b.svg)](https://panel.test/rules)<br>\n<sub>Automatic review settings: [Repository settings](https://panel.test/repo) · [My review preferences](https://panel.test/me)</sub>',
     expect.stringContaining('[Connect MCP ›](https://panel.test/agents)'),
     '<sub>Shown because you have no Holtkeeper MCP token in use. Turn reviews off for your MRs in [My review preferences](https://panel.test/me).</sub>',
   ])

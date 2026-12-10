@@ -35,19 +35,32 @@ commit) is the caller's job.
 Every renderer returns a standalone SVG document string with `role="img"`, `aria-label`, a
 `<title>`, and light and dark palettes switched by `@media (prefers-color-scheme: dark)` in an
 embedded `<style>` (GitLab shows external SVG as `<img>`, which keeps that style). All text is
-XML-escaped; the same input gives the same string. Widths come from `textWidth`, a per-character
-table for Inter-like fonts that errs wide, so labels and pills do not clip.
+XML-escaped; the same input gives the same string. Labels are always English: the server never
+passes translated texts.
 
-| Export                                                                                      | Draws                                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `buttonBadge({ label, icon, tone? })`                                                       | 28 px pill button; `tone` `default`, `accent` (amber) or `danger`; icons in `BUTTON_ICONS`.                                                                                                     |
-| `countButtonBadge({ label, count, countLabel?, icon? })`                                    | Button with an amber count pill ("View suggestions" + "7 waiting"). Pill padding `PILL_PADDING` on both sides; `countButtonLayout` gives its geometry.                                          |
-| `statusBadge({ state, agentsRunning, agentsTotal, elapsedMs, findings, images?, labels? })` | Review status line: state dot (with a halo while running), agents, elapsed time, findings, chevron. Empty segments are left out; `labels` replace the English state, agents and findings texts. |
-| `timeBadge({ minutes, band, headline?, bandLabel? })`                                       | "~25 min to review" with a four-step meter filled up to the band and the band name; `headline` and `bandLabel` replace the English words.                                                       |
-| `releaseBadge({ label, version, counts, status, ok })`                                      | 34 px release overview summary: "Suggested", the version in mono, the counts and the review status (green when `ok`, amber otherwise).                                                          |
+An SVG shown through `<img>` cannot load web fonts, so text is set in `BADGE_FONT`, the system UI
+stack GitLab users have (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `Roboto`,
+`Helvetica Neue`, `Arial`, `Noto Sans`), and monospaced text in `BADGE_MONO_FONT`. Widths come
+from `textWidth`: per character and weight (400, 500, 600, 700) the wider advance of San Francisco
+and Arial over 11–13 px, as CoreText measures them (Arial has no 500, so 500 is checked against its
+400 and 600 against its bold). For Latin text that is never narrower than either font and only 2–3%
+wider than the wider one, so boxes hug their labels without clipping; accented letters measure as
+their base letter, other scripts get a generous estimate.
 
-`formatElapsed` and `formatMinutes` give the texts the badges use; `escapeXml` and `textWidth` are
-exported for callers that draw their own SVG.
+Every button (`buttonBadge`, `countButtonBadge`) shares `BUTTON_GEOMETRY`: 28 px tall, 7 px corner
+radius, 11 px padding on both sides, a 14 px icon and a 7 px gap before the 12.5 px medium label.
+`buttonWidth(label)` is the resulting width: padding + icon + gap + label + padding, rounded up.
+
+| Export                                                                             | Draws                                                                                                                                                                                                |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `buttonBadge({ label, icon, tone? })`                                              | 28 px pill button; `tone` `default`, `accent` (amber) or `danger`; icons in `BUTTON_ICONS`.                                                                                                          |
+| `countButtonBadge({ label, count, countLabel?, icon? })`                           | Button with an amber count pill ("View suggestions" + "7 waiting") 8 px after the label and 8 px before the edge. Pill padding `PILL_PADDING` on both sides; `countButtonLayout` gives its geometry. |
+| `statusBadge({ state, agentsRunning, agentsTotal, elapsedMs, findings, images? })` | Review status line: state dot (with a halo while running), agents, elapsed time, findings, chevron. Empty segments are left out.                                                                     |
+| `timeBadge({ minutes, band })`                                                     | "~25 min to review" with a four-step meter filled up to the band and the band name.                                                                                                                  |
+| `releaseBadge({ label, version, counts, status, ok })`                             | 34 px release overview summary: "Suggested", the version in mono, the counts and the review status (green when `ok`, amber otherwise).                                                               |
+
+`formatElapsed` and `formatMinutes` give the texts the badges use; `escapeXml`, `textWidth` and the
+font stacks are exported for callers that draw their own SVG.
 
 ## Review time estimate
 
@@ -85,7 +98,9 @@ files `new-code`, the rest `skim`.
 `MESSAGES` holds every fixed text the bot posts (notes, headings, summary labels, MCP banner,
 button labels, action page states), in English, under stable keys such as `button.startReview` or
 `review.started`. `{name}` marks a placeholder (`{count}`, `{time}`, `{sha}`, ...). This package
-makes no AI calls; the server translates and stores.
+makes no AI calls. The server does not use this catalog: the texts it posts come from
+`reviewMessageCatalog` of `@holtkeeper/review`, where buttons, badges, table headers and headings
+are marked to stay English.
 
 | Export                              | Guarantee                                                                                                                                                        |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |

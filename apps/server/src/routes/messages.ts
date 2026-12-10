@@ -10,6 +10,7 @@ import {
   type MessageCatalog,
   type MessageStore,
   SOURCE_LOCALE,
+  isTranslatable,
   kvMessageStore,
   localeLabel,
   messageRows,
@@ -42,6 +43,7 @@ const emptyCounts = (): Record<BotMessageState, number> => ({
   manual: 0,
   outdated: 0,
   missing: 0,
+  english: 0,
 })
 
 /** The catalog `id` names; 404 when there is none. */
@@ -65,7 +67,7 @@ const localeOf = (value: string) => {
  * their translations. `GET /messages` and `GET /messages/:catalog/:locale` need a global
  * `settings:read`; `PUT /messages/settings` (automatic translation, extra terms),
  * `PUT|DELETE /messages/:catalog/:locale/:key` (a person's translation, or dropping one so it is
- * translated again) and `POST /messages/:catalog/:locale/retranslate` (drops every automatic
+ * translated again; messages that stay English refuse a translation with 400) and `POST /messages/:catalog/:locale/retranslate` (drops every automatic
  * translation of the locale) need a global `settings:write` and are audited.
  */
 export function messageRoutes(deps: ServerDeps) {
@@ -106,6 +108,7 @@ export function messageRoutes(deps: ServerDeps) {
           id: catalog.id,
           title: catalog.title,
           messages: Object.keys(catalog.messages).length,
+          english: Object.values(catalog.messages).filter((each) => !isTranslatable(each)).length,
           locales: summaries,
         }
       }),
@@ -161,6 +164,8 @@ export function messageRoutes(deps: ServerDeps) {
     const key = c.req.param('key')
     const definition = Object.hasOwn(catalog.messages, key) ? catalog.messages[key] : undefined
     if (!definition) throw new HTTPException(404, { message: `unknown message ${key}` })
+    if (!isTranslatable(definition))
+      throw new HTTPException(400, { message: `${key} is always posted in English` })
     const input = inputSchema.safeParse(await c.req.json().catch(() => undefined))
     if (!input.success) throw new HTTPException(400, { message: 'text is required' })
     // Terms are a rule for the model; a person may deliberately word a term differently.
