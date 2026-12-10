@@ -297,7 +297,7 @@ describe('summary badge rows', () => {
     ),
   ]
 
-  test('every badge of the status and counter rows shares one geometry', () => {
+  test('every badge of the summary badge lines shares one geometry', () => {
     const { height, radius, fontSize, baseline, dotX, dotRadius, textX } = ROW_GEOMETRY
     for (const svg of rowBadges) {
       expect(svg).toContain(` height="${height}" viewBox="0 0 ${widthOf(svg)} ${height}"`)

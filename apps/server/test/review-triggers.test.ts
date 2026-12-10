@@ -426,7 +426,8 @@ describe('action links', () => {
     expect((await store.audit.list({ action: 'review.cancel' })).events).toHaveLength(1)
     const off = edited.at(-1)?.body ?? ''
     expect(off).toContain('Review canceled at 10:00 UTC via link.')
-    expect(off).toContain('/badge/steps/')
+    expect(off).toContain('\n\n⏹️ Prepare · ⚪ Review · ⚪ Cross-check · ⚪ Verify · ⚪ Post\n\n')
+    expect(off).not.toContain('/badge/steps/')
     expect(off).not.toContain('auto-review-off.svg')
     expect(off).toContain('/badge/button/resume-auto-review.svg')
     expect(await (await act(cancel!)).json()).toMatchObject({ result: 'already' })
@@ -490,7 +491,7 @@ describe('action links', () => {
       ],
       updatedAt: clock.toISOString(),
     })
-    expect(edited.at(-1)?.body).toContain('/badge/steps/dr-1of3')
+    expect(edited.at(-1)?.body).toContain('✅ Prepare · 🔵 **Review** — 1 of 3 parts')
     const progress = (
       minutesLeft: number,
       at: string,
@@ -518,7 +519,9 @@ describe('action links', () => {
     expect(edited).toHaveLength(shown)
     await progress(5, '2026-12-10T10:05:30.000Z', { detail: '2 of 3 parts' })
     expect(edited).toHaveLength(shown + 1)
-    expect(edited.at(-1)?.body).toContain('/badge/steps/dr-2of3sss~5.svg')
+    expect(edited.at(-1)?.body).toContain(
+      '\n\n✅ Prepare · 🔵 **Review** — 2 of 3 parts, ~5 min left · ~~Cross-check~~ · ~~Verify~~ · ~~Post~~\n\n',
+    )
     expect(edited.at(-1)?.body).toContain('~5 min left')
     await progress(4, '2026-12-10T10:06:00.000Z', { detail: '2 of 3 parts' })
     expect(edited).toHaveLength(shown + 1)
@@ -533,7 +536,10 @@ describe('action links', () => {
     clock = new Date('2026-12-10T10:09:00.000Z')
     await noteReviewEnded(deps(), { ...job!, status: 'succeeded' })
     expect(edited.at(-1)?.body).toContain('Review finished at 10:09 UTC')
-    expect(edited.at(-1)?.body).toContain('/badge/steps/ddddd.svg')
+    expect(edited.at(-1)?.body).toContain(
+      '\n\n✅ Prepare · ✅ Review · ✅ Cross-check · ✅ Verify · ✅ Post\n\n',
+    )
+    expect(edited.at(-1)?.body).not.toContain('/badge/steps/')
   })
 
   test('a failed edit of the started note is retried by the next report of the same step', async () => {

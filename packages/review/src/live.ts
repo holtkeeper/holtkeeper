@@ -135,7 +135,7 @@ export function localBoxes(
   }))
 }
 
-/** Words of the box states in the step panel's alt text. */
+/** Words of the box states the step panel image draws. */
 export const stepStateWords: Readonly<Record<BoxState, string>> = {
   done: english.t('steps.state.done'),
   running: english.t('steps.state.running'),
@@ -151,22 +151,33 @@ export const stepsLeftText = (minutes: number) =>
     time: formatDuration(Math.max(1, Math.round(minutes)), english),
   })
 
+const STATE_MARKS: Readonly<Record<Exclude<BoxState, 'skipped'>, string>> = {
+  done: '✅',
+  running: '🔵',
+  pending: '⚪',
+  failed: '❌',
+  canceled: '⏹️',
+}
+
 /**
- * The alt text of the step panel image: "Review steps: Prepare done, Review running (2 of 5
- * parts, ~6 min left), Cross-check to do, …", English like the image.
+ * The review steps as one markdown line, English in every review language: `✅ Prepare · ✅ Review
+ * · ~~Cross-check~~ · 🔵 **Verify** — 20 findings, ~2 min left · ⚪ Post`. Always the five boxes of
+ * `boxSteps` (with `end` as there): done ✅, running 🔵 with its label bold and its detail and
+ * `left` after a dash, pending ⚪, failed ❌, canceled ⏹️, skipped struck through without a mark.
+ * Emoji are plain characters, so forges render them as text.
  */
-export function stepsAlt(
+export function stepsLine(
   steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
   options: { end?: 'done' | 'failed' | 'canceled'; left?: string } = {},
 ): string {
-  const boxes = localBoxes(steps, options.end).map((box) => {
-    const lines = [
-      ...(box.detail ? [box.detail] : []),
-      ...(box.state === 'running' && options.left ? [options.left] : []),
-    ]
-    return `${box.label} ${stepStateWords[box.state]}${lines.length ? ` (${lines.join(', ')})` : ''}`
-  })
-  return `${english.t('steps.title')}: ${boxes.join(', ')}`
+  return localBoxes(steps, options.end)
+    .map((box) => {
+      if (box.state === 'skipped') return `~~${box.label}~~`
+      if (box.state !== 'running') return `${STATE_MARKS[box.state]} ${box.label}`
+      const extra = [box.detail, options.left].filter(Boolean).join(', ')
+      return `${STATE_MARKS.running} **${box.label}**${extra ? ` — ${extra}` : ''}`
+    })
+    .join(' · ')
 }
 
 /** The single step a reply run (answering threads) shows. */

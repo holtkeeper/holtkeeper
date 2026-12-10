@@ -29,7 +29,7 @@ export {
   stepDetailText,
   stepRow,
   stepStateWords,
-  stepsAlt,
+  stepsLine,
   stepsLeftText,
 } from './live.ts'
 export type { BoxState, BoxStep } from './live.ts'

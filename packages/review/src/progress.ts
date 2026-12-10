@@ -2,8 +2,8 @@ import type { GitForge } from '@holtkeeper/forge'
 
 import { buttonRow, linkedImage, versionedUrl } from './buttons.ts'
 import { MARKER_PREFIX } from './dedupe.ts'
-import type { ReviewIntro } from './format.ts'
-import { liveSteps, stepRow, stepsAlt, stepsLeftText } from './live.ts'
+import { type ReviewIntro, introBlock } from './format.ts'
+import { liveSteps, stepRow, stepsLeftText, stepsLine } from './live.ts'
 import type { ReviewMessages } from './messages.ts'
 import { type ReviewStage, minutesLeft } from './stages.ts'
 
@@ -15,7 +15,7 @@ export const PROGRESS_MARKER = `<!-- ${MARKER_PREFIX} progress -->`
 /** The note that says a review is running, once posted. */
 export interface ReviewProgress {
   /**
-   * Shows `stage` with the steps done and left and the estimated time left as of this edit. The
+   * Shows `stage` as the step line with the estimated time left as of this edit. The
    * note is edited only when the steps it shows (states, the running step's detail) change, never
    * because time passed. Returns at once and never throws.
    */
@@ -29,10 +29,7 @@ export interface ReviewProgress {
 const quiet: ReviewProgress = { update: () => {}, finish: async () => {}, fail: async () => {} }
 
 /** What the progress note draws besides its text: the parts of `ReviewIntro` it uses. */
-export type ProgressDecor = Pick<
-  ReviewIntro,
-  'liveStatus' | 'liveProgress' | 'stepsBadge' | 'cancel'
->
+export type ProgressDecor = Pick<ReviewIntro, 'liveStatus' | 'liveProgress' | 'cancel' | 'mcpPromo'>
 
 /**
  * The linked live status image of a review that is `state` (`review running`, `starting`). With
@@ -57,11 +54,10 @@ const stageSteps = (stage: ReviewStage, verify: boolean) =>
 /**
  * The progress note's text for `stage`, `elapsed` minutes after it started: the bold line, then
  * the linked live status image (its URL versioned by the step row alone, so an edit showing other
- * steps redraws it and the time never changes it), the step panel image linked to live progress
- * (Prepare, Review, Cross-check, Verify, Post with the time left in the running step as of this
- * text; English like its alt text) and the Cancel review button with its hint after it when
- * `decor` has them; without the step panel the step row (`stepRow` of `liveSteps`) with the time
- * left as text.
+ * steps redraws it and the time never changes it), the step line (`stepsLine`: Prepare, Review,
+ * Cross-check, Verify, Post with the time left in the running step as of this text; English in
+ * every review language), the Cancel review button with its hint and the compact MCP banner
+ * (`introBlock`) when `decor` has them.
  */
 export function progressText(
   stage: ReviewStage,
@@ -70,19 +66,14 @@ export function progressText(
   verify = true,
   decor?: ProgressDecor,
 ): string {
-  const { t } = messages
   const steps = stageSteps(stage, verify)
-  const minutes = minutesLeft(stage, elapsed, verify)
-  const left = stepsLeftText(minutes)
-  const row = `${stepRow(steps)} · ${left}`
-  const panel = decor?.stepsBadge
-    ? linkedImage(stepsAlt(steps, { left }), decor.stepsBadge(steps, minutes), decor.liveProgress)
-    : row
+  const left = stepsLeftText(minutesLeft(stage, elapsed, verify))
   return [
-    t('progress.running'),
+    messages.t('progress.running'),
     liveBadgeMarkdown(decor, messages, 'review running', stepRow(steps)),
-    panel,
+    stepsLine(steps, { left }),
     decor?.cancel ? buttonRow([decor.cancel]) : '',
+    introBlock(decor, messages),
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -94,7 +85,7 @@ const body = (text: string) => `${text.trim()}\n\n${PROGRESS_MARKER}`
 
 /**
  * Posts the "review is running" note on a merge request (with the linked live status image in its
- * starting state and the Cancel review button from `intro` right away), first deleting progress
+ * starting state, the Cancel review button and the compact MCP banner from `intro` right away), first deleting progress
  * notes `owner` left behind (a run that crashed or failed before). Needs `postMergeRequestNote`; without it, or
  * when posting fails, nothing is posted and the returned handle does nothing. Never throws: every
  * forge failure is logged and the review goes on.
@@ -108,7 +99,7 @@ export async function startProgress(options: {
   owner?: string
   /** Whether the review verifies its findings, which adds a step; default true. */
   verify?: boolean
-  /** The live status image, step panel and Cancel review button the note shows. */
+  /** The live status image, Cancel review button and MCP banner the note shows. */
   intro?: ProgressDecor
   log?: (line: string) => void
 }): Promise<ReviewProgress> {
@@ -143,6 +134,7 @@ export async function startProgress(options: {
             messages.t('progress.running'),
             liveBadgeMarkdown(options.intro, messages, 'starting', 'starting'),
             options.intro?.cancel ? buttonRow([options.intro.cancel]) : '',
+            introBlock(options.intro, messages),
           ]
             .filter(Boolean)
             .join('\n\n'),

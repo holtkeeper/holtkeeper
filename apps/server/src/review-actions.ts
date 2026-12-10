@@ -23,8 +23,8 @@ import {
   reviewCommand,
   stepDetailText,
   stepStateWords,
-  stepsAlt,
   stepsLeftText,
+  stepsLine,
 } from '@holtkeeper/review'
 import {
   type Action,
@@ -638,12 +638,9 @@ export const STATE_OF_CODE: Readonly<Record<string, BoxState>> = {
 const STEPS_FILE = /^((?:[drpfcs](?:-\d{1,3}of\d{1,3}|-\d{1,4}f)?){5})(?:~(\d{1,3}))?\.svg$/
 const STEP_BOX = /([drpfcs])(?:-(\d{1,3})of(\d{1,3})|-(\d{1,4})f)?/g
 
-/** The file name `stepsBadgeUrl` gives the step panel of `steps`. */
-function stepsFile(
-  steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
-  options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled' },
-): string {
-  const code = boxSteps(steps, options.end)
+/** The step panel code of `steps`: one letter per box with its detail, as old panel paths name it. */
+function stepsCode(steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[]): string {
+  return boxSteps(steps)
     .map((box) => {
       const parts = /^(\d+) of (\d+) parts$/.exec(box.detail ?? '')
       const found = /^(\d+) findings?$/.exec(box.detail ?? '')
@@ -651,16 +648,11 @@ function stepsFile(
       return `${STATE_CODES[box.state]}${detail}`
     })
     .join('')
-  const left =
-    options.minutesLeft !== undefined && !options.end
-      ? `~${Math.max(1, Math.min(999, Math.round(options.minutesLeft)))}`
-      : ''
-  return `${code}${left}.svg`
 }
 
 /**
- * The step panel SVG a `/badge/steps/…` file name describes, always English; `undefined` for a
- * name that is not one.
+ * The step panel SVG a `/badge/steps/…` file name describes, always English, for notes posted
+ * by older versions; `undefined` for a name that is not one.
  */
 export function stepsPanelSvg(file: string): string | undefined {
   const match = STEPS_FILE.exec(file)
@@ -688,41 +680,16 @@ export function stepsPanelSvg(file: string): string | undefined {
   })
 }
 
-/**
- * Public URL of the step panel image of `steps` (as `liveSteps` gives them) with `minutesLeft`,
- * or ended (`end`), English in every review language; the state travels in the path, so the
- * image is cacheable like other badges and an edited note showing other steps gets another URL:
- * `/badge/steps/<one letter per box>[-<done>of<parts>|-<n>f][~<minutes>].svg`, e.g.
- * `dr-2of5ppp~6.svg`.
- */
-export function stepsBadgeUrl(
-  publicUrl: string,
-  steps: readonly Pick<JobProgressStep, 'id' | 'status' | 'detail'>[],
-  options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled' } = {},
-): string {
-  return webUrl(publicUrl, `/badge/steps/${stepsFile(steps, options)}`)
-}
-
-/** The step panel of `steps` as markdown: the image linked to live progress, its alt text the steps. */
-const stepsImage = (
-  context: ReviewActionContext,
+/** The step line of `steps` (`stepsLine`), with the time left in the running step unless ended. */
+const stepsText = (
   steps: readonly JobProgressStep[],
   options: { minutesLeft?: number; end?: 'done' | 'failed' | 'canceled' } = {},
-) => {
-  const left =
-    options.minutesLeft !== undefined && !options.end
-      ? stepsLeftText(options.minutesLeft)
-      : undefined
-  const alt = stepsAlt(steps, {
+) =>
+  stepsLine(steps, {
     ...(options.end && { end: options.end }),
-    ...(left && { left }),
+    ...(options.minutesLeft !== undefined &&
+      !options.end && { left: stepsLeftText(options.minutesLeft) }),
   })
-  return linkedImage(
-    alt,
-    stepsBadgeUrl(context.publicUrl, steps, options),
-    liveProgressUrl(context.publicUrl, context.repo, context.mergeRequest),
-  )
-}
 
 /** `HH:MM UTC` of `date`, as the edited notes say it. */
 const clockOf = (date: Date) => `${date.toISOString().slice(11, 16)} UTC`
@@ -788,9 +755,8 @@ export const cancelButton = (context: ReviewActionContext) =>
 
 /**
  * The block that replaces an off note once a review started: who started it and when (bold), the
- * linked live status image, the step panel linked to live progress (`steps`, which the note is
- * edited with as stages finish; Prepare running before any progress, the time left in the running
- * step), the Cancel button with its hint after it and, when `mcpUrl` is set, the compact MCP
+ * linked live status image, the step line (`stepsLine` of `steps`, which the note is edited with
+ * as stages finish; Prepare running before any progress, the time left in the running step), the Cancel button with its hint after it and, when `mcpUrl` is set, the compact MCP
  * banner image linked to it. The live status image's URL carries a version naming the steps
  * (states and details), `findings` and `agents`, never the time, so an edit that shows other
  * progress redraws it and the minutes left (shown as of the edit) alone never change it.
@@ -815,14 +781,14 @@ export function startedActions(
   const steps = context.steps ?? liveSteps('prepare', { verify: true, split: false })
   const minutes = context.minutesLeft !== undefined && { minutesLeft: context.minutesLeft }
   const version = [
-    stepsFile(steps, {}),
+    stepsCode(steps),
     context.findings ?? '',
     context.agents ? `${context.agents.running}/${context.agents.total}` : '',
   ].join(':')
   return [
     line,
     liveBadge(context, context.steps ? 'review running' : 'starting', undefined, version),
-    stepsImage(context, steps, { ...minutes }),
+    stepsText(steps, { ...minutes }),
     buttonRow([cancelButton(context)]),
     context.mcpUrl
       ? linkedImage(
@@ -843,8 +809,7 @@ export type ReviewEnd = 'done' | 'failed' | 'canceled'
  * The block that replaces a started note once its review ended: when (bold), the live status
  * image of that run (`head` and the job `run`) linked to live progress (its URL versioned by the end and `run`,
  * fixed once written, so a later run edited into the same note does not show this one's picture),
- * the step panel in its final state (every
- * step checked when it finished; the step it stopped at marked failed or canceled, from the job's
+ * the step line in its final state (every step checked when it finished; the step it stopped at marked failed or canceled, from the job's
  * last `steps`), then the buttons of the merge request's off state (the note's heading already
  * says it is off): Start review (with its hint) and, for one turned off alone, the red Auto-review
  * off button, else Change my preference (personal) and Repository settings.
@@ -877,7 +842,7 @@ export function finishedActions(
       `${context.end}:${context.run ?? ''}`,
       context.run,
     ),
-    stepsImage(context, context.steps ?? [], { end: context.end }),
+    stepsText(context.steps ?? [], { end: context.end }),
     buttonRow([startButton(context)]),
     buttonRow(offRow(context)),
   ]
@@ -889,7 +854,7 @@ export function finishedActions(
  * The block that replaces the buttons once someone canceled a running review via link: when and
  * that auto-review stays off (bold line), the live status image of that run (`head` and `run`, versioned
  * by `run` like `finishedActions`), the step
- * panel with the step it stopped at canceled, then Start review (with its hint) and the red
+ * line with the step it stopped at canceled, then Start review (with its hint) and the red
  * Auto-review off button that turns it back on.
  */
 export function canceledActions(
@@ -905,7 +870,7 @@ export function canceledActions(
   return [
     t('canceled.link', { time: clockOf(context.now) }),
     liveBadge(context, 'canceled', context.head, `canceled:${context.run ?? ''}`, context.run),
-    stepsImage(context, context.steps ?? [], { end: 'canceled' }),
+    stepsText(context.steps ?? [], { end: 'canceled' }),
     buttonRow([startButton(context)]),
     buttonRow([turnBackOn(context)]),
   ].join('\n\n')

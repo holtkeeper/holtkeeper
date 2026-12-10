@@ -31,7 +31,6 @@ import {
   startedActions,
   stateChip,
   staticButton,
-  stepsBadgeUrl,
   stepsPanelSvg,
   timeBadgeUrl,
   verifyBadgeTarget,
@@ -132,6 +131,15 @@ const german: ReviewMessages = {
   },
 }
 
+/** Russian texts as a review would resolve them, marked like `german`. */
+const russian: ReviewMessages = {
+  locale: 'ru',
+  t: (key, params) => {
+    const text = englishReviewMessages.t(key, params)
+    return isTranslatable(reviewMessageCatalog.messages[key]) ? `RU ${text}` : text
+  },
+}
+
 const liveUrl = (block: string) => /\/badge\/review\/[^)]+/.exec(block)?.[0]
 
 describe('review buttons', () => {
@@ -149,7 +157,6 @@ describe('review buttons', () => {
       }),
       releaseImages('https://hk.example').tagButton('v1.2.0'),
       countChipUrl('https://hk.example', 'must', 3),
-      stepsBadgeUrl('https://hk.example', [], { minutesLeft: 4 }),
       chipUrl('https://hk.example', 'approved', german),
       chipUrl('https://hk.example', 'revoked', german, '1402'),
       imageStatsUrl('https://hk.example', 'de', {
@@ -179,7 +186,6 @@ describe('review buttons', () => {
     expect(imageStatsUrl('https://hk.example', 'de', { bytes: 2_000_000, format: 'png' })).toBe(
       'https://hk.example/badge/image/de/2000000-0/0x0-0x0/png-_.svg',
     )
-    expect(stepsBadgeUrl('https://hk.example', [])).toBe('https://hk.example/badge/steps/ppppp.svg')
     const notes = [
       startReviewActions({ ...context, messages: german, personal: true }),
       startedActions({ ...context, messages: german, mcpUrl: 'https://hk.example/agents' }),
@@ -196,20 +202,61 @@ describe('review buttons', () => {
     expect(started).toContain('DE ')
   })
 
-  test('the step panel stays English in every review language', () => {
+  test('the step line is text, English in a Russian review, with no step panel image', () => {
     const steps = [
       { id: 'prepare', label: 'Prepare', status: 'done' as const },
       { id: 'review', label: 'Review', status: 'running' as const, detail: '2 of 5 parts' },
     ]
-    const started = startedActions({ ...context, messages: german, steps, minutesLeft: 6 })
-    const panel = started.split('\n\n')[2] ?? ''
-    expect(panel).toStartWith(
-      '[![Review steps: Prepare done, Review running (2 of 5 parts, ~6 min left), Cross-check skipped, Verify skipped, Post skipped](https://hk.example/badge/steps/dr-2of5sss~6.svg)',
+    const started = startedActions({ ...context, messages: russian, steps, minutesLeft: 6 })
+    expect(started.split('\n\n')[2]).toBe(
+      '✅ Prepare · 🔵 **Review** — 2 of 5 parts, ~6 min left · ~~Cross-check~~ · ~~Verify~~ · ~~Post~~',
     )
-    expect(panel).not.toContain('DE ')
+    expect(startedActions({ ...context, messages: russian }).split('\n\n')[2]).toBe(
+      '🔵 **Prepare** · ⚪ Review · ⚪ Cross-check · ⚪ Verify · ⚪ Post',
+    )
+    const verifying = [
+      { id: 'prepare', label: 'Prepare', status: 'done' as const },
+      { id: 'review', label: 'Review', status: 'done' as const },
+      { id: 'verify', label: 'Verify', status: 'running' as const, detail: '20 findings' },
+      { id: 'post', label: 'Post', status: 'pending' as const },
+    ]
+    const ended = { ...context, messages: russian, steps: verifying, run: 'job-1', optedOut: true }
+    const notes = {
+      running: startedActions({ ...context, messages: russian, steps: verifying, minutesLeft: 2 }),
+      done: finishedActions({ ...ended, end: 'done' }),
+      failed: finishedActions({ ...ended, end: 'failed' }),
+      canceled: canceledActions({ ...context, messages: russian, steps: verifying }),
+    }
+    expect(notes.running.split('\n\n')[2]).toBe(
+      '✅ Prepare · ✅ Review · ~~Cross-check~~ · 🔵 **Verify** — 20 findings, ~2 min left · ⚪ Post',
+    )
+    expect(notes.done.split('\n\n')[2]).toBe(
+      '✅ Prepare · ✅ Review · ~~Cross-check~~ · ✅ Verify · ✅ Post',
+    )
+    expect(notes.failed.split('\n\n')[2]).toBe(
+      '✅ Prepare · ✅ Review · ~~Cross-check~~ · ❌ Verify · ⚪ Post',
+    )
+    expect(notes.canceled.split('\n\n')[2]).toBe(
+      '✅ Prepare · ✅ Review · ~~Cross-check~~ · ⏹️ Verify · ⚪ Post',
+    )
+    for (const note of Object.values(notes)) {
+      expect(note).not.toContain('/badge/steps/')
+      expect(note.split('\n\n')[2]).not.toContain('RU ')
+      expect(note.split('\n\n')[0]).toStartWith('RU ')
+    }
     const drawn = stepsPanelSvg('dr-2of5sss~6.svg') ?? ''
     expect(drawn).toContain('~6 min left')
     expect(drawn).toContain('2 of 5 parts')
+  })
+
+  test('the started note shows one MCP banner in the review language', () => {
+    const started = startedActions({
+      ...context,
+      messages: russian,
+      mcpUrl: 'https://hk.example/agents',
+    })
+    expect(started.match(/\/badge\/card\/ru\/mcp-compact\.svg/g)).toHaveLength(1)
+    expect(started).toContain('](https://hk.example/agents)')
   })
 
   test('the first message buttons come in the approved order, without Live progress', () => {
@@ -251,7 +298,7 @@ describe('review buttons', () => {
     expect(resumed).toContain('/badge/button/no-auto-review.svg')
   })
 
-  test('the started, finished and canceled blocks link the live badge and show the step panel', () => {
+  test('the started, finished and canceled blocks link the live badge and show the step line', () => {
     const started = startedActions({ ...context, by: 'ann', mcpUrl: 'https://hk.example/agents' })
     const blocks = started.split('\n\n')
     expect(blocks[0]).toBe(
@@ -260,9 +307,7 @@ describe('review buttons', () => {
     expect(blocks[1]).toMatch(
       /^\[!\[Live status: starting\]\(https:\/\/hk\.example\/badge\/review\/[\w.-]+\.svg\?v=\w+\)\]\(https:\/\/hk\.example\/reviews/,
     )
-    expect(blocks[2]).toBe(
-      '[![Review steps: Prepare running, Review to do, Cross-check to do, Verify to do, Post to do](https://hk.example/badge/steps/rpppp.svg)](https://hk.example/reviews?mr=work%3Ashapes%2Fcircle%217)',
-    )
+    expect(blocks[2]).toBe('🔵 **Prepare** · ⚪ Review · ⚪ Cross-check · ⚪ Verify · ⚪ Post')
     expect(blocks[3]).toContain('[![Cancel review, no auto-review for this MR]')
     expect(blocks[3]).toContain('/badge/button/cancel-review.svg')
     expect(blocks[3]).toContain(') <sup>Stops\u00a0the\u00a0agents\u00a0now')
@@ -273,7 +318,7 @@ describe('review buttons', () => {
       steps: [{ id: 'review', label: 'Review', status: 'running' }],
       minutesLeft: 7,
     })
-    expect(ticking).toContain('~7.svg')
+    expect(ticking).not.toContain('/badge/steps/')
     expect(ticking).toContain('~7 min left')
     const moved = startedActions({
       ...context,
@@ -307,7 +352,7 @@ describe('review buttons', () => {
     ).toBe(liveUrl(ticking))
     const done = finishedActions({ ...context, end: 'done', head: 'abc1234', personal: true })
     expect(done).toStartWith('**Review finished at 10:00 UTC.**')
-    expect(done).toContain('/badge/steps/ddddd.svg)')
+    expect(done).toContain('\n\n✅ Prepare · ✅ Review · ✅ Cross-check · ✅ Verify · ✅ Post\n\n')
     const ended = (end: 'done' | 'failed', run: string) =>
       liveUrl(finishedActions({ ...context, end, head: 'abc1234', run, personal: true }))
     expect(ended('done', 'job-1')).toBe(ended('done', 'job-1'))
@@ -348,7 +393,7 @@ describe('review buttons', () => {
           { id: 'review', label: 'Review', status: 'running', detail: '2 of 5 parts' },
         ],
       }),
-    ).toContain('/badge/steps/df-2of5ppp.svg')
+    ).toContain('\n\n✅ Prepare · ❌ Review · ⚪ Cross-check · ⚪ Verify · ⚪ Post\n\n')
     const canceled = canceledActions(context)
     expect(canceled).toStartWith('**Review canceled at 10:00 UTC via link.**')
     expect(canceled).toContain('/badge/button/resume-auto-review.svg')
@@ -391,17 +436,9 @@ describe('review buttons', () => {
     expect(on).toContain('Auto-approve rules')
   })
 
-  test('step panel URLs carry box states, details and minutes', () => {
-    const steps = [
-      { id: 'prepare', label: 'Prepare', status: 'done' as const },
-      { id: 'review', label: 'Review', status: 'running' as const, detail: '2 of 5 parts' },
-      { id: 'cross', label: 'Cross-check', status: 'pending' as const },
-      { id: 'verify', label: 'Verify', status: 'pending' as const },
-      { id: 'post', label: 'Post', status: 'pending' as const },
-    ]
-    expect(stepsBadgeUrl('https://hk.example', steps, { minutesLeft: 6 })).toBe(
-      'https://hk.example/badge/steps/dr-2of5ppp~6.svg',
-    )
+  test('step panel paths of older notes still draw', () => {
+    expect(stepsPanelSvg('dr-2of5ppp~6.svg')).toContain('~6 min left')
+    expect(stepsPanelSvg('dr-2of5ppp~6.json')).toBeUndefined()
     expect(STATE_OF_CODE['s']).toBe('skipped')
   })
 

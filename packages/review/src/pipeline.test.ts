@@ -97,8 +97,8 @@ const button = (name: string, label: string, icon: ButtonIcon) => ({
   svg: buttonBadge({ label, icon }),
 })
 
-/** About nineteen text lines of a GitLab note column: what the summary may show before its first collapsed block. */
-const SUMMARY_PIXEL_BUDGET = 400
+/** About twenty text lines of a GitLab note column: what the summary may show before its first collapsed block. */
+const SUMMARY_PIXEL_BUDGET = 420
 const TEXT_LINE = 21
 const CHARS_PER_LINE = 110
 const BLOCK_GAP = 12
@@ -1340,7 +1340,7 @@ describe('review size', () => {
     })
     const lines = (submissions[0]?.summary ?? '').split('\n\n')
     expect(lines[1]).toMatch(
-      /^!\[Live status: done, no findings\]\(https:\/\/hk\.example\/badge\/review\/abc\.svg\?v=\w+\) · \*\*~2 min to review\*\* · Quick/,
+      /^!\[Live status: done, no findings\]\(https:\/\/hk\.example\/badge\/review\/abc\.svg\?v=\w+\)<br>\n\*\*~2 min to review\*\* · Quick<br>\n\*\*Must fix\*\* 0/,
     )
   })
 

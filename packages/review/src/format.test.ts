@@ -252,10 +252,8 @@ test('summaryNote follows the mockup order', () => {
   expect(blocks[0]).toBe('### Review of `aaaaaaa`: 1 finding')
   expect(blocks[1]).toBe(
     [
-      [
-        '[![Live status](https://hk.example/badge/review/abc.svg)](https://hk.example/reviews)',
-        '[![~2 min to review · Quick](https://hk.example/badge/time/2-quick.svg)](https://forge.test/mr/7/diffs)',
-      ].join(' '),
+      '[![Live status](https://hk.example/badge/review/abc.svg)](https://hk.example/reviews)',
+      '[![~2 min to review · Quick](https://hk.example/badge/time/2-quick.svg)](https://forge.test/mr/7/diffs)',
       [
         '[![Must fix 1](https://hk.example/badge/count/must/1.svg)](https://forge.test/mr/7/diffs)',
         '[![Should fix 0](https://hk.example/badge/count/should/0.svg)](https://forge.test/mr/7/diffs)',
@@ -306,7 +304,7 @@ const visibleLines = (note: string) =>
     .split(/\n|<br>/)
     .filter((line) => line.trim() && line.trim() !== '>')
 
-test('a summary of 15 findings stays within 11 visible lines and leaves the panel details out', () => {
+test('a summary of 15 findings stays within 12 visible lines and leaves the panel details out', () => {
   const note = summaryNote(
     {
       ...base,
@@ -327,7 +325,7 @@ test('a summary of 15 findings stays within 11 visible lines and leaves the pane
         '[![Holtkeeper can answer your coding agent too.](https://hk.example/badge/card/en/mcp-compact.svg)](https://hk.example/agents)',
     },
   )
-  expect(visibleLines(note).length).toBeLessThanOrEqual(11)
+  expect(visibleLines(note).length).toBeLessThanOrEqual(12)
   expect(note).toContain('early. The shape loader retries forever.\n\n')
   expect(note).not.toContain('The rest reads well.')
   expect(note).not.toContain('in 4 files')

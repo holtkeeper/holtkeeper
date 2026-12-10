@@ -436,6 +436,7 @@ async function startTexts(
     !context.history ||
     !(await previousReview(context.history.analyses, repo, mr.id).catch(() => undefined))
   const owner = (await forge.getCurrentUser?.().catch(() => undefined))?.username ?? botUsername
+  const progressIntro = intro?.requested ? { ...intro, mcpPromo: undefined } : intro
   const progress =
     policy !== 'never' && first
       ? await startProgress({
@@ -444,7 +445,7 @@ async function startTexts(
           mergeRequest: mr.id,
           messages,
           verify: options.verify !== false,
-          ...(intro && { intro }),
+          ...(progressIntro && { intro: progressIntro }),
           ...(owner && { owner }),
           ...(context.log && { log: context.log }),
         })

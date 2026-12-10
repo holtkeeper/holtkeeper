@@ -8,7 +8,8 @@ import { memoryStore } from '@holtkeeper/store/memory'
 
 import { addedFile, fakeAgent, fakeForge } from '../test/fakes.ts'
 import { createReviewAnalyzer, reviewLocale, reviewOptionsSchema } from './analyzer.ts'
-import { boxSteps, stepsAlt } from './live.ts'
+import type { ReviewIntro } from './format.ts'
+import { boxSteps, stepsLine } from './live.ts'
 import { englishReviewMessages, reviewMessageCatalog } from './messages.ts'
 import {
   PROGRESS_MARKER,
@@ -131,7 +132,7 @@ describe('startProgress', () => {
     progress.update({ stage: 'review', parts: 3, done: 0, deep: true })
     progress.update({ stage: 'review', parts: 3, done: 1, deep: true })
     await Bun.sleep(0)
-    expect([...notes.values()][0]).toContain('**● Review** (1 of 3 parts)')
+    expect([...notes.values()][0]).toContain('🔵 **Review** — 1 of 3 parts, ~')
     // An edit still queued when the review ends is dropped.
     progress.update({ stage: 'cross', parts: 3, deep: true })
     await progress.finish()
@@ -154,7 +155,6 @@ describe('startProgress', () => {
         messages: englishReviewMessages,
         intro: {
           liveStatus: 'https://hk.example/badge/review/t.svg',
-          stepsBadge: (_steps, minutes) => `https://hk.example/badge/steps/x~${minutes}.svg`,
         },
       })
       const review = { stage: 'review', parts: 3, done: 1, deep: false } as const
@@ -174,11 +174,30 @@ describe('startProgress', () => {
       progress.update({ stage: 'verify', findings: 3 })
       await Bun.sleep(0)
       expect(events).toEqual(['post', 'update', 'update', 'update', 'update'])
-      expect([...notes.values()][0]).toContain('Verify running (3 findings')
+      expect([...notes.values()][0]).toContain('🔵 **Verify** — 3 findings, ~')
       await progress.finish()
     } finally {
       Date.now = realNow
     }
+  })
+
+  test('shows one MCP banner from the start and in every edit', async () => {
+    const { forge, notes } = noteForge()
+    const banner = 'https://hk.example/badge/card/en/mcp-compact.svg'
+    const progress = await startProgress({
+      forge,
+      repo: repo.path,
+      mergeRequest: 7,
+      messages: englishReviewMessages,
+      intro: { mcpPromo: { url: 'https://hk.example/account/agents', banner } },
+    })
+    const count = () => ([...notes.values()][0] ?? '').split(banner).length - 1
+    expect(count()).toBe(1)
+    progress.update({ stage: 'verify', findings: 2 })
+    await Bun.sleep(0)
+    expect([...notes.values()][0]).toContain('🔵 **Verify** — 2 findings')
+    expect(count()).toBe(1)
+    await progress.finish()
   })
 
   test('a failed edit is tried again by the next update of the same stage', async () => {
@@ -252,6 +271,24 @@ const run = async (
   return { result, tasks }
 }
 
+/** The first note the analyzer posts when `introFor` gives `intro`. */
+const firstNoteWith = async (intro: ReviewIntro) => {
+  const { forge } = noteForge()
+  const bodies: string[] = []
+  await run(
+    {
+      ...forge,
+      postMergeRequestNote: async (_repo, _id, body) => {
+        bodies.push(body)
+        return { noteId: 100 + bodies.length }
+      },
+    },
+    {},
+    { introFor: async () => intro },
+  )
+  return bodies[0] ?? ''
+}
+
 describe('review analyzer texts', () => {
   test('posts the progress note before the review and deletes it after', async () => {
     const { forge, events, submissions, notes } = noteForge()
@@ -287,6 +324,14 @@ describe('review analyzer texts', () => {
     const always = noteForge()
     await run(always.forge, { progressNote: 'always' }, {}, {}, history)
     expect(always.events[0]).toBe('post')
+  })
+
+  test('the MCP banner goes in the progress note unless the started note of a request has it', async () => {
+    const mcpPromo = { url: 'https://hk.example/agents', banner: 'https://hk.example/mcp.svg' }
+    expect(await firstNoteWith({ mcpPromo })).toContain('https://hk.example/mcp.svg')
+    expect(await firstNoteWith({ mcpPromo, requested: { bot: 'shelf-bot' } })).not.toContain(
+      'mcp.svg',
+    )
   })
 
   test('marks the note failed when the review throws', async () => {
@@ -333,44 +378,53 @@ describe('review analyzer texts', () => {
   })
 })
 
+const RUNNING =
+  '**Holtkeeper is reviewing this merge request.** Its comments and the summary appear here when it finishes.'
+
 describe('progressText', () => {
-  test('lists the steps with the current one and the time left', () => {
+  test('lists the steps as one text line with the current one and the time left', () => {
     const text = progressText(
       { stage: 'review', parts: 3, done: 1, deep: true },
       1,
       englishReviewMessages,
     )
     expect(text.split('\n\n')).toEqual([
-      '**Holtkeeper is reviewing this merge request.** Its comments and the summary appear here when it finishes.',
-      '✓ Prepare · **● Review** (1 of 3 parts) · Cross-check · Verify · Post · ~6 min left',
+      RUNNING,
+      '✅ Prepare · 🔵 **Review** — 1 of 3 parts, ~6 min left · ⚪ Cross-check · ⚪ Verify · ⚪ Post',
     ])
-    const verifying = progressText({ stage: 'verify', findings: 4 }, 0, englishReviewMessages)
-    expect(verifying).toContain('✓ Review · **● Verify**')
-    expect(verifying).not.toContain('Cross-check')
+    expect(progressText({ stage: 'verify', findings: 20 }, 0, englishReviewMessages)).toContain(
+      '✅ Prepare · ✅ Review · ~~Cross-check~~ · 🔵 **Verify** — 20 findings, ~2 min left · ⚪ Post',
+    )
+    expect(progressText({ stage: 'post' }, 0, englishReviewMessages)).toContain(
+      '✅ Prepare · ✅ Review · ~~Cross-check~~ · ✅ Verify · 🔵 **Post** — ~1 min left',
+    )
   })
 
-  test('a single pass has no cross-part step, and without verification no verify step', () => {
+  test('a single pass skips the cross-part step, and without verification the verify step', () => {
     const text = progressText(
       { stage: 'review', parts: 1, done: 0, deep: false },
       0,
       englishReviewMessages,
       false,
     )
-    expect(text).not.toContain('Cross-check')
-    expect(text).not.toContain('Verify')
+    expect(text).toContain(
+      '✅ Prepare · 🔵 **Review** — ~4 min left · ~~Cross-check~~ · ~~Verify~~ · ⚪ Post',
+    )
   })
 
-  test('with decor it shows the linked live badge, the step panel and Cancel review', () => {
+  test('with decor it shows the linked live badge, the step line, Cancel review and the MCP banner', () => {
     const decor = {
       liveStatus: 'https://hk.example/badge/review/t.svg',
       liveProgress: 'https://hk.example/reviews?mr=x',
-      stepsBadge: (steps: readonly { id: string; status: string }[], minutes?: number) =>
-        `https://hk.example/badge/steps/${steps.map((step) => step.status[0]).join('')}~${minutes}.svg`,
       cancel: {
         label: 'Cancel review',
         href: 'https://hk.example/act/c',
         image: 'https://hk.example/badge/button/cancel-review.svg',
         hint: 'Stops the agents now.',
+      },
+      mcpPromo: {
+        url: 'https://hk.example/account/agents',
+        banner: 'https://hk.example/badge/card/en/mcp-compact.svg',
       },
     }
     const text = progressText(
@@ -381,25 +435,30 @@ describe('progressText', () => {
       decor,
     )
     expect(text.split('\n\n')).toEqual([
-      '**Holtkeeper is reviewing this merge request.** Its comments and the summary appear here when it finishes.',
+      RUNNING,
       '[![Live status: review running](https://hk.example/badge/review/t.svg?v=855ak)](https://hk.example/reviews?mr=x)',
-      '[![Review steps: Prepare done, Review running (1 of 3 parts, ~6 min left), Cross-check to do, Verify to do, Post to do](https://hk.example/badge/steps/drppp~6.svg)](https://hk.example/reviews?mr=x)',
+      '✅ Prepare · 🔵 **Review** — 1 of 3 parts, ~6 min left · ⚪ Cross-check · ⚪ Verify · ⚪ Post',
       '[![Cancel review](https://hk.example/badge/button/cancel-review.svg)](https://hk.example/act/c) <sup>Stops\u00a0the\u00a0agents\u00a0now.</sup>',
+      '[![Holtkeeper can answer your coding agent too: packages, docs, usage, vulnerabilities. Connect MCP ›](https://hk.example/badge/card/en/mcp-compact.svg)](https://hk.example/account/agents)',
     ])
+    expect(text).not.toContain('/badge/steps/')
   })
 })
 
 const live = (text: string) => /badge\/review\/t\.svg\?v=\w+/.exec(text)?.[0]
 
-describe('progressText images', () => {
+describe('progressText in another review language', () => {
   const decor = {
     liveStatus: 'https://hk.example/badge/review/t.svg',
-    stepsBadge: () => 'https://hk.example/badge/steps/x.svg',
+    mcpPromo: {
+      url: 'https://hk.example/account/agents',
+      banner: 'https://hk.example/badge/card/ru/mcp-compact.svg',
+    },
   }
   const translated = {
-    locale: 'de',
+    locale: 'ru',
     t: (key: Parameters<typeof englishReviewMessages.t>[0], params?: Record<string, unknown>) =>
-      `DE ${englishReviewMessages.t(key, params as never)}`,
+      `RU ${englishReviewMessages.t(key, params as never)}`,
   }
   const at = (stage: Parameters<typeof progressText>[0], elapsed: number) =>
     progressText(stage, elapsed, translated, true, decor)
@@ -414,15 +473,17 @@ describe('progressText images', () => {
     )
   })
 
-  test('the step panel is English in any review language', () => {
-    const text = at({ stage: 'review', parts: 3, done: 1, deep: true }, 1)
+  test('the step line stays English, the MCP banner is in the review language', () => {
+    const text = at({ stage: 'verify', findings: 20 }, 0)
     expect(text).toContain(
-      '![Review steps: Prepare done, Review running (1 of 3 parts, ~6 min left), Cross-check to do, Verify to do, Post to do](https://hk.example/badge/steps/x.svg)',
+      '\n\n✅ Prepare · ✅ Review · ~~Cross-check~~ · 🔵 **Verify** — 20 findings, ~2 min left · ⚪ Post\n\n',
     )
+    expect(text).toContain('[![RU Holtkeeper can answer your coding agent too')
+    expect(text).toContain('(https://hk.example/badge/card/ru/mcp-compact.svg)')
   })
 })
 
-describe('boxSteps and stepsAlt', () => {
+describe('boxSteps and stepsLine', () => {
   test('always five boxes; missing steps pending before the review, skipped after', () => {
     expect(boxSteps([]).map((box) => box.state)).toEqual([
       'pending',
@@ -450,9 +511,6 @@ describe('boxSteps and stepsAlt', () => {
       'skipped',
       'done',
     ])
-    expect(stepsAlt(single, { end: 'canceled' })).toBe(
-      'Review steps: Prepare done, Review canceled, Cross-check to do, Verify to do, Post to do',
-    )
     expect(boxSteps(single, 'failed').map((box) => box.state)).toEqual([
       'done',
       'failed',
@@ -460,6 +518,30 @@ describe('boxSteps and stepsAlt', () => {
       'pending',
       'pending',
     ])
+  })
+
+  test('marks each state', () => {
+    const single = [
+      { id: 'prepare', label: 'Prepare', status: 'done' as const },
+      { id: 'review', label: 'Review', status: 'running' as const },
+      { id: 'post', label: 'Post', status: 'pending' as const },
+    ]
+    expect(stepsLine([])).toBe('⚪ Prepare · ⚪ Review · ⚪ Cross-check · ⚪ Verify · ⚪ Post')
+    expect(stepsLine(single)).toBe(
+      '✅ Prepare · 🔵 **Review** · ~~Cross-check~~ · ~~Verify~~ · ⚪ Post',
+    )
+    expect(stepsLine(single, { left: '~3 min left' })).toBe(
+      '✅ Prepare · 🔵 **Review** — ~3 min left · ~~Cross-check~~ · ~~Verify~~ · ⚪ Post',
+    )
+    expect(stepsLine(single, { end: 'done', left: '~3 min left' })).toBe(
+      '✅ Prepare · ✅ Review · ~~Cross-check~~ · ~~Verify~~ · ✅ Post',
+    )
+    expect(stepsLine(single, { end: 'failed' })).toBe(
+      '✅ Prepare · ❌ Review · ⚪ Cross-check · ⚪ Verify · ⚪ Post',
+    )
+    expect(stepsLine(single, { end: 'canceled' })).toBe(
+      '✅ Prepare · ⏹️ Review · ⚪ Cross-check · ⚪ Verify · ⚪ Post',
+    )
   })
 })
 

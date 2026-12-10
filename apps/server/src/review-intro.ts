@@ -25,7 +25,6 @@ import {
   signingSecretOf,
   stateChip,
   staticButton,
-  stepsBadgeUrl,
   timeBadgeUrl,
 } from './review-actions.ts'
 import { linkedUserOf, reviewModeFor } from './review-mode.ts'
@@ -74,9 +73,9 @@ export async function mcpPromoUrl(
  * Repository settings, the signed No auto-review for this MR while automatic review is on, My
  * review preferences, Auto-approve rules); the amber "no review rules" card with Write REVIEW.md
  * drawn inside (drawn from the stored review, so only a signed token travels in its URL), the
- * compact MCP banner in the review language; the live status image (of this job's run of the
- * reviewed head in the summary), the step panel and Cancel review button of the progress note,
- * the time badge and thin count chips of the summary's two badge rows, severity chips (linked to live progress), the image
+ * compact MCP banner in the review language (summary and progress note); the live status image
+ * (of this job's run of the reviewed head in the summary), the Cancel review button of the
+ * progress note, the time badge and thin count chips of the summary's badge lines, severity chips (linked to live progress), the image
  * finding cards and the image check settings button (with its English hint) and, when
  * automatic review is off, the requested-review chip linked to the off note. Static buttons need
  * only the panel address; without one only the requested-review line.
@@ -147,8 +146,6 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
         liveProgress: live,
         cancel: cancelButton(context),
       }),
-      stepsBadge: (steps, minutesLeft) =>
-        stepsBadgeUrl(publicUrl, steps, { ...(minutesLeft !== undefined && { minutesLeft }) }),
       timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate),
       countChip: (kind, count) => countChipUrl(publicUrl, kind, count),
       severityChip: (group) => severityChip(publicUrl, group, live, messages),

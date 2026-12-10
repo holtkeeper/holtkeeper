@@ -418,7 +418,7 @@ async function syncSummaryButtons(
   }
 }
 
-/** The step list of a canceled job, for the step panel of the note that says so. */
+/** The step list of a canceled job, for the step line of the note that says so. */
 const stepsOf = (job: Job | undefined) => job?.progress?.steps ?? []
 
 /** The commit job `job` reviews, when its ref is one. */
@@ -430,7 +430,7 @@ const headOf = (job: Job | undefined) =>
  * review, which says so in its hint): records the opt-out, cancels its queued and running reviews,
  * swaps the No auto-review button of its summary for the red Auto-review off button,
  * and edits the off note (posting one when the merge request has none): the canceled note with the
- * step panel stopped where the review was when something was canceled, else the off note with
+ * step line stopped where the review was when something was canceled, else the off note with
  * Start review and the red Auto-review off button. Start review still works.
  */
 export async function cancelReview(
@@ -614,7 +614,7 @@ const followsJob = (
 
 /**
  * Edits the started note of a requested review once job `job` ended: says when it finished,
- * failed or was stopped, shows that run's live status image and the step panel in its final
+ * failed or was stopped, shows that run's live status image and the step line in its final
  * state, and keeps the buttons of the merge request's off state (Start review, and the red
  * Auto-review off button or the settings buttons). Only for review jobs requested after the merge
  * request's off note was posted and after any opt-out; a failure to edit is ignored.
@@ -672,7 +672,7 @@ const shownSteps = new Map<string, string>()
 
 /**
  * Edits the started note of a requested review as its job moves through its stages: the step
- * panel follows `progress.steps` (with the minutes left at that edit), the live status image gets
+ * line follows `progress.steps` (with the minutes left at that edit), the live status image gets
  * a new URL version, the rest of the note stays as `requestReview` wrote it. Only when the steps
  * (states and the running step's detail), the findings or the agents changed; reports that only
  * move the time edit nothing, so the note is not redrawn every minute. Failures are ignored.

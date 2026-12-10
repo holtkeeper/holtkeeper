@@ -506,7 +506,7 @@ const ROW_DOT_RADIUS = 4.5
 const ROW_TEXT_X = 29
 
 /**
- * Geometry every badge of a summary's badge rows shares (live status, review time, count chips),
+ * Geometry every badge of a summary's badge lines shares (live status, review time, count chips),
  * exposed for layout checks: the same height, corner radius, 1 px border, font size, text baseline,
  * right padding, leading dot (or icon) center and radius, and text start.
  */
@@ -661,7 +661,7 @@ export interface TimeBadge {
 
 /**
  * "~25 min to review" with a four-step meter filled up to the band and the band's name, sized to
- * fit its text and drawn with {@link ROW_GEOMETRY} like the live status badge beside it. Colors
+ * fit its text and drawn with {@link ROW_GEOMETRY} like the live status badge above it. Colors
  * follow the band and `prefers-color-scheme`.
  */
 export function timeBadge(input: TimeBadge): string {
@@ -701,7 +701,7 @@ export interface CountChipBadge {
 /**
  * A thin counter chip ("● Must fix 3") drawn with {@link ROW_GEOMETRY} like the live status and
  * time badges: a dot and the count in the tone's color after the label, sized to fit, for the
- * summary's counter row under the status row. `aria-label` and `<title>` read
+ * summary's counter line under the time badge. `aria-label` and `<title>` read
  * "Must fix 3". Light and dark palettes follow `prefers-color-scheme`. The same input always gives
  * the same string.
  */
