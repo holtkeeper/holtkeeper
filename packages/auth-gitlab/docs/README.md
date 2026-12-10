@@ -30,8 +30,10 @@ gitlabSignIn({
    - `GET /api/v4/user` → `SignInIdentity` (numeric id as a string, `active` from `state`, `bot`;
      the email only when GitLab reports it confirmed);
    - for active, non-bot users, `GET /api/v4/projects?membership=true&min_access_level=N&simple=true`
-     once per requested level (always including guest, 10), 100 per page, following
-     `x-next-page`, at most `maxPages` pages per level (a warning is logged when cut short).
+     once per requested level (always including guest, 10), the levels side by side, 100 per
+     page. When GitLab sends `x-total-pages` the remaining pages load 8 at a time, otherwise
+     they follow `x-next-page`; at most `maxPages` pages per level (a warning is logged when cut
+     short).
      Each project's level is the highest requested level it appears under.
 3. The token is revoked (`POST /oauth/revoke`, failures ignored) and never stored. No refresh
    tokens are requested.

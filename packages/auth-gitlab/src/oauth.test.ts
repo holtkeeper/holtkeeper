@@ -196,6 +196,43 @@ describe('gitlabSignIn', () => {
     expect(warnings).toHaveLength(1)
   })
 
+  test('loads counted pages and levels side by side, capped with a warning', async () => {
+    const warnings: string[] = []
+    let open = 0
+    let peak = 0
+    const { calls, fetcher } = fakeGitLab((url) => {
+      if (url.pathname === '/oauth/token') return json({ access_token: 'tok' })
+      if (url.pathname === '/api/v4/user') return json(user)
+      return undefined
+    })
+    const slow = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      if (url.pathname !== '/api/v4/projects') return fetcher(input, init)
+      calls.push({ url: url.pathname + url.search, method: 'GET', body: '', auth: null })
+      open++
+      peak = Math.max(peak, open)
+      await Bun.sleep(5)
+      open--
+      const level = url.searchParams.get('min_access_level')
+      const page = url.searchParams.get('page')
+      return json([{ path_with_namespace: `shapes/l${level}p${page}` }], { 'x-total-pages': '12' })
+    }) as typeof fetch
+    const signIn = gitlabSignIn({
+      url: 'https://forge.example.com',
+      clientId: 'id',
+      clientSecret: 's',
+      fetch: slow,
+      maxPages: 10,
+      warn: (message) => warnings.push(message),
+    })
+    const result = await signIn.finish({ ...finishInput, levels: [30] })
+    expect(calls.filter((c) => c.url.startsWith('/api/v4/projects'))).toHaveLength(20)
+    expect(result.memberships).toHaveLength(20)
+    expect(result.memberships).toContainEqual({ path: 'shapes/l30p10', level: 30 })
+    expect(peak).toBeGreaterThan(2)
+    expect(warnings).toHaveLength(2)
+  })
+
   test('revoke failures are ignored', async () => {
     const { fetcher } = fakeGitLab((url, call) => {
       if (call.url === '/oauth/revoke') throw new Error('network down')

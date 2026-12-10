@@ -51,23 +51,49 @@ export async function currentUser(api: GitLabApi, token: string): Promise<SignIn
   }
 }
 
+const PAGE_CONCURRENCY = 8
+
+async function projectPage(api: GitLabApi, token: string, minLevel: number, page: number) {
+  const query = `projects?membership=true&min_access_level=${minLevel}&simple=true&per_page=100&page=${page}`
+  const response = await get(api, token, query)
+  const paths = projectsSchema.parse(await response.json()).map((p) => p.path_with_namespace)
+  return { paths, response }
+}
+
 async function projectPaths(api: GitLabApi, token: string, minLevel: number): Promise<string[]> {
-  const paths: string[] = []
-  let page = '1'
-  for (let count = 0; page; count++) {
+  const first = await projectPage(api, token, minLevel, 1)
+  const paths = [...first.paths]
+  const total = Number(first.response.headers.get('x-total-pages') ?? '')
+  const stopped = () =>
+    api.warn(
+      `GitLab sign-in: stopped listing memberships at access level ${minLevel} after ${api.maxPages} pages`,
+    )
+  if (Number.isInteger(total) && total > 0) {
+    // GitLab sends the page count below 10k results, so the remaining pages load side by side.
+    const last = Math.min(total, api.maxPages)
+    if (total > api.maxPages) stopped()
+    const pages = Array.from({ length: Math.max(0, last - 1) }, (_, i) => i + 2)
+    const results: string[][] = []
+    let next = 0
+    const worker = async () => {
+      for (let i = next++; i < pages.length; i = next++) {
+        // oxlint-disable-next-line no-await-in-loop -- a fixed number of workers share the pages
+        results[i] = (await projectPage(api, token, minLevel, pages[i]!)).paths
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(PAGE_CONCURRENCY, pages.length) }, worker))
+    return paths.concat(...results)
+  }
+  let page = Number(first.response.headers.get('x-next-page') ?? '') || 0
+  for (let count = 1; page; count++) {
     if (count === api.maxPages) {
-      api.warn(
-        `GitLab sign-in: stopped listing memberships at access level ${minLevel} after ${api.maxPages} pages`,
-      )
+      stopped()
       break
     }
-    const query = `projects?membership=true&min_access_level=${minLevel}&simple=true&per_page=100&page=${page}`
-    // oxlint-disable-next-line no-await-in-loop -- pages follow each other
-    const response = await get(api, token, query)
-    // oxlint-disable-next-line no-await-in-loop -- see above
-    for (const project of projectsSchema.parse(await response.json()))
-      paths.push(project.path_with_namespace)
-    page = response.headers.get('x-next-page') ?? ''
+    // oxlint-disable-next-line no-await-in-loop -- without a page count, pages follow each other
+    const { paths: more, response } = await projectPage(api, token, minLevel, page)
+    paths.push(...more)
+    page = Number(response.headers.get('x-next-page') ?? '') || 0
   }
   return paths
 }
@@ -84,10 +110,10 @@ export async function memberships(
   const sorted = [...new Set([gitlabLevels.guest, ...levels])]
     .filter((level) => level >= gitlabLevels.guest)
     .toSorted((a, b) => a - b)
+  const listings = await Promise.all(sorted.map((level) => projectPaths(api, token, level)))
   const reached = new Map<string, number>()
-  for (const level of sorted) {
-    // oxlint-disable-next-line no-await-in-loop -- one pass per level keeps the request rate low
-    for (const path of await projectPaths(api, token, level)) reached.set(path, level)
-  }
+  sorted.forEach((level, i) => {
+    for (const path of listings[i]!) reached.set(path, level)
+  })
   return [...reached].map(([path, level]) => ({ path, level }))
 }
