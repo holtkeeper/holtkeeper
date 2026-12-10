@@ -204,6 +204,8 @@ export interface ReviewIntro {
    * called them when that adds up to at least 3.
    */
   mcpPromo?: { url: string; tools?: readonly string[] }
+  /** The live status image of the merge request's newest review, under the first heading. */
+  liveStatus?: string
   /** The time badge image of the human review summary for a review time and band. */
   timeBadge?: (estimate: { minutes: number; band: string }) => string
   /** The review was requested and automatic review is off: say how to review new commits. */
@@ -401,6 +403,8 @@ export function summaryNote(
     intro?: string
     footer?: string
     assetsUrl?: string
+    /** The live status image line, right under the heading. */
+    live?: string
     /**
      * The human review summary (`humanSummaryBlock`), first under the heading; it replaces the
      * review time callout unless that advises splitting the merge request.
@@ -433,6 +437,7 @@ export function summaryNote(
   ]
   const lines = [
     `${SUMMARY_HEADING} ${verdict}`,
+    extras.live ?? '',
     extras.human ?? '',
     extras.notice ?? '',
     extras.intro ?? '',

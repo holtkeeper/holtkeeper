@@ -38,12 +38,12 @@ embedded `<style>` (GitLab shows external SVG as `<img>`, which keeps that style
 XML-escaped; the same input gives the same string. Widths come from `textWidth`, a per-character
 table for Inter-like fonts that errs wide, so labels and pills do not clip.
 
-| Export                                                                             | Draws                                                                                                                                                  |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `buttonBadge({ label, icon, tone? })`                                              | 28 px pill button; `tone` `default`, `accent` (amber) or `danger`; icons in `BUTTON_ICONS`.                                                            |
-| `countButtonBadge({ label, count, countLabel?, icon? })`                           | Button with an amber count pill ("View suggestions" + "7 waiting"). Pill padding `PILL_PADDING` on both sides; `countButtonLayout` gives its geometry. |
-| `statusBadge({ state, agentsRunning, agentsTotal, elapsedMs, findings, images? })` | Review status line: state dot (with a halo while running), agents, elapsed time, findings, chevron. Empty segments are left out.                       |
-| `timeBadge({ minutes, band, headline?, bandLabel? })`                              | "~25 min to review" with a four-step meter filled up to the band and the band name; `headline` and `bandLabel` replace the English words.              |
+| Export                                                                                      | Draws                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `buttonBadge({ label, icon, tone? })`                                                       | 28 px pill button; `tone` `default`, `accent` (amber) or `danger`; icons in `BUTTON_ICONS`.                                                                                                     |
+| `countButtonBadge({ label, count, countLabel?, icon? })`                                    | Button with an amber count pill ("View suggestions" + "7 waiting"). Pill padding `PILL_PADDING` on both sides; `countButtonLayout` gives its geometry.                                          |
+| `statusBadge({ state, agentsRunning, agentsTotal, elapsedMs, findings, images?, labels? })` | Review status line: state dot (with a halo while running), agents, elapsed time, findings, chevron. Empty segments are left out; `labels` replace the English state, agents and findings texts. |
+| `timeBadge({ minutes, band, headline?, bandLabel? })`                                       | "~25 min to review" with a four-step meter filled up to the band and the band name; `headline` and `bandLabel` replace the English words.                                                       |
 
 `formatElapsed` and `formatMinutes` give the texts the badges use; `escapeXml` and `textWidth` are
 exported for callers that draw their own SVG.

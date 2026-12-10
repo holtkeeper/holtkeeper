@@ -260,6 +260,22 @@ function reviewBadgeToken(secret: string, repo: RepoRef, mergeRequest: number): 
   return `${body}.${mac(secret, `review:${body}`)}`
 }
 
+/**
+ * Public URL of the live status image of merge request `mergeRequest`'s newest review, drawn in
+ * the language of `messages`.
+ */
+export const reviewBadgeUrl = (
+  publicUrl: string,
+  secret: string,
+  repo: RepoRef,
+  mergeRequest: number,
+  messages?: Pick<ReviewMessages, 'locale'>,
+) =>
+  withLang(
+    webUrl(publicUrl, `/badge/review/${reviewBadgeToken(secret, repo, mergeRequest)}.svg`),
+    messages,
+  )
+
 /** The merge request a review badge token names, or `undefined` when it was not signed with `secret`. */
 export function verifyReviewBadgeToken(
   secret: string,
@@ -292,9 +308,12 @@ export function startedActions(
   const line = context.by
     ? t('started.by', { user: `@${context.by}`, time })
     : t('started.button', { time })
-  const live = webUrl(
+  const live = reviewBadgeUrl(
     context.publicUrl,
-    `/badge/review/${reviewBadgeToken(context.secret, context.repo, context.mergeRequest)}.svg`,
+    context.secret,
+    context.repo,
+    context.mergeRequest,
+    context.messages,
   )
   const cancel = actionLink({ ...context, action: 'cancel', issuedAt: context.now.getTime() })
   return [
@@ -330,9 +349,12 @@ export function finishedActions(context: ReviewActionContext & { end: ReviewEnd 
       : context.end === 'failed'
         ? t('started.failed', { time })
         : t('started.canceled', { time })
-  const live = webUrl(
+  const live = reviewBadgeUrl(
     context.publicUrl,
-    `/badge/review/${reviewBadgeToken(context.secret, context.repo, context.mergeRequest)}.svg`,
+    context.secret,
+    context.repo,
+    context.mergeRequest,
+    context.messages,
   )
   const start =
     context.end === 'done'

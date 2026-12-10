@@ -462,6 +462,7 @@ describe('review intro and MCP suggestion', () => {
     expect(automatic?.mcpPromo?.url).toBe('https://hk.example/account/agents')
     expect(automatic?.mcpPromo?.tools).toContain('package_api')
     expect(automatic?.mcpPromo?.tools).not.toContain('code.search')
+    expect(automatic?.liveStatus).toStartWith('https://hk.example/badge/review/')
     expect(automatic?.requested).toBeUndefined()
 
     await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
@@ -541,8 +542,11 @@ describe('review lifecycle', () => {
       },
     }))
     const app = createApp(deps())
-    const german = await (await app.request('/badge/button/start-review.svg?lang=de')).text()
-    expect(german).toContain('Review starten')
+    const response = await app.request('/badge/button/start-review.svg?lang=de')
+    expect(await response.text()).toContain('Review starten')
+    expect(response.headers.get('cache-control')).toBe('public, max-age=86400')
+    const untranslated = await app.request('/badge/dismiss.svg?lang=de')
+    expect(untranslated.headers.get('cache-control')).toBe('public, max-age=300')
     const fallback = await (await app.request('/badge/button/start-review.svg?lang=xx-nope')).text()
     expect(fallback).toContain('Start review')
     const time = await app.request('/badge/time/25-medium.svg')

@@ -4,6 +4,7 @@ import type { Store } from '@holtkeeper/store'
 import { z } from 'zod'
 
 import { repoKey } from './context.ts'
+import { isBotAuthor } from './review-intro.ts'
 
 /** Samples kept per repository, newest last. */
 const KEEP = 30
@@ -26,8 +27,9 @@ const keyOf = (repo: RepoRef) => `review-history:${repoKey(repo)}`
 
 /**
  * Minutes people spent reviewing a merged merge request, read from its threads: from the first to
- * the last note by someone other than its author and the bot, plus 5 minutes of reading before
- * the first, capped at 2 hours. `undefined` when nobody but the author and the bot wrote.
+ * the last note by someone other than its author and bots (`isBotAuthor`, Holtkeeper's own notes),
+ * plus 5 minutes of reading before the first, capped at 2 hours. `undefined` when nobody else
+ * wrote.
  */
 export function humanReviewMinutes(
   discussions: readonly Discussion[],
@@ -36,7 +38,13 @@ export function humanReviewMinutes(
 ): number | undefined {
   const times = discussions
     .flatMap((discussion) => discussion.notes)
-    .filter((note) => !note.system && note.author !== author && note.author !== bot)
+    .filter(
+      (note) =>
+        !note.system &&
+        note.author.toLowerCase() !== author.toLowerCase() &&
+        !isBotAuthor(note.author, bot) &&
+        !note.body.includes('<!-- holtkeeper:'),
+    )
     .map((note) => Date.parse(note.createdAt))
     .filter(Number.isFinite)
   if (!times.length) return undefined

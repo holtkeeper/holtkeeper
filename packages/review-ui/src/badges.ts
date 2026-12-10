@@ -202,6 +202,11 @@ export interface StatusBadge {
   elapsedMs: number
   findings: number
   images?: number
+  /**
+   * Replace the English texts, e.g. with a translation: the state, the agents segment and the
+   * findings part of the results segment.
+   */
+  labels?: { state?: string; agents?: string; findings?: string }
 }
 
 const STATE_LABELS: Record<ReviewState, string> = {
@@ -301,21 +306,26 @@ const CLOCK_ICON = '<circle cx="7" cy="7" r="6"/><path d="M7 3.5V7l2.5 1.5"/>'
 export function statusBadge(input: StatusBadge): string {
   const height = 30
   const active = ACTIVE.has(input.state)
-  const label = STATE_LABELS[input.state]
+  const label = input.labels?.state ?? STATE_LABELS[input.state]
   const segments: { icon?: string; value: string; mono?: boolean }[] = []
   if (input.agentsTotal > 0) {
     segments.push({
       icon: AGENTS_ICON,
-      value: active
-        ? `${input.agentsRunning} of ${plural(input.agentsTotal, 'agent', 'agents')}`
-        : plural(input.agentsTotal, 'agent', 'agents'),
+      value:
+        input.labels?.agents ??
+        (active
+          ? `${input.agentsRunning} of ${plural(input.agentsTotal, 'agent', 'agents')}`
+          : plural(input.agentsTotal, 'agent', 'agents')),
     })
   }
   segments.push({ icon: CLOCK_ICON, value: formatElapsed(input.elapsedMs), mono: true })
   const images = input.images ?? 0
   const results: string[] = []
   if (input.findings > 0 || input.state === 'done') {
-    results.push(input.findings > 0 ? plural(input.findings, 'finding', 'findings') : 'No findings')
+    results.push(
+      input.labels?.findings ??
+        (input.findings > 0 ? plural(input.findings, 'finding', 'findings') : 'No findings'),
+    )
   }
   if (images > 0) results.push(plural(images, 'image', 'images'))
   if (results.length > 0) segments.push({ value: results.join(' · ') })

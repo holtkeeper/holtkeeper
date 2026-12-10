@@ -12,6 +12,7 @@ import type { ServerDeps } from './context.ts'
 import {
   noAutoReviewActions,
   publicUrlOfConfig,
+  reviewBadgeUrl,
   rulesPageUrl,
   signingSecretOf,
   timeBadgeUrl,
@@ -61,7 +62,7 @@ export async function mcpPromoUrl(
 /**
  * The review analyzer's `introFor`: links to the repository's review setting and the author's
  * preference, the signed "No auto-review for this MR" button while automatic review is on, the MCP
- * suggestion with the public MCP tool names whose calls it lists, the time badge of the human
+ * suggestion with the public MCP tool names whose calls it lists, the live status image, the time badge of the human
  * review summary in the review's language, and the requested-review line when automatic review is
  * off. Without a panel address only the requested-review line.
  */
@@ -94,6 +95,9 @@ export function reviewIntroFor(deps: ServerDeps): NonNullable<ReviewAnalyzerDeps
           }),
         }),
       ...(promo && { mcpPromo: { url: promo, tools: mcpToolNames() } }),
+      ...(secret && {
+        liveStatus: reviewBadgeUrl(publicUrl, secret, repo, mergeRequest.id, messages),
+      }),
       timeBadge: (estimate) => timeBadgeUrl(publicUrl, estimate, messages),
       ...requested,
     }

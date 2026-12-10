@@ -892,7 +892,14 @@ function summaryExtras(
   run: ReviewRun,
   loaded: LoadedReview,
   data: ReviewData,
-): { notice?: string; intro?: string; footer?: string; assetsUrl?: string; human?: string } {
+): {
+  notice?: string
+  intro?: string
+  footer?: string
+  assetsUrl?: string
+  human?: string
+  live?: string
+} {
   const assetsUrl = data.assets?.some((asset) => asset.kept)
     ? run.rulesPageUrl?.(run.repo, 'assets')
     : undefined
@@ -917,7 +924,12 @@ function summaryExtras(
     !loaded.previous && data.human
       ? humanSummaryBlock(data.human, data.brief, run.messages, run.intro?.timeBadge?.(data.human))
       : ''
+  const live =
+    !loaded.previous && run.intro?.liveStatus
+      ? `![${(run.messages ?? englishReviewMessages).t('button.liveStatus')}](${run.intro.liveStatus})`
+      : ''
   return {
+    ...(live && { live }),
     ...(human && { human }),
     ...(notice && { notice }),
     ...(intro && { intro }),

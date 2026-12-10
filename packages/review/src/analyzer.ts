@@ -18,7 +18,7 @@ import { z } from 'zod'
 import { reviewAnalysis } from './analysis.ts'
 import type { ReviewAssetsConfig } from './assets.ts'
 import { type ReviewCheckName, reviewCheckNames } from './checks.ts'
-import { type DeclineCandidate, classifyDeclines, declineCandidates } from './declines.ts'
+import { collectDeclines } from './declines.ts'
 import { DEFAULT_DEEP_FROM_MINUTES, DEFAULT_REVIEW_DEPTH, reviewDepths } from './depth.ts'
 import type { ReviewIntro } from './format.ts'
 import { GO_GUIDELINES_TAG, type GoGuidelineSet } from './go-guidelines/schema.ts'
@@ -644,7 +644,7 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
         await texts?.progress?.finish()
         const declined =
           dir && context.agent && data.mode !== 'skipped'
-            ? await collectDeclines(deps, context, forge, mr, dir, botUsername)
+            ? await collectDeclinesOf(deps, context, forge, mr, dir, botUsername)
             : undefined
         const withDeclines = declined ? addUsage(data, declined) : data
         return {
@@ -662,12 +662,8 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
   })
 }
 
-/**
- * Turns replies people left in the review's finding threads without mentioning the bot into
- * REVIEW.md suggestions when they clearly decline the finding (`classifyDeclines`), each state of a
- * thread once. Returns the usage of the classification; never throws.
- */
-async function collectDeclines(
+/** `collectDeclines` with the analyzer's dependencies; `undefined` when it cannot run. */
+async function collectDeclinesOf(
   deps: ReviewAnalyzerDeps,
   context: AnalyzerContext<ReviewOptions>,
   forge: ReviewForge,
@@ -676,28 +672,18 @@ async function collectDeclines(
   botUsername: string | undefined,
 ): Promise<ReviewUsage | undefined> {
   const { declines, proposals } = deps
-  if (!declines || !proposals || !context.agent || !forge.listDiscussions) return undefined
-  const usage: ReviewUsage = { turns: 0 }
-  try {
-    const discussions = await forge.listDiscussions(context.repo.path, mr.id)
-    const prefix = `review-decline:${context.repo.forge}:${context.repo.path}!${mr.id}#`
-    const fresh: DeclineCandidate[] = []
-    for (const candidate of declineCandidates(discussions, botUsername))
-      // oxlint-disable-next-line no-await-in-loop -- a handful of threads
-      if (await declines.claim(prefix + candidate.key)) fresh.push(candidate)
-    if (!fresh.length) return undefined
-    const found = await classifyDeclines({
-      agent: context.agent,
-      dir,
-      candidates: fresh,
-      usage,
-      ...(context.options.language && { language: context.options.language }),
-      ...(context.log && { log: context.log }),
-      ...(context.signal && { signal: context.signal }),
-    })
-    for (const proposal of found)
-      // oxlint-disable-next-line no-await-in-loop -- a handful of proposals
-      await proposals.add(context.repo, {
+  const { agent, repo } = context
+  const listDiscussions = forge.listDiscussions?.bind(forge)
+  if (!declines || !proposals || !agent || !listDiscussions) return undefined
+  return collectDeclines({
+    agent,
+    dir,
+    claims: declines,
+    keyPrefix: `review-decline:${repo.forge}:${repo.path}!${mr.id}#`,
+    discussions: () => listDiscussions(repo.path, mr.id),
+    ...(botUsername && { botUsername }),
+    add: (proposal) =>
+      proposals.add(repo, {
         origin: 'dismissal',
         text: proposal.text,
         evidence: {
@@ -707,15 +693,11 @@ async function collectDeclines(
           excerpt: proposal.excerpt,
           at: new Date().toISOString(),
         },
-      })
-    return usage
-  } catch (error) {
-    context.signal?.throwIfAborted()
-    context.log?.(
-      `thread replies skipped: ${error instanceof Error ? error.message : String(error)}`,
-    )
-    return usage
-  }
+      }),
+    ...(context.options.language && { language: context.options.language }),
+    ...(context.log && { log: context.log }),
+    ...(context.signal && { signal: context.signal }),
+  })
 }
 
 async function addProposals(

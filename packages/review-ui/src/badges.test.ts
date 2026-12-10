@@ -137,6 +137,17 @@ describe('statusBadge', () => {
       findings: 0,
     })
     expect(queued).toContain('aria-label="Review status: queued, 0m 00s"')
+    const translated = statusBadge({
+      state: 'reviewing',
+      agentsRunning: 1,
+      agentsTotal: 2,
+      elapsedMs: 0,
+      findings: 1,
+      labels: { state: 'Prüfung', agents: '1 von 2 Agenten', findings: '1 Befund' },
+    })
+    expect(translated).toContain(
+      'aria-label="Review status: prüfung, 1 von 2 Agenten, 0m 00s, 1 Befund"',
+    )
     expect(queued).not.toContain('class="halo"')
     const done = statusBadge({
       state: 'done',

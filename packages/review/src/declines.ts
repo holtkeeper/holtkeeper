@@ -92,8 +92,8 @@ export interface DeclineProposal {
 /**
  * Classifies the replies of `candidates` in one call on the `fast` tier: a thread counts only
  * when its replies clearly decline the finding with a reason that holds beyond this merge
- * request, and then gives one imperative REVIEW.md sentence. Returns those proposals; a failed
- * call returns none.
+ * request, and then gives one imperative REVIEW.md sentence. Returns those proposals, or
+ * `undefined` when the call failed (nothing was classified).
  */
 export async function classifyDeclines(options: {
   agent: Agent
@@ -103,7 +103,7 @@ export async function classifyDeclines(options: {
   language?: string
   log?: (line: string) => void
   signal?: AbortSignal
-}): Promise<DeclineProposal[]> {
+}): Promise<DeclineProposal[] | undefined> {
   const candidates = options.candidates.slice(0, MAX_THREADS)
   if (!candidates.length) return []
   const threads = candidates
@@ -162,6 +162,65 @@ export async function classifyDeclines(options: {
     options.log?.(
       `thread replies not classified: ${error instanceof Error ? error.message : String(error)}`,
     )
-    return []
+    return undefined
+  }
+}
+
+/**
+ * Turns replies people left in finding threads without mentioning the bot into REVIEW.md
+ * suggestions when they clearly decline the finding (`classifyDeclines`), each state of a thread
+ * once: a thread is claimed (`claims.claim(keyPrefix + key)`) before it is classified, at most 20
+ * per call, and released again when the classification fails or is aborted. Returns the usage of
+ * the classification, `undefined` when nothing was new; throws only when `signal` aborts.
+ */
+export async function collectDeclines(options: {
+  agent: Agent
+  dir: string
+  claims: { claim(key: string): Promise<boolean>; release(key: string): Promise<void> }
+  keyPrefix: string
+  discussions: () => Promise<readonly Discussion[]>
+  botUsername?: string
+  add: (proposal: DeclineProposal) => Promise<unknown>
+  language?: string
+  log?: (line: string) => void
+  signal?: AbortSignal
+}): Promise<ReviewUsage | undefined> {
+  const { claims, keyPrefix } = options
+  const usage: ReviewUsage = { turns: 0 }
+  const fresh: DeclineCandidate[] = []
+  const release = () =>
+    Promise.all(fresh.map((candidate) => claims.release(keyPrefix + candidate.key))).catch(
+      () => undefined,
+    )
+  try {
+    for (const candidate of declineCandidates(await options.discussions(), options.botUsername)) {
+      if (fresh.length >= MAX_THREADS) break
+      // oxlint-disable-next-line no-await-in-loop -- a handful of threads
+      if (await claims.claim(keyPrefix + candidate.key)) fresh.push(candidate)
+    }
+    if (!fresh.length) return undefined
+    const found = await classifyDeclines({
+      agent: options.agent,
+      dir: options.dir,
+      candidates: fresh,
+      usage,
+      ...(options.language && { language: options.language }),
+      ...(options.log && { log: options.log }),
+      ...(options.signal && { signal: options.signal }),
+    })
+    if (!found) {
+      await release()
+      return usage
+    }
+    // oxlint-disable-next-line no-await-in-loop -- a handful of proposals
+    for (const proposal of found) await options.add(proposal)
+    return usage
+  } catch (error) {
+    if (options.signal?.aborted) await release()
+    options.signal?.throwIfAborted()
+    options.log?.(
+      `thread replies skipped: ${error instanceof Error ? error.message : String(error)}`,
+    )
+    return usage
   }
 }

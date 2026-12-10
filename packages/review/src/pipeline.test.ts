@@ -1265,6 +1265,17 @@ describe('review size', () => {
     expect(tasks.map((task) => task.taskKind)).not.toContain('review-split')
   })
 
+  test('the first message shows the live status image right under its heading', async () => {
+    const { forge, submissions } = fakeForge({ files, discussions: [] })
+    const { agent } = fakeAgent({ review: [review([], 'looks-good')] })
+    await reviewMergeRequest({
+      ...runOf({ forge: requireReviewForge(forge), agent }),
+      intro: { liveStatus: 'https://hk.example/badge/review/abc.svg' },
+    })
+    const lines = (submissions[0]?.summary ?? '').split('\n\n')
+    expect(lines[1]).toBe('![Live status](https://hk.example/badge/review/abc.svg)')
+  })
+
   test("the agent's own estimate is used within the bounds and kept by incremental runs", async () => {
     const { forge } = fakeForge({ files, discussions: [] })
     const { agent } = fakeAgent({ review: [{ ...review([], 'looks-good'), reviewMinutes: 15 }] })

@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { Discussion } from '@holtkeeper/forge'
 
 import { fakeAgent } from '../test/fakes.ts'
-import { classifyDeclines, declineCandidates } from './declines.ts'
+import { classifyDeclines, collectDeclines, declineCandidates } from './declines.ts'
 import { findingMarker } from './dedupe.ts'
 import { DISMISSED_MARKER, fixedFindingBody } from './format.ts'
 import type { ReviewUsage } from './schema.ts'
@@ -119,6 +119,65 @@ describe('classifyDeclines', () => {
       },
     }
     const usage: ReviewUsage = { turns: 0 }
-    expect(await classifyDeclines({ agent, dir: '/tmp', candidates, usage })).toEqual([])
+    expect(await classifyDeclines({ agent, dir: '/tmp', candidates, usage })).toBeUndefined()
+  })
+})
+
+const claimsOf = () => {
+  const held = new Set<string>()
+  return {
+    held,
+    claim: async (key: string) => (held.has(key) ? false : (held.add(key), true)),
+    release: async (key: string) => void held.delete(key),
+  }
+}
+
+describe('collectDeclines', () => {
+  const discussions = [
+    thread('a', [
+      ['bot', finding('f1')],
+      ['ann', 'We use short names on purpose.'],
+    ]),
+  ]
+  test('classifies each thread state once and adds its proposals', async () => {
+    const claims = claimsOf()
+    const added: string[] = []
+    const { agent, tasks } = fakeAgent({
+      review: [{ threads: [{ id: 1, declines: true, proposal: 'Allow short widget names.' }] }],
+    })
+    const run = () =>
+      collectDeclines({
+        agent,
+        dir: '/tmp',
+        claims,
+        keyPrefix: 'k:',
+        discussions: async () => discussions,
+        botUsername: 'bot',
+        add: async (proposal) => void added.push(proposal.text),
+      })
+    expect(await run()).toMatchObject({ turns: 2 })
+    expect(await run()).toBeUndefined()
+    expect(added).toEqual(['Allow short widget names.'])
+    expect(tasks).toHaveLength(1)
+  })
+
+  test('a failed classification frees its threads for the next run', async () => {
+    const claims = claimsOf()
+    const agent = {
+      name: 'broken',
+      run: async () => {
+        throw new Error('down')
+      },
+    }
+    await collectDeclines({
+      agent,
+      dir: '/tmp',
+      claims,
+      keyPrefix: 'k:',
+      discussions: async () => discussions,
+      botUsername: 'bot',
+      add: async () => undefined,
+    })
+    expect(claims.held.size).toBe(0)
   })
 })

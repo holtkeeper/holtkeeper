@@ -158,7 +158,7 @@ export function humanSummaryBlock(
           '| ---: | --- | --- | --- | --- |',
           ...estimate.order.map(
             (step, index) =>
-              `| ${index + 1} | \`${cell(step.path)}\` | ${cell(notes.get(step.path) ?? '')} | +${step.additions} −${step.deletions} | ${cell(t(hintKey[step.why]))} |`,
+              `| ${index + 1} | \`${cell(step.path).replace(/`/g, "'")}\` | ${cell(notes.get(step.path) ?? '')} | +${step.additions} −${step.deletions} | ${cell(t(hintKey[step.why]))} |`,
           ),
         ].join('\n'),
       ].join('\n\n')

@@ -350,6 +350,30 @@ export const reviewMessageCatalog = defineCatalog({
       note: 'Shown on the action page when the action failed.',
     },
     'action.back': { text: 'Back to the merge request', note: 'Link on the action page.' },
+    'status.queued': { text: 'Queued', note: 'State on the live review status image.' },
+    'status.preparing': { text: 'Preparing', note: 'State on the live review status image.' },
+    'status.reviewing': { text: 'Reviewing', note: 'State on the live review status image.' },
+    'status.verifying': { text: 'Verifying', note: 'State on the live review status image.' },
+    'status.posting': { text: 'Posting', note: 'State on the live review status image.' },
+    'status.done': { text: 'Done', note: 'State on the live review status image.' },
+    'status.failed': { text: 'Failed', note: 'State on the live review status image.' },
+    'status.canceled': { text: 'Canceled', note: 'State on the live review status image.' },
+    'status.agentsOf': {
+      text: '{running} of {total} agents',
+      note: 'Live review status image: review agents working now of all agents.',
+    },
+    'status.agents': {
+      text: '{count} agent(s)',
+      note: 'Live review status image: review agents of a finished review.',
+    },
+    'status.findings': {
+      text: '{count} finding(s)',
+      note: 'Live review status image: problems found so far.',
+    },
+    'status.noFindings': {
+      text: 'No findings',
+      note: 'Live review status image: the review found no problems.',
+    },
     'assets.title': { text: 'Images', note: 'Heading of the image checks block of the summary.' },
     'assets.configure': {
       text: 'Configure image checks',

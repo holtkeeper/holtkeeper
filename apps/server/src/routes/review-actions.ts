@@ -1,6 +1,8 @@
 import {
+  type ReviewMessageKey,
   type ReviewMessages,
   commentFinding,
+  englishReviewMessages,
   humanTimeTexts,
   isOurNote,
   markerOf,
@@ -51,6 +53,17 @@ const RUNNING_STATES: Record<string, ReviewState> = {
   post: 'posting',
 }
 
+const STATE_KEYS = {
+  queued: 'status.queued',
+  preparing: 'status.preparing',
+  reviewing: 'status.reviewing',
+  verifying: 'status.verifying',
+  posting: 'status.posting',
+  done: 'status.done',
+  failed: 'status.failed',
+  canceled: 'status.canceled',
+} as const satisfies Record<ReviewState, ReviewMessageKey>
+
 const runningState = (job: Job): ReviewState =>
   RUNNING_STATES[job.progress?.steps.find((step) => step.status === 'running')?.id ?? ''] ??
   'reviewing'
@@ -72,6 +85,15 @@ const TIME_FILE = /^(\d{1,4})-(quick|medium|long|split)\.svg$/
 
 const isBand = (value: string): value is TimeBand =>
   value === 'quick' || value === 'medium' || value === 'long' || value === 'split'
+
+/**
+ * A day for English badges and translated ones; five minutes while `key` still waits for its
+ * translation, so the badge switches language soon after it is stored.
+ */
+const staticCache = (messages: ReviewMessages, key: ReviewMessageKey) =>
+  messages.locale === 'en' || messages.t(key) !== englishReviewMessages.t(key)
+    ? 'public, max-age=86400'
+    : 'public, max-age=300'
 
 const svg = (body: string, cache: string) =>
   new Response(body, {
@@ -104,7 +126,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const messages = await messagesOf(c.req.query('lang'))
     return svg(
       buttonBadge({ label: messages.t('finding.dismiss'), icon: 'dismiss' }),
-      'public, max-age=86400',
+      staticCache(messages, 'finding.dismiss'),
     )
   })
 
@@ -113,7 +135,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
     if (!isButton(name)) return c.text('not found', 404)
     const messages = await messagesOf(c.req.query('lang'))
     const { label, icon, tone } = BUTTONS[name]
-    return svg(buttonBadge({ label: messages.t(label), icon, tone }), 'public, max-age=86400')
+    return svg(buttonBadge({ label: messages.t(label), icon, tone }), staticCache(messages, label))
   })
 
   app.get('/badge/time/:file', async (c) => {
@@ -125,7 +147,7 @@ export function reviewActionRoutes(deps: ServerDeps) {
     const texts = humanTimeTexts({ minutes, band }, messages)
     return svg(
       timeBadge({ minutes, band, headline: texts.headline, bandLabel: texts.band }),
-      'public, max-age=86400',
+      staticCache(messages, 'human.time'),
     )
   })
 
@@ -150,13 +172,29 @@ export function reviewActionRoutes(deps: ServerDeps) {
         ? data.data.comments.filter((each) => each.posted).length
         : 0
     const agents = running ? job.progress?.agents : undefined
+    const state = stateOf(job)
+    const messages = await messagesOf(c.req.query('lang'))
+    const { t } = messages
+    const total = agents?.total ?? 0
+    const labels =
+      messages.locale === 'en'
+        ? undefined
+        : {
+            state: t(STATE_KEYS[state]),
+            agents: running
+              ? t('status.agentsOf', { running: agents?.running ?? 0, total })
+              : t('status.agents', { count: total }),
+            findings:
+              findings > 0 ? t('status.findings', { count: findings }) : t('status.noFindings'),
+          }
     return svg(
       statusBadge({
-        state: stateOf(job),
+        state,
         agentsRunning: agents?.running ?? 0,
-        agentsTotal: agents?.total ?? 0,
+        agentsTotal: total,
         elapsedMs: started === undefined ? 0 : Math.max(0, ended - started),
         findings,
+        ...(labels && { labels }),
       }),
       'no-cache, no-store, must-revalidate',
     )

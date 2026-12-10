@@ -27,6 +27,11 @@ describe('humanReviewMinutes', () => {
           note('kim', '2026-12-01T10:00:00.000Z'),
           note('jane', '2026-12-01T10:30:00.000Z'),
           note('lee', '2026-12-01T10:20:00.000Z'),
+          note('project_7_bot_abc', '2026-12-01T11:40:00.000Z'),
+          {
+            ...note('holtkeeper', '2026-12-01T11:50:00.000Z'),
+            body: 'Answer <!-- holtkeeper:review -->',
+          },
         ],
       },
     ]
