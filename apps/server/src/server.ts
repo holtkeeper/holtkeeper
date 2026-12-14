@@ -93,6 +93,7 @@ import { startManagedConfig } from './managed.ts'
 import { noteReviewJob } from './mr-status.ts'
 import { startOperations } from './operations.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
+import { startReleaseSweep } from './release-approvals.ts'
 import { releaseServiceFor } from './releases.ts'
 import { repoCleanupDuty } from './repo-cleanup.ts'
 import { actionSecret, dismissFooter, releaseImages, rulesPageUrl } from './review-actions.ts'
@@ -639,6 +640,7 @@ export async function startServer(
         log,
       }),
       () => releaseServiceFor(deps).startBoardRefresh(),
+      () => startReleaseSweep(deps, log),
     ],
   })
   metrics = ops.metrics

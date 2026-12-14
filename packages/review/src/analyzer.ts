@@ -60,6 +60,7 @@ import {
 } from './size.ts'
 import {
   DEFAULT_RELEASE_BRANCHES,
+  isReleaseIntoStable,
   isReleaseMergeRequest,
   skipReason,
   skippedReview,
@@ -134,6 +135,11 @@ export const reviewOptionsSchema = z.object({
     .describe('Who asked for this review and how; set by the server for requested reviews.'),
   releaseBranches: list(z.string().regex(/^[^:]+:[^:]+$/)).default([...DEFAULT_RELEASE_BRANCHES]),
   force: flag.default(false),
+  releaseOnly: flag
+    .default(false)
+    .describe(
+      'Only refresh the release overview and auto-approve of a release merge request; any other merge request is left alone.',
+    ),
   progressNote: z
     .enum(['first', 'always', 'never'])
     .default('first')
@@ -530,8 +536,9 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
           : skipReason(mr, {
               releaseBranches: options.releaseBranches ?? DEFAULT_RELEASE_BRANCHES,
             })
-      if (skip) {
-        context.log?.(`not reviewing: ${skip}`)
+      if (skip || options.releaseOnly) {
+        const reason = skip ?? 'not a release merge request'
+        context.log?.(`not reviewing: ${reason}`)
         const release = deps.release
           ? await releaseRun(context, deps, forge, mr, botUsername).catch((error: unknown) => {
               context.log?.(
@@ -540,7 +547,7 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
               return undefined
             })
           : undefined
-        const skipped = skippedReview(mr, skip)
+        const skipped = skippedReview(mr, reason)
         return {
           data: release
             ? addUsage({ ...skipped, release: release.overview }, release.usage)
@@ -757,9 +764,9 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
 }
 
 /**
- * The release overview of a release merge request into the default branch: built, written with
- * the run's agent, posted (or the earlier overview edited), then handed to `autoApprove`.
- * `undefined` when `mr` is not such a merge request.
+ * The release overview of a release merge request into a stable target (`releaseTargets`): built,
+ * written with the run's agent, posted (or the earlier overview edited), then handed to
+ * `autoApprove`. `undefined` when `mr` is not such a merge request.
  */
 async function releaseRun(
   context: AnalyzerContext<ReviewOptions>,
@@ -771,11 +778,10 @@ async function releaseRun(
   const release = deps.release
   const { repo, options } = context
   if (!release || options.replies || options.force) return undefined
-  if (!isReleaseMergeRequest(mr, options.releaseBranches ?? DEFAULT_RELEASE_BRANCHES))
-    return undefined
+  const pairs = options.releaseBranches ?? DEFAULT_RELEASE_BRANCHES
+  if (!isReleaseMergeRequest(mr, pairs)) return undefined
   const repository = await forge.getRepository(repo.path)
-  if (mr.targetBranch !== repository.defaultBranch || mr.sourceBranch === repository.defaultBranch)
-    return undefined
+  if (!isReleaseIntoStable(mr, repository.defaultBranch, pairs)) return undefined
   const { messages, usage } = await reviewTexts(context, deps, mr)
   const { apiChangesFor } = deps
   const dir = context.dir
@@ -784,7 +790,7 @@ async function releaseRun(
     repo,
     mr,
     ...(context.history && { analyses: context.history.analyses }),
-    defaultBranch: repository.defaultBranch,
+    defaultBranch: mr.targetBranch,
     webUrl: repository.webUrl,
     blocked: await release.blockedPaths(repo).catch(() => []),
     ...(botUsername && { botUsername }),

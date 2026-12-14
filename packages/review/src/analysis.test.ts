@@ -267,6 +267,74 @@ describe('review analyzer', () => {
     expect(handed).toEqual(['release'])
   })
 
+  test('a release merge request from an integration default branch into main gets the overview and auto-approve', async () => {
+    const { forge, notes } = fakeForge({ files: [], discussions: [] })
+    const review = requireReviewForge(forge)
+    const release = {
+      ...review,
+      getMergeRequest: async (path: string, id: number) => ({
+        ...(await review.getMergeRequest(path, id)),
+        sourceBranch: 'development',
+        targetBranch: 'main',
+      }),
+      getRepository: async () => ({
+        path: repo.path,
+        defaultBranch: 'development',
+        webUrl: 'https://gitlab.test/games/a',
+      }),
+      listCommits: async () => [],
+      listMergeRequests: async () => [],
+      listPipelines: async () => [],
+      postMergeRequestNote: async (_repo: string, _id: number, body: string) => {
+        notes.push(body)
+        return { noteId: 1 }
+      },
+    }
+    const handed: string[] = []
+    const { agent } = fakeAgent({})
+    const result = await createReviewAnalyzer({
+      botUsername: 'holtkeeper',
+      release: { blockedPaths: async () => [] },
+      autoApprove: async (input) => void handed.push(input.kind),
+    }).run({
+      repo,
+      dir: '/nonexistent',
+      forge: release as never,
+      agent,
+      runner: createFakeRunner(() => ({ stdout: `${HEAD}\n` })).runner,
+      options: reviewOptionsSchema.parse({ mergeRequest: 7 }),
+    })
+    expect(result.data).toMatchObject({
+      mode: 'skipped',
+      release: { version: '0.1.0', tag: 'v0.1.0' },
+    })
+    expect(notes[0]).toContain('<!-- holtkeeper:release -->')
+    expect(notes[0]).toContain('/-/tags/new?ref=main&tag_name=v0.1.0')
+    expect(handed).toEqual(['release'])
+  })
+
+  test('releaseOnly leaves non-release merge requests untouched without reviewing', async () => {
+    const { forge, notes } = fakeForge({ files: [], discussions: [] })
+    const { agent, tasks } = fakeAgent({})
+    const handed: string[] = []
+    const result = await createReviewAnalyzer({
+      botUsername: 'holtkeeper',
+      release: { blockedPaths: async () => [] },
+      autoApprove: async (input) => void handed.push(input.kind),
+    }).run({
+      repo,
+      dir: '/nonexistent',
+      forge: requireReviewForge(forge),
+      agent,
+      runner: createFakeRunner(() => ({ stdout: `${HEAD}\n` })).runner,
+      options: reviewOptionsSchema.parse({ mergeRequest: 7, releaseOnly: true }),
+    })
+    expect(result.data).toMatchObject({ mode: 'skipped', verdict: 'skipped' })
+    expect(notes).toEqual([])
+    expect(tasks).toEqual([])
+    expect(handed).toEqual([])
+  })
+
   test('release merge requests are not reviewed unless forced', async () => {
     const release = await reviewWith({ sourceBranch: 'develop', targetBranch: 'main' })
     expect(release.data).toMatchObject({ mode: 'skipped', verdict: 'skipped' })

@@ -341,10 +341,65 @@ describe('auto-approve', () => {
     expect(decisions.find((decision) => decision.mergeRequest === 11)?.reason).toContain('pipeline')
   })
 
+  test('posts a waiting status note while pipeline runs and edits it into the approval note once it passes', async () => {
+    await saveConfig((value) => {
+      value.release.enabled = true
+      value.release.conditions = ['pipeline']
+    })
+    await autoApproveFor(deps)(releaseInput({ pipeline: 'running' }))
+    expect(approved).toEqual([])
+    expect(discussions).toHaveLength(1)
+    expect(notes.at(-1)).toContain('<!-- holtkeeper:approval -->')
+    expect(notes.at(-1)).toContain('Auto-approve is waiting')
+    expect(notes.at(-1)).toContain('⏳ Pipeline has not finished yet')
+
+    await autoApproveFor(deps)(releaseInput({ pipeline: 'success' }))
+    expect(approved).toEqual(['9@h1'])
+    expect(discussions).toHaveLength(1)
+    expect(discussions[0]?.notes[0]?.body).toContain('Approved automatically')
+    expect(discussions[0]?.notes[0]?.body).not.toContain('Auto-approve is waiting')
+  })
+
+  test('posts a blocked status note when checks fail, and posts nothing when release auto-approve is off', async () => {
+    await saveConfig((value) => {
+      value.release.enabled = true
+      value.release.conditions = ['pipeline', 'findings']
+    })
+    await autoApproveFor(deps)(
+      releaseInput({
+        pipeline: 'success',
+        mergeRequests: [
+          {
+            id: 3,
+            title: 'feat: round widgets',
+            webUrl: 'https://forge.test/shapes/circle/-/merge_requests/3',
+            group: 'features',
+            breaking: false,
+            tickets: ['ABC-3'],
+            reviewed: true,
+            openFindings: 2,
+          },
+        ],
+      }),
+    )
+    expect(discussions).toHaveLength(1)
+    expect(notes.at(-1)).toContain('⛔ **Not approved automatically**')
+    expect(notes.at(-1)).toContain('✗ 2 open findings in the MRs inside')
+
+    discussions = []
+    notes.length = 0
+    await saveConfig((value) => {
+      value.release.enabled = false
+    })
+    await autoApproveFor(deps)(releaseInput({ pipeline: 'failed' }))
+    expect(discussions).toEqual([])
+    expect(notes).toEqual([])
+  })
+
   test('declines a release that changes APPROVALS.md or could not be checked in full', async () => {
     await saveConfig((value) => {
       value.release.enabled = true
-      value.release.conditions = []
+      value.release.conditions = ['findings']
     })
     await autoApproveFor(deps)(releaseInput({ paths: ['APPROVALS.md'] }))
     await autoApproveFor(deps)({
@@ -356,6 +411,43 @@ describe('auto-approve', () => {
     expect(Object.fromEntries(decisions.map((each) => [each.mergeRequest, each.reason]))).toEqual({
       9: 'It changes APPROVALS.md, which auto-approve never approves.',
       10: 'Could not check: findings.',
+    })
+  })
+
+  test('unticked release conditions do not block release auto-approve, while APPROVALS.md still does', async () => {
+    await saveConfig((value) => {
+      value.release.enabled = true
+      value.release.conditions = ['pipeline']
+    })
+    await autoApproveFor(deps)(
+      releaseInput({
+        paths: ['.gitlab-ci.yml'],
+        unchecked: ['findings'],
+        mergeRequests: [
+          {
+            id: 3,
+            title: 'feat: round widgets',
+            webUrl: 'https://forge.test/shapes/circle/-/merge_requests/3',
+            group: 'features',
+            breaking: false,
+            tickets: ['ABC-3'],
+            reviewed: false,
+            openFindings: 2,
+          },
+        ],
+      }),
+    )
+    expect(approved).toEqual(['9@h1'])
+
+    await autoApproveFor(deps)({
+      ...releaseInput({ paths: ['APPROVALS.md'] }),
+      mergeRequest: { ...mergeRequest, id: 10 },
+    })
+    expect(approved).toEqual(['9@h1'])
+    const decisions = await store.approvals.decisions({ repo, mergeRequest: 10 })
+    expect(decisions[0]).toMatchObject({
+      outcome: 'declined',
+      reason: 'It changes APPROVALS.md, which auto-approve never approves.',
     })
   })
 
@@ -428,5 +520,28 @@ describe('auto-approve', () => {
     expect(notes.at(-1)).toContain('Matches the rule: Only docs changed.')
     const [declined] = await store.approvals.decisions({ repo, mergeRequest: 21 })
     expect(declined).toMatchObject({ outcome: 'declined', reason: 'Hard to tell.' })
+  })
+
+  test('quiet repositories get no banner when unconfigured, but post status and approve when release is on', async () => {
+    await store.settings.put({
+      id: 'quiet',
+      key: 'mergeRequests.review',
+      scope: { all: true },
+      value: { mode: 'requested', offer: false },
+      secret: false,
+      updatedAt: '2026-12-09T09:00:00.000Z',
+    })
+    await autoApproveFor(deps)(releaseInput())
+    expect(notes.some((note) => note.includes('A maintainer can turn on'))).toBe(false)
+    expect(approved).toEqual([])
+
+    await saveConfig((value) => {
+      value.release.enabled = true
+      value.release.conditions = ['pipeline']
+    })
+    await autoApproveFor(deps)(releaseInput({ pipeline: 'running' }))
+    expect(notes.at(-1)).toContain('Auto-approve is waiting')
+    await autoApproveFor(deps)(releaseInput({ pipeline: 'success' }))
+    expect(approved).toEqual(['9@h1'])
   })
 })

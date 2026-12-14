@@ -168,6 +168,8 @@ export interface ReviewOptions {
   releaseBranches?: string[]
   /** Review even what `releaseBranches` would skip. */
   force?: boolean
+  /** Only refresh the release overview and auto-approve of a release merge request. */
+  releaseOnly?: boolean
   /**
    * Modern Go guidelines in the prompt of merge requests changing Go modules; on unless `enabled`
    * is `false`. `tag` pins an upstream release.

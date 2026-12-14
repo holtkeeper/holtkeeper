@@ -381,7 +381,7 @@ export const mergeRequestReview = defineSetting({
 - **automatic** (default): every non-draft merge request is reviewed when it opens, reopens, gets new commits or leaves draft.
 - **requested**: no automatic review. A review starts when someone presses **Start review**, mentions the bot or comments \`/holtkeeper review\`.
   - **offer** on (default): the bot posts one note on each new merge request saying automatic review is off, with a **Start review** button.
-  - **offer** off: the bot posts nothing on its own, but it still answers mentions, \`/holtkeeper review\` and every other command, and replies in its own threads. Such repositories are never auto-approved.
+  - **offer** off: the bot posts nothing on its own, but it still answers mentions, \`/holtkeeper review\` and every other command, and replies in its own threads. The Set up auto-approve banner is not posted there; auto-approve runs only when switched on in APPROVALS.md.
 - **reason** says why, shown in the panel and in the note.
 
 | | Automatic | Ask + offer | Ask only |

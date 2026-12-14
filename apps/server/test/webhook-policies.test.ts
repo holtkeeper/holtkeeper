@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
+import { defaultApprovalsConfig, renderApprovalsMd } from '@holtkeeper/approvals'
 import { noAuth } from '@holtkeeper/auth-none'
 import { parseConfig } from '@holtkeeper/core'
 import { createCredentialService } from '@holtkeeper/credentials'
@@ -23,6 +24,15 @@ let reviews: ReviewSubmission[]
 
 const forge = {
   kind: 'gitlab',
+  getRepository: async (path: string) => ({
+    path,
+    name: path,
+    defaultBranch: 'main',
+    webUrl: 'https://gitlab.test/games/a',
+    cloneUrl: '',
+    archived: false,
+  }),
+  readFile: async () => undefined,
   getMergeRequest: async () => structuredClone(mr),
   getMergeRequestDiff: async () => ({
     refs: { baseSha: 'b', startSha: 's', headSha: mr.headSha },
@@ -284,5 +294,50 @@ describe('merge request policies in webhooks', () => {
     await off([])
     await hook('Pipeline Hook', pipelineHook('success'))
     expect(await jobs()).toEqual(['port {"targets":"web","mergeRequest":7}'])
+  })
+
+  test('a finished pipeline on a release MR queues a releaseOnly review when release auto-approve is on', async () => {
+    await store.settings.remove('p1')
+    const approvals = defaultApprovalsConfig()
+    approvals.release.enabled = true
+    await store.approvals.putFile({
+      repo: 'work:games/a',
+      text: renderApprovalsMd(approvals),
+      at: '2026-10-01T00:00:00.000Z',
+      by: 'maintainer',
+    })
+    mr.sourceBranch = 'release/1.2'
+    mr.targetBranch = 'main'
+    const response = await hook('Pipeline Hook', pipelineHook('success'))
+    expect(response.status).toBe(202)
+    expect(await jobs()).toEqual(['review {"mergeRequest":7,"releaseOnly":true}'])
+  })
+
+  test('a quiet repository queues a releaseOnly review on MR open when release auto-approve is on', async () => {
+    await store.settings.remove('p1')
+    await store.settings.put({
+      id: 'quiet',
+      key: 'mergeRequests.review',
+      scope: { all: true },
+      value: { mode: 'requested', offer: false },
+      secret: false,
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    })
+    const approvals = defaultApprovalsConfig()
+    approvals.release.enabled = true
+    await store.approvals.putFile({
+      repo: 'work:games/a',
+      text: renderApprovalsMd(approvals),
+      at: '2026-10-01T00:00:00.000Z',
+      by: 'maintainer',
+    })
+    mr.sourceBranch = 'release/1.2'
+    mr.targetBranch = 'main'
+    const response = await hook('Merge Request Hook', mergeRequestHook('open'))
+    expect(response.status).toBe(202)
+    expect(await jobs()).toEqual([
+      'quality {"mergeRequest":7}',
+      'review {"mergeRequest":7,"releaseOnly":true}',
+    ])
   })
 })

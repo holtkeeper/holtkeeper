@@ -798,6 +798,62 @@ export const reviewMessageCatalog = defineCatalog({
       text: 'Approval revoked at {time} from the link in this comment.',
       note: 'Replaces the approval comment after someone revoked it.',
     },
+    'approve.status.waiting': {
+      text: 'Auto-approve is waiting',
+      note: 'Bold start of the release status note while checks are pending.',
+    },
+    'approve.status.blocked': {
+      text: 'Not approved automatically',
+      note: 'Bold start of the release status note when a check or guard failed.',
+    },
+    'approve.status.footer': {
+      text: 'Holtkeeper checks again when the pipeline finishes or new commits arrive.',
+      note: 'Last line of the release status note.',
+    },
+    'approve.check.pipelinePending': {
+      text: 'Pipeline has not finished yet',
+      note: 'A release check that is still pending.',
+    },
+    'approve.check.pipelineFailed': {
+      text: 'Pipeline did not pass',
+      note: 'A release check that failed.',
+    },
+    'approve.check.reviewedSome': {
+      text: '{reviewed} of {count, plural, one {# MR} other {# MRs}} inside were reviewed',
+      note: 'A release check that failed because not every MR inside was reviewed.',
+    },
+    'approve.check.findingsOpen': {
+      text: '{count, plural, one {# open finding} other {# open findings}} in the MRs inside',
+      note: 'A release check that failed because there are open findings.',
+    },
+    'approve.check.vulnerabilitiesSome': {
+      text: '{count, plural, one {# open critical vulnerability} other {# open critical vulnerabilities}}',
+      note: 'A release check that failed because of open critical vulnerabilities.',
+    },
+    'approve.check.vulnerabilitiesUnknown': {
+      text: 'Critical vulnerabilities unknown: no audit yet',
+      note: 'A release check that failed because no vulnerability audit exists yet.',
+    },
+    'approve.check.pathsBlocked': {
+      text: 'Touches blocked paths: {paths}',
+      note: 'A release check that failed because blocked paths were changed.',
+    },
+    'approve.check.hoursOutside': {
+      text: 'Outside working hours ({hours})',
+      note: 'A release check that is waiting for the configured working hours window.',
+    },
+    'approve.check.botAuthor': {
+      text: 'Opened by a bot; never approved automatically',
+      note: 'Hard guard failure when the merge request was opened by a bot.',
+    },
+    'approve.check.approvalsFile': {
+      text: 'Changes APPROVALS.md; never approved automatically',
+      note: 'Hard guard failure when the merge request modifies APPROVALS.md.',
+    },
+    'approve.check.unchecked': {
+      text: 'Could not check in full: {parts}',
+      note: 'Failure when part of the release overview could not be read in full.',
+    },
     'button.autoApproveRules': {
       text: 'Auto-approve rules',
       note: 'Button label; only drawn for notes posted by older versions.',

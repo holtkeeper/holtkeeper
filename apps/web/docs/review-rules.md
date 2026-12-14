@@ -24,7 +24,7 @@ The Overview's **Rules** delivery card (`rulesSummary`) shows whether the page i
 
 ## Auto-approve tab
 
-`features/review-rules/AutoApproveTab.tsx` over `useApprovals`, `useSaveApprovals` and `useSetApprovalsBanner`: the repository's APPROVALS.md as settings, the release switch with its conditions and optional working hours, the rules switch with a Markdown editor and four templates (`addTemplate`), blocked path globs with **Reset to defaults**, then Save (with the version it started from; 409 on a conflict) or Discard. Without `canManage` everything is view-only under a lock note; a real APPROVALS.md in the repository is shown read-only too. Never approved: bots' merge requests, repositories reviewed only when someone asks with no offer, open findings, a push after the approval. Maintainers can hide the "Set up auto-approve" banner. The dry run lists the newest decision per merge request of the last 30 days.
+`features/review-rules/AutoApproveTab.tsx` over `useApprovals`, `useSaveApprovals` and `useSetApprovalsBanner`: the repository's APPROVALS.md as settings, the release switch with its conditions and optional working hours, the rules switch with a Markdown editor and four templates (`addTemplate`), blocked path globs with **Reset to defaults**, then Save (with the version it started from; 409 on a conflict) or Discard. Without `canManage` everything is view-only under a lock note; a real APPROVALS.md in the repository is shown read-only too. Never approved: bots' merge requests, open findings, a push after the approval. Maintainers can hide the "Set up auto-approve" banner. The dry run lists the newest decision per merge request of the last 30 days.
 
 ## Commit conventions tab
 

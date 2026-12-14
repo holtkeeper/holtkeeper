@@ -1,11 +1,14 @@
 import { rootPrincipal } from '@holtkeeper/access'
 import {
   type CheckedCondition,
+  type HardGuard,
+  type WorkingHours,
   approvalRules,
   blockedHits,
   checkRelease,
   guardReason,
   hardGuard,
+  hoursText,
 } from '@holtkeeper/approvals'
 import type { GitForge, MergeRequest, RepoRef } from '@holtkeeper/forge'
 import {
@@ -15,6 +18,7 @@ import {
   type AutoApproveInput,
   type BannerState,
   type NoteButton,
+  type ReleaseCheck,
   type ReviewAnalyzerDeps,
   type ReviewMessages,
   approvalBanner,
@@ -23,6 +27,7 @@ import {
   bannerStateOf,
   matchApprovalRules,
   openFindingsOf,
+  releaseStatusNote,
   revokedApprovalNote,
   upsertMarkedNote,
 } from '@holtkeeper/review'
@@ -174,6 +179,75 @@ const noteConditions = (
           : [{ id: condition.id }],
     ),
   ]
+}
+
+function releaseChecks(input: {
+  overview: Extract<AutoApproveInput, { kind: 'release' }>['overview']
+  conditions: readonly CheckedCondition[]
+  hours?: WorkingHours
+  guard: HardGuard | undefined
+  unchecked: readonly string[]
+  openFindings: number
+  blockedPaths: readonly string[]
+}): ReleaseCheck[] {
+  const { overview, conditions, hours, guard, unchecked, openFindings, blockedPaths } = input
+  const reviewed = overview.mergeRequests.filter((item) => item.reviewed).length
+  const total = overview.mergeRequests.length
+  const checks: ReleaseCheck[] = [
+    { id: 'release', source: overview.source, target: overview.target, status: 'ok' },
+    ...conditions.map((condition): ReleaseCheck => {
+      switch (condition.id) {
+        case 'pipeline':
+          return {
+            id: 'pipeline',
+            status:
+              overview.pipeline === 'success'
+                ? 'ok'
+                : overview.pipeline === 'failed'
+                  ? 'failed'
+                  : 'pending',
+          }
+        case 'reviewed':
+          return {
+            id: 'reviewed',
+            status: condition.ok ? 'ok' : 'failed',
+            reviewed,
+            count: total,
+            findings: openFindings,
+          }
+        case 'findings':
+          return {
+            id: 'findings',
+            status: condition.ok ? 'ok' : 'failed',
+            count: openFindings,
+          }
+        case 'vulnerabilities':
+          return {
+            id: 'vulnerabilities',
+            status: condition.ok ? 'ok' : 'failed',
+            ...(overview.criticalVulnerabilities !== undefined && {
+              count: overview.criticalVulnerabilities,
+            }),
+          }
+        case 'paths':
+          return {
+            id: 'paths',
+            status: condition.ok ? 'ok' : 'failed',
+            paths: [...blockedPaths],
+          }
+        default:
+          return {
+            id: 'hours',
+            status: condition.ok ? 'ok' : 'pending',
+            hours: hours ? `${hoursText(hours)} ${hours.timeZone}` : '',
+          }
+      }
+    }),
+  ]
+  if (guard === 'bot-author' || guard === 'approvals-file')
+    checks.push({ id: 'guard', status: 'failed', guard })
+  if (unchecked.length) checks.push({ id: 'unchecked', status: 'failed', parts: [...unchecked] })
+  return checks
 }
 
 /**
@@ -371,13 +445,14 @@ export async function syncApprovalBanners(
 
 /**
  * The review analyzer's `autoApprove`: reads the repository's APPROVALS.md (a real root file wins
- * over the virtual one), applies the built-in guards (a repository reviewed only when asked with nothing offered, bot author including
- * Holtkeeper, blocked paths, open findings), then the release conditions for release merge
- * requests or the plain-language rules (one AI check, unsure declines) for reviewed ones. Approves
- * through the forge only while the matching switch is on; otherwise records `would-approve` for
- * the dry run. Every decision is recorded; nothing is decided again for a head whose approval was
- * revoked. Unconfigured repositories get the "Set up auto-approve" banner on release merge
- * requests until a maintainer hides it.
+ * over the virtual one), applies the built-in guards (bot author including Holtkeeper, a change to
+ * the root APPROVALS.md, blocked paths, open findings), then the release conditions for release
+ * merge requests or the plain-language rules (one AI check, unsure declines) for reviewed ones.
+ * Approves through the forge only while the matching switch is on; otherwise records
+ * `would-approve` for the dry run. Every decision is recorded; nothing is decided again for a
+ * head whose approval was revoked. Unconfigured repositories get the "Set up auto-approve" banner on
+ * release merge requests until a maintainer hides it, except in quiet repositories (reviewed only
+ * when asked with nothing offered), where the banner is never posted.
  */
 export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['autoApprove']> {
   return async (input) => {
@@ -431,11 +506,11 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
           ),
         )
       const openFindings = overview.mergeRequests.reduce((sum, item) => sum + item.openFindings, 0)
+      const ticked = new Set(config.release.conditions)
       const guardFacts = {
         botAuthored,
-        askedOnly,
-        openFindings,
-        blockedPaths,
+        openFindings: ticked.has('findings') ? openFindings : 0,
+        blockedPaths: ticked.has('paths') ? blockedPaths : [],
         paths: overview.paths,
       }
       const guard = hardGuard(guardFacts)
@@ -451,22 +526,53 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
         },
         deps.now(),
       )
+      const relevantUnchecked = (overview.unchecked ?? []).filter(
+        (part) =>
+          part === 'paths' ||
+          (part === 'mergeRequests' && (ticked.has('reviewed') || ticked.has('findings'))) ||
+          (part === 'findings' && ticked.has('findings')),
+      )
       const rule = input.messages.t('approve.releaseRule')
       const base = { kind: 'release' as const, rule, conditions: check.conditions }
-      if (guard)
-        return record({ ...base, outcome: 'declined', reason: guardReason(guard, guardFacts) })
-      if (overview.unchecked?.length)
-        return record({
-          ...base,
-          outcome: 'declined',
-          reason: `Could not check: ${overview.unchecked.join(', ')}.`,
+      const decline = async (reason: string) => {
+        await record({ ...base, outcome: 'declined', reason })
+        if (!config.release.enabled) return
+        const checks = releaseChecks({
+          overview,
+          conditions: check.conditions,
+          ...(config.release.hours && { hours: config.release.hours }),
+          guard,
+          unchecked: relevantUnchecked,
+          openFindings,
+          blockedPaths,
         })
-      if (!check.ok)
-        return record({
-          ...base,
-          outcome: 'declined',
-          reason: `Conditions not met: ${failedConditions(check.conditions)}.`,
-        })
+        const state = checks.some((each) => each.status === 'failed') ? 'blocked' : 'waiting'
+        const fileUrl = approvalsFileUrl(deps, forge, repo, virtual)
+        await upsertMarkedNote(
+          forge,
+          repo.path,
+          mr.id,
+          releaseStatusNote({
+            state,
+            rule,
+            virtual,
+            ...(fileUrl && { fileUrl }),
+            checks,
+            buttons: await approvalButtons(deps, repo, mr.id, input.messages, false),
+            messages: input.messages,
+          }),
+          APPROVAL_MARKER,
+          bot,
+        ).catch((error: unknown) =>
+          input.log?.(
+            `status note not posted: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        )
+      }
+      if (guard) return decline(guardReason(guard, guardFacts))
+      if (relevantUnchecked.length)
+        return decline(`Could not check: ${relevantUnchecked.join(', ')}.`)
+      if (!check.ok) return decline(`Conditions not met: ${failedConditions(check.conditions)}.`)
       if (!config.release.enabled)
         return record({
           ...base,
@@ -495,7 +601,7 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
     ]
     const blockedPaths = blockedHits(paths, config.blocked)
     const openFindings = await openFindingsOf(forge, repo.path, mr.id, bot).catch(() => 1)
-    const guardFacts = { botAuthored, askedOnly, openFindings, blockedPaths, paths }
+    const guardFacts = { botAuthored, openFindings, blockedPaths, paths }
     const guard = hardGuard(guardFacts)
     if (guard)
       return record({ kind: 'rule', outcome: 'declined', reason: guardReason(guard, guardFacts) })

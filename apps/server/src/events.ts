@@ -51,6 +51,7 @@ import { automaticJobReady } from './jobs.ts'
 import { mergeRequestCommands, COMMAND_MARKER } from './mr-commands.ts'
 import { noteMergeRequestChange, noteReviewJob } from './mr-status.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
+import { queueReleaseCheck } from './release-approvals.ts'
 import { releaseServiceFor } from './releases.ts'
 import {
   REQUEST_CAP,
@@ -509,6 +510,20 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
             ? 'update'
             : undefined
       const builtIn = await builtInReview(event, action, policy)
+      const release =
+        action && !mr.draft && builtIn.enqueued.length === 0 && head
+          ? await queueReleaseCheck(
+              deps,
+              repo,
+              {
+                id: mr.id,
+                headSha: head,
+                sourceBranch: mr.sourceBranch,
+                targetBranch: mr.targetBranch,
+              },
+              trigger('webhook'),
+            ).catch(() => [])
+          : []
 
       const kinds = new Set<string>()
       const reasons: string[] = builtIn.reason ? [builtIn.reason] : []
@@ -542,7 +557,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
             trigger('webhook'),
           )
         : []
-      const all = [...builtIn.enqueued, ...enqueued]
+      const all = [...builtIn.enqueued, ...release, ...enqueued]
       if (all.length === 0)
         return ignore(
           [...new Set(reasons)].join('; ') ||
@@ -862,9 +877,10 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       if (event.status !== 'success' && event.status !== 'failed')
         return ignore(`pipeline is ${event.status}`)
       const client = config.forges[repo.forge]?.create()
+      let current: (MergeRequest & { headSha?: string }) | undefined
       if (client?.getMergeRequest) {
         try {
-          const current = await client.getMergeRequest(repo.path, iid)
+          current = await client.getMergeRequest(repo.path, iid)
           if (current.headSha && current.headSha !== sha)
             return ignore('pipeline is not for the merge request head')
         } catch {
@@ -878,18 +894,24 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         mr: stub(iid, 'open', sha),
       })
       const intents = withPolicies([], policy)
-      if (!intents.length) return ignore(policy ? 'policies queued nothing' : 'no policies apply')
-      const enqueued = await enqueue(
-        await setUp(
-          intents.map(({ analyzer, options }) => ({
-            analyzer,
-            repo,
-            ref: sha,
-            options: { ...options, mergeRequest: iid },
-          })),
-        ),
-        trigger('webhook'),
-      )
+      const policyJobs = intents.length
+        ? await enqueue(
+            await setUp(
+              intents.map(({ analyzer, options }) => ({
+                analyzer,
+                repo,
+                ref: sha,
+                options: { ...options, mergeRequest: iid },
+              })),
+            ),
+            trigger('webhook'),
+          )
+        : []
+      const release = current
+        ? await queueReleaseCheck(deps, repo, current, trigger('webhook')).catch(() => [])
+        : []
+      const enqueued = [...policyJobs, ...release]
+      if (!enqueued.length) return ignore(policy ? 'policies queued nothing' : 'no policies apply')
       return { enqueued }
     }
 

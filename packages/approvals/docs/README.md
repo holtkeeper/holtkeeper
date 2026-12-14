@@ -27,7 +27,7 @@ Approve when the MR only changes dependency versions, no major version jumps.
 Anything under payments/.
 ```
 
-- `release` (`true`/`on`/`yes`, `false`/`off`/`no`) approves release merge requests (develop or `release/*` into the default branch) when every condition in `release-conditions` holds: `pipeline` (the head pipeline passed), `reviewed` (Holtkeeper reviewed every merge request inside), `findings` (none of them has an open finding), `vulnerabilities` (no open critical vulnerability in the newest audit; unknown fails), `paths` (no blocked path touched). `release-hours` adds a window (`weekdays` or `every day`, `HH:MM-HH:MM`, read in `timezone`, default UTC; a window past midnight wraps).
+- `release` (`true`/`on`/`yes`, `false`/`off`/`no`) approves release merge requests (develop, development or `release/*` into the default branch, or into `main`/`master` when the default branch is an integration branch) when every condition in `release-conditions` holds: `pipeline` (the head pipeline passed), `reviewed` (Holtkeeper reviewed every merge request inside), `findings` (none of them has an open finding), `vulnerabilities` (no open critical vulnerability in the newest audit; unknown fails), `paths` (no blocked path touched). `release-hours` adds a window (`weekdays` or `every day`, `HH:MM-HH:MM`, read in `timezone`, default UTC; a window past midnight wraps).
 - `rules` approves reviewed merge requests that clearly match one `##` section of the body. Sections whose heading starts with "Never" forbid.
 - `blocked` lists path globs that block any auto-approve. Missing: the defaults (`DEFAULT_BLOCKED_PATHS`); an empty list blocks nothing.
 
@@ -43,4 +43,4 @@ Missing keys keep `defaultApprovalsConfig()`: both switches off, every release c
 - `blockedHits(paths, globs)` — the paths any glob matches (`Bun.Glob`, dot files included).
 - `withinHours(hours, now)`.
 - `checkRelease(config.release, facts, now)` → `{ ok, conditions }`: each asked condition (and `hours` when set) with whether it holds.
-- `hardGuard(facts)` → the first guard that blocks (`asked-only` for repositories reviewed only when someone asks with nothing offered, `bot-author`, `approvals-file` when a changed path is the root APPROVALS.md, so no rule approves a change to the rules, `blocked-paths`, `open-findings`) or `undefined`; `guardReason(guard, facts)` says why in one sentence. These apply whatever the file says.
+- `hardGuard(facts)` → the first guard that blocks (`bot-author`, `approvals-file` when a changed path is the root APPROVALS.md, so no rule approves a change to the rules, `blocked-paths`, `open-findings`) or `undefined`; `guardReason(guard, facts)` says why in one sentence. These apply whatever the file says for rule approvals; for release MRs, `blocked-paths` and `open-findings` only count when `paths` / `findings` are ticked in `release-conditions`.

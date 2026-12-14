@@ -13,12 +13,26 @@ export const DEFAULT_RELEASE_BRANCHES: readonly string[] = [
   'dev:main',
   'dev:master',
   'development:main',
+  'development:master',
   'staging:main',
+  'staging:master',
   'release/*:main',
   'release/*:master',
   'main:develop',
   'master:develop',
+  'main:development',
+  'master:development',
 ]
+
+const INTEGRATION_BRANCHES = ['develop', 'dev', 'development', 'staging']
+
+/**
+ * Branches a release merges into: `main` and `master` when the repository's default branch is an
+ * integration branch, otherwise just `defaultBranch`.
+ */
+export function releaseTargets(defaultBranch: string): string[] {
+  return INTEGRATION_BRANCHES.includes(defaultBranch) ? ['main', 'master'] : [defaultBranch]
+}
 
 /** Whether `source → target` matches one of the `source:target` globs. */
 export function isReleaseMergeRequest(
@@ -33,6 +47,20 @@ export function isReleaseMergeRequest(
       new Bun.Glob(pair.slice(separator + 1)).match(mr.targetBranch)
     )
   })
+}
+
+/**
+ * Whether `mr` matches a release pair and goes into a release target from a branch that is not
+ * one, distinguishing releases from back-merges even when `defaultBranch` is an integration branch.
+ */
+export function isReleaseIntoStable(
+  mr: Pick<MergeRequest, 'sourceBranch' | 'targetBranch'>,
+  defaultBranch: string,
+  pairs: readonly string[],
+): boolean {
+  if (!isReleaseMergeRequest(mr, pairs)) return false
+  const targets = releaseTargets(defaultBranch)
+  return targets.includes(mr.targetBranch) && !targets.includes(mr.sourceBranch)
 }
 
 /**

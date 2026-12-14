@@ -56,7 +56,7 @@ The review is built in: every non-draft merge request of a tracked repository (i
 - **Nothing by itself.** Events, `jobs.onLabel` and policy `enqueue` intents queue no review, and no off note is posted (the gate level is `no-offer`). Reviews queued automatically before are canceled at pickup.
 - **Answers people.** A mention, `/holtkeeper review`, the Start review button, MCP `code_review`, a manual `POST /api/jobs` and replies in the bot's threads are handled as in any other mode, with the usual 10-per-day cap.
 - **Policies stay quiet.** Merge request policies run with `quiet`, so their `comment`, `label`, `approve`, `close`, `draft` and `assignReviewers` actions are `skipped` with `the repository is reviewed only when asked`, unless a person triggered them with a command. `webhook` and `enqueue` run as usual.
-- **Never auto-approved.** Auto-approve stops at the `asked-only` guard.
+- **No auto-approve suggestion.** The Set up auto-approve banner is not posted; auto-approve works only when switched on in APPROVALS.md.
 - Default-branch analyses, schedules and freshness are not affected.
 
 The [Slack review status](slack.md) shows nothing for these repositories: new links get no emoji, and an emoji already on a message is removed at the merge request's next review change.

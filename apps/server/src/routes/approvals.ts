@@ -35,6 +35,7 @@ import {
   readBody,
   repoKey,
 } from '../context.ts'
+import { sweepReleaseApprovals } from '../release-approvals.ts'
 
 const DRY_RUN_DAYS = 30
 const repoField = z.string().min(3).max(500)
@@ -166,6 +167,8 @@ export function approvalRoutes(deps: ServerDeps) {
     await forgetRepoApprovals(deps, repo)
     if (isConfigured({ source: 'virtual', text: file.text, config: body.config }))
       deps.onBackground?.(syncApprovalBanners(deps, repo, 'set-up').then(() => undefined))
+    if (body.config.release.enabled)
+      deps.onBackground?.(sweepReleaseApprovals(deps, [repo]).then(() => undefined))
     c.set('audit', {
       action: 'approvals.update',
       target: { type: 'approvals', id: repoKey(repo), repo: repoKey(repo) },

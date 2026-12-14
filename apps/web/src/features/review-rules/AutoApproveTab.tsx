@@ -148,7 +148,7 @@ export function AutoApproveTab({ repo }: { repo: RepoRef }) {
         <Panel
           variant="flush"
           title="Release MRs"
-          description="Approve merge requests from develop or release/* into the default branch when every condition holds."
+          description="Approve merge requests from develop, development or release/* into main, master or the default branch when every ticked condition holds."
         >
           <div className="flex flex-col gap-2">
             <Switch
@@ -279,9 +279,10 @@ export function AutoApproveTab({ repo }: { repo: RepoRef }) {
           />
         </Panel>
         <p className="text-xs text-muted">
-          Never approved, whatever the rules say: MRs by bots (Holtkeeper included), repositories
-          reviewed only when someone asks with no review offered, MRs with open findings, and a push
-          after the approval, which takes it back and checks again.
+          Never approved, whatever the rules say: MRs by bots (Holtkeeper included), changes to
+          APPROVALS.md, and a push after the approval, which takes it back and checks again. Open
+          findings and blocked paths always block rule approvals, while for release MRs they follow
+          the ticked conditions.
         </p>
         {editable ? (
           <div className="flex flex-wrap gap-2">

@@ -37,6 +37,15 @@ const conditionText = (condition: ApprovalNoteCondition, { t }: ReviewMessages) 
   }
 }
 
+const approvalsFileText = (
+  input: { virtual: boolean; fileUrl?: string },
+  { t }: ReviewMessages,
+) => {
+  const name = '`APPROVALS.md`'
+  const linked = input.fileUrl ? `[${name}](${input.fileUrl})` : name
+  return `${linked}${input.virtual ? ` (${t('approve.virtual')})` : ''}`
+}
+
 /**
  * The note Holtkeeper posts when it approved a merge request: the green "Approved automatically"
  * `chip` (an image linked like a button, else bold text), the rule and the APPROVALS.md it is kept
@@ -55,9 +64,7 @@ export function approvalNote(input: {
   chip?: NoteButton
 }): string {
   const { t } = input.messages
-  const name = '`APPROVALS.md`'
-  const linked = input.fileUrl ? `[${name}](${input.fileUrl})` : name
-  const file = `${linked}${input.virtual ? ` (${t('approve.virtual')})` : ''}`
+  const file = approvalsFileText(input, input.messages)
   return [
     APPROVAL_MARKER,
     input.chip?.image
@@ -67,6 +74,100 @@ export function approvalNote(input: {
       .map((condition) => `✓ ${conditionText(condition, input.messages)}`)
       .join('<br>\n'),
     `<sub>${t('approve.footer')}</sub>`,
+    buttonRow(input.buttons),
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** One check line shown in `releaseStatusNote`. */
+export type ReleaseCheck =
+  | { id: 'release'; source: string; target: string; status: 'ok' }
+  | { id: 'pipeline'; status: 'ok' | 'pending' | 'failed' }
+  | { id: 'reviewed'; status: 'ok' | 'failed'; reviewed: number; count: number; findings: number }
+  | { id: 'findings'; status: 'ok' | 'failed'; count: number }
+  | { id: 'vulnerabilities'; status: 'ok' | 'failed'; count?: number }
+  | { id: 'paths'; status: 'ok' | 'failed'; paths: string[] }
+  | { id: 'hours'; status: 'ok' | 'pending'; hours: string }
+  | { id: 'guard'; status: 'failed'; guard: 'bot-author' | 'approvals-file' }
+  | { id: 'unchecked'; status: 'failed'; parts: string[] }
+
+const STATUS_PREFIX = { ok: '✓', pending: '⏳', failed: '✗' } as const
+
+function releaseCheckText(check: ReleaseCheck, messages: ReviewMessages): string {
+  const { t } = messages
+  switch (check.id) {
+    case 'release':
+      return conditionText({ id: 'release', source: check.source, target: check.target }, messages)
+    case 'pipeline':
+      return check.status === 'ok'
+        ? t('approve.condition.pipeline')
+        : check.status === 'pending'
+          ? t('approve.check.pipelinePending')
+          : t('approve.check.pipelineFailed')
+    case 'reviewed':
+      return check.status === 'ok'
+        ? conditionText({ id: 'reviewed', count: check.count, findings: check.findings }, messages)
+        : t('approve.check.reviewedSome', { reviewed: check.reviewed, count: check.count })
+    case 'findings':
+      return check.status === 'ok'
+        ? t('approve.condition.findings')
+        : t('approve.check.findingsOpen', { count: check.count })
+    case 'vulnerabilities':
+      return check.status === 'ok'
+        ? t('approve.condition.vulnerabilities')
+        : check.count === undefined
+          ? t('approve.check.vulnerabilitiesUnknown')
+          : t('approve.check.vulnerabilitiesSome', { count: check.count })
+    case 'paths':
+      return check.status === 'ok'
+        ? t('approve.condition.paths')
+        : t('approve.check.pathsBlocked', {
+            paths: check.paths
+              .slice(0, 5)
+              .map((path) => `\`${path}\``)
+              .join(', '),
+          })
+    case 'hours':
+      return check.status === 'ok'
+        ? t('approve.condition.hours')
+        : t('approve.check.hoursOutside', { hours: check.hours })
+    case 'guard':
+      return t(
+        check.guard === 'bot-author' ? 'approve.check.botAuthor' : 'approve.check.approvalsFile',
+      )
+    default:
+      return t('approve.check.unchecked', { parts: check.parts.join(', ') })
+  }
+}
+
+/**
+ * The note Holtkeeper posts on a release merge request when release auto-approve is enabled
+ * (`waiting` while pipeline or working hours are pending, `blocked` when a check or guard
+ * failed). Starts with `APPROVAL_MARKER` so a later approval edits the same comment.
+ */
+export function releaseStatusNote(input: {
+  state: 'waiting' | 'blocked'
+  rule: string
+  virtual: boolean
+  fileUrl?: string
+  checks: readonly ReleaseCheck[]
+  buttons: readonly NoteButton[]
+  messages: ReviewMessages
+}): string {
+  const { t } = input.messages
+  const lead =
+    input.state === 'waiting'
+      ? `🕓 **${t('approve.status.waiting')}**`
+      : `⛔ **${t('approve.status.blocked')}**`
+  const file = approvalsFileText(input, input.messages)
+  return [
+    APPROVAL_MARKER,
+    `${lead} ${t('approve.byRule', { rule: input.rule, file })}`,
+    input.checks
+      .map((check) => `${STATUS_PREFIX[check.status]} ${releaseCheckText(check, input.messages)}`)
+      .join('<br>\n'),
+    `<sub>${t('approve.status.footer')}</sub>`,
     buttonRow(input.buttons),
   ]
     .filter(Boolean)
