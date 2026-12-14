@@ -394,6 +394,13 @@ describe('review requests', () => {
         trigger: 'webhook',
       }),
     ).toBeDefined()
+    expect(
+      await reviewCancelReason(deps())({
+        ...job!,
+        options: { mergeRequest: 8, releaseOnly: true },
+        trigger: 'webhook',
+      }),
+    ).toBeUndefined()
   })
 })
 

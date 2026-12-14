@@ -908,7 +908,9 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           )
         : []
       const release = current
-        ? await queueReleaseCheck(deps, repo, current, trigger('webhook')).catch(() => [])
+        ? await queueReleaseCheck(deps, repo, current, trigger('webhook'), {
+            banner: event.status === 'success',
+          }).catch(() => [])
         : []
       const enqueued = [...policyJobs, ...release]
       if (!enqueued.length) return ignore(policy ? 'policies queued nothing' : 'no policies apply')

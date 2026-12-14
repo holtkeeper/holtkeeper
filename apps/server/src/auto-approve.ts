@@ -416,6 +416,7 @@ export async function syncApprovalBanners(
       continue
     }
     const mr = await forge.getMergeRequest?.(repo.path, iid).catch(() => undefined)
+    if (iid !== mergeRequest && mr?.state !== undefined && mr.state !== 'open') continue
     const messages = await serverReviewMessages(deps, repo, mr?.description ?? '')
     const rules = publicUrl ? repoTabUrl(publicUrl, repo, 'auto-approve') : undefined
     const body = approvalBannerState({

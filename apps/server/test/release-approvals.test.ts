@@ -6,6 +6,7 @@ import type { GitForge, MergeRequestRecord } from '@holtkeeper/forge'
 import type { Store } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 
+import { setBannerHidden } from '../src/approvals.ts'
 import {
   queueReleaseCheck,
   startReleaseSweep,
@@ -127,12 +128,47 @@ describe('queueReleaseCheck', () => {
     await store.jobs.cancel((await store.jobs.list())[0]!.id, '2026-12-14T09:30:00.000Z')
     expect(await queueReleaseCheck(deps(), ref, openMrs[0]!, 'webhook')).toHaveLength(1)
   })
+
+  test('banner option queues unconfigured non-quiet repos once unless banner is hidden', async () => {
+    const mr = makeMr(16, 'development', 'main')
+    expect(await queueReleaseCheck(deps(), ref, mr, 'webhook')).toEqual([])
+    expect(await queueReleaseCheck(deps(), ref, mr, 'webhook', { banner: true })).toHaveLength(1)
+    await store.jobs.cancel((await store.jobs.list())[0]!.id, '2026-12-14T09:30:00.000Z')
+
+    await store.settings.put({
+      id: 'quiet',
+      key: 'mergeRequests.review',
+      scope: { all: true },
+      value: { mode: 'requested', offer: false },
+      secret: false,
+      updatedAt: '2026-12-14T09:00:00.000Z',
+    })
+    expect(await queueReleaseCheck(deps(), ref, mr, 'webhook', { banner: true })).toEqual([])
+
+    await store.settings.remove('quiet')
+    await setBannerHidden(deps(), ref, true)
+    expect(await queueReleaseCheck(deps(), ref, mr, 'webhook', { banner: true })).toEqual([])
+  })
+
+  test('skips draft and non-open merge requests', async () => {
+    await enableRelease(true)
+    const base = makeMr(17, 'development', 'main')
+    expect(await queueReleaseCheck(deps(), ref, { ...base, draft: true }, 'webhook')).toEqual([])
+    expect(await queueReleaseCheck(deps(), ref, { ...base, state: 'merged' }, 'webhook')).toEqual(
+      [],
+    )
+    expect(await queueReleaseCheck(deps(), ref, { ...base, state: 'closed' }, 'webhook')).toEqual(
+      [],
+    )
+    expect(await store.jobs.list()).toEqual([])
+  })
 })
 
 describe('sweepReleaseApprovals and startReleaseSweep', () => {
-  test('sweepReleaseApprovals queues only open release MRs', async () => {
+  test('sweepReleaseApprovals queues only recent open release MRs and skips stale ones', async () => {
     await enableRelease(true)
-    openMrs = [makeMr(10, 'development', 'main'), makeMr(11, 'feat/box', 'development')]
+    const stale = { ...makeMr(9, 'development', 'main'), updatedAt: '2026-11-01T00:00:00.000Z' }
+    openMrs = [stale, makeMr(10, 'development', 'main'), makeMr(11, 'feat/box', 'development')]
     expect(await sweepReleaseApprovals(deps())).toBe(1)
     const jobs = await store.jobs.list()
     expect(jobs).toHaveLength(1)

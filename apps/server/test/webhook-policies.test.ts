@@ -340,4 +340,18 @@ describe('merge request policies in webhooks', () => {
       'review {"mergeRequest":7,"releaseOnly":true}',
     ])
   })
+
+  test('a green pipeline on an unconfigured non-quiet release MR queues a releaseOnly check for the banner, while failed does not', async () => {
+    await store.settings.remove('p1')
+    mr.sourceBranch = 'release/1.2'
+    mr.targetBranch = 'main'
+    expect(await (await hook('Pipeline Hook', pipelineHook('failed'))).json()).toMatchObject({
+      ignored: 'no policies apply',
+    })
+    expect(await jobs()).toEqual([])
+
+    const response = await hook('Pipeline Hook', pipelineHook('success'))
+    expect(response.status).toBe(202)
+    expect(await jobs()).toEqual(['review {"mergeRequest":7,"releaseOnly":true}'])
+  })
 })

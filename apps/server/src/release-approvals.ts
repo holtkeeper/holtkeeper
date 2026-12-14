@@ -1,15 +1,16 @@
-import type { GitForge, RepoRef } from '@holtkeeper/forge'
+import type { GitForge, MergeRequestState, RepoRef } from '@holtkeeper/forge'
 import { fleetRepositories } from '@holtkeeper/jobs'
 import { DEFAULT_RELEASE_BRANCHES, isReleaseIntoStable } from '@holtkeeper/review'
 import type { JobTrigger } from '@holtkeeper/store'
 
 import { inFleet } from './access-sync.ts'
-import { effectiveApprovals } from './approvals.ts'
+import { bannerHidden, bannerMergeRequests, effectiveApprovals, isConfigured } from './approvals.ts'
 import { type ServerDeps, repoKey } from './context.ts'
-import { reviewAnalyzerOf } from './review-mode.ts'
+import { quietFor, reviewAnalyzerOf } from './review-mode.ts'
 
 const SWEEP_KEY = 'approvals:release-sweep:v1'
 const SWEEP_TTL_SECONDS = 365 * 86_400
+const SWEEP_MAX_AGE_MS = 14 * 86_400_000
 
 type ReleaseApprovalDeps = Pick<ServerDeps, 'config' | 'store' | 'now'>
 
@@ -22,21 +23,38 @@ const forgeOf = (deps: Pick<ServerDeps, 'config'>, repo: RepoRef): GitForge | un
 }
 
 /**
- * Queues a `releaseOnly` review job for `mr` at `mr.headSha` when `repo` is in the fleet with
- * release auto-approve enabled and `mr` is a release merge request into a stable target. Also runs
- * in quiet repositories because switching auto-approve on is an explicit opt-in. Skips duplicate
- * queued jobs for that merge request and commit. Returns the enqueued job ids.
+ * Queues a `releaseOnly` review job for `mr` at `mr.headSha` when `mr` is open and not a draft,
+ * `repo` is in the fleet with release auto-approve enabled and `mr` is a release merge request
+ * into a stable target. Also runs in quiet repositories because switching auto-approve on is an
+ * explicit opt-in. With `options.banner`, it also queues for repositories without auto-approve set
+ * up, unless quiet, the banner is hidden or the MR already has one, so the "Set up auto-approve"
+ * banner can appear once the release is green. Skips duplicate queued jobs for that merge request
+ * and commit. Returns the enqueued job ids.
  */
 export async function queueReleaseCheck(
   deps: ReleaseApprovalDeps,
   repo: RepoRef,
-  mr: { id: number; headSha?: string; sourceBranch: string; targetBranch: string },
+  mr: {
+    id: number
+    headSha?: string
+    sourceBranch: string
+    targetBranch: string
+    state?: MergeRequestState
+    draft?: boolean
+  },
   trigger: JobTrigger,
+  options: { banner?: boolean } = {},
 ): Promise<string[]> {
-  if (!mr.headSha) return []
+  if (!mr.headSha || mr.draft || (mr.state !== undefined && mr.state !== 'open')) return []
   if (!inFleet(deps.config, repo.forge, repo.path)) return []
   const approvals = await effectiveApprovals(deps, repo)
-  if (approvals.unreadable || !approvals.config.release.enabled) return []
+  if (approvals.unreadable) return []
+  if (!approvals.config.release.enabled) {
+    if (!options.banner || isConfigured(approvals)) return []
+    if (await quietFor(deps, repo)) return []
+    if (await bannerHidden(deps, repo)) return []
+    if ((await bannerMergeRequests(deps, repo)).includes(mr.id)) return []
+  }
   const forge = forgeOf(deps, repo)
   if (!forge) return []
   const repository = await forge.getRepository(repo.path)
@@ -62,9 +80,9 @@ export async function queueReleaseCheck(
 }
 
 /**
- * Checks open merge requests across `repos` (or every fleet repository) and queues a
- * `releaseOnly` re-check for each open release MR of a repository with release auto-approve on.
- * Returns the number of queued jobs.
+ * Checks open merge requests updated in the last 14 days across `repos` (or every fleet
+ * repository) and queues a `releaseOnly` re-check for each open non-draft release MR of a
+ * repository with release auto-approve on. Returns the number of queued jobs.
  */
 export async function sweepReleaseApprovals(
   deps: ReleaseApprovalDeps,
@@ -72,6 +90,8 @@ export async function sweepReleaseApprovals(
   log?: (line: string) => void,
 ): Promise<number> {
   const targets = repos ?? (await fleetRepositories(deps.config)())
+  const cutoffMs = deps.now().getTime() - SWEEP_MAX_AGE_MS
+  const updatedAfter = new Date(cutoffMs).toISOString()
   let queued = 0
   for (const repo of targets) {
     try {
@@ -79,8 +99,9 @@ export async function sweepReleaseApprovals(
       if (approvals.unreadable || !approvals.config.release.enabled) continue
       const forge = forgeOf(deps, repo)
       if (!forge?.listMergeRequests) continue
-      const open = await forge.listMergeRequests(repo.path, { state: 'open' })
+      const open = await forge.listMergeRequests(repo.path, { state: 'open', updatedAfter })
       for (const mr of open) {
+        if (mr.updatedAt && Date.parse(mr.updatedAt) < cutoffMs) continue
         const ids = await queueReleaseCheck(deps, repo, mr, 'schedule')
         queued += ids.length
       }

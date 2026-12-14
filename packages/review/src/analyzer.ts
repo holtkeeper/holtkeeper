@@ -764,9 +764,9 @@ export function createReviewAnalyzer(deps: ReviewAnalyzerDeps = {}) {
 }
 
 /**
- * The release overview of a release merge request into a stable target (`releaseTargets`): built,
- * written with the run's agent, posted (or the earlier overview edited), then handed to
- * `autoApprove`. `undefined` when `mr` is not such a merge request.
+ * The release overview of an open, non-draft release merge request into a stable target
+ * (`releaseTargets`): built, written with the run's agent, posted (or the earlier overview
+ * edited), then handed to `autoApprove`. `undefined` when `mr` is not such a merge request.
  */
 async function releaseRun(
   context: AnalyzerContext<ReviewOptions>,
@@ -777,7 +777,8 @@ async function releaseRun(
 ): Promise<{ overview: ReleaseOverview; usage: ReviewUsage } | undefined> {
   const release = deps.release
   const { repo, options } = context
-  if (!release || options.replies || options.force) return undefined
+  if (!release || options.replies || options.force || mr.state !== 'open' || mr.draft)
+    return undefined
   const pairs = options.releaseBranches ?? DEFAULT_RELEASE_BRANCHES
   if (!isReleaseMergeRequest(mr, pairs)) return undefined
   const repository = await forge.getRepository(repo.path)

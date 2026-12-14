@@ -335,6 +335,40 @@ describe('review analyzer', () => {
     expect(handed).toEqual([])
   })
 
+  test('draft and merged release merge requests get no release overview or auto-approve', async () => {
+    for (const override of [{ draft: true }, { state: 'merged' as const }]) {
+      const { forge, notes } = fakeForge({
+        files: [],
+        discussions: [],
+        mergeRequest: { sourceBranch: 'develop', targetBranch: 'main', ...override },
+      })
+      const review = requireReviewForge(forge)
+      const handed: string[] = []
+      const { agent } = fakeAgent({})
+      await createReviewAnalyzer({
+        botUsername: 'holtkeeper',
+        release: { blockedPaths: async () => [] },
+        autoApprove: async (input) => void handed.push(input.kind),
+      }).run({
+        repo,
+        dir: '/nonexistent',
+        forge: {
+          ...review,
+          getRepository: async () => ({
+            path: repo.path,
+            defaultBranch: 'main',
+            webUrl: 'https://gitlab.test/games/a',
+          }),
+        } as never,
+        agent,
+        runner: createFakeRunner(() => ({ stdout: `${HEAD}\n` })).runner,
+        options: reviewOptionsSchema.parse({ mergeRequest: 7 }),
+      })
+      expect(notes).toEqual([])
+      expect(handed).toEqual([])
+    }
+  })
+
   test('release merge requests are not reviewed unless forced', async () => {
     const release = await reviewWith({ sourceBranch: 'develop', targetBranch: 'main' })
     expect(release.data).toMatchObject({ mode: 'skipped', verdict: 'skipped' })

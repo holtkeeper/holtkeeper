@@ -129,13 +129,14 @@ const requestOf = (options: Record<string, unknown>) => {
  * Why a claimed review job must not run, for `WorkerOptions.cancelReason`: an automatic review
  * (queued by a webhook or polling, not requested) once automatic review is off for its merge
  * request, the author's preference included (the author is read from the forge when `auth` can
- * link it). Requested reviews and thread replies always run.
+ * link it). Requested reviews, thread replies and release re-checks (`releaseOnly`) always run.
  */
 export function reviewCancelReason(deps: ModeDeps) {
   return async (
     job: Pick<Job, 'analyzer' | 'repo' | 'options' | 'trigger' | 'createdAt'>,
   ): Promise<string | undefined> => {
     if (!isReviewAnalyzer(deps.config, job.analyzer)) return undefined
+    if (job.options.releaseOnly === true) return undefined
     const iid = typeof job.options.mergeRequest === 'number' ? job.options.mergeRequest : undefined
     const requested = requestOf(job.options) !== undefined
     if (requested || job.options.replies === true || iid === undefined) return undefined
