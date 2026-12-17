@@ -5,7 +5,9 @@ import {
   APPROVAL_TEMPLATES,
   DEFAULT_BLOCKED_PATHS,
   RELEASE_CONDITIONS,
+  blockingRulesProblems,
   renderApprovalsMd,
+  rulesProblemText,
 } from '@holtkeeper/approvals'
 import type { RepoRef } from '@holtkeeper/forge'
 import {
@@ -101,8 +103,8 @@ function newestPerMergeRequest(decisions: readonly ApprovalDecision[]): Approval
 /**
  * The Auto-approve tab (`/api/approvals*`): reading needs `repos:read` on the repository, every
  * change `settings:write` (maintainers through the synced manage grant, and super admins) and is
- * audit-logged. `PUT /approvals` writes the virtual APPROVALS.md; a real file at the repository
- * root still wins. `PUT /approvals/banner` hides or shows the setup banner.
+ * audit-logged. `PUT /approvals` writes the virtual APPROVALS.md, refusing rules that would be
+ * ignored while the rules switch is on; a real file at the repository root still wins. `PUT /approvals/banner` hides or shows the setup banner.
  */
 export function approvalRoutes(deps: ServerDeps) {
   const { store, now } = deps
@@ -145,6 +147,9 @@ export function approvalRoutes(deps: ServerDeps) {
   app.put('/approvals', async (c) => {
     const body = await readBody(c, updateSchema)
     const repo = manager(c, body.repo)
+    const problems = blockingRulesProblems(body.config.rules)
+    if (problems.length)
+      throw new HTTPException(400, { message: problems.map(rulesProblemText).join(' ') })
     const before = await store.approvals.getFile(repoKey(repo))
     let file: VirtualApprovalsFile
     try {

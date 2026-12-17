@@ -180,6 +180,8 @@ export interface ApprovalRule {
   never: boolean
 }
 
+const SECTION = /^##\s+(.+?)\s*#*\s*$/
+
 /** The `##` sections of the rules text that say something, in order, outside code fences. */
 export function approvalRules(text: string): ApprovalRule[] {
   const rules: ApprovalRule[] = []
@@ -192,7 +194,7 @@ export function approvalRules(text: string): ApprovalRule[] {
   }
   for (const line of text.split('\n')) {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence
-    const heading = fence ? undefined : /^##\s+(.+?)\s*#*\s*$/.exec(line)
+    const heading = fence ? undefined : SECTION.exec(line)
     if (heading?.[1]) {
       close()
       current = { heading: heading[1], lines: [] }
@@ -203,6 +205,95 @@ export function approvalRules(text: string): ApprovalRule[] {
   }
   close()
   return rules
+}
+
+/** Why part of a rules text has no effect. */
+export type RulesProblem =
+  | { id: 'empty' }
+  /** `text` stands outside every `##` section, so it is not a rule. */
+  | { id: 'no-heading'; text: string }
+  /** The section `heading` has no text, so it is not a rule. */
+  | { id: 'empty-section'; heading: string }
+  /** Only "Never" sections: nothing can be approved. */
+  | { id: 'only-never' }
+
+/**
+ * What in a rules text auto-approve would ignore or never act on, in reading order; empty when
+ * every part of it is a rule and at least one allows approval. A `#` title and the text under it
+ * count as an introduction once the text has a rule.
+ */
+export function rulesProblems(text: string): RulesProblem[] {
+  if (!text.trim()) return [{ id: 'empty' }]
+  const rules = approvalRules(text)
+  const problems: RulesProblem[] = []
+  let fence = false
+  let titled = false
+  let heading: string | undefined
+  let lines: string[] = []
+  const close = () => {
+    const body = lines.join('\n').trim()
+    if (heading !== undefined && !body) problems.push({ id: 'empty-section', heading })
+    if (heading === undefined && body && !(titled && rules.length))
+      problems.push({ id: 'no-heading', text: body })
+    lines = []
+  }
+  for (const line of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence
+    const section = fence ? undefined : SECTION.exec(line)?.[1]
+    if (section) {
+      close()
+      heading = section
+    } else if (!fence && /^#\s/.test(line)) {
+      close()
+      heading = undefined
+      titled = true
+    } else lines.push(line)
+  }
+  close()
+  if (!rules.length && !problems.length) return [{ id: 'empty' }]
+  if (rules.length && rules.every((rule) => rule.never)) problems.push({ id: 'only-never' })
+  return problems
+}
+
+/** One sentence on what is wrong and how to fix it. */
+export function rulesProblemText(problem: RulesProblem): string {
+  switch (problem.id) {
+    case 'empty':
+      return 'There are no rules yet, so nothing is approved by rules.'
+    case 'no-heading': {
+      const line = problem.text.split('\n')[0]?.trim() ?? ''
+      const start = line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line
+      return `“${start}” has no ## heading above it, so it is ignored. Add a heading line such as “## Docs only”.`
+    }
+    case 'empty-section':
+      return `“## ${problem.heading}” has no text under it, so it is ignored. Say below it what to approve.`
+    default:
+      return 'Every section starts with Never, so nothing can be approved. Add a section that allows something.'
+  }
+}
+
+/**
+ * The problems that keep `rules` from being saved: with the switch on, text that would be silently
+ * ignored or no rule at all. With the switch off nothing blocks.
+ */
+export const blockingRulesProblems = (rules: ApprovalsConfig['rules']): RulesProblem[] =>
+  rules.enabled ? rulesProblems(rules.text).filter((problem) => problem.id !== 'only-never') : []
+
+/** Headings to offer for a rule written without one. */
+export const SUGGESTED_HEADINGS: readonly string[] = [
+  'All merge requests',
+  'Small changes',
+  'Dependency updates',
+  'Docs only',
+  'Never',
+]
+
+/** `text` with `## heading` put above its first text that stands outside every `##` section. */
+export function addHeading(text: string, heading: string): string {
+  const lines = text.split('\n')
+  const first = lines.findIndex((line) => line.trim() && !/^#\s/.test(line))
+  if (first < 0 || SECTION.test(lines[first] ?? '')) return text
+  return [...lines.slice(0, first), `## ${heading}`, ...lines.slice(first)].join('\n')
 }
 
 /** A ready rule people add with one click. */

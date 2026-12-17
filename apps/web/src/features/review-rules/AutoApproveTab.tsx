@@ -3,7 +3,13 @@ import {
   type ApprovalsConfig,
   type ReleaseCondition,
   RELEASE_CONDITIONS,
+  SUGGESTED_HEADINGS,
+  addHeading,
   addTemplate,
+  approvalRules,
+  blockingRulesProblems,
+  rulesProblemText,
+  rulesProblems,
 } from '@holtkeeper/approvals'
 import { Lock } from 'lucide-react'
 import { useState } from 'react'
@@ -96,6 +102,58 @@ function DryRun({ view }: { view: ApprovalsView }) {
         />
       )}
     </Panel>
+  )
+}
+
+/** Which rules the text holds, what in it is ignored, and headings to add with one click. */
+function RulesCheck({
+  rules,
+  editable,
+  onChange,
+}: {
+  rules: ApprovalsConfig['rules']
+  editable: boolean
+  onChange: (text: string) => void
+}) {
+  const found = approvalRules(rules.text)
+  const problems = rulesProblems(rules.text).filter(
+    (problem) => problem.id !== 'empty' || rules.enabled,
+  )
+  return (
+    <div className="flex flex-col gap-2" aria-live="polite">
+      {found.length ? (
+        <p className="text-xs text-muted">
+          Rules found: {found.map((rule) => rule.heading).join(', ')}
+        </p>
+      ) : null}
+      {problems.length ? (
+        <Notice
+          tone={blockingRulesProblems(rules).length ? 'danger' : 'warning'}
+          title="Check the rules"
+        >
+          <ul className="flex flex-col gap-1">
+            {problems.map((problem, index) => (
+              <li key={`${problem.id}-${index}`}>{rulesProblemText(problem)}</li>
+            ))}
+          </ul>
+        </Notice>
+      ) : null}
+      {editable && problems.some((problem) => problem.id === 'no-heading') ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-muted">Add a heading:</span>
+          {SUGGESTED_HEADINGS.map((heading) => (
+            <Button
+              key={heading}
+              variant="secondary"
+              size="sm"
+              onPress={() => onChange(addHeading(rules.text, heading))}
+            >
+              ## {heading}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -254,6 +312,11 @@ export function AutoApproveTab({ repo }: { repo: RepoRef }) {
               mono
               placeholder={'## Docs only\nApprove when the MR only changes Markdown files.'}
             />
+            <RulesCheck
+              rules={config.rules}
+              editable={editable}
+              onChange={(text) => change((next) => void (next.rules.text = text))}
+            />
           </div>
         </Panel>
         <Panel
@@ -288,7 +351,9 @@ export function AutoApproveTab({ repo }: { repo: RepoRef }) {
           <div className="flex flex-wrap gap-2">
             <Button
               variant="primary"
-              isDisabled={!dirty || save.isPending}
+              isDisabled={
+                !dirty || save.isPending || blockingRulesProblems(config.rules).length > 0
+              }
               onPress={() =>
                 save.mutate(
                   { config, expectedVersion: data.virtual?.version ?? 0 },

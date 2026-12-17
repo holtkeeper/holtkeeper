@@ -3,12 +3,16 @@ import { describe, expect, test } from 'bun:test'
 import {
   APPROVAL_TEMPLATES,
   DEFAULT_BLOCKED_PATHS,
+  addHeading,
   addTemplate,
   approvalRules,
+  blockingRulesProblems,
   defaultApprovalsConfig,
   parseApprovalsMd,
   parseHours,
   renderApprovalsMd,
+  rulesProblemText,
+  rulesProblems,
 } from './approvals-md.ts'
 
 describe('parseApprovalsMd', () => {
@@ -106,4 +110,43 @@ test('addTemplate appends once', () => {
   expect(once).toContain('## Docs only')
   expect(addTemplate(once, docs)).toBe(once)
   expect(addTemplate('', docs)).toBe(`${docs.text}\n`)
+})
+
+describe('rulesProblems', () => {
+  test('finds nothing wrong with templates and a titled introduction', () => {
+    for (const template of APPROVAL_TEMPLATES) expect(rulesProblems(template.text)).toEqual([])
+    expect(rulesProblems('# Auto-approve\nintro\n\n## Docs only\nOnly Markdown.')).toEqual([])
+  })
+
+  test('names text without a heading, and adding one fixes it', () => {
+    const text = 'Approve widget changes.'
+    const problems = rulesProblems(text)
+    expect(problems).toEqual([{ id: 'no-heading', text }])
+    expect(rulesProblemText(problems[0]!)).toContain('“Approve widget changes.” has no ## heading')
+    const fixed = addHeading(text, 'Small changes')
+    expect(fixed).toBe('## Small changes\nApprove widget changes.')
+    expect(rulesProblems(fixed)).toEqual([])
+    expect(addHeading(fixed, 'Docs only')).toBe(fixed)
+    expect(addHeading('# Title\n\nApprove docs.', 'Docs only')).toBe(
+      '# Title\n\n## Docs only\nApprove docs.',
+    )
+  })
+
+  test('names stray text before a section, empty sections and Never-only texts', () => {
+    expect(rulesProblems('stray\n## Docs only\n\n## Never\nNo payments.')).toEqual([
+      { id: 'no-heading', text: 'stray' },
+      { id: 'empty-section', heading: 'Docs only' },
+      { id: 'only-never' },
+    ])
+    expect(rulesProblems(' \n')).toEqual([{ id: 'empty' }])
+    expect(rulesProblems('# Title')).toEqual([{ id: 'empty' }])
+    expect(rulesProblems('```\n## fenced\n```').map((each) => each.id)).toEqual(['no-heading'])
+  })
+
+  test('blocks only while the rules are on', () => {
+    expect(blockingRulesProblems({ enabled: false, text: 'stray' })).toEqual([])
+    expect(blockingRulesProblems({ enabled: true, text: 'stray' })).toHaveLength(1)
+    expect(blockingRulesProblems({ enabled: true, text: '' })).toEqual([{ id: 'empty' }])
+    expect(blockingRulesProblems({ enabled: true, text: '## Never\nNo payments.' })).toEqual([])
+  })
 })

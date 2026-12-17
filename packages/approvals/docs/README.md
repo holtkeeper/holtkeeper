@@ -39,6 +39,8 @@ Missing keys keep `defaultApprovalsConfig()`: both switches off, every release c
 - `defaultApprovalsConfig()`, `DEFAULT_BLOCKED_PATHS`, `RELEASE_CONDITIONS`, `APPROVALS_MD`.
 - `parseHours(value, timeZone?)`, `hoursText(hours)` for `WorkingHours`.
 - `approvalRules(text)` → `{ heading, text, never }[]`, one per `##` section.
+- `rulesProblems(text)` → what in the rules text has no effect: `empty`, `no-heading` (text outside every `##` section), `empty-section`, `only-never`. `rulesProblemText(problem)` says it in one sentence with the fix; `blockingRulesProblems(config.rules)` are the ones that refuse a save (none while the switch is off, never `only-never`).
+- `SUGGESTED_HEADINGS` and `addHeading(text, heading)`, which puts a heading above the first text that has none.
 - `APPROVAL_TEMPLATES` (small changes without logic, dependency updates, docs only, translations only) and `addTemplate(text, template)`, which appends a template unless a section of that heading exists.
 - `blockedHits(paths, globs)` — the paths any glob matches (`Bun.Glob`, dot files included).
 - `withinHours(hours, now)`.

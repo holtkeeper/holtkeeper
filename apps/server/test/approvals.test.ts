@@ -235,6 +235,19 @@ describe('/api/approvals', () => {
     ])
   })
 
+  test('refuses rules that would be ignored while the switch is on', async () => {
+    const refused = await saveConfig((value) => {
+      value.rules = { enabled: true, text: 'Approve widget changes.' }
+    })
+    expect(refused.status).toBe(400)
+    expect(await refused.text()).toContain('has no ## heading')
+    expect(await store.approvals.getFile(repo)).toBeUndefined()
+    const off = await saveConfig((value) => {
+      value.rules = { enabled: false, text: 'Approve widget changes.' }
+    })
+    expect(off.status).toBe(200)
+  })
+
   test('a real APPROVALS.md at the repository root wins over the virtual one', async () => {
     await saveConfig((value) => void (value.release.enabled = true))
     realFile = '---\nrelease: off\nrules: on\n---\n\n## Docs only\nOnly Markdown.\n'
@@ -520,6 +533,23 @@ describe('auto-approve', () => {
     expect(notes.at(-1)).toContain('Matches the rule: Only docs changed.')
     const [declined] = await store.approvals.decisions({ repo, mergeRequest: 21 })
     expect(declined).toMatchObject({ outcome: 'declined', reason: 'Hard to tell.' })
+  })
+
+  test('records why when the rules are on but the file has none', async () => {
+    realFile = '---\nrules: on\n---\n\nApprove widget changes.\n'
+    await store.kv?.delete('approvals:repo-file:work:shapes/circle')
+    await autoApproveFor(deps)({
+      kind: 'review',
+      data: { verdict: 'looks-good', summary: 'Fine.' } as ReviewData,
+      repo: ref,
+      mergeRequest: { ...mergeRequest, id: 23 },
+      messages: englishReviewMessages,
+      usage: { turns: 0 },
+    })
+    expect(approved).toEqual([])
+    const [decision] = await store.approvals.decisions({ repo, mergeRequest: 23 })
+    expect(decision?.outcome).toBe('declined')
+    expect(decision?.reason).toContain('No rules found in APPROVALS.md.')
   })
 
   test('quiet repositories get no banner when unconfigured, but post status and approve when release is on', async () => {

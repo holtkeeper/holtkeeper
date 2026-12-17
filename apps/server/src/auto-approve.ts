@@ -9,6 +9,8 @@ import {
   guardReason,
   hardGuard,
   hoursText,
+  rulesProblemText,
+  rulesProblems,
 } from '@holtkeeper/approvals'
 import type { GitForge, MergeRequest, RepoRef } from '@holtkeeper/forge'
 import {
@@ -467,7 +469,7 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
     }
     const { config } = approvals
     const rules = approvalRules(config.rules.text)
-    if (input.kind === 'review' && !rules.length) return
+    if (input.kind === 'review' && !rules.length && !config.rules.enabled) return
     const earlier = await deps.store.approvals.decisions({
       repo: repoKey(repo),
       mergeRequest: mr.id,
@@ -595,6 +597,12 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
       )
     }
 
+    if (!rules.length)
+      return record({
+        kind: 'rule',
+        outcome: 'declined',
+        reason: `No rules found in APPROVALS.md. ${rulesProblems(config.rules.text).map(rulesProblemText).join(' ')}`,
+      })
     const diff = await forge.getMergeRequestDiff?.(repo.path, mr.id).catch(() => undefined)
     const files = diff?.files ?? []
     const paths = [
