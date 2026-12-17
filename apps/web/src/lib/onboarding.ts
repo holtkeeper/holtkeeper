@@ -16,6 +16,8 @@ export interface AddReposSearch {
   /** Picked repository paths. */
   repos?: string[]
   review?: OnboardingReview
+  /** `false` when the viewer does not want webhooks created. */
+  webhook?: false
   /** Why connecting GitLab failed. */
   connect?: 'denied' | 'expired' | 'other-account' | 'failed'
 }
@@ -32,6 +34,7 @@ export function parseAddReposSearch(search: Record<string, unknown>): AddReposSe
   return {
     ...(repos.length ? { repos: repos.slice(0, MAX_ONBOARDING) } : {}),
     ...(review && review !== 'automatic' ? { review } : {}),
+    ...(search.webhook === false ? { webhook: false as const } : {}),
     ...(connect ? { connect } : {}),
   }
 }
@@ -80,6 +83,10 @@ export function notReadyText(
     return `Give the bot access to ${waiting === 1 ? 'one more repository' : `${waiting} more repositories`}.`
   return undefined
 }
+
+/** Picked repositories where Holtkeeper can create the webhook as the viewer. */
+export const webhookable = (repositories: readonly OnboardingRepository[]) =>
+  repositories.filter((each) => !each.blocked && !each.added && each.youCanInvite)
 
 /** A message to send to people who may invite the bot where the viewer may not. */
 export function inviteRequest(

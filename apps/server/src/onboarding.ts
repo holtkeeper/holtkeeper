@@ -9,7 +9,16 @@ import type {
   OnboardingState,
 } from '@holtkeeper/api'
 import { fleetPatterns } from '@holtkeeper/core'
-import { type ForgeRole, type GitForge, type Repository, forgeErrorStatus } from '@holtkeeper/forge'
+import {
+  type ForgeDefinition,
+  type ForgeFetch,
+  type ForgeRole,
+  type ForgeUser,
+  type GitForge,
+  type Repository,
+  forgeErrorStatus,
+  webhookEvents,
+} from '@holtkeeper/forge'
 import { resolveMergeRequestReview } from '@holtkeeper/settings'
 import type { SettingEntry } from '@holtkeeper/store'
 
@@ -17,16 +26,32 @@ import { inFleet, signInForges } from './access-sync.ts'
 import type { ServerDeps } from './context.ts'
 import { forgeConnections } from './forge-connections.ts'
 import { PACKAGE_FILES, packageSources } from './package-sources.ts'
+import { repoHookPath, repoHooks } from './repo-hooks.ts'
 
 const CONCURRENCY = 5
 const MAX_PACKAGE_FILES = 10
 const MAX_SOURCES = 100
+const REQUEST_TIMEOUT_MS = 20_000
+
+// The forge limits each person on their own, so these calls must not queue behind the bot's jobs.
+const personalFetch: ForgeFetch = (input, init) =>
+  fetch(input, { ...init, signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+
+const bots = new WeakMap<ForgeDefinition, ForgeUser>()
+
+async function botOf(definition: ForgeDefinition): Promise<ForgeUser | undefined> {
+  const known = bots.get(definition)
+  if (known) return known
+  const bot = await definition.create().getCurrentUser?.()
+  if (bot) bots.set(definition, bot)
+  return bot
+}
 
 const roles: readonly ForgeRole[] = ['guest', 'reporter', 'developer', 'maintainer', 'owner']
 const atLeast = (role: ForgeRole | undefined, wanted: ForgeRole) =>
   role !== undefined && roles.indexOf(role) >= roles.indexOf(wanted)
 
-type Deps = Pick<ServerDeps, 'config' | 'auth' | 'store' | 'vault'>
+type Deps = Pick<ServerDeps, 'config' | 'auth' | 'store' | 'vault' | 'now'>
 
 async function mapLimited<T, R>(items: readonly T[], run: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = []
@@ -67,9 +92,12 @@ export async function onboardingState(deps: Deps, userId: string): Promise<Onboa
   const forge = id ? deps.config.forges[id] : undefined
   if (!id || !forge) return { available: false, reason: 'no-forge' }
   if (!(await subjectOf(deps, userId))) return { available: false, reason: 'no-account' }
-  const bot = await forge.create().getCurrentUser?.()
+  const bot = await botOf(forge)
   if (!bot) return { available: false, reason: 'not-supported' }
-  const connection = await forgeConnections(deps).read(userId)
+  const [connection, doc] = await Promise.all([
+    forgeConnections(deps).read(userId),
+    deps.store.config.get('forge', id),
+  ])
   return {
     available: true,
     forge: id,
@@ -78,6 +106,7 @@ export async function onboardingState(deps: Deps, userId: string): Promise<Onboa
     connectUrl: signIn.connect.path,
     ...(connection && { connected: connection.access }),
     canInvite: signIn.connect.writeAccess,
+    canWebhook: signIn.connect.writeAccess && !doc?.data.webhook?.registered?.length,
     manageRole: signIn.manageRole ?? 'developer',
   }
 }
@@ -99,6 +128,11 @@ export interface OnboardingSession {
   packages(paths: readonly string[]): Promise<OnboardingPackages>
   /** Invites the bot to `path` as the person. */
   invite(path: string, role: ForgeRole): Promise<void>
+  /**
+   * Creates the repository's own webhook as the person, below `publicUrl`. Leaves a webhook that
+   * exists alone and keeps nothing when the forge refuses.
+   */
+  createWebhook(path: string, publicUrl: string): Promise<void>
   /** Their level on `path` as stored repository access counts it. */
   level(role: ForgeRole | undefined): number
 }
@@ -119,9 +153,9 @@ export async function onboardingSession(
     subjectOf(deps, userId),
   ])
   if (!id || !definition?.withAccessToken || !connection || !subject) return undefined
-  const person = definition.withAccessToken(connection.token).create()
+  const person = definition.withAccessToken(connection.token, personalFetch).create()
   const bot = definition.create()
-  const botId = (await bot.getCurrentUser?.())?.id
+  const botId = (await botOf(definition))?.id
   const manageRole = deps.auth.signIn?.manageRole ?? 'developer'
 
   const inviteOf = async (repository: Repository, needs: ForgeRole): Promise<OnboardingInvite> => {
@@ -287,16 +321,14 @@ export async function onboardingSession(
           .filter(({ repository }) => !picked.has(repository.path))
           .slice(0, MAX_SOURCES),
         async ({ repository, packages }): Promise<OnboardingPackageSource> => {
-          const [invite, ok] = await Promise.all([
-            inviteOf(repository, 'reporter'),
-            readable(repository.path),
-          ])
+          const invite = await inviteOf(repository, 'reporter')
+          const ok = invite.bot === 'ok' || (await readable(repository.path))
           return {
             path: repository.path,
             webUrl: repository.webUrl,
             packages: [...packages].toSorted(),
             ...invite,
-            bot: ok ? 'ok' : invite.bot === 'ok' ? 'unknown' : invite.bot,
+            bot: ok ? 'ok' : invite.bot,
           }
         },
       )
@@ -310,6 +342,33 @@ export async function onboardingSession(
     async invite(path, role) {
       if (!person.grantAccess || !botId) throw new Error('the forge cannot invite members')
       await person.grantAccess(path, botId, role)
+    },
+
+    async createWebhook(path, publicUrl) {
+      if (!person.ensureWebhook || !deps.store.kv)
+        throw new Error('the forge cannot register webhooks')
+      const hooks = repoHooks(deps.store.kv, deps.vault)
+      const repo = { forge: id, path }
+      if (await hooks.get(repo)) return
+      const { token, hook } = await hooks.rotate(repo, deps.now().toISOString(), userId)
+      const url = `${publicUrl}${repoHookPath(token)}`
+      const events = [...webhookEvents]
+      try {
+        const made = await person.ensureWebhook({ project: path }, { url, secret: token, events })
+        await hooks.save(repo, {
+          ...hook,
+          registered: made.hooks.map((each) => ({
+            hookId: each.id,
+            scope: each.scope,
+            target: each.target,
+            url,
+            events,
+          })),
+        })
+      } catch (error) {
+        await hooks.remove(repo)
+        throw error
+      }
     },
   }
 }

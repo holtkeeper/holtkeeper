@@ -46,6 +46,7 @@ import {
 import { browserStorage, clearRecent } from '../lib/palette.ts'
 import { repoKey } from '../lib/repo.ts'
 import { type ScopeFocus, describeScope } from '../lib/scope.ts'
+import { ApiError } from './client.ts'
 import {
   type AiOverviewQuery,
   type AiUsageQuery,
@@ -676,33 +677,53 @@ const onboardingKey = ['onboarding'] as const
 export const useOnboarding = () =>
   useQuery({ queryKey: [...onboardingKey, 'state'], queryFn: api.onboarding })
 
+/** Runs a read made as the viewer; when their connection ended (409), the state is read again. */
+function useAsViewer() {
+  const client = useQueryClient()
+  return async <T>(read: Promise<T>): Promise<T> => {
+    try {
+      return await read
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409)
+        void client.invalidateQueries({ queryKey: [...onboardingKey, 'state'] })
+      throw error
+    }
+  }
+}
+
 /** Repositories the viewer may add, filtered by `search`. */
-export const useOnboardingRepositories = (search: string, enabled: boolean) =>
-  useQuery({
+export const useOnboardingRepositories = (search: string, enabled: boolean) => {
+  const asViewer = useAsViewer()
+  return useQuery({
     queryKey: [...onboardingKey, 'repositories', search],
-    queryFn: () => api.onboardingRepositories(search),
+    queryFn: () => asViewer(api.onboardingRepositories(search)),
     enabled,
     placeholderData: keepPreviousData,
     retry: false,
   })
+}
 
 /** How the viewer and the bot stand on the picked repositories. */
-export const useOnboardingCheck = (paths: readonly string[], enabled: boolean) =>
-  useQuery({
+export const useOnboardingCheck = (paths: readonly string[], enabled: boolean) => {
+  const asViewer = useAsViewer()
+  return useQuery({
     queryKey: [...onboardingKey, 'check', paths],
-    queryFn: () => api.onboardingCheck(paths),
+    queryFn: () => asViewer(api.onboardingCheck(paths)),
     enabled: enabled && paths.length > 0,
     retry: false,
   })
+}
 
 /** Where the private packages of the picked repositories come from. */
-export const useOnboardingPackages = (paths: readonly string[], enabled: boolean) =>
-  useQuery({
+export const useOnboardingPackages = (paths: readonly string[], enabled: boolean) => {
+  const asViewer = useAsViewer()
+  return useQuery({
     queryKey: [...onboardingKey, 'packages', paths],
-    queryFn: () => api.onboardingPackages(paths),
+    queryFn: () => asViewer(api.onboardingPackages(paths)),
     enabled: enabled && paths.length > 0,
     retry: false,
   })
+}
 
 /** Invites the bot to several repositories one by one; the paths that failed, with the reason. */
 export function useOnboardingInvite() {

@@ -66,3 +66,19 @@ test('grantAccess passes a refusal on', async () => {
     status: 403,
   })
 })
+
+const record = (into: string[]) => async (url: string) => {
+  into.push(url)
+  return Response.json([])
+}
+
+test('a fetch given with the token replaces the shared one', async () => {
+  const shared: string[] = []
+  const personal: string[] = []
+  const definition = gitlab({ url: 'https://forge.test', token: 't', fetch: record(shared) })
+  await definition
+    .withAccessToken?.('person-token', record(personal))
+    .create()
+    .listMemberRepositories?.()
+  expect([shared.length, personal.length]).toEqual([0, 1])
+})

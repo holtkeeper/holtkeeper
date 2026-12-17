@@ -8,6 +8,7 @@ import {
   notReadyText,
   parseAddReposSearch,
   reviewInputOf,
+  webhookable,
 } from './onboarding.ts'
 
 const invite = {
@@ -63,4 +64,17 @@ test('asks others with the project links and puts fixable sources first', () => 
       { ...source, path: 'c', bot: 'missing' },
     ]).map((each) => each.path),
   ).toEqual(['c', 'b'])
+})
+
+test('webhooks are offered for new repositories the viewer maintains', () => {
+  expect(
+    webhookable([
+      repository,
+      { ...repository, path: 'b', added: true },
+      { ...repository, path: 'c', youCanInvite: false },
+      { ...repository, path: 'd', blocked: 'archived' },
+    ]).map((each) => each.path),
+  ).toEqual(['shapes/circle'])
+  expect(parseAddReposSearch({ webhook: false })).toEqual({ webhook: false })
+  expect(parseAddReposSearch({ webhook: true })).toEqual({})
 })

@@ -30,12 +30,15 @@ const statusError = (status: number) => Object.assign(new Error(`HTTP ${status}`
 interface Project {
   id: string
   archived?: boolean
+  hooksRefused?: boolean
   members: Record<string, ForgeRole>
   files?: Record<string, string>
 }
 
 let projects: Record<string, Project>
 let expired: boolean
+let botQueued: boolean
+let registered: [string, string, string][]
 
 const tarball = (id: string, name: string) =>
   `"resolved": "https://forge.test/api/v4/projects/${id}/packages/npm/${name}/-/${name}-1.0.0.tgz"`
@@ -59,9 +62,15 @@ const repositoryOf = (path: string) => ({
 const forgeAs = (as: string) =>
   ({
     kind: 'gitlab',
-    getCurrentUser: async () => ({ id: as, username: as === BOT ? 'hk-bot' : 'ann', name: as }),
+    getCurrentUser: async () => {
+      if (as === BOT && botQueued) await new Promise(() => {})
+      return { id: as, username: as === BOT ? 'hk-bot' : 'ann', name: as }
+    },
     getRepository: async (key: string) => repositoryOf(seen(as, key)[0]),
-    headCommit: async (key: string) => ({ sha: seen(as, key)[0] }),
+    headCommit: async (key: string) => {
+      if (as === BOT && botQueued) await new Promise(() => {})
+      return { sha: seen(as, key)[0] }
+    },
     memberAccess: async (key: string, user: string) => {
       const role = seen(as, key)[1].members[user]
       return role && { role }
@@ -79,6 +88,12 @@ const forgeAs = (as: string) =>
       const [, project] = seen(as, key)
       if (project.members[as] !== 'maintainer') throw statusError(403)
       project.members[user] = role
+    },
+    ensureWebhook: async (target: { project: string }, hook: { url: string }) => {
+      const [path, project] = seen(as, target.project)
+      if (project.members[as] !== 'maintainer' || project.hooksRefused) throw statusError(403)
+      registered.push([as, path, hook.url])
+      return { id: '5', hooks: [{ id: '5', scope: 'project', target: path }] }
     },
   }) as unknown as GitForge
 
@@ -186,6 +201,8 @@ const json = async <T>(response: Response) => (await response.json()) as T
 
 beforeEach(() => {
   expired = false
+  botQueued = false
+  registered = []
   projects = {
     'shapes/old': { id: '10', members: { [ANN]: 'developer', [BOT]: 'developer' } },
     'shapes/circle': {
@@ -214,6 +231,7 @@ describe('onboarding', () => {
       forge: 'work',
       bot: { username: 'hk-bot' },
       canInvite: false,
+      canWebhook: false,
       manageRole: 'developer',
     })
     expect(state).not.toHaveProperty('connected')
@@ -251,6 +269,15 @@ describe('onboarding', () => {
       ['shapes/attic', 'archived', 'ok'],
       ['secret/lab', 'not-found', 'unknown'],
     ])
+  })
+
+  test('checks do not wait for requests of the bot', async () => {
+    const { call, connect } = await setup()
+    await connect()
+    await call('GET', '')
+    botQueued = true
+    const response = await call('POST', '/check', { paths: ['shapes/circle'] })
+    expect((await json<OnboardingCheck>(response)).repositories[0]?.bot).toBe('ok')
   })
 
   test('packages name the repositories the bot cannot read', async () => {
@@ -295,7 +322,9 @@ describe('onboarding', () => {
     expect(await json<OnboardingAddResult>(response)).toEqual({
       added: [{ forge: 'work', path: 'shapes/circle' }],
       reviewKept: [],
+      webhookFailed: [],
     })
+    expect(registered).toEqual([])
     expect(await include()).toEqual(['shapes/circle', 'shapes/old'])
     const reviews = await store.settings.list('mergeRequests.review')
     expect(reviews.map((each) => [each.scope, each.value])).toEqual([
@@ -325,6 +354,35 @@ describe('onboarding', () => {
       expect(await store.users.listRepoAccess('ann')).toEqual([])
     },
   )
+
+  test('creates webhooks as the person where they are a maintainer', async () => {
+    projects['shapes/line'] = { id: '15', members: { [ANN]: 'developer', [BOT]: 'developer' } }
+    projects['shapes/arc'] = {
+      id: '16',
+      hooksRefused: true,
+      members: { [ANN]: 'maintainer', [BOT]: 'developer' },
+    }
+    const { call, connect, store } = await setup()
+    const input = {
+      paths: ['shapes/circle', 'shapes/line', 'shapes/arc'],
+      review: { mode: 'automatic' },
+      webhook: true,
+    }
+    await connect('read')
+    expect((await call('POST', '/repositories', input)).status).toBe(409)
+    await connect('write')
+    const result = await json<OnboardingAddResult>(await call('POST', '/repositories', input))
+    expect(result.added).toHaveLength(3)
+    expect(result.webhookFailed).toEqual([{ path: 'shapes/arc', error: 'HTTP 403' }])
+    expect(registered).toEqual([
+      [ANN, 'shapes/circle', expect.stringContaining('/api/webhooks/r/')],
+    ])
+    expect(await store.kv?.get('repo-hook:work:shapes/circle')).toMatchObject({
+      createdBy: 'ann',
+      registered: [{ hookId: '5', scope: 'project', target: 'shapes/circle' }],
+    })
+    expect(await store.kv?.get('repo-hook:work:shapes/arc')).toBeUndefined()
+  })
 
   test('a broader quiet rule wins over the chosen mode', async () => {
     const { call, connect, store } = await setup()

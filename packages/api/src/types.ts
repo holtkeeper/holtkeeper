@@ -3437,6 +3437,11 @@ export type OnboardingState =
       connected?: OnboardingAccess
       /** Whether Holtkeeper can invite the bot as the caller once they allow it. */
       canInvite: boolean
+      /**
+       * Whether Holtkeeper can create project webhooks as the caller once they allow it; `false`
+       * when the forge has webhooks of its own.
+       */
+      canWebhook: boolean
       /** The role a person needs on a repository to add it. */
       manageRole: ForgeRole
     }
@@ -3506,12 +3511,16 @@ export interface OnboardingInviteInput {
 export interface OnboardingAddInput {
   paths: string[]
   review: { mode: 'automatic' } | { mode: 'requested'; offer: boolean }
+  /** Creates a webhook as the caller where they are a maintainer; needs `write` access. */
+  webhook?: boolean
 }
 
 export interface OnboardingAddResult {
   added: RepoRef[]
   /** Repositories whose reviews stay as a broader rule says. */
   reviewKept: string[]
+  /** Repositories added without the webhook asked for, with the forge's reason; they are polled. */
+  webhookFailed: { path: string; error: string }[]
 }
 
 /** `POST /api/forges/:id/repositories/access`: 1 to 50 paths, e.g. `acme/app`; more answer 400. */

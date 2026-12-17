@@ -800,9 +800,10 @@ export interface ForgeDefinition {
   withFetch?(wrap: (fetch: ForgeFetch) => ForgeFetch): ForgeDefinition
   /**
    * The same forge acting as the person an OAuth access token belongs to instead of the configured
-   * account, through the same `fetch`. Absent when the adapter does not take such tokens.
+   * account. Calls go through `fetch` when given, else through this forge's own. Absent when the
+   * adapter does not take such tokens.
    */
-  withAccessToken?: (token: string) => ForgeDefinition
+  withAccessToken?: (token: string, fetch?: ForgeFetch) => ForgeDefinition
   /**
    * The `fetch` the adapter calls, with every `withFetch` wrapper applied (shared rate limits),
    * for tools that reach the forge API on their own. Absent when the adapter does not use `fetch`.

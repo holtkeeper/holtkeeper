@@ -29,10 +29,12 @@ import {
   missingSources,
   notReadyText,
   reviewInputOf,
+  webhookable,
 } from '../../lib/onboarding.ts'
 import { useDebounced } from '../../lib/use-debounced.ts'
 import {
   Button,
+  Checkbox,
   CopyButton,
   EmptyState,
   ErrorState,
@@ -294,8 +296,8 @@ function InviteActions({
               Allow Holtkeeper to invite the bot
             </ConnectLink>
             <p className="text-xs text-muted">
-              GitLab asks for wider access once. Holtkeeper uses it only to invite the bot, and
-              gives it back when you finish here or after an hour.
+              GitLab asks for wider access once. Holtkeeper uses it only to invite the bot and
+              create webhooks, and gives it back when you finish here or after an hour.
             </p>
           </div>
         )
@@ -331,16 +333,27 @@ function InviteActions({
 function BotStep({
   state,
   check,
+  webhook,
+  onWebhook,
   onRemove,
 }: {
   state: Ready
+  webhook: boolean
+  onWebhook: (wanted: boolean) => void
   check: ReturnType<typeof useOnboardingCheck>
   onRemove: (path: string) => void
 }) {
   if (check.isError) return <ErrorState error={check.error} />
-  if (!check.data) return <Placeholder className="h-24" />
+  if (!check.data)
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-xs text-muted">Asking GitLab who has access…</p>
+        <Placeholder className="h-24" />
+      </div>
+    )
   const repositories = check.data.repositories
   const missing = repositories.filter((each) => !each.blocked && each.bot !== 'ok')
+  const hookable = webhookable(repositories)
   return (
     <div className="flex flex-col gap-3">
       <ul
@@ -376,6 +389,26 @@ function BotStep({
           onRecheck={() => void check.refetch()}
           isChecking={check.isFetching}
         />
+      ) : null}
+      {state.canWebhook && hookable.length ? (
+        <div className="flex flex-col gap-1.5">
+          {state.connected === 'write' ? (
+            <Checkbox
+              label={`Create a webhook in ${plural(hookable.length, 'project')}`}
+              isSelected={webhook}
+              onChange={onWebhook}
+            />
+          ) : missing.some((each) => each.youCanInvite) && state.canInvite ? null : (
+            <ConnectLink state={state} access="write">
+              Allow Holtkeeper to create webhooks
+            </ConnectLink>
+          )}
+          <p className="text-xs text-muted">
+            Optional. With a webhook Holtkeeper hears about merge requests at once; without it, it
+            asks GitLab every few minutes. Holtkeeper creates it as you, where you are a Maintainer,
+            when you add the repositories. The bot stays a Developer.
+          </p>
+        </div>
       ) : null}
     </div>
   )
@@ -518,6 +551,12 @@ function Added({ result }: { result: OnboardingAddResult }) {
         Holtkeeper picks them up within about half an hour and analyses them one after another.
         Reviews follow the mode you chose from the next merge request on.
       </Notice>
+      {result.webhookFailed.length ? (
+        <Notice tone="warning" title="Some webhooks were not created">
+          Holtkeeper asks GitLab for changes there instead.{' '}
+          {result.webhookFailed.map((each) => `${each.path}: ${each.error}`).join('; ')}
+        </Notice>
+      ) : null}
       <ul className="flex flex-col divide-y divide-line rounded-xl border border-line">
         {result.added.map((repo) => (
           <li key={repo.path} className="flex items-center gap-3 px-3 py-2">
@@ -551,8 +590,13 @@ function Steps({ state }: { state: Ready }) {
   const repositories = check.data?.repositories
   const addable = (repositories ?? []).filter((each) => !each.blocked)
   const packages = useOnboardingPackages(picked, connected && addable.length > 0)
+  const webhook =
+    state.canWebhook &&
+    state.connected === 'write' &&
+    search.webhook !== false &&
+    webhookable(addable).length > 0
   const notReady = connected ? notReadyText(picked, repositories) : 'Connect GitLab first.'
-  const set = (patch: AddReposSearch) => {
+  const set = (patch: { [K in keyof AddReposSearch]: AddReposSearch[K] | undefined }) => {
     const { connect: _, ...rest } = search
     void navigate({ to: '/repos/add', search: { ...rest, ...patch }, replace: true })
   }
@@ -561,7 +605,11 @@ function Steps({ state }: { state: Ready }) {
       repos: picked.includes(path) ? picked.filter((each) => each !== path) : [...picked, path],
     })
   if (add.data) return <Added result={add.data} />
-  const choose = picked.length ? undefined : 'Choose repositories first.'
+  const choose = !connected
+    ? 'Connect GitLab first.'
+    : picked.length
+      ? undefined
+      : 'Choose repositories first.'
   return (
     <div className="flex max-w-3xl flex-col">
       {search.connect ? (
@@ -597,7 +645,13 @@ function Steps({ state }: { state: Ready }) {
           done={!notReady}
           waiting={choose}
         >
-          <BotStep state={state} check={check} onRemove={toggle} />
+          <BotStep
+            state={state}
+            check={check}
+            webhook={webhook}
+            onWebhook={(wanted) => set({ webhook: wanted ? undefined : false })}
+            onRemove={toggle}
+          />
         </Step>
         <Step
           number={3}
@@ -634,7 +688,7 @@ function Steps({ state }: { state: Ready }) {
           isPending={add.isPending}
           onPress={() =>
             add.mutate(
-              { paths: picked, review: reviewInputOf(review) },
+              { paths: picked, review: reviewInputOf(review), webhook },
               { onError: (error) => notify.error('Not added', messageOf(error)) },
             )
           }

@@ -17,6 +17,7 @@ import {
   type Env,
   type ServerDeps,
   principalOf,
+  publicUrlOf,
   readBody,
   repoKey,
 } from '../context.ts'
@@ -37,6 +38,7 @@ const addSchema = z.object({
     z.object({ mode: z.literal('automatic') }),
     z.object({ mode: z.literal('requested'), offer: z.boolean() }),
   ]),
+  webhook: z.boolean().optional(),
 })
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -128,6 +130,8 @@ export function onboardingRoutes(deps: ServerDeps) {
     if (!configSource || !store.config)
       throw new HTTPException(503, { message: 'panel-managed configuration is not available' })
     const session = await sessionOf(c)
+    if (input.webhook && session.access !== 'write')
+      throw new HTTPException(409, { message: 'allow Holtkeeper to create webhooks as you first' })
     const checked = await onForge(() => session.check([...new Set(input.paths)]))
     const refused = checked.filter((each) => each.blocked || each.bot !== 'ok')
     if (refused.length)
@@ -197,6 +201,20 @@ export function onboardingRoutes(deps: ServerDeps) {
         })),
     ])
     deps.auth.accessChanged?.(principal.id)
+
+    const webhookFailed: OnboardingAddResult['webhookFailed'] = []
+    const hooked: string[] = []
+    if (input.webhook)
+      for (const { path, youCanInvite } of fresh) {
+        if (!youCanInvite) continue
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- one hook after another keeps rate limits
+          await session.createWebhook(path, publicUrlOf(deps, c))
+          hooked.push(path)
+        } catch (error) {
+          webhookFailed.push({ path, error: messageOf(error) })
+        }
+      }
     deps.onBackground?.(
       Promise.allSettled(
         fresh.map((each) => checkBotMembership(deps, { forge, path: each.path })),
@@ -206,11 +224,12 @@ export function onboardingRoutes(deps: ServerDeps) {
     c.set('audit', {
       action: 'repo.add',
       target: { type: 'forge', id: forge },
-      details: { repos: fresh.map((each) => each.path), review: input.review },
+      details: { repos: fresh.map((each) => each.path), review: input.review, webhooks: hooked },
     })
     return c.json<OnboardingAddResult>({
       added: fresh.map((each) => ({ forge, path: each.path })),
       reviewKept: fresh.filter((each) => each.reviewLocked).map((each) => each.path),
+      webhookFailed,
     })
   })
 

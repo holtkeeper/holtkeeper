@@ -1400,7 +1400,8 @@ export function gitlab(options: GitLabForgeOptions): ForgeDefinition {
     url: options.url,
     create: () => createGitLabForge(options),
     gitCredentials: () => ({ username: 'oauth2', password: resolveSecret(options.token) }),
-    withAccessToken: (token) => gitlab({ ...options, token, tokenKind: 'oauth' }),
+    withAccessToken: (token, personal) =>
+      gitlab({ ...options, token, tokenKind: 'oauth', ...(personal && { fetch: personal }) }),
     withFetch: (wrap) => gitlab({ ...options, fetch: wrap(options.fetch ?? fetch) }),
     fetch: options.fetch ?? fetch,
   }
