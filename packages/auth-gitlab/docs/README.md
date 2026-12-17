@@ -15,17 +15,18 @@ gitlabSignIn({
 
 ## Public API
 
-| Export                  | What it guarantees                                                                                                                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `gitlabSignIn(options)` | `OAuthSignIn` with id `gitlab`. Label `GitLab`, or `GitLab (<host>)` for instances other than gitlab.com.                                                                            |
-| `GitLabSignInOptions`   | `url`, `clientId`, `clientSecret` (values or `env()` references, resolved when built; an unset variable throws); optional `fetch`, `maxPages` (default 50 per access level), `warn`. |
-| `GitLabSignInError`     | Thrown for any non-2xx answer; `status` holds the HTTP status.                                                                                                                       |
-| `gitlabLevels`          | GitLab's numeric access levels (`minimal` 5 to `owner` 50).                                                                                                                          |
+| Export                  | What it guarantees                                                                                                                                                                                                                                              |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gitlabSignIn(options)` | `OAuthSignIn` with id `gitlab`. Label `GitLab`, or `GitLab (<host>)` for instances other than gitlab.com.                                                                                                                                                       |
+| `GitLabSignInOptions`   | `url`, `clientId`, `clientSecret` (values or `env()` references, resolved when built; an unset variable throws); optional `writeAccess` (default `false`: the application also has the `api` scope), `fetch`, `maxPages` (default 50 per access level), `warn`. |
+| `GitLabSignInError`     | Thrown for any non-2xx answer; `status` holds the HTTP status.                                                                                                                                                                                                  |
+| `gitlabLevels`          | GitLab's numeric access levels (`minimal` 5 to `owner` 50).                                                                                                                                                                                                     |
 
 ## Flow
 
 1. `authorizeUrl` sends the browser to `<url>/oauth/authorize` with `response_type=code`,
-   `scope=read_user read_api`, the caller's `state`, and a PKCE `S256` challenge.
+   `scope=read_user read_api` (`read_user api` for `access: 'write'`), the caller's `state`, and a
+   PKCE `S256` challenge.
 2. `finish` posts the code and verifier to `<url>/oauth/token`, then reads `GET /api/v4/user`
    with `Authorization: Bearer` → `SignInIdentity` (numeric id as a string, `active` from
    `state`, `bot`; the email only when GitLab reports it confirmed). It resolves at once with the
@@ -45,7 +46,12 @@ gitlabSignIn({
    it again does nothing, and `memberships` afterwards throws. The token is never stored. No
    refresh tokens are requested.
 
+`handOver()` gives the token to the caller instead: `release` then does nothing, and the caller ends
+it with `revoke(token)` (best effort). Connecting an account to add repositories uses it.
+
 ## GitLab application
 
 Create a confidential application with redirect URI `<publicUrl>/api/auth/gitlab/callback`,
 scopes `read_user` and `read_api`, and "Expire access tokens" on.
+Add the `api` scope and set `writeAccess` only to let people invite the bot through Holtkeeper:
+GitLab shows an error page when an application asks for a scope it does not have.

@@ -31,6 +31,7 @@ The starting configs read these; a config of your own sets the same values in `u
 | `HOLTKEEPER_GITLAB_OAUTH_URL`           | no       | no     | `https://gitlab.com` | The GitLab people sign in with.                                                                            |
 | `HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID`     | yes      | yes    | —                    | The OAuth application's id.                                                                                |
 | `HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET` | yes      | yes    | —                    | The OAuth application's secret.                                                                            |
+| `HOLTKEEPER_GITLAB_OAUTH_WRITE`         | no       | no     | `false`              | `true` when the OAuth application also has the `api` scope, so people can invite the bot with one click.   |
 | `HOLTKEEPER_SUPER_ADMINS`               | no       | no     | —                    | GitLab usernames, comma-separated, who may do everything and make admins.                                  |
 | `HOLTKEEPER_MANAGE_ROLE`                | no       | no     | `developer`          | The GitLab role from which people manage a repository: `reporter`, `developer`, `maintainer` or `owner`.   |
 | `HOLTKEEPER_INSECURE_COOKIES`           | no       | no     | —                    | `1` drops the `Secure` flag from cookies. Plain-HTTP local tests only.                                     |

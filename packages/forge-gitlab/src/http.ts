@@ -56,6 +56,8 @@ export interface GitLabClient {
 export interface GitLabClientOptions {
   url: string
   token: string
+  /** Sends the token as an OAuth bearer token instead of `PRIVATE-TOKEN`. */
+  bearer?: boolean
   fetch: FetchLike
   retries: number
   perPage: number
@@ -107,7 +109,10 @@ export function createGitLabClient(options: GitLabClientOptions): GitLabClient {
   const redact = (value: string) => (token ? value.replaceAll(token, '[redacted]') : value)
 
   const send = async (method: Method, url: string, body: unknown, label: string) => {
-    const headers: Record<string, string> = { 'PRIVATE-TOKEN': token, Accept: 'application/json' }
+    const headers: Record<string, string> = {
+      ...(options.bearer ? { Authorization: `Bearer ${token}` } : { 'PRIVATE-TOKEN': token }),
+      Accept: 'application/json',
+    }
     const multipart = body instanceof FormData
     if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
     for (let attempt = 0; ; attempt++) {

@@ -14,6 +14,7 @@ import { parseAnalysisSearch } from './lib/analyses.ts'
 import { parseLibrariesSearch, parseLibrarySearch } from './lib/dependencies.ts'
 import { parseJobsSearch } from './lib/jobs.ts'
 import { parseLicensesSearch } from './lib/licenses.ts'
+import { parseAddReposSearch } from './lib/onboarding.ts'
 import { parsePublicApiSearch } from './lib/public-api.ts'
 import { parseRepoHubSearch } from './lib/repo.ts'
 import { parseReposSearch } from './lib/repos.ts'
@@ -64,6 +65,10 @@ const QaTasksPage = lazyRouteComponent(() => import('./features/qa/QaTasksPage.t
 const QaTaskPage = lazyRouteComponent(() => import('./features/qa/QaTaskPage.tsx'), 'QaTaskPage')
 const HomePage = lazyRouteComponent(() => import('./features/home/HomePage.tsx'), 'HomePage')
 const ReposPage = lazyRouteComponent(() => import('./features/repos/ReposPage.tsx'), 'ReposPage')
+const AddReposPage = lazyRouteComponent(
+  () => import('./features/repos/AddReposPage.tsx'),
+  'AddReposPage',
+)
 const SecurityPage = lazyRouteComponent(
   () => import('./features/security/SecurityPage.tsx'),
   'SecurityPage',
@@ -156,6 +161,13 @@ const reposRoute = createRoute({
   path: '/',
   component: ReposPage,
   validateSearch: parseReposSearch,
+})
+
+const addReposRoute = createRoute({
+  getParentRoute: () => reposLayout,
+  path: 'add',
+  component: AddReposPage,
+  validateSearch: parseAddReposSearch,
 })
 
 const oldTeamsRoute = createRoute({
@@ -255,7 +267,7 @@ const routeTree = rootRoute.addChildren([
   signingInRoute,
   appRoute.addChildren([
     page('/', HomePage),
-    reposLayout.addChildren([reposRoute, oldTeamsRoute, repoRoute]),
+    reposLayout.addChildren([reposRoute, addReposRoute, oldTeamsRoute, repoRoute]),
     reviewsRoute,
     reviewStatsRoute,
     securityRoute,

@@ -102,6 +102,45 @@ describe('gitlabSignIn', () => {
     ).toBe('GitLab')
   })
 
+  test('write access asks for the api scope', () => {
+    const signIn = gitlabSignIn({
+      url: 'https://forge.example.com',
+      clientId: 'id',
+      clientSecret: 's',
+      writeAccess: true,
+    })
+    const scope = (access: 'read' | 'write') =>
+      new URL(
+        signIn.authorizeUrl({
+          state: 'st',
+          codeChallenge: 'ch',
+          redirectUri: finishInput.redirectUri,
+          access,
+        }),
+      ).searchParams.get('scope')
+    expect(signIn.writeAccess).toBe(true)
+    expect(scope('read')).toBe('read_user read_api')
+    expect(scope('write')).toBe('read_user api')
+  })
+
+  test('a token handed over outlives release and is revoked by whoever took it', async () => {
+    const { calls, fetcher } = fakeGitLab(standardRoutes())
+    const signIn = gitlabSignIn({
+      url: 'https://forge.example.com',
+      clientId: 'id',
+      clientSecret: 's',
+      fetch: fetcher,
+    })
+    const result = await signIn.finish(finishInput)
+    expect(result.handOver?.()).toBe('tok')
+    expect(result.handOver?.()).toBeUndefined()
+    await result.release()
+    const revoked = () => calls.filter((c) => c.url === '/oauth/revoke').length
+    expect(revoked()).toBe(0)
+    await signIn.revoke?.('tok')
+    expect(revoked()).toBe(1)
+  })
+
   test('finish reads only the user; memberships come later in two passes, then release revokes', async () => {
     const { calls, fetcher } = fakeGitLab(standardRoutes())
     const signIn = gitlabSignIn({

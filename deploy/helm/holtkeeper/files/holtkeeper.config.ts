@@ -54,6 +54,7 @@ function auth() {
       url: process.env.HOLTKEEPER_GITLAB_OAUTH_URL ?? 'https://gitlab.com',
       clientId: env('HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID'),
       clientSecret: env('HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET'),
+      writeAccess: process.env.HOLTKEEPER_GITLAB_OAUTH_WRITE === 'true',
     }),
     superAdmins: (process.env.HOLTKEEPER_SUPER_ADMINS ?? '')
       .split(',')

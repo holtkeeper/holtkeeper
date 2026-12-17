@@ -1,4 +1,5 @@
 import type {
+  OnboardingInviteInput,
   ApprovalsUpdateBody,
   ActivityPeriod,
   QaTaskView,
@@ -668,6 +669,81 @@ export const useForgeRepositories = (forgeId: string | undefined, search: string
     staleTime: 60_000,
     retry: false,
   })
+
+const onboardingKey = ['onboarding'] as const
+
+/** Whether the viewer can add repositories with their own GitLab account. */
+export const useOnboarding = () =>
+  useQuery({ queryKey: [...onboardingKey, 'state'], queryFn: api.onboarding })
+
+/** Repositories the viewer may add, filtered by `search`. */
+export const useOnboardingRepositories = (search: string, enabled: boolean) =>
+  useQuery({
+    queryKey: [...onboardingKey, 'repositories', search],
+    queryFn: () => api.onboardingRepositories(search),
+    enabled,
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+
+/** How the viewer and the bot stand on the picked repositories. */
+export const useOnboardingCheck = (paths: readonly string[], enabled: boolean) =>
+  useQuery({
+    queryKey: [...onboardingKey, 'check', paths],
+    queryFn: () => api.onboardingCheck(paths),
+    enabled: enabled && paths.length > 0,
+    retry: false,
+  })
+
+/** Where the private packages of the picked repositories come from. */
+export const useOnboardingPackages = (paths: readonly string[], enabled: boolean) =>
+  useQuery({
+    queryKey: [...onboardingKey, 'packages', paths],
+    queryFn: () => api.onboardingPackages(paths),
+    enabled: enabled && paths.length > 0,
+    retry: false,
+  })
+
+/** Invites the bot to several repositories one by one; the paths that failed, with the reason. */
+export function useOnboardingInvite() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({
+      paths,
+      purpose,
+    }: {
+      paths: readonly string[]
+      purpose: OnboardingInviteInput['purpose']
+    }) => {
+      const failed: { path: string; error: unknown }[] = []
+      for (const path of paths)
+        // oxlint-disable-next-line no-await-in-loop -- one invitation at a time
+        await api
+          .onboardingInvite({ path, purpose })
+          .catch((error: unknown) => failed.push({ path, error }))
+      return failed
+    },
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: [...onboardingKey, 'check'] }),
+        client.invalidateQueries({ queryKey: [...onboardingKey, 'packages'] }),
+      ]),
+  })
+}
+
+/** Adds the picked repositories; everything the viewer may see is read again. */
+export function useOnboardingAdd() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: api.onboardingAdd,
+    onSuccess: async () => {
+      client.removeQueries({ queryKey: [...onboardingKey, 'repositories'] })
+      await client.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== onboardingKey[0],
+      })
+    },
+  })
+}
 
 /** Checks up to 50 paths at once against the forge's token; results are not cached. */
 export const useCheckRepoAccess = () =>

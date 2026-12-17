@@ -1,4 +1,4 @@
-import type { AuthHost, OAuthSignIn } from '@holtkeeper/auth'
+import type { AuthHost, ForgeConnectionAccess, OAuthSignIn } from '@holtkeeper/auth'
 import type { AuditStore, KvStore, UserStore } from '@holtkeeper/store'
 
 import type { Access } from './access.ts'
@@ -16,6 +16,8 @@ interface OAuthFlow {
   r: string
   /** Load the memberships on the progress page even when the stored access is fresh. */
   f?: boolean
+  /** Connects the forge account of this signed-in user instead of signing in. */
+  c?: { uid: string; a: ForgeConnectionAccess }
 }
 
 interface PendingSignIn {

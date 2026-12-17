@@ -107,6 +107,7 @@ People sign in with one GitLab (the default container config, `usersAuth` with `
 
 1. Create a confidential OAuth application in GitLab (instance, group or user applications) with the redirect URI `<HOLTKEEPER_PUBLIC_URL>/api/auth/gitlab/callback`, the scopes `read_user` and `read_api`, and "Expire access tokens" on.
 2. Put its id and secret into `HOLTKEEPER_GITLAB_OAUTH_CLIENT_ID` and `HOLTKEEPER_GITLAB_OAUTH_CLIENT_SECRET`; `HOLTKEEPER_GITLAB_OAUTH_URL` names the GitLab (default `https://gitlab.com`).
+   Optionally add the `api` scope too and set `HOLTKEEPER_GITLAB_OAUTH_WRITE=true`, so people who add repositories can invite the bot with one click; never set it without the scope.
 3. List the GitLab usernames of the super admins in `HOLTKEEPER_SUPER_ADMINS` (comma-separated). Each is pinned to its GitLab id on first sign-in.
 4. Optionally set `HOLTKEEPER_MANAGE_ROLE` (`reporter`, `developer`, `maintainer` or `owner`): the GitLab role from which people manage a repository in Holtkeeper; lower roles read.
 

@@ -13,6 +13,11 @@ export interface GitLabSignInOptions {
   clientId: Secret
   /** The application secret, as a value or an `env()` reference; resolved when the sign-in is built. */
   clientSecret: Secret
+  /**
+   * Whether the application also has the `api` scope, so people can let Holtkeeper invite its bot
+   * as them. GitLab refuses scopes the application lacks, so leave it off otherwise. Default `false`.
+   */
+  writeAccess?: boolean
   /** Defaults to the global `fetch`. */
   fetch?: typeof fetch
   /** Membership pages read per access level before giving up. Default 50. */
@@ -21,7 +26,7 @@ export interface GitLabSignInOptions {
   warn?: (message: string) => void
 }
 
-const SCOPES = 'read_user read_api'
+const SCOPES = { read: 'read_user read_api', write: 'read_user api' }
 
 const tokenSchema = z.object({ access_token: z.string() })
 
@@ -33,8 +38,8 @@ const form = (fields: Record<string, string>) => ({
 
 /**
  * Sign-in through a GitLab OAuth application (authorization code + PKCE, scopes `read_user` and
- * `read_api`). The access token stays in memory for the identity and memberships, is revoked
- * best effort on `release` and is never stored.
+ * `read_api`; `read_user` and `api` for `write` access). The access token stays in memory for the
+ * identity and memberships and is revoked best effort on `release`, unless `handOver` took it.
  */
 export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
   const url = new URL(options.url).origin
@@ -59,12 +64,14 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
     id: 'gitlab',
     label: url === 'https://gitlab.com' ? 'GitLab' : `GitLab (${new URL(url).host})`,
     url,
-    authorizeUrl({ state, codeChallenge, redirectUri }) {
+    writeAccess: options.writeAccess === true,
+    revoke,
+    authorizeUrl({ state, codeChallenge, redirectUri, access = 'read' }) {
       const params = new URLSearchParams({
         client_id: clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
-        scope: SCOPES,
+        scope: SCOPES[access],
         state,
         code_challenge: codeChallenge,
         code_challenge_method: 'S256',
@@ -108,6 +115,11 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
           })
         },
         release,
+        handOver() {
+          const held = token
+          token = undefined
+          return held
+        },
       }
     },
   }

@@ -30,9 +30,9 @@ export function safeReturnTo(value: string | null | undefined): string {
   }
 }
 
-const redirectUri = (ctx: Context) => `${ctx.origin}/api/auth/${ctx.signIn.id}/callback`
+export const redirectUri = (ctx: Context) => `${ctx.origin}/api/auth/${ctx.signIn.id}/callback`
 
-async function challengeOf(verifier: string): Promise<string> {
+export async function challengeOf(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
   return toBase64Url(new Uint8Array(digest))
 }

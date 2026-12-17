@@ -20,6 +20,8 @@ export interface Repository {
 export interface MemberRepositoryQuery {
   search?: string
   limit?: number
+  /** Only repositories where the account has at least this role. */
+  minRole?: ForgeRole
 }
 
 export type MergeRequestState = 'open' | 'merged' | 'closed'
@@ -580,6 +582,12 @@ export interface GitForge {
    * the credentials may not read members).
    */
   memberAccess?(repo: string, userId: string): Promise<{ role: ForgeRole } | undefined>
+  /**
+   * Makes the account `userId` a direct member of `repo` with `role`, or raises its direct
+   * membership to it; a role that is already as high stays. Throws when the token's account may
+   * not manage members there.
+   */
+  grantAccess?(repo: string, userId: string, role: ForgeRole): Promise<void>
 
   /**
    * Contributions to `repo` on or after `query.sinceDay`, oldest first: pushes with their commit
@@ -790,6 +798,11 @@ export interface ForgeDefinition {
    * rate limits. Absent when the adapter does not use `fetch`.
    */
   withFetch?(wrap: (fetch: ForgeFetch) => ForgeFetch): ForgeDefinition
+  /**
+   * The same forge acting as the person an OAuth access token belongs to instead of the configured
+   * account, through the same `fetch`. Absent when the adapter does not take such tokens.
+   */
+  withAccessToken?: (token: string) => ForgeDefinition
   /**
    * The `fetch` the adapter calls, with every `withFetch` wrapper applied (shared rate limits),
    * for tools that reach the forge API on their own. Absent when the adapter does not use `fetch`.

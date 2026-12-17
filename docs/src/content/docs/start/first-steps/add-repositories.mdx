@@ -23,11 +23,11 @@ import {
   Ui,
 } from '@ui'
 
-Holtkeeper looks after the repositories in its fleet: the folders and paths a forge includes. Every repository in the fleet is listed, analysed and kept fresh. You can add repositories one by one with **Add repository**, or give a forge a folder pattern such as `acme/round/**` and let new projects join on their own.
+Holtkeeper looks after the repositories in its fleet: the folders and paths a forge includes. Every repository in the fleet is listed, analysed and kept fresh. Anyone can add their own GitLab projects with **Add repository**; admins can also paste paths, or give a forge a folder pattern such as `acme/round/**` and let new projects join on their own.
 
 ## Add repositories by path
 
-**Add repository** is the primary action on **Repos**. It opens a side sheet in three steps.
+**Add repository** on **Repos** opens a page where people add their own projects step by step, see [Add a repository](/guide/repos/repositories/#add-a-repository). Admins find **Add by path with the bot token** there under **⋯**: a side sheet in three steps.
 
 1. **Forge**: pick the forge the repositories live on.
 2. **Paths**: either <Ui>Pick from forge</Ui>, browsing the projects the token can see, or <Ui>Paste paths</Ui>, one path or GitLab URL per line. URLs are trimmed to paths and duplicates dropped. Up to 50 paths are checked at once against the token.

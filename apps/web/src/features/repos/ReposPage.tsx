@@ -1,17 +1,16 @@
 import type { RepoSummary } from '@holtkeeper/api'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { FolderGit2, History, Plus } from 'lucide-react'
-import { useState } from 'react'
 
 import { useRepos } from '../../api/queries.ts'
 import { worstFirst } from '../../lib/home.ts'
 import { repoKey } from '../../lib/repo.ts'
 import { type ReposSearch, repoGroups } from '../../lib/repos.ts'
 import {
-  Button,
   Count,
   EmptyState,
   ErrorState,
+  LinkButton,
   NoActivityState,
   Page,
   Placeholder,
@@ -20,7 +19,6 @@ import {
 import { copyLinkItem } from '../shell/copy-link.ts'
 import { useRepoFilter } from '../shell/repo-filter.ts'
 import { useSession } from '../shell/session.ts'
-import { AddRepoDialog } from './AddRepoDialog.tsx'
 import { RepoCard } from './RepoCard.tsx'
 
 function CardList({ repos, label }: { repos: readonly RepoSummary[]; label: string }) {
@@ -39,13 +37,12 @@ function CardList({ repos, label }: { repos: readonly RepoSummary[]; label: stri
  * their own at the bottom. `q` filters by path; `setup=missing` shows only that group.
  */
 export function ReposPage() {
-  const { can, canGlobal } = useSession()
+  const { can, canGlobal, signIn } = useSession()
   const repos = useRepos()
   const search = useSearch({ from: '/app/repos/' })
   const navigate = useNavigate()
   const setSearch = (next: ReposSearch) =>
     void navigate({ to: '/repos', search: next, replace: true })
-  const [adding, setAdding] = useState(false)
   const repoFilter = useRepoFilter()
   const all = repos.data?.repos ?? []
   const order = (list: readonly RepoSummary[]) =>
@@ -53,7 +50,7 @@ export function ReposPage() {
       ? repoFilter.apply(list, (summary) => repoKey(summary.repo))
       : worstFirst(list)
   const groups = repoGroups(all, search, order)
-  const canAdd = canGlobal('settings:write')
+  const canAdd = signIn !== undefined || canGlobal('settings:write')
   const filtered = Boolean(search.q || search.setup)
   const empty = !groups.main.length && !groups.setup.length
 
@@ -93,7 +90,7 @@ export function ReposPage() {
         ...(can('analyses:read') ? [{ label: 'Show runs', icon: History, href: '/ops/runs' }] : []),
       ]}
       {...(canAdd
-        ? { primary: { label: 'Add repository', icon: Plus, onPress: () => setAdding(true) } }
+        ? { primary: { label: 'Add repository', icon: Plus, link: { to: '/repos/add' } } }
         : {})}
     >
       {repos.isPending || !repoFilter.ready ? (
@@ -109,9 +106,9 @@ export function ReposPage() {
           {...(!filtered && canAdd
             ? {
                 action: (
-                  <Button variant="primary" onPress={() => setAdding(true)}>
+                  <LinkButton to="/repos/add" variant="primary">
                     Add repository
-                  </Button>
+                  </LinkButton>
                 ),
               }
             : {})}
@@ -130,7 +127,6 @@ export function ReposPage() {
           ) : null}
         </div>
       )}
-      {adding ? <AddRepoDialog onClose={() => setAdding(false)} /> : null}
     </Page>
   )
 }

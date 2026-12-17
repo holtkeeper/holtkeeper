@@ -45,6 +45,8 @@ export interface GitLabForgeOptions {
   url: string
   /** Personal, project or group access token with the `api` scope (`read_api` for read-only use). */
   token: Secret
+  /** `oauth` for the access token of an OAuth application. Default `private`. */
+  tokenKind?: 'private' | 'oauth'
   fetch?: FetchLike
   /** Page size for paginated lists (GitLab allows 1 to 100). Default 100. */
   perPage?: number
@@ -523,6 +525,14 @@ const isDenied = (error: unknown): error is GitLabApiError =>
 
 const project = (repo: string) => `projects/${encode(repo)}`
 
+const ACCESS_LEVELS: Record<ForgeRole, number> = {
+  guest: 10,
+  reporter: 20,
+  developer: 30,
+  maintainer: 40,
+  owner: 50,
+}
+
 const roleOf = (level: number): ForgeRole =>
   level >= 50
     ? 'owner'
@@ -549,6 +559,7 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
   const client = createGitLabClient({
     url: options.url,
     token: resolveSecret(options.token),
+    bearer: options.tokenKind === 'oauth',
     fetch: options.fetch ?? fetch,
     retries: options.retries ?? 1,
     perPage,
@@ -666,6 +677,7 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
         archived: false,
         order_by: 'last_activity_at',
         sort: 'desc',
+        ...(query.minRole && { min_access_level: ACCESS_LEVELS[query.minRole] }),
         ...(query.search?.trim() && { search: query.search.trim(), search_namespaces: true }),
       })
       return (await take(projects, query.limit ?? 50)).map(toRepository)
@@ -697,6 +709,21 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       } catch (error) {
         if (isNotFound(error)) return undefined
         throw error
+      }
+    },
+
+    async grantAccess(repo, userId, role) {
+      const level = ACCESS_LEVELS[role]
+      try {
+        await client.json('POST', `${project(repo)}/members`, anySchema, {
+          body: { user_id: Number(userId), access_level: level },
+        })
+      } catch (error) {
+        if (!(error instanceof GitLabApiError) || error.status !== 409) throw error
+        const path = `${project(repo)}/members/${encode(userId)}`
+        const member = await client.json('GET', path, z.object({ access_level: z.number() }))
+        if (member.access_level < level)
+          await client.json('PUT', path, anySchema, { body: { access_level: level } })
       }
     },
 
@@ -1373,6 +1400,7 @@ export function gitlab(options: GitLabForgeOptions): ForgeDefinition {
     url: options.url,
     create: () => createGitLabForge(options),
     gitCredentials: () => ({ username: 'oauth2', password: resolveSecret(options.token) }),
+    withAccessToken: (token) => gitlab({ ...options, token, tokenKind: 'oauth' }),
     withFetch: (wrap) => gitlab({ ...options, fetch: wrap(options.fetch ?? fetch) }),
     fetch: options.fetch ?? fetch,
   }

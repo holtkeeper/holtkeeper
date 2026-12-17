@@ -46,6 +46,17 @@ const auth = usersAuth({
   `LinkResponse`, `PeopleSummary`, `AccessSyncStatus`, `DeleteResult` (`DeleteUsersResult`) —
   structurally identical to those in `@holtkeeper/api`.
 
+## Connecting a GitLab account
+
+`GET /gitlab/connect?returnTo=<path>[&access=write]` lets a signed-in person give the server a token
+of their own account, to add repositories with it. It runs the same OAuth round trip with the flow
+cookie bound to the user, and the callback calls `AuthHost.keepConnection` instead of signing in. The
+session stays as it is. 409 without `OAuthSignIn.revoke`, without a GitLab identity, or for
+`access=write` when the application lacks it. A failure returns to `returnTo` with
+`?connect=denied|expired|other-account|failed`: refused on GitLab, a stale flow or another session,
+a different GitLab account than the person's identity, anything else. A token that was not kept is
+revoked. Audited as `user.connect` with the access asked for.
+
 ## Sign-in
 
 `GET /gitlab/login?returnTo=<path>[&sync=1]` stores `{ state, verifier, returnTo, sync }` in

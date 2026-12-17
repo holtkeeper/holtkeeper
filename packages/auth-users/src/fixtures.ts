@@ -2,6 +2,7 @@ import type { Principal } from '@holtkeeper/access'
 import type {
   AuthHost,
   AuthProvider,
+  ForgeConnection,
   MembershipListing,
   OAuthSignIn,
   SignInIdentity,
@@ -29,7 +30,7 @@ export const person = (patch: Partial<SignInIdentity> = {}): SignInIdentity => (
 })
 
 /** An `OAuthSignIn` that answers with whatever the test sets. */
-function fakeSignIn() {
+function fakeSignIn(writeAccess: boolean) {
   const state = {
     identity: person(),
     memberships: [] as SignInMembership[],
@@ -44,13 +45,21 @@ function fakeSignIn() {
     lastListing: undefined as MembershipListing | undefined,
     issued: 0,
     released: 0,
+    revoked: [] as string[],
+    kept: [] as { userId: string; connection: ForgeConnection }[],
+    /** Keeping a connection throws. */
+    keepFail: false,
   }
   const signIn: OAuthSignIn = {
     id: 'gitlab',
     label: 'GitLab',
     url: 'https://gitlab.example.com',
-    authorizeUrl: ({ state: s, codeChallenge, redirectUri }) =>
-      `https://gitlab.example.com/oauth/authorize?state=${s}&code_challenge=${codeChallenge}&redirect_uri=${encodeURIComponent(redirectUri)}`,
+    writeAccess,
+    revoke: async (token) => {
+      state.revoked.push(token)
+    },
+    authorizeUrl: ({ state: s, codeChallenge, redirectUri, access }) =>
+      `https://gitlab.example.com/oauth/authorize?state=${s}&code_challenge=${codeChallenge}&redirect_uri=${encodeURIComponent(redirectUri)}${access ? `&access=${access}` : ''}`,
     async finish(input) {
       state.lastFinish = input
       if (state.fail) throw new Error('gitlab down')
@@ -74,6 +83,7 @@ function fakeSignIn() {
         async release() {
           state.released++
         },
+        handOver: () => `token-${state.issued}`,
       }
     },
   }
@@ -169,11 +179,19 @@ export function setup(
     attach?: boolean
     timeoutSeconds?: number
     kv?: boolean
+    writeAccess?: boolean
   } = {},
 ) {
   const store = memoryStore()
   let clock = new Date('2026-10-29T12:00:00.000Z')
-  const { signIn, state } = fakeSignIn()
+  const { signIn, state } = fakeSignIn(options.writeAccess ?? false)
+  const connectingHost: AuthHost = {
+    ...host,
+    async keepConnection(userId, connection) {
+      if (state.keepFail) throw new Error('no store')
+      state.kept.push({ userId, connection })
+    },
+  }
   const build = () =>
     createUsersAuth({
       store: store.users,
@@ -187,7 +205,7 @@ export function setup(
       now: () => clock,
     })
   const auth = build()
-  if (options.attach !== false) auth.attach?.(host)
+  if (options.attach !== false) auth.attach?.(connectingHost)
   return {
     store,
     auth,
@@ -195,7 +213,7 @@ export function setup(
     /** Another process serving the same store, as a second web pod would. */
     peer: () => {
       const other = build()
-      other.attach?.(host)
+      other.attach?.(connectingHost)
       return other
     },
     advance: (minutes: number) => {

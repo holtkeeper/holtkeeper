@@ -17,6 +17,7 @@ import {
   updateUser,
   userAccess,
 } from './admin.ts'
+import { finishConnect, startConnect } from './connect.ts'
 import { type Context, auditLogger } from './context.ts'
 import { signedCookie } from './cookies.ts'
 import { HttpError, readBody } from './errors.ts'
@@ -87,7 +88,13 @@ function buildContext(options: UsersAuthOptions): {
       name: 'hk_oauth',
       purpose: 'oauth',
       ttlSeconds: 600,
-      schema: z.object({ s: z.string(), v: z.string(), r: z.string(), f: z.boolean().optional() }),
+      schema: z.object({
+        s: z.string(),
+        v: z.string(),
+        r: z.string(),
+        f: z.boolean().optional(),
+        c: z.object({ uid: z.string(), a: z.enum(['read', 'write']) }).optional(),
+      }),
     }),
     pendingSignIns: signedCookie({
       ...cookie,
@@ -130,8 +137,19 @@ function routes(ctx: Context): Route<Principal | undefined>[] {
     },
     {
       method: 'GET',
+      pattern: `/${provider}/connect`,
+      async handler(request, _params, principal) {
+        const user = await selfUser(ctx, principal)
+        const { location, cookie } = await startConnect(ctx, user, new URL(request.url))
+        return redirect(location, cookie)
+      },
+    },
+    {
+      method: 'GET',
       pattern: `/${provider}/callback`,
       async handler(request) {
+        const connected = await finishConnect(ctx, request, new URL(request.url))
+        if (connected) return redirect(connected, ctx.oauthFlows.clear())
         const result = await finishSignIn(ctx, request, new URL(request.url))
         if ('failure' in result)
           return redirect(`/?signin=${result.failure}`, ctx.oauthFlows.clear())
@@ -262,7 +280,19 @@ export function createUsersAuth(options: UsersAuthOptions): AuthProvider & { con
 
   return {
     name: 'users',
-    signIn: { provider: ctx.signIn.id, url: ctx.signIn.url },
+    signIn: {
+      provider: ctx.signIn.id,
+      url: ctx.signIn.url,
+      manageRole: options.manageRole ?? 'developer',
+      ...(ctx.signIn.revoke && {
+        connect: {
+          path: `/api/auth/${ctx.signIn.id}/connect`,
+          writeAccess: ctx.signIn.writeAccess === true,
+          revoke: ctx.signIn.revoke,
+        },
+      }),
+    },
+    accessChanged: (userId) => ctx.access.invalidate(userId),
     context: ctx,
     async authenticate(request) {
       const user = await sessionUser(ctx, request)

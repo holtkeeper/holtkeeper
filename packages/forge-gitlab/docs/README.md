@@ -151,3 +151,7 @@ Responses are validated; failures are `GitLabApiError` with `status` and a messa
 - If an already revoked token is used to rotate, GitLab revokes every active token of that token family (automatic reuse detection). Never rotate the same token from two places, and store the new token before anything else.
 - Status codes: `400` not rotated, `401` token missing, expired, revoked or no access, `403` token may not rotate itself, `405` not a personal access token.
 - Project and group access tokens have their own self-rotation endpoints: `POST /projects/:id/access_tokens/self/rotate` and `POST /groups/:id/access_tokens/self/rotate` (same scopes, same `expires_at`). The docs do not say that the personal access token endpoint accepts them, and this rotator does not call the project or group endpoints yet. Use a personal access token (for example of a service account) for rotated credentials; a `405` error says so.
+
+## Acting as a person
+
+`withAccessToken(token)` (option `tokenKind: 'oauth'`) sends `Authorization: Bearer` instead of `PRIVATE-TOKEN`. `listMemberRepositories({ minRole })` filters with `min_access_level`. `grantAccess` adds the user with `POST /projects/:id/members`; when GitLab answers 409 (already a member) it raises a lower role with `PUT` and leaves an equal or higher one alone. It needs the Maintainer role and the `api` scope.

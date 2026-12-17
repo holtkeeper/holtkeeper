@@ -15,7 +15,13 @@ interface AuthProvider {
   ): Promise<Response | undefined>
   info(): AuthInfo
   start?(): Promise<string[]>
-  signIn?: { provider: string; url: string }
+  signIn?: {
+    provider: string
+    url: string
+    manageRole?: ManageRole
+    connect?: { path: string; writeAccess: boolean; revoke(token: string): Promise<void> }
+  }
+  accessChanged?(userId: string): void
   attach?(host: AuthHost): void
   principalFor?(id: string): Promise<Principal | undefined>
   accountOf?(id: string): Promise<SignInAccount | undefined>
@@ -28,12 +34,16 @@ interface AuthProvider {
 - `start()` runs once at server start and returns lines to log.
 - `signIn` names the forge people sign in with (`{ provider: 'gitlab', url }`), so the server can match it against the panel forges.
 - `attach(host)` is called once by the server: `AuthHost.trackedRepos(signIn, paths)` maps forge paths to the tracked repositories they are, `forgeMatches(signIn)` says whether any panel forge serves the sign-in forge, and `forgetUser(userId)` drops what the server keeps for a deleted user outside the user store (tokens, preferences, snoozes).
+- `signIn.connect` is there when people can connect their own forge account to add repositories: the path that starts it (`returnTo`, `access=write`), whether write access can be asked for, and how to revoke a token. The provider hands the token to `AuthHost.keepConnection(userId, { token, access })`; the server seals it for a short time. Without `keepConnection` nothing is offered.
+- `accessChanged(userId)` is called after the server changed a person's stored repository access, so it applies at once.
 - `principalFor(id)` is the current principal of a stored user (tokens and merge request commands act as it); `accountOf(id)` is their sign-in account and whether they are a super admin, for `/api/me`.
 
 ## OAuthSignIn
 
 The sign-in half of an OAuth forge, implemented by [`@holtkeeper/auth-gitlab`](../../auth-gitlab/docs/README.md):
 `authorizeUrl({ state, codeChallenge, redirectUri })` and `finish({ code, codeVerifier, redirectUri })`, which exchanges the code and returns an `OAuthSignInResult`: the person (`SignInIdentity`: numeric id, username, name, confirmed email, avatar, active and bot flags), `memberships({ levels?, signal?, onProgress? })` listing the repositories they are a member of with their access level (progress reports distinct repositories read so far and the total when known), and `release()`. The token lives in memory only, from `finish` until `release`, which revokes it; the caller releases on every path (success, failure, timeout). The forge token is never stored.
+
+`authorizeUrl` takes `access: 'write'` when `writeAccess` is set. `handOver()` on a result gives the token to the caller, after which `release` does nothing and the caller must `revoke` it.
 
 ## Providers
 

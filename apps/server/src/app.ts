@@ -33,6 +33,7 @@ import { libraryIndexRoutes } from './routes/library-index.ts'
 import { licensesRoutes } from './routes/licenses.ts'
 import { limitRoutes } from './routes/limits.ts'
 import { messageRoutes } from './routes/messages.ts'
+import { onboardingRoutes } from './routes/onboarding.ts'
 import { preferenceRoutes } from './routes/preferences.ts'
 import { qaRoutes } from './routes/qa.ts'
 import { releaseRoutes } from './routes/releases.ts'
@@ -130,6 +131,7 @@ export function createApp(deps: ServerDeps) {
   api.route('/', accessRoutes(deps))
   api.route('/', auditRoutes(deps, supply))
   api.route('/', repoRoutes(deps))
+  api.route('/', onboardingRoutes(deps))
   api.route('/', analysisRoutes(deps))
   api.route('/', apiSurface.routes)
   api.route('/', libraryIndexRoutes(deps))

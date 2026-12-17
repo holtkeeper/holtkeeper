@@ -1,4 +1,4 @@
-import type { Principal } from '@holtkeeper/access'
+import type { ManageRole, Principal } from '@holtkeeper/access'
 import type { RepoRef } from '@holtkeeper/forge'
 
 /** A way to sign in that the web UI can offer: a redirect to an OAuth provider. */
@@ -55,6 +55,9 @@ export interface MembershipListing {
   onProgress?: (progress: { read: number; total?: number }) => void
 }
 
+/** What a person lets Holtkeeper do on the forge as them: only read, or also invite the bot. */
+export type ForgeConnectionAccess = 'read' | 'write'
+
 /** A finished code exchange: who signed in, with their token held in memory until `release`. */
 export interface OAuthSignInResult {
   identity: SignInIdentity
@@ -65,6 +68,11 @@ export interface OAuthSignInResult {
   memberships(options?: MembershipListing): Promise<SignInMembership[]>
   /** Revokes the token, best effort, and forgets it. Idempotent; never throws. */
   release(): Promise<void>
+  /**
+   * Gives the token to the caller, who revokes it with `OAuthSignIn.revoke`; `release` then does
+   * nothing. `undefined` once released or handed over.
+   */
+  handOver?(): string | undefined
 }
 
 /**
@@ -79,7 +87,17 @@ export interface OAuthSignIn {
   /** Base URL of the provider, e.g. `https://gitlab.com`. */
   readonly url: string
   /** The provider's authorize URL for this attempt. */
-  authorizeUrl(input: { state: string; codeChallenge: string; redirectUri: string }): string
+  authorizeUrl(input: {
+    state: string
+    codeChallenge: string
+    redirectUri: string
+    /** `write` asks for a token that may change things as the person. Default `read`. */
+    access?: ForgeConnectionAccess
+  }): string
+  /** Whether the provider's application may ask for `write` access. Default `false`. */
+  readonly writeAccess?: boolean
+  /** Revokes a token `handOver` gave out, best effort; never throws. */
+  revoke?: (token: string) => Promise<void>
   /**
    * Exchanges the code and reads who signed in. Throws on provider errors, having released the
    * token. On success the caller must call `release` once done with the result, on every path.
@@ -114,6 +132,17 @@ export interface AuthHost {
    * preferences and snoozes. Called after the user is removed.
    */
   forgetUser?(userId: string): Promise<void>
+  /**
+   * Takes the forge token of a signed-in person who connected their account to add repositories.
+   * The server keeps it sealed for a short time. Without it the provider offers no connection.
+   */
+  keepConnection?: (userId: string, connection: ForgeConnection) => Promise<void>
+}
+
+/** A signed-in person's own forge token and what it may do. */
+export interface ForgeConnection {
+  token: string
+  access: ForgeConnectionAccess
 }
 
 /**
@@ -127,7 +156,21 @@ export interface AuthProvider {
    * The OAuth provider people sign in with, when there is one: its key (e.g. `gitlab`) and base
    * URL. The server matches panel forges against it to map forge accounts to users.
    */
-  readonly signIn?: { provider: string; url: string }
+  readonly signIn?: {
+    provider: string
+    url: string
+    /** The forge role that manages a repository in Holtkeeper. */
+    manageRole?: ManageRole
+    /** How people connect their forge account to add repositories; absent when they cannot. */
+    connect?: {
+      /** Path that starts it; takes `returnTo` and `access=write`. */
+      path: string
+      writeAccess: boolean
+      revoke: (token: string) => Promise<void>
+    }
+  }
+  /** Told after the server changed a user's stored repository access, so it applies at once. */
+  accessChanged?(userId: string): void
   /** The principal behind the request, or `undefined` for anonymous requests. */
   authenticate(request: Request): Promise<Principal | undefined>
   /**

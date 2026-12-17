@@ -1,4 +1,11 @@
 import type {
+  OnboardingAddInput,
+  OnboardingAddResult,
+  OnboardingCheck,
+  OnboardingInviteInput,
+  OnboardingPackages,
+  OnboardingRepositoryList,
+  OnboardingState,
   VirtualApprovalsFile,
   ApprovalsBannerBody,
   ApprovalsUpdateBody,
@@ -512,6 +519,19 @@ export const api = {
     uploadFile<ForgeAccountView>('PUT', `/api/forges/${id(forgeId)}/account/avatar`, file, {
       filename: file.name,
     }),
+  onboarding: () => request<OnboardingState>('GET', '/api/onboarding'),
+  onboardingRepositories: (search: string) =>
+    request<OnboardingRepositoryList>('GET', '/api/onboarding/repositories', {
+      query: { search: search || undefined },
+    }),
+  onboardingCheck: (paths: readonly string[]) =>
+    request<OnboardingCheck>('POST', '/api/onboarding/check', { body: { paths } }),
+  onboardingPackages: (paths: readonly string[]) =>
+    request<OnboardingPackages>('POST', '/api/onboarding/packages', { body: { paths } }),
+  onboardingInvite: (input: OnboardingInviteInput) =>
+    request<void>('POST', '/api/onboarding/invite', { body: input }),
+  onboardingAdd: (input: OnboardingAddInput) =>
+    request<OnboardingAddResult>('POST', '/api/onboarding/repositories', { body: input }),
   forgeRepositories: (forgeId: string, search: string) =>
     request<ForgeRepositoryList>('GET', `/api/forges/${id(forgeId)}/repositories`, {
       query: { search: search || undefined, limit: 30 },

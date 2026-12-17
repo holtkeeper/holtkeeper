@@ -69,7 +69,19 @@ Filters live in the URL, so a link shows the same view. The <Ui>⋯</Ui> menu ha
 
 ## Add a repository
 
-<Ui>Add repository</Ui> opens a side sheet in three steps beside the list.
+<Ui>Add repository</Ui> opens one page with four steps. Everyone who signs in with GitLab can use it
+for projects where they have the manage role (Developer by default); no admin is needed.
+
+1. **Choose repositories.** <Ui>Connect GitLab</Ui> once, then pick up to 20 of your projects. Holtkeeper reads them as you and gives the access back when you finish, or after an hour.
+2. **Give the bot access.** Each repository shows whether the bot is a member with the Developer role. Where you are a Maintainer, <Ui>Invite the bot</Ui> does it for you if your Holtkeeper allows it; otherwise open <Ui>Members</Ui> and invite it by hand. Where you are not, copy the ready message for a maintainer. <Ui>Check again</Ui> reads GitLab anew.
+3. **Decide when it reviews.** Automatic, an offer on each new merge request, or only when someone asks. An admin's rule that keeps a folder quiet stays in force, and the page names those repositories.
+4. **Open up private packages.** Optional. The page reads the lockfiles and `go.mod` files and lists the repositories whose packages they install and the bot cannot read. Invite it there as Reporter, so reviews and agents know their public API, docs and changes.
+
+The button at the bottom says what is still missing. Nothing is added until you press it.
+
+### Add by path
+
+With `settings:write` on everything, **⋯ › Add by path with the bot token** on that page opens a side sheet in three steps.
 
 1. **Pick a forge.** Choose the GitLab forge the repository lives on. On the next steps <Ui>Change</Ui> goes back to it.
 2. **Pick the paths.** Browse the projects the forge's token can reach, or paste paths or URLs. Pasted URLs are trimmed to paths and duplicates dropped. Holtkeeper checks access for up to 50 at a time.

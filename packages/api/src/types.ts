@@ -3417,6 +3417,103 @@ export type RepoAccessStatus =
   | 'archived'
   | 'error'
 
+/** What a person lets Holtkeeper do on the forge as them while they add repositories. */
+export type OnboardingAccess = 'read' | 'write'
+
+/**
+ * `GET /api/onboarding`: whether the caller can add repositories with their own forge account, and
+ * whether it is connected now. A connection lasts at most an hour.
+ */
+export type OnboardingState =
+  | { available: false; reason: 'no-forge' | 'no-account' | 'not-supported' }
+  | {
+      available: true
+      forge: string
+      forgeUrl: string
+      /** The account to invite. */
+      bot: { username: string; webUrl?: string }
+      /** Starts connecting; takes `returnTo` and `access=write`. */
+      connectUrl: string
+      connected?: OnboardingAccess
+      /** Whether Holtkeeper can invite the bot as the caller once they allow it. */
+      canInvite: boolean
+      /** The role a person needs on a repository to add it. */
+      manageRole: ForgeRole
+    }
+
+/** `GET /api/onboarding/repositories?search=`: what the caller may add, most recently active first. */
+export interface OnboardingRepositoryList {
+  entries: { path: string; name: string; webUrl: string; added: boolean }[]
+}
+
+/** The bot's access to a repository: `low-role` is a member with too little access. */
+export type OnboardingBotAccess = 'ok' | 'missing' | 'low-role' | 'unknown'
+
+/** Who may give the bot access, and where. */
+export interface OnboardingInvite {
+  bot: OnboardingBotAccess
+  /** The role the bot needs. */
+  needs: ForgeRole
+  yourRole?: ForgeRole
+  /** Whether the caller's role manages members there. */
+  youCanInvite: boolean
+  membersUrl: string
+}
+
+/** One picked repository as the caller and the bot see it. */
+export interface OnboardingRepository extends OnboardingInvite {
+  path: string
+  webUrl: string
+  added: boolean
+  /** Why it cannot be added; absent when it can. */
+  blocked?: 'not-found' | 'archived' | 'role' | 'excluded'
+  /** A broader rule that keeps reviews quiet; only someone who manages it can change that. */
+  reviewLocked?: { pattern: string; reason?: string }
+}
+
+/** `POST /api/onboarding/check` and `/packages`: 1 to 20 paths. */
+export interface OnboardingPathsInput {
+  paths: string[]
+}
+
+export interface OnboardingCheck {
+  repositories: OnboardingRepository[]
+}
+
+/** A repository that publishes private packages the picked ones install. */
+export interface OnboardingPackageSource extends OnboardingInvite {
+  path: string
+  webUrl: string
+  packages: string[]
+}
+
+/** What the picked repositories install from the forge, from their lockfiles and go.mod files. */
+export interface OnboardingPackages {
+  sources: OnboardingPackageSource[]
+  /** Packages whose repository the caller cannot see or the lockfile does not name. */
+  unresolved: string[]
+  /** Picked repositories whose files could not be read. */
+  unread: string[]
+}
+
+/** `POST /api/onboarding/invite`: invites the bot as the caller, `review` as Developer, `packages` as Reporter. */
+export interface OnboardingInviteInput {
+  path: string
+  purpose: 'review' | 'packages'
+}
+
+/** `POST /api/onboarding/repositories`: adds the picked repositories and sets their review mode. */
+export interface OnboardingAddInput {
+  paths: string[]
+  review: { mode: 'automatic' } | { mode: 'requested'; offer: boolean }
+}
+
+export interface OnboardingAddResult {
+  added: RepoRef[]
+  /** Repositories whose reviews stay as a broader rule says. */
+  reviewKept: string[]
+}
+
 /** `POST /api/forges/:id/repositories/access`: 1 to 50 paths, e.g. `acme/app`; more answer 400. */
 export interface RepoAccessBatchInput {
   paths: string[]
