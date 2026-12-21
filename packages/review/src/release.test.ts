@@ -490,16 +490,33 @@ describe('matchApprovalRules', () => {
     ).toBe('No rule allows approval.')
   })
 
-  test('declines a diff too large to show whole without asking the model', async () => {
+  test('passes full changed file list and truncated diff to the model when diff exceeds limit', async () => {
     const { agent, tasks } = fakeAgent({
-      review: [{ decision: 'approve', rule: 'Never', reason: 'x' }],
+      review: [
+        { decision: 'approve', rule: 'Dependency updates', reason: 'Only lockfile changed.' },
+      ],
     })
-    const files = [{ ...input.files[0]!, diff: `+${'x'.repeat(20_000)}` }]
+    const files = [
+      { ...input.files[0]!, diff: `+${'x'.repeat(35_000)}` },
+      {
+        oldPath: 'package-lock.json',
+        newPath: 'package-lock.json',
+        status: 'modified' as const,
+        diff: '+y',
+      },
+    ]
     const usage = { turns: 0 }
     expect(await matchApprovalRules({ agent, rules, ...input, files, usage })).toEqual({
-      approve: false,
-      reason: 'The diff is too large to check against the rules.',
+      approve: true,
+      rule: 'Dependency updates',
+      reason: 'Only lockfile changed.',
     })
-    expect(tasks).toHaveLength(0)
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]?.prompt).toContain('Changed files (2):')
+    expect(tasks[0]?.prompt).toContain('- package.json (modified)')
+    expect(tasks[0]?.prompt).toContain('- package-lock.json (modified)')
+    expect(tasks[0]?.prompt).toContain(
+      'Diff (truncated at 30000 characters; 1 remaining file(s) omitted',
+    )
   })
 })
