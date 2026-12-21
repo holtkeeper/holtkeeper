@@ -47,7 +47,7 @@ import type { Job } from '@holtkeeper/store'
 import { Hono } from 'hono'
 
 import { setBannerHidden } from '../approvals.ts'
-import { revokeApproval, syncApprovalBanners } from '../auto-approve.ts'
+import { checkMergeRequestApproval, revokeApproval, syncApprovalBanners } from '../auto-approve.ts'
 import { type Env, type ServerDeps, publicUrlOf } from '../context.ts'
 import {
   BOT_NAME,
@@ -861,6 +861,11 @@ export function reviewActionRoutes(deps: ServerDeps) {
         outcome: 'ok',
         details: { finding: payload.finding },
       })
+      const recheck = checkMergeRequestApproval(deps, repo, payload.mr)
+        .then(() => undefined)
+        .catch(() => undefined)
+      if (deps.onBackground) deps.onBackground(recheck)
+      else void recheck
     } catch (error) {
       await store.reviewSignals.release(key)
       throw error

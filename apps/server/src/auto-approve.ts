@@ -252,6 +252,12 @@ function releaseChecks(input: {
   return checks
 }
 
+export interface CheckApprovalResult {
+  status: 'approved' | 'already-approved' | 'revoked' | 'declined' | 'not-configured' | 'error'
+  reason: string
+  rule?: string
+}
+
 /**
  * Approves `mr` through the forge at its head, posts or edits the approval note and records the
  * decision; a refused approval is recorded as declined instead.
@@ -259,28 +265,22 @@ function releaseChecks(input: {
 async function approve(
   deps: Deps,
   forge: GitForge,
-  input: AutoApproveInput,
+  input: Pick<AutoApproveInput, 'repo' | 'mergeRequest' | 'messages' | 'log'>,
   decision: Omit<ApprovalDecision, 'outcome'>,
   note: { conditions: ApprovalNoteCondition[]; virtual: boolean },
-): Promise<void> {
+): Promise<CheckApprovalResult> {
   const { repo, mergeRequest: mr, messages } = input
   if (!forge.approveMergeRequest) {
-    await deps.store.approvals.record({
-      ...decision,
-      outcome: 'declined',
-      reason: 'The forge cannot approve merge requests.',
-    })
-    return
+    const reason = 'The forge cannot approve merge requests.'
+    await deps.store.approvals.record({ ...decision, outcome: 'declined', reason })
+    return { status: 'declined', reason, ...(decision.rule && { rule: decision.rule }) }
   }
   try {
     await forge.approveMergeRequest(repo.path, mr.id, { sha: mr.headSha })
   } catch (error) {
-    await deps.store.approvals.record({
-      ...decision,
-      outcome: 'declined',
-      reason: `The forge refused the approval: ${error instanceof Error ? error.message : String(error)}`,
-    })
-    return
+    const reason = `The forge refused the approval: ${error instanceof Error ? error.message : String(error)}`
+    await deps.store.approvals.record({ ...decision, outcome: 'declined', reason })
+    return { status: 'declined', reason, ...(decision.rule && { rule: decision.rule }) }
   }
   const approved: ApprovalDecision = { ...decision, outcome: 'approved' }
   await deps.store.approvals.record(approved)
@@ -314,6 +314,11 @@ async function approve(
       `approval note not posted: ${error instanceof Error ? error.message : String(error)}`,
     ),
   )
+  return {
+    status: 'approved',
+    reason: decision.reason,
+    ...(decision.rule && { rule: decision.rule }),
+  }
 }
 
 /** Where the APPROVALS.md of `repo` is read: the rules page for the virtual one, else the forge file. */
@@ -469,7 +474,8 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
     }
     const { config } = approvals
     const rules = approvalRules(config.rules.text)
-    if (input.kind === 'review' && !rules.length && !config.rules.enabled) return
+    const approveAll = Boolean(config.rules.approveAll)
+    if (input.kind === 'review' && !rules.length && !config.rules.enabled && !approveAll) return
     const earlier = await deps.store.approvals.decisions({
       repo: repoKey(repo),
       mergeRequest: mr.id,
@@ -582,7 +588,7 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
           outcome: 'would-approve',
           reason: 'Every release condition holds.',
         })
-      return approve(
+      await approve(
         deps,
         forge,
         input,
@@ -595,70 +601,204 @@ export function autoApproveFor(deps: Deps): NonNullable<ReviewAnalyzerDeps['auto
         },
         { conditions: noteConditions(input, check.conditions), virtual },
       )
+      return
     }
 
-    if (!rules.length)
-      return record({
-        kind: 'rule',
-        outcome: 'declined',
-        reason: `No rules found in APPROVALS.md. ${rulesProblems(config.rules.text).map(rulesProblemText).join(' ')}`,
-      })
-    const diff = await forge.getMergeRequestDiff?.(repo.path, mr.id).catch(() => undefined)
-    const files = diff?.files ?? []
-    const paths = [
-      ...new Set(files.flatMap((file) => [file.oldPath, file.newPath]).filter(Boolean)),
-    ]
-    const blockedPaths = blockedHits(paths, config.blocked)
-    const openFindings = await openFindingsOf(forge, repo.path, mr.id, bot).catch(() => 1)
-    const guardFacts = { botAuthored, openFindings, blockedPaths, paths }
-    const guard = hardGuard(guardFacts)
-    if (guard)
-      return record({ kind: 'rule', outcome: 'declined', reason: guardReason(guard, guardFacts) })
-    if (!diff)
-      return record({ kind: 'rule', outcome: 'declined', reason: 'The diff could not be read.' })
-    if (input.data.verdict !== 'looks-good')
-      return record({
-        kind: 'rule',
-        outcome: 'declined',
-        reason: 'The review did not come back clean.',
-      })
-    if (!input.agent)
-      return record({
-        kind: 'rule',
-        outcome: 'declined',
-        reason: 'No AI provider to check the rules.',
-      })
-    const match = await matchApprovalRules({
-      agent: input.agent,
-      rules,
-      mergeRequest: { title: mr.title, description: mr.description },
-      files,
-      review: { verdict: input.data.verdict, summary: input.data.summary, findings: openFindings },
-      usage: input.usage,
+    await evaluateRuleApproval(deps, forge, approvals, {
+      repo,
+      mergeRequest: mr,
+      messages: input.messages,
+      review: { verdict: input.data.verdict, summary: input.data.summary },
+      ...(input.agent && { agent: input.agent }),
       ...(input.dir && { dir: input.dir }),
+      usage: input.usage,
       ...(input.log && { log: input.log }),
       ...(input.signal && { signal: input.signal }),
     })
-    const base = { kind: 'rule' as const, ...(match.rule && { rule: match.rule }) }
-    if (!match.approve) return record({ ...base, outcome: 'declined', reason: match.reason })
-    if (!config.rules.enabled)
-      return record({ ...base, outcome: 'would-approve', reason: match.reason })
+  }
+}
+
+async function evaluateRuleApproval(
+  deps: Deps,
+  forge: GitForge,
+  approvals: Awaited<ReturnType<typeof effectiveApprovals>>,
+  input: {
+    repo: RepoRef
+    mergeRequest: MergeRequest & { headSha: string }
+    messages: ReviewMessages
+    review?: { verdict: string; summary: string }
+    agent?: NonNullable<Extract<AutoApproveInput, { kind: 'review' }>['agent']>
+    dir?: string
+    usage: { turns: number }
+    log?: (line: string) => void
+    signal?: AbortSignal
+    requireReviewClean?: boolean
+  },
+): Promise<CheckApprovalResult> {
+  const { repo, mergeRequest: mr } = input
+  const { config } = approvals
+  const rules = approvalRules(config.rules.text)
+  const approveAll = Boolean(config.rules.approveAll)
+  const bot = deps.config.jobs.botUsernames?.[repo.forge]
+  const botAuthored = isBotAuthor(mr.author ?? '', bot)
+  const virtual = approvals.source === 'virtual'
+  const record = async (
+    fields: Pick<ApprovalDecision, 'kind' | 'reason'> & {
+      outcome: Exclude<ApprovalOutcome, 'approved' | 'revoked'>
+    } & Partial<Pick<ApprovalDecision, 'rule' | 'conditions'>>,
+  ): Promise<CheckApprovalResult> => {
+    await deps.store.approvals.record(decisionOf(deps, repo, mr, fields))
+    return {
+      status: 'declined',
+      reason: fields.reason,
+      ...(fields.rule && { rule: fields.rule }),
+    }
+  }
+
+  if (approveAll) {
+    const reason = 'Approve all merge requests is enabled.'
+    const rule = 'All merge requests'
+    const base = { kind: 'rule' as const, rule }
+    if (!config.rules.enabled) {
+      await record({ ...base, outcome: 'would-approve', reason })
+      return { status: 'declined', reason: 'Auto-approve by rules is turned off.', rule }
+    }
     return approve(
       deps,
       forge,
       input,
-      decisionOf(deps, repo, mr, { ...base, outcome: 'approved', reason: match.reason }),
-      {
-        conditions: [
-          { id: 'reviewClean' },
-          { id: 'notBot' },
-          { id: 'paths' },
-          { id: 'rule', reason: match.reason },
-        ],
-        virtual,
-      },
+      decisionOf(deps, repo, mr, { ...base, outcome: 'approved', reason }),
+      { conditions: [{ id: 'rule', reason }], virtual },
     )
   }
+
+  if (!rules.length)
+    return record({
+      kind: 'rule',
+      outcome: 'declined',
+      reason: `No rules found in APPROVALS.md. ${rulesProblems(config.rules.text).map(rulesProblemText).join(' ')}`,
+    })
+  const diff = await forge.getMergeRequestDiff?.(repo.path, mr.id).catch(() => undefined)
+  const files = diff?.files ?? []
+  const paths = [...new Set(files.flatMap((file) => [file.oldPath, file.newPath]).filter(Boolean))]
+  const blockedPaths = blockedHits(paths, config.blocked)
+  const openFindings = await openFindingsOf(forge, repo.path, mr.id, bot).catch(() => 1)
+  const guardFacts = { botAuthored, openFindings, blockedPaths, paths }
+  const guard = hardGuard(guardFacts)
+  if (guard)
+    return record({ kind: 'rule', outcome: 'declined', reason: guardReason(guard, guardFacts) })
+  if (!diff)
+    return record({ kind: 'rule', outcome: 'declined', reason: 'The diff could not be read.' })
+  if (input.requireReviewClean !== false && input.review && input.review.verdict !== 'looks-good')
+    return record({
+      kind: 'rule',
+      outcome: 'declined',
+      reason: 'The review did not come back clean.',
+    })
+  const agent = input.agent ?? (await deps.automaticAgentFor?.(repo, 'agent:auto-approve'))
+  if (!agent)
+    return record({
+      kind: 'rule',
+      outcome: 'declined',
+      reason: 'No AI provider to check the rules.',
+    })
+  const match = await matchApprovalRules({
+    agent,
+    rules,
+    mergeRequest: { title: mr.title, description: mr.description },
+    files,
+    review: {
+      verdict: input.review?.verdict ?? 'looks-good',
+      summary: input.review?.summary ?? 'No open findings.',
+      findings: openFindings,
+    },
+    usage: input.usage,
+    ...(input.dir && { dir: input.dir }),
+    ...(input.log && { log: input.log }),
+    ...(input.signal && { signal: input.signal }),
+  })
+  const base = { kind: 'rule' as const, ...(match.rule && { rule: match.rule }) }
+  if (!match.approve) return record({ ...base, outcome: 'declined', reason: match.reason })
+  if (!config.rules.enabled) {
+    await record({ ...base, outcome: 'would-approve', reason: match.reason })
+    return { status: 'declined', reason: 'Auto-approve by rules is turned off.', ...base }
+  }
+  return approve(
+    deps,
+    forge,
+    input,
+    decisionOf(deps, repo, mr, { ...base, outcome: 'approved', reason: match.reason }),
+    {
+      conditions: [
+        { id: 'reviewClean' },
+        { id: 'notBot' },
+        { id: 'paths' },
+        { id: 'rule', reason: match.reason },
+      ],
+      virtual,
+    },
+  )
+}
+
+/**
+ * Checks whether `mergeRequest` of `repo` can be approved right now under the repository's
+ * APPROVALS.md rules (used by `/holtkeeper approve`, after dismissing a finding, and on MR
+ * open/update when `approveAll` is on).
+ */
+export async function checkMergeRequestApproval(
+  deps: Deps,
+  repo: RepoRef,
+  mergeRequest: number,
+  options: { allowRevoked?: boolean; onlyApproveAll?: boolean } = {},
+): Promise<CheckApprovalResult> {
+  const forge = forgeOf(deps, repo)
+  if (!forge?.getMergeRequest)
+    return { status: 'error', reason: 'The forge is not available for this repository.' }
+  const approvals = await effectiveApprovals(deps, repo)
+  if (approvals.unreadable)
+    return { status: 'error', reason: 'The repository APPROVALS.md could not be read.' }
+  const { config } = approvals
+  const approveAll = Boolean(config.rules.approveAll)
+  if (options.onlyApproveAll && (!config.rules.enabled || !approveAll))
+    return { status: 'not-configured', reason: 'Approve all is not enabled.' }
+  const rules = approvalRules(config.rules.text)
+  if (!config.rules.enabled)
+    return { status: 'not-configured', reason: 'Auto-approve by rules is turned off.' }
+  if (!approveAll && !rules.length)
+    return {
+      status: 'not-configured',
+      reason: `No rules found in APPROVALS.md. ${rulesProblems(config.rules.text).map(rulesProblemText).join(' ')}`,
+    }
+  const mr = await forge.getMergeRequest(repo.path, mergeRequest).catch(() => undefined)
+  if (!mr || !mr.headSha)
+    return { status: 'error', reason: 'Could not load the merge request or its head commit.' }
+  if (mr.draft) return { status: 'declined', reason: 'Draft merge requests are not approved.' }
+  if (mr.state && mr.state !== 'open')
+    return { status: 'declined', reason: `Merge request is ${mr.state}.` }
+  const earlier = await deps.store.approvals.decisions({
+    repo: repoKey(repo),
+    mergeRequest: mr.id,
+    limit: 1,
+  })
+  const last = earlier[0]
+  if (last?.head === mr.headSha) {
+    if (last.outcome === 'approved')
+      return {
+        status: 'already-approved',
+        reason: 'This commit was already approved by Holtkeeper.',
+        ...(last.rule && { rule: last.rule }),
+      }
+    if (last.outcome === 'revoked' && !options.allowRevoked)
+      return { status: 'revoked', reason: 'Approval for this commit was revoked.' }
+  }
+  const messages = await serverReviewMessages(deps, repo, mr.description ?? '')
+  return evaluateRuleApproval(deps, forge, approvals, {
+    repo,
+    mergeRequest: { ...mr, headSha: mr.headSha },
+    messages,
+    usage: { turns: 0 },
+    requireReviewClean: false,
+  })
 }
 
 /** `HH:MM UTC` of `date`. */

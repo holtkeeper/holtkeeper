@@ -43,7 +43,7 @@ import { z } from 'zod'
 import { inFleet } from './access-sync.ts'
 import { activityServiceFor } from './activity.ts'
 import { appendAudit } from './audit.ts'
-import { revokeApproval } from './auto-approve.ts'
+import { checkMergeRequestApproval, revokeApproval } from './auto-approve.ts'
 import { type ServerDeps } from './context.ts'
 import { signInProviderFor } from './forge-actors.ts'
 import { noteDefaultBranchPush } from './freshness.ts'
@@ -509,6 +509,11 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           : event.action === 'update' && (event.newCommits || event.leftDraft)
             ? 'update'
             : undefined
+      if (action && !mr.draft && head)
+        inBackground(
+          'auto-approve: approve-all failed',
+          checkMergeRequestApproval(deps, repo, mr.id, { onlyApproveAll: true }),
+        )
       const builtIn = await builtInReview(event, action, policy)
       const release =
         action && !mr.draft && builtIn.enqueued.length === 0 && head
@@ -650,6 +655,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         : undefined
       const knownCommand = (name: string) =>
         name === 'review' ||
+        name === 'approve' ||
         name in (config.jobs?.commands ?? {}) ||
         mergeRequestCommands(deps)
           .router()
@@ -748,6 +754,30 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           return fromPolicies.length
             ? { enqueued: [...fromPolicies, ...outcome.enqueued] }
             : outcome
+        }
+        if (line.name === 'approve') {
+          if (event.noteId !== undefined && forge?.addNoteMark)
+            inBackground(
+              'approve command: marking the note failed',
+              forge.addNoteMark(repo.path, iid, event.noteId, 'seen'),
+            )
+          const outcome = await checkMergeRequestApproval(deps, repo, iid, { allowRevoked: true })
+          if (outcome.status !== 'approved') {
+            const reply =
+              outcome.status === 'already-approved'
+                ? 'This merge request is already approved at the current commit.'
+                : `Not approved: ${outcome.reason}`
+            inBackground('approve command: answering failed', answer(reply))
+          }
+          await audit(
+            'approvals.command',
+            repo,
+            { mergeRequest: iid, status: outcome.status, reason: outcome.reason },
+            { author: event.author },
+          )
+          return fromPolicies.length
+            ? { enqueued: fromPolicies }
+            : ignore(`approve command: ${outcome.status}`)
         }
 
         let queued: string[] = []

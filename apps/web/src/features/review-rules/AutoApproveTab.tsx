@@ -287,36 +287,56 @@ export function AutoApproveTab({ repo }: { repo: RepoRef }) {
               isSelected={config.rules.enabled}
               onChange={(on) => change((next) => void (next.rules.enabled = on))}
             />
-            <div className="flex flex-wrap gap-1.5">
-              {data.templates.map((template) => (
-                <Button
-                  key={template.id}
-                  variant="secondary"
-                  size="sm"
-                  onPress={() =>
-                    change(
-                      (next) => void (next.rules.text = addTemplate(next.rules.text, template)),
-                    )
-                  }
-                >
-                  + {template.title}
-                </Button>
-              ))}
-            </div>
-            <TextField
-              label="Rules"
-              value={config.rules.text}
-              onChange={(value) => change((next) => void (next.rules.text = value))}
-              multiline
-              rows={10}
-              mono
-              placeholder={'## Docs only\nApprove when the MR only changes Markdown files.'}
+            <Checkbox
+              label="Approve all merge requests without checking rules or review findings"
+              isSelected={Boolean(config.rules.approveAll)}
+              onChange={(on) =>
+                change((next) => {
+                  next.rules.approveAll = on
+                  if (on) next.rules.enabled = true
+                })
+              }
             />
-            <RulesCheck
-              rules={config.rules}
-              editable={editable}
-              onChange={(text) => change((next) => void (next.rules.text = text))}
-            />
+            {config.rules.approveAll ? (
+              <Notice tone="warning" title="All checks skipped">
+                Every non-draft merge request in this repository will be approved automatically on
+                open, push, or review without running AI rule checks, blocked path checks, or
+                waiting for clean reviews.
+              </Notice>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  {data.templates.map((template) => (
+                    <Button
+                      key={template.id}
+                      variant="secondary"
+                      size="sm"
+                      onPress={() =>
+                        change(
+                          (next) => void (next.rules.text = addTemplate(next.rules.text, template)),
+                        )
+                      }
+                    >
+                      + {template.title}
+                    </Button>
+                  ))}
+                </div>
+                <TextField
+                  label="Rules"
+                  value={config.rules.text}
+                  onChange={(value) => change((next) => void (next.rules.text = value))}
+                  multiline
+                  rows={10}
+                  mono
+                  placeholder={'## Docs only\nApprove when the MR only changes Markdown files.'}
+                />
+                <RulesCheck
+                  rules={config.rules}
+                  editable={editable}
+                  onChange={(text) => change((next) => void (next.rules.text = text))}
+                />
+              </>
+            )}
           </div>
         </Panel>
         <Panel

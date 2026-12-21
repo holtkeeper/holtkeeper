@@ -66,7 +66,11 @@ const configSchema = z.object({
       })
       .optional(),
   }),
-  rules: z.object({ enabled: z.boolean(), text: z.string().max(50_000) }),
+  rules: z.object({
+    enabled: z.boolean(),
+    approveAll: z.boolean().optional(),
+    text: z.string().max(50_000),
+  }),
   blocked: z.array(z.string().trim().min(1).max(300)).max(200),
 })
 
@@ -183,6 +187,7 @@ export function approvalRoutes(deps: ServerDeps) {
         conditions: body.config.release.conditions,
         ...(body.config.release.hours && { hours: body.config.release.hours }),
         rules: body.config.rules.enabled,
+        approveAll: Boolean(body.config.rules.approveAll),
         blocked: body.config.blocked,
         ...(before && { previousVersion: before.version }),
       },

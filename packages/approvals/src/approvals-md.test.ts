@@ -46,7 +46,11 @@ describe('parseApprovalsMd', () => {
         conditions: ['pipeline', 'paths'],
         hours: { days: 'weekdays', from: '09:00', to: '17:30', timeZone: 'Europe/Berlin' },
       },
-      rules: { enabled: true, text: '## Never\nDo not approve widget migrations.' },
+      rules: {
+        enabled: true,
+        approveAll: false,
+        text: '## Never\nDo not approve widget migrations.',
+      },
       blocked: ['**/CODEOWNERS', 'deploy/**'],
     })
   })
@@ -63,10 +67,16 @@ describe('parseApprovalsMd', () => {
         conditions: ['pipeline' as const, 'reviewed' as const],
         hours: { days: 'all' as const, from: '08:00', to: '20:00', timeZone: 'UTC' },
       },
-      rules: { enabled: false, text: '## Docs only\nApprove docs.' },
+      rules: { enabled: false, approveAll: false, text: '## Docs only\nApprove docs.' },
       blocked: ['**/*.env*', '.gitlab-ci.yml'],
     }
     expect(parseApprovalsMd(renderApprovalsMd(config))).toEqual(config)
+    const approveAll = {
+      ...config,
+      rules: { enabled: true, approveAll: true, text: '' },
+    }
+    expect(parseApprovalsMd(renderApprovalsMd(approveAll))).toEqual(approveAll)
+    expect(blockingRulesProblems(approveAll.rules)).toEqual([])
     const none = { ...defaultApprovalsConfig(), blocked: [] }
     expect(parseApprovalsMd(renderApprovalsMd(none))).toEqual(none)
   })

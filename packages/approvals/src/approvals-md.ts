@@ -41,6 +41,8 @@ export interface ApprovalsConfig {
   }
   rules: {
     enabled: boolean
+    /** Approve every merge request without running AI rule checks or requiring clean reviews. */
+    approveAll?: boolean
     /** Markdown, one `##` section per rule; sections whose heading starts with "Never" forbid. */
     text: string
   }
@@ -51,7 +53,7 @@ export interface ApprovalsConfig {
 /** A new repository's settings: everything off, every release condition, the default blocked paths. */
 export const defaultApprovalsConfig = (): ApprovalsConfig => ({
   release: { enabled: false, conditions: [...RELEASE_CONDITIONS] },
-  rules: { enabled: false, text: '' },
+  rules: { enabled: false, approveAll: false, text: '' },
   blocked: [...DEFAULT_BLOCKED_PATHS],
 })
 
@@ -142,6 +144,7 @@ export function parseApprovalsMd(text: string): ApprovalsConfig {
     typeof data['release-hours'] === 'string' ? parseHours(data['release-hours'], zone) : undefined
   if (hours) config.release.hours = hours
   if (typeof data['rules'] === 'boolean') config.rules.enabled = data['rules']
+  if (typeof data['approve-all'] === 'boolean') config.rules.approveAll = data['approve-all']
   config.rules.text = body
   const blocked = list(data['blocked'])
   if (blocked) config.blocked = blocked
@@ -163,6 +166,7 @@ export function renderApprovalsMd(config: ApprovalsConfig): string {
         ]
       : []),
     `rules: ${config.rules.enabled}`,
+    ...(config.rules.approveAll ? ['approve-all: true'] : []),
     ...(config.blocked.length
       ? ['blocked:', ...config.blocked.map((glob) => `  - ${quoted(glob)}`)]
       : ['blocked: []']),
@@ -277,7 +281,9 @@ export function rulesProblemText(problem: RulesProblem): string {
  * ignored or no rule at all. With the switch off nothing blocks.
  */
 export const blockingRulesProblems = (rules: ApprovalsConfig['rules']): RulesProblem[] =>
-  rules.enabled ? rulesProblems(rules.text).filter((problem) => problem.id !== 'only-never') : []
+  rules.enabled && !rules.approveAll
+    ? rulesProblems(rules.text).filter((problem) => problem.id !== 'only-never')
+    : []
 
 /** Headings to offer for a rule written without one. */
 export const SUGGESTED_HEADINGS: readonly string[] = [

@@ -102,6 +102,7 @@ export const isConfigured = (approvals: EffectiveApprovals) =>
   approvals.source !== 'none' &&
   (approvals.config.release.enabled ||
     approvals.config.rules.enabled ||
+    Boolean(approvals.config.rules.approveAll) ||
     approvals.config.rules.text.trim().length > 0)
 
 const bannerKey = (repo: RepoRef) => `approvals:banner-hidden:${repoKey(repo)}`

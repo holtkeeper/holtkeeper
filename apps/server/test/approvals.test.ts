@@ -15,7 +15,12 @@ import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 
 import { createApp } from '../src/app.ts'
-import { autoApproveFor, revokeApproval, syncApprovalBanners } from '../src/auto-approve.ts'
+import {
+  autoApproveFor,
+  checkMergeRequestApproval,
+  revokeApproval,
+  syncApprovalBanners,
+} from '../src/auto-approve.ts'
 
 let realFile: string | undefined
 let readFails = false
@@ -34,6 +39,7 @@ const forge = {
     id,
     title: 'Release',
     description: '',
+    author: 'alice',
     webUrl: `https://forge.test/shapes/circle/-/merge_requests/${id}`,
     headSha: 'h1',
   }),
@@ -573,5 +579,44 @@ describe('auto-approve', () => {
     expect(notes.at(-1)).toContain('Auto-approve is waiting')
     await autoApproveFor(deps)(releaseInput({ pipeline: 'success' }))
     expect(approved).toEqual(['9@h1'])
+  })
+
+  test('approveAll approves immediately without AI, clean review, or blocked-path checks', async () => {
+    await saveConfig((value) => {
+      value.rules.enabled = true
+      value.rules.approveAll = true
+      value.rules.text = ''
+    })
+    changed = ['.gitlab-ci.yml']
+    const result = await checkMergeRequestApproval(deps, ref, 30, { onlyApproveAll: true })
+    expect(result.status).toBe('approved')
+    expect(approved).toEqual(['30@h1'])
+
+    const second = await checkMergeRequestApproval(deps, ref, 30)
+    expect(second.status).toBe('already-approved')
+    expect(approved).toEqual(['30@h1'])
+  })
+
+  test('checkMergeRequestApproval approves after findings are resolved when rules match', async () => {
+    await saveConfig((value) => {
+      value.rules.enabled = true
+      value.rules.text = '## Docs only\nOnly Markdown.\n'
+    })
+    changed = ['docs/widgets.md']
+    const agent: Agent = {
+      name: 'fake',
+      run: async <Output>(task: AgentTask<Output>) => ({
+        text: task.prompt ? '' : '-',
+        output: { decision: 'approve', rule: 'Docs only', reason: 'Only docs changed.' } as Output,
+        turns: 1,
+        costUsd: 0,
+        model: 'fake',
+        usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      }),
+    }
+    deps.automaticAgentFor = async () => agent
+    const result = await checkMergeRequestApproval(deps, ref, 31)
+    expect(result).toMatchObject({ status: 'approved', rule: 'Docs only' })
+    expect(approved).toEqual(['31@h1'])
   })
 })
