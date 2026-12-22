@@ -74,10 +74,18 @@ export function figmaRoutes(deps: ServerDeps) {
   return app
 }
 
-function attachmentHeader(filename: string): string {
+const SAFE_INLINE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+])
+
+function dispositionHeader(kind: 'inline' | 'attachment', filename: string): string {
   const base = filename.split('/').at(-1) || 'export'
-  const ascii = base.replace(/[^\x20-\x7e]|["\\]/g, '_')
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`
+  const ascii = base.replace(/[^\x20-\x7e]|["\\]/gu, '_')
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`
 }
 
 export function figmaExportRoutes(deps: ServerDeps) {
@@ -89,13 +97,19 @@ export function figmaExportRoutes(deps: ServerDeps) {
     if (!found) {
       return c.json({ error: 'export not found or expired' }, 404)
     }
+    const cleanMime = found.mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
+    const forceDownload = c.req.query('download') === '1'
+    const disposition =
+      !forceDownload && SAFE_INLINE_IMAGE_MIMES.has(cleanMime) ? 'inline' : 'attachment'
     return new Response(found.bytes, {
       headers: {
         'content-type': found.mimeType,
-        'content-disposition': attachmentHeader(found.filename),
+        'content-disposition': dispositionHeader(disposition, found.filename),
         'content-length': String(found.bytes.byteLength),
         'x-content-type-options': 'nosniff',
         'content-security-policy': "default-src 'none'; sandbox",
+        'cross-origin-resource-policy': 'cross-origin',
+        'access-control-allow-origin': '*',
         'cache-control': `private, max-age=${FIGMA_EXPORT_TTL_SECONDS}`,
       },
     })

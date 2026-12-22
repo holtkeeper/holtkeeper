@@ -1054,22 +1054,26 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       content: { type: string; text?: string; mimeType?: string; data?: string }[]
       structuredContent: {
         view: string
-        attachmentPreview?: { filename: string }
-        figmaLinks?: { fileKey: string; accessRequired?: boolean; previewDataUrl?: string }[]
+        attachmentPreview?: { filename: string; previewUrl?: string; downloadUrl?: string }
+        figmaLinks?: { fileKey: string; accessRequired?: boolean; previewUrl?: string }[]
         codeActivity?: { repos: { repo: string }[]; changes: { id: string }[] }
       }
     }
     // oxlint-disable-next-line no-underscore-dangle -- MCP protocol field name
     expect(detailWithImage._meta?.ui?.resourceUri).toBe('ui://holtkeeper/jira.html')
+    expect(detailWithImage.content).toHaveLength(1)
     expect(detailWithImage.content[0]?.text).toContain('Reproduced on staging.')
     expect(detailWithImage.content[0]?.text).toContain('### Figma designs (2)')
     expect(detailWithImage.content[0]?.text).toContain('### Code & Merge Requests')
-    expect(detailWithImage.content[1]?.type).toBe('image')
-    expect(detailWithImage.content[1]?.mimeType).toBe('image/png')
+    expect(JSON.stringify(detailWithImage)).not.toContain('base64,')
+    expect(JSON.stringify(detailWithImage).length).toBeLessThan(40_000)
     expect(detailWithImage.structuredContent.attachmentPreview?.filename).toBe('screen.png')
+    expect(detailWithImage.structuredContent.attachmentPreview?.previewUrl).toContain(
+      'https://holtkeeper.example.com/attachments/',
+    )
     expect(detailWithImage.structuredContent.figmaLinks).toHaveLength(2)
-    expect(detailWithImage.structuredContent.figmaLinks?.[0]?.previewDataUrl).toContain(
-      'data:image/png;base64,',
+    expect(detailWithImage.structuredContent.figmaLinks?.[0]?.previewUrl).toContain(
+      'https://holtkeeper.example.com/figma/exports/',
     )
     expect(detailWithImage.structuredContent.figmaLinks?.[1]?.accessRequired).toBe(true)
     expect(detailWithImage.structuredContent.codeActivity?.changes.map((c) => c.id)).toContain('!7')
@@ -1105,6 +1109,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       structuredContent: {
         view: string
         cached: boolean
+        previewUrl?: string
         spec: {
           css: Record<string, string>
           children?: { css: Record<string, string>; imageRef?: string }[]
@@ -1113,12 +1118,17 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       }
     }
     expect(figInspect.structuredContent.view).toBe('inspect')
+    expect(figInspect.content).toHaveLength(1)
     expect(figInspect.content[0]?.text).toContain('flex-direction: row;')
     expect(figInspect.content[0]?.text).toContain('### CSS fidelity notes')
     expect(figInspect.content[0]?.text).toContain('iOS squircle')
     expect(figInspect.content[0]?.text).toContain('img_vip_text')
     expect(figInspect.content[0]?.text).toContain('### Root Figma properties')
-    expect(figInspect.content[1]?.type).toBe('image')
+    expect(figInspect.structuredContent.previewUrl).toContain(
+      'https://holtkeeper.example.com/figma/exports/',
+    )
+    expect(JSON.stringify(figInspect)).not.toContain('base64,')
+    expect(JSON.stringify(figInspect).length).toBeLessThan(40_000)
     expect(figInspect.structuredContent.spec.css.position).toBe('relative')
     expect(figInspect.structuredContent.spec.children?.[0]?.css.position).toBe('absolute')
     expect(figInspect.structuredContent.spec.children?.[0]?.imageRef).toBe('img_badge_1')
@@ -1298,7 +1308,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
           customFields: Record<string, unknown>
           customFieldDefs?: { id: string; kind: string; options?: { value: string }[] }[]
           properties: Record<string, unknown>
-          attachments: { previewDataUrl?: string; downloadUrl?: string }[]
+          attachments: { previewUrl?: string; downloadUrl?: string }[]
         }
       }
     }
@@ -1363,12 +1373,34 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     expect(unlinkedIssue.structuredContent.notice).toContain('Removed 1 issue link')
     expect(deletedIssueLinks).toEqual(['8801'])
     const att0 = enrichedIssue.structuredContent.issue.attachments[0]
-    expect(att0?.previewDataUrl).toContain('data:image/png;base64,')
+    expect(att0?.previewUrl).toContain('https://holtkeeper.example.com/attachments/')
     expect(att0?.downloadUrl).toContain('/attachments/')
-    const attDl = await app.request(new URL(att0!.downloadUrl!).pathname)
+    expect(att0?.downloadUrl).toContain('?download=1')
+    const attInline = await app.request(new URL(att0!.previewUrl!).pathname)
+    expect(attInline.status).toBe(200)
+    expect(attInline.headers.get('content-type')).toBe('image/png')
+    expect(attInline.headers.get('content-disposition')).toMatch(/^inline;/u)
+    expect(attInline.headers.get('cross-origin-resource-policy')).toBe('cross-origin')
+    expect(attInline.headers.get('access-control-allow-origin')).toBe('*')
+    expect(attInline.headers.get('x-content-type-options')).toBe('nosniff')
+    const dlUrl = new URL(att0!.downloadUrl!)
+    const attDl = await app.request(`${dlUrl.pathname}${dlUrl.search}`)
     expect(attDl.status).toBe(200)
-    expect(attDl.headers.get('content-type')).toBe('image/png')
-    expect(attDl.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(attDl.headers.get('content-disposition')).toMatch(/^attachment;/u)
+    for (const uri of [
+      'ui://holtkeeper/jira.html',
+      'ui://holtkeeper/figma.html',
+      'ui://holtkeeper/confluence.html',
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential resource CSP check
+      const resRead = (await rpc('resources/read', { uri })) as {
+        contents: Array<{ _meta?: { ui?: { csp?: { imageDomains?: string[] } } } }>
+      }
+      // oxlint-disable-next-line no-underscore-dangle -- MCP protocol field name
+      expect(resRead.contents[0]?._meta?.ui?.csp?.imageDomains).toContain(
+        'https://holtkeeper.example.com',
+      )
+    }
 
     // 5c. Confluence MCP tools reuse the same personal Jira token (spaces, search, tiny link, heading edit preserving macros, comment)
     const confSpaces = (await rpc('tools/call', {

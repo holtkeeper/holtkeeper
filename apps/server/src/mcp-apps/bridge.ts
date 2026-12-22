@@ -4,6 +4,16 @@ export const JIRA_APP_URI = 'ui://holtkeeper/jira.html'
 export const FIGMA_APP_URI = 'ui://holtkeeper/figma.html'
 export const CONFLUENCE_APP_URI = 'ui://holtkeeper/confluence.html'
 
+export function withPublicImageDomain(domains: readonly string[], publicUrl?: string): string[] {
+  if (!publicUrl) return [...domains]
+  try {
+    const origin = new URL(publicUrl).origin
+    return [origin, ...domains.filter((d) => d !== origin)]
+  } catch {
+    return [...domains]
+  }
+}
+
 export const MCP_APP_BASE_CSS = `
 :root {
   color-scheme: dark;

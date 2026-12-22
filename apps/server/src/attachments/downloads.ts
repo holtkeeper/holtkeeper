@@ -4,10 +4,17 @@ import { z } from 'zod'
 
 import type { ServerDeps } from '../context.ts'
 
-const STAGED_TTL_SECONDS = 1800
-const TICKET_TTL_SECONDS = 3600
+const STAGED_TTL_SECONDS = 2 * 3600
+const TICKET_TTL_SECONDS = 4 * 3600
 const TOKEN_RE = /^[0-9a-f]{48}$/u
 const MAX_FALLBACK_ENTRIES = 400
+const SAFE_INLINE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+])
 
 const storedSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -79,7 +86,7 @@ const sanitizeFilename = (raw: string): string => {
 export async function stageAttachmentDownload(
   deps: Pick<ServerDeps, 'artifacts' | 'store' | 'now'>,
   input: StageAttachmentInput,
-): Promise<{ token: string; filename: string; downloadUrl?: string }> {
+): Promise<{ token: string; filename: string; previewUrl?: string; downloadUrl?: string }> {
   const token = randomBytes(24).toString('hex')
   const filename = sanitizeFilename(input.filename)
   const ttl = input.kind === 'bytes' ? STAGED_TTL_SECONDS : TICKET_TTL_SECONDS
@@ -142,11 +149,18 @@ export async function stageAttachmentDownload(
   }
 
   const base = input.publicUrl?.replace(/\/+$/u, '')
-  const downloadUrl = base
-    ? `${base}/attachments/${token}/${encodeURIComponent(filename)}`
-    : undefined
+  const cleanMime = input.mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
+  const rawUrl = base ? `${base}/attachments/${token}/${encodeURIComponent(filename)}` : undefined
+  const isInlineImage = SAFE_INLINE_IMAGE_MIMES.has(cleanMime)
+  const previewUrl = rawUrl && isInlineImage ? rawUrl : undefined
+  const downloadUrl = rawUrl ? (isInlineImage ? `${rawUrl}?download=1` : rawUrl) : undefined
 
-  return { token, filename, ...(downloadUrl ? { downloadUrl } : {}) }
+  return {
+    token,
+    filename,
+    ...(previewUrl ? { previewUrl } : {}),
+    ...(downloadUrl ? { downloadUrl } : {}),
+  }
 }
 
 export async function readAttachmentTicket(

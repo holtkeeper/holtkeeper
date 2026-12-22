@@ -1,6 +1,12 @@
 import type { McpResource } from '@holtkeeper/agent-tools'
 
-import { FIGMA_APP_URI, MCP_APP_BASE_CSS, MCP_APP_MIME, mcpAppBridgeScript } from './bridge.ts'
+import {
+  FIGMA_APP_URI,
+  MCP_APP_BASE_CSS,
+  MCP_APP_MIME,
+  mcpAppBridgeScript,
+  withPublicImageDomain,
+} from './bridge.ts'
 
 function renderFigmaAppHtml(): string {
   return `<!doctype html>
@@ -429,7 +435,7 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
   function renderInspectTab() {
     const spec = state.spec;
     const sel = currentSelectedNode();
-    const imgSrc = state.previewDataUrl || state.thumbnailUrl;
+    const imgSrc = state.previewUrl || state.previewDataUrl || state.thumbnailUrl;
     const zoomStyle = zoom === 'fit' ? '' : 'width:' + zoom + '%;max-width:none;';
     let html = '<div class="row">';
     html += '<div class="tabs">';
@@ -459,7 +465,11 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
     html += renderSelectedNodePanel(sel);
     if (exportedAssets && exportedAssets.length) {
       for (const a of exportedAssets) {
-        html += '<div class="list-item"><span class="badge ok">' + bridge.escape((a.format || '').toUpperCase()) + '</span>';
+        html += '<div class="list-item">';
+        if (a.previewUrl) {
+          html += '<img src="' + bridge.escape(a.previewUrl) + '" alt="' + bridge.escape(a.filename || '') + '" style="width:36px;height:36px;object-fit:contain;border-radius:4px;border:1px solid var(--line);" />';
+        }
+        html += '<span class="badge ok">' + bridge.escape((a.format || '').toUpperCase()) + '</span>';
         html += '<span class="mono">' + bridge.escape((a.width && a.height ? a.width + '×' + a.height : a.sizeLabel || '')) + '</span>';
         if (a.outputBytes) html += '<span class="muted">' + Math.round(a.outputBytes / 1024 * 10) / 10 + ' KB</span>';
         if (a.filename) html += '<span class="mono muted">' + bridge.escape(a.filename) + '</span>';
@@ -499,8 +509,9 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
       if (c.libraryAccessRequired) {
         html += '<div class="notice warn">Access required (403) for library file <code>' + bridge.escape(c.fileKey) + '</code>. Open in Figma to request access.</div>';
       }
-      if (c.previewDataUrl || c.thumbnailUrl) {
-        html += '<div class="canvas ' + checker + '"><img src="' + bridge.escape(c.previewDataUrl || c.thumbnailUrl) + '" alt="' + bridge.escape(c.name) + '" /></div>';
+      const compImg = c.previewUrl || c.previewDataUrl || c.thumbnailUrl;
+      if (compImg) {
+        html += '<div class="canvas ' + checker + '"><img src="' + bridge.escape(compImg) + '" alt="' + bridge.escape(c.name) + '" /></div>';
       }
       if (c.propertyDefinitions && Object.keys(c.propertyDefinitions).length) {
         html += '<div style="display:flex;flex-direction:column;gap:4px;"><strong style="font-size:12px;">Properties</strong>';
@@ -897,19 +908,23 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
 </html>`
 }
 
-export const figmaAppResource: McpResource = {
-  name: 'holtkeeper-figma-app',
-  title: 'Holtkeeper Figma',
-  description:
-    'Interactive Figma design inspector, component/variant viewer, animation & Smart Animate inspector, CSS/token viewer, export and search workspace.',
-  uri: FIGMA_APP_URI,
-  mimeType: MCP_APP_MIME,
-  meta: {
-    ui: {
-      prefersBorder: true,
-      permissions: { clipboardWrite: {} },
-      csp: { imageDomains: ['https://*.figma.com', 'https://*.amazonaws.com'] },
+const FIGMA_IMAGE_DOMAINS = ['https://*.figma.com', 'https://*.amazonaws.com']
+
+export function figmaAppResourceFor(publicUrl?: string): McpResource {
+  return {
+    name: 'holtkeeper-figma-app',
+    title: 'Holtkeeper Figma',
+    description:
+      'Interactive Figma design inspector, component/variant viewer, animation & Smart Animate inspector, CSS/token viewer, export and search workspace.',
+    uri: FIGMA_APP_URI,
+    mimeType: MCP_APP_MIME,
+    meta: {
+      ui: {
+        prefersBorder: true,
+        permissions: { clipboardWrite: {} },
+        csp: { imageDomains: withPublicImageDomain(FIGMA_IMAGE_DOMAINS, publicUrl) },
+      },
     },
-  },
-  read: () => renderFigmaAppHtml(),
+    read: () => renderFigmaAppHtml(),
+  }
 }

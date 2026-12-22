@@ -1,6 +1,12 @@
 import type { McpResource } from '@holtkeeper/agent-tools'
 
-import { CONFLUENCE_APP_URI, MCP_APP_BASE_CSS, MCP_APP_MIME, mcpAppBridgeScript } from './bridge.ts'
+import {
+  CONFLUENCE_APP_URI,
+  MCP_APP_BASE_CSS,
+  MCP_APP_MIME,
+  mcpAppBridgeScript,
+  withPublicImageDomain,
+} from './bridge.ts'
 
 function renderConfluenceAppHtml(demoPayload?: Record<string, unknown>): string {
   const demoBoot = demoPayload
@@ -341,14 +347,15 @@ ${mcpAppBridgeScript('holtkeeper-confluence')}
       html += '<textarea data-field="newComment" placeholder="Add a comment…">' + bridge.escape(form.newComment || '') + '</textarea>';
       html += '<div class="row"><button class="btn sm primary" data-act="post-comment"' + (busy ? ' disabled' : '') + '>Post comment</button></div>';
     } else if (activeTab === 'attachments') {
-      const images = attachments.filter((a) => Boolean(a.previewDataUrl));
-      const files = attachments.filter((a) => !a.previewDataUrl);
+      const images = attachments.filter((a) => Boolean(a.previewUrl || a.previewDataUrl));
+      const files = attachments.filter((a) => !(a.previewUrl || a.previewDataUrl));
       html += '<div class="row"><label class="btn sm" style="cursor:pointer;">+ Attach file<input type="file" id="cf-att-input" style="display:none;" /></label></div>';
       if (images.length) {
         html += '<div class="hk-att-grid">';
         for (const att of images) {
+          const src = att.previewUrl || att.previewDataUrl;
           html += '<div class="hk-att-card">';
-          html += '<img class="hk-att-thumb" src="' + bridge.escape(att.previewDataUrl) + '" alt="' + bridge.escape(att.filename) + '" data-zoom-src="' + bridge.escape(att.previewDataUrl) + '" data-zoom-title="' + bridge.escape(att.filename) + '"' + (att.downloadUrl ? ' data-zoom-download="' + bridge.escape(att.downloadUrl) + '"' : '') + ' />';
+          html += '<img class="hk-att-thumb" src="' + bridge.escape(src) + '" alt="' + bridge.escape(att.filename) + '" data-zoom-src="' + bridge.escape(src) + '" data-zoom-title="' + bridge.escape(att.filename) + '"' + (att.downloadUrl ? ' data-zoom-download="' + bridge.escape(att.downloadUrl) + '"' : '') + ' />';
           html += '<div class="hk-att-foot"><span class="hk-att-name">' + bridge.escape(att.filename) + '</span>';
           if (att.downloadUrl) html += '<button class="btn sm ghost" data-link="' + bridge.escape(att.downloadUrl) + '">↓</button>';
           html += '</div></div>';
@@ -537,28 +544,32 @@ ${mcpAppBridgeScript('holtkeeper-confluence')}
 </html>`
 }
 
-export const confluenceAppResource: McpResource = {
-  name: 'holtkeeper-confluence-app',
-  title: 'Holtkeeper Confluence',
-  description:
-    'Interactive Confluence space browser, CQL search, rich document viewer, section editor, attachments and comments.',
-  uri: CONFLUENCE_APP_URI,
-  mimeType: MCP_APP_MIME,
-  meta: {
-    ui: {
-      prefersBorder: true,
-      permissions: { clipboardWrite: {} },
-      csp: {
-        imageDomains: [
-          'https://*.atlassian.net',
-          'https://*.atlassian.com',
-          'https://*.atl-paas.net',
-          'https://*.gravatar.com',
-          'https://*.wp.com',
-          'https://*.figma.com',
-        ],
+const CONFLUENCE_IMAGE_DOMAINS = [
+  'https://*.atlassian.net',
+  'https://*.atlassian.com',
+  'https://*.atl-paas.net',
+  'https://*.gravatar.com',
+  'https://*.wp.com',
+  'https://*.figma.com',
+]
+
+export function confluenceAppResourceFor(publicUrl?: string): McpResource {
+  return {
+    name: 'holtkeeper-confluence-app',
+    title: 'Holtkeeper Confluence',
+    description:
+      'Interactive Confluence space browser, CQL search, rich document viewer, section editor, attachments and comments.',
+    uri: CONFLUENCE_APP_URI,
+    mimeType: MCP_APP_MIME,
+    meta: {
+      ui: {
+        prefersBorder: true,
+        permissions: { clipboardWrite: {} },
+        csp: {
+          imageDomains: withPublicImageDomain(CONFLUENCE_IMAGE_DOMAINS, publicUrl),
+        },
       },
     },
-  },
-  read: () => renderConfluenceAppHtml(),
+    read: () => renderConfluenceAppHtml(),
+  }
 }

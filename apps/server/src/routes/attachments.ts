@@ -5,10 +5,18 @@ import { readAttachmentTicket } from '../attachments/downloads.ts'
 import type { Env, ServerDeps } from '../context.ts'
 import { userJiraServiceFor } from '../jira-qa/user-connection.ts'
 
-function attachmentHeader(filename: string): string {
+const SAFE_INLINE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+])
+
+function dispositionHeader(kind: 'inline' | 'attachment', filename: string): string {
   const base = filename.split('/').at(-1) || 'attachment'
   const ascii = base.replace(/[^\x20-\x7e]|["\\]/gu, '_')
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`
 }
 
 async function principalFor(deps: ServerDeps, principalId: string): Promise<Principal> {
@@ -73,16 +81,22 @@ export function attachmentDownloadRoutes(deps: ServerDeps) {
     }
 
     if (!bytes) return c.json({ error: 'attachment unavailable' }, 404)
+    const cleanMime = mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
+    const forceDownload = c.req.query('download') === '1'
+    const disposition =
+      !forceDownload && SAFE_INLINE_IMAGE_MIMES.has(cleanMime) ? 'inline' : 'attachment'
     const copy = new Uint8Array(bytes.byteLength)
     copy.set(bytes)
     return new Response(copy, {
       headers: {
         'content-type': mimeType,
-        'content-disposition': attachmentHeader(filename),
+        'content-disposition': dispositionHeader(disposition, filename),
         'content-length': String(copy.byteLength),
         'x-content-type-options': 'nosniff',
         'content-security-policy': "default-src 'none'; sandbox",
-        'cache-control': 'private, max-age=1800',
+        'cross-origin-resource-policy': 'cross-origin',
+        'access-control-allow-origin': '*',
+        'cache-control': 'private, max-age=7200',
       },
     })
   })

@@ -1,6 +1,5 @@
 import type { Principal } from '@holtkeeper/access'
 import {
-  type McpExtraContent,
   type McpToolResult,
   type RegistryToolset,
   ToolError,
@@ -17,31 +16,30 @@ import {
   parseConfluenceUrl,
   storageToRichHtml,
 } from '@holtkeeper/confluence'
-import { extractFigmaUrls, transformRasterImage } from '@holtkeeper/figma'
+import { extractFigmaUrls } from '@holtkeeper/figma'
 import { z } from 'zod'
 
 import { stageAttachmentDownload } from '../attachments/downloads.ts'
 import type { ServerDeps } from '../context.ts'
 import { type ResolvedConfluenceCaller, userJiraServiceFor } from '../jira-qa/user-connection.ts'
 import { CONFLUENCE_APP_URI } from '../mcp-apps/bridge.ts'
-import { confluenceAppResource } from '../mcp-apps/confluence-app.ts'
+import { confluenceAppResourceFor } from '../mcp-apps/confluence-app.ts'
 
 const CONFLUENCE_READ_TOOL = 'confluence_read'
 export const CONFLUENCE_WRITE_TOOL = 'confluence_write'
 
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 const MAX_INLINE_ATT_BYTES = 5 * 1024 * 1024
-const DOWNSCALE_THRESHOLD_BYTES = 256 * 1024
-const MAX_AUTO_PREVIEWS = 4
 const MAX_TEXT_ATT_CHARS = 24_000
 const JIRA_KEY_RE = /\b[A-Z][A-Z0-9_]+-\d+\b/gu
 
 interface EnrichedConfluenceAttachment extends ConfluenceAttachment {
-  previewDataUrl?: string
+  previewUrl?: string
   downloadUrl?: string
 }
 
 export interface ConfluenceToolsAccess {
+  publicUrl?: string
   resolveCaller(): Promise<ResolvedConfluenceCaller | undefined>
   prepareAttachments(
     pageId: string,
@@ -54,7 +52,7 @@ export interface ConfluenceToolsAccess {
     bytes: Uint8Array
     filename: string
     mimeType: string
-  }): Promise<{ downloadUrl?: string }>
+  }): Promise<{ previewUrl?: string; downloadUrl?: string }>
 }
 
 export function confluenceToolsAccess(
@@ -65,58 +63,14 @@ export function confluenceToolsAccess(
   const userJira = userJiraServiceFor(deps)
 
   return {
+    ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
     resolveCaller: () => userJira.resolveConfluenceCaller(principal, options.publicUrl),
     prepareAttachments: async (pageId, attachments) => {
       if (!attachments.length) return { items: [], attachmentUrls: {} }
-      const caller = await userJira.resolveConfluenceCaller(principal, options.publicUrl)
       const attachmentUrls: Record<string, string> = {}
-      let previewed = 0
 
       const items = await Promise.all(
         attachments.map(async (att): Promise<EnrichedConfluenceAttachment> => {
-          const cleanMime = att.mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
-          const shouldPreview =
-            Boolean(caller?.client) &&
-            IMAGE_MIMES.has(cleanMime) &&
-            att.size > 0 &&
-            att.size <= MAX_INLINE_ATT_BYTES &&
-            previewed < MAX_AUTO_PREVIEWS
-
-          if (shouldPreview && caller?.client) {
-            previewed += 1
-            const downloaded = await caller.client
-              .downloadAttachment(pageId, att.id, MAX_INLINE_ATT_BYTES)
-              .catch(() => undefined)
-            if (downloaded) {
-              const staged = await stageAttachmentDownload(deps, {
-                kind: 'bytes',
-                bytes: downloaded.bytes,
-                filename: downloaded.filename,
-                mimeType: cleanMime || downloaded.mimeType,
-                ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
-              })
-              let previewBytes = downloaded.bytes
-              let previewMime = cleanMime || downloaded.mimeType
-              if (downloaded.bytes.byteLength > DOWNSCALE_THRESHOLD_BYTES) {
-                const resized = await transformRasterImage(downloaded.bytes, {
-                  format: 'webp',
-                  size: { kind: 'width', width: 800, label: '800w' },
-                }).catch(() => undefined)
-                if (resized) {
-                  previewBytes = resized.bytes
-                  previewMime = resized.mimeType
-                }
-              }
-              const dataUrl = `data:${previewMime};base64,${Buffer.from(previewBytes).toString('base64')}`
-              attachmentUrls[att.filename] = dataUrl
-              return {
-                ...att,
-                previewDataUrl: dataUrl,
-                ...(staged.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}),
-              }
-            }
-          }
-
           const ticket = await stageAttachmentDownload(deps, {
             kind: 'confluence',
             principalId: principal.id,
@@ -126,8 +80,12 @@ export function confluenceToolsAccess(
             mimeType: att.mimeType,
             ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
           })
+          if (ticket.previewUrl) {
+            attachmentUrls[att.filename] = ticket.previewUrl
+          }
           return {
             ...att,
+            ...(ticket.previewUrl ? { previewUrl: ticket.previewUrl } : {}),
             ...(ticket.downloadUrl ? { downloadUrl: ticket.downloadUrl } : {}),
           }
         }),
@@ -143,7 +101,10 @@ export function confluenceToolsAccess(
         mimeType: input.mimeType,
         ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
       })
-      return staged.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}
+      return {
+        ...(staged.previewUrl ? { previewUrl: staged.previewUrl } : {}),
+        ...(staged.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}),
+      }
     },
   }
 }
@@ -261,7 +222,6 @@ async function buildPageResult(
     rawAttachments,
   )
 
-  const extraContent: McpExtraContent[] = []
   let attachmentNote: string | undefined
   if (options.attachmentId) {
     const downloaded = await client
@@ -269,9 +229,16 @@ async function buildPageResult(
       .catch(mapConfluenceError)
     const cleanMime = downloaded.mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
     if (IMAGE_MIMES.has(cleanMime)) {
-      const b64 = Buffer.from(downloaded.bytes).toString('base64')
-      extraContent.push({ type: 'image', data: b64, mimeType: cleanMime })
-      attachmentNote = `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)}).`
+      const staged = await access.stageBytes({
+        bytes: downloaded.bytes,
+        filename: downloaded.filename,
+        mimeType: cleanMime,
+      })
+      const urlParts = [
+        staged.previewUrl ? `preview: ${staged.previewUrl}` : '',
+        staged.downloadUrl ? `download: ${staged.downloadUrl}` : '',
+      ].filter(Boolean)
+      attachmentNote = `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)})${urlParts.length ? ` — ${urlParts.join(' · ')}` : ''}.`
     } else if (
       cleanMime.startsWith('text/') ||
       cleanMime.includes('json') ||
@@ -347,7 +314,6 @@ async function buildPageResult(
 
   return {
     text: lines.join('\n'),
-    ...(extraContent.length ? { extraContent } : {}),
     structuredContent: {
       view: 'page',
       page,
@@ -368,7 +334,7 @@ export function confluenceToolset(access: ConfluenceToolsAccess): RegistryToolse
     name: 'confluence',
     instructions:
       'Use `confluence_read` (read-only) to browse spaces, search accessible pages (CQL or full-text), read pages by URL/tiny link/ID/space+title, view children, comments, attachments and history. Use `confluence_write` to create pages, update full pages, replace a single heading section (preserving Confluence macros elsewhere), append content, add comments, or upload attachments. Confluence reuses the caller’s personal Jira/Atlassian token from Account settings.',
-    resources: [confluenceAppResource],
+    resources: [confluenceAppResourceFor(access.publicUrl)],
     tools: [
       defineTool({
         name: CONFLUENCE_READ_TOOL,

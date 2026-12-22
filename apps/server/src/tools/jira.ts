@@ -1,5 +1,4 @@
 import {
-  type McpExtraContent,
   type McpToolResult,
   type RegistryToolset,
   ToolError,
@@ -23,7 +22,7 @@ import { type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
 import type { DiscoveredIssueChanges } from '../jira-qa/discovery.ts'
 import type { ResolvedJiraCaller } from '../jira-qa/user-connection.ts'
 import { JIRA_APP_URI } from '../mcp-apps/bridge.ts'
-import { jiraAppResource } from '../mcp-apps/jira-app.ts'
+import { jiraAppResourceFor } from '../mcp-apps/jira-app.ts'
 import type { QaToolsAccess } from './qa.ts'
 
 const JIRA_READ_TOOL = 'jira_read'
@@ -63,7 +62,7 @@ export interface JiraFigmaLinkView {
   fileName?: string
   nodeName?: string
   thumbnailUrl?: string
-  previewDataUrl?: string
+  previewUrl?: string
   connected: boolean
   accessRequired?: boolean
   requestMessage?: string
@@ -85,7 +84,7 @@ export interface JiraConfluenceLinkView {
 }
 
 export interface JiraEnrichedAttachment extends JiraAttachment {
-  previewDataUrl?: string
+  previewUrl?: string
   downloadUrl?: string
   visualDescription?: string
 }
@@ -445,8 +444,8 @@ function renderFigmaLinksMarkdown(links: readonly JiraFigmaLinkView[]): string[]
       ? ' [access required — open in Figma to request access]'
       : !link.connected
         ? ' [connect personal Figma token in Account settings for previews]'
-        : link.previewDataUrl
-          ? ' [preview attached]'
+        : link.previewUrl
+          ? ` [preview: ${link.previewUrl}]`
           : ''
     lines.push(
       `- **${label}** (\`${link.fileKey}\`${link.nodeId ? ` node \`${link.nodeId}\`` : ''})${state} — ${link.url}`,
@@ -596,8 +595,13 @@ function renderRichIssueMarkdown(
       `### Attachments (${issue.attachments.length}) — pass \`attachmentId\` to inspect image or text content`,
     )
     for (const att of issue.attachments) {
+      const linkPart = att.previewUrl
+        ? ` · preview: ${att.previewUrl}`
+        : att.downloadUrl
+          ? ` · download: ${att.downloadUrl}`
+          : ''
       lines.push(
-        `- \`${att.id}\` — **${att.filename}** (${att.mimeType}, ${formatSize(att.size)}${att.authorName ? `, by ${att.authorName}` : ''})`,
+        `- \`${att.id}\` — **${att.filename}** (${att.mimeType}, ${formatSize(att.size)}${att.authorName ? `, by ${att.authorName}` : ''})${linkPart}`,
       )
       if (att.visualDescription) {
         lines.push(`  ${att.visualDescription.replaceAll('\n', '\n  ')}`)
@@ -621,14 +625,20 @@ function renderRichIssueMarkdown(
 }
 
 export interface JiraToolsAccess {
+  publicUrl?: string
   resolveCaller(): Promise<ResolvedJiraCaller | undefined>
   qa?: QaToolsAccess
+  stageBytes?: (input: {
+    bytes: Uint8Array
+    filename: string
+    mimeType: string
+  }) => Promise<{ previewUrl?: string; downloadUrl?: string }>
   discoverChanges?: (issueKey: string, issueCreatedAt?: string) => Promise<DiscoveredIssueChanges>
   resolveFigmaLinks?: (
     issueKey: string,
     texts: readonly string[],
     options?: { includeImages?: boolean },
-  ) => Promise<{ links: JiraFigmaLinkView[]; extraImages: McpExtraContent[] }>
+  ) => Promise<{ links: JiraFigmaLinkView[] }>
   resolveConfluenceLinks?: (
     issueKey: string,
     texts: readonly string[],
@@ -766,7 +776,6 @@ async function buildIssueResult(
     throw new ToolError(`Jira issue ${targetKey} was not found or is not accessible.`)
   }
 
-  const extraContent: McpExtraContent[] = []
   let attachmentNote: string | undefined
   let attachmentPreview: Record<string, unknown> | undefined
 
@@ -776,11 +785,18 @@ async function buildIssueResult(
       .catch(mapJiraError)
     const cleanMime = downloaded.mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
     if (IMAGE_MIMES.has(cleanMime) && downloaded.size <= MAX_INLINE_IMAGE_BYTES) {
-      const base64 = Buffer.from(downloaded.bytes).toString('base64')
-      extraContent.push({ type: 'image', data: base64, mimeType: cleanMime })
-      const visualDescription =
+      const [staged, visualDescription] = await Promise.all([
+        access.stageBytes
+          ? access
+              .stageBytes({
+                bytes: downloaded.bytes,
+                filename: downloaded.filename,
+                mimeType: cleanMime,
+              })
+              .catch(() => undefined)
+          : Promise.resolve(undefined),
         options.describeImages !== false && access.describeAttachmentImage
-          ? await access
+          ? access
               .describeAttachmentImage({
                 bytes: downloaded.bytes,
                 mimeType: cleanMime,
@@ -789,15 +805,19 @@ async function buildIssueResult(
                 timeoutMs: 8000,
               })
               .catch(() => undefined)
-          : undefined
+          : Promise.resolve(undefined),
+      ])
+      const previewLine = staged?.previewUrl ? `\nPreview: ${staged.previewUrl}` : ''
+      const downloadLine = staged?.downloadUrl ? `\nDownload: ${staged.downloadUrl}` : ''
       attachmentNote = visualDescription
-        ? `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)}) as an inline image block.\n\n#### Visual description & OCR\n${visualDescription}`
-        : `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)}) as an inline image block.`
+        ? `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)}).${previewLine}${downloadLine}\n\n#### Visual description & OCR\n${visualDescription}`
+        : `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)}).${previewLine}${downloadLine}`
       attachmentPreview = {
         id: options.attachmentId,
         filename: downloaded.filename,
         mimeType: cleanMime,
-        imageDataUrl: `data:${cleanMime};base64,${base64}`,
+        ...(staged?.previewUrl ? { previewUrl: staged.previewUrl } : {}),
+        ...(staged?.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}),
         ...(visualDescription ? { visualDescription } : {}),
       }
     } else if (isTextLikeMime(cleanMime, downloaded.filename)) {
@@ -825,11 +845,11 @@ async function buildIssueResult(
         ? withTimeout(
             access
               .resolveFigmaLinks(targetKey, linkTexts, { includeImages: true })
-              .catch(() => ({ links: [], extraImages: [] })),
+              .catch(() => ({ links: [] })),
             FIGMA_ENRICH_TIMEOUT_MS,
-            { links: [], extraImages: [] },
+            { links: [] },
           )
-        : Promise.resolve({ links: [], extraImages: [] }),
+        : Promise.resolve({ links: [] }),
       access.resolveConfluenceLinks
         ? withTimeout(
             access.resolveConfluenceLinks(targetKey, linkTexts, remoteLinks).catch(() => []),
@@ -872,7 +892,6 @@ async function buildIssueResult(
     ])
 
   const codeActivity = toCodeActivityView(discovered, qaTask, nameOf)
-  extraContent.push(...figmaResolved.extraImages)
   const enrichedIssue = { ...issue, attachments: enrichedAttachments }
 
   const notice = options.notices?.length ? `${options.notices.join(' · ')}.` : undefined
@@ -885,7 +904,6 @@ async function buildIssueResult(
       ...(codeActivity ? { codeActivity } : {}),
       ...(relatedContext ? { relatedContext } : {}),
     }),
-    ...(extraContent.length ? { extraContent } : {}),
     structuredContent: {
       view: 'issue',
       authMode: caller.mode,
@@ -920,7 +938,7 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
     name: 'jira',
     instructions:
       'Use `jira_read` (read-only) to search issues, search assignable users (`action: "users"`), read issue details (auto-attaches Figma & Confluence previews and attachment download links), inspect attachments, and view Git/MR/branch changes and QA notes. Use `jira_write` to create, update, transition, link/unlink issues, comment, or attach files using the caller’s personal Jira token configured in Account settings.',
-    resources: [jiraAppResource],
+    resources: [jiraAppResourceFor(access.publicUrl)],
     tools: [
       defineTool({
         name: JIRA_READ_TOOL,

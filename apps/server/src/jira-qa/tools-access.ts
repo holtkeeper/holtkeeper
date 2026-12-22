@@ -1,16 +1,10 @@
 import type { Principal } from '@holtkeeper/access'
-import type { McpExtraContent } from '@holtkeeper/agent-tools'
 import {
   ConfluenceApiError,
   extractConfluenceUrls,
   parseConfluenceUrl,
 } from '@holtkeeper/confluence'
-import {
-  FigmaApiError,
-  extractFigmaUrls,
-  figmaNodeUrl,
-  transformRasterImage,
-} from '@holtkeeper/figma'
+import { FigmaApiError, extractFigmaUrls, figmaNodeUrl } from '@holtkeeper/figma'
 import type { JiraAttachment, JiraRemoteLink } from '@holtkeeper/issues-jira'
 import type { AuditActor } from '@holtkeeper/store'
 
@@ -19,6 +13,7 @@ import type { RepoLabel } from '../api-surface/repo-arg.ts'
 import type { UsageIndex } from '../api-surface/usages.ts'
 import { stageAttachmentDownload } from '../attachments/downloads.ts'
 import type { ServerDeps } from '../context.ts'
+import { stageFigmaExport } from '../figma/exports.ts'
 import { figmaIndexerFor } from '../figma/indexer.ts'
 import { userFigmaServiceFor } from '../figma/user-connection.ts'
 import type {
@@ -35,9 +30,7 @@ import { userJiraServiceFor } from './user-connection.ts'
 const MAX_FIGMA_LINKS = 12
 const MAX_CONFLUENCE_LINKS = 8
 const MAX_AUTO_FIGMA_PREVIEWS = 4
-const MAX_AUTO_ATT_PREVIEWS = 4
 const MAX_INLINE_ATT_BYTES = 5 * 1024 * 1024
-const DOWNSCALE_THRESHOLD_BYTES = 256 * 1024
 const FIGMA_PREVIEW_TIMEOUT_MS = 5000
 const CONFLUENCE_ENRICH_TIMEOUT_MS = 4000
 const ATT_PREVIEW_TIMEOUT_MS = 4500
@@ -95,7 +88,21 @@ export function jiraToolsAccess(
       : undefined
 
   return {
+    ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
     resolveCaller: () => userJira.resolveCaller(principal, options.publicUrl),
+    stageBytes: async (input) => {
+      const staged = await stageAttachmentDownload(deps, {
+        kind: 'bytes',
+        bytes: input.bytes,
+        filename: input.filename,
+        mimeType: input.mimeType,
+        ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
+      })
+      return {
+        ...(staged.previewUrl ? { previewUrl: staged.previewUrl } : {}),
+        ...(staged.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}),
+      }
+    },
     ...(options.qa ? { qa: options.qa } : {}),
     ...(discover
       ? {
@@ -113,10 +120,10 @@ export function jiraToolsAccess(
         0,
         MAX_FIGMA_LINKS,
       )
-      if (!parsedUrls.length) return { links: [], extraImages: [] }
+      if (!parsedUrls.length) return { links: [] }
 
       const figmaCaller = await userFigma.resolveCaller(principal, options.publicUrl)
-      const resolved = await Promise.all(
+      const links = await Promise.all(
         parsedUrls.map(async (parsed, index) => {
           const prettyTitle = cleanFigmaTitle(parsed.title)
           await userFigma.rememberKnownFile({
@@ -132,7 +139,6 @@ export function jiraToolsAccess(
             ...(prettyTitle ? { title: prettyTitle } : {}),
             connected: figmaCaller.connected && Boolean(figmaCaller.client),
           }
-          let extraImage: McpExtraContent | undefined
 
           if (figmaCaller.connected && figmaCaller.client) {
             const client = figmaCaller.client
@@ -166,21 +172,29 @@ export function jiraToolsAccess(
               if (opts?.includeImages !== false && index < MAX_AUTO_FIGMA_PREVIEWS) {
                 const targetNode = parsed.nodeId ?? head.pages[0]?.id
                 if (targetNode) {
-                  const pngs = await withTimeout(
+                  const asset = await withTimeout(
                     client
-                      .exportPngBase64(parsed.fileKey, [targetNode], {
-                        scale: 0.5,
-                        maxDimension: 1200,
-                      })
-                      .catch(() => []),
+                      .renderRasterAsset(
+                        parsed.fileKey,
+                        { nodeId: targetNode },
+                        { format: 'webp', size: '1200w', quality: 82 },
+                      )
+                      .catch(() => undefined),
                     FIGMA_PREVIEW_TIMEOUT_MS,
-                    [],
+                    undefined,
                   )
-                  const png = pngs[0]
-                  if (png?.base64) {
-                    const mime = png.mimeType ?? 'image/png'
-                    view.previewDataUrl = `data:${mime};base64,${png.base64}`
-                    extraImage = { type: 'image', data: png.base64, mimeType: mime }
+                  if (asset) {
+                    const staged = await stageFigmaExport(deps, {
+                      bytes: asset.bytes,
+                      mimeType: asset.mimeType,
+                      filename: `figma-${parsed.fileKey}-${targetNode.replace(/:/g, '-')}`,
+                      extension: asset.extension,
+                      ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
+                    })
+                    if (staged.previewUrl) view.previewUrl = staged.previewUrl
+                    else if (staged.downloadUrl) view.previewUrl = staged.downloadUrl
+                  } else if (head.thumbnailUrl) {
+                    view.previewUrl = head.thumbnailUrl
                   }
                 }
               }
@@ -191,16 +205,11 @@ export function jiraToolsAccess(
               }
             }
           }
-          return { view, extraImage }
+          return view
         }),
       )
 
-      const links = resolved.map((item) => item.view)
-      const extraImages = resolved
-        .map((item) => item.extraImage)
-        .filter((item): item is McpExtraContent => item !== undefined)
-
-      return { links, extraImages }
+      return { links }
     },
     resolveConfluenceLinks: async (_issueKey, texts, remoteLinks = []) => {
       const confCaller = await userJira.resolveConfluenceCaller(principal, options.publicUrl)
@@ -311,66 +320,49 @@ export function jiraToolsAccess(
     },
     prepareAttachments: async (caller, attachments: readonly JiraAttachment[], attOpts) => {
       if (!attachments.length) return []
-      let previewed = 0
       let described = 0
       return Promise.all(
         attachments.map(async (att): Promise<JiraEnrichedAttachment> => {
           const cleanMime = att.mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
-          const shouldPreview =
+          const canDescribe =
+            Boolean(deps.agentFor) &&
+            attOpts?.describeImages !== false &&
             IMAGE_MIMES.has(cleanMime) &&
             att.size > 0 &&
             att.size <= MAX_INLINE_ATT_BYTES &&
-            previewed < MAX_AUTO_ATT_PREVIEWS
-          if (shouldPreview) {
-            previewed += 1
-            const shouldDescribe = attOpts?.describeImages !== false && described < 2
-            if (shouldDescribe) described += 1
+            described < 2
+          if (canDescribe) {
+            described += 1
             const downloaded = await withTimeout(
               caller.client.downloadAttachment(att.id, MAX_INLINE_ATT_BYTES).catch(() => undefined),
               ATT_PREVIEW_TIMEOUT_MS,
               undefined,
             )
             if (downloaded) {
-              const stagedPromise = stageAttachmentDownload(deps, {
-                kind: 'bytes',
-                bytes: downloaded.bytes,
-                filename: downloaded.filename,
-                mimeType: cleanMime || downloaded.mimeType,
-                ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
-              })
-              const describePromise = shouldDescribe
-                ? describer
-                    .describe({
-                      kind: 'jira-attachment',
-                      bytes: downloaded.bytes,
-                      mimeType: cleanMime || downloaded.mimeType,
-                      label: downloaded.filename,
-                      ...(attOpts?.issueKey
-                        ? { context: `${attOpts.issueKey} ${attOpts.issueTitle ?? ''}`.trim() }
-                        : {}),
-                      timeoutMs: 4500,
-                    })
-                    .catch(() => undefined)
-                : Promise.resolve(undefined)
               const [staged, visualDescription] = await Promise.all([
-                stagedPromise,
-                describePromise,
+                stageAttachmentDownload(deps, {
+                  kind: 'bytes',
+                  bytes: downloaded.bytes,
+                  filename: downloaded.filename,
+                  mimeType: cleanMime || downloaded.mimeType,
+                  ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
+                }),
+                describer
+                  .describe({
+                    kind: 'jira-attachment',
+                    bytes: downloaded.bytes,
+                    mimeType: cleanMime || downloaded.mimeType,
+                    label: downloaded.filename,
+                    ...(attOpts?.issueKey
+                      ? { context: `${attOpts.issueKey} ${attOpts.issueTitle ?? ''}`.trim() }
+                      : {}),
+                    timeoutMs: 4500,
+                  })
+                  .catch(() => undefined),
               ])
-              let previewMime = cleanMime || downloaded.mimeType
-              let previewBytes = downloaded.bytes
-              if (downloaded.bytes.byteLength > DOWNSCALE_THRESHOLD_BYTES) {
-                const resized = await transformRasterImage(downloaded.bytes, {
-                  format: 'webp',
-                  size: { kind: 'width', width: 800, label: '800w' },
-                }).catch(() => undefined)
-                if (resized) {
-                  previewBytes = resized.bytes
-                  previewMime = resized.mimeType
-                }
-              }
               return {
                 ...att,
-                previewDataUrl: `data:${previewMime};base64,${Buffer.from(previewBytes).toString('base64')}`,
+                ...(staged.previewUrl ? { previewUrl: staged.previewUrl } : {}),
                 ...(staged.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}),
                 ...(visualDescription ? { visualDescription } : {}),
               }
@@ -386,6 +378,7 @@ export function jiraToolsAccess(
           })
           return {
             ...att,
+            ...(ticket.previewUrl ? { previewUrl: ticket.previewUrl } : {}),
             ...(ticket.downloadUrl ? { downloadUrl: ticket.downloadUrl } : {}),
           }
         }),

@@ -4,10 +4,17 @@ import { z } from 'zod'
 
 import type { ServerDeps } from '../context.ts'
 
-export const FIGMA_EXPORT_TTL_SECONDS = 900
+export const FIGMA_EXPORT_TTL_SECONDS = 2 * 3600
 
 const TOKEN_RE = /^[0-9a-f]{48}$/
 const MAX_FALLBACK_ENTRIES = 200
+const SAFE_INLINE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+])
 
 const storedMetaSchema = z.object({
   artifactId: z.string().optional(),
@@ -26,6 +33,7 @@ export interface StagedFigmaExport {
   mimeType: string
   bytes: number
   expiresAt: string
+  previewUrl?: string
   downloadUrl?: string
 }
 
@@ -94,9 +102,11 @@ export async function stageFigmaExport(
   }
 
   const base = input.publicUrl?.replace(/\/+$/, '')
-  const downloadUrl = base
-    ? `${base}/figma/exports/${token}/${encodeURIComponent(filename)}`
-    : undefined
+  const cleanMime = input.mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
+  const rawUrl = base ? `${base}/figma/exports/${token}/${encodeURIComponent(filename)}` : undefined
+  const isInlineImage = SAFE_INLINE_IMAGE_MIMES.has(cleanMime)
+  const previewUrl = rawUrl && isInlineImage ? rawUrl : undefined
+  const downloadUrl = rawUrl ? (isInlineImage ? `${rawUrl}?download=1` : rawUrl) : undefined
 
   return {
     token,
@@ -104,6 +114,7 @@ export async function stageFigmaExport(
     mimeType: input.mimeType,
     bytes: meta.bytes,
     expiresAt,
+    ...(previewUrl ? { previewUrl } : {}),
     ...(downloadUrl ? { downloadUrl } : {}),
   }
 }

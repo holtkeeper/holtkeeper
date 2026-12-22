@@ -1,6 +1,12 @@
 import type { McpResource } from '@holtkeeper/agent-tools'
 
-import { JIRA_APP_URI, MCP_APP_BASE_CSS, MCP_APP_MIME, mcpAppBridgeScript } from './bridge.ts'
+import {
+  JIRA_APP_URI,
+  MCP_APP_BASE_CSS,
+  MCP_APP_MIME,
+  mcpAppBridgeScript,
+  withPublicImageDomain,
+} from './bridge.ts'
 
 function renderJiraAppHtml(): string {
   return `<!doctype html>
@@ -607,7 +613,7 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     html += '<div class="hk-media-grid">';
     for (const link of links) {
       const title = link.nodeName || link.fileName || link.title || link.fileKey;
-      const thumb = link.previewDataUrl || link.thumbnailUrl;
+      const thumb = link.previewUrl || link.previewDataUrl || link.thumbnailUrl;
       html += '<div class="hk-media-card">';
       if (thumb) {
         html += '<img class="hk-media-thumb" src="' + bridge.escape(thumb) + '" alt="' + bridge.escape(title) + '" data-zoom-src="' + bridge.escape(thumb) + '" data-zoom-title="' + bridge.escape(title) + '" />';
@@ -798,8 +804,8 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
   }
 
   function renderAttachments(attachments, preview) {
-    const images = attachments.filter((a) => Boolean(a.previewDataUrl));
-    const files = attachments.filter((a) => !a.previewDataUrl);
+    const images = attachments.filter((a) => Boolean(a.previewUrl || a.previewDataUrl));
+    const files = attachments.filter((a) => !(a.previewUrl || a.previewDataUrl));
     let html = '<section class="hk-section"><div class="hk-section-head">';
     html += '<h3 class="hk-section-title">Attachments <span class="hk-count">' + attachments.length + '</span></h3>';
     html += '<label class="btn sm" style="cursor:pointer;">+ Attach file<input type="file" id="att-input" style="display:none;" /></label></div>';
@@ -807,8 +813,9 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     if (images.length) {
       html += '<div class="hk-att-grid">';
       for (const att of images) {
+        const src = att.previewUrl || att.previewDataUrl;
         html += '<div class="hk-att-card">';
-        html += '<img class="hk-att-thumb" src="' + bridge.escape(att.previewDataUrl) + '" alt="' + bridge.escape(att.filename) + '" data-zoom-src="' + bridge.escape(att.previewDataUrl) + '" data-zoom-title="' + bridge.escape(att.filename) + '"' + (att.downloadUrl ? ' data-zoom-download="' + bridge.escape(att.downloadUrl) + '"' : '') + ' />';
+        html += '<img class="hk-att-thumb" src="' + bridge.escape(src) + '" alt="' + bridge.escape(att.filename) + '" data-zoom-src="' + bridge.escape(src) + '" data-zoom-title="' + bridge.escape(att.filename) + '"' + (att.downloadUrl ? ' data-zoom-download="' + bridge.escape(att.downloadUrl) + '"' : '') + ' />';
         html += '<div class="hk-att-foot"><span class="hk-att-name" title="' + bridge.escape(att.filename) + '">' + bridge.escape(att.filename) + '</span>';
         html += '<span class="dim" style="font-size:10.5px;">' + ui.fmtBytes(att.size) + '</span>';
         if (att.downloadUrl) html += '<button class="btn sm ghost" data-link="' + bridge.escape(att.downloadUrl) + '" title="Download">↓</button>';
@@ -827,9 +834,10 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
       html += '</div></div>';
     }
 
-    if (preview && !attachments.some((a) => a.id === preview.id && a.previewDataUrl)) {
-      if (preview.imageDataUrl) {
-        html += '<img class="cf-inline-img" src="' + bridge.escape(preview.imageDataUrl) + '" alt="' + bridge.escape(preview.filename) + '" data-zoom-src="' + bridge.escape(preview.imageDataUrl) + '" data-zoom-title="' + bridge.escape(preview.filename) + '" />';
+    if (preview && !attachments.some((a) => a.id === preview.id && (a.previewUrl || a.previewDataUrl))) {
+      const pSrc = preview.previewUrl || preview.imageDataUrl;
+      if (pSrc) {
+        html += '<img class="cf-inline-img" src="' + bridge.escape(pSrc) + '" alt="' + bridge.escape(preview.filename) + '" data-zoom-src="' + bridge.escape(pSrc) + '" data-zoom-title="' + bridge.escape(preview.filename) + '"' + (preview.downloadUrl ? ' data-zoom-download="' + bridge.escape(preview.downloadUrl) + '"' : '') + ' />';
       } else if (preview.textExcerpt) {
         html += '<div><div class="muted mono" style="margin-bottom:4px;">' + bridge.escape(preview.filename) + '</div><pre class="code">' + bridge.escape(preview.textExcerpt) + '</pre></div>';
       }
@@ -1574,29 +1582,33 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
 </html>`
 }
 
-export const jiraAppResource: McpResource = {
-  name: 'holtkeeper-jira-app',
-  title: 'Holtkeeper Jira',
-  description:
-    'Interactive Jira task workspace with searchable user picker, typed custom fields, issue linking, Confluence and Figma previews, attachment gallery, code activity and token setup.',
-  uri: JIRA_APP_URI,
-  mimeType: MCP_APP_MIME,
-  meta: {
-    ui: {
-      prefersBorder: true,
-      permissions: { clipboardWrite: {} },
-      csp: {
-        imageDomains: [
-          'https://*.figma.com',
-          'https://*.amazonaws.com',
-          'https://*.atl-paas.net',
-          'https://*.atlassian.com',
-          'https://*.atlassian.net',
-          'https://*.gravatar.com',
-          'https://*.wp.com',
-        ],
+const JIRA_IMAGE_DOMAINS = [
+  'https://*.figma.com',
+  'https://*.amazonaws.com',
+  'https://*.atl-paas.net',
+  'https://*.atlassian.com',
+  'https://*.atlassian.net',
+  'https://*.gravatar.com',
+  'https://*.wp.com',
+]
+
+export function jiraAppResourceFor(publicUrl?: string): McpResource {
+  return {
+    name: 'holtkeeper-jira-app',
+    title: 'Holtkeeper Jira',
+    description:
+      'Interactive Jira task workspace with searchable user picker, typed custom fields, issue linking, Confluence and Figma previews, attachment gallery, code activity and token setup.',
+    uri: JIRA_APP_URI,
+    mimeType: MCP_APP_MIME,
+    meta: {
+      ui: {
+        prefersBorder: true,
+        permissions: { clipboardWrite: {} },
+        csp: {
+          imageDomains: withPublicImageDomain(JIRA_IMAGE_DOMAINS, publicUrl),
+        },
       },
     },
-  },
-  read: () => renderJiraAppHtml(),
+    read: () => renderJiraAppHtml(),
+  }
 }

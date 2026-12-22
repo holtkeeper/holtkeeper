@@ -1,6 +1,5 @@
 import type { Principal } from '@holtkeeper/access'
 import {
-  type McpExtraContent,
   type McpToolResult,
   type RegistryToolset,
   ToolError,
@@ -11,6 +10,7 @@ import {
   type DesignSpecNode,
   FigmaApiError,
   type FigmaAnimationSpec,
+  type FigmaClient,
   type FigmaComponentInspectResult,
   type FigmaProjectFile,
   type FigmaReferencedComponentSummary,
@@ -34,17 +34,15 @@ import {
   userFigmaServiceFor,
 } from '../figma/user-connection.ts'
 import { FIGMA_APP_URI } from '../mcp-apps/bridge.ts'
-import { figmaAppResource } from '../mcp-apps/figma-app.ts'
+import { figmaAppResourceFor } from '../mcp-apps/figma-app.ts'
 import { createVisualDescriber } from '../vision/describe.ts'
 
 const FIGMA_INSPECT_TOOL = 'figma_inspect'
 const FIGMA_EXPORT_TOOL = 'figma_export'
 const FIGMA_FIND_TOOL = 'figma_find'
 
-const INLINE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
-const MAX_INLINE_EXPORT_BYTES = 1536 * 1024
-
 export interface FigmaToolsAccess {
+  publicUrl?: string
   resolveCaller(): Promise<ResolvedFigmaCaller>
   stageExport(input: {
     bytes: Uint8Array
@@ -89,6 +87,7 @@ export function figmaToolsAccess(
   const service = userFigmaServiceFor(deps)
   const describer = createVisualDescriber(deps)
   return {
+    ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
     resolveCaller: () => service.resolveCaller(principal, options.publicUrl),
     stageExport: (input) =>
       stageFigmaExport(deps, {
@@ -532,12 +531,37 @@ const fmtBytes = (n: number) =>
       ? `${(n / 1024).toFixed(1)} KB`
       : `${(n / (1024 * 1024)).toFixed(2)} MB`
 
+async function stageNodePreview(
+  client: FigmaClient,
+  access: FigmaToolsAccess,
+  fileKey: string,
+  nodeId: string,
+  refresh?: boolean,
+): Promise<{ previewUrl?: string; bytes: Uint8Array; mimeType: string } | undefined> {
+  const asset = await client
+    .renderRasterAsset(fileKey, { nodeId }, { format: 'webp', size: '1400w', quality: 84, refresh })
+    .catch(() => undefined)
+  if (!asset) return undefined
+  const staged = await access.stageExport({
+    bytes: asset.bytes,
+    mimeType: asset.mimeType,
+    filename: `preview-${fileKey}-${nodeId.replace(/:/g, '-')}`,
+    extension: asset.extension,
+  })
+  const previewUrl = staged.previewUrl ?? staged.downloadUrl
+  return {
+    ...(previewUrl ? { previewUrl } : {}),
+    bytes: asset.bytes,
+    mimeType: asset.mimeType,
+  }
+}
+
 export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
   return {
     name: 'figma',
     instructions:
-      'Use `figma_inspect` for Auto Layout CSS, styles, tokens, assets, comments and inline PNG preview; `figma_export` for SVGO-optimized SVG, PNG/WebP/AVIF (supports `size`: "2x", "512h", "800w", "512x512") or original image fills; `figma_find` to list/search files or build access requests. All Figma tools are read-only and use the caller’s personal token configured in Account settings.',
-    resources: [figmaAppResource],
+      'Use `figma_inspect` for Auto Layout CSS, styles, tokens, assets, comments and signed preview URLs; `figma_export` for SVGO-optimized SVG, PNG/WebP/AVIF (supports `size`: "2x", "512h", "800w", "512x512") or original image fills; `figma_find` to list/search files or build access requests. All Figma tools are read-only and use the caller’s personal token configured in Account settings.',
+    resources: [figmaAppResourceFor(access.publicUrl)],
     tools: [
       defineTool({
         name: FIGMA_INSPECT_TOOL,
@@ -639,29 +663,23 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
                 ...(raw.componentKey ? { componentKey: raw.componentKey } : {}),
                 refresh: raw.refresh,
               })
-              const extraContent: McpExtraContent[] = []
-              let previewDataUrl: string | undefined
+              let previewUrl = comp.thumbnailUrl
               if (!comp.libraryAccessRequired) {
-                const pngItems = await client
-                  .exportPngBase64(comp.fileKey, [comp.nodeId], {
-                    scale: 1,
-                    refresh: raw.refresh,
-                  })
-                  .catch(() => [])
-                const png = pngItems[0]
-                if (png?.base64) {
-                  const mime = png.mimeType ?? 'image/png'
-                  extraContent.push({ type: 'image', data: png.base64, mimeType: mime })
-                  previewDataUrl = `data:${mime};base64,${png.base64}`
-                }
+                const staged = await stageNodePreview(
+                  client,
+                  access,
+                  comp.fileKey,
+                  comp.nodeId,
+                  raw.refresh,
+                )
+                if (staged?.previewUrl) previewUrl = staged.previewUrl
               }
               return {
                 text: renderComponentInspectMarkdown(comp),
-                ...(extraContent.length ? { extraContent } : {}),
                 structuredContent: {
                   view: 'component',
                   ...comp,
-                  ...(previewDataUrl ? { previewDataUrl } : {}),
+                  ...(previewUrl ? { previewUrl } : {}),
                 },
               }
             }
@@ -707,32 +725,28 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
               access.triggerIndex?.()
             }
 
-            const extraContent: McpExtraContent[] = []
-            let previewDataUrl: string | undefined
+            let previewUrl = result.thumbnailUrl
             let visualDescription: string | undefined
-            const pngItems = await client
-              .exportPngBase64(result.fileKey, [result.nodeId], {
-                scale: 1,
-                refresh: raw.refresh,
-              })
-              .catch(() => [])
-            const png = pngItems[0]
-            if (png?.base64) {
-              const mime = png.mimeType ?? 'image/png'
-              const pngBytes = new Uint8Array(Buffer.from(png.base64, 'base64'))
-              extraContent.push({ type: 'image', data: png.base64, mimeType: mime })
-              previewDataUrl = `data:${mime};base64,${png.base64}`
+            const preview = await stageNodePreview(
+              client,
+              access,
+              result.fileKey,
+              result.nodeId,
+              raw.refresh,
+            )
+            if (preview) {
+              if (preview.previewUrl) previewUrl = preview.previewUrl
               if (raw.describeImage && access.describeImage) {
                 visualDescription = await access
                   .describeImage({
-                    bytes: pngBytes,
-                    mimeType: mime,
+                    bytes: preview.bytes,
+                    mimeType: preview.mimeType,
                     label: `${result.fileName} / ${result.nodeName}`,
                   })
                   .catch(() => undefined)
               } else if (access.getCachedImageDescription) {
                 visualDescription = await access
-                  .getCachedImageDescription({ bytes: pngBytes, mimeType: mime })
+                  .getCachedImageDescription({ bytes: preview.bytes, mimeType: preview.mimeType })
                   .catch(() => undefined)
               }
             }
@@ -744,6 +758,7 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
             const lines = [
               `## ${result.fileName} / ${result.nodeName}`,
               `File \`${result.fileKey}\` · Node \`${result.nodeId}\` · v${result.version}${result.cached ? ' (cached)' : ''} · ${result.url}`,
+              ...(previewUrl ? [`Preview: ${previewUrl}`] : []),
               '',
               '### Root CSS',
               '```css',
@@ -786,7 +801,6 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
             }
             return {
               text: lines.join('\n'),
-              ...(extraContent.length ? { extraContent } : {}),
               structuredContent: {
                 view: 'inspect',
                 ...result,
@@ -794,7 +808,7 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
                 cssNotes,
                 extractedTokens,
                 ...(visualDescription ? { visualDescription } : {}),
-                ...(previewDataUrl ? { previewDataUrl } : {}),
+                ...(previewUrl ? { previewUrl } : {}),
               },
             }
           } catch (error) {
@@ -811,7 +825,7 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
       defineTool({
         name: FIGMA_EXPORT_TOOL,
         description:
-          'Export Figma nodes or original image fills. Supports `format`: "svg" (SVGO-optimized, flags embedded rasters & >50 KB), "webp", "avif", "png", or "original" (raw untouched upload via `imageRef`). Use `size` like "2x", "512h", "800w", or "512x512". Returns signed download URLs (15m TTL) plus inline previews for small assets.',
+          'Export Figma nodes or original image fills. Supports `format`: "svg" (SVGO-optimized, flags embedded rasters & >50 KB), "webp", "avif", "png", or "original" (raw untouched upload via `imageRef`). Use `size` like "2x", "512h", "800w", or "512x512". Returns signed preview and download URLs (2h TTL).',
         input: z.object({
           url: z.string().trim().min(1).optional().describe('Figma design/file/proto URL'),
           fileKey: z.string().trim().min(1).optional().describe('Figma file key'),
@@ -972,26 +986,15 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
                 filename: `image-${raw.imageRef.slice(0, 12)}-${asset.sizeLabel}`,
                 extension: asset.extension,
               })
-              const extraContent: McpExtraContent[] = []
-              if (
-                INLINE_IMAGE_MIMES.has(asset.mimeType) &&
-                asset.outputBytes <= MAX_INLINE_EXPORT_BYTES
-              ) {
-                extraContent.push({
-                  type: 'image',
-                  data: Buffer.from(asset.bytes).toString('base64'),
-                  mimeType: asset.mimeType,
-                })
-              }
               const dim = asset.width && asset.height ? `${asset.width}×${asset.height}` : 'unknown'
               const lines = [
                 `## Exported ${asset.format.toUpperCase()} (${asset.source}, ${asset.sizeLabel})`,
                 `- Image fill \`${raw.imageRef}\` · ${dim} · ${fmtBytes(asset.outputBytes)}${asset.cached ? ' (cached)' : ''}`,
-                ...(staged.downloadUrl ? [`- Download (15m): ${staged.downloadUrl}`] : []),
+                ...(staged.previewUrl ? [`- Preview: ${staged.previewUrl}`] : []),
+                ...(staged.downloadUrl ? [`- Download (2h): ${staged.downloadUrl}`] : []),
               ]
               return {
                 text: lines.join('\n'),
-                ...(extraContent.length ? { extraContent } : {}),
                 structuredContent: {
                   view: 'export',
                   fileKey,
@@ -1007,6 +1010,7 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
                       height: asset.height,
                       outputBytes: asset.outputBytes,
                       filename: staged.filename,
+                      ...(staged.previewUrl ? { previewUrl: staged.previewUrl } : {}),
                       ...(staged.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}),
                     },
                   ],
@@ -1024,7 +1028,6 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
             }
 
             const exportedAssets = []
-            const extraContent: McpExtraContent[] = []
             const lines = [
               `## Exported ${format.toUpperCase()} (${raw.size ?? '2x'}, ${nodeIds.length})`,
             ]
@@ -1076,19 +1079,9 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
                 filename: `node-${nodeId.replace(/:/g, '-')}-${asset.sizeLabel}`,
                 extension: asset.extension,
               })
-              if (
-                INLINE_IMAGE_MIMES.has(asset.mimeType) &&
-                asset.outputBytes <= MAX_INLINE_EXPORT_BYTES
-              ) {
-                extraContent.push({
-                  type: 'image',
-                  data: Buffer.from(asset.bytes).toString('base64'),
-                  mimeType: asset.mimeType,
-                })
-              }
               const dim = asset.width && asset.height ? `${asset.width}×${asset.height}` : 'unknown'
               lines.push(
-                `- Node \`${nodeId}\` · ${asset.format.toUpperCase()} ${dim} · ${fmtBytes(asset.outputBytes)}${asset.cached ? ' (cached)' : ''}${staged.downloadUrl ? ` · ${staged.downloadUrl}` : ''}`,
+                `- Node \`${nodeId}\` · ${asset.format.toUpperCase()} ${dim} · ${fmtBytes(asset.outputBytes)}${asset.cached ? ' (cached)' : ''}${staged.previewUrl ? ` · preview: ${staged.previewUrl}` : ''}${staged.downloadUrl ? ` · download: ${staged.downloadUrl}` : ''}`,
               )
               exportedAssets.push({
                 nodeId,
@@ -1101,13 +1094,13 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
                 height: asset.height,
                 outputBytes: asset.outputBytes,
                 filename: staged.filename,
+                ...(staged.previewUrl ? { previewUrl: staged.previewUrl } : {}),
                 ...(staged.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}),
               })
             }
 
             return {
               text: lines.join('\n'),
-              ...(extraContent.length ? { extraContent } : {}),
               structuredContent: {
                 view: 'export',
                 fileKey,
