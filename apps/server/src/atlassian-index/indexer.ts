@@ -340,6 +340,9 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     const parsed = jiraStateSchema.safeParse(raw)
     if (parsed.success) {
       const state = parsed.data
+      if (state.lastError?.includes('0x00')) {
+        delete state.lastError
+      }
       if (state.cursorVersion !== JIRA_CURSOR_VERSION && !state.backfillComplete) {
         delete state.backfillNextPageToken
         delete state.backfillStartAt
@@ -1101,6 +1104,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
 }
 
 export function atlassianIndexDuty(deps: ServerDeps, log?: (line: string) => void): LeaderDuty {
+  let lastSweepFailed = false
   return periodicDuty(
     'atlassian index',
     async () => {
@@ -1109,11 +1113,12 @@ export function atlassianIndexDuty(deps: ServerDeps, log?: (line: string) => voi
       const needsBackfill =
         (!cur.jiraBackfillComplete && (cur.jiraTotalEstimated ?? 1) > 0) ||
         (cur.confluenceAuthMode !== 'none' && !cur.confluenceBackfillComplete)
-      if (!needsBackfill || cur.lastError) {
+      if (!needsBackfill || lastSweepFailed) {
         const lastMs = cur.lastSyncedAt ? Date.parse(cur.lastSyncedAt) : 0
         if (lastMs && deps.now().getTime() - lastMs < INDEX_INTERVAL_MS) return
       }
-      await indexer.sweep()
+      const res = await indexer.sweep()
+      lastSweepFailed = Boolean(res.lastError)
     },
     {
       intervalMs: FAST_BACKFILL_INTERVAL_MS,

@@ -759,7 +759,10 @@ describe('Jira QA integration', () => {
     await service.sweep()
 
     expect(h.jiraCommentsPosted).toHaveLength(2)
-    const delivRes = await h.app.request('/api/jira/deliveries', { headers: as('viewer') })
+    expect((await h.app.request('/api/jira/deliveries', { headers: as('viewer') })).status).toBe(
+      403,
+    )
+    const delivRes = await h.app.request('/api/jira/deliveries', { headers: as('admin') })
     expect(delivRes.status).toBe(200)
     const deliveries = (await delivRes.json()) as JiraDeliveryList
     expect(deliveries.deliveries.map((d) => [d.transitionId, d.status, d.round])).toEqual([
@@ -1524,5 +1527,156 @@ describe('Jira QA integration', () => {
       'acme/mr-hit',
       'acme/svc-5',
     ])
+  })
+
+  test('restricts deliveries, knowledge and out-of-scope boards to global settings:read', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+      validateOptions: validateJiraCredentialOptions,
+    })
+    const cred = await credentials.create({
+      name: 'prod-jira',
+      kind: 'jira',
+      url: 'https://widgets.atlassian.net',
+      secret: 'jira-api-token',
+      scope: { all: true },
+      options: { authKind: 'basic', email: 'qa-bot@example.com', flavor: 'cloud' },
+    })
+
+    const roleAuth = headerAuth({
+      roles: {
+        admin: [
+          {
+            scope: { all: true },
+            actions: ['settings:read', 'settings:write', 'releases:read', 'analyses:run'],
+          },
+        ],
+        member: [
+          { scope: { repos: ['work:acme/*'] }, actions: ['releases:read', 'settings:read'] },
+        ],
+        viewer: [{ scope: { all: true }, actions: ['releases:read'] }],
+      },
+    })
+    const now = '2026-12-22T10:00:00.000Z'
+    await store.jiraQa!.putBoard({
+      credentialId: cred.id,
+      boardId: 12,
+      name: 'Checkout Board',
+      type: 'scrum',
+      projectKey: 'ABC',
+      enabled: true,
+      testingStatuses: ['3'],
+      onNoChanges: 'skip',
+      readQaComments: true,
+      updatedAt: now,
+      updatedBy: 'header:admin',
+    })
+    await store.jiraQa!.putBoard({
+      credentialId: cred.id,
+      boardId: 34,
+      name: 'Internal Ops Board',
+      type: 'kanban',
+      projectKey: 'XYZ',
+      enabled: false,
+      testingStatuses: [],
+      onNoChanges: 'skip',
+      readQaComments: true,
+      updatedAt: now,
+      updatedBy: 'header:admin',
+    })
+
+    let jqlCalls = 0
+    const app = createApp({
+      config: parseConfig({
+        server: { auth: roleAuth, store, vaultKey: '0123456789abcdef0123456789abcdef' },
+        forges: {},
+      }),
+      auth: roleAuth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, qaSettingsDefinition],
+      analyses: [],
+      now: () => new Date(now),
+      jiraFetch: async (input) => {
+        const url = new URL(input)
+        if (url.pathname === '/rest/api/3/myself') {
+          return json({
+            accountId: 'acc-member',
+            displayName: 'Dev Member',
+            emailAddress: 'member@example.com',
+          })
+        }
+        if (url.pathname === '/rest/api/3/search/jql' || url.pathname === '/rest/api/3/search') {
+          jqlCalls += 1
+          return json({
+            issues: [
+              {
+                key: 'ABC-1',
+                fields: {
+                  summary: 'Checkout button',
+                  project: { key: 'ABC', name: 'Checkout' },
+                  status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+                },
+              },
+            ],
+            isLast: true,
+          })
+        }
+        if (url.pathname === '/rest/agile/1.0/board/12/configuration') {
+          return json({ id: 12, name: 'Checkout Board', columnConfig: { columns: [] } })
+        }
+        if (url.pathname === '/rest/agile/1.0/board/34/configuration') {
+          return json({ id: 34, name: 'Internal Ops Board', columnConfig: { columns: [] } })
+        }
+        return json({}, 404)
+      },
+    })
+
+    for (const role of ['member', 'viewer'] as const) {
+      expect(
+        (
+          await app.request('/api/me/jira', {
+            method: 'PUT',
+            headers: as(role),
+            body: JSON.stringify({ email: `${role}@example.com`, token: `tok-${role}` }),
+          })
+        ).status,
+      ).toBe(200)
+      expect((await app.request('/api/jira/deliveries', { headers: as(role) })).status).toBe(403)
+      expect((await app.request('/api/jira/knowledge', { headers: as(role) })).status).toBe(403)
+      expect(
+        (
+          await app.request('/api/jira/knowledge/sync', {
+            method: 'POST',
+            headers: as(role),
+            body: JSON.stringify({}),
+          })
+        ).status,
+      ).toBe(403)
+
+      const listRes = await app.request('/api/jira/boards', { headers: as(role) })
+      expect(listRes.status).toBe(200)
+      const list = (await listRes.json()) as JiraBoardList
+      expect(list.canWrite).toBe(false)
+      expect(list.boards.map((b) => b.boardId)).toEqual([12])
+
+      expect((await app.request('/api/jira/boards/12', { headers: as(role) })).status).toBe(200)
+      expect((await app.request('/api/jira/boards/34', { headers: as(role) })).status).toBe(403)
+    }
+
+    expect(jqlCalls).toBe(2)
+
+    const adminList = (await (
+      await app.request('/api/jira/boards', { headers: as('admin') })
+    ).json()) as JiraBoardList
+    expect(adminList.boards.map((b) => b.boardId).toSorted((a, b) => a - b)).toEqual([12, 34])
+    expect((await app.request('/api/jira/boards/34', { headers: as('admin') })).status).toBe(200)
+    expect((await app.request('/api/jira/deliveries', { headers: as('admin') })).status).toBe(200)
+    expect((await app.request('/api/jira/knowledge', { headers: as('admin') })).status).toBe(200)
   })
 })

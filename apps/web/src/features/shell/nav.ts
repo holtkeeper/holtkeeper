@@ -211,16 +211,18 @@ const navItems: readonly NavItem[] = [
   {
     workspace: 'jira',
     to: '/jira/activity',
+    global: true,
     label: 'Activity',
     icon: History,
-    requires: 'releases:read',
+    requires: 'settings:read',
   },
   {
     workspace: 'jira',
     to: '/jira/knowledge',
+    global: true,
     label: 'Knowledge',
     icon: Database,
-    requires: 'releases:read',
+    requires: 'settings:read',
   },
   {
     workspace: 'slack',
@@ -232,16 +234,18 @@ const navItems: readonly NavItem[] = [
   {
     workspace: 'slack',
     to: '/slack/memory',
+    global: true,
     label: 'Memory',
     icon: Brain,
-    requires: 'releases:read',
+    requires: 'settings:read',
   },
   {
     workspace: 'slack',
     to: '/slack/activity',
+    global: true,
     label: 'Activity',
     icon: History,
-    requires: 'releases:read',
+    requires: 'settings:read',
   },
   {
     workspace: 'ops',

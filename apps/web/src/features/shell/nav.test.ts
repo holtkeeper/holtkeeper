@@ -111,6 +111,28 @@ test('entries the server checks globally need a grant over everything', () => {
   expect(visibleNav(admin, 'snippets').map((i) => i.label)).toContain('System')
 })
 
+test('Jira and Slack admin subpages require global settings:read', () => {
+  const member = withGrant({ repos: ['w:games/**'] }, 'releases:read', 'settings:read')
+  expect(workspaceOf(member, 'jira')?.items.map(navKey)).toEqual(['/jira'])
+  expect(workspaceOf(member, 'slack')?.items.map(navKey)).toEqual(['/slack'])
+
+  const reader = withGrant({ all: true }, 'releases:read')
+  expect(workspaceOf(reader, 'jira')?.items.map(navKey)).toEqual(['/jira'])
+  expect(workspaceOf(reader, 'slack')?.items.map(navKey)).toEqual(['/slack'])
+
+  const admin = withGrant({ all: true }, 'releases:read', 'settings:read')
+  expect(workspaceOf(admin, 'jira')?.items.map(navKey)).toEqual([
+    '/jira',
+    '/jira/activity',
+    '/jira/knowledge',
+  ])
+  expect(workspaceOf(admin, 'slack')?.items.map(navKey)).toEqual([
+    '/slack',
+    '/slack/memory',
+    '/slack/activity',
+  ])
+})
+
 const sections = (p: Principal) => workspaceOf(p, 'settings', 'off')?.items.map((i) => i.section)
 
 test('Settings sections follow what the server lets the principal read', () => {

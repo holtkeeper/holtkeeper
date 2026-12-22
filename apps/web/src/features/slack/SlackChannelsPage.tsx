@@ -48,6 +48,7 @@ export function SlackChannelsPage() {
   const [filter, setFilter] = useState<'all' | 'active'>('all')
   const [templatesOpen, setTemplatesOpen] = useState(false)
 
+  const isAdmin = canGlobal(me.data?.principal, 'settings:read')
   const canWrite = canGlobal(me.data?.principal, 'settings:write')
   const channels = channelsQuery.data?.channels ?? []
   const filtered = channels
@@ -207,38 +208,42 @@ export function SlackChannelsPage() {
                 value: ov.totals.activeWatchers,
                 label: 'active watchers',
               },
-              {
-                value: ov.totals.memories,
-                label: 'saved memories',
-              },
-              ...(ov.knowledgeIndex
+              ...(isAdmin
                 ? [
                     {
-                      value: `${ov.knowledgeIndex.jiraIssues}${
-                        ov.knowledgeIndex.jiraTotalEstimated
-                          ? `/${ov.knowledgeIndex.jiraTotalEstimated}`
-                          : ''
-                      } · ${ov.knowledgeIndex.confluencePages}${
-                        ov.knowledgeIndex.confluenceTotalEstimated
-                          ? `/${ov.knowledgeIndex.confluenceTotalEstimated}`
-                          : ''
-                      }`,
-                      label: (
-                        <Link
-                          to="/jira/knowledge"
-                          className="hover:text-foreground hover:underline"
-                        >
-                          {ov.knowledgeIndex.jiraBackfillComplete === false ||
-                          ov.knowledgeIndex.confluenceBackfillComplete === false
-                            ? 'Jira · Confluence (backfilling)'
-                            : ov.knowledgeIndex.confluenceAuthMode === 'global'
-                              ? 'Jira · Confluence (global token)'
-                              : ov.knowledgeIndex.confluenceAuthMode === 'user-pool'
-                                ? 'Jira · Confluence (user pool)'
-                                : 'Jira · Confluence indexed'}
-                        </Link>
-                      ),
+                      value: ov.totals.memories,
+                      label: 'saved memories',
                     },
+                    ...(ov.knowledgeIndex
+                      ? [
+                          {
+                            value: `${ov.knowledgeIndex.jiraIssues}${
+                              ov.knowledgeIndex.jiraTotalEstimated
+                                ? `/${ov.knowledgeIndex.jiraTotalEstimated}`
+                                : ''
+                            } · ${ov.knowledgeIndex.confluencePages}${
+                              ov.knowledgeIndex.confluenceTotalEstimated
+                                ? `/${ov.knowledgeIndex.confluenceTotalEstimated}`
+                                : ''
+                            }`,
+                            label: (
+                              <Link
+                                to="/jira/knowledge"
+                                className="hover:text-foreground hover:underline"
+                              >
+                                {ov.knowledgeIndex.jiraBackfillComplete === false ||
+                                ov.knowledgeIndex.confluenceBackfillComplete === false
+                                  ? 'Jira · Confluence (backfilling)'
+                                  : ov.knowledgeIndex.confluenceAuthMode === 'global'
+                                    ? 'Jira · Confluence (global token)'
+                                    : ov.knowledgeIndex.confluenceAuthMode === 'user-pool'
+                                      ? 'Jira · Confluence (user pool)'
+                                      : 'Jira · Confluence indexed'}
+                              </Link>
+                            ),
+                          },
+                        ]
+                      : []),
                   ]
                 : []),
             ]}

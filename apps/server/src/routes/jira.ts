@@ -179,7 +179,18 @@ export function jiraRoutes(deps: ServerDeps) {
 
   app.get('/jira/boards', async (c) => {
     const principal = authorizeRead(c)
-    return c.json<JiraBoardList>(await service.listBoards(principal).catch(mapError))
+    if (can(principal, 'settings:read', GLOBAL)) {
+      return c.json<JiraBoardList>(await service.listBoards(principal).catch(mapError))
+    }
+    const [list, mine] = await Promise.all([
+      service.listBoards(principal),
+      service.myActiveProjects(principal, 90),
+    ]).catch(mapError)
+    const allowed = new Set(mine.projectKeys)
+    return c.json<JiraBoardList>({
+      boards: list.boards.filter((board) => board.projectKey && allowed.has(board.projectKey)),
+      canWrite: false,
+    })
   })
 
   app.get('/jira/boards/my-projects', async (c) => {
@@ -208,7 +219,14 @@ export function jiraRoutes(deps: ServerDeps) {
     if (!Number.isInteger(boardId) || boardId === 0) {
       throw new HTTPException(400, { message: 'board id must be a non-zero integer' })
     }
-    return c.json<JiraBoardDetail>(await service.boardDetail(boardId, principal).catch(mapError))
+    const detail = await service.boardDetail(boardId, principal).catch(mapError)
+    if (!can(principal, 'settings:read', GLOBAL)) {
+      const mine = await service.myActiveProjects(principal, 90).catch(mapError)
+      if (!detail.board.projectKey || !mine.projectKeys.includes(detail.board.projectKey)) {
+        throw new ForbiddenException('settings:read')
+      }
+    }
+    return c.json<JiraBoardDetail>(detail)
   })
 
   app.patch('/jira/boards/:id', async (c) => {
@@ -228,7 +246,7 @@ export function jiraRoutes(deps: ServerDeps) {
   })
 
   app.get('/jira/deliveries', async (c) => {
-    authorizeRead(c)
+    authorize(c, 'settings:read', GLOBAL)
     const boardIdRaw = c.req.query('boardId')
     const boardId = boardIdRaw ? Number(boardIdRaw) : undefined
     const statusRaw = c.req.query('status')
@@ -278,14 +296,14 @@ export function jiraRoutes(deps: ServerDeps) {
   })
 
   app.get('/jira/knowledge', async (c) => {
-    const principal = authorizeRead(c)
+    const principal = authorize(c, 'settings:read', GLOBAL)
     return c.json<AtlassianKnowledgeStatusView>(
       await atlassianIndexerFor(deps).detailedStatus(principal).catch(mapError),
     )
   })
 
   app.post('/jira/knowledge/sync', async (c) => {
-    const principal = principalOf(c)
+    const principal = authorize(c, 'settings:read', GLOBAL)
     const canSync =
       can(principal, 'settings:write', GLOBAL) || can(principal, 'analyses:run', GLOBAL)
     if (!canSync) throw new ForbiddenException('analyses:run')

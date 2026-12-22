@@ -205,7 +205,8 @@ function DefaultsDialog({
 }
 
 export function JiraBoardsPage() {
-  const { can } = useSession()
+  const { can, canGlobal } = useSession()
+  const isAdmin = canGlobal('settings:read')
   const search = useSearch({ from: '/app/jira' })
   const navigate = useNavigate()
   const overview = useJiraOverview()
@@ -214,13 +215,17 @@ export function JiraBoardsPage() {
   const updateBoard = useUpdateJiraBoard()
 
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<'all' | 'active' | 'mine'>('all')
+  const [filter, setFilter] = useState<'all' | 'active' | 'mine'>(() => (isAdmin ? 'all' : 'mine'))
   const [defaultsOpen, setDefaultsOpen] = useState(false)
   const [addingJira, setAddingJira] = useState(false)
 
+  const effectiveFilter: 'all' | 'active' | 'mine' = isAdmin ? filter : 'mine'
   const canAddCredential = can('credentials:write')
   const ov = overview.data
-  const myProjects = useJiraMyProjects(90, Boolean(ov?.activeCredential) && filter === 'mine')
+  const myProjects = useJiraMyProjects(
+    90,
+    Boolean(ov?.activeCredential) && effectiveFilter === 'mine',
+  )
   const myProjectSet = new Set(myProjects.data?.projectKeys ?? [])
 
   const boards = boardsQuery.data?.boards ?? []
@@ -228,8 +233,11 @@ export function JiraBoardsPage() {
 
   const filtered = boards
     .filter((board) => {
-      if (filter === 'active' && !board.enabled) return false
-      if (filter === 'mine' && (!board.projectKey || !myProjectSet.has(board.projectKey))) {
+      if (effectiveFilter === 'active' && !board.enabled) return false
+      if (
+        effectiveFilter === 'mine' &&
+        (!board.projectKey || !myProjectSet.has(board.projectKey))
+      ) {
         return false
       }
       const q = query.trim().toLowerCase()
@@ -246,8 +254,10 @@ export function JiraBoardsPage() {
   const openBoardId = search.board
   const openIndex =
     openBoardId === undefined ? -1 : filtered.findIndex((b) => b.boardId === openBoardId)
+  const visiblePool = isAdmin ? boards : filtered
   const selectedSummary =
-    openBoardId === undefined ? undefined : boards.find((b) => b.boardId === openBoardId)
+    openBoardId === undefined ? undefined : visiblePool.find((b) => b.boardId === openBoardId)
+  const sheetBoardId = isAdmin ? openBoardId : selectedSummary?.boardId
 
   const selectBoard = (boardId: number | undefined) => {
     void navigate({
@@ -286,13 +296,19 @@ export function JiraBoardsPage() {
         <Segmented
           aria-label="Board status filter"
           size="sm"
-          options={[
-            { id: 'all', label: 'All boards' },
-            { id: 'active', label: 'Active only' },
-            { id: 'mine', label: 'My boards (90d)' },
-          ]}
-          value={filter}
-          onChange={setFilter}
+          options={
+            isAdmin
+              ? [
+                  { id: 'all', label: 'All boards' },
+                  { id: 'active', label: 'Active only' },
+                  { id: 'mine', label: 'My boards (90d)' },
+                ]
+              : [{ id: 'mine', label: 'My boards (90d)' }]
+          }
+          value={effectiveFilter}
+          onChange={(next) => {
+            if (isAdmin) setFilter(next)
+          }}
         />
       }
       actions={
@@ -395,7 +411,7 @@ export function JiraBoardsPage() {
           ) : null}
 
           <div className="overflow-hidden rounded-xl border border-line bg-panel">
-            {filter === 'mine' && myProjects.isPending ? (
+            {effectiveFilter === 'mine' && myProjects.isPending ? (
               <div className="p-4">
                 <Placeholder className="h-40" />
               </div>
@@ -403,16 +419,16 @@ export function JiraBoardsPage() {
               <EmptyState
                 icon={<Kanban />}
                 title={
-                  filter === 'mine' && myProjects.data && !myProjects.data.resolved
+                  effectiveFilter === 'mine' && myProjects.data && !myProjects.data.resolved
                     ? 'Jira account not linked'
-                    : query || filter !== 'all'
+                    : query || effectiveFilter !== 'all'
                       ? 'No matching boards'
                       : 'No boards visible'
                 }
                 description={
-                  filter === 'mine' && myProjects.data && !myProjects.data.resolved
+                  effectiveFilter === 'mine' && myProjects.data && !myProjects.data.resolved
                     ? 'Connect your personal Jira token in Account settings, or ensure your Holtkeeper email matches your Jira account.'
-                    : filter === 'mine'
+                    : effectiveFilter === 'mine'
                       ? 'No Jira issues assigned to or reported by you were updated in the last 90 days.'
                       : boards.length === 0
                         ? 'The technical Jira account cannot see any Agile boards yet, or boards need a refresh.'
@@ -555,7 +571,7 @@ export function JiraBoardsPage() {
       )}
 
       <JiraBoardSheet
-        boardId={openBoardId}
+        boardId={sheetBoardId}
         summary={selectedSummary}
         {...(openIndex >= 0 ? { index: openIndex, total: filtered.length } : {})}
         fallbackLanguage={ov?.defaults.defaultLanguage ?? ov?.fallbackLanguage ?? 'English'}

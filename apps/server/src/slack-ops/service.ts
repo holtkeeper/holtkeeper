@@ -830,13 +830,14 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         return
       }
 
+      queued.reacting = slackClientsFor(deps)
+        .then((clients) =>
+          clients
+            ? reactions.set(clients.reactions, message.channel, message.ts, 'working')
+            : false,
+        )
+        .catch(() => false)
       box.pending.push(queued)
-      const clients = await slackClientsFor(deps)
-      if (clients) {
-        queued.reacting = reactions
-          .set(clients.reactions, message.channel, message.ts, 'working')
-          .catch(() => false)
-      }
       drainMailbox(message.channel, threadTs, box)
       await queued.reacting
       return done

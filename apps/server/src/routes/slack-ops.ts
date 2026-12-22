@@ -233,7 +233,7 @@ export function slackOpsRoutes(deps: ServerDeps) {
   })
 
   app.get('/slack/ops/memories', async (c) => {
-    authorizeRead(c)
+    authorize(c, 'settings:read', GLOBAL)
     const channelId = c.req.query('channelId')?.trim() || undefined
     const repo = c.req.query('repo')?.trim() || undefined
     const memories = await service
@@ -270,7 +270,7 @@ export function slackOpsRoutes(deps: ServerDeps) {
   })
 
   app.get('/slack/ops/activity', async (c) => {
-    authorizeRead(c)
+    authorize(c, 'settings:read', GLOBAL)
     const channelId = c.req.query('channelId')?.trim() || undefined
     return c.json<SlackOpsActivityView>(await service.activity(channelId).catch(mapError))
   })

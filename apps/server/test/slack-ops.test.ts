@@ -1834,4 +1834,53 @@ describe('Slack release and deploy agent', () => {
     expect(summary?.text).toContain('<!subteam^S_BCT|@bct_frontend>')
     expect(summary?.text).toContain('needs 1 approval from a developer')
   })
+
+  test('restricts memory and activity routes to global settings:read while allowing channels', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => ({
+        id: 'u-member',
+        name: 'Regular Member',
+        provider: 'test',
+        grants: [
+          {
+            scope: { repos: ['gl:acme/web'] },
+            actions: ['releases:read', 'settings:read'],
+          },
+        ],
+      }),
+    }
+    const app = createApp({
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      now: () => new Date(NOW_ISO),
+    })
+
+    expect((await app.request('/api/slack/ops/overview')).status).toBe(200)
+    expect((await app.request('/api/slack/ops/channels')).status).toBe(200)
+    expect((await app.request('/api/slack/ops/memories')).status).toBe(403)
+    expect((await app.request('/api/slack/ops/activity')).status).toBe(403)
+  })
 })
