@@ -185,6 +185,53 @@ describe('serveToolsets', () => {
     expect(recorded).toEqual([])
   })
 
+  test('accepts tool arguments a client sent as a JSON string', async () => {
+    const { call } = setup({ ask: async () => 'unused' })
+    const send = (args: unknown) =>
+      serveToolsets(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: both },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'tools/call',
+            params: { name: 'echo', arguments: args },
+          }),
+        }),
+        [
+          {
+            name: 'echo',
+            tools: [
+              defineTool({
+                name: 'echo',
+                description: 'Repeats its input.',
+                input: z.object({ text: z.string().default('empty') }),
+                run: async ({ text }) => text,
+              }),
+            ],
+          },
+        ],
+        {
+          principal,
+          usage: { record: () => {} },
+          now: () => new Date('2026-01-07T10:00:00Z'),
+        },
+      )
+    expect(await (await send('{"text":"from string"}')).json()).toMatchObject({
+      id: 3,
+      result: { content: [{ text: 'from string' }] },
+    })
+    expect(await (await send('')).json()).toMatchObject({
+      result: { content: [{ text: 'empty' }] },
+    })
+    expect(await (await call('echo', { text: 'object' }, both)).json()).toMatchObject({
+      result: { content: [{ text: 'object' }] },
+    })
+    const broken = await (await send('not json')).json()
+    expect(broken).toMatchObject({ id: 3, error: {} })
+  })
+
   test('a call of a retired or unknown tool says what to call and to reload the tool list', async () => {
     const { call } = setup({ ask: async () => 'unused' })
     const retired = await (await call('get_package_api', { package: 'some-lib' }, both)).json()

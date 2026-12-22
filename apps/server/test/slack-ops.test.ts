@@ -639,6 +639,7 @@ describe('Slack release and deploy agent', () => {
         return { ok: true }
       },
     }
+    const removedMessages: string[] = []
     const slackPoster = {
       post: async (input: { channel: string; threadTs?: string; text: string }) => {
         posted.push(input)
@@ -649,6 +650,10 @@ describe('Slack release and deploy agent', () => {
         ts: input.ts,
         channel: input.channel,
       }),
+      remove: async (input: { channel: string; ts: string }) => {
+        removedMessages.push(input.ts)
+        return { ok: true }
+      },
     }
     const slackFetch: typeof fetch = (async (input) => {
       const rawUrl =
@@ -673,6 +678,10 @@ describe('Slack release and deploy agent', () => {
     const firstGate = new Promise<void>((resolve) => {
       firstGateResolve = resolve
     })
+    let firstStartedResolve: (() => void) | undefined
+    const firstStarted = new Promise<void>((resolve) => {
+      firstStartedResolve = resolve
+    })
     let agentRuns = 0
     const promptsSeen: string[] = []
 
@@ -683,7 +692,16 @@ describe('Slack release and deploy agent', () => {
         promptsSeen.push(input.prompt)
         const listTool = input.toolsets?.[0]?.tools.find((t) => t.name === 'list_channel_projects')
         await listTool?.run({}, { dir: input.dir, signal: new AbortController().signal })
+        if (input.prompt.includes('lunch')) {
+          const ignoreTool = input.toolsets?.[0]?.tools.find((t) => t.name === 'ignore_message')
+          await ignoreTool?.run(
+            { reason: 'Colleagues are talking, nothing for me here.' },
+            { dir: input.dir, signal: new AbortController().signal },
+          )
+          return { text: '', turns: 1 }
+        }
         if (agentRuns === 1) {
+          firstStartedResolve?.()
           await firstGate
           return { text: '**Stale first reply**', turns: 1 }
         }
@@ -771,7 +789,7 @@ describe('Slack release and deploy agent', () => {
       text: 'release web please',
       isMention: false,
     })
-    await Promise.resolve()
+    await firstStarted
     const p2 = service.handleSlackMessage({
       channel: 'C_REL',
       ts: '10.2',
@@ -790,12 +808,31 @@ describe('Slack release and deploy agent', () => {
     expect(posted[0]?.text).not.toContain('|---|')
     expect(posted[0]?.text).toContain('*Updated status*')
     expect(posted[0]?.text).toContain('• `acme/web` — Version: `1.2.0`')
-    expect(reactionLog).toContain('+hourglass_flowing_sand@10.1')
-    expect(reactionLog).toContain('+hourglass_flowing_sand@10.2')
-    expect(reactionLog).toContain('-hourglass_flowing_sand@10.1')
-    expect(reactionLog).toContain('-hourglass_flowing_sand@10.2')
-    expect(reactionLog).toContain('+white_check_mark@10.1')
-    expect(reactionLog).toContain('+white_check_mark@10.2')
+    expect(reactionLog).toContain('+hk-reviewing@10.1')
+    expect(reactionLog).toContain('+hk-reviewing@10.2')
+    expect(reactionLog).toContain('-hk-reviewing@10.1')
+    expect(reactionLog).toContain('-hk-reviewing@10.2')
+    expect(reactionLog.some((entry) => entry.includes('white_check_mark'))).toBe(false)
+
+    await service.handleSlackMessage({
+      channel: 'C_REL',
+      ts: '10.3',
+      threadTs: '10.1',
+      user: 'U_ALICE',
+      text: '<@U_BOB> lunch at noon?',
+    })
+    await service.handleSlackMessage({
+      channel: 'C_REL',
+      ts: '10.4',
+      threadTs: '10.1',
+      user: 'U_ALICE',
+      text: '<@U_BOB> lunch then?',
+    })
+    const notes = posted.filter((p) => p.text.includes('Colleagues are talking'))
+    expect(notes).toHaveLength(2)
+    expect(notes[0]?.threadTs).toBe('10.1')
+    expect(removedMessages).toEqual([`${NOW_SEC}.2`])
+    expect(reactionLog).toContain('-hk-reviewing@10.4')
 
     const app = createApp(deps)
     const sseRes = await app.request('http://localhost/api/slack/ops/simulate/stream', {

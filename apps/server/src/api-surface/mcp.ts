@@ -258,6 +258,46 @@ const toolCall = z.object({
   params: z.object({ name: z.string() }),
 })
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const objectArguments = (message: unknown): unknown => {
+  if (!isPlainObject(message) || message.method !== 'tools/call') return message
+  const params = message.params
+  if (!isPlainObject(params) || typeof params.arguments !== 'string') return message
+  const raw = params.arguments.trim()
+  let parsed: unknown = {}
+  if (raw) {
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      return message
+    }
+  }
+  return isPlainObject(parsed) ? { ...message, params: { ...params, arguments: parsed } } : message
+}
+
+/**
+ * `request` with tool call arguments a client sent as a JSON string (`"{\"key\":\"ABC-1\"}"`)
+ * turned into the object MCP expects; some clients and models stringify them. Anything else is
+ * left as it is.
+ */
+function withObjectArguments(request: Request, body: unknown): { request: Request; body: unknown } {
+  const messages: unknown[] = Array.isArray(body) ? body : [body]
+  const normalized = messages.map(objectArguments)
+  if (normalized.every((message, index) => message === messages[index])) return { request, body }
+  const next = Array.isArray(body) ? normalized : normalized[0]
+  return {
+    request: new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: JSON.stringify(next),
+      signal: request.signal,
+    }),
+    body: next,
+  }
+}
+
 /** The id and tool name of `body` when it is a single tool call. */
 const toolCallOf = (body: unknown) => {
   const parsed = toolCall.safeParse(body)
@@ -298,14 +338,15 @@ function unknownToolResponse(
  * reload the tool list (`RETIRED_TOOLS`, `REMOVED_TOOLS`).
  */
 export async function serveToolsets(
-  request: Request,
+  incoming: Request,
   toolsets: readonly RegistryToolset[],
   caller: McpCaller,
 ): Promise<Response> {
-  const body: unknown = await request
+  const raw: unknown = await incoming
     .clone()
     .json()
     .catch(() => undefined)
+  const { request, body } = withObjectArguments(incoming, raw)
   const call = toolCallOf(body)
   if (call && !toolsets.some((toolset) => toolset.tools.some((tool) => tool.name === call.name)))
     return unknownToolResponse(call, toolsets)

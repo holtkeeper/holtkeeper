@@ -44,6 +44,8 @@ export interface SlackPoster {
   post(input: { channel: string; threadTs?: string } & SlackMessageBody): Promise<SlackPostResult>
   /** `chat.update` of a message the bot posted. */
   update(input: { channel: string; ts: string } & SlackMessageBody): Promise<SlackPostResult>
+  /** `chat.delete` of a message the bot posted. */
+  remove?(input: { channel: string; ts: string }): Promise<SlackResult>
   /** `chat.getPermalink`: a link that opens the message; `undefined` when Slack gave none. */
   permalink?(input: { channel: string; ts: string }): Promise<string | undefined>
 }
@@ -243,6 +245,8 @@ export function slackWebPoster(options: SlackWebApiOptions): SlackPoster {
       }),
     update: ({ channel, ts, ...message }) =>
       call('chat.update', { channel, ts, ...messageBody(message) }),
+    remove: ({ channel, ts }) =>
+      resultOf(call('chat.delete', { channel, ts }, ['message_not_found'])),
     permalink: async ({ channel, ts }) =>
       (await call('chat.getPermalink', { channel, message_ts: ts }, [], [], true)).permalink,
   }

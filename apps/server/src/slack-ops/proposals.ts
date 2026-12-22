@@ -51,6 +51,7 @@ export const threadStateSchema = z.object({
     )
     .default([]),
   proposals: z.array(proposalSchema).default([]),
+  skipNoteTs: z.string().optional(),
 })
 
 export type SlackThreadState = z.infer<typeof threadStateSchema>

@@ -52,15 +52,44 @@ export const matchesAnyGlob = (name: string, patterns: readonly string[]): boole
   })
 }
 
+const KNOWN_REPOS_TTL_MS = 10 * 60_000
+const knownReposCache = new WeakMap<object, { at: number; repos: Promise<RepoRef[]> }>()
+
+const cachedKnownRepos = (deps: ServerDeps): Promise<RepoRef[]> => {
+  const now = Date.now()
+  const hit = knownReposCache.get(deps.config)
+  if (hit && now - hit.at < KNOWN_REPOS_TTL_MS) return hit.repos
+  const repos = knownRepos(deps.config)
+    .then((listed) => listed.repos)
+    .catch(() => {
+      knownReposCache.delete(deps.config)
+      return []
+    })
+  knownReposCache.set(deps.config, { at: now, repos })
+  return repos
+}
+
+const exactScopeRepos = (deps: ServerDeps, scope: Scope): RepoRef[] | undefined => {
+  if (scope.all || !scope.repos?.length) return undefined
+  const forgeIds = Object.keys(deps.config.forges)
+  const refs = new Map<string, RepoRef>()
+  for (const pattern of scope.repos) {
+    const split = splitPattern(pattern)
+    if (hasWildcard(split.glob)) return undefined
+    const forge = split.forge ?? (forgeIds.length === 1 ? forgeIds[0] : undefined)
+    if (!forge || !(forge in deps.config.forges)) return undefined
+    const ref = { forge, path: split.glob }
+    refs.set(repoKey(ref), ref)
+  }
+  return [...refs.values()].toSorted((a, b) => repoKey(a).localeCompare(repoKey(b)))
+}
+
 async function listScopedRepos(deps: ServerDeps, scope: Scope): Promise<RepoRef[]> {
   if (!scope.all && (!scope.repos || scope.repos.length === 0)) return []
+  const exact = exactScopeRepos(deps, scope)
+  if (exact) return exact
   const candidates = new Map<string, RepoRef>()
-  try {
-    const listed = await knownRepos(deps.config)
-    for (const ref of listed.repos) candidates.set(repoKey(ref), ref)
-  } catch {
-    // Fall back to stored analyses when forge listing is unavailable.
-  }
+  for (const ref of await cachedKnownRepos(deps)) candidates.set(repoKey(ref), ref)
   const heads = await deps.store.analyses.latestHeads().catch(() => [])
   for (const head of heads) {
     candidates.set(repoKey(head.repo), head.repo)

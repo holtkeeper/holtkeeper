@@ -5142,7 +5142,17 @@ export interface SlackOpsMemoryInput {
   value: string
 }
 
+export interface SlackOpsActiveTurn {
+  channelId: string
+  threadTs: string
+  actorName: string
+  triggerText: string
+  startedAt: string
+  step?: string
+}
+
 export interface SlackOpsActivityView {
   watchers: SlackOpsWatcherRecord[]
   runs: SlackOpsRunRecord[]
+  active: SlackOpsActiveTurn[]
 }

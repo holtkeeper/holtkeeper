@@ -1,5 +1,6 @@
 import type { Agent } from '@holtkeeper/agent'
 import type {
+  SlackOpsActiveTurn,
   SlackOpsChannelView,
   SlackOpsMemoryInput,
   SlackOpsOverview,
@@ -15,9 +16,10 @@ import type {
 import { z } from 'zod'
 
 import type { ServerDeps } from '../context.ts'
+import type { SlackApi, SlackPoster } from '../slack/client.ts'
 import { storedSlackConnection } from '../slack/connection.ts'
 import { isTrivialSlackNoise, runSlackOpsAgent } from './agent.ts'
-import { executeProposal, resolveSlackActor, slackClientsFor } from './executor.ts'
+import { type SlackActor, executeProposal, resolveSlackActor, slackClientsFor } from './executor.ts'
 import { DEFAULT_NOTABLE_PATTERNS, inspectScopedRepos } from './inspector.ts'
 import {
   type SlackThreadState,
@@ -25,6 +27,7 @@ import {
   renderProposalMessage,
   threadStateSchema,
 } from './proposals.ts'
+import { slackOpsReactions } from './reactions.ts'
 
 export const DEFAULT_PLAYBOOK_TEMPLATE = `React to messages in this channel when someone asks to release, merge to release, cut a version tag, promote or deploy one or more projects across environments (such as release, preprod, or prod), or checks release and pipeline status. Stay silent on unrelated channel chatter by calling ignore_message. Always continue active release threads on replies.
 
@@ -150,17 +153,15 @@ const toChannelView = (
   activeWatchers,
 })
 
-const PROCESSING_EMOJI = 'hourglass_flowing_sand'
-const DONE_EMOJI = 'white_check_mark'
-const ERROR_EMOJI = 'warning'
 const MAX_SEEN_MESSAGES = 2000
 const MAX_CHANNEL_CONCURRENCY = 3
+const SKIP_NOTE_FALLBACK = 'Looks like this does not need a reply from me.'
 
 interface QueuedMessage {
   message: IncomingSlackOpsMessage
-  reacted: boolean
   done: Promise<void>
   resolve: () => void
+  reacting?: Promise<unknown>
 }
 
 interface ThreadMailbox {
@@ -174,10 +175,31 @@ const runAfter = async (prev: Promise<void>, fn: () => Promise<void>): Promise<v
   await fn()
 }
 
+const boundedAdd = (set: Set<string>, key: string) => {
+  set.add(key)
+  if (set.size > MAX_SEEN_MESSAGES) {
+    const oldest = set.values().next().value
+    if (oldest !== undefined) set.delete(oldest)
+  }
+}
+
+const dropSkipNote = async (
+  poster: SlackPoster,
+  channelId: string,
+  state: SlackThreadState,
+): Promise<void> => {
+  if (!state.skipNoteTs) return
+  await poster.remove?.({ channel: channelId, ts: state.skipNoteTs })
+  delete state.skipNoteTs
+}
+
 function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
   const seenMessages = new Map<string, QueuedMessage | 'done'>()
+  const deletedMessages = new Set<string>()
   const mailboxes = new Map<string, ThreadMailbox>()
   const channelActive = new Map<string, { count: number; waiters: (() => void)[] }>()
+  const activeTurns = new Map<string, SlackOpsActiveTurn>()
+  const reactions = slackOpsReactions(deps)
 
   const rememberMessage = (key: string, value: QueuedMessage | 'done') => {
     seenMessages.set(key, value)
@@ -232,12 +254,206 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
     }
   }
 
+  const clearReactions = (api: SlackApi, channelId: string, items: readonly QueuedMessage[]) =>
+    Promise.all(
+      items.map(async (item) => {
+        await item.reacting
+        await reactions.set(api, channelId, item.message.ts, undefined)
+      }),
+    )
+
+  const processBatch = async (
+    channelId: string,
+    threadTs: string,
+    box: ThreadMailbox,
+    batch: readonly QueuedMessage[],
+    carried: readonly QueuedMessage[],
+  ): Promise<boolean> => {
+    const ops = opsOf()
+    const group = [...carried, ...batch]
+    const finish = () => {
+      for (const item of group) item.resolve()
+    }
+    const clients = await slackClientsFor(deps)
+    if (!clients) {
+      finish()
+      return false
+    }
+    const channel = await ops.getChannel(channelId)
+    const live = group.filter((item) => !deletedMessages.has(`${channelId}:${item.message.ts}`))
+    if (!channel?.enabled || live.length === 0) {
+      await clearReactions(clients.reactions, channelId, group)
+      finish()
+      return false
+    }
+
+    const isExistingThread = (await ops.getThread(channelId, threadTs)) !== undefined
+    const hasMention = group.some((item) => item.message.isMention)
+    const fresh = batch.filter((item) => !deletedMessages.has(`${channelId}:${item.message.ts}`))
+
+    const actorCache = new Map<string, Promise<SlackActor>>()
+    const actorOf = (userId: string | undefined) => {
+      const cacheKey = userId ?? ''
+      let found = actorCache.get(cacheKey)
+      if (!found) {
+        found = resolveSlackActor(deps, clients.directory, userId)
+        actorCache.set(cacheKey, found)
+      }
+      return found
+    }
+    const entries = await Promise.all(
+      fresh.map(async (item) => ({ item, actor: await actorOf(item.message.user) })),
+    )
+    const primaryActor = entries.at(-1)?.actor ?? (await actorOf(live.at(-1)?.message.user))
+    const { record, state } = await loadThread(channelId, threadTs)
+    const now = deps.now().toISOString()
+    for (const entry of entries) {
+      state.messages.push({
+        role: 'user',
+        author: entry.actor.name,
+        text: entry.item.message.text,
+        at: now,
+      })
+    }
+    const combinedText =
+      entries.length === 1
+        ? entries[0]!.item.message.text
+        : entries.map((entry) => `${entry.actor.name}: ${entry.item.message.text}`).join('\n')
+    const triggerText = combinedText || live.map((item) => item.message.text).join('\n')
+
+    const saveThread = (repos: readonly string[] = record.repos) =>
+      ops.putThread({
+        ...record,
+        startedBySlackId: record.startedBySlackId ?? primaryActor.slackUserId,
+        startedByName: record.startedByName ?? primaryActor.name,
+        repos: [...repos],
+        state,
+        lastMessageAt: deps.now().toISOString(),
+      })
+
+    const activeKey = `${channelId}:${threadTs}`
+    const startedAt = deps.now()
+    activeTurns.set(activeKey, {
+      channelId,
+      threadTs,
+      actorName: primaryActor.name,
+      triggerText,
+      startedAt: startedAt.toISOString(),
+      step: 'Reading the message',
+    })
+
+    try {
+      const turn = await runSlackOpsAgent(deps, {
+        channel,
+        threadTs,
+        actor: primaryActor,
+        text: triggerText,
+        state,
+        dryRun: false,
+        onProgress: (ev) => {
+          const active = activeTurns.get(activeKey)
+          if (active && ev.phase !== 'done') active.step = ev.label
+        },
+        ...(testAgent ? { agent: testAgent } : {}),
+      })
+      console.error(
+        `slack-ops: turn in ${channelId}/${threadTs} took ${((deps.now().getTime() - startedAt.getTime()) / 1000).toFixed(1)}s`,
+      )
+
+      if (box.pending.length > 0 && !turn.executed) {
+        await saveThread()
+        return true
+      }
+
+      const rootDeleted = deletedMessages.has(`${channelId}:${threadTs}`)
+      const ignored = (turn.ignored && !turn.proposal && !hasMention) || rootDeleted
+      if (ignored) {
+        if (isExistingThread && !rootDeleted) {
+          await dropSkipNote(clients.poster, channelId, state)
+          const note = await clients.poster.post({
+            channel: channelId,
+            threadTs,
+            text: `_${(turn.ignoreReason ?? '').trim() || SKIP_NOTE_FALLBACK}_`,
+          })
+          if (note.ts) state.skipNoteTs = note.ts
+          await saveThread()
+        }
+        await ops.addRun({
+          id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+          channelId,
+          threadTs,
+          actorName: primaryActor.name,
+          triggerText,
+          outcome: 'ignored',
+          actions: rootDeleted ? [...turn.actions, { kind: 'root-deleted' }] : turn.actions,
+          transcript: turn.transcript,
+          ...(turn.model ? { model: turn.model } : {}),
+          ...(turn.costUsd !== undefined ? { costUsd: turn.costUsd } : {}),
+          createdAt: deps.now().toISOString(),
+        })
+        return false
+      }
+
+      await dropSkipNote(clients.poster, channelId, state)
+      if (turn.proposal) {
+        const posted = await clients.poster.post({
+          channel: channelId,
+          threadTs,
+          ...renderProposalMessage(turn.proposal),
+        })
+        if (posted.ts) turn.proposal.messageTs = posted.ts
+        state.proposals.push(turn.proposal)
+      } else if (turn.replyText) {
+        await clients.poster.post({ channel: channelId, threadTs, text: turn.replyText })
+      }
+      if (turn.replyText) {
+        state.messages.push({
+          role: 'assistant',
+          text: turn.replyText,
+          at: deps.now().toISOString(),
+        })
+      }
+      await saveThread([...new Set([...record.repos, ...turn.repos])])
+      await ops.addRun({
+        id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+        channelId,
+        threadTs,
+        actorName: primaryActor.name,
+        triggerText,
+        outcome: turn.executed ? 'executed' : turn.proposal ? 'proposed' : 'replied',
+        actions: turn.actions,
+        transcript: turn.transcript,
+        ...(turn.model ? { model: turn.model } : {}),
+        ...(turn.costUsd !== undefined ? { costUsd: turn.costUsd } : {}),
+        createdAt: deps.now().toISOString(),
+      })
+      return false
+    } catch (error) {
+      await ops.addRun({
+        id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+        channelId,
+        threadTs,
+        actorName: primaryActor.name,
+        triggerText,
+        outcome: 'failed',
+        actions: [{ error: error instanceof Error ? error.message : String(error) }],
+        transcript: [],
+        createdAt: deps.now().toISOString(),
+      })
+      return false
+    } finally {
+      activeTurns.delete(activeKey)
+      if (box.pending.length === 0 || deletedMessages.has(`${channelId}:${threadTs}`)) {
+        await clearReactions(clients.reactions, channelId, group)
+      }
+    }
+  }
+
   const drainMailbox = (channelId: string, threadTs: string, box: ThreadMailbox) => {
     if (box.running) return
     const key = `${channelId}:${threadTs}`
     box.running = true
     const run = runAfter(box.tail, async () => {
-      const ops = deps.store.slackOps
       let carried: QueuedMessage[] = []
       try {
         while (box.pending.length > 0) {
@@ -245,279 +461,24 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
           for (const item of batch) {
             rememberMessage(`${item.message.channel}:${item.message.ts}`, 'done')
           }
-          if (!ops) {
+          if (!deps.store.slackOps) {
             for (const item of [...carried, ...batch]) item.resolve()
             carried = []
             continue
           }
           // oxlint-disable-next-line no-await-in-loop -- sequential per-thread coalesced turn processing
-          const keepCarrying = await withChannelSlot(channelId, async () => {
-            const group = [...carried, ...batch]
-            const channel = await ops.getChannel(channelId)
-            if (!channel?.enabled) {
-              const clients = await slackClientsFor(deps)
-              if (clients) {
-                await Promise.all(
-                  group
-                    .filter((item) => item.reacted)
-                    .map((item) =>
-                      clients.reactions.removeReaction({
-                        channel: channelId,
-                        ts: item.message.ts,
-                        name: PROCESSING_EMOJI,
-                      }),
-                    ),
-                )
-              }
-              for (const item of group) item.resolve()
-              return false
-            }
-
-            const clients = await slackClientsFor(deps)
-            if (!clients) {
-              for (const item of group) item.resolve()
-              return false
-            }
-
-            const existingThread = await ops.getThread(channelId, threadTs)
-            const isExistingThread = existingThread !== undefined
-            const hasMention = batch.some((item) => item.message.isMention)
-            if (!isExistingThread && !hasMention && carried.length === 0) {
-              if (
-                channel.triggerMode === 'mention' ||
-                batch.every((item) => isTrivialSlackNoise(item.message.text))
-              ) {
-                await Promise.all(
-                  group
-                    .filter((item) => item.reacted)
-                    .map((item) =>
-                      clients.reactions.removeReaction({
-                        channel: channelId,
-                        ts: item.message.ts,
-                        name: PROCESSING_EMOJI,
-                      }),
-                    ),
-                )
-                for (const item of group) item.resolve()
-                return false
-              }
-            }
-
-            const uniqueUsers = [
-              ...new Set(batch.map((item) => item.message.user).filter((u): u is string => !!u)),
-            ]
-            const resolvedUsers = await Promise.all(
-              uniqueUsers.map(
-                async (uid) =>
-                  [uid, await resolveSlackActor(deps, clients.directory, uid)] as const,
-              ),
-            )
-            const userMap = new Map(resolvedUsers)
-            const actorOf = async (userId: string | undefined) =>
-              (userId ? userMap.get(userId) : undefined) ??
-              resolveSlackActor(deps, clients.directory, userId)
-
-            const entries = await Promise.all(
-              batch.map(async (item) => ({
-                item,
-                actor: await actorOf(item.message.user),
-              })),
-            )
-            const primaryActor = entries.at(-1)!.actor
-            const { record, state } = await loadThread(channelId, threadTs)
-            const now = deps.now().toISOString()
-
-            for (const entry of entries) {
-              state.messages.push({
-                role: 'user',
-                author: entry.actor.name,
-                text: entry.item.message.text,
-                at: now,
-              })
-            }
-
-            const combinedText =
-              entries.length === 1
-                ? entries[0]!.item.message.text
-                : entries
-                    .map((entry) => `${entry.actor.name}: ${entry.item.message.text}`)
-                    .join('\n')
-
-            const ensureWorkingReaction = () => {
-              for (const item of group) {
-                if (!item.reacted) {
-                  item.reacted = true
-                  void clients.reactions.addReaction({
-                    channel: channel.channelId,
-                    ts: item.message.ts,
-                    name: PROCESSING_EMOJI,
-                  })
-                }
-              }
-            }
-
-            try {
-              const turn = await runSlackOpsAgent(deps, {
-                channel,
-                threadTs,
-                actor: primaryActor,
-                text: combinedText,
-                state,
-                dryRun: false,
-                onProgress: (ev) => {
-                  if (ev.phase === 'tool') ensureWorkingReaction()
-                },
-                ...(testAgent ? { agent: testAgent } : {}),
-              })
-
-              if (box.pending.length > 0 && !turn.executed) {
-                await ops.putThread({
-                  ...record,
-                  startedBySlackId: record.startedBySlackId ?? primaryActor.slackUserId,
-                  startedByName: record.startedByName ?? primaryActor.name,
-                  state,
-                  lastMessageAt: deps.now().toISOString(),
-                })
-                return true
-              }
-
-              if (
-                turn.ignored &&
-                !turn.proposal &&
-                !isExistingThread &&
-                !hasMention &&
-                carried.length === 0
-              ) {
-                await ops.addRun({
-                  id: `sr-${crypto.randomUUID().slice(0, 12)}`,
-                  channelId: channel.channelId,
-                  threadTs,
-                  actorName: primaryActor.name,
-                  triggerText: combinedText,
-                  outcome: 'ignored',
-                  actions: turn.actions,
-                  transcript: turn.transcript,
-                  ...(turn.model ? { model: turn.model } : {}),
-                  ...(turn.costUsd !== undefined ? { costUsd: turn.costUsd } : {}),
-                  createdAt: deps.now().toISOString(),
-                })
-                await Promise.all(
-                  group
-                    .filter((item) => item.reacted)
-                    .map((item) =>
-                      clients.reactions.removeReaction({
-                        channel: channel.channelId,
-                        ts: item.message.ts,
-                        name: PROCESSING_EMOJI,
-                      }),
-                    ),
-                )
-                for (const item of group) item.resolve()
-                return false
-              }
-
-              if (turn.proposal) {
-                const card = renderProposalMessage(turn.proposal)
-                const posted = await clients.poster.post({
-                  channel: channel.channelId,
-                  threadTs,
-                  ...card,
-                })
-                if (posted.ts) turn.proposal.messageTs = posted.ts
-                state.proposals.push(turn.proposal)
-              } else if (turn.replyText) {
-                await clients.poster.post({
-                  channel: channel.channelId,
-                  threadTs,
-                  text: turn.replyText,
-                })
-              }
-
-              if (turn.replyText) {
-                state.messages.push({
-                  role: 'assistant',
-                  text: turn.replyText,
-                  at: deps.now().toISOString(),
-                })
-              }
-
-              const mergedRepos = [...new Set([...record.repos, ...turn.repos])]
-              await ops.putThread({
-                ...record,
-                startedBySlackId: record.startedBySlackId ?? primaryActor.slackUserId,
-                startedByName: record.startedByName ?? primaryActor.name,
-                repos: mergedRepos,
-                state,
-                lastMessageAt: deps.now().toISOString(),
-              })
-              await ops.addRun({
-                id: `sr-${crypto.randomUUID().slice(0, 12)}`,
-                channelId: channel.channelId,
-                threadTs,
-                actorName: primaryActor.name,
-                triggerText: combinedText,
-                outcome: turn.executed ? 'executed' : turn.proposal ? 'proposed' : 'replied',
-                actions: turn.actions,
-                transcript: turn.transcript,
-                ...(turn.model ? { model: turn.model } : {}),
-                ...(turn.costUsd !== undefined ? { costUsd: turn.costUsd } : {}),
-                createdAt: deps.now().toISOString(),
-              })
-              await Promise.all(
-                group.map(async (item) => {
-                  if (item.reacted) {
-                    await clients.reactions.removeReaction({
-                      channel: channel.channelId,
-                      ts: item.message.ts,
-                      name: PROCESSING_EMOJI,
-                    })
-                  }
-                  await clients.reactions.addReaction({
-                    channel: channel.channelId,
-                    ts: item.message.ts,
-                    name: DONE_EMOJI,
-                  })
-                }),
-              )
-            } catch (error) {
-              await ops.addRun({
-                id: `sr-${crypto.randomUUID().slice(0, 12)}`,
-                channelId: channel.channelId,
-                threadTs,
-                actorName: primaryActor.name,
-                triggerText: combinedText,
-                outcome: 'failed',
-                actions: [{ error: error instanceof Error ? error.message : String(error) }],
-                transcript: [],
-                createdAt: deps.now().toISOString(),
-              })
-              await Promise.all(
-                group.map(async (item) => {
-                  if (item.reacted) {
-                    await clients.reactions.removeReaction({
-                      channel: channel.channelId,
-                      ts: item.message.ts,
-                      name: PROCESSING_EMOJI,
-                    })
-                  }
-                  await clients.reactions.addReaction({
-                    channel: channel.channelId,
-                    ts: item.message.ts,
-                    name: ERROR_EMOJI,
-                  })
-                }),
-              )
-            }
-            for (const item of group) item.resolve()
-            return false
-          })
-
+          const keepCarrying = await withChannelSlot(channelId, () =>
+            processBatch(channelId, threadTs, box, batch, carried),
+          )
           if (keepCarrying) {
             carried = [...carried, ...batch]
           } else {
+            for (const item of [...carried, ...batch]) item.resolve()
             carried = []
           }
         }
+      } catch (error) {
+        console.error('slack-ops: thread processing failed', error)
       } finally {
         for (const item of carried) item.resolve()
         box.running = false
@@ -711,8 +672,6 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
     async handleSlackMessage(message: IncomingSlackOpsMessage): Promise<void> {
       const ops = deps.store.slackOps
       if (!ops) return
-      const channel = await ops.getChannel(message.channel)
-      if (!channel || !channel.enabled) return
       const msgKey = `${message.channel}:${message.ts}`
       const seen = seenMessages.get(msgKey)
       if (seen) {
@@ -722,46 +681,67 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         }
         return
       }
-      const threadTs = message.threadTs ?? message.ts
-      const boxKey = `${message.channel}:${threadTs}`
-      const existingThread = await ops.getThread(message.channel, threadTs)
-      const isExistingThread = existingThread !== undefined
-      const box = mailboxFor(boxKey)
-
-      if (!isExistingThread && !message.isMention && box.pending.length === 0 && !box.running) {
-        if (channel.triggerMode === 'mention' || isTrivialSlackNoise(message.text)) {
-          rememberMessage(msgKey, 'done')
-          return
-        }
-      }
-
       let resolveDone: (() => void) | undefined
       const done = new Promise<void>((resolve) => {
         resolveDone = resolve
       })
       const queued: QueuedMessage = {
         message: { ...message },
-        reacted: false,
         done,
         resolve: () => resolveDone?.(),
       }
       rememberMessage(msgKey, queued)
-      box.pending.push(queued)
-
-      if (isExistingThread || message.isMention || box.running) {
-        const clients = await slackClientsFor(deps)
-        if (clients) {
-          queued.reacted = true
-          await clients.reactions.addReaction({
-            channel: message.channel,
-            ts: message.ts,
-            name: PROCESSING_EMOJI,
-          })
-        }
+      const skip = () => {
+        rememberMessage(msgKey, 'done')
+        queued.resolve()
       }
 
+      const channel = await ops.getChannel(message.channel)
+      if (!channel || !channel.enabled) {
+        skip()
+        return
+      }
+      const threadTs = message.threadTs ?? message.ts
+      const boxKey = `${message.channel}:${threadTs}`
+      const isExistingThread = (await ops.getThread(message.channel, threadTs)) !== undefined
+      const box = mailboxFor(boxKey)
+
+      if (
+        !isExistingThread &&
+        !queued.message.isMention &&
+        box.pending.length === 0 &&
+        !box.running &&
+        (channel.triggerMode === 'mention' || isTrivialSlackNoise(message.text))
+      ) {
+        skip()
+        cleanupMailboxIfIdle(boxKey, box)
+        return
+      }
+
+      box.pending.push(queued)
+      const clients = await slackClientsFor(deps)
+      if (clients) {
+        queued.reacting = reactions
+          .set(clients.reactions, message.channel, message.ts, 'working')
+          .catch(() => false)
+      }
       drainMailbox(message.channel, threadTs, box)
+      await queued.reacting
       return done
+    },
+
+    async forgetMessage(channelId: string, ts: string): Promise<void> {
+      const msgKey = `${channelId}:${ts}`
+      boundedAdd(deletedMessages, msgKey)
+      for (const box of mailboxes.values()) {
+        const index = box.pending.findIndex(
+          (item) => item.message.channel === channelId && item.message.ts === ts,
+        )
+        if (index >= 0) {
+          const [removed] = box.pending.splice(index, 1)
+          removed?.resolve()
+        }
+      }
     },
 
     async handleInteraction(rawPayload: unknown): Promise<void> {
@@ -822,13 +802,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
 
         if (verb === 'approve') {
           const cardTs = payload.message?.ts
-          if (cardTs) {
-            await clients.reactions.addReaction({
-              channel: channel.channelId,
-              ts: cardTs,
-              name: PROCESSING_EMOJI,
-            })
-          }
+          if (cardTs) await reactions.set(clients.reactions, channel.channelId, cardTs, 'working')
           try {
             const actor = await resolveSlackActor(
               deps,
@@ -870,13 +844,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
               createdAt: deps.now().toISOString(),
             })
           } finally {
-            if (cardTs) {
-              await clients.reactions.removeReaction({
-                channel: channel.channelId,
-                ts: cardTs,
-                name: PROCESSING_EMOJI,
-              })
-            }
+            if (cardTs) await reactions.set(clients.reactions, channel.channelId, cardTs, undefined)
           }
         }
       })
@@ -914,7 +882,13 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         ops.listWatchers({ ...(channelId ? { channelId } : {}), limit: 100 }),
         ops.listRuns({ ...(channelId ? { channelId } : {}), limit: 100 }),
       ])
-      return { watchers, runs }
+      return {
+        watchers,
+        runs,
+        active: [...activeTurns.values()].filter(
+          (turn) => !channelId || turn.channelId === channelId,
+        ),
+      }
     },
 
     async cancelWatcher(id: string) {

@@ -2026,7 +2026,7 @@ export const useSlackOpsActivity = (channelId?: string) =>
     queryKey: keys.slackOpsActivity(channelId),
     queryFn: () => api.slackOpsActivity(channelId),
     placeholderData: keepPreviousData,
-    refetchInterval: 15_000,
+    refetchInterval: (query) => (query.state.data?.active.length ? 3000 : 10_000),
   })
 
 export function useCancelSlackOpsWatcher() {

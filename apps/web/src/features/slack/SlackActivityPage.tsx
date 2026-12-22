@@ -1,5 +1,5 @@
 import type { SlackOpsRunRecord, SlackOpsWatcherRecord } from '@holtkeeper/api'
-import { History, StopCircle } from 'lucide-react'
+import { History, Loader2, StopCircle } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
@@ -52,6 +52,7 @@ export function SlackActivityPage() {
   const canWrite = canGlobal(me.data?.principal, 'settings:write')
   const watchers = activityQuery.data?.watchers ?? []
   const runs = activityQuery.data?.runs ?? []
+  const active = activityQuery.data?.active ?? []
 
   return (
     <Page crumbs={[{ label: 'Slack', link: { to: '/slack' } }, { label: 'Activity' }]}>
@@ -64,6 +65,34 @@ export function SlackActivityPage() {
         <ErrorState error={activityQuery.error} />
       ) : (
         <div className="flex flex-col gap-4">
+          {active.length > 0 ? (
+            <Panel
+              title="In progress"
+              description="Slack messages the agent is working on right now."
+            >
+              <ul className="flex flex-col gap-2">
+                {active.map((turn) => (
+                  <li
+                    key={`${turn.channelId}-${turn.threadTs}`}
+                    className="flex items-start gap-2.5 rounded-lg border border-line bg-raise p-3 text-xs"
+                  >
+                    <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-accent" />
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{turn.actorName}</span>
+                        <span className="mono text-dim">{turn.channelId}</span>
+                        <span className="text-dim" title={formatDateTime(turn.startedAt)}>
+                          started {formatRelative(turn.startedAt)}
+                        </span>
+                      </div>
+                      <span className="truncate text-muted">{turn.triggerText}</span>
+                      {turn.step ? <span className="text-accent">{turn.step}</span> : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          ) : null}
           <Panel
             title="Watchers"
             description="Durable MR merge, branch pipeline and tag deployment watchers posting updates back to Slack threads."

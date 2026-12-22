@@ -860,7 +860,7 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
         description:
           'Internal UI helper for the interactive Jira MCP App to verify, connect or disconnect a personal Jira token; not intended for direct model invocation.',
         input: z.object({
-          action: z.enum(['status', 'connect', 'disconnect']),
+          action: z.enum(['status', 'connect', 'disconnect']).default('status'),
           email: z.string().trim().max(200).optional(),
           token: z.string().trim().max(2000).optional(),
         }),

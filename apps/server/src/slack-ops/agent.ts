@@ -16,6 +16,7 @@ export interface AgentTurnResult {
   proposal?: SlackReleaseProposal
   executed: boolean
   ignored: boolean
+  ignoreReason?: string
   actions: Record<string, unknown>[]
   transcript: TranscriptEntry[]
   model?: string
@@ -51,6 +52,7 @@ export async function runSlackOpsAgent(
   let createdProposal: SlackReleaseProposal | undefined
   let executed = false
   let ignored = false
+  let ignoreReason: string | undefined
   const touchedRepos = new Set<string>()
 
   onProgress?.({ phase: 'resolving', label: 'Loading channel repository scope and memory…' })
@@ -332,10 +334,13 @@ export async function runSlackOpsAgent(
       defineTool({
         name: 'ignore_message',
         description:
-          'Marks a top-level smart-mode message as unrelated chatter so the bot stays silent in Slack.',
-        input: z.object({}),
-        run: async () => {
+          'Marks the latest message as needing nothing from you (casual chat, or colleagues talking to each other) so you do not reply. In a thread, pass a one-sentence reason in the response language; it is shown as a single short note.',
+        input: z.object({
+          reason: z.string().trim().max(200).optional(),
+        }),
+        run: async ({ reason }) => {
           ignored = true
+          if (reason) ignoreReason = reason
           return 'Ignored.'
         },
       }),
@@ -349,6 +354,7 @@ export async function runSlackOpsAgent(
     'When all scoped repositories belong to the same forge, omit the internal `forge:` prefix in user-facing text (write `wnf3/app`, not `winfinity:wnf3/app`).',
     `Response language: ${language}.`,
     'In smart mode, if a top-level message is casual chat unrelated to the channel playbook or scoped repositories, call ignore_message and stay silent.',
+    'Inside a thread, if the latest messages are colleagues talking to each other (for example addressed to another person with <@...>) and ask nothing of you, call ignore_message with a one-sentence reason in the response language instead of replying.',
     'Never perform mutating actions without first calling propose_operation so the user sees a confirmation card with projects, tasks, and version bump options.',
     'Only call confirm_pending_proposal when the user explicitly confirms in the thread.',
     'When a user resolves an ambiguous colloquial project name, offer or call save_memory with kind="alias".',
@@ -400,6 +406,7 @@ export async function runSlackOpsAgent(
     ...(createdProposal ? { proposal: createdProposal } : {}),
     executed,
     ignored,
+    ...(ignoreReason ? { ignoreReason } : {}),
     actions,
     transcript,
     ...(result.model ? { model: result.model } : {}),

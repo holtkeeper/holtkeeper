@@ -222,6 +222,9 @@ export function slackEventRoutes(deps: ServerDeps) {
       if (deleted) {
         const forgotten = slack.forgetMessage(deleted.channel, deleted.ts)
         deps.onBackground?.(forgotten)
+        if (deps.store.slackOps) {
+          deps.onBackground?.(slackOpsServiceFor(deps).forgetMessage(deleted.channel, deleted.ts))
+        }
         return c.json({ ok: true })
       }
       const message = slackMessageOf(envelope.data.event)
