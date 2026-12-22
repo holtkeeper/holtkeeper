@@ -236,6 +236,7 @@ const RETIRED_TOOLS: Readonly<Record<string, string>> = {
   packages: '`package_search`, `package_inspect`, or `package_changes`',
   reviews: 'code_review',
   jira: '`jira_read` or `jira_write`',
+  confluence: '`confluence_read` or `confluence_write`',
   figma: '`figma_inspect`, `figma_export`, or `figma_find`',
   security: 'report_secret_exposure',
   find_packages: 'package_search',

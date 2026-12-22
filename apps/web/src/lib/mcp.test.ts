@@ -64,6 +64,8 @@ test('groupTools splits tools by what they are about and drops empty groups', ()
       tool('report_secret_exposure'),
       tool('jira_read'),
       tool('jira_write'),
+      tool('confluence_read'),
+      tool('confluence_write'),
       tool('figma_inspect'),
       tool('figma_export'),
       tool('figma_find'),
@@ -73,6 +75,7 @@ test('groupTools splits tools by what they are about and drops empty groups', ()
     ['packages', ['package_search', 'package_inspect', 'package_changes']],
     ['repository', ['commits', 'code_review', 'releases', 'report_secret_exposure']],
     ['jira', ['jira_read', 'jira_write']],
+    ['confluence', ['confluence_read', 'confluence_write']],
     ['figma', ['figma_inspect', 'figma_export', 'figma_find']],
     ['ask', ['ask']],
   ])

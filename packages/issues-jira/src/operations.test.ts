@@ -8,6 +8,84 @@ const json = (body: unknown, status = 200, headers?: Record<string, string>) =>
     headers: { 'Content-Type': 'application/json', ...headers },
   })
 
+const noisyJiraFetch = async (input: string) => {
+  const url = new URL(input)
+  if (url.pathname === '/rest/api/3/issue/BCT-5397') {
+    return json({
+      key: 'BCT-5397',
+      names: {
+        customfield_1: 'DEV Estimate (working hours)',
+        customfield_2: 'Rank',
+        customfield_3: 'Development',
+        customfield_4: '[CHART] Date of First Response',
+        customfield_5: 'Days since last comment',
+        customfield_6: 'Description | Bug for other teams',
+        customfield_7: 'Epic Link',
+      },
+      fields: {
+        summary: 'Betting grid localisation',
+        project: { key: 'BCT', name: 'Baccarat' },
+        status: { id: '1', name: 'Backlog', statusCategory: { key: 'new' } },
+        customfield_1: 48,
+        customfield_2: '0|i1vv19:y',
+        customfield_3: '{}',
+        customfield_4: '2026-12-09T12:02:30.782+0000',
+        customfield_5: 1123200,
+        customfield_6:
+          'Bug Description: Steps to reproduce: Expected Result: Actual Result: Attachments (logs, screenshots, video): Additional information (sessionId, tableId, deviceType, etc.):',
+        customfield_7: 'BCT-5375',
+      },
+    })
+  }
+  if (url.pathname === '/rest/api/3/issue/BCT-5397/transitions') return json({ transitions: [] })
+  if (url.pathname === '/rest/api/3/issue/BCT-5397/properties') {
+    return json({
+      keys: [
+        { key: 'ari:cloud:ecosystem::extension/fa75/static/tempo-issue-panel' },
+        { key: 'qa.blob' },
+        { key: 'qa.env' },
+      ],
+    })
+  }
+  if (url.pathname.endsWith('/properties/qa.blob')) {
+    return json({ value: '[{"id":"1","collapsed":false}]' })
+  }
+  if (url.pathname.endsWith('/properties/qa.env')) {
+    return json({ value: 'staging' })
+  }
+  if (url.pathname === '/rest/api/3/issue/BCT-5397/comment') {
+    return json({
+      comments: [
+        {
+          id: 'c1',
+          author: {
+            accountId: 'u1',
+            displayName: 'Elina',
+            avatarUrls: { '48x48': 'https://avatar.example.com/elina.png' },
+          },
+          created: '2026-12-09T12:00:00.000Z',
+          body: 'Looks good',
+        },
+      ],
+    })
+  }
+  if (url.pathname === '/rest/api/3/issue/BCT-5397/remotelink') {
+    return json([
+      {
+        id: 1001,
+        relationship: 'Wiki Page',
+        application: { type: 'com.atlassian.confluence' },
+        object: {
+          url: 'https://winfinity.atlassian.net/wiki/spaces/PD/pages/3447488522/Game+Lobby',
+          title: 'Game Lobby UI Localization',
+          summary: 'BRD specification',
+        },
+      },
+    ])
+  }
+  return json({}, 404)
+}
+
 describe('jiraClient rich operations', () => {
   test('searches users and issues, reads rich issue details, updates, transitions and manages attachments', async () => {
     const calls: { method: string; url: URL; headers: Headers; body?: unknown }[] = []
@@ -202,5 +280,245 @@ describe('jiraClient rich operations', () => {
       bytes: new TextEncoder().encode('hello'),
     })
     expect(uploaded.id).toBe('502')
+  })
+
+  test('filters noisy Jira custom fields/properties and reads remote links and comment avatars', async () => {
+    const client = jiraClient({
+      url: 'https://winfinity.atlassian.net',
+      auth: { kind: 'basic', email: 'alice@example.com', token: 'tok' },
+      fetch: noisyJiraFetch,
+    })
+
+    const issue = await client.richIssue('BCT-5397')
+    expect(issue?.customFields).toEqual({
+      'DEV Estimate (working hours)': 48,
+      'Epic Link': 'BCT-5375',
+    })
+    expect(issue?.properties).toEqual({ 'qa.env': 'staging' })
+
+    const comments = await client.issueComments('BCT-5397')
+    expect(comments[0]?.authorAvatarUrl).toBe('https://avatar.example.com/elina.png')
+
+    const links = await client.issueRemoteLinks('BCT-5397')
+    expect(links).toEqual([
+      {
+        id: '1001',
+        relationship: 'Wiki Page',
+        applicationType: 'com.atlassian.confluence',
+        url: 'https://winfinity.atlassian.net/wiki/spaces/PD/pages/3447488522/Game+Lobby',
+        title: 'Game Lobby UI Localization',
+        summary: 'BRD specification',
+      },
+    ])
+  })
+
+  test('supports assignable user search, schema-typed custom fields with coercion, and issue link direction', async () => {
+    const linkPayloads: Record<string, unknown>[] = []
+    const deletedLinks: string[] = []
+    let updatedFields: Record<string, unknown> | undefined
+
+    const fetch = async (input: string, init: RequestInit) => {
+      const url = new URL(input)
+      if (url.pathname === '/rest/api/3/user/assignable/search') {
+        const q = url.searchParams.get('query') ?? ''
+        if (q === 'fallback') return json([], 200)
+        return json([
+          {
+            accountId: 'acc-jonas',
+            displayName: 'Jonas Otter',
+            emailAddress: 'jonas@example.com',
+            avatarUrls: { '48x48': 'https://avatar.example.com/jonas.png' },
+          },
+        ])
+      }
+      if (url.pathname === '/rest/api/3/user/search') {
+        return json([{ accountId: 'acc-fb', displayName: 'Fallback User' }])
+      }
+      if (url.pathname === '/rest/api/3/field') {
+        return json([
+          { id: 'customfield_env', name: 'Environment Tier', schema: { type: 'option' } },
+          { id: 'customfield_pts', name: 'Story Points', schema: { type: 'number' } },
+        ])
+      }
+      if (url.pathname === '/rest/api/3/issue/BCT-5397' && init.method === 'GET') {
+        if (url.searchParams.get('fields') === 'issuelinks') {
+          return json({
+            fields: {
+              issuelinks: [
+                {
+                  id: '7701',
+                  type: { name: 'Blocks', outward: 'blocks', inward: 'is blocked by' },
+                  outwardIssue: { key: 'BCT-5400' },
+                },
+              ],
+            },
+          })
+        }
+        return json({
+          key: 'BCT-5397',
+          names: {
+            customfield_env: 'Environment Tier',
+            customfield_pts: 'Story Points',
+            customfield_qa: 'QA Owner',
+            customfield_epic: 'Epic Link',
+          },
+          schema: {
+            customfield_env: { type: 'option' },
+            customfield_pts: { type: 'number' },
+            customfield_qa: { type: 'user' },
+            customfield_epic: { type: 'string', custom: 'com.pyxis.greenhopper.jira:gh-epic-link' },
+          },
+          editmeta: {
+            fields: {
+              priority: {
+                allowedValues: [
+                  { id: '1', name: 'High' },
+                  { id: '2', name: 'Medium' },
+                ],
+              },
+              customfield_env: {
+                name: 'Environment Tier',
+                schema: { type: 'option' },
+                allowedValues: [
+                  { id: '10', value: 'Staging' },
+                  { id: '11', value: 'Prod' },
+                ],
+              },
+              customfield_pts: { name: 'Story Points', schema: { type: 'number' } },
+            },
+          },
+          fields: {
+            summary: 'Betting grid',
+            project: { key: 'BCT', name: 'Baccarat' },
+            status: { id: '1', name: 'Backlog', statusCategory: { key: 'new' } },
+            customfield_env: { value: 'Staging' },
+            customfield_pts: 8,
+            customfield_qa: {
+              accountId: 'acc-dana',
+              displayName: 'Dana QA',
+              avatarUrls: { '48x48': 'https://avatar.example.com/dana.png' },
+            },
+            customfield_epic: 'BCT-5375',
+            issuelinks: [
+              {
+                id: '7701',
+                type: { name: 'Blocks', outward: 'blocks', inward: 'is blocked by' },
+                outwardIssue: {
+                  key: 'BCT-5400',
+                  fields: {
+                    summary: 'Mobile layout',
+                    status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+                    issuetype: { name: 'Story' },
+                    priority: { name: 'High' },
+                  },
+                },
+              },
+            ],
+          },
+        })
+      }
+      if (url.pathname === '/rest/api/3/issue/BCT-5397' && init.method === 'PUT') {
+        const rawBody = typeof init.body === 'string' ? init.body : '{}'
+        updatedFields = (JSON.parse(rawBody) as { fields: Record<string, unknown> }).fields
+        return new Response(null, { status: 204 })
+      }
+      if (url.pathname === '/rest/api/3/issue/BCT-5397/transitions')
+        return json({ transitions: [] })
+      if (url.pathname === '/rest/api/3/issue/BCT-5397/properties') return json({ keys: [] })
+      if (url.pathname === '/rest/api/3/issueLinkType') {
+        return json({
+          issueLinkTypes: [
+            { id: '1', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+            { id: '2', name: 'Relates', inward: 'relates to', outward: 'relates to' },
+          ],
+        })
+      }
+      if (url.pathname === '/rest/api/3/issueLink' && init.method === 'POST') {
+        const rawBody = typeof init.body === 'string' ? init.body : '{}'
+        linkPayloads.push(JSON.parse(rawBody) as Record<string, unknown>)
+        return new Response(null, { status: 201 })
+      }
+      if (url.pathname === '/rest/api/3/issueLink/7701' && init.method === 'DELETE') {
+        deletedLinks.push('7701')
+        return new Response(null, { status: 204 })
+      }
+      return json({}, 404)
+    }
+
+    const client = jiraClient({
+      url: 'https://winfinity.atlassian.net',
+      auth: { kind: 'basic', email: 'jonas@example.com', token: 'tok' },
+      fetch,
+    })
+
+    const assignable = await client.searchAssignableUsers({ issueKey: 'BCT-5397', query: 'jonas' })
+    expect(assignable[0]?.avatarUrl).toBe('https://avatar.example.com/jonas.png')
+    const fb = await client.searchAssignableUsers({ issueKey: 'BCT-5397', query: 'fallback' })
+    expect(fb[0]?.displayName).toBe('Fallback User')
+
+    const rich = await client.richIssue('BCT-5397')
+    expect(rich?.editablePriorities?.map((p) => p.value)).toEqual(['High', 'Medium'])
+    expect(rich?.links[0]).toMatchObject({
+      id: '7701',
+      type: 'blocks',
+      key: 'BCT-5400',
+      category: 'doing',
+      issueType: 'Story',
+    })
+    const envDef = rich?.customFieldDefs?.find((f) => f.id === 'customfield_env')
+    expect(envDef).toMatchObject({
+      kind: 'option',
+      value: 'Staging',
+      editable: true,
+      options: [
+        { id: '10', value: 'Staging' },
+        { id: '11', value: 'Prod' },
+      ],
+    })
+    const qaDef = rich?.customFieldDefs?.find((f) => f.id === 'customfield_qa')
+    expect(qaDef?.kind).toBe('user')
+    expect(qaDef?.value).toMatchObject({
+      displayName: 'Dana QA',
+      avatarUrl: 'https://avatar.example.com/dana.png',
+    })
+    expect(rich?.customFieldDefs?.find((f) => f.id === 'customfield_epic')?.kind).toBe('issue')
+
+    await client.updateIssue('BCT-5397', {
+      fields: { 'Environment Tier': 'Prod', 'Story Points': '13' },
+    })
+    expect(updatedFields).toEqual({
+      customfield_env: { value: 'Prod' },
+      customfield_pts: 13,
+    })
+
+    const types = await client.listIssueLinkTypes()
+    expect(types.map((t) => t.name)).toEqual(['Blocks', 'Relates'])
+
+    await client.linkIssues({
+      key: 'BCT-5397',
+      targetKey: 'BCT-5400',
+      relationship: 'blocks',
+    })
+    await client.linkIssues({
+      key: 'BCT-5397',
+      targetKey: 'BCT-5400',
+      relationship: 'is blocked by',
+    })
+    expect(linkPayloads).toEqual([
+      {
+        type: { name: 'Blocks' },
+        inwardIssue: { key: 'BCT-5397' },
+        outwardIssue: { key: 'BCT-5400' },
+      },
+      {
+        type: { name: 'Blocks' },
+        inwardIssue: { key: 'BCT-5400' },
+        outwardIssue: { key: 'BCT-5397' },
+      },
+    ])
+
+    const removed = await client.unlinkIssues('BCT-5397', { linkId: '7701' })
+    expect(removed).toBe(1)
+    expect(deletedLinks).toEqual(['7701'])
   })
 })

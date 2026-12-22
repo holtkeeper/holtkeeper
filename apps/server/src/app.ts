@@ -18,6 +18,7 @@ import { analysisRoutes } from './routes/analyses.ts'
 import { createApiSurface } from './routes/api-surface.ts'
 import { approvalRoutes } from './routes/approvals.ts'
 import { artifactRoutes } from './routes/artifacts.ts'
+import { attachmentDownloadRoutes } from './routes/attachments.ts'
 import { auditLogRoutes } from './routes/audit.ts'
 import { auditRoutes } from './routes/audits.ts'
 import { avatarRoutes, withAvatar } from './routes/avatars.ts'
@@ -116,6 +117,7 @@ export function createApp(deps: ServerDeps) {
   app.all('/mcp', apiSurface.mcp)
   app.route('/', reviewActionRoutes(deps))
   app.route('/', figmaExportRoutes(deps))
+  app.route('/', attachmentDownloadRoutes(deps))
 
   const api = new Hono<Env>()
   const version = releaseVersion(deps.version)

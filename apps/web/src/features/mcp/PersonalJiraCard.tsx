@@ -46,14 +46,14 @@ export function PersonalJiraCard() {
   return (
     <section
       id="jira"
-      aria-label="Personal Jira token"
+      aria-label="Personal Jira & Confluence token"
       className="flex flex-col rounded-[10px] border border-line"
     >
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-3.5 py-2.5">
         <KeyRound className="size-3.5 text-muted" />
-        <h3 className="text-[13px] font-semibold">Personal Jira token</h3>
+        <h3 className="text-[13px] font-semibold">Personal Jira & Confluence token</h3>
         <span className="text-xs text-muted">
-          For creating, assigning and editing Jira tasks via MCP as yourself
+          For reading and editing Jira tasks and Confluence pages via MCP as yourself
         </span>
         <div className="ms-auto flex items-center gap-2">
           {data.connected ? (
@@ -109,15 +109,16 @@ export function PersonalJiraCard() {
           <>
             {!data.connected ? (
               <Notice tone="accent" title="How Jira works over MCP without a personal token">
-                Reading tasks and comments works out of the box through Holtkeeper’s technical
+                Reading Jira tasks and comments works out of the box through Holtkeeper’s technical
                 account
                 {data.fallbackAccount ? ` (matched to ${data.fallbackAccount.displayName})` : ''},
                 scoped to active boards
                 {data.fallbackProjects.length
                   ? ` (${data.fallbackProjects.join(', ')})`
                   : ' (no active project boards yet)'}
-                . Connect your own token to unlock your full Jira permissions and write actions
-                (creating tasks, assigning colleagues, transitions, comments and attachments).
+                . Connect your own Atlassian token to unlock your full Jira permissions, Confluence
+                search/reading/editing and write actions (creating tasks, assigning colleagues,
+                transitions, comments and attachments).
               </Notice>
             ) : null}
 

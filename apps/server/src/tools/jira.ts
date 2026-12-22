@@ -8,9 +8,11 @@ import {
 import type { QaSummaryView, QaTaskList, QaTaskView } from '@holtkeeper/api'
 import {
   JIRA_ATTACHMENT_MAX_BYTES,
+  type JiraAttachment,
   JiraApiError,
   type JiraClient,
   type JiraIssueComment,
+  type JiraRemoteLink,
   type JiraRichIssue,
   type JiraRichIssueSummary,
   textToJiraDoc,
@@ -32,6 +34,8 @@ const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
 const MAX_TEXT_ATTACHMENT_CHARS = 24_000
 const TASKS_MAX = 100
 const FIGMA_ENRICH_TIMEOUT_MS = 6000
+const CONFLUENCE_ENRICH_TIMEOUT_MS = 4500
+const ATT_ENRICH_TIMEOUT_MS = 5500
 const DISCOVER_ENRICH_TIMEOUT_MS = 6000
 const QA_ENRICH_TIMEOUT_MS = 4000
 const CHANGES_ACTION_TIMEOUT_MS = 10_000
@@ -62,6 +66,26 @@ export interface JiraFigmaLinkView {
   connected: boolean
   accessRequired?: boolean
   requestMessage?: string
+}
+
+export interface JiraConfluenceLinkView {
+  url: string
+  pageId?: string
+  spaceKey?: string
+  spaceName?: string
+  title?: string
+  anchor?: string
+  excerpt?: string
+  version?: number
+  updatedAt?: string
+  author?: string
+  connected: boolean
+  accessRequired?: boolean
+}
+
+export interface JiraEnrichedAttachment extends JiraAttachment {
+  previewDataUrl?: string
+  downloadUrl?: string
 }
 
 interface JiraCodeActivityView {
@@ -413,6 +437,26 @@ function renderFigmaLinksMarkdown(links: readonly JiraFigmaLinkView[]): string[]
   return lines
 }
 
+function renderConfluenceLinksMarkdown(links: readonly JiraConfluenceLinkView[]): string[] {
+  if (!links.length) return []
+  const lines = ['', `### Confluence pages (${links.length})`]
+  for (const link of links) {
+    const label = link.title ?? link.pageId ?? link.url
+    const meta = [
+      link.spaceKey ? `space \`${link.spaceKey}\`` : '',
+      link.anchor ? `#${link.anchor}` : '',
+      link.version ? `v${link.version}` : '',
+      link.updatedAt ? link.updatedAt.slice(0, 10) : '',
+      link.accessRequired ? 'access required' : !link.connected ? 'connect Atlassian token' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    lines.push(`- **${label}**${meta ? ` (${meta})` : ''} — ${link.url}`)
+    if (link.excerpt) lines.push(`  ${link.excerpt}`)
+  }
+  return lines
+}
+
 function renderRichIssueMarkdown(
   issue: JiraRichIssue,
   comments: readonly JiraIssueComment[],
@@ -420,6 +464,7 @@ function renderRichIssueMarkdown(
     notice?: string
     attachmentNote?: string
     figmaLinks?: readonly JiraFigmaLinkView[]
+    confluenceLinks?: readonly JiraConfluenceLinkView[]
     codeActivity?: JiraCodeActivityView
   } = {},
 ): string {
@@ -463,6 +508,9 @@ function renderRichIssueMarkdown(
     lines.push('', '### Description', issue.description)
   }
 
+  if (options.confluenceLinks?.length) {
+    lines.push(...renderConfluenceLinksMarkdown(options.confluenceLinks))
+  }
   if (options.figmaLinks?.length) lines.push(...renderFigmaLinksMarkdown(options.figmaLinks))
   if (options.codeActivity) lines.push(...renderCodeActivityMarkdown(options.codeActivity))
 
@@ -477,7 +525,7 @@ function renderRichIssueMarkdown(
     lines.push('', `### Linked issues (${issue.links.length})`)
     for (const link of issue.links) {
       lines.push(
-        `- ${link.type} **${link.key}**${link.title ? ` ${link.title}` : ''}${link.status ? ` [${link.status}]` : ''}`,
+        `- ${link.type} **${link.key}**${link.title ? ` ${link.title}` : ''}${link.status ? ` [${link.status}]` : ''}${link.id ? ` (link \`${link.id}\`)` : ''}`,
       )
     }
   }
@@ -518,6 +566,15 @@ export interface JiraToolsAccess {
     texts: readonly string[],
     options?: { includeImages?: boolean },
   ) => Promise<{ links: JiraFigmaLinkView[]; extraImages: McpExtraContent[] }>
+  resolveConfluenceLinks?: (
+    issueKey: string,
+    texts: readonly string[],
+    remoteLinks?: readonly JiraRemoteLink[],
+  ) => Promise<JiraConfluenceLinkView[]>
+  prepareAttachments?: (
+    caller: ResolvedJiraCaller,
+    attachments: readonly JiraAttachment[],
+  ) => Promise<JiraEnrichedAttachment[]>
   repoLabel?: RepoLabel
 }
 
@@ -546,9 +603,11 @@ async function buildIssueResult(
     includeChanges?: boolean
   } = {},
 ): Promise<McpToolResult> {
-  const [issue, comments] = await Promise.all([
+  const [issue, comments, remoteLinks, linkTypes] = await Promise.all([
     caller.client.richIssue(targetKey).catch(mapJiraError),
     caller.client.issueComments(targetKey, { limit: 50 }).catch(() => []),
+    caller.client.issueRemoteLinks(targetKey).catch(() => []),
+    caller.client.listIssueLinkTypes().catch(() => []),
   ])
   if (!issue) {
     if (caller.mode === 'shared') {
@@ -600,42 +659,61 @@ async function buildIssueResult(
     }
   }
 
-  const figmaTexts = [issue.description ?? '', ...comments.map((c) => c.body)]
-  const [figmaResolved, discovered, qaTask] = await Promise.all([
-    access.resolveFigmaLinks
-      ? withTimeout(
-          access
-            .resolveFigmaLinks(targetKey, figmaTexts, { includeImages: true })
-            .catch(() => ({ links: [], extraImages: [] })),
-          FIGMA_ENRICH_TIMEOUT_MS,
-          { links: [], extraImages: [] },
-        )
-      : Promise.resolve({ links: [], extraImages: [] }),
-    options.includeChanges !== false && access.discoverChanges
-      ? withTimeout(
-          access.discoverChanges(targetKey, issue.createdAt).catch(() => undefined),
-          DISCOVER_ENRICH_TIMEOUT_MS,
-          undefined,
-        )
-      : Promise.resolve(undefined),
-    options.includeChanges !== false && access.qa
-      ? withTimeout(
-          access.qa.task(targetKey).catch(() => undefined),
-          QA_ENRICH_TIMEOUT_MS,
-          undefined,
-        )
-      : Promise.resolve(undefined),
-  ])
+  const linkTexts = [issue.description ?? '', ...comments.map((c) => c.body)]
+  const [figmaResolved, confluenceLinks, enrichedAttachments, discovered, qaTask] =
+    await Promise.all([
+      access.resolveFigmaLinks
+        ? withTimeout(
+            access
+              .resolveFigmaLinks(targetKey, linkTexts, { includeImages: true })
+              .catch(() => ({ links: [], extraImages: [] })),
+            FIGMA_ENRICH_TIMEOUT_MS,
+            { links: [], extraImages: [] },
+          )
+        : Promise.resolve({ links: [], extraImages: [] }),
+      access.resolveConfluenceLinks
+        ? withTimeout(
+            access.resolveConfluenceLinks(targetKey, linkTexts, remoteLinks).catch(() => []),
+            CONFLUENCE_ENRICH_TIMEOUT_MS,
+            [],
+          )
+        : Promise.resolve([]),
+      access.prepareAttachments
+        ? withTimeout(
+            access
+              .prepareAttachments(caller, issue.attachments)
+              .catch(() => issue.attachments as JiraEnrichedAttachment[]),
+            ATT_ENRICH_TIMEOUT_MS,
+            issue.attachments as JiraEnrichedAttachment[],
+          )
+        : Promise.resolve(issue.attachments as JiraEnrichedAttachment[]),
+      options.includeChanges !== false && access.discoverChanges
+        ? withTimeout(
+            access.discoverChanges(targetKey, issue.createdAt).catch(() => undefined),
+            DISCOVER_ENRICH_TIMEOUT_MS,
+            undefined,
+          )
+        : Promise.resolve(undefined),
+      options.includeChanges !== false && access.qa
+        ? withTimeout(
+            access.qa.task(targetKey).catch(() => undefined),
+            QA_ENRICH_TIMEOUT_MS,
+            undefined,
+          )
+        : Promise.resolve(undefined),
+    ])
 
   const codeActivity = toCodeActivityView(discovered, qaTask, nameOf)
   extraContent.push(...figmaResolved.extraImages)
+  const enrichedIssue = { ...issue, attachments: enrichedAttachments }
 
   const notice = options.notices?.length ? `${options.notices.join(' · ')}.` : undefined
   return {
-    text: renderRichIssueMarkdown(issue, comments, {
+    text: renderRichIssueMarkdown(enrichedIssue, comments, {
       ...(notice ? { notice } : {}),
       ...(attachmentNote ? { attachmentNote } : {}),
       figmaLinks: figmaResolved.links,
+      confluenceLinks,
       ...(codeActivity ? { codeActivity } : {}),
     }),
     ...(extraContent.length ? { extraContent } : {}),
@@ -653,9 +731,11 @@ async function buildIssueResult(
       ...(notice ? { notice } : {}),
       ...(attachmentPreview ? { attachmentPreview } : {}),
       ...(figmaResolved.links.length ? { figmaLinks: figmaResolved.links } : {}),
+      ...(confluenceLinks.length ? { confluenceLinks } : {}),
       ...(codeActivity ? { codeActivity } : {}),
-      issue,
+      issue: enrichedIssue,
       comments,
+      linkTypes,
     },
   }
 }
@@ -669,16 +749,16 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
   return {
     name: 'jira',
     instructions:
-      'Use `jira_read` (read-only) to search issues, read issue details (always auto-attaches Figma previews when the caller has Figma connected), inspect attachments, and view Git/MR/branch changes and QA notes. Use `jira_write` to create, update, transition, comment, or attach files using the caller’s personal Jira token configured in Account settings.',
+      'Use `jira_read` (read-only) to search issues, search assignable users (`action: "users"`), read issue details (auto-attaches Figma & Confluence previews and attachment download links), inspect attachments, and view Git/MR/branch changes and QA notes. Use `jira_write` to create, update, transition, link/unlink issues, comment, or attach files using the caller’s personal Jira token configured in Account settings.',
     resources: [jiraAppResource],
     tools: [
       defineTool({
         name: JIRA_READ_TOOL,
         description:
-          'Read or search Jira issues, code changes & QA notes: `search` (default without `key`), `get` (default with `key`; automatically resolves & previews linked Figma designs when Figma is connected), `changes` (Git/MR/branch activity & QA notes), or `recent_activity`.',
+          'Read or search Jira issues, assignable users, code changes & QA notes: `search` (default without `key`), `get` (default with `key`; auto-resolves Confluence/Figma previews and attachment downloads), `users` (assignable user search for pickers), `changes` (Git/MR/branch activity & QA notes), or `recent_activity`.',
         input: z.object({
           action: z
-            .enum(['search', 'get', 'changes', 'recent_activity'])
+            .enum(['search', 'get', 'changes', 'recent_activity', 'users'])
             .optional()
             .describe('Action to run (defaults to "get" with key, otherwise "search")'),
           key: issueKeySchema.optional().describe('Issue key like ABC-123'),
@@ -784,6 +864,39 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
             throw new ToolError(
               'No Jira integration is configured in Holtkeeper. An administrator can add one in Settings › Integrations.',
             )
+          }
+
+          if (action === 'users') {
+            const users = await caller.client
+              .searchAssignableUsers({
+                ...(rawInput.query ? { query: rawInput.query } : {}),
+                ...(rawInput.key ? { issueKey: rawInput.key.toUpperCase() } : {}),
+                ...(rawInput.project ? { projectKey: rawInput.project.toUpperCase() } : {}),
+                limit: rawInput.limit ?? 20,
+              })
+              .catch(mapJiraError)
+            const q = rawInput.query?.trim().toLowerCase() ?? ''
+            const merged = [...users]
+            if (
+              caller.me &&
+              !merged.some((u) => u.id === caller.me!.id) &&
+              (!q ||
+                caller.me.displayName.toLowerCase().includes(q) ||
+                (caller.me.email?.toLowerCase().includes(q) ?? false))
+            ) {
+              merged.unshift(caller.me)
+            }
+            const lines = [
+              `## Assignable Jira users (${merged.length})`,
+              '',
+              ...merged.map(
+                (u) => `- **${u.displayName}** (\`${u.id}\`)${u.email ? ` · ${u.email}` : ''}`,
+              ),
+            ]
+            return {
+              text: lines.join('\n'),
+              structuredContent: { view: 'users', users: merged },
+            }
           }
 
           if (action === 'search') {
@@ -911,16 +1024,21 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
       defineTool({
         name: JIRA_WRITE_TOOL,
         description:
-          'Mutate Jira issues under your personal Jira token (configured in Holtkeeper Account settings): `create`, `update`, `transition`, `comment`, or `attach`. Returns setup instructions when no personal token is connected.',
+          'Mutate Jira issues under your personal Jira token (configured in Holtkeeper Account settings): `create`, `update`, `transition`, `comment`, `attach`, `link`, or `unlink`. Returns setup instructions when no personal token is connected.',
         input: z.object({
           action: z
-            .enum(['create', 'update', 'transition', 'comment', 'attach'])
+            .enum(['create', 'update', 'transition', 'comment', 'attach', 'link', 'unlink'])
             .optional()
             .describe('Write action to perform (auto-inferred from arguments when omitted)'),
           key: issueKeySchema.optional().describe('Issue key like ABC-123'),
           project: z.string().trim().min(1).optional().describe('Jira project key for create'),
           type: z.string().trim().min(1).optional().describe('Issue type for create'),
-          parentKey: z.string().trim().min(1).optional().describe('Parent/epic key for create'),
+          parentKey: z
+            .string()
+            .trim()
+            .min(1)
+            .optional()
+            .describe('Parent/epic key for create or update ("none" clears parent)'),
           summary: z.string().trim().min(1).max(255).optional().describe('Issue summary'),
           description: z.string().max(16_000).optional().describe('Issue description'),
           assignee: z
@@ -946,6 +1064,18 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
           mimeType: z.string().trim().min(1).optional().describe('Attachment MIME type'),
           contentText: z.string().max(2_000_000).optional().describe('UTF-8 attachment content'),
           contentBase64: z.string().max(6_000_000).optional().describe('Base64 attachment content'),
+          linkTarget: z
+            .union([issueKeySchema, z.array(issueKeySchema).min(1).max(20)])
+            .optional()
+            .describe('Target issue key(s) to link with `key`'),
+          linkType: z
+            .string()
+            .trim()
+            .min(1)
+            .optional()
+            .describe('Link relationship, e.g. "blocks", "is blocked by", "relates to"'),
+          unlinkId: z.string().trim().min(1).optional().describe('Issue link ID to remove'),
+          unlinkTarget: issueKeySchema.optional().describe('Linked issue key to unlink from `key`'),
         }),
         readOnly: false,
         ui: {
@@ -978,6 +1108,7 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
             rawInput.assignee !== undefined ||
             rawInput.priority !== undefined ||
             rawInput.labels !== undefined ||
+            rawInput.parentKey !== undefined ||
             rawInput.fields !== undefined ||
             rawInput.properties !== undefined
           const hasTransition = rawInput.action === 'transition' || rawInput.status !== undefined
@@ -988,6 +1119,11 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
               rawInput.filename &&
               (rawInput.contentText !== undefined || rawInput.contentBase64 !== undefined),
             )
+          const hasLink = rawInput.action === 'link' || rawInput.linkTarget !== undefined
+          const hasUnlink =
+            rawInput.action === 'unlink' ||
+            rawInput.unlinkId !== undefined ||
+            rawInput.unlinkTarget !== undefined
 
           let targetKey = rawInput.key?.trim().toUpperCase()
           const notices: string[] = []
@@ -1040,6 +1176,14 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
                   ...(resolvedAssignee !== undefined ? { assigneeId: resolvedAssignee.id } : {}),
                   ...(rawInput.priority !== undefined ? { priority: rawInput.priority } : {}),
                   ...(rawInput.labels !== undefined ? { labels: rawInput.labels } : {}),
+                  ...(rawInput.parentKey !== undefined
+                    ? {
+                        parentKey:
+                          rawInput.parentKey.toLowerCase() === 'none'
+                            ? null
+                            : rawInput.parentKey.trim().toUpperCase(),
+                      }
+                    : {}),
                   ...(rawInput.fields ? { fields: rawInput.fields } : {}),
                   ...(rawInput.properties ? { properties: rawInput.properties } : {}),
                 })
@@ -1100,6 +1244,42 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
               })
               .catch(mapJiraError)
             notices.push(`Uploaded attachment ${uploaded.filename} (#${uploaded.id})`)
+          }
+
+          if (hasLink && targetKey) {
+            const targets = Array.isArray(rawInput.linkTarget)
+              ? rawInput.linkTarget
+              : rawInput.linkTarget
+                ? [rawInput.linkTarget]
+                : []
+            if (!targets.length) {
+              throw new ToolError('Pass `linkTarget` (e.g. ABC-456) to link issues.')
+            }
+            for (const dest of targets) {
+              // oxlint-disable-next-line no-await-in-loop -- create links sequentially to report exact status
+              const linked = await caller.client
+                .linkIssues({
+                  key: targetKey,
+                  targetKey: dest,
+                  ...(rawInput.linkType ? { relationship: rawInput.linkType } : {}),
+                })
+                .catch(mapJiraError)
+              notices.push(`Linked ${linked.relationship} ${linked.targetKey}`)
+            }
+          }
+
+          if (hasUnlink && targetKey) {
+            if (!rawInput.unlinkId && !rawInput.unlinkTarget) {
+              throw new ToolError('Pass `unlinkId` or `unlinkTarget` to remove a link.')
+            }
+            const removed = await caller.client
+              .unlinkIssues(targetKey, {
+                ...(rawInput.unlinkId ? { linkId: rawInput.unlinkId } : {}),
+                ...(rawInput.unlinkTarget ? { targetKey: rawInput.unlinkTarget } : {}),
+                ...(rawInput.linkType ? { relationship: rawInput.linkType } : {}),
+              })
+              .catch(mapJiraError)
+            notices.push(`Removed ${removed} issue link${removed === 1 ? '' : 's'}`)
           }
 
           if (!targetKey) throw new ToolError('Issue key is missing.')

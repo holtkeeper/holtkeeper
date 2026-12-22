@@ -1,6 +1,14 @@
 import type { Principal } from '@holtkeeper/access'
 import type { MyJiraAccountView, MyJiraConnectInput, MyJiraConnectionView } from '@holtkeeper/api'
 import {
+  CONFLUENCE_CREDENTIAL_KIND,
+  type ConfluenceCache,
+  type ConfluenceRichClient,
+  confluenceCredentialOptionsSchema,
+  createConfluenceRichClient,
+  detectFlavor,
+} from '@holtkeeper/confluence'
+import {
   JIRA_CREDENTIAL_KIND,
   type JiraClient,
   type JiraPerson,
@@ -67,6 +75,18 @@ export interface ResolvedJiraCaller {
   allowedProjects?: readonly string[]
 }
 
+export interface ResolvedConfluenceCaller {
+  configured: boolean
+  connected: boolean
+  siteUrl: string
+  flavor: 'cloud' | 'datacenter'
+  tokenHelpUrl: string
+  accountSettingsUrl?: string
+  defaultEmail?: string
+  me?: JiraPerson
+  client?: ConfluenceRichClient
+}
+
 export interface UserJiraService {
   status(principal: Principal, basePublicUrl?: string): Promise<MyJiraConnectionView>
   connect(
@@ -79,6 +99,10 @@ export interface UserJiraService {
     principal: Principal,
     basePublicUrl?: string,
   ): Promise<ResolvedJiraCaller | undefined>
+  resolveConfluenceCaller(
+    principal: Principal,
+    basePublicUrl?: string,
+  ): Promise<ResolvedConfluenceCaller | undefined>
 }
 
 const services = new WeakMap<ServerDeps, UserJiraService>()
@@ -113,6 +137,11 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
   const kv = deps.store.kv ?? memoryStore().kv!
   const fallbackJiraQa = memoryJiraQa()
   const jiraQa = () => deps.store.jiraQa ?? fallbackJiraQa
+  const confluenceCache: ConfluenceCache = {
+    get: (key) => kv.get(key),
+    set: (key, value, ttlSeconds) => kv.set(key, value, ttlSeconds),
+    delete: (key) => kv.delete(key),
+  }
 
   const activeSiteCredential = async (): Promise<
     | {
@@ -420,6 +449,96 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
         client: scopedBot,
         ...(mapped ? { me: mapped } : {}),
         allowedProjects,
+      }
+    },
+
+    async resolveConfluenceCaller(principal, basePublicUrl) {
+      const publicUrl = basePublicUrl ?? deps.config.server?.publicUrl
+      const accountSettingsUrl = accountSettingsUrlOf(publicUrl)
+      const known = await callerKnownIdentity(principal)
+      const confluenceFetch = deps.confluenceFetch ?? deps.jiraFetch
+      const site = await activeSiteCredential()
+
+      if (site) {
+        const tokenHelpUrl = tokenHelpUrlOf(site.siteUrl, site.flavor)
+        const stored = await readStoredPersonal(principal.id, site.credential.id)
+        if (stored) {
+          try {
+            const token = await deps.vault.open(stored.sealedToken)
+            const client = createConfluenceRichClient({
+              url: site.siteUrl,
+              flavor: site.flavor,
+              auth:
+                stored.authKind === 'basic'
+                  ? { kind: 'basic', email: stored.email ?? '', token }
+                  : { kind: 'bearer', token },
+              cache: confluenceCache,
+              viewerId: stored.account.id,
+              ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+            })
+            return {
+              configured: true,
+              connected: true,
+              siteUrl: site.siteUrl,
+              flavor: site.flavor,
+              tokenHelpUrl,
+              ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
+              ...(stored.email
+                ? { defaultEmail: stored.email }
+                : known.email
+                  ? { defaultEmail: known.email }
+                  : {}),
+              me: stored.account,
+              client,
+            }
+          } catch {
+            // Fall through to disconnected state when sealed token cannot be opened.
+          }
+        }
+        return {
+          configured: true,
+          connected: false,
+          siteUrl: site.siteUrl,
+          flavor: site.flavor,
+          tokenHelpUrl,
+          ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
+          ...(known.email ? { defaultEmail: known.email } : {}),
+        }
+      }
+
+      const confCred = (await deps.store.credentials.list()).find(
+        (c) => c.kind === CONFLUENCE_CREDENTIAL_KIND,
+      )
+      if (!confCred) return undefined
+      try {
+        const parsed = confluenceCredentialOptionsSchema.parse(confCred.options ?? {})
+        const cleanUrl = confCred.url.replace(/\/+$/u, '')
+        const flavor = parsed.flavor ?? detectFlavor(cleanUrl)
+        const tokenHelpUrl = tokenHelpUrlOf(cleanUrl, flavor)
+        const secret = await deps.credentials.reveal(confCred.id)
+        const client = createConfluenceRichClient({
+          url: cleanUrl,
+          flavor,
+          auth:
+            parsed.authKind === 'basic'
+              ? { kind: 'basic', email: parsed.email, token: secret }
+              : { kind: 'bearer', token: secret },
+          cache: confluenceCache,
+          viewerId: principal.id,
+          ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+        })
+        return {
+          configured: true,
+          connected: true,
+          siteUrl: cleanUrl,
+          flavor,
+          tokenHelpUrl,
+          ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
+          ...(known.email ? { defaultEmail: known.email } : {}),
+          client,
+        }
+      } catch {
+        return undefined
       }
     },
   }

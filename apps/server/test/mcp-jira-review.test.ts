@@ -143,6 +143,8 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     const uploadedAttachments: string[] = []
     const updatedIssues: Record<string, unknown>[] = []
     const transitionedTo: string[] = []
+    const createdIssueLinks: Record<string, unknown>[] = []
+    const deletedIssueLinks: string[] = []
 
     const jiraFetch = async (input: string, init: RequestInit) => {
       const url = new URL(input)
@@ -162,6 +164,33 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
           displayName: 'Holtkeeper Jira Bot',
           emailAddress: 'bot@example.com',
         })
+      }
+      if (url.pathname === '/rest/api/3/user/assignable/search') {
+        return json([
+          {
+            accountId: 'acc-bob',
+            displayName: 'Bob Reviewer',
+            emailAddress: 'bob@example.com',
+            avatarUrls: { '48x48': 'https://avatar.example.com/bob.png' },
+          },
+        ])
+      }
+      if (url.pathname === '/rest/api/3/issueLinkType') {
+        return json({
+          issueLinkTypes: [
+            { id: '1', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+            { id: '2', name: 'Relates', inward: 'relates to', outward: 'relates to' },
+          ],
+        })
+      }
+      if (url.pathname === '/rest/api/3/issueLink' && init.method === 'POST') {
+        const rawBody = typeof init.body === 'string' ? init.body : '{}'
+        createdIssueLinks.push(JSON.parse(rawBody) as Record<string, unknown>)
+        return new Response(null, { status: 201 })
+      }
+      if (url.pathname === '/rest/api/3/issueLink/8801' && init.method === 'DELETE') {
+        deletedIssueLinks.push('8801')
+        return new Response(null, { status: 204 })
       }
       if (url.pathname === '/rest/api/3/user/search') {
         const q = (url.searchParams.get('query') ?? '').toLowerCase()
@@ -212,9 +241,43 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
         })
       }
       if (url.pathname === '/rest/api/3/issue/ABC-12' && init.method === 'GET') {
+        if (url.searchParams.get('fields') === 'issuelinks') {
+          return json({
+            fields: {
+              issuelinks: [
+                {
+                  id: '8801',
+                  type: { name: 'Blocks', outward: 'blocks', inward: 'is blocked by' },
+                  outwardIssue: { key: 'ABC-99' },
+                },
+              ],
+            },
+          })
+        }
         return json({
           key: 'ABC-12',
-          names: { customfield_10016: 'Story Points' },
+          names: {
+            customfield_10016: 'Story Points',
+            customfield_10019: 'Release Tier',
+            customfield_10020: 'Rank',
+            customfield_10021: 'Development',
+          },
+          schema: {
+            customfield_10016: { type: 'number' },
+            customfield_10019: { type: 'option' },
+          },
+          editmeta: {
+            fields: {
+              customfield_10019: {
+                name: 'Release Tier',
+                schema: { type: 'option' },
+                allowedValues: [
+                  { id: '1', value: 'Canary' },
+                  { id: '2', value: 'GA' },
+                ],
+              },
+            },
+          },
           fields: {
             summary: 'Fix cart tax rounding',
             description: {
@@ -225,7 +288,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
                   content: [
                     {
                       type: 'text',
-                      text: 'Check 0.005 tax. Design: https://www.figma.com/design/FigFile123/Checkout?node-id=10-2 and https://www.figma.com/design/LockedFig9/Secret?node-id=1-1',
+                      text: 'Check 0.005 tax. Spec: https://widgets.atlassian.net/wiki/spaces/PD/pages/3447488522/Checkout+Spec#Rounding-rules Design: https://www.figma.com/design/FigFile123/Checkout?node-id=10-2 and https://www.figma.com/design/LockedFig9/Secret?node-id=1-1',
                     },
                   ],
                 },
@@ -238,7 +301,17 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
             assignee: { accountId: 'acc-alice', displayName: 'Alice Developer' },
             labels: ['checkout'],
             customfield_10016: 3,
-            attachment: [{ id: '501', filename: 'screen.png', mimeType: 'image/png', size: 4 }],
+            customfield_10019: { value: 'Canary' },
+            customfield_10020: '0|i1vv19:y',
+            customfield_10021: '{}',
+            attachment: [
+              {
+                id: '501',
+                filename: 'screen.png',
+                mimeType: 'image/png',
+                size: SAMPLE_PNG.byteLength,
+              },
+            ],
           },
         })
       }
@@ -271,7 +344,12 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
         return new Response(null, { status: 204 })
       }
       if (url.pathname === '/rest/api/3/issue/ABC-12/properties' && init.method === 'GET') {
-        return json({ keys: [] })
+        return json({
+          keys: [{ key: 'ari:cloud:ecosystem::extension/fa75/static/tempo-issue-panel' }],
+        })
+      }
+      if (url.pathname === '/rest/api/3/issue/ABC-12/remotelink' && init.method === 'GET') {
+        return json([])
       }
       if (url.pathname === '/rest/api/3/issue/ABC-12/properties/qa.env' && init.method === 'PUT') {
         return new Response(null, { status: 200 })
@@ -281,7 +359,11 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
           comments: [
             {
               id: '101',
-              author: { accountId: 'acc-qa', displayName: 'Dana QA' },
+              author: {
+                accountId: 'acc-qa',
+                displayName: 'Dana QA',
+                avatarUrls: { '48x48': 'https://avatar.example.com/dana.png' },
+              },
               created: '2026-12-22T09:15:00.000Z',
               body: {
                 type: 'doc',
@@ -315,10 +397,15 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
         return json([{ id: '502', filename: 'repro.log', mimeType: 'text/plain', size: 12 }])
       }
       if (url.pathname === '/rest/api/3/attachment/501' && init.method === 'GET') {
-        return json({ id: '501', filename: 'screen.png', mimeType: 'image/png', size: 4 })
+        return json({
+          id: '501',
+          filename: 'screen.png',
+          mimeType: 'image/png',
+          size: SAMPLE_PNG.byteLength,
+        })
       }
       if (url.pathname === '/rest/api/3/attachment/content/501' && init.method === 'GET') {
-        return new Response(new Uint8Array([137, 80, 78, 71]), {
+        return new Response(new Uint8Array(SAMPLE_PNG), {
           status: 200,
           headers: { 'content-type': 'image/png' },
         })
@@ -671,6 +758,81 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       { preconnect: () => {} },
     )
 
+    let confVersion = 2
+    let confBody =
+      '<h2>Overview</h2><ac:structured-macro ac:name="info"><ac:rich-text-body><p>Keep this callout</p></ac:rich-text-body></ac:structured-macro><h2>Rounding rules</h2><p>Round half up to 2 decimal places.</p>'
+    const confluenceFetch = async (input: string, init: RequestInit) => {
+      const url = new URL(input)
+      if (url.pathname === '/wiki/rest/api/space') {
+        return json({ results: [{ id: 's1', key: 'PD', name: 'Product Design', type: 'global' }] })
+      }
+      if (url.pathname === '/wiki/rest/api/search') {
+        return json({
+          results: [
+            {
+              excerpt: 'Round half up',
+              content: {
+                id: '3447488522',
+                title: 'Checkout Spec',
+                space: { key: 'PD', name: 'Product Design' },
+                version: { number: confVersion },
+                _links: { webui: '/spaces/PD/pages/3447488522/Checkout+Spec' },
+              },
+            },
+          ],
+        })
+      }
+      if (url.pathname === '/wiki/x/tinySpec') {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: 'https://widgets.atlassian.net/wiki/spaces/PD/pages/3447488522/Checkout+Spec',
+          },
+        })
+      }
+      if (url.pathname === '/wiki/rest/api/content/3447488522' && init.method === 'GET') {
+        return json({
+          id: '3447488522',
+          title: 'Checkout Spec',
+          space: { key: 'PD', name: 'Product Design' },
+          version: { number: confVersion, when: '2026-12-22T08:00:00Z' },
+          body: { storage: { value: confBody } },
+          ancestors: [],
+          metadata: { labels: { results: [{ name: 'checkout' }] } },
+          _links: { webui: '/spaces/PD/pages/3447488522/Checkout+Spec' },
+        })
+      }
+      if (url.pathname === '/wiki/rest/api/content/3447488522' && init.method === 'PUT') {
+        const rawBody = typeof init.body === 'string' ? init.body : '{}'
+        const parsed = JSON.parse(rawBody) as {
+          version: { number: number }
+          body: { storage: { value: string } }
+        }
+        confVersion = parsed.version.number
+        confBody = parsed.body.storage.value
+        return json({
+          id: '3447488522',
+          title: 'Checkout Spec',
+          space: { key: 'PD', name: 'Product Design' },
+          version: { number: confVersion },
+          body: { storage: { value: confBody } },
+          ancestors: [],
+          metadata: { labels: { results: [] } },
+          _links: { webui: '/spaces/PD/pages/3447488522/Checkout+Spec' },
+        })
+      }
+      if (url.pathname.endsWith('/child/page') || url.pathname.endsWith('/child/comment')) {
+        return json({ results: [] })
+      }
+      if (url.pathname.endsWith('/child/attachment') && init.method === 'GET') {
+        return json({ results: [] })
+      }
+      if (url.pathname === '/wiki/rest/api/content' && init.method === 'POST') {
+        return json({ id: '9001', _links: { webui: '/spaces/PD/pages/3447488522' } }, 200)
+      }
+      return json({ message: 'Not found' }, 404)
+    }
+
     const deps: ServerDeps = {
       config,
       auth,
@@ -681,6 +843,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       analyses: [],
       analyzers: [],
       jiraFetch,
+      confluenceFetch,
       figmaFetch,
       now: () => new Date('2026-12-22T09:30:00.000Z'),
     }
@@ -754,6 +917,8 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     }
     expect(uiOf('jira_read')?.resourceUri).toBe('ui://holtkeeper/jira.html')
     expect(uiOf('jira_write')?.resourceUri).toBe('ui://holtkeeper/jira.html')
+    expect(uiOf('confluence_read')?.resourceUri).toBe('ui://holtkeeper/confluence.html')
+    expect(uiOf('confluence_write')?.resourceUri).toBe('ui://holtkeeper/confluence.html')
     expect(uiOf('figma_inspect')?.resourceUri).toBe('ui://holtkeeper/figma.html')
     expect(uiOf('figma_export')?.resourceUri).toBe('ui://holtkeeper/figma.html')
     expect(uiOf('figma_find')?.resourceUri).toBe('ui://holtkeeper/figma.html')
@@ -762,6 +927,8 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       [
         'code_review',
         'commits',
+        'confluence_read',
+        'confluence_write',
         'figma_export',
         'figma_find',
         'figma_inspect',
@@ -775,6 +942,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       ].toSorted(),
     )
     for (const ro of [
+      'confluence_read',
       'figma_inspect',
       'figma_export',
       'figma_find',
@@ -788,6 +956,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       expect(toolByName.get(ro)?.annotations?.readOnlyHint).toBe(true)
     }
     expect(toolByName.get('jira_write')?.annotations?.readOnlyHint).toBe(false)
+    expect(toolByName.get('confluence_write')?.annotations?.readOnlyHint).toBe(false)
     expect(toolByName.get('code_review')?.annotations?.readOnlyHint).toBe(false)
     expect(toolByName.get('report_secret_exposure')?.annotations?.readOnlyHint).toBe(false)
     const jiraReadProps = Object.keys(toolByName.get('jira_read')?.inputSchema.properties ?? {})
@@ -802,6 +971,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       resources: { uri: string; mimeType: string }[]
     }
     expect(resourcesList.resources.map((r) => r.uri)).toContain('ui://holtkeeper/jira.html')
+    expect(resourcesList.resources.map((r) => r.uri)).toContain('ui://holtkeeper/confluence.html')
     expect(resourcesList.resources.map((r) => r.uri)).toContain('ui://holtkeeper/figma.html')
     expect(resourcesList.resources.map((r) => r.uri)).toContain('ui://holtkeeper/code-review.html')
 
@@ -1034,7 +1204,16 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     expect(figDenied.structuredContent.view).toBe('request_access')
     expect(figDenied.structuredContent.knownContext?.jiraKeys).toContain('ABC-12')
 
-    // 3. jira_write without personal token returns Connect Personal Token view + Account link
+    // 3. jira_write and confluence_read without personal token return Connect view + Account link
+    const blockedConfluence = (await rpc('tools/call', {
+      name: 'confluence_read',
+      arguments: { action: 'search', query: 'Checkout' },
+    })) as { structuredContent: { view: string; auth: { accountSettingsUrl: string } } }
+    expect(blockedConfluence.structuredContent.view).toBe('connect')
+    expect(blockedConfluence.structuredContent.auth.accountSettingsUrl).toBe(
+      'https://holtkeeper.example.com/account/agents#jira',
+    )
+
     const blockedWrite = (await rpc('tools/call', {
       name: 'jira_write',
       arguments: { key: 'ABC-12', status: 'Testing', comment: 'Fixed tax rounding' },
@@ -1104,6 +1283,138 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     })) as { structuredContent: { view: string; issue: { key: string } } }
     expect(secIssue.structuredContent.view).toBe('issue')
     expect(secIssue.structuredContent.issue.key).toBe('SEC-99')
+
+    // 5b. With personal Jira token connected, jira_read auto-previews image attachments, exposes signed downloadUrl, resolves Confluence anchor excerpt, includes comment avatars, and strips noisy fields/properties
+    const enrichedIssue = (await rpc('tools/call', {
+      name: 'jira_read',
+      arguments: { action: 'get', key: 'ABC-12' },
+    })) as {
+      content: { text: string }[]
+      structuredContent: {
+        confluenceLinks?: { title?: string; anchor?: string; excerpt?: string }[]
+        linkTypes?: { name: string }[]
+        comments: { authorAvatarUrl?: string }[]
+        issue: {
+          customFields: Record<string, unknown>
+          customFieldDefs?: { id: string; kind: string; options?: { value: string }[] }[]
+          properties: Record<string, unknown>
+          attachments: { previewDataUrl?: string; downloadUrl?: string }[]
+        }
+      }
+    }
+    expect(enrichedIssue.content[0]?.text).toContain('### Confluence pages (1)')
+    expect(enrichedIssue.structuredContent.confluenceLinks?.[0]).toMatchObject({
+      title: 'Checkout Spec',
+      anchor: 'Rounding-rules',
+    })
+    expect(enrichedIssue.structuredContent.confluenceLinks?.[0]?.excerpt).toContain(
+      'Round half up to 2 decimal places.',
+    )
+    expect(enrichedIssue.structuredContent.comments[0]?.authorAvatarUrl).toBe(
+      'https://avatar.example.com/dana.png',
+    )
+    expect(enrichedIssue.structuredContent.issue.customFields).toEqual({
+      'Story Points': 3,
+      'Release Tier': 'Canary',
+    })
+    expect(
+      enrichedIssue.structuredContent.issue.customFieldDefs?.find(
+        (f) => f.id === 'customfield_10019',
+      ),
+    ).toMatchObject({
+      kind: 'option',
+      options: [
+        { id: '1', value: 'Canary' },
+        { id: '2', value: 'GA' },
+      ],
+    })
+    expect(enrichedIssue.structuredContent.linkTypes?.map((t) => t.name)).toEqual([
+      'Blocks',
+      'Relates',
+    ])
+    expect(enrichedIssue.structuredContent.issue.properties).toEqual({})
+
+    const assignableUsers = (await rpc('tools/call', {
+      name: 'jira_read',
+      arguments: { action: 'users', key: 'ABC-12', query: 'bob' },
+    })) as { structuredContent: { users: { displayName: string; avatarUrl?: string }[] } }
+    expect(
+      assignableUsers.structuredContent.users.some(
+        (u) =>
+          u.displayName === 'Bob Reviewer' && u.avatarUrl === 'https://avatar.example.com/bob.png',
+      ),
+    ).toBe(true)
+
+    const linkedIssue = (await rpc('tools/call', {
+      name: 'jira_write',
+      arguments: { action: 'link', key: 'ABC-12', linkType: 'blocks', linkTarget: 'ABC-99' },
+    })) as { structuredContent: { notice: string } }
+    expect(linkedIssue.structuredContent.notice).toContain('Linked blocks ABC-99')
+    expect(createdIssueLinks[0]).toEqual({
+      type: { name: 'Blocks' },
+      inwardIssue: { key: 'ABC-12' },
+      outwardIssue: { key: 'ABC-99' },
+    })
+
+    const unlinkedIssue = (await rpc('tools/call', {
+      name: 'jira_write',
+      arguments: { action: 'unlink', key: 'ABC-12', unlinkId: '8801' },
+    })) as { structuredContent: { notice: string } }
+    expect(unlinkedIssue.structuredContent.notice).toContain('Removed 1 issue link')
+    expect(deletedIssueLinks).toEqual(['8801'])
+    const att0 = enrichedIssue.structuredContent.issue.attachments[0]
+    expect(att0?.previewDataUrl).toContain('data:image/png;base64,')
+    expect(att0?.downloadUrl).toContain('/attachments/')
+    const attDl = await app.request(new URL(att0!.downloadUrl!).pathname)
+    expect(attDl.status).toBe(200)
+    expect(attDl.headers.get('content-type')).toBe('image/png')
+    expect(attDl.headers.get('x-content-type-options')).toBe('nosniff')
+
+    // 5c. Confluence MCP tools reuse the same personal Jira token (spaces, search, tiny link, heading edit preserving macros, comment)
+    const confSpaces = (await rpc('tools/call', {
+      name: 'confluence_read',
+      arguments: { action: 'spaces' },
+    })) as { structuredContent: { spaces: { key: string }[] } }
+    expect(confSpaces.structuredContent.spaces.map((s) => s.key)).toEqual(['PD'])
+
+    const confSearch = (await rpc('tools/call', {
+      name: 'confluence_read',
+      arguments: { action: 'search', query: 'Checkout' },
+    })) as { structuredContent: { results: { id: string }[] } }
+    expect(confSearch.structuredContent.results[0]?.id).toBe('3447488522')
+
+    const confTiny = (await rpc('tools/call', {
+      name: 'confluence_read',
+      arguments: { url: 'https://widgets.atlassian.net/wiki/x/tinySpec' },
+    })) as { structuredContent: { page: { id: string; title: string } } }
+    expect(confTiny.structuredContent.page).toMatchObject({
+      id: '3447488522',
+      title: 'Checkout Spec',
+    })
+
+    const confEdited = (await rpc('tools/call', {
+      name: 'confluence_write',
+      arguments: {
+        action: 'replace_section',
+        pageId: '3447488522',
+        heading: 'Rounding rules',
+        body: 'Round half even to 2 decimal places.',
+        expectedVersion: 2,
+      },
+    })) as { structuredContent: { page: { version: number; bodyStorage: string } } }
+    expect(confEdited.structuredContent.page.version).toBe(3)
+    expect(confEdited.structuredContent.page.bodyStorage).toContain('Keep this callout')
+    expect(confEdited.structuredContent.page.bodyStorage).toContain('Round half even')
+
+    const confCommented = (await rpc('tools/call', {
+      name: 'confluence_write',
+      arguments: {
+        action: 'comment',
+        pageId: '3447488522',
+        comment: 'Confirmed with finance.',
+      },
+    })) as { structuredContent: { notice: string } }
+    expect(confCommented.structuredContent.notice).toBe('Posted comment.')
 
     // 6. Code Review tool
     const revRead = (await rpc('tools/call', {

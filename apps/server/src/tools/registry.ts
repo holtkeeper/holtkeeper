@@ -26,6 +26,11 @@ import { repoDependencies, stackFleetViews } from '../stack.ts'
 import { reachOf } from '../visibility.ts'
 import { type AskAccess, askToolset } from './ask.ts'
 import type { CommitConventionsAccess } from './commits.ts'
+import {
+  CONFLUENCE_WRITE_TOOL,
+  type ConfluenceToolsAccess,
+  confluenceToolset,
+} from './confluence.ts'
 import { type FigmaToolsAccess, figmaToolset } from './figma.ts'
 import {
   JIRA_WRITE_TOOL,
@@ -46,6 +51,7 @@ const MCP_TOOLSETS = [
   'commits',
   'reviews',
   'jira',
+  'confluence',
   'figma',
   'releases',
   'ask',
@@ -55,6 +61,7 @@ const MCP_TOOLSETS = [
 const MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
   CODE_REVIEW_TOOL,
   JIRA_WRITE_TOOL,
+  CONFLUENCE_WRITE_TOOL,
   REPORT_TOOL,
 ])
 
@@ -144,12 +151,14 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
   qa?: QaToolsAccess
   /** Jira tasks, issue details, attachments and personal-token writes; offered when Jira is configured. */
   jira?: JiraToolsAccess
+  /** Confluence spaces, search, page reading and edits using the caller's personal Atlassian token. */
+  confluence?: ConfluenceToolsAccess
   /** Personal Figma design hub; offered when Figma tools access is wired. */
   figma?: FigmaToolsAccess
 }
 
 export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
-  const { reviews, secretReports, jira, figma, qa, releases, ask, commits } = context
+  const { reviews, secretReports, jira, confluence, figma, qa, releases, ask, commits } = context
   const nameOf: RepoLabel = context.repoLabel ?? plainRepoLabel
   const jiraAccess = jira ?? (qa ? qaOnlyJiraToolsAccess(qa, nameOf) : undefined)
   const mounted = mountToolsets(
@@ -158,6 +167,7 @@ export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
       ...(commits ? [commitsMcpToolset(commits, nameOf)] : []),
       ...(reviews ? [reviewsToolset(reviews, nameOf)] : []),
       ...(jiraAccess ? [jiraToolset(jiraAccess)] : []),
+      ...(confluence ? [confluenceToolset(confluence)] : []),
       ...(figma ? [figmaToolset(figma)] : []),
       ...(releases ? [releasesMcpToolset(releases, nameOf)] : []),
       ...(ask ? [askToolset(ask)] : []),

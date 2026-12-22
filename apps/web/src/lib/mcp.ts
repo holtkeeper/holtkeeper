@@ -126,12 +126,13 @@ const packageTools = new Set([
   'package_source',
   'evaluate_dependency',
 ])
-type ToolGroup = 'packages' | 'repository' | 'jira' | 'figma' | 'ask'
+type ToolGroup = 'packages' | 'repository' | 'jira' | 'confluence' | 'figma' | 'ask'
 
 const groupOf = (name: string): ToolGroup => {
   if (name === 'packages' || packageTools.has(name)) return 'packages'
   if (name === 'ask') return 'ask'
   if (name === 'jira' || name.startsWith('jira_') || name.startsWith('qa_')) return 'jira'
+  if (name === 'confluence' || name.startsWith('confluence_')) return 'confluence'
   if (name === 'figma' || name.startsWith('figma_')) return 'figma'
   return 'repository'
 }
@@ -155,7 +156,13 @@ export const groupTools = (tools: readonly McpTool[]) =>
         id: 'jira',
         label: 'Jira & QA',
         description:
-          'Assigned tasks, issue details, Git/MR changes, QA notes, Figma previews and mutations with your personal Jira token.',
+          'Assigned tasks, issue details, Git/MR changes, QA notes, Confluence & Figma previews, inline attachments and mutations with your personal Atlassian token.',
+      },
+      {
+        id: 'confluence',
+        label: 'Confluence',
+        description:
+          'Space browsing, CQL/full-text search, page reading (including tiny links), section-safe editing, comments and attachments using your personal Atlassian token.',
       },
       {
         id: 'figma',

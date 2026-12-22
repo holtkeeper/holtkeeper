@@ -6,6 +6,7 @@ import { renderJiraAdf, renderJiraWiki } from './doc.ts'
 import {
   type JiraAttachment,
   type JiraCreateIssueInput,
+  type JiraIssueLinkType,
   type JiraPerson,
   type JiraRichIssue,
   type JiraRichIssueSummary,
@@ -103,9 +104,19 @@ export interface JiraIssueComment {
   id: string
   authorId?: string
   authorName: string
+  authorAvatarUrl?: string
   createdAt: string
   updatedAt?: string
   body: string
+}
+
+export interface JiraRemoteLink {
+  id: string
+  title: string
+  url: string
+  summary?: string
+  applicationType?: string
+  relationship?: string
 }
 
 /** Extended Jira client for board discovery, transition reading and QA comment posting. */
@@ -129,13 +140,30 @@ export interface JiraClient extends IssueTracker {
     key: string,
     options?: { since?: string; limit?: number },
   ): Promise<JiraIssueComment[]>
+  issueRemoteLinks(key: string): Promise<JiraRemoteLink[]>
   postComment(key: string, doc: JiraDoc): Promise<{ id: string; url?: string }>
   updateComment(key: string, commentId: string, doc: JiraDoc): Promise<{ id: string; url?: string }>
   searchUsers(query: string, limit?: number): Promise<JiraPerson[]>
+  searchAssignableUsers(input: {
+    query?: string
+    issueKey?: string
+    projectKey?: string
+    limit?: number
+  }): Promise<JiraPerson[]>
   searchIssues(jql: string, options?: { limit?: number }): Promise<JiraRichIssueSummary[]>
   richIssue(key: string): Promise<JiraRichIssue | undefined>
   createIssue(input: JiraCreateIssueInput): Promise<{ key: string; id: string; url?: string }>
   updateIssue(key: string, input: JiraUpdateIssueInput): Promise<void>
+  listIssueLinkTypes(): Promise<JiraIssueLinkType[]>
+  linkIssues(input: {
+    key: string
+    targetKey: string
+    relationship?: string
+  }): Promise<{ linkType: string; relationship: string; targetKey: string }>
+  unlinkIssues(
+    key: string,
+    input: { linkId?: string; targetKey?: string; relationship?: string },
+  ): Promise<number>
   transitionIssue(
     key: string,
     targetStatusOrTransitionId: string,
@@ -300,8 +328,20 @@ const commentAuthorSchema = z
     key: z.string().optional(),
     name: z.string().optional(),
     displayName: z.string().optional(),
+    avatarUrls: z.record(z.string(), z.string()).optional(),
   })
   .nullish()
+
+const remoteLinkSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  relationship: z.string().optional(),
+  application: z.object({ type: z.string().optional() }).optional(),
+  object: z.object({
+    url: z.string(),
+    title: z.string().optional(),
+    summary: z.string().optional(),
+  }),
+})
 
 const commentItemSchema = z.object({
   id: z.union([z.string(), z.number()]),
@@ -954,16 +994,36 @@ export function jiraClient(options: JiraOptions): JiraClient {
             .trim()
             .slice(0, JIRA_COMMENT_MAX_CHARS)
           const authorId = item.author?.accountId ?? item.author?.key ?? item.author?.name
+          const authorAvatarUrl =
+            item.author?.avatarUrls?.['48x48'] ?? Object.values(item.author?.avatarUrls ?? {})[0]
           return {
             id: String(item.id),
             ...(authorId ? { authorId } : {}),
             authorName: item.author?.displayName ?? item.author?.name ?? 'Unknown',
+            ...(authorAvatarUrl ? { authorAvatarUrl } : {}),
             createdAt: item.created,
             ...(item.updated ? { updatedAt: item.updated } : {}),
             body: text,
           }
         })
         .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    },
+
+    async issueRemoteLinks(key) {
+      if (!allowedKey(key)) return []
+      const { status, body } = await request('GET', `${api}/issue/${key}/remotelink`)
+      if (status === 404 || status === 403 || status === 401) return []
+      if (status !== 200) throw jiraErrorMessage(`issue ${key} remote links`, status, body)
+      const parsed = z.array(remoteLinkSchema).safeParse(body)
+      if (!parsed.success) return []
+      return parsed.data.map((item) => ({
+        id: String(item.id),
+        title: item.object.title?.trim() || item.object.url,
+        url: item.object.url,
+        ...(item.object.summary?.trim() ? { summary: item.object.summary.trim() } : {}),
+        ...(item.application?.type ? { applicationType: item.application.type } : {}),
+        ...(item.relationship ? { relationship: item.relationship } : {}),
+      }))
     },
 
     async postComment(key, doc) {

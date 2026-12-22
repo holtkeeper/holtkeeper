@@ -15,6 +15,7 @@ import type {
   UpdateMcpTokenInput,
 } from '@holtkeeper/api'
 import { apiSymbolKinds, isApiSymbolKind, renderPackage } from '@holtkeeper/api-surface'
+import { CONFLUENCE_CREDENTIAL_KIND } from '@holtkeeper/confluence'
 import type { RepoRef } from '@holtkeeper/forge'
 import { JIRA_CREDENTIAL_KIND } from '@holtkeeper/issues-jira'
 import { latestVersions, libraryApi } from '@holtkeeper/libraries'
@@ -72,6 +73,7 @@ import { requestReview } from '../review-gate.ts'
 import { reviewToolsAccess } from '../review-status.ts'
 import { secretReportsFor } from '../secret-reports.ts'
 import { type CommitConventionsAccess, commitConventionsReader } from '../tools/commits.ts'
+import { confluenceToolsAccess } from '../tools/confluence.ts'
 import { figmaToolsAccess } from '../tools/figma.ts'
 import type { LibraryIndex, PackageToolsContext } from '../tools/packages.ts'
 import { storedStackTools } from '../tools/registry.ts'
@@ -522,9 +524,9 @@ export function createApiSurface(deps: ServerDeps) {
     const reporting = reportingOf.get(principal) ?? DEFAULT_REPORTING_MODE
     const reports = secretReports?.accessFor(principal, reporting)
     const ask = await asks.accessFor(principal)
-    const hasJira = (await store.credentials.list()).some(
-      (cred) => cred.kind === JIRA_CREDENTIAL_KIND,
-    )
+    const creds = await store.credentials.list()
+    const hasJira = creds.some((cred) => cred.kind === JIRA_CREDENTIAL_KIND)
+    const hasConfluence = hasJira || creds.some((cred) => cred.kind === CONFLUENCE_CREDENTIAL_KIND)
     const actor = auditActorOf(principal, deps.auth.name)
     const ownerUser = await store.users.getUser(principal.id).catch(() => undefined)
     const ownerPrincipal: Principal =
@@ -546,6 +548,11 @@ export function createApiSurface(deps: ServerDeps) {
           catalog,
           usages,
           repoLabel: labelRepo,
+        }),
+      }),
+      ...(hasConfluence && {
+        confluence: confluenceToolsAccess(deps, principal, {
+          publicUrl: publicUrlOf(deps, c),
         }),
       }),
       figma: figmaToolsAccess(deps, principal, {
