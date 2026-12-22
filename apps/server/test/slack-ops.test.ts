@@ -848,4 +848,799 @@ describe('Slack release and deploy agent', () => {
     expect(sseBody).toContain('event: result')
     expect(sseBody).toContain('• `acme/web` — Version: `1.2.0`')
   })
+
+  test('shows in-progress state on Confirm, ignores double-clicks, syncs executed outcome to thread history, and reverts on failure', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test-token'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-alice',
+    })
+
+    await store.slackOps!.putChannel({
+      channelId: 'C_REL',
+      name: 'releases',
+      isPrivate: false,
+      isMember: true,
+      enabled: true,
+      scope: { repos: ['gl:acme/web'] },
+      triggerMode: 'smart',
+      allowChannelMembers: true,
+      playbook: '',
+      notableJobPatterns: [],
+      updatedAt: NOW_ISO,
+    })
+
+    const cardUpdates: { ts: string; text: string; blocks?: readonly Record<string, unknown>[] }[] =
+      []
+    const posted: { ts: string; threadTs?: string; text: string }[] = []
+    let seq = 0
+    const slackPoster = {
+      post: async (input: { channel: string; threadTs?: string; text: string }) => {
+        const ts = `${NOW_SEC}.${++seq}`
+        posted.push({
+          ts,
+          ...(input.threadTs ? { threadTs: input.threadTs } : {}),
+          text: input.text,
+        })
+        return { ok: true, ts, channel: input.channel }
+      },
+      update: async (input: {
+        channel: string
+        ts: string
+        text: string
+        blocks?: readonly Record<string, unknown>[]
+      }) => {
+        cardUpdates.push({
+          ts: input.ts,
+          text: input.text,
+          ...(input.blocks ? { blocks: input.blocks } : {}),
+        })
+        return { ok: true, ts: input.ts, channel: input.channel }
+      },
+    }
+
+    const slackFetch: typeof fetch = (async (input) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const url = new URL(rawUrl)
+      if (url.pathname.endsWith('/users.info')) {
+        return json({
+          ok: true,
+          user: { id: 'U_ALICE', name: 'alice', real_name: 'Alice Release', is_bot: false },
+        })
+      }
+      return json({ ok: true })
+    }) as typeof fetch
+
+    let releaseCreateMr: (() => void) | undefined
+    let mrStartedResolve: (() => void) | undefined
+    const mrStarted = new Promise<void>((resolve) => {
+      mrStartedResolve = resolve
+    })
+    let failMr = false
+    let createMrCalls = 0
+
+    const forge: GitForge = {
+      kind: 'gitlab',
+      async *listRepositories() {
+        yield {
+          id: 'acme/web',
+          name: 'web',
+          path: 'acme/web',
+          defaultBranch: 'main',
+          webUrl: 'https://git.example.com/acme/web',
+          cloneUrl: 'https://git.example.com/acme/web.git',
+          archived: false,
+        }
+      },
+      repoWebUrl: (path) => `https://git.example.com/${path}`,
+      getRepository: async (path) => ({
+        id: path,
+        name: 'web',
+        path,
+        defaultBranch: 'main',
+        webUrl: `https://git.example.com/${path}`,
+        cloneUrl: `https://git.example.com/${path}.git`,
+        archived: false,
+      }),
+      readFile: async () => undefined,
+      listCommits: async () => [
+        {
+          sha: 'abc123',
+          parents: [],
+          title: 'feat(game): BAC-101 fix bet button',
+          message: 'feat(game): BAC-101 fix bet button',
+          authorName: 'Alice',
+          authorEmail: 'alice@example.com',
+          authoredAt: '2026-12-21T14:25:00.000Z',
+        },
+      ],
+      listTags: async () => [
+        {
+          name: 'v3.53.0',
+          sha: 'abc123',
+          committedAt: '2026-12-21T14:30:00.000Z',
+          createdAt: '2026-12-21T14:30:00.000Z',
+        },
+      ],
+      listDeployments: async () => [
+        {
+          id: 901,
+          environment: 'prod',
+          status: 'success',
+          sha: 'abc123',
+          ref: 'v3.53.0',
+          createdAt: '2026-12-21T15:00:00.000Z',
+          finishedAt: '2026-12-21T15:05:00.000Z',
+        },
+      ],
+      findMergeRequest: async () => undefined,
+      createMergeRequest: async (_repo, input) => {
+        createMrCalls += 1
+        if (failMr) throw new Error('GitLab 500')
+        mrStartedResolve?.()
+        await new Promise<void>((resolve) => {
+          releaseCreateMr = resolve
+        })
+        return {
+          id: 451,
+          title: input.title,
+          description: input.description ?? '',
+          sourceBranch: input.sourceBranch,
+          targetBranch: input.targetBranch,
+          state: 'open',
+          draft: false,
+          labels: [],
+          author: 'alice',
+          webUrl: 'https://git.example.com/acme/web/-/merge_requests/451',
+          headSha: 'abc123',
+        }
+      },
+      setMergeRequestAutoMerge: async () => ({ state: 'auto-merge-armed' }),
+      updateMergeRequest: async () => {
+        throw new Error('unused')
+      },
+      commentOnMergeRequest: async () => {},
+      listPipelines: async () => [],
+      listJobs: async () => [],
+    }
+
+    const promptsSeen: string[] = []
+    const fakeAgent: Agent = {
+      name: 'fake',
+      run: async ({ prompt }) => {
+        promptsSeen.push(prompt)
+        return { text: 'Got it.', turns: 1 }
+      },
+    }
+
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => ({
+        id: 'u-alice',
+        name: 'Alice Release',
+        provider: 'test',
+        grants: [{ scope: { all: true }, actions: ['*'] }],
+      }),
+    }
+
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: { gl: { create: () => forge } },
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      slackPoster: () => slackPoster,
+      slackFetch,
+      automaticAgentFor: async () => fakeAgent,
+      now: () => new Date(NOW_ISO),
+    }
+
+    await store.slackOps!.putThread({
+      id: 'st-1',
+      channelId: 'C_REL',
+      threadTs: '20.1',
+      repos: ['gl:acme/web'],
+      state: {
+        messages: [
+          { role: 'user', author: 'Alice Release', text: 'release web', at: NOW_ISO },
+          { role: 'assistant', text: 'Please confirm the card.', at: NOW_ISO },
+        ],
+        proposals: [
+          {
+            id: 'sp-confirm-1',
+            kind: 'create-release-mr',
+            status: 'pending',
+            createdAt: NOW_ISO,
+            requestedByName: 'Alice Release',
+            items: [
+              {
+                repo: 'gl:acme/web',
+                sourceBranch: 'development',
+                targetBranch: 'main',
+                squash: false,
+                autoMerge: true,
+                tasks: [],
+              },
+            ],
+            notablePatterns: [],
+            messageTs: '20.2',
+          },
+        ],
+      },
+      lastMessageAt: NOW_ISO,
+      createdAt: NOW_ISO,
+    })
+
+    const service = slackOpsServiceFor(deps)
+    const approvePayload = {
+      type: 'block_actions',
+      user: { id: 'U_ALICE', name: 'alice' },
+      channel: { id: 'C_REL' },
+      message: { ts: '20.2', thread_ts: '20.1' },
+      actions: [{ action_id: 'slack_ops:approve:sp-confirm-1', value: 'sp-confirm-1' }],
+    }
+
+    const firstClick = service.handleInteraction(approvePayload)
+    await mrStarted
+
+    expect(cardUpdates).toHaveLength(1)
+    expect(cardUpdates[0]?.text).toContain('In progress')
+    expect(cardUpdates[0]?.blocks?.some((b) => b.type === 'actions')).toBe(false)
+
+    const secondClick = service.handleInteraction(approvePayload)
+    releaseCreateMr?.()
+    await Promise.all([firstClick, secondClick])
+
+    expect(createMrCalls).toBe(1)
+    expect(cardUpdates).toHaveLength(2)
+    expect(cardUpdates[1]?.text).toContain('Executed')
+    expect(cardUpdates[1]?.blocks?.some((b) => b.type === 'actions')).toBe(false)
+
+    await service.handleSlackMessage({
+      channel: 'C_REL',
+      ts: '20.3',
+      threadTs: '20.1',
+      user: 'U_ALICE',
+      text: 'nice!',
+    })
+    expect(promptsSeen).toHaveLength(1)
+    expect(promptsSeen[0]).toContain('Already handled proposals in this thread')
+    expect(promptsSeen[0]).toContain('sp-confirm-1 (create-release-mr) [executed by Alice Release]')
+    expect(promptsSeen[0]).toContain(
+      'Created <https://git.example.com/acme/web/-/merge_requests/451|!451>',
+    )
+    expect(promptsSeen[0]).not.toContain('Pending confirmation proposals:')
+
+    // Failure with no watchers reverts card back to pending so buttons reappear
+    failMr = true
+    await store.slackOps!.putThread({
+      id: 'st-2',
+      channelId: 'C_REL',
+      threadTs: '30.1',
+      repos: ['gl:acme/web'],
+      state: {
+        messages: [],
+        proposals: [
+          {
+            id: 'sp-fail-1',
+            kind: 'create-release-mr',
+            status: 'pending',
+            createdAt: NOW_ISO,
+            requestedByName: 'Alice Release',
+            items: [{ repo: 'gl:acme/web', tasks: [] }],
+            notablePatterns: [],
+            messageTs: '30.2',
+          },
+        ],
+      },
+      lastMessageAt: NOW_ISO,
+      createdAt: NOW_ISO,
+    })
+
+    cardUpdates.length = 0
+    await service.handleInteraction({
+      type: 'block_actions',
+      user: { id: 'U_ALICE', name: 'alice' },
+      channel: { id: 'C_REL' },
+      message: { ts: '30.2', thread_ts: '30.1' },
+      actions: [{ action_id: 'slack_ops:approve:sp-fail-1', value: 'sp-fail-1' }],
+    })
+    expect(cardUpdates).toHaveLength(2)
+    expect(cardUpdates[0]?.text).toContain('In progress')
+    expect(cardUpdates[1]?.text).not.toContain('Executed')
+    expect(cardUpdates[1]?.text).not.toContain('In progress')
+    expect(cardUpdates[1]?.blocks?.some((b) => b.type === 'actions')).toBe(true)
+  })
+
+  test('inspects failed pipeline jobs with log tail and retries only latest failed jobs on Confirm', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test-token'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-alice',
+    })
+
+    await store.slackOps!.putChannel({
+      channelId: 'C_REL',
+      name: 'releases',
+      isPrivate: false,
+      isMember: true,
+      enabled: true,
+      scope: { repos: ['gl:acme/web'] },
+      triggerMode: 'smart',
+      allowChannelMembers: true,
+      playbook: '',
+      notableJobPatterns: [],
+      updatedAt: NOW_ISO,
+    })
+
+    const posted: { ts: string; threadTs?: string; text: string }[] = []
+    let seq = 0
+    const slackPoster = {
+      post: async (input: { channel: string; threadTs?: string; text: string }) => {
+        const ts = `${NOW_SEC}.${++seq}`
+        posted.push({
+          ts,
+          ...(input.threadTs ? { threadTs: input.threadTs } : {}),
+          text: input.text,
+        })
+        return { ok: true, ts, channel: input.channel }
+      },
+      update: async (input: { channel: string; ts: string; text: string }) => ({
+        ok: true,
+        ts: input.ts,
+        channel: input.channel,
+      }),
+    }
+
+    const slackFetch: typeof fetch = (async (input) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const url = new URL(rawUrl)
+      if (url.pathname.endsWith('/users.info')) {
+        return json({
+          ok: true,
+          user: { id: 'U_ALICE', name: 'alice', real_name: 'Alice Release', is_bot: false },
+        })
+      }
+      return json({ ok: true })
+    }) as typeof fetch
+
+    const retriedIds: number[] = []
+    const forge: GitForge = {
+      kind: 'gitlab',
+      async *listRepositories() {
+        yield {
+          id: 'acme/web',
+          name: 'web',
+          path: 'acme/web',
+          defaultBranch: 'main',
+          webUrl: 'https://git.example.com/acme/web',
+          cloneUrl: 'https://git.example.com/acme/web.git',
+          archived: false,
+        }
+      },
+      repoWebUrl: (path) => `https://git.example.com/${path}`,
+      getRepository: async (path) => ({
+        id: path,
+        name: 'web',
+        path,
+        defaultBranch: 'main',
+        webUrl: `https://git.example.com/${path}`,
+        cloneUrl: `https://git.example.com/${path}.git`,
+        archived: false,
+      }),
+      readFile: async () => undefined,
+      listCommits: async () => [
+        {
+          sha: 'abc123',
+          parents: [],
+          title: 'feat(game): BAC-101 fix bet button',
+          message: 'feat(game): BAC-101 fix bet button',
+          authorName: 'Alice',
+          authorEmail: 'alice@example.com',
+          authoredAt: '2026-12-21T14:25:00.000Z',
+        },
+      ],
+      listTags: async () => [
+        {
+          name: 'v3.53.0',
+          sha: 'abc123',
+          committedAt: '2026-12-21T14:30:00.000Z',
+          createdAt: '2026-12-21T14:30:00.000Z',
+        },
+      ],
+      listDeployments: async () => [
+        {
+          id: 901,
+          environment: 'prod',
+          status: 'success',
+          sha: 'abc123',
+          ref: 'v3.53.0',
+          createdAt: '2026-12-21T15:00:00.000Z',
+          finishedAt: '2026-12-21T15:05:00.000Z',
+        },
+      ],
+      findMergeRequest: async () => undefined,
+      updateMergeRequest: async () => {
+        throw new Error('unused')
+      },
+      commentOnMergeRequest: async () => {},
+      listPipelines: async () => [
+        {
+          id: 500,
+          ref: 'main',
+          sha: 'abc123',
+          status: 'failed',
+          webUrl: 'https://git.example.com/acme/web/-/pipelines/500',
+        },
+      ],
+      listJobs: async () => [
+        {
+          id: 10,
+          pipelineId: 500,
+          name: 'build',
+          stage: 'build',
+          status: 'failed',
+          webUrl: 'https://git.example.com/acme/web/-/jobs/10',
+        },
+        {
+          id: 11,
+          pipelineId: 500,
+          name: 'build',
+          stage: 'build',
+          status: 'success',
+          webUrl: 'https://git.example.com/acme/web/-/jobs/11',
+        },
+        {
+          id: 12,
+          pipelineId: 500,
+          name: 'deploy-prod',
+          stage: 'deploy',
+          status: 'failed',
+          webUrl: 'https://git.example.com/acme/web/-/jobs/12',
+        },
+      ],
+      getJobLogTail: async (_repo, jobId) =>
+        jobId === 12 ? 'ERROR: transient network timeout' : undefined,
+      retryJob: async (_repo, jobId) => {
+        retriedIds.push(jobId)
+        return {
+          id: jobId + 100,
+          pipelineId: 500,
+          name: 'deploy-prod',
+          stage: 'deploy',
+          status: 'pending',
+          manual: false,
+          webUrl: `https://git.example.com/acme/web/-/jobs/${jobId + 100}`,
+        }
+      },
+    }
+
+    let inspectedOutput = ''
+    let releaseStateOutput = ''
+    const fakeAgent: Agent = {
+      name: 'fake',
+      run: async ({ toolsets }) => {
+        const tools = toolsets?.[0]?.tools ?? []
+        const inspectTool = tools.find((t) => t.name === 'inspect_pipeline_status')!
+        const releaseTool = tools.find((t) => t.name === 'inspect_release_state')!
+        const proposeTool = tools.find((t) => t.name === 'propose_operation')!
+        const ctx = { dir: process.cwd(), signal: new AbortController().signal }
+        inspectedOutput = await inspectTool.run({ repo: 'acme/web', includeLogTail: true }, ctx)
+        releaseStateOutput = await releaseTool.run({ repo: 'acme/web' }, ctx)
+        await proposeTool.run(
+          {
+            kind: 'retry-pipeline',
+            items: [{ repo: 'acme/web', pipelineId: 500, targetBranch: 'main' }],
+          },
+          ctx,
+        )
+        return { text: 'Found failed job deploy-prod. Confirm to retry.', turns: 2 }
+      },
+    }
+
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => ({
+        id: 'u-alice',
+        name: 'Alice Release',
+        provider: 'test',
+        grants: [{ scope: { all: true }, actions: ['*'] }],
+      }),
+    }
+
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: { gl: { create: () => forge } },
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      slackPoster: () => slackPoster,
+      slackFetch,
+      automaticAgentFor: async () => fakeAgent,
+      now: () => new Date(NOW_ISO),
+    }
+
+    const service = slackOpsServiceFor(deps)
+    await service.handleSlackMessage({
+      channel: 'C_REL',
+      ts: '40.1',
+      user: 'U_ALICE',
+      text: 'retry failed pipeline for web',
+      isMention: true,
+    })
+
+    expect(inspectedOutput).toContain('transient network timeout')
+    expect(inspectedOutput).toContain('"deploy-prod"')
+    expect(releaseStateOutput).toContain('"currentVersionCreatedAt": "2026-12-21T14:30:00.000Z"')
+    expect(releaseStateOutput).toContain('"recentVersions"')
+    expect(releaseStateOutput).toContain('"environment": "prod"')
+    expect(releaseStateOutput).toContain('"deployedAt": "2026-12-21T15:05:00.000Z"')
+    expect(posted).toHaveLength(1)
+    expect(posted[0]?.text).toContain('Confirm pipeline retry')
+
+    const thread = await store.slackOps!.getThread('C_REL', '40.1')
+    const state = thread?.state as { proposals: { id: string; messageTs?: string }[] }
+    const proposal = state.proposals[0]!
+
+    await service.handleInteraction({
+      type: 'block_actions',
+      user: { id: 'U_ALICE', name: 'alice' },
+      channel: { id: 'C_REL' },
+      message: { ts: proposal.messageTs ?? '40.2', thread_ts: '40.1' },
+      actions: [{ action_id: `slack_ops:approve:${proposal.id}`, value: proposal.id }],
+    })
+
+    expect(retriedIds).toEqual([12])
+    expect(posted.some((p) => p.text.includes('Retried 1 job') && p.text.includes('#112'))).toBe(
+      true,
+    )
+    const watchers = await store.slackOps!.listWatchers({ channelId: 'C_REL', status: 'active' })
+    expect(watchers).toHaveLength(1)
+    expect(watchers[0]?.kind).toBe('branch-pipeline')
+    expect((watchers[0]?.target as { pipelineId?: number } | undefined)?.pipelineId).toBe(500)
+  })
+
+  test('filters notable jobs by target environment and posts completion summary with tasks even when pipeline status stays manual', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test-token'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-alice',
+    })
+
+    const posted: { channel: string; threadTs?: string; text: string }[] = []
+    let seq = 0
+    const slackPoster = {
+      post: async (input: { channel: string; threadTs?: string; text: string }) => {
+        posted.push(input)
+        return { ok: true, ts: `${NOW_SEC}.${++seq}`, channel: input.channel }
+      },
+      update: async (input: { channel: string; ts: string; text: string }) => ({
+        ok: true,
+        ts: input.ts,
+        channel: input.channel,
+      }),
+    }
+
+    const forge: GitForge = {
+      kind: 'gitlab',
+      async *listRepositories() {},
+      repoWebUrl: (path) => `https://git.example.com/${path}`,
+      getRepository: async (path) => ({
+        id: path,
+        name: 'game-frontend',
+        path,
+        defaultBranch: 'main',
+        webUrl: `https://git.example.com/${path}`,
+        cloneUrl: `https://git.example.com/${path}.git`,
+        archived: false,
+      }),
+      readFile: async () => undefined,
+      listCommits: async () => [],
+      listTags: async () => [],
+      findMergeRequest: async () => undefined,
+      updateMergeRequest: async () => {
+        throw new Error('unused')
+      },
+      commentOnMergeRequest: async () => {},
+      listPipelines: async () => [
+        {
+          id: 3233295450,
+          ref: 'v3.53.0',
+          sha: 'abc123',
+          status: 'manual',
+          webUrl: 'https://git.example.com/wnf3/baccarat/game-frontend/-/pipelines/3233295450',
+        },
+      ],
+      listJobs: async () => [
+        {
+          id: 19216698548,
+          pipelineId: 3233295450,
+          name: 'cleanup:cloudflare:cache:preprod: [CF_GENERIC_TOKEN, wnf.rocks]',
+          stage: 'cleanup',
+          status: 'success',
+          webUrl: 'https://git.example.com/wnf3/baccarat/game-frontend/-/jobs/19216698548',
+        },
+        {
+          id: 19216698547,
+          pipelineId: 3233295450,
+          name: 'deploy:prod',
+          stage: 'deploy',
+          status: 'success',
+          webUrl: 'https://git.example.com/wnf3/baccarat/game-frontend/-/jobs/19216698547',
+        },
+        {
+          id: 19216698550,
+          pipelineId: 3233295450,
+          name: 'cleanup:cloudflare:cache:prod: [CF_GENERIC_TOKEN, winfinity.live]',
+          stage: 'cleanup',
+          status: 'success',
+          webUrl: 'https://git.example.com/wnf3/baccarat/game-frontend/-/jobs/19216698550',
+        },
+        {
+          id: 19216698551,
+          pipelineId: 3233295450,
+          name: 'cleanup:cloudflare:cache:prod: [CF_TLD_TOKEN, fastgame.am]',
+          stage: 'cleanup',
+          status: 'success',
+          webUrl: 'https://git.example.com/wnf3/baccarat/game-frontend/-/jobs/19216698551',
+        },
+      ],
+    }
+
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => ({
+        id: 'u-alice',
+        name: 'Alice Release',
+        provider: 'test',
+        grants: [{ scope: { all: true }, actions: ['*'] }],
+      }),
+    }
+
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: { gl: { create: () => forge } },
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      slackPoster: () => slackPoster,
+      now: () => new Date(NOW_ISO),
+    }
+
+    await store.slackOps!.putWatcher({
+      id: 'sw-prod-1',
+      channelId: 'C_REL',
+      threadTs: '50.1',
+      status: 'active',
+      kind: 'tag-deploy',
+      repo: 'gl:wnf3/baccarat/game-frontend',
+      target: {
+        ref: 'v3.53.0',
+        sha: 'abc123',
+        targetEnvironment: 'prod',
+        pipelineId: 3233295450,
+        pipelineUrl: 'https://git.example.com/wnf3/baccarat/game-frontend/-/pipelines/3233295450',
+        playedJobIds: [19216698547],
+        notableReported: {},
+        notablePatterns: ['*cloudflare*', '*cache*'],
+        tasks: [{ key: 'BAC-101', title: 'Fix bet button' }],
+      },
+      createdBy: 'Jonas Otter',
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+    })
+
+    const res = await advanceSlackWatchers(deps)
+    expect(res.advanced).toBe(1)
+
+    const allText = posted.map((p) => p.text).join('\n')
+    expect(allText).not.toContain('preprod')
+    expect(allText).toContain('cleanup:cloudflare:cache:prod')
+    expect(allText).toContain(':large_green_circle:')
+    expect(posted).toHaveLength(2)
+    expect(posted[1]?.text).toContain('Deploy of `v3.53.0` to *prod* completed')
+    expect(posted[1]?.text).toContain('Notable steps: 2/2 succeeded.')
+    expect(posted[1]?.text).toContain('BAC-101')
+
+    const updated = await store.slackOps!.getWatcher('sw-prod-1')
+    expect(updated?.status).toBe('done')
+
+    // Playbook templates CRUD
+    const app = createApp(deps)
+    const list1 = await app.request('http://localhost/api/slack/ops/templates')
+    expect(list1.status).toBe(200)
+    const body1 = (await list1.json()) as {
+      templates: { id: string; name: string; builtIn?: boolean }[]
+    }
+    expect(body1.templates.some((t) => t.builtIn)).toBe(true)
+
+    const createdRes = await app.request('http://localhost/api/slack/ops/templates', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Release with jokes', playbook: 'Crack a joke.' }),
+    })
+    expect(createdRes.status).toBe(201)
+    const created = (await createdRes.json()) as { id: string; name: string; playbook: string }
+    expect(created.name).toBe('Release with jokes')
+
+    const updatedRes = await app.request(`http://localhost/api/slack/ops/templates/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Release & deploy (with jokes)', playbook: 'Updated text.' }),
+    })
+    expect(updatedRes.status).toBe(200)
+    expect(((await updatedRes.json()) as { name: string }).name).toBe(
+      'Release & deploy (with jokes)',
+    )
+
+    const deletedRes = await app.request(`http://localhost/api/slack/ops/templates/${created.id}`, {
+      method: 'DELETE',
+    })
+    expect(deletedRes.status).toBe(200)
+  })
 })

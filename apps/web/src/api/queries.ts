@@ -11,6 +11,7 @@ import type {
   UpdateJiraBoardInput,
   AnalysisBackfillInput,
   SlackOpsMemoryInput,
+  SlackOpsPlaybookTemplateInput,
   SlackSettingsView,
   UpdateSlackOpsChannelInput,
   DeployState,
@@ -99,7 +100,7 @@ export const keys = {
   slack: ['slack'] as const,
   slackOps: ['slack-ops'] as const,
   slackOpsOverview: ['slack-ops', 'overview'] as const,
-  slackOpsTemplate: ['slack-ops', 'template'] as const,
+  slackOpsTemplates: ['slack-ops', 'templates'] as const,
   slackOpsChannels: ['slack-ops', 'channels'] as const,
   slackOpsChannel: (channelId: string) => ['slack-ops', 'channel', channelId] as const,
   slackOpsInspect: (channelId: string) => ['slack-ops', 'inspect', channelId] as const,
@@ -1827,7 +1828,7 @@ export const useJiraBoard = (boardId: number | undefined) =>
   useQuery({
     queryKey: keys.jiraBoard(boardId ?? 0),
     queryFn: () => api.jiraBoard(boardId!),
-    enabled: boardId !== undefined && boardId > 0,
+    enabled: boardId !== undefined && boardId !== 0,
   })
 
 export function useUpdateJiraBoard() {
@@ -1946,12 +1947,36 @@ export const useSlackOpsOverview = () =>
     refetchInterval: 60_000,
   })
 
-export const useSlackOpsTemplate = () =>
+export const useSlackOpsTemplates = () =>
   useQuery({
-    queryKey: keys.slackOpsTemplate,
-    queryFn: () => api.slackOpsTemplate(),
-    staleTime: Infinity,
+    queryKey: keys.slackOpsTemplates,
+    queryFn: () => api.slackOpsTemplates(),
   })
+
+export function useCreateSlackOpsTemplate() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: SlackOpsPlaybookTemplateInput) => api.createSlackOpsTemplate(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.slackOpsTemplates }),
+  })
+}
+
+export function useUpdateSlackOpsTemplate() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: SlackOpsPlaybookTemplateInput }) =>
+      api.updateSlackOpsTemplate(id, input),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.slackOpsTemplates }),
+  })
+}
+
+export function useDeleteSlackOpsTemplate() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.deleteSlackOpsTemplate(id),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.slackOpsTemplates }),
+  })
+}
 
 export const useSlackOpsChannels = () =>
   useQuery({

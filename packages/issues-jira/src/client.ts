@@ -114,10 +114,15 @@ export interface JiraClient extends IssueTracker {
   readonly siteUrl: string
   currentUser(): Promise<JiraUser>
   listBoards(): Promise<JiraBoard[]>
-  boardConfiguration(boardId: number): Promise<JiraBoardConfig>
+  boardConfiguration(boardId: number, options?: { projectKey?: string }): Promise<JiraBoardConfig>
   listBoardIssues(
     boardId: number,
-    query: { statusIds: readonly string[]; updatedSince: string; limit?: number },
+    query: {
+      statusIds: readonly string[]
+      updatedSince: string
+      limit?: number
+      projectKey?: string
+    },
   ): Promise<JiraBoardIssue[]>
   issueTransitions(key: string): Promise<JiraStatusTransition[]>
   issueComments(
@@ -216,6 +221,25 @@ const statusRecordSchema = z.object({
   id: z.string(),
   name: z.string(),
   statusCategory: z.object({ key: z.string().optional() }).optional(),
+})
+
+const projectSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  key: z.string(),
+  name: z.string(),
+  archived: z.boolean().optional(),
+  deleted: z.boolean().optional(),
+})
+
+const projectsPageSchema = z.object({
+  values: z.array(projectSchema),
+  isLast: z.boolean().optional(),
+  total: z.number().optional(),
+})
+
+const projectIssueTypeStatusesSchema = z.object({
+  name: z.string().optional(),
+  statuses: z.array(statusRecordSchema).optional(),
 })
 
 const agileIssueSchema = z.object({
@@ -385,6 +409,42 @@ const boardWebUrl = (root: string, board: z.infer<typeof boardSchema>): string =
     : `${root}/secure/RapidBoard.jspa?rapidView=${board.id}`
 }
 
+const projectWebUrl = (root: string, projectKey: string): string =>
+  `${root}/jira/software/projects/${encodeURIComponent(projectKey)}/boards`
+
+const parseProjectId = (raw: string | number): number | undefined => {
+  const num = typeof raw === 'number' ? raw : Number.parseInt(raw, 10)
+  return Number.isSafeInteger(num) && num > 0 ? num : undefined
+}
+
+const projectFallbackBoardId = (projectId: number): number => -projectId
+
+const projectIdFromFallback = (boardId: number): number | undefined =>
+  boardId < 0 ? -boardId : undefined
+
+const categoryColumnOrder: { key: IssueCategory | 'other'; label: string }[] = [
+  { key: 'todo', label: 'To Do' },
+  { key: 'doing', label: 'In Progress' },
+  { key: 'done', label: 'Done' },
+  { key: 'other', label: 'Statuses' },
+]
+
+const groupStatusesIntoColumns = (statuses: readonly JiraBoardStatus[]): JiraBoardColumn[] => {
+  const byCategory = new Map<IssueCategory | 'other', JiraBoardStatus[]>()
+  for (const status of statuses) {
+    const bucket = status.category ?? 'other'
+    const list = byCategory.get(bucket)
+    if (list) list.push(status)
+    else byCategory.set(bucket, [status])
+  }
+  const columns: JiraBoardColumn[] = []
+  for (const { key, label } of categoryColumnOrder) {
+    const list = byCategory.get(key)
+    if (list?.length) columns.push({ name: label, statuses: list })
+  }
+  return columns
+}
+
 /**
  * Creates a `JiraClient` for one Jira site: read-only `IssueTracker` lookups plus Agile board
  * discovery, column/status resolution, changelog transitions, issue comments and native ADF/Wiki
@@ -510,12 +570,170 @@ export function jiraClient(options: JiraOptions): JiraClient {
     }
   }
 
-  const readBoardConfig = async (boardId: number): Promise<JiraBoardConfig> => {
+  const listProjectsAsBoards = async (): Promise<JiraBoard[]> => {
+    const boards: JiraBoard[] = []
+    let startAt = 0
+    while (boards.length < MAX_BOARDS) {
+      const params = new URLSearchParams({
+        startAt: String(startAt),
+        maxResults: String(BOARD_PAGE),
+      })
+      // oxlint-disable-next-line no-await-in-loop -- sequential pagination over Jira projects
+      const { status, body } = await request('GET', `${api}/project/search?${params.toString()}`)
+      if (status !== 200) throw jiraErrorMessage('projects', status, body)
+      const parsed = projectsPageSchema.safeParse(body)
+      if (!parsed.success) throw new JiraApiError(status, 'Jira projects returned unexpected data')
+      for (const raw of parsed.data.values) {
+        if (raw.archived || raw.deleted) continue
+        if (projects && !projects.has(raw.key)) continue
+        const numericId = parseProjectId(raw.id)
+        if (!numericId) continue
+        boards.push({
+          id: projectFallbackBoardId(numericId),
+          name: `${raw.name} (${raw.key})`,
+          type: 'simple',
+          projectKey: raw.key,
+          projectName: raw.name,
+          ...(browse ? { url: projectWebUrl(root, raw.key) } : {}),
+        })
+      }
+      if (
+        parsed.data.isLast ||
+        parsed.data.values.length < BOARD_PAGE ||
+        (parsed.data.total !== undefined &&
+          startAt + parsed.data.values.length >= parsed.data.total)
+      ) {
+        break
+      }
+      startAt += parsed.data.values.length
+    }
+    return boards
+  }
+
+  const readProjectConfig = async (
+    boardId: number,
+    projectKeyOrId: string,
+  ): Promise<JiraBoardConfig> => {
+    const { status, body } = await request(
+      'GET',
+      `${api}/project/${encodeURIComponent(projectKeyOrId)}/statuses`,
+    )
+    if (status !== 200) throw jiraErrorMessage(`project ${projectKeyOrId} statuses`, status, body)
+    const parsed = z.array(projectIssueTypeStatusesSchema).safeParse(body)
+    if (!parsed.success) {
+      throw new JiraApiError(status, 'Jira project statuses returned unexpected data')
+    }
+    const seen = new Map<string, JiraBoardStatus>()
+    for (const issueType of parsed.data) {
+      for (const entry of issueType.statuses ?? []) {
+        if (seen.has(entry.id)) continue
+        const category = categories[entry.statusCategory?.key ?? '']
+        seen.set(entry.id, {
+          id: entry.id,
+          name: entry.name,
+          ...(category ? { category } : {}),
+        })
+      }
+    }
+    return {
+      boardId,
+      name: projectKeyOrId,
+      ...(/^[A-Z][A-Z0-9_]+$/u.test(projectKeyOrId) ? { projectKey: projectKeyOrId } : {}),
+      columns: groupStatusesIntoColumns([...seen.values()]),
+    }
+  }
+
+  const searchProjectIssues = async (
+    projectKey: string,
+    jql: string,
+    limit: number,
+  ): Promise<JiraBoardIssue[]> => {
+    const found: JiraBoardIssue[] = []
+    const fullJql = `project = "${projectKey}" AND ${jql}`
+    if (flavor === 'cloud') {
+      let nextPageToken: string | undefined
+      while (found.length < limit) {
+        const pageSize = Math.min(ISSUE_PAGE, limit - found.length)
+        const params = new URLSearchParams({
+          jql: fullJql,
+          fields: 'summary,status,issuetype,created,updated',
+          maxResults: String(pageSize),
+          ...(nextPageToken ? { nextPageToken } : {}),
+        })
+        // oxlint-disable-next-line no-await-in-loop -- sequential pagination of JQL issues
+        const { status, body } = await request('GET', `${api}/search/jql?${params.toString()}`)
+        if (status !== 200) throw jiraErrorMessage(`project ${projectKey} issues`, status, body)
+        const parsed = agileIssuesPageSchema
+          .extend({ nextPageToken: z.string().optional(), isLast: z.boolean().optional() })
+          .safeParse(body)
+        if (!parsed.success) {
+          throw new JiraApiError(status, 'Jira project issues returned unexpected data')
+        }
+        pushBoardIssues(parsed.data.issues, found)
+        if (
+          parsed.data.isLast ||
+          !parsed.data.nextPageToken ||
+          parsed.data.issues.length < pageSize
+        ) {
+          break
+        }
+        nextPageToken = parsed.data.nextPageToken
+      }
+      return found
+    }
+
+    let startAt = 0
+    while (found.length < limit) {
+      const pageSize = Math.min(ISSUE_PAGE, limit - found.length)
+      const params = new URLSearchParams({
+        jql: fullJql,
+        fields: 'summary,status,issuetype,created,updated',
+        startAt: String(startAt),
+        maxResults: String(pageSize),
+      })
+      // oxlint-disable-next-line no-await-in-loop -- sequential pagination of JQL issues
+      const { status, body } = await request('GET', `${api}/search?${params.toString()}`)
+      if (status !== 200) throw jiraErrorMessage(`project ${projectKey} issues`, status, body)
+      const parsed = agileIssuesPageSchema.safeParse(body)
+      if (!parsed.success) {
+        throw new JiraApiError(status, 'Jira project issues returned unexpected data')
+      }
+      pushBoardIssues(parsed.data.issues, found)
+      if (
+        parsed.data.issues.length < pageSize ||
+        (parsed.data.total !== undefined &&
+          startAt + parsed.data.issues.length >= parsed.data.total)
+      ) {
+        break
+      }
+      startAt += parsed.data.issues.length
+    }
+    return found
+  }
+
+  const readBoardConfig = async (
+    boardId: number,
+    configOptions?: { projectKey?: string },
+  ): Promise<JiraBoardConfig> => {
+    const fallbackProjectId = projectIdFromFallback(boardId)
+    if (fallbackProjectId !== undefined) {
+      return readProjectConfig(boardId, configOptions?.projectKey ?? String(fallbackProjectId))
+    }
     const [{ status, body }, catalog] = await Promise.all([
       request('GET', `${agile}/board/${boardId}/configuration`),
       statusesById(),
     ])
-    if (status !== 200) throw jiraErrorMessage(`board ${boardId} configuration`, status, body)
+    if (status !== 200) {
+      if (
+        flavor === 'cloud' &&
+        isJiraScopeMismatch(status, body) &&
+        configOptions?.projectKey &&
+        allowedProject(configOptions.projectKey)
+      ) {
+        return readProjectConfig(boardId, configOptions.projectKey)
+      }
+      throw jiraErrorMessage(`board ${boardId} configuration`, status, body)
+    }
     const parsed = boardConfigSchema.safeParse(body)
     if (!parsed.success)
       throw new JiraApiError(status, 'Jira board configuration returned unexpected data')
@@ -580,7 +798,12 @@ export function jiraClient(options: JiraOptions): JiraClient {
         })
         // oxlint-disable-next-line no-await-in-loop -- sequential pagination over Jira Agile boards
         const { status, body } = await request('GET', `${agile}/board?${params.toString()}`)
-        if (status !== 200) throw jiraErrorMessage('boards', status, body)
+        if (status !== 200) {
+          if (flavor === 'cloud' && startAt === 0 && isJiraScopeMismatch(status, body)) {
+            return listProjectsAsBoards()
+          }
+          throw jiraErrorMessage('boards', status, body)
+        }
         const parsed = boardsPageSchema.safeParse(body)
         if (!parsed.success) throw new JiraApiError(status, 'Jira boards returned unexpected data')
         for (const raw of parsed.data.values) {
@@ -617,6 +840,12 @@ export function jiraClient(options: JiraOptions): JiraClient {
       const limit = Math.min(Math.max(query.limit ?? 100, 1), 200)
       const quoted = cleanIds.map((id) => (/^\d+$/u.test(id) ? id : `"${id.replaceAll('"', '')}"`))
       const jql = `status in (${quoted.join(',')}) AND updated >= "${jqlTimestamp(query.updatedSince)}" ORDER BY updated ASC`
+      const fallbackProjectId = projectIdFromFallback(boardId)
+      if (fallbackProjectId !== undefined) {
+        const projectKey = query.projectKey
+        if (!projectKey || !allowedProject(projectKey)) return []
+        return searchProjectIssues(projectKey, jql, limit)
+      }
       const found: JiraBoardIssue[] = []
       let startAt = 0
       while (found.length < limit) {
@@ -634,26 +863,11 @@ export function jiraClient(options: JiraOptions): JiraClient {
         )
         if (status !== 200) {
           if (flavor === 'cloud' && (status === 401 || status === 410) && startAt === 0) {
-            // oxlint-disable-next-line no-await-in-loop -- one-time fallback to search/jql
-            const cfg = await readBoardConfig(boardId).catch(() => undefined)
-            if (cfg?.projectKey && allowedProject(cfg.projectKey)) {
-              const fallbackParams = new URLSearchParams({
-                jql: `project = "${cfg.projectKey}" AND ${jql}`,
-                fields: 'summary,status,issuetype,created,updated',
-                maxResults: String(limit),
-              })
-              // oxlint-disable-next-line no-await-in-loop -- one-time fallback to search/jql
-              const fallback = await request(
-                'GET',
-                `${api}/search/jql?${fallbackParams.toString()}`,
-              )
-              if (fallback.status === 200) {
-                const parsedFallback = agileIssuesPageSchema.safeParse(fallback.body)
-                if (parsedFallback.success) {
-                  pushBoardIssues(parsedFallback.data.issues, found)
-                  return found
-                }
-              }
+            const projectKey =
+              query.projectKey ??
+              (await readBoardConfig(boardId).catch(() => undefined))?.projectKey
+            if (projectKey && allowedProject(projectKey)) {
+              return searchProjectIssues(projectKey, jql, limit)
             }
           }
           throw jiraErrorMessage(`board ${boardId} issues`, status, body)

@@ -61,7 +61,11 @@ const boardUpdateSchema = z.object({
 })
 
 const previewSchema = z.object({
-  boardId: z.number().int().positive().optional(),
+  boardId: z
+    .number()
+    .int()
+    .refine((n) => n !== 0, { message: 'board id must be a non-zero integer' })
+    .optional(),
   issueKey: z
     .string()
     .trim()
@@ -185,8 +189,8 @@ export function jiraRoutes(deps: ServerDeps) {
   app.get('/jira/boards/:id', async (c) => {
     const principal = authorizeRead(c)
     const boardId = Number(c.req.param('id'))
-    if (!Number.isInteger(boardId) || boardId < 1) {
-      throw new HTTPException(400, { message: 'board id must be a positive integer' })
+    if (!Number.isInteger(boardId) || boardId === 0) {
+      throw new HTTPException(400, { message: 'board id must be a non-zero integer' })
     }
     return c.json<JiraBoardDetail>(await service.boardDetail(boardId, principal).catch(mapError))
   })
@@ -194,8 +198,8 @@ export function jiraRoutes(deps: ServerDeps) {
   app.patch('/jira/boards/:id', async (c) => {
     const principal = authorize(c, 'settings:write', GLOBAL)
     const boardId = Number(c.req.param('id'))
-    if (!Number.isInteger(boardId) || boardId < 1) {
-      throw new HTTPException(400, { message: 'board id must be a positive integer' })
+    if (!Number.isInteger(boardId) || boardId === 0) {
+      throw new HTTPException(400, { message: 'board id must be a non-zero integer' })
     }
     const input = await readBody(c, boardUpdateSchema)
     const updated = await service.updateBoard(boardId, input, principal).catch(mapError)

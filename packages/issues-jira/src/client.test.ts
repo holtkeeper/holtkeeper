@@ -428,6 +428,59 @@ describe('jiraClient', () => {
       if (url.href.startsWith('https://api.atlassian.com/ex/jira/cloud-123/rest/agile/1.0/board')) {
         return json({ code: 401, message: 'Unauthorized; scope does not match' }, 401)
       }
+      if (
+        url.href.startsWith('https://api.atlassian.com/ex/jira/cloud-123/rest/api/3/project/search')
+      ) {
+        return json({
+          values: [
+            { id: '10233', key: 'ABH', name: 'Andar Bahar' },
+            { id: '10234', key: 'ARC', name: 'Archived Project', archived: true },
+          ],
+          isLast: true,
+        })
+      }
+      if (
+        url.href === 'https://api.atlassian.com/ex/jira/cloud-123/rest/api/3/project/ABH/statuses'
+      ) {
+        return json([
+          {
+            name: 'Task',
+            statuses: [
+              { id: '100', name: 'To Do', statusCategory: { key: 'new' } },
+              { id: '200', name: 'Ready for QA', statusCategory: { key: 'indeterminate' } },
+              { id: '300', name: 'Done', statusCategory: { key: 'done' } },
+            ],
+          },
+          {
+            name: 'Bug',
+            statuses: [
+              { id: '200', name: 'Ready for QA', statusCategory: { key: 'indeterminate' } },
+            ],
+          },
+        ])
+      }
+      if (
+        url.href.startsWith('https://api.atlassian.com/ex/jira/cloud-123/rest/api/3/search/jql')
+      ) {
+        return json({
+          issues: [
+            {
+              key: 'ABH-952',
+              fields: {
+                summary: 'Test ticket',
+                updated: '2026-12-22T10:05:00.000Z',
+                issuetype: { name: 'Task' },
+                status: {
+                  id: '200',
+                  name: 'Ready for QA',
+                  statusCategory: { key: 'indeterminate' },
+                },
+              },
+            },
+          ],
+          isLast: true,
+        })
+      }
       return json({}, 404)
     })
 
@@ -448,15 +501,33 @@ describe('jiraClient', () => {
     expect(issue?.key).toBe('ABH-952')
     expect(issue?.url).toBe('https://winfinity.atlassian.net/browse/ABH-952')
 
-    let boardsError: unknown
-    try {
-      await client.listBoards()
-    } catch (error) {
-      boardsError = error
-    }
-    expect(boardsError).toBeInstanceOf(JiraApiError)
-    expect((boardsError as JiraApiError).message).toContain('scope does not match')
-    expect((boardsError as JiraApiError).message).toContain('read:board-scope:jira-software')
+    const boards = await client.listBoards()
+    expect(boards).toEqual([
+      {
+        id: -10233,
+        name: 'Andar Bahar (ABH)',
+        type: 'simple',
+        projectKey: 'ABH',
+        projectName: 'Andar Bahar',
+        url: 'https://winfinity.atlassian.net/jira/software/projects/ABH/boards',
+      },
+    ])
+
+    const cfg = await client.boardConfiguration(-10233, { projectKey: 'ABH' })
+    expect(cfg.columns).toEqual([
+      { name: 'To Do', statuses: [{ id: '100', name: 'To Do', category: 'todo' }] },
+      { name: 'In Progress', statuses: [{ id: '200', name: 'Ready for QA', category: 'doing' }] },
+      { name: 'Done', statuses: [{ id: '300', name: 'Done', category: 'done' }] },
+    ])
+    expect(suggestTestingStatuses(cfg.columns)).toEqual(['200'])
+
+    const boardIssues = await client.listBoardIssues(-10233, {
+      projectKey: 'ABH',
+      statusIds: ['200'],
+      updatedSince: '2026-12-22T09:00:00.000Z',
+    })
+    expect(boardIssues).toHaveLength(1)
+    expect(boardIssues[0]?.key).toBe('ABH-952')
     expect(seen).toContain('https://winfinity.atlassian.net/_edge/tenant_info')
     expect(seen.every((href) => !href.startsWith('https://winfinity.atlassian.net/rest/'))).toBe(
       true,

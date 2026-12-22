@@ -251,6 +251,7 @@ export async function executeProposal(
             nextVersion: item.nextVersion,
             bump: item.bump,
             tag: item.tag,
+            tasks: item.tasks.slice(0, 15),
           },
           createdBy: actor.name,
           createdAt: now,
@@ -329,6 +330,7 @@ export async function executeProposal(
             playedJobIds: [],
             notableReported: {},
             notablePatterns: proposal.notablePatterns,
+            tasks: item.tasks.slice(0, 15),
           },
           createdBy: actor.name,
           createdAt: now,
@@ -361,6 +363,113 @@ export async function executeProposal(
             ...(item.targetEnvironment ? { targetEnvironment: item.targetEnvironment } : {}),
           },
         }).catch(() => undefined)
+      } else if (proposal.kind === 'retry-pipeline') {
+        if (!forge.retryJob) {
+          errors.push(`${repo.path}: forge does not support retryJob`)
+          continue
+        }
+        const ref = item.tag ?? item.targetBranch
+        // oxlint-disable-next-line no-await-in-loop
+        const pipes = await forge.listPipelines(repo.path, ref ? { ref } : {}).catch(() => [])
+        const pipe = item.pipelineId
+          ? pipes.find((p) => p.id === item.pipelineId)
+          : (pipes.find((p) => p.status === 'failed' || p.status === 'canceled') ?? pipes[0])
+        const targetPipelineId = pipe?.id ?? item.pipelineId
+        if (!targetPipelineId) {
+          errors.push(`${repo.path}: no pipeline found${ref ? ` for ${ref}` : ''}`)
+          continue
+        }
+        // oxlint-disable-next-line no-await-in-loop
+        const jobs = await forge.listJobs(repo.path, targetPipelineId).catch(() => [])
+        const latestByName = new Map<string, (typeof jobs)[number]>()
+        for (const job of jobs) {
+          const prev = latestByName.get(job.name)
+          if (!prev || job.id > prev.id) latestByName.set(job.name, job)
+        }
+        const latestJobs = [...latestByName.values()]
+        const toRetry = item.jobIds?.length
+          ? jobs.filter((j) => item.jobIds!.includes(j.id))
+          : item.jobName
+            ? latestJobs.filter(
+                (j) =>
+                  (j.name === item.jobName ||
+                    matchesAnyGlob(j.name, [item.jobName!, `*${item.jobName!}*`])) &&
+                  (j.status === 'failed' || j.status === 'canceled'),
+              )
+            : latestJobs.filter((j) => j.status === 'failed' || j.status === 'canceled')
+
+        if (!toRetry.length) {
+          errors.push(`${repo.path}: no failed jobs to retry in pipeline #${targetPipelineId}`)
+          continue
+        }
+
+        const retried: { id: number; name: string; webUrl: string }[] = []
+        for (const job of toRetry) {
+          try {
+            // oxlint-disable-next-line no-await-in-loop
+            const next = await forge.retryJob(repo.path, job.id)
+            retried.push({ id: next.id, name: next.name, webUrl: next.webUrl })
+          } catch (error) {
+            errors.push(
+              `${repo.path} (${job.name}): ${error instanceof Error ? error.message : String(error)}`,
+            )
+          }
+        }
+        if (!retried.length) continue
+
+        const pipeLabel = pipe?.webUrl
+          ? `<${pipe.webUrl}|Pipeline #${targetPipelineId}>`
+          : `Pipeline #${targetPipelineId}`
+        const pipeRef = pipe?.ref ?? ref
+        lines.push(
+          `• *${repo.path}*: Retried ${retried.length} job${retried.length === 1 ? '' : 's'} in ${pipeLabel}${pipeRef ? ` (\`${pipeRef}\`)` : ''}: ${retried.map((j) => `\`${j.name}\` (<${j.webUrl}|#${j.id}>)`).join(', ')}`,
+        )
+
+        const watcher: SlackOpsWatcherRecord = {
+          id: `sw-${crypto.randomUUID().slice(0, 12)}`,
+          channelId: channel.channelId,
+          threadTs,
+          status: 'active',
+          kind: 'branch-pipeline',
+          repo: item.repo,
+          target: {
+            ...(pipeRef ? { ref: pipeRef } : {}),
+            ...(pipe?.sha ? { sha: pipe.sha } : {}),
+            pipelineId: targetPipelineId,
+            ...(pipe?.webUrl ? { pipelineUrl: pipe.webUrl } : {}),
+            notableReported: {},
+            notablePatterns: proposal.notablePatterns,
+          },
+          createdBy: actor.name,
+          createdAt: now,
+          updatedAt: now,
+        }
+        if (ops) {
+          // oxlint-disable-next-line no-await-in-loop
+          await ops.putWatcher(watcher)
+        }
+        watchers.push(watcher)
+
+        // oxlint-disable-next-line no-await-in-loop
+        await appendAudit(deps.store, {
+          at: now,
+          actor: actor.principal
+            ? {
+                id: actor.principal.id,
+                name: actor.principal.name,
+                provider: actor.principal.provider,
+              }
+            : { id: actor.slackUserId, name: actor.name, provider: 'slack' },
+          via: 'api',
+          action: 'slack_ops.retry_pipeline',
+          target: { type: 'repo', repo: item.repo, id: `#${targetPipelineId}` },
+          outcome: 'ok',
+          details: {
+            channelId: channel.channelId,
+            threadTs,
+            retriedJobIds: retried.map((j) => j.id),
+          },
+        }).catch(() => undefined)
       } else {
         const ref = item.tag ?? item.targetBranch
         // oxlint-disable-next-line no-await-in-loop
@@ -390,6 +499,14 @@ export async function executeProposal(
         }
         lines.push(`• *${repo.path}*: ${actionText}`)
 
+        const preReported: Record<string, string> = {}
+        for (const job of jobs) {
+          if (targetJob && job.id === targetJob.id) continue
+          if (job.status === 'success' || job.status === 'failed') {
+            preReported[job.name] = job.status
+          }
+        }
+
         const watcher: SlackOpsWatcherRecord = {
           id: `sw-${crypto.randomUUID().slice(0, 12)}`,
           channelId: channel.channelId,
@@ -405,8 +522,9 @@ export async function executeProposal(
             pipelineId: pipe.id,
             pipelineUrl: pipe.webUrl,
             playedJobIds: playedIds,
-            notableReported: {},
+            notableReported: preReported,
             notablePatterns: proposal.notablePatterns,
+            tasks: item.tasks.slice(0, 15),
           },
           createdBy: actor.name,
           createdAt: now,
@@ -432,12 +550,10 @@ export async function executeProposal(
       threadTs,
       text: body,
     })
-    if (posted.ts && ops) {
-      for (const watcher of watchers) {
-        if (!watcher.statusMessageTs) {
-          // oxlint-disable-next-line no-await-in-loop
-          await ops.putWatcher({ ...watcher, statusMessageTs: posted.ts })
-        }
+    if (posted.ts && ops && watchers.length === 1) {
+      const only = watchers[0]!
+      if (!only.statusMessageTs) {
+        await ops.putWatcher({ ...only, statusMessageTs: posted.ts })
       }
     }
   }

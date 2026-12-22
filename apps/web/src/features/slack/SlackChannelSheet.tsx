@@ -3,14 +3,14 @@ import type {
   SlackOpsSimulateResult,
   SlackOpsTriggerMode,
 } from '@holtkeeper/api'
-import { Check, FlaskConical, Loader2, Lock, Play, RefreshCw, Wand2 } from 'lucide-react'
+import { BookText, Check, FlaskConical, Loader2, Lock, Play, RefreshCw, Wand2 } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
 import {
   useSlackOpsChannel,
   useSlackOpsInspect,
-  useSlackOpsTemplate,
+  useSlackOpsTemplates,
   useUpdateSlackOpsChannel,
 } from '../../api/queries.ts'
 import {
@@ -25,6 +25,7 @@ import {
   TextField,
   notify,
 } from '../../ui/index.ts'
+import { PlaybookTemplatesDialog } from './PlaybookTemplatesDialog.tsx'
 import { streamSimulateSlackOps, tokenizeSlackInline } from './simulate-stream.ts'
 import { SlackRepoPicker } from './SlackRepoPicker.tsx'
 
@@ -195,12 +196,16 @@ export function SlackChannelSheet({
   onNext?: () => void
 }) {
   const detail = useSlackOpsChannel(channelId)
-  const templateQuery = useSlackOpsTemplate()
+  const templatesQuery = useSlackOpsTemplates()
   const update = useUpdateSlackOpsChannel()
 
   const channel = detail.data ?? summary
   const [tab, setTab] = useState<'config' | 'inspect' | 'simulate'>('config')
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [selectedTemplateId, setSelectedTemplateId] = useState('')
   const inspect = useSlackOpsInspect(channelId, tab === 'inspect')
+  const templates = templatesQuery.data?.templates ?? []
+  const effectiveTemplateId = selectedTemplateId || templates[0]?.id || ''
 
   const [enabled, setEnabled] = useState(false)
   const [scopeMode, setScopeMode] = useState<'patterns' | 'all'>('patterns')
@@ -470,17 +475,36 @@ export function SlackChannelSheet({
           >
             <div className="flex flex-col gap-2">
               {canWrite ? (
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {templates.length > 0 ? (
+                    <select
+                      aria-label="Playbook template"
+                      className="h-8 rounded-lg border border-line bg-raise px-2.5 text-xs text-foreground"
+                      value={effectiveTemplateId}
+                      onChange={(e) => setSelectedTemplateId(e.target.value)}
+                    >
+                      {templates.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="secondary"
-                    isDisabled={!templateQuery.data?.playbook}
+                    isDisabled={!effectiveTemplateId}
                     onPress={() => {
-                      if (templateQuery.data?.playbook) setPlaybook(templateQuery.data.playbook)
+                      const picked = templates.find((t) => t.id === effectiveTemplateId)
+                      if (picked) setPlaybook(picked.playbook)
                     }}
                   >
                     <Wand2 className="size-3.5" />
-                    Load release & deploy template
+                    Apply template
+                  </Button>
+                  <Button size="sm" variant="ghost" onPress={() => setTemplatesOpen(true)}>
+                    <BookText className="size-3.5" />
+                    Manage
                   </Button>
                 </div>
               ) : null}
@@ -495,6 +519,12 @@ export function SlackChannelSheet({
               />
             </div>
           </Panel>
+          <PlaybookTemplatesDialog
+            open={templatesOpen}
+            onOpenChange={setTemplatesOpen}
+            canWrite={canWrite}
+            onApply={(nextPlaybook) => setPlaybook(nextPlaybook)}
+          />
         </div>
       ) : tab === 'inspect' ? (
         <div className="flex flex-col gap-4">

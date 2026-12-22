@@ -4,6 +4,7 @@ import type {
   SlackOpsChannelView,
   SlackOpsInspectedRepo,
   SlackOpsOverview,
+  SlackOpsPlaybookTemplate,
   SlackOpsSimulateResult,
 } from '@holtkeeper/api'
 import type { SlackOpsMemoryRecord, SlackOpsWatcherRecord } from '@holtkeeper/store'
@@ -60,6 +61,11 @@ const memoryCreateSchema = z.object({
   value: z.string().trim().min(1).max(500),
 })
 
+const playbookTemplateSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  playbook: z.string().trim().min(1).max(12_000),
+})
+
 const mapError = (error: unknown): never => {
   if (error instanceof SlackOpsNotFoundError)
     throw new HTTPException(404, { message: error.message })
@@ -85,6 +91,56 @@ export function slackOpsRoutes(deps: ServerDeps) {
   app.get('/slack/ops/template', (c) => {
     authorizeRead(c)
     return c.json<{ playbook: string }>({ playbook: DEFAULT_PLAYBOOK_TEMPLATE })
+  })
+
+  app.get('/slack/ops/templates', async (c) => {
+    authorizeRead(c)
+    return c.json<{ templates: SlackOpsPlaybookTemplate[] }>({
+      templates: await service.listTemplates().catch(mapError),
+    })
+  })
+
+  app.post('/slack/ops/templates', async (c) => {
+    const principal = authorize(c, 'settings:write', GLOBAL)
+    const input = await readBody(c, playbookTemplateSchema)
+    const created = await service.createTemplate(input, principal.name).catch(mapError)
+    c.set('audit', {
+      action: 'slack_ops.template_add',
+      target: { type: 'slack_ops_template', id: created.id },
+      details: { name: created.name },
+    })
+    return c.json<SlackOpsPlaybookTemplate>(created, 201)
+  })
+
+  app.patch('/slack/ops/templates/:id', async (c) => {
+    const principal = authorize(c, 'settings:write', GLOBAL)
+    const id = c.req.param('id')
+    if (id.startsWith('builtin:')) {
+      throw new HTTPException(400, { message: 'Built-in templates cannot be modified' })
+    }
+    const input = await readBody(c, playbookTemplateSchema)
+    const updated = await service.updateTemplate(id, input, principal.name).catch(mapError)
+    c.set('audit', {
+      action: 'slack_ops.template_update',
+      target: { type: 'slack_ops_template', id },
+      details: { name: updated.name },
+    })
+    return c.json<SlackOpsPlaybookTemplate>(updated)
+  })
+
+  app.delete('/slack/ops/templates/:id', async (c) => {
+    authorize(c, 'settings:write', GLOBAL)
+    const id = c.req.param('id')
+    if (id.startsWith('builtin:')) {
+      throw new HTTPException(400, { message: 'Built-in templates cannot be deleted' })
+    }
+    const removed = await service.deleteTemplate(id).catch(mapError)
+    if (!removed) throw new HTTPException(404, { message: `Unknown playbook template ${id}` })
+    c.set('audit', {
+      action: 'slack_ops.template_delete',
+      target: { type: 'slack_ops_template', id },
+    })
+    return c.json<{ ok: true }>({ ok: true })
   })
 
   app.get('/slack/ops/channels', async (c) => {

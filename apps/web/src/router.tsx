@@ -233,7 +233,7 @@ const jiraRoute = createRoute({
   component: JiraBoardsPage,
   validateSearch: (search: Record<string, unknown>): { board?: number } => {
     const num = Number(search.board)
-    return Number.isInteger(num) && num > 0 ? { board: num } : {}
+    return Number.isInteger(num) && num !== 0 ? { board: num } : {}
   },
 })
 

@@ -273,6 +273,7 @@ export async function inspectReleaseCandidate(
     sourceBranch?: string
     targetBranch?: string
     bump?: 'major' | 'minor' | 'patch'
+    tag?: string
   } = {},
 ) {
   const forge = deps.config.forges[repo.forge]?.create()
@@ -288,10 +289,15 @@ export async function inspectReleaseCandidate(
       ...(overrides.targetBranch ? { target: overrides.targetBranch } : {}),
     },
   }
-  const facts = await collectFacts({ forge, repo, settings })
+  const [facts, deployments] = await Promise.all([
+    collectFacts({ forge, repo, settings }),
+    forge.listDeployments?.(repo.path, { status: 'success', limit: 30 }).catch(() => []) ??
+      Promise.resolve([]),
+  ])
   const commits = facts.ahead.length > 0 ? facts.ahead : facts.unreleased
   const entries = buildEntries(commits, settings.changelog)
-  const current = facts.versions[0]?.version
+  const latestVersion = facts.versions[0]
+  const current = latestVersion?.version
   const suggested = suggestBump(entries, { current })
   const chosenBump: 'major' | 'minor' | 'patch' =
     overrides.bump ?? (suggested.bump === 'none' ? 'patch' : suggested.bump)
@@ -299,26 +305,110 @@ export async function inspectReleaseCandidate(
     nextVersion(settings, current, chosenBump, facts.versions, deps.now()) ??
     bumpVersionBy(current, chosenBump)
   const tag = settings.version.tagFormat.replace('{version}', computedVersion)
-  const keys = [...new Set(entries.flatMap((entry) => entry.tickets))]
+
+  const targetVerIndex = overrides.tag
+    ? facts.versions.findIndex((v) => v.tag === overrides.tag || v.version === overrides.tag)
+    : commits.length === 0 && facts.versions.length > 0
+      ? 0
+      : -1
+  const targetVer = targetVerIndex >= 0 ? facts.versions[targetVerIndex] : undefined
+  const prevVer = targetVerIndex >= 0 ? facts.versions[targetVerIndex + 1] : undefined
+  const tagCommits =
+    targetVer && forge.listCommits
+      ? await forge
+          .listCommits(repo.path, {
+            ref: targetVer.tag,
+            ...(prevVer ? { since: prevVer.sha } : {}),
+            limit: 80,
+          })
+          .catch(() => [])
+      : []
+  const tagEntries = tagCommits.length
+    ? buildEntries(
+        tagCommits.map((c) => {
+          const nl = c.message.indexOf('\n')
+          return {
+            sha: c.sha,
+            parents: c.parents,
+            author: { name: c.authorName, email: c.authorEmail },
+            date: c.authoredAt,
+            subject: c.title,
+            body: nl === -1 ? '' : c.message.slice(nl + 1).trim(),
+          }
+        }),
+        settings.changelog,
+      )
+    : []
+
+  const unreleasedKeys = [...new Set(entries.flatMap((entry) => entry.tickets))]
+  const tagKeys = [...new Set(tagEntries.flatMap((entry) => entry.tickets))]
+  const allKeys = [...new Set([...unreleasedKeys, ...tagKeys])]
   const tracker = await deps.issueTracker?.(repo).catch(() => undefined)
-  const issues = tracker && keys.length ? await tracker.issues(keys).catch(() => []) : []
+  const issues = tracker && allKeys.length ? await tracker.issues(allKeys).catch(() => []) : []
   const issueMap = new Map(issues.map((item) => [item.key, item]))
-  const tasks = keys.slice(0, 20).map((key) => {
-    const info = issueMap.get(key)
-    return {
-      key,
-      ...(info?.title ? { title: info.title } : {}),
-      ...(info?.status ? { status: info.status } : {}),
-      ...(info?.url ? { url: info.url } : {}),
-    }
-  })
+  const resolveTasks = (keys: readonly string[]) =>
+    keys.slice(0, 20).map((key) => {
+      const info = issueMap.get(key)
+      return {
+        key,
+        ...(info?.title ? { title: info.title } : {}),
+        ...(info?.status ? { status: info.status } : {}),
+        ...(info?.url ? { url: info.url } : {}),
+      }
+    })
+
+  const tasks = overrides.tag ? resolveTasks(tagKeys) : resolveTasks(unreleasedKeys)
+  const commitCount = overrides.tag ? tagCommits.length : commits.length
+  const changes = (overrides.tag ? tagCommits.map((c) => c.title) : commits.map((c) => c.subject))
+    .filter(Boolean)
+    .slice(0, 15)
+  const latestTagChanges =
+    !overrides.tag && commits.length === 0 && targetVer
+      ? {
+          tag: targetVer.tag,
+          ...(prevVer ? { previousTag: prevVer.tag } : {}),
+          ...(targetVer.date ? { createdAt: targetVer.date } : {}),
+          commitCount: tagCommits.length,
+          tasks: resolveTasks(tagKeys),
+          highlights: tagCommits
+            .map((c) => c.title)
+            .filter(Boolean)
+            .slice(0, 12),
+        }
+      : undefined
+
+  const recentVersions = facts.versions.slice(0, 5).map((v) => ({
+    tag: v.tag,
+    version: v.version,
+    ...(v.date ? { createdAt: v.date } : {}),
+  }))
+  const versionBySha = new Map(facts.versions.map((v) => [v.sha, v]))
+  const latestByEnv = new Map<
+    string,
+    { environment: string; ref: string; version?: string; tag?: string; deployedAt: string }
+  >()
+  for (const dep of deployments) {
+    if (latestByEnv.has(dep.environment)) continue
+    const matched = versionBySha.get(dep.sha)
+    latestByEnv.set(dep.environment, {
+      environment: dep.environment,
+      ref: dep.ref,
+      ...(matched ? { version: matched.version, tag: matched.tag } : {}),
+      deployedAt: dep.finishedAt ?? dep.createdAt,
+    })
+  }
 
   return {
     repo: repoKey(repo),
     sourceBranch: settings.flow.source,
     targetBranch: facts.target.name,
-    commitCount: commits.length,
+    commitCount,
+    ...(changes.length ? { changes } : {}),
     ...(current ? { currentVersion: current } : {}),
+    ...(latestVersion?.date ? { currentVersionCreatedAt: latestVersion.date } : {}),
+    ...(recentVersions.length ? { recentVersions } : {}),
+    ...(latestByEnv.size ? { deployedEnvironments: [...latestByEnv.values()] } : {}),
+    ...(latestTagChanges ? { latestTagChanges } : {}),
     bump: chosenBump,
     suggestedBump: suggested.bump,
     reasons: suggested.reasons,

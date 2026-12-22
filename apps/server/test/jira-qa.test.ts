@@ -1186,8 +1186,111 @@ describe('Jira QA integration', () => {
     expect(res.status).toBe(502)
     const body = (await res.json()) as { error: string }
     expect(body.error).toContain('scope does not match')
-    expect(body.error).toContain('read:board-scope:jira-software')
+    expect(body.error).toContain('read:jira-work')
     expect(body.error).not.toBe('internal error')
     expect(seen).toContain('https://winfinity.atlassian.net/_edge/tenant_info')
+  })
+
+  test('falls back to Jira projects when Agile board scopes are missing and polls via search/jql', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+      validateOptions: validateJiraCredentialOptions,
+    })
+
+    await credentials.create({
+      kind: 'jira',
+      name: 'Winfinity Cloud Scoped',
+      url: 'https://winfinity.atlassian.net',
+      secret: 'ATSTT3-scoped-token',
+      scope: { all: true },
+      options: {
+        authKind: 'bearer',
+        flavor: 'cloud',
+      },
+    })
+
+    const app = createApp({
+      config: parseConfig({
+        server: { auth, store, vaultKey: '0123456789abcdef0123456789abcdef' },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, qaSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      jiraFetch: async (input: string) => {
+        if (input === 'https://winfinity.atlassian.net/_edge/tenant_info') {
+          return Response.json({ cloudId: 'cloud-123' })
+        }
+        if (input.includes('/rest/agile/1.0/board')) {
+          return Response.json(
+            { code: 401, message: 'Unauthorized; scope does not match' },
+            { status: 401 },
+          )
+        }
+        if (input.includes('/rest/api/3/project/search')) {
+          return Response.json({
+            values: [{ id: '10233', key: 'ABH', name: 'Andar Bahar' }],
+            isLast: true,
+          })
+        }
+        if (input.includes('/rest/api/3/project/ABH/statuses')) {
+          return Response.json([
+            {
+              name: 'Task',
+              statuses: [
+                { id: '100', name: 'To Do', statusCategory: { key: 'new' } },
+                { id: '200', name: 'Ready for QA', statusCategory: { key: 'indeterminate' } },
+              ],
+            },
+          ])
+        }
+        return Response.json({}, { status: 404 })
+      },
+      now: () => new Date('2026-12-22T12:00:00.000Z'),
+    })
+
+    const headers = { 'x-forwarded-user': 'admin', 'x-forwarded-groups': 'admin' }
+    const refresh = await app.request('/api/jira/boards/refresh', { method: 'POST', headers })
+    expect(refresh.status).toBe(200)
+    const { boards } = (await refresh.json()) as {
+      boards: { boardId: number; name: string; projectKey?: string }[]
+    }
+    expect(boards).toEqual([
+      expect.objectContaining({
+        boardId: -10233,
+        name: 'Andar Bahar (ABH)',
+        projectKey: 'ABH',
+      }),
+    ])
+
+    const detail = await app.request('/api/jira/boards/-10233', { headers })
+    expect(detail.status).toBe(200)
+    const detailBody = (await detail.json()) as {
+      board: { boardId: number; columns?: { name: string; statuses: { id: string }[] }[] }
+    }
+    expect(detailBody.board.columns?.flatMap((c) => c.statuses.map((s) => s.id))).toEqual([
+      '100',
+      '200',
+    ])
+
+    const enable = await app.request('/api/jira/boards/-10233', {
+      method: 'PATCH',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })
+    expect(enable.status).toBe(200)
+    const enabledBody = (await enable.json()) as {
+      board: { enabled: boolean; testingStatuses: string[] }
+    }
+    expect(enabledBody.board.enabled).toBe(true)
+    expect(enabledBody.board.testingStatuses).toEqual(['200'])
   })
 })

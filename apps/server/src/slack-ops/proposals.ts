@@ -20,6 +20,8 @@ const proposalItemSchema = z.object({
   tagFormat: z.string().optional(),
   targetEnvironment: z.string().optional(),
   jobName: z.string().optional(),
+  pipelineId: z.number().int().positive().optional(),
+  jobIds: z.array(z.number().int().positive()).optional(),
   tasks: z.array(proposalTaskSchema).default([]),
   commitCount: z.number().optional(),
   summary: z.string().optional(),
@@ -27,11 +29,12 @@ const proposalItemSchema = z.object({
 
 const proposalSchema = z.object({
   id: z.string(),
-  kind: z.enum(['create-release-mr', 'create-version-tag', 'trigger-deploy']),
-  status: z.enum(['pending', 'executed', 'canceled']),
+  kind: z.enum(['create-release-mr', 'create-version-tag', 'trigger-deploy', 'retry-pipeline']),
+  status: z.enum(['pending', 'executing', 'executed', 'canceled']),
   createdAt: z.string(),
   requestedBySlackId: z.string().optional(),
   requestedByName: z.string(),
+  confirmedByName: z.string().optional(),
   items: z.array(proposalItemSchema),
   notablePatterns: z.array(z.string()).default([]),
   messageTs: z.string().optional(),
@@ -78,6 +81,7 @@ const kindTitles: Record<SlackReleaseProposal['kind'], string> = {
   'create-release-mr': 'Confirm release merge request',
   'create-version-tag': 'Confirm version tag & rollout',
   'trigger-deploy': 'Confirm environment deploy',
+  'retry-pipeline': 'Confirm pipeline retry',
 }
 
 export function renderProposalMessage(proposal: SlackReleaseProposal): {
@@ -85,11 +89,13 @@ export function renderProposalMessage(proposal: SlackReleaseProposal): {
   blocks: Record<string, unknown>[]
 } {
   const statusTag =
-    proposal.status === 'executed'
-      ? ' ✅ Executed'
-      : proposal.status === 'canceled'
-        ? ' ⛔ Canceled'
-        : ''
+    proposal.status === 'executing'
+      ? ' ⏳ In progress…'
+      : proposal.status === 'executed'
+        ? ' ✅ Executed'
+        : proposal.status === 'canceled'
+          ? ' ⛔ Canceled'
+          : ''
   const title = `${kindTitles[proposal.kind]}${statusTag}`
   const blocks: Record<string, unknown>[] = [
     {
@@ -119,6 +125,12 @@ export function renderProposalMessage(proposal: SlackReleaseProposal): {
       if (item.targetEnvironment) {
         lines.push(`• Auto-deploy after pipeline: *${escapeMrkdwn(item.targetEnvironment)}*`)
       }
+    } else if (proposal.kind === 'retry-pipeline') {
+      const refLabel = item.tag ?? item.targetBranch
+      const pipeLabel = item.pipelineId ? `pipeline #${item.pipelineId}` : 'latest pipeline'
+      lines.push(
+        `• Retry failed jobs on ${pipeLabel}${refLabel ? ` (\`${escapeMrkdwn(refLabel)}\`)` : ''}${item.jobName ? ` · Job: \`${escapeMrkdwn(item.jobName)}\`` : ''}`,
+      )
     } else {
       lines.push(
         `• Deploy target: *${escapeMrkdwn(item.targetEnvironment ?? item.jobName ?? 'environment')}*${item.tag ? ` (\`${escapeMrkdwn(item.tag)}\`)` : ''}`,
@@ -172,12 +184,21 @@ export function renderProposalMessage(proposal: SlackReleaseProposal): {
     blocks.push({ type: 'actions', elements: buttons })
   }
 
+  const contextText =
+    proposal.status === 'executing'
+      ? `Running… confirmed by ${escapeMrkdwn(proposal.confirmedByName ?? proposal.requestedByName)}`
+      : proposal.status === 'executed'
+        ? `Confirmed by ${escapeMrkdwn(proposal.confirmedByName ?? proposal.requestedByName)}`
+        : proposal.status === 'canceled'
+          ? `Canceled · Requested by ${escapeMrkdwn(proposal.requestedByName)}`
+          : `Requested by ${escapeMrkdwn(proposal.requestedByName)} · Reply in this thread to adjust or confirm`
+
   blocks.push({
     type: 'context',
     elements: [
       {
         type: 'mrkdwn',
-        text: `Requested by ${escapeMrkdwn(proposal.requestedByName)} · Reply in this thread to adjust or confirm`,
+        text: contextText,
       },
     ],
   })

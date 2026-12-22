@@ -1008,6 +1008,7 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
           statusIds: board.testingStatuses,
           updatedSince: since,
           limit: 50,
+          ...(board.projectKey ? { projectKey: board.projectKey } : {}),
         })
 
         for (const issue of issues) {
@@ -1250,7 +1251,10 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       if (!record.columns) {
         try {
           const client = await openClient(active.stored)
-          const cfg = await client.boardConfiguration(boardId)
+          const cfg = await client.boardConfiguration(
+            boardId,
+            record.projectKey ? { projectKey: record.projectKey } : undefined,
+          )
           record = { ...record, columns: cfg.columns }
           await store.putBoard(record)
         } catch {
@@ -1282,7 +1286,12 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       if (!columns && (input.enabled || input.testingStatuses === undefined)) {
         try {
           const client = await openClient(active.stored)
-          columns = (await client.boardConfiguration(boardId)).columns
+          columns = (
+            await client.boardConfiguration(
+              boardId,
+              current.projectKey ? { projectKey: current.projectKey } : undefined,
+            )
+          ).columns
         } catch {
           columns = undefined
         }

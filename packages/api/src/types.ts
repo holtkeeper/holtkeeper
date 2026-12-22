@@ -5103,6 +5103,8 @@ export interface SlackOpsProposalItem {
   tagFormat?: string | undefined
   targetEnvironment?: string | undefined
   jobName?: string | undefined
+  pipelineId?: number | undefined
+  jobIds?: number[] | undefined
   tasks: SlackOpsProposalTask[]
   commitCount?: number | undefined
   summary?: string | undefined
@@ -5110,11 +5112,12 @@ export interface SlackOpsProposalItem {
 
 export interface SlackOpsProposalView {
   id: string
-  kind: 'create-release-mr' | 'create-version-tag' | 'trigger-deploy'
-  status: 'pending' | 'executed' | 'canceled'
+  kind: 'create-release-mr' | 'create-version-tag' | 'trigger-deploy' | 'retry-pipeline'
+  status: 'pending' | 'executing' | 'executed' | 'canceled'
   createdAt: string
   requestedBySlackId?: string | undefined
   requestedByName: string
+  confirmedByName?: string | undefined
   items: SlackOpsProposalItem[]
   notablePatterns: string[]
   messageTs?: string | undefined
@@ -5155,4 +5158,18 @@ export interface SlackOpsActivityView {
   watchers: SlackOpsWatcherRecord[]
   runs: SlackOpsRunRecord[]
   active: SlackOpsActiveTurn[]
+}
+
+export interface SlackOpsPlaybookTemplate {
+  id: string
+  name: string
+  playbook: string
+  builtIn?: boolean
+  updatedAt?: string
+  updatedBy?: string
+}
+
+export interface SlackOpsPlaybookTemplateInput {
+  name: string
+  playbook: string
 }

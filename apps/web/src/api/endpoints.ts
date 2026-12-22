@@ -45,6 +45,8 @@ import type {
   SlackOpsMemoryInput,
   SlackOpsMemoryRecord,
   SlackOpsOverview,
+  SlackOpsPlaybookTemplate,
+  SlackOpsPlaybookTemplateInput,
   SlackOpsWatcherRecord,
   SlackSettingsView,
   UpdateSlackOpsChannelInput,
@@ -822,6 +824,16 @@ export const api = {
 
   slackOpsOverview: () => request<SlackOpsOverview>('GET', '/api/slack/ops/overview'),
   slackOpsTemplate: () => request<{ playbook: string }>('GET', '/api/slack/ops/template'),
+  slackOpsTemplates: () =>
+    request<{ templates: SlackOpsPlaybookTemplate[] }>('GET', '/api/slack/ops/templates'),
+  createSlackOpsTemplate: (input: SlackOpsPlaybookTemplateInput) =>
+    request<SlackOpsPlaybookTemplate>('POST', '/api/slack/ops/templates', { body: input }),
+  updateSlackOpsTemplate: (templateId: string, input: SlackOpsPlaybookTemplateInput) =>
+    request<SlackOpsPlaybookTemplate>('PATCH', `/api/slack/ops/templates/${id(templateId)}`, {
+      body: input,
+    }),
+  deleteSlackOpsTemplate: (templateId: string) =>
+    request<{ ok: true }>('DELETE', `/api/slack/ops/templates/${id(templateId)}`),
   slackOpsChannels: () =>
     request<{ channels: SlackOpsChannelView[] }>('GET', '/api/slack/ops/channels'),
   refreshSlackOpsChannels: () =>

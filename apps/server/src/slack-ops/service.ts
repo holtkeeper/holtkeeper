@@ -4,6 +4,8 @@ import type {
   SlackOpsChannelView,
   SlackOpsMemoryInput,
   SlackOpsOverview,
+  SlackOpsPlaybookTemplate,
+  SlackOpsPlaybookTemplateInput,
   SlackOpsProgressEvent,
   SlackOpsSimulateResult,
   UpdateSlackOpsChannelInput,
@@ -51,6 +53,7 @@ export const DEFAULT_PLAYBOOK_TEMPLATE = `React to messages in this channel when
   - If a new version tag is needed, call propose_operation with kind="create-version-tag" (including targetEnvironment when a deploy target was named) and confirm the exact repositories, bump type (patch / minor / major), resulting version tag, and target environment first.
   - If an existing tag is being promoted to another environment (such as preprod -> prod), call propose_operation with kind="trigger-deploy" for that tag and environment and wait for confirmation.
 - After confirmation, report what was created, share links to both the tag and the pipeline, watch the pipeline until build stages succeed, automatically trigger the manual deploy job for the target environment, and report when the deploy pipeline finishes.
+- When proposing or completing a version release or deploy, include concise release notes (what changed, included Jira tasks, and when the version was created).
 
 4. Notable pipeline steps (Cloudflare cache purge, migrations, etc.)
 - Whenever a watched branch, tag, or deploy pipeline runs notable jobs (such as Cloudflare cache purge/invalidation or database migrations), explicitly report whether those steps passed or failed (including failure details when a job fails).`
@@ -121,6 +124,19 @@ const interactionPayloadSchema = z.object({
 })
 
 export class SlackOpsNotFoundError extends Error {}
+
+const PLAYBOOK_TEMPLATES_KEY = 'slack:ops:playbook-templates'
+const BUILTIN_TEMPLATE_ID = 'builtin:release-deploy'
+
+const storedPlaybookTemplateSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  playbook: z.string(),
+  updatedAt: z.string(),
+  updatedBy: z.string().optional(),
+})
+
+const storedPlaybookTemplatesSchema = z.array(storedPlaybookTemplateSchema)
 
 const services = new WeakMap<ServerDeps, ReturnType<typeof createSlackOpsService>>()
 
@@ -789,20 +805,47 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
 
         if (verb === 'cancel') {
           proposal.status = 'canceled'
-          if (proposal.messageTs) {
+          const now = deps.now().toISOString()
+          state.messages.push({
+            role: 'assistant',
+            text: `Proposal ${proposal.id} (${proposal.kind}) canceled.`,
+            at: now,
+          })
+          const cardTs = proposal.messageTs ?? payload.message?.ts
+          if (cardTs) {
             await clients.poster.update({
               channel: channel.channelId,
-              ts: proposal.messageTs,
+              ts: cardTs,
               ...renderProposalMessage(proposal),
             })
           }
-          await ops.putThread({ ...record, state, lastMessageAt: deps.now().toISOString() })
+          await ops.putThread({ ...record, state, lastMessageAt: now })
           return
         }
 
         if (verb === 'approve') {
-          const cardTs = payload.message?.ts
-          if (cardTs) await reactions.set(clients.reactions, channel.channelId, cardTs, 'working')
+          const cardTs = proposal.messageTs ?? payload.message?.ts
+          const quickName = payload.user.name ?? payload.user.username ?? payload.user.id
+          const activeKey = `${channel.channelId}:${threadTs}`
+          proposal.status = 'executing'
+          proposal.confirmedByName = quickName
+          await ops.putThread({ ...record, state, lastMessageAt: deps.now().toISOString() })
+          if (cardTs) {
+            await clients.poster.update({
+              channel: channel.channelId,
+              ts: cardTs,
+              ...renderProposalMessage(proposal),
+            })
+            await reactions.set(clients.reactions, channel.channelId, cardTs, 'working')
+          }
+          activeTurns.set(activeKey, {
+            channelId: channel.channelId,
+            threadTs,
+            actorName: quickName,
+            triggerText: `[confirm ${proposal.id}]`,
+            startedAt: deps.now().toISOString(),
+            step: 'Executing confirmed operation',
+          })
           try {
             const actor = await resolveSlackActor(
               deps,
@@ -810,6 +853,9 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
               payload.user.id,
               payload.user.name ?? payload.user.username,
             )
+            proposal.confirmedByName = actor.name
+            const active = activeTurns.get(activeKey)
+            if (active) active.actorName = actor.name
             const outcome = await executeProposal(deps, {
               channel,
               threadTs,
@@ -817,17 +863,29 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
               actor,
               poster: clients.poster,
             })
+            const now = deps.now().toISOString()
             if (outcome.watchers.length > 0 || outcome.errors.length === 0) {
               proposal.status = 'executed'
-              if (proposal.messageTs) {
-                await clients.poster.update({
-                  channel: channel.channelId,
-                  ts: proposal.messageTs,
-                  ...renderProposalMessage(proposal),
-                })
-              }
-              await ops.putThread({ ...record, state, lastMessageAt: deps.now().toISOString() })
+              const summaryText =
+                [...outcome.lines, ...outcome.errors.map((e) => `Error: ${e}`)].join('\n') ||
+                `Confirmed and executed ${proposal.kind} (${proposal.id}).`
+              state.messages.push({
+                role: 'assistant',
+                text: `Confirmed by ${actor.name} (${proposal.id}):\n${summaryText}`,
+                at: now,
+              })
+            } else {
+              proposal.status = 'pending'
+              delete proposal.confirmedByName
             }
+            if (cardTs) {
+              await clients.poster.update({
+                channel: channel.channelId,
+                ts: cardTs,
+                ...renderProposalMessage(proposal),
+              })
+            }
+            await ops.putThread({ ...record, state, lastMessageAt: now })
             await ops.addRun({
               id: `sr-${crypto.randomUUID().slice(0, 12)}`,
               channelId: channel.channelId,
@@ -841,9 +899,45 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
                 ...outcome.watchers.map((w) => ({ watcherId: w.id, repo: w.repo, kind: w.kind })),
               ],
               transcript: [],
-              createdAt: deps.now().toISOString(),
+              createdAt: now,
             })
+          } catch (error) {
+            const now = deps.now().toISOString()
+            const errMessage = error instanceof Error ? error.message : String(error)
+            proposal.status = 'pending'
+            delete proposal.confirmedByName
+            if (cardTs) {
+              await clients.poster
+                .update({
+                  channel: channel.channelId,
+                  ts: cardTs,
+                  ...renderProposalMessage(proposal),
+                })
+                .catch(() => undefined)
+            }
+            await ops.putThread({ ...record, state, lastMessageAt: now }).catch(() => undefined)
+            await clients.poster
+              .post({
+                channel: channel.channelId,
+                threadTs,
+                text: `⚠️ Failed to execute: ${errMessage}`,
+              })
+              .catch(() => undefined)
+            await ops
+              .addRun({
+                id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+                channelId: channel.channelId,
+                threadTs,
+                actorName: proposal.confirmedByName ?? quickName,
+                triggerText: `[confirm ${proposal.id}]`,
+                outcome: 'failed',
+                actions: [{ kind: 'button-approve', proposalId: proposal.id, error: errMessage }],
+                transcript: [],
+                createdAt: now,
+              })
+              .catch(() => undefined)
           } finally {
+            activeTurns.delete(activeKey)
             if (cardTs) await reactions.set(clients.reactions, channel.channelId, cardTs, undefined)
           }
         }
@@ -874,6 +968,78 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
 
     async deleteMemory(id: string): Promise<boolean> {
       return opsOf().deleteMemory(id)
+    },
+
+    async listTemplates(): Promise<SlackOpsPlaybookTemplate[]> {
+      const raw = await deps.store.kv?.get(PLAYBOOK_TEMPLATES_KEY)
+      const parsed = storedPlaybookTemplatesSchema.safeParse(raw)
+      const custom: SlackOpsPlaybookTemplate[] = parsed.success ? parsed.data : []
+      return [
+        {
+          id: BUILTIN_TEMPLATE_ID,
+          name: 'Release & deploy (built-in)',
+          playbook: DEFAULT_PLAYBOOK_TEMPLATE,
+          builtIn: true,
+        },
+        ...custom,
+      ]
+    },
+
+    async createTemplate(
+      input: SlackOpsPlaybookTemplateInput,
+      actorId?: string,
+    ): Promise<SlackOpsPlaybookTemplate> {
+      if (!deps.store.kv) throw new Error('KV store is not available')
+      const raw = await deps.store.kv.get(PLAYBOOK_TEMPLATES_KEY)
+      const parsed = storedPlaybookTemplatesSchema.safeParse(raw)
+      const existing = parsed.success ? [...parsed.data] : []
+      const created: z.infer<typeof storedPlaybookTemplateSchema> = {
+        id: `pt-${crypto.randomUUID().slice(0, 10)}`,
+        name: input.name.trim(),
+        playbook: input.playbook.trim(),
+        updatedAt: deps.now().toISOString(),
+        ...(actorId ? { updatedBy: actorId } : {}),
+      }
+      existing.push(created)
+      await deps.store.kv.set(PLAYBOOK_TEMPLATES_KEY, existing)
+      return created
+    },
+
+    async updateTemplate(
+      id: string,
+      input: SlackOpsPlaybookTemplateInput,
+      actorId?: string,
+    ): Promise<SlackOpsPlaybookTemplate> {
+      if (id.startsWith('builtin:')) {
+        throw new Error('Built-in playbook templates cannot be modified')
+      }
+      if (!deps.store.kv) throw new Error('KV store is not available')
+      const raw = await deps.store.kv.get(PLAYBOOK_TEMPLATES_KEY)
+      const parsed = storedPlaybookTemplatesSchema.safeParse(raw)
+      const existing = parsed.success ? [...parsed.data] : []
+      const idx = existing.findIndex((t) => t.id === id)
+      if (idx < 0) throw new SlackOpsNotFoundError(`Unknown playbook template ${id}`)
+      const updated: z.infer<typeof storedPlaybookTemplateSchema> = {
+        id,
+        name: input.name.trim(),
+        playbook: input.playbook.trim(),
+        updatedAt: deps.now().toISOString(),
+        ...(actorId ? { updatedBy: actorId } : {}),
+      }
+      existing[idx] = updated
+      await deps.store.kv.set(PLAYBOOK_TEMPLATES_KEY, existing)
+      return updated
+    },
+
+    async deleteTemplate(id: string): Promise<boolean> {
+      if (id.startsWith('builtin:') || !deps.store.kv) return false
+      const raw = await deps.store.kv.get(PLAYBOOK_TEMPLATES_KEY)
+      const parsed = storedPlaybookTemplatesSchema.safeParse(raw)
+      const existing = parsed.success ? parsed.data : []
+      const next = existing.filter((t) => t.id !== id)
+      if (next.length === existing.length) return false
+      await deps.store.kv.set(PLAYBOOK_TEMPLATES_KEY, next)
+      return true
     },
 
     async activity(channelId?: string) {

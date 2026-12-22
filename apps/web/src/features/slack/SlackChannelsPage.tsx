@@ -1,6 +1,14 @@
 import type { SlackOpsChannelView, SlackOpsOverview } from '@holtkeeper/api'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { FileCode2, Hash, Lock, MessagesSquare, PanelRight, RefreshCw } from 'lucide-react'
+import {
+  BookText,
+  FileCode2,
+  Hash,
+  Lock,
+  MessagesSquare,
+  PanelRight,
+  RefreshCw,
+} from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
@@ -32,6 +40,7 @@ import {
   Tr,
   notify,
 } from '../../ui/index.ts'
+import { PlaybookTemplatesDialog } from './PlaybookTemplatesDialog.tsx'
 import { SlackChannelSheet } from './SlackChannelSheet.tsx'
 
 function ManifestDialog({
@@ -81,19 +90,27 @@ export function SlackChannelsPage() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'active'>('all')
   const [manifestOpen, setManifestOpen] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
 
   const canWrite = canGlobal(me.data?.principal, 'settings:write')
   const channels = channelsQuery.data?.channels ?? []
-  const filtered = channels.filter((ch) => {
-    if (filter === 'active' && !ch.enabled) return false
-    const q = query.trim().toLowerCase()
-    if (!q) return true
-    return (
-      ch.name.toLowerCase().includes(q) ||
-      ch.channelId.toLowerCase().includes(q) ||
-      (ch.scope.repos ?? []).some((repo) => repo.toLowerCase().includes(q))
+  const filtered = channels
+    .filter((ch) => {
+      if (filter === 'active' && !ch.enabled) return false
+      const q = query.trim().toLowerCase()
+      if (!q) return true
+      return (
+        ch.name.toLowerCase().includes(q) ||
+        ch.channelId.toLowerCase().includes(q) ||
+        (ch.scope.repos ?? []).some((repo) => repo.toLowerCase().includes(q))
+      )
+    })
+    .toSorted(
+      (a, b) =>
+        Number(b.enabled) - Number(a.enabled) ||
+        b.activeWatchers - a.activeWatchers ||
+        a.name.localeCompare(b.name),
     )
-  })
 
   const openChannelId = search.channel
   const openIndex =
@@ -146,6 +163,10 @@ export function SlackChannelsPage() {
       actions={
         ov?.configured ? (
           <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onPress={() => setTemplatesOpen(true)}>
+              <BookText className="size-3.5" />
+              Playbook templates
+            </Button>
             <Button size="sm" variant="secondary" onPress={() => setManifestOpen(true)}>
               <FileCode2 className="size-3.5" />
               App manifest
@@ -331,6 +352,11 @@ export function SlackChannelsPage() {
           </div>
 
           <ManifestDialog open={manifestOpen} onOpenChange={setManifestOpen} overview={ov} />
+          <PlaybookTemplatesDialog
+            open={templatesOpen}
+            onOpenChange={setTemplatesOpen}
+            canWrite={canWrite}
+          />
         </div>
       )}
 

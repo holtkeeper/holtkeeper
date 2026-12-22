@@ -126,7 +126,7 @@ export function JiraActivityPage() {
                       </div>
                     </Td>
                     <Td className="whitespace-nowrap text-xs text-muted">
-                      {item.boardId > 0 ? (
+                      {item.boardId !== 0 ? (
                         <Link
                           to="/jira"
                           search={{ board: item.boardId }}

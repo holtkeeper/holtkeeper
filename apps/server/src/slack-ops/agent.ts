@@ -1,4 +1,4 @@
-import type { Agent, TranscriptEntry } from '@holtkeeper/agent'
+import { type Agent, type TranscriptEntry, redactText } from '@holtkeeper/agent'
 import { defineTool } from '@holtkeeper/agent-tools'
 import type { SlackOpsProgressEvent } from '@holtkeeper/api'
 import type { SlackOpsChannelRecord } from '@holtkeeper/store'
@@ -120,14 +120,15 @@ export async function runSlackOpsAgent(
       defineTool({
         name: 'inspect_release_state',
         description:
-          'Reads live commits, included Jira tasks, version tags and suggested major/minor/patch bump for a repository.',
+          'Reads live commits, included Jira tasks, version tags with creation timestamps (currentVersionCreatedAt, recentVersions), currently deployed versions per environment (deployedEnvironments), and suggested major/minor/patch bump for a repository.',
         input: z.object({
           repo: z.string().min(1).describe('Repository key (forge:path) or path'),
           sourceBranch: z.string().optional(),
           targetBranch: z.string().optional(),
           bump: z.enum(['major', 'minor', 'patch']).optional(),
+          tag: z.string().optional().describe('Existing tag to inspect release notes/tasks for'),
         }),
-        run: async ({ repo, sourceBranch, targetBranch, bump }) => {
+        run: async ({ repo, sourceBranch, targetBranch, bump, tag }) => {
           const match = scoped.find(
             (r) =>
               r.repo === repo ||
@@ -146,17 +147,106 @@ export async function runSlackOpsAgent(
             ...(sourceBranch ? { sourceBranch } : {}),
             ...(targetBranch ? { targetBranch } : {}),
             ...(bump ? { bump } : {}),
+            ...(tag ? { tag } : {}),
           })
           onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
           return info ? JSON.stringify(info, null, 2) : `Could not inspect ${match.repo}.`
         },
       }),
       defineTool({
+        name: 'inspect_pipeline_status',
+        description:
+          'Reads the latest (or specified) CI pipeline and its jobs for a repository, optionally including redacted failure log tails for failed jobs.',
+        input: z.object({
+          repo: z.string().min(1).describe('Repository key (forge:path) or path'),
+          ref: z.string().optional().describe('Branch or tag name'),
+          pipelineId: z.number().int().positive().optional(),
+          includeLogTail: z.boolean().optional(),
+        }),
+        run: async ({ repo, ref, pipelineId, includeLogTail }) => {
+          const match = scoped.find(
+            (r) =>
+              r.repo === repo ||
+              r.path === repo ||
+              r.shortName.toLowerCase() === repo.toLowerCase(),
+          )
+          if (!match) return `Repository "${repo}" is outside this channel's allowed scope.`
+          touchedRepos.add(match.repo)
+          onProgress?.({
+            phase: 'tool',
+            label: `Inspecting pipeline status for ${match.path}…`,
+            repo: match.repo,
+          })
+          const repoRef = parseRepo(match.repo)!
+          const forge = deps.config.forges[repoRef.forge]?.create()
+          if (!forge) return `Forge "${repoRef.forge}" is not available.`
+          const pipes = await forge.listPipelines(repoRef.path, ref ? { ref } : {}).catch(() => [])
+          const pipe = (pipelineId ? pipes.find((p) => p.id === pipelineId) : undefined) ?? pipes[0]
+          const targetPipelineId = pipe?.id ?? pipelineId
+          if (!targetPipelineId) {
+            return `No pipelines found for ${match.path}${ref ? ` on ${ref}` : ''}.`
+          }
+          const jobs = await forge.listJobs(repoRef.path, targetPipelineId).catch(() => [])
+          const latestByName = new Map<string, (typeof jobs)[number]>()
+          for (const job of jobs) {
+            const prev = latestByName.get(job.name)
+            if (!prev || job.id > prev.id) latestByName.set(job.name, job)
+          }
+          const latestJobs = [...latestByName.values()]
+          const failedJobs = latestJobs.filter(
+            (j) => j.status === 'failed' || j.status === 'canceled',
+          )
+          const logTails = new Map<number, string>()
+          if (includeLogTail && forge.getJobLogTail) {
+            for (const job of failedJobs.slice(0, 2)) {
+              // oxlint-disable-next-line no-await-in-loop -- bounded to 2 failed jobs
+              const raw = await forge
+                .getJobLogTail(repoRef.path, job.id, 1200)
+                .catch(() => undefined)
+              if (raw) logTails.set(job.id, redactText(raw))
+            }
+          }
+          const counts: Record<string, number> = {}
+          for (const job of latestJobs) counts[job.status] = (counts[job.status] ?? 0) + 1
+          onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
+          return JSON.stringify(
+            {
+              repo: match.repo,
+              pipeline: pipe
+                ? {
+                    id: pipe.id,
+                    ref: pipe.ref,
+                    sha: pipe.sha,
+                    status: pipe.status,
+                    webUrl: pipe.webUrl,
+                  }
+                : { id: targetPipelineId, ...(ref ? { ref } : {}) },
+              jobCounts: counts,
+              jobs: latestJobs.map((j) => ({
+                id: j.id,
+                name: j.name,
+                stage: j.stage,
+                status: j.status,
+                webUrl: j.webUrl,
+                ...(logTails.has(j.id) ? { logTail: logTails.get(j.id) } : {}),
+              })),
+            },
+            null,
+            2,
+          )
+        },
+      }),
+      defineTool({
         name: 'propose_operation',
         description:
-          'Creates a confirmation card in Slack before performing any mutating release action (create-release-mr, create-version-tag, or trigger-deploy). Never executes directly.',
+          'Creates a confirmation card in Slack before performing any mutating release action (create-release-mr, create-version-tag, trigger-deploy, or retry-pipeline). Never executes directly.',
         input: z.object({
-          kind: z.enum(['create-release-mr', 'create-version-tag', 'trigger-deploy']),
+          kind: z.enum([
+            'create-release-mr',
+            'create-version-tag',
+            'trigger-deploy',
+            'retry-pipeline',
+          ]),
           items: z
             .array(
               z.object({
@@ -169,6 +259,8 @@ export async function runSlackOpsAgent(
                 tag: z.string().optional(),
                 targetEnvironment: z.string().optional(),
                 jobName: z.string().optional(),
+                pipelineId: z.number().int().positive().optional(),
+                jobIds: z.array(z.number().int().positive()).optional(),
                 summary: z.string().optional(),
               }),
             )
@@ -190,12 +282,26 @@ export async function runSlackOpsAgent(
             )
             if (!match) return `Repository "${item.repo}" is outside this channel's allowed scope.`
             touchedRepos.add(match.repo)
+            if (kind === 'retry-pipeline') {
+              resolvedItems.push({
+                repo: match.repo,
+                ...(item.targetBranch ? { targetBranch: item.targetBranch } : {}),
+                ...(item.tag ? { tag: item.tag } : {}),
+                ...(item.pipelineId ? { pipelineId: item.pipelineId } : {}),
+                ...(item.jobName ? { jobName: item.jobName } : {}),
+                ...(item.jobIds?.length ? { jobIds: item.jobIds } : {}),
+                ...(item.summary ? { summary: item.summary } : {}),
+                tasks: [],
+              })
+              continue
+            }
             const ref = parseRepo(match.repo)!
             // oxlint-disable-next-line no-await-in-loop
             const candidate = await inspectReleaseCandidate(deps, ref, {
               ...(item.sourceBranch ? { sourceBranch: item.sourceBranch } : {}),
               ...(item.targetBranch ? { targetBranch: item.targetBranch } : {}),
               ...(item.bump ? { bump: item.bump } : {}),
+              ...(kind === 'trigger-deploy' && item.tag ? { tag: item.tag } : {}),
             }).catch(() => undefined)
             const rawBump = item.bump ?? candidate?.bump
             const bump: 'major' | 'minor' | 'patch' =
@@ -264,6 +370,7 @@ export async function runSlackOpsAgent(
           })
           pending.status =
             outcome.errors.length === 0 || outcome.watchers.length > 0 ? 'executed' : 'pending'
+          if (pending.status === 'executed') pending.confirmedByName = actor.name
           executed = true
           actions.push({
             kind: 'execute',
@@ -352,10 +459,13 @@ export async function runSlackOpsAgent(
     'Always respond concisely in the requested prose language while keeping repository paths, branches, tags, job names, and technical terms in English.',
     'Format every reply in native Slack mrkdwn, never GitHub/CommonMark Markdown: use single *bold* (never **bold**), _italic_, `code`, and <https://...|label> links. Never output Markdown pipe tables (| col | col |) or # headings; present multi-repository lists as compact bullet points (• `group/repo` — ...).',
     'When all scoped repositories belong to the same forge, omit the internal `forge:` prefix in user-facing text (write `wnf3/app`, not `winfinity:wnf3/app`).',
+    'When mentioning released versions or tags (or what is deployed on an environment), include when the version/deployment was created (human-readable date/time) whenever that timestamp is available in the tool output.',
+    'When preparing a release or deploying a version, include concise release notes (included Jira tasks and key changes) from inspect_release_state in your Slack message.',
     `Response language: ${language}.`,
     'In smart mode, if a top-level message is casual chat unrelated to the channel playbook or scoped repositories, call ignore_message and stay silent.',
     'Inside a thread, if the latest messages are colleagues talking to each other (for example addressed to another person with <@...>) and ask nothing of you, call ignore_message with a one-sentence reason in the response language instead of replying.',
     'Never perform mutating actions without first calling propose_operation so the user sees a confirmation card with projects, tasks, and version bump options.',
+    'When asked to check or retry a failed pipeline or job, call inspect_pipeline_status first and then propose_operation with kind="retry-pipeline" so the user confirms before retrying.',
     'Only call confirm_pending_proposal when the user explicitly confirms in the thread.',
     'When a user resolves an ambiguous colloquial project name, offer or call save_memory with kind="alias".',
     channel.playbook ? `\nChannel Playbook:\n${channel.playbook}` : '',
@@ -377,9 +487,21 @@ export async function runSlackOpsAgent(
     .map((p) => `${p.id} (${p.kind}): ${p.items.map((i) => `${i.repo} ${i.tag ?? ''}`).join(', ')}`)
     .join('\n')
 
+  const resolvedSummary = state.proposals
+    .filter((p) => p.status !== 'pending')
+    .slice(-6)
+    .map(
+      (p) =>
+        `${p.id} (${p.kind}) [${p.status}${p.confirmedByName ? ` by ${p.confirmedByName}` : ''}]: ${p.items.map((i) => `${i.repo} ${i.tag ?? ''}`).join(', ')}`,
+    )
+    .join('\n')
+
   const prompt = [
     history ? `Thread history:\n${history}` : '',
     pendingSummary ? `Pending confirmation proposals:\n${pendingSummary}` : '',
+    resolvedSummary
+      ? `Already handled proposals in this thread (do NOT ask to confirm these again):\n${resolvedSummary}`
+      : '',
     `Latest message from ${actor.name}:\n${text}`,
   ]
     .filter(Boolean)
