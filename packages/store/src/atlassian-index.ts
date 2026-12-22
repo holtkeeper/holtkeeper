@@ -1,9 +1,12 @@
 import type {
   AtlassianConfluenceSpaceStat,
+  AtlassianDocKind,
   AtlassianIndexDetailedStats,
   AtlassianIndexStats,
   AtlassianIndexStore,
   AtlassianJiraProjectStat,
+  AtlassianPassage,
+  IndexedAtlassianChunk,
   IndexedConfluencePageRecord,
   IndexedJiraIssueRecord,
   ScoredIndexedConfluencePage,
@@ -16,6 +19,62 @@ import type {
 const MAX_QUERY_TERMS = 24
 const ISSUE_KEY_RE = /\b([A-Za-z][A-Za-z0-9_]+-\d+)\b/gu
 const WORD_RE = /[\p{L}\p{N}_]+/gu
+const CYRILLIC_RE = /[\u0400-\u04ff]/u
+const LATIN_RE = /^[a-z]+$/u
+const RU_SUFFIXES = [
+  '\u0438\u044f\u043c\u0438',
+  '\u044f\u043c\u0438',
+  '\u0430\u043c\u0438',
+  '\u043e\u0433\u043e',
+  '\u0435\u0433\u043e',
+  '\u043e\u043c\u0443',
+  '\u0435\u043c\u0443',
+  '\u044b\u043c\u0438',
+  '\u0438\u043c\u0438',
+  '\u0442\u044c\u0441\u044f',
+  '\u0442\u0441\u044f',
+  '\u043d\u0438\u0435',
+  '\u043d\u0438\u044f',
+  '\u043d\u0438\u044e',
+  '\u043d\u0438\u0438',
+  '\u0430\u0442\u044c',
+  '\u044f\u0442\u044c',
+  '\u0438\u0442\u044c',
+  '\u043e\u0432',
+  '\u0435\u0432',
+  '\u0435\u0439',
+  '\u043e\u0439',
+  '\u0438\u0439',
+  '\u044b\u0439',
+  '\u0430\u044f',
+  '\u044f\u044f',
+  '\u043e\u0435',
+  '\u0435\u0435',
+  '\u044b\u0435',
+  '\u0438\u0435',
+  '\u043e\u043c',
+  '\u0435\u043c',
+  '\u0430\u043c',
+  '\u044f\u043c',
+  '\u0430\u0445',
+  '\u044f\u0445',
+  '\u0443\u044e',
+  '\u044e\u044e',
+  '\u044b\u0445',
+  '\u0438\u0445',
+  '\u044b\u043c',
+  '\u0438\u043c',
+  '\u0430',
+  '\u044f',
+  '\u044b',
+  '\u0438',
+  '\u0443',
+  '\u044e',
+  '\u0435',
+  '\u043e',
+  '\u044c',
+]
+const EN_SUFFIXES = ['ations', 'ation', 'ings', 'ing', 'ies', 'ers', 'ed', 'es', 's']
 
 export function encodeFloat32(vec: Float32Array): Uint8Array {
   const copy = new Float32Array(vec)
@@ -63,6 +122,98 @@ export function atlassianQueryTerms(queries: readonly string[] | undefined): str
   return out
 }
 
+export function stemSearchTerm(term: string): string {
+  if (CYRILLIC_RE.test(term)) {
+    if (term.length < 5) return term
+    for (const suffix of RU_SUFFIXES) {
+      if (term.endsWith(suffix) && term.length - suffix.length >= 4) {
+        return term.slice(0, -suffix.length)
+      }
+    }
+    return term
+  }
+  if (LATIN_RE.test(term) && term.length >= 6) {
+    for (const suffix of EN_SUFFIXES) {
+      if (term.endsWith(suffix) && term.length - suffix.length >= 4) {
+        return term.slice(0, -suffix.length)
+      }
+    }
+  }
+  return term
+}
+
+export function atlassianSearchTerms(queries: readonly string[] | undefined): string[] {
+  return [...new Set(atlassianQueryTerms(queries).map(stemSearchTerm))]
+}
+
+const lexicalChunkScore = (chunk: IndexedAtlassianChunk, terms: readonly string[]): number => {
+  if (!terms.length) return 0
+  const head = (chunk.heading ?? '').toLowerCase()
+  const body = chunk.text.toLowerCase()
+  let score = 0
+  for (const term of terms) {
+    if (head.includes(term)) score += 3
+    if (body.includes(term)) score += 1
+  }
+  return score
+}
+
+export function selectPassages(
+  chunks: readonly IndexedAtlassianChunk[],
+  options: {
+    terms: readonly string[]
+    queryEmbedding?: Float32Array
+    hits?: readonly number[]
+    max: number
+  },
+): AtlassianPassage[] {
+  if (!chunks.length) return []
+  const hitRank = new Map((options.hits ?? []).map((index, rank) => [index, rank]))
+  const scored = chunks.map((chunk, index) => {
+    let score = lexicalChunkScore(chunk, options.terms)
+    if (options.queryEmbedding) {
+      const vec = decodeFloat32(chunk.embedding)
+      if (vec) score += Math.max(0, cosineSimilarity(options.queryEmbedding, vec)) * 6
+    }
+    const rank = hitRank.get(index)
+    if (rank !== undefined) score += 10 - Math.min(rank, 9)
+    return { chunk, index, score }
+  })
+  const picked = scored
+    .filter((row) => row.score > 0)
+    .toSorted((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, options.max)
+  const rows = picked.length ? picked : scored.slice(0, 1)
+  return rows.map((row) => ({
+    chunkIndex: row.index,
+    ...(row.chunk.heading ? { heading: row.chunk.heading } : {}),
+    text: row.chunk.text,
+  }))
+}
+
+export function bestChunkLexicalScore(
+  chunks: readonly IndexedAtlassianChunk[] | undefined,
+  terms: readonly string[],
+): number {
+  let best = 0
+  for (const chunk of chunks ?? []) best = Math.max(best, lexicalChunkScore(chunk, terms))
+  return best
+}
+
+export function bestChunkSimilarity(
+  chunks: readonly IndexedAtlassianChunk[] | undefined,
+  query: Float32Array,
+): number {
+  let best = 0
+  for (const chunk of chunks ?? []) {
+    const vec = decodeFloat32(chunk.embedding)
+    if (!vec) continue
+    const sim = cosineSimilarity(query, vec)
+    if (sim > best) best = sim
+  }
+  return best
+}
+
 export function extractIssueKeys(queries: readonly string[] | undefined): string[] {
   if (!queries?.length) return []
   const keys = new Set<string>()
@@ -91,23 +242,37 @@ export function fuseRankedResults<T>(
   return [...scores.values()].toSorted((a, b) => b.score - a.score).slice(0, limit)
 }
 
-const cloneJira = (item: IndexedJiraIssueRecord): IndexedJiraIssueRecord => ({
-  ...item,
-  labels: [...item.labels],
-  components: [...item.components],
-  fixVersions: [...item.fixVersions],
-  linkedKeys: [...item.linkedKeys],
-  customFields: { ...item.customFields },
-  ...(item.embedding ? { embedding: new Uint8Array(item.embedding) } : {}),
-})
+const cloneChunks = (chunks: readonly IndexedAtlassianChunk[]): IndexedAtlassianChunk[] =>
+  chunks.map((chunk) => ({
+    ...chunk,
+    ...(chunk.embedding ? { embedding: new Uint8Array(chunk.embedding) } : {}),
+  }))
 
-const clonePage = (item: IndexedConfluencePageRecord): IndexedConfluencePageRecord => ({
-  ...item,
-  labels: [...item.labels],
-  headings: [...item.headings],
-  ancestors: item.ancestors.map((a) => ({ ...a })),
-  ...(item.embedding ? { embedding: new Uint8Array(item.embedding) } : {}),
-})
+const cloneJira = (item: IndexedJiraIssueRecord): IndexedJiraIssueRecord => {
+  const copy: IndexedJiraIssueRecord = {
+    ...item,
+    labels: [...item.labels],
+    components: [...item.components],
+    fixVersions: [...item.fixVersions],
+    linkedKeys: [...item.linkedKeys],
+    customFields: { ...item.customFields },
+    ...(item.embedding ? { embedding: new Uint8Array(item.embedding) } : {}),
+  }
+  delete copy.chunks
+  return copy
+}
+
+const clonePage = (item: IndexedConfluencePageRecord): IndexedConfluencePageRecord => {
+  const copy: IndexedConfluencePageRecord = {
+    ...item,
+    labels: [...item.labels],
+    headings: [...item.headings],
+    ancestors: item.ancestors.map((a) => ({ ...a })),
+    ...(item.embedding ? { embedding: new Uint8Array(item.embedding) } : {}),
+  }
+  delete copy.chunks
+  return copy
+}
 
 const scoreLexical = (head: string, meta: string, body: string, terms: readonly string[]) => {
   const h = head.toLowerCase()
@@ -122,9 +287,13 @@ const scoreLexical = (head: string, meta: string, body: string, terms: readonly 
   return score
 }
 
+const chunkKey = (kind: AtlassianDocKind, id: string) => `${kind}:${id}`
+
 export function memoryAtlassianIndex(): AtlassianIndexStore {
   const jira = new Map<string, IndexedJiraIssueRecord>()
   const pages = new Map<string, IndexedConfluencePageRecord>()
+  const chunkMap = new Map<string, IndexedAtlassianChunk[]>()
+  const chunksOf = (kind: AtlassianDocKind, id: string) => chunkMap.get(chunkKey(kind, id)) ?? []
 
   return {
     async upsertJiraIssues(issues) {
@@ -134,6 +303,7 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
           key,
           cloneJira({ ...issue, issueKey: key, projectKey: issue.projectKey.toUpperCase() }),
         )
+        if (issue.chunks) chunkMap.set(chunkKey('jira', key), cloneChunks(issue.chunks))
       }
     },
     async getJiraIssue(issueKey) {
@@ -141,6 +311,7 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
       return found ? cloneJira(found) : undefined
     },
     async deleteJiraIssue(issueKey) {
+      chunkMap.delete(chunkKey('jira', issueKey.toUpperCase()))
       return jira.delete(issueKey.toUpperCase())
     },
     async searchJiraIssues(input: SearchIndexedJiraInput = {}): Promise<ScoredIndexedJiraIssue[]> {
@@ -165,7 +336,7 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
             (item.issueType !== undefined && issueTypes.has(item.issueType.toLowerCase()))),
       )
 
-      const terms = atlassianQueryTerms(input.queries)
+      const terms = atlassianSearchTerms(input.queries)
       const exactKeys = new Set(extractIssueKeys(input.queries))
       if (!terms.length && !input.queryEmbedding) {
         return candidates
@@ -194,12 +365,28 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
         .slice(0, limit * 3)
         .map((row) => ({ id: row.issue.issueKey, item: row.issue, boost: row.exact ? 0.5 : 0 }))
 
+      const chunkLexicalList = terms.length
+        ? candidates
+            .map((issue) => ({
+              issue,
+              score: bestChunkLexicalScore(chunksOf('jira', issue.issueKey), terms),
+            }))
+            .filter((row) => row.score > 0)
+            .toSorted((a, b) => b.score - a.score)
+            .slice(0, limit * 3)
+            .map((row) => ({ id: row.issue.issueKey, item: row.issue }))
+        : []
+
       const vectorList = input.queryEmbedding
         ? candidates
             .map((issue) => {
               const vec = decodeFloat32(issue.embedding)
-              const sim = vec ? cosineSimilarity(input.queryEmbedding!, vec) : 0
-              return { issue, sim }
+              const docSim = vec ? cosineSimilarity(input.queryEmbedding!, vec) : 0
+              const chunkSim = bestChunkSimilarity(
+                chunksOf('jira', issue.issueKey),
+                input.queryEmbedding!,
+              )
+              return { issue, sim: Math.max(docSim, chunkSim) }
             })
             .filter((row) => row.sim > 0.05)
             .toSorted((a, b) => b.sim - a.sim)
@@ -207,9 +394,14 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
             .map((row) => ({ id: row.issue.issueKey, item: row.issue }))
         : []
 
-      return fuseRankedResults([lexicalList, vectorList], limit).map((row) => ({
+      return fuseRankedResults([lexicalList, chunkLexicalList, vectorList], limit).map((row) => ({
         issue: cloneJira(row.item),
         score: row.score,
+        passages: selectPassages(chunksOf('jira', row.item.issueKey), {
+          terms,
+          ...(input.queryEmbedding ? { queryEmbedding: input.queryEmbedding } : {}),
+          max: 3,
+        }),
       }))
     },
     async userProjectActivity({ email, accountId }): Promise<UserJiraProjectActivity[]> {
@@ -262,6 +454,7 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
     async upsertConfluencePages(items) {
       for (const page of items) {
         pages.set(page.pageId, clonePage(page))
+        if (page.chunks) chunkMap.set(chunkKey('confluence', page.pageId), cloneChunks(page.chunks))
       }
     },
     async getConfluencePage(pageId) {
@@ -269,6 +462,7 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
       return found ? clonePage(found) : undefined
     },
     async deleteConfluencePage(pageId) {
+      chunkMap.delete(chunkKey('confluence', pageId))
       return pages.delete(pageId)
     },
     async searchConfluencePages(
@@ -281,7 +475,7 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
       const candidates = [...pages.values()].filter(
         (item) => !spaces || spaces.has(item.spaceKey.toUpperCase()),
       )
-      const terms = atlassianQueryTerms(input.queries)
+      const terms = atlassianSearchTerms(input.queries)
       if (!terms.length && !input.queryEmbedding) {
         return candidates
           .toSorted((a, b) =>
@@ -301,12 +495,28 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
         .slice(0, limit * 3)
         .map((row) => ({ id: row.page.pageId, item: row.page }))
 
+      const chunkLexicalList = terms.length
+        ? candidates
+            .map((page) => ({
+              page,
+              score: bestChunkLexicalScore(chunksOf('confluence', page.pageId), terms),
+            }))
+            .filter((row) => row.score > 0)
+            .toSorted((a, b) => b.score - a.score)
+            .slice(0, limit * 3)
+            .map((row) => ({ id: row.page.pageId, item: row.page }))
+        : []
+
       const vectorList = input.queryEmbedding
         ? candidates
             .map((page) => {
               const vec = decodeFloat32(page.embedding)
-              const sim = vec ? cosineSimilarity(input.queryEmbedding!, vec) : 0
-              return { page, sim }
+              const docSim = vec ? cosineSimilarity(input.queryEmbedding!, vec) : 0
+              const chunkSim = bestChunkSimilarity(
+                chunksOf('confluence', page.pageId),
+                input.queryEmbedding!,
+              )
+              return { page, sim: Math.max(docSim, chunkSim) }
             })
             .filter((row) => row.sim > 0.05)
             .toSorted((a, b) => b.sim - a.sim)
@@ -314,10 +524,23 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
             .map((row) => ({ id: row.page.pageId, item: row.page }))
         : []
 
-      return fuseRankedResults([lexicalList, vectorList], limit).map((row) => ({
+      return fuseRankedResults([lexicalList, chunkLexicalList, vectorList], limit).map((row) => ({
         page: clonePage(row.item),
         score: row.score,
+        passages: selectPassages(chunksOf('confluence', row.item.pageId), {
+          terms,
+          ...(input.queryEmbedding ? { queryEmbedding: input.queryEmbedding } : {}),
+          max: 3,
+        }),
       }))
+    },
+    async putChunks(kind, docId, chunks) {
+      const id = kind === 'jira' ? docId.toUpperCase() : docId
+      chunkMap.set(chunkKey(kind, id), cloneChunks(chunks))
+    },
+    async listDocsWithoutChunks(kind, limit) {
+      const ids = kind === 'jira' ? [...jira.keys()] : [...pages.keys()]
+      return ids.filter((id) => !chunkMap.has(chunkKey(kind, id))).slice(0, limit)
     },
     async stats(): Promise<AtlassianIndexStats> {
       const jiraProjects = new Set<string>()

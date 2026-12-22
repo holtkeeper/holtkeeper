@@ -487,5 +487,35 @@ describe('Atlassian historical backfill, rate limiting, and knowledge stats', ()
     expect(confPage?.title).not.toContain('\u0000')
     expect(confPage?.bodyText).not.toContain('\u0000')
     expect(confPage?.bodyText.isWellFormed()).toBe(true)
+    expect(await store.atlassianIndex!.listDocsWithoutChunks('jira', 10)).toEqual([])
+    expect(await store.atlassianIndex!.listDocsWithoutChunks('confluence', 10)).toEqual([])
+
+    await store.atlassianIndex!.upsertConfluencePages([
+      {
+        pageId: '900',
+        spaceKey: 'ENG',
+        title: 'Legacy runbook',
+        metaText: 'ENG',
+        bodyText: 'Intro\n\n## Dealer module links\n\nprod https://dealer.example.com',
+        versionNumber: 1,
+        isRestricted: false,
+        indexedBy: 'global',
+        labels: [],
+        headings: [],
+        ancestors: [],
+        url: 'https://acme.atlassian.net/wiki/pages/900',
+        indexedAt: new Date(clock.now()).toISOString(),
+      },
+    ])
+    const indexer = atlassianIndexerFor(deps)
+    expect(await store.atlassianIndex!.listDocsWithoutChunks('confluence', 10)).toEqual(['900'])
+    await indexer.sweep({ maxJira: 1, maxConfluence: 1 })
+    expect(await store.atlassianIndex!.listDocsWithoutChunks('confluence', 10)).toEqual([])
+    const hit = await store.atlassianIndex!.searchConfluencePages({ queries: ['dealer module'] })
+    expect(hit.find((h) => h.page.pageId === '900')?.passages?.[0]).toMatchObject({
+      heading: 'Dealer module links',
+    })
+    await indexer.sweep({ maxJira: 1, maxConfluence: 1 })
+    expect(indexer.hasChunkBacklog()).toBe(false)
   })
 })

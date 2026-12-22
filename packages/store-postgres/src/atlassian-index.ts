@@ -1,20 +1,38 @@
 import {
+  type AtlassianDocKind,
   type AtlassianIndexDetailedStats,
   type AtlassianIndexStats,
   type AtlassianIndexStore,
+  type IndexedAtlassianChunk,
   type IndexedConfluencePageRecord,
   type IndexedJiraIssueRecord,
   type IndexedJiraStatusCategory,
   type UserJiraProjectActivity,
   atlassianQueryTerms,
+  atlassianSearchTerms,
   cosineSimilarity,
   decodeFloat32,
   extractIssueKeys,
   fuseRankedResults,
+  selectPassages,
 } from '@holtkeeper/store'
+import type { SQL } from 'bun'
 
 import { RANK_WEIGHTS } from './search.ts'
 import type { Db } from './tables.ts'
+
+const VECTOR_DIMENSIONS = 1536
+const CHUNK_FALLBACK_SCAN = 8000
+
+interface VectorSupport {
+  schema: string
+  iterative: boolean
+}
+
+interface ChunkHit {
+  docId: string
+  chunkIndex: number
+}
 
 interface JiraRow {
   issue_key: string
@@ -130,7 +148,182 @@ const toPage = (row: ConfluenceRow): IndexedConfluencePageRecord => ({
 const toTsQuery = (terms: readonly string[]): string | undefined =>
   terms.length ? terms.map((term) => `'${term}':*`).join(' | ') : undefined
 
-export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexStore {
+const toStemQuery = (terms: readonly string[]): string | undefined =>
+  terms.length ? terms.map((term) => `'${term}'`).join(' | ') : undefined
+
+const vectorLiteral = (vec: Float32Array): string => `[${Array.from(vec).join(',')}]`
+
+const groupHits = (hits: readonly ChunkHit[]) => {
+  const order: string[] = []
+  const byDoc = new Map<string, number[]>()
+  for (const hit of hits) {
+    const list = byDoc.get(hit.docId)
+    if (list) {
+      if (!list.includes(hit.chunkIndex)) list.push(hit.chunkIndex)
+    } else {
+      byDoc.set(hit.docId, [hit.chunkIndex])
+      order.push(hit.docId)
+    }
+  }
+  return { order, byDoc }
+}
+
+export function postgresAtlassianIndex(
+  db: () => Promise<Db>,
+  schema = 'holtkeeper',
+): AtlassianIndexStore {
+  let vectorSupport: Promise<VectorSupport | null> | undefined
+
+  const vectorInfo = (sql: Db['sql']): Promise<VectorSupport | null> => {
+    vectorSupport ??= (async () => {
+      const [column]: { ok: number }[] = await sql`
+        SELECT 1 AS ok FROM information_schema.columns
+        WHERE table_schema = ${schema} AND table_name = 'atlassian_chunks'
+          AND column_name = 'embedding_vec'`
+      if (!column) return null
+      const [ext]: { schema: string; version: string }[] = await sql`
+        SELECT n.nspname AS schema, e.extversion AS version
+        FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+        WHERE e.extname = 'vector'`
+      if (!ext) return null
+      const [major = 0, minor = 0] = ext.version.split('.').map(Number)
+      return { schema: ext.schema, iterative: major > 0 || minor >= 8 }
+    })().catch(() => {
+      vectorSupport = undefined
+      return null
+    })
+    return vectorSupport
+  }
+
+  const writeChunks = async (
+    tx: Db['sql'],
+    t: Db['t'],
+    kind: AtlassianDocKind,
+    docId: string,
+    chunks: readonly IndexedAtlassianChunk[],
+    vs: VectorSupport | null,
+  ) => {
+    await tx`DELETE FROM ${t.atlassianChunks} WHERE kind = ${kind} AND doc_id = ${docId}`
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i]!
+      const vec = decodeFloat32(chunk.embedding)
+      const heading = cleanText(chunk.heading ?? '')
+      const text = cleanText(chunk.text)
+      if (vs && vec?.length === VECTOR_DIMENSIONS) {
+        // oxlint-disable-next-line no-await-in-loop -- ordered chunk rows inside one transaction
+        await tx`
+          INSERT INTO ${t.atlassianChunks} (kind, doc_id, chunk_index, heading, text, embedding_vec)
+          VALUES (${kind}, ${docId}, ${i}, ${heading}, ${text}, ${vectorLiteral(vec)}::${tx(vs.schema)}.vector)`
+      } else {
+        // oxlint-disable-next-line no-await-in-loop -- ordered chunk rows inside one transaction
+        await tx`
+          INSERT INTO ${t.atlassianChunks} (kind, doc_id, chunk_index, heading, text, embedding)
+          VALUES (${kind}, ${docId}, ${i}, ${heading}, ${text}, ${vs ? null : (chunk.embedding ?? null)})`
+      }
+    }
+  }
+
+  const searchChunks = async (input: {
+    kind: AtlassianDocKind
+    docTable: SQL.Query<unknown>
+    docIdColumn: 'issue_key' | 'page_id'
+    updatedColumn: 'issue_updated_at' | 'page_updated_at'
+    filterSql: SQL.Query<unknown>
+    terms: readonly string[]
+    rawTerms: readonly string[]
+    queryEmbedding?: Float32Array
+    limit: number
+  }): Promise<{ lexical: ChunkHit[]; vector: ChunkHit[]; vs: VectorSupport | null }> => {
+    const { sql, t } = await db()
+    const vs = await vectorInfo(sql)
+    const idCol = sql(input.docIdColumn)
+    const updCol = sql(input.updatedColumn)
+    const take = input.limit * 8
+    const tsQuery = toTsQuery(input.terms)
+    const stemQuery = toStemQuery(input.rawTerms)
+
+    const chunkRows: { doc_id: string; chunk_index: number }[] = tsQuery
+      ? await sql`
+            SELECT c.doc_id, c.chunk_index,
+              ts_rank_cd(ARRAY[${RANK_WEIGHTS[0]}, ${RANK_WEIGHTS[1]}, ${RANK_WEIGHTS[2]}, ${RANK_WEIGHTS[3]}]::float4[],
+                c.search, to_tsquery('simple', ${t.knowledgeFold}(${tsQuery}::text))) +
+              ts_rank_cd(ARRAY[${RANK_WEIGHTS[0]}, ${RANK_WEIGHTS[1]}, ${RANK_WEIGHTS[2]}, ${RANK_WEIGHTS[3]}]::float4[],
+                c.search_stem, to_tsquery('russian', ${t.knowledgeFold}(${stemQuery ?? ''}::text))) AS rank
+            FROM ${t.atlassianChunks} c
+            JOIN ${input.docTable} d ON d.${idCol} = c.doc_id
+            WHERE c.kind = ${input.kind} AND ${input.filterSql}
+              AND (c.search @@ to_tsquery('simple', ${t.knowledgeFold}(${tsQuery}::text))
+                OR c.search_stem @@ to_tsquery('russian', ${t.knowledgeFold}(${stemQuery ?? ''}::text)))
+            ORDER BY rank DESC, COALESCE(d.${updCol}, d.indexed_at) DESC
+            LIMIT ${take}`
+      : []
+    const lexical: ChunkHit[] = chunkRows.map((row) => ({
+      docId: row.doc_id,
+      chunkIndex: row.chunk_index,
+    }))
+
+    let vector: ChunkHit[] = []
+    if (input.queryEmbedding) {
+      if (vs && input.queryEmbedding.length === VECTOR_DIMENSIONS) {
+        const literal = vectorLiteral(input.queryEmbedding)
+        const rows: { doc_id: string; chunk_index: number }[] = await sql.begin(async (tx) => {
+          await tx`SELECT set_config('hnsw.ef_search', '200', true)`
+          if (vs.iterative) {
+            await tx`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)`
+          }
+          return tx`
+            SELECT c.doc_id, c.chunk_index
+            FROM ${t.atlassianChunks} c
+            JOIN ${input.docTable} d ON d.${idCol} = c.doc_id
+            WHERE c.kind = ${input.kind} AND c.embedding_vec IS NOT NULL AND ${input.filterSql}
+            ORDER BY c.embedding_vec OPERATOR(${tx(vs.schema)}.<=>) ${literal}::${tx(vs.schema)}.vector
+            LIMIT ${take}`
+        })
+        vector = rows.map((row) => ({ docId: row.doc_id, chunkIndex: row.chunk_index }))
+      } else if (!vs) {
+        const rows: { doc_id: string; chunk_index: number; embedding: Uint8Array | null }[] =
+          await sql`
+            SELECT c.doc_id, c.chunk_index, c.embedding
+            FROM ${t.atlassianChunks} c
+            JOIN ${input.docTable} d ON d.${idCol} = c.doc_id
+            WHERE c.kind = ${input.kind} AND c.embedding IS NOT NULL AND ${input.filterSql}
+            ORDER BY COALESCE(d.${updCol}, d.indexed_at) DESC
+            LIMIT ${CHUNK_FALLBACK_SCAN}`
+        vector = rows
+          .map((row) => {
+            const vec = decodeFloat32(row.embedding)
+            return {
+              docId: row.doc_id,
+              chunkIndex: row.chunk_index,
+              sim: vec ? cosineSimilarity(input.queryEmbedding!, vec) : 0,
+            }
+          })
+          .filter((row) => row.sim > 0.05)
+          .toSorted((a, b) => b.sim - a.sim)
+          .slice(0, take)
+          .map(({ docId, chunkIndex }) => ({ docId, chunkIndex }))
+      }
+    }
+    return { lexical, vector, vs }
+  }
+
+  const loadChunks = async (kind: AtlassianDocKind, ids: readonly string[]) => {
+    const out = new Map<string, IndexedAtlassianChunk[]>()
+    if (!ids.length) return out
+    const { sql, t } = await db()
+    const rows: { doc_id: string; chunk_index: number; heading: string; text: string }[] =
+      await sql`
+        SELECT doc_id, chunk_index, heading, text FROM ${t.atlassianChunks}
+        WHERE kind = ${kind} AND doc_id = ANY(${[...ids]}::text[])
+        ORDER BY doc_id, chunk_index`
+    for (const row of rows) {
+      const list = out.get(row.doc_id) ?? []
+      list[row.chunk_index] = { ...(row.heading ? { heading: row.heading } : {}), text: row.text }
+      out.set(row.doc_id, list)
+    }
+    for (const [id, list] of out) out.set(id, list.filter(Boolean))
+    return out
+  }
   return {
     async upsertJiraIssues(issues) {
       if (!issues.length) return
@@ -183,18 +376,32 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
           embedding = COALESCE(EXCLUDED.embedding, ${t.atlassianJiraIssues}.embedding),
           issue_updated_at = EXCLUDED.issue_updated_at,
           indexed_at = EXCLUDED.indexed_at`
+      const vs = await vectorInfo(sql)
+      const writeWithChunks = async (tx: typeof sql, issue: IndexedJiraIssueRecord) => {
+        await writeOne(tx, issue)
+        if (issue.chunks) {
+          await writeChunks(
+            tx,
+            t,
+            'jira',
+            cleanText(issue.issueKey.toUpperCase()),
+            issue.chunks,
+            vs,
+          )
+        }
+      }
       try {
         await sql.begin(async (tx) => {
           for (const issue of issues) {
             // oxlint-disable-next-line no-await-in-loop -- batched inside transaction
-            await writeOne(tx, issue)
+            await writeWithChunks(tx, issue)
           }
         })
       } catch {
         for (const issue of issues) {
           try {
             // oxlint-disable-next-line no-await-in-loop -- isolate failing row after batch rollback
-            await writeOne(sql, issue)
+            await sql.begin((tx) => writeWithChunks(tx, issue))
           } catch (err) {
             console.error(`atlassian-index: failed to upsert Jira issue ${issue.issueKey}`, err)
           }
@@ -209,6 +416,7 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
     },
     async deleteJiraIssue(issueKey) {
       const { sql, t } = await db()
+      await sql`DELETE FROM ${t.atlassianChunks} WHERE kind = 'jira' AND doc_id = ${issueKey.toUpperCase()}`
       const rows: { issue_key: string }[] = await sql`
         DELETE FROM ${t.atlassianJiraIssues} WHERE issue_key = ${issueKey.toUpperCase()} RETURNING issue_key`
       return rows.length > 0
@@ -232,7 +440,8 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
         AND (${statuses}::text[] IS NULL OR status_category = ANY(${statuses}::text[]))
         AND (${issueTypes}::text[] IS NULL OR lower(issue_type) = ANY(${issueTypes}::text[]))`
 
-      const terms = atlassianQueryTerms(input.queries)
+      const terms = atlassianSearchTerms(input.queries)
+      const rawTerms = atlassianQueryTerms(input.queries)
       const exactKeys = extractIssueKeys(input.queries)
       const tsQuery = toTsQuery(terms)
 
@@ -271,11 +480,27 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
         boost: exactSet.has(row.issue_key) ? 0.5 : 0,
       }))
 
+      const chunkHits = await searchChunks({
+        kind: 'jira',
+        docTable: t.atlassianJiraIssues,
+        docIdColumn: 'issue_key',
+        updatedColumn: 'issue_updated_at',
+        filterSql,
+        terms,
+        rawTerms,
+        ...(input.queryEmbedding ? { queryEmbedding: input.queryEmbedding } : {}),
+        limit,
+      })
+      const chunkLexical = groupHits(chunkHits.lexical)
+      const chunkVector = groupHits(chunkHits.vector)
+
       let vectorList: { id: string; item: IndexedJiraIssueRecord }[] = []
       if (input.queryEmbedding) {
         const rows: JiraRow[] = await sql`
-          SELECT * FROM ${t.atlassianJiraIssues}
+          SELECT * FROM ${t.atlassianJiraIssues} d
           WHERE ${filterSql} AND embedding IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM ${t.atlassianChunks} c WHERE c.kind = 'jira' AND c.doc_id = d.issue_key)
           ORDER BY COALESCE(issue_updated_at, indexed_at) DESC
           LIMIT 2500`
         vectorList = rows
@@ -290,9 +515,41 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
           .map((item) => ({ id: item.row.issue_key, item: toJira(item.row) }))
       }
 
-      return fuseRankedResults([lexicalList, vectorList], limit).map((row) => ({
+      const known = new Map<string, IndexedJiraIssueRecord>()
+      for (const row of [...lexicalList, ...vectorList]) known.set(row.id, row.item)
+      const missing = [...new Set([...chunkLexical.order, ...chunkVector.order])].filter(
+        (id) => !known.has(id),
+      )
+      if (missing.length) {
+        const rows: JiraRow[] = await sql`
+          SELECT * FROM ${t.atlassianJiraIssues} WHERE issue_key = ANY(${missing}::text[])`
+        for (const row of rows) known.set(row.issue_key, toJira(row))
+      }
+      const asList = (order: readonly string[]) =>
+        order.flatMap((id) => {
+          const item = known.get(id)
+          return item ? [{ id, item }] : []
+        })
+
+      const fused = fuseRankedResults(
+        [lexicalList, asList(chunkLexical.order), asList(chunkVector.order), vectorList],
+        limit,
+      )
+      const chunks = await loadChunks(
+        'jira',
+        fused.map((row) => row.item.issueKey),
+      )
+      return fused.map((row) => ({
         issue: row.item,
         score: row.score,
+        passages: selectPassages(chunks.get(row.item.issueKey) ?? [], {
+          terms,
+          hits: [
+            ...(chunkVector.byDoc.get(row.item.issueKey) ?? []),
+            ...(chunkLexical.byDoc.get(row.item.issueKey) ?? []),
+          ],
+          max: 3,
+        }),
       }))
     },
     async userProjectActivity({ email, accountId }): Promise<UserJiraProjectActivity[]> {
@@ -370,18 +627,25 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
           embedding = COALESCE(EXCLUDED.embedding, ${t.atlassianConfluencePages}.embedding),
           page_updated_at = EXCLUDED.page_updated_at,
           indexed_at = EXCLUDED.indexed_at`
+      const vs = await vectorInfo(sql)
+      const writeWithChunks = async (tx: typeof sql, page: IndexedConfluencePageRecord) => {
+        await writeOne(tx, page)
+        if (page.chunks) {
+          await writeChunks(tx, t, 'confluence', cleanText(page.pageId), page.chunks, vs)
+        }
+      }
       try {
         await sql.begin(async (tx) => {
           for (const page of pages) {
             // oxlint-disable-next-line no-await-in-loop -- batched inside transaction
-            await writeOne(tx, page)
+            await writeWithChunks(tx, page)
           }
         })
       } catch {
         for (const page of pages) {
           try {
             // oxlint-disable-next-line no-await-in-loop -- isolate failing row after batch rollback
-            await writeOne(sql, page)
+            await sql.begin((tx) => writeWithChunks(tx, page))
           } catch (err) {
             console.error(`atlassian-index: failed to upsert Confluence page ${page.pageId}`, err)
           }
@@ -396,6 +660,7 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
     },
     async deleteConfluencePage(pageId) {
       const { sql, t } = await db()
+      await sql`DELETE FROM ${t.atlassianChunks} WHERE kind = 'confluence' AND doc_id = ${pageId}`
       const rows: { page_id: string }[] = await sql`
         DELETE FROM ${t.atlassianConfluencePages} WHERE page_id = ${pageId} RETURNING page_id`
       return rows.length > 0
@@ -405,7 +670,9 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
       const limit = Math.min(Math.max(input.limit ?? 10, 1), 100)
       const spaces = input.spaceKeys?.length ? input.spaceKeys.map((s) => s.toUpperCase()) : null
       const filterSql = sql`(${spaces}::text[] IS NULL OR space_key = ANY(${spaces}::text[]))`
-      const tsQuery = toTsQuery(atlassianQueryTerms(input.queries))
+      const terms = atlassianSearchTerms(input.queries)
+      const rawTerms = atlassianQueryTerms(input.queries)
+      const tsQuery = toTsQuery(terms)
 
       if (!tsQuery && !input.queryEmbedding) {
         const rows: ConfluenceRow[] = await sql`
@@ -427,11 +694,27 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
         : []
       const lexicalList = lexicalRows.map((row) => ({ id: row.page_id, item: toPage(row) }))
 
+      const chunkHits = await searchChunks({
+        kind: 'confluence',
+        docTable: t.atlassianConfluencePages,
+        docIdColumn: 'page_id',
+        updatedColumn: 'page_updated_at',
+        filterSql,
+        terms,
+        rawTerms,
+        ...(input.queryEmbedding ? { queryEmbedding: input.queryEmbedding } : {}),
+        limit,
+      })
+      const chunkLexical = groupHits(chunkHits.lexical)
+      const chunkVector = groupHits(chunkHits.vector)
+
       let vectorList: { id: string; item: IndexedConfluencePageRecord }[] = []
       if (input.queryEmbedding) {
         const rows: ConfluenceRow[] = await sql`
-          SELECT * FROM ${t.atlassianConfluencePages}
+          SELECT * FROM ${t.atlassianConfluencePages} d
           WHERE ${filterSql} AND embedding IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM ${t.atlassianChunks} c WHERE c.kind = 'confluence' AND c.doc_id = d.page_id)
           ORDER BY COALESCE(page_updated_at, indexed_at) DESC
           LIMIT 2000`
         vectorList = rows
@@ -446,10 +729,66 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
           .map((item) => ({ id: item.row.page_id, item: toPage(item.row) }))
       }
 
-      return fuseRankedResults([lexicalList, vectorList], limit).map((row) => ({
+      const known = new Map<string, IndexedConfluencePageRecord>()
+      for (const row of [...lexicalList, ...vectorList]) known.set(row.id, row.item)
+      const missing = [...new Set([...chunkLexical.order, ...chunkVector.order])].filter(
+        (id) => !known.has(id),
+      )
+      if (missing.length) {
+        const rows: ConfluenceRow[] = await sql`
+          SELECT * FROM ${t.atlassianConfluencePages} WHERE page_id = ANY(${missing}::text[])`
+        for (const row of rows) known.set(row.page_id, toPage(row))
+      }
+      const asList = (order: readonly string[]) =>
+        order.flatMap((id) => {
+          const item = known.get(id)
+          return item ? [{ id, item }] : []
+        })
+
+      const fused = fuseRankedResults(
+        [lexicalList, asList(chunkLexical.order), asList(chunkVector.order), vectorList],
+        limit,
+      )
+      const chunks = await loadChunks(
+        'confluence',
+        fused.map((row) => row.item.pageId),
+      )
+      return fused.map((row) => ({
         page: row.item,
         score: row.score,
+        passages: selectPassages(chunks.get(row.item.pageId) ?? [], {
+          terms,
+          hits: [
+            ...(chunkVector.byDoc.get(row.item.pageId) ?? []),
+            ...(chunkLexical.byDoc.get(row.item.pageId) ?? []),
+          ],
+          max: 3,
+        }),
       }))
+    },
+    async putChunks(kind, docId, chunks) {
+      const { sql, t } = await db()
+      const vs = await vectorInfo(sql)
+      const id = cleanText(kind === 'jira' ? docId.toUpperCase() : docId)
+      await sql.begin((tx) => writeChunks(tx, t, kind, id, chunks, vs))
+    },
+    async listDocsWithoutChunks(kind, limit) {
+      const { sql, t } = await db()
+      const rows: { id: string }[] =
+        kind === 'jira'
+          ? await sql`
+              SELECT issue_key AS id FROM ${t.atlassianJiraIssues} d
+              WHERE NOT EXISTS (
+                SELECT 1 FROM ${t.atlassianChunks} c WHERE c.kind = 'jira' AND c.doc_id = d.issue_key)
+              ORDER BY COALESCE(issue_updated_at, indexed_at) DESC
+              LIMIT ${limit}`
+          : await sql`
+              SELECT page_id AS id FROM ${t.atlassianConfluencePages} d
+              WHERE NOT EXISTS (
+                SELECT 1 FROM ${t.atlassianChunks} c WHERE c.kind = 'confluence' AND c.doc_id = d.page_id)
+              ORDER BY COALESCE(page_updated_at, indexed_at) DESC
+              LIMIT ${limit}`
+      return rows.map((row) => row.id)
     },
     async stats(): Promise<AtlassianIndexStats> {
       const { sql, t } = await db()

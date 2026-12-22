@@ -180,4 +180,52 @@ export function atlassianIndexStoreTests(store: () => Store): void {
     expect(await idx.deleteConfluencePage('202')).toBe(true)
     expect(await idx.getConfluencePage('202')).toBeUndefined()
   })
+
+  test('atlassianIndex: chunk passages, word-form matching and chunk backlog', async () => {
+    const idx = store().atlassianIndex
+    if (!idx) return
+
+    const deployGenitive = '\u0434\u0435\u043f\u043b\u043e\u044f'
+    const deployQuery = '\u0434\u0435\u043f\u043b\u043e\u0439'
+    await idx.upsertConfluencePages([
+      confPage('301', {
+        title: 'Baccarat environments',
+        bodyText: 'Overview\n\n## Dealer module links\n\nprod https://dealer.example.com/baccarat',
+        chunks: [
+          { text: 'Overview of the Baccarat game and its owners.' },
+          {
+            heading: 'Dealer module links',
+            text: 'prod https://dealer.example.com/baccarat preprod https://dealer-pre.example.com/baccarat',
+          },
+          { heading: 'Release notes', text: `Steps of ${deployGenitive} to production.` },
+        ],
+      }),
+      confPage('302', { title: 'Unchunked page', bodyText: 'Nothing about modules here.' }),
+    ])
+    await idx.upsertJiraIssues([jiraIssue('DLR-1', 'DLR', { summary: 'Dealer link broken' })])
+
+    const dealer = await idx.searchConfluencePages({ queries: ['dealer links'], limit: 5 })
+    expect(dealer[0]?.page.pageId).toBe('301')
+    expect(dealer[0]?.page.chunks).toBeUndefined()
+    expect(dealer[0]?.passages?.[0]).toMatchObject({
+      chunkIndex: 1,
+      heading: 'Dealer module links',
+    })
+
+    const wordForm = await idx.searchConfluencePages({ queries: [deployQuery], limit: 5 })
+    expect(wordForm.map((r) => r.page.pageId)).toContain('301')
+    expect(wordForm.find((r) => r.page.pageId === '301')?.passages?.[0]?.chunkIndex).toBe(2)
+
+    expect(await idx.listDocsWithoutChunks('confluence', 10)).toEqual(['302'])
+    expect(await idx.listDocsWithoutChunks('jira', 10)).toContain('DLR-1')
+    await idx.putChunks('jira', 'dlr-1', [{ text: 'Dealer link returns 404 on preprod.' }])
+    expect(await idx.listDocsWithoutChunks('jira', 10)).not.toContain('DLR-1')
+    const jiraHit = await idx.searchJiraIssues({ queries: ['preprod 404'], limit: 5 })
+    expect(jiraHit[0]?.issue.issueKey).toBe('DLR-1')
+    expect(jiraHit[0]?.passages?.[0]?.text).toContain('404')
+
+    expect(await idx.deleteConfluencePage('301')).toBe(true)
+    await idx.upsertConfluencePages([confPage('301', { title: 'Baccarat environments' })])
+    expect(await idx.listDocsWithoutChunks('confluence', 10)).toContain('301')
+  })
 }

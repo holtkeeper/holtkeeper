@@ -1757,6 +1757,20 @@ export const migrations: readonly Migration[] = [
       END;
     `,
   },
+  {
+    version: 55,
+    sql: `
+      CREATE TABLE atlassian_chunks (
+        kind TEXT NOT NULL,
+        doc_id TEXT NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        heading TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL,
+        embedding BLOB,
+        PRIMARY KEY (kind, doc_id, chunk_index)
+      );
+    `,
+  },
 ]
 
 /**

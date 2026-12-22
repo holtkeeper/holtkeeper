@@ -508,6 +508,9 @@ export async function runSlackOpsAgent(
     'When mentioning released versions or tags (or what is deployed on an environment), include when the version/deployment was created (human-readable date/time) whenever that timestamp is available in the tool output.',
     'For Confluence search results: when accessVerified=true give a concise factual answer with the link; when accessVerified=false share ONLY the page title and clickable link with a brief note that preview is hidden due to permissions, never guessing contents.',
     'For Jira bug/task lookups, use search_jira_knowledge with both English and requester-language query variations; when asked if a bug already exists or was solved elsewhere, check both the current project and other projects with statusCategories=["done"].',
+    'Jira issues and Confluence pages are written in Russian or English, often mixed: always pass query variations in both languages to search_jira_knowledge and search_confluence_knowledge (translate key terms, add synonyms, product names and the English technical terms people actually use).',
+    'Search results contain only the most relevant passages. When the answer needs exact values or more context, read the documents with read_confluence_pages or read_jira_issues before answering, and answer only from retrieved content with a link to every source.',
+    'For requests that collect, list or compare information across many games, projects, services or environments, do not stop after one or two documents: search per product or space with several synonyms, read every relevant page (in batches of up to 15), then compile one complete answer and name any product where nothing was found.',
     'When asked to create a Jira task from a message or thread, call inspect_jira_create_context first to rank the requester boards/projects and inspect createmeta required fields and recent examples, then call propose_jira_issue so the user sees an editable Draft Jira Issue card. Never call confirm_jira_issue_draft unless the user explicitly confirms creation in text. When updating a pending draft after user edits in thread text, pass its draftId to propose_jira_issue.',
     'For questions about package versions or deployed environment versions (including colloquial names), call resolve_fleet_entities, query_library_versions, or query_deployed_versions. For read-only questions matching multiple services in one product group, answer concisely for all matching services directly instead of forcing extra clarification; clarify only when colloquial terms are truly ambiguous.',
     assistantOnly
@@ -569,7 +572,7 @@ export async function runSlackOpsAgent(
     dir: process.cwd(),
     taskKind: 'slack-ops',
     tier: 'main',
-    maxTurns: 8,
+    maxTurns: 20,
     system: systemLines.join('\n'),
     prompt,
     toolsets: [toolset],

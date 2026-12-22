@@ -126,7 +126,7 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     activity: postgresActivity(db),
     jiraQa: postgresJiraQa(db),
     slackOps: postgresSlackOps(db),
-    atlassianIndex: postgresAtlassianIndex(db),
+    atlassianIndex: postgresAtlassianIndex(db, schema),
     database: postgresDatabase(db, schema),
     async ready() {
       await db()

@@ -549,13 +549,19 @@ describe('Universal Slack @Holtkeeper assistant', () => {
       connectedBy: 'u-alice',
     })
     let bobSearchResult = ''
+    let bobReadResult = ''
     const opsBob = slackOpsServiceFor(deps, {
       agent: {
         async run(req) {
-          const tool = (req.toolsets ?? [])
-            .flatMap((ts) => ts.tools)
-            .find((t) => t.name === 'search_confluence_knowledge')!
+          const tools = (req.toolsets ?? []).flatMap((ts) => ts.tools)
+          const tool = tools.find((t) => t.name === 'search_confluence_knowledge')!
           bobSearchResult = await tool.run({ queries: ['secret release'] }, {} as never)
+          bobReadResult = await tools
+            .find((t) => t.name === 'read_confluence_pages')!
+            .run(
+              { pages: ['https://acme.atlassian.net/wiki/spaces/SEC/pages/777/Spec'] },
+              {} as never,
+            )
           return {
             text: 'Only sharing link.',
             turns: 1,
@@ -589,6 +595,9 @@ describe('Universal Slack @Holtkeeper assistant', () => {
     expect(bobSearchResult).toContain('Secret Release Spec')
     expect(bobSearchResult).toContain('"accessVerified": false')
     expect(bobSearchResult).not.toContain('TOP SECRET')
+    expect(bobReadResult).toContain('Secret Release Spec')
+    expect(bobReadResult).toContain('"accessVerified": false')
+    expect(bobReadResult).not.toContain('TOP SECRET')
 
     globalConfluenceAllowed = false
     await store.kv!.delete(`confluence:global-probe:${jiraCred.id}:${jiraCred.updatedAt ?? ''}`)

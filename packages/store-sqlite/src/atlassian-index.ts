@@ -1,19 +1,39 @@
 import type { Database } from 'bun:sqlite'
 
 import {
+  type AtlassianDocKind,
   type AtlassianIndexDetailedStats,
   type AtlassianIndexStats,
   type AtlassianIndexStore,
+  type IndexedAtlassianChunk,
   type IndexedConfluencePageRecord,
   type IndexedJiraIssueRecord,
   type IndexedJiraStatusCategory,
   type UserJiraProjectActivity,
-  atlassianQueryTerms,
+  atlassianSearchTerms,
+  bestChunkLexicalScore,
   cosineSimilarity,
   decodeFloat32,
   extractIssueKeys,
   fuseRankedResults,
+  selectPassages,
 } from '@holtkeeper/store'
+
+const CHUNK_VECTOR_SCAN = 20_000
+
+interface ChunkRow {
+  doc_id: string
+  chunk_index: number
+  heading: string
+  text: string
+  embedding: Uint8Array | null
+}
+
+const toChunk = (row: ChunkRow): IndexedAtlassianChunk => ({
+  ...(row.heading ? { heading: row.heading } : {}),
+  text: row.text,
+  ...(row.embedding ? { embedding: new Uint8Array(row.embedding) } : {}),
+})
 
 interface JiraRow {
   issue_key: string
@@ -134,6 +154,26 @@ const matchesJiraFilters = (
 
 export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
   const sql = {
+    deleteChunks: db.prepare('DELETE FROM atlassian_chunks WHERE kind = ? AND doc_id = ?'),
+    insertChunk: db.prepare(
+      'INSERT INTO atlassian_chunks (kind, doc_id, chunk_index, heading, text, embedding) VALUES (?, ?, ?, ?, ?, ?)',
+    ),
+    listChunks: db.query<ChunkRow, [string, string]>(
+      'SELECT doc_id, chunk_index, heading, text, embedding FROM atlassian_chunks WHERE kind = ? AND doc_id = ? ORDER BY chunk_index',
+    ),
+    chunkEmbeddings: db.query<ChunkRow, [string, number]>(
+      'SELECT doc_id, chunk_index, heading, text, embedding FROM atlassian_chunks WHERE kind = ? AND embedding IS NOT NULL LIMIT ?',
+    ),
+    jiraWithoutChunks: db.query<{ id: string }, [number]>(
+      `SELECT issue_key AS id FROM atlassian_jira_issues i
+       WHERE NOT EXISTS (SELECT 1 FROM atlassian_chunks c WHERE c.kind = 'jira' AND c.doc_id = i.issue_key)
+       ORDER BY COALESCE(issue_updated_at, indexed_at) DESC LIMIT ?`,
+    ),
+    pagesWithoutChunks: db.query<{ id: string }, [number]>(
+      `SELECT page_id AS id FROM atlassian_confluence_pages p
+       WHERE NOT EXISTS (SELECT 1 FROM atlassian_chunks c WHERE c.kind = 'confluence' AND c.doc_id = p.page_id)
+       ORDER BY COALESCE(page_updated_at, indexed_at) DESC LIMIT ?`,
+    ),
     upsertJira: db.prepare(
       `INSERT INTO atlassian_jira_issues (
         issue_key, project_key, project_name, issue_type, status, status_category, priority,
@@ -308,12 +348,62 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
     ),
   }
 
+  const writeChunks = (
+    kind: AtlassianDocKind,
+    docId: string,
+    chunks: readonly IndexedAtlassianChunk[],
+  ) => {
+    sql.deleteChunks.run(kind, docId)
+    chunks.forEach((chunk, index) => {
+      sql.insertChunk.run(
+        kind,
+        docId,
+        index,
+        chunk.heading ?? '',
+        chunk.text,
+        chunk.embedding ?? null,
+      )
+    })
+  }
+
+  const chunksOf = (kind: AtlassianDocKind, docId: string) =>
+    sql.listChunks.all(kind, docId).map(toChunk)
+
+  const chunkLexical = (kind: AtlassianDocKind, terms: readonly string[]): string[] => {
+    if (!terms.length) return []
+    const best = new Map<string, number>()
+    const where = terms.map(() => '(text LIKE ? OR heading LIKE ?)').join(' OR ')
+    const rows = db
+      .query<ChunkRow, string[]>(
+        `SELECT doc_id, chunk_index, heading, text, NULL AS embedding FROM atlassian_chunks
+         WHERE kind = ? AND (${where}) LIMIT 4000`,
+      )
+      .all(kind, ...terms.flatMap((term) => [`%${term}%`, `%${term}%`]))
+    for (const row of rows) {
+      const score = bestChunkLexicalScore([toChunk(row)], terms)
+      if (score > (best.get(row.doc_id) ?? 0)) best.set(row.doc_id, score)
+    }
+    return [...best.entries()].toSorted((a, b) => b[1] - a[1]).map(([id]) => id)
+  }
+
+  const chunkSimilarities = (kind: AtlassianDocKind, query: Float32Array) => {
+    const best = new Map<string, number>()
+    for (const row of sql.chunkEmbeddings.all(kind, CHUNK_VECTOR_SCAN)) {
+      const vec = decodeFloat32(row.embedding)
+      if (!vec) continue
+      const sim = cosineSimilarity(query, vec)
+      if (sim > (best.get(row.doc_id) ?? 0)) best.set(row.doc_id, sim)
+    }
+    return best
+  }
+
   return {
     async upsertJiraIssues(issues) {
       if (!issues.length) return
       db.transaction(() => {
         for (const issue of issues) {
           const key = issue.issueKey.toUpperCase()
+          if (issue.chunks) writeChunks('jira', key, issue.chunks)
           sql.upsertJira.run(
             key,
             issue.projectKey.toUpperCase(),
@@ -352,6 +442,7 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
       return row ? toJira(row) : undefined
     },
     async deleteJiraIssue(issueKey) {
+      sql.deleteChunks.run('jira', issueKey.toUpperCase())
       return sql.deleteJira.run(issueKey.toUpperCase()).changes > 0
     },
     async searchJiraIssues(input = {}) {
@@ -367,7 +458,8 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
         ? new Set(input.issueTypes.map((v) => v.toLowerCase()))
         : undefined
 
-      const ftsQuery = toFtsQuery(atlassianQueryTerms(input.queries))
+      const terms = atlassianSearchTerms(input.queries)
+      const ftsQuery = toFtsQuery(terms)
       const exactKeys = extractIssueKeys(input.queries)
       const exactSet = new Set(exactKeys)
 
@@ -410,26 +502,45 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
         boost: exactSet.has(row.issue_key) ? 0.5 : 0,
       }))
 
-      const vectorList = input.queryEmbedding
-        ? sql.listJiraEmbeddings
-            .all(2500)
-            .filter((row) =>
-              matchesJiraFilters(row, includeProjects, excludeProjects, statuses, issueTypes),
-            )
-            .map((row) => {
-              const vec = decodeFloat32(row.embedding)
-              const sim = vec ? cosineSimilarity(input.queryEmbedding!, vec) : 0
-              return { row, sim }
-            })
-            .filter((item) => item.sim > 0.05)
-            .toSorted((a, b) => b.sim - a.sim)
-            .slice(0, limit * 3)
-            .map((item) => ({ id: item.row.issue_key, item: toJira(item.row) }))
-        : []
+      const chunkLexicalList: { id: string; item: IndexedJiraIssueRecord }[] = []
+      for (const id of chunkLexical('jira', terms)) {
+        const row = sql.getJira.get(id)
+        if (!row) continue
+        if (!matchesJiraFilters(row, includeProjects, excludeProjects, statuses, issueTypes))
+          continue
+        chunkLexicalList.push({ id, item: toJira(row) })
+        if (chunkLexicalList.length >= limit * 3) break
+      }
 
-      return fuseRankedResults([lexicalList, vectorList], limit).map((row) => ({
+      const vectorList: { id: string; item: IndexedJiraIssueRecord }[] = []
+      if (input.queryEmbedding) {
+        const sims = chunkSimilarities('jira', input.queryEmbedding)
+        for (const row of sql.listJiraEmbeddings.all(2500)) {
+          const vec = decodeFloat32(row.embedding)
+          const sim = vec ? cosineSimilarity(input.queryEmbedding, vec) : 0
+          if (sim > (sims.get(row.issue_key) ?? 0)) sims.set(row.issue_key, sim)
+        }
+        const ranked = [...sims.entries()]
+          .filter(([, sim]) => sim > 0.05)
+          .toSorted((a, b) => b[1] - a[1])
+        for (const [id] of ranked) {
+          const row = sql.getJira.get(id)
+          if (!row) continue
+          if (!matchesJiraFilters(row, includeProjects, excludeProjects, statuses, issueTypes))
+            continue
+          vectorList.push({ id, item: toJira(row) })
+          if (vectorList.length >= limit * 3) break
+        }
+      }
+
+      return fuseRankedResults([lexicalList, chunkLexicalList, vectorList], limit).map((row) => ({
         issue: row.item,
         score: row.score,
+        passages: selectPassages(chunksOf('jira', row.item.issueKey), {
+          terms,
+          ...(input.queryEmbedding ? { queryEmbedding: input.queryEmbedding } : {}),
+          max: 3,
+        }),
       }))
     },
     async userProjectActivity({ email, accountId }): Promise<UserJiraProjectActivity[]> {
@@ -453,6 +564,7 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
       if (!pages.length) return
       db.transaction(() => {
         for (const page of pages) {
+          if (page.chunks) writeChunks('confluence', page.pageId, page.chunks)
           sql.upsertPage.run(
             page.pageId,
             page.spaceKey.toUpperCase(),
@@ -481,6 +593,7 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
       return row ? toPage(row) : undefined
     },
     async deleteConfluencePage(pageId) {
+      sql.deleteChunks.run('confluence', pageId)
       return sql.deletePage.run(pageId).changes > 0
     },
     async searchConfluencePages(input = {}) {
@@ -488,7 +601,8 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
       const spaces = input.spaceKeys?.length
         ? new Set(input.spaceKeys.map((s) => s.toUpperCase()))
         : undefined
-      const ftsQuery = toFtsQuery(atlassianQueryTerms(input.queries))
+      const terms = atlassianSearchTerms(input.queries)
+      const ftsQuery = toFtsQuery(terms)
       if (!ftsQuery && !input.queryEmbedding) {
         return sql.listPagesAll
           .all(Math.max(limit * 5, 200))
@@ -503,24 +617,50 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
             .slice(0, limit * 3)
             .map((row) => ({ id: row.page_id, item: toPage(row) }))
         : []
-      const vectorList = input.queryEmbedding
-        ? sql.listPagesEmbeddings
-            .all(2000)
-            .filter((r) => !spaces || spaces.has(r.space_key))
-            .map((row) => {
-              const vec = decodeFloat32(row.embedding)
-              const sim = vec ? cosineSimilarity(input.queryEmbedding!, vec) : 0
-              return { row, sim }
-            })
-            .filter((item) => item.sim > 0.05)
-            .toSorted((a, b) => b.sim - a.sim)
-            .slice(0, limit * 3)
-            .map((item) => ({ id: item.row.page_id, item: toPage(item.row) }))
-        : []
-      return fuseRankedResults([lexicalList, vectorList], limit).map((row) => ({
+      const chunkLexicalList: { id: string; item: IndexedConfluencePageRecord }[] = []
+      for (const id of chunkLexical('confluence', terms)) {
+        const row = sql.getPage.get(id)
+        if (!row || (spaces && !spaces.has(row.space_key))) continue
+        chunkLexicalList.push({ id, item: toPage(row) })
+        if (chunkLexicalList.length >= limit * 3) break
+      }
+
+      const vectorList: { id: string; item: IndexedConfluencePageRecord }[] = []
+      if (input.queryEmbedding) {
+        const sims = chunkSimilarities('confluence', input.queryEmbedding)
+        for (const row of sql.listPagesEmbeddings.all(2000)) {
+          const vec = decodeFloat32(row.embedding)
+          const sim = vec ? cosineSimilarity(input.queryEmbedding, vec) : 0
+          if (sim > (sims.get(row.page_id) ?? 0)) sims.set(row.page_id, sim)
+        }
+        const ranked = [...sims.entries()]
+          .filter(([, sim]) => sim > 0.05)
+          .toSorted((a, b) => b[1] - a[1])
+        for (const [id] of ranked) {
+          const row = sql.getPage.get(id)
+          if (!row || (spaces && !spaces.has(row.space_key))) continue
+          vectorList.push({ id, item: toPage(row) })
+          if (vectorList.length >= limit * 3) break
+        }
+      }
+      return fuseRankedResults([lexicalList, chunkLexicalList, vectorList], limit).map((row) => ({
         page: row.item,
         score: row.score,
+        passages: selectPassages(chunksOf('confluence', row.item.pageId), {
+          terms,
+          ...(input.queryEmbedding ? { queryEmbedding: input.queryEmbedding } : {}),
+          max: 3,
+        }),
       }))
+    },
+    async putChunks(kind, docId, chunks) {
+      const id = kind === 'jira' ? docId.toUpperCase() : docId
+      db.transaction(() => writeChunks(kind, id, chunks))()
+    },
+    async listDocsWithoutChunks(kind, limit) {
+      const rows =
+        kind === 'jira' ? sql.jiraWithoutChunks.all(limit) : sql.pagesWithoutChunks.all(limit)
+      return rows.map((row) => row.id)
     },
     async stats(): Promise<AtlassianIndexStats> {
       const jiraRow = sql.jiraStats.get()

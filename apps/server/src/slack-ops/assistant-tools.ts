@@ -17,6 +17,31 @@ const MAX_ENV_INSPECT_REPOS = 8
 const ENV_CONCURRENCY = 4
 const DEFAULT_PRIORITIES = ['Highest', 'High', 'Medium', 'Low', 'Lowest']
 const DEFAULT_TYPES = ['Bug', 'Task', 'Story']
+const PASSAGE_JIRA_CHARS = 900
+const PASSAGE_CONF_CHARS = 1400
+const READ_BUDGET_CHARS = 100_000
+
+const clip = (text: string, max: number): string =>
+  text.length > max ? `${text.slice(0, max)}\n[truncated ${text.length - max} chars]` : text
+
+const passagesOut = (
+  passages: readonly { heading?: string; text: string }[] | undefined,
+  fallback: string,
+  max: number,
+): { heading?: string; text: string }[] =>
+  passages?.length
+    ? passages.map((p) => ({
+        ...(p.heading ? { heading: p.heading } : {}),
+        text: clip(p.text, max),
+      }))
+    : fallback.trim()
+      ? [{ text: clip(fallback, max) }]
+      : []
+
+const confluencePageIdOf = (ref: string): string | undefined => {
+  if (/^\d+$/u.test(ref)) return ref
+  return /\/pages\/(\d+)/u.exec(ref)?.[1] ?? /[?&]pageId=(\d+)/u.exec(ref)?.[1]
+}
 
 const mapLimit = async <T, R>(
   items: readonly T[],
@@ -195,6 +220,16 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
   const { deps, channelId, actor, state, slackPermalink, dryRun, onProgress } = ctx
   const userJira = userJiraServiceFor(deps)
 
+  const canReadPage = (pageId: string, indexedBy: string | undefined) =>
+    userJira
+      .checkConfluenceAccessForActor({
+        pageId,
+        ...(indexedBy ? { indexedBy } : {}),
+        ...(actor.email ? { email: actor.email } : {}),
+        ...(actor.principal ? { principal: actor.principal } : {}),
+      })
+      .catch(() => false)
+
   const expandRepoQueries = async (repoQuery: string | undefined): Promise<string[]> => {
     const raw = repoQuery?.trim()
     if (!raw) return []
@@ -236,14 +271,14 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
     defineTool({
       name: 'search_jira_knowledge',
       description:
-        'Searches indexed Jira issues (including descriptions and comments) across all or selected projects. Supports multiple RU/EN queries, excluding the current project, and filtering by statusCategory (todo, in_progress, done) to find existing bugs or already-solved analogs in other games.',
+        'Hybrid (keyword + word-form + semantic) search over indexed Jira issues, including descriptions and comments. Issues may be written in Russian or English, so pass query variations in both languages (up to 8). Returns the most relevant passages of each issue, not just its beginning. Filter by project, status category (todo, in_progress, done) or issue type. Use read_jira_issues to read full issues before answering detailed questions.',
       input: z.object({
-        queries: z.array(z.string().min(1)).min(1).max(6),
+        queries: z.array(z.string().min(1)).min(1).max(8),
         projectKeys: z.array(z.string().min(1)).optional(),
         excludeProjectKeys: z.array(z.string().min(1)).optional(),
         statusCategories: z.array(z.enum(['todo', 'in_progress', 'done'])).optional(),
         issueTypes: z.array(z.string().min(1)).optional(),
-        limit: z.number().int().min(1).max(20).optional(),
+        limit: z.number().int().min(1).max(40).optional(),
       }),
       run: async ({
         queries,
@@ -255,11 +290,11 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
       }) => {
         onProgress?.({ phase: 'tool', label: 'Searching Jira knowledge index…' })
         const idx = deps.store.atlassianIndex
-        const take = limit ?? 8
+        const take = limit ?? 10
         if (idx) {
           const stats = await idx.stats()
           if (stats.jiraIssues > 0) {
-            const vec = await embedQuery(deps, queries.join(' ')).catch(() => undefined)
+            const vec = await embedQuery(deps, queries.join('\n')).catch(() => undefined)
             const hits = await idx.searchJiraIssues({
               queries,
               ...(vec ? { queryEmbedding: vec } : {}),
@@ -273,7 +308,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
               {
                 source: 'index',
                 count: hits.length,
-                issues: hits.map(({ issue, score }) => ({
+                issues: hits.map(({ issue, score, passages }) => ({
                   key: issue.issueKey,
                   projectKey: issue.projectKey,
                   ...(issue.projectName ? { projectName: issue.projectName } : {}),
@@ -284,9 +319,10 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
                   summary: issue.summary,
                   url: issue.url,
                   ...(issue.parentKey ? { parentKey: issue.parentKey } : {}),
+                  ...(issue.assigneeName ? { assignee: issue.assigneeName } : {}),
                   labels: issue.labels,
                   components: issue.components,
-                  snippet: issue.bodyText.slice(0, 420),
+                  passages: passagesOut(passages, issue.bodyText, PASSAGE_JIRA_CHARS),
                   updatedAt: issue.issueUpdatedAt ?? issue.indexedAt,
                   score: Number(score.toFixed(4)),
                 })),
@@ -299,7 +335,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         const global = await userJira.resolveGlobalJiraClient().catch(() => undefined)
         if (!global) return 'Jira is not configured or indexed yet.'
         const textClause = queries
-          .slice(0, 3)
+          .slice(0, 4)
           .map((q) => `text ~ "${q.replaceAll('"', '\\"')}"`)
           .join(' OR ')
         const parts = [`(${textClause})`]
@@ -313,17 +349,83 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
     }),
 
     defineTool({
+      name: 'read_jira_issues',
+      description:
+        'Reads up to 20 Jira issues in full (description, comments, custom fields, links). Use it after search_jira_knowledge when the answer needs details beyond the passages, or when the user names issue keys.',
+      input: z.object({
+        keys: z.array(z.string().min(1)).min(1).max(20),
+      }),
+      run: async ({ keys }) => {
+        onProgress?.({ phase: 'tool', label: `Reading ${keys.length} Jira issue(s)…` })
+        const unique = [...new Set(keys.map((k) => k.trim().toUpperCase()))]
+        const perIssue = Math.max(2000, Math.floor(READ_BUDGET_CHARS / unique.length))
+        const idx = deps.store.atlassianIndex
+        const global = await userJira.resolveGlobalJiraClient().catch(() => undefined)
+        const issues = await mapLimit(unique, 4, async (key) => {
+          const indexed = await idx?.getJiraIssue(key).catch(() => undefined)
+          if (indexed) {
+            return {
+              key: indexed.issueKey,
+              summary: indexed.summary,
+              projectKey: indexed.projectKey,
+              type: indexed.issueType,
+              status: indexed.status,
+              priority: indexed.priority,
+              assignee: indexed.assigneeName,
+              reporter: indexed.reporterName,
+              parent: indexed.parentKey
+                ? `${indexed.parentKey}${indexed.parentTitle ? ` ${indexed.parentTitle}` : ''}`
+                : undefined,
+              linkedKeys: indexed.linkedKeys,
+              labels: indexed.labels,
+              components: indexed.components,
+              fixVersions: indexed.fixVersions,
+              customFields: indexed.customFields,
+              url: indexed.url,
+              updatedAt: indexed.issueUpdatedAt,
+              content: clip(indexed.bodyText, perIssue),
+            }
+          }
+          if (!global) return { key, error: 'Not indexed and Jira is not configured.' }
+          const live = await global.client.richIssue(key).catch(() => undefined)
+          if (!live) return { key, error: 'Issue not found or not accessible.' }
+          const comments = await global.client.issueComments(key, { limit: 30 }).catch(() => [])
+          const content = [
+            live.description ?? '',
+            ...comments.map((c) => `${c.authorName}: ${c.body}`),
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+          return {
+            key: live.key,
+            summary: live.title,
+            projectKey: live.projectKey,
+            type: live.type,
+            status: live.status,
+            priority: live.priority,
+            assignee: live.assignee?.displayName,
+            labels: live.labels,
+            components: live.components,
+            url: live.url,
+            content: clip(content, perIssue),
+          }
+        })
+        return JSON.stringify({ count: issues.length, issues }, null, 2)
+      },
+    }),
+
+    defineTool({
       name: 'search_confluence_knowledge',
       description:
-        'Searches Confluence articles and strictly verifies whether the Slack requester can read each page. Accessible pages return excerpts/headings so you can give a short answer; inaccessible pages omit ALL body/excerpt content and return ONLY title + url (accessVerified=false).',
+        'Hybrid (keyword + word-form + semantic) search over indexed Confluence pages; pages may be in Russian or English, so pass query variations in both languages (up to 8). Returns up to 30 pages with the most relevant sections (heading + text) and strictly verifies whether the Slack requester can read each page: inaccessible pages return ONLY title + url (accessVerified=false). For list/compare/collect requests spanning many pages (for example every game), run several searches (per product, space or synonym) and then call read_confluence_pages for all relevant pages.',
       input: z.object({
-        queries: z.array(z.string().min(1)).min(1).max(6),
+        queries: z.array(z.string().min(1)).min(1).max(8),
         spaceKeys: z.array(z.string().min(1)).optional(),
-        limit: z.number().int().min(1).max(12).optional(),
+        limit: z.number().int().min(1).max(30).optional(),
       }),
       run: async ({ queries, spaceKeys, limit }) => {
         onProgress?.({ phase: 'tool', label: 'Searching Confluence and checking page access…' })
-        const take = limit ?? 6
+        const take = limit ?? 10
         const idx = deps.store.atlassianIndex
         let candidates: {
           pageId: string
@@ -331,7 +433,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           title: string
           url: string
           headings: string[]
-          bodyText: string
+          passages: { heading?: string; text: string }[]
           indexedBy?: string
           updatedAt?: string
         }[] = []
@@ -339,20 +441,20 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         if (idx) {
           const stats = await idx.stats()
           if (stats.confluencePages > 0) {
-            const vec = await embedQuery(deps, queries.join(' ')).catch(() => undefined)
+            const vec = await embedQuery(deps, queries.join('\n')).catch(() => undefined)
             const hits = await idx.searchConfluencePages({
               queries,
               ...(vec ? { queryEmbedding: vec } : {}),
               ...(spaceKeys?.length ? { spaceKeys } : {}),
               limit: take,
             })
-            candidates = hits.map(({ page }) => ({
+            candidates = hits.map(({ page, passages }) => ({
               pageId: page.pageId,
               spaceKey: page.spaceKey,
               title: page.title,
               url: page.url,
               headings: page.headings,
-              bodyText: page.bodyText,
+              passages: passagesOut(passages, page.bodyText, PASSAGE_CONF_CHARS),
               indexedBy: page.indexedBy,
               ...(page.pageUpdatedAt ? { updatedAt: page.pageUpdatedAt } : {}),
             }))
@@ -378,7 +480,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
               title: p.title,
               url: p.url,
               headings: [],
-              bodyText: p.excerpt ?? '',
+              passages: p.excerpt ? [{ text: p.excerpt }] : [],
               indexedBy: first.sourceId,
               ...(p.updatedAt ? { updatedAt: p.updatedAt } : {}),
             }))
@@ -386,14 +488,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         }
 
         const results = await mapLimit(candidates, 4, async (page) => {
-          const allowed = await userJira
-            .checkConfluenceAccessForActor({
-              pageId: page.pageId,
-              ...(page.indexedBy ? { indexedBy: page.indexedBy } : {}),
-              ...(actor.email ? { email: actor.email } : {}),
-              ...(actor.principal ? { principal: actor.principal } : {}),
-            })
-            .catch(() => false)
+          const allowed = await canReadPage(page.pageId, page.indexedBy)
           if (!allowed) {
             return {
               pageId: page.pageId,
@@ -409,12 +504,73 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
             spaceKey: page.spaceKey,
             url: page.url,
             accessVerified: true,
-            headings: page.headings.slice(0, 12),
-            excerpt: page.bodyText.slice(0, 1800),
+            headings: page.headings.slice(0, 20),
+            passages: page.passages,
             ...(page.updatedAt ? { updatedAt: page.updatedAt } : {}),
           }
         })
 
+        return JSON.stringify({ count: results.length, pages: results }, null, 2)
+      },
+    }),
+
+    defineTool({
+      name: 'read_confluence_pages',
+      description:
+        'Reads up to 15 Confluence pages in full (Markdown) by page id or URL, after verifying the Slack requester can read each one; inaccessible pages return only title + url. Use it to collect exact values (links, versions, environments, steps) across many pages before compiling a list or table.',
+      input: z.object({
+        pages: z.array(z.string().min(1)).min(1).max(15),
+      }),
+      run: async ({ pages }) => {
+        onProgress?.({ phase: 'tool', label: `Reading ${pages.length} Confluence page(s)…` })
+        const refs = [...new Set(pages.map((p) => p.trim()))]
+        const perPage = Math.max(3000, Math.floor(READ_BUDGET_CHARS / refs.length))
+        const idx = deps.store.atlassianIndex
+        const pool = await userJira
+          .resolveConfluenceIndexingPool()
+          .catch(() => ({ mode: 'none' as const, clients: [] }))
+        const results = await mapLimit(refs, 4, async (ref) => {
+          const pageId = confluencePageIdOf(ref)
+          const indexed = pageId
+            ? await idx?.getConfluencePage(pageId).catch(() => undefined)
+            : undefined
+          if (indexed) {
+            if (!(await canReadPage(indexed.pageId, indexed.indexedBy))) {
+              return {
+                pageId: indexed.pageId,
+                title: indexed.title,
+                url: indexed.url,
+                accessVerified: false,
+              }
+            }
+            return {
+              pageId: indexed.pageId,
+              title: indexed.title,
+              spaceKey: indexed.spaceKey,
+              url: indexed.url,
+              accessVerified: true,
+              path: indexed.ancestors.map((a) => a.title),
+              updatedAt: indexed.pageUpdatedAt,
+              content: clip(indexed.bodyText, perPage),
+            }
+          }
+          const first = pool.clients[0]
+          if (!first) return { ref, error: 'Page is not indexed and Confluence is not configured.' }
+          const live = await first.client.getPage(ref).catch(() => undefined)
+          if (!live) return { ref, error: 'Page not found or not accessible.' }
+          if (!(await canReadPage(live.id, first.sourceId))) {
+            return { pageId: live.id, title: live.title, url: live.url, accessVerified: false }
+          }
+          return {
+            pageId: live.id,
+            title: live.title,
+            spaceKey: live.spaceKey,
+            url: live.url,
+            accessVerified: true,
+            updatedAt: live.updatedAt,
+            content: clip(live.bodyMarkdown, perPage),
+          }
+        })
         return JSON.stringify({ count: results.length, pages: results }, null, 2)
       },
     }),

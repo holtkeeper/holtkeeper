@@ -59,12 +59,17 @@ export { memoryJiraQa } from './jira-qa.ts'
 export { memorySlackOps } from './slack-ops.ts'
 export {
   atlassianQueryTerms,
+  atlassianSearchTerms,
+  bestChunkLexicalScore,
+  bestChunkSimilarity,
   cosineSimilarity,
   decodeFloat32,
   encodeFloat32,
   extractIssueKeys,
   fuseRankedResults,
   memoryAtlassianIndex,
+  selectPassages,
+  stemSearchTerm,
 } from './atlassian-index.ts'
 export { databaseDomains, tableDomain } from './database.ts'
 export type { DatabaseDomain } from './database.ts'

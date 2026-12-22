@@ -1701,6 +1701,55 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX atlassian_confluence_pages_space ON atlassian_confluence_pages (space_key, page_updated_at DESC);
     `,
   },
+  {
+    version: 54,
+    sql: `
+      CREATE TABLE atlassian_chunks (
+        kind text NOT NULL,
+        doc_id text NOT NULL,
+        chunk_index integer NOT NULL,
+        heading text NOT NULL DEFAULT '',
+        text text NOT NULL,
+        embedding bytea,
+        search tsvector GENERATED ALWAYS AS (
+          setweight(to_tsvector('simple', knowledge_fold(heading)), 'A') ||
+          setweight(to_tsvector('simple', knowledge_fold(text)), 'C')
+        ) STORED,
+        search_stem tsvector GENERATED ALWAYS AS (
+          setweight(to_tsvector('russian', knowledge_fold(heading)), 'A') ||
+          setweight(to_tsvector('russian', knowledge_fold(text)), 'C')
+        ) STORED,
+        PRIMARY KEY (kind, doc_id, chunk_index)
+      );
+      CREATE INDEX atlassian_chunks_search ON atlassian_chunks USING gin (search);
+      CREATE INDEX atlassian_chunks_search_stem ON atlassian_chunks USING gin (search_stem);
+
+      DO $migration$
+      DECLARE
+        extension_schema text;
+      BEGIN
+        BEGIN
+          CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
+        EXCEPTION WHEN OTHERS THEN
+          BEGIN
+            CREATE EXTENSION IF NOT EXISTS vector;
+          EXCEPTION WHEN OTHERS THEN
+            NULL;
+          END;
+        END;
+        SELECT n.nspname INTO extension_schema
+          FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+          WHERE e.extname = 'vector';
+        IF extension_schema IS NOT NULL THEN
+          EXECUTE format('ALTER TABLE atlassian_chunks ADD COLUMN embedding_vec %I.vector(1536)', extension_schema);
+          EXECUTE format(
+            'CREATE INDEX atlassian_chunks_embedding_hnsw ON atlassian_chunks USING hnsw (embedding_vec %I.vector_cosine_ops)',
+            extension_schema);
+        END IF;
+      END
+      $migration$;
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

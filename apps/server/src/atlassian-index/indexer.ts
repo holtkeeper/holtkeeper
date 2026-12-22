@@ -10,6 +10,7 @@ import { JIRA_CREDENTIAL_KIND, type JiraClient, type JiraRichIssue } from '@holt
 import { type KeySnapshot, type LimitPolicy, resolveLimitPolicy } from '@holtkeeper/limits'
 import {
   type AtlassianIndexDetailedStats,
+  type IndexedAtlassianChunk,
   type IndexedConfluencePageRecord,
   type IndexedJiraIssueRecord,
   type IndexedJiraStatusCategory,
@@ -21,6 +22,7 @@ import { globalLimits } from '../atlassian-limits.ts'
 import type { ServerDeps } from '../context.ts'
 import { userJiraServiceFor } from '../jira-qa/user-connection.ts'
 import { type LeaderDuty, periodicDuty } from '../leader.ts'
+import { type ChunkSource, chunkDocument, chunkEmbeddingText } from './chunks.ts'
 import { embedTexts, hasEmbeddingProvider } from './embeddings.ts'
 
 const INDEX_INTERVAL_MS = 90_000
@@ -42,6 +44,10 @@ const MAX_JIRA_BODY_CHARS = 24_000
 const MAX_CONF_BODY_CHARS = 32_000
 const MAX_EMBED_BATCH = 64
 const EMBED_CONCURRENCY = 2
+const MAX_JIRA_CHUNKS = 16
+const MAX_CONF_CHUNKS = 28
+const CHUNK_BACKFILL_JIRA = 300
+const CHUNK_BACKFILL_CONF = 80
 const GLOBAL = { kind: 'global' } as const
 
 const statusSchema = z.object({
@@ -271,6 +277,7 @@ export interface AtlassianIndexer {
   detailedStatus(principal?: Principal): Promise<AtlassianKnowledgeStatusView>
   resetCursors(): Promise<void>
   triggerBackground(): void
+  hasChunkBacklog(): boolean
 }
 
 const indexers = new WeakMap<ServerDeps, AtlassianIndexer>()
@@ -283,41 +290,143 @@ export function atlassianIndexerFor(deps: ServerDeps): AtlassianIndexer {
   return created
 }
 
-async function attachEmbeddings<T extends { embedding?: Uint8Array }>(
+async function embedAll(
   depsObj: ServerDeps,
-  records: T[],
-  textOf: (r: T) => string,
-): Promise<void> {
-  if (!records.length) return
-  const slices: T[][] = []
-  for (let i = 0; i < records.length; i += MAX_EMBED_BATCH) {
-    slices.push(records.slice(i, i + MAX_EMBED_BATCH))
-  }
-  let stopped = false
+  texts: readonly string[],
+): Promise<(Float32Array | undefined)[] | undefined> {
+  if (!texts.length) return []
+  const out: (Float32Array | undefined)[] = Array.from({ length: texts.length })
+  const starts: number[] = []
+  for (let i = 0; i < texts.length; i += MAX_EMBED_BATCH) starts.push(i)
+  let failed = false
   let next = 0
   const worker = async () => {
-    while (!stopped && next < slices.length) {
-      const slice = slices[next++]!
+    while (!failed && next < starts.length) {
+      const start = starts[next++]!
       // oxlint-disable-next-line no-await-in-loop -- bounded concurrent embedding batches
-      const vectors = await embedTexts(depsObj, slice.map(textOf)).catch(() => undefined)
+      const vectors = await embedTexts(depsObj, texts.slice(start, start + MAX_EMBED_BATCH)).catch(
+        () => undefined,
+      )
       if (!vectors) {
-        stopped = true
+        failed = true
         return
       }
-      for (let j = 0; j < slice.length; j++) {
-        const vec = vectors[j]
-        if (vec) slice[j]!.embedding = encodeFloat32(vec)
-      }
+      vectors.forEach((vec, j) => {
+        out[start + j] = vec
+      })
     }
   }
   await Promise.all(
-    Array.from({ length: Math.min(EMBED_CONCURRENCY, slices.length) }, () => worker()),
+    Array.from({ length: Math.min(EMBED_CONCURRENCY, starts.length) }, () => worker()),
   )
+  return failed ? undefined : out
+}
+
+const jiraChunkSource = (r: IndexedJiraIssueRecord): ChunkSource => ({
+  title: `${r.issueKey} ${r.summary}`,
+  preface: r.metaText.slice(0, 1500),
+  body: r.bodyText,
+  markdownHeadings: true,
+  maxChunks: MAX_JIRA_CHUNKS,
+})
+
+const confChunkSource = (r: IndexedConfluencePageRecord): ChunkSource => ({
+  title: r.title,
+  preface: [r.spaceKey, r.spaceName ?? '', ...r.ancestors.map((a) => a.title)]
+    .filter(Boolean)
+    .join(' / '),
+  body: r.bodyText,
+  markdownHeadings: true,
+  maxChunks: MAX_CONF_CHUNKS,
+})
+
+async function attachChunks<T extends { embedding?: Uint8Array; chunks?: IndexedAtlassianChunk[] }>(
+  depsObj: ServerDeps,
+  records: readonly T[],
+  sourceOf: (r: T) => ChunkSource,
+  reuseDocEmbedding = false,
+): Promise<boolean> {
+  if (!records.length) return true
+  const plans = records.map((record) => {
+    const source = sourceOf(record)
+    const chunks = chunkDocument(source)
+    if (reuseDocEmbedding && chunks.length === 1 && record.embedding?.byteLength) {
+      chunks[0]!.embedding = record.embedding
+    }
+    return { record, source, chunks }
+  })
+  const pending = plans.flatMap((plan) =>
+    plan.chunks.flatMap((chunk, index) =>
+      chunk.embedding ? [] : [{ chunk, text: chunkEmbeddingText(plan.source, chunk, index) }],
+    ),
+  )
+  const vectors = await embedAll(
+    depsObj,
+    pending.map((p) => p.text),
+  )
+  if (vectors) {
+    pending.forEach((p, i) => {
+      const vec = vectors[i]
+      if (vec) p.chunk.embedding = encodeFloat32(vec)
+    })
+  }
+  for (const plan of plans) {
+    plan.record.chunks = plan.chunks
+    if (plan.chunks[0]?.embedding) plan.record.embedding = plan.chunks[0].embedding
+  }
+  return Boolean(vectors) || !pending.length
 }
 
 function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
   const userJira = userJiraServiceFor(deps)
   let running: Promise<SlackKnowledgeIndexView> | undefined
+  let chunkBacklog = true
+
+  const backfillChunks = async (): Promise<void> => {
+    const store = deps.store.atlassianIndex
+    if (!store) {
+      chunkBacklog = false
+      return
+    }
+    const embeddable = await hasEmbeddingProvider(deps)
+    let processed = 0
+    for (const kind of ['jira', 'confluence'] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- one kind at a time keeps embedding load bounded
+      const ids = await store.listDocsWithoutChunks(
+        kind,
+        kind === 'jira' ? CHUNK_BACKFILL_JIRA : CHUNK_BACKFILL_CONF,
+      )
+      if (!ids.length) continue
+      if (kind === 'jira') {
+        // oxlint-disable-next-line no-await-in-loop -- see above
+        const docs = (await Promise.all(ids.map((id) => store.getJiraIssue(id)))).filter(
+          (d): d is IndexedJiraIssueRecord => d !== undefined,
+        )
+        // oxlint-disable-next-line no-await-in-loop -- see above
+        const ok = await attachChunks(deps, docs, jiraChunkSource, true)
+        if (embeddable && !ok) return
+        for (const doc of docs) {
+          // oxlint-disable-next-line no-await-in-loop -- one transaction per document
+          await store.putChunks('jira', doc.issueKey, doc.chunks ?? [])
+        }
+        processed += docs.length
+      } else {
+        // oxlint-disable-next-line no-await-in-loop -- see above
+        const docs = (await Promise.all(ids.map((id) => store.getConfluencePage(id)))).filter(
+          (d): d is IndexedConfluencePageRecord => d !== undefined,
+        )
+        // oxlint-disable-next-line no-await-in-loop -- see above
+        const ok = await attachChunks(deps, docs, confChunkSource, true)
+        if (embeddable && !ok) return
+        for (const doc of docs) {
+          // oxlint-disable-next-line no-await-in-loop -- one transaction per document
+          await store.putChunks('confluence', doc.pageId, doc.chunks ?? [])
+        }
+        processed += docs.length
+      }
+    }
+    chunkBacklog = processed > 0
+  }
 
   const checkBackgroundHeadroom = async (
     limiterKey: string | undefined,
@@ -465,11 +574,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     }
 
     if (records.length) {
-      await attachEmbeddings(
-        deps,
-        records,
-        (r) => `${r.issueKey} ${r.summary}\n${r.metaText}\n${r.bodyText.slice(0, 3000)}`,
-      )
+      await attachChunks(deps, records, jiraChunkSource)
       await store.upsertJiraIssues(records)
     }
 
@@ -642,11 +747,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     }
 
     if (records.length) {
-      await attachEmbeddings(
-        deps,
-        records,
-        (r) => `${r.title}\n${r.metaText}\n${r.bodyText.slice(0, 3000)}`,
-      )
+      await attachChunks(deps, records, confChunkSource)
       await store.upsertConfluencePages(records)
     }
 
@@ -819,6 +920,9 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     }
 
     const confAgg = await aggregateConfStates(activeSources.length ? activeSources : undefined)
+    await backfillChunks().catch((err: unknown) => {
+      console.error('atlassian-index: chunk backfill failed', err)
+    })
     const stats = store
       ? await store.stats()
       : { jiraIssues: 0, jiraProjects: 0, confluencePages: 0, confluenceSpaces: 0 }
@@ -933,11 +1037,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       if (!global) return false
       const record = await indexJiraIssue(global.client, global.siteUrl, issueKey)
       if (!record) return false
-      await attachEmbeddings(
-        deps,
-        [record],
-        (r) => `${r.issueKey} ${r.summary}\n${r.metaText}\n${r.bodyText.slice(0, 3000)}`,
-      )
+      await attachChunks(deps, [record], jiraChunkSource)
       await store.upsertJiraIssues([record])
       return true
     },
@@ -1100,6 +1200,10 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
         .catch(() => undefined)
       deps.onBackground?.(work)
     },
+
+    hasChunkBacklog() {
+      return chunkBacklog
+    },
   }
 }
 
@@ -1112,7 +1216,8 @@ export function atlassianIndexDuty(deps: ServerDeps, log?: (line: string) => voi
       const cur = await indexer.status()
       const needsBackfill =
         (!cur.jiraBackfillComplete && (cur.jiraTotalEstimated ?? 1) > 0) ||
-        (cur.confluenceAuthMode !== 'none' && !cur.confluenceBackfillComplete)
+        (cur.confluenceAuthMode !== 'none' && !cur.confluenceBackfillComplete) ||
+        indexer.hasChunkBacklog()
       if (!needsBackfill || lastSweepFailed) {
         const lastMs = cur.lastSyncedAt ? Date.parse(cur.lastSyncedAt) : 0
         if (lastMs && deps.now().getTime() - lastMs < INDEX_INTERVAL_MS) return

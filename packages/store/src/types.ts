@@ -2224,6 +2224,20 @@ export interface SlackOpsStore {
 
 export type IndexedJiraStatusCategory = 'todo' | 'in_progress' | 'done'
 
+export type AtlassianDocKind = 'jira' | 'confluence'
+
+export interface IndexedAtlassianChunk {
+  heading?: string
+  text: string
+  embedding?: Uint8Array
+}
+
+export interface AtlassianPassage {
+  chunkIndex: number
+  heading?: string
+  text: string
+}
+
 export interface IndexedJiraIssueRecord {
   issueKey: string
   projectKey: string
@@ -2250,6 +2264,7 @@ export interface IndexedJiraIssueRecord {
   customFields: Record<string, string>
   url: string
   embedding?: Uint8Array
+  chunks?: IndexedAtlassianChunk[]
   issueUpdatedAt?: Timestamp
   indexedAt: Timestamp
 }
@@ -2271,6 +2286,7 @@ export interface IndexedConfluencePageRecord {
   authorEmail?: string
   url: string
   embedding?: Uint8Array
+  chunks?: IndexedAtlassianChunk[]
   pageUpdatedAt?: Timestamp
   indexedAt: Timestamp
 }
@@ -2295,11 +2311,13 @@ export interface SearchIndexedConfluenceInput {
 export interface ScoredIndexedJiraIssue {
   issue: IndexedJiraIssueRecord
   score: number
+  passages?: AtlassianPassage[]
 }
 
 export interface ScoredIndexedConfluencePage {
   page: IndexedConfluencePageRecord
   score: number
+  passages?: AtlassianPassage[]
 }
 
 export interface UserJiraProjectActivity {
@@ -2368,4 +2386,10 @@ export interface AtlassianIndexStore {
   ): Promise<ScoredIndexedConfluencePage[]>
   stats(): Promise<AtlassianIndexStats>
   detailedStats(): Promise<AtlassianIndexDetailedStats>
+  putChunks(
+    kind: AtlassianDocKind,
+    docId: string,
+    chunks: readonly IndexedAtlassianChunk[],
+  ): Promise<void>
+  listDocsWithoutChunks(kind: AtlassianDocKind, limit: number): Promise<string[]>
 }
