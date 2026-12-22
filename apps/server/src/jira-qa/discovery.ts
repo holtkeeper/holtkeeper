@@ -1,6 +1,6 @@
 import type { JiraRepoScope } from '@holtkeeper/api'
 import { ticketKeys } from '@holtkeeper/commit-conventions'
-import type { DiffFile, FoundMergeRequest, GitForge, RepoRef } from '@holtkeeper/forge'
+import type { DiffFile, FoundCommit, FoundMergeRequest, GitForge, RepoRef } from '@holtkeeper/forge'
 import {
   type QaChange,
   type QaChangeDetail,
@@ -29,9 +29,12 @@ import { listedRepos } from '../updates.ts'
 const DAY_MS = 24 * 60 * 60_000
 const LOOKBACK_DAYS = 90
 const MEMBER_CACHE_MS = 5 * 60_000
-const HISTORY_FRESH_MS = 2 * 60_000
+const HISTORY_FRESH_MS = 15 * 60_000
 const HISTORY_TTL_SECONDS = 30 * 24 * 60 * 60
-const READ_CONCURRENCY = 4
+const READ_CONCURRENCY = 8
+const FAST_DIRECT_REFRESH_CAP = 4
+const FAST_ACTIVE_BRANCH_CAP = 6
+const FAST_BRANCH_CANDIDATE_CAP = 10
 
 const historyKey = (repo: RepoRef) => `qa:history:${repoKey(repo)}`
 
@@ -131,6 +134,25 @@ function fallbackChangeFromMr(forgeId: string, mr: FoundMergeRequest): QaChange 
   }
 }
 
+function fallbackChangeFromCommit(forgeId: string, commit: FoundCommit): QaChange | undefined {
+  if (!commit.sha) return undefined
+  const keys = ticketKeys(commit.message)
+  return {
+    repo: { forge: forgeId, path: commit.repo },
+    kind: 'commit',
+    id: commit.sha.slice(0, 8),
+    branch: 'HEAD',
+    title: cleanTitle(commit.title) || commit.title,
+    at: commit.authoredAt,
+    authors: commit.authorName ? [commit.authorName] : [],
+    keys,
+    commits: [commit.sha],
+    ...(commit.parents[0] ? { base: commit.parents[0] } : {}),
+    head: commit.sha,
+    ...(commit.webUrl ? { url: commit.webUrl } : {}),
+  }
+}
+
 /**
  * Stateful discovery helper that finds all changes naming a Jira issue key across every
  * configured forge — including repositories without webhooks/polling and untracked repositories
@@ -149,11 +171,11 @@ export function createIssueChangeDiscovery(
     forgeId: string,
     forge: GitForge,
     sinceIso: string,
-  ): Promise<{ path: string; lastActivityAt?: string }[]> => {
-    if (!forge.listMemberRepositories) return []
+  ): Promise<{ repos: { path: string; lastActivityAt?: string }[]; loaded: boolean }> => {
+    if (!forge.listMemberRepositories) return { repos: [], loaded: false }
     const now = deps.now().getTime()
     const cached = memberCache.get(forgeId)
-    if (cached && now - cached.at < MEMBER_CACHE_MS) return cached.repos
+    if (cached && now - cached.at < MEMBER_CACHE_MS) return { repos: cached.repos, loaded: true }
     try {
       const listed = await forge.listMemberRepositories({
         lastActivityAfter: sinceIso,
@@ -164,9 +186,9 @@ export function createIssueChangeDiscovery(
         ...(item.lastActivityAt ? { lastActivityAt: item.lastActivityAt } : {}),
       }))
       memberCache.set(forgeId, { at: now, repos })
-      return repos
+      return { repos, loaded: true }
     } catch {
-      return cached?.repos ?? []
+      return { repos: cached?.repos ?? [], loaded: Boolean(cached) }
     }
   }
 
@@ -185,7 +207,7 @@ export function createIssueChangeDiscovery(
 
   return async function discoverIssueChanges(
     issueKey: string,
-    options: { repoScope: JiraRepoScope; issueCreatedAt?: string },
+    options: { repoScope: JiraRepoScope; issueCreatedAt?: string; fast?: boolean },
   ): Promise<DiscoveredIssueChanges> {
     const now = deps.now()
     const maxSince = new Date(now.getTime() - LOOKBACK_DAYS * DAY_MS)
@@ -224,11 +246,14 @@ export function createIssueChangeDiscovery(
     for (const repo of trackedFleet) addCandidate(repo)
 
     const fallbackMrs: QaChange[] = []
+    const fallbackCommits: QaChange[] = []
+    const activeMemberKeys = new Set<string>()
+    let completeActiveWindow = options.repoScope === 'all-accessible'
 
     await Promise.all(
       Object.entries(deps.config.forges).map(async ([forgeId, definition]) => {
         const forge = definition.create()
-        const [foundMrs, foundCommits, members] = await Promise.all([
+        const [foundMrs, foundCommits, memberResult] = await Promise.all([
           forge.searchMergeRequests
             ? forge.searchMergeRequests({ search: issueKey, limit: 50 }).catch(() => [])
             : Promise.resolve([]),
@@ -237,12 +262,23 @@ export function createIssueChangeDiscovery(
             : Promise.resolve([]),
           options.repoScope === 'all-accessible'
             ? accessibleRepos(forgeId, forge, windowSince)
-            : Promise.resolve([]),
+            : Promise.resolve({ repos: [], loaded: false }),
         ])
 
-        for (const member of members) {
+        if (
+          options.repoScope === 'all-accessible' &&
+          (!forge.listMemberRepositories ||
+            !memberResult.loaded ||
+            memberResult.repos.length >= 100)
+        ) {
+          completeActiveWindow = false
+        }
+
+        for (const member of memberResult.repos) {
+          const memberRepo = { forge: forgeId, path: member.path }
+          activeMemberKeys.add(repoKey(memberRepo))
           addCandidate(
-            { forge: forgeId, path: member.path },
+            memberRepo,
             member.lastActivityAt ? { lastActivityAt: member.lastActivityAt } : {},
           )
         }
@@ -259,6 +295,8 @@ export function createIssueChangeDiscovery(
           const candidateRepo = { forge: forgeId, path: commit.repo }
           if (options.repoScope === 'fleet' && !trackedKeys.has(repoKey(candidateRepo))) continue
           addCandidate(candidateRepo, { directHit: true, lastActivityAt: commit.authoredAt })
+          const fallback = fallbackChangeFromCommit(forgeId, commit)
+          if (fallback && fallback.keys.includes(issueKey)) fallbackCommits.push(fallback)
         }
       }),
     )
@@ -266,9 +304,12 @@ export function createIssueChangeDiscovery(
     const kv = deps.store.kv
     const allChanges = new Map<string, QaChange>()
     const branchCandidates: RepoRef[] = []
+    const matchedHistoryKeys = new Set<string>()
+    let directRefreshes = 0
 
     await mapLimited([...candidateMap.values()], READ_CONCURRENCY, async (entry) => {
       const { repo, directHit, lastActivityAt } = entry
+      const id = repoKey(repo)
       const definition = deps.config.forges[repo.forge]
       if (!definition) return
       const forge = definition.create()
@@ -279,12 +320,32 @@ export function createIssueChangeDiscovery(
         ? readStored(qaRepoHistorySchema, await kv.get(historyKey(repo)))
         : undefined
 
-      const needsRefresh =
-        !history ||
-        directHit ||
-        (lastActivityAt !== undefined
-          ? Date.parse(lastActivityAt) > Date.parse(history.readAt)
-          : now.getTime() - Date.parse(history.readAt) >= HISTORY_FRESH_MS)
+      let needsRefresh = false
+      if (options.fast) {
+        if (directHit && directRefreshes < FAST_DIRECT_REFRESH_CAP) {
+          needsRefresh =
+            !history ||
+            (lastActivityAt !== undefined
+              ? Date.parse(lastActivityAt) > Date.parse(history.readAt)
+              : true)
+          if (needsRefresh) directRefreshes += 1
+        }
+      } else if (
+        history &&
+        !directHit &&
+        lastActivityAt === undefined &&
+        completeActiveWindow &&
+        !activeMemberKeys.has(id)
+      ) {
+        needsRefresh = false
+      } else {
+        needsRefresh =
+          !history ||
+          directHit ||
+          (lastActivityAt !== undefined
+            ? Date.parse(lastActivityAt) > Date.parse(history.readAt)
+            : now.getTime() - Date.parse(history.readAt) >= HISTORY_FRESH_MS)
+      }
 
       if (needsRefresh && forge.listCommits) {
         try {
@@ -312,21 +373,64 @@ export function createIssueChangeDiscovery(
           const realKeys = change.keys.filter((k) => !isCatchAll(k))
           if (realKeys.includes(issueKey)) {
             allChanges.set(changeIdentity(change), change)
+            matchedHistoryKeys.add(id)
           }
         }
       }
 
-      const recentEnough =
-        directHit ||
-        (lastActivityAt !== undefined && now.getTime() - Date.parse(lastActivityAt) <= 14 * DAY_MS)
-      if (recentEnough && forge.listBranches) {
-        branchCandidates.push(repo)
+      if (!options.fast) {
+        const recentEnough =
+          directHit ||
+          (lastActivityAt !== undefined &&
+            now.getTime() - Date.parse(lastActivityAt) <= 14 * DAY_MS)
+        if (recentEnough && forge.listBranches) {
+          branchCandidates.push(repo)
+        }
       }
     })
+
+    if (options.fast) {
+      const seenBranchKeys = new Set<string>()
+      const addBranchRepo = (repo: RepoRef) => {
+        const key = repoKey(repo)
+        if (seenBranchKeys.has(key) || branchCandidates.length >= FAST_BRANCH_CANDIDATE_CAP) return
+        if (!deps.config.forges[repo.forge]?.create().listBranches) return
+        seenBranchKeys.add(key)
+        branchCandidates.push(repo)
+      }
+      for (const entry of candidateMap.values()) {
+        if (entry.directHit || matchedHistoryKeys.has(repoKey(entry.repo))) {
+          addBranchRepo(entry.repo)
+        }
+      }
+      const recentActive = [...candidateMap.values()]
+        .filter(
+          (entry) =>
+            !entry.directHit &&
+            !matchedHistoryKeys.has(repoKey(entry.repo)) &&
+            entry.lastActivityAt !== undefined &&
+            now.getTime() - Date.parse(entry.lastActivityAt) <= 7 * DAY_MS,
+        )
+        .toSorted((a, b) => (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''))
+        .slice(0, FAST_ACTIVE_BRANCH_CAP)
+      for (const entry of recentActive) addBranchRepo(entry.repo)
+    }
 
     for (const fallback of fallbackMrs) {
       const id = changeIdentity(fallback)
       if (!allChanges.has(id)) allChanges.set(id, fallback)
+    }
+    const coveredShas = new Set<string>()
+    for (const existing of allChanges.values()) {
+      for (const sha of existing.commits) coveredShas.add(sha)
+    }
+    for (const fallback of fallbackCommits) {
+      if (coveredShas.has(fallback.head)) continue
+      const id = changeIdentity(fallback)
+      if (!allChanges.has(id)) {
+        allChanges.set(id, fallback)
+        coveredShas.add(fallback.head)
+      }
     }
 
     const changes = [...allChanges.values()].toSorted((a, b) => b.at.localeCompare(a.at))

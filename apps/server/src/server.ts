@@ -73,6 +73,7 @@ import { startDatabaseSnapshots } from './database.ts'
 import { documentSinksFor, documentSourcesFor, trackerDefinitionsFor } from './documents.ts'
 import { validateEgressSecretOptions } from './egress-secrets.ts'
 import { createEventDispatcher } from './events.ts'
+import { figmaIndexDuty } from './figma/indexer.ts'
 import { freshnessSetting, freshnessSweepSetting, startFreshness } from './freshness.ts'
 import { goGuidelinesDuty, goGuidelinesSource } from './go-guidelines.ts'
 import { issueTrackerFor } from './issues.ts'
@@ -645,6 +646,7 @@ export async function startServer(
       () => startReleaseSweep(deps, log),
       jiraQaDuty(deps, log),
       slackOpsDuty(deps, log),
+      figmaIndexDuty(deps, log),
     ],
   })
   metrics = ops.metrics

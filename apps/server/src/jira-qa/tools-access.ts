@@ -7,6 +7,7 @@ import type { ApiCatalog } from '../api-surface/catalog.ts'
 import type { RepoLabel } from '../api-surface/repo-arg.ts'
 import type { UsageIndex } from '../api-surface/usages.ts'
 import type { ServerDeps } from '../context.ts'
+import { figmaIndexerFor } from '../figma/indexer.ts'
 import { userFigmaServiceFor } from '../figma/user-connection.ts'
 import type { JiraFigmaLinkView, JiraToolsAccess } from '../tools/jira.ts'
 import type { QaToolsAccess } from '../tools/qa.ts'
@@ -15,6 +16,21 @@ import { userJiraServiceFor } from './user-connection.ts'
 
 const MAX_FIGMA_LINKS = 12
 const MAX_AUTO_FIGMA_PREVIEWS = 4
+const FIGMA_PREVIEW_TIMEOUT_MS = 5000
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 export function jiraToolsAccess(
   deps: ServerDeps,
@@ -43,6 +59,7 @@ export function jiraToolsAccess(
           discoverChanges: (issueKey: string, issueCreatedAt?: string) =>
             discover(issueKey, {
               repoScope: 'all-accessible',
+              fast: true,
               ...(issueCreatedAt ? { issueCreatedAt } : {}),
             }),
         }
@@ -56,77 +73,85 @@ export function jiraToolsAccess(
       if (!parsedUrls.length) return { links: [], extraImages: [] }
 
       const figmaCaller = await userFigma.resolveCaller(principal, options.publicUrl)
-      const links: JiraFigmaLinkView[] = []
-      const extraImages: McpExtraContent[] = []
-      let loadedImages = 0
+      const resolved = await Promise.all(
+        parsedUrls.map(async (parsed, index) => {
+          await userFigma.rememberKnownFile({
+            fileKey: parsed.fileKey,
+            ...(parsed.title ? { name: parsed.title } : {}),
+            jiraKey: issueKey,
+          })
 
-      for (const parsed of parsedUrls) {
-        // oxlint-disable-next-line no-await-in-loop -- store known Jira <-> Figma context
-        await userFigma.rememberKnownFile({
-          fileKey: parsed.fileKey,
-          ...(parsed.title ? { name: parsed.title } : {}),
-          jiraKey: issueKey,
-        })
+          const view: JiraFigmaLinkView = {
+            url: parsed.url,
+            fileKey: parsed.fileKey,
+            ...(parsed.nodeId ? { nodeId: parsed.nodeId } : {}),
+            ...(parsed.title ? { title: parsed.title } : {}),
+            connected: figmaCaller.connected && Boolean(figmaCaller.client),
+          }
+          let extraImage: McpExtraContent | undefined
 
-        const view: JiraFigmaLinkView = {
-          url: parsed.url,
-          fileKey: parsed.fileKey,
-          ...(parsed.nodeId ? { nodeId: parsed.nodeId } : {}),
-          ...(parsed.title ? { title: parsed.title } : {}),
-          connected: figmaCaller.connected && Boolean(figmaCaller.client),
-        }
+          if (figmaCaller.connected && figmaCaller.client) {
+            const client = figmaCaller.client
+            try {
+              const head = await client.getFileHead(parsed.fileKey)
+              view.fileName = head.name
+              if (head.thumbnailUrl) view.thumbnailUrl = head.thumbnailUrl
+              const cachedIndex = await client.getCachedFileIndex(parsed.fileKey)
+              if (!cachedIndex) {
+                figmaIndexerFor(deps).triggerBackground()
+              }
+              await userFigma.rememberKnownFile({
+                fileKey: parsed.fileKey,
+                name: head.name,
+                jiraKey: issueKey,
+                ...(figmaCaller.account?.handle
+                  ? { seenByHandle: figmaCaller.account.handle }
+                  : {}),
+              })
+              await userFigma.rememberFile(principal.id, {
+                fileKey: parsed.fileKey,
+                name: head.name,
+                url: figmaNodeUrl(parsed.fileKey, undefined, head.name),
+                ...(head.thumbnailUrl ? { thumbnailUrl: head.thumbnailUrl } : {}),
+                lastModified: head.lastModified,
+              })
 
-        if (figmaCaller.connected && figmaCaller.client) {
-          const client = figmaCaller.client
-          try {
-            // oxlint-disable-next-line no-await-in-loop -- cached lightweight head lookup
-            const head = await client.getFileHead(parsed.fileKey)
-            view.fileName = head.name
-            if (head.thumbnailUrl) view.thumbnailUrl = head.thumbnailUrl
-            // oxlint-disable-next-line no-await-in-loop -- cache file title & handle
-            await userFigma.rememberKnownFile({
-              fileKey: parsed.fileKey,
-              name: head.name,
-              jiraKey: issueKey,
-              ...(figmaCaller.account?.handle ? { seenByHandle: figmaCaller.account.handle } : {}),
-            })
-            // oxlint-disable-next-line no-await-in-loop -- remember user file for search
-            await userFigma.rememberFile(principal.id, {
-              fileKey: parsed.fileKey,
-              name: head.name,
-              url: figmaNodeUrl(parsed.fileKey, undefined, head.name),
-              ...(head.thumbnailUrl ? { thumbnailUrl: head.thumbnailUrl } : {}),
-              lastModified: head.lastModified,
-            })
-
-            const shouldLoadImage =
-              opts?.includeImages !== false && loadedImages < MAX_AUTO_FIGMA_PREVIEWS
-
-            if (shouldLoadImage) {
-              const targetNode = parsed.nodeId ?? head.pages[0]?.id
-              if (targetNode) {
-                // oxlint-disable-next-line no-await-in-loop -- render cached PNG preview
-                const pngs = await client
-                  .exportPngBase64(parsed.fileKey, [targetNode], { scale: 1 })
-                  .catch(() => [])
-                const png = pngs[0]
-                if (png?.base64) {
-                  const mime = png.mimeType ?? 'image/png'
-                  view.previewDataUrl = `data:${mime};base64,${png.base64}`
-                  extraImages.push({ type: 'image', data: png.base64, mimeType: mime })
-                  loadedImages += 1
+              if (opts?.includeImages !== false && index < MAX_AUTO_FIGMA_PREVIEWS) {
+                const targetNode = parsed.nodeId ?? head.pages[0]?.id
+                if (targetNode) {
+                  const pngs = await withTimeout(
+                    client
+                      .exportPngBase64(parsed.fileKey, [targetNode], {
+                        scale: 0.5,
+                        maxDimension: 1200,
+                      })
+                      .catch(() => []),
+                    FIGMA_PREVIEW_TIMEOUT_MS,
+                    [],
+                  )
+                  const png = pngs[0]
+                  if (png?.base64) {
+                    const mime = png.mimeType ?? 'image/png'
+                    view.previewDataUrl = `data:${mime};base64,${png.base64}`
+                    extraImage = { type: 'image', data: png.base64, mimeType: mime }
+                  }
                 }
               }
-            }
-          } catch (error) {
-            if (error instanceof FigmaApiError && error.status === 403) {
-              view.accessRequired = true
-              view.requestMessage = `Hi! Could you grant me view access to the Figma file referenced in ${issueKey}? ${parsed.url}`
+            } catch (error) {
+              if (error instanceof FigmaApiError && error.status === 403) {
+                view.accessRequired = true
+                view.requestMessage = `Hi! Could you grant me view access to the Figma file referenced in ${issueKey}? ${parsed.url}`
+              }
             }
           }
-        }
-        links.push(view)
-      }
+          return { view, extraImage }
+        }),
+      )
+
+      const links = resolved.map((item) => item.view)
+      const extraImages = resolved
+        .map((item) => item.extraImage)
+        .filter((item): item is McpExtraContent => item !== undefined)
 
       return { links, extraImages }
     },

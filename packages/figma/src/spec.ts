@@ -14,12 +14,14 @@ export interface FigmaPaint {
   type: string
   visible?: boolean
   opacity?: number
+  blendMode?: string
   color?: FigmaColor
   gradientHandlePositions?: FigmaVector[]
   gradientStops?: Array<{ position: number; color: FigmaColor }>
   imageRef?: string
   scaleMode?: string
   imageTransform?: number[][]
+  filters?: Record<string, number>
 }
 
 export interface FigmaEffect {
@@ -29,6 +31,7 @@ export interface FigmaEffect {
   spread?: number
   offset?: { x: number; y: number }
   color?: FigmaColor
+  blendMode?: string
 }
 
 export interface FigmaTypeStyle {
@@ -37,10 +40,17 @@ export interface FigmaTypeStyle {
   fontWeight?: number
   fontSize?: number
   lineHeightPx?: number
+  lineHeightUnit?: string
+  lineHeightPercentFontSize?: number
   letterSpacing?: number
   textAlignHorizontal?: string
+  textAlignVertical?: string
+  textAutoResize?: string
+  paragraphSpacing?: number
+  paragraphIndent?: number
   textCase?: string
   textDecoration?: string
+  opentypeFlags?: Record<string, number>
   fills?: FigmaPaint[]
 }
 
@@ -95,12 +105,28 @@ export interface FigmaRawNode {
   clipsContent?: boolean
   cornerRadius?: number
   rectangleCornerRadii?: [number, number, number, number]
+  cornerSmoothing?: number
+  blendMode?: string
+  isMask?: boolean
+  maskType?: string
+  isMaskOutline?: boolean
+  rotation?: number
+  relativeTransform?: number[][]
+  constraints?: { vertical?: string; horizontal?: string }
   fills?: FigmaPaint[]
   strokes?: FigmaPaint[]
   strokeWeight?: number
   individualStrokeWeights?: FigmaStrokeWeights
   strokeDashes?: number[]
   strokeAlign?: string
+  strokeCap?: string
+  strokeJoin?: string
+  strokeMiterAngle?: number
+  strokesIncludedInLayout?: boolean
+  itemReverseZIndex?: boolean
+  counterAxisAlignContent?: string
+  textTruncation?: string
+  maxLines?: number | null
   effects?: FigmaEffect[]
   opacity?: number
   style?: FigmaTypeStyle
@@ -137,6 +163,80 @@ export interface DesignSpecAsset {
   suggestedFormats: string[]
 }
 
+export interface DesignSpecFigmaProps {
+  fills?: Array<{
+    type: string
+    color?: string
+    opacity?: number
+    blendMode?: string
+    gradientAngleDeg?: number
+    gradientStops?: Array<{ position: number; color: string }>
+    imageRef?: string
+    scaleMode?: string
+    filters?: Record<string, number>
+  }>
+  strokes?: {
+    paints: Array<{ type: string; color?: string; opacity?: number; imageRef?: string }>
+    weight?: number
+    individualWeights?: FigmaStrokeWeights
+    align?: string
+    dashes?: number[]
+    cap?: string
+    join?: string
+    miterAngle?: number
+    includedInLayout?: boolean
+  }
+  corners?: {
+    radius?: number
+    radii?: [number, number, number, number]
+    smoothing?: number
+  }
+  blendMode?: string
+  mask?: { isMask: true; maskType: string }
+  transform?: {
+    rotationDeg?: number
+    flippedHorizontal?: boolean
+    flippedVertical?: boolean
+  }
+  constraints?: { horizontal?: string; vertical?: string }
+  autoLayout?: {
+    mode: 'HORIZONTAL' | 'VERTICAL'
+    primaryAxisSizing?: string
+    counterAxisSizing?: string
+    sizingHorizontal?: string
+    sizingVertical?: string
+    primaryAxisAlign?: string
+    counterAxisAlign?: string
+    counterAxisAlignContent?: string
+    itemSpacing?: number
+    counterAxisSpacing?: number
+    wrap?: string
+    itemReverseZIndex?: boolean
+    strokesIncludedInLayout?: boolean
+    clipsContent?: boolean
+  }
+  text?: {
+    autoResize?: string
+    truncation?: string
+    maxLines?: number
+    alignHorizontal?: string
+    alignVertical?: string
+    paragraphSpacing?: number
+    paragraphIndent?: number
+    lineHeightUnit?: string
+    postScriptName?: string
+    openTypeFlags?: Record<string, number>
+  }
+  effects?: Array<{
+    type: string
+    radius?: number
+    spread?: number
+    offset?: { x: number; y: number }
+    color?: string
+    blendMode?: string
+  }>
+}
+
 export interface DesignSpecNode {
   id: string
   name: string
@@ -161,6 +261,8 @@ export interface DesignSpecNode {
     }
   }
   css: Record<string, string>
+  figma?: DesignSpecFigmaProps
+  cssNotes?: string[]
   styleRefs?: Record<string, string>
   variableRefs?: Record<string, string | string[]>
   imageRef?: string
@@ -213,6 +315,26 @@ const SCALE_MODE_TO_OBJECT_FIT: Record<string, string> = {
   STRETCH: 'fill',
   TILE: 'none',
 }
+
+const CSS_BLEND_MODES: Record<string, string> = {
+  MULTIPLY: 'multiply',
+  SCREEN: 'screen',
+  OVERLAY: 'overlay',
+  DARKEN: 'darken',
+  LIGHTEN: 'lighten',
+  COLOR_DODGE: 'color-dodge',
+  COLOR_BURN: 'color-burn',
+  HARD_LIGHT: 'hard-light',
+  SOFT_LIGHT: 'soft-light',
+  DIFFERENCE: 'difference',
+  EXCLUSION: 'exclusion',
+  HUE: 'hue',
+  SATURATION: 'saturation',
+  COLOR: 'color',
+  LUMINOSITY: 'luminosity',
+}
+
+const NON_CSS_BLEND_MODES = new Set(['LINEAR_DODGE', 'PLUS_LIGHTER', 'LINEAR_BURN', 'PLUS_DARKER'])
 
 const clamp255 = (n: number): number => Math.max(0, Math.min(255, Math.round(n * 255)))
 const hex2 = (n: number): string => clamp255(n).toString(16).padStart(2, '0')
@@ -413,6 +535,206 @@ function classifyAssetKind(
   return undefined
 }
 
+function extractTransform(node: FigmaRawNode): DesignSpecFigmaProps['transform'] | undefined {
+  const mat = node.relativeTransform
+  if (mat && mat.length >= 2 && mat[0] && mat[1] && mat[0].length >= 2 && mat[1].length >= 2) {
+    const m00 = mat[0][0] ?? 1
+    const m01 = mat[0][1] ?? 0
+    const m10 = mat[1][0] ?? 0
+    const m11 = mat[1][1] ?? 1
+    const angle = Math.round(((Math.atan2(m10, m00) * 180) / Math.PI) * 100) / 100
+    const det = m00 * m11 - m01 * m10
+    const flippedHorizontal = det < 0 && m00 < 0
+    const flippedVertical = det < 0 && m11 < 0 && !flippedHorizontal
+    const hasRotation = Math.abs(angle) > 0.05
+    if (hasRotation || flippedHorizontal || flippedVertical) {
+      return {
+        ...(hasRotation ? { rotationDeg: angle } : {}),
+        ...(flippedHorizontal ? { flippedHorizontal: true } : {}),
+        ...(flippedVertical ? { flippedVertical: true } : {}),
+      }
+    }
+    return undefined
+  }
+  if (node.rotation !== undefined && Math.abs(node.rotation) > 0.05) {
+    return { rotationDeg: Math.round(node.rotation * 100) / 100 }
+  }
+  return undefined
+}
+
+function extractFigmaProps(
+  node: FigmaRawNode,
+  parent?: FigmaRawNode,
+  transform?: DesignSpecFigmaProps['transform'],
+): DesignSpecFigmaProps | undefined {
+  const out: DesignSpecFigmaProps = {}
+
+  const visibleFills = (node.fills ?? []).filter((p) => p.visible !== false)
+  if (visibleFills.length > 0) {
+    out.fills = visibleFills.map((p) => {
+      const angle = p.type.startsWith('GRADIENT_')
+        ? gradientAngleDeg(p.gradientHandlePositions)
+        : undefined
+      return {
+        type: p.type,
+        ...(p.color ? { color: formatFigmaColor(p.color, p.opacity) } : {}),
+        ...(p.opacity !== undefined && p.opacity < 0.995
+          ? { opacity: Math.round(p.opacity * 100) / 100 }
+          : {}),
+        ...(p.blendMode && p.blendMode !== 'NORMAL' ? { blendMode: p.blendMode } : {}),
+        ...(angle !== undefined ? { gradientAngleDeg: angle } : {}),
+        ...(p.gradientStops?.length
+          ? {
+              gradientStops: p.gradientStops.slice(0, 8).map((s) => ({
+                position: Math.round(s.position * 100) / 100,
+                color: formatFigmaColor(s.color, p.opacity),
+              })),
+            }
+          : {}),
+        ...(p.imageRef ? { imageRef: p.imageRef } : {}),
+        ...(p.scaleMode ? { scaleMode: p.scaleMode } : {}),
+        ...(p.filters && Object.keys(p.filters).length > 0 ? { filters: p.filters } : {}),
+      }
+    })
+  }
+
+  const visibleStrokes = (node.strokes ?? []).filter((p) => p.visible !== false)
+  if (visibleStrokes.length > 0) {
+    out.strokes = {
+      paints: visibleStrokes.map((p) => ({
+        type: p.type,
+        ...(p.color ? { color: formatFigmaColor(p.color, p.opacity) } : {}),
+        ...(p.opacity !== undefined && p.opacity < 0.995
+          ? { opacity: Math.round(p.opacity * 100) / 100 }
+          : {}),
+        ...(p.imageRef ? { imageRef: p.imageRef } : {}),
+      })),
+      ...(node.strokeWeight !== undefined ? { weight: roundPx(node.strokeWeight) } : {}),
+      ...(node.individualStrokeWeights ? { individualWeights: node.individualStrokeWeights } : {}),
+      ...(node.strokeAlign ? { align: node.strokeAlign } : {}),
+      ...(node.strokeDashes?.length ? { dashes: node.strokeDashes.map(roundPx) } : {}),
+      ...(node.strokeCap ? { cap: node.strokeCap } : {}),
+      ...(node.strokeJoin ? { join: node.strokeJoin } : {}),
+      ...(node.strokeMiterAngle !== undefined
+        ? { miterAngle: roundPx(node.strokeMiterAngle) }
+        : {}),
+      ...(node.strokesIncludedInLayout !== undefined
+        ? { includedInLayout: node.strokesIncludedInLayout }
+        : {}),
+    }
+  }
+
+  const hasRadius =
+    (node.cornerRadius !== undefined && node.cornerRadius > 0) ||
+    Boolean(node.rectangleCornerRadii?.some((r) => r > 0))
+  const hasSmoothing = node.cornerSmoothing !== undefined && node.cornerSmoothing > 0
+  if (hasRadius || hasSmoothing) {
+    out.corners = {
+      ...(node.cornerRadius !== undefined && node.cornerRadius > 0
+        ? { radius: roundPx(node.cornerRadius) }
+        : {}),
+      ...(node.rectangleCornerRadii?.some((r) => r > 0)
+        ? {
+            radii: [
+              roundPx(node.rectangleCornerRadii[0]),
+              roundPx(node.rectangleCornerRadii[1]),
+              roundPx(node.rectangleCornerRadii[2]),
+              roundPx(node.rectangleCornerRadii[3]),
+            ],
+          }
+        : {}),
+      ...(hasSmoothing ? { smoothing: Math.round(node.cornerSmoothing! * 100) / 100 } : {}),
+    }
+  }
+
+  if (node.blendMode && node.blendMode !== 'PASS_THROUGH' && node.blendMode !== 'NORMAL') {
+    out.blendMode = node.blendMode
+  }
+
+  if (node.isMask) {
+    out.mask = {
+      isMask: true,
+      maskType: node.maskType ?? (node.isMaskOutline ? 'VECTOR' : 'ALPHA'),
+    }
+  }
+
+  if (transform) out.transform = transform
+
+  if (
+    node.constraints &&
+    (node.layoutPositioning === 'ABSOLUTE' || !parent?.layoutMode || parent.layoutMode === 'NONE')
+  ) {
+    out.constraints = {
+      ...(node.constraints.horizontal ? { horizontal: node.constraints.horizontal } : {}),
+      ...(node.constraints.vertical ? { vertical: node.constraints.vertical } : {}),
+    }
+  }
+
+  if (node.layoutMode === 'HORIZONTAL' || node.layoutMode === 'VERTICAL') {
+    out.autoLayout = {
+      mode: node.layoutMode,
+      ...(node.primaryAxisSizingMode ? { primaryAxisSizing: node.primaryAxisSizingMode } : {}),
+      ...(node.counterAxisSizingMode ? { counterAxisSizing: node.counterAxisSizingMode } : {}),
+      ...(node.layoutSizingHorizontal ? { sizingHorizontal: node.layoutSizingHorizontal } : {}),
+      ...(node.layoutSizingVertical ? { sizingVertical: node.layoutSizingVertical } : {}),
+      ...(node.primaryAxisAlignItems ? { primaryAxisAlign: node.primaryAxisAlignItems } : {}),
+      ...(node.counterAxisAlignItems ? { counterAxisAlign: node.counterAxisAlignItems } : {}),
+      ...(node.counterAxisAlignContent
+        ? { counterAxisAlignContent: node.counterAxisAlignContent }
+        : {}),
+      ...(node.itemSpacing !== undefined && node.itemSpacing > 0
+        ? { itemSpacing: roundPx(node.itemSpacing) }
+        : {}),
+      ...(node.counterAxisSpacing !== undefined && node.counterAxisSpacing > 0
+        ? { counterAxisSpacing: roundPx(node.counterAxisSpacing) }
+        : {}),
+      ...(node.layoutWrap === 'WRAP' ? { wrap: node.layoutWrap } : {}),
+      ...(node.itemReverseZIndex ? { itemReverseZIndex: true } : {}),
+      ...(node.strokesIncludedInLayout ? { strokesIncludedInLayout: true } : {}),
+      ...(node.clipsContent ? { clipsContent: true } : {}),
+    }
+  }
+
+  if (node.type === 'TEXT') {
+    const s = node.style
+    const textProps: NonNullable<DesignSpecFigmaProps['text']> = {
+      ...(s?.textAutoResize ? { autoResize: s.textAutoResize } : {}),
+      ...(node.textTruncation && node.textTruncation !== 'DISABLED'
+        ? { truncation: node.textTruncation }
+        : {}),
+      ...(node.maxLines !== undefined && node.maxLines !== null ? { maxLines: node.maxLines } : {}),
+      ...(s?.textAlignHorizontal ? { alignHorizontal: s.textAlignHorizontal } : {}),
+      ...(s?.textAlignVertical ? { alignVertical: s.textAlignVertical } : {}),
+      ...(s?.paragraphSpacing !== undefined && s.paragraphSpacing > 0
+        ? { paragraphSpacing: roundPx(s.paragraphSpacing) }
+        : {}),
+      ...(s?.paragraphIndent !== undefined && s.paragraphIndent > 0
+        ? { paragraphIndent: roundPx(s.paragraphIndent) }
+        : {}),
+      ...(s?.lineHeightUnit ? { lineHeightUnit: s.lineHeightUnit } : {}),
+      ...(s?.fontPostScriptName ? { postScriptName: s.fontPostScriptName } : {}),
+      ...(s?.opentypeFlags && Object.keys(s.opentypeFlags).length > 0
+        ? { openTypeFlags: s.opentypeFlags }
+        : {}),
+    }
+    if (Object.keys(textProps).length > 0) out.text = textProps
+  }
+
+  const visibleEffects = (node.effects ?? []).filter((e) => e.visible !== false)
+  if (visibleEffects.length > 0) {
+    out.effects = visibleEffects.map((e) => ({
+      type: e.type,
+      ...(e.radius !== undefined ? { radius: roundPx(e.radius) } : {}),
+      ...(e.spread !== undefined ? { spread: roundPx(e.spread) } : {}),
+      ...(e.offset ? { offset: { x: roundPx(e.offset.x), y: roundPx(e.offset.y) } } : {}),
+      ...(e.color ? { color: formatFigmaColor(e.color) } : {}),
+      ...(e.blendMode && e.blendMode !== 'NORMAL' ? { blendMode: e.blendMode } : {}),
+    }))
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 function extractCss(
   node: FigmaRawNode,
   parent?: FigmaRawNode,
@@ -421,9 +743,13 @@ function extractCss(
   css: Record<string, string>
   layout?: DesignSpecNode['layout']
   imageFills: DesignSpecImageFill[]
+  figma?: DesignSpecFigmaProps
+  cssNotes: string[]
 } {
   const css: Record<string, string> = {}
+  const cssNotes: string[] = []
   const imageFills = extractImageFills(node)
+  const transform = extractTransform(node)
   let layout: DesignSpecNode['layout']
 
   if (node.absoluteBoundingBox) {
@@ -464,8 +790,29 @@ function extractCss(
     if (justifyContent) css['justify-content'] = justifyContent
     if (alignItems) css['align-items'] = alignItems
     if (flexWrap) css['flex-wrap'] = flexWrap
-    if (gap !== undefined) css.gap = `${gap}px`
+    if (
+      node.layoutWrap === 'WRAP' &&
+      node.counterAxisSpacing !== undefined &&
+      node.counterAxisSpacing > 0
+    ) {
+      const mainGap = `${gap ?? 0}px`
+      const crossGap = `${roundPx(node.counterAxisSpacing)}px`
+      if (node.layoutMode === 'HORIZONTAL') {
+        css['column-gap'] = mainGap
+        css['row-gap'] = crossGap
+      } else {
+        css['row-gap'] = mainGap
+        css['column-gap'] = crossGap
+      }
+    } else if (gap !== undefined) {
+      css.gap = `${gap}px`
+    }
     if (padding) css.padding = padding
+    if (node.itemReverseZIndex) {
+      cssNotes.push(
+        'Auto Layout itemReverseZIndex=true (first child stacks visually above later siblings).',
+      )
+    }
   }
 
   const sizingH = node.layoutSizingHorizontal
@@ -530,21 +877,52 @@ function extractCss(
     layout = { ...layout, position: 'relative' }
   }
 
-  const fills = (node.fills ?? []).map(formatPaint).filter((v): v is string => Boolean(v))
-  if (fills.length > 0) {
-    if (node.type === 'TEXT') {
+  const visibleFills = (node.fills ?? []).filter((p) => p.visible !== false)
+  const fills = visibleFills.map(formatPaint).filter((v): v is string => Boolean(v))
+  const primaryImageFill = imageFills[0]
+
+  if (node.type === 'TEXT') {
+    if (primaryImageFill) {
+      css['background-size'] =
+        primaryImageFill.scaleMode === 'FIT'
+          ? 'contain'
+          : primaryImageFill.scaleMode === 'STRETCH'
+            ? '100% 100%'
+            : 'cover'
+      css['background-position'] = 'center'
+      css['-webkit-background-clip'] = 'text'
+      css['background-clip'] = 'text'
+      css['-webkit-text-fill-color'] = 'transparent'
+      css.color = 'transparent'
+      cssNotes.push(
+        `Text uses a Figma IMAGE fill (imageRef "${primaryImageFill.imageRef}"); export the image via figma_export and apply background-image with background-clip: text and transparent text fill.`,
+      )
+    } else if (
+      visibleFills.some((p) => p.type.startsWith('GRADIENT_')) ||
+      visibleFills.length > 1
+    ) {
+      if (fills.length > 0) css.background = fills.join(', ')
+      css['-webkit-background-clip'] = 'text'
+      css['background-clip'] = 'text'
+      css['-webkit-text-fill-color'] = 'transparent'
+      css.color = 'transparent'
+      cssNotes.push(
+        'Text uses gradient/multi-layer fill; CSS color only supports solid colors, so background-clip: text is required.',
+      )
+    } else if (fills.length > 0) {
       css.color = fills[0]!
-    } else {
+    }
+  } else {
+    if (fills.length > 0) {
       css.background = fills.join(', ')
+    }
+    if (primaryImageFill?.objectFit) {
+      css['object-fit'] = primaryImageFill.objectFit
     }
   }
 
-  const primaryImageFill = imageFills[0]
-  if (primaryImageFill?.objectFit) {
-    css['object-fit'] = primaryImageFill.objectFit
-  }
-
   const strokes = (node.strokes ?? []).map(formatPaint).filter((v): v is string => Boolean(v))
+  let hasVisibleStroke = false
   if (strokes.length > 0) {
     const borderStyle = node.strokeDashes?.length ? 'dashed' : 'solid'
     const sideWeights = node.individualStrokeWeights
@@ -554,6 +932,7 @@ function extractCss(
       const b = roundPx(sideWeights.bottom ?? 0)
       const l = roundPx(sideWeights.left ?? 0)
       if (t > 0 || r > 0 || b > 0 || l > 0) {
+        hasVisibleStroke = true
         if (t === r && r === b && b === l) {
           css.border = `${t}px ${borderStyle} ${strokes[0]}`
         } else {
@@ -563,12 +942,51 @@ function extractCss(
         }
       }
     } else if ((node.strokeWeight ?? 0) > 0) {
+      hasVisibleStroke = true
       css.border = `${roundPx(node.strokeWeight ?? 1)}px ${borderStyle} ${strokes[0]}`
     }
+  }
+  if (hasVisibleStroke && (node.strokeAlign === 'OUTSIDE' || node.strokeAlign === 'CENTER')) {
+    cssNotes.push(
+      `Figma strokeAlign="${node.strokeAlign}"${node.strokesIncludedInLayout ? ' (strokesIncludedInLayout=true)' : ''}; CSS border sits inside border-box (consider outline or box-shadow spread so inner box sizing matches Figma).`,
+    )
   }
 
   const radius = formatRadius(node)
   if (radius) css['border-radius'] = radius
+  if (node.cornerSmoothing !== undefined && node.cornerSmoothing > 0) {
+    const kind =
+      Math.abs(node.cornerSmoothing - 0.6) < 0.02 ? 'iOS squircle' : 'continuous superellipse'
+    cssNotes.push(
+      `Figma cornerSmoothing=${Math.round(node.cornerSmoothing * 100)}% (${kind}); standard CSS border-radius draws circular arcs (use SVG clipPath/mask or squircle utility if exact curvature is required).`,
+    )
+  }
+
+  if (node.isMask) {
+    const maskType = node.maskType ?? (node.isMaskOutline ? 'VECTOR' : 'ALPHA')
+    cssNotes.push(
+      `Acts as a Figma ${maskType} mask clipping subsequent sibling layers in its parent.`,
+    )
+  }
+
+  if (node.blendMode && node.blendMode !== 'PASS_THROUGH' && node.blendMode !== 'NORMAL') {
+    const cssBlend = CSS_BLEND_MODES[node.blendMode]
+    if (cssBlend) {
+      css['mix-blend-mode'] = cssBlend
+    } else if (NON_CSS_BLEND_MODES.has(node.blendMode)) {
+      cssNotes.push(
+        `Figma blendMode="${node.blendMode}" has no exact CSS mix-blend-mode equivalent.`,
+      )
+    }
+  }
+
+  if (transform) {
+    const parts: string[] = []
+    if (transform.rotationDeg !== undefined) parts.push(`rotate(${transform.rotationDeg}deg)`)
+    if (transform.flippedHorizontal) parts.push('scaleX(-1)')
+    if (transform.flippedVertical) parts.push('scaleY(-1)')
+    if (parts.length > 0) css.transform = parts.join(' ')
+  }
 
   const shadows = (node.effects ?? []).map(formatEffect).filter((v): v is string => Boolean(v))
   if (shadows.length > 0) css['box-shadow'] = shadows.join(', ')
@@ -585,11 +1003,34 @@ function extractCss(
     css.opacity = String(Math.round(node.opacity * 100) / 100)
   }
 
-  if (node.type === 'TEXT' && node.style) {
-    Object.assign(css, extractTypeCss(node.style))
+  if (node.type === 'TEXT') {
+    if (node.style) Object.assign(css, extractTypeCss(node.style))
+    if (node.textTruncation === 'ENDING') {
+      css.overflow = 'hidden'
+      css['text-overflow'] = 'ellipsis'
+      if (node.maxLines === 1) {
+        css['white-space'] = 'nowrap'
+      } else if (node.maxLines && node.maxLines > 1) {
+        css.display = '-webkit-box'
+        css['-webkit-box-orient'] = 'vertical'
+        css['-webkit-line-clamp'] = String(node.maxLines)
+      }
+    }
+    if (node.style?.paragraphSpacing && node.style.paragraphSpacing > 0) {
+      cssNotes.push(
+        `Figma paragraphSpacing=${roundPx(node.style.paragraphSpacing)}px between paragraphs.`,
+      )
+    }
   }
 
-  return { css, ...(layout ? { layout } : {}), imageFills }
+  const figma = extractFigmaProps(node, parent, transform)
+  return {
+    css,
+    ...(layout ? { layout } : {}),
+    imageFills,
+    ...(figma ? { figma } : {}),
+    cssNotes,
+  }
 }
 
 export function extractDesignSpec(
@@ -604,7 +1045,7 @@ export function extractDesignSpec(
     visited += 1
     const visibleChildren = (node.children ?? []).filter((c) => c.visible !== false)
     const hasAbsoluteChild = visibleChildren.some((c) => c.layoutPositioning === 'ABSOLUTE')
-    const { css, layout, imageFills } = extractCss(node, parent, hasAbsoluteChild)
+    const { css, layout, imageFills, figma, cssNotes } = extractCss(node, parent, hasAbsoluteChild)
     const styleRefs = node.styles
       ? Object.fromEntries(
           Object.entries(node.styles).map(([slot, id]) => [slot, styleNames[id] ?? id]),
@@ -637,6 +1078,8 @@ export function extractDesignSpec(
       ...(textSegments ? { textSegments } : {}),
       ...(layout ? { layout } : {}),
       css,
+      ...(figma ? { figma } : {}),
+      ...(cssNotes.length > 0 ? { cssNotes } : {}),
       ...(styleRefs && Object.keys(styleRefs).length > 0 ? { styleRefs } : {}),
       ...(variableRefs ? { variableRefs } : {}),
       ...(imageFills.length > 0 ? { imageRef: imageFills[0]!.imageRef, imageFills } : {}),
@@ -672,6 +1115,24 @@ export function extractDesignSpec(
   }
 
   return walk(root, 0)
+}
+
+export function collectSpecCssNotes(
+  root: DesignSpecNode,
+): Array<{ nodeId: string; name: string; note: string }> {
+  const notes: Array<{ nodeId: string; name: string; note: string }> = []
+  const walk = (node: DesignSpecNode) => {
+    for (const note of node.cssNotes ?? []) {
+      if (notes.length >= 40) return
+      notes.push({ nodeId: node.id, name: node.name, note })
+    }
+    for (const child of node.children ?? []) {
+      if (notes.length >= 40) return
+      walk(child)
+    }
+  }
+  walk(root)
+  return notes
 }
 
 export function collectSpecAssets(root: DesignSpecNode): DesignSpecAsset[] {

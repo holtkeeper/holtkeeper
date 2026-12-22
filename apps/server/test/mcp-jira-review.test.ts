@@ -597,6 +597,8 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
                   layoutSizingHorizontal: 'FILL',
                   layoutSizingVertical: 'HUG',
                   itemSpacing: 8,
+                  cornerRadius: 16,
+                  cornerSmoothing: 0.6,
                   fills: [{ type: 'SOLID', color: { r: 0.1, g: 0.5, b: 0.9, a: 1 } }],
                   children: [
                     {
@@ -606,6 +608,14 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
                       layoutPositioning: 'ABSOLUTE',
                       absoluteBoundingBox: { x: 12, y: 6, width: 40, height: 20 },
                       fills: [{ type: 'IMAGE', imageRef: 'img_badge_1', scaleMode: 'FILL' }],
+                    },
+                    {
+                      id: '10:5',
+                      name: 'VIP Title',
+                      type: 'TEXT',
+                      characters: 'VIP',
+                      fills: [{ type: 'IMAGE', imageRef: 'img_vip_text', scaleMode: 'FILL' }],
+                      style: { fontFamily: 'Inter', fontSize: 18, fontWeight: 700 },
                     },
                   ],
                 },
@@ -830,6 +840,24 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       account: { handle: 'alice.design' },
     })
 
+    const reindexRes = await app.request('http://localhost/api/me/figma/reindex', {
+      method: 'POST',
+    })
+    expect(reindexRes.status).toBe(200)
+    const figStatusAfterReindex = await app.request('http://localhost/api/me/figma')
+    expect(figStatusAfterReindex.status).toBe(200)
+    const reindexed = z
+      .object({
+        indexStatus: z
+          .object({
+            indexedFiles: z.number(),
+            trackedFiles: z.number(),
+          })
+          .optional(),
+      })
+      .parse(await figStatusAfterReindex.json())
+    expect(reindexed.indexStatus?.indexedFiles).toBeGreaterThanOrEqual(1)
+
     // 1. Shared bot fallback: resolves Alice by email and hides SEC-99 (outside active board ABC)
     const myIssues = (await rpc('tools/call', {
       name: 'jira_read',
@@ -916,6 +944,10 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     }
     expect(figInspect.structuredContent.view).toBe('inspect')
     expect(figInspect.content[0]?.text).toContain('flex-direction: row;')
+    expect(figInspect.content[0]?.text).toContain('### CSS fidelity notes')
+    expect(figInspect.content[0]?.text).toContain('iOS squircle')
+    expect(figInspect.content[0]?.text).toContain('img_vip_text')
+    expect(figInspect.content[0]?.text).toContain('### Root Figma properties')
     expect(figInspect.content[1]?.type).toBe('image')
     expect(figInspect.structuredContent.spec.css.position).toBe('relative')
     expect(figInspect.structuredContent.spec.children?.[0]?.css.position).toBe('absolute')

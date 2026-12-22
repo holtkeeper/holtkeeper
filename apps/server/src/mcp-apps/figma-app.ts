@@ -356,10 +356,24 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
   function renderStylesTab() {
     const spec = state.spec;
     const tokens = state.extractedTokens || {};
+    const cssNotes = Array.isArray(state.cssNotes) ? state.cssNotes : [];
     let html = '<div style="display:flex;flex-direction:column;gap:10px;">';
     html += '<div><div class="row" style="margin-bottom:4px;"><strong style="font-size:12px;">CSS for ' + bridge.escape(state.nodeName || state.nodeId) + '</strong>';
     html += '<button class="btn sm spacer" data-copy="' + bridge.escape(formatCssBlock(spec)) + '">Copy CSS</button></div>';
     html += '<pre class="code">' + bridge.escape(formatCssBlock(spec)) + '</pre></div>';
+    if (cssNotes.length) {
+      html += '<div style="display:flex;flex-direction:column;gap:4px;"><strong style="font-size:12px;">CSS Fidelity Notes (' + cssNotes.length + ')</strong>';
+      for (const n of cssNotes) {
+        html += '<div class="notice warn"><span class="mono">' + bridge.escape(n.nodeId) + '</span> <strong>' + bridge.escape(n.name) + '</strong>: ' + bridge.escape(n.note) + '</div>';
+      }
+      html += '</div>';
+    }
+    if (spec && spec.figma && Object.keys(spec.figma).length) {
+      const figmaJson = JSON.stringify(spec.figma, null, 2);
+      html += '<div><div class="row" style="margin-bottom:4px;"><strong style="font-size:12px;">Native Figma Properties</strong>';
+      html += '<button class="btn sm spacer" data-copy="' + bridge.escape(figmaJson) + '">Copy Figma JSON</button></div>';
+      html += '<pre class="code">' + bridge.escape(figmaJson) + '</pre></div>';
+    }
     if (Array.isArray(tokens.colors) && tokens.colors.length) {
       html += '<div><strong style="font-size:12px;display:block;margin-bottom:5px;">Colors (' + tokens.colors.length + ')</strong><div class="swatch-grid">';
       for (const c of tokens.colors) {

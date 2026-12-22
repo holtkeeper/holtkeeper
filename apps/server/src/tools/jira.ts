@@ -31,6 +31,24 @@ const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif
 const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
 const MAX_TEXT_ATTACHMENT_CHARS = 24_000
 const TASKS_MAX = 100
+const FIGMA_ENRICH_TIMEOUT_MS = 6000
+const DISCOVER_ENRICH_TIMEOUT_MS = 6000
+const QA_ENRICH_TIMEOUT_MS = 4000
+const CHANGES_ACTION_TIMEOUT_MS = 10_000
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 export interface JiraFigmaLinkView {
   url: string
@@ -585,15 +603,27 @@ async function buildIssueResult(
   const figmaTexts = [issue.description ?? '', ...comments.map((c) => c.body)]
   const [figmaResolved, discovered, qaTask] = await Promise.all([
     access.resolveFigmaLinks
-      ? access
-          .resolveFigmaLinks(targetKey, figmaTexts, { includeImages: true })
-          .catch(() => ({ links: [], extraImages: [] }))
+      ? withTimeout(
+          access
+            .resolveFigmaLinks(targetKey, figmaTexts, { includeImages: true })
+            .catch(() => ({ links: [], extraImages: [] })),
+          FIGMA_ENRICH_TIMEOUT_MS,
+          { links: [], extraImages: [] },
+        )
       : Promise.resolve({ links: [], extraImages: [] }),
     options.includeChanges !== false && access.discoverChanges
-      ? access.discoverChanges(targetKey).catch(() => undefined)
+      ? withTimeout(
+          access.discoverChanges(targetKey, issue.createdAt).catch(() => undefined),
+          DISCOVER_ENRICH_TIMEOUT_MS,
+          undefined,
+        )
       : Promise.resolve(undefined),
     options.includeChanges !== false && access.qa
-      ? access.qa.task(targetKey).catch(() => undefined)
+      ? withTimeout(
+          access.qa.task(targetKey).catch(() => undefined),
+          QA_ENRICH_TIMEOUT_MS,
+          undefined,
+        )
       : Promise.resolve(undefined),
   ])
 
@@ -715,9 +745,20 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
             const targetKey = rawInput.key?.trim().toUpperCase()
             if (!targetKey) throw new ToolError('Pass `key` (e.g. ABC-123) for `changes`.')
             const [discovered, qaTask] = await Promise.all([
-              access.discoverChanges?.(targetKey).catch(() => undefined) ??
-                Promise.resolve(undefined),
-              access.qa?.task(targetKey).catch(() => undefined) ?? Promise.resolve(undefined),
+              access.discoverChanges
+                ? withTimeout(
+                    access.discoverChanges(targetKey).catch(() => undefined),
+                    CHANGES_ACTION_TIMEOUT_MS,
+                    undefined,
+                  )
+                : Promise.resolve(undefined),
+              access.qa
+                ? withTimeout(
+                    access.qa.task(targetKey).catch(() => undefined),
+                    CHANGES_ACTION_TIMEOUT_MS,
+                    undefined,
+                  )
+                : Promise.resolve(undefined),
             ])
             const codeActivity = toCodeActivityView(discovered, qaTask, nameOf)
             if (!codeActivity) {

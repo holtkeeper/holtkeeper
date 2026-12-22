@@ -3,11 +3,13 @@ import type {
   MyFigmaAccountView,
   MyFigmaConnectInput,
   MyFigmaConnectionView,
+  MyFigmaIndexStatusView,
   MyFigmaRecentFileView,
 } from '@holtkeeper/api'
 import {
   type FigmaCache,
   type FigmaClient,
+  type FigmaProjectFile,
   createFigmaClient,
   figmaNodeUrl,
   parseFigmaScopeRef,
@@ -19,8 +21,15 @@ import type { ServerDeps } from '../context.ts'
 
 const USER_FIGMA_PREFIX = 'figma-user:'
 const KNOWN_FILE_PREFIX = 'figma-known-file:'
+const CONNECTED_PRINCIPALS_KEY = 'figma:connected-principals'
+const KNOWN_FILE_KEYS_KEY = 'figma:known-file-keys'
+const USER_FILES_PREFIX = 'figma:user-files:'
+const FIGMA_INDEX_STATUS_KEY = 'figma:indexer:status'
 const KNOWN_FILE_TTL_SECONDS = 30 * 24 * 60 * 60
+const USER_FILES_TTL_SECONDS = 24 * 60 * 60
 const MAX_RECENT_FILES = 60
+const MAX_CONNECTED_PRINCIPALS = 200
+const MAX_KNOWN_FILE_KEYS = 300
 const TOKEN_HELP_URL = 'https://www.figma.com/developers/api#access-tokens'
 
 const storedAccountSchema = z.object({
@@ -58,6 +67,28 @@ const knownFileSchema = z.object({
   updatedAt: z.string(),
 })
 
+const stringListSchema = z.array(z.string())
+
+const catalogFilesSchema = z.array(
+  z.object({
+    key: z.string(),
+    name: z.string(),
+    thumbnailUrl: z.string().optional(),
+    lastModified: z.string().optional(),
+    projectId: z.string().optional(),
+    projectName: z.string().optional(),
+    teamId: z.string().optional(),
+    url: z.string(),
+  }),
+)
+
+const indexStatusSchema = z.object({
+  indexedFiles: z.number(),
+  trackedFiles: z.number(),
+  lastIndexedAt: z.string().optional(),
+  running: z.boolean().optional(),
+})
+
 export type KnownFigmaFileMeta = z.infer<typeof knownFileSchema>
 
 export class UserFigmaInputError extends Error {}
@@ -69,11 +100,22 @@ export interface ResolvedFigmaCaller {
   teamIds: string[]
   projectIds: string[]
   recentFiles: MyFigmaRecentFileView[]
+  cachedCatalogFiles: FigmaProjectFile[]
   tokenHelpUrl: string
   accountSettingsUrl?: string
 }
 
+interface ConnectedFigmaCallerRecord {
+  principalId: string
+  account: MyFigmaAccountView
+  teamIds: string[]
+  projectIds: string[]
+  recentFiles: MyFigmaRecentFileView[]
+  client: FigmaClient
+}
+
 export interface UserFigmaService {
+  sharedCache: FigmaCache
   status(principal: Principal, basePublicUrl?: string): Promise<MyFigmaConnectionView>
   connect(
     principal: Principal,
@@ -82,6 +124,11 @@ export interface UserFigmaService {
   ): Promise<MyFigmaConnectionView>
   disconnect(principal: Principal, basePublicUrl?: string): Promise<MyFigmaConnectionView>
   resolveCaller(principal: Principal, basePublicUrl?: string): Promise<ResolvedFigmaCaller>
+  listConnectedCallers(): Promise<ConnectedFigmaCallerRecord[]>
+  listKnownFileKeys(): Promise<string[]>
+  saveUserCatalogFiles(principalId: string, files: FigmaProjectFile[]): Promise<void>
+  saveIndexStatus(status: MyFigmaIndexStatusView): Promise<void>
+  getIndexStatus(): Promise<MyFigmaIndexStatusView | undefined>
   rememberFile(
     principalId: string,
     file: {
@@ -149,6 +196,27 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
     },
   }
 
+  const readStringList = async (key: string): Promise<string[]> => {
+    const parsed = stringListSchema.safeParse(await kv.get(key))
+    return parsed.success ? parsed.data : []
+  }
+
+  const addToList = async (key: string, value: string, maxLen: number) => {
+    const current = await readStringList(key)
+    if (current.includes(value)) return
+    const next = [value, ...current].slice(0, maxLen)
+    await kv.set(key, next)
+  }
+
+  const removeFromList = async (key: string, value: string) => {
+    const current = await readStringList(key)
+    if (!current.includes(value)) return
+    await kv.set(
+      key,
+      current.filter((item) => item !== value),
+    )
+  }
+
   const readStored = async (principalId: string) => {
     const parsed = storedUserFigmaSchema.safeParse(
       await kv.get(`${USER_FIGMA_PREFIX}${principalId}`),
@@ -156,11 +224,25 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
     return parsed.success ? parsed.data : undefined
   }
 
-  const openClient = async (sealedToken: string): Promise<FigmaClient | undefined> => {
+  const readCatalogFiles = async (principalId: string): Promise<FigmaProjectFile[]> => {
+    const parsed = catalogFilesSchema.safeParse(await kv.get(`${USER_FILES_PREFIX}${principalId}`))
+    return parsed.success ? parsed.data : []
+  }
+
+  const readIndexStatus = async (): Promise<MyFigmaIndexStatusView | undefined> => {
+    const parsed = indexStatusSchema.safeParse(await kv.get(FIGMA_INDEX_STATUS_KEY))
+    return parsed.success ? parsed.data : undefined
+  }
+
+  const openClient = async (
+    sealedToken: string,
+    viewerId?: string,
+  ): Promise<FigmaClient | undefined> => {
     try {
       const token = await deps.vault.open(sealedToken)
       return createFigmaClient({
         token,
+        ...(viewerId ? { viewerId } : {}),
         cache: cacheAdapter,
         ...(deps.figmaFetch ? { fetch: deps.figmaFetch } : {}),
       })
@@ -169,10 +251,10 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
     }
   }
 
-  const toView = (
+  const toView = async (
     stored: z.infer<typeof storedUserFigmaSchema> | undefined,
     basePublicUrl?: string,
-  ): MyFigmaConnectionView => {
+  ): Promise<MyFigmaConnectionView> => {
     const accountSettingsUrl = accountSettingsUrlOf(basePublicUrl ?? deps.config.server?.publicUrl)
     if (!stored) {
       return {
@@ -184,6 +266,7 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
         ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
       }
     }
+    const indexStatus = await readIndexStatus()
     return {
       connected: true,
       connectedAt: stored.connectedAt,
@@ -191,12 +274,15 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
       teamIds: stored.teamIds,
       projectIds: stored.projectIds,
       recentFiles: stored.recentFiles,
+      ...(indexStatus ? { indexStatus } : {}),
       tokenHelpUrl: TOKEN_HELP_URL,
       ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
     }
   }
 
   return {
+    sharedCache: cacheAdapter,
+
     async status(principal, basePublicUrl) {
       return toView(await readStored(principal.id), basePublicUrl)
     },
@@ -215,6 +301,7 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
           ...(scopes ? { teamIds: scopes.teamIds, projectIds: scopes.projectIds } : {}),
         }
         await kv.set(`${USER_FIGMA_PREFIX}${principal.id}`, updated)
+        await addToList(CONNECTED_PRINCIPALS_KEY, principal.id, MAX_CONNECTED_PRINCIPALS)
         return toView(updated, basePublicUrl)
       }
 
@@ -245,11 +332,14 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
         recentFiles: existing?.recentFiles ?? [],
       }
       await kv.set(`${USER_FIGMA_PREFIX}${principal.id}`, record)
+      await addToList(CONNECTED_PRINCIPALS_KEY, principal.id, MAX_CONNECTED_PRINCIPALS)
       return toView(record, basePublicUrl)
     },
 
     async disconnect(principal, basePublicUrl) {
       await kv.delete(`${USER_FIGMA_PREFIX}${principal.id}`)
+      await kv.delete(`${USER_FILES_PREFIX}${principal.id}`)
+      await removeFromList(CONNECTED_PRINCIPALS_KEY, principal.id)
       return toView(undefined, basePublicUrl)
     },
 
@@ -264,17 +354,22 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
           teamIds: [],
           projectIds: [],
           recentFiles: [],
+          cachedCatalogFiles: [],
           tokenHelpUrl: TOKEN_HELP_URL,
           ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
         }
       }
-      const client = await openClient(stored.sealedToken)
+      const [client, cachedCatalogFiles] = await Promise.all([
+        openClient(stored.sealedToken, stored.account.id),
+        readCatalogFiles(principal.id),
+      ])
       if (!client) {
         return {
           connected: false,
           teamIds: stored.teamIds,
           projectIds: stored.projectIds,
           recentFiles: stored.recentFiles,
+          cachedCatalogFiles,
           tokenHelpUrl: TOKEN_HELP_URL,
           ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
         }
@@ -286,10 +381,49 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
         teamIds: stored.teamIds,
         projectIds: stored.projectIds,
         recentFiles: stored.recentFiles,
+        cachedCatalogFiles,
         tokenHelpUrl: TOKEN_HELP_URL,
         ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
       }
     },
+
+    async listConnectedCallers() {
+      const registered = await readStringList(CONNECTED_PRINCIPALS_KEY)
+      const users = (await deps.store.users?.listUsers().catch(() => [])) ?? []
+      const ids = [...new Set([...registered, ...users.map((user) => user.id)])]
+      const callers: ConnectedFigmaCallerRecord[] = []
+      for (const principalId of ids) {
+        // oxlint-disable-next-line no-await-in-loop -- bounded by connected users
+        const stored = await readStored(principalId)
+        if (!stored) continue
+        // oxlint-disable-next-line no-await-in-loop -- decrypt per connected user
+        const client = await openClient(stored.sealedToken, stored.account.id)
+        if (!client) continue
+        callers.push({
+          principalId,
+          account: stored.account,
+          teamIds: stored.teamIds,
+          projectIds: stored.projectIds,
+          recentFiles: stored.recentFiles,
+          client,
+        })
+      }
+      return callers
+    },
+
+    async listKnownFileKeys() {
+      return readStringList(KNOWN_FILE_KEYS_KEY)
+    },
+
+    async saveUserCatalogFiles(principalId, files) {
+      await kv.set(`${USER_FILES_PREFIX}${principalId}`, files, USER_FILES_TTL_SECONDS)
+    },
+
+    async saveIndexStatus(status) {
+      await kv.set(FIGMA_INDEX_STATUS_KEY, status)
+    },
+
+    getIndexStatus: readIndexStatus,
 
     async rememberFile(principalId, file) {
       const existing = await readStored(principalId)
@@ -309,6 +443,8 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
         ...existing.recentFiles.filter((item) => item.fileKey !== file.fileKey),
       ].slice(0, MAX_RECENT_FILES)
       await kv.set(`${USER_FIGMA_PREFIX}${principalId}`, { ...existing, recentFiles: deduped })
+      await addToList(CONNECTED_PRINCIPALS_KEY, principalId, MAX_CONNECTED_PRINCIPALS)
+      await addToList(KNOWN_FILE_KEYS_KEY, file.fileKey, MAX_KNOWN_FILE_KEYS)
     },
 
     async rememberKnownFile(meta) {
@@ -331,6 +467,7 @@ function createUserFigmaService(deps: ServerDeps): UserFigmaService {
         updatedAt: deps.now().toISOString(),
       }
       await kv.set(key, next, KNOWN_FILE_TTL_SECONDS)
+      await addToList(KNOWN_FILE_KEYS_KEY, meta.fileKey, MAX_KNOWN_FILE_KEYS)
     },
 
     async getKnownFile(fileKey) {

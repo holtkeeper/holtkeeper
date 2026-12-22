@@ -5,6 +5,7 @@ import { z } from 'zod'
 
 import { type Env, type ServerDeps, principalOf, publicUrlOf, readBody } from '../context.ts'
 import { FIGMA_EXPORT_TTL_SECONDS, readStagedFigmaExport } from '../figma/exports.ts'
+import { figmaIndexerFor } from '../figma/indexer.ts'
 import { UserFigmaInputError, userFigmaServiceFor } from '../figma/user-connection.ts'
 
 const connectSchema = z.object({
@@ -48,7 +49,16 @@ export function figmaRoutes(deps: ServerDeps) {
       target: { type: 'user', id: principal.id },
       ...(connected.account?.handle ? { details: { figmaHandle: connected.account.handle } } : {}),
     })
+    figmaIndexerFor(deps).triggerBackground({ principalId: principal.id, refreshScopes: true })
     return c.json<MyFigmaConnectionView>(connected)
+  })
+
+  app.post('/me/figma/reindex', async (c) => {
+    const principal = principalOf(c)
+    await figmaIndexerFor(deps).sweep({ principalId: principal.id, refreshScopes: true })
+    return c.json<MyFigmaConnectionView>(
+      await userFigma.status(principal, publicUrlOf(deps, c)).catch(mapError),
+    )
   })
 
   app.delete('/me/figma', async (c) => {

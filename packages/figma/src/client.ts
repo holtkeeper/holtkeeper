@@ -175,15 +175,17 @@ export interface FigmaRasterAssetResult {
 
 export interface FigmaClientOptions {
   token: string
+  viewerId?: string
   cache?: FigmaCache
   fetch?: typeof fetch
   baseUrl?: string
 }
 
-const HEAD_TTL_SECONDS = 60
+const HEAD_TTL_SECONDS = 10 * 60
 const VERSIONED_TTL_SECONDS = 7 * 24 * 60 * 60
 const IMAGE_TTL_SECONDS = 25 * 60
-const TEAM_TTL_SECONDS = 5 * 60
+const TEAM_TTL_SECONDS = 30 * 60
+const ACCESS_TTL_SECONDS = 15 * 60
 const MAX_429_RETRIES = 2
 const MAX_MANIFEST_KEYS = 250
 const MAX_SVG_BYTES = 512 * 1024
@@ -581,6 +583,16 @@ export function createFigmaClient(options: FigmaClientOptions) {
     }
   }
 
+  const hasAccess = async (scope: 'file' | 'team' | 'project', id: string): Promise<boolean> => {
+    if (!cache || !options.viewerId) return true
+    return Boolean(await cache.get(`figma:access:${scope}:${options.viewerId}:${id}`))
+  }
+
+  const grantAccess = async (scope: 'file' | 'team' | 'project', id: string): Promise<void> => {
+    if (!cache || !options.viewerId) return
+    await cache.set(`figma:access:${scope}:${options.viewerId}:${id}`, true, ACCESS_TTL_SECONDS)
+  }
+
   const me = async (): Promise<FigmaUser> => {
     const raw = await request('GET', '/me')
     const parsed = meSchema.safeParse(raw)
@@ -593,11 +605,16 @@ export function createFigmaClient(options: FigmaClientOptions) {
     }
   }
 
-  const listTeamProjects = async (teamId: string): Promise<FigmaProject[]> => {
+  const listTeamProjects = async (
+    teamId: string,
+    opts?: { refresh?: boolean },
+  ): Promise<FigmaProject[]> => {
     const cacheKey = `figma:team:${teamId}`
-    const cached = await readCached(cache, cacheKey, cachedProjectsSchema)
-    if (cached) return cached
-    return dedupWith(projectsInflight, cacheKey, async () => {
+    if (!opts?.refresh && (await hasAccess('team', teamId))) {
+      const cached = await readCached(cache, cacheKey, cachedProjectsSchema)
+      if (cached) return cached
+    }
+    return dedupWith(projectsInflight, `${cacheKey}:${opts?.refresh ? 'r' : 'c'}`, async () => {
       const raw = await request('GET', `/teams/${encodeURIComponent(teamId)}/projects`)
       const parsed = teamProjectsSchema.safeParse(raw)
       if (!parsed.success) {
@@ -609,6 +626,7 @@ export function createFigmaClient(options: FigmaClientOptions) {
         teamId,
       }))
       if (cache) await cache.set(cacheKey, projects, TEAM_TTL_SECONDS)
+      await grantAccess('team', teamId)
       return projects
     })
   }
@@ -616,11 +634,14 @@ export function createFigmaClient(options: FigmaClientOptions) {
   const listProjectFiles = async (
     projectId: string,
     meta?: { projectName?: string; teamId?: string },
+    opts?: { refresh?: boolean },
   ): Promise<FigmaProjectFile[]> => {
     const cacheKey = `figma:project:${projectId}`
-    const cached = await readCached(cache, cacheKey, cachedProjectFilesSchema)
-    if (cached) return cached
-    return dedupWith(filesInflight, cacheKey, async () => {
+    if (!opts?.refresh && (await hasAccess('project', projectId))) {
+      const cached = await readCached(cache, cacheKey, cachedProjectFilesSchema)
+      if (cached) return cached
+    }
+    return dedupWith(filesInflight, `${cacheKey}:${opts?.refresh ? 'r' : 'c'}`, async () => {
       const raw = await request('GET', `/projects/${encodeURIComponent(projectId)}/files`)
       const parsed = projectFilesSchema.safeParse(raw)
       if (!parsed.success) {
@@ -638,6 +659,8 @@ export function createFigmaClient(options: FigmaClientOptions) {
         url: figmaNodeUrl(f.key, undefined, f.name),
       }))
       if (cache) await cache.set(cacheKey, files, TEAM_TTL_SECONDS)
+      await grantAccess('project', projectId)
+      await Promise.all(files.map((f) => grantAccess('file', f.key)))
       return files
     })
   }
@@ -647,7 +670,7 @@ export function createFigmaClient(options: FigmaClientOptions) {
     opts?: { refresh?: boolean },
   ): Promise<FigmaFileHead> => {
     const headKey = `figma:head:${fileKey}`
-    if (!opts?.refresh) {
+    if (!opts?.refresh && (await hasAccess('file', fileKey))) {
       const cached = await readCached(cache, headKey, cachedHeadSchema)
       if (cached) return cached
     }
@@ -680,8 +703,25 @@ export function createFigmaClient(options: FigmaClientOptions) {
           )
         }
       }
+      await grantAccess('file', fileKey)
       return head
     })
+  }
+
+  const getCachedFileIndex = async (
+    fileKey: string,
+  ): Promise<{ head: FigmaFileHead; entries: FileSearchEntry[] } | undefined> => {
+    if (!cache) return undefined
+    if (!(await hasAccess('file', fileKey))) return undefined
+    const head = await readCached(cache, `figma:head:${fileKey}`, cachedHeadSchema)
+    if (!head) return undefined
+    const entries = await readCached(
+      cache,
+      `figma:index:${fileKey}:${head.version}`,
+      cachedIndexSchema,
+    )
+    if (!entries) return undefined
+    return { head, entries }
   }
 
   const getFileIndex = async (
@@ -831,16 +871,17 @@ export function createFigmaClient(options: FigmaClientOptions) {
   const exportPngBase64 = async (
     fileKey: string,
     nodeIds: readonly string[],
-    opts?: { scale?: number; refresh?: boolean },
+    opts?: { scale?: number; maxDimension?: number; refresh?: boolean },
   ): Promise<FigmaPngExportItem[]> => {
     const scale = Math.max(0.5, Math.min(opts?.scale ?? 1, 3))
+    const maxDimSuffix = opts?.maxDimension ? `:m${opts.maxDimension}` : ''
     const ids = [...new Set(nodeIds.map((id) => id.trim()).filter(Boolean))]
     if (ids.length === 0) return []
     const head = await getFileHead(fileKey, { refresh: opts?.refresh })
     const missing: string[] = []
     const results = new Map<string, FigmaPngExportItem>()
     for (const nodeId of ids) {
-      const key = `figma:png:${fileKey}:${head.version}:${nodeId}:${scale}`
+      const key = `figma:png:${fileKey}:${head.version}:${nodeId}:${scale}${maxDimSuffix}`
       if (!opts?.refresh) {
         // oxlint-disable-next-line no-await-in-loop -- cache lookup per requested node
         const cached = await readCached(cache, key, cachedPngSchema)
@@ -865,9 +906,30 @@ export function createFigmaClient(options: FigmaClientOptions) {
             const res = await send(item.url).catch(() => undefined)
             if (res?.ok) {
               const buf = new Uint8Array(await res.arrayBuffer())
-              if (buf.byteLength > 0 && buf.byteLength <= MAX_PNG_BYTES) {
-                base64 = Buffer.from(buf).toString('base64')
-                mimeType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/png'
+              if (buf.byteLength > 0 && buf.byteLength <= MAX_ORIGINAL_BYTES) {
+                if (
+                  buf.byteLength <= MAX_PNG_BYTES &&
+                  (!opts?.maxDimension || buf.byteLength <= 384 * 1024)
+                ) {
+                  base64 = Buffer.from(buf).toString('base64')
+                  mimeType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/png'
+                } else {
+                  const maxDim = opts?.maxDimension ?? 1600
+                  const transformed = await transformRasterImage(buf, {
+                    format: 'webp',
+                    size: {
+                      kind: 'box',
+                      width: maxDim,
+                      height: maxDim,
+                      label: `${maxDim}x${maxDim}`,
+                    },
+                    quality: 80,
+                  }).catch(() => undefined)
+                  if (transformed && transformed.outputBytes <= MAX_PNG_BYTES) {
+                    base64 = Buffer.from(transformed.bytes).toString('base64')
+                    mimeType = transformed.mimeType
+                  }
+                }
               }
             }
           }
@@ -881,7 +943,7 @@ export function createFigmaClient(options: FigmaClientOptions) {
           await setVersioned(
             fileKey,
             head.version,
-            `figma:png:${fileKey}:${head.version}:${item.nodeId}:${scale}`,
+            `figma:png:${fileKey}:${head.version}:${item.nodeId}:${scale}${maxDimSuffix}`,
             entry,
           )
         }),
@@ -1314,6 +1376,7 @@ export function createFigmaClient(options: FigmaClientOptions) {
     listTeamProjects,
     listProjectFiles,
     getFileHead,
+    getCachedFileIndex,
     getFileIndex,
     inspectNode,
     getTokens,

@@ -34,11 +34,13 @@ export {
 export {
   buildFileSearchIndex,
   collectSpecAssets,
+  collectSpecCssNotes,
   collectSpecTokens,
   extractDesignSpec,
   formatFigmaColor,
   type DesignSpecAsset,
   type DesignSpecAssetKind,
+  type DesignSpecFigmaProps,
   type DesignSpecImageFill,
   type DesignSpecNode,
   type DesignSpecTextSegment,

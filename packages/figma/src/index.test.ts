@@ -5,6 +5,7 @@ import sharp from 'sharp'
 import {
   buildFileSearchIndex,
   collectSpecAssets,
+  collectSpecCssNotes,
   createFigmaClient,
   extractDesignSpec,
   extractFigmaUrls,
@@ -295,6 +296,97 @@ describe('Design spec extraction & search index', () => {
       '20:6:export-setting',
     ])
   })
+
+  test('extracts native Figma properties and CSS fidelity notes', () => {
+    const root: FigmaRawNode = {
+      id: '30:0',
+      name: 'Squircle Card',
+      type: 'FRAME',
+      absoluteBoundingBox: { x: 0, y: 0, width: 240, height: 120 },
+      layoutMode: 'HORIZONTAL',
+      itemReverseZIndex: true,
+      cornerRadius: 20,
+      cornerSmoothing: 0.6,
+      strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0, a: 1 } }],
+      strokeWeight: 2,
+      strokeAlign: 'OUTSIDE',
+      isMask: true,
+      relativeTransform: [
+        [0, -1, 0],
+        [1, 0, 0],
+      ],
+      children: [
+        {
+          id: '30:1',
+          name: 'Photo Title',
+          type: 'TEXT',
+          characters: 'Jackpot',
+          fills: [{ type: 'IMAGE', imageRef: 'img_gold', scaleMode: 'FILL' }],
+          style: {
+            fontFamily: 'Inter',
+            fontSize: 32,
+            fontWeight: 800,
+            paragraphSpacing: 12,
+          },
+          textTruncation: 'ENDING',
+          maxLines: 2,
+        },
+        {
+          id: '30:2',
+          name: 'Gradient Subtitle',
+          type: 'TEXT',
+          characters: 'Win Big',
+          fills: [
+            {
+              type: 'GRADIENT_LINEAR',
+              gradientHandlePositions: [
+                { x: 0, y: 0 },
+                { x: 1, y: 0 },
+              ],
+              gradientStops: [
+                { position: 0, color: { r: 1, g: 0.8, b: 0, a: 1 } },
+                { position: 1, color: { r: 1, g: 0.2, b: 0, a: 1 } },
+              ],
+            },
+          ],
+          style: { fontFamily: 'Inter', fontSize: 16, fontWeight: 600 },
+        },
+      ],
+    }
+
+    const spec = extractDesignSpec(root)
+    expect(spec.figma?.corners?.smoothing).toBe(0.6)
+    expect(spec.figma?.strokes?.align).toBe('OUTSIDE')
+    expect(spec.figma?.mask).toEqual({ isMask: true, maskType: 'ALPHA' })
+    expect(spec.figma?.transform?.rotationDeg).toBe(90)
+    expect(spec.css.transform).toContain('rotate(90deg)')
+    expect(spec.cssNotes?.some((n) => n.includes('iOS squircle'))).toBe(true)
+    expect(spec.cssNotes?.some((n) => n.includes('strokeAlign="OUTSIDE"'))).toBe(true)
+    expect(spec.cssNotes?.some((n) => n.includes('ALPHA mask'))).toBe(true)
+    expect(spec.cssNotes?.some((n) => n.includes('itemReverseZIndex=true'))).toBe(true)
+
+    const photoTitle = spec.children?.[0]
+    expect(photoTitle?.css['background-clip']).toBe('text')
+    expect(photoTitle?.css.color).toBe('transparent')
+    expect(photoTitle?.css['object-fit']).toBeUndefined()
+    expect(photoTitle?.css['-webkit-line-clamp']).toBe('2')
+    expect(photoTitle?.figma?.fills?.[0]?.imageRef).toBe('img_gold')
+    expect(photoTitle?.cssNotes?.some((n) => n.includes('img_gold'))).toBe(true)
+    expect(photoTitle?.cssNotes?.some((n) => n.includes('paragraphSpacing=12px'))).toBe(true)
+
+    const gradientSubtitle = spec.children?.[1]
+    expect(gradientSubtitle?.css['background-clip']).toBe('text')
+    expect(gradientSubtitle?.css.color).toBe('transparent')
+    expect(gradientSubtitle?.css.background).toContain('linear-gradient(')
+    expect(gradientSubtitle?.cssNotes?.some((n) => n.includes('gradient/multi-layer fill'))).toBe(
+      true,
+    )
+
+    const allNotes = collectSpecCssNotes(spec)
+    expect(allNotes.length).toBeGreaterThanOrEqual(7)
+    expect(allNotes.some((n) => n.nodeId === '30:0' && n.note.includes('iOS squircle'))).toBe(true)
+    expect(allNotes.some((n) => n.nodeId === '30:1' && n.note.includes('img_gold'))).toBe(true)
+  })
 })
 
 describe('Export helpers (sizes, SVGO, sharp)', () => {
@@ -566,5 +658,158 @@ describe('Figma client caching, invalidation, and retries', () => {
       caught = error
     }
     expect(caught).toBeInstanceOf(FigmaApiError)
+  })
+
+  test('downscales oversized inline PNG previews to WebP base64 instead of dropping them', async () => {
+    const width = 2000
+    const height = 1000
+    const noise = Buffer.alloc(width * height * 4)
+    for (let i = 0; i < noise.length; i += 4) {
+      noise[i] = (i * 37) % 256
+      noise[i + 1] = (i * 73) % 256
+      noise[i + 2] = (i * 19) % 256
+      noise[i + 3] = 255
+    }
+    const bigPng = await sharp(noise, { raw: { width, height, channels: 4 } })
+      .png({ compressionLevel: 0 })
+      .toBuffer()
+    expect(bigPng.byteLength).toBeGreaterThan(1536 * 1024)
+
+    const fakeFetch: typeof fetch = Object.assign(
+      async (input: string | URL | Request) => {
+        const rawUrl =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        const url = new URL(rawUrl)
+        if (url.hostname === 'cdn.figma.com') {
+          return new Response(new Uint8Array(bigPng), {
+            headers: { 'content-type': 'image/png' },
+          })
+        }
+        if (url.pathname === '/v1/files/BigFile' && url.searchParams.get('depth') === '1') {
+          return Response.json({
+            name: 'Big Design',
+            version: '1',
+            lastModified: '2026-12-22T12:00:00Z',
+            document: { id: '0:0', name: 'Doc', type: 'DOCUMENT', children: [] },
+          })
+        }
+        if (url.pathname === '/v1/images/BigFile') {
+          return Response.json({ images: { '9:1': 'https://cdn.figma.com/big.png' } })
+        }
+        return Response.json({ err: 'Not found' }, { status: 404 })
+      },
+      { preconnect: () => {} },
+    )
+
+    const { cache } = memoryCache()
+    const client = createFigmaClient({ token: 'figd_test', cache, fetch: fakeFetch })
+    const items = await client.exportPngBase64('BigFile', ['9:1'], {
+      scale: 0.5,
+      maxDimension: 1200,
+    })
+    expect(items[0]?.base64).toBeTruthy()
+    expect(items[0]?.mimeType).toBe('image/webp')
+    const decoded = await sharp(Buffer.from(items[0]!.base64!, 'base64')).metadata()
+    expect(decoded.format).toBe('webp')
+    expect(decoded.width).toBeLessThanOrEqual(1200)
+    expect(decoded.height).toBeLessThanOrEqual(1200)
+  })
+
+  test('reuses cached file indexes across authorized viewers and blocks unauthorized access', async () => {
+    let depth3Calls = 0
+    const { cache } = memoryCache()
+
+    const fakeFetch: typeof fetch = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const rawUrl =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        const url = new URL(rawUrl)
+        const token = new Headers(init?.headers).get('x-figma-token')
+        if (url.pathname === '/v1/projects/77/files') {
+          return Response.json({
+            name: 'Shared Project',
+            files: [
+              { key: 'FileShared', name: 'Shared UI', last_modified: '2026-12-22T10:00:00Z' },
+            ],
+          })
+        }
+        if (url.pathname === '/v1/files/FileSecret') {
+          if (token === 'tok-b') {
+            return Response.json({ err: 'Forbidden' }, { status: 403 })
+          }
+          return Response.json({
+            name: 'Secret UI',
+            version: '1',
+            lastModified: '2026-12-22T10:00:00Z',
+            document: { id: '0:0', name: 'Doc', type: 'DOCUMENT', children: [] },
+          })
+        }
+        if (url.pathname === '/v1/files/FileShared' && url.searchParams.get('depth') === '1') {
+          return Response.json({
+            name: 'Shared UI',
+            version: '3',
+            lastModified: '2026-12-22T10:00:00Z',
+            document: {
+              id: '0:0',
+              name: 'Doc',
+              type: 'DOCUMENT',
+              children: [{ id: '0:1', name: 'Page', type: 'CANVAS' }],
+            },
+          })
+        }
+        if (url.pathname === '/v1/files/FileShared' && url.searchParams.get('depth') === '3') {
+          depth3Calls += 1
+          return Response.json({
+            name: 'Shared UI',
+            version: '3',
+            lastModified: '2026-12-22T10:00:00Z',
+            document: {
+              id: '0:0',
+              name: 'Doc',
+              type: 'DOCUMENT',
+              children: [
+                {
+                  id: '0:1',
+                  name: 'Page',
+                  type: 'CANVAS',
+                  children: [{ id: '1:1', name: 'Header', type: 'FRAME' }],
+                },
+              ],
+            },
+          })
+        }
+        return Response.json({ err: 'Not found' }, { status: 404 })
+      },
+      { preconnect: () => {} },
+    )
+
+    const userA = createFigmaClient({ token: 'tok-a', viewerId: 'user-a', cache, fetch: fakeFetch })
+    const userB = createFigmaClient({ token: 'tok-b', viewerId: 'user-b', cache, fetch: fakeFetch })
+
+    await userA.getFileIndex('FileShared')
+    await userA.getFileIndex('FileSecret')
+    expect(depth3Calls).toBe(1)
+
+    expect(await userB.getCachedFileIndex('FileShared')).toBeUndefined()
+    expect(await userB.getCachedFileIndex('FileSecret')).toBeUndefined()
+
+    await userB.listProjectFiles('77')
+    const sharedCached = await userB.getCachedFileIndex('FileShared')
+    expect(sharedCached?.entries.some((e) => e.name === 'Header')).toBe(true)
+
+    const sharedFromIndex = await userB.getFileIndex('FileShared')
+    expect(sharedFromIndex.cached).toBe(true)
+    expect(depth3Calls).toBe(1)
+
+    let caught: unknown
+    try {
+      await userB.getFileIndex('FileSecret')
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(FigmaApiError)
+    if (caught instanceof FigmaApiError) {
+      expect(caught.status).toBe(403)
+    }
   })
 })

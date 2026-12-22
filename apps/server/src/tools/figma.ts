@@ -12,6 +12,7 @@ import {
   FigmaApiError,
   type FigmaProjectFile,
   collectSpecAssets,
+  collectSpecCssNotes,
   collectSpecTokens,
   figmaNodeUrl,
   normalizeNodeId,
@@ -23,6 +24,7 @@ import { z } from 'zod'
 
 import type { ServerDeps } from '../context.ts'
 import { type StagedFigmaExport, stageFigmaExport } from '../figma/exports.ts'
+import { figmaIndexerFor } from '../figma/indexer.ts'
 import {
   type KnownFigmaFileMeta,
   type ResolvedFigmaCaller,
@@ -62,6 +64,7 @@ export interface FigmaToolsAccess {
     teamId?: string
   }): Promise<void>
   getKnownFile(fileKey: string): Promise<KnownFigmaFileMeta | undefined>
+  triggerIndex?(): void
 }
 
 export function figmaToolsAccess(
@@ -80,6 +83,7 @@ export function figmaToolsAccess(
     rememberFile: (file) => service.rememberFile(principal.id, file),
     rememberKnownFile: (meta) => service.rememberKnownFile(meta),
     getKnownFile: (fileKey) => service.getKnownFile(fileKey),
+    triggerIndex: () => figmaIndexerFor(deps).triggerBackground(),
   }
 }
 
@@ -158,11 +162,21 @@ function renderSpecTree(node: DesignSpecNode, depth = 0, lines: string[] = []): 
   const asset = node.assetKind
     ? ` <${node.assetKind}${node.imageRef ? `:${node.imageRef.slice(0, 8)}` : ''}>`
     : ''
+  const flags: string[] = []
+  if (node.figma?.corners?.smoothing) {
+    flags.push(`squircle ${Math.round(node.figma.corners.smoothing * 100)}%`)
+  }
+  if (node.type === 'TEXT' && node.imageRef) flags.push('text-image-fill')
+  if (node.figma?.mask) flags.push(`mask:${node.figma.mask.maskType}`)
+  if (node.figma?.strokes?.align && node.figma.strokes.align !== 'INSIDE') {
+    flags.push(`stroke:${node.figma.strokes.align}`)
+  }
+  const flagPart = flags.length ? ` [${flags.join(', ')}]` : ''
   const text = node.text ? ` — "${node.text.replaceAll('\n', ' ').slice(0, 60)}"` : ''
   const color = node.css.color ?? node.css.background
   const colorPart = color ? ` · ${color}` : ''
   lines.push(
-    `${indent}- \`${node.id}\` **${node.name}** (${node.type})${size}${layout}${asset}${colorPart}${text}`,
+    `${indent}- \`${node.id}\` **${node.name}** (${node.type})${size}${layout}${asset}${flagPart}${colorPart}${text}`,
   )
   if (depth < 4) {
     for (const child of node.children ?? []) {
@@ -216,22 +230,31 @@ async function listAccessibleFiles(caller: ResolvedFigmaCaller): Promise<FigmaPr
     if (!byKey.has(file.key)) byKey.set(file.key, file)
   }
 
-  for (const teamId of caller.teamIds) {
-    // oxlint-disable-next-line no-await-in-loop -- bounded per configured team
-    const projects = await client.listTeamProjects(teamId).catch(() => [])
-    for (const project of projects) {
-      // oxlint-disable-next-line no-await-in-loop -- bounded per team project
-      const files = await client
-        .listProjectFiles(project.id, { projectName: project.name, teamId })
-        .catch(() => [])
-      for (const file of files) add(file)
-    }
+  for (const cached of caller.cachedCatalogFiles) {
+    add(cached)
   }
 
-  for (const projectId of caller.projectIds) {
-    // oxlint-disable-next-line no-await-in-loop -- bounded per configured project
-    const files = await client.listProjectFiles(projectId).catch(() => [])
-    for (const file of files) add(file)
+  if (
+    caller.cachedCatalogFiles.length === 0 &&
+    (caller.teamIds.length > 0 || caller.projectIds.length > 0)
+  ) {
+    for (const teamId of caller.teamIds) {
+      // oxlint-disable-next-line no-await-in-loop -- bounded per configured team
+      const projects = await client.listTeamProjects(teamId).catch(() => [])
+      for (const project of projects) {
+        // oxlint-disable-next-line no-await-in-loop -- bounded per team project
+        const files = await client
+          .listProjectFiles(project.id, { projectName: project.name, teamId })
+          .catch(() => [])
+        for (const file of files) add(file)
+      }
+    }
+
+    for (const projectId of caller.projectIds) {
+      // oxlint-disable-next-line no-await-in-loop -- bounded per configured project
+      const files = await client.listProjectFiles(projectId).catch(() => [])
+      for (const file of files) add(file)
+    }
   }
 
   for (const recent of caller.recentFiles) {
@@ -378,6 +401,9 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
               name: result.fileName,
               ...(caller.account?.handle ? { seenByHandle: caller.account.handle } : {}),
             })
+            if (!(await client.getCachedFileIndex(result.fileKey))) {
+              access.triggerIndex?.()
+            }
 
             const extraContent: McpExtraContent[] = []
             let previewDataUrl: string | undefined
@@ -396,6 +422,7 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
 
             const extractedTokens = collectSpecTokens(result.spec)
             const assets = collectSpecAssets(result.spec)
+            const cssNotes = collectSpecCssNotes(result.spec)
             const cssLines = Object.entries(result.spec.css).map(([k, v]) => `  ${k}: ${v};`)
             const lines = [
               `## ${result.fileName} / ${result.nodeName}`,
@@ -405,11 +432,28 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
               '```css',
               ...(cssLines.length ? cssLines : ['  /* no extracted CSS */']),
               '```',
+            ]
+            if (cssNotes.length > 0) {
+              lines.push('', '### CSS fidelity notes')
+              for (const n of cssNotes) {
+                lines.push(`- \`${n.nodeId}\` **${n.name}**: ${n.note}`)
+              }
+            }
+            if (result.spec.figma && Object.keys(result.spec.figma).length > 0) {
+              lines.push(
+                '',
+                '### Root Figma properties',
+                '```json',
+                JSON.stringify(result.spec.figma, null, 2),
+                '```',
+              )
+            }
+            lines.push(
               '',
               '### Layer tree',
               ...renderSpecTree(result.spec),
               ...renderAssetsMarkdown(assets),
-            ]
+            )
             if (extractedTokens.colors.length) {
               lines.push('', `Colors: ${extractedTokens.colors.slice(0, 12).join(', ')}`)
             }
@@ -423,6 +467,7 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
                 view: 'inspect',
                 ...result,
                 assets,
+                cssNotes,
                 extractedTokens,
                 ...(previewDataUrl ? { previewDataUrl } : {}),
               },
@@ -846,7 +891,13 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
           }> = []
 
           const filesToSearch = target.fileKey
-            ? [{ key: target.fileKey, name: target.title ?? target.fileKey }]
+            ? [
+                {
+                  key: target.fileKey,
+                  name: target.title ?? target.fileKey,
+                  url: figmaNodeUrl(target.fileKey, undefined, target.title ?? target.fileKey),
+                },
+              ]
             : await listAccessibleFiles(caller)
 
           const rankedFiles = filesToSearch.filter((f) => f.name.toLowerCase().includes(needle))
@@ -861,43 +912,85 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
             })
           }
 
-          const layerCandidates = target.fileKey
-            ? filesToSearch
-            : [
-                ...rankedFiles.slice(0, 4),
-                ...filesToSearch
-                  .filter((f) => !rankedFiles.some((r) => r.key === f.key))
-                  .slice(0, 4),
-              ]
+          const collectIndexMatches = (
+            fileKey: string,
+            fileName: string,
+            entries: ReadonlyArray<{
+              nodeId: string
+              name: string
+              path: string
+              textSnippet?: string
+            }>,
+          ) => {
+            const hitEntries = entries.filter(
+              (e) =>
+                e.name.toLowerCase().includes(needle) ||
+                e.path.toLowerCase().includes(needle) ||
+                (e.textSnippet?.toLowerCase().includes(needle) ?? false),
+            )
+            for (const entry of hitEntries.slice(0, 20)) {
+              matches.push({
+                kind: 'layer',
+                fileKey,
+                fileName,
+                nodeId: entry.nodeId,
+                name: entry.name,
+                path: `${fileName} / ${entry.path}`,
+                url: figmaNodeUrl(fileKey, entry.nodeId, fileName),
+              })
+              if (matches.length >= 60) break
+            }
+          }
 
-          for (const file of layerCandidates) {
-            try {
-              // oxlint-disable-next-line no-await-in-loop -- bounded candidate indexing
-              const indexed = await client.getFileIndex(file.key, { refresh: raw.refresh })
-              const hitEntries = indexed.entries.filter(
-                (e) =>
-                  e.name.toLowerCase().includes(needle) ||
-                  e.path.toLowerCase().includes(needle) ||
-                  (e.textSnippet?.toLowerCase().includes(needle) ?? false),
-              )
-              for (const entry of hitEntries.slice(0, 20)) {
-                matches.push({
-                  kind: 'layer',
-                  fileKey: file.key,
-                  fileName: indexed.head.name,
-                  nodeId: entry.nodeId,
-                  name: entry.name,
-                  path: `${indexed.head.name} / ${entry.path}`,
-                  url: figmaNodeUrl(file.key, entry.nodeId, indexed.head.name),
-                })
-                if (matches.length >= 60) break
-              }
-            } catch (error) {
-              if (error instanceof FigmaApiError && error.status === 403 && target.fileKey) {
-                return renderAccessRequest(access, file.key, target.nodeId, target.title)
+          const unindexedFiles: typeof filesToSearch = []
+          if (!raw.refresh) {
+            const cachedChecks = await Promise.all(
+              filesToSearch.slice(0, 80).map(async (file) => ({
+                file,
+                cached: await client.getCachedFileIndex(file.key),
+              })),
+            )
+            for (const { file, cached } of cachedChecks) {
+              if (cached) {
+                if (matches.length < 60) {
+                  collectIndexMatches(file.key, cached.head.name, cached.entries)
+                }
+              } else {
+                unindexedFiles.push(file)
               }
             }
-            if (matches.length >= 60) break
+          } else {
+            unindexedFiles.push(...filesToSearch)
+          }
+
+          const liveCandidates = target.fileKey
+            ? unindexedFiles.slice(0, 1)
+            : [
+                ...unindexedFiles
+                  .filter((f) => rankedFiles.some((r) => r.key === f.key))
+                  .slice(0, 3),
+                ...unindexedFiles
+                  .filter((f) => !rankedFiles.some((r) => r.key === f.key))
+                  .slice(0, 3),
+              ].slice(0, 3)
+
+          if (matches.length < 60) {
+            for (const file of liveCandidates) {
+              try {
+                // oxlint-disable-next-line no-await-in-loop -- bounded live fallback indexing
+                const indexed = await client.getFileIndex(file.key, { refresh: raw.refresh })
+                collectIndexMatches(file.key, indexed.head.name, indexed.entries)
+              } catch (error) {
+                if (error instanceof FigmaApiError && error.status === 403 && target.fileKey) {
+                  return renderAccessRequest(access, file.key, target.nodeId, target.title)
+                }
+              }
+              if (matches.length >= 60) break
+            }
+          }
+
+          if (unindexedFiles.length > liveCandidates.length) {
+            access.triggerIndex?.()
           }
 
           const lines = [`## Figma search results for "${raw.query}" (${matches.length})`, '']

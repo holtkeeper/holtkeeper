@@ -1,14 +1,20 @@
-import { CheckCircle2, ExternalLink, PenTool, Unplug } from 'lucide-react'
+import { CheckCircle2, ExternalLink, PenTool, RefreshCw, Unplug } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
-import { useConnectMyFigma, useDisconnectMyFigma, useMyFigma } from '../../api/queries.ts'
+import {
+  useConnectMyFigma,
+  useDisconnectMyFigma,
+  useMyFigma,
+  useReindexMyFigma,
+} from '../../api/queries.ts'
 import { formatDate } from '../../lib/format.ts'
 import { Button, Notice, Tag, TextField, buttonClass, notify } from '../../ui/index.ts'
 
 export function PersonalFigmaCard() {
   const figma = useMyFigma()
   const connect = useConnectMyFigma()
+  const reindex = useReindexMyFigma()
   const disconnect = useDisconnectMyFigma()
   const [token, setToken] = useState('')
   const [teamsInput, setTeamsInput] = useState('')
@@ -93,10 +99,34 @@ export function PersonalFigmaCard() {
                 {data.teamIds.length > 0 || data.projectIds.length > 0
                   ? `Search scope: ${data.teamIds.length} team(s), ${data.projectIds.length} project(s). `
                   : 'No teams configured yet (only recent/linked files are searched). '}
-                {data.recentFiles.length} remembered file(s). Encrypted at rest.
+                {data.recentFiles.length} remembered file(s).
+                {data.indexStatus
+                  ? ` Indexed ${data.indexStatus.indexedFiles} of ${data.indexStatus.trackedFiles} file(s)${data.indexStatus.lastIndexedAt ? ` (${formatDate(data.indexStatus.lastIndexedAt)})` : ''}.`
+                  : ''}{' '}
+                Encrypted at rest.
               </span>
             </div>
             <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                isPending={reindex.isPending}
+                onPress={() =>
+                  reindex.mutate(undefined, {
+                    onSuccess: (updated) =>
+                      notify.success(
+                        'Figma index synced',
+                        updated.indexStatus
+                          ? `Indexed ${updated.indexStatus.indexedFiles} of ${updated.indexStatus.trackedFiles} file(s).`
+                          : undefined,
+                      ),
+                    onError: (err) => notify.error('Figma sync failed', messageOf(err)),
+                  })
+                }
+              >
+                <RefreshCw className="size-3.5" />
+                Sync index
+              </Button>
               <Button variant="secondary" size="sm" onPress={() => setEditing(true)}>
                 Edit teams / token
               </Button>

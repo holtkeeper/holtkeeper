@@ -27,8 +27,11 @@ import { builtinSettings } from '@holtkeeper/settings'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { aesVault } from '@holtkeeper/vault'
 
+import { createApiCatalog } from '../src/api-surface/catalog.ts'
+import { createUsageIndex } from '../src/api-surface/usages.ts'
 import { createApp } from '../src/app.ts'
 import type { ServerDeps } from '../src/context.ts'
+import { createIssueChangeDiscovery } from '../src/jira-qa/discovery.ts'
 import { jiraQaServiceFor } from '../src/jira-qa/service.ts'
 
 const auth = headerAuth({
@@ -1377,5 +1380,149 @@ describe('Jira QA integration', () => {
     })
     expect(seenJql).toContain('updated >= -90d')
     expect(seenJql).toContain('currentUser()')
+  })
+
+  test('fast interactive discovery avoids crawling unrelated repos while keeping search and cached matches', async () => {
+    const store = memoryStore()
+    const listCommitCalls: string[] = []
+    const now = new Date('2026-12-22T12:00:00.000Z')
+    const repoPaths = Array.from({ length: 35 }, (_, i) => `acme/svc-${i}`)
+
+    await store.kv!.set(
+      'qa:history:work:acme/svc-5',
+      {
+        repo: { forge: 'work', path: 'acme/svc-5' },
+        readAt: '2026-12-22T10:00:00.000Z',
+        since: '2026-09-23T12:00:00.000Z',
+        defaultBranch: 'main',
+        branches: [
+          {
+            branch: 'main',
+            head: 'cachedsha',
+            capped: false,
+            commits: [
+              {
+                sha: 'cachedsha',
+                parents: ['prevsha'],
+                title: 'fix(BCT-5397): cached grid fix',
+                message: 'fix(BCT-5397): cached grid fix',
+                author: 'Nina',
+                at: '2026-12-22T09:50:00.000Z',
+              },
+            ],
+          },
+        ],
+        mergeRequests: [],
+      },
+      3600,
+    )
+
+    const fakeForge: GitForge = {
+      kind: 'gitlab',
+      async *listRepositories() {},
+      async getRepository(path) {
+        return {
+          path,
+          name: path,
+          defaultBranch: 'main',
+          webUrl: `https://git.example.com/${path}`,
+          cloneUrl: `https://git.example.com/${path}.git`,
+          archived: false,
+        }
+      },
+      async listMemberRepositories() {
+        return repoPaths.map((path) => ({
+          path,
+          name: path,
+          defaultBranch: 'main',
+          webUrl: `https://git.example.com/${path}`,
+          cloneUrl: `https://git.example.com/${path}.git`,
+          archived: false,
+          lastActivityAt: now.toISOString(),
+        }))
+      },
+      async readFile() {
+        return undefined
+      },
+      async findMergeRequest() {
+        return undefined
+      },
+      async updateMergeRequest() {
+        throw new Error('not used')
+      },
+      async commentOnMergeRequest() {},
+      async listPipelines() {
+        return []
+      },
+      async listJobs() {
+        return []
+      },
+      async listCommits(repo) {
+        listCommitCalls.push(repo)
+        return []
+      },
+      async searchMergeRequests() {
+        return [
+          {
+            repo: 'acme/mr-hit',
+            id: 77,
+            title: 'BCT-5397 localization grid',
+            description: '',
+            sourceBranch: 'feat/bct-5397',
+            targetBranch: 'main',
+            state: 'open',
+            draft: false,
+            labels: [],
+            author: 'jonas',
+            webUrl: 'https://git.example.com/acme/mr-hit/-/merge_requests/77',
+            headSha: 'mrhead77',
+            createdAt: '2026-12-22T11:00:00.000Z',
+            updatedAt: '2026-12-22T11:30:00.000Z',
+          },
+        ]
+      },
+      async searchCommits() {
+        return [
+          {
+            repo: 'acme/commit-hit',
+            sha: 'deadbeef1234',
+            parents: ['base0000'],
+            authorName: 'Alex',
+            authorEmail: 'alex@example.com',
+            authoredAt: '2026-12-22T11:40:00.000Z',
+            title: 'feat(BCT-5397): add DT translation keys',
+            message: 'feat(BCT-5397): add DT translation keys',
+            webUrl: 'https://git.example.com/acme/commit-hit/-/commit/deadbeef1234',
+          },
+        ]
+      },
+    }
+
+    const discover = createIssueChangeDiscovery(
+      {
+        config: parseConfig({
+          server: { auth, store, vaultKey: '0123456789abcdef0123456789abcdef' },
+          forges: {
+            work: { kind: 'gitlab', url: 'https://git.example.com', create: () => fakeForge },
+          },
+        }),
+        store,
+        now: () => now,
+      },
+      {
+        catalog: createApiCatalog({ analyses: store.analyses }),
+        usages: createUsageIndex({ analyses: store.analyses }),
+      },
+    )
+
+    const result = await discover('BCT-5397', { repoScope: 'all-accessible', fast: true })
+    expect(
+      listCommitCalls.every((repo) => repo === 'acme/mr-hit' || repo === 'acme/commit-hit'),
+    ).toBe(true)
+    expect(result.changes.map((c) => c.repo.path).toSorted()).toEqual([
+      'acme/commit-hit',
+      'acme/mr-hit',
+      'acme/svc-5',
+    ])
   })
 })

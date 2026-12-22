@@ -1943,6 +1943,14 @@ export function useConnectMyFigma() {
   })
 }
 
+export function useReindexMyFigma() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.reindexMyFigma(),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.myFigma }),
+  })
+}
+
 export function useDisconnectMyFigma() {
   const client = useQueryClient()
   return useMutation({

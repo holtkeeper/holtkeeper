@@ -5020,6 +5020,13 @@ export interface MyFigmaRecentFileView {
   seenAt: string
 }
 
+export interface MyFigmaIndexStatusView {
+  indexedFiles: number
+  trackedFiles: number
+  lastIndexedAt?: string
+  running?: boolean
+}
+
 export interface MyFigmaConnectionView {
   connected: boolean
   connectedAt?: string
@@ -5027,6 +5034,7 @@ export interface MyFigmaConnectionView {
   teamIds: string[]
   projectIds: string[]
   recentFiles: MyFigmaRecentFileView[]
+  indexStatus?: MyFigmaIndexStatusView
   tokenHelpUrl: string
   accountSettingsUrl?: string
 }

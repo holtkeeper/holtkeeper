@@ -825,6 +825,7 @@ export const api = {
   myFigma: () => request<MyFigmaConnectionView>('GET', '/api/me/figma'),
   connectMyFigma: (input: MyFigmaConnectInput) =>
     request<MyFigmaConnectionView>('PUT', '/api/me/figma', { body: input }),
+  reindexMyFigma: () => request<MyFigmaConnectionView>('POST', '/api/me/figma/reindex'),
   disconnectMyFigma: () => request<MyFigmaConnectionView>('DELETE', '/api/me/figma'),
 
   myGitLab: () => request<MyGitLabConnectionView>('GET', '/api/me/gitlab'),
