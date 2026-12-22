@@ -73,10 +73,17 @@ interface SlackUserInfo {
   isBot: boolean
 }
 
+interface SlackUserGroupInfo {
+  id: string
+  handle: string
+  name: string
+}
+
 export interface SlackDirectory {
   authTest(): Promise<SlackBotInfo | undefined>
   listChannels(): Promise<SlackChannelInfo[]>
   userInfo(userId: string): Promise<SlackUserInfo | undefined>
+  listUserGroups?(): Promise<SlackUserGroupInfo[]>
 }
 
 /** Options of `slackWebApi` and `slackWebPoster`. */
@@ -296,6 +303,19 @@ const userInfoSchema = z.object({
     .optional(),
 })
 
+const userGroupsSchema = z.object({
+  ok: z.boolean().optional(),
+  usergroups: z
+    .array(
+      z.object({
+        id: z.string(),
+        handle: z.string().optional(),
+        name: z.string().optional(),
+      }),
+    )
+    .optional(),
+})
+
 const MAX_DIRECTORY_CHANNELS = 500
 
 export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
@@ -377,6 +397,18 @@ export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
         ...(email ? { email } : {}),
         isBot: u.is_bot === true,
       }
+    },
+    async listUserGroups() {
+      const raw = await getJson('usergroups.list')
+      const parsed = userGroupsSchema.safeParse(raw)
+      if (!parsed.success || parsed.data.ok !== true) return []
+      return (parsed.data.usergroups ?? [])
+        .filter((g) => Boolean(g.handle))
+        .map((g) => ({
+          id: g.id,
+          handle: g.handle!,
+          name: g.name ?? g.handle!,
+        }))
     },
   }
 }

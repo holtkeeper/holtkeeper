@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { messageOf } from '../../api/client.ts'
 import {
   useJiraBoards,
+  useJiraMyProjects,
   useJiraOverview,
   useRefreshJiraBoards,
   useRotateJiraWebhook,
@@ -213,26 +214,34 @@ export function JiraBoardsPage() {
   const updateBoard = useUpdateJiraBoard()
 
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<'all' | 'active'>('all')
+  const [filter, setFilter] = useState<'all' | 'active' | 'mine'>('all')
   const [defaultsOpen, setDefaultsOpen] = useState(false)
   const [addingJira, setAddingJira] = useState(false)
 
   const canAddCredential = can('credentials:write')
+  const ov = overview.data
+  const myProjects = useJiraMyProjects(90, Boolean(ov?.activeCredential) && filter === 'mine')
+  const myProjectSet = new Set(myProjects.data?.projectKeys ?? [])
 
   const boards = boardsQuery.data?.boards ?? []
   const canWrite = overview.data?.canWrite ?? boardsQuery.data?.canWrite ?? false
 
-  const filtered = boards.filter((board) => {
-    if (filter === 'active' && !board.enabled) return false
-    const q = query.trim().toLowerCase()
-    if (!q) return true
-    return (
-      board.name.toLowerCase().includes(q) ||
-      (board.projectKey?.toLowerCase().includes(q) ?? false) ||
-      (board.projectName?.toLowerCase().includes(q) ?? false) ||
-      String(board.boardId).includes(q)
-    )
-  })
+  const filtered = boards
+    .filter((board) => {
+      if (filter === 'active' && !board.enabled) return false
+      if (filter === 'mine' && (!board.projectKey || !myProjectSet.has(board.projectKey))) {
+        return false
+      }
+      const q = query.trim().toLowerCase()
+      if (!q) return true
+      return (
+        board.name.toLowerCase().includes(q) ||
+        (board.projectKey?.toLowerCase().includes(q) ?? false) ||
+        (board.projectName?.toLowerCase().includes(q) ?? false) ||
+        String(board.boardId).includes(q)
+      )
+    })
+    .toSorted((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name))
 
   const openBoardId = search.board
   const openIndex =
@@ -264,8 +273,6 @@ export function JiraBoardsPage() {
     )
   }
 
-  const ov = overview.data
-
   return (
     <Page
       crumbs={[{ label: 'Jira' }]}
@@ -282,6 +289,7 @@ export function JiraBoardsPage() {
           options={[
             { id: 'all', label: 'All boards' },
             { id: 'active', label: 'Active only' },
+            { id: 'mine', label: 'My boards (90d)' },
           ]}
           value={filter}
           onChange={setFilter}
@@ -387,14 +395,28 @@ export function JiraBoardsPage() {
           ) : null}
 
           <div className="overflow-hidden rounded-xl border border-line bg-panel">
-            {filtered.length === 0 ? (
+            {filter === 'mine' && myProjects.isPending ? (
+              <div className="p-4">
+                <Placeholder className="h-40" />
+              </div>
+            ) : filtered.length === 0 ? (
               <EmptyState
                 icon={<Kanban />}
-                title={query || filter === 'active' ? 'No matching boards' : 'No boards visible'}
+                title={
+                  filter === 'mine' && myProjects.data && !myProjects.data.resolved
+                    ? 'Jira account not linked'
+                    : query || filter !== 'all'
+                      ? 'No matching boards'
+                      : 'No boards visible'
+                }
                 description={
-                  boards.length === 0
-                    ? 'The technical Jira account cannot see any Agile boards yet, or boards need a refresh.'
-                    : 'Adjust your search or switch back to All boards.'
+                  filter === 'mine' && myProjects.data && !myProjects.data.resolved
+                    ? 'Connect your personal Jira token in Account settings, or ensure your Holtkeeper email matches your Jira account.'
+                    : filter === 'mine'
+                      ? 'No Jira issues assigned to or reported by you were updated in the last 90 days.'
+                      : boards.length === 0
+                        ? 'The technical Jira account cannot see any Agile boards yet, or boards need a refresh.'
+                        : 'Adjust your search or switch back to All boards.'
                 }
               />
             ) : (

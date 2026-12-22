@@ -1293,4 +1293,89 @@ describe('Jira QA integration', () => {
     expect(enabledBody.board.enabled).toBe(true)
     expect(enabledBody.board.testingStatuses).toEqual(['200'])
   })
+
+  test('returns active Jira project keys for the signed-in user over the last 90 days', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+      validateOptions: validateJiraCredentialOptions,
+    })
+
+    await credentials.create({
+      kind: 'jira',
+      name: 'Winfinity Cloud',
+      url: 'https://winfinity.atlassian.net',
+      secret: 'bot-token',
+      scope: { all: true },
+      options: {
+        authKind: 'bearer',
+        flavor: 'cloud',
+      },
+    })
+
+    let seenJql = ''
+    const app = createApp({
+      config: parseConfig({
+        server: { auth, store, vaultKey: '0123456789abcdef0123456789abcdef' },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, qaSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      jiraFetch: async (input: string) => {
+        const url = new URL(input)
+        if (url.pathname.endsWith('/myself')) {
+          return Response.json({
+            accountId: 'acc-me',
+            displayName: 'Alice Dev',
+            emailAddress: 'alice@example.com',
+          })
+        }
+        if (url.pathname.endsWith('/search/jql')) {
+          seenJql = url.searchParams.get('jql') ?? ''
+          return Response.json({
+            issues: [
+              { key: 'DGT-10', fields: { summary: 'A', project: { key: 'DGT' } } },
+              { key: 'ABH-20', fields: { summary: 'B', project: { key: 'ABH' } } },
+              { key: 'DGT-11', fields: { summary: 'C', project: { key: 'DGT' } } },
+            ],
+          })
+        }
+        return Response.json({}, { status: 404 })
+      },
+      now: () => new Date('2026-12-22T12:00:00.000Z'),
+    })
+
+    const headers = { 'x-forwarded-user': 'admin', 'x-forwarded-groups': 'admin' }
+    const connect = await app.request('/api/me/jira', {
+      method: 'PUT',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'alice@example.com', token: 'personal-token' }),
+    })
+    expect(connect.status).toBe(200)
+
+    const res = await app.request('/api/jira/boards/my-projects?days=90', { headers })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      projectKeys: string[]
+      days: number
+      resolved: boolean
+      accountName?: string
+    }
+    expect(body).toEqual({
+      projectKeys: ['ABH', 'DGT'],
+      days: 90,
+      resolved: true,
+      accountName: 'Alice Dev',
+    })
+    expect(seenJql).toContain('updated >= -90d')
+    expect(seenJql).toContain('currentUser()')
+  })
 })

@@ -4,6 +4,7 @@ import type {
   JiraBoardList,
   JiraCredentialAccountView,
   JiraDeliveryList,
+  JiraMyActiveProjects,
   JiraOverview,
   JiraPreviewResult,
   JiraWebhookSecretResult,
@@ -173,6 +174,15 @@ export function jiraRoutes(deps: ServerDeps) {
   app.get('/jira/boards', async (c) => {
     const principal = authorizeRead(c)
     return c.json<JiraBoardList>(await service.listBoards(principal).catch(mapError))
+  })
+
+  app.get('/jira/boards/my-projects', async (c) => {
+    const principal = authorizeRead(c)
+    const daysRaw = Number(c.req.query('days'))
+    const days = Number.isFinite(daysRaw) && daysRaw > 0 ? Math.min(Math.round(daysRaw), 365) : 90
+    return c.json<JiraMyActiveProjects>(
+      await service.myActiveProjects(principal, days).catch(mapError),
+    )
   })
 
   app.post('/jira/boards/refresh', async (c) => {

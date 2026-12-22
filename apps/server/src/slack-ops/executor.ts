@@ -113,6 +113,47 @@ export interface ExecutionOutcome {
   errors: string[]
 }
 
+const SLACK_FORMATTED_MENTION =
+  /<!subteam\^[A-Z0-9]+(?:\|[^>]+)?>|<@[UW][A-Z0-9]+>|<!(?:here|channel)>/gu
+const RAW_HANDLE_MENTION = /(?<![\w@])@([a-z0-9][a-z0-9._-]{1,40})/giu
+const IGNORED_HANDLES = new Set(['mention', 'holtkeeper'])
+
+export async function resolveApprovalMentions(
+  playbook: string,
+  directory?: SlackDirectory,
+): Promise<string[]> {
+  if (!playbook) return []
+  const relevantLines = playbook.split(/\r?\n/u).filter((line) => /approv/iu.test(line))
+  if (!relevantLines.length) return []
+
+  const formatted: string[] = []
+  const handles: string[] = []
+  for (const line of relevantLines) {
+    let scrubbed = line
+    for (const match of line.matchAll(SLACK_FORMATTED_MENTION)) {
+      formatted.push(match[0])
+      scrubbed = scrubbed.replace(match[0], ' ')
+    }
+    for (const match of scrubbed.matchAll(RAW_HANDLE_MENTION)) {
+      const handle = match[1]
+      if (!handle || IGNORED_HANDLES.has(handle.toLowerCase())) continue
+      handles.push(handle)
+    }
+  }
+
+  const resolvedHandles: string[] = []
+  if (handles.length > 0) {
+    const groups = (await directory?.listUserGroups?.().catch(() => [])) ?? []
+    const byHandle = new Map(groups.map((g) => [g.handle.toLowerCase(), g]))
+    for (const handle of handles) {
+      const group = byHandle.get(handle.toLowerCase())
+      resolvedHandles.push(group ? `<!subteam^${group.id}|@${group.handle}>` : `@${handle}`)
+    }
+  }
+
+  return [...new Set([...formatted, ...resolvedHandles])]
+}
+
 export async function executeProposal(
   deps: ServerDeps,
   options: {
@@ -121,9 +162,10 @@ export async function executeProposal(
     proposal: SlackReleaseProposal
     actor: SlackActor
     poster?: SlackPoster
+    directory?: SlackDirectory
   },
 ): Promise<ExecutionOutcome> {
-  const { channel, threadTs, proposal, actor, poster } = options
+  const { channel, threadTs, proposal, actor, poster, directory } = options
   const ops = deps.store.slackOps
   const lines: string[] = []
   const watchers: SlackOpsWatcherRecord[] = []
@@ -201,6 +243,7 @@ export async function executeProposal(
         let autoMergeNote = ''
         let autoMergeState: 'merged' | 'auto-merge-armed' | 'pending-pipeline' | 'blocked' =
           'pending-pipeline'
+        let mergeBlockers: string[] = []
         if (item.autoMerge !== false && forge.setMergeRequestAutoMerge) {
           // oxlint-disable-next-line no-await-in-loop
           const mergeRes = await forge.setMergeRequestAutoMerge(repo.path, existing.id, {
@@ -208,6 +251,7 @@ export async function executeProposal(
             squash: item.squash ?? false,
           })
           autoMergeState = mergeRes.state
+          mergeBlockers = mergeRes.blockers ?? []
           if (mergeRes.state === 'auto-merge-armed') {
             autoMergeNote = `auto-merge armed (squash: ${item.squash ? 'on' : 'off'})`
           } else if (mergeRes.state === 'merged') {
@@ -215,7 +259,9 @@ export async function executeProposal(
           } else if (mergeRes.state === 'pending-pipeline') {
             autoMergeNote = 'waiting for pipeline to arm auto-merge'
           } else {
-            autoMergeNote = `auto-merge blocked: ${mergeRes.reason ?? 'check MR'}`
+            autoMergeNote = mergeBlockers.length
+              ? 'auto-merge blocked'
+              : `auto-merge blocked: ${mergeRes.reason ?? 'check MR'}`
           }
         }
 
@@ -228,8 +274,18 @@ export async function executeProposal(
         const versionHint = item.nextVersion
           ? ` · Suggested version: \`${item.tag ?? item.nextVersion}\` (${item.bump ?? 'patch'})`
           : ''
+        let blockerCallout = ''
+        if (mergeBlockers.length > 0) {
+          const needsApproval = mergeBlockers.some((b) => b.includes('approval'))
+          const mentions = needsApproval
+            ? // oxlint-disable-next-line no-await-in-loop
+              await resolveApprovalMentions(channel.playbook, directory)
+            : []
+          const mentionPrefix = mentions.length ? `${mentions.join(' ')} — ` : ''
+          blockerCallout = `\n  ⚠️ ${mentionPrefix}Needs action before merge: ${mergeBlockers.join('; ')}`
+        }
         lines.push(
-          `• *${repo.path}*: ${created ? 'Created' : 'Using existing'} <${existing.webUrl}|!${existing.id}> (\`${sourceBranch}\` → \`${targetBranch}\`)${autoMergeNote ? ` · ${autoMergeNote}` : ''}${versionHint}${taskSummary}`,
+          `• *${repo.path}*: ${created ? 'Created' : 'Using existing'} <${existing.webUrl}|!${existing.id}> (\`${sourceBranch}\` → \`${targetBranch}\`)${autoMergeNote ? ` · ${autoMergeNote}` : ''}${versionHint}${taskSummary}${blockerCallout}`,
         )
 
         const watcher: SlackOpsWatcherRecord = {
@@ -247,6 +303,7 @@ export async function executeProposal(
             squash: item.squash ?? false,
             autoMerge: item.autoMerge !== false,
             autoMergeArmed: autoMergeState === 'auto-merge-armed',
+            reportedBlockers: mergeBlockers,
             notablePatterns: proposal.notablePatterns,
             nextVersion: item.nextVersion,
             bump: item.bump,

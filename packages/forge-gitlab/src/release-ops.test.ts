@@ -105,7 +105,49 @@ describe('GitLab release and deploy operations', () => {
     })
     expect(await blocked.forge.setMergeRequestAutoMerge!('acme/storefront-web', 14)).toEqual({
       state: 'blocked',
-      reason: 'conflict',
+      reason: 'merge conflicts must be resolved',
+      blockers: ['merge conflicts must be resolved'],
+    })
+
+    const armedNeedsApproval = makeForge((req) => {
+      if (req.method === 'PUT') {
+        return Response.json({ state: 'opened', merge_when_pipeline_succeeds: true })
+      }
+      if (req.path.endsWith('/approvals')) {
+        return Response.json({ approvals_required: 1, approvals_left: 1, approved: false })
+      }
+      return Response.json({
+        state: 'opened',
+        detailed_merge_status: 'not_approved',
+        blocking_discussions_resolved: true,
+      })
+    })
+    expect(
+      await armedNeedsApproval.forge.setMergeRequestAutoMerge!('acme/storefront-web', 14),
+    ).toEqual({
+      state: 'auto-merge-armed',
+      blockers: ['needs 1 approval from a developer'],
+    })
+
+    const blockedApprovalAndThreads = makeForge((req) => {
+      if (req.method === 'PUT') {
+        return Response.json({ message: 'Branch cannot be merged' }, { status: 405 })
+      }
+      if (req.path.endsWith('/approvals')) {
+        return Response.json({ approvals_required: 2, approvals_left: 2, approved: false })
+      }
+      return Response.json({
+        state: 'opened',
+        detailed_merge_status: 'not_approved',
+        blocking_discussions_resolved: false,
+      })
+    })
+    expect(
+      await blockedApprovalAndThreads.forge.setMergeRequestAutoMerge!('acme/storefront-web', 14),
+    ).toEqual({
+      state: 'blocked',
+      reason: 'needs 2 approvals from a developer; unresolved discussions must be resolved',
+      blockers: ['needs 2 approvals from a developer', 'unresolved discussions must be resolved'],
     })
   })
 

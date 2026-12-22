@@ -12,6 +12,7 @@ import type {
   JiraDefaults,
   JiraDefaultsInput,
   JiraDeliveryList,
+  JiraMyActiveProjects,
   JiraOverview,
   JiraPreviewResult,
   JiraWebhookSecretResult,
@@ -59,6 +60,7 @@ import { type ChangeWithRefs, analyzeChangeDependencies } from './dependencies.t
 import { createIssueChangeDiscovery, loadChangeDiff } from './discovery.ts'
 import { buildDeltaComment, buildNoChangesComment, buildRoundOneComment } from './format.ts'
 import { resolveJiraQaMessages } from './messages.ts'
+import { userJiraServiceFor } from './user-connection.ts'
 
 const DEFAULTS_KEY = 'jira:qa:defaults'
 const POLL_INTERVAL_SECONDS = 120
@@ -166,6 +168,7 @@ export interface JiraQaService {
   ): Promise<JiraOverview>
   rotateWebhookSecret(publicUrl: string): Promise<JiraWebhookSecretResult>
   listBoards(principal: Principal): Promise<JiraBoardList>
+  myActiveProjects(principal: Principal, days?: number): Promise<JiraMyActiveProjects>
   refreshBoards(principal: Principal): Promise<JiraBoardList>
   boardDetail(boardId: number, principal: Principal): Promise<JiraBoardDetail>
   updateBoard(
@@ -1184,6 +1187,57 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
         boards: records.map((rec) => toBoardView(rec, stored, fbLang, byBoard.get(rec.boardId))),
         canWrite,
       }
+    },
+
+    async myActiveProjects(principal, rawDays = 90) {
+      const days = Math.min(Math.max(Math.round(rawDays) || 90, 1), 365)
+      const stored = await readStoredDefaults()
+      const { active } = await activeCredentialOf(stored)
+      if (!active) return { projectKeys: [], days, resolved: false }
+
+      const cacheKey = `jira:my-projects:${active.stored.id}:${principal.id}:${days}`
+      const cached = z
+        .object({
+          projectKeys: z.array(z.string()),
+          days: z.number(),
+          resolved: z.boolean(),
+          accountName: z.string().optional(),
+        })
+        .safeParse(await kv.get(cacheKey))
+      if (cached.success) return cached.data
+
+      const caller = await userJiraServiceFor(deps)
+        .resolveCaller(principal)
+        .catch(() => undefined)
+      if (!caller) return { projectKeys: [], days, resolved: false }
+
+      let searchClient: JiraClient
+      let jql: string
+      if (caller.mode === 'personal') {
+        searchClient = caller.client
+        jql = `(assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND updated >= -${days}d ORDER BY updated DESC`
+      } else if (caller.me) {
+        searchClient = await openClient(active.stored)
+        const userRef =
+          caller.flavor === 'cloud' ? caller.me.id : (caller.me.username ?? caller.me.id)
+        const safeRef = userRef.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+        jql = `(assignee = "${safeRef}" OR reporter = "${safeRef}") AND updated >= -${days}d ORDER BY updated DESC`
+      } else {
+        return { projectKeys: [], days, resolved: false }
+      }
+
+      const issues = await searchClient.searchIssues(jql, { limit: 100 }).catch(() => [])
+      const projectKeys = [
+        ...new Set(issues.map((issue) => issue.projectKey).filter(Boolean)),
+      ].toSorted()
+      const result: JiraMyActiveProjects = {
+        projectKeys,
+        days,
+        resolved: true,
+        ...(caller.me?.displayName ? { accountName: caller.me.displayName } : {}),
+      }
+      await kv.set(cacheKey, result, 600)
+      return result
     },
 
     async refreshBoards(principal) {

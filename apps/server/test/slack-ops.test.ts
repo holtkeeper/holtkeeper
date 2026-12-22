@@ -1643,4 +1643,195 @@ describe('Slack release and deploy agent', () => {
     })
     expect(deletedRes.status).toBe(200)
   })
+
+  test('mentions configured Slack user group when release MR needs developer approval before auto-merge', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test-token'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-alice',
+    })
+
+    await store.slackOps!.putChannel({
+      channelId: 'C_REL',
+      name: 'releases',
+      isPrivate: false,
+      isMember: true,
+      enabled: true,
+      scope: { repos: ['gl:acme/web'] },
+      triggerMode: 'smart',
+      allowChannelMembers: true,
+      playbook:
+        'If a release MR needs developer approval before auto-merge, tag @bct_frontend to approve it.',
+      notableJobPatterns: [],
+      updatedAt: NOW_ISO,
+    })
+
+    const posted: { ts: string; threadTs?: string; text: string }[] = []
+    let seq = 0
+    const slackPoster = {
+      post: async (input: { channel: string; threadTs?: string; text: string }) => {
+        const ts = `${NOW_SEC}.${++seq}`
+        posted.push({
+          ts,
+          ...(input.threadTs ? { threadTs: input.threadTs } : {}),
+          text: input.text,
+        })
+        return { ok: true, ts, channel: input.channel }
+      },
+      update: async (input: { channel: string; ts: string; text: string }) => ({
+        ok: true,
+        ts: input.ts,
+        channel: input.channel,
+      }),
+    }
+
+    const slackFetch: typeof fetch = (async (input) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const url = new URL(rawUrl)
+      if (url.pathname.endsWith('/users.info')) {
+        return json({
+          ok: true,
+          user: { id: 'U_ALICE', name: 'alice', real_name: 'Alice Release', is_bot: false },
+        })
+      }
+      if (url.pathname.endsWith('/usergroups.list')) {
+        return json({
+          ok: true,
+          usergroups: [{ id: 'S_BCT', handle: 'bct_frontend', name: 'BCT Frontend' }],
+        })
+      }
+      return json({ ok: true })
+    }) as typeof fetch
+
+    const forge: GitForge = {
+      kind: 'gitlab',
+      async *listRepositories() {},
+      repoWebUrl: (path) => `https://git.example.com/${path}`,
+      getRepository: async (path) => ({
+        id: path,
+        name: 'web',
+        path,
+        defaultBranch: 'release',
+        webUrl: `https://git.example.com/${path}`,
+        cloneUrl: `https://git.example.com/${path}.git`,
+        archived: false,
+      }),
+      readFile: async () => undefined,
+      listCommits: async () => [],
+      listTags: async () => [],
+      findMergeRequest: async () => undefined,
+      createMergeRequest: async (_repo, input) => ({
+        id: 77,
+        title: input.title,
+        description: input.description ?? '',
+        sourceBranch: input.sourceBranch,
+        targetBranch: input.targetBranch,
+        state: 'open',
+        draft: false,
+        labels: [],
+        author: 'alice',
+        webUrl: 'https://git.example.com/acme/web/-/merge_requests/77',
+        headSha: 'abc123',
+      }),
+      setMergeRequestAutoMerge: async () => ({
+        state: 'auto-merge-armed',
+        blockers: ['needs 1 approval from a developer'],
+      }),
+      updateMergeRequest: async () => {
+        throw new Error('unused')
+      },
+      commentOnMergeRequest: async () => {},
+      listPipelines: async () => [],
+      listJobs: async () => [],
+    }
+
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => ({
+        id: 'u-alice',
+        name: 'Alice Release',
+        provider: 'test',
+        grants: [{ scope: { all: true }, actions: ['*'] }],
+      }),
+    }
+
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: { gl: { create: () => forge } },
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      slackPoster: () => slackPoster,
+      slackFetch,
+      now: () => new Date(NOW_ISO),
+    }
+
+    await store.slackOps!.putThread({
+      id: 'st-approval',
+      channelId: 'C_REL',
+      threadTs: '60.1',
+      repos: ['gl:acme/web'],
+      state: {
+        messages: [],
+        proposals: [
+          {
+            id: 'sp-approval-1',
+            kind: 'create-release-mr',
+            status: 'pending',
+            createdAt: NOW_ISO,
+            requestedByName: 'Alice Release',
+            items: [
+              {
+                repo: 'gl:acme/web',
+                sourceBranch: 'dev',
+                targetBranch: 'release',
+                squash: false,
+                autoMerge: true,
+                tasks: [],
+              },
+            ],
+            notablePatterns: [],
+            messageTs: '60.2',
+          },
+        ],
+      },
+      lastMessageAt: NOW_ISO,
+      createdAt: NOW_ISO,
+    })
+
+    const service = slackOpsServiceFor(deps)
+    await service.handleInteraction({
+      type: 'block_actions',
+      user: { id: 'U_ALICE', name: 'alice' },
+      channel: { id: 'C_REL' },
+      message: { ts: '60.2', thread_ts: '60.1' },
+      actions: [{ action_id: 'slack_ops:approve:sp-approval-1', value: 'sp-approval-1' }],
+    })
+
+    const summary = posted.find((p) => p.text.includes('!77'))
+    expect(summary?.text).toContain('<!subteam^S_BCT|@bct_frontend>')
+    expect(summary?.text).toContain('needs 1 approval from a developer')
+  })
 })

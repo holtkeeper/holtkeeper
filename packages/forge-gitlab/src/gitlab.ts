@@ -1547,6 +1547,55 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
     },
 
     async setMergeRequestAutoMerge(repo, id, mergeOptions): Promise<AutoMergeResult> {
+      const collectMergeBlockers = async (
+        existingProbe?: z.infer<typeof mergeStatusProbeSchema>,
+      ): Promise<string[]> => {
+        const [probe, approvals] = await Promise.all([
+          existingProbe !== undefined
+            ? Promise.resolve(existingProbe)
+            : client.json('GET', mrPath(repo, id), mergeStatusProbeSchema).catch(() => undefined),
+          client
+            .json('GET', `${mrPath(repo, id)}/approvals`, approvalStateSchema)
+            .catch(() => undefined),
+        ])
+        const detail = probe?.detailed_merge_status ?? probe?.merge_status
+        const blockers: string[] = []
+        if ((approvals?.approvals_left ?? 0) > 0) {
+          const left = approvals!.approvals_left!
+          blockers.push(`needs ${left} approval${left === 1 ? '' : 's'} from a developer`)
+        } else if (detail === 'not_approved') {
+          blockers.push('needs approval from a developer')
+        }
+        if (
+          probe?.blocking_discussions_resolved === false ||
+          detail === 'discussions_not_resolved'
+        ) {
+          blockers.push('unresolved discussions must be resolved')
+        }
+        if (probe?.has_conflicts === true || detail === 'conflict') {
+          blockers.push('merge conflicts must be resolved')
+        }
+        if (probe?.draft === true || detail === 'draft_status') {
+          blockers.push('MR is marked as Draft')
+        }
+        if (detail === 'requested_changes') {
+          blockers.push('changes were requested on the MR')
+        }
+        if (detail === 'need_rebase') {
+          blockers.push('branch needs rebase')
+        }
+        if (detail === 'blocked_status') {
+          blockers.push('blocked by another merge request')
+        }
+        if (detail === 'jira_association_missing') {
+          blockers.push('missing Jira issue reference')
+        }
+        if (detail === 'external_status_checks') {
+          blockers.push('external status checks have not passed')
+        }
+        return [...new Set(blockers)]
+      }
+
       try {
         const res = await client.json('PUT', `${mrPath(repo, id)}/merge`, mergeActionSchema, {
           body: {
@@ -1556,8 +1605,11 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
           },
         })
         if (res.state === 'merged') return { state: 'merged' }
-        if (res.merge_when_pipeline_succeeds) return { state: 'auto-merge-armed' }
-        return { state: 'auto-merge-armed' }
+        const blockers = await collectMergeBlockers()
+        return {
+          state: 'auto-merge-armed',
+          ...(blockers.length ? { blockers } : {}),
+        }
       } catch (error) {
         if (!(error instanceof GitLabApiError)) throw error
         const status = error.status
@@ -1568,6 +1620,14 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
           if (probe?.state === 'merged') return { state: 'merged' }
           const pipeStatus = probe?.head_pipeline?.status ?? probe?.pipeline?.status
           const detail = probe?.detailed_merge_status ?? probe?.merge_status
+          const blockers = await collectMergeBlockers(probe)
+          if (detail && NON_PIPELINE_BLOCKER_DETAILS.has(detail)) {
+            return {
+              state: 'blocked',
+              reason: blockers.join('; ') || detail,
+              ...(blockers.length ? { blockers } : {}),
+            }
+          }
           if (
             pipeStatus === 'running' ||
             pipeStatus === 'pending' ||
@@ -1578,9 +1638,17 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
             detail === 'preparing' ||
             isPipelinePendingError(error.message, status)
           ) {
-            return { state: 'pending-pipeline', reason: detail ?? error.message }
+            return {
+              state: 'pending-pipeline',
+              reason: detail ?? error.message,
+              ...(blockers.length ? { blockers } : {}),
+            }
           }
-          return { state: 'blocked', reason: detail ?? error.message }
+          return {
+            state: 'blocked',
+            reason: blockers.length ? blockers.join('; ') : (detail ?? error.message),
+            ...(blockers.length ? { blockers } : {}),
+          }
         }
         throw error
       }
@@ -1656,9 +1724,30 @@ const mergeStatusProbeSchema = z.object({
   state: z.string().optional(),
   detailed_merge_status: z.string().optional(),
   merge_status: z.string().optional(),
+  blocking_discussions_resolved: z.boolean().optional(),
+  has_conflicts: z.boolean().optional(),
+  draft: z.boolean().optional(),
   pipeline: z.object({ status: z.string().optional() }).nullish(),
   head_pipeline: z.object({ status: z.string().optional() }).nullish(),
 })
+
+const approvalStateSchema = z.object({
+  approvals_required: z.number().optional(),
+  approvals_left: z.number().optional(),
+  approved: z.boolean().optional(),
+})
+
+const NON_PIPELINE_BLOCKER_DETAILS = new Set([
+  'not_approved',
+  'discussions_not_resolved',
+  'conflict',
+  'draft_status',
+  'requested_changes',
+  'need_rebase',
+  'blocked_status',
+  'jira_association_missing',
+  'external_status_checks',
+])
 
 const pipelineActionJobSchema = pipelineJobSchema.extend({
   pipeline: z.object({ id: z.number() }).nullish(),

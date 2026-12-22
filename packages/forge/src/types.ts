@@ -105,6 +105,7 @@ export interface CreateMergeRequestInput {
 export interface AutoMergeResult {
   state: 'merged' | 'auto-merge-armed' | 'pending-pipeline' | 'blocked'
   reason?: string
+  blockers?: string[]
 }
 
 /** Input for creating a Git tag (and optional forge release). */

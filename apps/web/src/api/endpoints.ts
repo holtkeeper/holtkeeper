@@ -190,6 +190,7 @@ import type {
   JiraCredentialAccountView,
   JiraDefaultsInput,
   JiraDeliveryList,
+  JiraMyActiveProjects,
   JiraOverview,
   JiraPreviewInput,
   JiraPreviewResult,
@@ -785,6 +786,8 @@ export const api = {
   rotateJiraWebhook: () =>
     request<JiraWebhookSecretResult>('POST', '/api/jira/webhook/rotate', { body: {} }),
   jiraBoards: () => request<JiraBoardList>('GET', '/api/jira/boards'),
+  jiraMyProjects: (days = 90) =>
+    request<JiraMyActiveProjects>('GET', '/api/jira/boards/my-projects', { query: { days } }),
   refreshJiraBoards: () => request<JiraBoardList>('POST', '/api/jira/boards/refresh', { body: {} }),
   jiraBoard: (boardId: number) =>
     request<JiraBoardDetail>('GET', `/api/jira/boards/${id(String(boardId))}`),

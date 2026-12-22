@@ -7,7 +7,7 @@ import { type ServerDeps, parseRepo } from '../context.ts'
 import { type LeaderDuty, periodicDuty } from '../leader.ts'
 import { slackConnection } from '../slack/connection.ts'
 import { slackEmojiCatalog } from '../slack/emoji.ts'
-import { slackClientsFor } from './executor.ts'
+import { resolveApprovalMentions, slackClientsFor } from './executor.ts'
 import { DEFAULT_NOTABLE_PATTERNS, matchesAnyGlob } from './inspector.ts'
 
 const WATCHER_POLL_MS = 30_000
@@ -22,6 +22,7 @@ const watcherTargetSchema = z
     autoMerge: z.boolean().optional(),
     autoMergeArmed: z.boolean().optional(),
     blockedNotified: z.boolean().optional(),
+    reportedBlockers: z.array(z.string()).default([]),
     ref: z.string().optional(),
     sha: z.string().optional(),
     targetEnvironment: z.string().optional(),
@@ -257,19 +258,39 @@ export async function advanceSlackWatchers(
             ...(mr.headSha ? { sha: mr.headSha } : {}),
             squash: target.squash ?? false,
           })
+          const blockers = res.blockers?.length
+            ? res.blockers
+            : res.state === 'blocked' && res.reason
+              ? [res.reason]
+              : []
+          const newBlockers = blockers.filter((b) => !target.reportedBlockers.includes(b))
+          let changed = false
           if (res.state === 'auto-merge-armed') {
             target.autoMergeArmed = true
-            // oxlint-disable-next-line no-await-in-loop
-            await ops.putWatcher({ ...watcher, target, updatedAt: now })
-            advanced += 1
-          } else if (res.state === 'blocked' && !target.blockedNotified) {
-            target.blockedNotified = true
+            changed = true
+          }
+          if (newBlockers.length > 0) {
+            const needsApproval = newBlockers.some((b) => b.includes('approval'))
+            const channel = needsApproval
+              ? // oxlint-disable-next-line no-await-in-loop
+                await ops.getChannel(watcher.channelId)
+              : undefined
+            const mentions = needsApproval
+              ? // oxlint-disable-next-line no-await-in-loop
+                await resolveApprovalMentions(channel?.playbook ?? '', clients.directory)
+              : []
+            const mentionPrefix = mentions.length ? `${mentions.join(' ')} — ` : ''
             // oxlint-disable-next-line no-await-in-loop
             await clients.poster.post({
               channel: watcher.channelId,
               threadTs: watcher.threadTs,
-              text: `${em.warning} *${repo.path}*: Auto-merge on <${mr.webUrl}|!${mr.id}> is blocked (${res.reason ?? 'needs attention'}).`,
+              text: `${em.warning} *${repo.path}*: ${mentionPrefix}<${mr.webUrl}|!${mr.id}> needs action before auto-merge: ${newBlockers.join('; ')}.`,
             })
+            target.reportedBlockers = [...target.reportedBlockers, ...newBlockers]
+            if (res.state === 'blocked') target.blockedNotified = true
+            changed = true
+          }
+          if (changed) {
             // oxlint-disable-next-line no-await-in-loop
             await ops.putWatcher({ ...watcher, target, updatedAt: now })
             advanced += 1

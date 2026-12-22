@@ -115,6 +115,7 @@ export const keys = {
   jira: ['jira'] as const,
   jiraOverview: ['jira', 'overview'] as const,
   jiraBoards: ['jira', 'boards'] as const,
+  jiraMyProjects: (days: number) => ['jira', 'my-projects', days] as const,
   jiraBoard: (boardId: number) => ['jira', 'board', boardId] as const,
   jiraCredentialAccount: (credentialId: string) =>
     ['jira', 'credential-account', credentialId] as const,
@@ -1814,6 +1815,14 @@ export const useJiraBoards = () =>
     queryKey: keys.jiraBoards,
     queryFn: () => api.jiraBoards(),
     placeholderData: keepPreviousData,
+  })
+
+export const useJiraMyProjects = (days = 90, enabled = true) =>
+  useQuery({
+    queryKey: keys.jiraMyProjects(days),
+    queryFn: () => api.jiraMyProjects(days),
+    enabled,
+    staleTime: 5 * 60_000,
   })
 
 export function useRefreshJiraBoards() {

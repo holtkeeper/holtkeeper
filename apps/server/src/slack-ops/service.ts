@@ -77,6 +77,7 @@ oauth_config:
       - app_mentions:read
       - users:read
       - users:read.email
+      - usergroups:read
       - reactions:write
       - chat:write
 settings:
@@ -862,6 +863,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
               proposal,
               actor,
               poster: clients.poster,
+              directory: clients.directory,
             })
             const now = deps.now().toISOString()
             if (outcome.watchers.length > 0 || outcome.errors.length === 0) {

@@ -4903,6 +4903,13 @@ export interface JiraBoardList {
   canWrite: boolean
 }
 
+export interface JiraMyActiveProjects {
+  projectKeys: string[]
+  days: number
+  resolved: boolean
+  accountName?: string
+}
+
 export interface JiraBoardDetail {
   board: JiraBoardView
   deliveries: JiraQaDeliveryRecord[]
