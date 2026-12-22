@@ -79,11 +79,24 @@ interface SlackUserGroupInfo {
   name: string
 }
 
+interface SlackThreadMessage {
+  ts: string
+  user?: string
+  botId?: string
+  text: string
+  files?: { id: string; name: string; mimetype?: string; urlPrivate?: string }[]
+}
+
 export interface SlackDirectory {
   authTest(): Promise<SlackBotInfo | undefined>
   listChannels(): Promise<SlackChannelInfo[]>
   userInfo(userId: string): Promise<SlackUserInfo | undefined>
   listUserGroups?(): Promise<SlackUserGroupInfo[]>
+  listThreadReplies?(input: {
+    channel: string
+    threadTs: string
+    limit?: number
+  }): Promise<SlackThreadMessage[]>
 }
 
 /** Options of `slackWebApi` and `slackWebPoster`. */
@@ -316,6 +329,30 @@ const userGroupsSchema = z.object({
     .optional(),
 })
 
+const threadRepliesSchema = z.object({
+  ok: z.boolean().optional(),
+  messages: z
+    .array(
+      z.object({
+        ts: z.string(),
+        user: z.string().optional(),
+        bot_id: z.string().optional(),
+        text: z.string().optional(),
+        files: z
+          .array(
+            z.object({
+              id: z.string(),
+              name: z.string().optional(),
+              mimetype: z.string().optional(),
+              url_private: z.string().optional(),
+            }),
+          )
+          .optional(),
+      }),
+    )
+    .optional(),
+})
+
 const MAX_DIRECTORY_CHANNELS = 500
 
 export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
@@ -409,6 +446,31 @@ export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
           handle: g.handle!,
           name: g.name ?? g.handle!,
         }))
+    },
+    async listThreadReplies({ channel, threadTs, limit = 40 }) {
+      const raw = await getJson('conversations.replies', {
+        channel,
+        ts: threadTs,
+        limit: String(Math.min(Math.max(limit, 1), 100)),
+      })
+      const parsed = threadRepliesSchema.safeParse(raw)
+      if (!parsed.success || parsed.data.ok !== true) return []
+      return (parsed.data.messages ?? []).map((msg) => ({
+        ts: msg.ts,
+        ...(msg.user ? { user: msg.user } : {}),
+        ...(msg.bot_id ? { botId: msg.bot_id } : {}),
+        text: msg.text ?? '',
+        ...(msg.files?.length
+          ? {
+              files: msg.files.map((f) => ({
+                id: f.id,
+                name: f.name ?? f.id,
+                ...(f.mimetype ? { mimetype: f.mimetype } : {}),
+                ...(f.url_private ? { urlPrivate: f.url_private } : {}),
+              })),
+            }
+          : {}),
+      }))
     },
   }
 }

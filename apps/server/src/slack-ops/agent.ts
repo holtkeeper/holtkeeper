@@ -6,14 +6,22 @@ import { z } from 'zod'
 
 import { aiLanguageOf } from '../ai-language.ts'
 import { type ServerDeps, parseRepo, repoKey } from '../context.ts'
+import { createAssistantTools } from './assistant-tools.ts'
 import { type SlackActor, executeProposal } from './executor.ts'
 import { inspectReleaseCandidate, inspectScopedRepos } from './inspector.ts'
 import { toSlackMrkdwn } from './mrkdwn.ts'
-import { type SlackReleaseProposal, type SlackThreadState, bumpVersionBy } from './proposals.ts'
+import {
+  type SlackJiraIssueDraft,
+  type SlackReleaseProposal,
+  type SlackThreadState,
+  bumpVersionBy,
+} from './proposals.ts'
 
 export interface AgentTurnResult {
   replyText: string
   proposal?: SlackReleaseProposal
+  jiraDraft?: SlackJiraIssueDraft
+  jiraDraftConfirmed?: SlackJiraIssueDraft
   executed: boolean
   ignored: boolean
   ignoreReason?: string
@@ -40,32 +48,50 @@ export async function runSlackOpsAgent(
     actor: SlackActor
     text: string
     state: SlackThreadState
+    assistantOnly?: boolean
+    slackPermalink?: string
     dryRun?: boolean
     agent?: Agent
     onProgress?: (event: SlackOpsProgressEvent) => void
   },
 ): Promise<AgentTurnResult> {
-  const { channel, threadTs, actor, text, state, dryRun = false, onProgress } = options
+  const {
+    channel,
+    threadTs,
+    actor,
+    text,
+    state,
+    assistantOnly = false,
+    slackPermalink,
+    dryRun = false,
+    onProgress,
+  } = options
   const ops = deps.store.slackOps
   const transcript: TranscriptEntry[] = []
   const actions: Record<string, unknown>[] = []
   let createdProposal: SlackReleaseProposal | undefined
+  let createdJiraDraft: SlackJiraIssueDraft | undefined
+  let confirmedJiraDraft: SlackJiraIssueDraft | undefined
   let executed = false
   let ignored = false
   let ignoreReason: string | undefined
   const touchedRepos = new Set<string>()
 
   onProgress?.({ phase: 'resolving', label: 'Loading channel repository scope and memory…' })
-  const scoped = await inspectScopedRepos(deps, {
-    scope: channel.scope,
-    channelId: channel.channelId,
-    notablePatterns: channel.notableJobPatterns,
-    includeLiveForge: false,
-    limit: 60,
-  })
+  const scoped = assistantOnly
+    ? []
+    : await inspectScopedRepos(deps, {
+        scope: channel.scope,
+        channelId: channel.channelId,
+        notablePatterns: channel.notableJobPatterns,
+        includeLiveForge: false,
+        limit: 60,
+      })
   onProgress?.({
     phase: 'thinking',
-    label: `Evaluating message across ${scoped.length} scoped repositories…`,
+    label: assistantOnly
+      ? 'Analyzing request with Atlassian and fleet tools…'
+      : `Evaluating message across ${scoped.length} scoped repositories…`,
   })
   const firstRepo = scoped[0] ? parseRepo(scoped[0].repo) : undefined
   const language =
@@ -91,400 +117,431 @@ export async function runSlackOpsAgent(
 
   const memories = (await ops?.listMemories({ channelId: channel.channelId }).catch(() => [])) ?? []
 
-  const toolset = {
-    name: 'slack-ops',
-    tools: [
-      defineTool({
-        name: 'list_channel_projects',
-        description:
-          'Lists repositories accessible to this Slack channel with package names, learned aliases and branch defaults.',
-        input: z.object({}),
-        run: async () => {
-          onProgress?.({
-            phase: 'tool',
-            label: `Checking ${scoped.length} channel projects and aliases…`,
-          })
-          const summary = scoped.map((r) => ({
-            repo: r.repo,
-            shortName: r.shortName,
-            packages: r.packages,
-            aliases: r.aliases,
-            conventions: r.conventions,
-            sourceBranch: r.sourceBranch,
-            targetBranch: r.targetBranch,
-            tagFormat: r.tagFormat,
-          }))
-          return JSON.stringify(summary, null, 2)
-        },
+  const assistantTools = createAssistantTools({
+    deps,
+    channelId: channel.channelId,
+    actor,
+    state,
+    ...(slackPermalink ? { slackPermalink } : {}),
+    dryRun,
+    ...(onProgress ? { onProgress } : {}),
+    onDraftCreated: (draft) => {
+      createdJiraDraft = draft
+    },
+    onAction: (action) => {
+      actions.push(action)
+      if (action['kind'] === 'jira-created') {
+        const draftId = action['draftId']
+        confirmedJiraDraft = state.jiraDrafts.find((d) => d.id === draftId)
+      }
+    },
+    onRepoTouched: (repo) => {
+      touchedRepos.add(repo)
+    },
+  })
+
+  const opsTools = [
+    defineTool({
+      name: 'list_channel_projects',
+      description:
+        'Lists repositories accessible to this Slack channel with package names, learned aliases and branch defaults.',
+      input: z.object({}),
+      run: async () => {
+        onProgress?.({
+          phase: 'tool',
+          label: `Checking ${scoped.length} channel projects and aliases…`,
+        })
+        const summary = scoped.map((r) => ({
+          repo: r.repo,
+          shortName: r.shortName,
+          packages: r.packages,
+          aliases: r.aliases,
+          conventions: r.conventions,
+          sourceBranch: r.sourceBranch,
+          targetBranch: r.targetBranch,
+          tagFormat: r.tagFormat,
+        }))
+        return JSON.stringify(summary, null, 2)
+      },
+    }),
+    defineTool({
+      name: 'inspect_release_state',
+      description:
+        'Reads live commits, included Jira tasks, version tags with creation timestamps (currentVersionCreatedAt, recentVersions), currently deployed versions per environment (deployedEnvironments), and suggested major/minor/patch bump for a repository.',
+      input: z.object({
+        repo: z.string().min(1).describe('Repository key (forge:path) or path'),
+        sourceBranch: z.string().optional(),
+        targetBranch: z.string().optional(),
+        bump: z.enum(['major', 'minor', 'patch']).optional(),
+        tag: z.string().optional().describe('Existing tag to inspect release notes/tasks for'),
       }),
-      defineTool({
-        name: 'inspect_release_state',
-        description:
-          'Reads live commits, included Jira tasks, version tags with creation timestamps (currentVersionCreatedAt, recentVersions), currently deployed versions per environment (deployedEnvironments), and suggested major/minor/patch bump for a repository.',
-        input: z.object({
-          repo: z.string().min(1).describe('Repository key (forge:path) or path'),
-          sourceBranch: z.string().optional(),
-          targetBranch: z.string().optional(),
-          bump: z.enum(['major', 'minor', 'patch']).optional(),
-          tag: z.string().optional().describe('Existing tag to inspect release notes/tasks for'),
-        }),
-        run: async ({ repo, sourceBranch, targetBranch, bump, tag }) => {
+      run: async ({ repo, sourceBranch, targetBranch, bump, tag }) => {
+        const match = scoped.find(
+          (r) =>
+            r.repo === repo || r.path === repo || r.shortName.toLowerCase() === repo.toLowerCase(),
+        )
+        if (!match) return `Repository "${repo}" is outside this channel's allowed scope.`
+        touchedRepos.add(match.repo)
+        onProgress?.({
+          phase: 'tool',
+          label: `Inspecting branches, commits and tags of ${match.path}…`,
+          repo: match.repo,
+        })
+        const ref = parseRepo(match.repo)!
+        const info = await inspectReleaseCandidate(deps, ref, {
+          ...(sourceBranch ? { sourceBranch } : {}),
+          ...(targetBranch ? { targetBranch } : {}),
+          ...(bump ? { bump } : {}),
+          ...(tag ? { tag } : {}),
+        })
+        onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
+        return info ? JSON.stringify(info, null, 2) : `Could not inspect ${match.repo}.`
+      },
+    }),
+    defineTool({
+      name: 'inspect_pipeline_status',
+      description:
+        'Reads the latest (or specified) CI pipeline and its jobs for a repository, optionally including redacted failure log tails for failed jobs.',
+      input: z.object({
+        repo: z.string().min(1).describe('Repository key (forge:path) or path'),
+        ref: z.string().optional().describe('Branch or tag name'),
+        pipelineId: z.number().int().positive().optional(),
+        includeLogTail: z.boolean().optional(),
+      }),
+      run: async ({ repo, ref, pipelineId, includeLogTail }) => {
+        const match = scoped.find(
+          (r) =>
+            r.repo === repo || r.path === repo || r.shortName.toLowerCase() === repo.toLowerCase(),
+        )
+        if (!match) return `Repository "${repo}" is outside this channel's allowed scope.`
+        touchedRepos.add(match.repo)
+        onProgress?.({
+          phase: 'tool',
+          label: `Inspecting pipeline status for ${match.path}…`,
+          repo: match.repo,
+        })
+        const repoRef = parseRepo(match.repo)!
+        const forge = deps.config.forges[repoRef.forge]?.create()
+        if (!forge) return `Forge "${repoRef.forge}" is not available.`
+        const pipes = await forge.listPipelines(repoRef.path, ref ? { ref } : {}).catch(() => [])
+        const pipe = (pipelineId ? pipes.find((p) => p.id === pipelineId) : undefined) ?? pipes[0]
+        const targetPipelineId = pipe?.id ?? pipelineId
+        if (!targetPipelineId) {
+          return `No pipelines found for ${match.path}${ref ? ` on ${ref}` : ''}.`
+        }
+        const jobs = await forge.listJobs(repoRef.path, targetPipelineId).catch(() => [])
+        const latestByName = new Map<string, (typeof jobs)[number]>()
+        for (const job of jobs) {
+          const prev = latestByName.get(job.name)
+          if (!prev || job.id > prev.id) latestByName.set(job.name, job)
+        }
+        const latestJobs = [...latestByName.values()]
+        const failedJobs = latestJobs.filter(
+          (j) => j.status === 'failed' || j.status === 'canceled',
+        )
+        const logTails = new Map<number, string>()
+        if (includeLogTail && forge.getJobLogTail) {
+          for (const job of failedJobs.slice(0, 2)) {
+            // oxlint-disable-next-line no-await-in-loop -- bounded to 2 failed jobs
+            const raw = await forge.getJobLogTail(repoRef.path, job.id, 1200).catch(() => undefined)
+            if (raw) logTails.set(job.id, redactText(raw))
+          }
+        }
+        const counts: Record<string, number> = {}
+        for (const job of latestJobs) counts[job.status] = (counts[job.status] ?? 0) + 1
+        onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
+        return JSON.stringify(
+          {
+            repo: match.repo,
+            pipeline: pipe
+              ? {
+                  id: pipe.id,
+                  ref: pipe.ref,
+                  sha: pipe.sha,
+                  status: pipe.status,
+                  webUrl: pipe.webUrl,
+                }
+              : { id: targetPipelineId, ...(ref ? { ref } : {}) },
+            jobCounts: counts,
+            jobs: latestJobs.map((j) => ({
+              id: j.id,
+              name: j.name,
+              stage: j.stage,
+              status: j.status,
+              webUrl: j.webUrl,
+              ...(logTails.has(j.id) ? { logTail: logTails.get(j.id) } : {}),
+            })),
+          },
+          null,
+          2,
+        )
+      },
+    }),
+    defineTool({
+      name: 'propose_operation',
+      description:
+        'Creates a confirmation card in Slack before performing any mutating release action (create-release-mr, create-version-tag, trigger-deploy, or retry-pipeline). Never executes directly.',
+      input: z.object({
+        kind: z.enum([
+          'create-release-mr',
+          'create-version-tag',
+          'trigger-deploy',
+          'retry-pipeline',
+        ]),
+        items: z
+          .array(
+            z.object({
+              repo: z.string().min(1),
+              sourceBranch: z.string().optional(),
+              targetBranch: z.string().optional(),
+              squash: z.boolean().optional(),
+              autoMerge: z.boolean().optional(),
+              bump: z.enum(['major', 'minor', 'patch']).optional(),
+              tag: z.string().optional(),
+              targetEnvironment: z.string().optional(),
+              jobName: z.string().optional(),
+              pipelineId: z.number().int().positive().optional(),
+              jobIds: z.array(z.number().int().positive()).optional(),
+              summary: z.string().optional(),
+            }),
+          )
+          .min(1),
+      }),
+      readOnly: false,
+      run: async ({ kind, items }) => {
+        onProgress?.({
+          phase: 'tool',
+          label: `Preparing ${kind} confirmation card for ${items.length} project(s)…`,
+        })
+        const resolvedItems: SlackReleaseProposal['items'] = []
+        for (const item of items) {
           const match = scoped.find(
             (r) =>
-              r.repo === repo ||
-              r.path === repo ||
-              r.shortName.toLowerCase() === repo.toLowerCase(),
+              r.repo === item.repo ||
+              r.path === item.repo ||
+              r.shortName.toLowerCase() === item.repo.toLowerCase(),
           )
-          if (!match) return `Repository "${repo}" is outside this channel's allowed scope.`
+          if (!match) return `Repository "${item.repo}" is outside this channel's allowed scope.`
           touchedRepos.add(match.repo)
-          onProgress?.({
-            phase: 'tool',
-            label: `Inspecting branches, commits and tags of ${match.path}…`,
-            repo: match.repo,
-          })
-          const ref = parseRepo(match.repo)!
-          const info = await inspectReleaseCandidate(deps, ref, {
-            ...(sourceBranch ? { sourceBranch } : {}),
-            ...(targetBranch ? { targetBranch } : {}),
-            ...(bump ? { bump } : {}),
-            ...(tag ? { tag } : {}),
-          })
-          onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
-          return info ? JSON.stringify(info, null, 2) : `Could not inspect ${match.repo}.`
-        },
-      }),
-      defineTool({
-        name: 'inspect_pipeline_status',
-        description:
-          'Reads the latest (or specified) CI pipeline and its jobs for a repository, optionally including redacted failure log tails for failed jobs.',
-        input: z.object({
-          repo: z.string().min(1).describe('Repository key (forge:path) or path'),
-          ref: z.string().optional().describe('Branch or tag name'),
-          pipelineId: z.number().int().positive().optional(),
-          includeLogTail: z.boolean().optional(),
-        }),
-        run: async ({ repo, ref, pipelineId, includeLogTail }) => {
-          const match = scoped.find(
-            (r) =>
-              r.repo === repo ||
-              r.path === repo ||
-              r.shortName.toLowerCase() === repo.toLowerCase(),
-          )
-          if (!match) return `Repository "${repo}" is outside this channel's allowed scope.`
-          touchedRepos.add(match.repo)
-          onProgress?.({
-            phase: 'tool',
-            label: `Inspecting pipeline status for ${match.path}…`,
-            repo: match.repo,
-          })
-          const repoRef = parseRepo(match.repo)!
-          const forge = deps.config.forges[repoRef.forge]?.create()
-          if (!forge) return `Forge "${repoRef.forge}" is not available.`
-          const pipes = await forge.listPipelines(repoRef.path, ref ? { ref } : {}).catch(() => [])
-          const pipe = (pipelineId ? pipes.find((p) => p.id === pipelineId) : undefined) ?? pipes[0]
-          const targetPipelineId = pipe?.id ?? pipelineId
-          if (!targetPipelineId) {
-            return `No pipelines found for ${match.path}${ref ? ` on ${ref}` : ''}.`
-          }
-          const jobs = await forge.listJobs(repoRef.path, targetPipelineId).catch(() => [])
-          const latestByName = new Map<string, (typeof jobs)[number]>()
-          for (const job of jobs) {
-            const prev = latestByName.get(job.name)
-            if (!prev || job.id > prev.id) latestByName.set(job.name, job)
-          }
-          const latestJobs = [...latestByName.values()]
-          const failedJobs = latestJobs.filter(
-            (j) => j.status === 'failed' || j.status === 'canceled',
-          )
-          const logTails = new Map<number, string>()
-          if (includeLogTail && forge.getJobLogTail) {
-            for (const job of failedJobs.slice(0, 2)) {
-              // oxlint-disable-next-line no-await-in-loop -- bounded to 2 failed jobs
-              const raw = await forge
-                .getJobLogTail(repoRef.path, job.id, 1200)
-                .catch(() => undefined)
-              if (raw) logTails.set(job.id, redactText(raw))
-            }
-          }
-          const counts: Record<string, number> = {}
-          for (const job of latestJobs) counts[job.status] = (counts[job.status] ?? 0) + 1
-          onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
-          return JSON.stringify(
-            {
-              repo: match.repo,
-              pipeline: pipe
-                ? {
-                    id: pipe.id,
-                    ref: pipe.ref,
-                    sha: pipe.sha,
-                    status: pipe.status,
-                    webUrl: pipe.webUrl,
-                  }
-                : { id: targetPipelineId, ...(ref ? { ref } : {}) },
-              jobCounts: counts,
-              jobs: latestJobs.map((j) => ({
-                id: j.id,
-                name: j.name,
-                stage: j.stage,
-                status: j.status,
-                webUrl: j.webUrl,
-                ...(logTails.has(j.id) ? { logTail: logTails.get(j.id) } : {}),
-              })),
-            },
-            null,
-            2,
-          )
-        },
-      }),
-      defineTool({
-        name: 'propose_operation',
-        description:
-          'Creates a confirmation card in Slack before performing any mutating release action (create-release-mr, create-version-tag, trigger-deploy, or retry-pipeline). Never executes directly.',
-        input: z.object({
-          kind: z.enum([
-            'create-release-mr',
-            'create-version-tag',
-            'trigger-deploy',
-            'retry-pipeline',
-          ]),
-          items: z
-            .array(
-              z.object({
-                repo: z.string().min(1),
-                sourceBranch: z.string().optional(),
-                targetBranch: z.string().optional(),
-                squash: z.boolean().optional(),
-                autoMerge: z.boolean().optional(),
-                bump: z.enum(['major', 'minor', 'patch']).optional(),
-                tag: z.string().optional(),
-                targetEnvironment: z.string().optional(),
-                jobName: z.string().optional(),
-                pipelineId: z.number().int().positive().optional(),
-                jobIds: z.array(z.number().int().positive()).optional(),
-                summary: z.string().optional(),
-              }),
-            )
-            .min(1),
-        }),
-        readOnly: false,
-        run: async ({ kind, items }) => {
-          onProgress?.({
-            phase: 'tool',
-            label: `Preparing ${kind} confirmation card for ${items.length} project(s)…`,
-          })
-          const resolvedItems: SlackReleaseProposal['items'] = []
-          for (const item of items) {
-            const match = scoped.find(
-              (r) =>
-                r.repo === item.repo ||
-                r.path === item.repo ||
-                r.shortName.toLowerCase() === item.repo.toLowerCase(),
-            )
-            if (!match) return `Repository "${item.repo}" is outside this channel's allowed scope.`
-            touchedRepos.add(match.repo)
-            if (kind === 'retry-pipeline') {
-              resolvedItems.push({
-                repo: match.repo,
-                ...(item.targetBranch ? { targetBranch: item.targetBranch } : {}),
-                ...(item.tag ? { tag: item.tag } : {}),
-                ...(item.pipelineId ? { pipelineId: item.pipelineId } : {}),
-                ...(item.jobName ? { jobName: item.jobName } : {}),
-                ...(item.jobIds?.length ? { jobIds: item.jobIds } : {}),
-                ...(item.summary ? { summary: item.summary } : {}),
-                tasks: [],
-              })
-              continue
-            }
-            const ref = parseRepo(match.repo)!
-            // oxlint-disable-next-line no-await-in-loop
-            const candidate = await inspectReleaseCandidate(deps, ref, {
-              ...(item.sourceBranch ? { sourceBranch: item.sourceBranch } : {}),
-              ...(item.targetBranch ? { targetBranch: item.targetBranch } : {}),
-              ...(item.bump ? { bump: item.bump } : {}),
-              ...(kind === 'trigger-deploy' && item.tag ? { tag: item.tag } : {}),
-            }).catch(() => undefined)
-            const rawBump = item.bump ?? candidate?.bump
-            const bump: 'major' | 'minor' | 'patch' =
-              rawBump === 'major' || rawBump === 'minor' ? rawBump : 'patch'
-            const nextVer = candidate?.nextVersion ?? bumpVersionBy(candidate?.currentVersion, bump)
-            const tag = item.tag ?? candidate?.tag ?? match.tagFormat.replace('{version}', nextVer)
+          if (kind === 'retry-pipeline') {
             resolvedItems.push({
               repo: match.repo,
-              sourceBranch: item.sourceBranch ?? candidate?.sourceBranch ?? match.sourceBranch,
-              targetBranch: item.targetBranch ?? candidate?.targetBranch ?? match.targetBranch,
-              squash: item.squash ?? false,
-              autoMerge: item.autoMerge ?? true,
-              ...(candidate?.currentVersion ? { currentVersion: candidate.currentVersion } : {}),
-              bump,
-              nextVersion: nextVer,
-              tag,
-              tagFormat: candidate?.tagFormat ?? match.tagFormat,
-              ...(item.targetEnvironment ? { targetEnvironment: item.targetEnvironment } : {}),
+              ...(item.targetBranch ? { targetBranch: item.targetBranch } : {}),
+              ...(item.tag ? { tag: item.tag } : {}),
+              ...(item.pipelineId ? { pipelineId: item.pipelineId } : {}),
               ...(item.jobName ? { jobName: item.jobName } : {}),
-              tasks: candidate?.tasks ?? [],
-              ...(candidate?.commitCount !== undefined
-                ? { commitCount: candidate.commitCount }
-                : {}),
+              ...(item.jobIds?.length ? { jobIds: item.jobIds } : {}),
               ...(item.summary ? { summary: item.summary } : {}),
+              tasks: [],
             })
+            continue
           }
-          createdProposal = {
-            id: `sp-${crypto.randomUUID().slice(0, 10)}`,
-            kind,
-            status: 'pending',
-            createdAt: deps.now().toISOString(),
-            requestedBySlackId: actor.slackUserId,
-            requestedByName: actor.name,
-            items: resolvedItems,
-            notablePatterns: channel.notableJobPatterns,
-          }
-          actions.push({ kind: 'propose', proposalId: createdProposal.id, op: kind })
-          onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
-          return `Proposal ${createdProposal.id} created for ${resolvedItems.map((i) => i.repo).join(', ')}. Wait for user confirmation.`
-        },
-      }),
-      defineTool({
-        name: 'confirm_pending_proposal',
-        description:
-          'Executes the most recent pending confirmation card when the user explicitly confirms it in thread text (e.g. "yes", "confirm", "go ahead").',
-        input: z.object({
-          proposalId: z.string().optional(),
-        }),
-        readOnly: false,
-        run: async ({ proposalId }) => {
-          onProgress?.({ phase: 'tool', label: 'Executing confirmed release proposal…' })
-          const pending =
-            (proposalId
-              ? state.proposals.find((p) => p.id === proposalId && p.status === 'pending')
-              : undefined) ?? state.proposals.findLast((p) => p.status === 'pending')
-          if (!pending) return 'No pending proposal exists in this thread.'
-          if (dryRun) {
-            actions.push({ kind: 'would-execute', proposalId: pending.id })
-            return `Dry run: would execute proposal ${pending.id}.`
-          }
-          const outcome = await executeProposal(deps, {
-            channel,
-            threadTs,
-            proposal: pending,
-            actor,
+          const ref = parseRepo(match.repo)!
+          // oxlint-disable-next-line no-await-in-loop
+          const candidate = await inspectReleaseCandidate(deps, ref, {
+            ...(item.sourceBranch ? { sourceBranch: item.sourceBranch } : {}),
+            ...(item.targetBranch ? { targetBranch: item.targetBranch } : {}),
+            ...(item.bump ? { bump: item.bump } : {}),
+            ...(kind === 'trigger-deploy' && item.tag ? { tag: item.tag } : {}),
+          }).catch(() => undefined)
+          const rawBump = item.bump ?? candidate?.bump
+          const bump: 'major' | 'minor' | 'patch' =
+            rawBump === 'major' || rawBump === 'minor' ? rawBump : 'patch'
+          const nextVer = candidate?.nextVersion ?? bumpVersionBy(candidate?.currentVersion, bump)
+          const tag = item.tag ?? candidate?.tag ?? match.tagFormat.replace('{version}', nextVer)
+          resolvedItems.push({
+            repo: match.repo,
+            sourceBranch: item.sourceBranch ?? candidate?.sourceBranch ?? match.sourceBranch,
+            targetBranch: item.targetBranch ?? candidate?.targetBranch ?? match.targetBranch,
+            squash: item.squash ?? false,
+            autoMerge: item.autoMerge ?? true,
+            ...(candidate?.currentVersion ? { currentVersion: candidate.currentVersion } : {}),
+            bump,
+            nextVersion: nextVer,
+            tag,
+            tagFormat: candidate?.tagFormat ?? match.tagFormat,
+            ...(item.targetEnvironment ? { targetEnvironment: item.targetEnvironment } : {}),
+            ...(item.jobName ? { jobName: item.jobName } : {}),
+            tasks: candidate?.tasks ?? [],
+            ...(candidate?.commitCount !== undefined ? { commitCount: candidate.commitCount } : {}),
+            ...(item.summary ? { summary: item.summary } : {}),
           })
-          pending.status =
-            outcome.errors.length === 0 || outcome.watchers.length > 0 ? 'executed' : 'pending'
-          if (pending.status === 'executed') pending.confirmedByName = actor.name
-          executed = true
-          actions.push({
-            kind: 'execute',
-            proposalId: pending.id,
-            watchers: outcome.watchers.map((w) => w.id),
-            errors: outcome.errors,
-          })
-          return (
-            [...outcome.lines, ...outcome.errors.map((e) => `Error: ${e}`)].join('\n') || 'Done.'
-          )
-        },
+        }
+        createdProposal = {
+          id: `sp-${crypto.randomUUID().slice(0, 10)}`,
+          kind,
+          status: 'pending',
+          createdAt: deps.now().toISOString(),
+          requestedBySlackId: actor.slackUserId,
+          requestedByName: actor.name,
+          items: resolvedItems,
+          notablePatterns: channel.notableJobPatterns,
+        }
+        actions.push({ kind: 'propose', proposalId: createdProposal.id, op: kind })
+        onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
+        return `Proposal ${createdProposal.id} created for ${resolvedItems.map((i) => i.repo).join(', ')}. Wait for user confirmation.`
+      },
+    }),
+    defineTool({
+      name: 'confirm_pending_proposal',
+      description:
+        'Executes the most recent pending confirmation card when the user explicitly confirms it in thread text (e.g. "yes", "confirm", "go ahead").',
+      input: z.object({
+        proposalId: z.string().optional(),
       }),
-      defineTool({
-        name: 'list_active_watchers',
-        description:
-          'Lists active MR merge, pipeline rollout and deploy watchers for this channel.',
-        input: z.object({}),
-        run: async () => {
-          onProgress?.({ phase: 'tool', label: 'Checking active pipeline watchers…' })
-          const active =
-            (await ops?.listWatchers({ channelId: channel.channelId, status: 'active' })) ?? []
-          return JSON.stringify(
-            active.map((w) => ({ id: w.id, repo: w.repo, kind: w.kind, target: w.target })),
-            null,
-            2,
-          )
-        },
+      readOnly: false,
+      run: async ({ proposalId }) => {
+        onProgress?.({ phase: 'tool', label: 'Executing confirmed release proposal…' })
+        const pending =
+          (proposalId
+            ? state.proposals.find((p) => p.id === proposalId && p.status === 'pending')
+            : undefined) ?? state.proposals.findLast((p) => p.status === 'pending')
+        if (!pending) return 'No pending proposal exists in this thread.'
+        if (dryRun) {
+          actions.push({ kind: 'would-execute', proposalId: pending.id })
+          return `Dry run: would execute proposal ${pending.id}.`
+        }
+        const outcome = await executeProposal(deps, {
+          channel,
+          threadTs,
+          proposal: pending,
+          actor,
+        })
+        pending.status =
+          outcome.errors.length === 0 || outcome.watchers.length > 0 ? 'executed' : 'pending'
+        if (pending.status === 'executed') pending.confirmedByName = actor.name
+        executed = true
+        actions.push({
+          kind: 'execute',
+          proposalId: pending.id,
+          watchers: outcome.watchers.map((w) => w.id),
+          errors: outcome.errors,
+        })
+        return [...outcome.lines, ...outcome.errors.map((e) => `Error: ${e}`)].join('\n') || 'Done.'
+      },
+    }),
+    defineTool({
+      name: 'list_active_watchers',
+      description: 'Lists active MR merge, pipeline rollout and deploy watchers for this channel.',
+      input: z.object({}),
+      run: async () => {
+        onProgress?.({ phase: 'tool', label: 'Checking active pipeline watchers…' })
+        const active =
+          (await ops?.listWatchers({ channelId: channel.channelId, status: 'active' })) ?? []
+        return JSON.stringify(
+          active.map((w) => ({ id: w.id, repo: w.repo, kind: w.kind, target: w.target })),
+          null,
+          2,
+        )
+      },
+    }),
+    defineTool({
+      name: 'save_memory',
+      description:
+        'Saves a confirmed colloquial repository/package alias, pipeline convention, or team note. Set global=true (default for package/project aliases) so every Slack channel benefits.',
+      input: z.object({
+        kind: z.enum(['alias', 'convention', 'note']),
+        key: z.string().min(1).max(120),
+        value: z.string().min(1).max(500),
+        repo: z.string().optional(),
+        global: z.boolean().optional(),
       }),
-      defineTool({
-        name: 'save_memory',
-        description:
-          'Saves a confirmed colloquial repository alias, pipeline convention, or team note for future requests in this channel.',
-        input: z.object({
-          kind: z.enum(['alias', 'convention', 'note']),
-          key: z.string().min(1).max(120),
-          value: z.string().min(1).max(500),
-          repo: z.string().optional(),
-        }),
-        readOnly: false,
-        run: async ({ kind, key, value, repo }) => {
-          onProgress?.({ phase: 'tool', label: `Saving ${kind} memory "${key}"…` })
-          if (dryRun || !ops) {
-            actions.push({ kind: 'would-save-memory', memoryKind: kind, key, value })
-            return `Dry run: would save ${kind} memory "${key}" -> "${value}".`
-          }
-          await ops.putMemory({
-            id: `mem-${crypto.randomUUID().slice(0, 10)}`,
-            channelId: channel.channelId,
-            ...(repo
-              ? {
-                  repo: repoKey(
-                    parseRepo(repo) ?? { forge: scoped[0]?.forge ?? 'default', path: repo },
-                  ),
-                }
-              : {}),
-            kind,
-            key,
-            value,
-            source: 'learned',
-            threadTs,
-            createdBy: actor.name,
-            updatedAt: deps.now().toISOString(),
-          })
-          actions.push({ kind: 'save-memory', memoryKind: kind, key, value })
-          return `Saved ${kind} memory "${key}" -> "${value}".`
-        },
+      readOnly: false,
+      run: async ({ kind, key, value, repo, global }) => {
+        onProgress?.({ phase: 'tool', label: `Saving ${kind} memory "${key}"…` })
+        if (dryRun || !ops) {
+          actions.push({ kind: 'would-save-memory', memoryKind: kind, key, value })
+          return `Dry run: would save ${kind} memory "${key}" -> "${value}".`
+        }
+        const isGlobal = global ?? (assistantOnly || kind === 'alias')
+        await ops.putMemory({
+          id: `mem-${crypto.randomUUID().slice(0, 10)}`,
+          ...(!isGlobal ? { channelId: channel.channelId } : {}),
+          ...(repo
+            ? {
+                repo: repoKey(
+                  parseRepo(repo) ?? { forge: scoped[0]?.forge ?? 'default', path: repo },
+                ),
+              }
+            : {}),
+          kind,
+          key,
+          value,
+          source: 'learned',
+          threadTs,
+          createdBy: actor.name,
+          updatedAt: deps.now().toISOString(),
+        })
+        actions.push({ kind: 'save-memory', memoryKind: kind, key, value, global: isGlobal })
+        return `Saved ${isGlobal ? 'global' : 'channel'} ${kind} memory "${key}" -> "${value}".`
+      },
+    }),
+    defineTool({
+      name: 'ignore_message',
+      description:
+        'Marks the latest message as needing nothing from you (casual chat, or colleagues talking to each other) so you do not reply. In a thread, pass a one-sentence reason in the response language; it is shown as a single short note.',
+      input: z.object({
+        reason: z.string().trim().max(200).optional(),
       }),
-      defineTool({
-        name: 'ignore_message',
-        description:
-          'Marks the latest message as needing nothing from you (casual chat, or colleagues talking to each other) so you do not reply. In a thread, pass a one-sentence reason in the response language; it is shown as a single short note.',
-        input: z.object({
-          reason: z.string().trim().max(200).optional(),
-        }),
-        run: async ({ reason }) => {
-          ignored = true
-          if (reason) ignoreReason = reason
-          return 'Ignored.'
-        },
-      }),
-    ],
+      run: async ({ reason }) => {
+        ignored = true
+        if (reason) ignoreReason = reason
+        return 'Ignored.'
+      },
+    }),
+  ]
+
+  const sharedToolNames = new Set(['save_memory', 'ignore_message'])
+  const toolset = {
+    name: 'slack-ops',
+    tools: assistantOnly
+      ? [...opsTools.filter((t) => sharedToolNames.has(t.name)), ...assistantTools]
+      : [...opsTools, ...assistantTools],
   }
 
   const systemLines = [
-    'You are Holtkeeper, a cautious release & deployment assistant inside Slack.',
-    'Always respond concisely in the requested prose language while keeping repository paths, branches, tags, job names, and technical terms in English.',
-    'Format every reply in native Slack mrkdwn, never GitHub/CommonMark Markdown: use single *bold* (never **bold**), _italic_, `code`, and <https://...|label> links. Never output Markdown pipe tables (| col | col |) or # headings; present multi-repository lists as compact bullet points (• `group/repo` — ...).',
-    'When all scoped repositories belong to the same forge, omit the internal `forge:` prefix in user-facing text (write `wnf3/app`, not `winfinity:wnf3/app`).',
+    assistantOnly
+      ? 'You are Holtkeeper, an engineering assistant inside Slack for Jira/Confluence knowledge search, fleet library/environment version questions, and interactive Jira issue creation.'
+      : 'You are Holtkeeper, a cautious release & deployment assistant inside Slack with Jira/Confluence knowledge search, fleet version queries, and interactive Jira issue creation.',
+    'Always respond concisely in the requested prose language while keeping repository paths, branches, tags, job names, issue keys, and technical terms in English.',
+    'Format every reply in native Slack mrkdwn, never GitHub/CommonMark Markdown: use single *bold* (never **bold**), _italic_, `code`, and <https://...|label> links. Never output Markdown pipe tables (| col | col |) or # headings; present multi-repository or multi-issue lists as compact bullet points (• `group/repo` — ...).',
     'When mentioning released versions or tags (or what is deployed on an environment), include when the version/deployment was created (human-readable date/time) whenever that timestamp is available in the tool output.',
-    'When preparing a release or deploying a version, include concise release notes (included Jira tasks and key changes) from inspect_release_state in your Slack message.',
+    'For Confluence search results: when accessVerified=true give a concise factual answer with the link; when accessVerified=false share ONLY the page title and clickable link with a brief note that preview is hidden due to permissions, never guessing contents.',
+    'For Jira bug/task lookups, use search_jira_knowledge with both English and requester-language query variations; when asked if a bug already exists or was solved elsewhere, check both the current project and other projects with statusCategories=["done"].',
+    'When asked to create a Jira task from a message or thread, call inspect_jira_create_context first to rank the requester boards/projects and inspect createmeta required fields and recent examples, then call propose_jira_issue so the user sees an editable Draft Jira Issue card. Never call confirm_jira_issue_draft unless the user explicitly confirms creation in text. When updating a pending draft after user edits in thread text, pass its draftId to propose_jira_issue.',
+    'For questions about package versions or deployed environment versions (including colloquial names), call resolve_fleet_entities, query_library_versions, or query_deployed_versions. For read-only questions matching multiple services in one product group, answer concisely for all matching services directly instead of forcing extra clarification; clarify only when colloquial terms are truly ambiguous.',
+    assistantOnly
+      ? 'Release/deploy mutations (creating MRs, cutting tags, triggering deploys) are disabled in this channel because it is not configured for Slack Ops.'
+      : 'When all scoped repositories belong to the same forge, omit the internal `forge:` prefix in user-facing text (write `wnf3/app`, not `winfinity:wnf3/app`). Never perform mutating release actions without first calling propose_operation so the user sees a confirmation card. When asked to check or retry a failed pipeline or job, call inspect_pipeline_status first and then propose_operation with kind="retry-pipeline". Only call confirm_pending_proposal when the user explicitly confirms in the thread.',
     `Response language: ${language}.`,
     'In smart mode, if a top-level message is casual chat unrelated to the channel playbook or scoped repositories, call ignore_message and stay silent.',
     'Inside a thread, if the latest messages are colleagues talking to each other (for example addressed to another person with <@...>) and ask nothing of you, call ignore_message with a one-sentence reason in the response language instead of replying.',
-    'Never perform mutating actions without first calling propose_operation so the user sees a confirmation card with projects, tasks, and version bump options.',
-    'When asked to check or retry a failed pipeline or job, call inspect_pipeline_status first and then propose_operation with kind="retry-pipeline" so the user confirms before retrying.',
-    'Only call confirm_pending_proposal when the user explicitly confirms in the thread.',
-    'When a user resolves an ambiguous colloquial project name, offer or call save_memory with kind="alias".',
-    channel.playbook ? `\nChannel Playbook:\n${channel.playbook}` : '',
+    'When a user resolves an ambiguous colloquial project or package alias, save it with save_memory (kind="alias", global=true).',
+    !assistantOnly && channel.playbook ? `\nChannel Playbook:\n${channel.playbook}` : '',
     memories.length
-      ? `\nChannel Memory:\n${memories.map((m) => `- [${m.kind}] ${m.key}: ${m.value}`).join('\n')}`
+      ? `\nMemory & Aliases:\n${memories.map((m) => `- [${m.kind}] ${m.key}: ${m.value}`).join('\n')}`
       : '',
-    scoped.length
+    !assistantOnly && scoped.length
       ? `\nAllowed Repositories (${scoped.length}):\n${scoped.map((r) => `- ${r.repo} (aliases: ${r.aliases.join(', ') || 'none'}; packages: ${r.packages.join(', ') || 'none'})`).join('\n')}`
-      : '\nNo repositories are currently in scope for this channel.',
+      : '',
   ].filter(Boolean)
 
   const history = state.messages
-    .slice(-12)
+    .slice(-20)
     .map((m) => `${m.role === 'user' ? (m.author ?? 'User') : 'Holtkeeper'}: ${m.text}`)
     .join('\n')
 
   const pendingSummary = state.proposals
     .filter((p) => p.status === 'pending')
     .map((p) => `${p.id} (${p.kind}): ${p.items.map((i) => `${i.repo} ${i.tag ?? ''}`).join(', ')}`)
+    .join('\n')
+
+  const pendingJiraDrafts = state.jiraDrafts
+    .filter((d) => d.status === 'pending')
+    .map(
+      (d) =>
+        `${d.id}: [${d.projectKey}] ${d.issueType} (${d.priority ?? 'default'}) "${d.summary}"${d.missingRequiredFields.length ? ` missing=[${d.missingRequiredFields.join(', ')}]` : ''}`,
+    )
     .join('\n')
 
   const resolvedSummary = state.proposals
@@ -499,10 +556,11 @@ export async function runSlackOpsAgent(
   const prompt = [
     history ? `Thread history:\n${history}` : '',
     pendingSummary ? `Pending confirmation proposals:\n${pendingSummary}` : '',
+    pendingJiraDrafts ? `Pending Jira issue drafts:\n${pendingJiraDrafts}` : '',
     resolvedSummary
       ? `Already handled proposals in this thread (do NOT ask to confirm these again):\n${resolvedSummary}`
       : '',
-    `Latest message from ${actor.name}:\n${text}`,
+    `Latest message from ${actor.name}${actor.email ? ` (${actor.email})` : ''}:\n${text}`,
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -526,6 +584,8 @@ export async function runSlackOpsAgent(
   return {
     replyText: toSlackMrkdwn(result.text.trim()),
     ...(createdProposal ? { proposal: createdProposal } : {}),
+    ...(createdJiraDraft ? { jiraDraft: createdJiraDraft } : {}),
+    ...(confirmedJiraDraft ? { jiraDraftConfirmed: confirmedJiraDraft } : {}),
     executed,
     ignored,
     ...(ignoreReason ? { ignoreReason } : {}),

@@ -65,6 +65,7 @@ import { builtinAnalyses } from './analyses.ts'
 import { createUsageIndex } from './api-surface/usages.ts'
 import { createApp } from './app.ts'
 import { effectiveApprovals } from './approvals.ts'
+import { atlassianIndexDuty } from './atlassian-index/indexer.ts'
 import { verifyAuditChainIfDue } from './audit-verify.ts'
 import { startAuditRetention } from './audit.ts'
 import { autoApproveFor, criticalVulnerabilitiesOf } from './auto-approve.ts'
@@ -647,6 +648,7 @@ export async function startServer(
       jiraQaDuty(deps, log),
       slackOpsDuty(deps, log),
       figmaIndexDuty(deps, log),
+      atlassianIndexDuty(deps, log),
     ],
   })
   metrics = ops.metrics

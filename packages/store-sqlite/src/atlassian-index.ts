@@ -1,0 +1,487 @@
+import type { Database } from 'bun:sqlite'
+
+import {
+  type AtlassianIndexStats,
+  type AtlassianIndexStore,
+  type IndexedConfluencePageRecord,
+  type IndexedJiraIssueRecord,
+  type IndexedJiraStatusCategory,
+  type UserJiraProjectActivity,
+  atlassianQueryTerms,
+  cosineSimilarity,
+  decodeFloat32,
+  extractIssueKeys,
+  fuseRankedResults,
+} from '@holtkeeper/store'
+
+interface JiraRow {
+  issue_key: string
+  project_key: string
+  project_name: string | null
+  issue_type: string | null
+  status: string | null
+  status_category: IndexedJiraStatusCategory | null
+  priority: string | null
+  summary: string
+  meta_text: string
+  body_text: string
+  assignee_id: string | null
+  assignee_email: string | null
+  assignee_name: string | null
+  reporter_id: string | null
+  reporter_email: string | null
+  reporter_name: string | null
+  labels: string
+  components: string
+  fix_versions: string
+  parent_key: string | null
+  parent_title: string | null
+  linked_keys: string
+  custom_fields: string
+  url: string
+  embedding: Uint8Array | null
+  issue_updated_at: string | null
+  indexed_at: string
+}
+
+interface ConfluenceRow {
+  page_id: string
+  space_key: string
+  space_name: string | null
+  title: string
+  meta_text: string
+  body_text: string
+  version_number: number
+  is_restricted: number
+  indexed_by: string
+  labels: string
+  headings: string
+  ancestors: string
+  author_name: string | null
+  author_email: string | null
+  url: string
+  embedding: Uint8Array | null
+  page_updated_at: string | null
+  indexed_at: string
+}
+
+const toJira = (row: JiraRow): IndexedJiraIssueRecord => ({
+  issueKey: row.issue_key,
+  projectKey: row.project_key,
+  ...(row.project_name !== null ? { projectName: row.project_name } : {}),
+  ...(row.issue_type !== null ? { issueType: row.issue_type } : {}),
+  ...(row.status !== null ? { status: row.status } : {}),
+  ...(row.status_category !== null ? { statusCategory: row.status_category } : {}),
+  ...(row.priority !== null ? { priority: row.priority } : {}),
+  summary: row.summary,
+  metaText: row.meta_text,
+  bodyText: row.body_text,
+  ...(row.assignee_id !== null ? { assigneeId: row.assignee_id } : {}),
+  ...(row.assignee_email !== null ? { assigneeEmail: row.assignee_email } : {}),
+  ...(row.assignee_name !== null ? { assigneeName: row.assignee_name } : {}),
+  ...(row.reporter_id !== null ? { reporterId: row.reporter_id } : {}),
+  ...(row.reporter_email !== null ? { reporterEmail: row.reporter_email } : {}),
+  ...(row.reporter_name !== null ? { reporterName: row.reporter_name } : {}),
+  labels: JSON.parse(row.labels),
+  components: JSON.parse(row.components),
+  fixVersions: JSON.parse(row.fix_versions),
+  ...(row.parent_key !== null ? { parentKey: row.parent_key } : {}),
+  ...(row.parent_title !== null ? { parentTitle: row.parent_title } : {}),
+  linkedKeys: JSON.parse(row.linked_keys),
+  customFields: JSON.parse(row.custom_fields),
+  url: row.url,
+  ...(row.embedding ? { embedding: new Uint8Array(row.embedding) } : {}),
+  ...(row.issue_updated_at !== null ? { issueUpdatedAt: row.issue_updated_at } : {}),
+  indexedAt: row.indexed_at,
+})
+
+const toPage = (row: ConfluenceRow): IndexedConfluencePageRecord => ({
+  pageId: row.page_id,
+  spaceKey: row.space_key,
+  ...(row.space_name !== null ? { spaceName: row.space_name } : {}),
+  title: row.title,
+  metaText: row.meta_text,
+  bodyText: row.body_text,
+  versionNumber: row.version_number,
+  isRestricted: row.is_restricted === 1,
+  indexedBy: row.indexed_by,
+  labels: JSON.parse(row.labels),
+  headings: JSON.parse(row.headings),
+  ancestors: JSON.parse(row.ancestors),
+  ...(row.author_name !== null ? { authorName: row.author_name } : {}),
+  ...(row.author_email !== null ? { authorEmail: row.author_email } : {}),
+  url: row.url,
+  ...(row.embedding ? { embedding: new Uint8Array(row.embedding) } : {}),
+  ...(row.page_updated_at !== null ? { pageUpdatedAt: row.page_updated_at } : {}),
+  indexedAt: row.indexed_at,
+})
+
+const toFtsQuery = (terms: readonly string[]): string | undefined =>
+  terms.length ? terms.map((term) => `"${term}"*`).join(' OR ') : undefined
+
+const matchesJiraFilters = (
+  row: JiraRow,
+  includeProjects?: ReadonlySet<string>,
+  excludeProjects?: ReadonlySet<string>,
+  statuses?: ReadonlySet<string>,
+  issueTypes?: ReadonlySet<string>,
+) =>
+  (!includeProjects || includeProjects.has(row.project_key)) &&
+  (!excludeProjects || !excludeProjects.has(row.project_key)) &&
+  (!statuses || (row.status_category !== null && statuses.has(row.status_category))) &&
+  (!issueTypes || (row.issue_type !== null && issueTypes.has(row.issue_type.toLowerCase())))
+
+export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
+  const sql = {
+    upsertJira: db.prepare(
+      `INSERT INTO atlassian_jira_issues (
+        issue_key, project_key, project_name, issue_type, status, status_category, priority,
+        head_text, summary, meta_text, body_text, assignee_id, assignee_email, assignee_name,
+        reporter_id, reporter_email, reporter_name, labels, components, fix_versions,
+        parent_key, parent_title, linked_keys, custom_fields, url, embedding,
+        issue_updated_at, indexed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (issue_key) DO UPDATE SET
+        project_key = excluded.project_key,
+        project_name = excluded.project_name,
+        issue_type = excluded.issue_type,
+        status = excluded.status,
+        status_category = excluded.status_category,
+        priority = excluded.priority,
+        head_text = excluded.head_text,
+        summary = excluded.summary,
+        meta_text = excluded.meta_text,
+        body_text = excluded.body_text,
+        assignee_id = excluded.assignee_id,
+        assignee_email = excluded.assignee_email,
+        assignee_name = excluded.assignee_name,
+        reporter_id = excluded.reporter_id,
+        reporter_email = excluded.reporter_email,
+        reporter_name = excluded.reporter_name,
+        labels = excluded.labels,
+        components = excluded.components,
+        fix_versions = excluded.fix_versions,
+        parent_key = excluded.parent_key,
+        parent_title = excluded.parent_title,
+        linked_keys = excluded.linked_keys,
+        custom_fields = excluded.custom_fields,
+        url = excluded.url,
+        embedding = COALESCE(excluded.embedding, atlassian_jira_issues.embedding),
+        issue_updated_at = excluded.issue_updated_at,
+        indexed_at = excluded.indexed_at`,
+    ),
+    getJira: db.query<JiraRow, [string]>('SELECT * FROM atlassian_jira_issues WHERE issue_key = ?'),
+    deleteJira: db.prepare('DELETE FROM atlassian_jira_issues WHERE issue_key = ?'),
+    searchJiraFts: db.query<JiraRow, [string, number]>(
+      `SELECT i.* FROM atlassian_jira_issues_fts f
+       JOIN atlassian_jira_issues i ON i.seq = f.rowid
+       WHERE atlassian_jira_issues_fts MATCH ?
+       ORDER BY bm25(atlassian_jira_issues_fts, 5.0, 3.0, 1.0), COALESCE(i.issue_updated_at, i.indexed_at) DESC
+       LIMIT ?`,
+    ),
+    listJiraAll: db.query<JiraRow, [number]>(
+      `SELECT * FROM atlassian_jira_issues ORDER BY COALESCE(issue_updated_at, indexed_at) DESC LIMIT ?`,
+    ),
+    listJiraEmbeddings: db.query<JiraRow, [number]>(
+      `SELECT * FROM atlassian_jira_issues WHERE embedding IS NOT NULL ORDER BY COALESCE(issue_updated_at, indexed_at) DESC LIMIT ?`,
+    ),
+    userActivity: db.query<
+      { project_key: string; project_name: string | null; count: number; last_updated_at: string },
+      [string | null, string | null]
+    >(
+      `SELECT project_key, max(project_name) AS project_name, count(*) AS count,
+         max(COALESCE(issue_updated_at, indexed_at)) AS last_updated_at
+       FROM atlassian_jira_issues
+       WHERE (?1 IS NOT NULL AND (lower(assignee_email) = ?1 OR lower(reporter_email) = ?1))
+         OR (?2 IS NOT NULL AND (assignee_id = ?2 OR reporter_id = ?2))
+       GROUP BY project_key
+       ORDER BY count DESC, last_updated_at DESC`,
+    ),
+    recentProject: db.query<JiraRow, [string, string | null, number]>(
+      `SELECT * FROM atlassian_jira_issues
+       WHERE project_key = ?1 AND (?2 IS NULL OR lower(issue_type) = ?2)
+       ORDER BY COALESCE(issue_updated_at, indexed_at) DESC
+       LIMIT ?3`,
+    ),
+    upsertPage: db.prepare(
+      `INSERT INTO atlassian_confluence_pages (
+        page_id, space_key, space_name, title, meta_text, body_text, version_number,
+        is_restricted, indexed_by, labels, headings, ancestors, author_name, author_email,
+        url, embedding, page_updated_at, indexed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (page_id) DO UPDATE SET
+        space_key = excluded.space_key,
+        space_name = excluded.space_name,
+        title = excluded.title,
+        meta_text = excluded.meta_text,
+        body_text = excluded.body_text,
+        version_number = excluded.version_number,
+        is_restricted = excluded.is_restricted,
+        indexed_by = excluded.indexed_by,
+        labels = excluded.labels,
+        headings = excluded.headings,
+        ancestors = excluded.ancestors,
+        author_name = excluded.author_name,
+        author_email = excluded.author_email,
+        url = excluded.url,
+        embedding = COALESCE(excluded.embedding, atlassian_confluence_pages.embedding),
+        page_updated_at = excluded.page_updated_at,
+        indexed_at = excluded.indexed_at`,
+    ),
+    getPage: db.query<ConfluenceRow, [string]>(
+      'SELECT * FROM atlassian_confluence_pages WHERE page_id = ?',
+    ),
+    deletePage: db.prepare('DELETE FROM atlassian_confluence_pages WHERE page_id = ?'),
+    searchPageFts: db.query<ConfluenceRow, [string, number]>(
+      `SELECT p.* FROM atlassian_confluence_pages_fts f
+       JOIN atlassian_confluence_pages p ON p.seq = f.rowid
+       WHERE atlassian_confluence_pages_fts MATCH ?
+       ORDER BY bm25(atlassian_confluence_pages_fts, 5.0, 3.0, 1.0), COALESCE(p.page_updated_at, p.indexed_at) DESC
+       LIMIT ?`,
+    ),
+    listPagesAll: db.query<ConfluenceRow, [number]>(
+      `SELECT * FROM atlassian_confluence_pages ORDER BY COALESCE(page_updated_at, indexed_at) DESC LIMIT ?`,
+    ),
+    listPagesEmbeddings: db.query<ConfluenceRow, [number]>(
+      `SELECT * FROM atlassian_confluence_pages WHERE embedding IS NOT NULL ORDER BY COALESCE(page_updated_at, indexed_at) DESC LIMIT ?`,
+    ),
+    jiraStats: db.query<{ issues: number; projects: number; last_indexed_at: string | null }, []>(
+      `SELECT count(*) AS issues, count(DISTINCT project_key) AS projects,
+         max(indexed_at) AS last_indexed_at
+       FROM atlassian_jira_issues`,
+    ),
+    confStats: db.query<{ pages: number; spaces: number; last_indexed_at: string | null }, []>(
+      `SELECT count(*) AS pages, count(DISTINCT space_key) AS spaces,
+         max(indexed_at) AS last_indexed_at
+       FROM atlassian_confluence_pages`,
+    ),
+  }
+
+  return {
+    async upsertJiraIssues(issues) {
+      if (!issues.length) return
+      db.transaction(() => {
+        for (const issue of issues) {
+          const key = issue.issueKey.toUpperCase()
+          sql.upsertJira.run(
+            key,
+            issue.projectKey.toUpperCase(),
+            issue.projectName ?? null,
+            issue.issueType ?? null,
+            issue.status ?? null,
+            issue.statusCategory ?? null,
+            issue.priority ?? null,
+            `${key} ${issue.summary}`,
+            issue.summary,
+            issue.metaText,
+            issue.bodyText,
+            issue.assigneeId ?? null,
+            issue.assigneeEmail ?? null,
+            issue.assigneeName ?? null,
+            issue.reporterId ?? null,
+            issue.reporterEmail ?? null,
+            issue.reporterName ?? null,
+            JSON.stringify(issue.labels),
+            JSON.stringify(issue.components),
+            JSON.stringify(issue.fixVersions),
+            issue.parentKey ?? null,
+            issue.parentTitle ?? null,
+            JSON.stringify(issue.linkedKeys),
+            JSON.stringify(issue.customFields),
+            issue.url,
+            issue.embedding ?? null,
+            issue.issueUpdatedAt ?? null,
+            issue.indexedAt,
+          )
+        }
+      })()
+    },
+    async getJiraIssue(issueKey) {
+      const row = sql.getJira.get(issueKey.toUpperCase())
+      return row ? toJira(row) : undefined
+    },
+    async deleteJiraIssue(issueKey) {
+      return sql.deleteJira.run(issueKey.toUpperCase()).changes > 0
+    },
+    async searchJiraIssues(input = {}) {
+      const limit = Math.min(Math.max(input.limit ?? 15, 1), 100)
+      const includeProjects = input.projectKeys?.length
+        ? new Set(input.projectKeys.map((p) => p.toUpperCase()))
+        : undefined
+      const excludeProjects = input.excludeProjectKeys?.length
+        ? new Set(input.excludeProjectKeys.map((p) => p.toUpperCase()))
+        : undefined
+      const statuses = input.statusCategories?.length ? new Set(input.statusCategories) : undefined
+      const issueTypes = input.issueTypes?.length
+        ? new Set(input.issueTypes.map((v) => v.toLowerCase()))
+        : undefined
+
+      const ftsQuery = toFtsQuery(atlassianQueryTerms(input.queries))
+      const exactKeys = extractIssueKeys(input.queries)
+      const exactSet = new Set(exactKeys)
+
+      if (!ftsQuery && !exactKeys.length && !input.queryEmbedding) {
+        return sql.listJiraAll
+          .all(Math.max(limit * 5, 200))
+          .filter((r) =>
+            matchesJiraFilters(r, includeProjects, excludeProjects, statuses, issueTypes),
+          )
+          .slice(0, limit)
+          .map((row) => ({ issue: toJira(row), score: 1 }))
+      }
+
+      const lexicalRows: JiraRow[] = []
+      const seen = new Set<string>()
+      for (const key of exactKeys) {
+        const found = sql.getJira.get(key)
+        if (
+          found &&
+          matchesJiraFilters(found, includeProjects, excludeProjects, statuses, issueTypes)
+        ) {
+          lexicalRows.push(found)
+          seen.add(found.issue_key)
+        }
+      }
+      if (ftsQuery) {
+        const rows = sql.searchJiraFts.all(ftsQuery, Math.max(limit * 10, 200))
+        for (const row of rows) {
+          if (seen.has(row.issue_key)) continue
+          if (!matchesJiraFilters(row, includeProjects, excludeProjects, statuses, issueTypes))
+            continue
+          lexicalRows.push(row)
+          seen.add(row.issue_key)
+          if (lexicalRows.length >= limit * 3) break
+        }
+      }
+      const lexicalList = lexicalRows.map((row) => ({
+        id: row.issue_key,
+        item: toJira(row),
+        boost: exactSet.has(row.issue_key) ? 0.5 : 0,
+      }))
+
+      const vectorList = input.queryEmbedding
+        ? sql.listJiraEmbeddings
+            .all(2500)
+            .filter((row) =>
+              matchesJiraFilters(row, includeProjects, excludeProjects, statuses, issueTypes),
+            )
+            .map((row) => {
+              const vec = decodeFloat32(row.embedding)
+              const sim = vec ? cosineSimilarity(input.queryEmbedding!, vec) : 0
+              return { row, sim }
+            })
+            .filter((item) => item.sim > 0.05)
+            .toSorted((a, b) => b.sim - a.sim)
+            .slice(0, limit * 3)
+            .map((item) => ({ id: item.row.issue_key, item: toJira(item.row) }))
+        : []
+
+      return fuseRankedResults([lexicalList, vectorList], limit).map((row) => ({
+        issue: row.item,
+        score: row.score,
+      }))
+    },
+    async userProjectActivity({ email, accountId }): Promise<UserJiraProjectActivity[]> {
+      const targetEmail = email?.trim().toLowerCase() ?? null
+      const targetId = accountId?.trim() ?? null
+      if (!targetEmail && !targetId) return []
+      return sql.userActivity.all(targetEmail, targetId).map((row) => ({
+        projectKey: row.project_key,
+        ...(row.project_name !== null ? { projectName: row.project_name } : {}),
+        count: row.count,
+        lastUpdatedAt: row.last_updated_at,
+      }))
+    },
+    async recentProjectIssues(projectKey, options = {}) {
+      const limit = Math.min(Math.max(options.limit ?? 10, 1), 50)
+      return sql.recentProject
+        .all(projectKey.toUpperCase(), options.issueType?.toLowerCase() ?? null, limit)
+        .map(toJira)
+    },
+    async upsertConfluencePages(pages) {
+      if (!pages.length) return
+      db.transaction(() => {
+        for (const page of pages) {
+          sql.upsertPage.run(
+            page.pageId,
+            page.spaceKey.toUpperCase(),
+            page.spaceName ?? null,
+            page.title,
+            page.metaText,
+            page.bodyText,
+            page.versionNumber,
+            page.isRestricted ? 1 : 0,
+            page.indexedBy,
+            JSON.stringify(page.labels),
+            JSON.stringify(page.headings),
+            JSON.stringify(page.ancestors),
+            page.authorName ?? null,
+            page.authorEmail ?? null,
+            page.url,
+            page.embedding ?? null,
+            page.pageUpdatedAt ?? null,
+            page.indexedAt,
+          )
+        }
+      })()
+    },
+    async getConfluencePage(pageId) {
+      const row = sql.getPage.get(pageId)
+      return row ? toPage(row) : undefined
+    },
+    async deleteConfluencePage(pageId) {
+      return sql.deletePage.run(pageId).changes > 0
+    },
+    async searchConfluencePages(input = {}) {
+      const limit = Math.min(Math.max(input.limit ?? 10, 1), 100)
+      const spaces = input.spaceKeys?.length
+        ? new Set(input.spaceKeys.map((s) => s.toUpperCase()))
+        : undefined
+      const ftsQuery = toFtsQuery(atlassianQueryTerms(input.queries))
+      if (!ftsQuery && !input.queryEmbedding) {
+        return sql.listPagesAll
+          .all(Math.max(limit * 5, 200))
+          .filter((r) => !spaces || spaces.has(r.space_key))
+          .slice(0, limit)
+          .map((row) => ({ page: toPage(row), score: 1 }))
+      }
+      const lexicalList = ftsQuery
+        ? sql.searchPageFts
+            .all(ftsQuery, Math.max(limit * 10, 200))
+            .filter((r) => !spaces || spaces.has(r.space_key))
+            .slice(0, limit * 3)
+            .map((row) => ({ id: row.page_id, item: toPage(row) }))
+        : []
+      const vectorList = input.queryEmbedding
+        ? sql.listPagesEmbeddings
+            .all(2000)
+            .filter((r) => !spaces || spaces.has(r.space_key))
+            .map((row) => {
+              const vec = decodeFloat32(row.embedding)
+              const sim = vec ? cosineSimilarity(input.queryEmbedding!, vec) : 0
+              return { row, sim }
+            })
+            .filter((item) => item.sim > 0.05)
+            .toSorted((a, b) => b.sim - a.sim)
+            .slice(0, limit * 3)
+            .map((item) => ({ id: item.row.page_id, item: toPage(item.row) }))
+        : []
+      return fuseRankedResults([lexicalList, vectorList], limit).map((row) => ({
+        page: row.item,
+        score: row.score,
+      }))
+    },
+    async stats(): Promise<AtlassianIndexStats> {
+      const jiraRow = sql.jiraStats.get()
+      const confRow = sql.confStats.get()
+      return {
+        jiraIssues: jiraRow?.issues ?? 0,
+        jiraProjects: jiraRow?.projects ?? 0,
+        confluencePages: confRow?.pages ?? 0,
+        confluenceSpaces: confRow?.spaces ?? 0,
+        ...(jiraRow?.last_indexed_at ? { lastJiraIndexedAt: jiraRow.last_indexed_at } : {}),
+        ...(confRow?.last_indexed_at ? { lastConfluenceIndexedAt: confRow.last_indexed_at } : {}),
+      }
+    },
+  }
+}

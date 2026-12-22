@@ -8,6 +8,7 @@ import {
   type JiraCreateIssueInput,
   type JiraIssueLinkType,
   type JiraPerson,
+  type JiraProjectCreateMeta,
   type JiraRichIssue,
   type JiraRichIssueSummary,
   type JiraUpdateIssueInput,
@@ -153,6 +154,8 @@ export interface JiraClient extends IssueTracker {
   searchIssues(jql: string, options?: { limit?: number }): Promise<JiraRichIssueSummary[]>
   richIssue(key: string): Promise<JiraRichIssue | undefined>
   createIssue(input: JiraCreateIssueInput): Promise<{ key: string; id: string; url?: string }>
+  listAccessibleProjects(): Promise<{ key: string; name: string }[]>
+  getCreateMeta(projectKey: string, issueType?: string): Promise<JiraProjectCreateMeta>
   updateIssue(key: string, input: JiraUpdateIssueInput): Promise<void>
   listIssueLinkTypes(): Promise<JiraIssueLinkType[]>
   linkIssues(input: {

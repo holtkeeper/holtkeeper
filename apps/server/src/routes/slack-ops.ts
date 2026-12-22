@@ -1,5 +1,6 @@
 import { type Action, type Principal, can } from '@holtkeeper/access'
 import type {
+  SlackKnowledgeIndexView,
   SlackOpsActivityView,
   SlackOpsChannelView,
   SlackOpsInspectedRepo,
@@ -283,6 +284,21 @@ export function slackOpsRoutes(deps: ServerDeps) {
       target: { type: 'slack_ops_watcher', id },
     })
     return c.json<SlackOpsWatcherRecord>(watcher)
+  })
+
+  app.post('/slack/ops/knowledge/sync', async (c) => {
+    authorize(c, 'settings:write', GLOBAL)
+    const status = await service.syncKnowledge().catch(mapError)
+    c.set('audit', {
+      action: 'slack_ops.knowledge_sync',
+      target: { type: 'slack_ops', id: 'knowledge' },
+      details: {
+        jiraIssues: status.jiraIssues,
+        confluencePages: status.confluencePages,
+        confluenceAuthMode: status.confluenceAuthMode,
+      },
+    })
+    return c.json<SlackKnowledgeIndexView>(status)
   })
 
   return app

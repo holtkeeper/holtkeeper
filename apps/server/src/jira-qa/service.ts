@@ -54,6 +54,7 @@ import { z } from 'zod'
 import { aiLanguageOf } from '../ai-language.ts'
 import { createApiCatalog } from '../api-surface/catalog.ts'
 import { createUsageIndex } from '../api-surface/usages.ts'
+import { atlassianIndexerFor } from '../atlassian-index/indexer.ts'
 import { type ServerDeps, repoKey } from '../context.ts'
 import { type LeaderDuty, periodicDuty } from '../leader.ts'
 import { type ChangeWithRefs, analyzeChangeDependencies } from './dependencies.ts'
@@ -1544,6 +1545,14 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       const parsed = webhookPayloadSchema.safeParse(body)
       if (!parsed.success || !parsed.data.issue) {
         return { enqueued: 0, ignored: 'no issue in payload' }
+      }
+      const indexer = atlassianIndexerFor(deps)
+      if (parsed.data.webhookEvent === 'jira:issue_deleted') {
+        deps.onBackground?.(indexer.removeJiraIssue(parsed.data.issue.key).catch(() => undefined))
+      } else {
+        deps.onBackground?.(
+          indexer.indexJiraIssueByKey(parsed.data.issue.key).catch(() => undefined),
+        )
       }
       const statusItems = (parsed.data.changelog?.items ?? []).filter(
         (item) => item.fieldId === 'status' || item.field?.toLowerCase() === 'status',

@@ -44,6 +44,7 @@ import type {
   SlackOpsInspectedRepo,
   SlackOpsMemoryInput,
   SlackOpsMemoryRecord,
+  SlackKnowledgeIndexView,
   SlackOpsOverview,
   SlackOpsPlaybookTemplate,
   SlackOpsPlaybookTemplateInput,
@@ -851,6 +852,8 @@ export const api = {
     request<{ channels: SlackOpsChannelView[] }>('POST', '/api/slack/ops/channels/refresh', {
       body: {},
     }),
+  syncSlackOpsKnowledge: () =>
+    request<SlackKnowledgeIndexView>('POST', '/api/slack/ops/knowledge/sync', { body: {} }),
   slackOpsChannel: (channelId: string) =>
     request<SlackOpsChannelView>('GET', `/api/slack/ops/channels/${id(channelId)}`),
   updateSlackOpsChannel: (channelId: string, input: UpdateSlackOpsChannelInput) =>

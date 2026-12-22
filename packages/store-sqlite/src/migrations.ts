@@ -1653,6 +1653,110 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX slack_ops_runs_created ON slack_ops_runs (created_at DESC);
     `,
   },
+  {
+    version: 54,
+    sql: `
+      CREATE TABLE atlassian_jira_issues (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue_key TEXT NOT NULL UNIQUE,
+        project_key TEXT NOT NULL,
+        project_name TEXT,
+        issue_type TEXT,
+        status TEXT,
+        status_category TEXT,
+        priority TEXT,
+        head_text TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        meta_text TEXT NOT NULL DEFAULT '',
+        body_text TEXT NOT NULL DEFAULT '',
+        assignee_id TEXT,
+        assignee_email TEXT,
+        assignee_name TEXT,
+        reporter_id TEXT,
+        reporter_email TEXT,
+        reporter_name TEXT,
+        labels TEXT NOT NULL DEFAULT '[]',
+        components TEXT NOT NULL DEFAULT '[]',
+        fix_versions TEXT NOT NULL DEFAULT '[]',
+        parent_key TEXT,
+        parent_title TEXT,
+        linked_keys TEXT NOT NULL DEFAULT '[]',
+        custom_fields TEXT NOT NULL DEFAULT '{}',
+        url TEXT NOT NULL,
+        embedding BLOB,
+        issue_updated_at TEXT,
+        indexed_at TEXT NOT NULL
+      );
+      CREATE INDEX atlassian_jira_issues_project ON atlassian_jira_issues (project_key, status_category, issue_updated_at DESC);
+      CREATE INDEX atlassian_jira_issues_assignee_email ON atlassian_jira_issues (lower(assignee_email));
+      CREATE INDEX atlassian_jira_issues_reporter_email ON atlassian_jira_issues (lower(reporter_email));
+      CREATE INDEX atlassian_jira_issues_assignee_id ON atlassian_jira_issues (assignee_id);
+      CREATE INDEX atlassian_jira_issues_reporter_id ON atlassian_jira_issues (reporter_id);
+
+      CREATE VIRTUAL TABLE atlassian_jira_issues_fts USING fts5(
+        head_text, meta_text, body_text,
+        content = 'atlassian_jira_issues', content_rowid = 'seq',
+        tokenize = 'unicode61 remove_diacritics 2'
+      );
+      CREATE TRIGGER atlassian_jira_issues_fts_insert AFTER INSERT ON atlassian_jira_issues BEGIN
+        INSERT INTO atlassian_jira_issues_fts (rowid, head_text, meta_text, body_text)
+          VALUES (new.seq, new.head_text, new.meta_text, new.body_text);
+      END;
+      CREATE TRIGGER atlassian_jira_issues_fts_delete AFTER DELETE ON atlassian_jira_issues BEGIN
+        INSERT INTO atlassian_jira_issues_fts (atlassian_jira_issues_fts, rowid, head_text, meta_text, body_text)
+          VALUES ('delete', old.seq, old.head_text, old.meta_text, old.body_text);
+      END;
+      CREATE TRIGGER atlassian_jira_issues_fts_update AFTER UPDATE ON atlassian_jira_issues BEGIN
+        INSERT INTO atlassian_jira_issues_fts (atlassian_jira_issues_fts, rowid, head_text, meta_text, body_text)
+          VALUES ('delete', old.seq, old.head_text, old.meta_text, old.body_text);
+        INSERT INTO atlassian_jira_issues_fts (rowid, head_text, meta_text, body_text)
+          VALUES (new.seq, new.head_text, new.meta_text, new.body_text);
+      END;
+
+      CREATE TABLE atlassian_confluence_pages (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        page_id TEXT NOT NULL UNIQUE,
+        space_key TEXT NOT NULL,
+        space_name TEXT,
+        title TEXT NOT NULL,
+        meta_text TEXT NOT NULL DEFAULT '',
+        body_text TEXT NOT NULL DEFAULT '',
+        version_number INTEGER NOT NULL,
+        is_restricted INTEGER NOT NULL DEFAULT 0,
+        indexed_by TEXT NOT NULL DEFAULT 'global',
+        labels TEXT NOT NULL DEFAULT '[]',
+        headings TEXT NOT NULL DEFAULT '[]',
+        ancestors TEXT NOT NULL DEFAULT '[]',
+        author_name TEXT,
+        author_email TEXT,
+        url TEXT NOT NULL,
+        embedding BLOB,
+        page_updated_at TEXT,
+        indexed_at TEXT NOT NULL
+      );
+      CREATE INDEX atlassian_confluence_pages_space ON atlassian_confluence_pages (space_key, page_updated_at DESC);
+
+      CREATE VIRTUAL TABLE atlassian_confluence_pages_fts USING fts5(
+        title, meta_text, body_text,
+        content = 'atlassian_confluence_pages', content_rowid = 'seq',
+        tokenize = 'unicode61 remove_diacritics 2'
+      );
+      CREATE TRIGGER atlassian_confluence_pages_fts_insert AFTER INSERT ON atlassian_confluence_pages BEGIN
+        INSERT INTO atlassian_confluence_pages_fts (rowid, title, meta_text, body_text)
+          VALUES (new.seq, new.title, new.meta_text, new.body_text);
+      END;
+      CREATE TRIGGER atlassian_confluence_pages_fts_delete AFTER DELETE ON atlassian_confluence_pages BEGIN
+        INSERT INTO atlassian_confluence_pages_fts (atlassian_confluence_pages_fts, rowid, title, meta_text, body_text)
+          VALUES ('delete', old.seq, old.title, old.meta_text, old.body_text);
+      END;
+      CREATE TRIGGER atlassian_confluence_pages_fts_update AFTER UPDATE ON atlassian_confluence_pages BEGIN
+        INSERT INTO atlassian_confluence_pages_fts (atlassian_confluence_pages_fts, rowid, title, meta_text, body_text)
+          VALUES ('delete', old.seq, old.title, old.meta_text, old.body_text);
+        INSERT INTO atlassian_confluence_pages_fts (rowid, title, meta_text, body_text)
+          VALUES (new.seq, new.title, new.meta_text, new.body_text);
+      END;
+    `,
+  },
 ]
 
 /**

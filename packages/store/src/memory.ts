@@ -1,6 +1,7 @@
 import { memoryActivity } from './activity.ts'
 import { memoryAiUsage } from './ai-usage.ts'
 import { memoryApprovals } from './approvals.ts'
+import { memoryAtlassianIndex } from './atlassian-index.ts'
 import { memoryAudit } from './audit.ts'
 import { memoryConfig, memoryKv } from './config.ts'
 import { memoryJiraQa } from './jira-qa.ts'
@@ -237,6 +238,7 @@ export function memoryStore(): Store {
     activity: memoryActivity(),
     jiraQa: memoryJiraQa(),
     slackOps: memorySlackOps(),
+    atlassianIndex: memoryAtlassianIndex(),
     close: async () => {},
   }
 }

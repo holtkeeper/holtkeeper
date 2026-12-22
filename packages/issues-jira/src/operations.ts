@@ -130,11 +130,34 @@ export interface JiraCreateIssueInput {
   summary: string
   description?: string | JiraDoc
   assigneeId?: string | null
+  reporterId?: string
   priority?: string
   labels?: readonly string[]
+  components?: readonly string[]
   parentKey?: string
   fields?: Record<string, unknown>
   properties?: Record<string, unknown>
+}
+
+export interface JiraCreateFieldMeta {
+  id: string
+  name: string
+  required: boolean
+  kind: JiraCustomFieldKind
+  system?: string
+  options?: JiraFieldOption[]
+}
+
+export interface JiraIssueTypeCreateMeta {
+  id: string
+  name: string
+  subtask: boolean
+  fields: JiraCreateFieldMeta[]
+}
+
+export interface JiraProjectCreateMeta {
+  projectKey: string
+  issueTypes: JiraIssueTypeCreateMeta[]
 }
 
 export interface JiraUpdateIssueInput {
@@ -285,6 +308,7 @@ const fieldSchemaShape = z.object({
   type: z.string().optional(),
   items: z.string().optional(),
   custom: z.string().optional(),
+  system: z.string().optional(),
 })
 
 const editMetaFieldSchema = z.object({
@@ -606,6 +630,38 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
       }>
     | undefined
   let linkTypesCache: Promise<JiraIssueLinkType[]> | undefined
+  const createMetaCache = new Map<string, { at: number; value: JiraProjectCreateMeta }>()
+  const CREATE_META_TTL_MS = 30 * 60_000
+
+  const createMetaFieldSchema = z.object({
+    fieldId: z.string().optional(),
+    key: z.string().optional(),
+    name: z.string().optional(),
+    required: z.boolean().optional(),
+    schema: fieldSchemaShape.optional(),
+    allowedValues: z.array(z.unknown()).optional(),
+  })
+
+  const parseCreateFields = (
+    rawFields: Record<string, z.infer<typeof createMetaFieldSchema>>,
+  ): JiraCreateFieldMeta[] => {
+    const out: JiraCreateFieldMeta[] = []
+    for (const [key, field] of Object.entries(rawFields)) {
+      const id = field.fieldId ?? field.key ?? key
+      if (['project', 'issuetype', 'attachment', 'issuelinks'].includes(id)) continue
+      const kind = inferFieldKind(field.schema, undefined, undefined) ?? 'text'
+      const options = extractFieldOptions(field.allowedValues)
+      out.push({
+        id,
+        name: field.name ?? id,
+        required: field.required === true,
+        kind,
+        ...(field.schema?.system ? { system: field.schema.system } : {}),
+        ...(options?.length ? { options: options.slice(0, 40) } : {}),
+      })
+    }
+    return out
+  }
 
   const fieldCatalog = () => {
     fieldCatalogCache ??= request('GET', `${api}/field`)
@@ -1010,14 +1066,13 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
       }
       const extra = await resolveExtraFields(input.fields)
       const description = renderDescription(flavor, input.description)
+      const personRef = (id: string) => (flavor === 'cloud' ? { accountId: id } : { name: id })
       const assignee =
         input.assigneeId === undefined
           ? undefined
           : input.assigneeId === null
             ? null
-            : flavor === 'cloud'
-              ? { accountId: input.assigneeId }
-              : { name: input.assigneeId }
+            : personRef(input.assigneeId)
       const fields: Record<string, unknown> = {
         ...extra,
         project: { key: projectKey },
@@ -1025,11 +1080,25 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
         summary: input.summary.trim(),
         ...(description !== undefined ? { description } : {}),
         ...(assignee !== undefined ? { assignee } : {}),
+        ...(input.reporterId ? { reporter: personRef(input.reporterId) } : {}),
         ...(input.priority ? { priority: { name: input.priority } } : {}),
         ...(input.labels ? { labels: [...input.labels] } : {}),
+        ...(input.components?.length
+          ? { components: input.components.map((name) => ({ name })) }
+          : {}),
         ...(input.parentKey ? { parent: { key: input.parentKey.trim().toUpperCase() } } : {}),
       }
-      const { status, body } = await request('POST', `${api}/issue`, { fields })
+      let { status, body } = await request('POST', `${api}/issue`, { fields })
+      if (
+        status === 400 &&
+        input.reporterId &&
+        JSON.stringify(body ?? '')
+          .toLowerCase()
+          .includes('reporter')
+      ) {
+        const { reporter: _ignoredReporter, ...withoutReporter } = fields
+        ;({ status, body } = await request('POST', `${api}/issue`, { fields: withoutReporter }))
+      }
       if (status !== 201 && status !== 200) throw failed('create issue', status, body)
       const parsed = createdIssueSchema.safeParse(body)
       if (!parsed.success)
@@ -1214,6 +1283,144 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
     },
 
     setIssueProperty,
+
+    async listAccessibleProjects(): Promise<{ key: string; name: string }[]> {
+      const projectItemSchema = z.object({ key: z.string(), name: z.string() })
+      const pagedSchema = z.object({ values: z.array(projectItemSchema).default([]) })
+      const first = await request('GET', `${api}/project/search?maxResults=100`)
+      if (first.status === 200) {
+        const parsed = pagedSchema.safeParse(first.body)
+        if (parsed.success) {
+          return parsed.data.values.filter((p) => allowedProject(p.key.toUpperCase()))
+        }
+      }
+      const fallback = await request('GET', `${api}/project`)
+      if (fallback.status !== 200) return []
+      const parsedList = z.array(projectItemSchema).safeParse(fallback.body)
+      return parsedList.success
+        ? parsedList.data.filter((p) => allowedProject(p.key.toUpperCase()))
+        : []
+    },
+
+    async getCreateMeta(projectKey: string, issueType?: string): Promise<JiraProjectCreateMeta> {
+      const cleanKey = projectKey.trim().toUpperCase()
+      if (!allowedProject(cleanKey)) {
+        throw new JiraApiError(403, `Project ${cleanKey} is outside allowed projects`)
+      }
+      const cacheKey = `${cleanKey}:${issueType?.trim().toLowerCase() ?? '*'}`
+      const hit = createMetaCache.get(cacheKey)
+      if (hit && Date.now() - hit.at < CREATE_META_TTL_MS) return hit.value
+
+      const typesListSchema = z.object({
+        issueTypes: z
+          .array(
+            z.object({
+              id: z.coerce.string(),
+              name: z.string(),
+              subtask: z.boolean().optional(),
+            }),
+          )
+          .optional(),
+        values: z
+          .array(
+            z.object({
+              id: z.coerce.string(),
+              name: z.string(),
+              subtask: z.boolean().optional(),
+            }),
+          )
+          .optional(),
+      })
+      const fieldsPageSchema = z.object({
+        fields: z.array(createMetaFieldSchema).optional(),
+        values: z.array(createMetaFieldSchema).optional(),
+      })
+
+      let issueTypes: JiraIssueTypeCreateMeta[] = []
+      const listRes = await request(
+        'GET',
+        `${api}/issue/createmeta/${encodeURIComponent(cleanKey)}/issuetypes?maxResults=50`,
+      )
+      if (listRes.status === 200) {
+        const parsedTypes = typesListSchema.safeParse(listRes.body)
+        const allTypes = parsedTypes.success
+          ? (parsedTypes.data.issueTypes ?? parsedTypes.data.values ?? [])
+          : []
+        const wanted = issueType?.trim().toLowerCase()
+        const selected = wanted
+          ? allTypes.filter((t) => t.name.toLowerCase() === wanted)
+          : allTypes.filter((t) => !t.subtask).slice(0, 6)
+        const targets = selected.length ? selected : allTypes.slice(0, 6)
+        for (const it of targets) {
+          // oxlint-disable-next-line no-await-in-loop -- bounded per project issue type
+          const fieldsRes = await request(
+            'GET',
+            `${api}/issue/createmeta/${encodeURIComponent(cleanKey)}/issuetypes/${encodeURIComponent(it.id)}?maxResults=200`,
+          )
+          const rawMap: Record<string, z.infer<typeof createMetaFieldSchema>> = {}
+          if (fieldsRes.status === 200) {
+            const parsedFields = fieldsPageSchema.safeParse(fieldsRes.body)
+            const arr = parsedFields.success
+              ? (parsedFields.data.fields ?? parsedFields.data.values ?? [])
+              : []
+            for (const f of arr) {
+              const id = f.fieldId ?? f.key
+              if (id) rawMap[id] = f
+            }
+          }
+          issueTypes.push({
+            id: it.id,
+            name: it.name,
+            subtask: it.subtask === true,
+            fields: parseCreateFields(rawMap),
+          })
+        }
+      } else if (listRes.status === 404 || listRes.status === 400) {
+        const legacySchema = z.object({
+          projects: z
+            .array(
+              z.object({
+                key: z.string(),
+                issuetypes: z
+                  .array(
+                    z.object({
+                      id: z.coerce.string(),
+                      name: z.string(),
+                      subtask: z.boolean().optional(),
+                      fields: z.record(z.string(), createMetaFieldSchema).optional(),
+                    }),
+                  )
+                  .default([]),
+              }),
+            )
+            .default([]),
+        })
+        const legacyRes = await request(
+          'GET',
+          `${api}/issue/createmeta?projectKeys=${encodeURIComponent(cleanKey)}&expand=projects.issuetypes.fields`,
+        )
+        if (legacyRes.status === 200) {
+          const parsedLegacy = legacySchema.safeParse(legacyRes.body)
+          const proj = parsedLegacy.success ? parsedLegacy.data.projects[0] : undefined
+          if (proj) {
+            const wanted = issueType?.trim().toLowerCase()
+            issueTypes = proj.issuetypes
+              .filter((t) => (!wanted ? true : t.name.toLowerCase() === wanted))
+              .slice(0, 8)
+              .map((it) => ({
+                id: it.id,
+                name: it.name,
+                subtask: it.subtask === true,
+                fields: parseCreateFields(it.fields ?? {}),
+              }))
+          }
+        }
+      }
+
+      const result: JiraProjectCreateMeta = { projectKey: cleanKey, issueTypes }
+      createMetaCache.set(cacheKey, { at: Date.now(), value: result })
+      return result
+    },
 
     async downloadAttachment(
       attachmentId: string,

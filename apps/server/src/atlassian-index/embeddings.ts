@@ -1,0 +1,113 @@
+import { z } from 'zod'
+
+import type { ServerDeps } from '../context.ts'
+
+const EMBED_TIMEOUT_MS = 8_000
+const UNAVAILABLE_COOLDOWN_MS = 10 * 60_000
+const DEFAULT_EMBED_MODEL = 'openai/text-embedding-3-small'
+const DEFAULT_WAIBEE_BASE = 'https://router.waibee.ai/v1'
+const MAX_INPUT_CHARS = 8_000
+
+const embeddingResponseSchema = z.object({
+  data: z.array(z.object({ embedding: z.array(z.number()), index: z.number().optional() })),
+})
+
+const SUPPORTED_PACKAGES = new Set([
+  '@holtkeeper/waibee-ai-provider',
+  '@ai-sdk/openai',
+  '@ai-sdk/openai-compatible',
+])
+
+const unavailableUntil = new WeakMap<ServerDeps, number>()
+
+const normalizeVector = (values: readonly number[]): Float32Array => {
+  const vec = new Float32Array(values.length)
+  let sumSq = 0
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!
+    vec[i] = v
+    sumSq += v * v
+  }
+  const norm = Math.sqrt(sumSq)
+  if (norm > 0) {
+    for (let i = 0; i < vec.length; i++) vec[i] = vec[i]! / norm
+  }
+  return vec
+}
+
+async function resolveEmbeddingEndpoint(
+  deps: ServerDeps,
+): Promise<{ url: string; apiKey: string; model: string } | undefined> {
+  if (deps.languageModel) return undefined
+  const creds = await deps.store.credentials.list().catch(() => [])
+  for (const cred of creds) {
+    if (cred.kind !== 'ai-sdk') continue
+    const pkg = typeof cred.options?.['package'] === 'string' ? cred.options['package'] : ''
+    if (!SUPPORTED_PACKAGES.has(pkg)) continue
+    const rawBase =
+      (typeof cred.options?.['baseUrl'] === 'string' && cred.options['baseUrl']) ||
+      (cred.url ? cred.url : '') ||
+      (pkg === '@holtkeeper/waibee-ai-provider' ? DEFAULT_WAIBEE_BASE : 'https://api.openai.com/v1')
+    const base = rawBase.replace(/\/+$/u, '')
+    // oxlint-disable-next-line no-await-in-loop -- return first usable credential
+    const apiKey = await deps.credentials.reveal(cred.id).catch(() => undefined)
+    if (!apiKey) continue
+    const model = pkg === '@ai-sdk/openai' ? 'text-embedding-3-small' : DEFAULT_EMBED_MODEL
+    return { url: `${base}/embeddings`, apiKey, model }
+  }
+  return undefined
+}
+
+export async function embedTexts(
+  deps: ServerDeps,
+  texts: readonly string[],
+): Promise<(Float32Array | undefined)[] | undefined> {
+  if (!texts.length) return []
+  const blockedUntil = unavailableUntil.get(deps) ?? 0
+  if (blockedUntil > deps.now().getTime()) return undefined
+
+  const endpoint = await resolveEmbeddingEndpoint(deps)
+  if (!endpoint) return undefined
+
+  const input = texts.map((t) => t.slice(0, MAX_INPUT_CHARS).trim() || ' ')
+  try {
+    const response = await fetch(endpoint.url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${endpoint.apiKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: endpoint.model, input }),
+      signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
+    })
+    if (!response.ok) {
+      unavailableUntil.set(deps, deps.now().getTime() + UNAVAILABLE_COOLDOWN_MS)
+      return undefined
+    }
+    const parsed = embeddingResponseSchema.safeParse(await response.json().catch(() => undefined))
+    if (!parsed.success || parsed.data.data.length !== input.length) {
+      unavailableUntil.set(deps, deps.now().getTime() + UNAVAILABLE_COOLDOWN_MS)
+      return undefined
+    }
+    const out: (Float32Array | undefined)[] = Array.from({ length: input.length })
+    for (let i = 0; i < parsed.data.data.length; i++) {
+      const entry = parsed.data.data[i]!
+      const slot = entry.index ?? i
+      if (slot >= 0 && slot < out.length && entry.embedding.length > 0) {
+        out[slot] = normalizeVector(entry.embedding)
+      }
+    }
+    return out
+  } catch {
+    unavailableUntil.set(deps, deps.now().getTime() + UNAVAILABLE_COOLDOWN_MS)
+    return undefined
+  }
+}
+
+export async function embedQuery(
+  deps: ServerDeps,
+  text: string,
+): Promise<Float32Array | undefined> {
+  const batch = await embedTexts(deps, [text])
+  return batch?.[0]
+}

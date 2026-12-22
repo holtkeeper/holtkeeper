@@ -1940,6 +1940,8 @@ export interface Store {
   jiraQa?: JiraQaStore
   /** Slack release/deploy agent channels, threads, durable watchers, memories and run logs. */
   slackOps?: SlackOpsStore
+  /** Indexed Jira issues and Confluence pages for hybrid Slack and assistant search. */
+  atlassianIndex?: AtlassianIndexStore
   /** Introspection of the underlying database; stores without one (memory) leave it out. */
   database?: DatabaseInspector
   close(): Promise<void>
@@ -2212,4 +2214,122 @@ export interface SlackOpsStore {
   deleteMemory(id: string): Promise<boolean>
   addRun(run: SlackOpsRunRecord): Promise<void>
   listRuns(filter?: { channelId?: string; limit?: number }): Promise<SlackOpsRunRecord[]>
+}
+
+export type IndexedJiraStatusCategory = 'todo' | 'in_progress' | 'done'
+
+export interface IndexedJiraIssueRecord {
+  issueKey: string
+  projectKey: string
+  projectName?: string
+  issueType?: string
+  status?: string
+  statusCategory?: IndexedJiraStatusCategory
+  priority?: string
+  summary: string
+  metaText: string
+  bodyText: string
+  assigneeId?: string
+  assigneeEmail?: string
+  assigneeName?: string
+  reporterId?: string
+  reporterEmail?: string
+  reporterName?: string
+  labels: string[]
+  components: string[]
+  fixVersions: string[]
+  parentKey?: string
+  parentTitle?: string
+  linkedKeys: string[]
+  customFields: Record<string, string>
+  url: string
+  embedding?: Uint8Array
+  issueUpdatedAt?: Timestamp
+  indexedAt: Timestamp
+}
+
+export interface IndexedConfluencePageRecord {
+  pageId: string
+  spaceKey: string
+  spaceName?: string
+  title: string
+  metaText: string
+  bodyText: string
+  versionNumber: number
+  isRestricted: boolean
+  indexedBy: string
+  labels: string[]
+  headings: string[]
+  ancestors: { id: string; title: string }[]
+  authorName?: string
+  authorEmail?: string
+  url: string
+  embedding?: Uint8Array
+  pageUpdatedAt?: Timestamp
+  indexedAt: Timestamp
+}
+
+export interface SearchIndexedJiraInput {
+  queries?: readonly string[]
+  queryEmbedding?: Float32Array
+  projectKeys?: readonly string[]
+  excludeProjectKeys?: readonly string[]
+  statusCategories?: readonly IndexedJiraStatusCategory[]
+  issueTypes?: readonly string[]
+  limit?: number
+}
+
+export interface SearchIndexedConfluenceInput {
+  queries?: readonly string[]
+  queryEmbedding?: Float32Array
+  spaceKeys?: readonly string[]
+  limit?: number
+}
+
+export interface ScoredIndexedJiraIssue {
+  issue: IndexedJiraIssueRecord
+  score: number
+}
+
+export interface ScoredIndexedConfluencePage {
+  page: IndexedConfluencePageRecord
+  score: number
+}
+
+export interface UserJiraProjectActivity {
+  projectKey: string
+  projectName?: string
+  count: number
+  lastUpdatedAt: Timestamp
+}
+
+export interface AtlassianIndexStats {
+  jiraIssues: number
+  jiraProjects: number
+  confluencePages: number
+  confluenceSpaces: number
+  lastJiraIndexedAt?: Timestamp
+  lastConfluenceIndexedAt?: Timestamp
+}
+
+export interface AtlassianIndexStore {
+  upsertJiraIssues(issues: readonly IndexedJiraIssueRecord[]): Promise<void>
+  getJiraIssue(issueKey: string): Promise<IndexedJiraIssueRecord | undefined>
+  deleteJiraIssue(issueKey: string): Promise<boolean>
+  searchJiraIssues(input?: SearchIndexedJiraInput): Promise<ScoredIndexedJiraIssue[]>
+  userProjectActivity(input: {
+    email?: string
+    accountId?: string
+  }): Promise<UserJiraProjectActivity[]>
+  recentProjectIssues(
+    projectKey: string,
+    options?: { issueType?: string; limit?: number },
+  ): Promise<IndexedJiraIssueRecord[]>
+  upsertConfluencePages(pages: readonly IndexedConfluencePageRecord[]): Promise<void>
+  getConfluencePage(pageId: string): Promise<IndexedConfluencePageRecord | undefined>
+  deleteConfluencePage(pageId: string): Promise<boolean>
+  searchConfluencePages(
+    input?: SearchIndexedConfluenceInput,
+  ): Promise<ScoredIndexedConfluencePage[]>
+  stats(): Promise<AtlassianIndexStats>
 }

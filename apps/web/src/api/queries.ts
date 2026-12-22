@@ -2035,6 +2035,14 @@ export function useRefreshSlackOpsChannels() {
   })
 }
 
+export function useSyncSlackOpsKnowledge() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.syncSlackOpsKnowledge(),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.slackOpsOverview }),
+  })
+}
+
 export const useSlackOpsChannel = (channelId: string | undefined) =>
   useQuery({
     queryKey: keys.slackOpsChannel(channelId ?? ''),

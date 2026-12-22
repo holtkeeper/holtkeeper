@@ -1,0 +1,824 @@
+import { describe, expect, test } from 'bun:test'
+import { createHmac } from 'node:crypto'
+
+import type { Agent } from '@holtkeeper/agent'
+import type { AuthProvider } from '@holtkeeper/auth'
+import { parseConfig } from '@holtkeeper/core'
+import { createCredentialService } from '@holtkeeper/credentials'
+import type { GitForge } from '@holtkeeper/forge'
+import { releaseSettingsDefinition } from '@holtkeeper/release'
+import { builtinSettings } from '@holtkeeper/settings'
+import { memoryStore } from '@holtkeeper/store/memory'
+import { aesVault } from '@holtkeeper/vault'
+
+import { createApp } from '../src/app.ts'
+import { atlassianIndexerFor } from '../src/atlassian-index/indexer.ts'
+import type { ServerDeps } from '../src/context.ts'
+import { userJiraServiceFor } from '../src/jira-qa/user-connection.ts'
+import { slackOpsServiceFor } from '../src/slack-ops/service.ts'
+import { SLACK_CONNECTION_KEY } from '../src/slack/connection.ts'
+
+const SIGNING_SECRET = 'slack-assistant-secret'
+const NOW_ISO = '2026-12-22T12:00:00.000Z'
+const NOW_SEC = Math.floor(Date.parse(NOW_ISO) / 1000)
+
+const signSlack = (body: string) => ({
+  'x-slack-request-timestamp': String(NOW_SEC),
+  'x-slack-signature': `v0=${createHmac('sha256', SIGNING_SECRET)
+    .update(`v0:${NOW_SEC}:${body}`)
+    .digest('hex')}`,
+})
+
+const asFetch = (
+  fn: (input: string | URL | Request, init?: RequestInit) => Promise<Response>,
+): typeof fetch => Object.assign(fn, { preconnect: () => {} })
+
+const urlOf = (input: string | URL | Request): string =>
+  typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+describe('Universal Slack @Holtkeeper assistant', () => {
+  test('handles @mention in an unconfigured channel, resolves email-only user, drafts & creates Jira issue', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    const jiraCred = await credentials.create({
+      kind: 'jira',
+      name: 'Jira',
+      scope: { all: true },
+      url: 'https://example.atlassian.net',
+      secret: 'bot-tok',
+      options: { authKind: 'basic', email: 'bot@example.com', flavor: 'cloud' },
+    })
+    await store.kv!.set('jira:qa:defaults', {
+      credentialId: jiraCred.id,
+      webhookSecret: await vault.seal('wh-sec'),
+    })
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-admin',
+    })
+
+    await store.atlassianIndex!.upsertJiraIssues([
+      {
+        issueKey: 'DGT-100',
+        projectKey: 'DGT',
+        projectName: 'Dragon Tiger',
+        issueType: 'Bug',
+        status: 'Open',
+        statusCategory: 'todo',
+        priority: 'High',
+        summary: 'Previous Dragon Tiger UI bug',
+        metaText: 'DGT Dragon Tiger Bug UI',
+        bodyText: 'Button misaligned on mobile.',
+        reporterEmail: 'qa.only@example.com',
+        reporterId: 'acc-qa-only',
+        labels: ['ui'],
+        components: ['Frontend'],
+        fixVersions: [],
+        linkedKeys: [],
+        customFields: { Game: 'Dragon Tiger' },
+        url: 'https://example.atlassian.net/browse/DGT-100',
+        issueUpdatedAt: NOW_ISO,
+        indexedAt: NOW_ISO,
+      },
+    ])
+
+    const posted: {
+      channel: string
+      threadTs?: string
+      ts: string
+      text: string
+      blocks?: readonly Record<string, unknown>[]
+    }[] = []
+    const createdIssues: Record<string, unknown>[] = []
+    let seq = 1
+
+    const auth: AuthProvider = {
+      name: 'none',
+      info: () => ({ provider: 'none', methods: [] }),
+      authenticate: async () => undefined,
+    }
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      now: () => new Date(NOW_ISO),
+      onBackground: () => {},
+      slackPoster: () => ({
+        post: async (input) => {
+          const ts = `1700000.${seq++}`
+          posted.push({
+            channel: input.channel,
+            ...(input.threadTs ? { threadTs: input.threadTs } : {}),
+            ts,
+            text: input.text,
+            ...(input.blocks ? { blocks: input.blocks } : {}),
+          })
+          return { ok: true, ts }
+        },
+        update: async (input) => {
+          const found = posted.find((m) => m.ts === input.ts)
+          if (found) {
+            found.text = input.text
+            if (input.blocks) found.blocks = input.blocks
+          }
+          return { ok: true, ts: input.ts }
+        },
+        permalink: async ({ channel, ts }) =>
+          `https://slack.example.com/archives/${channel}/p${ts.replace('.', '')}`,
+      }),
+      slackApi: () => ({
+        addReaction: async () => ({ ok: true }),
+        removeReaction: async () => ({ ok: true }),
+      }),
+      slackFetch: asFetch(async (input) => {
+        const url = new URL(urlOf(input))
+        if (url.pathname.endsWith('/users.info')) {
+          return json({
+            ok: true,
+            user: {
+              id: 'U-QA',
+              name: 'qa.only',
+              real_name: 'QA Only',
+              profile: { email: 'qa.only@example.com' },
+            },
+          })
+        }
+        if (url.pathname.endsWith('/conversations.replies')) {
+          return json({
+            ok: true,
+            messages: [
+              {
+                ts: '1700000.001',
+                user: 'U-QA',
+                text: 'First letter badge overlaps spot on Dragon Tiger mobile.',
+              },
+            ],
+          })
+        }
+        return json({ ok: true })
+      }),
+      jiraFetch: async (input, init) => {
+        const url = new URL(input)
+        if (url.pathname === '/rest/api/3/user/search') {
+          return json([
+            {
+              accountId: 'acc-qa-only',
+              displayName: 'QA Only',
+              emailAddress: 'qa.only@example.com',
+            },
+          ])
+        }
+        if (url.pathname === '/rest/api/3/project/search') {
+          return json({
+            values: [
+              { key: 'DGT', name: 'Dragon Tiger' },
+              { key: 'BCT', name: 'Baccarat' },
+            ],
+          })
+        }
+        if (url.pathname.endsWith('/issuetypes')) {
+          return json({
+            issueTypes: [
+              { id: '1', name: 'Bug', subtask: false },
+              { id: '2', name: 'Task', subtask: false },
+            ],
+          })
+        }
+        if (url.pathname.includes('/issuetypes/')) {
+          return json({
+            fields: [
+              { fieldId: 'summary', name: 'Summary', required: true, schema: { type: 'string' } },
+              {
+                fieldId: 'priority',
+                name: 'Priority',
+                required: false,
+                schema: { type: 'priority', system: 'priority' },
+                allowedValues: [{ value: 'High' }, { value: 'Medium' }],
+              },
+            ],
+          })
+        }
+        if (url.pathname === '/rest/api/3/issue' && init.method === 'POST') {
+          const parsed = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as {
+            fields: Record<string, unknown>
+          }
+          createdIssues.push(parsed.fields)
+          return json({ id: '9001', key: 'DGT-901' }, 201)
+        }
+        return json({}, 404)
+      },
+    }
+
+    const capturedToolNames: string[] = []
+    const fakeAgent: Agent = {
+      async run(req) {
+        const tools = (req.toolsets ?? []).flatMap((ts) => ts.tools)
+        for (const t of tools) capturedToolNames.push(t.name)
+        const ctxTool = tools.find((t) => t.name === 'inspect_jira_create_context')!
+        await ctxTool.run({}, {} as never)
+        const draftTool = tools.find((t) => t.name === 'propose_jira_issue')!
+        await draftTool.run(
+          {
+            projectKey: 'DGT',
+            issueType: 'Bug',
+            priority: 'High',
+            summary: 'First letter badge overlaps spot on mobile',
+            description: 'Reproduced on Dragon Tiger mobile table.',
+            components: ['Frontend'],
+          },
+          {} as never,
+        )
+        return {
+          text: 'Prepared a Jira draft below.',
+          turns: 2,
+          usage: { inputTokens: 10, outputTokens: 10 },
+        }
+      },
+    } as Agent
+
+    const ops = slackOpsServiceFor(deps, { agent: fakeAgent })
+    await ops.handleSlackMessage({
+      channel: 'C-RANDOM',
+      ts: '1700000.002',
+      threadTs: '1700000.001',
+      user: 'U-QA',
+      text: '<@U-BOT> please file a Jira bug for this',
+      isMention: true,
+    })
+
+    expect(capturedToolNames).toContain('propose_jira_issue')
+    expect(capturedToolNames).not.toContain('propose_operation')
+    expect(posted).toHaveLength(1)
+    expect(posted[0]?.threadTs).toBe('1700000.001')
+    expect(posted[0]?.text).toContain('DGT')
+
+    const thread = await store.slackOps!.getThread('C-RANDOM', '1700000.001')
+    const draftId = (thread!.state as { jiraDrafts: { id: string }[] }).jiraDrafts[0]!.id
+
+    await ops.handleInteraction({
+      type: 'block_actions',
+      user: { id: 'U-QA', name: 'QA Only' },
+      channel: { id: 'C-RANDOM' },
+      message: { ts: posted[0]!.ts, thread_ts: '1700000.001' },
+      actions: [
+        { action_id: `slack_ops:jira_project:${draftId}`, selected_option: { value: 'BCT' } },
+      ],
+    })
+    await ops.handleInteraction({
+      type: 'block_actions',
+      user: { id: 'U-QA', name: 'QA Only' },
+      channel: { id: 'C-RANDOM' },
+      message: { ts: posted[0]!.ts, thread_ts: '1700000.001' },
+      actions: [{ action_id: `slack_ops:jira_create:${draftId}`, value: draftId }],
+    })
+
+    expect(createdIssues).toHaveLength(1)
+    expect(createdIssues[0]?.project).toEqual({ key: 'BCT' })
+    expect(createdIssues[0]?.reporter).toEqual({ accountId: 'acc-qa-only' })
+    expect(JSON.stringify(createdIssues[0]?.description)).toContain(
+      'https://slack.example.com/archives/C-RANDOM/p1700000002',
+    )
+  })
+
+  test('updates Jira index via webhook and searches open vs solved cross-game issues', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+    const jiraCred = await credentials.create({
+      kind: 'jira',
+      name: 'Jira',
+      scope: { all: true },
+      url: 'https://example.atlassian.net',
+      secret: 'bot-tok',
+      options: { authKind: 'basic', email: 'bot@example.com', flavor: 'cloud' },
+    })
+    await store.kv!.set('jira:qa:defaults', {
+      credentialId: jiraCred.id,
+      webhookSecret: await vault.seal('wh-secret'),
+    })
+
+    const bgTasks: Promise<unknown>[] = []
+    const auth: AuthProvider = {
+      name: 'none',
+      info: () => ({ provider: 'none', methods: [] }),
+      authenticate: async () => undefined,
+    }
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      now: () => new Date(NOW_ISO),
+      onBackground: (p) => bgTasks.push(p),
+      jiraFetch: async (input) => {
+        const url = new URL(input)
+        if (url.pathname === '/rest/api/3/issue/BCT-4950') {
+          return json({
+            key: 'BCT-4950',
+            fields: {
+              summary: 'First letter badge alignment fixed',
+              project: { key: 'BCT', name: 'Baccarat' },
+              issuetype: { name: 'Bug' },
+              status: { name: 'Done', statusCategory: { key: 'done' } },
+              labels: ['badge', 'localization'],
+            },
+          })
+        }
+        if (url.pathname.endsWith('/comment')) return json({ comments: [] })
+        if (url.pathname.endsWith('/transitions')) return json({ transitions: [] })
+        if (url.pathname.endsWith('/properties')) return json({ keys: [] })
+        return json({}, 404)
+      },
+    }
+
+    const app = createApp(deps)
+    const hookBody = JSON.stringify({
+      webhookEvent: 'jira:issue_updated',
+      issue: { key: 'BCT-4950', fields: { summary: 'First letter badge alignment fixed' } },
+    })
+    const res = await app.request('/api/webhooks/jira/wh-secret', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: hookBody,
+    })
+    expect(res.status).toBe(200)
+    await Promise.all(bgTasks)
+
+    const hits = await store.atlassianIndex!.searchJiraIssues({
+      queries: ['first letter badge'],
+      excludeProjectKeys: ['DGT'],
+      statusCategories: ['done'],
+    })
+    expect(hits.map((h) => h.issue.issueKey)).toEqual(['BCT-4950'])
+  })
+
+  test('prefers global Confluence token when available, falls back to user pool, and strips inaccessible page previews', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+    await store.users.putUser({
+      id: 'u-alice',
+      name: 'Alice',
+      email: 'alice@example.com',
+      grants: [{ scope: { all: true }, actions: ['settings:read', 'settings:write'] }],
+      disabled: false,
+      sessionVersion: 1,
+      createdAt: NOW_ISO,
+    })
+    const jiraCred = await credentials.create({
+      kind: 'jira',
+      name: 'Jira',
+      scope: { all: true },
+      url: 'https://example.atlassian.net',
+      secret: 'global-tok',
+      options: { authKind: 'basic', email: 'bot@example.com', flavor: 'cloud' },
+    })
+    await store.kv!.set('jira:qa:defaults', { credentialId: jiraCred.id })
+    await store.kv!.set('jira-user:u-alice', {
+      credentialId: jiraCred.id,
+      authKind: 'basic',
+      email: 'alice@example.com',
+      sealedToken: await vault.seal('alice-tok'),
+      account: { id: 'acc-alice', displayName: 'Alice', email: 'alice@example.com' },
+      connectedAt: NOW_ISO,
+    })
+
+    let globalConfluenceAllowed = true
+    const seenAuths: string[] = []
+    const auth: AuthProvider = {
+      name: 'none',
+      info: () => ({ provider: 'none', methods: [] }),
+      authenticate: async () => undefined,
+    }
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      now: () => new Date(NOW_ISO),
+      onBackground: () => {},
+      confluenceFetch: async (input, init) => {
+        const authHeader = new Headers(init.headers).get('authorization') ?? ''
+        seenAuths.push(authHeader)
+        const isGlobal = authHeader === `Basic ${btoa('bot@example.com:global-tok')}`
+        const url = new URL(input)
+        if (url.pathname.endsWith('/space')) {
+          if (isGlobal && !globalConfluenceAllowed) return json({}, 403)
+          return json({ results: [{ id: '1', key: 'ENG', name: 'Engineering' }] })
+        }
+        if (url.pathname.endsWith('/search')) {
+          return json({
+            results: [
+              {
+                content: {
+                  id: '777',
+                  title: 'Secret Release Spec',
+                  space: { key: 'SEC', name: 'Security' },
+                  version: { number: 1 },
+                },
+              },
+            ],
+          })
+        }
+        if (url.pathname.endsWith('/content/777')) {
+          return json({
+            id: '777',
+            title: 'Secret Release Spec',
+            space: { key: 'SEC', name: 'Security' },
+            version: { number: 1 },
+            body: { storage: { value: '<p>TOP SECRET TOKEN ROTATION DETAILS</p>' } },
+            restrictions: {
+              read: {
+                restrictions: {
+                  user: { results: [{ accountId: 'acc-alice' }] },
+                  group: { results: [] },
+                },
+              },
+            },
+          })
+        }
+        if (url.pathname.endsWith('/content/777/permission/check')) {
+          const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as {
+            subject?: { identifier?: string }
+          }
+          return json({ hasPermission: body.subject?.identifier === 'acc-alice' })
+        }
+        return json({}, 404)
+      },
+      jiraFetch: async (input) => {
+        const url = new URL(input)
+        if (url.pathname === '/rest/api/3/user/search') {
+          const q = url.searchParams.get('query') ?? ''
+          if (q.includes('bob')) {
+            return json([
+              { accountId: 'acc-bob', displayName: 'Bob', emailAddress: 'bob@example.com' },
+            ])
+          }
+          return json([
+            { accountId: 'acc-alice', displayName: 'Alice', emailAddress: 'alice@example.com' },
+          ])
+        }
+        if (url.pathname === '/rest/api/3/search/jql') return json({ issues: [] })
+        return json({}, 404)
+      },
+    }
+
+    const userJira = userJiraServiceFor(deps)
+    const poolGlobal = await userJira.resolveConfluenceIndexingPool()
+    expect(poolGlobal.mode).toBe('global')
+    expect(poolGlobal.clients).toHaveLength(1)
+
+    await atlassianIndexerFor(deps).sweep()
+    expect((await store.atlassianIndex!.getConfluencePage('777'))?.indexedBy).toBe('global')
+
+    expect(
+      await userJira.checkConfluenceAccessForActor({
+        pageId: '777',
+        indexedBy: 'global',
+        email: 'bob@example.com',
+      }),
+    ).toBe(false)
+    expect(
+      await userJira.checkConfluenceAccessForActor({
+        pageId: '777',
+        indexedBy: 'global',
+        email: 'alice@example.com',
+      }),
+    ).toBe(true)
+
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-alice',
+    })
+    let bobSearchResult = ''
+    const opsBob = slackOpsServiceFor(deps, {
+      agent: {
+        async run(req) {
+          const tool = (req.toolsets ?? [])
+            .flatMap((ts) => ts.tools)
+            .find((t) => t.name === 'search_confluence_knowledge')!
+          bobSearchResult = await tool.run({ queries: ['secret release'] }, {} as never)
+          return {
+            text: 'Only sharing link.',
+            turns: 1,
+            usage: { inputTokens: 1, outputTokens: 1 },
+          }
+        },
+      } as Agent,
+    })
+    deps.slackPoster = () => ({
+      post: async () => ({ ok: true, ts: '1.1' }),
+      update: async () => ({ ok: true, ts: '1.1' }),
+    })
+    deps.slackApi = () => ({
+      addReaction: async () => ({ ok: true }),
+      removeReaction: async () => ({ ok: true }),
+    })
+    deps.slackFetch = asFetch(async () =>
+      json({
+        ok: true,
+        user: { id: 'U-BOB', name: 'bob', real_name: 'Bob', profile: { email: 'bob@example.com' } },
+      }),
+    )
+
+    await opsBob.handleSlackMessage({
+      channel: 'C-ANY',
+      ts: '1700000.900',
+      user: 'U-BOB',
+      text: '<@U-BOT> find secret release spec',
+      isMention: true,
+    })
+    expect(bobSearchResult).toContain('Secret Release Spec')
+    expect(bobSearchResult).toContain('"accessVerified": false')
+    expect(bobSearchResult).not.toContain('TOP SECRET')
+
+    globalConfluenceAllowed = false
+    await store.kv!.delete(`confluence:global-probe:${jiraCred.id}:${jiraCred.updatedAt ?? ''}`)
+    const poolFallback = await userJira.resolveConfluenceIndexingPool()
+    expect(poolFallback.mode).toBe('user-pool')
+    expect(poolFallback.clients.map((c) => c.sourceId)).toEqual(['u-alice'])
+  })
+
+  test('resolves colloquial library & service aliases and answers fleet & deployed version questions', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.analyses.add({
+      repo: { forge: 'work', path: 'wnf3/baccarat/game-frontend' },
+      kind: 'depgraph',
+      createdAt: NOW_ISO,
+      data: {
+        layers: [
+          {
+            id: 'packages',
+            source: 'package.json',
+            graph: {
+              nodes: [
+                {
+                  id: 'ws:root',
+                  kind: 'workspace',
+                  ecosystem: 'npm',
+                  name: '@wnf3/baccarat-game',
+                  version: '3.53.0',
+                },
+                {
+                  id: 'pkg:wnf.libs',
+                  kind: 'package',
+                  ecosystem: 'npm',
+                  name: '@wnf3/wnf.libs',
+                  version: '4.12.0',
+                  selected: true,
+                },
+              ],
+              edges: [{ from: 'ws:root', to: 'pkg:wnf.libs', kind: 'prod' }],
+            },
+            cycles: [],
+            duplicates: [],
+            stats: {
+              nodes: 2,
+              edges: 1,
+              byKind: { workspace: 1, package: 1 },
+              byEcosystem: { npm: 2 },
+              direct: 1,
+              transitive: 0,
+              mostDependedOn: [],
+              deepestChain: [],
+            },
+          },
+        ],
+        errors: [],
+      },
+    })
+    await store.slackOps!.putMemory({
+      id: 'mem-lib',
+      kind: 'alias',
+      key: 'matvei libs',
+      value: '@wnf3/wnf.libs',
+      source: 'manual',
+      updatedAt: NOW_ISO,
+    })
+    await store.slackOps!.putMemory({
+      id: 'mem-game',
+      kind: 'alias',
+      key: 'baccarat',
+      value: 'wnf3/baccarat',
+      source: 'manual',
+      updatedAt: NOW_ISO,
+    })
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-alice',
+    })
+
+    const forge: GitForge = {
+      kind: 'gitlab',
+      async *listRepositories() {
+        yield {
+          id: '1',
+          name: 'game-frontend',
+          path: 'wnf3/baccarat/game-frontend',
+          defaultBranch: 'main',
+          webUrl: 'https://git.example.com/wnf3/baccarat/game-frontend',
+          cloneUrl: 'https://git.example.com/wnf3/baccarat/game-frontend.git',
+          archived: false,
+        }
+      },
+      repoWebUrl: (path: string) => `https://git.example.com/${path}`,
+      getRepository: async (path: string) => ({
+        id: '1',
+        name: 'game-frontend',
+        path,
+        defaultBranch: 'main',
+        webUrl: `https://git.example.com/${path}`,
+        cloneUrl: `https://git.example.com/${path}.git`,
+        archived: false,
+      }),
+      readFile: async () => undefined,
+      listCommits: async () => [
+        {
+          sha: 'sha-353',
+          parents: [],
+          title: 'feat: release 3.53.0',
+          message: 'feat: release 3.53.0',
+          authorName: 'Dev',
+          authorEmail: 'dev@example.com',
+          authoredAt: '2026-12-20T09:00:00Z',
+        },
+      ],
+      listTags: async () => [
+        { name: 'v3.53.0', sha: 'sha-353', committedAt: '2026-12-20T09:00:00Z' },
+        { name: 'v3.54.0', sha: 'sha-354', committedAt: '2026-12-22T09:00:00Z' },
+      ],
+      listDeployments: async () => [
+        {
+          environment: 'prod',
+          ref: 'v3.53.0',
+          sha: 'sha-353',
+          status: 'success',
+          createdAt: '2026-12-20T09:30:00Z',
+          finishedAt: '2026-12-20T09:35:00Z',
+        },
+        {
+          environment: 'preprod',
+          ref: 'v3.54.0',
+          sha: 'sha-354',
+          status: 'success',
+          createdAt: '2026-12-22T09:30:00Z',
+          finishedAt: '2026-12-22T09:35:00Z',
+        },
+      ],
+      listBranches: async () => [{ name: 'main', sha: 'sha-353' }],
+      listPipelines: async () => [],
+      findMergeRequest: async () => undefined,
+      listMergeRequests: async () => [],
+      compare: async () => ({ ahead: [], behind: [] }),
+    } as unknown as GitForge
+
+    let libOutput = ''
+    let envOutput = ''
+    const auth: AuthProvider = {
+      name: 'none',
+      info: () => ({ provider: 'none', methods: [] }),
+      authenticate: async () => undefined,
+    }
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {
+          work: {
+            kind: 'gitlab',
+            url: 'https://git.example.com',
+            include: ['**'],
+            create: () => forge,
+          },
+        },
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      now: () => new Date(NOW_ISO),
+      onBackground: () => {},
+      slackPoster: () => ({
+        post: async () => ({ ok: true, ts: '2.1' }),
+        update: async () => ({ ok: true, ts: '2.1' }),
+      }),
+      slackApi: () => ({
+        addReaction: async () => ({ ok: true }),
+        removeReaction: async () => ({ ok: true }),
+      }),
+      slackFetch: asFetch(async () =>
+        json({
+          ok: true,
+          user: {
+            id: 'U-DEV',
+            name: 'dev',
+            real_name: 'Dev',
+            profile: { email: 'dev@example.com' },
+          },
+        }),
+      ),
+    }
+
+    const ops = slackOpsServiceFor(deps, {
+      agent: {
+        async run(req) {
+          const tools = (req.toolsets ?? []).flatMap((ts) => ts.tools)
+          libOutput = await tools
+            .find((t) => t.name === 'query_library_versions')!
+            .run({ packageQuery: 'matvei libs', repoQuery: 'baccarat' }, {} as never)
+          envOutput = await tools
+            .find((t) => t.name === 'query_deployed_versions')!
+            .run({ repoQuery: 'baccarat', environment: 'prod' }, {} as never)
+          return { text: 'Checked versions.', turns: 1, usage: { inputTokens: 1, outputTokens: 1 } }
+        },
+      } as Agent,
+    })
+
+    await ops.handleSlackMessage({
+      channel: 'C-GENERAL',
+      ts: '1700000.999',
+      user: 'U-DEV',
+      text: '<@U-BOT> what version of matvei libs is in baccarat and what is on prod?',
+      isMention: true,
+    })
+
+    expect(libOutput).toContain('@wnf3/wnf.libs')
+    expect(libOutput).toContain('4.12.0')
+    expect(envOutput).toContain('v3.53.0')
+    expect(envOutput).toContain('prod')
+    expect(signSlack('x')['x-slack-signature']).toMatch(/^v0=/u)
+  })
+})

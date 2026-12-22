@@ -26,6 +26,7 @@ import {
 import { sqliteActivity } from './activity.ts'
 import { sqliteAiUsage } from './ai-usage.ts'
 import { sqliteApprovals } from './approvals.ts'
+import { sqliteAtlassianIndex } from './atlassian-index.ts'
 import { sqliteAudit } from './audit.ts'
 import { sqliteConfig, sqliteKv } from './config.ts'
 import { sqliteDatabase } from './database.ts'
@@ -601,6 +602,7 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
     activity: sqliteActivity(db),
     jiraQa: sqliteJiraQa(db),
     slackOps: sqliteSlackOps(db),
+    atlassianIndex: sqliteAtlassianIndex(db),
     database: sqliteDatabase(db),
     async close() {
       db.close()

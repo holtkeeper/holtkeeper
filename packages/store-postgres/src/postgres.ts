@@ -4,6 +4,7 @@ import { SQL } from 'bun'
 import { postgresActivity } from './activity.ts'
 import { postgresAiUsage } from './ai-usage.ts'
 import { postgresApprovals } from './approvals.ts'
+import { postgresAtlassianIndex } from './atlassian-index.ts'
 import { postgresAudit } from './audit.ts'
 import { postgresConfig, postgresKv } from './config.ts'
 import { postgresDatabase } from './database.ts'
@@ -125,6 +126,7 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     activity: postgresActivity(db),
     jiraQa: postgresJiraQa(db),
     slackOps: postgresSlackOps(db),
+    atlassianIndex: postgresAtlassianIndex(db),
     database: postgresDatabase(db, schema),
     async ready() {
       await db()

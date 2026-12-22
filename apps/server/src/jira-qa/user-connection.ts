@@ -25,7 +25,16 @@ import type { ServerDeps } from '../context.ts'
 const DEFAULTS_KEY = 'jira:qa:defaults'
 const USER_JIRA_PREFIX = 'jira-user:'
 const USER_MAP_PREFIX = 'jira-user-map:'
+const EMAIL_MAP_PREFIX = 'jira-email-map:'
+const CONNECTED_PRINCIPALS_KEY = 'jira:connected-principals'
+const GLOBAL_CONF_PROBE_PREFIX = 'confluence:global-probe:'
+const CONF_ACCESS_CACHE_PREFIX = 'conf-access:'
 const MAP_TTL_SECONDS = 24 * 60 * 60
+const CONF_PROBE_TTL_SECONDS = 15 * 60
+const CONF_ACCESS_TTL_SECONDS = 10 * 60
+
+const stringListSchema = z.array(z.string())
+const boolProbeSchema = z.object({ ok: z.boolean() })
 
 const storedUserJiraSchema = z.object({
   credentialId: z.string(),
@@ -87,6 +96,23 @@ export interface ResolvedConfluenceCaller {
   client?: ConfluenceRichClient
 }
 
+interface ResolvedSlackJiraActor {
+  mode: 'personal' | 'bot-on-behalf'
+  siteUrl: string
+  flavor: 'cloud' | 'datacenter'
+  tokenHelpUrl: string
+  accountSettingsUrl?: string
+  client: JiraClient
+  botClient: JiraClient
+  person?: JiraPerson
+}
+
+interface ConfluenceIndexingPool {
+  mode: 'global' | 'user-pool' | 'none'
+  siteUrl?: string
+  clients: { sourceId: string; client: ConfluenceRichClient }[]
+}
+
 export interface UserJiraService {
   status(principal: Principal, basePublicUrl?: string): Promise<MyJiraConnectionView>
   connect(
@@ -103,6 +129,22 @@ export interface UserJiraService {
     principal: Principal,
     basePublicUrl?: string,
   ): Promise<ResolvedConfluenceCaller | undefined>
+  resolveGlobalJiraClient(): Promise<
+    { siteUrl: string; flavor: 'cloud' | 'datacenter'; client: JiraClient } | undefined
+  >
+  resolveSlackJiraActor(input: {
+    email?: string
+    displayName?: string
+    principal?: Principal
+    basePublicUrl?: string
+  }): Promise<ResolvedSlackJiraActor | undefined>
+  resolveConfluenceIndexingPool(): Promise<ConfluenceIndexingPool>
+  checkConfluenceAccessForActor(input: {
+    pageId: string
+    indexedBy?: string
+    email?: string
+    principal?: Principal
+  }): Promise<boolean>
 }
 
 const services = new WeakMap<ServerDeps, UserJiraService>()
@@ -393,11 +435,22 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
         connectedAt: deps.now().toISOString(),
       }
       await kv.set(`${USER_JIRA_PREFIX}${principal.id}`, record)
+      const prevIds = stringListSchema.safeParse(await kv.get(CONNECTED_PRINCIPALS_KEY))
+      const nextIds = new Set(prevIds.success ? prevIds.data : [])
+      nextIds.add(principal.id)
+      await kv.set(CONNECTED_PRINCIPALS_KEY, [...nextIds])
       return this.status(principal, basePublicUrl)
     },
 
     async disconnect(principal, basePublicUrl) {
       await kv.delete(`${USER_JIRA_PREFIX}${principal.id}`)
+      const prevIds = stringListSchema.safeParse(await kv.get(CONNECTED_PRINCIPALS_KEY))
+      if (prevIds.success && prevIds.data.includes(principal.id)) {
+        await kv.set(
+          CONNECTED_PRINCIPALS_KEY,
+          prevIds.data.filter((id) => id !== principal.id),
+        )
+      }
       return this.status(principal, basePublicUrl)
     },
 
@@ -540,6 +593,239 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
       } catch {
         return undefined
       }
+    },
+
+    async resolveGlobalJiraClient() {
+      const site = await activeSiteCredential()
+      if (!site) return undefined
+      const client = await resolveBotClient(site.credential).catch(() => undefined)
+      if (!client) return undefined
+      return { siteUrl: site.siteUrl, flavor: site.flavor, client }
+    },
+
+    async resolveSlackJiraActor(input) {
+      const site = await activeSiteCredential()
+      if (!site) return undefined
+      const publicUrl = input.basePublicUrl ?? deps.config.server?.publicUrl
+      const accountSettingsUrl = accountSettingsUrlOf(publicUrl)
+      const tokenHelpUrl = tokenHelpUrlOf(site.siteUrl, site.flavor)
+      const botClient = await resolveBotClient(site.credential).catch(() => undefined)
+      if (!botClient) return undefined
+
+      if (input.principal) {
+        const stored = await readStoredPersonal(input.principal.id, site.credential.id)
+        if (stored) {
+          const personalClient = await openPersonalClient(site.siteUrl, site.flavor, stored)
+          if (personalClient) {
+            return {
+              mode: 'personal',
+              siteUrl: site.siteUrl,
+              flavor: site.flavor,
+              tokenHelpUrl,
+              ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
+              client: personalClient,
+              botClient,
+              person: stored.account,
+            }
+          }
+        }
+      }
+
+      const rawEmail = input.email?.trim()
+      const lowerEmail = rawEmail?.toLowerCase()
+      let person: JiraPerson | undefined
+      if (lowerEmail) {
+        const cacheKey = `${EMAIL_MAP_PREFIX}${site.credential.id}:${lowerEmail}`
+        const cached = cachedPersonSchema.safeParse(await kv.get(cacheKey))
+        if (cached.success) {
+          person = cached.data.person ?? undefined
+        } else {
+          const found = await botClient.searchUsers(rawEmail!, 5).catch(() => [])
+          person =
+            found.find((p) => p.email?.toLowerCase() === lowerEmail) ??
+            (found.length === 1 ? found[0] : undefined)
+          await kv.set(cacheKey, { person: person ?? null }, MAP_TTL_SECONDS)
+        }
+      } else if (input.displayName?.trim() && input.displayName.trim().length >= 2) {
+        const name = input.displayName.trim()
+        const found = await botClient.searchUsers(name, 5).catch(() => [])
+        const lowerName = name.toLowerCase()
+        person =
+          found.find((p) => p.displayName.toLowerCase() === lowerName) ??
+          (found.length === 1 ? found[0] : undefined)
+      }
+
+      return {
+        mode: 'bot-on-behalf',
+        siteUrl: site.siteUrl,
+        flavor: site.flavor,
+        tokenHelpUrl,
+        ...(accountSettingsUrl ? { accountSettingsUrl } : {}),
+        client: botClient,
+        botClient,
+        ...(person ? { person } : {}),
+      }
+    },
+
+    async resolveConfluenceIndexingPool() {
+      const confluenceFetch = deps.confluenceFetch ?? deps.jiraFetch
+      const allCreds = await deps.store.credentials.list()
+      const confCred = allCreds.find((c) => c.kind === CONFLUENCE_CREDENTIAL_KIND)
+      if (confCred) {
+        try {
+          const parsed = confluenceCredentialOptionsSchema.parse(confCred.options ?? {})
+          const cleanUrl = confCred.url.replace(/\/+$/u, '')
+          const flavor = parsed.flavor ?? detectFlavor(cleanUrl)
+          const secret = await deps.credentials.reveal(confCred.id)
+          const client = createConfluenceRichClient({
+            url: cleanUrl,
+            flavor,
+            auth:
+              parsed.authKind === 'basic'
+                ? { kind: 'basic', email: parsed.email, token: secret }
+                : { kind: 'bearer', token: secret },
+            cache: confluenceCache,
+            viewerId: 'global',
+            ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+          })
+          const probeKey = `${GLOBAL_CONF_PROBE_PREFIX}${confCred.id}:${confCred.updatedAt ?? ''}`
+          const cached = boolProbeSchema.safeParse(await kv.get(probeKey))
+          const ok = cached.success
+            ? cached.data.ok
+            : await client
+                .listSpaces({ limit: 1 })
+                .then(() => true)
+                .catch(() => false)
+          if (!cached.success) await kv.set(probeKey, { ok }, CONF_PROBE_TTL_SECONDS)
+          if (ok) {
+            return { mode: 'global', siteUrl: cleanUrl, clients: [{ sourceId: 'global', client }] }
+          }
+        } catch {
+          // Fall through to global Jira credential or user pool.
+        }
+      }
+
+      const site = await activeSiteCredential()
+      if (site) {
+        try {
+          const opts = parseJiraCredentialOptions(site.credential.options)
+          const secret = await deps.credentials.reveal(site.credential.id)
+          const client = createConfluenceRichClient({
+            url: site.siteUrl,
+            flavor: site.flavor,
+            auth:
+              opts.authKind === 'basic'
+                ? { kind: 'basic', email: opts.email, token: secret }
+                : { kind: 'bearer', token: secret },
+            cache: confluenceCache,
+            viewerId: 'global',
+            ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+          })
+          const probeKey = `${GLOBAL_CONF_PROBE_PREFIX}${site.credential.id}:${site.credential.updatedAt ?? ''}`
+          const cached = boolProbeSchema.safeParse(await kv.get(probeKey))
+          const ok = cached.success
+            ? cached.data.ok
+            : await client
+                .listSpaces({ limit: 1 })
+                .then(() => true)
+                .catch(() => false)
+          if (!cached.success) await kv.set(probeKey, { ok }, CONF_PROBE_TTL_SECONDS)
+          if (ok) {
+            return {
+              mode: 'global',
+              siteUrl: site.siteUrl,
+              clients: [{ sourceId: 'global', client }],
+            }
+          }
+        } catch {
+          // Fall through to personal user token pool.
+        }
+
+        const ids = new Set<string>()
+        const tracked = stringListSchema.safeParse(await kv.get(CONNECTED_PRINCIPALS_KEY))
+        if (tracked.success) for (const id of tracked.data) ids.add(id)
+        const users = await deps.store.users.listUsers().catch(() => [])
+        for (const user of users) ids.add(user.id)
+
+        const clients: { sourceId: string; client: ConfluenceRichClient }[] = []
+        for (const principalId of ids) {
+          // oxlint-disable-next-line no-await-in-loop -- bounded user pool discovery
+          const stored = await readStoredPersonal(principalId, site.credential.id)
+          if (!stored) continue
+          try {
+            // oxlint-disable-next-line no-await-in-loop -- vault reveal per connected token
+            const token = await deps.vault.open(stored.sealedToken)
+            const client = createConfluenceRichClient({
+              url: site.siteUrl,
+              flavor: site.flavor,
+              auth:
+                stored.authKind === 'basic'
+                  ? { kind: 'basic', email: stored.email ?? '', token }
+                  : { kind: 'bearer', token },
+              cache: confluenceCache,
+              viewerId: stored.account.id,
+              ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+            })
+            clients.push({ sourceId: principalId, client })
+          } catch {
+            // Skip unreadable tokens.
+          }
+        }
+        if (clients.length) {
+          return { mode: 'user-pool', siteUrl: site.siteUrl, clients }
+        }
+      }
+
+      return { mode: 'none', clients: [] }
+    },
+
+    async checkConfluenceAccessForActor(input) {
+      const subjectKey = input.principal?.id ?? input.email?.trim().toLowerCase() ?? 'anonymous'
+      const cacheKey = `${CONF_ACCESS_CACHE_PREFIX}${subjectKey}:${input.pageId}`
+      const cached = boolProbeSchema.safeParse(await kv.get(cacheKey))
+      if (cached.success) return cached.data.ok
+
+      let allowed = false
+      if (input.principal) {
+        const conf = await this.resolveConfluenceCaller(input.principal).catch(() => undefined)
+        if (conf?.connected && conf.client) {
+          allowed = await conf.client
+            .getPageSummary(input.pageId, { refresh: true })
+            .then(() => true)
+            .catch(() => false)
+          await kv.set(cacheKey, { ok: allowed }, CONF_ACCESS_TTL_SECONDS)
+          return allowed
+        }
+      }
+
+      const actorJira = await this.resolveSlackJiraActor({
+        ...(input.email ? { email: input.email } : {}),
+        ...(input.principal ? { principal: input.principal } : {}),
+      }).catch(() => undefined)
+      const accountId = actorJira?.person?.id
+      if (!accountId) {
+        await kv.set(cacheKey, { ok: false }, CONF_ACCESS_TTL_SECONDS)
+        return false
+      }
+
+      const pool = await this.resolveConfluenceIndexingPool().catch(() => ({
+        mode: 'none' as const,
+        clients: [],
+      }))
+      const preferred =
+        pool.clients.find((c) => c.sourceId === 'global') ??
+        (input.indexedBy ? pool.clients.find((c) => c.sourceId === input.indexedBy) : undefined) ??
+        pool.clients[0]
+      if (!preferred) {
+        await kv.set(cacheKey, { ok: false }, CONF_ACCESS_TTL_SECONDS)
+        return false
+      }
+      const checked = await preferred.client
+        .checkUserReadAccess(input.pageId, accountId)
+        .catch(() => ({ allowed: false, isRestricted: true }))
+      allowed = checked.allowed
+      await kv.set(cacheKey, { ok: allowed }, CONF_ACCESS_TTL_SECONDS)
+      return allowed
     },
   }
 }

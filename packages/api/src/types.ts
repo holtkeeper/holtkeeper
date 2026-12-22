@@ -5070,6 +5070,16 @@ export interface SlackOpsBotInfo {
   url?: string
 }
 
+export interface SlackKnowledgeIndexView {
+  jiraIssues: number
+  jiraProjects: number
+  confluencePages: number
+  confluenceSpaces: number
+  confluenceAuthMode: 'global' | 'user-pool' | 'none'
+  lastSyncedAt?: Timestamp
+  running: boolean
+}
+
 export interface SlackOpsOverview {
   configured: boolean
   bot?: SlackOpsBotInfo
@@ -5082,6 +5092,7 @@ export interface SlackOpsOverview {
     activeWatchers: number
     memories: number
   }
+  knowledgeIndex?: SlackKnowledgeIndexView
 }
 
 export interface SlackOpsChannelView {

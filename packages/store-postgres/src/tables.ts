@@ -43,6 +43,8 @@ export interface Tables {
   slackOpsWatchers: SQL.Query<unknown>
   slackOpsMemories: SQL.Query<unknown>
   slackOpsRuns: SQL.Query<unknown>
+  atlassianJiraIssues: SQL.Query<unknown>
+  atlassianConfluencePages: SQL.Query<unknown>
 }
 
 /** Table names of `schema`, qualified so queries never depend on `search_path`. */
@@ -90,6 +92,8 @@ export function tables(sql: SQL, schema: string): Tables {
     slackOpsWatchers: name('slack_ops_watchers'),
     slackOpsMemories: name('slack_ops_memories'),
     slackOpsRuns: name('slack_ops_runs'),
+    atlassianJiraIssues: name('atlassian_jira_issues'),
+    atlassianConfluencePages: name('atlassian_confluence_pages'),
   }
 }
 

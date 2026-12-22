@@ -234,7 +234,18 @@ export function slackEventRoutes(deps: ServerDeps) {
         opsMessage && deps.store.slackOps
           ? await deps.store.slackOps.getChannel(opsMessage.channel).catch(() => undefined)
           : undefined
-      const handlesOps = !!opsMessage && !!opsChannel?.enabled
+      const isExistingBotThread =
+        !!opsMessage?.threadTs &&
+        !opsChannel?.enabled &&
+        !!deps.store.slackOps &&
+        Boolean(
+          await deps.store.slackOps
+            .getThread(opsMessage.channel, opsMessage.threadTs)
+            .catch(() => undefined),
+        )
+      const handlesOps =
+        !!opsMessage &&
+        (Boolean(opsChannel?.enabled) || Boolean(opsMessage.isMention) || isExistingBotThread)
       if (!hasLinks && !handlesOps) return c.json({ ok: true })
       if (!(await firstDelivery(envelope.data.event_id))) return c.json({ ok: true })
       if (hasLinks && message) {

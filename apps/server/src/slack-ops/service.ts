@@ -17,15 +17,18 @@ import type {
 } from '@holtkeeper/store'
 import { z } from 'zod'
 
+import { atlassianIndexerFor } from '../atlassian-index/indexer.ts'
 import type { ServerDeps } from '../context.ts'
 import type { SlackApi, SlackPoster } from '../slack/client.ts'
 import { storedSlackConnection } from '../slack/connection.ts'
 import { isTrivialSlackNoise, runSlackOpsAgent } from './agent.ts'
+import { executeJiraDraftCreation, refreshDraftMetaForProject } from './assistant-tools.ts'
 import { type SlackActor, executeProposal, resolveSlackActor, slackClientsFor } from './executor.ts'
 import { DEFAULT_NOTABLE_PATTERNS, inspectScopedRepos } from './inspector.ts'
 import {
   type SlackThreadState,
   bumpVersionBy,
+  renderJiraDraftMessage,
   renderProposalMessage,
   threadStateSchema,
 } from './proposals.ts'
@@ -119,6 +122,7 @@ const interactionPayloadSchema = z.object({
       z.object({
         action_id: z.string(),
         value: z.string().optional(),
+        selected_option: z.object({ value: z.string() }).optional(),
       }),
     )
     .default([]),
@@ -297,15 +301,32 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       return false
     }
     const channel = await ops.getChannel(channelId)
+    const isExistingThread = (await ops.getThread(channelId, threadTs)) !== undefined
+    const hasMention = group.some((item) => item.message.isMention)
+    const assistantOnly = !channel?.enabled
     const live = group.filter((item) => !deletedMessages.has(`${channelId}:${item.message.ts}`))
-    if (!channel?.enabled || live.length === 0) {
+    if ((assistantOnly && !hasMention && !isExistingThread) || live.length === 0) {
       await clearReactions(clients.reactions, channelId, group)
       finish()
       return false
     }
 
-    const isExistingThread = (await ops.getThread(channelId, threadTs)) !== undefined
-    const hasMention = group.some((item) => item.message.isMention)
+    const effectiveChannel: SlackOpsChannelRecord = channel?.enabled
+      ? channel
+      : {
+          channelId,
+          name: channel?.name ?? channelId,
+          isPrivate: channel?.isPrivate ?? false,
+          isMember: true,
+          enabled: false,
+          scope: { repos: [] },
+          triggerMode: 'mention',
+          allowChannelMembers: true,
+          playbook: '',
+          notableJobPatterns: DEFAULT_NOTABLE_PATTERNS,
+          updatedAt: deps.now().toISOString(),
+        }
+
     const fresh = batch.filter((item) => !deletedMessages.has(`${channelId}:${item.message.ts}`))
 
     const actorCache = new Map<string, Promise<SlackActor>>()
@@ -324,6 +345,39 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
     const primaryActor = entries.at(-1)?.actor ?? (await actorOf(live.at(-1)?.message.user))
     const { record, state } = await loadThread(channelId, threadTs)
     const now = deps.now().toISOString()
+
+    if (
+      !isExistingThread &&
+      clients.directory.listThreadReplies &&
+      live.some((m) => m.message.threadTs)
+    ) {
+      const replies = await clients.directory
+        .listThreadReplies({ channel: channelId, threadTs, limit: 40 })
+        .catch(() => [])
+      const freshTs = new Set(fresh.map((f) => f.message.ts))
+      const priorReplies = replies.filter((r) => !freshTs.has(r.ts) && r.text.trim())
+      const uniqueUsers = [
+        ...new Set(priorReplies.map((r) => r.user).filter((u): u is string => Boolean(u))),
+      ].slice(0, 8)
+      await Promise.all(uniqueUsers.map((uid) => actorOf(uid)))
+      for (const reply of priorReplies) {
+        if (reply.botId) {
+          state.messages.push({ role: 'assistant', text: reply.text, at: now })
+        } else {
+          // oxlint-disable-next-line no-await-in-loop -- resolves from warm actorCache
+          const who = await actorOf(reply.user)
+          state.messages.push({ role: 'user', author: who.name, text: reply.text, at: now })
+        }
+      }
+    }
+
+    const lastTriggerTs = fresh.at(-1)?.message.ts ?? live.at(-1)?.message.ts
+    const slackPermalink = lastTriggerTs
+      ? await clients.poster
+          .permalink?.({ channel: channelId, ts: lastTriggerTs })
+          .catch(() => undefined)
+      : undefined
+
     for (const entry of entries) {
       state.messages.push({
         role: 'user',
@@ -361,11 +415,13 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
 
     try {
       const turn = await runSlackOpsAgent(deps, {
-        channel,
+        channel: effectiveChannel,
         threadTs,
         actor: primaryActor,
         text: triggerText,
         state,
+        assistantOnly,
+        ...(slackPermalink ? { slackPermalink } : {}),
         dryRun: false,
         onProgress: (ev) => {
           const active = activeTurns.get(activeKey)
@@ -412,7 +468,32 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       }
 
       await dropSkipNote(clients.poster, channelId, state)
-      if (turn.proposal) {
+      if (turn.jiraDraftConfirmed?.messageTs) {
+        await clients.poster.update({
+          channel: channelId,
+          ts: turn.jiraDraftConfirmed.messageTs,
+          ...renderJiraDraftMessage(turn.jiraDraftConfirmed),
+        })
+      }
+      if (turn.jiraDraft) {
+        const draftIndex = state.jiraDrafts.findIndex((d) => d.id === turn.jiraDraft!.id)
+        if (turn.jiraDraft.messageTs) {
+          await clients.poster.update({
+            channel: channelId,
+            ts: turn.jiraDraft.messageTs,
+            ...renderJiraDraftMessage(turn.jiraDraft),
+          })
+        } else {
+          const posted = await clients.poster.post({
+            channel: channelId,
+            threadTs,
+            ...renderJiraDraftMessage(turn.jiraDraft),
+          })
+          if (posted.ts) turn.jiraDraft.messageTs = posted.ts
+        }
+        if (draftIndex >= 0) state.jiraDrafts[draftIndex] = turn.jiraDraft
+        else state.jiraDrafts.push(turn.jiraDraft)
+      } else if (turn.proposal) {
         const posted = await clients.poster.post({
           channel: channelId,
           threadTs,
@@ -437,7 +518,12 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         threadTs,
         actorName: primaryActor.name,
         triggerText,
-        outcome: turn.executed ? 'executed' : turn.proposal ? 'proposed' : 'replied',
+        outcome:
+          turn.executed || turn.jiraDraftConfirmed
+            ? 'executed'
+            : turn.proposal || turn.jiraDraft
+              ? 'proposed'
+              : 'replied',
         actions: turn.actions,
         transcript: turn.transcript,
         ...(turn.model ? { model: turn.model } : {}),
@@ -515,7 +601,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       const parsed = threadStateSchema.safeParse(existing.state)
       return {
         record: existing,
-        state: parsed.success ? parsed.data : { messages: [], proposals: [] },
+        state: parsed.success ? parsed.data : { messages: [], proposals: [], jiraDrafts: [] },
       }
     }
     const now = deps.now().toISOString()
@@ -525,11 +611,11 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         channelId,
         threadTs,
         repos: [],
-        state: { messages: [], proposals: [] },
+        state: { messages: [], proposals: [], jiraDrafts: [] },
         lastMessageAt: now,
         createdAt: now,
       },
-      state: { messages: [], proposals: [] },
+      state: { messages: [], proposals: [], jiraDrafts: [] },
     }
   }
 
@@ -539,13 +625,14 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       const clients = stored ? await slackClientsFor(deps) : undefined
       const bot = clients ? await clients.directory.authTest().catch(() => undefined) : undefined
       const ops = deps.store.slackOps
-      const [channels, activeWatchers, memories] = ops
-        ? await Promise.all([
-            ops.listChannels(),
-            ops.listWatchers({ status: 'active', limit: 200 }),
-            ops.listMemories(),
-          ])
-        : [[], [], []]
+      const [channels, activeWatchers, memories, knowledgeIndex] = await Promise.all([
+        ops ? ops.listChannels() : Promise.resolve([]),
+        ops ? ops.listWatchers({ status: 'active', limit: 200 }) : Promise.resolve([]),
+        ops ? ops.listMemories() : Promise.resolve([]),
+        atlassianIndexerFor(deps)
+          .status()
+          .catch(() => undefined),
+      ])
       const base = publicUrl?.replace(/\/+$/u, '')
       return {
         configured: Boolean(stored),
@@ -559,7 +646,12 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
           activeWatchers: activeWatchers.length,
           memories: memories.length,
         },
+        ...(knowledgeIndex ? { knowledgeIndex } : {}),
       }
+    },
+
+    async syncKnowledge() {
+      return atlassianIndexerFor(deps).sweep()
     },
 
     async listChannels(): Promise<SlackOpsChannelView[]> {
@@ -672,7 +764,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         threadTs: `sim-${Date.now()}`,
         actor: { slackUserId: 'sim', name: 'Simulator' },
         text,
-        state: { messages: [], proposals: [] },
+        state: { messages: [], proposals: [], jiraDrafts: [] },
         dryRun: true,
         ...(onProgress ? { onProgress } : {}),
         ...(testAgent ? { agent: testAgent } : {}),
@@ -714,16 +806,19 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       }
 
       const channel = await ops.getChannel(message.channel)
-      if (!channel || !channel.enabled) {
-        skip()
-        return
-      }
       const threadTs = message.threadTs ?? message.ts
-      const boxKey = `${message.channel}:${threadTs}`
       const isExistingThread = (await ops.getThread(message.channel, threadTs)) !== undefined
+      const boxKey = `${message.channel}:${threadTs}`
       const box = mailboxFor(boxKey)
 
+      if (!channel?.enabled && !queued.message.isMention && !isExistingThread) {
+        skip()
+        cleanupMailboxIfIdle(boxKey, box)
+        return
+      }
+
       if (
+        channel?.enabled &&
         !isExistingThread &&
         !queued.message.isMention &&
         box.pending.length === 0 &&
@@ -769,21 +864,168 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       const payload = parsed.data
       const action = payload.actions[0]
       if (!action?.action_id.startsWith('slack_ops:')) return
-      const channel = await ops.getChannel(payload.channel.id)
-      if (!channel) return
+      const channelId = payload.channel.id
+      const channel = await ops.getChannel(channelId)
+      const isJiraDraftAction = action.action_id.startsWith('slack_ops:jira_')
+      if (!channel && !isJiraDraftAction) return
       const threadTs = payload.message?.thread_ts ?? payload.message?.ts
       if (!threadTs) return
 
-      const boxKey = `${channel.channelId}:${threadTs}`
+      const boxKey = `${channelId}:${threadTs}`
       const box = mailboxFor(boxKey)
       const task = runAfter(box.tail, async () => {
         const clients = await slackClientsFor(deps)
         if (!clients) return
-        const { record, state } = await loadThread(channel.channelId, threadTs)
+        const { record, state } = await loadThread(channelId, threadTs)
         const parts = action.action_id.split(':')
         const verb = parts[1]
-        const proposalId = parts[2]
-        const proposal = state.proposals.find((p) => p.id === proposalId)
+        const targetId = parts[2]
+
+        if (isJiraDraftAction) {
+          const draft = state.jiraDrafts.find((d) => d.id === targetId)
+          if (!draft || draft.status !== 'pending') return
+          const cardTs = draft.messageTs ?? payload.message?.ts
+          const actor = await resolveSlackActor(
+            deps,
+            clients.directory,
+            payload.user.id,
+            payload.user.name ?? payload.user.username,
+          )
+          if (verb === 'jira_project' && action.selected_option?.value) {
+            const nextKey = action.selected_option.value.toUpperCase()
+            const matched = draft.availableProjects.find((p) => p.value === nextKey)
+            draft.projectKey = nextKey
+            if (matched)
+              draft.projectName = matched.label.replace(new RegExp(`^${nextKey}\\s*·\\s*`), '')
+            delete draft.error
+            const refreshed = await refreshDraftMetaForProject(deps, draft, actor)
+            const idx = state.jiraDrafts.findIndex((d) => d.id === draft.id)
+            if (idx >= 0) state.jiraDrafts[idx] = refreshed
+            if (cardTs) {
+              await clients.poster.update({
+                channel: channelId,
+                ts: cardTs,
+                ...renderJiraDraftMessage(refreshed),
+              })
+            }
+            await ops.putThread({ ...record, state, lastMessageAt: deps.now().toISOString() })
+            return
+          }
+          if (verb === 'jira_type' && action.selected_option?.value) {
+            draft.issueType = action.selected_option.value
+            delete draft.error
+            const refreshed = await refreshDraftMetaForProject(deps, draft, actor)
+            const idx = state.jiraDrafts.findIndex((d) => d.id === draft.id)
+            if (idx >= 0) state.jiraDrafts[idx] = refreshed
+            if (cardTs) {
+              await clients.poster.update({
+                channel: channelId,
+                ts: cardTs,
+                ...renderJiraDraftMessage(refreshed),
+              })
+            }
+            await ops.putThread({ ...record, state, lastMessageAt: deps.now().toISOString() })
+            return
+          }
+          if (verb === 'jira_priority' && action.selected_option?.value) {
+            draft.priority = action.selected_option.value
+            delete draft.error
+            if (cardTs) {
+              await clients.poster.update({
+                channel: channelId,
+                ts: cardTs,
+                ...renderJiraDraftMessage(draft),
+              })
+            }
+            await ops.putThread({ ...record, state, lastMessageAt: deps.now().toISOString() })
+            return
+          }
+          if (verb === 'jira_cancel') {
+            draft.status = 'canceled'
+            const now = deps.now().toISOString()
+            if (cardTs) {
+              await clients.poster.update({
+                channel: channelId,
+                ts: cardTs,
+                ...renderJiraDraftMessage(draft),
+              })
+            }
+            await ops.putThread({ ...record, state, lastMessageAt: now })
+            return
+          }
+          if (verb === 'jira_create') {
+            draft.status = 'creating'
+            delete draft.error
+            if (cardTs) {
+              await clients.poster.update({
+                channel: channelId,
+                ts: cardTs,
+                ...renderJiraDraftMessage(draft),
+              })
+            }
+            try {
+              const created = await executeJiraDraftCreation(deps, draft, actor)
+              const now = deps.now().toISOString()
+              draft.status = 'created'
+              draft.createdIssueKey = created.key
+              if (created.url) draft.createdIssueUrl = created.url
+              draft.reporterMode = created.reporterMode
+              state.messages.push({
+                role: 'assistant',
+                text: `Created Jira issue ${created.key}${created.url ? ` (${created.url})` : ''}`,
+                at: now,
+              })
+              if (cardTs) {
+                await clients.poster.update({
+                  channel: channelId,
+                  ts: cardTs,
+                  ...renderJiraDraftMessage(draft),
+                })
+              }
+              await ops.putThread({ ...record, state, lastMessageAt: now })
+              await ops.addRun({
+                id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+                channelId,
+                threadTs,
+                actorName: actor.name,
+                triggerText: `[create jira ${draft.projectKey}]`,
+                outcome: 'executed',
+                actions: [{ kind: 'jira-created', draftId: draft.id, issueKey: created.key }],
+                transcript: [],
+                createdAt: now,
+              })
+            } catch (error) {
+              const now = deps.now().toISOString()
+              const errMessage = error instanceof Error ? error.message : String(error)
+              draft.status = 'pending'
+              draft.error = errMessage
+              if (cardTs) {
+                await clients.poster.update({
+                  channel: channelId,
+                  ts: cardTs,
+                  ...renderJiraDraftMessage(draft),
+                })
+              }
+              await ops.putThread({ ...record, state, lastMessageAt: now })
+              await ops.addRun({
+                id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+                channelId,
+                threadTs,
+                actorName: actor.name,
+                triggerText: `[create jira ${draft.projectKey}]`,
+                outcome: 'failed',
+                actions: [{ kind: 'jira-create-failed', draftId: draft.id, error: errMessage }],
+                transcript: [],
+                createdAt: now,
+              })
+            }
+            return
+          }
+          return
+        }
+
+        if (!channel) return
+        const proposal = state.proposals.find((p) => p.id === targetId)
         if (!proposal || proposal.status !== 'pending') return
 
         if (verb === 'bump') {

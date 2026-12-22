@@ -575,4 +575,70 @@ describe('jiraClient rich operations', () => {
     expect(found).toHaveLength(1)
     expect(searchAttempts).toBe(2)
   })
+
+  test('reads createmeta, lists projects, and creates issues with reporter retry fallback', async () => {
+    const createPayloads: Record<string, unknown>[] = []
+    const fetchFn = async (input: string, init: RequestInit) => {
+      const url = new URL(input)
+      if (url.pathname === '/rest/api/3/project/search') {
+        return json({ values: [{ key: 'DGT', name: 'Dragon Tiger' }] })
+      }
+      if (url.pathname === '/rest/api/3/issue/createmeta/DGT/issuetypes') {
+        return json({ issueTypes: [{ id: '10004', name: 'Bug', subtask: false }] })
+      }
+      if (url.pathname === '/rest/api/3/issue/createmeta/DGT/issuetypes/10004') {
+        return json({
+          fields: [
+            { fieldId: 'summary', name: 'Summary', required: true, schema: { type: 'string' } },
+            {
+              fieldId: 'customfield_10100',
+              name: 'Game',
+              required: true,
+              schema: { type: 'option' },
+              allowedValues: [{ id: '1', value: 'Dragon Tiger' }],
+            },
+          ],
+        })
+      }
+      if (url.pathname === '/rest/api/3/issue' && init.method === 'POST') {
+        const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as {
+          fields: Record<string, unknown>
+        }
+        createPayloads.push(body.fields)
+        if ('reporter' in body.fields) {
+          return json({ errors: { reporter: "Field 'reporter' cannot be set." } }, 400)
+        }
+        return json({ id: '9001', key: 'DGT-901' }, 201)
+      }
+      return json({}, 404)
+    }
+
+    const client = jiraClient({
+      url: 'https://example.atlassian.net',
+      flavor: 'cloud',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: fetchFn,
+    })
+
+    expect(await client.listAccessibleProjects()).toEqual([{ key: 'DGT', name: 'Dragon Tiger' }])
+    const meta = await client.getCreateMeta('DGT', 'Bug')
+    expect(meta.issueTypes[0]?.fields.find((f) => f.id === 'customfield_10100')).toMatchObject({
+      name: 'Game',
+      required: true,
+      kind: 'option',
+    })
+
+    const created = await client.createIssue({
+      projectKey: 'DGT',
+      type: 'Bug',
+      summary: 'Button clipped',
+      reporterId: 'acc-qa',
+      components: ['UI'],
+    })
+    expect(created.key).toBe('DGT-901')
+    expect(createPayloads).toHaveLength(2)
+    expect(createPayloads[0]?.reporter).toEqual({ accountId: 'acc-qa' })
+    expect(createPayloads[0]?.components).toEqual([{ name: 'UI' }])
+    expect(createPayloads[1]?.reporter).toBeUndefined()
+  })
 })

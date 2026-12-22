@@ -1628,6 +1628,79 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX slack_ops_runs_created ON slack_ops_runs (created_at DESC);
     `,
   },
+  {
+    version: 53,
+    sql: `
+      CREATE TABLE atlassian_jira_issues (
+        issue_key text PRIMARY KEY,
+        project_key text NOT NULL,
+        project_name text,
+        issue_type text,
+        status text,
+        status_category text,
+        priority text,
+        summary text NOT NULL,
+        meta_text text NOT NULL DEFAULT '',
+        body_text text NOT NULL DEFAULT '',
+        assignee_id text,
+        assignee_email text,
+        assignee_name text,
+        reporter_id text,
+        reporter_email text,
+        reporter_name text,
+        labels jsonb NOT NULL DEFAULT '[]'::jsonb,
+        components jsonb NOT NULL DEFAULT '[]'::jsonb,
+        fix_versions jsonb NOT NULL DEFAULT '[]'::jsonb,
+        parent_key text,
+        parent_title text,
+        linked_keys jsonb NOT NULL DEFAULT '[]'::jsonb,
+        custom_fields jsonb NOT NULL DEFAULT '{}'::jsonb,
+        url text NOT NULL,
+        embedding bytea,
+        issue_updated_at timestamptz,
+        indexed_at timestamptz NOT NULL,
+        search tsvector GENERATED ALWAYS AS (
+          setweight(to_tsvector('simple', knowledge_fold(issue_key || ' ' || summary)), 'A') ||
+          setweight(to_tsvector('simple', knowledge_fold(meta_text)), 'B') ||
+          setweight(to_tsvector('simple', knowledge_fold(body_text)), 'C')
+        ) STORED
+      );
+      CREATE INDEX atlassian_jira_issues_search ON atlassian_jira_issues USING gin (search);
+      CREATE INDEX atlassian_jira_issues_project ON atlassian_jira_issues (project_key, status_category, issue_updated_at DESC);
+      CREATE INDEX atlassian_jira_issues_assignee_email ON atlassian_jira_issues (lower(assignee_email));
+      CREATE INDEX atlassian_jira_issues_reporter_email ON atlassian_jira_issues (lower(reporter_email));
+      CREATE INDEX atlassian_jira_issues_assignee_id ON atlassian_jira_issues (assignee_id);
+      CREATE INDEX atlassian_jira_issues_reporter_id ON atlassian_jira_issues (reporter_id);
+
+      CREATE TABLE atlassian_confluence_pages (
+        page_id text PRIMARY KEY,
+        space_key text NOT NULL,
+        space_name text,
+        title text NOT NULL,
+        meta_text text NOT NULL DEFAULT '',
+        body_text text NOT NULL DEFAULT '',
+        version_number integer NOT NULL,
+        is_restricted boolean NOT NULL DEFAULT false,
+        indexed_by text NOT NULL DEFAULT 'global',
+        labels jsonb NOT NULL DEFAULT '[]'::jsonb,
+        headings jsonb NOT NULL DEFAULT '[]'::jsonb,
+        ancestors jsonb NOT NULL DEFAULT '[]'::jsonb,
+        author_name text,
+        author_email text,
+        url text NOT NULL,
+        embedding bytea,
+        page_updated_at timestamptz,
+        indexed_at timestamptz NOT NULL,
+        search tsvector GENERATED ALWAYS AS (
+          setweight(to_tsvector('simple', knowledge_fold(title)), 'A') ||
+          setweight(to_tsvector('simple', knowledge_fold(meta_text)), 'B') ||
+          setweight(to_tsvector('simple', knowledge_fold(body_text)), 'C')
+        ) STORED
+      );
+      CREATE INDEX atlassian_confluence_pages_search ON atlassian_confluence_pages USING gin (search);
+      CREATE INDEX atlassian_confluence_pages_space ON atlassian_confluence_pages (space_key, page_updated_at DESC);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

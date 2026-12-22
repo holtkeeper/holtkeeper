@@ -9,6 +9,7 @@ import {
   useRefreshSlackOpsChannels,
   useSlackOpsChannels,
   useSlackOpsOverview,
+  useSyncSlackOpsKnowledge,
   useUpdateSlackOpsChannel,
 } from '../../api/queries.ts'
 import { canGlobal } from '../../lib/access.ts'
@@ -40,6 +41,7 @@ export function SlackChannelsPage() {
   const overview = useSlackOpsOverview()
   const channelsQuery = useSlackOpsChannels()
   const refresh = useRefreshSlackOpsChannels()
+  const syncKnowledge = useSyncSlackOpsKnowledge()
   const update = useUpdateSlackOpsChannel()
 
   const [query, setQuery] = useState('')
@@ -122,21 +124,40 @@ export function SlackChannelsPage() {
               Playbook templates
             </Button>
             {canWrite ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                isPending={refresh.isPending}
-                onPress={() =>
-                  refresh.mutate(undefined, {
-                    onSuccess: (res) =>
-                      notify.success(`Synced ${res.channels.length} Slack channel(s)`),
-                    onError: (err) => notify.error('Sync failed', messageOf(err)),
-                  })
-                }
-              >
-                <RefreshCw className="size-3.5" />
-                Refresh channels
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isPending={syncKnowledge.isPending}
+                  onPress={() =>
+                    syncKnowledge.mutate(undefined, {
+                      onSuccess: (res) =>
+                        notify.success(
+                          `Indexed ${res.jiraIssues} Jira issue(s) and ${res.confluencePages} Confluence page(s)`,
+                        ),
+                      onError: (err) => notify.error('Knowledge sync failed', messageOf(err)),
+                    })
+                  }
+                >
+                  <RefreshCw className="size-3.5" />
+                  Sync knowledge
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isPending={refresh.isPending}
+                  onPress={() =>
+                    refresh.mutate(undefined, {
+                      onSuccess: (res) =>
+                        notify.success(`Synced ${res.channels.length} Slack channel(s)`),
+                      onError: (err) => notify.error('Sync failed', messageOf(err)),
+                    })
+                  }
+                >
+                  <RefreshCw className="size-3.5" />
+                  Refresh channels
+                </Button>
+              </>
             ) : null}
           </div>
         ) : undefined
@@ -190,6 +211,19 @@ export function SlackChannelsPage() {
                 value: ov.totals.memories,
                 label: 'saved memories',
               },
+              ...(ov.knowledgeIndex
+                ? [
+                    {
+                      value: `${ov.knowledgeIndex.jiraIssues} · ${ov.knowledgeIndex.confluencePages}`,
+                      label:
+                        ov.knowledgeIndex.confluenceAuthMode === 'global'
+                          ? 'Jira · Confluence (global token)'
+                          : ov.knowledgeIndex.confluenceAuthMode === 'user-pool'
+                            ? 'Jira · Confluence (user pool)'
+                            : 'Jira · Confluence indexed',
+                    },
+                  ]
+                : []),
             ]}
           />
 

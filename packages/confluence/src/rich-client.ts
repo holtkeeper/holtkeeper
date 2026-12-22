@@ -91,6 +91,7 @@ export interface ConfluenceRichPage extends ConfluencePageSummary {
   ancestors: ConfluenceAncestor[]
   labels: string[]
   headings: ConfluenceHeading[]
+  isRestricted?: boolean
 }
 
 export interface ConfluenceSearchInput {
@@ -122,6 +123,10 @@ export interface ConfluenceRichClient {
     options?: { anchor?: string; refresh?: boolean },
   ): Promise<ConfluencePageSummary>
   getPage(ref: string, options?: { version?: number }): Promise<ConfluenceRichPage>
+  checkUserReadAccess(
+    pageId: string,
+    accountId?: string,
+  ): Promise<{ allowed: boolean; isRestricted: boolean }>
   listChildren(pageId: string, limit?: number): Promise<ConfluencePageSummary[]>
   listComments(pageId: string, limit?: number): Promise<ConfluenceComment[]>
   listAttachments(pageId: string, limit?: number): Promise<ConfluenceAttachment[]>
@@ -286,7 +291,38 @@ const contentSchema = z.object({
       storage: z.object({ value: z.string() }).optional(),
     })
     .optional(),
+  restrictions: z
+    .object({
+      read: z
+        .object({
+          restrictions: z
+            .object({
+              user: z.object({ results: z.array(userSchema).default([]) }).optional(),
+              group: z
+                .object({ results: z.array(z.object({ name: z.string().optional() })).default([]) })
+                .optional(),
+            })
+            .optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   _links: linksSchema,
+})
+
+const permissionCheckSchema = z.object({
+  hasPermission: z.boolean(),
+})
+
+const readRestrictionSchema = z.object({
+  restrictions: z
+    .object({
+      user: z.object({ results: z.array(userSchema).default([]) }).optional(),
+      group: z
+        .object({ results: z.array(z.object({ name: z.string().optional() })).default([]) })
+        .optional(),
+    })
+    .optional(),
 })
 
 const searchResultSchema = z.object({
@@ -357,6 +393,13 @@ const stripHtmlExcerpt = (raw: string | undefined): string | undefined => {
     .replace(/\s+/gu, ' ')
     .trim()
   return cleaned || undefined
+}
+
+const isReadRestricted = (raw: z.infer<typeof contentSchema>): boolean => {
+  if (raw.space?.key?.startsWith('~')) return true
+  const users = raw.restrictions?.read?.restrictions?.user?.results ?? []
+  const groups = raw.restrictions?.read?.restrictions?.group?.results ?? []
+  return users.length > 0 || groups.length > 0
 }
 
 export function createConfluenceRichClient(
@@ -551,6 +594,9 @@ export function createConfluenceRichClient(
       ancestors,
       labels,
       headings: extractHeadingList(storage),
+      ...(raw.restrictions || raw.space?.key?.startsWith('~')
+        ? { isRestricted: isReadRestricted(raw) }
+        : {}),
     }
   }
 
@@ -642,7 +688,8 @@ export function createConfluenceRichClient(
   const getPage = async (ref: string, opts?: { version?: number }): Promise<ConfluenceRichPage> => {
     const id = await resolveRef(ref)
     const params = new URLSearchParams({
-      expand: 'body.storage,version,space,ancestors,metadata.labels,history.lastUpdated',
+      expand:
+        'body.storage,version,space,ancestors,metadata.labels,history.lastUpdated,restrictions.read.restrictions.user,restrictions.read.restrictions.group',
     })
     if (opts?.version !== undefined) {
       params.set('status', 'historical')
@@ -742,6 +789,72 @@ export function createConfluenceRichClient(
     },
 
     resolveRef,
+
+    async checkUserReadAccess(pageId, accountId) {
+      const targetId = accountId?.trim()
+      if (!targetId) return { allowed: false, isRestricted: true }
+      const permUrl = `${restApi}/content/${encodeURIComponent(pageId)}/permission/check`
+      const permRes = await fetchImpl(permUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: authInfo().authorization,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          subject: { type: 'user', identifier: targetId },
+          operation: 'read',
+        }),
+        redirect: 'error',
+      }).catch(() => undefined)
+      if (permRes?.ok) {
+        const parsed = permissionCheckSchema.safeParse(await permRes.json().catch(() => undefined))
+        if (parsed.success) {
+          return { allowed: parsed.data.hasPermission, isRestricted: !parsed.data.hasPermission }
+        }
+      }
+      if (permRes && ![401, 403, 404, 405].includes(permRes.status)) {
+        return { allowed: false, isRestricted: true }
+      }
+
+      const matchesUser = (users: readonly z.infer<typeof userSchema>[]) =>
+        users.some(
+          (u) => u.accountId === targetId || u.username === targetId || u.userKey === targetId,
+        )
+      const content = await requestJson(
+        'GET',
+        `${restApi}/content/${encodeURIComponent(pageId)}?expand=space,ancestors,restrictions.read.restrictions.user,restrictions.read.restrictions.group`,
+        contentSchema,
+      ).catch(() => undefined)
+      if (!content) return { allowed: false, isRestricted: true }
+      if (content.space?.key?.startsWith('~')) return { allowed: false, isRestricted: true }
+
+      const pageUsers = content.restrictions?.read?.restrictions?.user?.results ?? []
+      const pageGroups = content.restrictions?.read?.restrictions?.group?.results ?? []
+      if (pageUsers.length > 0 || pageGroups.length > 0) {
+        const allowed = pageGroups.length === 0 && matchesUser(pageUsers)
+        return { allowed, isRestricted: true }
+      }
+
+      const ancestors = (content.ancestors ?? []).slice(-4)
+      for (const anc of ancestors) {
+        // oxlint-disable-next-line no-await-in-loop -- stop at first restricting ancestor
+        const r = await requestJson(
+          'GET',
+          `${restApi}/content/${encodeURIComponent(anc.id)}/restriction/byOperation/read`,
+          readRestrictionSchema,
+        ).catch(() => undefined)
+        if (!r) return { allowed: false, isRestricted: true }
+        const ancUsers = r.restrictions?.user?.results ?? []
+        const ancGroups = r.restrictions?.group?.results ?? []
+        if (ancUsers.length > 0 || ancGroups.length > 0) {
+          if (ancGroups.length > 0 || !matchesUser(ancUsers)) {
+            return { allowed: false, isRestricted: true }
+          }
+        }
+      }
+      return { allowed: true, isRestricted: false }
+    },
 
     async searchPages(input) {
       const limit = Math.min(Math.max(input.limit ?? 20, 1), 50)

@@ -1,0 +1,159 @@
+import { expect, test } from 'bun:test'
+
+import { encodeFloat32 } from './atlassian-index.ts'
+import type { IndexedConfluencePageRecord, IndexedJiraIssueRecord, Store } from './types.ts'
+
+const jiraIssue = (
+  issueKey: string,
+  projectKey: string,
+  overrides: Partial<IndexedJiraIssueRecord> = {},
+): IndexedJiraIssueRecord => ({
+  issueKey,
+  projectKey,
+  projectName: projectKey === 'DGT' ? 'Dragon Tiger' : 'Baccarat',
+  issueType: 'Bug',
+  status: 'Open',
+  statusCategory: 'todo',
+  priority: 'Medium',
+  summary: 'Sample summary',
+  metaText: '',
+  bodyText: '',
+  labels: [],
+  components: [],
+  fixVersions: [],
+  linkedKeys: [],
+  customFields: {},
+  url: `https://jira.example.com/browse/${issueKey}`,
+  indexedAt: '2026-12-22T12:00:00.000Z',
+  issueUpdatedAt: '2026-12-22T12:00:00.000Z',
+  ...overrides,
+})
+
+const confPage = (
+  pageId: string,
+  overrides: Partial<IndexedConfluencePageRecord> = {},
+): IndexedConfluencePageRecord => ({
+  pageId,
+  spaceKey: 'ENG',
+  spaceName: 'Engineering',
+  title: 'Sample page',
+  metaText: 'ENG Engineering',
+  bodyText: 'Sample content',
+  versionNumber: 1,
+  isRestricted: false,
+  indexedBy: 'global',
+  labels: [],
+  headings: [],
+  ancestors: [],
+  url: `https://jira.example.com/wiki/pages/${pageId}`,
+  indexedAt: '2026-12-22T12:00:00.000Z',
+  pageUpdatedAt: '2026-12-22T12:00:00.000Z',
+  ...overrides,
+})
+
+export function atlassianIndexStoreTests(store: () => Store): void {
+  test('atlassianIndex: upserts, searches, filters, and tracks Jira user project activity', async () => {
+    const idx = store().atlassianIndex
+    if (!idx) return
+
+    const cyrillicWord = '\u0431\u0430\u043a\u043a\u0430\u0440\u0430'
+    await idx.upsertJiraIssues([
+      jiraIssue('DGT-1072', 'DGT', {
+        summary: `First letter badge misaligned in ${cyrillicWord}`,
+        bodyText: 'Translation overflow on localized Dragon spot.',
+        assigneeEmail: 'qa@example.com',
+        assigneeId: 'acc-qa',
+        statusCategory: 'in_progress',
+        labels: ['localization', 'ui'],
+        embedding: encodeFloat32(new Float32Array([1, 0, 0])),
+      }),
+      jiraIssue('BCT-4950', 'BCT', {
+        summary: 'Spot label first letter badge rendering',
+        bodyText: 'Fixed by clamping badge container height in MR !42.',
+        reporterEmail: 'qa@example.com',
+        reporterId: 'acc-qa',
+        status: 'Done',
+        statusCategory: 'done',
+        labels: ['localization'],
+        issueUpdatedAt: '2026-12-20T10:00:00.000Z',
+        embedding: encodeFloat32(new Float32Array([0.9, 0.1, 0])),
+      }),
+      jiraIssue('RLT-10', 'RLT', {
+        summary: 'Audio crackling on reconnect',
+        bodyText: 'WebRTC jitter buffer reset.',
+        statusCategory: 'done',
+        embedding: encodeFloat32(new Float32Array([0, 1, 0])),
+      }),
+    ])
+
+    expect((await idx.getJiraIssue('dgt-1072'))?.summary).toContain(cyrillicWord)
+
+    const solvedOther = await idx.searchJiraIssues({
+      queries: ['first letter badge'],
+      excludeProjectKeys: ['DGT'],
+      statusCategories: ['done'],
+      limit: 5,
+    })
+    expect(solvedOther.map((r) => r.issue.issueKey)).toEqual(['BCT-4950'])
+
+    const cyrillicHit = await idx.searchJiraIssues({
+      queries: [cyrillicWord],
+      limit: 5,
+    })
+    expect(cyrillicHit.map((r) => r.issue.issueKey)).toEqual(['DGT-1072'])
+
+    const vectorHit = await idx.searchJiraIssues({
+      queryEmbedding: new Float32Array([0, 1, 0]),
+      limit: 1,
+    })
+    expect(vectorHit[0]?.issue.issueKey).toBe('RLT-10')
+
+    const activity = await idx.userProjectActivity({ email: 'QA@example.com' })
+    expect(activity.map((a) => `${a.projectKey}:${a.count}`)).toEqual(['DGT:1', 'BCT:1'])
+
+    const recent = await idx.recentProjectIssues('DGT', { issueType: 'Bug', limit: 5 })
+    expect(recent.map((i) => i.issueKey)).toEqual(['DGT-1072'])
+
+    await idx.upsertJiraIssues([jiraIssue('DGT-1072', 'DGT', { summary: 'Updated badge issue' })])
+    expect((await idx.getJiraIssue('DGT-1072'))?.summary).toBe('Updated badge issue')
+    expect(await idx.deleteJiraIssue('RLT-10')).toBe(true)
+    expect(await idx.getJiraIssue('RLT-10')).toBeUndefined()
+  })
+
+  test('atlassianIndex: upserts, searches, deletes Confluence pages and computes stats', async () => {
+    const idx = store().atlassianIndex
+    if (!idx) return
+
+    await idx.upsertConfluencePages([
+      confPage('101', {
+        title: 'Release runbook',
+        bodyText: 'Deploy preprod then purge Cloudflare cache.',
+        isRestricted: false,
+        embedding: encodeFloat32(new Float32Array([1, 0, 0])),
+      }),
+      confPage('202', {
+        spaceKey: 'SEC',
+        title: 'Private incident notes',
+        bodyText: 'Restricted audit trail.',
+        isRestricted: true,
+        embedding: encodeFloat32(new Float32Array([0, 0, 1])),
+      }),
+    ])
+
+    const hit = await idx.searchConfluencePages({ queries: ['cloudflare cache'], limit: 5 })
+    expect(hit.map((r) => r.page.pageId)).toEqual(['101'])
+
+    const vecHit = await idx.searchConfluencePages({
+      queryEmbedding: new Float32Array([0, 0, 1]),
+      limit: 1,
+    })
+    expect(vecHit[0]?.page.pageId).toBe('202')
+
+    const stats = await idx.stats()
+    expect(stats.confluencePages).toBe(2)
+    expect(stats.confluenceSpaces).toBe(2)
+
+    expect(await idx.deleteConfluencePage('202')).toBe(true)
+    expect(await idx.getConfluencePage('202')).toBeUndefined()
+  })
+}
