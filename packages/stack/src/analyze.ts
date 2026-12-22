@@ -154,7 +154,11 @@ interface RepoScan {
   repo: StackRepo
   found: Found[]
   notes: StackNote[]
+  fileSet?: ReadonlySet<string>
+  reads: ReadonlyMap<string, Promise<string | undefined>>
 }
+
+const normalizeRepoPath = (file: string) => file.replace(/^(?:\.\/|\/)+/u, '')
 
 function toolFound(
   repo: string,
@@ -322,7 +326,8 @@ async function scanRepo(
   shared: Shared,
 ): Promise<RepoScan> {
   const path = ref.path
-  const scan: RepoScan = { repo: { path, files: [] }, found: [], notes: [] }
+  const reads = new Map<string, Promise<string | undefined>>()
+  const scan: RepoScan = { repo: { path, files: [] }, found: [], notes: [], reads }
   let defaultBranch: string | undefined
   try {
     const info = await forge.getRepository(path)
@@ -341,13 +346,18 @@ async function scanRepo(
   if (forge.listFiles) {
     try {
       const entries = await forge.listFiles(path, { recursive: true, limit: 10_000 })
-      files = entries.filter((entry) => entry.type !== 'dir').map((entry) => entry.path)
+      files = entries
+        .filter((entry) => entry.type !== 'dir')
+        .map((entry) => normalizeRepoPath(entry.path))
     } catch (error) {
       scan.notes.push({ repo: path, message: `files could not be listed: ${message(error)}` })
     }
   }
-  const reads = new Map<string, Promise<string | undefined>>()
-  const read = (file: string) => {
+  const fileSet = files ? new Set(files) : undefined
+  if (fileSet) scan.fileSet = fileSet
+  const read = (rawFile: string) => {
+    const file = normalizeRepoPath(rawFile)
+    if (fileSet && !fileSet.has(file)) return Promise.resolve(undefined)
     let pending = reads.get(file)
     if (!pending) {
       pending = forge.readFile(path, file).catch((error: unknown) => {
@@ -429,9 +439,10 @@ async function scanRepo(
   const texts = new Map(
     await Promise.all(shown.map(async ({ file }) => [file, await read(file)] as const)),
   )
-  const ci = shown.some(({ file }) => isGitLabCi(file))
-    ? await ciVariables(forge, path, defaultBranch, shared)
-    : {}
+  const needsCiVars = shown.some(
+    ({ file }) => isGitLabCi(file) && (texts.get(file)?.includes('$') ?? false),
+  )
+  const ci = needsCiVars ? await ciVariables(forge, path, defaultBranch, shared) : {}
 
   // A GitLab pipeline: the entry file and everything it includes, with variables merged so the
   // entry file wins over its includes.
@@ -622,7 +633,7 @@ export async function analyzeStack(options: AnalyzeStackOptions): Promise<StackD
     maxFiles = 50,
     soonDays = 180,
     conventions = [],
-    concurrency = 4,
+    concurrency = 8,
     now = new Date(),
     log,
   } = options
@@ -692,14 +703,23 @@ export async function analyzeStack(options: AnalyzeStackOptions): Promise<StackD
     const repo = scans[index]?.repo
     return repo && !repo.error && !repo.archived
   })
+  const scanByRepo = new Map(scans.map((scan) => [scan.repo.path, scan]))
   const checked = await mapLimit(
     conventions.flatMap((spec) => readable.map((ref) => ({ spec, ref }))),
     concurrency,
     async ({ spec, ref }): Promise<ConventionResult> => {
       const base = { repo: ref.path, file: spec.path, mode: spec.mode }
+      const scan = scanByRepo.get(ref.path)
+      const cleanPath = normalizeRepoPath(spec.path)
       let actual: string | undefined
       try {
-        actual = await forge.readFile(ref.path, spec.path)
+        if (scan?.fileSet && !scan.fileSet.has(cleanPath)) {
+          actual = undefined
+        } else if (scan?.reads.has(cleanPath)) {
+          actual = await scan.reads.get(cleanPath)
+        } else {
+          actual = await forge.readFile(ref.path, spec.path)
+        }
       } catch (error) {
         return { ...base, status: 'error', problems: [`file could not be read: ${message(error)}`] }
       }

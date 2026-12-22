@@ -564,6 +564,7 @@ export function createWorker(options: WorkerOptions): Worker {
         error: message,
         ...(retryAt !== undefined && { retryAt }),
         ...(failedStep !== undefined && { step: failedStep }),
+        ...(abort?.reason === 'stopped' && { requeue: true }),
       })
       say(
         `job ${job.id} (${label}) ${failed?.status === 'queued' ? 'will retry' : 'failed'}: ${message}`,

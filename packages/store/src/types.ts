@@ -513,7 +513,13 @@ export interface JobStore {
    */
   fail(
     id: string,
-    failure: { at: Timestamp; error: string; retryAt?: Timestamp; step?: string },
+    failure: {
+      at: Timestamp
+      error: string
+      retryAt?: Timestamp
+      step?: string
+      requeue?: boolean
+    },
   ): Promise<Job | undefined>
   /** Marks a running job `blocked` for good with the reason in `error`; it is not retried. */
   block(id: string, blocked: { at: Timestamp; error: string }): Promise<Job | undefined>

@@ -185,4 +185,160 @@ describe('Confluence rich client read access checks', () => {
     expect(second.totalSize).toBe(2)
     expect(second.isLast).toBe(true)
   })
+
+  test('searchRichPagesPage returns full pages from search in one call without /content/{id}', async () => {
+    const requested: string[] = []
+    const client = createConfluenceRichClient({
+      url: 'https://example.atlassian.net',
+      flavor: 'cloud',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input) => {
+        const url = new URL(input)
+        requested.push(url.pathname)
+        if (url.pathname.endsWith('/rest/api/search')) {
+          return json({
+            start: 0,
+            limit: 50,
+            totalSize: 1,
+            results: [
+              {
+                content: {
+                  id: '900',
+                  title: 'Bulk Page',
+                  space: { key: 'IT', name: 'Internal Tools' },
+                  version: { number: 3, message: null, by: { accountId: 'u1', email: null } },
+                  body: { storage: { value: '<h2>Overview</h2><p>Fast bulk indexing</p>' } },
+                  ancestors: [{ id: '1', title: 'Root' }],
+                  metadata: { labels: { results: [{ name: 'ops' }] } },
+                },
+              },
+            ],
+          })
+        }
+        return json({}, 410)
+      },
+    })
+
+    const res = await client.searchRichPagesPage({ limit: 50 })
+    expect(requested).toEqual(['/wiki/rest/api/search'])
+    expect(res.totalSize).toBe(1)
+    expect(res.isLast).toBe(true)
+    expect(res.pages[0]).toMatchObject({
+      id: '900',
+      title: 'Bulk Page',
+      spaceKey: 'IT',
+      version: 3,
+      labels: ['ops'],
+    })
+    expect(res.pages[0]?.bodyMarkdown).toContain('Fast bulk indexing')
+  })
+
+  test('falls back to /rest/api/search and /api/v2 when deprecated v1 endpoints return 410', async () => {
+    const client = createConfluenceRichClient({
+      url: 'https://example.atlassian.net',
+      flavor: 'cloud',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input, init) => {
+        const url = new URL(input)
+        const method = init?.method ?? 'GET'
+        if (url.pathname.startsWith('/wiki/rest/api/content')) {
+          return json({ message: 'This deprecated endpoint has been removed.' }, 410)
+        }
+        if (url.pathname.startsWith('/wiki/rest/api/space')) {
+          return json({ message: 'This deprecated endpoint has been removed.' }, 410)
+        }
+        if (url.pathname === '/wiki/api/v2/spaces' && method === 'GET') {
+          return json({
+            results: [
+              {
+                id: '88',
+                key: 'IT',
+                name: 'Internal Tools',
+                type: 'global',
+                _links: { webui: '/spaces/IT' },
+              },
+            ],
+          })
+        }
+        if (url.pathname === '/wiki/rest/api/search' && method === 'GET') {
+          const cql = url.searchParams.get('cql') ?? ''
+          if (cql.includes('2000')) {
+            return json({
+              results: [
+                {
+                  content: {
+                    id: '2000',
+                    title: 'New Page',
+                    space: { key: 'IT', name: 'Internal Tools' },
+                    version: { number: 1, message: null },
+                    body: { storage: { value: '<p>Created</p>' } },
+                  },
+                },
+              ],
+            })
+          }
+          return json({
+            results: [
+              {
+                content: {
+                  id: '1554',
+                  title: 'Runbook',
+                  space: { key: 'IT', name: 'Internal Tools' },
+                  version: { number: 2, message: null },
+                  body: { storage: { value: '<p>Hello v2</p>' } },
+                },
+              },
+            ],
+          })
+        }
+        if (url.pathname === '/wiki/api/v2/pages' && method === 'POST') {
+          return json({
+            id: '2000',
+            title: 'New Page',
+            spaceId: '88',
+            status: 'current',
+            version: { number: 1, createdAt: '2026-12-22T12:00:00.000Z', message: null },
+            body: { storage: { value: '<p>Created</p>' } },
+            _links: { webui: '/spaces/IT/pages/2000' },
+          })
+        }
+        if (url.pathname === '/wiki/api/v2/pages/2000' && method === 'PUT') {
+          return json({
+            id: '2000',
+            title: 'Updated Page',
+            spaceId: '88',
+            status: 'current',
+            version: { number: 2, createdAt: '2026-12-22T12:01:00.000Z', message: null },
+            body: { storage: { value: '<p>Updated</p>' } },
+            _links: { webui: '/spaces/IT/pages/2000' },
+          })
+        }
+        return json({}, 404)
+      },
+    })
+
+    const spaces = await client.listSpaces({ limit: 5 })
+    expect(spaces[0]).toMatchObject({ id: '88', key: 'IT', name: 'Internal Tools' })
+
+    const page = await client.getPage('1554')
+    expect(page).toMatchObject({ id: '1554', title: 'Runbook', spaceKey: 'IT', version: 2 })
+    expect(page.bodyMarkdown).toContain('Hello v2')
+
+    const created = await client.createPage({
+      spaceKey: 'IT',
+      title: 'New Page',
+      content: 'Created',
+      format: 'markdown',
+    })
+    expect(created).toMatchObject({ id: '2000', spaceKey: 'IT', version: 1 })
+
+    const updated = await client.updatePage({
+      pageId: '2000',
+      title: 'Updated Page',
+      content: 'Updated',
+      format: 'markdown',
+      expectedVersion: 1,
+    })
+    expect(updated).toMatchObject({ id: '2000', title: 'Updated Page', version: 2 })
+  })
 })

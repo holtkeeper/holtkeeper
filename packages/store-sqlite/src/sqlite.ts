@@ -780,12 +780,13 @@ function sqliteJobs(db: Database): JobStore {
        WHERE id = ?1 AND status = 'running'
        RETURNING *`,
     ),
-    fail: db.query<JobRow, [string, string, string, string | null, string, string]>(
+    fail: db.query<JobRow, [string, string, string, string | null, string, string, number]>(
       `UPDATE jobs SET error = ?3, error_signature = ?5, attempts_history = ${endAttempt('?6')}, progress = NULL,
-         status = CASE WHEN ?4 IS NOT NULL AND attempts < max_attempts THEN 'queued' ELSE 'failed' END,
-         run_after = CASE WHEN ?4 IS NOT NULL AND attempts < max_attempts THEN ?4 ELSE run_after END,
-         worker_id = CASE WHEN ?4 IS NOT NULL AND attempts < max_attempts THEN NULL ELSE worker_id END,
-         finished_at = CASE WHEN ?4 IS NOT NULL AND attempts < max_attempts THEN finished_at ELSE ?2 END
+         max_attempts = max_attempts + ?7,
+         status = CASE WHEN (?7 = 1 OR (?4 IS NOT NULL AND attempts < max_attempts)) THEN 'queued' ELSE 'failed' END,
+         run_after = CASE WHEN (?7 = 1 OR (?4 IS NOT NULL AND attempts < max_attempts)) THEN COALESCE(?4, ?2) ELSE run_after END,
+         worker_id = CASE WHEN (?7 = 1 OR (?4 IS NOT NULL AND attempts < max_attempts)) THEN NULL ELSE worker_id END,
+         finished_at = CASE WHEN (?7 = 1 OR (?4 IS NOT NULL AND attempts < max_attempts)) THEN finished_at ELSE ?2 END
        WHERE id = ?1 AND status = 'running'
        RETURNING *`,
     ),
@@ -942,7 +943,7 @@ function sqliteJobs(db: Database): JobStore {
         ),
       )
     },
-    async fail(id, { at, error, retryAt, step }) {
+    async fail(id, { at, error, retryAt, step, requeue }) {
       return one(
         sql.fail.get(
           id,
@@ -951,6 +952,7 @@ function sqliteJobs(db: Database): JobStore {
           orNull(retryAt),
           errorSignature(error),
           attemptPatch({ status: 'failed', finishedAt: at, error, step }),
+          requeue ? 1 : 0,
         ),
       )
     },

@@ -24,6 +24,7 @@ export {
   type ConfluenceRichClient,
   type ConfluenceRichClientOptions,
   type ConfluenceRichPage,
+  type ConfluenceRichSearchPage,
   type ConfluenceSearchInput,
   type ConfluenceSearchPage,
   type ConfluenceSpace,

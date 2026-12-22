@@ -844,6 +844,27 @@ export function describeStoreContract(name: string, create: () => Store | Promis
       expect(await store.jobs.fail(queued.id, { at: t(7), error: 'x' })).toBeUndefined()
       expect(await store.jobs.complete(queued.id, { at: t(7) })).toBeUndefined()
       expect(await store.jobs.heartbeat(queued.id, 'w1', t(7))).toBeFalse()
+
+      const drained = await store.jobs.enqueue({
+        ...job('games/drain', t(8)),
+        maxAttempts: 1,
+      })
+      expect((await store.jobs.claim('w1', t(8)))?.attempts).toBe(1)
+      const requeued = await store.jobs.fail(drained.id, {
+        at: t(9),
+        error: 'worker is draining',
+        retryAt: t(9),
+        requeue: true,
+      })
+      expect(requeued).toMatchObject({
+        status: 'queued',
+        attempts: 1,
+        maxAttempts: 2,
+        runAfter: t(9),
+        error: 'worker is draining',
+      })
+      expect(requeued?.workerId).toBeUndefined()
+      expect((await store.jobs.claim('w2', t(9)))?.attempts).toBe(2)
     })
 
     test('jobs: progress is kept while running and cleared when the job stops', async () => {

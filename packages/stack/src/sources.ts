@@ -55,6 +55,8 @@ export function parseCycle(value: unknown): LifecycleCycle | undefined {
 }
 
 /** Remembers each key's answer; a failed load answers `undefined`. */
+const SOURCE_TIMEOUT_MS = 15_000
+
 const memo = <T>() => {
   const cache = new Map<string, Promise<T | undefined>>()
   return (key: string, load: () => Promise<T | undefined>) => {
@@ -96,7 +98,10 @@ export function createHttpSources(options: HttpSourcesOptions = {}): VersionSour
   const versions = memo<string>()
   const tagLists = memo<string[]>()
   const json = async (url: string, init?: RequestInit): Promise<unknown> => {
-    const response = await get(url, init)
+    const response = await get(url, {
+      ...init,
+      signal: init?.signal ?? AbortSignal.timeout(SOURCE_TIMEOUT_MS),
+    })
     return response.ok ? response.json() : undefined
   }
 
@@ -121,7 +126,7 @@ export function createHttpSources(options: HttpSourcesOptions = {}): VersionSour
     const tags: string[] = []
     for (let page = 0; url && page < registryPages; page++) {
       // oxlint-disable-next-line no-await-in-loop -- pages follow `Link` headers
-      let response = await get(url, { headers })
+      let response = await get(url, { headers, signal: AbortSignal.timeout(SOURCE_TIMEOUT_MS) })
       const auth =
         response.status === 401 ? challenge(response.headers.get('www-authenticate')) : undefined
       if (auth) {
@@ -135,7 +140,7 @@ export function createHttpSources(options: HttpSourcesOptions = {}): VersionSour
         if (!bearer) return undefined
         headers = { authorization: `Bearer ${bearer}` }
         // oxlint-disable-next-line no-await-in-loop -- retries the same page with the token
-        response = await get(url, { headers })
+        response = await get(url, { headers, signal: AbortSignal.timeout(SOURCE_TIMEOUT_MS) })
       }
       if (!response.ok) break
       // oxlint-disable-next-line no-await-in-loop -- pages follow `Link` headers

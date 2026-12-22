@@ -268,7 +268,7 @@ async function setupFixture() {
 
 describe('Atlassian historical backfill, rate limiting, and knowledge stats', () => {
   test('backfills across sweeps, exposes detailed breakdown via /api/jira/knowledge, and rebuilds', async () => {
-    const { deps, app, clock } = await setupFixture()
+    const { deps, app } = await setupFixture()
     const indexer = atlassianIndexerFor(deps)
 
     const sweep1 = await indexer.sweep({ maxJira: 1, maxConfluence: 1 })
@@ -314,11 +314,8 @@ describe('Atlassian historical backfill, rate limiting, and knowledge stats', ()
     expect(rebuildRes.status).toBe(200)
     const rebuilt = (await rebuildRes.json()) as AtlassianKnowledgeStatusView
     expect(rebuilt.jira.indexedIssues).toBe(2)
-    expect(rebuilt.jira.backfillComplete).toBe(false)
-
-    await clock.advance(15_000)
-    const rebuildPage2 = await indexer.sweep({ maxJira: 2, maxConfluence: 1 })
-    expect(rebuildPage2.jiraBackfillComplete).toBe(true)
+    expect(rebuilt.jira.backfillComplete).toBe(true)
+    expect(rebuilt.confluence.backfillComplete).toBe(true)
   })
 
   test('pauses background sweep during rate-limiter cool-down without recording lastError', async () => {
@@ -331,5 +328,142 @@ describe('Atlassian historical backfill, rate limiting, and knowledge stats', ()
     expect(view.confluencePages).toBe(0)
     expect(view.throttledUntil).toBeDefined()
     expect(view.lastError).toBeUndefined()
+  })
+
+  test('bulk-indexes Jira and Confluence pages without per-issue calls and tolerates Confluence 410', async () => {
+    const store = memoryStore()
+    const vault = aesVault('k'.repeat(32))
+    const clock = createManualClock(Date.parse('2026-12-22T12:00:00.000Z'))
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+      now: () => new Date(clock.now()),
+    })
+    const limiter = createLimiter({ clock })
+    const jiraCred = await credentials.create({
+      kind: 'jira',
+      name: 'team-jira',
+      scope: { all: true },
+      url: 'https://example.atlassian.net',
+      secret: 'jira-secret',
+      options: { authKind: 'basic', email: 'bot@example.com', flavor: 'cloud' },
+    })
+    await store.kv!.set('jira:qa:defaults', { credentialId: jiraCred.id })
+    await store.kv!.set('atlassian:index:conf-sources', ['global'])
+    await store.kv!.set('atlassian:index:conf-state:global', {
+      backfillStart: 240,
+      backfillComplete: false,
+      totalEstimated: 2,
+    })
+
+    const jiraPaths: string[] = []
+    const confPaths: string[] = []
+    const jiraFetch = async (input: string) => {
+      const url = new URL(input)
+      jiraPaths.push(url.pathname)
+      if (url.pathname === '/rest/api/3/project/search') {
+        return json({ values: [{ key: 'BCT', name: 'Baccarat' }], isLast: true })
+      }
+      if (url.pathname === '/rest/api/3/search/approximate-count') return json({ count: 2 })
+      if (url.pathname === '/rest/api/3/field') return json([])
+      if (url.pathname === '/rest/api/3/search/jql') {
+        return json({
+          issues: [
+            {
+              key: 'BCT-10',
+              fields: {
+                summary: 'First bulk issue',
+                updated: '2026-12-22T10:00:00.000Z',
+                project: { key: 'BCT', name: 'Baccarat' },
+                status: { name: 'Open', statusCategory: { key: 'new' } },
+              },
+            },
+            {
+              key: 'BCT-11',
+              fields: {
+                summary: 'Second bulk issue',
+                updated: '2026-12-22T09:00:00.000Z',
+                project: { key: 'BCT', name: 'Baccarat' },
+                status: { name: 'Done', statusCategory: { key: 'done' } },
+              },
+            },
+          ],
+          isLast: true,
+        })
+      }
+      return json({}, 404)
+    }
+    const bulkConfluenceFetch = async (input: string) => {
+      const url = new URL(input)
+      confPaths.push(url.pathname)
+      if (url.pathname.endsWith('/rest/api/space')) return json({}, 410)
+      if (url.pathname.endsWith('/api/v2/spaces')) {
+        return json({ results: [{ id: '1', key: 'IT', name: 'Internal Tools' }] })
+      }
+      if (url.pathname.includes('/rest/api/content/')) return json({}, 410)
+      if (url.pathname.endsWith('/rest/api/search')) {
+        expect(url.searchParams.get('start')).toBeNull()
+        return json({
+          start: 0,
+          limit: 50,
+          totalSize: 2,
+          results: [
+            {
+              content: {
+                id: '501',
+                title: 'Deploy guide',
+                space: { key: 'IT', name: 'Internal Tools' },
+                version: { number: 1, message: null },
+                body: { storage: { value: '<p>Step 1</p>' } },
+                history: { lastUpdated: { when: '2026-12-22T11:00:00.000Z' } },
+              },
+            },
+            {
+              content: {
+                id: '502',
+                title: 'Incident guide',
+                space: { key: 'IT', name: 'Internal Tools' },
+                version: { number: 2, message: null },
+                body: { storage: { value: '<p>Step 2</p>' } },
+                history: { lastUpdated: { when: '2026-12-22T10:00:00.000Z' } },
+              },
+            },
+          ],
+        })
+      }
+      return json({}, 404)
+    }
+
+    const config = parseConfig({
+      forges: {
+        work: {
+          kind: 'gitlab',
+          url: 'https://forge.example.test',
+          create: () => ({ kind: 'gitlab' }) as unknown as GitForge,
+        },
+      },
+    })
+    const deps: ServerDeps = {
+      config,
+      auth,
+      store,
+      vault,
+      credentials,
+      limiter,
+      settings: builtinSettings,
+      analyses: [],
+      now: () => new Date(clock.now()),
+      jiraFetch,
+      confluenceFetch: bulkConfluenceFetch,
+    }
+
+    const view = await atlassianIndexerFor(deps).sweep({ maxJira: 100, maxConfluence: 50 })
+    expect(view.jiraIssues).toBe(2)
+    expect(view.jiraBackfillComplete).toBe(true)
+    expect(view.confluencePages).toBe(2)
+    expect(view.confluenceBackfillComplete).toBe(true)
+    expect(jiraPaths.some((p) => p.includes('/rest/api/3/issue/'))).toBe(false)
+    expect(confPaths.some((p) => p.includes('/rest/api/content/'))).toBe(false)
   })
 })

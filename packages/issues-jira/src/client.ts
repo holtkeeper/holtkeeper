@@ -6,6 +6,7 @@ import { renderJiraAdf, renderJiraWiki } from './doc.ts'
 import {
   type JiraAttachment,
   type JiraCreateIssueInput,
+  type JiraIndexSearchPage,
   type JiraIssueLinkType,
   type JiraPerson,
   type JiraProjectCreateMeta,
@@ -157,6 +158,10 @@ export interface JiraClient extends IssueTracker {
     jql: string,
     options?: { limit?: number; nextPageToken?: string; startAt?: number },
   ): Promise<JiraSearchPage>
+  searchIssuesForIndex(
+    jql: string,
+    options?: { limit?: number; nextPageToken?: string; startAt?: number },
+  ): Promise<JiraIndexSearchPage>
   countIssues(jql?: string): Promise<number | undefined>
   richIssue(key: string): Promise<JiraRichIssue | undefined>
   createIssue(input: JiraCreateIssueInput): Promise<{ key: string; id: string; url?: string }>

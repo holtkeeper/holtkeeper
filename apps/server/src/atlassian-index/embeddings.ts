@@ -2,8 +2,9 @@ import { z } from 'zod'
 
 import type { ServerDeps } from '../context.ts'
 
-const EMBED_TIMEOUT_MS = 8_000
+const EMBED_TIMEOUT_MS = 15_000
 const UNAVAILABLE_COOLDOWN_MS = 10 * 60_000
+const TRANSIENT_COOLDOWN_MS = 15_000
 const DEFAULT_EMBED_MODEL = 'openai/text-embedding-3-small'
 const DEFAULT_WAIBEE_BASE = 'https://router.waibee.ai/v1'
 const MAX_INPUT_CHARS = 8_000
@@ -91,12 +92,17 @@ export async function embedTexts(
       signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
     })
     if (!response.ok) {
-      unavailableUntil.set(deps, deps.now().getTime() + UNAVAILABLE_COOLDOWN_MS)
+      const permanent =
+        response.status === 401 || response.status === 403 || response.status === 404
+      unavailableUntil.set(
+        deps,
+        deps.now().getTime() + (permanent ? UNAVAILABLE_COOLDOWN_MS : TRANSIENT_COOLDOWN_MS),
+      )
       return undefined
     }
     const parsed = embeddingResponseSchema.safeParse(await response.json().catch(() => undefined))
     if (!parsed.success || parsed.data.data.length !== input.length) {
-      unavailableUntil.set(deps, deps.now().getTime() + UNAVAILABLE_COOLDOWN_MS)
+      unavailableUntil.set(deps, deps.now().getTime() + TRANSIENT_COOLDOWN_MS)
       return undefined
     }
     const out: (Float32Array | undefined)[] = Array.from({ length: input.length })
@@ -109,7 +115,7 @@ export async function embedTexts(
     }
     return out
   } catch {
-    unavailableUntil.set(deps, deps.now().getTime() + UNAVAILABLE_COOLDOWN_MS)
+    unavailableUntil.set(deps, deps.now().getTime() + TRANSIENT_COOLDOWN_MS)
     return undefined
   }
 }

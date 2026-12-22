@@ -5,7 +5,7 @@ import type {
   LimitUsagePolicy,
   SlackKnowledgeIndexView,
 } from '@holtkeeper/api'
-import { CONFLUENCE_CREDENTIAL_KIND } from '@holtkeeper/confluence'
+import { CONFLUENCE_CREDENTIAL_KIND, type ConfluenceRichPage } from '@holtkeeper/confluence'
 import { JIRA_CREDENTIAL_KIND, type JiraClient, type JiraRichIssue } from '@holtkeeper/issues-jira'
 import { type KeySnapshot, type LimitPolicy, resolveLimitPolicy } from '@holtkeeper/limits'
 import {
@@ -24,6 +24,8 @@ import { type LeaderDuty, periodicDuty } from '../leader.ts'
 import { embedTexts, hasEmbeddingProvider } from './embeddings.ts'
 
 const INDEX_INTERVAL_MS = 90_000
+const FAST_BACKFILL_INTERVAL_MS = 10_000
+const CURRENT_CURSOR_VERSION = 2
 const COUNT_TTL_MS = 15 * 60_000
 const STATUS_KEY = 'atlassian:index:status'
 const JIRA_CURSOR_KEY = 'atlassian:index:jira-cursor'
@@ -31,11 +33,14 @@ const JIRA_STATE_KEY = 'atlassian:index:jira-state'
 const CONF_CURSOR_KEY = 'atlassian:index:conf-cursor'
 const CONF_STATE_KEY = 'atlassian:index:conf-state'
 const CONF_SOURCES_KEY = 'atlassian:index:conf-sources'
-const DEFAULT_MAX_JIRA = 40
-const DEFAULT_MAX_CONF = 30
+const DEFAULT_MAX_JIRA = 500
+const JIRA_BULK_PAGE = 100
+const DEFAULT_MAX_CONF = 250
+const CONF_BULK_PAGE = 50
 const MAX_JIRA_BODY_CHARS = 24_000
 const MAX_CONF_BODY_CHARS = 32_000
-const MAX_EMBED_BATCH = 16
+const MAX_EMBED_BATCH = 64
+const EMBED_CONCURRENCY = 2
 const GLOBAL = { kind: 'global' } as const
 
 const statusSchema = z.object({
@@ -55,6 +60,7 @@ const statusSchema = z.object({
 })
 
 const jiraStateSchema = z.object({
+  cursorVersion: z.number().int().optional(),
   highWaterUpdated: z.string().optional(),
   backfillComplete: z.boolean().default(false),
   backfillNextPageToken: z.string().optional(),
@@ -66,6 +72,7 @@ const jiraStateSchema = z.object({
 })
 
 const confStateSchema = z.object({
+  cursorVersion: z.number().int().optional(),
   highWaterUpdated: z.string().optional(),
   backfillComplete: z.boolean().default(false),
   backfillStart: z.number().int().nonnegative().optional(),
@@ -177,6 +184,56 @@ const buildJiraRecord = (
   }
 }
 
+const toConfluenceRecord = (
+  page: Pick<
+    ConfluenceRichPage,
+    | 'id'
+    | 'spaceKey'
+    | 'spaceName'
+    | 'title'
+    | 'bodyMarkdown'
+    | 'version'
+    | 'isRestricted'
+    | 'labels'
+    | 'headings'
+    | 'ancestors'
+    | 'author'
+    | 'url'
+    | 'updatedAt'
+  >,
+  sourceId: string,
+  indexedAt: string,
+): IndexedConfluencePageRecord => {
+  const metaText = [
+    page.spaceKey ?? '',
+    page.spaceName ?? '',
+    ...page.labels,
+    ...page.ancestors.map((a) => a.title),
+    ...page.headings.map((h) => h.title),
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return {
+    pageId: page.id,
+    spaceKey: (page.spaceKey ?? 'UNKNOWN').toUpperCase(),
+    ...(page.spaceName ? { spaceName: page.spaceName } : {}),
+    title: page.title,
+    metaText,
+    bodyText: page.bodyMarkdown.slice(0, MAX_CONF_BODY_CHARS),
+    versionNumber: page.version,
+    isRestricted: page.isRestricted === true || Boolean(page.spaceKey?.startsWith('~')),
+    indexedBy: sourceId,
+    labels: page.labels,
+    headings: page.headings.map((h) => h.title),
+    ancestors: page.ancestors.map((a) => ({ id: a.id, title: a.title })),
+    ...(page.author?.displayName ? { authorName: page.author.displayName } : {}),
+    ...(page.author?.email ? { authorEmail: page.author.email } : {}),
+    url: page.url,
+    ...(page.updatedAt ? { pageUpdatedAt: page.updatedAt } : {}),
+    indexedAt,
+  }
+}
+
 const formatJqlDate = (iso: string): string => {
   const ms = Date.parse(iso)
   const shifted = Number.isFinite(ms) ? new Date(ms - 2 * 60_000) : new Date()
@@ -224,16 +281,31 @@ async function attachEmbeddings<T extends { embedding?: Uint8Array }>(
   records: T[],
   textOf: (r: T) => string,
 ): Promise<void> {
+  if (!records.length) return
+  const slices: T[][] = []
   for (let i = 0; i < records.length; i += MAX_EMBED_BATCH) {
-    const slice = records.slice(i, i + MAX_EMBED_BATCH)
-    // oxlint-disable-next-line no-await-in-loop -- bounded batch embedding
-    const vectors = await embedTexts(depsObj, slice.map(textOf))
-    if (!vectors) return
-    for (let j = 0; j < slice.length; j++) {
-      const vec = vectors[j]
-      if (vec) slice[j]!.embedding = encodeFloat32(vec)
+    slices.push(records.slice(i, i + MAX_EMBED_BATCH))
+  }
+  let stopped = false
+  let next = 0
+  const worker = async () => {
+    while (!stopped && next < slices.length) {
+      const slice = slices[next++]!
+      // oxlint-disable-next-line no-await-in-loop -- bounded concurrent embedding batches
+      const vectors = await embedTexts(depsObj, slice.map(textOf)).catch(() => undefined)
+      if (!vectors) {
+        stopped = true
+        return
+      }
+      for (let j = 0; j < slice.length; j++) {
+        const vec = vectors[j]
+        if (vec) slice[j]!.embedding = encodeFloat32(vec)
+      }
     }
   }
+  await Promise.all(
+    Array.from({ length: Math.min(EMBED_CONCURRENCY, slices.length) }, () => worker()),
+  )
 }
 
 function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
@@ -252,30 +324,40 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     if (snap.coolDownUntil && Date.parse(snap.coolDownUntil) > deps.now().getTime()) {
       return { pause: true, coolDownUntil: snap.coolDownUntil }
     }
-    const policy = deps.limiter.policy(limiterKey)
-    if (policy?.requestsPerMinute && snap.requestsLeft !== undefined) {
-      const reserve = Math.max(3, Math.floor((policy.burst ?? policy.requestsPerMinute) * 0.25))
-      if (snap.requestsLeft <= reserve) return { pause: true }
-    }
+    if ((snap.queued ?? 0) > 0) return { pause: true }
     return { pause: false }
   }
 
   const readJiraState = async (): Promise<JiraSyncState> => {
     const raw = await deps.store.kv?.get(JIRA_STATE_KEY)
     const parsed = jiraStateSchema.safeParse(raw)
-    if (parsed.success) return parsed.data
+    if (parsed.success) {
+      const state = parsed.data
+      if (state.cursorVersion !== CURRENT_CURSOR_VERSION && !state.backfillComplete) {
+        delete state.backfillNextPageToken
+        delete state.backfillStartAt
+        delete state.backfillBeforeUpdated
+        state.cursorVersion = CURRENT_CURSOR_VERSION
+      }
+      return state
+    }
     const legacy = await deps.store.kv?.get(JIRA_CURSOR_KEY)
     if (typeof legacy === 'string' && legacy) {
-      return { highWaterUpdated: legacy, backfillComplete: false }
+      return {
+        cursorVersion: CURRENT_CURSOR_VERSION,
+        highWaterUpdated: legacy,
+        backfillComplete: false,
+      }
     }
-    return { backfillComplete: false }
+    return { cursorVersion: CURRENT_CURSOR_VERSION, backfillComplete: false }
   }
 
   const writeJiraState = async (state: JiraSyncState): Promise<void> => {
     if (!deps.store.kv) return
-    await deps.store.kv.set(JIRA_STATE_KEY, state)
-    if (state.highWaterUpdated) {
-      await deps.store.kv.set(JIRA_CURSOR_KEY, state.highWaterUpdated)
+    const next: JiraSyncState = { ...state, cursorVersion: CURRENT_CURSOR_VERSION }
+    await deps.store.kv.set(JIRA_STATE_KEY, next)
+    if (next.highWaterUpdated) {
+      await deps.store.kv.set(JIRA_CURSOR_KEY, next.highWaterUpdated)
     }
   }
 
@@ -296,20 +378,32 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
   const readConfState = async (sourceId: string): Promise<ConfSyncState> => {
     const raw = await deps.store.kv?.get(`${CONF_STATE_KEY}:${sourceId}`)
     const parsed = confStateSchema.safeParse(raw)
-    if (parsed.success) return parsed.data
+    if (parsed.success) {
+      const state = parsed.data
+      if (state.cursorVersion !== CURRENT_CURSOR_VERSION && !state.backfillComplete) {
+        delete state.backfillStart
+        state.cursorVersion = CURRENT_CURSOR_VERSION
+      }
+      return state
+    }
     const legacy = await deps.store.kv?.get(`${CONF_CURSOR_KEY}:${sourceId}`)
     if (typeof legacy === 'string' && legacy) {
-      return { highWaterUpdated: legacy, backfillComplete: false }
+      return {
+        cursorVersion: CURRENT_CURSOR_VERSION,
+        highWaterUpdated: legacy,
+        backfillComplete: false,
+      }
     }
-    return { backfillComplete: false }
+    return { cursorVersion: CURRENT_CURSOR_VERSION, backfillComplete: false }
   }
 
   const writeConfState = async (sourceId: string, state: ConfSyncState): Promise<void> => {
     if (!deps.store.kv) return
     await trackConfSource(sourceId)
-    await deps.store.kv.set(`${CONF_STATE_KEY}:${sourceId}`, state)
-    if (state.highWaterUpdated) {
-      await deps.store.kv.set(`${CONF_CURSOR_KEY}:${sourceId}`, state.highWaterUpdated)
+    const next: ConfSyncState = { ...state, cursorVersion: CURRENT_CURSOR_VERSION }
+    await deps.store.kv.set(`${CONF_STATE_KEY}:${sourceId}`, next)
+    if (next.highWaterUpdated) {
+      await deps.store.kv.set(`${CONF_CURSOR_KEY}:${sourceId}`, next.highWaterUpdated)
     }
   }
 
@@ -324,41 +418,39 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     return buildJiraRecord(issue, comments, siteUrl, deps.now().toISOString())
   }
 
-  const fetchAndStoreJiraSummaries = async (
-    client: JiraClient,
+  const storeJiraBulkItems = async (
+    items: readonly {
+      issue: JiraRichIssue
+      comments: readonly { authorName: string; body: string }[]
+    }[],
     siteUrl: string,
-    summaries: readonly { key: string; updatedAt?: string }[],
-    limiterKey: string | undefined,
     seen: Set<string>,
-  ): Promise<{ newestUpdated?: string; oldestUpdated?: string; throttledUntil?: string }> => {
+  ): Promise<{ newestUpdated?: string; oldestUpdated?: string }> => {
     const store = deps.store.atlassianIndex
-    if (!store || !summaries.length) return {}
+    if (!store || !items.length) return {}
+    const indexedAt = deps.now().toISOString()
     const records: IndexedJiraIssueRecord[] = []
     let newestUpdated: string | undefined
     let oldestUpdated: string | undefined
-    let throttledUntil: string | undefined
 
-    for (const summary of summaries) {
-      const upper = summary.key.toUpperCase()
-      if (summary.updatedAt) {
-        if (!newestUpdated || summary.updatedAt > newestUpdated) newestUpdated = summary.updatedAt
-        if (!oldestUpdated || summary.updatedAt < oldestUpdated) oldestUpdated = summary.updatedAt
+    for (const item of items) {
+      const upper = item.issue.key.toUpperCase()
+      if (item.issue.updatedAt) {
+        if (!newestUpdated || item.issue.updatedAt > newestUpdated) {
+          newestUpdated = item.issue.updatedAt
+        }
+        if (!oldestUpdated || item.issue.updatedAt < oldestUpdated) {
+          oldestUpdated = item.issue.updatedAt
+        }
       }
       if (seen.has(upper)) continue
       seen.add(upper)
       // oxlint-disable-next-line no-await-in-loop -- skip unchanged issues
       const existing = await store.getJiraIssue(upper)
-      if (existing && summary.updatedAt && existing.issueUpdatedAt === summary.updatedAt) continue
-
-      // oxlint-disable-next-line no-await-in-loop -- pause before starving interactive callers
-      const headroom = await checkBackgroundHeadroom(limiterKey)
-      if (headroom.pause) {
-        throttledUntil = headroom.coolDownUntil
-        break
+      if (existing && item.issue.updatedAt && existing.issueUpdatedAt === item.issue.updatedAt) {
+        continue
       }
-      // oxlint-disable-next-line no-await-in-loop -- respect Jira rate limits
-      const record = await indexJiraIssue(client, siteUrl, upper)
-      if (record) records.push(record)
+      records.push(buildJiraRecord(item.issue, item.comments, siteUrl, indexedAt))
     }
 
     if (records.length) {
@@ -373,7 +465,6 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     return {
       ...(newestUpdated ? { newestUpdated } : {}),
       ...(oldestUpdated ? { oldestUpdated } : {}),
-      ...(throttledUntil ? { throttledUntil } : {}),
     }
   }
 
@@ -381,7 +472,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     maxJira: number,
   ): Promise<{ state: JiraSyncState; throttledUntil?: string }> => {
     const store = deps.store.atlassianIndex
-    if (!store) return { state: { backfillComplete: false } }
+    if (!store) return { state: { cursorVersion: CURRENT_CURSOR_VERSION, backfillComplete: false } }
     const global = await userJira.resolveGlobalJiraClient().catch(() => undefined)
     if (!global) return { state: await readJiraState() }
 
@@ -421,99 +512,91 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
 
     try {
       if (state.highWaterUpdated && remaining > 0) {
-        const incLimit = Math.min(remaining, 25)
+        const incLimit = Math.min(remaining, JIRA_BULK_PAGE)
         const incWhere = [projectClause, `updated >= "${formatJqlDate(state.highWaterUpdated)}"`]
           .filter(Boolean)
           .join(' AND ')
         const incJql = `${incWhere} ORDER BY updated DESC`
-        const incPage = await global.client.searchIssuesPage(incJql, { limit: incLimit })
-        remaining -= incPage.issues.length
-        const incResult = await fetchAndStoreJiraSummaries(
-          global.client,
-          global.siteUrl,
-          incPage.issues,
-          global.credentialId,
-          seen,
-        )
+        const incPage = await global.client.searchIssuesForIndex(incJql, { limit: incLimit })
+        remaining -= incPage.items.length
+        const incResult = await storeJiraBulkItems(incPage.items, global.siteUrl, seen)
         if (
           incResult.newestUpdated &&
           (!state.highWaterUpdated || incResult.newestUpdated > state.highWaterUpdated)
         ) {
           state.highWaterUpdated = incResult.newestUpdated
         }
-        if (incResult.throttledUntil) throttledUntil = incResult.throttledUntil
       }
 
-      if (!state.backfillComplete && remaining > 0 && !throttledUntil) {
+      while (!state.backfillComplete && remaining > 0 && !throttledUntil) {
+        // oxlint-disable-next-line no-await-in-loop -- check limiter between bulk pages
         const headroom = await checkBackgroundHeadroom(global.credentialId)
         if (headroom.pause) {
           throttledUntil = headroom.coolDownUntil
-        } else {
-          const fetchPage = async (useFallbackBefore: boolean) => {
-            const jql =
-              useFallbackBefore && state.backfillBeforeUpdated
-                ? `${[projectClause, `updated <= "${formatJqlDate(state.backfillBeforeUpdated)}"`].filter(Boolean).join(' AND ')} ORDER BY updated DESC`
-                : projectClause
-                  ? `${projectClause} ORDER BY updated DESC`
-                  : 'ORDER BY updated DESC'
-            return global.client.searchIssuesPage(jql, {
-              limit: remaining,
-              ...(!useFallbackBefore && state.backfillNextPageToken
-                ? { nextPageToken: state.backfillNextPageToken }
-                : {}),
-              ...(!useFallbackBefore && state.backfillStartAt !== undefined
-                ? { startAt: state.backfillStartAt }
-                : {}),
-            })
-          }
-
-          let page = await fetchPage(
-            Boolean(
-              !state.backfillNextPageToken &&
-              state.backfillStartAt === undefined &&
-              state.backfillBeforeUpdated,
-            ),
-          ).catch(async (err: unknown) => {
-            if (state.backfillNextPageToken) {
-              delete state.backfillNextPageToken
-              return fetchPage(Boolean(state.backfillBeforeUpdated))
-            }
-            throw err
-          })
-
-          if (page.total !== undefined && state.totalEstimated === undefined) {
-            state.totalEstimated = page.total
-            state.totalCountedAt = deps.now().toISOString()
-          }
-          const bfResult = await fetchAndStoreJiraSummaries(
-            global.client,
-            global.siteUrl,
-            page.issues,
-            global.credentialId,
-            seen,
-          )
-          if (
-            bfResult.newestUpdated &&
-            (!state.highWaterUpdated || bfResult.newestUpdated > state.highWaterUpdated)
-          ) {
-            state.highWaterUpdated = bfResult.newestUpdated
-          }
-          if (bfResult.oldestUpdated) {
-            state.backfillBeforeUpdated = bfResult.oldestUpdated
-          }
-          if (bfResult.throttledUntil) {
-            throttledUntil = bfResult.throttledUntil
-          } else if (page.isLast) {
-            state.backfillComplete = true
-            delete state.backfillNextPageToken
-            delete state.backfillStartAt
-          } else {
-            if (page.nextPageToken) state.backfillNextPageToken = page.nextPageToken
-            else delete state.backfillNextPageToken
-            if (page.nextStartAt !== undefined) state.backfillStartAt = page.nextStartAt
-            else delete state.backfillStartAt
-          }
+          break
         }
+        const pageLimit = Math.min(remaining, JIRA_BULK_PAGE)
+        const fetchPage = async (useFallbackBefore: boolean) => {
+          const jql =
+            useFallbackBefore && state.backfillBeforeUpdated
+              ? `${[projectClause, `updated <= "${formatJqlDate(state.backfillBeforeUpdated)}"`].filter(Boolean).join(' AND ')} ORDER BY updated DESC`
+              : projectClause
+                ? `${projectClause} ORDER BY updated DESC`
+                : 'ORDER BY updated DESC'
+          return global.client.searchIssuesForIndex(jql, {
+            limit: pageLimit,
+            ...(!useFallbackBefore && state.backfillNextPageToken
+              ? { nextPageToken: state.backfillNextPageToken }
+              : {}),
+            ...(!useFallbackBefore && state.backfillStartAt !== undefined
+              ? { startAt: state.backfillStartAt }
+              : {}),
+          })
+        }
+
+        // oxlint-disable-next-line no-await-in-loop -- sequential pagination via nextPageToken
+        const page = await fetchPage(
+          Boolean(
+            !state.backfillNextPageToken &&
+            state.backfillStartAt === undefined &&
+            state.backfillBeforeUpdated,
+          ),
+        ).catch(async (err: unknown) => {
+          if (state.backfillNextPageToken) {
+            delete state.backfillNextPageToken
+            return fetchPage(Boolean(state.backfillBeforeUpdated))
+          }
+          throw err
+        })
+
+        if (page.total !== undefined && state.totalEstimated === undefined) {
+          state.totalEstimated = page.total
+          state.totalCountedAt = deps.now().toISOString()
+        }
+        // oxlint-disable-next-line no-await-in-loop -- persist page before advancing cursor
+        const bfResult = await storeJiraBulkItems(page.items, global.siteUrl, seen)
+        if (
+          bfResult.newestUpdated &&
+          (!state.highWaterUpdated || bfResult.newestUpdated > state.highWaterUpdated)
+        ) {
+          state.highWaterUpdated = bfResult.newestUpdated
+        }
+        if (bfResult.oldestUpdated) {
+          state.backfillBeforeUpdated = bfResult.oldestUpdated
+        }
+        if (page.isLast) {
+          state.backfillComplete = true
+          delete state.backfillNextPageToken
+          delete state.backfillStartAt
+        } else {
+          if (page.nextPageToken) state.backfillNextPageToken = page.nextPageToken
+          else delete state.backfillNextPageToken
+          if (page.nextStartAt !== undefined) state.backfillStartAt = page.nextStartAt
+          else delete state.backfillStartAt
+        }
+        // oxlint-disable-next-line no-await-in-loop -- expose live progress after each page
+        await writeJiraState(state)
+        remaining -= Math.max(1, page.items.length)
       }
     } catch (err) {
       state.lastError = messageOf(err).slice(0, 400)
@@ -524,85 +607,27 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     return { state, ...(throttledUntil ? { throttledUntil } : {}) }
   }
 
-  const indexConfluenceSummaries = async (
-    client: {
-      getPage(id: string): Promise<
-        | {
-            id: string
-            spaceKey?: string
-            spaceName?: string
-            title: string
-            bodyMarkdown: string
-            version: number
-            isRestricted?: boolean
-            labels: string[]
-            headings: { title: string }[]
-            ancestors: { id: string; title: string }[]
-            author?: { displayName: string; email?: string }
-            url: string
-            updatedAt?: string
-          }
-        | undefined
-      >
-    },
+  const storeConfluenceRichPages = async (
+    pages: readonly ConfluenceRichPage[],
     sourceId: string,
-    summaries: readonly { id: string; version: number; updatedAt?: string }[],
-    limiterKey: string | undefined,
     seen: Set<string>,
-  ): Promise<{ newestUpdated?: string; throttledUntil?: string }> => {
+  ): Promise<{ newestUpdated?: string }> => {
     const store = deps.store.atlassianIndex
-    if (!store || !summaries.length) return {}
+    if (!store || !pages.length) return {}
+    const indexedAt = deps.now().toISOString()
     const records: IndexedConfluencePageRecord[] = []
     let newestUpdated: string | undefined
-    let throttledUntil: string | undefined
 
-    for (const summary of summaries) {
-      if (summary.updatedAt && (!newestUpdated || summary.updatedAt > newestUpdated)) {
-        newestUpdated = summary.updatedAt
+    for (const page of pages) {
+      if (page.updatedAt && (!newestUpdated || page.updatedAt > newestUpdated)) {
+        newestUpdated = page.updatedAt
       }
-      if (seen.has(summary.id)) continue
-      seen.add(summary.id)
+      if (seen.has(page.id)) continue
+      seen.add(page.id)
       // oxlint-disable-next-line no-await-in-loop -- skip unchanged page versions
-      const existing = await store.getConfluencePage(summary.id)
-      if (existing && existing.versionNumber >= summary.version) continue
-
-      // oxlint-disable-next-line no-await-in-loop -- pause before starving interactive callers
-      const headroom = await checkBackgroundHeadroom(limiterKey)
-      if (headroom.pause) {
-        throttledUntil = headroom.coolDownUntil
-        break
-      }
-      // oxlint-disable-next-line no-await-in-loop -- fetch changed page body sequentially
-      const page = await client.getPage(summary.id).catch(() => undefined)
-      if (!page) continue
-      const metaText = [
-        page.spaceKey ?? '',
-        page.spaceName ?? '',
-        ...page.labels,
-        ...page.ancestors.map((a) => a.title),
-        ...page.headings.map((h) => h.title),
-      ]
-        .filter(Boolean)
-        .join(' ')
-      records.push({
-        pageId: page.id,
-        spaceKey: (page.spaceKey ?? 'UNKNOWN').toUpperCase(),
-        ...(page.spaceName ? { spaceName: page.spaceName } : {}),
-        title: page.title,
-        metaText,
-        bodyText: page.bodyMarkdown.slice(0, MAX_CONF_BODY_CHARS),
-        versionNumber: page.version,
-        isRestricted: page.isRestricted === true || Boolean(page.spaceKey?.startsWith('~')),
-        indexedBy: sourceId,
-        labels: page.labels,
-        headings: page.headings.map((h) => h.title),
-        ancestors: page.ancestors.map((a) => ({ id: a.id, title: a.title })),
-        ...(page.author?.displayName ? { authorName: page.author.displayName } : {}),
-        ...(page.author?.email ? { authorEmail: page.author.email } : {}),
-        url: page.url,
-        ...(page.updatedAt ? { pageUpdatedAt: page.updatedAt } : {}),
-        indexedAt: deps.now().toISOString(),
-      })
+      const existing = await store.getConfluencePage(page.id)
+      if (existing && existing.versionNumber >= page.version) continue
+      records.push(toConfluenceRecord(page, sourceId, indexedAt))
     }
 
     if (records.length) {
@@ -614,10 +639,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       await store.upsertConfluencePages(records)
     }
 
-    return {
-      ...(newestUpdated ? { newestUpdated } : {}),
-      ...(throttledUntil ? { throttledUntil } : {}),
-    }
+    return newestUpdated ? { newestUpdated } : {}
   }
 
   const syncConfluenceFromClient = async (
@@ -625,40 +647,22 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       sourceId: string
       limiterKey?: string
       client: {
-        searchPagesPage: (input: {
+        searchRichPagesPage: (input: {
           limit?: number
           start?: number
           updatedWithinDays?: number
         }) => Promise<{
-          pages: { id: string; version: number; updatedAt?: string }[]
+          pages: ConfluenceRichPage[]
           totalSize?: number
           nextStart?: number
           isLast: boolean
         }>
-        getPage: (id: string) => Promise<
-          | {
-              id: string
-              spaceKey?: string
-              spaceName?: string
-              title: string
-              bodyMarkdown: string
-              version: number
-              isRestricted?: boolean
-              labels: string[]
-              headings: { title: string }[]
-              ancestors: { id: string; title: string }[]
-              author?: { displayName: string; email?: string }
-              url: string
-              updatedAt?: string
-            }
-          | undefined
-        >
       }
     },
     maxPages: number,
   ): Promise<{ state: ConfSyncState; throttledUntil?: string }> => {
     const store = deps.store.atlassianIndex
-    if (!store) return { state: { backfillComplete: false } }
+    if (!store) return { state: { cursorVersion: CURRENT_CURSOR_VERSION, backfillComplete: false } }
     const state = await readConfState(entry.sourceId)
     const initialHeadroom = await checkBackgroundHeadroom(entry.limiterKey)
     if (initialHeadroom.pause) {
@@ -669,70 +673,62 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     }
 
     const seen = new Set<string>()
+    let remaining = maxPages
     let throttledUntil: string | undefined
     delete state.lastError
 
     try {
-      if (state.highWaterUpdated) {
+      if (state.highWaterUpdated && remaining > 0) {
         const updatedDays = Math.max(
           1,
           Math.ceil((deps.now().getTime() - Date.parse(state.highWaterUpdated)) / 86_400_000) + 1,
         )
         if (Number.isFinite(updatedDays)) {
-          const incPage = await entry.client.searchPagesPage({
-            limit: Math.min(maxPages, 25),
+          const incPage = await entry.client.searchRichPagesPage({
+            limit: Math.min(remaining, CONF_BULK_PAGE),
             updatedWithinDays: updatedDays,
           })
-          const incResult = await indexConfluenceSummaries(
-            entry.client,
-            entry.sourceId,
-            incPage.pages,
-            entry.limiterKey,
-            seen,
-          )
+          const incResult = await storeConfluenceRichPages(incPage.pages, entry.sourceId, seen)
           if (
             incResult.newestUpdated &&
             (!state.highWaterUpdated || incResult.newestUpdated > state.highWaterUpdated)
           ) {
             state.highWaterUpdated = incResult.newestUpdated
           }
-          if (incResult.throttledUntil) throttledUntil = incResult.throttledUntil
         }
       }
 
-      if (!state.backfillComplete && !throttledUntil) {
+      while (!state.backfillComplete && remaining > 0 && !throttledUntil) {
+        // oxlint-disable-next-line no-await-in-loop -- check limiter between bulk pages
         const headroom = await checkBackgroundHeadroom(entry.limiterKey)
         if (headroom.pause) {
           throttledUntil = headroom.coolDownUntil
-        } else {
-          const bfPage = await entry.client.searchPagesPage({
-            limit: maxPages,
-            ...(state.backfillStart ? { start: state.backfillStart } : {}),
-          })
-          if (bfPage.totalSize !== undefined) state.totalEstimated = bfPage.totalSize
-          const bfResult = await indexConfluenceSummaries(
-            entry.client,
-            entry.sourceId,
-            bfPage.pages,
-            entry.limiterKey,
-            seen,
-          )
-          if (
-            bfResult.newestUpdated &&
-            (!state.highWaterUpdated || bfResult.newestUpdated > state.highWaterUpdated)
-          ) {
-            state.highWaterUpdated = bfResult.newestUpdated
-          }
-          if (bfResult.throttledUntil) {
-            throttledUntil = bfResult.throttledUntil
-          } else if (bfPage.isLast) {
-            state.backfillComplete = true
-            delete state.backfillStart
-          } else {
-            state.backfillStart =
-              bfPage.nextStart ?? (state.backfillStart ?? 0) + bfPage.pages.length
-          }
+          break
         }
+        const pageLimit = Math.min(remaining, CONF_BULK_PAGE)
+        // oxlint-disable-next-line no-await-in-loop -- sequential offset pagination
+        const bfPage = await entry.client.searchRichPagesPage({
+          limit: pageLimit,
+          ...(state.backfillStart ? { start: state.backfillStart } : {}),
+        })
+        if (bfPage.totalSize !== undefined) state.totalEstimated = bfPage.totalSize
+        // oxlint-disable-next-line no-await-in-loop -- persist page before advancing cursor
+        const bfResult = await storeConfluenceRichPages(bfPage.pages, entry.sourceId, seen)
+        if (
+          bfResult.newestUpdated &&
+          (!state.highWaterUpdated || bfResult.newestUpdated > state.highWaterUpdated)
+        ) {
+          state.highWaterUpdated = bfResult.newestUpdated
+        }
+        if (bfPage.isLast) {
+          state.backfillComplete = true
+          delete state.backfillStart
+        } else {
+          state.backfillStart = bfPage.nextStart ?? (state.backfillStart ?? 0) + bfPage.pages.length
+        }
+        // oxlint-disable-next-line no-await-in-loop -- expose live progress after each page
+        await writeConfState(entry.sourceId, state)
+        remaining -= Math.max(1, bfPage.pages.length)
       }
     } catch (err) {
       state.lastError = messageOf(err).slice(0, 400)
@@ -856,23 +852,60 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     const snapshot: Record<string, KeySnapshot> = deps.limiter
       ? await deps.limiter.snapshot().catch((): Record<string, KeySnapshot> => ({}))
       : {}
-    return resolved.map(({ view, policy, set }): AtlassianRateLimitView => {
-      const snap = snapshot[view.id]
-      return {
-        key: view.id,
-        credentialId: view.id,
-        name: view.name,
-        kind: view.kind === CONFLUENCE_CREDENTIAL_KIND ? 'confluence' : 'jira',
-        source: set ? 'configured' : 'default',
-        policy: toPolicyView(policy),
-        requestsLastHour: snap?.requestsLastHour ?? 0,
-        inFlight: snap?.inFlight ?? 0,
-        queued: snap?.queued ?? 0,
-        ...(snap?.requestsLeft !== undefined ? { requestsLeft: snap.requestsLeft } : {}),
-        ...(snap?.coolDownUntil ? { coolDownUntil: snap.coolDownUntil } : {}),
-        ...(snap?.last429At ? { last429At: snap.last429At } : {}),
+    const rows: AtlassianRateLimitView[] = resolved.map(
+      ({ view, policy, set }): AtlassianRateLimitView => {
+        const snap = snapshot[view.id]
+        return {
+          key: view.id,
+          credentialId: view.id,
+          name: view.name,
+          kind: view.kind === CONFLUENCE_CREDENTIAL_KIND ? 'confluence' : 'jira',
+          source: set ? 'configured' : 'default',
+          policy: toPolicyView(policy),
+          requestsLastHour: snap?.requestsLastHour ?? 0,
+          inFlight: snap?.inFlight ?? 0,
+          queued: snap?.queued ?? 0,
+          ...(snap?.requestsLeft !== undefined ? { requestsLeft: snap.requestsLeft } : {}),
+          ...(snap?.coolDownUntil ? { coolDownUntil: snap.coolDownUntil } : {}),
+          ...(snap?.last429At ? { last429At: snap.last429At } : {}),
+        }
+      },
+    )
+    const hasConfluenceCred = resolved.some(({ view }) => view.kind === CONFLUENCE_CREDENTIAL_KIND)
+    const userPoolSnaps = Object.entries(snapshot).filter(([k]) => k.startsWith('jira-user:'))
+    if (!hasConfluenceCred && userPoolSnaps.length > 0) {
+      let requestsLastHour = 0
+      let inFlight = 0
+      let queued = 0
+      let coolDownUntil: string | undefined
+      let last429At: string | undefined
+      for (const [, snap] of userPoolSnaps) {
+        requestsLastHour += snap.requestsLastHour ?? 0
+        inFlight += snap.inFlight ?? 0
+        queued += snap.queued ?? 0
+        if (snap.coolDownUntil && (!coolDownUntil || snap.coolDownUntil > coolDownUntil)) {
+          coolDownUntil = snap.coolDownUntil
+        }
+        if (snap.last429At && (!last429At || snap.last429At > last429At)) {
+          last429At = snap.last429At
+        }
       }
-    })
+      const policy = resolveLimitPolicy({ id: 'jira-user-pool', kind: 'confluence' })
+      rows.push({
+        key: 'jira-user-pool',
+        credentialId: 'jira-user-pool',
+        name: 'User token pool',
+        kind: 'confluence',
+        source: 'default',
+        policy: toPolicyView(policy),
+        requestsLastHour,
+        inFlight,
+        queued,
+        ...(coolDownUntil ? { coolDownUntil } : {}),
+        ...(last429At ? { last429At } : {}),
+      })
+    }
+    return rows
   }
 
   return {
@@ -1057,10 +1090,19 @@ export function atlassianIndexDuty(deps: ServerDeps, log?: (line: string) => voi
   return periodicDuty(
     'atlassian index',
     async () => {
-      await atlassianIndexerFor(deps).sweep()
+      const indexer = atlassianIndexerFor(deps)
+      const cur = await indexer.status()
+      const needsBackfill =
+        (!cur.jiraBackfillComplete && (cur.jiraTotalEstimated ?? 1) > 0) ||
+        (cur.confluenceAuthMode !== 'none' && !cur.confluenceBackfillComplete)
+      if (!needsBackfill || cur.lastError) {
+        const lastMs = cur.lastSyncedAt ? Date.parse(cur.lastSyncedAt) : 0
+        if (lastMs && deps.now().getTime() - lastMs < INDEX_INTERVAL_MS) return
+      }
+      await indexer.sweep()
     },
     {
-      intervalMs: INDEX_INTERVAL_MS,
+      intervalMs: FAST_BACKFILL_INTERVAL_MS,
       ...(log ? { log } : {}),
     },
   )

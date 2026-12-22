@@ -381,14 +381,19 @@ function memoryJobs(): JobStore {
       if (analysisId !== undefined) job.analysisId = analysisId
       return clone(job)
     },
-    async fail(id, { at, error, retryAt, step }) {
+    async fail(id, { at, error, retryAt, step, requeue }) {
       const job = running(id)
       if (!job) return undefined
       job.error = error
       job.errorSignature = errorSignature(error)
       delete job.progress
       endAttempt(job, { status: 'failed', finishedAt: at, error, step })
-      if (retryAt !== undefined && job.attempts < job.maxAttempts) {
+      if (requeue) {
+        job.maxAttempts += 1
+        job.status = 'queued'
+        job.runAfter = retryAt ?? at
+        delete job.workerId
+      } else if (retryAt !== undefined && job.attempts < job.maxAttempts) {
         job.status = 'queued'
         job.runAfter = retryAt
         delete job.workerId

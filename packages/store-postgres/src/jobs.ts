@@ -220,17 +220,19 @@ export function postgresJobs(db: () => Promise<Db>): JobStore {
           RETURNING *`,
       )
     },
-    async fail(id, { at, error, retryAt, step }) {
+    async fail(id, { at, error, retryAt, step, requeue }) {
       const { sql, t } = await db()
+      const isRequeue = requeue === true
       const retry = () =>
-        sql`(${retryAt ?? null}::timestamptz IS NOT NULL AND attempts < max_attempts)`
+        sql`(${isRequeue}::boolean OR (${retryAt ?? null}::timestamptz IS NOT NULL AND attempts < max_attempts))`
       const attempt = endAttempt(sql, { status: 'failed', finishedAt: at, error, step })
       return one(
         await sql`
           UPDATE ${t.jobs} SET error = ${error}, error_signature = ${errorSignature(error)},
             attempts_history = ${attempt}, progress = NULL,
+            max_attempts = CASE WHEN ${isRequeue}::boolean THEN max_attempts + 1 ELSE max_attempts END,
             status = CASE WHEN ${retry()} THEN 'queued' ELSE 'failed' END,
-            run_after = CASE WHEN ${retry()} THEN ${retryAt ?? null}::timestamptz ELSE run_after END,
+            run_after = CASE WHEN ${retry()} THEN COALESCE(${retryAt ?? null}::timestamptz, ${at}::timestamptz) ELSE run_after END,
             worker_id = CASE WHEN ${retry()} THEN NULL ELSE worker_id END,
             finished_at = CASE WHEN ${retry()} THEN finished_at ELSE ${at}::timestamptz END
           WHERE id = ${id} AND status = 'running'

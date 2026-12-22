@@ -44,6 +44,8 @@ export {
   type JiraCustomFieldKind,
   type JiraCustomFieldView,
   type JiraFieldOption,
+  type JiraIndexedIssueItem,
+  type JiraIndexSearchPage,
   type JiraIssueLinkType,
   type JiraIssueTypeCreateMeta,
   type JiraLinkedIssue,

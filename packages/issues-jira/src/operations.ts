@@ -110,6 +110,19 @@ export interface JiraSearchPage {
   isLast: boolean
 }
 
+export interface JiraIndexedIssueItem {
+  issue: JiraRichIssue
+  comments: { authorName: string; body: string }[]
+}
+
+export interface JiraIndexSearchPage {
+  items: JiraIndexedIssueItem[]
+  nextPageToken?: string
+  nextStartAt?: number
+  total?: number
+  isLast: boolean
+}
+
 export interface JiraRichIssue extends JiraRichIssueSummary {
   description?: string
   components: string[]
@@ -309,6 +322,19 @@ const richFieldsSchema = z
       )
       .nullish(),
     attachment: z.array(attachmentSchema).nullish(),
+    comment: z
+      .object({
+        comments: z
+          .array(
+            z.object({
+              author: personSchema,
+              body: z.unknown().optional(),
+              created: z.string().nullish(),
+            }),
+          )
+          .nullish(),
+      })
+      .nullish(),
   })
   .passthrough()
 
@@ -677,6 +703,7 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
   let fieldCatalogCache:
     | Promise<{
         byName: Map<string, string>
+        nameById: Map<string, string>
         schemaById: Map<string, z.infer<typeof fieldSchemaShape> | undefined>
       }>
     | undefined
@@ -757,24 +784,188 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
     return { jql: jql.trim(), noAccessibleProjects: false }
   }
 
-  const searchIssuesPage = async (
+  const buildRichIssueFromFields = (
+    key: string,
+    fields: z.infer<typeof richFieldsSchema>,
+    meta: {
+      names?: Record<string, string> | undefined
+      nameById?: Map<string, string> | undefined
+      schemaMap?: Record<string, z.infer<typeof fieldSchemaShape>> | undefined
+      schemaById?: Map<string, z.infer<typeof fieldSchemaShape> | undefined> | undefined
+      editFields?: Record<string, z.infer<typeof editMetaFieldSchema>> | undefined
+      availableTransitions?: JiraAvailableTransition[]
+      properties?: Record<string, unknown>
+    },
+  ): JiraRichIssue => {
+    const summary = toSummary(key, fields, browse)
+    const rawDesc = fields.description
+    const descText = (typeof rawDesc === 'string' ? rawDesc : adfText(rawDesc))
+      .replace(/\n{3,}/gu, '\n\n')
+      .trim()
+
+    const links: JiraLinkedIssue[] = []
+    for (const link of fields.issuelinks ?? []) {
+      const linkId = link.id !== undefined ? String(link.id) : undefined
+      const linkTypeName = link.type?.name
+      if (link.outwardIssue && allowedKey(link.outwardIssue.key)) {
+        const cat = categories[link.outwardIssue.fields?.status?.statusCategory?.key ?? '']
+        links.push({
+          ...(linkId ? { id: linkId } : {}),
+          type: link.type?.outward ?? link.type?.name ?? 'relates to',
+          ...(linkTypeName ? { linkTypeName } : {}),
+          direction: 'outward',
+          key: link.outwardIssue.key,
+          ...(link.outwardIssue.fields?.summary ? { title: link.outwardIssue.fields.summary } : {}),
+          ...(link.outwardIssue.fields?.status?.name
+            ? { status: link.outwardIssue.fields.status.name }
+            : {}),
+          ...(cat ? { category: cat } : {}),
+          ...(link.outwardIssue.fields?.issuetype?.name
+            ? { issueType: link.outwardIssue.fields.issuetype.name }
+            : {}),
+          ...(link.outwardIssue.fields?.priority?.name
+            ? { priority: link.outwardIssue.fields.priority.name }
+            : {}),
+        })
+      }
+      if (link.inwardIssue && allowedKey(link.inwardIssue.key)) {
+        const cat = categories[link.inwardIssue.fields?.status?.statusCategory?.key ?? '']
+        links.push({
+          ...(linkId ? { id: linkId } : {}),
+          type: link.type?.inward ?? link.type?.name ?? 'relates to',
+          ...(linkTypeName ? { linkTypeName } : {}),
+          direction: 'inward',
+          key: link.inwardIssue.key,
+          ...(link.inwardIssue.fields?.summary ? { title: link.inwardIssue.fields.summary } : {}),
+          ...(link.inwardIssue.fields?.status?.name
+            ? { status: link.inwardIssue.fields.status.name }
+            : {}),
+          ...(cat ? { category: cat } : {}),
+          ...(link.inwardIssue.fields?.issuetype?.name
+            ? { issueType: link.inwardIssue.fields.issuetype.name }
+            : {}),
+          ...(link.inwardIssue.fields?.priority?.name
+            ? { priority: link.inwardIssue.fields.priority.name }
+            : {}),
+        })
+      }
+    }
+
+    const editFields = meta.editFields ?? {}
+    const editablePriorities = extractFieldOptions(editFields['priority']?.allowedValues)
+    const customFields: Record<string, unknown> = {}
+    const customFieldDefs: JiraCustomFieldView[] = []
+    const seenFieldIds = new Set<string>([
+      ...Object.keys(fields).filter((id) => id.startsWith('customfield_')),
+      ...Object.keys(editFields).filter((id) => id.startsWith('customfield_')),
+    ])
+
+    for (const fieldId of seenFieldIds) {
+      const editMeta = editFields[fieldId]
+      const label =
+        meta.names?.[fieldId] ?? meta.nameById?.get(fieldId) ?? editMeta?.name ?? fieldId
+      if (NOISY_CUSTOM_FIELD_NAME.test(label.trim())) continue
+      const schema = meta.schemaMap?.[fieldId] ?? meta.schemaById?.get(fieldId) ?? editMeta?.schema
+      const rawVal = fields[fieldId]
+      const flat = flattenCustomValue(rawVal)
+      const kind = inferFieldKind(schema, rawVal, flat)
+      const editable = Boolean(editMeta)
+      const options = extractFieldOptions(editMeta?.allowedValues)
+
+      let typedVal: JiraCustomFieldView['value'] = null
+      if (kind === 'user') {
+        const parsedUser = personSchema.safeParse(rawVal)
+        const person = parsedUser.success ? toPerson(parsedUser.data) : undefined
+        typedVal = person ?? null
+        if (person) customFields[label] = person.displayName
+      } else if (flat !== undefined && flat !== '') {
+        if (
+          typeof flat === 'string' ||
+          typeof flat === 'number' ||
+          typeof flat === 'boolean' ||
+          Array.isArray(flat)
+        ) {
+          typedVal = flat as JiraCustomFieldView['value']
+          customFields[label] = flat
+        }
+      }
+
+      if (kind && (typedVal !== null || editable)) {
+        customFieldDefs.push({
+          id: fieldId,
+          name: label,
+          kind,
+          value: typedVal,
+          editable,
+          ...(options ? { options } : {}),
+        })
+      }
+    }
+
+    return {
+      ...summary,
+      ...(descText ? { description: descText.slice(0, JIRA_DESCRIPTION_MAX_CHARS) } : {}),
+      components: (fields.components ?? []).flatMap((c) => (c.name ? [c.name] : [])),
+      fixVersions: (fields.fixVersions ?? []).flatMap((v) => (v.name ? [v.name] : [])),
+      ...(fields.parent && allowedKey(fields.parent.key)
+        ? {
+            parent: {
+              key: fields.parent.key,
+              ...(fields.parent.fields?.summary ? { title: fields.parent.fields.summary } : {}),
+              ...(fields.parent.fields?.status?.name
+                ? { status: fields.parent.fields.status.name }
+                : {}),
+            },
+          }
+        : {}),
+      subtasks: (fields.subtasks ?? [])
+        .filter((sub) => allowedKey(sub.key))
+        .map((sub) => {
+          const cat = categories[sub.fields?.status?.statusCategory?.key ?? '']
+          return {
+            key: sub.key,
+            title: sub.fields?.summary ?? sub.key,
+            ...(sub.fields?.status?.name ? { status: sub.fields.status.name } : {}),
+            ...(cat ? { category: cat } : {}),
+            ...(sub.fields?.issuetype?.name ? { issueType: sub.fields.issuetype.name } : {}),
+            ...(sub.fields?.priority?.name ? { priority: sub.fields.priority.name } : {}),
+          }
+        }),
+      links,
+      attachments: (fields.attachment ?? []).map(toAttachment),
+      availableTransitions: meta.availableTransitions ?? [],
+      ...(editablePriorities ? { editablePriorities } : {}),
+      properties: meta.properties ?? {},
+      customFields,
+      ...(customFieldDefs.length ? { customFieldDefs } : {}),
+    }
+  }
+
+  const executeRawSearch = async (
     jql: string,
+    fields: readonly string[],
     options: { limit?: number; nextPageToken?: string; startAt?: number } = {},
-  ): Promise<JiraSearchPage> => {
+  ): Promise<{
+    rawIssues: z.infer<typeof searchPageSchema>['issues']
+    nextPageToken?: string
+    nextStartAt?: number
+    total?: number
+    isLast: boolean
+  }> => {
     const limit = Math.min(Math.max(options.limit ?? 30, 1), 100)
     const path = flavor === 'cloud' ? 'search/jql' : 'search'
     const executeCloudSearch = (queryJql: string) => {
       if (queryJql.length > 1800) {
         return request('POST', `${api}/${path}`, {
           jql: queryJql,
-          fields: SEARCH_FIELD_LIST,
+          fields: [...fields],
           maxResults: limit,
           ...(options.nextPageToken ? { nextPageToken: options.nextPageToken } : {}),
         })
       }
       const params = new URLSearchParams({
         jql: queryJql,
-        fields: SEARCH_FIELD_LIST.join(','),
+        fields: fields.join(','),
         maxResults: String(limit),
         ...(options.nextPageToken ? { nextPageToken: options.nextPageToken } : {}),
       })
@@ -788,13 +979,13 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
       let effectiveJql = jql.trim()
       if (isTriviallyUnboundedWhere(whereClause)) {
         const bounded = await boundCloudJql(jql, false)
-        if (bounded.noAccessibleProjects) return { issues: [], total: 0, isLast: true }
+        if (bounded.noAccessibleProjects) return { rawIssues: [], total: 0, isLast: true }
         effectiveJql = bounded.jql
       }
       ;({ status, body } = await executeCloudSearch(effectiveJql))
       if (isUnboundedJqlError(status, body)) {
         const retried = await boundCloudJql(jql, true)
-        if (retried.noAccessibleProjects) return { issues: [], total: 0, isLast: true }
+        if (retried.noAccessibleProjects) return { rawIssues: [], total: 0, isLast: true }
         if (retried.jql !== effectiveJql) {
           ;({ status, body } = await executeCloudSearch(retried.jql))
         }
@@ -802,7 +993,7 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
     } else {
       const params = new URLSearchParams({
         jql,
-        fields: SEARCH_FIELD_LIST.join(','),
+        fields: fields.join(','),
         maxResults: String(limit),
         validateQuery: 'warn',
         ...(options.startAt && options.startAt > 0
@@ -815,14 +1006,11 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
     if (status !== 200) throw failed('issue search', status, body)
     const parsed = searchPageSchema.safeParse(body)
     if (!parsed.success) throw new JiraApiError(status, 'Jira search returned unexpected data')
-    const issues = parsed.data.issues
-      .filter((raw) => allowedKey(raw.key))
-      .map((raw) => toSummary(raw.key, raw.fields, browse))
     if (flavor === 'cloud') {
       const isLast =
         parsed.data.isLast === true || !parsed.data.nextPageToken || parsed.data.issues.length === 0
       return {
-        issues,
+        rawIssues: parsed.data.issues,
         ...(!isLast && parsed.data.nextPageToken
           ? { nextPageToken: parsed.data.nextPageToken }
           : {}),
@@ -835,10 +1023,26 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
       parsed.data.issues.length < limit ||
       (parsed.data.total !== undefined && nextStartAt >= parsed.data.total)
     return {
-      issues,
+      rawIssues: parsed.data.issues,
       ...(!isLast ? { nextStartAt } : {}),
       ...(parsed.data.total !== undefined ? { total: parsed.data.total } : {}),
       isLast,
+    }
+  }
+
+  const searchIssuesPage = async (
+    jql: string,
+    options: { limit?: number; nextPageToken?: string; startAt?: number } = {},
+  ): Promise<JiraSearchPage> => {
+    const res = await executeRawSearch(jql, SEARCH_FIELD_LIST, options)
+    return {
+      issues: res.rawIssues
+        .filter((raw) => allowedKey(raw.key))
+        .map((raw) => toSummary(raw.key, raw.fields, browse)),
+      ...(res.nextPageToken ? { nextPageToken: res.nextPageToken } : {}),
+      ...(res.nextStartAt !== undefined ? { nextStartAt: res.nextStartAt } : {}),
+      ...(res.total !== undefined ? { total: res.total } : {}),
+      isLast: res.isLast,
     }
   }
 
@@ -876,18 +1080,21 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
     fieldCatalogCache ??= request('GET', `${api}/field`)
       .then(({ status, body }) => {
         const byName = new Map<string, string>()
+        const nameById = new Map<string, string>()
         const schemaById = new Map<string, z.infer<typeof fieldSchemaShape> | undefined>()
-        if (status !== 200) return { byName, schemaById }
+        if (status !== 200) return { byName, nameById, schemaById }
         const parsed = z.array(fieldMetaSchema).safeParse(body)
-        if (!parsed.success) return { byName, schemaById }
+        if (!parsed.success) return { byName, nameById, schemaById }
         for (const item of parsed.data) {
           byName.set(item.name.trim().toLowerCase(), item.id)
+          nameById.set(item.id, item.name.trim())
           schemaById.set(item.id, item.schema)
         }
-        return { byName, schemaById }
+        return { byName, nameById, schemaById }
       })
       .catch(() => ({
         byName: new Map<string, string>(),
+        nameById: new Map<string, string>(),
         schemaById: new Map<string, z.infer<typeof fieldSchemaShape> | undefined>(),
       }))
     return fieldCatalogCache
@@ -1088,6 +1295,43 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
 
     searchIssuesPage,
 
+    async searchIssuesForIndex(
+      jql: string,
+      options: { limit?: number; nextPageToken?: string; startAt?: number } = {},
+    ): Promise<JiraIndexSearchPage> {
+      const limit = Math.min(Math.max(options.limit ?? 100, 1), 100)
+      const [catalog, res] = await Promise.all([
+        fieldCatalog(),
+        executeRawSearch(jql, ['*navigable', 'comment'], { ...options, limit }),
+      ])
+      const items: JiraIndexedIssueItem[] = res.rawIssues
+        .filter((raw) => allowedKey(raw.key))
+        .map((raw) => {
+          const issue = buildRichIssueFromFields(raw.key, raw.fields, {
+            nameById: catalog.nameById,
+            schemaById: catalog.schemaById,
+          })
+          const comments = (raw.fields.comment?.comments ?? [])
+            .slice(-15)
+            .map((entry) => ({
+              authorName: entry.author?.displayName ?? entry.author?.name ?? 'Unknown',
+              body: (typeof entry.body === 'string' ? entry.body : adfText(entry.body))
+                .replace(/\n{3,}/gu, '\n\n')
+                .trim()
+                .slice(0, 4000),
+            }))
+            .filter((entry) => entry.body.length > 0)
+          return { issue, comments }
+        })
+      return {
+        items,
+        ...(res.nextPageToken ? { nextPageToken: res.nextPageToken } : {}),
+        ...(res.nextStartAt !== undefined ? { nextStartAt: res.nextStartAt } : {}),
+        ...(res.total !== undefined ? { total: res.total } : {}),
+        isLast: res.isLast,
+      }
+    },
+
     async searchIssues(
       jql: string,
       options: { limit?: number } = {},
@@ -1139,149 +1383,13 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
       const parsed = richIssueSchema.safeParse(body)
       if (!parsed.success) return undefined
       const { fields, names, schema: schemaMap, editmeta } = parsed.data
-      const summary = toSummary(parsed.data.key, fields, browse)
-      const rawDesc = fields.description
-      const descText = (typeof rawDesc === 'string' ? rawDesc : adfText(rawDesc))
-        .replace(/\n{3,}/gu, '\n\n')
-        .trim()
-
-      const links: JiraLinkedIssue[] = []
-      for (const link of fields.issuelinks ?? []) {
-        const linkId = link.id !== undefined ? String(link.id) : undefined
-        const linkTypeName = link.type?.name
-        if (link.outwardIssue && allowedKey(link.outwardIssue.key)) {
-          const cat = categories[link.outwardIssue.fields?.status?.statusCategory?.key ?? '']
-          links.push({
-            ...(linkId ? { id: linkId } : {}),
-            type: link.type?.outward ?? link.type?.name ?? 'relates to',
-            ...(linkTypeName ? { linkTypeName } : {}),
-            direction: 'outward',
-            key: link.outwardIssue.key,
-            ...(link.outwardIssue.fields?.summary
-              ? { title: link.outwardIssue.fields.summary }
-              : {}),
-            ...(link.outwardIssue.fields?.status?.name
-              ? { status: link.outwardIssue.fields.status.name }
-              : {}),
-            ...(cat ? { category: cat } : {}),
-            ...(link.outwardIssue.fields?.issuetype?.name
-              ? { issueType: link.outwardIssue.fields.issuetype.name }
-              : {}),
-            ...(link.outwardIssue.fields?.priority?.name
-              ? { priority: link.outwardIssue.fields.priority.name }
-              : {}),
-          })
-        }
-        if (link.inwardIssue && allowedKey(link.inwardIssue.key)) {
-          const cat = categories[link.inwardIssue.fields?.status?.statusCategory?.key ?? '']
-          links.push({
-            ...(linkId ? { id: linkId } : {}),
-            type: link.type?.inward ?? link.type?.name ?? 'relates to',
-            ...(linkTypeName ? { linkTypeName } : {}),
-            direction: 'inward',
-            key: link.inwardIssue.key,
-            ...(link.inwardIssue.fields?.summary ? { title: link.inwardIssue.fields.summary } : {}),
-            ...(link.inwardIssue.fields?.status?.name
-              ? { status: link.inwardIssue.fields.status.name }
-              : {}),
-            ...(cat ? { category: cat } : {}),
-            ...(link.inwardIssue.fields?.issuetype?.name
-              ? { issueType: link.inwardIssue.fields.issuetype.name }
-              : {}),
-            ...(link.inwardIssue.fields?.priority?.name
-              ? { priority: link.inwardIssue.fields.priority.name }
-              : {}),
-          })
-        }
-      }
-
-      const editFields = editmeta?.fields ?? {}
-      const editablePriorities = extractFieldOptions(editFields['priority']?.allowedValues)
-      const customFields: Record<string, unknown> = {}
-      const customFieldDefs: JiraCustomFieldView[] = []
-      const seenFieldIds = new Set<string>([
-        ...Object.keys(fields).filter((id) => id.startsWith('customfield_')),
-        ...Object.keys(editFields).filter((id) => id.startsWith('customfield_')),
-      ])
-
-      for (const fieldId of seenFieldIds) {
-        const meta = editFields[fieldId]
-        const label = names?.[fieldId] ?? meta?.name ?? fieldId
-        if (NOISY_CUSTOM_FIELD_NAME.test(label.trim())) continue
-        const schema = schemaMap?.[fieldId] ?? meta?.schema
-        const rawVal = fields[fieldId]
-        const flat = flattenCustomValue(rawVal)
-        const kind = inferFieldKind(schema, rawVal, flat)
-        const editable = Boolean(meta)
-        const options = extractFieldOptions(meta?.allowedValues)
-
-        let typedVal: JiraCustomFieldView['value'] = null
-        if (kind === 'user') {
-          const parsedUser = personSchema.safeParse(rawVal)
-          const person = parsedUser.success ? toPerson(parsedUser.data) : undefined
-          typedVal = person ?? null
-          if (person) customFields[label] = person.displayName
-        } else if (flat !== undefined && flat !== '') {
-          if (
-            typeof flat === 'string' ||
-            typeof flat === 'number' ||
-            typeof flat === 'boolean' ||
-            Array.isArray(flat)
-          ) {
-            typedVal = flat as JiraCustomFieldView['value']
-            customFields[label] = flat
-          }
-        }
-
-        if (kind && (typedVal !== null || editable)) {
-          customFieldDefs.push({
-            id: fieldId,
-            name: label,
-            kind,
-            value: typedVal,
-            editable,
-            ...(options ? { options } : {}),
-          })
-        }
-      }
-
-      return {
-        ...summary,
-        ...(descText ? { description: descText.slice(0, JIRA_DESCRIPTION_MAX_CHARS) } : {}),
-        components: (fields.components ?? []).flatMap((c) => (c.name ? [c.name] : [])),
-        fixVersions: (fields.fixVersions ?? []).flatMap((v) => (v.name ? [v.name] : [])),
-        ...(fields.parent && allowedKey(fields.parent.key)
-          ? {
-              parent: {
-                key: fields.parent.key,
-                ...(fields.parent.fields?.summary ? { title: fields.parent.fields.summary } : {}),
-                ...(fields.parent.fields?.status?.name
-                  ? { status: fields.parent.fields.status.name }
-                  : {}),
-              },
-            }
-          : {}),
-        subtasks: (fields.subtasks ?? [])
-          .filter((sub) => allowedKey(sub.key))
-          .map((sub) => {
-            const cat = categories[sub.fields?.status?.statusCategory?.key ?? '']
-            return {
-              key: sub.key,
-              title: sub.fields?.summary ?? sub.key,
-              ...(sub.fields?.status?.name ? { status: sub.fields.status.name } : {}),
-              ...(cat ? { category: cat } : {}),
-              ...(sub.fields?.issuetype?.name ? { issueType: sub.fields.issuetype.name } : {}),
-              ...(sub.fields?.priority?.name ? { priority: sub.fields.priority.name } : {}),
-            }
-          }),
-        links,
-        attachments: (fields.attachment ?? []).map(toAttachment),
+      return buildRichIssueFromFields(parsed.data.key, fields, {
+        names,
+        schemaMap,
+        editFields: editmeta?.fields,
         availableTransitions,
-        ...(editablePriorities ? { editablePriorities } : {}),
         properties,
-        customFields,
-        ...(customFieldDefs.length ? { customFieldDefs } : {}),
-      }
+      })
     },
 
     async createIssue(

@@ -810,4 +810,78 @@ describe('jiraClient rich operations', () => {
     })
     expect((await noProjClient.searchIssuesPage('ORDER BY updated DESC')).issues).toEqual([])
   })
+
+  test('searchIssuesForIndex extracts full issue fields, custom fields, and comments in one search request', async () => {
+    const requested: string[] = []
+    const client = jiraClient({
+      url: 'https://example.atlassian.net',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input) => {
+        const url = new URL(input)
+        requested.push(url.pathname)
+        if (url.pathname === '/rest/api/3/field') {
+          return json([
+            { id: 'customfield_10042', name: 'Story Points', schema: { type: 'number' } },
+          ])
+        }
+        if (url.pathname === '/rest/api/3/search/jql') {
+          expect(url.searchParams.get('fields')).toBe('*navigable,comment')
+          return json({
+            issues: [
+              {
+                key: 'BCT-42',
+                fields: {
+                  summary: 'Bulk search issue',
+                  description: {
+                    type: 'doc',
+                    version: 1,
+                    content: [
+                      {
+                        type: 'paragraph',
+                        content: [{ type: 'text', text: 'Full body text' }],
+                      },
+                    ],
+                  },
+                  project: { key: 'BCT', name: 'Baccarat' },
+                  issuetype: { name: 'Task' },
+                  status: { name: 'Done', statusCategory: { key: 'done' } },
+                  customfield_10042: 5,
+                  comment: {
+                    comments: [
+                      {
+                        author: { displayName: 'Alice' },
+                        body: {
+                          type: 'doc',
+                          version: 1,
+                          content: [
+                            {
+                              type: 'paragraph',
+                              content: [{ type: 'text', text: 'Verified in staging' }],
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+            isLast: true,
+          })
+        }
+        return json({}, 404)
+      },
+    })
+
+    const page = await client.searchIssuesForIndex('project = "BCT" ORDER BY updated DESC', {
+      limit: 100,
+    })
+    expect(requested.toSorted()).toEqual(['/rest/api/3/field', '/rest/api/3/search/jql'])
+    expect(page.isLast).toBe(true)
+    expect(page.items).toHaveLength(1)
+    expect(page.items[0]?.issue.key).toBe('BCT-42')
+    expect(page.items[0]?.issue.description).toBe('Full body text')
+    expect(page.items[0]?.issue.customFields).toEqual({ 'Story Points': 5 })
+    expect(page.items[0]?.comments).toEqual([{ authorName: 'Alice', body: 'Verified in staging' }])
+  })
 })

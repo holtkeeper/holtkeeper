@@ -78,4 +78,44 @@ describe('worker maxJobs and drain', () => {
     const byPath = Object.fromEntries((await store.jobs.list()).map((j) => [j.repo.path, j.status]))
     expect(byPath).toEqual({ quick: 'succeeded', slow: 'queued' })
   })
+
+  test('drain requeues a job on its final attempt without exhausting retry budget', async () => {
+    const store = memoryStore()
+    const created = await store.jobs.enqueue({
+      analyzer: 'size',
+      repo: { forge: 'work', path: 'final-attempt' },
+      trigger: 'manual',
+      maxAttempts: 1,
+      createdAt: new Date(Date.now() - 1000).toISOString(),
+    })
+    const first = createWorker({
+      store,
+      analyzers: [
+        analyzer(async ({ signal }) => {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 10_000)
+            signal?.addEventListener('abort', () => clearTimeout(timer))
+          })
+          return { data: {} }
+        }),
+      ],
+      contextFor,
+      concurrency: 1,
+    })
+    await first.start()
+    expect(first.running).toBe(1)
+    const drained = await first.drain(50)
+    expect(drained).toEqual({ finished: 0, requeued: 1 })
+    const requeued = await store.jobs.get(created.id)
+    expect(requeued).toMatchObject({ status: 'queued', attempts: 1, maxAttempts: 2 })
+
+    const second = createWorker({
+      store,
+      analyzers: [analyzer(async () => ({ data: { ok: true } }))],
+      contextFor,
+      concurrency: 1,
+    })
+    const finished = await second.runNext()
+    expect(finished).toMatchObject({ status: 'succeeded', attempts: 2, maxAttempts: 2 })
+  })
 })
