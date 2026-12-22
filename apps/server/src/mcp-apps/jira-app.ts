@@ -5,7 +5,7 @@ import {
   MCP_APP_BASE_CSS,
   MCP_APP_MIME,
   mcpAppBridgeScript,
-  withPublicImageDomain,
+  withPublicResourceDomain,
 } from './bridge.ts'
 
 function renderJiraAppHtml(): string {
@@ -1582,7 +1582,7 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
 </html>`
 }
 
-const JIRA_IMAGE_DOMAINS = [
+const JIRA_RESOURCE_DOMAINS = [
   'https://*.figma.com',
   'https://*.amazonaws.com',
   'https://*.atl-paas.net',
@@ -1605,7 +1605,7 @@ export function jiraAppResourceFor(publicUrl?: string): McpResource {
         prefersBorder: true,
         permissions: { clipboardWrite: {} },
         csp: {
-          imageDomains: withPublicImageDomain(JIRA_IMAGE_DOMAINS, publicUrl),
+          resourceDomains: withPublicResourceDomain(JIRA_RESOURCE_DOMAINS, publicUrl),
         },
       },
     },

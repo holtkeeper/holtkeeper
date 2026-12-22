@@ -4,7 +4,7 @@ export const JIRA_APP_URI = 'ui://holtkeeper/jira.html'
 export const FIGMA_APP_URI = 'ui://holtkeeper/figma.html'
 export const CONFLUENCE_APP_URI = 'ui://holtkeeper/confluence.html'
 
-export function withPublicImageDomain(domains: readonly string[], publicUrl?: string): string[] {
+export function withPublicResourceDomain(domains: readonly string[], publicUrl?: string): string[] {
   if (!publicUrl) return [...domains]
   try {
     const origin = new URL(publicUrl).origin

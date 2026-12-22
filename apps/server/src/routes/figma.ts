@@ -101,16 +101,17 @@ export function figmaExportRoutes(deps: ServerDeps) {
     const forceDownload = c.req.query('download') === '1'
     const disposition =
       !forceDownload && SAFE_INLINE_IMAGE_MIMES.has(cleanMime) ? 'inline' : 'attachment'
+    const csp = disposition === 'inline' ? "default-src 'none'" : "default-src 'none'; sandbox"
     return new Response(found.bytes, {
       headers: {
         'content-type': found.mimeType,
         'content-disposition': dispositionHeader(disposition, found.filename),
         'content-length': String(found.bytes.byteLength),
         'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; sandbox",
+        'content-security-policy': csp,
         'cross-origin-resource-policy': 'cross-origin',
         'access-control-allow-origin': '*',
-        'cache-control': `private, max-age=${FIGMA_EXPORT_TTL_SECONDS}`,
+        'cache-control': `private, max-age=${Math.min(FIGMA_EXPORT_TTL_SECONDS, 86400)}`,
       },
     })
   })

@@ -87,16 +87,17 @@ export function attachmentDownloadRoutes(deps: ServerDeps) {
       !forceDownload && SAFE_INLINE_IMAGE_MIMES.has(cleanMime) ? 'inline' : 'attachment'
     const copy = new Uint8Array(bytes.byteLength)
     copy.set(bytes)
+    const csp = disposition === 'inline' ? "default-src 'none'" : "default-src 'none'; sandbox"
     return new Response(copy, {
       headers: {
         'content-type': mimeType,
         'content-disposition': dispositionHeader(disposition, filename),
         'content-length': String(copy.byteLength),
         'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; sandbox",
+        'content-security-policy': csp,
         'cross-origin-resource-policy': 'cross-origin',
         'access-control-allow-origin': '*',
-        'cache-control': 'private, max-age=7200',
+        'cache-control': 'private, max-age=86400',
       },
     })
   })

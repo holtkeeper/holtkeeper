@@ -1175,11 +1175,19 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     })
     const downloadUrl = figWebp.structuredContent.assets[0]?.downloadUrl
     expect(downloadUrl).toContain('/figma/exports/')
-    const downloaded = await app.request(new URL(downloadUrl!).pathname)
+    const parsedDownload = new URL(downloadUrl!)
+    const inlinePreview = await app.request(parsedDownload.pathname)
+    expect(inlinePreview.status).toBe(200)
+    expect(inlinePreview.headers.get('content-type')).toBe('image/webp')
+    expect(inlinePreview.headers.get('content-disposition')).toMatch(/^inline;/u)
+    expect(inlinePreview.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(inlinePreview.headers.get('content-security-policy')).toBe("default-src 'none'")
+    const downloaded = await app.request(`${parsedDownload.pathname}${parsedDownload.search}`)
     expect(downloaded.status).toBe(200)
     expect(downloaded.headers.get('content-type')).toBe('image/webp')
+    expect(downloaded.headers.get('content-disposition')).toMatch(/^attachment;/u)
     expect(downloaded.headers.get('x-content-type-options')).toBe('nosniff')
-    expect(downloaded.headers.get('content-security-policy')).toContain('sandbox')
+    expect(downloaded.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox")
 
     const figAvif = (await rpc('tools/call', {
       name: 'figma_export',
@@ -1380,6 +1388,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     expect(attInline.status).toBe(200)
     expect(attInline.headers.get('content-type')).toBe('image/png')
     expect(attInline.headers.get('content-disposition')).toMatch(/^inline;/u)
+    expect(attInline.headers.get('content-security-policy')).toBe("default-src 'none'")
     expect(attInline.headers.get('cross-origin-resource-policy')).toBe('cross-origin')
     expect(attInline.headers.get('access-control-allow-origin')).toBe('*')
     expect(attInline.headers.get('x-content-type-options')).toBe('nosniff')
@@ -1387,19 +1396,35 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     const attDl = await app.request(`${dlUrl.pathname}${dlUrl.search}`)
     expect(attDl.status).toBe(200)
     expect(attDl.headers.get('content-disposition')).toMatch(/^attachment;/u)
+    expect(attDl.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox")
+    const resList = (await rpc('resources/list', {})) as {
+      resources: Array<{
+        uri: string
+        _meta?: { ui?: { csp?: { resourceDomains?: string[]; imageDomains?: string[] } } }
+      }>
+    }
     for (const uri of [
       'ui://holtkeeper/jira.html',
       'ui://holtkeeper/figma.html',
       'ui://holtkeeper/confluence.html',
     ]) {
+      const listed = resList.resources.find((r) => r.uri === uri)
+      // oxlint-disable-next-line no-underscore-dangle -- MCP protocol field name
+      expect(listed?._meta?.ui?.csp?.resourceDomains).toContain('https://holtkeeper.example.com')
+      // oxlint-disable-next-line no-underscore-dangle -- MCP protocol field name
+      expect(listed?._meta?.ui?.csp?.imageDomains).toBeUndefined()
       // oxlint-disable-next-line no-await-in-loop -- sequential resource CSP check
       const resRead = (await rpc('resources/read', { uri })) as {
-        contents: Array<{ _meta?: { ui?: { csp?: { imageDomains?: string[] } } } }>
+        contents: Array<{
+          _meta?: { ui?: { csp?: { resourceDomains?: string[]; imageDomains?: string[] } } }
+        }>
       }
       // oxlint-disable-next-line no-underscore-dangle -- MCP protocol field name
-      expect(resRead.contents[0]?._meta?.ui?.csp?.imageDomains).toContain(
+      expect(resRead.contents[0]?._meta?.ui?.csp?.resourceDomains).toContain(
         'https://holtkeeper.example.com',
       )
+      // oxlint-disable-next-line no-underscore-dangle -- MCP protocol field name
+      expect(resRead.contents[0]?._meta?.ui?.csp?.imageDomains).toBeUndefined()
     }
 
     // 5c. Confluence MCP tools reuse the same personal Jira token (spaces, search, tiny link, heading edit preserving macros, comment)

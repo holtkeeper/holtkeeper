@@ -4,7 +4,8 @@ import { z } from 'zod'
 
 import type { ServerDeps } from '../context.ts'
 
-export const FIGMA_EXPORT_TTL_SECONDS = 2 * 3600
+export const FIGMA_EXPORT_TTL_SECONDS = 7 * 24 * 3600
+const FALLBACK_EXPORT_TTL_SECONDS = 2 * 3600
 
 const TOKEN_RE = /^[0-9a-f]{48}$/
 const MAX_FALLBACK_ENTRIES = 200
@@ -64,7 +65,8 @@ export async function stageFigmaExport(
 ): Promise<StagedFigmaExport> {
   const token = randomBytes(24).toString('hex')
   const filename = sanitizeExportFilename(input.filename, input.extension)
-  const expiresAt = new Date(deps.now().getTime() + FIGMA_EXPORT_TTL_SECONDS * 1000).toISOString()
+  const ttl = deps.artifacts ? FIGMA_EXPORT_TTL_SECONDS : FALLBACK_EXPORT_TTL_SECONDS
+  const expiresAt = new Date(deps.now().getTime() + ttl * 1000).toISOString()
 
   let meta: StoredExportMeta
   if (deps.artifacts) {
@@ -92,7 +94,7 @@ export async function stageFigmaExport(
 
   const kvKey = `figma:export:${token}`
   if (deps.store.kv) {
-    await deps.store.kv.set(kvKey, meta, FIGMA_EXPORT_TTL_SECONDS)
+    await deps.store.kv.set(kvKey, meta, ttl)
   } else {
     if (fallbackStore.size >= MAX_FALLBACK_ENTRIES) {
       const oldest = fallbackStore.keys().next().value

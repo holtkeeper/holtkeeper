@@ -5,7 +5,7 @@ import {
   MCP_APP_BASE_CSS,
   MCP_APP_MIME,
   mcpAppBridgeScript,
-  withPublicImageDomain,
+  withPublicResourceDomain,
 } from './bridge.ts'
 
 function renderConfluenceAppHtml(demoPayload?: Record<string, unknown>): string {
@@ -544,13 +544,14 @@ ${mcpAppBridgeScript('holtkeeper-confluence')}
 </html>`
 }
 
-const CONFLUENCE_IMAGE_DOMAINS = [
+const CONFLUENCE_RESOURCE_DOMAINS = [
   'https://*.atlassian.net',
   'https://*.atlassian.com',
   'https://*.atl-paas.net',
   'https://*.gravatar.com',
   'https://*.wp.com',
   'https://*.figma.com',
+  'https://*.amazonaws.com',
 ]
 
 export function confluenceAppResourceFor(publicUrl?: string): McpResource {
@@ -566,7 +567,7 @@ export function confluenceAppResourceFor(publicUrl?: string): McpResource {
         prefersBorder: true,
         permissions: { clipboardWrite: {} },
         csp: {
-          imageDomains: withPublicImageDomain(CONFLUENCE_IMAGE_DOMAINS, publicUrl),
+          resourceDomains: withPublicResourceDomain(CONFLUENCE_RESOURCE_DOMAINS, publicUrl),
         },
       },
     },

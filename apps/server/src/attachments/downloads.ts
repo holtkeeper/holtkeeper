@@ -4,8 +4,8 @@ import { z } from 'zod'
 
 import type { ServerDeps } from '../context.ts'
 
-const STAGED_TTL_SECONDS = 2 * 3600
-const TICKET_TTL_SECONDS = 4 * 3600
+const FALLBACK_BYTES_TTL_SECONDS = 2 * 3600
+const ARTIFACT_OR_TICKET_TTL_SECONDS = 7 * 24 * 3600
 const TOKEN_RE = /^[0-9a-f]{48}$/u
 const MAX_FALLBACK_ENTRIES = 400
 const SAFE_INLINE_IMAGE_MIMES = new Set([
@@ -89,7 +89,10 @@ export async function stageAttachmentDownload(
 ): Promise<{ token: string; filename: string; previewUrl?: string; downloadUrl?: string }> {
   const token = randomBytes(24).toString('hex')
   const filename = sanitizeFilename(input.filename)
-  const ttl = input.kind === 'bytes' ? STAGED_TTL_SECONDS : TICKET_TTL_SECONDS
+  const ttl =
+    input.kind === 'bytes' && !deps.artifacts
+      ? FALLBACK_BYTES_TTL_SECONDS
+      : ARTIFACT_OR_TICKET_TTL_SECONDS
   const expiresAt = new Date(deps.now().getTime() + ttl * 1000).toISOString()
 
   let record: StoredAttachmentDownload

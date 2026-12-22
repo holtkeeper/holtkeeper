@@ -5,7 +5,7 @@ import {
   MCP_APP_BASE_CSS,
   MCP_APP_MIME,
   mcpAppBridgeScript,
-  withPublicImageDomain,
+  withPublicResourceDomain,
 } from './bridge.ts'
 
 function renderFigmaAppHtml(): string {
@@ -908,7 +908,11 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
 </html>`
 }
 
-const FIGMA_IMAGE_DOMAINS = ['https://*.figma.com', 'https://*.amazonaws.com']
+const FIGMA_RESOURCE_DOMAINS = [
+  'https://*.figma.com',
+  'https://*.amazonaws.com',
+  'https://*.gravatar.com',
+]
 
 export function figmaAppResourceFor(publicUrl?: string): McpResource {
   return {
@@ -922,7 +926,9 @@ export function figmaAppResourceFor(publicUrl?: string): McpResource {
       ui: {
         prefersBorder: true,
         permissions: { clipboardWrite: {} },
-        csp: { imageDomains: withPublicImageDomain(FIGMA_IMAGE_DOMAINS, publicUrl) },
+        csp: {
+          resourceDomains: withPublicResourceDomain(FIGMA_RESOURCE_DOMAINS, publicUrl),
+        },
       },
     },
     read: () => renderFigmaAppHtml(),
