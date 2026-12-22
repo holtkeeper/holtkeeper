@@ -103,6 +103,14 @@ export interface ConfluenceSearchInput {
   ancestorId?: string
   updatedWithinDays?: number
   limit?: number
+  start?: number
+}
+
+export interface ConfluenceSearchPage {
+  pages: ConfluencePageSummary[]
+  totalSize?: number
+  nextStart?: number
+  isLast: boolean
 }
 
 export interface ConfluenceRichClientOptions extends ConfluenceOptions {
@@ -118,6 +126,7 @@ export interface ConfluenceRichClient {
   listSpaces(options?: { limit?: number }): Promise<ConfluenceSpace[]>
   resolveRef(ref: string | { spaceKey: string; title?: string }): Promise<string>
   searchPages(input: ConfluenceSearchInput): Promise<ConfluencePageSummary[]>
+  searchPagesPage(input: ConfluenceSearchInput): Promise<ConfluenceSearchPage>
   getPageSummary(
     ref: string,
     options?: { anchor?: string; refresh?: boolean },
@@ -326,6 +335,11 @@ const readRestrictionSchema = z.object({
 })
 
 const searchResultSchema = z.object({
+  start: z.number().optional(),
+  limit: z.number().optional(),
+  size: z.number().optional(),
+  totalSize: z.number().optional(),
+  _links: z.object({ next: z.string().optional() }).passthrough().optional(),
   results: z
     .array(
       z.object({
@@ -339,6 +353,11 @@ const searchResultSchema = z.object({
 })
 
 const contentListSchema = z.object({
+  start: z.number().optional(),
+  limit: z.number().optional(),
+  size: z.number().optional(),
+  totalSize: z.number().optional(),
+  _links: z.object({ next: z.string().optional() }).passthrough().optional(),
   results: z.array(contentSchema).default([]),
 })
 
@@ -856,8 +875,9 @@ export function createConfluenceRichClient(
       return { allowed: true, isRestricted: false }
     },
 
-    async searchPages(input) {
+    async searchPagesPage(input): Promise<ConfluenceSearchPage> {
       const limit = Math.min(Math.max(input.limit ?? 20, 1), 50)
+      const offset = input.start && input.start > 0 ? Math.floor(input.start) : 0
       const clauses: string[] = []
       if (input.cql?.trim()) {
         clauses.push(`(${input.cql.trim()})`)
@@ -886,6 +906,7 @@ export function createConfluenceRichClient(
       const params = new URLSearchParams({
         cql,
         limit: String(limit),
+        ...(offset > 0 ? { start: String(offset) } : {}),
         expand: 'content.space,content.version,content.history.lastUpdated',
       })
       const parsed = await requestJson(
@@ -897,6 +918,7 @@ export function createConfluenceRichClient(
           const fallbackParams = new URLSearchParams({
             cql,
             limit: String(limit),
+            ...(offset > 0 ? { start: String(offset) } : {}),
             expand: 'space,version,history.lastUpdated',
           })
           const list = await requestJson(
@@ -905,6 +927,9 @@ export function createConfluenceRichClient(
             contentListSchema,
           )
           return {
+            ...(list.start !== undefined ? { start: list.start } : {}),
+            ...(list.totalSize !== undefined ? { totalSize: list.totalSize } : {}),
+            ...(list['_links'] ? { _links: list['_links'] } : {}),
             results: list.results.map((content) => ({
               content,
               excerpt: undefined as string | undefined,
@@ -920,7 +945,22 @@ export function createConfluenceRichClient(
         const summary = toSummary(item.content, stripHtmlExcerpt(item.excerpt))
         out.push(summary)
       }
-      return out
+      const advanced = offset + parsed.results.length
+      const hasNext =
+        Boolean(parsed['_links']?.next) ||
+        (parsed.totalSize !== undefined
+          ? advanced < parsed.totalSize && parsed.results.length > 0
+          : parsed.results.length >= limit)
+      return {
+        pages: out,
+        ...(parsed.totalSize !== undefined ? { totalSize: parsed.totalSize } : {}),
+        ...(hasNext ? { nextStart: advanced } : {}),
+        isLast: !hasNext,
+      }
+    },
+
+    async searchPages(input) {
+      return (await this.searchPagesPage(input)).pages
     },
 
     async getPageSummary(ref, opts = {}) {

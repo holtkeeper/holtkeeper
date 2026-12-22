@@ -51,6 +51,7 @@ export {
   type JiraProjectCreateMeta,
   type JiraRichIssue,
   type JiraRichIssueSummary,
+  type JiraSearchPage,
   type JiraUpdateIssueInput,
   textToJiraDoc,
 } from './operations.ts'

@@ -11,6 +11,7 @@ import {
   type JiraProjectCreateMeta,
   type JiraRichIssue,
   type JiraRichIssueSummary,
+  type JiraSearchPage,
   type JiraUpdateIssueInput,
   createJiraOperations,
 } from './operations.ts'
@@ -152,6 +153,11 @@ export interface JiraClient extends IssueTracker {
     limit?: number
   }): Promise<JiraPerson[]>
   searchIssues(jql: string, options?: { limit?: number }): Promise<JiraRichIssueSummary[]>
+  searchIssuesPage(
+    jql: string,
+    options?: { limit?: number; nextPageToken?: string; startAt?: number },
+  ): Promise<JiraSearchPage>
+  countIssues(jql?: string): Promise<number | undefined>
   richIssue(key: string): Promise<JiraRichIssue | undefined>
   createIssue(input: JiraCreateIssueInput): Promise<{ key: string; id: string; url?: string }>
   listAccessibleProjects(): Promise<{ key: string; name: string }[]>

@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   CircleDollarSign,
   CodeXml,
+  Database,
   FileSearch,
   FolderGit2,
   GitCompare,
@@ -95,6 +96,7 @@ export interface NavItem {
     | '/releases/qa'
     | '/jira'
     | '/jira/activity'
+    | '/jira/knowledge'
     | '/slack'
     | '/slack/memory'
     | '/slack/activity'
@@ -211,6 +213,13 @@ const navItems: readonly NavItem[] = [
     to: '/jira/activity',
     label: 'Activity',
     icon: History,
+    requires: 'releases:read',
+  },
+  {
+    workspace: 'jira',
+    to: '/jira/knowledge',
+    label: 'Knowledge',
+    icon: Database,
     requires: 'releases:read',
   },
   {

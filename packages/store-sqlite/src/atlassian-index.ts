@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite'
 
 import {
+  type AtlassianIndexDetailedStats,
   type AtlassianIndexStats,
   type AtlassianIndexStore,
   type IndexedConfluencePageRecord,
@@ -255,6 +256,56 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
          max(indexed_at) AS last_indexed_at
        FROM atlassian_confluence_pages`,
     ),
+    projectStats: db.query<
+      {
+        project_key: string
+        project_name: string | null
+        total: number
+        todo_count: number
+        in_progress_count: number
+        done_count: number
+        embedded_count: number
+        last_issue_updated_at: string | null
+        last_indexed_at: string
+      },
+      []
+    >(
+      `SELECT project_key,
+         max(project_name) AS project_name,
+         count(*) AS total,
+         SUM(CASE WHEN status_category = 'todo' THEN 1 ELSE 0 END) AS todo_count,
+         SUM(CASE WHEN status_category = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_count,
+         SUM(CASE WHEN status_category = 'done' THEN 1 ELSE 0 END) AS done_count,
+         SUM(CASE WHEN embedding IS NOT NULL THEN 1 ELSE 0 END) AS embedded_count,
+         max(issue_updated_at) AS last_issue_updated_at,
+         max(indexed_at) AS last_indexed_at
+       FROM atlassian_jira_issues
+       GROUP BY project_key
+       ORDER BY total DESC, project_key ASC`,
+    ),
+    spaceStats: db.query<
+      {
+        space_key: string
+        space_name: string | null
+        total: number
+        restricted_count: number
+        embedded_count: number
+        last_page_updated_at: string | null
+        last_indexed_at: string
+      },
+      []
+    >(
+      `SELECT space_key,
+         max(space_name) AS space_name,
+         count(*) AS total,
+         SUM(CASE WHEN is_restricted = 1 THEN 1 ELSE 0 END) AS restricted_count,
+         SUM(CASE WHEN embedding IS NOT NULL THEN 1 ELSE 0 END) AS embedded_count,
+         max(page_updated_at) AS last_page_updated_at,
+         max(indexed_at) AS last_indexed_at
+       FROM atlassian_confluence_pages
+       GROUP BY space_key
+       ORDER BY total DESC, space_key ASC`,
+    ),
   }
 
   return {
@@ -481,6 +532,66 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
         confluenceSpaces: confRow?.spaces ?? 0,
         ...(jiraRow?.last_indexed_at ? { lastJiraIndexedAt: jiraRow.last_indexed_at } : {}),
         ...(confRow?.last_indexed_at ? { lastConfluenceIndexedAt: confRow.last_indexed_at } : {}),
+      }
+    },
+    async detailedStats(): Promise<AtlassianIndexDetailedStats> {
+      const projectRows = sql.projectStats.all()
+      const spaceRows = sql.spaceStats.all()
+      let jiraIssues = 0
+      let embeddedJiraIssues = 0
+      let lastJiraIndexedAt: string | undefined
+      const projects = projectRows.map((row) => {
+        jiraIssues += row.total
+        embeddedJiraIssues += row.embedded_count
+        if (!lastJiraIndexedAt || row.last_indexed_at > lastJiraIndexedAt) {
+          lastJiraIndexedAt = row.last_indexed_at
+        }
+        return {
+          projectKey: row.project_key,
+          ...(row.project_name !== null ? { projectName: row.project_name } : {}),
+          total: row.total,
+          todoCount: row.todo_count,
+          inProgressCount: row.in_progress_count,
+          doneCount: row.done_count,
+          embeddedCount: row.embedded_count,
+          ...(row.last_issue_updated_at !== null
+            ? { lastIssueUpdatedAt: row.last_issue_updated_at }
+            : {}),
+          lastIndexedAt: row.last_indexed_at,
+        }
+      })
+      let confluencePages = 0
+      let embeddedConfluencePages = 0
+      let lastConfluenceIndexedAt: string | undefined
+      const spaces = spaceRows.map((row) => {
+        confluencePages += row.total
+        embeddedConfluencePages += row.embedded_count
+        if (!lastConfluenceIndexedAt || row.last_indexed_at > lastConfluenceIndexedAt) {
+          lastConfluenceIndexedAt = row.last_indexed_at
+        }
+        return {
+          spaceKey: row.space_key,
+          ...(row.space_name !== null ? { spaceName: row.space_name } : {}),
+          total: row.total,
+          restrictedCount: row.restricted_count,
+          embeddedCount: row.embedded_count,
+          ...(row.last_page_updated_at !== null
+            ? { lastPageUpdatedAt: row.last_page_updated_at }
+            : {}),
+          lastIndexedAt: row.last_indexed_at,
+        }
+      })
+      return {
+        jiraIssues,
+        jiraProjects: projects.length,
+        confluencePages,
+        confluenceSpaces: spaces.length,
+        embeddedJiraIssues,
+        embeddedConfluencePages,
+        ...(lastJiraIndexedAt ? { lastJiraIndexedAt } : {}),
+        ...(lastConfluenceIndexedAt ? { lastConfluenceIndexedAt } : {}),
+        projects,
+        spaces,
       }
     },
   }

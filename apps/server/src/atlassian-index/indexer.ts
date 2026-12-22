@@ -1,7 +1,15 @@
-import type { SlackKnowledgeIndexView } from '@holtkeeper/api'
-import type { ConfluenceRichClient } from '@holtkeeper/confluence'
-import type { JiraClient, JiraRichIssue } from '@holtkeeper/issues-jira'
+import { type Principal, can } from '@holtkeeper/access'
+import type {
+  AtlassianKnowledgeStatusView,
+  AtlassianRateLimitView,
+  LimitUsagePolicy,
+  SlackKnowledgeIndexView,
+} from '@holtkeeper/api'
+import { CONFLUENCE_CREDENTIAL_KIND } from '@holtkeeper/confluence'
+import { JIRA_CREDENTIAL_KIND, type JiraClient, type JiraRichIssue } from '@holtkeeper/issues-jira'
+import { type KeySnapshot, type LimitPolicy, resolveLimitPolicy } from '@holtkeeper/limits'
 import {
+  type AtlassianIndexDetailedStats,
   type IndexedConfluencePageRecord,
   type IndexedJiraIssueRecord,
   type IndexedJiraStatusCategory,
@@ -9,20 +17,26 @@ import {
 } from '@holtkeeper/store'
 import { z } from 'zod'
 
+import { globalLimits } from '../atlassian-limits.ts'
 import type { ServerDeps } from '../context.ts'
 import { userJiraServiceFor } from '../jira-qa/user-connection.ts'
 import { type LeaderDuty, periodicDuty } from '../leader.ts'
-import { embedTexts } from './embeddings.ts'
+import { embedTexts, hasEmbeddingProvider } from './embeddings.ts'
 
-const INDEX_INTERVAL_MS = 3 * 60_000
+const INDEX_INTERVAL_MS = 90_000
+const COUNT_TTL_MS = 15 * 60_000
 const STATUS_KEY = 'atlassian:index:status'
 const JIRA_CURSOR_KEY = 'atlassian:index:jira-cursor'
+const JIRA_STATE_KEY = 'atlassian:index:jira-state'
 const CONF_CURSOR_KEY = 'atlassian:index:conf-cursor'
+const CONF_STATE_KEY = 'atlassian:index:conf-state'
+const CONF_SOURCES_KEY = 'atlassian:index:conf-sources'
 const DEFAULT_MAX_JIRA = 40
 const DEFAULT_MAX_CONF = 30
 const MAX_JIRA_BODY_CHARS = 24_000
 const MAX_CONF_BODY_CHARS = 32_000
 const MAX_EMBED_BATCH = 16
+const GLOBAL = { kind: 'global' } as const
 
 const statusSchema = z.object({
   jiraIssues: z.number(),
@@ -30,9 +44,41 @@ const statusSchema = z.object({
   confluencePages: z.number(),
   confluenceSpaces: z.number(),
   confluenceAuthMode: z.enum(['global', 'user-pool', 'none']),
+  jiraTotalEstimated: z.number().optional(),
+  jiraBackfillComplete: z.boolean().optional(),
+  confluenceTotalEstimated: z.number().optional(),
+  confluenceBackfillComplete: z.boolean().optional(),
+  throttledUntil: z.string().optional(),
+  lastError: z.string().optional(),
   lastSyncedAt: z.string().optional(),
   running: z.boolean().optional(),
 })
+
+const jiraStateSchema = z.object({
+  highWaterUpdated: z.string().optional(),
+  backfillComplete: z.boolean().default(false),
+  backfillNextPageToken: z.string().optional(),
+  backfillStartAt: z.number().int().nonnegative().optional(),
+  backfillBeforeUpdated: z.string().optional(),
+  totalEstimated: z.number().int().nonnegative().optional(),
+  totalCountedAt: z.string().optional(),
+  lastError: z.string().optional(),
+})
+
+const confStateSchema = z.object({
+  highWaterUpdated: z.string().optional(),
+  backfillComplete: z.boolean().default(false),
+  backfillStart: z.number().int().nonnegative().optional(),
+  totalEstimated: z.number().int().nonnegative().optional(),
+  lastError: z.string().optional(),
+})
+
+const stringListSchema = z.array(z.string())
+
+type JiraSyncState = z.infer<typeof jiraStateSchema>
+type ConfSyncState = z.infer<typeof confStateSchema>
+
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const mapStatusCategory = (category: string | undefined): IndexedJiraStatusCategory | undefined => {
   if (category === 'done') return 'done'
@@ -142,11 +188,24 @@ const formatJqlDate = (iso: string): string => {
   return `${y}-${m}-${d} ${hh}:${mm}`
 }
 
+const toPolicyView = (policy: LimitPolicy): LimitUsagePolicy => ({
+  ...(policy.maxConcurrent !== undefined ? { maxConcurrent: policy.maxConcurrent } : {}),
+  ...(policy.requestsPerMinute !== undefined
+    ? { requestsPerMinute: policy.requestsPerMinute }
+    : {}),
+  ...(policy.burst !== undefined ? { burst: policy.burst } : {}),
+  ...(policy.tokensPerMinute !== undefined ? { tokensPerMinute: policy.tokensPerMinute } : {}),
+  ...(policy.tokensPerDay !== undefined ? { tokensPerDay: policy.tokensPerDay } : {}),
+  ...(policy.costPerDayUsd !== undefined ? { costPerDayUsd: policy.costPerDayUsd } : {}),
+})
+
 export interface AtlassianIndexer {
   indexJiraIssueByKey(issueKey: string): Promise<boolean>
   removeJiraIssue(issueKey: string): Promise<void>
   sweep(opts?: { maxJira?: number; maxConfluence?: number }): Promise<SlackKnowledgeIndexView>
   status(): Promise<SlackKnowledgeIndexView>
+  detailedStatus(principal?: Principal): Promise<AtlassianKnowledgeStatusView>
+  resetCursors(): Promise<void>
   triggerBackground(): void
 }
 
@@ -181,6 +240,79 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
   const userJira = userJiraServiceFor(deps)
   let running: Promise<SlackKnowledgeIndexView> | undefined
 
+  const checkBackgroundHeadroom = async (
+    limiterKey: string | undefined,
+  ): Promise<{ pause: boolean; coolDownUntil?: string }> => {
+    if (!deps.limiter || !limiterKey) return { pause: false }
+    const snapshot: Record<string, KeySnapshot> = await deps.limiter
+      .snapshot()
+      .catch((): Record<string, KeySnapshot> => ({}))
+    const snap = snapshot[limiterKey]
+    if (!snap) return { pause: false }
+    if (snap.coolDownUntil && Date.parse(snap.coolDownUntil) > deps.now().getTime()) {
+      return { pause: true, coolDownUntil: snap.coolDownUntil }
+    }
+    const policy = deps.limiter.policy(limiterKey)
+    if (policy?.requestsPerMinute && snap.requestsLeft !== undefined) {
+      const reserve = Math.max(3, Math.floor((policy.burst ?? policy.requestsPerMinute) * 0.25))
+      if (snap.requestsLeft <= reserve) return { pause: true }
+    }
+    return { pause: false }
+  }
+
+  const readJiraState = async (): Promise<JiraSyncState> => {
+    const raw = await deps.store.kv?.get(JIRA_STATE_KEY)
+    const parsed = jiraStateSchema.safeParse(raw)
+    if (parsed.success) return parsed.data
+    const legacy = await deps.store.kv?.get(JIRA_CURSOR_KEY)
+    if (typeof legacy === 'string' && legacy) {
+      return { highWaterUpdated: legacy, backfillComplete: false }
+    }
+    return { backfillComplete: false }
+  }
+
+  const writeJiraState = async (state: JiraSyncState): Promise<void> => {
+    if (!deps.store.kv) return
+    await deps.store.kv.set(JIRA_STATE_KEY, state)
+    if (state.highWaterUpdated) {
+      await deps.store.kv.set(JIRA_CURSOR_KEY, state.highWaterUpdated)
+    }
+  }
+
+  const readConfSources = async (): Promise<string[]> => {
+    const raw = await deps.store.kv?.get(CONF_SOURCES_KEY)
+    const parsed = stringListSchema.safeParse(raw)
+    return parsed.success ? parsed.data : []
+  }
+
+  const trackConfSource = async (sourceId: string): Promise<void> => {
+    if (!deps.store.kv) return
+    const existing = new Set(await readConfSources())
+    if (existing.has(sourceId)) return
+    existing.add(sourceId)
+    await deps.store.kv.set(CONF_SOURCES_KEY, [...existing])
+  }
+
+  const readConfState = async (sourceId: string): Promise<ConfSyncState> => {
+    const raw = await deps.store.kv?.get(`${CONF_STATE_KEY}:${sourceId}`)
+    const parsed = confStateSchema.safeParse(raw)
+    if (parsed.success) return parsed.data
+    const legacy = await deps.store.kv?.get(`${CONF_CURSOR_KEY}:${sourceId}`)
+    if (typeof legacy === 'string' && legacy) {
+      return { highWaterUpdated: legacy, backfillComplete: false }
+    }
+    return { backfillComplete: false }
+  }
+
+  const writeConfState = async (sourceId: string, state: ConfSyncState): Promise<void> => {
+    if (!deps.store.kv) return
+    await trackConfSource(sourceId)
+    await deps.store.kv.set(`${CONF_STATE_KEY}:${sourceId}`, state)
+    if (state.highWaterUpdated) {
+      await deps.store.kv.set(`${CONF_CURSOR_KEY}:${sourceId}`, state.highWaterUpdated)
+    }
+  }
+
   const indexJiraIssue = async (
     client: JiraClient,
     siteUrl: string,
@@ -192,35 +324,40 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     return buildJiraRecord(issue, comments, siteUrl, deps.now().toISOString())
   }
 
-  const syncJira = async (maxJira: number): Promise<void> => {
+  const fetchAndStoreJiraSummaries = async (
+    client: JiraClient,
+    siteUrl: string,
+    summaries: readonly { key: string; updatedAt?: string }[],
+    limiterKey: string | undefined,
+    seen: Set<string>,
+  ): Promise<{ newestUpdated?: string; oldestUpdated?: string; throttledUntil?: string }> => {
     const store = deps.store.atlassianIndex
-    if (!store) return
-    const global = await userJira.resolveGlobalJiraClient().catch(() => undefined)
-    if (!global) return
-
-    const cursorRaw = await deps.store.kv?.get(JIRA_CURSOR_KEY)
-    const cursor = typeof cursorRaw === 'string' ? cursorRaw : undefined
-    const jql = cursor
-      ? `updated >= "${formatJqlDate(cursor)}" ORDER BY updated DESC`
-      : 'ORDER BY updated DESC'
-
-    const summaries = await global.client
-      .searchIssues(jql, { limit: maxJira })
-      .catch(async () =>
-        cursor
-          ? global.client.searchIssues('ORDER BY updated DESC', { limit: maxJira }).catch(() => [])
-          : [],
-      )
-    if (!summaries.length) return
-
+    if (!store || !summaries.length) return {}
     const records: IndexedJiraIssueRecord[] = []
-    let newestUpdated = cursor ?? ''
+    let newestUpdated: string | undefined
+    let oldestUpdated: string | undefined
+    let throttledUntil: string | undefined
+
     for (const summary of summaries) {
-      if (summary.updatedAt && summary.updatedAt > newestUpdated) {
-        newestUpdated = summary.updatedAt
+      const upper = summary.key.toUpperCase()
+      if (summary.updatedAt) {
+        if (!newestUpdated || summary.updatedAt > newestUpdated) newestUpdated = summary.updatedAt
+        if (!oldestUpdated || summary.updatedAt < oldestUpdated) oldestUpdated = summary.updatedAt
+      }
+      if (seen.has(upper)) continue
+      seen.add(upper)
+      // oxlint-disable-next-line no-await-in-loop -- skip unchanged issues
+      const existing = await store.getJiraIssue(upper)
+      if (existing && summary.updatedAt && existing.issueUpdatedAt === summary.updatedAt) continue
+
+      // oxlint-disable-next-line no-await-in-loop -- pause before starving interactive callers
+      const headroom = await checkBackgroundHeadroom(limiterKey)
+      if (headroom.pause) {
+        throttledUntil = headroom.coolDownUntil
+        break
       }
       // oxlint-disable-next-line no-await-in-loop -- respect Jira rate limits
-      const record = await indexJiraIssue(global.client, global.siteUrl, summary.key)
+      const record = await indexJiraIssue(client, siteUrl, upper)
       if (record) records.push(record)
     }
 
@@ -232,41 +369,198 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       )
       await store.upsertJiraIssues(records)
     }
-    if (newestUpdated && deps.store.kv) {
-      await deps.store.kv.set(JIRA_CURSOR_KEY, newestUpdated)
+
+    return {
+      ...(newestUpdated ? { newestUpdated } : {}),
+      ...(oldestUpdated ? { oldestUpdated } : {}),
+      ...(throttledUntil ? { throttledUntil } : {}),
     }
   }
 
-  const syncConfluenceFromClient = async (
-    client: ConfluenceRichClient,
-    sourceId: string,
-    maxPages: number,
-  ): Promise<string | undefined> => {
+  const syncJira = async (
+    maxJira: number,
+  ): Promise<{ state: JiraSyncState; throttledUntil?: string }> => {
     const store = deps.store.atlassianIndex
-    if (!store) return undefined
-    const cursorRaw = await deps.store.kv?.get(`${CONF_CURSOR_KEY}:${sourceId}`)
-    const cursor = typeof cursorRaw === 'string' ? cursorRaw : undefined
-    const updatedDays = cursor
-      ? Math.max(1, Math.ceil((deps.now().getTime() - Date.parse(cursor)) / 86_400_000) + 1)
-      : undefined
-    const summaries = await client
-      .searchPages({
-        limit: maxPages,
-        ...(updatedDays && Number.isFinite(updatedDays) ? { updatedWithinDays: updatedDays } : {}),
-      })
-      .catch(() => [])
-    if (!summaries.length) return cursor
+    if (!store) return { state: { backfillComplete: false } }
+    const global = await userJira.resolveGlobalJiraClient().catch(() => undefined)
+    if (!global) return { state: await readJiraState() }
 
+    const state = await readJiraState()
+    const initialHeadroom = await checkBackgroundHeadroom(global.credentialId)
+    if (initialHeadroom.pause) {
+      return {
+        state,
+        ...(initialHeadroom.coolDownUntil ? { throttledUntil: initialHeadroom.coolDownUntil } : {}),
+      }
+    }
+
+    const nowMs = deps.now().getTime()
+    const countedMs = state.totalCountedAt ? Date.parse(state.totalCountedAt) : 0
+    if (
+      state.totalEstimated === undefined ||
+      !Number.isFinite(countedMs) ||
+      nowMs - countedMs >= COUNT_TTL_MS
+    ) {
+      const counted = await global.client.countIssues().catch(() => undefined)
+      if (counted !== undefined) {
+        state.totalEstimated = counted
+        state.totalCountedAt = deps.now().toISOString()
+      }
+    }
+
+    const seen = new Set<string>()
+    let remaining = maxJira
+    let throttledUntil: string | undefined
+    delete state.lastError
+
+    try {
+      if (state.highWaterUpdated && remaining > 0) {
+        const incLimit = Math.min(remaining, 25)
+        const incJql = `updated >= "${formatJqlDate(state.highWaterUpdated)}" ORDER BY updated DESC`
+        const incPage = await global.client.searchIssuesPage(incJql, { limit: incLimit })
+        remaining -= incPage.issues.length
+        const incResult = await fetchAndStoreJiraSummaries(
+          global.client,
+          global.siteUrl,
+          incPage.issues,
+          global.credentialId,
+          seen,
+        )
+        if (
+          incResult.newestUpdated &&
+          (!state.highWaterUpdated || incResult.newestUpdated > state.highWaterUpdated)
+        ) {
+          state.highWaterUpdated = incResult.newestUpdated
+        }
+        if (incResult.throttledUntil) throttledUntil = incResult.throttledUntil
+      }
+
+      if (!state.backfillComplete && remaining > 0 && !throttledUntil) {
+        const headroom = await checkBackgroundHeadroom(global.credentialId)
+        if (headroom.pause) {
+          throttledUntil = headroom.coolDownUntil
+        } else {
+          const fetchPage = async (useFallbackBefore: boolean) => {
+            const jql =
+              useFallbackBefore && state.backfillBeforeUpdated
+                ? `updated <= "${formatJqlDate(state.backfillBeforeUpdated)}" ORDER BY updated DESC`
+                : 'ORDER BY updated DESC'
+            return global.client.searchIssuesPage(jql, {
+              limit: remaining,
+              ...(!useFallbackBefore && state.backfillNextPageToken
+                ? { nextPageToken: state.backfillNextPageToken }
+                : {}),
+              ...(!useFallbackBefore && state.backfillStartAt !== undefined
+                ? { startAt: state.backfillStartAt }
+                : {}),
+            })
+          }
+
+          let page = await fetchPage(
+            Boolean(
+              !state.backfillNextPageToken &&
+              state.backfillStartAt === undefined &&
+              state.backfillBeforeUpdated,
+            ),
+          ).catch(async (err: unknown) => {
+            if (state.backfillNextPageToken) {
+              delete state.backfillNextPageToken
+              return fetchPage(Boolean(state.backfillBeforeUpdated))
+            }
+            throw err
+          })
+
+          if (page.total !== undefined && state.totalEstimated === undefined) {
+            state.totalEstimated = page.total
+            state.totalCountedAt = deps.now().toISOString()
+          }
+          const bfResult = await fetchAndStoreJiraSummaries(
+            global.client,
+            global.siteUrl,
+            page.issues,
+            global.credentialId,
+            seen,
+          )
+          if (
+            bfResult.newestUpdated &&
+            (!state.highWaterUpdated || bfResult.newestUpdated > state.highWaterUpdated)
+          ) {
+            state.highWaterUpdated = bfResult.newestUpdated
+          }
+          if (bfResult.oldestUpdated) {
+            state.backfillBeforeUpdated = bfResult.oldestUpdated
+          }
+          if (bfResult.throttledUntil) {
+            throttledUntil = bfResult.throttledUntil
+          } else if (page.isLast) {
+            state.backfillComplete = true
+            delete state.backfillNextPageToken
+            delete state.backfillStartAt
+          } else {
+            if (page.nextPageToken) state.backfillNextPageToken = page.nextPageToken
+            else delete state.backfillNextPageToken
+            if (page.nextStartAt !== undefined) state.backfillStartAt = page.nextStartAt
+            else delete state.backfillStartAt
+          }
+        }
+      }
+    } catch (err) {
+      state.lastError = messageOf(err).slice(0, 400)
+      console.error('atlassian-index: jira sync failed', err)
+    }
+
+    await writeJiraState(state)
+    return { state, ...(throttledUntil ? { throttledUntil } : {}) }
+  }
+
+  const indexConfluenceSummaries = async (
+    client: {
+      getPage(id: string): Promise<
+        | {
+            id: string
+            spaceKey?: string
+            spaceName?: string
+            title: string
+            bodyMarkdown: string
+            version: number
+            isRestricted?: boolean
+            labels: string[]
+            headings: { title: string }[]
+            ancestors: { id: string; title: string }[]
+            author?: { displayName: string; email?: string }
+            url: string
+            updatedAt?: string
+          }
+        | undefined
+      >
+    },
+    sourceId: string,
+    summaries: readonly { id: string; version: number; updatedAt?: string }[],
+    limiterKey: string | undefined,
+    seen: Set<string>,
+  ): Promise<{ newestUpdated?: string; throttledUntil?: string }> => {
+    const store = deps.store.atlassianIndex
+    if (!store || !summaries.length) return {}
     const records: IndexedConfluencePageRecord[] = []
-    let newestUpdated = cursor ?? ''
+    let newestUpdated: string | undefined
+    let throttledUntil: string | undefined
+
     for (const summary of summaries) {
-      if (summary.updatedAt && summary.updatedAt > newestUpdated) {
+      if (summary.updatedAt && (!newestUpdated || summary.updatedAt > newestUpdated)) {
         newestUpdated = summary.updatedAt
       }
+      if (seen.has(summary.id)) continue
+      seen.add(summary.id)
       // oxlint-disable-next-line no-await-in-loop -- skip unchanged page versions
       const existing = await store.getConfluencePage(summary.id)
       if (existing && existing.versionNumber >= summary.version) continue
 
+      // oxlint-disable-next-line no-await-in-loop -- pause before starving interactive callers
+      const headroom = await checkBackgroundHeadroom(limiterKey)
+      if (headroom.pause) {
+        throttledUntil = headroom.coolDownUntil
+        break
+      }
       // oxlint-disable-next-line no-await-in-loop -- fetch changed page body sequentially
       const page = await client.getPage(summary.id).catch(() => undefined)
       if (!page) continue
@@ -308,10 +602,168 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       )
       await store.upsertConfluencePages(records)
     }
-    if (newestUpdated && deps.store.kv) {
-      await deps.store.kv.set(`${CONF_CURSOR_KEY}:${sourceId}`, newestUpdated)
+
+    return {
+      ...(newestUpdated ? { newestUpdated } : {}),
+      ...(throttledUntil ? { throttledUntil } : {}),
     }
-    return newestUpdated || cursor
+  }
+
+  const syncConfluenceFromClient = async (
+    entry: {
+      sourceId: string
+      limiterKey?: string
+      client: {
+        searchPagesPage: (input: {
+          limit?: number
+          start?: number
+          updatedWithinDays?: number
+        }) => Promise<{
+          pages: { id: string; version: number; updatedAt?: string }[]
+          totalSize?: number
+          nextStart?: number
+          isLast: boolean
+        }>
+        getPage: (id: string) => Promise<
+          | {
+              id: string
+              spaceKey?: string
+              spaceName?: string
+              title: string
+              bodyMarkdown: string
+              version: number
+              isRestricted?: boolean
+              labels: string[]
+              headings: { title: string }[]
+              ancestors: { id: string; title: string }[]
+              author?: { displayName: string; email?: string }
+              url: string
+              updatedAt?: string
+            }
+          | undefined
+        >
+      }
+    },
+    maxPages: number,
+  ): Promise<{ state: ConfSyncState; throttledUntil?: string }> => {
+    const store = deps.store.atlassianIndex
+    if (!store) return { state: { backfillComplete: false } }
+    const state = await readConfState(entry.sourceId)
+    const initialHeadroom = await checkBackgroundHeadroom(entry.limiterKey)
+    if (initialHeadroom.pause) {
+      return {
+        state,
+        ...(initialHeadroom.coolDownUntil ? { throttledUntil: initialHeadroom.coolDownUntil } : {}),
+      }
+    }
+
+    const seen = new Set<string>()
+    let throttledUntil: string | undefined
+    delete state.lastError
+
+    try {
+      if (state.highWaterUpdated) {
+        const updatedDays = Math.max(
+          1,
+          Math.ceil((deps.now().getTime() - Date.parse(state.highWaterUpdated)) / 86_400_000) + 1,
+        )
+        if (Number.isFinite(updatedDays)) {
+          const incPage = await entry.client.searchPagesPage({
+            limit: Math.min(maxPages, 25),
+            updatedWithinDays: updatedDays,
+          })
+          const incResult = await indexConfluenceSummaries(
+            entry.client,
+            entry.sourceId,
+            incPage.pages,
+            entry.limiterKey,
+            seen,
+          )
+          if (
+            incResult.newestUpdated &&
+            (!state.highWaterUpdated || incResult.newestUpdated > state.highWaterUpdated)
+          ) {
+            state.highWaterUpdated = incResult.newestUpdated
+          }
+          if (incResult.throttledUntil) throttledUntil = incResult.throttledUntil
+        }
+      }
+
+      if (!state.backfillComplete && !throttledUntil) {
+        const headroom = await checkBackgroundHeadroom(entry.limiterKey)
+        if (headroom.pause) {
+          throttledUntil = headroom.coolDownUntil
+        } else {
+          const bfPage = await entry.client.searchPagesPage({
+            limit: maxPages,
+            ...(state.backfillStart ? { start: state.backfillStart } : {}),
+          })
+          if (bfPage.totalSize !== undefined) state.totalEstimated = bfPage.totalSize
+          const bfResult = await indexConfluenceSummaries(
+            entry.client,
+            entry.sourceId,
+            bfPage.pages,
+            entry.limiterKey,
+            seen,
+          )
+          if (
+            bfResult.newestUpdated &&
+            (!state.highWaterUpdated || bfResult.newestUpdated > state.highWaterUpdated)
+          ) {
+            state.highWaterUpdated = bfResult.newestUpdated
+          }
+          if (bfResult.throttledUntil) {
+            throttledUntil = bfResult.throttledUntil
+          } else if (bfPage.isLast) {
+            state.backfillComplete = true
+            delete state.backfillStart
+          } else {
+            state.backfillStart =
+              bfPage.nextStart ?? (state.backfillStart ?? 0) + bfPage.pages.length
+          }
+        }
+      }
+    } catch (err) {
+      state.lastError = messageOf(err).slice(0, 400)
+    }
+
+    await writeConfState(entry.sourceId, state)
+    return { state, ...(throttledUntil ? { throttledUntil } : {}) }
+  }
+
+  const aggregateConfStates = async (
+    knownSources?: readonly string[],
+  ): Promise<{
+    totalEstimated?: number
+    backfillComplete: boolean
+    highWaterUpdated?: string
+    lastError?: string
+  }> => {
+    const sourceIds = knownSources ? [...knownSources] : await readConfSources()
+    if (!sourceIds.length) return { backfillComplete: false }
+    let maxEstimated: number | undefined
+    let allComplete = true
+    let highWater: string | undefined
+    let lastError: string | undefined
+    for (const id of sourceIds) {
+      // oxlint-disable-next-line no-await-in-loop -- small source list in KV
+      const st = await readConfState(id)
+      if (!st.backfillComplete) allComplete = false
+      if (st.totalEstimated !== undefined) {
+        maxEstimated =
+          maxEstimated === undefined ? st.totalEstimated : Math.max(maxEstimated, st.totalEstimated)
+      }
+      if (st.highWaterUpdated && (!highWater || st.highWaterUpdated > highWater)) {
+        highWater = st.highWaterUpdated
+      }
+      if (st.lastError) lastError = st.lastError
+    }
+    return {
+      ...(maxEstimated !== undefined ? { totalEstimated: maxEstimated } : {}),
+      backfillComplete: allComplete,
+      ...(highWater ? { highWaterUpdated: highWater } : {}),
+      ...(lastError ? { lastError } : {}),
+    }
   }
 
   const runSweep = async (opts?: {
@@ -322,38 +774,94 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     const maxJira = opts?.maxJira ?? DEFAULT_MAX_JIRA
     const maxConf = opts?.maxConfluence ?? DEFAULT_MAX_CONF
 
-    await syncJira(maxJira).catch((err: unknown) =>
-      console.error('atlassian-index: jira sync failed', err),
-    )
+    const jiraResult = await syncJira(maxJira)
+    let throttledUntil = jiraResult.throttledUntil
 
     const pool = await userJira
       .resolveConfluenceIndexingPool()
       .catch(() => ({ mode: 'none' as const, clients: [] }))
+    const activeSources: string[] = []
     if (pool.clients.length > 0) {
       const perClient =
         pool.mode === 'global' ? maxConf : Math.max(10, Math.ceil(maxConf / pool.clients.length))
       for (const entry of pool.clients) {
+        activeSources.push(entry.sourceId)
         // oxlint-disable-next-line no-await-in-loop -- serialize Confluence sync across token pool
-        await syncConfluenceFromClient(entry.client, entry.sourceId, perClient).catch(
-          () => undefined,
-        )
+        const res = await syncConfluenceFromClient(entry, perClient)
+        if (res.throttledUntil && (!throttledUntil || res.throttledUntil > throttledUntil)) {
+          throttledUntil = res.throttledUntil
+        }
       }
     }
 
+    const confAgg = await aggregateConfStates(activeSources.length ? activeSources : undefined)
     const stats = store
       ? await store.stats()
       : { jiraIssues: 0, jiraProjects: 0, confluencePages: 0, confluenceSpaces: 0 }
+    const lastError = jiraResult.state.lastError ?? confAgg.lastError
     const view: SlackKnowledgeIndexView = {
       jiraIssues: stats.jiraIssues,
       jiraProjects: stats.jiraProjects,
       confluencePages: stats.confluencePages,
       confluenceSpaces: stats.confluenceSpaces,
       confluenceAuthMode: pool.mode,
+      ...(jiraResult.state.totalEstimated !== undefined
+        ? { jiraTotalEstimated: jiraResult.state.totalEstimated }
+        : {}),
+      jiraBackfillComplete: jiraResult.state.backfillComplete,
+      ...(confAgg.totalEstimated !== undefined
+        ? { confluenceTotalEstimated: confAgg.totalEstimated }
+        : {}),
+      ...(pool.mode !== 'none' ? { confluenceBackfillComplete: confAgg.backfillComplete } : {}),
+      ...(throttledUntil ? { throttledUntil } : {}),
+      ...(lastError ? { lastError } : {}),
       lastSyncedAt: deps.now().toISOString(),
       running: false,
     }
     if (deps.store.kv) await deps.store.kv.set(STATUS_KEY, view)
     return view
+  }
+
+  const readRateLimits = async (principal?: Principal): Promise<AtlassianRateLimitView[]> => {
+    const [views, entries] = await Promise.all([
+      deps.credentials.list().catch(() => []),
+      deps.store.settings.list('limits.credentials').catch(() => []),
+    ])
+    const configured = globalLimits(entries) ?? {}
+    const atlassian = views.filter((v) => {
+      if (v.kind !== JIRA_CREDENTIAL_KIND && v.kind !== CONFLUENCE_CREDENTIAL_KIND) return false
+      if (!principal) return true
+      return (
+        can(principal, 'settings:read', GLOBAL) ||
+        can(principal, 'credentials:read', { kind: 'scope', scope: v.scope })
+      )
+    })
+    const resolved = atlassian.map((view) => ({
+      view,
+      policy: resolveLimitPolicy(view, configured),
+      set: configured[view.id] !== undefined || configured[view.name] !== undefined,
+    }))
+    for (const { view, policy } of resolved) deps.limiter?.configure(view.id, policy)
+    const snapshot: Record<string, KeySnapshot> = deps.limiter
+      ? await deps.limiter.snapshot().catch((): Record<string, KeySnapshot> => ({}))
+      : {}
+    return resolved.map(({ view, policy, set }): AtlassianRateLimitView => {
+      const snap = snapshot[view.id]
+      return {
+        key: view.id,
+        credentialId: view.id,
+        name: view.name,
+        kind: view.kind === CONFLUENCE_CREDENTIAL_KIND ? 'confluence' : 'jira',
+        source: set ? 'configured' : 'default',
+        policy: toPolicyView(policy),
+        requestsLastHour: snap?.requestsLastHour ?? 0,
+        inFlight: snap?.inFlight ?? 0,
+        queued: snap?.queued ?? 0,
+        ...(snap?.requestsLeft !== undefined ? { requestsLeft: snap.requestsLeft } : {}),
+        ...(snap?.coolDownUntil ? { coolDownUntil: snap.coolDownUntil } : {}),
+        ...(snap?.last429At ? { last429At: snap.last429At } : {}),
+      }
+    })
   }
 
   return {
@@ -390,22 +898,139 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       const stats = store
         ? await store.stats()
         : { jiraIssues: 0, jiraProjects: 0, confluencePages: 0, confluenceSpaces: 0 }
-      const raw = await deps.store.kv?.get(STATUS_KEY)
+      const [raw, jiraState, confAgg] = await Promise.all([
+        deps.store.kv?.get(STATUS_KEY),
+        readJiraState(),
+        aggregateConfStates(),
+      ])
       const parsed = statusSchema.safeParse(raw)
       const poolMode = parsed.success ? parsed.data.confluenceAuthMode : 'none'
       const lastSyncedAt =
         parsed.success && parsed.data.lastSyncedAt
           ? parsed.data.lastSyncedAt
           : (stats.lastJiraIndexedAt ?? stats.lastConfluenceIndexedAt)
+      const lastError = jiraState.lastError ?? confAgg.lastError ?? parsed.data?.lastError
       return {
         jiraIssues: stats.jiraIssues,
         jiraProjects: stats.jiraProjects,
         confluencePages: stats.confluencePages,
         confluenceSpaces: stats.confluenceSpaces,
         confluenceAuthMode: poolMode,
+        ...(jiraState.totalEstimated !== undefined
+          ? { jiraTotalEstimated: jiraState.totalEstimated }
+          : parsed.success && parsed.data.jiraTotalEstimated !== undefined
+            ? { jiraTotalEstimated: parsed.data.jiraTotalEstimated }
+            : {}),
+        jiraBackfillComplete: jiraState.backfillComplete,
+        ...(confAgg.totalEstimated !== undefined
+          ? { confluenceTotalEstimated: confAgg.totalEstimated }
+          : parsed.success && parsed.data.confluenceTotalEstimated !== undefined
+            ? { confluenceTotalEstimated: parsed.data.confluenceTotalEstimated }
+            : {}),
+        ...(poolMode !== 'none' ? { confluenceBackfillComplete: confAgg.backfillComplete } : {}),
+        ...(parsed.success && parsed.data.throttledUntil
+          ? { throttledUntil: parsed.data.throttledUntil }
+          : {}),
+        ...(lastError ? { lastError } : {}),
         ...(lastSyncedAt ? { lastSyncedAt } : {}),
         running: Boolean(running),
       }
+    },
+
+    async detailedStatus(principal) {
+      const store = deps.store.atlassianIndex
+      const [detailed, rawStatus, jiraState, confAgg, embeddingsEnabled, rateLimits] =
+        await Promise.all([
+          store
+            ? store.detailedStats()
+            : Promise.resolve<AtlassianIndexDetailedStats>({
+                jiraIssues: 0,
+                jiraProjects: 0,
+                confluencePages: 0,
+                confluenceSpaces: 0,
+                embeddedJiraIssues: 0,
+                embeddedConfluencePages: 0,
+                projects: [],
+                spaces: [],
+              }),
+          deps.store.kv?.get(STATUS_KEY),
+          readJiraState(),
+          aggregateConfStates(),
+          hasEmbeddingProvider(deps),
+          readRateLimits(principal),
+        ])
+      const parsed = statusSchema.safeParse(rawStatus)
+      const authMode = parsed.success ? parsed.data.confluenceAuthMode : 'none'
+      const lastSyncedAt =
+        parsed.success && parsed.data.lastSyncedAt
+          ? parsed.data.lastSyncedAt
+          : (detailed.lastJiraIndexedAt ?? detailed.lastConfluenceIndexedAt)
+      const nowMs = deps.now().getTime()
+      let throttledUntil =
+        parsed.success &&
+        parsed.data.throttledUntil &&
+        Date.parse(parsed.data.throttledUntil) > nowMs
+          ? parsed.data.throttledUntil
+          : undefined
+      for (const limit of rateLimits) {
+        if (limit.coolDownUntil && Date.parse(limit.coolDownUntil) > nowMs) {
+          if (!throttledUntil || limit.coolDownUntil > throttledUntil) {
+            throttledUntil = limit.coolDownUntil
+          }
+        }
+      }
+
+      return {
+        jira: {
+          indexedIssues: detailed.jiraIssues,
+          projectCount: detailed.jiraProjects,
+          embeddedIssues: detailed.embeddedJiraIssues,
+          ...(jiraState.totalEstimated !== undefined
+            ? { totalEstimated: jiraState.totalEstimated }
+            : {}),
+          backfillComplete: jiraState.backfillComplete,
+          ...(jiraState.highWaterUpdated ? { highWaterUpdated: jiraState.highWaterUpdated } : {}),
+          ...(detailed.lastJiraIndexedAt ? { lastIndexedAt: detailed.lastJiraIndexedAt } : {}),
+          ...(jiraState.lastError ? { lastError: jiraState.lastError } : {}),
+          projects: detailed.projects,
+        },
+        confluence: {
+          indexedPages: detailed.confluencePages,
+          spaceCount: detailed.confluenceSpaces,
+          embeddedPages: detailed.embeddedConfluencePages,
+          authMode,
+          ...(confAgg.totalEstimated !== undefined
+            ? { totalEstimated: confAgg.totalEstimated }
+            : {}),
+          backfillComplete: confAgg.backfillComplete,
+          ...(confAgg.highWaterUpdated ? { highWaterUpdated: confAgg.highWaterUpdated } : {}),
+          ...(detailed.lastConfluenceIndexedAt
+            ? { lastIndexedAt: detailed.lastConfluenceIndexedAt }
+            : {}),
+          ...(confAgg.lastError ? { lastError: confAgg.lastError } : {}),
+          spaces: detailed.spaces,
+        },
+        embeddingsEnabled:
+          embeddingsEnabled || detailed.embeddedJiraIssues + detailed.embeddedConfluencePages > 0,
+        running: Boolean(running),
+        ...(lastSyncedAt ? { lastSyncedAt } : {}),
+        ...(throttledUntil ? { throttledUntil } : {}),
+        rateLimits,
+      }
+    },
+
+    async resetCursors() {
+      if (!deps.store.kv) return
+      const sources = await readConfSources()
+      await Promise.all([
+        deps.store.kv.delete(JIRA_STATE_KEY),
+        deps.store.kv.delete(JIRA_CURSOR_KEY),
+        ...sources.flatMap((id) => [
+          deps.store.kv!.delete(`${CONF_STATE_KEY}:${id}`),
+          deps.store.kv!.delete(`${CONF_CURSOR_KEY}:${id}`),
+        ]),
+        deps.store.kv.delete(CONF_SOURCES_KEY),
+      ])
     },
 
     triggerBackground() {

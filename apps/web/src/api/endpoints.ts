@@ -11,6 +11,7 @@ import type {
   ApprovalsUpdateBody,
   ApprovalsView,
   ActivityPeriod,
+  AtlassianKnowledgeStatusView,
   MyActivity,
   QaSummaryView,
   QaTaskList,
@@ -804,6 +805,9 @@ export const api = {
       limit?: number
     } = {},
   ) => request<JiraDeliveryList>('GET', '/api/jira/deliveries', { query: toQuery(filter) }),
+  jiraKnowledge: () => request<AtlassianKnowledgeStatusView>('GET', '/api/jira/knowledge'),
+  syncJiraKnowledge: (input: { rebuild?: boolean } = {}) =>
+    request<AtlassianKnowledgeStatusView>('POST', '/api/jira/knowledge/sync', { body: input }),
   previewJiraIssue: (input: JiraPreviewInput) =>
     request<JiraPreviewResult>('POST', '/api/jira/preview', { body: input }),
   postJiraIssue: (input: JiraPreviewInput) =>

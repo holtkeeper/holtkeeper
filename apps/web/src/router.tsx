@@ -71,6 +71,10 @@ const JiraActivityPage = lazyRouteComponent(
   () => import('./features/jira/JiraActivityPage.tsx'),
   'JiraActivityPage',
 )
+const JiraKnowledgePage = lazyRouteComponent(
+  () => import('./features/jira/JiraKnowledgePage.tsx'),
+  'JiraKnowledgePage',
+)
 const SlackChannelsPage = lazyRouteComponent(
   () => import('./features/slack/SlackChannelsPage.tsx'),
   'SlackChannelsPage',
@@ -321,6 +325,7 @@ const routeTree = rootRoute.addChildren([
     page('releases/qa/$key', QaTaskPage),
     jiraRoute,
     page('jira/activity', JiraActivityPage),
+    page('jira/knowledge', JiraKnowledgePage),
     slackRoute,
     page('slack/memory', SlackMemoryPage),
     page('slack/activity', SlackActivityPage),

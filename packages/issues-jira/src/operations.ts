@@ -102,6 +102,14 @@ export interface JiraRichIssueSummary {
   url?: string
 }
 
+export interface JiraSearchPage {
+  issues: JiraRichIssueSummary[]
+  nextPageToken?: string
+  nextStartAt?: number
+  total?: number
+  isLast: boolean
+}
+
 export interface JiraRichIssue extends JiraRichIssueSummary {
   description?: string
   components: string[]
@@ -336,6 +344,15 @@ const searchPageSchema = z.object({
       fields: richFieldsSchema,
     }),
   ),
+  nextPageToken: z.string().optional(),
+  isLast: z.boolean().optional(),
+  startAt: z.number().optional(),
+  maxResults: z.number().optional(),
+  total: z.number().optional(),
+})
+
+const approxCountSchema = z.object({
+  count: z.number(),
 })
 
 const transitionsResponseSchema = z.object({
@@ -877,6 +894,59 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
       return trimmed ? searchUsers(trimmed, limit) : []
     },
 
+    async searchIssuesPage(
+      jql: string,
+      options: { limit?: number; nextPageToken?: string; startAt?: number } = {},
+    ): Promise<JiraSearchPage> {
+      const limit = Math.min(Math.max(options.limit ?? 30, 1), 100)
+      const fields =
+        'summary,status,issuetype,priority,assignee,reporter,labels,created,updated,project'
+      const params = new URLSearchParams({
+        jql,
+        fields,
+        maxResults: String(limit),
+        ...(flavor === 'datacenter' ? { validateQuery: 'warn' } : {}),
+        ...(flavor === 'cloud' && options.nextPageToken
+          ? { nextPageToken: options.nextPageToken }
+          : {}),
+        ...(flavor === 'datacenter' && options.startAt && options.startAt > 0
+          ? { startAt: String(Math.floor(options.startAt)) }
+          : {}),
+      })
+      const path = flavor === 'cloud' ? 'search/jql' : 'search'
+      const { status, body } = await request('GET', `${api}/${path}?${params.toString()}`)
+      if (status !== 200) throw failed('issue search', status, body)
+      const parsed = searchPageSchema.safeParse(body)
+      if (!parsed.success) throw new JiraApiError(status, 'Jira search returned unexpected data')
+      const issues = parsed.data.issues
+        .filter((raw) => allowedKey(raw.key))
+        .map((raw) => toSummary(raw.key, raw.fields, browse))
+      if (flavor === 'cloud') {
+        const isLast =
+          parsed.data.isLast === true ||
+          !parsed.data.nextPageToken ||
+          parsed.data.issues.length === 0
+        return {
+          issues,
+          ...(!isLast && parsed.data.nextPageToken
+            ? { nextPageToken: parsed.data.nextPageToken }
+            : {}),
+          ...(parsed.data.total !== undefined ? { total: parsed.data.total } : {}),
+          isLast,
+        }
+      }
+      const nextStartAt = (parsed.data.startAt ?? options.startAt ?? 0) + parsed.data.issues.length
+      const isLast =
+        parsed.data.issues.length < limit ||
+        (parsed.data.total !== undefined && nextStartAt >= parsed.data.total)
+      return {
+        issues,
+        ...(!isLast ? { nextStartAt } : {}),
+        ...(parsed.data.total !== undefined ? { total: parsed.data.total } : {}),
+        isLast,
+      }
+    },
+
     async searchIssues(
       jql: string,
       options: { limit?: number } = {},
@@ -898,6 +968,27 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
       return parsed.data.issues
         .filter((raw) => allowedKey(raw.key))
         .map((raw) => toSummary(raw.key, raw.fields, browse))
+    },
+
+    async countIssues(jql?: string): Promise<number | undefined> {
+      const clean = jql?.trim()
+      if (flavor === 'cloud') {
+        const res = await request('POST', `${api}/search/approximate-count`, {
+          jql: clean || 'created IS NOT EMPTY',
+        }).catch(() => undefined)
+        if (!res || res.status !== 200) return undefined
+        const parsed = approxCountSchema.safeParse(res.body)
+        return parsed.success ? parsed.data.count : undefined
+      }
+      const params = new URLSearchParams({
+        jql: clean ?? '',
+        maxResults: '1',
+        fields: 'key',
+      })
+      const res = await request('GET', `${api}/search?${params.toString()}`).catch(() => undefined)
+      if (!res || res.status !== 200) return undefined
+      const parsed = searchPageSchema.safeParse(res.body)
+      return parsed.success ? parsed.data.total : undefined
     },
 
     async richIssue(key: string): Promise<JiraRichIssue | undefined> {

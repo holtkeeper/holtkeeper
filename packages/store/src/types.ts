@@ -2312,6 +2312,35 @@ export interface AtlassianIndexStats {
   lastConfluenceIndexedAt?: Timestamp
 }
 
+export interface AtlassianJiraProjectStat {
+  projectKey: string
+  projectName?: string
+  total: number
+  todoCount: number
+  inProgressCount: number
+  doneCount: number
+  embeddedCount: number
+  lastIssueUpdatedAt?: Timestamp
+  lastIndexedAt: Timestamp
+}
+
+export interface AtlassianConfluenceSpaceStat {
+  spaceKey: string
+  spaceName?: string
+  total: number
+  restrictedCount: number
+  embeddedCount: number
+  lastPageUpdatedAt?: Timestamp
+  lastIndexedAt: Timestamp
+}
+
+export interface AtlassianIndexDetailedStats extends AtlassianIndexStats {
+  embeddedJiraIssues: number
+  embeddedConfluencePages: number
+  projects: AtlassianJiraProjectStat[]
+  spaces: AtlassianConfluenceSpaceStat[]
+}
+
 export interface AtlassianIndexStore {
   upsertJiraIssues(issues: readonly IndexedJiraIssueRecord[]): Promise<void>
   getJiraIssue(issueKey: string): Promise<IndexedJiraIssueRecord | undefined>
@@ -2332,4 +2361,5 @@ export interface AtlassianIndexStore {
     input?: SearchIndexedConfluenceInput,
   ): Promise<ScoredIndexedConfluencePage[]>
   stats(): Promise<AtlassianIndexStats>
+  detailedStats(): Promise<AtlassianIndexDetailedStats>
 }

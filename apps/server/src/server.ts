@@ -329,7 +329,7 @@ export async function startServer(
   const panelUrl = () => server.publicUrl?.replace(/\/+$/, '')
   const review = createReviewAnalyzer({
     checks: reviewChecks(),
-    issueTrackerFor: issueTrackerFor({ store, credentials }),
+    issueTrackerFor: issueTrackerFor({ store, credentials, limiter }),
     apiChangesFor: reviewApiChanges({
       usages: createUsageIndex({ analyses: store.analyses }),
       runner: localRunner,
@@ -375,7 +375,7 @@ export async function startServer(
     },
     autoApprove: (input) => autoApproveFor(deps)(input),
   })
-  const documentDeps = { config, store, credentials }
+  const documentDeps = { config, store, credentials, limiter }
   const documentSinks = documentSinksFor(documentDeps)
   const tracker = createTrackerAnalyzer({
     documentsFor: documentSourcesFor(documentDeps),

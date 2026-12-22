@@ -153,6 +153,30 @@ export function atlassianIndexStoreTests(store: () => Store): void {
     expect(stats.confluencePages).toBe(2)
     expect(stats.confluenceSpaces).toBe(2)
 
+    await idx.upsertJiraIssues([
+      jiraIssue('DGT-1', 'DGT', {
+        statusCategory: 'todo',
+        embedding: encodeFloat32(new Float32Array([1, 0, 0])),
+      }),
+      jiraIssue('DGT-2', 'DGT', { statusCategory: 'done' }),
+      jiraIssue('BCT-1', 'BCT', { statusCategory: 'in_progress' }),
+    ])
+    const detailed = await idx.detailedStats()
+    expect(detailed.confluencePages).toBe(2)
+    expect(detailed.embeddedConfluencePages).toBe(2)
+    expect(detailed.spaces.map((s) => `${s.spaceKey}:${s.total}:${s.restrictedCount}`)).toEqual([
+      'ENG:1:0',
+      'SEC:1:1',
+    ])
+    expect(detailed.jiraIssues).toBeGreaterThanOrEqual(3)
+    const dgt = detailed.projects.find((p) => p.projectKey === 'DGT')
+    expect(dgt).toMatchObject({
+      projectKey: 'DGT',
+      todoCount: 1,
+      doneCount: 1,
+      embeddedCount: 1,
+    })
+
     expect(await idx.deleteConfluencePage('202')).toBe(true)
     expect(await idx.getConfluencePage('202')).toBeUndefined()
   })

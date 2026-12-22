@@ -9,6 +9,7 @@ import { Caches } from '../../caches/Caches.tsx'
 import { DatabaseHealth } from '../../database/Database.tsx'
 import { Storage } from '../../storage/Storage.tsx'
 import { SystemPanel } from '../../storage/SystemPanel.tsx'
+import { AtlassianIndex } from '../AtlassianIndex.tsx'
 import { LibraryIndex } from '../LibraryIndex.tsx'
 import { AllKeys, BackgroundWork } from '../ResolvedSettings.tsx'
 import { useSectionHeader } from '../section-header.ts'
@@ -78,6 +79,7 @@ export function SystemSection() {
       <Caches />
       <DatabaseHealth />
       <LibraryIndex />
+      <AtlassianIndex />
       <SystemPanel
         id="background"
         title="Background work"

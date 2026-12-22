@@ -20,6 +20,7 @@ import { memoryJiraQa, type StoredCredential } from '@holtkeeper/store'
 import { memoryStore } from '@holtkeeper/store/memory'
 import { z } from 'zod'
 
+import { atlassianCredentialFetch, atlassianPersonalFetch } from '../atlassian-limits.ts'
 import type { ServerDeps } from '../context.ts'
 
 const DEFAULTS_KEY = 'jira:qa:defaults'
@@ -110,7 +111,7 @@ interface ResolvedSlackJiraActor {
 interface ConfluenceIndexingPool {
   mode: 'global' | 'user-pool' | 'none'
   siteUrl?: string
-  clients: { sourceId: string; client: ConfluenceRichClient }[]
+  clients: { sourceId: string; limiterKey?: string; client: ConfluenceRichClient }[]
 }
 
 export interface UserJiraService {
@@ -130,7 +131,8 @@ export interface UserJiraService {
     basePublicUrl?: string,
   ): Promise<ResolvedConfluenceCaller | undefined>
   resolveGlobalJiraClient(): Promise<
-    { siteUrl: string; flavor: 'cloud' | 'datacenter'; client: JiraClient } | undefined
+    | { credentialId: string; siteUrl: string; flavor: 'cloud' | 'datacenter'; client: JiraClient }
+    | undefined
   >
   resolveSlackJiraActor(input: {
     email?: string
@@ -251,7 +253,10 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
     cred: StoredCredential,
     projects?: readonly string[],
   ): Promise<JiraClient> => {
-    const secret = await deps.credentials.reveal(cred.id)
+    const [secret, fetchImpl] = await Promise.all([
+      deps.credentials.reveal(cred.id),
+      atlassianCredentialFetch(deps, cred, deps.jiraFetch ?? fetch),
+    ])
     const opts = parseJiraCredentialOptions(cred.options)
     return jiraClient({
       url: cred.url,
@@ -261,7 +266,7 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
           : { kind: 'bearer', token: secret },
       ...(opts.flavor ? { flavor: opts.flavor } : {}),
       ...(projects ? { projects } : opts.projects ? { projects: opts.projects } : {}),
-      ...(deps.jiraFetch ? { fetch: deps.jiraFetch } : {}),
+      fetch: fetchImpl,
     })
   }
 
@@ -304,12 +309,14 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
   }
 
   const openPersonalClient = async (
+    principalId: string,
     siteUrl: string,
     flavor: 'cloud' | 'datacenter',
     stored: z.infer<typeof storedUserJiraSchema>,
   ): Promise<JiraClient | undefined> => {
     try {
       const token = await deps.vault.open(stored.sealedToken)
+      const fetchImpl = atlassianPersonalFetch(deps.limiter, principalId, deps.jiraFetch ?? fetch)
       return jiraClient({
         url: siteUrl,
         flavor,
@@ -317,7 +324,7 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
           stored.authKind === 'basic'
             ? { kind: 'basic', email: stored.email ?? '', token }
             : { kind: 'bearer', token },
-        ...(deps.jiraFetch ? { fetch: deps.jiraFetch } : {}),
+        fetch: fetchImpl,
       })
     } catch {
       return undefined
@@ -387,6 +394,11 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
       let authKind: 'basic' | 'bearer' = site.flavor === 'cloud' && email ? 'basic' : 'bearer'
 
       const verify = async (kind: 'basic' | 'bearer') => {
+        const fetchImpl = atlassianPersonalFetch(
+          deps.limiter,
+          principal.id,
+          deps.jiraFetch ?? fetch,
+        )
         const client = jiraClient({
           url: site.siteUrl,
           flavor: site.flavor,
@@ -394,7 +406,7 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
             kind === 'basic'
               ? { kind: 'basic', email: email ?? '', token }
               : { kind: 'bearer', token },
-          ...(deps.jiraFetch ? { fetch: deps.jiraFetch } : {}),
+          fetch: fetchImpl,
         })
         return client.currentUser()
       }
@@ -464,7 +476,12 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
 
       const stored = await readStoredPersonal(principal.id, site.credential.id)
       if (stored) {
-        const personalClient = await openPersonalClient(site.siteUrl, site.flavor, stored)
+        const personalClient = await openPersonalClient(
+          principal.id,
+          site.siteUrl,
+          site.flavor,
+          stored,
+        )
         if (personalClient) {
           return {
             mode: 'personal',
@@ -518,6 +535,11 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
         if (stored) {
           try {
             const token = await deps.vault.open(stored.sealedToken)
+            const fetchImpl = atlassianPersonalFetch(
+              deps.limiter,
+              principal.id,
+              confluenceFetch ?? fetch,
+            )
             const client = createConfluenceRichClient({
               url: site.siteUrl,
               flavor: site.flavor,
@@ -527,7 +549,7 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
                   : { kind: 'bearer', token },
               cache: confluenceCache,
               viewerId: stored.account.id,
-              ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+              fetch: fetchImpl,
             })
             return {
               configured: true,
@@ -568,7 +590,10 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
         const cleanUrl = confCred.url.replace(/\/+$/u, '')
         const flavor = parsed.flavor ?? detectFlavor(cleanUrl)
         const tokenHelpUrl = tokenHelpUrlOf(cleanUrl, flavor)
-        const secret = await deps.credentials.reveal(confCred.id)
+        const [secret, fetchImpl] = await Promise.all([
+          deps.credentials.reveal(confCred.id),
+          atlassianCredentialFetch(deps, confCred, confluenceFetch ?? fetch),
+        ])
         const client = createConfluenceRichClient({
           url: cleanUrl,
           flavor,
@@ -578,7 +603,7 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
               : { kind: 'bearer', token: secret },
           cache: confluenceCache,
           viewerId: principal.id,
-          ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+          fetch: fetchImpl,
         })
         return {
           configured: true,
@@ -600,7 +625,12 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
       if (!site) return undefined
       const client = await resolveBotClient(site.credential).catch(() => undefined)
       if (!client) return undefined
-      return { siteUrl: site.siteUrl, flavor: site.flavor, client }
+      return {
+        credentialId: site.credential.id,
+        siteUrl: site.siteUrl,
+        flavor: site.flavor,
+        client,
+      }
     },
 
     async resolveSlackJiraActor(input) {
@@ -615,7 +645,12 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
       if (input.principal) {
         const stored = await readStoredPersonal(input.principal.id, site.credential.id)
         if (stored) {
-          const personalClient = await openPersonalClient(site.siteUrl, site.flavor, stored)
+          const personalClient = await openPersonalClient(
+            input.principal.id,
+            site.siteUrl,
+            site.flavor,
+            stored,
+          )
           if (personalClient) {
             return {
               mode: 'personal',
@@ -676,7 +711,10 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
           const parsed = confluenceCredentialOptionsSchema.parse(confCred.options ?? {})
           const cleanUrl = confCred.url.replace(/\/+$/u, '')
           const flavor = parsed.flavor ?? detectFlavor(cleanUrl)
-          const secret = await deps.credentials.reveal(confCred.id)
+          const [secret, fetchImpl] = await Promise.all([
+            deps.credentials.reveal(confCred.id),
+            atlassianCredentialFetch(deps, confCred, confluenceFetch ?? fetch),
+          ])
           const client = createConfluenceRichClient({
             url: cleanUrl,
             flavor,
@@ -686,10 +724,24 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
                 : { kind: 'bearer', token: secret },
             cache: confluenceCache,
             viewerId: 'global',
-            ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+            fetch: fetchImpl,
           })
           const probeKey = `${GLOBAL_CONF_PROBE_PREFIX}${confCred.id}:${confCred.updatedAt ?? ''}`
           const cached = boolProbeSchema.safeParse(await kv.get(probeKey))
+          const cooling = await deps.limiter
+            ?.snapshot()
+            .then((s) => {
+              const until = s[confCred.id]?.coolDownUntil
+              return Boolean(until && Date.parse(until) > deps.now().getTime())
+            })
+            .catch(() => false)
+          if (cooling) {
+            return {
+              mode: 'global',
+              siteUrl: cleanUrl,
+              clients: [{ sourceId: 'global', limiterKey: confCred.id, client }],
+            }
+          }
           const ok = cached.success
             ? cached.data.ok
             : await client
@@ -698,7 +750,11 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
                 .catch(() => false)
           if (!cached.success) await kv.set(probeKey, { ok }, CONF_PROBE_TTL_SECONDS)
           if (ok) {
-            return { mode: 'global', siteUrl: cleanUrl, clients: [{ sourceId: 'global', client }] }
+            return {
+              mode: 'global',
+              siteUrl: cleanUrl,
+              clients: [{ sourceId: 'global', limiterKey: confCred.id, client }],
+            }
           }
         } catch {
           // Fall through to global Jira credential or user pool.
@@ -709,7 +765,10 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
       if (site) {
         try {
           const opts = parseJiraCredentialOptions(site.credential.options)
-          const secret = await deps.credentials.reveal(site.credential.id)
+          const [secret, fetchImpl] = await Promise.all([
+            deps.credentials.reveal(site.credential.id),
+            atlassianCredentialFetch(deps, site.credential, confluenceFetch ?? fetch),
+          ])
           const client = createConfluenceRichClient({
             url: site.siteUrl,
             flavor: site.flavor,
@@ -719,10 +778,24 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
                 : { kind: 'bearer', token: secret },
             cache: confluenceCache,
             viewerId: 'global',
-            ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+            fetch: fetchImpl,
           })
           const probeKey = `${GLOBAL_CONF_PROBE_PREFIX}${site.credential.id}:${site.credential.updatedAt ?? ''}`
           const cached = boolProbeSchema.safeParse(await kv.get(probeKey))
+          const cooling = await deps.limiter
+            ?.snapshot()
+            .then((s) => {
+              const until = s[site.credential.id]?.coolDownUntil
+              return Boolean(until && Date.parse(until) > deps.now().getTime())
+            })
+            .catch(() => false)
+          if (cooling) {
+            return {
+              mode: 'global',
+              siteUrl: site.siteUrl,
+              clients: [{ sourceId: 'global', limiterKey: site.credential.id, client }],
+            }
+          }
           const ok = cached.success
             ? cached.data.ok
             : await client
@@ -734,7 +807,7 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
             return {
               mode: 'global',
               siteUrl: site.siteUrl,
-              clients: [{ sourceId: 'global', client }],
+              clients: [{ sourceId: 'global', limiterKey: site.credential.id, client }],
             }
           }
         } catch {
@@ -747,7 +820,7 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
         const users = await deps.store.users.listUsers().catch(() => [])
         for (const user of users) ids.add(user.id)
 
-        const clients: { sourceId: string; client: ConfluenceRichClient }[] = []
+        const clients: ConfluenceIndexingPool['clients'] = []
         for (const principalId of ids) {
           // oxlint-disable-next-line no-await-in-loop -- bounded user pool discovery
           const stored = await readStoredPersonal(principalId, site.credential.id)
@@ -755,6 +828,11 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
           try {
             // oxlint-disable-next-line no-await-in-loop -- vault reveal per connected token
             const token = await deps.vault.open(stored.sealedToken)
+            const fetchImpl = atlassianPersonalFetch(
+              deps.limiter,
+              principalId,
+              confluenceFetch ?? fetch,
+            )
             const client = createConfluenceRichClient({
               url: site.siteUrl,
               flavor: site.flavor,
@@ -764,9 +842,9 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
                   : { kind: 'bearer', token },
               cache: confluenceCache,
               viewerId: stored.account.id,
-              ...(confluenceFetch ? { fetch: confluenceFetch } : {}),
+              fetch: fetchImpl,
             })
-            clients.push({ sourceId: principalId, client })
+            clients.push({ sourceId: principalId, limiterKey: `jira-user:${principalId}`, client })
           } catch {
             // Skip unreadable tokens.
           }

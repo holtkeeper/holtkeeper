@@ -68,7 +68,7 @@ export const limitsCredentialsSetting = {
   section: 'Runtime',
   help: `Keeps jobs within what a credential allows. Keys are credential ids or names; an id entry wins over a name entry.
 
-- **maxConcurrent** and **requestsPerMinute** protect forge tokens from rate limiting; GitLab tokens default to 8 and 300.
+- **maxConcurrent** and **requestsPerMinute** protect forge and Atlassian tokens from rate limiting; GitLab tokens default to 8 and 300, Jira and Confluence tokens default to 4 and 120 (burst 30).
 - **tokensPerMinute**, **tokensPerDay** and **costPerDayUsd** protect AI keys; take them from the provider's tier limits.
 - **backoff** retries on the listed statuses (429 by default) with growing delays.
 - **pollShare** is the share of **requestsPerMinute** polling for forge changes may use (0.2 by default); the rest stays for jobs.
@@ -108,6 +108,15 @@ const numberAt = (options: Record<string, unknown> | undefined, field: string) =
 export function defaultLimitPolicy(credential: LimitedCredential): LimitPolicy {
   if (credential.kind === 'gitlab') {
     return { maxConcurrent: 8, requestsPerMinute: 300, backoff: DEFAULT_BACKOFF }
+  }
+  if (credential.kind === 'jira' || credential.kind === 'confluence') {
+    return {
+      maxConcurrent: 4,
+      requestsPerMinute: 120,
+      burst: 30,
+      pollShare: 0.25,
+      backoff: DEFAULT_BACKOFF,
+    }
   }
   if (AI_KINDS.has(credential.kind)) {
     const tokensPerMinute = numberAt(credential.options, 'tokensPerMinute')

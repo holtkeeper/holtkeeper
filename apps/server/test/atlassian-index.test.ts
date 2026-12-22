@@ -1,0 +1,304 @@
+import { describe, expect, test } from 'bun:test'
+
+import type { AtlassianKnowledgeStatusView } from '@holtkeeper/api'
+import { testAuth as headerAuth } from '@holtkeeper/auth/testing'
+import { parseConfig } from '@holtkeeper/core'
+import { createCredentialService } from '@holtkeeper/credentials'
+import type { GitForge } from '@holtkeeper/forge'
+import { createLimiter, createManualClock } from '@holtkeeper/limits'
+import { builtinSettings } from '@holtkeeper/settings'
+import { memoryStore } from '@holtkeeper/store/memory'
+import { aesVault } from '@holtkeeper/vault'
+
+import { createApp } from '../src/app.ts'
+import { atlassianIndexerFor } from '../src/atlassian-index/indexer.ts'
+import type { ServerDeps } from '../src/context.ts'
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+const auth = headerAuth({
+  roles: {
+    admin: [{ scope: { all: true }, actions: ['*'] }],
+  },
+})
+
+const asAdmin = { 'x-forwarded-user': 'admin', 'x-forwarded-groups': 'admin' }
+
+const confluenceFetch = async (input: string) => {
+  const url = new URL(input)
+  if (url.pathname.endsWith('/rest/api/space')) {
+    return json({ results: [{ id: '1', key: 'ENG', name: 'Engineering' }] })
+  }
+  if (url.pathname.endsWith('/rest/api/search')) {
+    const start = Number(url.searchParams.get('start') ?? '0')
+    const cql = url.searchParams.get('cql') ?? ''
+    if (cql.includes('lastModified >=')) {
+      return json({
+        start: 0,
+        limit: 1,
+        size: 1,
+        totalSize: 1,
+        results: [
+          {
+            content: {
+              id: '102',
+              title: 'Release runbook',
+              space: { key: 'ENG', name: 'Engineering' },
+              version: { number: 1 },
+              history: { lastUpdated: { when: '2026-12-22T10:00:00.000Z' } },
+            },
+          },
+        ],
+      })
+    }
+    if (start === 0) {
+      return json({
+        start: 0,
+        limit: 1,
+        size: 1,
+        totalSize: 2,
+        results: [
+          {
+            content: {
+              id: '102',
+              title: 'Release runbook',
+              space: { key: 'ENG', name: 'Engineering' },
+              version: { number: 1 },
+              history: { lastUpdated: { when: '2026-12-22T10:00:00.000Z' } },
+            },
+          },
+        ],
+      })
+    }
+    return json({
+      start: 1,
+      limit: 1,
+      size: 1,
+      totalSize: 2,
+      results: [
+        {
+          content: {
+            id: '101',
+            title: 'Private incident notes',
+            space: { key: 'SEC', name: 'Security' },
+            version: { number: 1 },
+            history: { lastUpdated: { when: '2026-12-19T10:00:00.000Z' } },
+          },
+        },
+      ],
+    })
+  }
+  if (url.pathname.endsWith('/content/102')) {
+    return json({
+      id: '102',
+      title: 'Release runbook',
+      space: { key: 'ENG', name: 'Engineering' },
+      version: { number: 1 },
+      body: { storage: { value: '<p>Deploy steps</p>', representation: 'storage' } },
+      ancestors: [],
+      metadata: { labels: { results: [] } },
+      history: { lastUpdated: { when: '2026-12-22T10:00:00.000Z' } },
+    })
+  }
+  if (url.pathname.endsWith('/content/101')) {
+    return json({
+      id: '101',
+      title: 'Private incident notes',
+      space: { key: 'SEC', name: 'Security' },
+      version: { number: 1 },
+      body: { storage: { value: '<p>Audit notes</p>', representation: 'storage' } },
+      ancestors: [],
+      metadata: { labels: { results: [] } },
+      restrictions: {
+        read: {
+          restrictions: { user: { results: [{ accountId: 'acc-1' }] }, group: { results: [] } },
+        },
+      },
+      history: { lastUpdated: { when: '2026-12-19T10:00:00.000Z' } },
+    })
+  }
+  return json({}, 404)
+}
+
+async function setupFixture() {
+  const store = memoryStore()
+  const vault = aesVault('k'.repeat(32))
+  const clock = createManualClock(Date.parse('2026-12-22T12:00:00.000Z'))
+  const credentials = createCredentialService({
+    credentials: store.credentials,
+    audit: store.audit,
+    vault,
+    now: () => new Date(clock.now()),
+  })
+  const limiter = createLimiter({ clock })
+  const jiraCred = await credentials.create({
+    kind: 'jira',
+    name: 'team-jira',
+    scope: { all: true },
+    url: 'https://example.atlassian.net',
+    secret: 'jira-secret',
+    options: { authKind: 'basic', email: 'bot@example.com', flavor: 'cloud' },
+  })
+  await store.kv!.set('jira:qa:defaults', { credentialId: jiraCred.id })
+
+  const jiraIssues = new Map([
+    [
+      'DGT-2',
+      {
+        key: 'DGT-2',
+        fields: {
+          summary: 'Newest Dragon issue',
+          updated: '2026-12-22T11:00:00.000Z',
+          project: { key: 'DGT', name: 'Dragon Tiger' },
+          issuetype: { name: 'Bug' },
+          status: { name: 'Open', statusCategory: { key: 'new' } },
+        },
+      },
+    ],
+    [
+      'BCT-1',
+      {
+        key: 'BCT-1',
+        fields: {
+          summary: 'Older Baccarat issue',
+          updated: '2026-12-20T09:00:00.000Z',
+          project: { key: 'BCT', name: 'Baccarat' },
+          issuetype: { name: 'Task' },
+          status: { name: 'Done', statusCategory: { key: 'done' } },
+        },
+      },
+    ],
+  ])
+
+  const jiraFetch = async (input: string, init?: RequestInit) => {
+    const url = new URL(input)
+    if (url.pathname === '/rest/api/3/search/approximate-count' && init?.method === 'POST') {
+      return json({ count: 2 })
+    }
+    if (url.pathname === '/rest/api/3/search/jql') {
+      const jql = url.searchParams.get('jql') ?? ''
+      const token = url.searchParams.get('nextPageToken')
+      if (jql.includes('updated >=')) {
+        return json({ issues: [jiraIssues.get('DGT-2')], isLast: true })
+      }
+      if (!token) {
+        return json({
+          issues: [jiraIssues.get('DGT-2')],
+          nextPageToken: 'page-2',
+          isLast: false,
+        })
+      }
+      return json({
+        issues: [jiraIssues.get('BCT-1')],
+        isLast: true,
+      })
+    }
+    const issueMatch = url.pathname.match(/^\/rest\/api\/3\/issue\/([A-Z]+-\d+)$/u)
+    if (issueMatch) {
+      const item = jiraIssues.get(issueMatch[1]!)
+      if (!item) return json({}, 404)
+      return json(item)
+    }
+    if (url.pathname.endsWith('/transitions')) return json({ transitions: [] })
+    if (url.pathname.endsWith('/properties')) return json({ keys: [] })
+    if (url.pathname.endsWith('/comment')) return json({ comments: [] })
+    return json({}, 404)
+  }
+
+  const config = parseConfig({
+    forges: {
+      work: {
+        kind: 'gitlab',
+        url: 'https://forge.example.test',
+        create: () => ({ kind: 'gitlab' }) as unknown as GitForge,
+      },
+    },
+  })
+
+  const deps: ServerDeps = {
+    config,
+    auth,
+    store,
+    vault,
+    credentials,
+    limiter,
+    settings: builtinSettings,
+    analyses: [],
+    now: () => new Date(clock.now()),
+    jiraFetch,
+    confluenceFetch,
+  }
+  const app = createApp(deps)
+  return { deps, app, limiter, clock, jiraCred }
+}
+
+describe('Atlassian historical backfill, rate limiting, and knowledge stats', () => {
+  test('backfills across sweeps, exposes detailed breakdown via /api/jira/knowledge, and rebuilds', async () => {
+    const { deps, app } = await setupFixture()
+    const indexer = atlassianIndexerFor(deps)
+
+    const sweep1 = await indexer.sweep({ maxJira: 1, maxConfluence: 1 })
+    expect(sweep1.jiraIssues).toBe(1)
+    expect(sweep1.jiraTotalEstimated).toBe(2)
+    expect(sweep1.jiraBackfillComplete).toBe(false)
+    expect(sweep1.confluencePages).toBe(1)
+    expect(sweep1.confluenceTotalEstimated).toBe(2)
+    expect(sweep1.confluenceBackfillComplete).toBe(false)
+
+    const sweep2 = await indexer.sweep({ maxJira: 2, maxConfluence: 1 })
+    expect(sweep2.jiraIssues).toBe(2)
+    expect(sweep2.jiraBackfillComplete).toBe(true)
+    expect(sweep2.confluencePages).toBe(2)
+    expect(sweep2.confluenceBackfillComplete).toBe(true)
+
+    const res = await app.request('/api/jira/knowledge', { headers: asAdmin })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as AtlassianKnowledgeStatusView
+    expect(body.jira.indexedIssues).toBe(2)
+    expect(body.jira.backfillComplete).toBe(true)
+    expect(body.jira.projects.map((p) => `${p.projectKey}:${p.total}:${p.doneCount}`)).toEqual([
+      'BCT:1:1',
+      'DGT:1:0',
+    ])
+    expect(body.confluence.indexedPages).toBe(2)
+    expect(
+      body.confluence.spaces.map((s) => `${s.spaceKey}:${s.total}:${s.restrictedCount}`),
+    ).toEqual(['ENG:1:0', 'SEC:1:1'])
+    expect(body.rateLimits).toHaveLength(1)
+    expect(body.rateLimits[0]?.policy).toMatchObject({
+      maxConcurrent: 4,
+      requestsPerMinute: 120,
+      burst: 30,
+    })
+    expect(body.rateLimits[0]?.requestsLastHour).toBeGreaterThan(0)
+
+    const rebuildRes = await app.request('/api/jira/knowledge/sync?wait=1', {
+      method: 'POST',
+      headers: { ...asAdmin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rebuild: true }),
+    })
+    expect(rebuildRes.status).toBe(200)
+    const rebuilt = (await rebuildRes.json()) as AtlassianKnowledgeStatusView
+    expect(rebuilt.jira.indexedIssues).toBe(2)
+    expect(rebuilt.jira.backfillComplete).toBe(false)
+
+    const rebuildPage2 = await indexer.sweep({ maxJira: 2, maxConfluence: 1 })
+    expect(rebuildPage2.jiraBackfillComplete).toBe(true)
+  })
+
+  test('pauses background sweep during rate-limiter cool-down without recording lastError', async () => {
+    const { deps, limiter, jiraCred } = await setupFixture()
+    const indexer = atlassianIndexerFor(deps)
+    await limiter.throttle(jiraCred.id, { delayMs: 30_000 })
+
+    const view = await indexer.sweep({ maxJira: 5, maxConfluence: 5 })
+    expect(view.jiraIssues).toBe(0)
+    expect(view.confluencePages).toBe(0)
+    expect(view.throttledUntil).toBeDefined()
+    expect(view.lastError).toBeUndefined()
+  })
+})

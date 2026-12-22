@@ -55,6 +55,7 @@ import { aiLanguageOf } from '../ai-language.ts'
 import { createApiCatalog } from '../api-surface/catalog.ts'
 import { createUsageIndex } from '../api-surface/usages.ts'
 import { atlassianIndexerFor } from '../atlassian-index/indexer.ts'
+import { atlassianCredentialFetch } from '../atlassian-limits.ts'
 import { type ServerDeps, repoKey } from '../context.ts'
 import { type LeaderDuty, periodicDuty } from '../leader.ts'
 import { type ChangeWithRefs, analyzeChangeDependencies } from './dependencies.ts'
@@ -339,12 +340,12 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
     return { list, active: chosen ?? list[0] }
   }
 
-  const openClient = async (cred: StoredCredential): Promise<JiraClient> =>
-    jiraClientFromCredential(
-      cred,
-      await deps.credentials.reveal(cred.id),
-      deps.jiraFetch ? { fetch: deps.jiraFetch } : {},
-    )
+  const openClient = async (cred: StoredCredential): Promise<JiraClient> => {
+    const fetchImpl = await atlassianCredentialFetch(deps, cred, deps.jiraFetch ?? fetch)
+    return jiraClientFromCredential(cred, await deps.credentials.reveal(cred.id), {
+      fetch: fetchImpl,
+    })
+  }
 
   const loadJiraCredential = async (credentialId: string): Promise<StoredCredential> => {
     const cred = await deps.store.credentials.get(credentialId)

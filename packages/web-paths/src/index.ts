@@ -100,7 +100,8 @@ export const webPaths = {
   secretReports: (report?: string) => withSearch('/security/secret-reports', { report }),
   libraries: () => '/libraries',
   releases: (search: { repo?: string } = {}) => withSearch('/releases', { ...search }),
-  jira: (tab?: 'boards' | 'activity') => (tab === 'activity' ? '/jira/activity' : '/jira'),
+  jira: (tab?: 'boards' | 'activity' | 'knowledge') =>
+    tab === 'activity' ? '/jira/activity' : tab === 'knowledge' ? '/jira/knowledge' : '/jira',
   slack: (tab?: 'channels' | 'memory' | 'activity') =>
     tab === 'memory' ? '/slack/memory' : tab === 'activity' ? '/slack/activity' : '/slack',
   runs: (search: RunsSearch = {}) => withSearch('/ops/runs', { ...search }),

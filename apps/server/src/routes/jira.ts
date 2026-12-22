@@ -1,5 +1,6 @@
 import { type Action, type Principal, can } from '@holtkeeper/access'
 import type {
+  AtlassianKnowledgeStatusView,
   JiraBoardDetail,
   JiraBoardList,
   JiraCredentialAccountView,
@@ -16,6 +17,7 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
+import { atlassianIndexerFor } from '../atlassian-index/indexer.ts'
 import {
   type AppContext,
   type Env,
@@ -78,6 +80,10 @@ const previewSchema = z.object({
 const userConnectSchema = z.object({
   email: z.string().trim().max(200).optional(),
   token: z.string().trim().min(1).max(2000),
+})
+
+const knowledgeSyncSchema = z.object({
+  rebuild: z.boolean().optional(),
 })
 
 const mapError = (error: unknown): never => {
@@ -268,6 +274,42 @@ export function jiraRoutes(deps: ServerDeps) {
       await service
         .previewIssue({ ...input, post: true }, principal, publicUrlOf(deps, c))
         .catch(mapError),
+    )
+  })
+
+  app.get('/jira/knowledge', async (c) => {
+    const principal = authorizeRead(c)
+    return c.json<AtlassianKnowledgeStatusView>(
+      await atlassianIndexerFor(deps).detailedStatus(principal).catch(mapError),
+    )
+  })
+
+  app.post('/jira/knowledge/sync', async (c) => {
+    const principal = principalOf(c)
+    const canSync =
+      can(principal, 'settings:write', GLOBAL) || can(principal, 'analyses:run', GLOBAL)
+    if (!canSync) throw new ForbiddenException('analyses:run')
+    const raw = await c.req.json().catch(() => ({}))
+    const parsed = knowledgeSyncSchema.safeParse(raw)
+    if (!parsed.success) {
+      throw new HTTPException(400, { message: 'Invalid sync request body' })
+    }
+    const rebuild = parsed.data.rebuild === true
+    if (rebuild) authorize(c, 'settings:write', GLOBAL)
+    const indexer = atlassianIndexerFor(deps)
+    if (rebuild) await indexer.resetCursors()
+    if (c.req.query('wait') === '1') {
+      await indexer.sweep().catch(mapError)
+    } else {
+      indexer.triggerBackground()
+    }
+    c.set('audit', {
+      action: 'jira.knowledge_sync',
+      target: { type: 'jira', id: 'knowledge' },
+      details: { rebuild },
+    })
+    return c.json<AtlassianKnowledgeStatusView>(
+      await indexer.detailedStatus(principal).catch(mapError),
     )
   })
 

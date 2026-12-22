@@ -125,4 +125,64 @@ describe('Confluence rich client read access checks', () => {
       isRestricted: true,
     })
   })
+
+  test('paginates searchPagesPage with start, totalSize and isLast', async () => {
+    const client = createConfluenceRichClient({
+      url: 'https://example.atlassian.net',
+      flavor: 'cloud',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input) => {
+        const url = new URL(input)
+        const start = Number(url.searchParams.get('start') ?? '0')
+        if (url.pathname.endsWith('/rest/api/search')) {
+          if (start === 0) {
+            return json({
+              start: 0,
+              limit: 1,
+              size: 1,
+              totalSize: 2,
+              results: [
+                {
+                  content: {
+                    id: 'p1',
+                    title: 'Page 1',
+                    space: { key: 'ENG', name: 'Engineering' },
+                    version: { number: 1 },
+                  },
+                },
+              ],
+            })
+          }
+          return json({
+            start: 1,
+            limit: 1,
+            size: 1,
+            totalSize: 2,
+            results: [
+              {
+                content: {
+                  id: 'p2',
+                  title: 'Page 2',
+                  space: { key: 'SEC', name: 'Security' },
+                  version: { number: 2 },
+                },
+              },
+            ],
+          })
+        }
+        return json({}, 404)
+      },
+    })
+
+    const first = await client.searchPagesPage({ limit: 1 })
+    expect(first.pages.map((p) => p.id)).toEqual(['p1'])
+    expect(first.totalSize).toBe(2)
+    expect(first.nextStart).toBe(1)
+    expect(first.isLast).toBe(false)
+
+    const second = await client.searchPagesPage({ limit: 1, start: first.nextStart })
+    expect(second.pages.map((p) => p.id)).toEqual(['p2'])
+    expect(second.totalSize).toBe(2)
+    expect(second.isLast).toBe(true)
+  })
 })

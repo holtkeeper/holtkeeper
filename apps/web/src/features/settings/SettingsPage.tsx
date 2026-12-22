@@ -71,6 +71,7 @@ const sectionAnchors: Partial<Record<SettingsSectionId, readonly { id: string; l
       { id: 'caches', label: 'Caches' },
       { id: 'database', label: 'Database' },
       { id: 'library-index', label: 'Library index' },
+      { id: 'atlassian-index', label: 'Atlassian index' },
       { id: 'background', label: 'Background work' },
       { id: 'advanced', label: 'All keys' },
     ],

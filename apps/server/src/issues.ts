@@ -3,6 +3,7 @@ import type { RepoRef } from '@holtkeeper/forge'
 import { type IssueTracker, cachedTracker } from '@holtkeeper/issues'
 import { JIRA_CREDENTIAL_KIND, jiraFromCredential } from '@holtkeeper/issues-jira'
 
+import { atlassianCredentialFetch } from './atlassian-limits.ts'
 import { type ServerDeps } from './context.ts'
 
 /**
@@ -11,14 +12,18 @@ import { type ServerDeps } from './context.ts'
  * when it cannot be opened, so release pages and tools fall back to plain ticket keys.
  */
 export const issueTrackerFor =
-  ({ store, credentials }: Pick<ServerDeps, 'store' | 'credentials'>) =>
+  ({ store, credentials, limiter }: Pick<ServerDeps, 'store' | 'credentials' | 'limiter'>) =>
   async (repo: RepoRef): Promise<IssueTracker | undefined> => {
     const credential = (await store.credentials.list())
       .filter((item) => item.kind === JIRA_CREDENTIAL_KIND && scopeCoversRepo(item.scope, repo))
       .toSorted((a, b) => scopeSpecificity(b.scope) - scopeSpecificity(a.scope))[0]
     if (!credential) return undefined
     try {
-      const tracker = jiraFromCredential(credential, await credentials.reveal(credential.id))
+      const [secret, fetchImpl] = await Promise.all([
+        credentials.reveal(credential.id),
+        atlassianCredentialFetch({ store, ...(limiter ? { limiter } : {}) }, credential),
+      ])
+      const tracker = jiraFromCredential(credential, secret, { fetch: fetchImpl })
       return store.kv
         ? cachedTracker(tracker, store.kv, {
             namespace: `${credential.id}:${credential.updatedAt}`,

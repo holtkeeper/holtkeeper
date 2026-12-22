@@ -117,6 +117,7 @@ export const keys = {
   jira: ['jira'] as const,
   jiraOverview: ['jira', 'overview'] as const,
   jiraBoards: ['jira', 'boards'] as const,
+  jiraKnowledge: ['jira', 'knowledge'] as const,
   jiraMyProjects: (days: number) => ['jira', 'my-projects', days] as const,
   jiraBoard: (boardId: number) => ['jira', 'board', boardId] as const,
   jiraCredentialAccount: (credentialId: string) =>
@@ -1870,6 +1871,28 @@ export const useJiraDeliveries = (
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   })
+
+export const useJiraKnowledge = (enabled = true) =>
+  useQuery({
+    queryKey: keys.jiraKnowledge,
+    queryFn: () => api.jiraKnowledge(),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.running ? 10_000 : 30_000),
+  })
+
+export function useSyncJiraKnowledge() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { rebuild?: boolean } = {}) => api.syncJiraKnowledge(input),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: keys.jiraKnowledge }),
+        client.invalidateQueries({ queryKey: keys.jiraOverview }),
+        client.invalidateQueries({ queryKey: keys.slackOpsOverview }),
+        client.invalidateQueries({ queryKey: ['limits', 'usage'] }),
+      ]),
+  })
+}
 
 export const usePreviewJiraIssue = () =>
   useMutation({

@@ -1,5 +1,5 @@
 import type { SlackOpsChannelView } from '@holtkeeper/api'
-import { useNavigate, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { BookText, Hash, Lock, MessagesSquare, PanelRight, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
@@ -214,13 +214,30 @@ export function SlackChannelsPage() {
               ...(ov.knowledgeIndex
                 ? [
                     {
-                      value: `${ov.knowledgeIndex.jiraIssues} · ${ov.knowledgeIndex.confluencePages}`,
-                      label:
-                        ov.knowledgeIndex.confluenceAuthMode === 'global'
-                          ? 'Jira · Confluence (global token)'
-                          : ov.knowledgeIndex.confluenceAuthMode === 'user-pool'
-                            ? 'Jira · Confluence (user pool)'
-                            : 'Jira · Confluence indexed',
+                      value: `${ov.knowledgeIndex.jiraIssues}${
+                        ov.knowledgeIndex.jiraTotalEstimated
+                          ? `/${ov.knowledgeIndex.jiraTotalEstimated}`
+                          : ''
+                      } · ${ov.knowledgeIndex.confluencePages}${
+                        ov.knowledgeIndex.confluenceTotalEstimated
+                          ? `/${ov.knowledgeIndex.confluenceTotalEstimated}`
+                          : ''
+                      }`,
+                      label: (
+                        <Link
+                          to="/jira/knowledge"
+                          className="hover:text-foreground hover:underline"
+                        >
+                          {ov.knowledgeIndex.jiraBackfillComplete === false ||
+                          ov.knowledgeIndex.confluenceBackfillComplete === false
+                            ? 'Jira · Confluence (backfilling)'
+                            : ov.knowledgeIndex.confluenceAuthMode === 'global'
+                              ? 'Jira · Confluence (global token)'
+                              : ov.knowledgeIndex.confluenceAuthMode === 'user-pool'
+                                ? 'Jira · Confluence (user pool)'
+                                : 'Jira · Confluence indexed'}
+                        </Link>
+                      ),
                     },
                   ]
                 : []),

@@ -194,4 +194,22 @@ describe('GET /api/limits/usage', () => {
     expect(await names('settings')).toEqual(['Forge work', 'gone-key'])
     expect(await names('web')).toEqual(['Forge work', 'web-bot', 'gone-key'])
   })
+
+  test('lists jira and confluence credentials with default policies', async () => {
+    await created('team-jira', 'jira', { authKind: 'bearer' })
+    await created('team-wiki', 'confluence', { authKind: 'bearer' })
+    const { status, body } = await usage('admin')
+    expect(status).toBe(200)
+    const byName = new Map(body.rows.map((row) => [row.name, row]))
+    expect(byName.get('team-jira')?.policy).toEqual({
+      maxConcurrent: 4,
+      requestsPerMinute: 120,
+      burst: 30,
+    })
+    expect(byName.get('team-wiki')?.policy).toEqual({
+      maxConcurrent: 4,
+      requestsPerMinute: 120,
+      burst: 30,
+    })
+  })
 })

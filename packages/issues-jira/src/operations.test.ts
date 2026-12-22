@@ -641,4 +641,95 @@ describe('jiraClient rich operations', () => {
     expect(createPayloads[0]?.components).toEqual([{ name: 'UI' }])
     expect(createPayloads[1]?.reporter).toBeUndefined()
   })
+
+  test('paginates searchIssuesPage and reads countIssues on cloud and datacenter', async () => {
+    const cloudClient = jiraClient({
+      url: 'https://example.atlassian.net',
+      flavor: 'cloud',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input, init) => {
+        const url = new URL(input)
+        if (url.pathname === '/rest/api/3/search/approximate-count' && init?.method === 'POST') {
+          return json({ count: 42 })
+        }
+        if (url.pathname === '/rest/api/3/search/jql') {
+          const token = url.searchParams.get('nextPageToken')
+          if (!token) {
+            return json({
+              issues: [
+                { key: 'DGT-2', fields: { summary: 'Two', updated: '2026-12-22T10:00:00Z' } },
+              ],
+              nextPageToken: 'tok-2',
+              isLast: false,
+            })
+          }
+          return json({
+            issues: [{ key: 'DGT-1', fields: { summary: 'One', updated: '2026-12-21T10:00:00Z' } }],
+            isLast: true,
+          })
+        }
+        return json({}, 404)
+      },
+    })
+
+    expect(await cloudClient.countIssues()).toBe(42)
+    const p1 = await cloudClient.searchIssuesPage('ORDER BY updated DESC', { limit: 1 })
+    expect(p1.issues.map((i) => i.key)).toEqual(['DGT-2'])
+    expect(p1.isLast).toBe(false)
+    expect(p1.nextPageToken).toBe('tok-2')
+    const p2 = await cloudClient.searchIssuesPage('ORDER BY updated DESC', {
+      limit: 1,
+      nextPageToken: p1.nextPageToken,
+    })
+    expect(p2.issues.map((i) => i.key)).toEqual(['DGT-1'])
+    expect(p2.isLast).toBe(true)
+
+    const dcClient = jiraClient({
+      url: 'https://jira.example.com',
+      flavor: 'datacenter',
+      auth: { kind: 'bearer', token: 'tok' },
+      fetch: async (input) => {
+        const url = new URL(input)
+        if (url.pathname === '/rest/api/2/search') {
+          const maxResults = Number(url.searchParams.get('maxResults'))
+          const startAt = Number(url.searchParams.get('startAt') ?? '0')
+          if (maxResults === 1 && url.searchParams.get('fields') === 'key') {
+            return json({
+              startAt: 0,
+              maxResults: 1,
+              total: 2,
+              issues: [{ key: 'DC-2', fields: {} }],
+            })
+          }
+          if (startAt === 0) {
+            return json({
+              startAt: 0,
+              maxResults: 1,
+              total: 2,
+              issues: [{ key: 'DC-2', fields: { summary: 'Two' } }],
+            })
+          }
+          return json({
+            startAt: 1,
+            maxResults: 1,
+            total: 2,
+            issues: [{ key: 'DC-1', fields: { summary: 'One' } }],
+          })
+        }
+        return json({}, 404)
+      },
+    })
+
+    expect(await dcClient.countIssues()).toBe(2)
+    const d1 = await dcClient.searchIssuesPage('ORDER BY updated DESC', { limit: 1 })
+    expect(d1.issues.map((i) => i.key)).toEqual(['DC-2'])
+    expect(d1.nextStartAt).toBe(1)
+    expect(d1.isLast).toBe(false)
+    const d2 = await dcClient.searchIssuesPage('ORDER BY updated DESC', {
+      limit: 1,
+      startAt: d1.nextStartAt,
+    })
+    expect(d2.issues.map((i) => i.key)).toEqual(['DC-1'])
+    expect(d2.isLast).toBe(true)
+  })
 })

@@ -93,6 +93,7 @@ export function retryDelayFrom(headers: HeadersLike, now: number): number | unde
   for (const name of [
     'ratelimit-reset',
     'x-ratelimit-reset',
+    'x-beta-ratelimit-reset',
     'x-ratelimit-reset-requests',
     'x-ratelimit-reset-tokens',
   ]) {

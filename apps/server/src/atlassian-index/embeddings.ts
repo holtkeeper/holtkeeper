@@ -58,6 +58,16 @@ async function resolveEmbeddingEndpoint(
   return undefined
 }
 
+export async function hasEmbeddingProvider(deps: ServerDeps): Promise<boolean> {
+  if (deps.languageModel) return false
+  const creds = await deps.store.credentials.list().catch(() => [])
+  return creds.some((cred) => {
+    if (cred.kind !== 'ai-sdk') return false
+    const pkg = typeof cred.options?.['package'] === 'string' ? cred.options['package'] : ''
+    return SUPPORTED_PACKAGES.has(pkg)
+  })
+}
+
 export async function embedTexts(
   deps: ServerDeps,
   texts: readonly string[],

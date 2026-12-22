@@ -1,4 +1,5 @@
 import {
+  type AtlassianIndexDetailedStats,
   type AtlassianIndexStats,
   type AtlassianIndexStore,
   type IndexedConfluencePageRecord,
@@ -445,6 +446,110 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
         ...(confStats?.last_indexed_at
           ? { lastConfluenceIndexedAt: iso(confStats.last_indexed_at) }
           : {}),
+      }
+    },
+    async detailedStats(): Promise<AtlassianIndexDetailedStats> {
+      const { sql, t } = await db()
+      const projectRows: {
+        project_key: string
+        project_name: string | null
+        total: number
+        todo_count: number
+        in_progress_count: number
+        done_count: number
+        embedded_count: number
+        last_issue_updated_at: Date | string | null
+        last_indexed_at: Date | string
+      }[] = await sql`
+        SELECT project_key,
+          max(project_name) AS project_name,
+          count(*)::int AS total,
+          count(*) FILTER (WHERE status_category = 'todo')::int AS todo_count,
+          count(*) FILTER (WHERE status_category = 'in_progress')::int AS in_progress_count,
+          count(*) FILTER (WHERE status_category = 'done')::int AS done_count,
+          count(*) FILTER (WHERE embedding IS NOT NULL)::int AS embedded_count,
+          max(issue_updated_at) AS last_issue_updated_at,
+          max(indexed_at) AS last_indexed_at
+        FROM ${t.atlassianJiraIssues}
+        GROUP BY project_key
+        ORDER BY total DESC, project_key ASC`
+      const spaceRows: {
+        space_key: string
+        space_name: string | null
+        total: number
+        restricted_count: number
+        embedded_count: number
+        last_page_updated_at: Date | string | null
+        last_indexed_at: Date | string
+      }[] = await sql`
+        SELECT space_key,
+          max(space_name) AS space_name,
+          count(*)::int AS total,
+          count(*) FILTER (WHERE is_restricted)::int AS restricted_count,
+          count(*) FILTER (WHERE embedding IS NOT NULL)::int AS embedded_count,
+          max(page_updated_at) AS last_page_updated_at,
+          max(indexed_at) AS last_indexed_at
+        FROM ${t.atlassianConfluencePages}
+        GROUP BY space_key
+        ORDER BY total DESC, space_key ASC`
+
+      let jiraIssues = 0
+      let embeddedJiraIssues = 0
+      let lastJiraIndexedAt: string | undefined
+      const projects = projectRows.map((row) => {
+        jiraIssues += row.total
+        embeddedJiraIssues += row.embedded_count
+        const indexedAt = iso(row.last_indexed_at)
+        if (!lastJiraIndexedAt || indexedAt > lastJiraIndexedAt) lastJiraIndexedAt = indexedAt
+        return {
+          projectKey: row.project_key,
+          ...(row.project_name !== null ? { projectName: row.project_name } : {}),
+          total: row.total,
+          todoCount: row.todo_count,
+          inProgressCount: row.in_progress_count,
+          doneCount: row.done_count,
+          embeddedCount: row.embedded_count,
+          ...(row.last_issue_updated_at !== null
+            ? { lastIssueUpdatedAt: iso(row.last_issue_updated_at) }
+            : {}),
+          lastIndexedAt: indexedAt,
+        }
+      })
+
+      let confluencePages = 0
+      let embeddedConfluencePages = 0
+      let lastConfluenceIndexedAt: string | undefined
+      const spaces = spaceRows.map((row) => {
+        confluencePages += row.total
+        embeddedConfluencePages += row.embedded_count
+        const indexedAt = iso(row.last_indexed_at)
+        if (!lastConfluenceIndexedAt || indexedAt > lastConfluenceIndexedAt) {
+          lastConfluenceIndexedAt = indexedAt
+        }
+        return {
+          spaceKey: row.space_key,
+          ...(row.space_name !== null ? { spaceName: row.space_name } : {}),
+          total: row.total,
+          restrictedCount: row.restricted_count,
+          embeddedCount: row.embedded_count,
+          ...(row.last_page_updated_at !== null
+            ? { lastPageUpdatedAt: iso(row.last_page_updated_at) }
+            : {}),
+          lastIndexedAt: indexedAt,
+        }
+      })
+
+      return {
+        jiraIssues,
+        jiraProjects: projects.length,
+        confluencePages,
+        confluenceSpaces: spaces.length,
+        embeddedJiraIssues,
+        embeddedConfluencePages,
+        ...(lastJiraIndexedAt ? { lastJiraIndexedAt } : {}),
+        ...(lastConfluenceIndexedAt ? { lastConfluenceIndexedAt } : {}),
+        projects,
+        spaces,
       }
     },
   }

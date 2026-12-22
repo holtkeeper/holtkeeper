@@ -3,6 +3,7 @@ import { confluenceFromCredential } from '@holtkeeper/confluence'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { CredentialService } from '@holtkeeper/credentials'
 import type { RepoRef } from '@holtkeeper/forge'
+import type { Limiter } from '@holtkeeper/limits'
 import { resolveSetting } from '@holtkeeper/settings'
 import type { Store } from '@holtkeeper/store'
 import {
@@ -12,19 +13,28 @@ import {
   trackersSchema,
 } from '@holtkeeper/tracker'
 
+import { atlassianCredentialFetch } from './atlassian-limits.ts'
+
 interface DocumentDeps {
   config: HoltkeeperConfig
   store: Store
   credentials: Pick<CredentialService, 'reveal'>
+  limiter?: Limiter
 }
 
-async function confluenceFor({ store, credentials }: DocumentDeps, repo: RepoRef) {
+async function confluenceFor({ store, credentials, limiter }: DocumentDeps, repo: RepoRef) {
   const credential = (await store.credentials.list())
     .filter((c) => c.kind === 'confluence' && scopeCoversRepo(c.scope, repo))
     .toSorted((a, b) => scopeSpecificity(b.scope) - scopeSpecificity(a.scope))[0]
-  return credential
-    ? confluenceFromCredential(credential, await credentials.reveal(credential.id))
-    : undefined
+  if (!credential) return undefined
+  const [secret, fetchImpl] = await Promise.all([
+    credentials.reveal(credential.id),
+    atlassianCredentialFetch({ store, ...(limiter ? { limiter } : {}) }, credential),
+  ])
+  return confluenceFromCredential(credential, secret, {
+    fetch: fetchImpl,
+    retries: limiter ? 0 : 1,
+  })
 }
 
 /**

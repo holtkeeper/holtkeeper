@@ -42,6 +42,8 @@ describe('retryDelayFrom', () => {
         now,
       ),
     ).toBe(15_000)
+    expect(retryDelayFrom({ 'X-RateLimit-Reset': '2026-10-30T10:01Z' }, now)).toBe(60_000)
+    expect(retryDelayFrom({ 'x-beta-ratelimit-reset': '5' }, now)).toBe(5000)
     expect(retryDelayFrom({ 'x-ratelimit-reset': 'soon' }, now)).toBeUndefined()
     expect(retryDelayFrom(new Headers(), now)).toBeUndefined()
   })
@@ -89,6 +91,18 @@ describe('policies', () => {
     expect(defaultLimitPolicy({ id: '1', kind: 'gitlab' })).toMatchObject({
       maxConcurrent: 8,
       requestsPerMinute: 300,
+    })
+    expect(defaultLimitPolicy({ id: 'j1', kind: 'jira' })).toMatchObject({
+      maxConcurrent: 4,
+      requestsPerMinute: 120,
+      burst: 30,
+      pollShare: 0.25,
+    })
+    expect(defaultLimitPolicy({ id: 'cf1', kind: 'confluence' })).toMatchObject({
+      maxConcurrent: 4,
+      requestsPerMinute: 120,
+      burst: 30,
+      pollShare: 0.25,
     })
     expect(
       defaultLimitPolicy({ id: '2', kind: 'ai', options: { tokensPerMinute: 40_000 } }),

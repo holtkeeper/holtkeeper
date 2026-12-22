@@ -1,11 +1,9 @@
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { ForgeFetch, RepoRef } from '@holtkeeper/forge'
 import {
-  type LimitPolicy,
   type LimitedCredential,
   type Limiter,
   createLimiter,
-  limitsCredentialsSetting,
   limitFetch,
   limitJobs,
   resolveLimitPolicy,
@@ -13,21 +11,12 @@ import {
 import type { Job, SettingEntry, Store } from '@holtkeeper/store'
 
 import { findProviderCredential, providerReference } from './agent.ts'
+import { globalLimits } from './atlassian-limits.ts'
+
+export { globalLimits }
 
 /** Limiter key of a forge that has no stored credential. */
 export const forgeLimitKey = (forgeId: string) => `forge:${forgeId}`
-
-/** The `limits.credentials` value for everything (the entry with `scope.all`), if any. */
-export function globalLimits(
-  entries: readonly SettingEntry[],
-): Record<string, LimitPolicy> | undefined {
-  const entry = entries.find(
-    (e) => e.key === 'limits.credentials' && e.scope.all === true && !e.secret,
-  )
-  if (!entry) return undefined
-  const parsed = limitsCredentialsSetting.schema.safeParse(entry.value)
-  return parsed.success ? parsed.data : undefined
-}
 
 /**
  * A `fetch` for one forge credential that draws from the shared limiter. The policy is resolved

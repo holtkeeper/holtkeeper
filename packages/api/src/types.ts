@@ -5076,8 +5076,82 @@ export interface SlackKnowledgeIndexView {
   confluencePages: number
   confluenceSpaces: number
   confluenceAuthMode: 'global' | 'user-pool' | 'none'
+  jiraTotalEstimated?: number
+  jiraBackfillComplete?: boolean
+  confluenceTotalEstimated?: number
+  confluenceBackfillComplete?: boolean
+  throttledUntil?: Timestamp
+  lastError?: string
   lastSyncedAt?: Timestamp
   running: boolean
+}
+
+export interface AtlassianRateLimitView {
+  key: string
+  credentialId?: string
+  name: string
+  kind: 'jira' | 'confluence'
+  source: 'default' | 'configured'
+  policy: LimitUsagePolicy
+  requestsLastHour: number
+  inFlight: number
+  queued: number
+  requestsLeft?: number
+  coolDownUntil?: Timestamp
+  last429At?: Timestamp
+}
+
+export interface AtlassianKnowledgeProjectView {
+  projectKey: string
+  projectName?: string
+  total: number
+  todoCount: number
+  inProgressCount: number
+  doneCount: number
+  embeddedCount: number
+  lastIssueUpdatedAt?: Timestamp
+  lastIndexedAt: Timestamp
+}
+
+export interface AtlassianKnowledgeSpaceView {
+  spaceKey: string
+  spaceName?: string
+  total: number
+  restrictedCount: number
+  embeddedCount: number
+  lastPageUpdatedAt?: Timestamp
+  lastIndexedAt: Timestamp
+}
+
+export interface AtlassianKnowledgeStatusView {
+  jira: {
+    indexedIssues: number
+    projectCount: number
+    embeddedIssues: number
+    totalEstimated?: number
+    backfillComplete: boolean
+    highWaterUpdated?: Timestamp
+    lastIndexedAt?: Timestamp
+    lastError?: string
+    projects: AtlassianKnowledgeProjectView[]
+  }
+  confluence: {
+    indexedPages: number
+    spaceCount: number
+    embeddedPages: number
+    authMode: 'global' | 'user-pool' | 'none'
+    totalEstimated?: number
+    backfillComplete: boolean
+    highWaterUpdated?: Timestamp
+    lastIndexedAt?: Timestamp
+    lastError?: string
+    spaces: AtlassianKnowledgeSpaceView[]
+  }
+  embeddingsEnabled: boolean
+  running: boolean
+  lastSyncedAt?: Timestamp
+  throttledUntil?: Timestamp
+  rateLimits: AtlassianRateLimitView[]
 }
 
 export interface SlackOpsOverview {

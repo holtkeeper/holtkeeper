@@ -54,7 +54,7 @@ test('the rail holds the workspaces in order, with Settings at the bottom', () =
     ['security', ['/security', '/security/licenses', '/security/secret-reports']],
     ['libraries', ['/libraries', '/libraries/stack', '/libraries/public-api']],
     ['releases', ['/releases', '/releases/compare', '/releases/qa']],
-    ['jira', ['/jira', '/jira/activity']],
+    ['jira', ['/jira', '/jira/activity', '/jira/knowledge']],
     ['slack', ['/slack', '/slack/memory', '/slack/activity']],
     ['ops', ['/ops/spend', '/ops/runs']],
     [
@@ -194,6 +194,7 @@ test('the active entry is the longest path prefix', () => {
   expect(activeNav('/releases/qa/ABC-1')?.label).toBe('QA')
   expect(activeNav('/jira')?.label).toBe('Boards')
   expect(activeNav('/jira/activity')?.label).toBe('Activity')
+  expect(activeNav('/jira/knowledge')?.label).toBe('Knowledge')
   expect(activeNav('/slack')?.label).toBe('Channels')
   expect(activeNav('/slack/memory')?.label).toBe('Memory')
   expect(activeNav('/slack/activity')?.label).toBe('Activity')

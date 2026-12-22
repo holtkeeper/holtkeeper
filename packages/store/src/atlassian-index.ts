@@ -1,6 +1,9 @@
 import type {
+  AtlassianConfluenceSpaceStat,
+  AtlassianIndexDetailedStats,
   AtlassianIndexStats,
   AtlassianIndexStore,
+  AtlassianJiraProjectStat,
   IndexedConfluencePageRecord,
   IndexedJiraIssueRecord,
   ScoredIndexedConfluencePage,
@@ -340,6 +343,88 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
         confluenceSpaces: confSpaces.size,
         ...(lastJiraIndexedAt ? { lastJiraIndexedAt } : {}),
         ...(lastConfluenceIndexedAt ? { lastConfluenceIndexedAt } : {}),
+      }
+    },
+    async detailedStats(): Promise<AtlassianIndexDetailedStats> {
+      const projectMap = new Map<string, AtlassianJiraProjectStat>()
+      let embeddedJiraIssues = 0
+      let lastJiraIndexedAt: string | undefined
+      for (const item of jira.values()) {
+        if (item.embedding?.byteLength) embeddedJiraIssues += 1
+        if (!lastJiraIndexedAt || item.indexedAt > lastJiraIndexedAt) {
+          lastJiraIndexedAt = item.indexedAt
+        }
+        const prev = projectMap.get(item.projectKey) ?? {
+          projectKey: item.projectKey,
+          ...(item.projectName ? { projectName: item.projectName } : {}),
+          total: 0,
+          todoCount: 0,
+          inProgressCount: 0,
+          doneCount: 0,
+          embeddedCount: 0,
+          lastIndexedAt: item.indexedAt,
+        }
+        prev.total += 1
+        if (item.statusCategory === 'todo') prev.todoCount += 1
+        else if (item.statusCategory === 'in_progress') prev.inProgressCount += 1
+        else if (item.statusCategory === 'done') prev.doneCount += 1
+        if (item.embedding?.byteLength) prev.embeddedCount += 1
+        if (!prev.projectName && item.projectName) prev.projectName = item.projectName
+        if (
+          item.issueUpdatedAt &&
+          (!prev.lastIssueUpdatedAt || item.issueUpdatedAt > prev.lastIssueUpdatedAt)
+        ) {
+          prev.lastIssueUpdatedAt = item.issueUpdatedAt
+        }
+        if (item.indexedAt > prev.lastIndexedAt) prev.lastIndexedAt = item.indexedAt
+        projectMap.set(item.projectKey, prev)
+      }
+
+      const spaceMap = new Map<string, AtlassianConfluenceSpaceStat>()
+      let embeddedConfluencePages = 0
+      let lastConfluenceIndexedAt: string | undefined
+      for (const item of pages.values()) {
+        if (item.embedding?.byteLength) embeddedConfluencePages += 1
+        if (!lastConfluenceIndexedAt || item.indexedAt > lastConfluenceIndexedAt) {
+          lastConfluenceIndexedAt = item.indexedAt
+        }
+        const prev = spaceMap.get(item.spaceKey) ?? {
+          spaceKey: item.spaceKey,
+          ...(item.spaceName ? { spaceName: item.spaceName } : {}),
+          total: 0,
+          restrictedCount: 0,
+          embeddedCount: 0,
+          lastIndexedAt: item.indexedAt,
+        }
+        prev.total += 1
+        if (item.isRestricted) prev.restrictedCount += 1
+        if (item.embedding?.byteLength) prev.embeddedCount += 1
+        if (!prev.spaceName && item.spaceName) prev.spaceName = item.spaceName
+        if (
+          item.pageUpdatedAt &&
+          (!prev.lastPageUpdatedAt || item.pageUpdatedAt > prev.lastPageUpdatedAt)
+        ) {
+          prev.lastPageUpdatedAt = item.pageUpdatedAt
+        }
+        if (item.indexedAt > prev.lastIndexedAt) prev.lastIndexedAt = item.indexedAt
+        spaceMap.set(item.spaceKey, prev)
+      }
+
+      return {
+        jiraIssues: jira.size,
+        jiraProjects: projectMap.size,
+        confluencePages: pages.size,
+        confluenceSpaces: spaceMap.size,
+        embeddedJiraIssues,
+        embeddedConfluencePages,
+        ...(lastJiraIndexedAt ? { lastJiraIndexedAt } : {}),
+        ...(lastConfluenceIndexedAt ? { lastConfluenceIndexedAt } : {}),
+        projects: [...projectMap.values()].toSorted(
+          (a, b) => b.total - a.total || a.projectKey.localeCompare(b.projectKey),
+        ),
+        spaces: [...spaceMap.values()].toSorted(
+          (a, b) => b.total - a.total || a.spaceKey.localeCompare(b.spaceKey),
+        ),
       }
     },
   }
