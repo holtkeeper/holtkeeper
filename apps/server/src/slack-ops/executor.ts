@@ -5,8 +5,10 @@ import type { SlackOpsChannelRecord, SlackOpsWatcherRecord } from '@holtkeeper/s
 import { appendAudit } from '../audit.ts'
 import { type ServerDeps, parseRepo } from '../context.ts'
 import {
+  type SlackApi,
   type SlackDirectory,
   type SlackPoster,
+  slackWebApi,
   slackWebDirectory,
   slackWebPoster,
 } from '../slack/client.ts'
@@ -28,6 +30,7 @@ export const slackClientsFor = async (
   | {
       poster: SlackPoster
       directory: SlackDirectory
+      reactions: SlackApi
     }
   | undefined
 > => {
@@ -40,7 +43,10 @@ export const slackClientsFor = async (
     token: conn.botToken,
     ...(deps.slackFetch ? { fetch: deps.slackFetch } : {}),
   })
-  return { poster, directory }
+  const reactions: SlackApi =
+    deps.slackApi?.(conn.botToken) ??
+    slackWebApi({ token: conn.botToken, ...(deps.slackFetch ? { fetch: deps.slackFetch } : {}) })
+  return { poster, directory, reactions }
 }
 
 export async function resolveSlackActor(

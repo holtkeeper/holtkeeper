@@ -17,7 +17,10 @@ import {
   JiraApiError,
   type JiraOptions,
   adfText,
+  createJiraTransport,
   isCloud,
+  isJiraScopeMismatch,
+  jiraErrorMessage,
   jiraTracker,
   parseJiraCredentialOptions,
 } from './tracker.ts'
@@ -382,9 +385,6 @@ const boardWebUrl = (root: string, board: z.infer<typeof boardSchema>): string =
     : `${root}/secure/RapidBoard.jspa?rapidView=${board.id}`
 }
 
-const failed = (what: string, status: number) =>
-  new JiraApiError(status, `Jira ${what} failed with ${status}`)
-
 /**
  * Creates a `JiraClient` for one Jira site: read-only `IssueTracker` lookups plus Agile board
  * discovery, column/status resolution, changelog transitions, issue comments and native ADF/Wiki
@@ -398,12 +398,12 @@ export function jiraClient(options: JiraOptions): JiraClient {
   const agile = `${root}/rest/agile/1.0`
   const browse = base.hostname === 'api.atlassian.com' ? undefined : `${root}/browse`
   const projects = options.projects?.length ? new Set(options.projects) : undefined
-  const send = options.fetch ?? fetch
+  const send = createJiraTransport(base, options)
   const authorization =
     options.auth.kind === 'basic'
       ? `Basic ${btoa(`${options.auth.email}:${options.auth.token}`)}`
       : `Bearer ${options.auth.token}`
-  const tracker = jiraTracker(options)
+  const tracker = jiraTracker({ ...options, fetch: send })
 
   const allowedProject = (projectKey: string) =>
     /^[A-Z][A-Z0-9_]+$/u.test(projectKey) && (!projects || projects.has(projectKey))
@@ -484,7 +484,18 @@ export function jiraClient(options: JiraOptions): JiraClient {
 
   const readCurrentUser = async (): Promise<JiraUser> => {
     const { status, body } = await request('GET', `${api}/myself`)
-    if (status !== 200) throw failed('myself', status)
+    if (status !== 200) {
+      if (flavor === 'cloud' && isJiraScopeMismatch(status, body)) {
+        const email = options.auth.kind === 'basic' ? options.auth.email : undefined
+        const localPart = email?.split('@')[0]?.trim()
+        return {
+          id: email ?? 'jira-scoped-token',
+          displayName: localPart || 'Jira service account',
+          ...(email ? { email } : {}),
+        }
+      }
+      throw jiraErrorMessage('myself', status, body)
+    }
     const parsed = userSchema.safeParse(body)
     if (!parsed.success) throw new JiraApiError(status, 'Jira myself returned unexpected data')
     const data = parsed.data
@@ -496,6 +507,56 @@ export function jiraClient(options: JiraOptions): JiraClient {
       displayName: data.displayName ?? data.name ?? id,
       ...(data.emailAddress ? { email: data.emailAddress } : {}),
       ...(avatarUrl ? { avatarUrl } : {}),
+    }
+  }
+
+  const readBoardConfig = async (boardId: number): Promise<JiraBoardConfig> => {
+    const [{ status, body }, catalog] = await Promise.all([
+      request('GET', `${agile}/board/${boardId}/configuration`),
+      statusesById(),
+    ])
+    if (status !== 200) throw jiraErrorMessage(`board ${boardId} configuration`, status, body)
+    const parsed = boardConfigSchema.safeParse(body)
+    if (!parsed.success)
+      throw new JiraApiError(status, 'Jira board configuration returned unexpected data')
+    const columns: JiraBoardColumn[] = (parsed.data.columnConfig?.columns ?? []).map((col) => ({
+      name: col.name,
+      statuses: (col.statuses ?? []).map((entry) => {
+        const known = catalog.get(entry.id)
+        const category = categories[entry.statusCategory?.key ?? ''] ?? known?.category
+        return {
+          id: entry.id,
+          name: entry.name ?? known?.name ?? col.name,
+          ...(category ? { category } : {}),
+        }
+      }),
+    }))
+    return {
+      boardId,
+      name: parsed.data.name ?? `Board ${boardId}`,
+      ...(parsed.data.location?.projectKey ? { projectKey: parsed.data.location.projectKey } : {}),
+      columns,
+    }
+  }
+
+  const pushBoardIssues = (
+    rawIssues: readonly z.infer<typeof agileIssueSchema>[],
+    out: JiraBoardIssue[],
+  ) => {
+    for (const raw of rawIssues) {
+      if (!allowedKey(raw.key)) continue
+      const category = categories[raw.fields.status?.statusCategory?.key ?? '']
+      out.push({
+        key: raw.key,
+        title: raw.fields.summary ?? raw.key,
+        ...(raw.fields.status?.id ? { statusId: raw.fields.status.id } : {}),
+        ...(raw.fields.status?.name ? { status: raw.fields.status.name } : {}),
+        ...(category ? { category } : {}),
+        ...(raw.fields.issuetype?.name ? { type: raw.fields.issuetype.name } : {}),
+        ...(raw.fields.created ? { createdAt: raw.fields.created } : {}),
+        ...(raw.fields.updated ? { updatedAt: raw.fields.updated } : {}),
+        ...(browse ? { url: `${browse}/${raw.key}` } : {}),
+      })
     }
   }
 
@@ -519,7 +580,7 @@ export function jiraClient(options: JiraOptions): JiraClient {
         })
         // oxlint-disable-next-line no-await-in-loop -- sequential pagination over Jira Agile boards
         const { status, body } = await request('GET', `${agile}/board?${params.toString()}`)
-        if (status !== 200) throw failed('boards', status)
+        if (status !== 200) throw jiraErrorMessage('boards', status, body)
         const parsed = boardsPageSchema.safeParse(body)
         if (!parsed.success) throw new JiraApiError(status, 'Jira boards returned unexpected data')
         for (const raw of parsed.data.values) {
@@ -548,36 +609,7 @@ export function jiraClient(options: JiraOptions): JiraClient {
       return boards
     },
 
-    async boardConfiguration(boardId) {
-      const [{ status, body }, catalog] = await Promise.all([
-        request('GET', `${agile}/board/${boardId}/configuration`),
-        statusesById(),
-      ])
-      if (status !== 200) throw failed(`board ${boardId} configuration`, status)
-      const parsed = boardConfigSchema.safeParse(body)
-      if (!parsed.success)
-        throw new JiraApiError(status, 'Jira board configuration returned unexpected data')
-      const columns: JiraBoardColumn[] = (parsed.data.columnConfig?.columns ?? []).map((col) => ({
-        name: col.name,
-        statuses: (col.statuses ?? []).map((entry) => {
-          const known = catalog.get(entry.id)
-          const category = categories[entry.statusCategory?.key ?? ''] ?? known?.category
-          return {
-            id: entry.id,
-            name: entry.name ?? known?.name ?? col.name,
-            ...(category ? { category } : {}),
-          }
-        }),
-      }))
-      return {
-        boardId,
-        name: parsed.data.name ?? `Board ${boardId}`,
-        ...(parsed.data.location?.projectKey
-          ? { projectKey: parsed.data.location.projectKey }
-          : {}),
-        columns,
-      }
-    },
+    boardConfiguration: readBoardConfig,
 
     async listBoardIssues(boardId, query) {
       const cleanIds = query.statusIds.filter((id) => /^\w[\w -]{0,80}$/u.test(id))
@@ -600,25 +632,36 @@ export function jiraClient(options: JiraOptions): JiraClient {
           'GET',
           `${agile}/board/${boardId}/issue?${params.toString()}`,
         )
-        if (status !== 200) throw failed(`board ${boardId} issues`, status)
+        if (status !== 200) {
+          if (flavor === 'cloud' && (status === 401 || status === 410) && startAt === 0) {
+            // oxlint-disable-next-line no-await-in-loop -- one-time fallback to search/jql
+            const cfg = await readBoardConfig(boardId).catch(() => undefined)
+            if (cfg?.projectKey && allowedProject(cfg.projectKey)) {
+              const fallbackParams = new URLSearchParams({
+                jql: `project = "${cfg.projectKey}" AND ${jql}`,
+                fields: 'summary,status,issuetype,created,updated',
+                maxResults: String(limit),
+              })
+              // oxlint-disable-next-line no-await-in-loop -- one-time fallback to search/jql
+              const fallback = await request(
+                'GET',
+                `${api}/search/jql?${fallbackParams.toString()}`,
+              )
+              if (fallback.status === 200) {
+                const parsedFallback = agileIssuesPageSchema.safeParse(fallback.body)
+                if (parsedFallback.success) {
+                  pushBoardIssues(parsedFallback.data.issues, found)
+                  return found
+                }
+              }
+            }
+          }
+          throw jiraErrorMessage(`board ${boardId} issues`, status, body)
+        }
         const parsed = agileIssuesPageSchema.safeParse(body)
         if (!parsed.success)
           throw new JiraApiError(status, 'Jira board issues returned unexpected data')
-        for (const raw of parsed.data.issues) {
-          if (!allowedKey(raw.key)) continue
-          const category = categories[raw.fields.status?.statusCategory?.key ?? '']
-          found.push({
-            key: raw.key,
-            title: raw.fields.summary ?? raw.key,
-            ...(raw.fields.status?.id ? { statusId: raw.fields.status.id } : {}),
-            ...(raw.fields.status?.name ? { status: raw.fields.status.name } : {}),
-            ...(category ? { category } : {}),
-            ...(raw.fields.issuetype?.name ? { type: raw.fields.issuetype.name } : {}),
-            ...(raw.fields.created ? { createdAt: raw.fields.created } : {}),
-            ...(raw.fields.updated ? { updatedAt: raw.fields.updated } : {}),
-            ...(browse ? { url: `${browse}/${raw.key}` } : {}),
-          })
-        }
+        pushBoardIssues(parsed.data.issues, found)
         if (
           parsed.data.issues.length < pageSize ||
           (parsed.data.total !== undefined &&
@@ -647,7 +690,7 @@ export function jiraClient(options: JiraOptions): JiraClient {
             `${api}/issue/${key}/changelog?${params.toString()}`,
           )
           if (status === 404 || status === 403 || status === 401) return []
-          if (status !== 200) throw failed(`issue ${key} changelog`, status)
+          if (status !== 200) throw jiraErrorMessage(`issue ${key} changelog`, status, body)
           const parsed = cloudChangelogPageSchema.safeParse(body)
           if (!parsed.success) return []
           histories.push(...parsed.data.values)
@@ -668,7 +711,7 @@ export function jiraClient(options: JiraOptions): JiraClient {
         `${api}/issue/${key}?fields=created&expand=changelog`,
       )
       if (status === 404 || status === 403 || status === 401) return []
-      if (status !== 200) throw failed(`issue ${key} changelog`, status)
+      if (status !== 200) throw jiraErrorMessage(`issue ${key} changelog`, status, body)
       const parsed = dcChangelogSchema.safeParse(body)
       return parsed.success ? extractTransitions(parsed.data.changelog?.histories ?? []) : []
     },
@@ -685,7 +728,7 @@ export function jiraClient(options: JiraOptions): JiraClient {
         `${api}/issue/${key}/comment?${params.toString()}`,
       )
       if (status === 404 || status === 403 || status === 401) return []
-      if (status !== 200) throw failed(`issue ${key} comments`, status)
+      if (status !== 200) throw jiraErrorMessage(`issue ${key} comments`, status, body)
       const parsed = commentsPageSchema.safeParse(body)
       if (!parsed.success) return []
       const sinceMs = query.since ? Date.parse(query.since) : undefined
@@ -719,7 +762,8 @@ export function jiraClient(options: JiraOptions): JiraClient {
       const { status, body } = await request('POST', `${api}/issue/${key}/comment`, {
         body: commentBody,
       })
-      if (status !== 201 && status !== 200) throw failed(`comment on ${key}`, status)
+      if (status !== 201 && status !== 200)
+        throw jiraErrorMessage(`comment on ${key}`, status, body)
       const parsed = commentPostedSchema.safeParse(body)
       if (!parsed.success)
         throw new JiraApiError(status, 'Jira comment post returned unexpected data')
@@ -738,7 +782,8 @@ export function jiraClient(options: JiraOptions): JiraClient {
         `${api}/issue/${key}/comment/${encodeURIComponent(commentId)}`,
         { body: commentBody },
       )
-      if (status !== 200) throw failed(`update comment ${commentId} on ${key}`, status)
+      if (status !== 200)
+        throw jiraErrorMessage(`update comment ${commentId} on ${key}`, status, body)
       const parsed = commentPostedSchema.safeParse(body)
       const id = parsed.success ? String(parsed.data.id) : commentId
       return {
@@ -809,7 +854,7 @@ export function jiraClient(options: JiraOptions): JiraClient {
         })
       }
       if (tempRes.status !== 200 && tempRes.status !== 201) {
-        throw failed('upload temporary avatar', tempRes.status)
+        throw jiraErrorMessage('upload temporary avatar', tempRes.status, tempRes.body)
       }
 
       const direct = avatarIdSchema.safeParse(tempRes.body)
@@ -841,7 +886,11 @@ export function jiraClient(options: JiraOptions): JiraClient {
           )
         }
         if (cropRes.status !== 200 && cropRes.status !== 201) {
-          throw failed('create avatar from temporary upload', cropRes.status)
+          throw jiraErrorMessage(
+            'create avatar from temporary upload',
+            cropRes.status,
+            cropRes.body,
+          )
         }
         const created = avatarIdSchema.safeParse(cropRes.body)
         if (!created.success) {
@@ -855,7 +904,7 @@ export function jiraClient(options: JiraOptions): JiraClient {
         body: JSON.stringify({ id: avatarId }),
       })
       if (assignRes.status !== 200 && assignRes.status !== 204) {
-        throw failed('set user avatar', assignRes.status)
+        throw jiraErrorMessage('set user avatar', assignRes.status, assignRes.body)
       }
     },
 

@@ -401,4 +401,89 @@ describe('jiraClient', () => {
     await cloud.fetchCurrentUserAvatar?.()
     expect(new Headers(extReqs[1]!.init.headers).get('authorization')).toBeNull()
   })
+
+  test('routes Atlassian Cloud service account tokens through api.atlassian.com gateway and preserves site URLs', async () => {
+    const seen: string[] = []
+    const { fetch } = fakeFetch((url) => {
+      seen.push(url.href)
+      if (url.href === 'https://winfinity.atlassian.net/_edge/tenant_info') {
+        return json({ cloudId: 'cloud-123' })
+      }
+      if (url.href === 'https://api.atlassian.com/ex/jira/cloud-123/rest/api/3/myself') {
+        return json({ code: 401, message: 'Unauthorized; scope does not match' }, 401)
+      }
+      if (
+        url.href ===
+        'https://api.atlassian.com/ex/jira/cloud-123/rest/api/3/issue/ABH-952?fields=summary,status,issuetype,description'
+      ) {
+        return json({
+          key: 'ABH-952',
+          fields: {
+            summary: 'Test ticket',
+            status: { name: 'Testing', statusCategory: { key: 'indeterminate' } },
+            issuetype: { name: 'Task' },
+          },
+        })
+      }
+      if (url.href.startsWith('https://api.atlassian.com/ex/jira/cloud-123/rest/agile/1.0/board')) {
+        return json({ code: 401, message: 'Unauthorized; scope does not match' }, 401)
+      }
+      return json({}, 404)
+    })
+
+    const client = jiraClient({
+      url: 'https://winfinity.atlassian.net',
+      auth: { kind: 'basic', email: 'bot-svc@serviceaccount.atlassian.com', token: 'ATSTT3-fake' },
+      fetch,
+    })
+
+    const me = await client.currentUser()
+    expect(me).toEqual({
+      id: 'bot-svc@serviceaccount.atlassian.com',
+      displayName: 'bot-svc',
+      email: 'bot-svc@serviceaccount.atlassian.com',
+    })
+
+    const issue = await client.issue?.('ABH-952')
+    expect(issue?.key).toBe('ABH-952')
+    expect(issue?.url).toBe('https://winfinity.atlassian.net/browse/ABH-952')
+
+    let boardsError: unknown
+    try {
+      await client.listBoards()
+    } catch (error) {
+      boardsError = error
+    }
+    expect(boardsError).toBeInstanceOf(JiraApiError)
+    expect((boardsError as JiraApiError).message).toContain('scope does not match')
+    expect((boardsError as JiraApiError).message).toContain('read:board-scope:jira-software')
+    expect(seen).toContain('https://winfinity.atlassian.net/_edge/tenant_info')
+    expect(seen.every((href) => !href.startsWith('https://winfinity.atlassian.net/rest/'))).toBe(
+      true,
+    )
+  })
+
+  test('still throws on unauthenticated Cloud myself 401 without scope mismatch', async () => {
+    const { fetch } = fakeFetch((url) => {
+      if (url.href === 'https://winfinity.atlassian.net/_edge/tenant_info') {
+        return json({ cloudId: 'cloud-123' })
+      }
+      return json('Client must be authenticated to access this resource.', 401)
+    })
+
+    const client = jiraClient({
+      url: 'https://winfinity.atlassian.net',
+      auth: { kind: 'basic', email: 'bot-svc@serviceaccount.atlassian.com', token: 'ATSTT3-bad' },
+      fetch,
+    })
+
+    let err: unknown
+    try {
+      await client.currentUser()
+    } catch (error) {
+      err = error
+    }
+    expect(err).toBeInstanceOf(JiraApiError)
+    expect((err as JiraApiError).status).toBe(401)
+  })
 })

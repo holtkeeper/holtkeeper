@@ -3,7 +3,12 @@ import { z } from 'zod'
 
 import type { JiraDoc } from './doc.ts'
 import { renderJiraAdf, renderJiraWiki } from './doc.ts'
-import { JIRA_DESCRIPTION_MAX_CHARS, JiraApiError, adfText } from './tracker.ts'
+import {
+  JIRA_DESCRIPTION_MAX_CHARS,
+  JiraApiError,
+  adfText,
+  jiraErrorMessage as failed,
+} from './tracker.ts'
 
 /** Default byte ceiling (5 MB) when downloading a Jira attachment into memory. */
 export const JIRA_ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024
@@ -378,24 +383,6 @@ export interface JiraOperationsDeps {
     url: string,
     payload?: unknown,
   ) => Promise<{ status: number; body: unknown }>
-}
-
-const failed = (what: string, status: number, body?: unknown) => {
-  let detail = ''
-  if (body && typeof body === 'object') {
-    const rec = body as { errorMessages?: unknown; errors?: unknown }
-    const msgs: string[] = []
-    if (Array.isArray(rec.errorMessages)) {
-      for (const m of rec.errorMessages) if (typeof m === 'string' && m) msgs.push(m)
-    }
-    if (rec.errors && typeof rec.errors === 'object') {
-      for (const [k, v] of Object.entries(rec.errors)) {
-        if (typeof v === 'string' && v) msgs.push(`${k}: ${v}`)
-      }
-    }
-    if (msgs.length) detail = `: ${msgs.join('; ').slice(0, 260)}`
-  }
-  return new JiraApiError(status, `Jira ${what} failed with ${status}${detail}`)
 }
 
 export function createJiraOperations(deps: JiraOperationsDeps) {

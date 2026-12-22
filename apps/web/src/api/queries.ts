@@ -1998,12 +1998,6 @@ export const useSlackOpsInspect = (channelId: string | undefined, enabled = true
     staleTime: 60_000,
   })
 
-export const useSimulateSlackOps = () =>
-  useMutation({
-    mutationFn: ({ channelId, text }: { channelId: string; text: string }) =>
-      api.simulateSlackOps(channelId, text),
-  })
-
 export const useSlackOpsMemories = (filter: { channelId?: string; repo?: string } = {}) =>
   useQuery({
     queryKey: keys.slackOpsMemories(filter),

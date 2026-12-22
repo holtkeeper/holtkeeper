@@ -88,8 +88,161 @@ export class JiraApiError extends Error {
   }
 }
 
-const failed = (what: string, status: number) =>
-  new JiraApiError(status, `Jira ${what} failed with ${status}`)
+export function isJiraScopeMismatch(status: number, body: unknown): boolean {
+  if (status !== 401 && status !== 403) return false
+  if (!body || typeof body !== 'object') return false
+  const message = (body as { message?: unknown }).message
+  return typeof message === 'string' && message.toLowerCase().includes('scope does not match')
+}
+
+const scopeHintFor = (what: string): string => {
+  if (what.includes('board')) {
+    return ' (add read:board-scope:jira-software, read:issue:jira-software, and read:project:jira to the Jira token scopes)'
+  }
+  if (what.includes('myself') || what.includes('user')) {
+    return ' (add read:jira-user to the Jira token scopes)'
+  }
+  if (
+    what.includes('comment') ||
+    what.includes('create') ||
+    what.includes('update') ||
+    what.includes('transition') ||
+    what.includes('property') ||
+    what.includes('attachment')
+  ) {
+    return ' (add write:jira-work to the Jira token scopes)'
+  }
+  return ' (add read:jira-work to the Jira token scopes)'
+}
+
+export function jiraErrorMessage(what: string, status: number, body?: unknown): JiraApiError {
+  const msgs: string[] = []
+  if (body && typeof body === 'object') {
+    const rec = body as {
+      message?: unknown
+      error?: unknown
+      errorMessages?: unknown
+      errors?: unknown
+    }
+    if (typeof rec.message === 'string' && rec.message) msgs.push(rec.message)
+    if (typeof rec.error === 'string' && rec.error) msgs.push(rec.error)
+    if (Array.isArray(rec.errorMessages)) {
+      for (const m of rec.errorMessages) if (typeof m === 'string' && m) msgs.push(m)
+    }
+    if (rec.errors && typeof rec.errors === 'object') {
+      for (const [k, v] of Object.entries(rec.errors)) {
+        if (typeof v === 'string' && v) msgs.push(`${k}: ${v}`)
+      }
+    }
+  }
+  const detail = [...new Set(msgs)].join('; ').slice(0, 260)
+  const hint = detail.toLowerCase().includes('scope does not match') ? scopeHintFor(what) : ''
+  return new JiraApiError(
+    status,
+    `Jira ${what} failed with ${status}${detail ? `: ${detail}` : ''}${hint}`,
+  )
+}
+
+const wrappedTransports = new WeakSet<FetchLike>()
+const tenantCloudIds = new Map<string, Promise<string | undefined>>()
+const SCOPED_CLOUD_TOKEN = /^AT[SC]TT/u
+const tenantInfoSchema = z.object({ cloudId: z.string().trim().min(1) })
+
+export function createJiraTransport(
+  base: URL,
+  options: Pick<JiraOptions, 'auth' | 'fetch'>,
+): FetchLike {
+  const rawSend: FetchLike = options.fetch ?? fetch
+  if (wrappedTransports.has(rawSend) || !base.hostname.endsWith('.atlassian.net')) return rawSend
+  const root = base.href.replace(/\/+$/u, '')
+  const restPrefix = `${root}/rest/`
+  let localCloudIdPromise: Promise<string | undefined> | undefined
+
+  const fetchCloudId = async (): Promise<string | undefined> => {
+    try {
+      const response = await rawSend(`${root}/_edge/tenant_info`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        redirect: 'error',
+      })
+      if (response.status !== 200) return undefined
+      const parsed = tenantInfoSchema.safeParse(await response.json().catch(() => undefined))
+      return parsed.success ? parsed.data.cloudId : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const resolveCloudId = (): Promise<string | undefined> => {
+    if (options.fetch) {
+      localCloudIdPromise ??= fetchCloudId()
+      return localCloudIdPromise
+    }
+    const existing = tenantCloudIds.get(root)
+    if (existing) return existing
+    const pending = fetchCloudId().then((id) => {
+      if (!id) tenantCloudIds.delete(root)
+      return id
+    })
+    tenantCloudIds.set(root, pending)
+    return pending
+  }
+
+  let mode: 'direct' | 'gateway' | 'auto' = SCOPED_CLOUD_TOKEN.test(options.auth.token)
+    ? 'gateway'
+    : 'auto'
+
+  const transport: FetchLike = async (input, init) => {
+    if (!input.startsWith(restPrefix) || mode === 'direct') return rawSend(input, init)
+    const suffix = input.slice(root.length)
+    if (mode === 'gateway') {
+      const cloudId = await resolveCloudId()
+      if (!cloudId) return rawSend(input, init)
+      return rawSend(
+        `https://api.atlassian.com/ex/jira/${encodeURIComponent(cloudId)}${suffix}`,
+        init,
+      )
+    }
+    const directRes = await rawSend(input, init)
+    if (directRes.status !== 401 && directRes.status !== 403) {
+      mode = 'direct'
+      return directRes
+    }
+    const replayable =
+      !init.body ||
+      typeof init.body === 'string' ||
+      init.body instanceof Uint8Array ||
+      init.body instanceof FormData
+    if (!replayable) return directRes
+    const cloudId = await resolveCloudId()
+    if (!cloudId) {
+      mode = 'direct'
+      return directRes
+    }
+    const gatewayRes = await rawSend(
+      `https://api.atlassian.com/ex/jira/${encodeURIComponent(cloudId)}${suffix}`,
+      init,
+    ).catch(() => undefined)
+    if (!gatewayRes) return directRes
+    if (gatewayRes.ok) {
+      mode = 'gateway'
+      return gatewayRes
+    }
+    const text = await gatewayRes
+      .clone()
+      .text()
+      .catch(() => '')
+    if (text.toLowerCase().includes('scope does not match')) {
+      mode = 'gateway'
+      return gatewayRes
+    }
+    mode = 'direct'
+    return directRes
+  }
+
+  wrappedTransports.add(transport)
+  return transport
+}
 
 export const isCloud = (url: URL) =>
   url.hostname.endsWith('.atlassian.net') || url.hostname === 'api.atlassian.com'
@@ -110,7 +263,7 @@ export function jiraTracker(options: JiraOptions): IssueTracker {
   const api = flavor === 'cloud' ? `${root}/rest/api/3` : `${root}/rest/api/2`
   const browse = base.hostname === 'api.atlassian.com' ? undefined : `${root}/browse`
   const projects = options.projects?.length ? new Set(options.projects) : undefined
-  const send = options.fetch ?? fetch
+  const send = createJiraTransport(base, options)
   const authorization =
     options.auth.kind === 'basic'
       ? `Basic ${btoa(`${options.auth.email}:${options.auth.token}`)}`
@@ -154,7 +307,7 @@ export function jiraTracker(options: JiraOptions): IssueTracker {
   const one = async (key: string): Promise<Issue | undefined> => {
     const { status, body } = await get(`${api}/issue/${key}?fields=${fields}`)
     if (status === 404) return undefined
-    if (status !== 200) throw failed(`issue ${key}`, status)
+    if (status !== 200) throw jiraErrorMessage(`issue ${key}`, status, body)
     const parsed = issueSchema.safeParse(body)
     return parsed.success ? toIssue(parsed.data) : undefined
   }
@@ -164,7 +317,7 @@ export function jiraTracker(options: JiraOptions): IssueTracker {
       return undefined
     const { status, body } = await get(`${api}/issue/${key}?fields=${fields},description`)
     if (status === 404 || status === 401 || status === 403) return undefined
-    if (status !== 200) throw failed(`issue ${key}`, status)
+    if (status !== 200) throw jiraErrorMessage(`issue ${key}`, status, body)
     const parsed = detailsSchema.safeParse(body)
     if (!parsed.success) return undefined
     const description = descriptionText(parsed.data.fields.description)
@@ -194,7 +347,7 @@ export function jiraTracker(options: JiraOptions): IssueTracker {
     const path = flavor === 'cloud' ? 'search/jql' : 'search'
     const { status, body } = await get(`${api}/${path}?${params.toString()}`)
     if (status === 400) return singly(keys)
-    if (status !== 200) throw failed('search', status)
+    if (status !== 200) throw jiraErrorMessage('search', status, body)
     const parsed = searchSchema.safeParse(body)
     if (!parsed.success)
       throw new JiraApiError(status, 'Jira search returned an unexpected response')

@@ -45,7 +45,6 @@ import type {
   SlackOpsMemoryInput,
   SlackOpsMemoryRecord,
   SlackOpsOverview,
-  SlackOpsSimulateResult,
   SlackOpsWatcherRecord,
   SlackSettingsView,
   UpdateSlackOpsChannelInput,
@@ -840,10 +839,6 @@ export const api = {
       'GET',
       `/api/slack/ops/channels/${id(channelId)}/inspect`,
     ),
-  simulateSlackOps: (channelId: string, text: string) =>
-    request<SlackOpsSimulateResult>('POST', '/api/slack/ops/simulate', {
-      body: { channelId, text },
-    }),
   slackOpsMemories: (filter: { channelId?: string; repo?: string } = {}) =>
     request<{ memories: SlackOpsMemoryRecord[] }>('GET', '/api/slack/ops/memories', {
       query: toQuery(filter),

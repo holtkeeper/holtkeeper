@@ -83,6 +83,11 @@ const mapError = (error: unknown): never => {
   if (error instanceof UserJiraInputError) throw new HTTPException(400, { message: error.message })
   if (error instanceof JiraWebhookAuthError)
     throw new HTTPException(401, { message: error.message })
+  if (error instanceof JiraApiError) {
+    const status =
+      error.status === 404 ? 404 : error.status === 409 ? 409 : error.status === 413 ? 413 : 502
+    throw new HTTPException(status, { message: error.message })
+  }
   throw error
 }
 

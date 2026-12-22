@@ -1,5 +1,6 @@
 import type { Agent, TranscriptEntry } from '@holtkeeper/agent'
 import { defineTool } from '@holtkeeper/agent-tools'
+import type { SlackOpsProgressEvent } from '@holtkeeper/api'
 import type { SlackOpsChannelRecord } from '@holtkeeper/store'
 import { z } from 'zod'
 
@@ -7,6 +8,7 @@ import { aiLanguageOf } from '../ai-language.ts'
 import { type ServerDeps, parseRepo, repoKey } from '../context.ts'
 import { type SlackActor, executeProposal } from './executor.ts'
 import { inspectReleaseCandidate, inspectScopedRepos } from './inspector.ts'
+import { toSlackMrkdwn } from './mrkdwn.ts'
 import { type SlackReleaseProposal, type SlackThreadState, bumpVersionBy } from './proposals.ts'
 
 export interface AgentTurnResult {
@@ -39,9 +41,10 @@ export async function runSlackOpsAgent(
     state: SlackThreadState
     dryRun?: boolean
     agent?: Agent
+    onProgress?: (event: SlackOpsProgressEvent) => void
   },
 ): Promise<AgentTurnResult> {
-  const { channel, threadTs, actor, text, state, dryRun = false } = options
+  const { channel, threadTs, actor, text, state, dryRun = false, onProgress } = options
   const ops = deps.store.slackOps
   const transcript: TranscriptEntry[] = []
   const actions: Record<string, unknown>[] = []
@@ -50,12 +53,17 @@ export async function runSlackOpsAgent(
   let ignored = false
   const touchedRepos = new Set<string>()
 
+  onProgress?.({ phase: 'resolving', label: 'Loading channel repository scope and memory…' })
   const scoped = await inspectScopedRepos(deps, {
     scope: channel.scope,
     channelId: channel.channelId,
     notablePatterns: channel.notableJobPatterns,
     includeLiveForge: false,
     limit: 60,
+  })
+  onProgress?.({
+    phase: 'thinking',
+    label: `Evaluating message across ${scoped.length} scoped repositories…`,
   })
   const firstRepo = scoped[0] ? parseRepo(scoped[0].repo) : undefined
   const language =
@@ -90,6 +98,10 @@ export async function runSlackOpsAgent(
           'Lists repositories accessible to this Slack channel with package names, learned aliases and branch defaults.',
         input: z.object({}),
         run: async () => {
+          onProgress?.({
+            phase: 'tool',
+            label: `Checking ${scoped.length} channel projects and aliases…`,
+          })
           const summary = scoped.map((r) => ({
             repo: r.repo,
             shortName: r.shortName,
@@ -122,12 +134,18 @@ export async function runSlackOpsAgent(
           )
           if (!match) return `Repository "${repo}" is outside this channel's allowed scope.`
           touchedRepos.add(match.repo)
+          onProgress?.({
+            phase: 'tool',
+            label: `Inspecting branches, commits and tags of ${match.path}…`,
+            repo: match.repo,
+          })
           const ref = parseRepo(match.repo)!
           const info = await inspectReleaseCandidate(deps, ref, {
             ...(sourceBranch ? { sourceBranch } : {}),
             ...(targetBranch ? { targetBranch } : {}),
             ...(bump ? { bump } : {}),
           })
+          onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
           return info ? JSON.stringify(info, null, 2) : `Could not inspect ${match.repo}.`
         },
       }),
@@ -156,6 +174,10 @@ export async function runSlackOpsAgent(
         }),
         readOnly: false,
         run: async ({ kind, items }) => {
+          onProgress?.({
+            phase: 'tool',
+            label: `Preparing ${kind} confirmation card for ${items.length} project(s)…`,
+          })
           const resolvedItems: SlackReleaseProposal['items'] = []
           for (const item of items) {
             const match = scoped.find(
@@ -209,6 +231,7 @@ export async function runSlackOpsAgent(
             notablePatterns: channel.notableJobPatterns,
           }
           actions.push({ kind: 'propose', proposalId: createdProposal.id, op: kind })
+          onProgress?.({ phase: 'thinking', label: 'Drafting Slack reply…' })
           return `Proposal ${createdProposal.id} created for ${resolvedItems.map((i) => i.repo).join(', ')}. Wait for user confirmation.`
         },
       }),
@@ -221,6 +244,7 @@ export async function runSlackOpsAgent(
         }),
         readOnly: false,
         run: async ({ proposalId }) => {
+          onProgress?.({ phase: 'tool', label: 'Executing confirmed release proposal…' })
           const pending =
             (proposalId
               ? state.proposals.find((p) => p.id === proposalId && p.status === 'pending')
@@ -256,6 +280,7 @@ export async function runSlackOpsAgent(
           'Lists active MR merge, pipeline rollout and deploy watchers for this channel.',
         input: z.object({}),
         run: async () => {
+          onProgress?.({ phase: 'tool', label: 'Checking active pipeline watchers…' })
           const active =
             (await ops?.listWatchers({ channelId: channel.channelId, status: 'active' })) ?? []
           return JSON.stringify(
@@ -277,6 +302,7 @@ export async function runSlackOpsAgent(
         }),
         readOnly: false,
         run: async ({ kind, key, value, repo }) => {
+          onProgress?.({ phase: 'tool', label: `Saving ${kind} memory "${key}"…` })
           if (dryRun || !ops) {
             actions.push({ kind: 'would-save-memory', memoryKind: kind, key, value })
             return `Dry run: would save ${kind} memory "${key}" -> "${value}".`
@@ -319,6 +345,8 @@ export async function runSlackOpsAgent(
   const systemLines = [
     'You are Holtkeeper, a cautious release & deployment assistant inside Slack.',
     'Always respond concisely in the requested prose language while keeping repository paths, branches, tags, job names, and technical terms in English.',
+    'Format every reply in native Slack mrkdwn, never GitHub/CommonMark Markdown: use single *bold* (never **bold**), _italic_, `code`, and <https://...|label> links. Never output Markdown pipe tables (| col | col |) or # headings; present multi-repository lists as compact bullet points (• `group/repo` — ...).',
+    'When all scoped repositories belong to the same forge, omit the internal `forge:` prefix in user-facing text (write `wnf3/app`, not `winfinity:wnf3/app`).',
     `Response language: ${language}.`,
     'In smart mode, if a top-level message is casual chat unrelated to the channel playbook or scoped repositories, call ignore_message and stay silent.',
     'Never perform mutating actions without first calling propose_operation so the user sees a confirmation card with projects, tasks, and version bump options.',
@@ -366,8 +394,9 @@ export async function runSlackOpsAgent(
     },
   })
 
+  onProgress?.({ phase: 'done', label: 'Completed' })
   return {
-    replyText: result.text.trim(),
+    replyText: toSlackMrkdwn(result.text.trim()),
     ...(createdProposal ? { proposal: createdProposal } : {}),
     executed,
     ignored,

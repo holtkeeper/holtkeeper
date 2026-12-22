@@ -1130,4 +1130,64 @@ describe('Jira QA integration', () => {
     expect(auditPage.events).toHaveLength(1)
     expect(auditPage.events[0]?.target.id).toBe(cred.id)
   })
+
+  test('maps upstream JiraApiError on board refresh to 502 with scope hint instead of internal error', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+      validateOptions: validateJiraCredentialOptions,
+    })
+    await credentials.create({
+      name: 'cloud-svc',
+      kind: 'jira',
+      url: 'https://winfinity.atlassian.net',
+      secret: 'ATSTT3-fake',
+      scope: { all: true },
+      options: {
+        authKind: 'basic',
+        email: 'bot-svc@serviceaccount.atlassian.com',
+        flavor: 'cloud',
+      },
+    })
+
+    const seen: string[] = []
+    const app = createApp({
+      config: parseConfig({
+        server: { auth, store, vaultKey: '0123456789abcdef0123456789abcdef' },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, qaSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      jiraFetch: async (input: string) => {
+        seen.push(input)
+        if (input === 'https://winfinity.atlassian.net/_edge/tenant_info') {
+          return Response.json({ cloudId: 'cloud-123' })
+        }
+        return Response.json(
+          { code: 401, message: 'Unauthorized; scope does not match' },
+          { status: 401 },
+        )
+      },
+      now: () => new Date('2026-12-22T12:00:00.000Z'),
+    })
+
+    const res = await app.request('/api/jira/boards/refresh', {
+      method: 'POST',
+      headers: { 'x-forwarded-user': 'admin', 'x-forwarded-groups': 'admin' },
+    })
+    expect(res.status).toBe(502)
+    const body = (await res.json()) as { error: string }
+    expect(body.error).toContain('scope does not match')
+    expect(body.error).toContain('read:board-scope:jira-software')
+    expect(body.error).not.toBe('internal error')
+    expect(seen).toContain('https://winfinity.atlassian.net/_edge/tenant_info')
+  })
 })

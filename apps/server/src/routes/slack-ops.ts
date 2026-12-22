@@ -140,6 +140,41 @@ export function slackOpsRoutes(deps: ServerDeps) {
     )
   })
 
+  app.post('/slack/ops/simulate/stream', async (c) => {
+    const principal = authorizeRead(c)
+    const canSimulate =
+      can(principal, 'settings:write', GLOBAL) || hasAction(principal, 'analyses:run')
+    if (!canSimulate) throw new ForbiddenException('analyses:run')
+    const input = await readBody(c, simulateSchema)
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (event: string, data: unknown) => {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+        }
+        try {
+          const result = await service.simulate(input.channelId, input.text, (ev) => {
+            send('progress', ev)
+          })
+          send('result', result)
+        } catch (error) {
+          send('error', { error: error instanceof Error ? error.message : String(error) })
+        } finally {
+          controller.close()
+        }
+      },
+    })
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      },
+    })
+  })
+
   app.get('/slack/ops/memories', async (c) => {
     authorizeRead(c)
     const channelId = c.req.query('channelId')?.trim() || undefined

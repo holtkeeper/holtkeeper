@@ -5120,6 +5120,12 @@ export interface SlackOpsProposalView {
   messageTs?: string | undefined
 }
 
+export interface SlackOpsProgressEvent {
+  phase: 'resolving' | 'thinking' | 'tool' | 'done'
+  label: string
+  repo?: string
+}
+
 export interface SlackOpsSimulateResult {
   replyText: string
   repos: string[]

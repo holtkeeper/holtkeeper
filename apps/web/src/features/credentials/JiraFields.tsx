@@ -25,8 +25,10 @@ export function JiraFields({
           onChange={(authKind) => onChange({ authKind })}
         />
         <span className="text-xs text-muted">
-          Use Token only for Jira Data Center / Server PATs and bearer tokens, or Email + API token
-          for Jira Cloud (*.atlassian.net) personal API tokens.
+          Use Token only for Jira Data Center PATs or Atlassian Cloud service-account / scoped
+          tokens, or Email + API token for classic Jira Cloud personal tokens. Scoped Cloud tokens
+          need read:jira-work, write:jira-work, read:jira-user, read:board-scope:jira-software,
+          read:issue:jira-software, and read:project:jira.
         </span>
       </div>
 

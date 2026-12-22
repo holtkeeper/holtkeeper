@@ -1,5 +1,6 @@
 import { Button as HeroButton, buttonVariants } from '@heroui/react'
 import { Link, type LinkProps } from '@tanstack/react-router'
+import { Loader2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 /** Visual weight of a button, from most to least prominent. */
@@ -36,7 +37,18 @@ export function Button({ isPending, isDisabled, children, ...props }: ButtonProp
       isDisabled={isDisabled === true || isPending === true}
       isPending={isPending === true}
     >
-      {children}
+      {isPending === true ? (
+        props.isIconOnly ? (
+          <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />
+        ) : (
+          <>
+            <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />
+            {children}
+          </>
+        )
+      ) : (
+        children
+      )}
     </HeroButton>
   )
 }

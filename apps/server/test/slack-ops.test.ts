@@ -14,6 +14,7 @@ import { z } from 'zod'
 
 import { createApp } from '../src/app.ts'
 import type { ServerDeps } from '../src/context.ts'
+import { slackOpsServiceFor } from '../src/slack-ops/service.ts'
 import { advanceSlackWatchers } from '../src/slack-ops/watchers.ts'
 import { SLACK_CONNECTION_KEY } from '../src/slack/connection.ts'
 
@@ -572,5 +573,242 @@ describe('Slack release and deploy agent', () => {
       .parse(await activityRes.json())
     expect(activity.watchers.length).toBeGreaterThanOrEqual(4)
     expect(activity.runs.length).toBeGreaterThanOrEqual(4)
+  })
+
+  test('tracks processing emoji reactions, deduplicates message/mention pairs, coalesces burst replies on one thread, and streams simulator SSE progress', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.users.putUser({
+      id: 'u-alice',
+      name: 'Alice Release',
+      email: 'alice@example.com',
+      grants: [
+        {
+          scope: { all: true },
+          actions: [
+            'repos:read',
+            'analyses:read',
+            'analyses:run',
+            'releases:read',
+            'releases:run',
+            'settings:read',
+            'settings:write',
+          ],
+        },
+      ],
+      disabled: false,
+      sessionVersion: 1,
+      createdAt: NOW_ISO,
+    })
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test-token'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-alice',
+    })
+    await store.slackOps!.putChannel({
+      channelId: 'C_REL',
+      name: 'releases',
+      isPrivate: false,
+      isMember: true,
+      enabled: true,
+      scope: { all: true },
+      triggerMode: 'smart',
+      allowChannelMembers: true,
+      playbook: 'Release helper',
+      notableJobPatterns: [],
+      updatedAt: NOW_ISO,
+    })
+
+    const reactionLog: string[] = []
+    const posted: { channel: string; threadTs?: string; text: string }[] = []
+    let msgSeq = 0
+    const slackApi = {
+      addReaction: async ({ ts, name }: { channel: string; ts: string; name: string }) => {
+        reactionLog.push(`+${name}@${ts}`)
+        return { ok: true }
+      },
+      removeReaction: async ({ ts, name }: { channel: string; ts: string; name: string }) => {
+        reactionLog.push(`-${name}@${ts}`)
+        return { ok: true }
+      },
+    }
+    const slackPoster = {
+      post: async (input: { channel: string; threadTs?: string; text: string }) => {
+        posted.push(input)
+        return { ok: true, ts: `${NOW_SEC}.${++msgSeq}`, channel: input.channel }
+      },
+      update: async (input: { channel: string; ts: string; text: string }) => ({
+        ok: true,
+        ts: input.ts,
+        channel: input.channel,
+      }),
+    }
+    const slackFetch: typeof fetch = (async (input) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const url = new URL(rawUrl)
+      if (url.pathname.endsWith('/users.info')) {
+        return json({
+          ok: true,
+          user: {
+            id: 'U_ALICE',
+            name: 'alice',
+            real_name: 'Alice Release',
+            is_bot: false,
+            profile: { email: 'alice@example.com' },
+          },
+        })
+      }
+      return json({ ok: false, error: 'unknown_endpoint' }, 404)
+    }) as typeof fetch
+
+    let firstGateResolve: (() => void) | undefined
+    const firstGate = new Promise<void>((resolve) => {
+      firstGateResolve = resolve
+    })
+    let agentRuns = 0
+    const promptsSeen: string[] = []
+
+    const fakeAgent: Agent = {
+      name: 'fake-coalesce',
+      run: async (input) => {
+        agentRuns += 1
+        promptsSeen.push(input.prompt)
+        const listTool = input.toolsets?.[0]?.tools.find((t) => t.name === 'list_channel_projects')
+        await listTool?.run({}, { dir: input.dir, signal: new AbortController().signal })
+        if (agentRuns === 1) {
+          await firstGate
+          return { text: '**Stale first reply**', turns: 1 }
+        }
+        return {
+          text: [
+            '**Updated status**',
+            '| Repo | Version |',
+            '|---|---|',
+            '| `acme/web` | `1.2.0` |',
+          ].join('\n'),
+          turns: 1,
+        }
+      },
+    }
+
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => ({
+        id: 'u-alice',
+        name: 'Alice Release',
+        email: 'alice@example.com',
+        provider: 'test',
+        grants: [
+          {
+            scope: { all: true },
+            actions: [
+              'repos:read',
+              'analyses:read',
+              'analyses:run',
+              'releases:read',
+              'releases:run',
+              'settings:read',
+              'settings:write',
+            ],
+          },
+        ],
+      }),
+    }
+
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      slackApi: () => slackApi,
+      slackPoster: () => slackPoster,
+      slackFetch,
+      automaticAgentFor: async () => fakeAgent,
+      now: () => new Date(NOW_ISO),
+    }
+
+    const service = slackOpsServiceFor(deps)
+    await service.handleSlackMessage({
+      channel: 'C_REL',
+      ts: '1.1',
+      user: 'U_ALICE',
+      text: 'ok',
+    })
+    expect(reactionLog).toEqual([])
+
+    const p1 = service.handleSlackMessage({
+      channel: 'C_REL',
+      ts: '10.1',
+      user: 'U_ALICE',
+      text: 'release web please',
+      isMention: true,
+    })
+    const dup = service.handleSlackMessage({
+      channel: 'C_REL',
+      ts: '10.1',
+      user: 'U_ALICE',
+      text: 'release web please',
+      isMention: false,
+    })
+    await Promise.resolve()
+    const p2 = service.handleSlackMessage({
+      channel: 'C_REL',
+      ts: '10.2',
+      threadTs: '10.1',
+      user: 'U_ALICE',
+      text: 'actually only staging',
+    })
+    firstGateResolve?.()
+    await Promise.all([p1, dup, p2])
+
+    expect(agentRuns).toBe(2)
+    expect(promptsSeen[1]).toContain('release web please')
+    expect(promptsSeen[1]).toContain('actually only staging')
+    expect(posted).toHaveLength(1)
+    expect(posted[0]?.text).not.toContain('Stale first reply')
+    expect(posted[0]?.text).not.toContain('|---|')
+    expect(posted[0]?.text).toContain('*Updated status*')
+    expect(posted[0]?.text).toContain('• `acme/web` — Version: `1.2.0`')
+    expect(reactionLog).toContain('+hourglass_flowing_sand@10.1')
+    expect(reactionLog).toContain('+hourglass_flowing_sand@10.2')
+    expect(reactionLog).toContain('-hourglass_flowing_sand@10.1')
+    expect(reactionLog).toContain('-hourglass_flowing_sand@10.2')
+    expect(reactionLog).toContain('+white_check_mark@10.1')
+    expect(reactionLog).toContain('+white_check_mark@10.2')
+
+    const app = createApp(deps)
+    const sseRes = await app.request('http://localhost/api/slack/ops/simulate/stream', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ channelId: 'C_REL', text: 'check web' }),
+    })
+    expect(sseRes.status).toBe(200)
+    expect(sseRes.headers.get('content-type')).toContain('text/event-stream')
+    const sseBody = await sseRes.text()
+    expect(sseBody).toContain('event: progress')
+    expect(sseBody).toContain('Checking 0 channel projects and aliases')
+    expect(sseBody).toContain('event: result')
+    expect(sseBody).toContain('• `acme/web` — Version: `1.2.0`')
   })
 })
