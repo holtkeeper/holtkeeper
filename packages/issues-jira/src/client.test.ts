@@ -509,7 +509,6 @@ describe('jiraClient', () => {
         type: 'simple',
         projectKey: 'ABH',
         projectName: 'Andar Bahar',
-        url: 'https://winfinity.atlassian.net/jira/software/projects/ABH/boards',
       },
     ])
 

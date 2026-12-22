@@ -112,7 +112,8 @@ ${mcpAppBridgeScript('holtkeeper-code-review')}
     pollTimer = setInterval(async () => {
       if (!state || busy) return;
       try {
-        const res = await bridge.callTool('code_review', {
+        const res = await bridge.callTool('reviews', {
+          action: 'status',
           repo: state.repo,
           mergeRequest: state.mergeRequest.id,
           statusOnly: true
@@ -145,7 +146,7 @@ ${mcpAppBridgeScript('holtkeeper-code-review')}
     flash = '';
     render();
     try {
-      const res = await bridge.callTool('code_review', Object.assign({
+      const res = await bridge.callTool('reviews', Object.assign({
         repo: state.repo,
         mergeRequest: state.mergeRequest.id
       }, extraArgs));

@@ -1,36 +1,28 @@
 import type { ToolContext } from '@holtkeeper/agent'
-import { type RegistryToolset, defineTool } from '@holtkeeper/agent-tools'
+import { type RegistryToolset, ToolError, defineTool } from '@holtkeeper/agent-tools'
 import { z } from 'zod'
 
 import { REPO_FORMS } from '../api-surface/repo-arg.ts'
 
-/** A question as `ask` takes it. */
 export interface AskInput {
   question: string
-  /** The repository the question is about, as `forge:path`. */
   repo?: string
-  /** Repository-relative paths the question is about. */
   files?: string[]
 }
 
-/** Answers questions for one caller. */
 export interface AskAccess {
-  /**
-   * The answer to `input.question` as Markdown whose statements name sources the answering run
-   * read, followed by the list of those sources; or a short explanation when no grounded answer
-   * was found. Throws a `ToolError` when it cannot answer at all (quota, budget, no provider, a
-   * repository the caller may not read).
-   */
   ask(input: AskInput, ctx: Pick<ToolContext, 'signal' | 'progress'>): Promise<string>
 }
 
-/** Name of the tool of the `ask` toolset. */
 export const ASK_TOOL = 'ask'
 
-/**
- * The `ask` toolset of the MCP endpoint: one tool that hands a question to an agent working
- * read-only over the other toolsets with the caller's reach.
- */
+const ASK_HELP = [
+  '## `ask` — Source-Grounded Codebase Q&A Hub',
+  '',
+  'Pass a specific `question` (at least 8 characters), plus optional `repo` and `files`.',
+  'An agent answers read-only with your access and cites sources (`[pkg:...]`, `[file:...]`, `[doc:...]`, `[url:...]`). Takes up to a minute and counts against the daily AI limit.',
+].join('\n')
+
 export function askToolset(access: AskAccess): RegistryToolset {
   return {
     name: 'ask',
@@ -40,12 +32,13 @@ export function askToolset(access: AskAccess): RegistryToolset {
       defineTool({
         name: ASK_TOOL,
         description:
-          'Answers a question about the organization’s packages, third-party libraries, repositories and stacks. An agent reads them with your reach and answers in Markdown; every statement ends with its source ([pkg:<name>@<version> <export>], [file:<repo> <path>:<line>], [doc:<name>@<version> <path>], [url:<link>]) and the sources are listed at the end. A source nothing it read backs is replaced by [unverified]; with no backed source at all it says so instead of answering. Ask one specific question and pass `repo`. It cannot read a repository’s working tree, only what Holtkeeper indexed. Takes up to a minute; limited per person per day.',
+          'Answers a specific question about organization packages, third-party libraries, repositories, and stacks with source citations (`action: "ask"` default, or `"help"`). Takes up to a minute.',
         input: z.object({
+          action: z.enum(['ask', 'help']).optional().describe('Action to run (default "ask")'),
           question: z
             .string()
-            .min(8)
             .max(2000)
+            .optional()
             .describe('One specific question, with the names and versions involved'),
           repo: z
             .string()
@@ -58,12 +51,18 @@ export function askToolset(access: AskAccess): RegistryToolset {
             .optional()
             .describe('Repository-relative paths the question is about'),
         }),
-        run: ({ question, repo, files }, ctx) =>
-          access.ask(
-            { question, ...(repo && { repo }), ...(files?.length && { files }) },
+        run: ({ action, question, repo, files }, ctx) => {
+          if (action === 'help') return Promise.resolve(ASK_HELP)
+          const trimmed = question?.trim() ?? ''
+          if (trimmed.length < 8) {
+            throw new ToolError('Pass a specific `question` (at least 8 characters).')
+          }
+          return access.ask(
+            { question: trimmed, ...(repo && { repo }), ...(files?.length && { files }) },
             { signal: ctx.signal, ...(ctx.progress && { progress: ctx.progress }) },
-          ),
-        subject: ({ repo, question }) => repo ?? question.slice(0, 80),
+          )
+        },
+        subject: ({ repo, question }) => repo ?? question?.slice(0, 80),
       }),
     ],
   }

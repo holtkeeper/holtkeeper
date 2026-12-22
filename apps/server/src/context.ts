@@ -89,6 +89,8 @@ export interface ServerDeps {
   probeFetch?: typeof fetch
   /** Replaces `fetch` of Jira clients built from `jira` credentials; for tests. */
   jiraFetch?: (input: string, init: RequestInit) => Promise<Response>
+  /** Replaces `fetch` of Figma clients; for tests. */
+  figmaFetch?: typeof fetch
   /** Runs host tools for routes, such as `ssh-keyscan` when a forge issues an SSH key. Default: `localRunner`. */
   hostRunner?: CommandRunner
   /** Areas the storage overview reports, e.g. artifacts, git mirrors, the database. */

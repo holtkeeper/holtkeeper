@@ -53,6 +53,7 @@ import {
   readBody,
 } from '../context.ts'
 import { createFleetCache } from '../fleet-cache.ts'
+import { jiraToolsAccess } from '../jira-qa/tools-access.ts'
 import {
   agentSummarize,
   githubClientFor,
@@ -71,7 +72,8 @@ import { requestReview } from '../review-gate.ts'
 import { reviewToolsAccess } from '../review-status.ts'
 import { secretReportsFor } from '../secret-reports.ts'
 import { type CommitConventionsAccess, commitConventionsReader } from '../tools/commits.ts'
-import { jiraToolsAccess } from '../tools/jira.ts'
+import { figmaToolsAccess } from '../tools/figma.ts'
+import { SECURITY_TOOL } from '../tools/mcp-hubs.ts'
 import type { LibraryIndex, PackageToolsContext } from '../tools/packages.ts'
 import { storedStackTools } from '../tools/registry.ts'
 import { userForgeTokens } from '../user-forge-token.ts'
@@ -491,7 +493,7 @@ export function createApiSurface(deps: ServerDeps) {
 
   const fromToken = new WeakMap<Principal, string>()
   const reportingOf = new WeakMap<Principal, SecretReportingMode>()
-  const anonymousReports: ReadonlySet<string> = new Set([REPORT_TOOL])
+  const anonymousReports: ReadonlySet<string> = new Set([REPORT_TOOL, SECURITY_TOOL])
 
   /** Serves `/mcp`; mount at the application root. */
   const mcp = async (c: AppContext) => {
@@ -534,13 +536,22 @@ export function createApiSurface(deps: ServerDeps) {
         ? canSee(principal, 'analyses:read', target)
         : canSee(ownerPrincipal, 'analyses:run', target)
     const forgeTokens = userForgeTokens(deps)
+    const qa = qaToolsAccess(deps, principal)
     return handleMcpRequest(c.req.raw, {
       ...(ask && { ask }),
       ...(hasJira && {
         jira: jiraToolsAccess(deps, principal, {
           publicUrl: publicUrlOf(deps, c),
           actor,
+          qa,
+          catalog,
+          usages,
+          repoLabel: labelRepo,
         }),
+      }),
+      figma: figmaToolsAccess(deps, principal, {
+        publicUrl: publicUrlOf(deps, c),
+        actor,
       }),
       resolveRepo,
       repoChoices: repoArgChoices(
@@ -549,7 +560,7 @@ export function createApiSurface(deps: ServerDeps) {
       ),
       repoLabel: labelRepo,
       repoExists: repoExistsFor(principal),
-      qa: qaToolsAccess(deps, principal),
+      qa,
       ...(reports && { secretReports: reports }),
       ...(reports?.mode === 'anonymous' && { unrecorded: anonymousReports }),
       ...(library ? { library } : {}),

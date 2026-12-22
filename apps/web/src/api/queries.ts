@@ -5,6 +5,7 @@ import type {
   JiraDefaultsInput,
   JiraPreviewInput,
   JiraQaDeliveryStatus,
+  MyFigmaConnectInput,
   MyGitLabPatInput,
   MyJiraConnectInput,
   QaTaskView,
@@ -72,6 +73,7 @@ export const keys = {
   me: ['me'] as const,
   preferences: ['me', 'preferences'] as const,
   myJira: ['me', 'jira'] as const,
+  myFigma: ['me', 'figma'] as const,
   myGitLab: ['me', 'gitlab'] as const,
   home: ['home'] as const,
   repos: ['repos'] as const,
@@ -1923,6 +1925,29 @@ export function useDisconnectMyJira() {
   return useMutation({
     mutationFn: () => api.disconnectMyJira(),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.myJira }),
+  })
+}
+
+export const useMyFigma = () =>
+  useQuery({
+    queryKey: keys.myFigma,
+    queryFn: () => api.myFigma(),
+    staleTime: 60_000,
+  })
+
+export function useConnectMyFigma() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: MyFigmaConnectInput) => api.connectMyFigma(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.myFigma }),
+  })
+}
+
+export function useDisconnectMyFigma() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.disconnectMyFigma(),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.myFigma }),
   })
 }
 

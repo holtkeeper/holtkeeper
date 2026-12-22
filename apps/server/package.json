@@ -31,6 +31,7 @@
     "@holtkeeper/depgraph": "workspace:*",
     "@holtkeeper/exec": "workspace:*",
     "@holtkeeper/exec-container": "workspace:*",
+    "@holtkeeper/figma": "workspace:*",
     "@holtkeeper/forge": "workspace:*",
     "@holtkeeper/forge-gitlab": "workspace:*",
     "@holtkeeper/issues": "workspace:*",

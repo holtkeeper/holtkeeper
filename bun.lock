@@ -62,6 +62,7 @@
         "@holtkeeper/depgraph": "workspace:*",
         "@holtkeeper/exec": "workspace:*",
         "@holtkeeper/exec-container": "workspace:*",
+        "@holtkeeper/figma": "workspace:*",
         "@holtkeeper/forge": "workspace:*",
         "@holtkeeper/forge-gitlab": "workspace:*",
         "@holtkeeper/issues": "workspace:*",
@@ -505,6 +506,13 @@
       "dependencies": {
         "@holtkeeper/exec": "workspace:*",
         "@holtkeeper/toolchain": "workspace:*",
+      },
+    },
+    "packages/figma": {
+      "name": "@holtkeeper/figma",
+      "version": "0.0.1",
+      "dependencies": {
+        "zod": "^4.6.7",
       },
     },
     "packages/forge": {
@@ -1213,6 +1221,8 @@
     "@holtkeeper/exec": ["@holtkeeper/exec@workspace:packages/exec"],
 
     "@holtkeeper/exec-container": ["@holtkeeper/exec-container@workspace:packages/exec-container"],
+
+    "@holtkeeper/figma": ["@holtkeeper/figma@workspace:packages/figma"],
 
     "@holtkeeper/forge": ["@holtkeeper/forge@workspace:packages/forge"],
 

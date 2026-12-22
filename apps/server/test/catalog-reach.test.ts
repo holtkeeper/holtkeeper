@@ -158,11 +158,23 @@ beforeEach(async () => {
   })
 })
 
+const packageHubActions: Record<string, string> = {
+  find_packages: 'find',
+  package_location: 'location',
+  package_api: 'api',
+  package_changes: 'changes',
+  package_usage: 'usage',
+  package_docs: 'docs',
+  package_source: 'source',
+  evaluate_dependency: 'evaluate',
+}
+
 const callTool = async (
   name: string,
   args: Record<string, unknown>,
   headers: Record<string, string>,
 ) => {
+  const action = packageHubActions[name]
   const response = await app.request('/mcp', {
     method: 'POST',
     headers: {
@@ -174,7 +186,9 @@ const callTool = async (
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name, arguments: args },
+      params: action
+        ? { name: 'packages', arguments: { action, ...args } }
+        : { name, arguments: args },
     }),
   })
   expect(response.status).toBe(200)

@@ -478,11 +478,23 @@ describe('library index admin routes', () => {
   })
 })
 
+const libHubMap: Record<string, string> = {
+  find_packages: 'find',
+  package_location: 'location',
+  package_api: 'api',
+  package_changes: 'changes',
+  package_usage: 'usage',
+  package_docs: 'docs',
+  package_source: 'source',
+  evaluate_dependency: 'evaluate',
+}
+
 const callTool = async (
   name: string,
   args: Record<string, unknown>,
   headers: Record<string, string> = asAdmin,
 ) => {
+  const action = libHubMap[name]
   const response = await app.request('/mcp', {
     method: 'POST',
     headers: {
@@ -494,7 +506,9 @@ const callTool = async (
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name, arguments: args },
+      params: action
+        ? { name: 'packages', arguments: { action, ...args } }
+        : { name, arguments: args },
     }),
   })
   expect(response.status).toBe(200)
@@ -570,18 +584,15 @@ describe('library MCP tools', () => {
     const body = (await response.json()) as { result: { tools: { name: string }[] } }
     const names = body.result.tools.map((t) => t.name)
     expect(names).toEqual(
-      expect.arrayContaining([
-        'find_packages',
-        'package_location',
-        'package_api',
-        'package_changes',
-        'package_usage',
-        'package_docs',
-        'package_source',
-        'evaluate_dependency',
-      ]),
+      expect.arrayContaining(['packages', 'commits', 'reviews', 'jira', 'figma', 'releases']),
     )
-    for (const gone of ['library_versions', 'search_library_docs', 'get_package_api', 'who_uses'])
+    for (const gone of [
+      'library_versions',
+      'search_library_docs',
+      'get_package_api',
+      'who_uses',
+      'find_packages',
+    ])
       expect(names).not.toContain(gone)
   })
 
@@ -622,7 +633,7 @@ describe('library MCP tools', () => {
     const usageView = await get<{ tools: { tool: string; calls: number }[] }>(
       '/api/api-surface/mcp/usage?days=7',
     )
-    expect(usageView.tools.find((t) => t.tool === 'package_docs')?.calls).toBe(4)
+    expect(usageView.tools.find((t) => t.tool === 'packages')?.calls).toBe(5)
   })
 
   test('package_docs needs a package or a query, and both to search issues', async () => {

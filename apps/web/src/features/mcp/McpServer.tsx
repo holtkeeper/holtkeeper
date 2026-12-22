@@ -52,6 +52,7 @@ import {
   notify,
 } from '../../ui/index.ts'
 import { MyUsage } from './MyUsage.tsx'
+import { PersonalFigmaCard } from './PersonalFigmaCard.tsx'
 import { PersonalGitLabCard } from './PersonalGitLabCard.tsx'
 import { PersonalJiraCard } from './PersonalJiraCard.tsx'
 import { SecretReportsChoice } from './SecretReportsChoice.tsx'
@@ -107,6 +108,7 @@ export function McpServer({
       <TokensPanel endpoint={endpoint} open={creating} onOpen={onCreating} />
       <PersonalGitLabCard />
       <PersonalJiraCard />
+      <PersonalFigmaCard />
       <div className="grid items-start gap-5 xl:grid-cols-2">
         <ConnectPanel endpoint={endpoint} />
         <MyUsage />

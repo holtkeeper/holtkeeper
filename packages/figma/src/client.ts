@@ -1,0 +1,1000 @@
+import { z } from 'zod'
+
+import {
+  buildFileSearchIndex,
+  extractDesignSpec,
+  type DesignSpecNode,
+  type FigmaRawNode,
+  type FileSearchEntry,
+} from './spec.ts'
+import { figmaNodeUrl } from './url.ts'
+
+export interface FigmaCache {
+  get(key: string): Promise<unknown>
+  set(key: string, value: unknown, ttlSeconds: number): Promise<void>
+  delete(key: string): Promise<void>
+}
+
+export class FigmaApiError extends Error {
+  readonly status: number
+  readonly retryAfterSeconds?: number
+  constructor(status: number, message: string, retryAfterSeconds?: number) {
+    super(message)
+    this.name = 'FigmaApiError'
+    this.status = status
+    if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds
+  }
+}
+
+export interface FigmaUser {
+  id: string
+  handle: string
+  email?: string
+  avatarUrl?: string
+}
+
+export interface FigmaProject {
+  id: string
+  name: string
+  teamId: string
+}
+
+export interface FigmaProjectFile {
+  key: string
+  name: string
+  thumbnailUrl?: string
+  lastModified?: string
+  projectId?: string
+  projectName?: string
+  teamId?: string
+  url: string
+}
+
+export interface FigmaFileHead {
+  fileKey: string
+  name: string
+  version: string
+  lastModified: string
+  thumbnailUrl?: string
+  editorType?: string
+  pages: Array<{ id: string; name: string }>
+}
+
+export interface FigmaInspectResult {
+  fileKey: string
+  fileName: string
+  version: string
+  lastModified: string
+  nodeId: string
+  nodeName: string
+  url: string
+  spec: DesignSpecNode
+  thumbnailUrl?: string
+  cached: boolean
+}
+
+export interface FigmaTokensResult {
+  fileKey: string
+  fileName: string
+  version: string
+  styles: Array<{
+    key: string
+    name: string
+    styleType: string
+    description?: string
+  }>
+  variables: Array<{
+    id: string
+    name: string
+    resolvedType: string
+    collectionName?: string
+    valuesByMode: Record<string, unknown>
+  }>
+  variablesScopeError?: string
+  cached: boolean
+}
+
+export interface FigmaComment {
+  id: string
+  message: string
+  author: string
+  createdAt: string
+  resolvedAt?: string
+  nodeId?: string
+  parentId?: string
+}
+
+export interface FigmaExportResult {
+  fileKey: string
+  version: string
+  format: 'png' | 'svg' | 'pdf' | 'jpg'
+  scale: number
+  images: Array<{ nodeId: string; url?: string }>
+  cached: boolean
+}
+
+export interface FigmaSvgExportItem {
+  nodeId: string
+  svg?: string
+  url?: string
+}
+
+export interface FigmaPngExportItem {
+  nodeId: string
+  base64?: string
+  mimeType?: string
+  url?: string
+}
+
+export interface FigmaClientOptions {
+  token: string
+  cache?: FigmaCache
+  fetch?: typeof fetch
+  baseUrl?: string
+}
+
+const HEAD_TTL_SECONDS = 60
+const VERSIONED_TTL_SECONDS = 7 * 24 * 60 * 60
+const IMAGE_TTL_SECONDS = 25 * 60
+const TEAM_TTL_SECONDS = 5 * 60
+const MAX_429_RETRIES = 2
+const MAX_MANIFEST_KEYS = 250
+const MAX_SVG_BYTES = 512 * 1024
+const MAX_PNG_BYTES = 1536 * 1024
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const meSchema = z.object({
+  id: z.union([z.string(), z.number()]).transform(String),
+  handle: z.string().optional(),
+  email: z.string().optional(),
+  img_url: z.string().optional(),
+})
+
+const teamProjectsSchema = z.object({
+  name: z.string().optional(),
+  projects: z
+    .array(
+      z.object({
+        id: z.union([z.string(), z.number()]).transform(String),
+        name: z.string(),
+      }),
+    )
+    .default([]),
+})
+
+const projectFilesSchema = z.object({
+  name: z.string().optional(),
+  files: z
+    .array(
+      z.object({
+        key: z.string(),
+        name: z.string(),
+        thumbnail_url: z.string().nullish(),
+        last_modified: z.string().optional(),
+      }),
+    )
+    .default([]),
+})
+
+const styleMetaSchema = z.object({
+  key: z.string().optional(),
+  name: z.string(),
+  styleType: z.string().optional(),
+  style_type: z.string().optional(),
+  description: z.string().optional(),
+})
+
+const styleMapSchema = z.record(z.string(), styleMetaSchema)
+
+const fileResponseSchema = z.object({
+  name: z.string(),
+  version: z.union([z.string(), z.number()]).transform(String),
+  lastModified: z.string(),
+  thumbnailUrl: z.string().nullish(),
+  editorType: z.string().optional(),
+  document: z.custom<FigmaRawNode>((v) => isPlainObject(v)),
+  styles: styleMapSchema.optional(),
+})
+
+const fileNodesResponseSchema = z.object({
+  name: z.string(),
+  version: z.union([z.string(), z.number()]).transform(String),
+  lastModified: z.string(),
+  thumbnailUrl: z.string().nullish(),
+  nodes: z.record(
+    z.string(),
+    z
+      .object({
+        document: z.custom<FigmaRawNode>((v) => isPlainObject(v)).optional(),
+        styles: styleMapSchema.optional(),
+      })
+      .nullable(),
+  ),
+})
+
+const imagesResponseSchema = z.object({
+  err: z.string().nullish(),
+  images: z.record(z.string(), z.string().nullable()).default({}),
+})
+
+const commentsResponseSchema = z.object({
+  comments: z
+    .array(
+      z.object({
+        id: z.string(),
+        message: z.string(),
+        created_at: z.string(),
+        resolved_at: z.string().nullish(),
+        parent_id: z.string().nullish(),
+        user: z.object({ handle: z.string().optional() }).optional(),
+        client_meta: z
+          .object({
+            node_id: z.string().optional(),
+          })
+          .nullish(),
+      }),
+    )
+    .default([]),
+})
+
+const variablesResponseSchema = z.object({
+  meta: z
+    .object({
+      variables: z
+        .record(
+          z.string(),
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            resolvedType: z.string(),
+            variableCollectionId: z.string().optional(),
+            valuesByMode: z.record(z.string(), z.unknown()).default({}),
+          }),
+        )
+        .default({}),
+      variableCollections: z
+        .record(
+          z.string(),
+          z.object({
+            id: z.string(),
+            name: z.string(),
+          }),
+        )
+        .default({}),
+    })
+    .optional(),
+})
+
+const cachedProjectsSchema = z.array(
+  z.object({ id: z.string(), name: z.string(), teamId: z.string() }),
+)
+
+const cachedProjectFilesSchema = z.array(
+  z.object({
+    key: z.string(),
+    name: z.string(),
+    thumbnailUrl: z.string().optional(),
+    lastModified: z.string().optional(),
+    projectId: z.string().optional(),
+    projectName: z.string().optional(),
+    teamId: z.string().optional(),
+    url: z.string(),
+  }),
+)
+
+const cachedHeadSchema = z.object({
+  fileKey: z.string(),
+  name: z.string(),
+  version: z.string(),
+  lastModified: z.string(),
+  thumbnailUrl: z.string().optional(),
+  editorType: z.string().optional(),
+  pages: z.array(z.object({ id: z.string(), name: z.string() })),
+})
+
+const cachedIndexSchema = z.array(
+  z.object({
+    nodeId: z.string(),
+    name: z.string(),
+    type: z.string(),
+    pageName: z.string(),
+    path: z.string(),
+    textSnippet: z.string().optional(),
+  }),
+)
+
+const cachedExportSchema = z.object({
+  fileKey: z.string(),
+  version: z.string(),
+  format: z.enum(['png', 'svg', 'pdf', 'jpg']),
+  scale: z.number(),
+  images: z.array(z.object({ nodeId: z.string(), url: z.string().optional() })),
+  cached: z.boolean(),
+})
+
+const cachedTokensSchema = z.object({
+  fileKey: z.string(),
+  fileName: z.string(),
+  version: z.string(),
+  styles: z.array(
+    z.object({
+      key: z.string(),
+      name: z.string(),
+      styleType: z.string(),
+      description: z.string().optional(),
+    }),
+  ),
+  variables: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      resolvedType: z.string(),
+      collectionName: z.string().optional(),
+      valuesByMode: z.record(z.string(), z.unknown()),
+    }),
+  ),
+  variablesScopeError: z.string().optional(),
+  cached: z.boolean(),
+})
+
+const cachedSvgSchema = z.object({
+  nodeId: z.string(),
+  svg: z.string().optional(),
+  url: z.string().optional(),
+})
+
+const cachedPngSchema = z.object({
+  nodeId: z.string(),
+  base64: z.string().optional(),
+  mimeType: z.string().optional(),
+  url: z.string().optional(),
+})
+
+const cachedSpecSchema: z.ZodType<DesignSpecNode> = z.custom<DesignSpecNode>(
+  (value) => isPlainObject(value) && typeof value.id === 'string' && typeof value.name === 'string',
+)
+
+const stringListSchema = z.array(z.string())
+
+function extractErrorMessage(status: number, body: unknown): string {
+  if (isPlainObject(body)) {
+    const msg = body.err ?? body.message ?? body.error
+    if (typeof msg === 'string' && msg.trim()) return msg.trim()
+  }
+  return `Figma API request failed with HTTP ${status}`
+}
+
+function dedupWith<T>(map: Map<string, Promise<T>>, key: string, fn: () => Promise<T>): Promise<T> {
+  const existing = map.get(key)
+  if (existing) return existing
+  const promise = fn().finally(() => {
+    map.delete(key)
+  })
+  map.set(key, promise)
+  return promise
+}
+
+async function readCached<T>(
+  cache: FigmaCache | undefined,
+  key: string,
+  schema: z.ZodType<T>,
+): Promise<T | undefined> {
+  if (!cache) return undefined
+  const raw = await cache.get(key)
+  const parsed = schema.safeParse(raw)
+  return parsed.success ? parsed.data : undefined
+}
+
+export function createFigmaClient(options: FigmaClientOptions) {
+  const send = options.fetch ?? globalThis.fetch
+  const base = (options.baseUrl ?? 'https://api.figma.com/v1').replace(/\/+$/, '')
+  const cache = options.cache
+
+  const projectsInflight = new Map<string, Promise<FigmaProject[]>>()
+  const filesInflight = new Map<string, Promise<FigmaProjectFile[]>>()
+  const headInflight = new Map<string, Promise<FigmaFileHead>>()
+  const indexInflight = new Map<
+    string,
+    Promise<{ head: FigmaFileHead; entries: FileSearchEntry[]; cached: boolean }>
+  >()
+  const exportInflight = new Map<string, Promise<FigmaExportResult>>()
+  const specInflight = new Map<string, Promise<DesignSpecNode>>()
+  const tokensInflight = new Map<string, Promise<FigmaTokensResult>>()
+
+  const request = async (method: 'GET' | 'POST', path: string, payload?: unknown) => {
+    let attempt = 0
+    while (true) {
+      // oxlint-disable-next-line no-await-in-loop -- retry on 429 rate limits
+      const res = await send(`${base}${path}`, {
+        method,
+        headers: {
+          'X-Figma-Token': options.token,
+          ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+      })
+
+      if (res.status === 429 && attempt < MAX_429_RETRIES) {
+        const retryHeader = res.headers.get('retry-after')
+        const retrySeconds = retryHeader ? Number.parseFloat(retryHeader) : 1
+        const waitMs = Number.isFinite(retrySeconds)
+          ? Math.min(Math.max(retrySeconds * 1000, 10), 3000)
+          : 500
+        attempt += 1
+        // oxlint-disable-next-line no-await-in-loop -- backoff before retry
+        await new Promise((resolve) => {
+          setTimeout(resolve, waitMs)
+        })
+        continue
+      }
+
+      const text = await res.text()
+      let body: unknown = text
+      if (text) {
+        try {
+          body = JSON.parse(text)
+        } catch {
+          body = text
+        }
+      }
+
+      if (!res.ok) {
+        const retryHeader = res.headers.get('retry-after')
+        const retryAfter = retryHeader ? Number.parseInt(retryHeader, 10) : undefined
+        throw new FigmaApiError(
+          res.status,
+          extractErrorMessage(res.status, body),
+          Number.isFinite(retryAfter) ? retryAfter : undefined,
+        )
+      }
+      return body
+    }
+  }
+
+  const recordVersionKey = async (fileKey: string, version: string, key: string) => {
+    if (!cache) return
+    const manifestKey = `figma:keys:${fileKey}:${version}`
+    const current = (await readCached(cache, manifestKey, stringListSchema)) ?? []
+    if (current.includes(key)) return
+    const next = [...current, key].slice(-MAX_MANIFEST_KEYS)
+    await cache.set(manifestKey, next, VERSIONED_TTL_SECONDS)
+  }
+
+  const setVersioned = async (
+    fileKey: string,
+    version: string,
+    key: string,
+    value: unknown,
+    ttlSeconds = VERSIONED_TTL_SECONDS,
+  ) => {
+    if (!cache) return
+    await cache.set(key, value, ttlSeconds)
+    await recordVersionKey(fileKey, version, key)
+  }
+
+  const trackVersionAndInvalidate = async (fileKey: string, version: string) => {
+    if (!cache) return
+    const pointerKey = `figma:ver:${fileKey}`
+    const prevRaw = await cache.get(pointerKey)
+    const prev = typeof prevRaw === 'string' ? prevRaw : undefined
+    if (prev && prev !== version) {
+      const prevManifestKey = `figma:keys:${fileKey}:${prev}`
+      const listed = (await readCached(cache, prevManifestKey, stringListSchema)) ?? []
+      const keysToDelete = new Set([
+        ...listed,
+        `figma:index:${fileKey}:${prev}`,
+        `figma:tokens:${fileKey}:${prev}`,
+        `figma:styles:${fileKey}:${prev}`,
+        prevManifestKey,
+      ])
+      await Promise.all([...keysToDelete].map((k) => cache.delete(k)))
+    }
+    if (prev !== version) {
+      await cache.set(pointerKey, version, VERSIONED_TTL_SECONDS)
+    }
+  }
+
+  const me = async (): Promise<FigmaUser> => {
+    const raw = await request('GET', '/me')
+    const parsed = meSchema.safeParse(raw)
+    if (!parsed.success) throw new FigmaApiError(502, 'Figma /me returned unexpected data')
+    return {
+      id: parsed.data.id,
+      handle: parsed.data.handle ?? parsed.data.email ?? parsed.data.id,
+      ...(parsed.data.email ? { email: parsed.data.email } : {}),
+      ...(parsed.data.img_url ? { avatarUrl: parsed.data.img_url } : {}),
+    }
+  }
+
+  const listTeamProjects = async (teamId: string): Promise<FigmaProject[]> => {
+    const cacheKey = `figma:team:${teamId}`
+    const cached = await readCached(cache, cacheKey, cachedProjectsSchema)
+    if (cached) return cached
+    return dedupWith(projectsInflight, cacheKey, async () => {
+      const raw = await request('GET', `/teams/${encodeURIComponent(teamId)}/projects`)
+      const parsed = teamProjectsSchema.safeParse(raw)
+      if (!parsed.success) {
+        throw new FigmaApiError(502, 'Figma team projects returned unexpected data')
+      }
+      const projects = parsed.data.projects.map((p) => ({
+        id: p.id,
+        name: p.name,
+        teamId,
+      }))
+      if (cache) await cache.set(cacheKey, projects, TEAM_TTL_SECONDS)
+      return projects
+    })
+  }
+
+  const listProjectFiles = async (
+    projectId: string,
+    meta?: { projectName?: string; teamId?: string },
+  ): Promise<FigmaProjectFile[]> => {
+    const cacheKey = `figma:project:${projectId}`
+    const cached = await readCached(cache, cacheKey, cachedProjectFilesSchema)
+    if (cached) return cached
+    return dedupWith(filesInflight, cacheKey, async () => {
+      const raw = await request('GET', `/projects/${encodeURIComponent(projectId)}/files`)
+      const parsed = projectFilesSchema.safeParse(raw)
+      if (!parsed.success) {
+        throw new FigmaApiError(502, 'Figma project files returned unexpected data')
+      }
+      const projectName = meta?.projectName ?? parsed.data.name
+      const files: FigmaProjectFile[] = parsed.data.files.map((f) => ({
+        key: f.key,
+        name: f.name,
+        ...(f.thumbnail_url ? { thumbnailUrl: f.thumbnail_url } : {}),
+        ...(f.last_modified ? { lastModified: f.last_modified } : {}),
+        projectId,
+        ...(projectName ? { projectName } : {}),
+        ...(meta?.teamId ? { teamId: meta.teamId } : {}),
+        url: figmaNodeUrl(f.key, undefined, f.name),
+      }))
+      if (cache) await cache.set(cacheKey, files, TEAM_TTL_SECONDS)
+      return files
+    })
+  }
+
+  const getFileHead = async (
+    fileKey: string,
+    opts?: { refresh?: boolean },
+  ): Promise<FigmaFileHead> => {
+    const headKey = `figma:head:${fileKey}`
+    if (!opts?.refresh) {
+      const cached = await readCached(cache, headKey, cachedHeadSchema)
+      if (cached) return cached
+    }
+    return dedupWith(headInflight, `head:${fileKey}:${opts?.refresh ? 'r' : 'c'}`, async () => {
+      const raw = await request('GET', `/files/${encodeURIComponent(fileKey)}?depth=1`)
+      const parsed = fileResponseSchema.safeParse(raw)
+      if (!parsed.success) throw new FigmaApiError(502, 'Figma file head returned unexpected data')
+      const pages = (parsed.data.document.children ?? []).map((p) => ({
+        id: p.id,
+        name: p.name,
+      }))
+      const head: FigmaFileHead = {
+        fileKey,
+        name: parsed.data.name,
+        version: parsed.data.version,
+        lastModified: parsed.data.lastModified,
+        ...(parsed.data.thumbnailUrl ? { thumbnailUrl: parsed.data.thumbnailUrl } : {}),
+        ...(parsed.data.editorType ? { editorType: parsed.data.editorType } : {}),
+        pages,
+      }
+      await trackVersionAndInvalidate(fileKey, head.version)
+      if (cache) {
+        await cache.set(headKey, head, HEAD_TTL_SECONDS)
+        if (parsed.data.styles) {
+          await setVersioned(
+            fileKey,
+            head.version,
+            `figma:styles:${fileKey}:${head.version}`,
+            parsed.data.styles,
+          )
+        }
+      }
+      return head
+    })
+  }
+
+  const getFileIndex = async (
+    fileKey: string,
+    opts?: { refresh?: boolean },
+  ): Promise<{ head: FigmaFileHead; entries: FileSearchEntry[]; cached: boolean }> => {
+    const head = await getFileHead(fileKey, opts)
+    const indexKey = `figma:index:${fileKey}:${head.version}`
+    if (!opts?.refresh) {
+      const cached = await readCached(cache, indexKey, cachedIndexSchema)
+      if (cached) return { head, entries: cached, cached: true }
+    }
+    return dedupWith(indexInflight, indexKey, async () => {
+      const raw = await request('GET', `/files/${encodeURIComponent(fileKey)}?depth=3`)
+      const parsed = fileResponseSchema.safeParse(raw)
+      if (!parsed.success) throw new FigmaApiError(502, 'Figma file index returned unexpected data')
+      const entries = buildFileSearchIndex(parsed.data.document)
+      await setVersioned(fileKey, head.version, indexKey, entries)
+      return { head, entries, cached: false }
+    })
+  }
+
+  const exportImages = async (
+    fileKey: string,
+    nodeIds: readonly string[],
+    opts?: { format?: 'png' | 'svg' | 'pdf' | 'jpg'; scale?: number; refresh?: boolean },
+  ): Promise<FigmaExportResult> => {
+    const format = opts?.format ?? 'png'
+    const scale = Math.max(0.5, Math.min(opts?.scale ?? 1, 4))
+    const ids = [...new Set(nodeIds.map((id) => id.trim()).filter(Boolean))]
+    if (ids.length === 0) {
+      return { fileKey, version: '', format, scale, images: [], cached: true }
+    }
+    const head = await getFileHead(fileKey, { refresh: opts?.refresh })
+    const cacheKey = `figma:img:${fileKey}:${head.version}:${ids.toSorted().join(',')}:${format}:${scale}`
+    if (!opts?.refresh) {
+      const cached = await readCached(cache, cacheKey, cachedExportSchema)
+      if (cached) return { ...cached, cached: true }
+    }
+    return dedupWith(exportInflight, cacheKey, async () => {
+      const params = new URLSearchParams({
+        ids: ids.join(','),
+        format,
+        scale: String(scale),
+      })
+      const raw = await request(
+        'GET',
+        `/images/${encodeURIComponent(fileKey)}?${params.toString()}`,
+      )
+      const parsed = imagesResponseSchema.safeParse(raw)
+      if (!parsed.success) throw new FigmaApiError(502, 'Figma images returned unexpected data')
+      if (parsed.data.err) throw new FigmaApiError(400, parsed.data.err)
+      const result: FigmaExportResult = {
+        fileKey,
+        version: head.version,
+        format,
+        scale,
+        images: ids.map((nodeId) => ({
+          nodeId,
+          ...(parsed.data.images[nodeId] ? { url: parsed.data.images[nodeId] } : {}),
+        })),
+        cached: false,
+      }
+      await setVersioned(fileKey, head.version, cacheKey, result, IMAGE_TTL_SECONDS)
+      return result
+    })
+  }
+
+  const exportSvgText = async (
+    fileKey: string,
+    nodeIds: readonly string[],
+    opts?: { refresh?: boolean },
+  ): Promise<FigmaSvgExportItem[]> => {
+    const ids = [...new Set(nodeIds.map((id) => id.trim()).filter(Boolean))]
+    if (ids.length === 0) return []
+    const head = await getFileHead(fileKey, { refresh: opts?.refresh })
+    const missing: string[] = []
+    const results = new Map<string, FigmaSvgExportItem>()
+    for (const nodeId of ids) {
+      const key = `figma:svg:${fileKey}:${head.version}:${nodeId}`
+      if (!opts?.refresh) {
+        // oxlint-disable-next-line no-await-in-loop -- cache lookup per requested node
+        const cached = await readCached(cache, key, cachedSvgSchema)
+        if (cached) {
+          results.set(nodeId, cached)
+          continue
+        }
+      }
+      missing.push(nodeId)
+    }
+    if (missing.length > 0) {
+      const exported = await exportImages(fileKey, missing, {
+        format: 'svg',
+        scale: 1,
+        refresh: opts?.refresh,
+      })
+      await Promise.all(
+        exported.images.map(async (item) => {
+          let svg: string | undefined
+          if (item.url) {
+            const res = await send(item.url).catch(() => undefined)
+            if (res?.ok) {
+              const text = await res.text()
+              if (text.length > 0 && text.length <= MAX_SVG_BYTES) svg = text
+            }
+          }
+          const entry: FigmaSvgExportItem = {
+            nodeId: item.nodeId,
+            ...(svg !== undefined ? { svg } : {}),
+            ...(item.url ? { url: item.url } : {}),
+          }
+          results.set(item.nodeId, entry)
+          await setVersioned(
+            fileKey,
+            head.version,
+            `figma:svg:${fileKey}:${head.version}:${item.nodeId}`,
+            entry,
+          )
+        }),
+      )
+    }
+    return ids.map((nodeId) => results.get(nodeId) ?? { nodeId })
+  }
+
+  const exportPngBase64 = async (
+    fileKey: string,
+    nodeIds: readonly string[],
+    opts?: { scale?: number; refresh?: boolean },
+  ): Promise<FigmaPngExportItem[]> => {
+    const scale = Math.max(0.5, Math.min(opts?.scale ?? 1, 3))
+    const ids = [...new Set(nodeIds.map((id) => id.trim()).filter(Boolean))]
+    if (ids.length === 0) return []
+    const head = await getFileHead(fileKey, { refresh: opts?.refresh })
+    const missing: string[] = []
+    const results = new Map<string, FigmaPngExportItem>()
+    for (const nodeId of ids) {
+      const key = `figma:png:${fileKey}:${head.version}:${nodeId}:${scale}`
+      if (!opts?.refresh) {
+        // oxlint-disable-next-line no-await-in-loop -- cache lookup per requested node
+        const cached = await readCached(cache, key, cachedPngSchema)
+        if (cached) {
+          results.set(nodeId, cached)
+          continue
+        }
+      }
+      missing.push(nodeId)
+    }
+    if (missing.length > 0) {
+      const exported = await exportImages(fileKey, missing, {
+        format: 'png',
+        scale,
+        refresh: opts?.refresh,
+      })
+      await Promise.all(
+        exported.images.map(async (item) => {
+          let base64: string | undefined
+          let mimeType: string | undefined
+          if (item.url) {
+            const res = await send(item.url).catch(() => undefined)
+            if (res?.ok) {
+              const buf = new Uint8Array(await res.arrayBuffer())
+              if (buf.byteLength > 0 && buf.byteLength <= MAX_PNG_BYTES) {
+                base64 = Buffer.from(buf).toString('base64')
+                mimeType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/png'
+              }
+            }
+          }
+          const entry: FigmaPngExportItem = {
+            nodeId: item.nodeId,
+            ...(base64 ? { base64 } : {}),
+            ...(mimeType ? { mimeType } : {}),
+            ...(item.url ? { url: item.url } : {}),
+          }
+          results.set(item.nodeId, entry)
+          await setVersioned(
+            fileKey,
+            head.version,
+            `figma:png:${fileKey}:${head.version}:${item.nodeId}:${scale}`,
+            entry,
+          )
+        }),
+      )
+    }
+    return ids.map((nodeId) => results.get(nodeId) ?? { nodeId })
+  }
+
+  const inspectNode = async (
+    fileKey: string,
+    nodeId?: string,
+    opts?: { depth?: number; includePreview?: boolean; refresh?: boolean },
+  ): Promise<FigmaInspectResult> => {
+    const head = await getFileHead(fileKey, { refresh: opts?.refresh })
+    const targetNodeId = nodeId ?? head.pages[0]?.id
+    if (!targetNodeId) {
+      throw new FigmaApiError(404, `Figma file ${fileKey} has no pages to inspect`)
+    }
+    const depth = Math.max(1, Math.min(opts?.depth ?? 5, 10))
+    const specKey = `figma:node:${fileKey}:${head.version}:${targetNodeId}:d${depth}`
+
+    let spec = !opts?.refresh ? await readCached(cache, specKey, cachedSpecSchema) : undefined
+    const cached = Boolean(spec)
+
+    if (!spec) {
+      spec = await dedupWith(specInflight, specKey, async () => {
+        const params = new URLSearchParams({
+          ids: targetNodeId,
+          depth: String(depth),
+        })
+        const raw = await request(
+          'GET',
+          `/files/${encodeURIComponent(fileKey)}/nodes?${params.toString()}`,
+        )
+        const parsed = fileNodesResponseSchema.safeParse(raw)
+        if (!parsed.success) throw new FigmaApiError(502, 'Figma nodes returned unexpected data')
+        const entry = parsed.data.nodes[targetNodeId]
+        if (!entry?.document) {
+          throw new FigmaApiError(404, `Node ${targetNodeId} was not found in file ${fileKey}`)
+        }
+        const styleNames: Record<string, string> = {}
+        for (const [id, meta] of Object.entries(entry.styles ?? {})) {
+          styleNames[id] = meta.name
+        }
+        const extracted = extractDesignSpec(entry.document, { maxDepth: depth, styleNames })
+        await setVersioned(fileKey, head.version, specKey, extracted)
+        return extracted
+      })
+    }
+
+    let thumbnailUrl = head.thumbnailUrl
+    if (opts?.includePreview !== false) {
+      try {
+        const exported = await exportImages(fileKey, [targetNodeId], {
+          format: 'png',
+          scale: 1,
+          refresh: opts?.refresh,
+        })
+        const imgUrl = exported.images[0]?.url
+        if (imgUrl) thumbnailUrl = imgUrl
+      } catch {
+        // Keep file thumbnail when node rendering is unavailable
+      }
+    }
+
+    return {
+      fileKey,
+      fileName: head.name,
+      version: head.version,
+      lastModified: head.lastModified,
+      nodeId: targetNodeId,
+      nodeName: spec.name,
+      url: figmaNodeUrl(fileKey, targetNodeId, head.name),
+      spec,
+      ...(thumbnailUrl ? { thumbnailUrl } : {}),
+      cached,
+    }
+  }
+
+  const getTokens = async (
+    fileKey: string,
+    opts?: { refresh?: boolean },
+  ): Promise<FigmaTokensResult> => {
+    const head = await getFileHead(fileKey, { refresh: opts?.refresh })
+    const tokensKey = `figma:tokens:${fileKey}:${head.version}`
+    if (!opts?.refresh) {
+      const cached = await readCached(cache, tokensKey, cachedTokensSchema)
+      if (cached) return { ...cached, cached: true }
+    }
+    return dedupWith(tokensInflight, tokensKey, async () => {
+      let rawStyles = await readCached(
+        cache,
+        `figma:styles:${fileKey}:${head.version}`,
+        styleMapSchema,
+      )
+      if (!rawStyles) {
+        const raw = await request('GET', `/files/${encodeURIComponent(fileKey)}?depth=1`)
+        const parsed = fileResponseSchema.safeParse(raw)
+        if (parsed.success) rawStyles = parsed.data.styles
+      }
+      const styles = Object.entries(rawStyles ?? {}).map(([id, meta]) => ({
+        key: meta.key ?? id,
+        name: meta.name,
+        styleType: meta.styleType ?? meta.style_type ?? 'STYLE',
+        ...(meta.description ? { description: meta.description } : {}),
+      }))
+
+      let variables: FigmaTokensResult['variables'] = []
+      let variablesScopeError: string | undefined
+      try {
+        const rawVars = await request(
+          'GET',
+          `/files/${encodeURIComponent(fileKey)}/variables/local`,
+        )
+        const parsedVars = variablesResponseSchema.safeParse(rawVars)
+        if (parsedVars.success && parsedVars.data.meta) {
+          const collections = parsedVars.data.meta.variableCollections
+          variables = Object.values(parsedVars.data.meta.variables).map((v) => ({
+            id: v.id,
+            name: v.name,
+            resolvedType: v.resolvedType,
+            ...(v.variableCollectionId && collections[v.variableCollectionId]?.name
+              ? { collectionName: collections[v.variableCollectionId]!.name }
+              : {}),
+            valuesByMode: v.valuesByMode,
+          }))
+        }
+      } catch (error) {
+        if (error instanceof FigmaApiError && (error.status === 403 || error.status === 404)) {
+          variablesScopeError =
+            'Local variables require Figma Enterprise and the file_variables:read scope; showing file styles instead.'
+        } else {
+          throw error
+        }
+      }
+
+      const result: FigmaTokensResult = {
+        fileKey,
+        fileName: head.name,
+        version: head.version,
+        styles,
+        variables,
+        ...(variablesScopeError ? { variablesScopeError } : {}),
+        cached: false,
+      }
+      await setVersioned(fileKey, head.version, tokensKey, result)
+      return result
+    })
+  }
+
+  const listComments = async (fileKey: string): Promise<FigmaComment[]> => {
+    const raw = await request('GET', `/files/${encodeURIComponent(fileKey)}/comments`)
+    const parsed = commentsResponseSchema.safeParse(raw)
+    if (!parsed.success) throw new FigmaApiError(502, 'Figma comments returned unexpected data')
+    return parsed.data.comments.map((c) => ({
+      id: c.id,
+      message: c.message,
+      author: c.user?.handle ?? 'Unknown',
+      createdAt: c.created_at,
+      ...(c.resolved_at ? { resolvedAt: c.resolved_at } : {}),
+      ...(c.client_meta?.node_id ? { nodeId: c.client_meta.node_id } : {}),
+      ...(c.parent_id ? { parentId: c.parent_id } : {}),
+    }))
+  }
+
+  const postComment = async (
+    fileKey: string,
+    message: string,
+    nodeId?: string,
+  ): Promise<FigmaComment> => {
+    const payload: Record<string, unknown> = { message }
+    if (nodeId) payload.client_meta = { node_id: nodeId, node_offset: { x: 0, y: 0 } }
+    const raw = await request('POST', `/files/${encodeURIComponent(fileKey)}/comments`, payload)
+    const item = z
+      .object({
+        id: z.string(),
+        message: z.string(),
+        created_at: z.string(),
+        user: z.object({ handle: z.string().optional() }).optional(),
+        client_meta: z.object({ node_id: z.string().optional() }).nullish(),
+      })
+      .safeParse(raw)
+    if (!item.success) throw new FigmaApiError(502, 'Figma post comment returned unexpected data')
+    return {
+      id: item.data.id,
+      message: item.data.message,
+      author: item.data.user?.handle ?? 'Me',
+      createdAt: item.data.created_at,
+      ...(item.data.client_meta?.node_id ? { nodeId: item.data.client_meta.node_id } : {}),
+    }
+  }
+
+  const fetchImageBytes = async (
+    imageUrl: string,
+  ): Promise<{ bytes: Uint8Array; mimeType: string } | undefined> => {
+    const res = await send(imageUrl)
+    if (!res.ok) return undefined
+    const buf = new Uint8Array(await res.arrayBuffer())
+    if (buf.byteLength === 0 || buf.byteLength > MAX_PNG_BYTES) return undefined
+    return {
+      bytes: buf,
+      mimeType: res.headers.get('content-type') ?? 'image/png',
+    }
+  }
+
+  return {
+    me,
+    listTeamProjects,
+    listProjectFiles,
+    getFileHead,
+    getFileIndex,
+    inspectNode,
+    getTokens,
+    exportImages,
+    exportSvgText,
+    exportPngBase64,
+    listComments,
+    postComment,
+    fetchImageBytes,
+  }
+}
+
+export type FigmaClient = ReturnType<typeof createFigmaClient>

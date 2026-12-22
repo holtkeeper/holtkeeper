@@ -9,11 +9,7 @@ import type { ArtifactStore } from '@holtkeeper/artifacts'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { RepoRef } from '@holtkeeper/forge'
 import { latestVersions, libraryApi } from '@holtkeeper/libraries'
-import {
-  REPORT_TOOL,
-  type SecretReportsAccess,
-  secretReportsToolset,
-} from '@holtkeeper/secret-reports'
+import { REPORT_TOOL, type SecretReportsAccess } from '@holtkeeper/secret-reports'
 import type { CatalogReach as CatalogReachLevel } from '@holtkeeper/settings'
 import type { Store } from '@holtkeeper/store'
 
@@ -25,29 +21,41 @@ import { analyzerOffFilter } from '../repo-analyzers.ts'
 import { repoDependencies, stackFleetViews } from '../stack.ts'
 import { reachOf } from '../visibility.ts'
 import { type AskAccess, askToolset } from './ask.ts'
-import { type CommitConventionsAccess, commitsToolset } from './commits.ts'
-import { JIRA_ACCOUNT_TOOL, JIRA_ISSUE_TOOL, type JiraToolsAccess, jiraToolset } from './jira.ts'
-import { type PackageToolsContext, packagesToolset } from './packages.ts'
-import { type QaToolsAccess, qaToolset } from './qa.ts'
-import { type ReleaseToolsAccess, releasesToolset } from './releases.ts'
+import type { CommitConventionsAccess } from './commits.ts'
+import { FIGMA_TOOL, type FigmaToolsAccess, figmaToolset } from './figma.ts'
+import { JIRA_TOOL, type JiraToolsAccess, jiraToolset, qaOnlyJiraToolsAccess } from './jira.ts'
+import {
+  REVIEWS_TOOL,
+  SECURITY_TOOL,
+  commitsMcpToolset,
+  packagesMcpToolset,
+  releasesMcpToolset,
+  reviewsMcpToolset,
+  securityMcpToolset,
+} from './mcp-hubs.ts'
+import type { PackageToolsContext } from './packages.ts'
+import type { QaToolsAccess } from './qa.ts'
+import type { ReleaseToolsAccess } from './releases.ts'
 import type { SupplyToolsAccess } from './repos.ts'
-import { CODE_REVIEW_TOOL, type ReviewToolsAccess, reviewsToolset } from './reviews.ts'
+import type { ReviewToolsAccess } from './reviews.ts'
 import type { StackToolsContext } from './stack.ts'
 
-/** Toolsets the MCP endpoint serves, in the order clients list them. */
-const MCP_TOOLSETS = ['packages', 'commits', 'reviews', 'jira', 'qa', 'releases', 'ask', 'security']
+const MCP_TOOLSETS = [
+  'packages',
+  'commits',
+  'reviews',
+  'jira',
+  'figma',
+  'releases',
+  'ask',
+  'security',
+]
 
-/**
- * The only tools that write which the MCP endpoint offers: review requests/thread actions, Jira
- * issue mutations (requiring the caller's personal Jira token) and secret reports administrators
- * act on. Every other tool with `readOnly: false` stays off MCP, so a new write tool is never
- * exposed to people's clients by accident.
- */
 const MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
-  CODE_REVIEW_TOOL,
-  JIRA_ISSUE_TOOL,
-  JIRA_ACCOUNT_TOOL,
-  REPORT_TOOL,
+  REVIEWS_TOOL,
+  JIRA_TOOL,
+  FIGMA_TOOL,
+  SECURITY_TOOL,
 ])
 
 /** Toolsets every internal task mounts. */
@@ -132,34 +140,28 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
    * `security` toolset is not offered.
    */
   secretReports?: SecretReportsAccess
-  /** Releases › QA tasks; without it the `qa` toolset is not offered. */
+  /** Releases › QA tasks; without it the `qa` actions on `jira` are omitted. */
   qa?: QaToolsAccess
   /** Jira tasks, issue details, attachments and personal-token writes; offered when Jira is configured. */
   jira?: JiraToolsAccess
+  /** Personal Figma design hub; offered when Figma tools access is wired. */
+  figma?: FigmaToolsAccess
 }
 
-/**
- * The toolsets the MCP endpoint serves to one caller, picked for developers at work in one
- * repository: `packages`, `commits` (with `commits`: `check_commit_message`), `reviews`
- * (with `reviews`), `jira` (with `jira`), `qa` (with `qa`), `releases` (with `releases`: `release_rules`,
- * `release_status`, `release_changes`), `ask` (with `ask`) and `security` (with `secretReports`),
- * every one limited by the caller's grants; every token gets all of them. Stack,
- * fleet and operations tools stay with the web panel. Tools that write are left out
- * unless `MCP_WRITE_TOOLS` names them; a toolset left without tools is not offered.
- */
 export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
-  const { reviews, secretReports, jira, qa, releases, ask, commits } = context
+  const { reviews, secretReports, jira, figma, qa, releases, ask, commits } = context
   const nameOf: RepoLabel = context.repoLabel ?? plainRepoLabel
+  const jiraAccess = jira ?? (qa ? qaOnlyJiraToolsAccess(qa, nameOf) : undefined)
   const mounted = mountToolsets(
     [
-      packagesToolset(context),
-      ...(commits ? [commitsToolset(commits, nameOf)] : []),
-      ...(reviews ? [reviewsToolset(reviews, nameOf)] : []),
-      ...(jira ? [jiraToolset(jira)] : []),
-      ...(qa ? [qaToolset(qa, nameOf)] : []),
-      ...(releases ? [releasesToolset(releases, nameOf)] : []),
+      packagesMcpToolset(context),
+      ...(commits ? [commitsMcpToolset(commits, nameOf)] : []),
+      ...(reviews ? [reviewsMcpToolset(reviews, nameOf)] : []),
+      ...(jiraAccess ? [jiraToolset(jiraAccess)] : []),
+      ...(figma ? [figmaToolset(figma)] : []),
+      ...(releases ? [releasesMcpToolset(releases, nameOf)] : []),
       ...(ask ? [askToolset(ask)] : []),
-      ...(secretReports ? [secretReportsToolset(secretReports)] : []),
+      ...(secretReports ? [securityMcpToolset(secretReports)] : []),
     ],
     MCP_TOOLSETS,
   )
@@ -171,8 +173,9 @@ export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
         resolveRepo || repoExists || repoChoices
           ? withRepoResolved(tool, {
               resolve: resolveRepo ?? ((value) => value),
-              // A secret report must never be lost to a misspelled repository.
-              ...(repoExists && tool.name !== REPORT_TOOL && { exists: repoExists }),
+              ...(repoExists &&
+                tool.name !== REPORT_TOOL &&
+                tool.name !== SECURITY_TOOL && { exists: repoExists }),
               ...(repoChoices && { choices: repoChoices }),
             })
           : tool,

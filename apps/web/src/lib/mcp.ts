@@ -53,7 +53,7 @@ export const tokenLifetimes = [
 ] as const
 
 /** The MCP tools agents use to read indexed library docs, changes and source. */
-export const libraryTools = ['package_docs', 'package_changes', 'package_source'] as const
+export const libraryTools = ['packages'] as const
 
 interface JsonSchema {
   type?: string | string[]
@@ -124,20 +124,16 @@ const packageTools = new Set([
   'package_source',
   'evaluate_dependency',
 ])
-type ToolGroup = 'packages' | 'repository' | 'jira' | 'ask' | 'qa'
+type ToolGroup = 'packages' | 'repository' | 'jira' | 'figma' | 'ask'
 
 const groupOf = (name: string): ToolGroup => {
-  if (packageTools.has(name)) return 'packages'
+  if (name === 'packages' || packageTools.has(name)) return 'packages'
   if (name === 'ask') return 'ask'
-  if (name.startsWith('jira_')) return 'jira'
-  if (name.startsWith('qa_')) return 'qa'
+  if (name === 'jira' || name.startsWith('jira_') || name.startsWith('qa_')) return 'jira'
+  if (name === 'figma' || name.startsWith('figma_')) return 'figma'
   return 'repository'
 }
 
-/**
- * `tools` split into packages (the organization's own and third-party ones), what applies to one
- * repository, Jira issues, `ask` and QA tasks; empty groups are left out.
- */
 export const groupTools = (tools: readonly McpTool[]) =>
   (
     [
@@ -145,31 +141,31 @@ export const groupTools = (tools: readonly McpTool[]) =>
         id: 'packages',
         label: 'Packages',
         description:
-          'API, docs, source, versions, changes and usages of your own packages and the third-party libraries your repositories depend on, at the version each repository uses.',
+          'API, docs, source, versions, changes and usages of your own packages and third-party libraries.',
       },
       {
         id: 'repository',
         label: 'Repository',
         description:
-          'Commit message and branch checks, test ids, and code reviews of merge requests.',
+          'Commit conventions, merge request code reviews, releases and secret exposure reporting.',
       },
       {
         id: 'jira',
-        label: 'Jira',
+        label: 'Jira & QA',
         description:
-          'Assigned tasks, full issue details with comments and attachments, and creating or editing issues with your personal Jira token.',
+          'Assigned tasks, issue details, Git/MR changes, QA notes, Figma previews and mutations with your personal Jira token.',
+      },
+      {
+        id: 'figma',
+        label: 'Figma',
+        description:
+          'Accessible design files, cross-file search, Auto Layout CSS inspection, tokens, SVG/PNG exports and comments.',
       },
       {
         id: 'ask',
         label: 'Ask',
         description:
           'One question answered by an agent over the other tools, every statement with its source. Offered while the mcp.ask setting is on; spends the AI budget.',
-      },
-      {
-        id: 'qa',
-        label: 'QA tasks',
-        description:
-          'Changes and stored test notes of the tasks in Releases › QA. Off for new tokens; turn it on in a token’s tools.',
       },
     ] as const
   )

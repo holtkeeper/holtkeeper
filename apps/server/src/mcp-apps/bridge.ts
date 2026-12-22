@@ -1,6 +1,7 @@
 export const MCP_APP_MIME = 'text/html;profile=mcp-app'
 export const CODE_REVIEW_APP_URI = 'ui://holtkeeper/code-review.html'
 export const JIRA_APP_URI = 'ui://holtkeeper/jira.html'
+export const FIGMA_APP_URI = 'ui://holtkeeper/figma.html'
 
 /**
  * Shared CSS tokens (Graphite-aligned dark & light palette, zero `vh` heights so iframe auto-sizing

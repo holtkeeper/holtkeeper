@@ -99,7 +99,11 @@ const toolNames = async (headers: Record<string, string>) =>
   )
 
 const report = async (args: Record<string, unknown>, headers: Record<string, string>) =>
-  (await rpc('tools/call', { name: 'report_secret_exposure', arguments: args }, headers)) as {
+  (await rpc(
+    'tools/call',
+    { name: 'security', arguments: { action: 'report', ...args } },
+    headers,
+  )) as {
     content: { text: string }[]
     isError?: boolean
   }
@@ -134,13 +138,13 @@ describe('tokens', () => {
 
   test('the reporting choice changes without an audit trace and off removes the tool', async () => {
     const { token, bearer } = await tokenFor(asDev)
-    expect(await toolNames(bearer)).toContain('report_secret_exposure')
+    expect(await toolNames(bearer)).toContain('security')
     const changed = await app.request(
       `/api/api-surface/mcp/tokens/${token.id}`,
       json('PATCH', { secretReports: 'off' }, asDev),
     )
     expect(changed.status).toBe(204)
-    expect(await toolNames(bearer)).not.toContain('report_secret_exposure')
+    expect(await toolNames(bearer)).not.toContain('security')
     const { events } = await store.audit.list({})
     expect(JSON.stringify(events)).not.toContain('"off"')
     expect(events.map((event) => event.action)).toEqual(['mcp_token.create'])
@@ -280,7 +284,7 @@ describe('/api/secret-reports', () => {
   test('server.secretReports: false removes the tool, the page and the choice', async () => {
     build(false)
     const { bearer, token } = await tokenFor(asDev)
-    expect(await toolNames(bearer)).not.toContain('report_secret_exposure')
+    expect(await toolNames(bearer)).not.toContain('security')
     expect((await app.request('/api/secret-reports', { headers: asAdmin })).status).toBe(404)
     const list = (await (
       await app.request('/api/api-surface/mcp/tokens', { headers: asDev })

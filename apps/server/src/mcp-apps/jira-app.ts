@@ -61,6 +61,21 @@ ${MCP_APP_BASE_CSS}
   border: 1px solid var(--line);
   font-size: 12px;
 }
+.figma-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+.figma-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
 img.preview {
   max-width: 100%;
   border-radius: 8px;
@@ -92,6 +107,19 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     return '';
   }
 
+  function changeTone(kind) {
+    if (kind === 'merge-request') return 'ok';
+    if (kind === 'open-merge-request') return 'info';
+    return 'warn';
+  }
+
+  function changeLabel(kind) {
+    if (kind === 'merge-request') return 'Merged';
+    if (kind === 'open-merge-request') return 'Open';
+    if (kind === 'commit') return 'Direct';
+    return kind;
+  }
+
   function fmtBytes(n) {
     if (!n || n < 1024) return (n || 0) + ' B';
     if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
@@ -109,13 +137,13 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     return false;
   }
 
-  async function callJira(tool, args) {
+  async function callJira(args) {
     if (busy) return;
     busy = true;
     flash = '';
     render();
     try {
-      const res = await bridge.callTool(tool, args);
+      const res = await bridge.callTool('jira', args);
       if (res && res.structuredContent) {
         state = res.structuredContent;
         modeView = state.view || 'issue';
@@ -131,6 +159,22 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     }
   }
 
+  async function inspectFigma(url) {
+    if (busy) return;
+    busy = true;
+    flash = 'Opening Figma inspection…';
+    render();
+    try {
+      await bridge.callTool('figma', { action: 'inspect', url });
+      flash = 'Inspected in Figma tool.';
+    } catch (err) {
+      flash = 'Error: ' + (err && err.message ? err.message : String(err));
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
   function renderAuthChip() {
     if (!state) return '';
     if (state.authMode === 'personal') {
@@ -138,6 +182,73 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
       return '<span class="badge ok">Personal token' + bridge.escape(who) + '</span>';
     }
     return '<button class="btn sm" data-act="open-connect">Connect token to edit</button>';
+  }
+
+  function renderCodeActivity(activity) {
+    if (!activity) return '';
+    let html = '<div style="display:flex;flex-direction:column;gap:6px;">';
+    html += '<strong style="font-size:12px;">Code & Merge Requests</strong>';
+    if (Array.isArray(activity.repos) && activity.repos.length) {
+      html += '<div class="row">';
+      for (const r of activity.repos) {
+        html += '<span class="badge ' + (r.tracked ? 'info' : '') + ' mono">' + bridge.escape(r.repo) + ' (' + r.changes + (r.tracked ? '' : ', untracked') + ')</span>';
+      }
+      html += '</div>';
+    }
+    if (Array.isArray(activity.changes)) {
+      for (const c of activity.changes.slice(0, 20)) {
+        const branch = c.sourceBranch ? (c.sourceBranch + ' → ' + c.branch) : c.branch;
+        html += '<div class="att-row"><span class="badge ' + changeTone(c.kind) + '">' + bridge.escape(changeLabel(c.kind)) + '</span>';
+        html += '<span class="mono" style="font-weight:600;">' + bridge.escape(c.repo + ' ' + c.id) + '</span>';
+        html += '<span style="flex:1;min-width:140px;">' + bridge.escape(c.title) + '</span>';
+        html += '<span class="muted mono">' + bridge.escape(branch) + ' · ' + bridge.escape((c.at || '').slice(0, 10)) + '</span>';
+        if (c.url) html += '<button class="btn sm" data-link="' + bridge.escape(c.url) + '">Open ↗</button>';
+        html += '</div>';
+      }
+    }
+    if (Array.isArray(activity.unmergedBranches) && activity.unmergedBranches.length) {
+      html += '<div class="muted" style="font-size:11.5px;margin-top:2px;">Unmerged branches:</div>';
+      for (const b of activity.unmergedBranches.slice(0, 10)) {
+        html += '<div class="att-row"><span class="badge warn">Branch</span><span class="mono">' + bridge.escape(b.repo + ' · ' + b.branch) + '</span>';
+        if (b.url) html += '<button class="btn sm spacer" data-link="' + bridge.escape(b.url) + '">Open ↗</button>';
+        html += '</div>';
+      }
+    }
+    if (activity.qaSummary && activity.qaSummary.sections) {
+      const s = activity.qaSummary;
+      html += '<div class="notice info"><strong>QA Test Notes</strong> (' + bridge.escape((s.at || '').slice(0, 10)) + (s.stale ? ', outdated' : '') + '): ' + bridge.escape(s.sections.overview) + '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function renderFigmaLinks(links, issueKey) {
+    if (!Array.isArray(links) || !links.length) return '';
+    let html = '<div style="display:flex;flex-direction:column;gap:6px;">';
+    html += '<strong style="font-size:12px;">Figma designs (' + links.length + ')</strong>';
+    html += '<div class="figma-grid">';
+    for (const link of links) {
+      const title = link.nodeName || link.fileName || link.title || link.fileKey;
+      html += '<div class="figma-card">';
+      html += '<div class="row"><strong>' + bridge.escape(title) + '</strong>';
+      if (link.accessRequired) html += '<span class="badge warn">Access required</span>';
+      html += '</div>';
+      if (link.previewDataUrl || link.thumbnailUrl) {
+        html += '<img class="preview" src="' + bridge.escape(link.previewDataUrl || link.thumbnailUrl) + '" alt="' + bridge.escape(title) + '" />';
+      }
+      html += '<div class="muted mono">' + bridge.escape(link.fileKey + (link.nodeId ? ' · ' + link.nodeId : '')) + '</div>';
+      html += '<div class="row">';
+      if (link.connected && !link.accessRequired && !link.previewDataUrl && issueKey) {
+        html += '<button class="btn sm" data-act="load-figma-preview" data-url="' + bridge.escape(link.url) + '"' + (busy ? ' disabled' : '') + '>Load preview</button>';
+      }
+      if (link.connected && !link.accessRequired) {
+        html += '<button class="btn sm" data-act="inspect-figma" data-url="' + bridge.escape(link.url) + '"' + (busy ? ' disabled' : '') + '>Inspect</button>';
+      }
+      html += '<button class="btn sm spacer" data-link="' + bridge.escape(link.url) + '">' + (link.accessRequired ? 'Request access ↗' : 'Figma ↗') + '</button>';
+      html += '</div></div>';
+    }
+    html += '</div></div>';
+    return html;
   }
 
   function renderConnect() {
@@ -235,6 +346,37 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     return html;
   }
 
+  function renderRecentActivity() {
+    const tasks = Array.isArray(state.tasks) ? state.tasks : [];
+    let html = '<div class="card"><div class="card-head">';
+    html += '<h2 class="title">Recent task activity (' + tasks.length + ')</h2>';
+    html += '<button class="btn sm spacer" data-act="to-list">Jira tasks</button></div>';
+    if (!tasks.length) {
+      html += '<div class="card-body muted">No task changes in the last ' + bridge.escape(state.days || 30) + ' days.</div>';
+    } else {
+      html += '<div>';
+      for (const task of tasks) {
+        html += '<div class="issue-row" data-open-issue="' + bridge.escape(task.key) + '">';
+        html += '<span class="mono" style="font-weight:600;min-width:68px;">' + bridge.escape(task.key) + '</span>';
+        html += '<span style="flex:1;min-width:160px;font-weight:500;">' + bridge.escape(task.title || '(no title)') + '</span>';
+        html += '<span class="muted mono">' + bridge.escape((task.repos || []).join(', ')) + '</span>';
+        if (task.summary) html += '<span class="badge ' + (task.summary === 'stale' ? 'warn' : 'ok') + '">QA ' + bridge.escape(task.summary) + '</span>';
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function renderChangesOnly() {
+    let html = '<div class="card"><div class="card-head">';
+    html += '<h2 class="title">Code & Merge Requests: ' + bridge.escape(state.key || '') + '</h2>';
+    html += '<button class="btn sm spacer" data-act="open-issue-key" data-key="' + bridge.escape(state.key || '') + '">Open Jira issue</button></div>';
+    html += '<div class="card-body">' + renderCodeActivity(state.codeActivity) + '</div></div>';
+    return html;
+  }
+
   function renderIssue() {
     const issue = state.issue;
     if (!issue) return '<div class="card"><div class="card-body muted">Issue not found.</div></div>';
@@ -305,6 +447,9 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
       }
     }
 
+    html += renderFigmaLinks(state.figmaLinks, issue.key);
+    html += renderCodeActivity(state.codeActivity);
+
     html += '<div style="display:flex;flex-direction:column;gap:6px;">';
     html += '<div class="row"><strong style="font-size:12px;">Attachments (' + attachments.length + ')</strong>';
     html += '<label class="btn sm spacer" style="cursor:pointer;">+ Attach file<input type="file" id="att-input" style="display:none;" /></label></div>';
@@ -347,6 +492,10 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
       root.innerHTML = renderCreateForm();
     } else if (modeView === 'list') {
       root.innerHTML = renderList();
+    } else if (modeView === 'recent_activity') {
+      root.innerHTML = renderRecentActivity();
+    } else if (modeView === 'changes') {
+      root.innerHTML = renderChangesOnly();
     } else {
       root.innerHTML = renderIssue();
     }
@@ -365,18 +514,15 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
           const dataUrl = String(reader.result || '');
           const comma = dataUrl.indexOf(',');
           const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
-          const call = {
-            tool: 'jira_issue',
-            args: {
-              action: 'attach',
-              key: state.issue.key,
-              filename: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              contentBase64: b64
-            }
+          const args = {
+            action: 'attach',
+            key: state.issue.key,
+            filename: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            contentBase64: b64
           };
-          if (!ensureWriteAccess(call)) return;
-          callJira(call.tool, call.args);
+          if (!ensureWriteAccess({ tool: 'jira', args })) return;
+          callJira(args);
         };
         reader.readAsDataURL(file);
       });
@@ -394,7 +540,7 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     const row = e.target.closest('[data-open-issue]');
     if (row) {
       const key = row.dataset.openIssue;
-      await callJira('jira_issue', { key });
+      await callJira({ action: 'get', key });
       if (state) state.cameFromList = true;
       render();
       return;
@@ -408,6 +554,12 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     const act = btn.dataset.act;
     if (act === 'open-connect') {
       ensureWriteAccess(null);
+    } else if (act === 'open-issue-key') {
+      callJira({ action: 'get', key: btn.dataset.key });
+    } else if (act === 'load-figma-preview' && state && state.issue) {
+      callJira({ action: 'get', key: state.issue.key, figmaUrl: btn.dataset.url });
+    } else if (act === 'inspect-figma') {
+      inspectFigma(btn.dataset.url);
     } else if (act === 'back') {
       modeView = (state && state.issue) ? 'issue' : 'list';
       render();
@@ -423,17 +575,18 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
       flash = '';
       render();
       try {
-        const connected = await bridge.callTool('jira_account', {
-          action: 'connect',
+        const connected = await bridge.callTool('jira', {
+          action: 'account',
+          accountAction: 'connect',
           email: email || undefined,
           token
         });
         form.token = '';
         const pending = form.pendingCall || (state && state.pendingCall);
         form.pendingCall = null;
-        if (pending && pending.tool && pending.args) {
+        if (pending && pending.args) {
           busy = false;
-          await callJira(pending.tool, pending.args);
+          await callJira(pending.args);
           return;
         }
         if (connected && connected.structuredContent) {
@@ -470,14 +623,14 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
         priority: (form.priority || '').trim() || undefined,
         labels: labels.length ? labels : undefined
       };
-      if (!ensureWriteAccess({ tool: 'jira_issue', args })) return;
-      callJira('jira_issue', args);
+      if (!ensureWriteAccess({ tool: 'jira', args })) return;
+      callJira(args);
     } else if (act === 'refresh-list') {
-      callJira('jira_issues', bridge.input || {});
+      callJira(Object.assign({ action: 'search' }, bridge.input || {}));
     } else if (act === 'to-list') {
-      callJira('jira_issues', {});
+      callJira({ action: 'search' });
     } else if (act === 'refresh-issue' && state && state.issue) {
-      callJira('jira_issue', { key: state.issue.key });
+      callJira({ action: 'get', key: state.issue.key });
     } else if (act === 'toggle-edit' && state && state.issue) {
       if (!editing && !ensureWriteAccess(null)) return;
       editing = !editing;
@@ -508,21 +661,21 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
         const numV = Number(rawV);
         args.fields = { [k]: (rawV !== '' && !Number.isNaN(numV)) ? numV : rawV };
       }
-      if (!ensureWriteAccess({ tool: 'jira_issue', args })) return;
-      callJira('jira_issue', args);
+      if (!ensureWriteAccess({ tool: 'jira', args })) return;
+      callJira(args);
     } else if (act === 'transition' && state && state.issue) {
       const args = { action: 'transition', key: state.issue.key, status: btn.dataset.status };
-      if (!ensureWriteAccess({ tool: 'jira_issue', args })) return;
-      callJira('jira_issue', args);
+      if (!ensureWriteAccess({ tool: 'jira', args })) return;
+      callJira(args);
     } else if (act === 'post-comment' && state && state.issue) {
       const body = (form.newComment || '').trim();
       if (!body) return;
       const args = { action: 'comment', key: state.issue.key, comment: body };
-      if (!ensureWriteAccess({ tool: 'jira_issue', args })) return;
+      if (!ensureWriteAccess({ tool: 'jira', args })) return;
       form.newComment = '';
-      callJira('jira_issue', args);
+      callJira(args);
     } else if (act === 'preview-att' && state && state.issue) {
-      callJira('jira_issue', { key: state.issue.key, attachmentId: btn.dataset.id });
+      callJira({ action: 'get', key: state.issue.key, attachmentId: btn.dataset.id });
     }
   });
 
@@ -546,7 +699,8 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
 export const jiraAppResource: McpResource = {
   name: 'holtkeeper-jira-app',
   title: 'Holtkeeper Jira',
-  description: 'Interactive Jira task viewer, editor, attachment previewer and token onboarding.',
+  description:
+    'Interactive Jira task viewer, editor, Figma previewer, code activity and token setup.',
   uri: JIRA_APP_URI,
   mimeType: MCP_APP_MIME,
   meta: { ui: { prefersBorder: true } },

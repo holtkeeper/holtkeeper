@@ -5004,6 +5004,38 @@ export interface MyJiraConnectInput {
   token: string
 }
 
+export interface MyFigmaAccountView {
+  id: string
+  handle: string
+  email?: string
+  avatarUrl?: string
+}
+
+export interface MyFigmaRecentFileView {
+  fileKey: string
+  name: string
+  url: string
+  thumbnailUrl?: string
+  lastModified?: string
+  seenAt: string
+}
+
+export interface MyFigmaConnectionView {
+  connected: boolean
+  connectedAt?: string
+  account?: MyFigmaAccountView
+  teamIds: string[]
+  projectIds: string[]
+  recentFiles: MyFigmaRecentFileView[]
+  tokenHelpUrl: string
+  accountSettingsUrl?: string
+}
+
+export interface MyFigmaConnectInput {
+  token?: string
+  teamIds?: string[]
+}
+
 export interface MyGitLabConnectionView {
   available: boolean
   forgeUrl?: string

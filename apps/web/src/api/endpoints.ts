@@ -196,6 +196,8 @@ import type {
   JiraPreviewResult,
   JiraQaDeliveryStatus,
   JiraWebhookSecretResult,
+  MyFigmaConnectInput,
+  MyFigmaConnectionView,
   MyGitLabConnectionView,
   MyGitLabPatInput,
   MyJiraConnectInput,
@@ -819,6 +821,11 @@ export const api = {
   connectMyJira: (input: MyJiraConnectInput) =>
     request<MyJiraConnectionView>('PUT', '/api/me/jira', { body: input }),
   disconnectMyJira: () => request<MyJiraConnectionView>('DELETE', '/api/me/jira'),
+
+  myFigma: () => request<MyFigmaConnectionView>('GET', '/api/me/figma'),
+  connectMyFigma: (input: MyFigmaConnectInput) =>
+    request<MyFigmaConnectionView>('PUT', '/api/me/figma', { body: input }),
+  disconnectMyFigma: () => request<MyFigmaConnectionView>('DELETE', '/api/me/figma'),
 
   myGitLab: () => request<MyGitLabConnectionView>('GET', '/api/me/gitlab'),
   connectMyGitLabPat: (input: MyGitLabPatInput) =>

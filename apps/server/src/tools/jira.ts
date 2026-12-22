@@ -1,4 +1,3 @@
-import type { Principal } from '@holtkeeper/access'
 import {
   type McpExtraContent,
   type McpToolResult,
@@ -6,6 +5,7 @@ import {
   ToolError,
   defineTool,
 } from '@holtkeeper/agent-tools'
+import type { QaSummaryView, QaTaskList, QaTaskView } from '@holtkeeper/api'
 import {
   JIRA_ATTACHMENT_MAX_BYTES,
   JiraApiError,
@@ -15,26 +15,84 @@ import {
   type JiraRichIssueSummary,
   textToJiraDoc,
 } from '@holtkeeper/issues-jira'
-import type { AuditActor } from '@holtkeeper/store'
 import { z } from 'zod'
 
-import type { ServerDeps } from '../context.ts'
-import {
-  type ResolvedJiraCaller,
-  UserJiraInputError,
-  UserJiraNotConfiguredError,
-  userJiraServiceFor,
-} from '../jira-qa/user-connection.ts'
+import { type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
+import type { DiscoveredIssueChanges } from '../jira-qa/discovery.ts'
+import type { ResolvedJiraCaller } from '../jira-qa/user-connection.ts'
 import { JIRA_APP_URI } from '../mcp-apps/bridge.ts'
 import { jiraAppResource } from '../mcp-apps/jira-app.ts'
+import type { QaToolsAccess } from './qa.ts'
 
-const JIRA_ISSUES_TOOL = 'jira_issues'
-export const JIRA_ISSUE_TOOL = 'jira_issue'
-export const JIRA_ACCOUNT_TOOL = 'jira_account'
+export const JIRA_TOOL = 'jira'
 
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
 const MAX_TEXT_ATTACHMENT_CHARS = 24_000
+const TASKS_MAX = 100
+
+export interface JiraFigmaLinkView {
+  url: string
+  fileKey: string
+  nodeId?: string
+  title?: string
+  fileName?: string
+  nodeName?: string
+  thumbnailUrl?: string
+  previewDataUrl?: string
+  connected: boolean
+  accessRequired?: boolean
+  requestMessage?: string
+}
+
+interface JiraCodeActivityView {
+  repos: { repo: string; tracked: boolean; changes: number }[]
+  changes: Array<{
+    id: string
+    repo: string
+    kind: string
+    title: string
+    branch: string
+    sourceBranch?: string
+    at: string
+    authors: string[]
+    url?: string
+    draft?: boolean
+  }>
+  unmergedBranches: Array<{
+    repo: string
+    branch: string
+    sha: string
+    author?: string
+    committedAt?: string
+    url?: string
+  }>
+  downstreamConsumers: Array<{
+    package: string
+    repo: string
+    consumers: string[]
+  }>
+  qaSummary?: QaSummaryView
+}
+
+const JIRA_HELP = [
+  '## `jira` — Jira, Code Changes, QA & Figma Hub',
+  '',
+  'Actions:',
+  '- `search` — List issues (`assignee`: `"me"` default, `"any"`, or colleague email/name; `status`: `"open"`, `"testing"`, `"done"`, `"all"`, or exact status; `project`, `query`, `jql`, `limit`).',
+  '- `get` — Read an issue (`key`) with description, fields, comments, attachments (pass `attachmentId` to view image/text), linked Figma previews (pass `figmaUrl` or `includeFigmaPreview: true` to inline PNGs), and Git repos/MRs/branches.',
+  '- `changes` — Show all repositories (tracked & untracked), open/merged MRs, branches, merge dates, unmerged branches, downstream consumers, and stored QA notes for `key`.',
+  '- `recent_activity` — List tasks with recent MRs/commits (`days`: `7 | 30 | 90`, optional `query`).',
+  '- `create` — Create an issue (`project`, `summary`, optional `type`, `description`, `assignee`, `priority`, `labels`, `parentKey`, `fields`, `properties`).',
+  '- `update` — Edit issue fields, assignee, labels, custom `fields`, or entity `properties`.',
+  '- `transition` — Move an issue to target workflow `status`.',
+  '- `comment` — Post a new comment (`comment`) or edit an existing one (`commentId`).',
+  '- `attach` — Upload an attachment (`filename` + `contentText` or `contentBase64`).',
+  '- `account` — Check status, connect (`accountAction: "connect"`, `email`, `token`), or disconnect (`accountAction: "disconnect"`) your personal Jira token.',
+  '- `help` — Show this guide.',
+  '',
+  'Write actions require your personal Jira token; when missing, `jira` returns setup steps and an interactive onboarding card.',
+].join('\n')
 
 const isTextLikeMime = (mime: string, filename: string): boolean => {
   const lower = mime.toLowerCase()
@@ -59,6 +117,17 @@ const formatSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+const formatFieldVal = (value: unknown): string =>
+  typeof value === 'string' ? value : JSON.stringify(value)
+
+const kindLabel = (kind: string): string => {
+  if (kind === 'merge-request') return 'merged MR'
+  if (kind === 'open-merge-request') return 'open MR'
+  if (kind === 'commit') return 'direct commit'
+  if (kind === 'merge') return 'local merge'
+  return kind
 }
 
 async function resolveAssigneeId(
@@ -163,14 +232,200 @@ function renderIssuesListMarkdown(
   return lines.join('\n')
 }
 
-const formatFieldVal = (value: unknown): string =>
-  typeof value === 'string' ? value : JSON.stringify(value)
+function renderRecentActivity(list: QaTaskList, query: string, nameOf: RepoLabel): string {
+  const needle = query.trim().toLowerCase()
+  const rows = list.tasks.filter(
+    (task) =>
+      !needle ||
+      task.key.toLowerCase().includes(needle) ||
+      task.title.toLowerCase().includes(needle) ||
+      task.repos.some((repo) => repo.path.toLowerCase().includes(needle)),
+  )
+  const lines = [`## Recent task activity (last ${list.days} days, ${rows.length})`]
+  if (list.repos.pending) {
+    lines.push(
+      `${list.repos.pending} of ${list.repos.listed} repositories are still being read; call again in a minute for the full list.`,
+    )
+  }
+  if (!rows.length) lines.push('', needle ? 'No task matches.' : 'No task has changes.')
+  for (const task of rows.slice(0, TASKS_MAX)) {
+    const counts = [
+      task.counts.merged ? `${task.counts.merged} merged` : '',
+      task.counts.open ? `${task.counts.open} open` : '',
+      task.counts.direct ? `${task.counts.direct} direct` : '',
+    ]
+      .filter(Boolean)
+      .join(', ')
+    lines.push(
+      `- **${task.key}** ${task.title || '(no title)'}${task.issue?.status ? ` [${task.issue.status}]` : ''} — ${task.repos.map(nameOf).join(', ')} · ${counts} · last ${task.lastAt}${task.summary ? ` · test notes ${task.summary === 'stale' ? 'outdated' : 'current'}` : ''}`,
+    )
+  }
+  if (rows.length > TASKS_MAX) {
+    lines.push(`… and ${rows.length - TASKS_MAX} more; pass query to narrow.`)
+  }
+  return lines.join('\n')
+}
+
+function toCodeActivityView(
+  discovered: DiscoveredIssueChanges | undefined,
+  qaTask: QaTaskView | undefined,
+  nameOf: RepoLabel,
+): JiraCodeActivityView | undefined {
+  const repoMap = new Map<string, { repo: string; tracked: boolean; changes: number }>()
+  const changes: JiraCodeActivityView['changes'] = []
+  const seenChangeIds = new Set<string>()
+
+  if (discovered) {
+    for (const r of discovered.repos) {
+      const label = nameOf(r.repo)
+      repoMap.set(label, { repo: label, tracked: r.tracked, changes: r.changes })
+    }
+    for (const c of discovered.changes) {
+      const label = nameOf(c.repo)
+      const dedup = `${label}:${c.id}:${c.kind}`
+      if (seenChangeIds.has(dedup)) continue
+      seenChangeIds.add(dedup)
+      changes.push({
+        id: c.id,
+        repo: label,
+        kind: c.kind,
+        title: c.title,
+        branch: c.branch,
+        ...(c.mergeRequest?.sourceBranch ? { sourceBranch: c.mergeRequest.sourceBranch } : {}),
+        at: c.at,
+        authors: c.authors,
+        ...(c.url ? { url: c.url } : {}),
+        ...(c.mergeRequest?.draft ? { draft: true } : {}),
+      })
+    }
+  }
+
+  if (qaTask) {
+    for (const c of qaTask.changes) {
+      const label = nameOf(c.repo)
+      const dedup = `${label}:${c.id}:${c.kind}`
+      if (!seenChangeIds.has(dedup)) {
+        seenChangeIds.add(dedup)
+        changes.push({
+          id: c.id,
+          repo: label,
+          kind: c.kind,
+          title: c.title,
+          branch: c.branch,
+          ...(c.mergeRequest?.sourceBranch ? { sourceBranch: c.mergeRequest.sourceBranch } : {}),
+          at: c.at,
+          authors: c.authors,
+          ...(c.url ? { url: c.url } : {}),
+          ...(c.mergeRequest?.draft ? { draft: true } : {}),
+        })
+      }
+      if (!repoMap.has(label)) {
+        repoMap.set(label, { repo: label, tracked: true, changes: 1 })
+      }
+    }
+  }
+
+  const unmergedBranches = (discovered?.unmergedBranches ?? []).map((b) => ({
+    repo: nameOf(b.repo),
+    branch: b.branch,
+    sha: b.sha,
+    ...(b.author ? { author: b.author } : {}),
+    ...(b.committedAt ? { committedAt: b.committedAt } : {}),
+    ...(b.url ? { url: b.url } : {}),
+  }))
+
+  const downstreamConsumers = (discovered?.downstreamConsumers ?? []).map((d) => ({
+    package: d.package,
+    repo: d.repo,
+    consumers: [...d.consumers],
+  }))
+
+  const qaSummary = qaTask?.summary
+  if (
+    !repoMap.size &&
+    !changes.length &&
+    !unmergedBranches.length &&
+    !downstreamConsumers.length &&
+    !qaSummary
+  ) {
+    return undefined
+  }
+  return {
+    repos: [...repoMap.values()],
+    changes: changes.toSorted((a, b) => b.at.localeCompare(a.at)),
+    unmergedBranches,
+    downstreamConsumers,
+    ...(qaSummary ? { qaSummary } : {}),
+  }
+}
+
+function renderCodeActivityMarkdown(activity: JiraCodeActivityView): string[] {
+  const lines = ['', '### Code & Merge Requests']
+  if (activity.repos.length) {
+    lines.push(
+      `Repositories (${activity.repos.length}): ${activity.repos.map((r) => `\`${r.repo}\` (${r.tracked ? 'tracked' : 'untracked'}, ${r.changes})`).join(', ')}`,
+    )
+  }
+  for (const c of activity.changes.slice(0, 30)) {
+    const branchPart = c.sourceBranch ? `${c.sourceBranch} → ${c.branch}` : c.branch
+    lines.push(
+      `- **${c.repo} ${c.id}** ${c.title} (${kindLabel(c.kind)}${c.draft ? ', draft' : ''}) · \`${branchPart}\` · ${c.at.slice(0, 16).replace('T', ' ')}${c.authors.length ? ` · ${c.authors.join(', ')}` : ''}${c.url ? ` · ${c.url}` : ''}`,
+    )
+  }
+  if (activity.unmergedBranches.length) {
+    lines.push('', `Unmerged branches (${activity.unmergedBranches.length}):`)
+    for (const b of activity.unmergedBranches.slice(0, 15)) {
+      lines.push(
+        `- \`${b.repo}\` \`${b.branch}\` (${b.sha.slice(0, 8)}${b.author ? `, ${b.author}` : ''})${b.url ? ` · ${b.url}` : ''}`,
+      )
+    }
+  }
+  if (activity.downstreamConsumers.length) {
+    lines.push('', 'Downstream package consumers:')
+    for (const d of activity.downstreamConsumers.slice(0, 10)) {
+      lines.push(`- \`${d.package}\` (${d.repo}) → ${d.consumers.join(', ')}`)
+    }
+  }
+  if (activity.qaSummary) {
+    const s = activity.qaSummary
+    lines.push(
+      '',
+      `#### QA Test Notes (${s.at.slice(0, 10)}, by ${s.by.name}${s.stale ? ', outdated' : ''})`,
+      s.sections.overview,
+      `**Testing:** ${s.sections.verdict} — ${s.sections.verdictReason}`,
+    )
+  }
+  return lines
+}
+
+function renderFigmaLinksMarkdown(links: readonly JiraFigmaLinkView[]): string[] {
+  if (!links.length) return []
+  const lines = ['', `### Figma designs (${links.length})`]
+  for (const link of links) {
+    const label = link.nodeName ?? link.fileName ?? link.title ?? link.fileKey
+    const state = link.accessRequired
+      ? ' [access required — open in Figma to request access]'
+      : !link.connected
+        ? ' [connect personal Figma token for previews]'
+        : link.previewDataUrl
+          ? ' [preview attached]'
+          : ''
+    lines.push(
+      `- **${label}** (\`${link.fileKey}\`${link.nodeId ? ` node \`${link.nodeId}\`` : ''})${state} — ${link.url}`,
+    )
+  }
+  return lines
+}
 
 function renderRichIssueMarkdown(
   issue: JiraRichIssue,
   comments: readonly JiraIssueComment[],
-  notice?: string,
-  attachmentNote?: string,
+  options: {
+    notice?: string
+    attachmentNote?: string
+    figmaLinks?: readonly JiraFigmaLinkView[]
+    codeActivity?: JiraCodeActivityView
+  } = {},
 ): string {
   const lines = [
     `## ${issue.key}: ${issue.title}`,
@@ -185,7 +440,7 @@ function renderRichIssueMarkdown(
       .filter(Boolean)
       .join(' · '),
   ]
-  if (notice) lines.push('', `> ${notice}`)
+  if (options.notice) lines.push('', `> ${options.notice}`)
   if (issue.labels.length) lines.push(`Labels: ${issue.labels.join(', ')}`)
   if (issue.components.length) lines.push(`Components: ${issue.components.join(', ')}`)
   if (issue.fixVersions.length) lines.push(`Fix versions: ${issue.fixVersions.join(', ')}`)
@@ -211,6 +466,9 @@ function renderRichIssueMarkdown(
   if (issue.description) {
     lines.push('', '### Description', issue.description)
   }
+
+  if (options.figmaLinks?.length) lines.push(...renderFigmaLinksMarkdown(options.figmaLinks))
+  if (options.codeActivity) lines.push(...renderCodeActivityMarkdown(options.codeActivity))
 
   if (issue.subtasks.length) {
     lines.push('', `### Subtasks (${issue.subtasks.length})`)
@@ -239,7 +497,7 @@ function renderRichIssueMarkdown(
       )
     }
   }
-  if (attachmentNote) lines.push('', attachmentNote)
+  if (options.attachmentNote) lines.push('', options.attachmentNote)
 
   lines.push('', `### Comments (${comments.length})`)
   if (!comments.length) {
@@ -260,61 +518,28 @@ export interface JiraToolsAccess {
   accountStatus(): Promise<Record<string, unknown>>
   connectAccount(input: { email?: string; token: string }): Promise<Record<string, unknown>>
   disconnectAccount(): Promise<Record<string, unknown>>
+  qa?: QaToolsAccess
+  discoverChanges?: (issueKey: string, issueCreatedAt?: string) => Promise<DiscoveredIssueChanges>
+  resolveFigmaLinks?: (
+    issueKey: string,
+    texts: readonly string[],
+    options?: { previewUrl?: string; includeImages?: boolean },
+  ) => Promise<{ links: JiraFigmaLinkView[]; extraImages: McpExtraContent[] }>
+  repoLabel?: RepoLabel
 }
 
-export function jiraToolsAccess(
-  deps: ServerDeps,
-  principal: Principal,
-  options: { publicUrl?: string; actor?: AuditActor } = {},
-): JiraToolsAccess {
-  const userJira = userJiraServiceFor(deps)
+export function qaOnlyJiraToolsAccess(qa: QaToolsAccess, nameOf: RepoLabel): JiraToolsAccess {
   return {
-    resolveCaller: () => userJira.resolveCaller(principal, options.publicUrl),
-    accountStatus: async () => ({
-      ...(await userJira.status(principal, options.publicUrl)),
-    }),
-    connectAccount: async (input) => {
-      try {
-        const connected = await userJira.connect(principal, input, options.publicUrl)
-        if (options.actor) {
-          await deps.store.audit
-            ?.append({
-              at: deps.now().toISOString(),
-              actor: options.actor,
-              via: 'api',
-              action: 'user.jira_connect',
-              target: { type: 'user', id: principal.id },
-              outcome: 'ok',
-              ...(connected.account?.displayName
-                ? { details: { jiraAccount: connected.account.displayName } }
-                : {}),
-            })
-            .catch(() => undefined)
-        }
-        return { ...connected }
-      } catch (error) {
-        if (error instanceof UserJiraInputError || error instanceof UserJiraNotConfiguredError) {
-          throw new ToolError(error.message)
-        }
-        throw error
-      }
+    resolveCaller: async () => undefined,
+    accountStatus: async () => ({ configured: false, connected: false, fallbackProjects: [] }),
+    connectAccount: async () => {
+      throw new ToolError('No Jira integration is configured in Holtkeeper.')
     },
     disconnectAccount: async () => {
-      const disconnected = await userJira.disconnect(principal, options.publicUrl)
-      if (options.actor) {
-        await deps.store.audit
-          ?.append({
-            at: deps.now().toISOString(),
-            actor: options.actor,
-            via: 'api',
-            action: 'user.jira_disconnect',
-            target: { type: 'user', id: principal.id },
-            outcome: 'ok',
-          })
-          .catch(() => undefined)
-      }
-      return { ...disconnected }
+      throw new ToolError('No Jira integration is configured in Holtkeeper.')
     },
+    qa,
+    repoLabel: nameOf,
   }
 }
 
@@ -328,288 +553,97 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
   return {
     name: 'jira',
     instructions:
-      'Use jira_issues to list Jira tasks assigned to the user ("me") or colleagues, and jira_issue to read an issue with its comments and attachments (pass attachmentId to view screenshots or logs) or to create, edit, assign, transition, comment on, or attach files to an issue. Write operations require the user’s personal Jira token; when missing, jira_issue returns setup instructions, the Account link and an interactive MCP App card where they can connect their token directly.',
+      'Use `jira` for tasks (`search`, `get`), code/MR/branch changes and QA notes (`changes`, `recent_activity`), Figma previews embedded in issues, mutations (`create`, `update`, `transition`, `comment`, `attach`), and personal token setup (`account`). Call `jira({ action: "help" })` for full usage.',
     resources: [jiraAppResource],
     tools: [
       defineTool({
-        name: JIRA_ISSUES_TOOL,
+        name: JIRA_TOOL,
         description:
-          'Lists Jira tasks assigned to the current user (`assignee: "me"`, default) or a colleague (`assignee`: email, username, display name, or `"any"`), optionally filtered by `status` (`"open"` default, `"testing"`, `"done"`, `"all"`, or a workflow status name), `project`, `query` text or `jql`. Works out of the box via active Jira boards or with the caller’s personal Jira token.',
-        input: z.object({
-          assignee: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe(
-              'Who tasks are assigned to: "me" (default), "any", or a colleague email/username/name',
-            ),
-          status: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe(
-              '"open" (default: unresolved), "testing", "done", "all", or an exact Jira status name',
-            ),
-          project: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe('Optional Jira project key like ABC'),
-          query: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe('Free-text search in summary/description'),
-          jql: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe('Custom JQL clause to combine with project scope'),
-          limit: z
-            .number()
-            .int()
-            .min(1)
-            .max(50)
-            .optional()
-            .describe('Max issues to return (default 25)'),
-        }),
-        readOnly: true,
-        ui: {
-          resourceUri: JIRA_APP_URI,
-          visibility: ['model', 'app'],
-        },
-        runMcp: async ({ assignee = 'me', status = 'open', project, query, jql, limit = 25 }) => {
-          const caller = await access.resolveCaller()
-          if (!caller) {
-            throw new ToolError(
-              'No Jira integration is configured in Holtkeeper. An administrator can add one in Settings › Integrations.',
-            )
-          }
-
-          if (
-            caller.mode === 'shared' &&
-            (!caller.allowedProjects || !caller.allowedProjects.length)
-          ) {
-            return renderConnectPrompt(
-              caller,
-              'No active Jira boards with a project scope are enabled on the /jira page yet. Connect your personal Jira token to browse your assigned tasks across Jira.',
-            )
-          }
-
-          const clauses: string[] = []
-          if (caller.mode === 'shared' && caller.allowedProjects?.length) {
-            clauses.push(
-              `project in (${caller.allowedProjects.map((k) => `"${escapeJql(k)}"`).join(',')})`,
-            )
-          }
-          if (project) {
-            const cleanProj = project.trim().toUpperCase()
-            if (
-              caller.mode === 'shared' &&
-              caller.allowedProjects &&
-              !caller.allowedProjects.includes(cleanProj)
-            ) {
-              return renderConnectPrompt(
-                caller,
-                `Project ${cleanProj} is outside the active Holtkeeper boards (${caller.allowedProjects.join(', ')}). Connect your personal Jira token to access ${cleanProj} with your own Jira permissions.`,
-              )
-            }
-            clauses.push(`project = "${escapeJql(cleanProj)}"`)
-          }
-
-          let heading = 'Jira tasks'
-          const who = assignee.trim()
-          if (who.toLowerCase() === 'me') {
-            if (caller.mode === 'personal') {
-              clauses.push('assignee = currentUser()')
-              heading = `Tasks assigned to ${caller.me?.displayName ?? 'you'}`
-            } else if (caller.me) {
-              clauses.push(`assignee = "${escapeJql(caller.me.id)}"`)
-              heading = `Tasks assigned to ${caller.me.displayName}`
-            } else {
-              return renderConnectPrompt(
-                caller,
-                'Holtkeeper could not match your account email/username to a Jira user automatically (Jira Cloud may hide email addresses from technical accounts). Pass your Jira username/name in `assignee`, or connect your personal Jira token.',
-              )
-            }
-          } else if (who.toLowerCase() !== 'any' && who.toLowerCase() !== 'all') {
-            const resolved = await resolveAssigneeId(caller.client, caller, who).catch(mapJiraError)
-            if (resolved?.id) {
-              clauses.push(`assignee = "${escapeJql(resolved.id)}"`)
-              heading = `Tasks assigned to ${resolved.label}`
-            } else {
-              clauses.push('assignee is EMPTY')
-              heading = 'Unassigned tasks'
-            }
-          }
-
-          const stLower = status.trim().toLowerCase()
-          if (stLower === 'open') {
-            clauses.push('statusCategory != Done')
-          } else if (stLower === 'done') {
-            clauses.push('statusCategory = Done')
-          } else if (stLower === 'testing' || stLower === 'qa') {
-            clauses.push('statusCategory = "In Progress"')
-          } else if (stLower !== 'all') {
-            clauses.push(`status = "${escapeJql(status.trim())}"`)
-          }
-
-          if (query) clauses.push(`text ~ "${escapeJql(query)}"`)
-          if (jql) clauses.push(`(${jql})`)
-
-          const finalJql = `${clauses.length ? clauses.join(' AND ') : 'ORDER BY updated DESC'}${clauses.length ? ' ORDER BY updated DESC' : ''}`
-          const issues = await caller.client.searchIssues(finalJql, { limit }).catch(mapJiraError)
-          const scopeNote =
-            caller.mode === 'personal'
-              ? `Signed in as ${caller.me?.displayName ?? 'your Jira account'}`
-              : `Read-only via active boards (${caller.allowedProjects?.join(', ')})`
-
-          return {
-            text: renderIssuesListMarkdown(heading, issues, scopeNote),
-            structuredContent: {
-              view: 'list',
-              heading,
-              scopeNote,
-              authMode: caller.mode,
-              ...(caller.me ? { me: caller.me } : {}),
-              defaultProject:
-                project?.trim().toUpperCase() ??
-                issues[0]?.projectKey ??
-                caller.allowedProjects?.[0] ??
-                '',
-              auth: {
-                siteUrl: caller.siteUrl,
-                flavor: caller.flavor,
-                tokenHelpUrl: caller.tokenHelpUrl,
-                ...(caller.accountSettingsUrl
-                  ? { accountSettingsUrl: caller.accountSettingsUrl }
-                  : {}),
-                ...(caller.defaultEmail ? { defaultEmail: caller.defaultEmail } : {}),
-              },
-              issues,
-            },
-          }
-        },
-        subject: ({ project, assignee }) => project ?? assignee ?? 'me',
-      }),
-
-      defineTool({
-        name: JIRA_ISSUE_TOOL,
-        description:
-          'Reads a Jira issue in full (description, fields, properties, transitions, comments and attachments; pass `attachmentId` to view an image attachment or read a text/log attachment), OR creates/updates an issue when write fields (`action`, `summary`, `description`, `assignee`, `priority`, `labels`, `fields`, `properties`, `status`, `comment`, or `filename` + `contentText`/`contentBase64`) are passed. Multiple updates (e.g. `assignee`, `status` transition and `comment`) can be combined in one call. Write actions require a personal Jira token and return setup instructions + an interactive onboarding card when missing.',
+          'Jira, code changes, QA notes & Figma-link hub: `search`, `get`, `changes`, `recent_activity`, `create`, `update`, `transition`, `comment`, `attach`, `account`, or `help`.',
         input: z.object({
           action: z
-            .enum(['get', 'create', 'update', 'transition', 'comment', 'attach'])
+            .enum([
+              'help',
+              'get',
+              'search',
+              'changes',
+              'recent_activity',
+              'create',
+              'update',
+              'transition',
+              'comment',
+              'attach',
+              'account',
+            ])
             .optional()
-            .describe('Operation (auto-detected from provided fields when omitted)'),
+            .describe('Action to run (auto-detected when omitted)'),
           key: z
             .string()
             .trim()
             .regex(/^[A-Za-z][A-Za-z0-9_]+-\d+$/u, { message: 'must be an issue key like ABC-123' })
             .optional()
-            .describe('Issue key like ABC-123 (required except for create)'),
-          attachmentId: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe(
-              'Attachment id from issue attachments to download and inspect (returns image block or text excerpt)',
-            ),
-          project: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe('Project key like ABC when creating a new issue'),
-          type: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe('Issue type for create (default "Task", e.g. "Bug", "Story")'),
-          parentKey: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe('Parent issue/epic key like ABC-1 when creating'),
-          summary: z.string().trim().min(1).max(255).optional().describe('Issue title / summary'),
-          description: z
-            .string()
-            .max(16_000)
-            .optional()
-            .describe('Issue description (plain text or Markdown paragraphs/bullets)'),
+            .describe('Issue key like ABC-123'),
           assignee: z
             .string()
             .trim()
             .min(1)
             .optional()
-            .describe('Colleague email, username, display name, "me", or "none" to unassign'),
-          priority: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe('Priority name (e.g. High, Medium, Low)'),
-          labels: z.array(z.string().trim().min(1)).max(30).optional().describe('Issue labels'),
+            .describe('"me", "any", "none", or colleague email/username/name'),
           status: z
             .string()
             .trim()
             .min(1)
             .optional()
-            .describe('Target workflow status or transition name to move the issue to'),
+            .describe('Filter status for search, or target transition status for update'),
+          project: z.string().trim().min(1).optional().describe('Jira project key like ABC'),
+          query: z.string().trim().min(1).optional().describe('Text search filter'),
+          jql: z.string().trim().min(1).optional().describe('Custom JQL clause for search'),
+          days: z
+            .union([z.literal(7), z.literal(30), z.literal(90)])
+            .optional()
+            .describe('Lookback period for recent_activity (default 30)'),
+          limit: z.number().int().min(1).max(50).optional().describe('Max search results'),
+          attachmentId: z.string().trim().min(1).optional().describe('Attachment id to inspect'),
+          figmaUrl: z
+            .string()
+            .trim()
+            .min(1)
+            .optional()
+            .describe('Specific Figma URL in this issue to render inline preview for'),
+          includeFigmaPreview: z
+            .boolean()
+            .optional()
+            .describe('Inline PNG previews for linked Figma designs'),
+          includeChanges: z
+            .boolean()
+            .optional()
+            .describe('Include code/MR/branch discovery on get (default true)'),
+          type: z.string().trim().min(1).optional().describe('Issue type for create'),
+          parentKey: z.string().trim().min(1).optional().describe('Parent/epic key for create'),
+          summary: z.string().trim().min(1).max(255).optional().describe('Issue summary'),
+          description: z.string().max(16_000).optional().describe('Issue description'),
+          priority: z.string().trim().min(1).optional().describe('Priority name'),
+          labels: z.array(z.string().trim().min(1)).max(30).optional().describe('Issue labels'),
           fields: z
             .record(z.string(), z.unknown())
             .optional()
-            .describe(
-              'Custom or system Jira fields by field id (customfield_10016) or display name ("Story Points")',
-            ),
+            .describe('Custom/system Jira fields'),
           properties: z
             .record(z.string(), z.unknown())
             .optional()
-            .describe('Jira issue entity properties (key -> JSON value, or null to delete)'),
-          comment: z
-            .string()
-            .trim()
-            .min(1)
-            .max(12_000)
+            .describe('Jira issue entity properties'),
+          comment: z.string().trim().min(1).max(12_000).optional().describe('Comment text'),
+          commentId: z.string().trim().min(1).optional().describe('Existing comment id to edit'),
+          filename: z.string().trim().min(1).max(200).optional().describe('Attachment filename'),
+          mimeType: z.string().trim().min(1).optional().describe('Attachment MIME type'),
+          contentText: z.string().max(2_000_000).optional().describe('UTF-8 attachment content'),
+          contentBase64: z.string().max(6_000_000).optional().describe('Base64 attachment content'),
+          accountAction: z
+            .enum(['status', 'connect', 'disconnect'])
             .optional()
-            .describe('Comment text to post (or new body when commentId is given)'),
-          commentId: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe('Existing comment id to edit with `comment`'),
-          filename: z
-            .string()
-            .trim()
-            .min(1)
-            .max(200)
-            .optional()
-            .describe('Filename when uploading an attachment'),
-          mimeType: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe('MIME type of the uploaded attachment'),
-          contentText: z
-            .string()
-            .max(2_000_000)
-            .optional()
-            .describe('UTF-8 text content of an attachment to upload'),
-          contentBase64: z
-            .string()
-            .max(6_000_000)
-            .optional()
-            .describe('Base64-encoded binary content of an attachment to upload'),
+            .describe('Sub-action when action="account"'),
+          email: z.string().trim().max(200).optional().describe('Atlassian email for account'),
+          token: z.string().trim().max(2000).optional().describe('Personal Jira token for account'),
         }),
         readOnly: false,
         ui: {
@@ -617,11 +651,83 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
           visibility: ['model', 'app'],
         },
         runMcp: async (rawInput): Promise<McpToolResult> => {
-          const caller = await access.resolveCaller()
-          if (!caller) {
-            throw new ToolError(
-              'No Jira integration is configured in Holtkeeper. An administrator can add one in Settings › Integrations.',
-            )
+          const nameOf: RepoLabel = access.repoLabel ?? plainRepoLabel
+
+          if (rawInput.action === 'help') {
+            return { text: JIRA_HELP, structuredContent: { view: 'help' } }
+          }
+
+          if (rawInput.action === 'account' || rawInput.accountAction || rawInput.token) {
+            const sub = rawInput.accountAction ?? (rawInput.token ? 'connect' : 'status')
+            if (sub === 'status') {
+              const st = await access.accountStatus()
+              return { text: 'Loaded Jira connection status.', structuredContent: st }
+            }
+            if (sub === 'disconnect') {
+              const st = await access.disconnectAccount()
+              return { text: 'Personal Jira token disconnected.', structuredContent: st }
+            }
+            if (!rawInput.token?.trim()) {
+              throw new ToolError('Enter your Jira API token or personal access token.')
+            }
+            const st = await access.connectAccount({
+              ...(rawInput.email ? { email: rawInput.email } : {}),
+              token: rawInput.token,
+            })
+            return {
+              text: 'Personal Jira token verified and saved.',
+              structuredContent: st,
+            }
+          }
+
+          if (rawInput.action === 'recent_activity') {
+            if (!access.qa) {
+              throw new ToolError('QA task activity is not available in this server configuration.')
+            }
+            const days = rawInput.days ?? 30
+            const list = await access.qa.tasks({ days })
+            return {
+              text: renderRecentActivity(list, rawInput.query ?? '', nameOf),
+              structuredContent: {
+                view: 'recent_activity',
+                days,
+                query: rawInput.query ?? '',
+                tasks: list.tasks.map((t) => ({
+                  ...t,
+                  repos: t.repos.map((r) => nameOf(r)),
+                })),
+                repos: list.repos,
+                untracked: list.untracked,
+              },
+            }
+          }
+
+          if (rawInput.action === 'changes') {
+            const targetKey = rawInput.key?.trim().toUpperCase()
+            if (!targetKey) throw new ToolError('Pass `key` (e.g. ABC-123) for `changes`.')
+            const [discovered, qaTask] = await Promise.all([
+              access.discoverChanges?.(targetKey).catch(() => undefined) ??
+                Promise.resolve(undefined),
+              access.qa?.task(targetKey).catch(() => undefined) ?? Promise.resolve(undefined),
+            ])
+            const codeActivity = toCodeActivityView(discovered, qaTask, nameOf)
+            if (!codeActivity) {
+              throw new ToolError(
+                `No merge requests, commits, or unmerged branches in accessible repositories name ${targetKey}.`,
+              )
+            }
+            const lines = [
+              `## Code & Merge Requests for ${targetKey}`,
+              ...renderCodeActivityMarkdown(codeActivity),
+            ]
+            return {
+              text: lines.join('\n'),
+              structuredContent: {
+                view: 'changes',
+                key: targetKey,
+                codeActivity,
+              },
+            }
           }
 
           const isCreate =
@@ -635,7 +741,11 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
             rawInput.labels !== undefined ||
             rawInput.fields !== undefined ||
             rawInput.properties !== undefined
-          const hasTransition = rawInput.status !== undefined || rawInput.action === 'transition'
+          const hasTransition =
+            rawInput.action === 'transition' ||
+            (rawInput.status !== undefined &&
+              rawInput.action !== 'search' &&
+              rawInput.key !== undefined)
           const hasComment = rawInput.comment !== undefined || rawInput.action === 'comment'
           const hasUpload =
             rawInput.action === 'attach' ||
@@ -643,7 +753,6 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
               rawInput.filename &&
               (rawInput.contentText !== undefined || rawInput.contentBase64 !== undefined),
             )
-
           const isWrite =
             isCreate ||
             rawInput.action === 'update' ||
@@ -651,12 +760,130 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
             hasTransition ||
             hasComment ||
             hasUpload
+          const isSearch =
+            rawInput.action === 'search' || (!isWrite && rawInput.action !== 'get' && !rawInput.key)
+
+          const caller = await access.resolveCaller()
+          if (!caller) {
+            throw new ToolError(
+              'No Jira integration is configured in Holtkeeper. An administrator can add one in Settings › Integrations.',
+            )
+          }
+
+          if (isSearch) {
+            if (
+              caller.mode === 'shared' &&
+              (!caller.allowedProjects || !caller.allowedProjects.length)
+            ) {
+              return renderConnectPrompt(
+                caller,
+                'No active Jira boards with a project scope are enabled on the /jira page yet. Connect your personal Jira token to browse your assigned tasks across Jira.',
+              )
+            }
+
+            const clauses: string[] = []
+            if (caller.mode === 'shared' && caller.allowedProjects?.length) {
+              clauses.push(
+                `project in (${caller.allowedProjects.map((k) => `"${escapeJql(k)}"`).join(',')})`,
+              )
+            }
+            if (rawInput.project) {
+              const cleanProj = rawInput.project.trim().toUpperCase()
+              if (
+                caller.mode === 'shared' &&
+                caller.allowedProjects &&
+                !caller.allowedProjects.includes(cleanProj)
+              ) {
+                return renderConnectPrompt(
+                  caller,
+                  `Project ${cleanProj} is outside the active Holtkeeper boards (${caller.allowedProjects.join(', ')}). Connect your personal Jira token to access ${cleanProj} with your own Jira permissions.`,
+                )
+              }
+              clauses.push(`project = "${escapeJql(cleanProj)}"`)
+            }
+
+            let heading = 'Jira tasks'
+            const who = (rawInput.assignee ?? 'me').trim()
+            if (who.toLowerCase() === 'me') {
+              if (caller.mode === 'personal') {
+                clauses.push('assignee = currentUser()')
+                heading = `Tasks assigned to ${caller.me?.displayName ?? 'you'}`
+              } else if (caller.me) {
+                clauses.push(`assignee = "${escapeJql(caller.me.id)}"`)
+                heading = `Tasks assigned to ${caller.me.displayName}`
+              } else {
+                return renderConnectPrompt(
+                  caller,
+                  'Holtkeeper could not match your account email/username to a Jira user automatically. Pass your Jira username/name in `assignee`, or connect your personal Jira token.',
+                )
+              }
+            } else if (who.toLowerCase() !== 'any' && who.toLowerCase() !== 'all') {
+              const resolved = await resolveAssigneeId(caller.client, caller, who).catch(
+                mapJiraError,
+              )
+              if (resolved?.id) {
+                clauses.push(`assignee = "${escapeJql(resolved.id)}"`)
+                heading = `Tasks assigned to ${resolved.label}`
+              } else {
+                clauses.push('assignee is EMPTY')
+                heading = 'Unassigned tasks'
+              }
+            }
+
+            const status = (rawInput.status ?? 'open').trim()
+            const stLower = status.toLowerCase()
+            if (stLower === 'open') clauses.push('statusCategory != Done')
+            else if (stLower === 'done') clauses.push('statusCategory = Done')
+            else if (stLower === 'testing' || stLower === 'qa') {
+              clauses.push('statusCategory = "In Progress"')
+            } else if (stLower !== 'all') {
+              clauses.push(`status = "${escapeJql(status)}"`)
+            }
+
+            if (rawInput.query) clauses.push(`text ~ "${escapeJql(rawInput.query)}"`)
+            if (rawInput.jql) clauses.push(`(${rawInput.jql})`)
+
+            const finalJql = `${clauses.length ? clauses.join(' AND ') : 'ORDER BY updated DESC'}${clauses.length ? ' ORDER BY updated DESC' : ''}`
+            const issues = await caller.client
+              .searchIssues(finalJql, { limit: rawInput.limit ?? 25 })
+              .catch(mapJiraError)
+            const scopeNote =
+              caller.mode === 'personal'
+                ? `Signed in as ${caller.me?.displayName ?? 'your Jira account'}`
+                : `Read-only via active boards (${caller.allowedProjects?.join(', ')})`
+
+            return {
+              text: renderIssuesListMarkdown(heading, issues, scopeNote),
+              structuredContent: {
+                view: 'list',
+                heading,
+                scopeNote,
+                authMode: caller.mode,
+                ...(caller.me ? { me: caller.me } : {}),
+                defaultProject:
+                  rawInput.project?.trim().toUpperCase() ??
+                  issues[0]?.projectKey ??
+                  caller.allowedProjects?.[0] ??
+                  '',
+                auth: {
+                  siteUrl: caller.siteUrl,
+                  flavor: caller.flavor,
+                  tokenHelpUrl: caller.tokenHelpUrl,
+                  ...(caller.accountSettingsUrl
+                    ? { accountSettingsUrl: caller.accountSettingsUrl }
+                    : {}),
+                  ...(caller.defaultEmail ? { defaultEmail: caller.defaultEmail } : {}),
+                },
+                issues,
+              },
+            }
+          }
 
           if (isWrite && caller.mode !== 'personal') {
             return renderConnectPrompt(
               caller,
               `To ${isCreate ? 'create a new Jira issue' : `modify ${rawInput.key?.toUpperCase() ?? 'this Jira issue'}`}, connect your personal Jira token.`,
-              { tool: JIRA_ISSUE_TOOL, args: rawInput },
+              { tool: JIRA_TOOL, args: rawInput },
             )
           }
 
@@ -696,7 +923,6 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
                 'Pass `key` (e.g. ABC-123), or pass `project` and `summary` to create an issue.',
               )
             }
-
             if (hasFieldEdits) {
               const resolvedAssignee = await resolveAssigneeId(
                 caller.client,
@@ -745,8 +971,9 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
           }
 
           if (hasUpload && targetKey) {
-            if (!rawInput.filename)
+            if (!rawInput.filename) {
               throw new ToolError('Pass `filename` when uploading an attachment.')
+            }
             const bytes =
               rawInput.contentBase64 !== undefined
                 ? new Uint8Array(Buffer.from(rawInput.contentBase64, 'base64'))
@@ -828,9 +1055,35 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
             }
           }
 
+          const figmaTexts = [issue.description ?? '', ...comments.map((c) => c.body)]
+          const [figmaResolved, discovered, qaTask] = await Promise.all([
+            access.resolveFigmaLinks
+              ? access
+                  .resolveFigmaLinks(targetKey, figmaTexts, {
+                    ...(rawInput.figmaUrl ? { previewUrl: rawInput.figmaUrl } : {}),
+                    ...(rawInput.includeFigmaPreview ? { includeImages: true } : {}),
+                  })
+                  .catch(() => ({ links: [], extraImages: [] }))
+              : Promise.resolve({ links: [], extraImages: [] }),
+            rawInput.includeChanges !== false && access.discoverChanges
+              ? access.discoverChanges(targetKey).catch(() => undefined)
+              : Promise.resolve(undefined),
+            rawInput.includeChanges !== false && access.qa
+              ? access.qa.task(targetKey).catch(() => undefined)
+              : Promise.resolve(undefined),
+          ])
+
+          const codeActivity = toCodeActivityView(discovered, qaTask, nameOf)
+          extraContent.push(...figmaResolved.extraImages)
+
           const notice = notices.length ? `${notices.join(' · ')}.` : undefined
           return {
-            text: renderRichIssueMarkdown(issue, comments, notice, attachmentNote),
+            text: renderRichIssueMarkdown(issue, comments, {
+              ...(notice ? { notice } : {}),
+              ...(attachmentNote ? { attachmentNote } : {}),
+              figmaLinks: figmaResolved.links,
+              ...(codeActivity ? { codeActivity } : {}),
+            }),
             ...(extraContent.length ? { extraContent } : {}),
             structuredContent: {
               view: 'issue',
@@ -847,48 +1100,15 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
               },
               ...(notice ? { notice } : {}),
               ...(attachmentPreview ? { attachmentPreview } : {}),
+              ...(figmaResolved.links.length ? { figmaLinks: figmaResolved.links } : {}),
+              ...(codeActivity ? { codeActivity } : {}),
               issue,
               comments,
             },
           }
         },
-        subject: ({ key, project }) => key?.toUpperCase() ?? project?.toUpperCase(),
-      }),
-
-      defineTool({
-        name: JIRA_ACCOUNT_TOOL,
-        description:
-          'Internal UI helper for the interactive Jira MCP App to verify, connect or disconnect a personal Jira token; not intended for direct model invocation.',
-        input: z.object({
-          action: z.enum(['status', 'connect', 'disconnect']).default('status'),
-          email: z.string().trim().max(200).optional(),
-          token: z.string().trim().max(2000).optional(),
-        }),
-        readOnly: false,
-        ui: {
-          visibility: ['app'],
-        },
-        runMcp: async ({ action, email, token }): Promise<McpToolResult> => {
-          if (action === 'status') {
-            const st = await access.accountStatus()
-            return { text: 'Loaded Jira connection status.', structuredContent: st }
-          }
-          if (action === 'disconnect') {
-            const st = await access.disconnectAccount()
-            return { text: 'Personal Jira token disconnected.', structuredContent: st }
-          }
-          if (!token?.trim()) {
-            throw new ToolError('Enter your Jira API token or personal access token.')
-          }
-          const st = await access.connectAccount({
-            ...(email ? { email } : {}),
-            token,
-          })
-          return {
-            text: 'Personal Jira token verified and saved.',
-            structuredContent: st,
-          }
-        },
+        subject: ({ key, project, action }) =>
+          key?.toUpperCase() ?? project?.toUpperCase() ?? action,
       }),
     ],
   }

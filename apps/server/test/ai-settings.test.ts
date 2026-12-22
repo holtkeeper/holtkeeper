@@ -151,11 +151,13 @@ describe('GET /api/ai/tools', () => {
       readOnly: true,
       usedBy: ['review'],
     })
-    expect(byName.get('code_review')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('reviews')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('figma')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('find_packages')?.usedBy).toEqual(['review', 'ask'])
     expect(byName.has('start_task')).toBeFalse()
     expect(byName.has('release_step')).toBeFalse()
     expect(byName.has('repo_rules')).toBeFalse()
-    expect(byName.get('check_commit_message')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('commits')?.usedBy).toEqual(['mcp'])
     expect(tools.every((tool) => tool.description.length > 0)).toBeTrue()
     expect(tools.map((tool) => `${tool.toolset}/${tool.name}`)).toEqual(
       tools.map((tool) => `${tool.toolset}/${tool.name}`).toSorted(),

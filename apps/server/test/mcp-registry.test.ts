@@ -164,13 +164,8 @@ describe('mcpToolsets', () => {
     const withCommits = mcpToolsets({ ...base, commits: { conventions: async () => undefined } })
     expect(withCommits.map((toolset) => toolset.name)).toEqual(['packages', 'commits'])
     expect(withCommits.flatMap((toolset) => toolset.tools.map((tool) => tool.name))).toEqual([
-      'find_packages',
-      'package_location',
-      'package_api',
-      'package_changes',
-      'package_usage',
-      'evaluate_dependency',
-      'check_commit_message',
+      'packages',
+      'commits',
     ])
   })
 
@@ -203,7 +198,10 @@ describe('mcpToolsets', () => {
     const ctx = { dir: '.', signal: new AbortController().signal }
     expect(
       await failure(() =>
-        toolOf('check_commit_message').run({ repo: 'toys/typo', message: 'feat: add kite' }, ctx),
+        toolOf('commits').run(
+          { action: 'check', repo: 'toys/typo', message: 'feat: add kite' },
+          ctx,
+        ),
       ),
     ).toBe(
       'Holtkeeper knows no repository toys/typo: check the path (as group/app or a git remote URL).',
@@ -211,14 +209,18 @@ describe('mcpToolsets', () => {
     expect(asked).toEqual([])
     expect(
       await failure(() =>
-        toolOf('check_commit_message').run({ repo: 'toys/kite', message: 'feat: add kite' }, ctx),
+        toolOf('commits').run(
+          { action: 'check', repo: 'toys/kite', message: 'feat: add kite' },
+          ctx,
+        ),
       ),
     ).toContain('No readable repository toys/kite')
     expect(asked).toEqual(['work:toys/kite'])
-    expect(await toolOf('find_packages').run({}, ctx)).toBe('No package is indexed yet.')
+    expect(await toolOf('packages').run({}, ctx)).toBe('No package is indexed yet.')
+    expect(await toolOf('packages').run({ action: 'help' }, ctx)).toContain('## `packages`')
     expect(
       await failure(() =>
-        toolOf('report_secret_exposure').run(
+        toolOf('security').run(
           {
             kind: 'api-key',
             identifier: 'WIDGET_API_KEY',
@@ -256,19 +258,19 @@ describe('mcpToolsets', () => {
     const toolOf = (name: string) =>
       toolsets.flatMap((toolset) => toolset.tools).find((tool) => tool.name === name)!
     const ctx = { dir: '.', signal: new AbortController().signal }
-    const rules = (repo: string) => toolOf('release_rules').run({ repo }, ctx)
+    const rules = (repo: string) => toolOf('releases').run({ action: 'rules', repo }, ctx)
     expect(await rules('kits/kite')).toContain('# How `kits/kite` releases')
     expect(await rules('forge.test/toys/kite')).toContain('# How `forge.test/toys/kite` releases')
     expect(await rules('work:toys/kite')).toContain('# How `forge.test/toys/kite` releases')
     expect(
       await failure(() =>
-        toolOf('check_commit_message').run(
-          { repo: 'forge.test/toys/kite', message: 'feat: add kite' },
+        toolOf('commits').run(
+          { action: 'check', repo: 'forge.test/toys/kite', message: 'feat: add kite' },
           ctx,
         ),
       ),
     ).toContain('No readable repository toys/kite;')
-    expect(toolOf('check_commit_message').input.shape['repo']?.description).toBe(
+    expect(toolOf('commits').input.shape['repo']?.description).toBe(
       'The repository, by its path such as acme/app (a git remote or web URL works too)',
     )
   })
@@ -330,7 +332,7 @@ describe('mcpToolsets', () => {
     })
     const check = toolsets
       .flatMap((toolset) => toolset.tools)
-      .find((tool) => tool.name === 'check_commit_message')!
+      .find((tool) => tool.name === 'commits')!
     const ctx = { dir: '.', signal: new AbortController().signal }
     const run = (repo: string) => failure(() => check.run({ repo, message: 'feat: add kite' }, ctx))
     await run('WORK:toys/kite')
@@ -370,14 +372,14 @@ describe('mcpToolsets', () => {
     expect(toolsets.map((toolset) => toolset.name)).toEqual(['packages', 'reviews', 'releases'])
     const tools = toolsets.flatMap((toolset) => toolset.tools)
     expect(tools.filter((tool) => tool.readOnly === false).map((tool) => tool.name)).toEqual([
-      'code_review',
+      'reviews',
     ])
     expect(
       toolsets.find((toolset) => toolset.name === 'releases')?.tools.map((tool) => tool.name),
-    ).toEqual(['release_rules', 'release_status', 'release_changes'])
+    ).toEqual(['releases'])
     const names = tools.map((tool) => tool.name)
     expect(names).not.toContain('repo_stack')
-    expect(names).toContain('code_review')
+    expect(names).toContain('reviews')
     for (const name of [
       'repo_rules',
       'search_knowledge',
@@ -505,7 +507,7 @@ describe('qa toolset', () => {
       canReadAudits: () => true,
       qa: qaAccess,
     }
-    expect(mcpToolsets(base).map((toolset) => toolset.name)).toEqual(['packages', 'qa'])
+    expect(mcpToolsets(base).map((toolset) => toolset.name)).toEqual(['packages', 'jira'])
     expect(qaToolset(qaAccess).tools.every((each) => each.readOnly !== false)).toBe(true)
   })
 

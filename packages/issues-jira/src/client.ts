@@ -409,9 +409,6 @@ const boardWebUrl = (root: string, board: z.infer<typeof boardSchema>): string =
     : `${root}/secure/RapidBoard.jspa?rapidView=${board.id}`
 }
 
-const projectWebUrl = (root: string, projectKey: string): string =>
-  `${root}/jira/software/projects/${encodeURIComponent(projectKey)}/boards`
-
 const parseProjectId = (raw: string | number): number | undefined => {
   const num = typeof raw === 'number' ? raw : Number.parseInt(raw, 10)
   return Number.isSafeInteger(num) && num > 0 ? num : undefined
@@ -594,7 +591,6 @@ export function jiraClient(options: JiraOptions): JiraClient {
           type: 'simple',
           projectKey: raw.key,
           projectName: raw.name,
-          ...(browse ? { url: projectWebUrl(root, raw.key) } : {}),
         })
       }
       if (

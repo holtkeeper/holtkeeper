@@ -27,6 +27,7 @@ import { configRoutes } from './routes/config.ts'
 import { credentialRoutes } from './routes/credentials.ts'
 import { databaseRoutes } from './routes/database.ts'
 import { egressRoutes } from './routes/egress.ts'
+import { figmaRoutes } from './routes/figma.ts'
 import { homeRoutes, invalidateHome } from './routes/home.ts'
 import { jiraRoutes } from './routes/jira.ts'
 import { jobRoutes } from './routes/jobs.ts'
@@ -134,6 +135,7 @@ export function createApp(deps: ServerDeps) {
   api.route('/', avatarRoutes(deps))
   api.route('/', preferenceRoutes(deps))
   api.route('/', userGitLabRoutes(deps))
+  api.route('/', figmaRoutes(deps))
   api.route('/', activityRoutes(deps))
   api.route('/', auditLogRoutes(deps))
   api.route('/', homeRoutes(deps))
