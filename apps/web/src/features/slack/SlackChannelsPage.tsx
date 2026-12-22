@@ -129,7 +129,7 @@ export function SlackChannelsPage() {
         value: query,
         onChange: setQuery,
         'aria-label': 'Find a Slack channel',
-        placeholder: 'Find a channel name, ID or repo pattern',
+        placeholder: 'Find a channel name, ID or repository',
       }}
       filters={
         <Segmented

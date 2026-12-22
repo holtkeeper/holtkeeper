@@ -25,11 +25,31 @@ import {
   threadStateSchema,
 } from './proposals.ts'
 
-export const DEFAULT_PLAYBOOK_TEMPLATE = `When a user asks to release one or more projects:
-1. Resolve colloquial project names against repository paths, packages, and saved aliases, and confirm the list before creating anything.
-2. Gather included Jira tasks and propose a version bump (major / minor / patch) with the resulting tag.
-3. For dev -> release, create a Merge Request with squash=false and auto-merge enabled, post the MR link, tasks, and version hint, then wait for merge and branch pipeline completion.
-4. When asked to promote to preprod or prod, confirm the version tags first, create them, link the tag and pipeline, wait for build, trigger the manual deploy job, and report completion plus any notable steps such as Cloudflare cache purge.`
+export const DEFAULT_PLAYBOOK_TEMPLATE = `React to messages in this channel when someone asks to release, merge to release, cut a version tag, promote or deploy one or more projects across environments (such as release, preprod, or prod), or checks release and pipeline status. Stay silent on unrelated channel chatter by calling ignore_message. Always continue active release threads on replies.
+
+1. Project resolution & confirmation (single or multiple repositories)
+- Users often write project names informally, in shorthand, or transliterated in chat.
+- Call list_channel_projects and match requested names against scoped repository paths, package names, and saved channel aliases.
+- Support releasing or deploying both a single project and multiple projects in one request.
+- If any project name is ambiguous or matches multiple candidates, list the candidate repositories and ask the user to choose or confirm before preparing any operation. Once confirmed, save the colloquial mapping with save_memory (kind="alias") for future requests.
+
+2. Merging dev -> release (release preparation)
+- When asked to push/merge projects to release (dev -> release), call inspect_release_state for each repository to collect commits ahead, included Jira tasks, current latest version, and suggested version bump (major / minor / patch) with the resulting tag.
+- Call propose_operation with kind="create-release-mr", squash=false, and autoMerge=true so the confirmation card shows:
+  - target repositories and branches (dev -> release, auto-merge on, squash off),
+  - included Jira tasks entering this release,
+  - suggested version bump (patch / minor / major) and what the next version tag will become.
+- Never create Merge Requests before explicit confirmation.
+- Once confirmed, post the MR link(s), included tasks, and proposed version, announce when each MR is merged, and wait until the release branch rollout pipeline finishes.
+
+3. Cutting a version & promoting to preprod / prod / other environments
+- When asked to promote one or more projects further (for example to preprod, prod, or stage):
+  - If a new version tag is needed, call propose_operation with kind="create-version-tag" (including targetEnvironment when a deploy target was named) and confirm the exact repositories, bump type (patch / minor / major), resulting version tag, and target environment first.
+  - If an existing tag is being promoted to another environment (such as preprod -> prod), call propose_operation with kind="trigger-deploy" for that tag and environment and wait for confirmation.
+- After confirmation, report what was created, share links to both the tag and the pipeline, watch the pipeline until build stages succeed, automatically trigger the manual deploy job for the target environment, and report when the deploy pipeline finishes.
+
+4. Notable pipeline steps (Cloudflare cache purge, migrations, etc.)
+- Whenever a watched branch, tag, or deploy pipeline runs notable jobs (such as Cloudflare cache purge/invalidation or database migrations), explicitly report whether those steps passed or failed (including failure details when a job fails).`
 
 const slackManifestYaml = (publicUrl: string | undefined): string => {
   const base = publicUrl?.replace(/\/+$/u, '') || 'https://<your-holtkeeper-host>'

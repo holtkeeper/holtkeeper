@@ -26,6 +26,7 @@ import {
   TextField,
   notify,
 } from '../../ui/index.ts'
+import { SlackRepoPicker } from './SlackRepoPicker.tsx'
 
 const splitList = (raw: string): string[] =>
   raw
@@ -127,7 +128,7 @@ export function SlackChannelSheet({
 
   const [enabled, setEnabled] = useState(false)
   const [scopeMode, setScopeMode] = useState<'patterns' | 'all'>('patterns')
-  const [repoPatterns, setRepoPatterns] = useState('')
+  const [selectedRepos, setSelectedRepos] = useState<string[]>([])
   const [triggerMode, setTriggerMode] = useState<SlackOpsTriggerMode>('smart')
   const [allowChannelMembers, setAllowChannelMembers] = useState(false)
   const [notablePatterns, setNotablePatterns] = useState('')
@@ -140,7 +141,7 @@ export function SlackChannelSheet({
     if (!channel) return
     setEnabled(channel.enabled)
     setScopeMode(channel.scope.all ? 'all' : 'patterns')
-    setRepoPatterns((channel.scope.repos ?? []).join('\n'))
+    setSelectedRepos(channel.scope.repos ?? [])
     setTriggerMode(channel.triggerMode)
     setAllowChannelMembers(channel.allowChannelMembers)
     setNotablePatterns(channel.notableJobPatterns.join(', '))
@@ -159,14 +160,13 @@ export function SlackChannelSheet({
 
   const save = () => {
     if (!channel) return
-    const repos = splitList(repoPatterns)
     const notableJobPatterns = splitList(notablePatterns)
     update.mutate(
       {
         channelId: channel.channelId,
         input: {
           enabled,
-          scope: scopeMode === 'all' ? { all: true } : { repos },
+          scope: scopeMode === 'all' ? { all: true } : { repos: selectedRepos },
           triggerMode,
           allowChannelMembers,
           notableJobPatterns,
@@ -292,7 +292,7 @@ export function SlackChannelSheet({
               <Segmented
                 aria-label="Repository scope mode"
                 options={[
-                  { id: 'patterns', label: 'Scoped patterns' },
+                  { id: 'patterns', label: 'Selected repositories' },
                   { id: 'all', label: 'All repositories' },
                 ]}
                 value={scopeMode}
@@ -301,16 +301,10 @@ export function SlackChannelSheet({
               />
 
               {scopeMode === 'patterns' ? (
-                <TextField
-                  label="Repository patterns (comma or newline separated)"
-                  placeholder={'work:acme/*\nwork:platform/checkout-api'}
-                  multiline
-                  rows={3}
-                  mono
-                  description="Use forge:group/* or exact forge:group/repo paths."
-                  value={repoPatterns}
-                  onChange={setRepoPatterns}
-                  isDisabled={!canWrite}
+                <SlackRepoPicker
+                  selected={selectedRepos}
+                  onChange={setSelectedRepos}
+                  canWrite={canWrite}
                 />
               ) : (
                 <p className="text-xs text-muted">
@@ -423,7 +417,8 @@ export function SlackChannelSheet({
                 <Placeholder className="h-32" />
               ) : !inspect.data?.repos.length ? (
                 <p className="text-xs text-muted">
-                  No repositories match the current channel scope. Save scope patterns first.
+                  No repositories match the current channel scope. Select repositories in
+                  Configuration and save first.
                 </p>
               ) : (
                 <ul className="flex flex-col gap-2">
