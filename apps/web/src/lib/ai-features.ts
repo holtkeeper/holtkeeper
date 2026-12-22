@@ -73,7 +73,7 @@ export const featureItems = (buckets: readonly AiUsageBucket[]): FeatureShare[] 
   )
 
 /** Monochrome shades of the budget meter's feature segments, darkest first. */
-const segmentShades = [88, 66, 48, 32, 20] as const
+const segmentShades = [88, 72, 58, 44, 32, 20] as const
 
 /** The meter color of the feature at `index` of a breakdown; Other is always the lightest. */
 export function featureColor(feature: AiFeature, index: number): string {

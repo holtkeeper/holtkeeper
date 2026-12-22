@@ -13,6 +13,7 @@ describe('featureOf', () => {
     expect(featureOf('release-notes')).toBe('releases')
     expect(featureOf('upgrade-check')).toBe('releases')
     expect(featureOf('upgrade-plan')).toBe('releases')
+    expect(featureOf('slack-ops')).toBe('slack-ops')
     expect(featureOf('security-triage')).toBe('security')
     expect(featureOf('widget-digest')).toBe('other')
     expect(featureOf('')).toBe('other')

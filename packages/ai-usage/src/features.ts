@@ -1,5 +1,12 @@
 /** Product areas spend is reported and filtered by, derived from a run's task kind. */
-export type AiFeature = 'reviews' | 'ask' | 'knowledge' | 'releases' | 'security' | 'other'
+export type AiFeature =
+  | 'reviews'
+  | 'ask'
+  | 'knowledge'
+  | 'releases'
+  | 'slack-ops'
+  | 'security'
+  | 'other'
 
 /** Display name of each feature. */
 export const featureLabel: Record<AiFeature, string> = {
@@ -7,6 +14,7 @@ export const featureLabel: Record<AiFeature, string> = {
   ask: 'MCP answers',
   knowledge: 'Review rules',
   releases: 'Releases and QA',
+  'slack-ops': 'Slack ops',
   security: 'Vulnerability triage',
   other: 'Other',
 }
@@ -20,6 +28,7 @@ export const featureTaskKinds: Readonly<Record<FilterableFeature, readonly strin
   ask: ['ask'],
   knowledge: ['review-rules-draft', 'library-digest', 'rule-miner'],
   releases: ['release-notes', 'qa-notes', 'upgrade-plan', 'upgrade-check'],
+  'slack-ops': ['slack-ops'],
   security: ['security-triage'],
 }
 
@@ -29,6 +38,7 @@ export const filterableFeatures: readonly FilterableFeature[] = [
   'ask',
   'knowledge',
   'releases',
+  'slack-ops',
   'security',
 ]
 
