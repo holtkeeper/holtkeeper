@@ -172,20 +172,19 @@ export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
     commits,
     disabledScopes,
   } = context
+  const off = disabledScopes instanceof Set ? disabledScopes : undefined
   const nameOf: RepoLabel = context.repoLabel ?? plainRepoLabel
   const jiraAccess = jira ?? (qa ? qaOnlyJiraToolsAccess(qa, nameOf) : undefined)
   const mounted = mountToolsets(
     [
-      ...(!disabledScopes?.has('packages') ? [packagesMcpToolset(context)] : []),
-      ...(commits && !disabledScopes?.has('commits') ? [commitsMcpToolset(commits, nameOf)] : []),
-      ...(reviews && !disabledScopes?.has('reviews') ? [reviewsToolset(reviews, nameOf)] : []),
-      ...(jiraAccess && !disabledScopes?.has('jira') ? [jiraToolset(jiraAccess)] : []),
-      ...(confluence && !disabledScopes?.has('confluence') ? [confluenceToolset(confluence)] : []),
-      ...(figma && !disabledScopes?.has('figma') ? [figmaToolset(figma)] : []),
-      ...(releases && !disabledScopes?.has('releases')
-        ? [releasesMcpToolset(releases, nameOf)]
-        : []),
-      ...(ask && !disabledScopes?.has('ask') ? [askToolset(ask)] : []),
+      ...(!off?.has('packages') ? [packagesMcpToolset(context)] : []),
+      ...(commits && !off?.has('commits') ? [commitsMcpToolset(commits, nameOf)] : []),
+      ...(reviews && !off?.has('reviews') ? [reviewsToolset(reviews, nameOf)] : []),
+      ...(jiraAccess && !off?.has('jira') ? [jiraToolset(jiraAccess)] : []),
+      ...(confluence && !off?.has('confluence') ? [confluenceToolset(confluence)] : []),
+      ...(figma && !off?.has('figma') ? [figmaToolset(figma)] : []),
+      ...(releases && !off?.has('releases') ? [releasesMcpToolset(releases, nameOf)] : []),
+      ...(ask && !off?.has('ask') ? [askToolset(ask)] : []),
       ...(secretReports ? [secretReportsToolset(secretReports)] : []),
     ],
     MCP_TOOLSETS,
