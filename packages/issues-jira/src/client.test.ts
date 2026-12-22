@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { jiraClient, jiraClientFromCredential, suggestTestingStatuses } from './client.ts'
+import { JiraApiError } from './tracker.ts'
 
 type Handler = (url: URL, init: RequestInit) => Response
 
@@ -296,5 +297,108 @@ describe('jiraClient', () => {
       typeof rawDcBody === 'string' ? rawDcBody : '{}',
     )
     expect(postPayload.body).toBe('{status:colour=Blue|title=QA}')
+  })
+
+  test('uploads bot avatar via 3-step Data Center flow forwarding session cookies and rejects Cloud', async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0])
+    const { fetch, requests } = fakeFetch((url, init) => {
+      if (url.pathname === '/rest/api/2/myself') {
+        return json({
+          name: 'qa-bot',
+          displayName: 'QA Bot',
+          avatarUrls: { '48x48': 'https://jira.example.com/secure/useravatar?ownerId=qa-bot' },
+        })
+      }
+      if (url.pathname === '/rest/api/2/user/avatar/temporary' && init.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            cropperWidth: 120,
+            cropperOffsetX: 10,
+            cropperOffsetY: 5,
+            needsCropping: true,
+            url: 'https://jira.example.com/secure/temporaryavatar?cropped=true',
+          }),
+          {
+            status: 201,
+            headers: {
+              'Content-Type': 'application/json',
+              'Set-Cookie': 'JSESSIONID=session-abc; Path=/; HttpOnly',
+            },
+          },
+        )
+      }
+      if (url.pathname === '/rest/api/2/user/avatar' && init.method === 'POST') {
+        return json({ id: '10420' }, 201)
+      }
+      if (url.pathname === '/rest/api/2/user/avatar' && init.method === 'PUT') {
+        return new Response(null, { status: 204 })
+      }
+      if (url.pathname === '/secure/useravatar') {
+        return new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } })
+      }
+      return json({}, 404)
+    })
+
+    const dc = jiraClient({
+      url: 'https://jira.example.com',
+      auth: { kind: 'bearer', token: 'pat-secret' },
+      fetch,
+    })
+
+    await dc.setCurrentUserAvatar?.({
+      bytes: png,
+      filename: 'avatar.png',
+      contentType: 'image/png',
+    })
+    const tempReq = requests[1]!
+    expect(tempReq.url.pathname).toBe('/rest/api/2/user/avatar/temporary')
+    expect(tempReq.url.searchParams.get('username')).toBe('qa-bot')
+    expect(new Headers(tempReq.init.headers).get('x-atlassian-token')).toBe('no-check')
+    expect(new Headers(tempReq.init.headers).get('authorization')).toBe('Bearer pat-secret')
+
+    const cropReq = requests[2]!
+    expect(cropReq.url.pathname).toBe('/rest/api/2/user/avatar')
+    expect(cropReq.init.method).toBe('POST')
+    expect(new Headers(cropReq.init.headers).get('cookie')).toBe('JSESSIONID=session-abc')
+
+    const assignReq = requests[3]!
+    expect(assignReq.url.pathname).toBe('/rest/api/2/user/avatar')
+    expect(assignReq.init.method).toBe('PUT')
+    expect(new Headers(assignReq.init.headers).get('cookie')).toBe('JSESSIONID=session-abc')
+    expect(assignReq.init.body).toBe(JSON.stringify({ id: '10420' }))
+
+    const fetchedSame = await dc.fetchCurrentUserAvatar?.()
+    expect(fetchedSame?.contentType).toBe('image/png')
+    expect(new Headers(requests[4]!.init.headers).get('authorization')).toBe('Bearer pat-secret')
+
+    const { fetch: extFetch, requests: extReqs } = fakeFetch((url) => {
+      if (url.pathname === '/rest/api/3/myself') {
+        return json({
+          accountId: 'acc-1',
+          displayName: 'Cloud Bot',
+          avatarUrls: { '48x48': 'https://cdn.other.example/avatar.png' },
+        })
+      }
+      return new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } })
+    })
+    const cloud = jiraClient({
+      url: 'https://widgets.atlassian.net',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'cloud-tok' },
+      fetch: extFetch,
+    })
+    let cloudError: unknown
+    try {
+      await cloud.setCurrentUserAvatar?.({
+        bytes: png,
+        filename: 'a.png',
+        contentType: 'image/png',
+      })
+    } catch (error) {
+      cloudError = error
+    }
+    expect(cloudError).toBeInstanceOf(JiraApiError)
+    expect(cloudError instanceof JiraApiError ? cloudError.status : 0).toBe(409)
+    await cloud.fetchCurrentUserAvatar?.()
+    expect(new Headers(extReqs[1]!.init.headers).get('authorization')).toBeNull()
   })
 })

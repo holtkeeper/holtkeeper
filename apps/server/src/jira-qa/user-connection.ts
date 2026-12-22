@@ -313,12 +313,7 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
       const known = await callerKnownIdentity(principal)
       const email = input.email?.trim() || known.email?.trim()
 
-      let authKind: 'basic' | 'bearer' = site.flavor === 'cloud' ? 'basic' : 'bearer'
-      if (authKind === 'basic' && !email) {
-        throw new UserJiraInputError(
-          'Jira Cloud API tokens require your Atlassian account email address.',
-        )
-      }
+      let authKind: 'basic' | 'bearer' = site.flavor === 'cloud' && email ? 'basic' : 'bearer'
 
       const verify = async (kind: 'basic' | 'bearer') => {
         const client = jiraClient({
@@ -337,10 +332,12 @@ function createUserJiraService(deps: ServerDeps): UserJiraService {
       try {
         me = await verify(authKind)
       } catch (firstError) {
-        if (site.flavor === 'datacenter' && email) {
+        const fallbackKind: 'basic' | 'bearer' | undefined =
+          authKind === 'basic' ? 'bearer' : email ? 'basic' : undefined
+        if (fallbackKind) {
           try {
-            authKind = 'basic'
-            me = await verify('basic')
+            authKind = fallbackKind
+            me = await verify(fallbackKind)
           } catch {
             const msg = firstError instanceof Error ? firstError.message : String(firstError)
             throw new UserJiraInputError(`Could not verify Jira token: ${msg}`)

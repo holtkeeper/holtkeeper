@@ -186,6 +186,7 @@ import type {
   UserAccessView,
   JiraBoardDetail,
   JiraBoardList,
+  JiraCredentialAccountView,
   JiraDefaultsInput,
   JiraDeliveryList,
   JiraOverview,
@@ -800,6 +801,15 @@ export const api = {
     request<JiraPreviewResult>('POST', '/api/jira/preview', { body: input }),
   postJiraIssue: (input: JiraPreviewInput) =>
     request<JiraPreviewResult>('POST', '/api/jira/post', { body: input }),
+  jiraCredentialAccount: (credentialId: string) =>
+    request<JiraCredentialAccountView>('GET', `/api/jira/credentials/${id(credentialId)}/account`),
+  setJiraCredentialAvatar: (credentialId: string, file: File) =>
+    uploadFile<JiraCredentialAccountView>(
+      'PUT',
+      `/api/jira/credentials/${id(credentialId)}/avatar`,
+      file,
+      { filename: file.name },
+    ),
 
   myJira: () => request<MyJiraConnectionView>('GET', '/api/me/jira'),
   connectMyJira: (input: MyJiraConnectInput) =>

@@ -4,6 +4,7 @@ import type { Agent, AgentTask } from '@holtkeeper/agent'
 import type {
   JiraBoardDetail,
   JiraBoardList,
+  JiraCredentialAccountView,
   JiraDeliveryList,
   JiraOverview,
   JiraPreviewResult,
@@ -1012,5 +1013,121 @@ describe('Jira QA integration', () => {
     expect(prompt).toContain('switch PriceBadge amount to integer cents and require locale')
     expect(prompt).toContain('PriceBadge')
     expect(prompt).toContain('src/cart/Summary.tsx')
+  })
+
+  test('reads global Jira account, uploads Data Center avatar with validation and audits it', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+      validateOptions: validateJiraCredentialOptions,
+    })
+    const cred = await credentials.create({
+      name: 'Jira DC',
+      kind: 'jira',
+      url: 'https://jira.example.com',
+      scope: { all: true },
+      secret: 'pat-secret',
+      options: { authKind: 'bearer', flavor: 'datacenter' },
+    })
+
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
+    const steps: string[] = []
+    const jiraFetch = async (input: string, init: RequestInit) => {
+      const url = new URL(input)
+      if (url.pathname === '/rest/api/2/myself') {
+        return Response.json({
+          name: 'qa-bot',
+          displayName: 'Holtkeeper QA Bot',
+          avatarUrls: { '48x48': 'https://jira.example.com/secure/useravatar?ownerId=qa-bot' },
+        })
+      }
+      if (url.pathname === '/rest/api/2/user/avatar/temporary' && init.method === 'POST') {
+        steps.push('temp')
+        return new Response(
+          JSON.stringify({ cropperWidth: 64, cropperOffsetX: 0, cropperOffsetY: 0 }),
+          {
+            status: 201,
+            headers: {
+              'Content-Type': 'application/json',
+              'Set-Cookie': 'JSESSIONID=dc-sid; Path=/',
+            },
+          },
+        )
+      }
+      if (url.pathname === '/rest/api/2/user/avatar' && init.method === 'POST') {
+        steps.push(`crop:${new Headers(init.headers).get('cookie') ?? ''}`)
+        return Response.json({ id: '9001' }, { status: 201 })
+      }
+      if (url.pathname === '/rest/api/2/user/avatar' && init.method === 'PUT') {
+        steps.push(`put:${new Headers(init.headers).get('cookie') ?? ''}`)
+        return new Response(null, { status: 204 })
+      }
+      if (url.pathname === '/secure/useravatar') {
+        return new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } })
+      }
+      return Response.json({}, { status: 404 })
+    }
+
+    const config = parseConfig({
+      server: { auth, store, vaultKey: '0123456789abcdef0123456789abcdef' },
+      forges: {},
+    })
+    const app = createApp({
+      config,
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, qaSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      jiraFetch,
+      now: () => new Date('2026-12-22T12:00:00.000Z'),
+    })
+
+    const accRes = await app.request(`/api/jira/credentials/${cred.id}/account`, {
+      headers: { 'x-forwarded-user': 'admin', 'x-forwarded-groups': 'admin' },
+    })
+    expect(accRes.status).toBe(200)
+    const acc = (await accRes.json()) as JiraCredentialAccountView
+    expect(acc.canSetAvatar).toBe(true)
+    expect(acc.account.avatarUrl).toBe(`/api/jira/credentials/${cred.id}/avatar`)
+
+    const badRes = await app.request(`/api/jira/credentials/${cred.id}/avatar?filename=bad.png`, {
+      method: 'PUT',
+      headers: {
+        'x-forwarded-user': 'admin',
+        'x-forwarded-groups': 'admin',
+        'content-type': 'image/png',
+      },
+      body: new TextEncoder().encode('not-a-png'),
+    })
+    expect(badRes.status).toBe(400)
+
+    const okRes = await app.request(`/api/jira/credentials/${cred.id}/avatar?filename=bot.png`, {
+      method: 'PUT',
+      headers: {
+        'x-forwarded-user': 'admin',
+        'x-forwarded-groups': 'admin',
+        'content-type': 'image/png',
+      },
+      body: png,
+    })
+    expect(okRes.status).toBe(200)
+    expect(steps).toEqual(['temp', 'crop:JSESSIONID=dc-sid', 'put:JSESSIONID=dc-sid'])
+
+    const imgRes = await app.request(`/api/jira/credentials/${cred.id}/avatar`, {
+      headers: { 'x-forwarded-user': 'viewer', 'x-forwarded-groups': 'viewer' },
+    })
+    expect(imgRes.status).toBe(200)
+    expect(imgRes.headers.get('content-type')).toBe('image/png')
+    expect(new Uint8Array(await imgRes.arrayBuffer())).toEqual(png)
+
+    const auditPage = await store.audit.list({ action: 'jira.avatar_set' })
+    expect(auditPage.events).toHaveLength(1)
+    expect(auditPage.events[0]?.target.id).toBe(cred.id)
   })
 })

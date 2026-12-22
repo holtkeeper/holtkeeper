@@ -2,12 +2,15 @@ import { type Action, type Principal, can } from '@holtkeeper/access'
 import type {
   JiraBoardDetail,
   JiraBoardList,
+  JiraCredentialAccountView,
   JiraDeliveryList,
   JiraOverview,
   JiraPreviewResult,
   JiraWebhookSecretResult,
   MyJiraConnectionView,
 } from '@holtkeeper/api'
+import { ACCOUNT_AVATAR_MAX_BYTES, checkAccountAvatar } from '@holtkeeper/forge/avatar'
+import { JiraApiError } from '@holtkeeper/issues-jira'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
@@ -247,6 +250,63 @@ export function jiraRoutes(deps: ServerDeps) {
         .previewIssue({ ...input, post: true }, principal, publicUrlOf(deps, c))
         .catch(mapError),
     )
+  })
+
+  app.get('/jira/credentials/:id/account', async (c) => {
+    authorizeRead(c)
+    return c.json<JiraCredentialAccountView>(
+      await service.credentialAccount(c.req.param('id')).catch(mapError),
+    )
+  })
+
+  app.get('/jira/credentials/:id/avatar', async (c) => {
+    authorizeRead(c)
+    const image = await service.credentialAvatar(c.req.param('id')).catch(mapError)
+    if (!image) throw new HTTPException(404, { message: 'Jira account avatar not found' })
+    return new Response(new Uint8Array(image.bytes), {
+      status: 200,
+      headers: {
+        'Content-Type': image.contentType,
+        'Cache-Control': 'private, max-age=60',
+      },
+    })
+  })
+
+  app.put('/jira/credentials/:id/avatar', async (c) => {
+    authorize(c, 'settings:write', GLOBAL)
+    const id = c.req.param('id')
+    const filename = c.req.query('filename')?.trim()
+    if (!filename) throw new HTTPException(400, { message: 'filename is required' })
+    if (Number(c.req.header('Content-Length')) > ACCOUNT_AVATAR_MAX_BYTES) {
+      throw new HTTPException(400, {
+        message: `The image is larger than ${ACCOUNT_AVATAR_MAX_BYTES / 1024} KB.`,
+      })
+    }
+    const bytes = new Uint8Array(await c.req.arrayBuffer())
+    const checked = checkAccountAvatar({ filename, size: bytes.byteLength, head: bytes })
+    if ('problem' in checked) throw new HTTPException(400, { message: checked.problem })
+    const extension = filename.slice(filename.lastIndexOf('.')).toLowerCase()
+    let updated: JiraCredentialAccountView
+    try {
+      updated = await service.setCredentialAvatar(id, {
+        bytes,
+        filename: `avatar${extension}`,
+        contentType: checked.contentType,
+      })
+    } catch (error) {
+      if (error instanceof JiraApiError) {
+        const status =
+          error.status === 409 ? 409 : error.status === 400 || error.status === 422 ? 400 : 502
+        throw new HTTPException(status, { message: `avatar not changed: ${error.message}` })
+      }
+      return mapError(error)
+    }
+    c.set('audit', {
+      action: 'jira.avatar_set',
+      target: { type: 'credential', id },
+      details: { contentType: checked.contentType, bytes: bytes.byteLength },
+    })
+    return c.json<JiraCredentialAccountView>(updated)
   })
 
   app.post('/webhooks/jira/:secret', async (c) => {

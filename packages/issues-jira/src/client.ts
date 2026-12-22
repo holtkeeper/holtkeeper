@@ -141,6 +141,14 @@ export interface JiraClient extends IssueTracker {
     key: string,
     file: { filename: string; bytes: Uint8Array; mimeType?: string },
   ): Promise<JiraAttachment>
+  setCurrentUserAvatar?(input: {
+    bytes: Uint8Array
+    filename: string
+    contentType: string
+  }): Promise<void>
+  fetchCurrentUserAvatar?(
+    maxBytes?: number,
+  ): Promise<{ bytes: Uint8Array; contentType: string } | undefined>
 }
 
 const categories: Record<string, IssueCategory> = {
@@ -284,6 +292,37 @@ const commentsPageSchema = z.object({
 const commentPostedSchema = z.object({
   id: z.union([z.string(), z.number()]),
 })
+
+const avatarIdSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+})
+
+const avatarCropSchema = z.object({
+  cropperWidth: z.number().optional(),
+  cropperOffsetX: z.number().optional(),
+  cropperOffsetY: z.number().optional(),
+  needsCropping: z.boolean().optional(),
+  url: z.string().optional(),
+})
+
+const recordCookies = (headers: Headers, jar: Map<string, string>) => {
+  const list =
+    typeof headers.getSetCookie === 'function'
+      ? headers.getSetCookie()
+      : (() => {
+          const single = headers.get('set-cookie')
+          return single ? [single] : []
+        })()
+  for (const header of list) {
+    const pair = header.split(';', 1)[0]?.trim()
+    if (!pair) continue
+    const eq = pair.indexOf('=')
+    if (eq > 0) jar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim())
+  }
+}
+
+const cookieHeader = (jar: Map<string, string>): string | undefined =>
+  jar.size ? [...jar.entries()].map(([name, val]) => `${name}=${val}`).join('; ') : undefined
 
 const TESTING_NAME =
   /\b(?:qa|test|testing|verif\w*|uat|ready\s+for\s+(?:qa|test\w*)|in\s+(?:qa|test\w*))\b/iu
@@ -443,6 +482,23 @@ export function jiraClient(options: JiraOptions): JiraClient {
     request,
   })
 
+  const readCurrentUser = async (): Promise<JiraUser> => {
+    const { status, body } = await request('GET', `${api}/myself`)
+    if (status !== 200) throw failed('myself', status)
+    const parsed = userSchema.safeParse(body)
+    if (!parsed.success) throw new JiraApiError(status, 'Jira myself returned unexpected data')
+    const data = parsed.data
+    const id = data.accountId ?? data.key ?? data.name ?? data.displayName ?? 'jira-bot'
+    const avatarUrl = data.avatarUrls?.['48x48'] ?? Object.values(data.avatarUrls ?? {})[0]
+    return {
+      id,
+      ...(data.name ? { username: data.name } : {}),
+      displayName: data.displayName ?? data.name ?? id,
+      ...(data.emailAddress ? { email: data.emailAddress } : {}),
+      ...(avatarUrl ? { avatarUrl } : {}),
+    }
+  }
+
   return {
     provider: tracker.provider,
     flavor,
@@ -451,22 +507,7 @@ export function jiraClient(options: JiraOptions): JiraClient {
     ...(tracker.issue ? { issue: tracker.issue.bind(tracker) } : {}),
     ...ops,
 
-    async currentUser() {
-      const { status, body } = await request('GET', `${api}/myself`)
-      if (status !== 200) throw failed('myself', status)
-      const parsed = userSchema.safeParse(body)
-      if (!parsed.success) throw new JiraApiError(status, 'Jira myself returned unexpected data')
-      const data = parsed.data
-      const id = data.accountId ?? data.key ?? data.name ?? data.displayName ?? 'jira-bot'
-      const avatarUrl = data.avatarUrls?.['48x48'] ?? Object.values(data.avatarUrls ?? {})[0]
-      return {
-        id,
-        ...(data.name ? { username: data.name } : {}),
-        displayName: data.displayName ?? data.name ?? id,
-        ...(data.emailAddress ? { email: data.emailAddress } : {}),
-        ...(avatarUrl ? { avatarUrl } : {}),
-      }
-    },
+    currentUser: readCurrentUser,
 
     async listBoards() {
       const boards: JiraBoard[] = []
@@ -703,6 +744,141 @@ export function jiraClient(options: JiraOptions): JiraClient {
       return {
         id,
         ...(browse ? { url: `${browse}/${key}?focusedCommentId=${id}#comment-${id}` } : {}),
+      }
+    },
+
+    async setCurrentUserAvatar(input) {
+      if (flavor === 'cloud') {
+        throw new JiraApiError(
+          409,
+          'Jira Cloud manages user avatars in Atlassian Account settings, not via REST API tokens',
+        )
+      }
+      const me = await readCurrentUser()
+      const username = me.username ?? me.id
+      const jar = new Map<string, string>()
+
+      const rawFetch = async (
+        method: 'POST' | 'PUT',
+        url: string,
+        init: { headers?: Record<string, string>; body?: RequestInit['body'] },
+      ) => {
+        const cookie = cookieHeader(jar)
+        const response = await send(url, {
+          method,
+          headers: {
+            Authorization: authorization,
+            Accept: 'application/json',
+            'X-Atlassian-Token': 'no-check',
+            ...(cookie ? { Cookie: cookie } : {}),
+            ...init.headers,
+          },
+          ...(init.body !== undefined ? { body: init.body } : {}),
+          redirect: 'error',
+        })
+        recordCookies(response.headers, jar)
+        const text = await response.text()
+        let body: unknown
+        try {
+          body = text ? JSON.parse(text) : undefined
+        } catch {
+          body = undefined
+        }
+        return { status: response.status, body }
+      }
+
+      const encodedUser = encodeURIComponent(username)
+      const encodedName = encodeURIComponent(input.filename)
+      let tempRes = await rawFetch(
+        'POST',
+        `${api}/user/avatar/temporary?username=${encodedUser}&filename=${encodedName}&size=${input.bytes.byteLength}`,
+        {
+          headers: { 'Content-Type': input.contentType },
+          body: new Uint8Array(input.bytes),
+        },
+      )
+      if (tempRes.status === 404 || tempRes.status === 415) {
+        const form = new FormData()
+        form.append(
+          'avatar',
+          new Blob([new Uint8Array(input.bytes)], { type: input.contentType }),
+          input.filename,
+        )
+        tempRes = await rawFetch('POST', `${api}/avatar/user/temporary?username=${encodedUser}`, {
+          body: form,
+        })
+      }
+      if (tempRes.status !== 200 && tempRes.status !== 201) {
+        throw failed('upload temporary avatar', tempRes.status)
+      }
+
+      const direct = avatarIdSchema.safeParse(tempRes.body)
+      let avatarId: string
+      if (direct.success) {
+        avatarId = String(direct.data.id)
+      } else {
+        const cropParsed = avatarCropSchema.safeParse(tempRes.body)
+        const crop = cropParsed.success ? cropParsed.data : {}
+        const cropPayload = JSON.stringify({
+          cropperOffsetX: crop.cropperOffsetX ?? 0,
+          cropperOffsetY: crop.cropperOffsetY ?? 0,
+          cropperWidth: crop.cropperWidth ?? 48,
+          needsCropping: crop.needsCropping ?? true,
+          ...(crop.url ? { url: crop.url } : {}),
+        })
+        let cropRes = await rawFetch('POST', `${api}/user/avatar?username=${encodedUser}`, {
+          headers: { 'Content-Type': 'application/json' },
+          body: cropPayload,
+        })
+        if (cropRes.status === 404) {
+          cropRes = await rawFetch(
+            'POST',
+            `${api}/avatar/user/temporaryCrop?username=${encodedUser}`,
+            {
+              headers: { 'Content-Type': 'application/json' },
+              body: cropPayload,
+            },
+          )
+        }
+        if (cropRes.status !== 200 && cropRes.status !== 201) {
+          throw failed('create avatar from temporary upload', cropRes.status)
+        }
+        const created = avatarIdSchema.safeParse(cropRes.body)
+        if (!created.success) {
+          throw new JiraApiError(cropRes.status, 'Jira avatar creation returned no avatar id')
+        }
+        avatarId = String(created.data.id)
+      }
+
+      const assignRes = await rawFetch('PUT', `${api}/user/avatar?username=${encodedUser}`, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: avatarId }),
+      })
+      if (assignRes.status !== 200 && assignRes.status !== 204) {
+        throw failed('set user avatar', assignRes.status)
+      }
+    },
+
+    async fetchCurrentUserAvatar(maxBytes = 2 * 1024 * 1024) {
+      const me = await readCurrentUser()
+      if (!me.avatarUrl) return undefined
+      let target: URL
+      try {
+        target = new URL(me.avatarUrl, root)
+      } catch {
+        return undefined
+      }
+      const response = await send(target.href, {
+        method: 'GET',
+        headers: target.origin === base.origin ? { Authorization: authorization } : {},
+        redirect: 'error',
+      }).catch(() => undefined)
+      if (!response || response.status !== 200) return undefined
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return undefined
+      return {
+        bytes,
+        contentType: response.headers.get('content-type') ?? 'image/png',
       }
     },
   }

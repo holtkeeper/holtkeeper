@@ -192,3 +192,71 @@ describe('rotation by kind', () => {
     expect(toCreateInput(saved).rotation?.enabled).toBe(false)
   })
 })
+
+describe('Jira credentials', () => {
+  test('defaults to token-only bearer auth without requiring email', () => {
+    const draft = {
+      ...toDraft(undefined, 'jira'),
+      url: 'https://jira.example.com',
+      secret: 'jira-pat-token',
+    }
+    expect(draft.name).toBe('Jira')
+    expect(draft.kind).toBe('jira')
+    expect(draft.jira.authKind).toBe('bearer')
+    expect(validateDraft(draft, true)).toEqual({})
+    const input = toCreateInput(draft)
+    expect(input.options).toEqual({ authKind: 'bearer' })
+  })
+
+  test('validates basic auth email and optional flavor and projects, and round-trips', () => {
+    const draft = {
+      ...toDraft(undefined, 'jira'),
+      url: 'https://acme.atlassian.net',
+      secret: 'api-token',
+      jira: {
+        authKind: 'basic' as const,
+        email: '',
+        flavor: 'cloud' as const,
+        projects: ['abc', 'bad-key'],
+      },
+    }
+    expect(validateDraft(draft, true)).toEqual({
+      jiraEmail: 'Enter the account email address',
+      jiraProjects: 'Use uppercase project keys like ABC',
+    })
+    const valid = {
+      ...draft,
+      jira: {
+        authKind: 'basic' as const,
+        email: 'jira-bot@example.com',
+        flavor: 'cloud' as const,
+        projects: ['abc', 'ABC', 'OPS_1'],
+      },
+    }
+    expect(validateDraft(valid, true)).toEqual({})
+    const input = toCreateInput(valid)
+    expect(input.options).toEqual({
+      authKind: 'basic',
+      email: 'jira-bot@example.com',
+      flavor: 'cloud',
+      projects: ['ABC', 'OPS_1'],
+    })
+    const reloaded = toDraft({
+      id: 'j1',
+      name: 'Jira',
+      kind: 'jira',
+      url: 'https://acme.atlassian.net',
+      scope: { all: true },
+      rotatable: false,
+      options: input.options,
+      createdAt: '2026-12-22T10:00:00.000Z',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+    })
+    expect(reloaded.jira).toEqual({
+      authKind: 'basic',
+      email: 'jira-bot@example.com',
+      flavor: 'cloud',
+      projects: ['ABC', 'OPS_1'],
+    })
+  })
+})

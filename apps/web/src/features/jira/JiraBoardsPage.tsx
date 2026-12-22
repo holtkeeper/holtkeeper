@@ -25,6 +25,7 @@ import {
   Page,
   Placeholder,
   Segmented,
+  Select,
   Strip,
   Switch,
   Table,
@@ -35,6 +36,9 @@ import {
   Tr,
   notify,
 } from '../../ui/index.ts'
+import { CredentialDialog } from '../credentials/CredentialDialog.tsx'
+import { JiraBotAccount } from '../credentials/JiraBotAccount.tsx'
+import { useSession } from '../shell/session.ts'
 import { JiraBoardSheet } from './JiraBoardSheet.tsx'
 
 function DefaultsDialog({
@@ -49,6 +53,7 @@ function DefaultsDialog({
   const saveDefaults = useUpdateJiraDefaults()
   const rotateWebhook = useRotateJiraWebhook()
 
+  const [credentialId, setCredentialId] = useState(overview.activeCredential?.id ?? '')
   const [defaultLanguage, setDefaultLanguage] = useState(overview.defaults.defaultLanguage ?? '')
   const [keepEnglishTerms, setKeepEnglishTerms] = useState(overview.defaults.keepEnglishTerms)
   const [repoScope, setRepoScope] = useState<JiraRepoScope>(overview.defaults.repoScope)
@@ -56,6 +61,7 @@ function DefaultsDialog({
   const [webhookUrl, setWebhookUrl] = useState(overview.webhookUrl ?? '')
 
   useEffect(() => {
+    setCredentialId(overview.activeCredential?.id ?? '')
     setDefaultLanguage(overview.defaults.defaultLanguage ?? '')
     setKeepEnglishTerms(overview.defaults.keepEnglishTerms)
     setRepoScope(overview.defaults.repoScope)
@@ -69,6 +75,7 @@ function DefaultsDialog({
       Number.isInteger(parsedSettle) && parsedSettle >= 0 && parsedSettle <= 600 ? parsedSettle : 45
     saveDefaults.mutate(
       {
+        ...(overview.credentials.length > 1 ? { credentialId: credentialId || null } : {}),
         defaultLanguage: defaultLanguage.trim() || null,
         keepEnglishTerms,
         repoScope,
@@ -101,6 +108,25 @@ function DefaultsDialog({
         </>
       }
     >
+      {credentialId || overview.activeCredential ? (
+        <JiraBotAccount
+          credentialId={credentialId || overview.activeCredential!.id}
+          writable={overview.canWrite}
+        />
+      ) : null}
+
+      {overview.credentials.length > 1 ? (
+        <Select
+          label="Active Jira credential"
+          options={overview.credentials.map((cred) => ({
+            id: cred.id,
+            label: `${cred.name} (${cred.url})`,
+          }))}
+          value={credentialId}
+          onChange={setCredentialId}
+        />
+      ) : null}
+
       <TextField
         label="Default comment language"
         placeholder={`Inherit Review language (${overview.fallbackLanguage})`}
@@ -178,6 +204,7 @@ function DefaultsDialog({
 }
 
 export function JiraBoardsPage() {
+  const { can } = useSession()
   const search = useSearch({ from: '/app/jira' })
   const navigate = useNavigate()
   const overview = useJiraOverview()
@@ -188,6 +215,9 @@ export function JiraBoardsPage() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'active'>('all')
   const [defaultsOpen, setDefaultsOpen] = useState(false)
+  const [addingJira, setAddingJira] = useState(false)
+
+  const canAddCredential = can('credentials:write')
 
   const boards = boardsQuery.data?.boards ?? []
   const canWrite = overview.data?.canWrite ?? boardsQuery.data?.canWrite ?? false
@@ -298,14 +328,21 @@ export function JiraBoardsPage() {
             title="Connect a technical Jira account"
             description="Add a Jira credential in Settings -> Integrations with read and comment access to your Jira projects, then return here to pick active boards."
             action={
-              <LinkButton
-                to="/settings/$section"
-                params={{ section: 'integrations' }}
-                variant="primary"
-                size="sm"
-              >
-                Open Integrations
-              </LinkButton>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {canAddCredential ? (
+                  <Button variant="primary" size="sm" onPress={() => setAddingJira(true)}>
+                    Add Jira token
+                  </Button>
+                ) : null}
+                <LinkButton
+                  to="/settings/$section"
+                  params={{ section: 'integrations' }}
+                  variant={canAddCredential ? 'secondary' : 'primary'}
+                  size="sm"
+                >
+                  Open Integrations
+                </LinkButton>
+              </div>
             }
           />
         </div>
@@ -508,6 +545,14 @@ export function JiraBoardsPage() {
           ? { onNext: () => selectBoard(filtered[openIndex + 1]?.boardId) }
           : {})}
       />
+      {addingJira ? (
+        <CredentialDialog
+          key="new-jira"
+          initialKind="jira"
+          isOpen
+          onOpenChange={(open) => !open && setAddingJira(false)}
+        />
+      ) : null}
     </Page>
   )
 }

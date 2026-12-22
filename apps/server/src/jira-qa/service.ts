@@ -7,6 +7,7 @@ import type {
   JiraBoardList,
   JiraBoardView,
   JiraBotAccount,
+  JiraCredentialAccountView,
   JiraCredentialSummary,
   JiraDefaults,
   JiraDefaultsInput,
@@ -178,6 +179,14 @@ export interface JiraQaService {
     principal: Principal,
     publicUrl?: string,
   ): Promise<JiraPreviewResult>
+  credentialAccount(credentialId: string): Promise<JiraCredentialAccountView>
+  credentialAvatar(
+    credentialId: string,
+  ): Promise<{ bytes: Uint8Array; contentType: string } | undefined>
+  setCredentialAvatar(
+    credentialId: string,
+    input: { bytes: Uint8Array; filename: string; contentType: string },
+  ): Promise<JiraCredentialAccountView>
   handleWebhook(secret: string, body: unknown): Promise<{ enqueued: number; ignored?: string }>
   sweep(): Promise<{ polled: number; enqueued: number; processed: number }>
 }
@@ -259,6 +268,32 @@ const toBoardView = (
   }
 }
 
+const jiraMetaOf = (cred: StoredCredential) => {
+  const options = parseJiraCredentialOptions(cred.options)
+  const parsedUrl = new URL(cred.url.replace(/\/+$/u, ''))
+  const siteUrl = parsedUrl.href.replace(/\/+$/u, '')
+  const flavor = options.flavor ?? (isCloud(parsedUrl) ? 'cloud' : 'datacenter')
+  const canSetAvatar = flavor === 'datacenter'
+  const manageAvatarUrl =
+    flavor === 'cloud'
+      ? 'https://id.atlassian.com/manage-profile/profile-and-visibility'
+      : `${siteUrl}/secure/ViewProfile.jspa`
+  return { siteUrl, flavor, canSetAvatar, manageAvatarUrl }
+}
+
+const formatBotAccount = (
+  credentialId: string,
+  user: JiraBotAccount,
+  meta: ReturnType<typeof jiraMetaOf>,
+): JiraBotAccount => ({
+  ...user,
+  ...(user.avatarUrl
+    ? { avatarUrl: `/api/jira/credentials/${encodeURIComponent(credentialId)}/avatar` }
+    : {}),
+  canSetAvatar: meta.canSetAvatar,
+  manageAvatarUrl: meta.manageAvatarUrl,
+})
+
 function createJiraQaService(deps: ServerDeps): JiraQaService {
   const kv = deps.store.kv ?? memoryKv()
   const fallbackJiraStore = memoryJiraQa()
@@ -307,9 +342,18 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       deps.jiraFetch ? { fetch: deps.jiraFetch } : {},
     )
 
+  const loadJiraCredential = async (credentialId: string): Promise<StoredCredential> => {
+    const cred = await deps.store.credentials.get(credentialId)
+    if (!cred || cred.kind !== JIRA_CREDENTIAL_KIND) {
+      throw new JiraBoardNotFoundError(`Unknown Jira credential ${credentialId}`)
+    }
+    return cred
+  }
+
   const probeBot = async (
     cred: StoredCredential,
   ): Promise<{ bot?: JiraBotAccount; error?: string }> => {
+    const meta = jiraMetaOf(cred)
     const now = deps.now().getTime()
     if (
       botCache &&
@@ -318,7 +362,7 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       now - botCache.at < BOT_CACHE_MS
     ) {
       return {
-        ...(botCache.bot ? { bot: botCache.bot } : {}),
+        ...(botCache.bot ? { bot: formatBotAccount(cred.id, botCache.bot, meta) } : {}),
         ...(botCache.error ? { error: botCache.error } : {}),
       }
     }
@@ -326,7 +370,7 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       const client = await openClient(cred)
       const user = await client.currentUser()
       botCache = { credentialId: cred.id, updatedAt: cred.updatedAt, at: now, bot: user }
-      return { bot: user }
+      return { bot: formatBotAccount(cred.id, user, meta) }
     } catch (error) {
       const err = messageOf(error)
       botCache = { credentialId: cred.id, updatedAt: cred.updatedAt, at: now, error: err }
@@ -1494,6 +1538,44 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       }
 
       return enqueued > 0 ? { enqueued } : { enqueued: 0, ignored: 'no matching active board' }
+    },
+
+    async credentialAccount(credentialId) {
+      const cred = await loadJiraCredential(credentialId)
+      const meta = jiraMetaOf(cred)
+      const client = await openClient(cred)
+      const user = await client.currentUser()
+      botCache = {
+        credentialId: cred.id,
+        updatedAt: cred.updatedAt,
+        at: deps.now().getTime(),
+        bot: user,
+      }
+      return {
+        credentialId: cred.id,
+        flavor: meta.flavor,
+        siteUrl: meta.siteUrl,
+        account: formatBotAccount(cred.id, user, meta),
+        canSetAvatar: meta.canSetAvatar,
+        manageAvatarUrl: meta.manageAvatarUrl,
+      }
+    },
+
+    async credentialAvatar(credentialId) {
+      const cred = await loadJiraCredential(credentialId)
+      const client = await openClient(cred)
+      return client.fetchCurrentUserAvatar?.()
+    },
+
+    async setCredentialAvatar(credentialId, input) {
+      const cred = await loadJiraCredential(credentialId)
+      const client = await openClient(cred)
+      if (!client.setCurrentUserAvatar) {
+        throw new JiraNotConfiguredError('This Jira client does not support uploading avatars')
+      }
+      await client.setCurrentUserAvatar(input)
+      botCache = undefined
+      return this.credentialAccount(credentialId)
     },
 
     async sweep() {

@@ -4830,6 +4830,17 @@ export interface JiraBotAccount {
   displayName: string
   email?: string
   avatarUrl?: string
+  canSetAvatar?: boolean
+  manageAvatarUrl?: string
+}
+
+export interface JiraCredentialAccountView {
+  credentialId: string
+  flavor: 'cloud' | 'datacenter'
+  siteUrl: string
+  account: JiraBotAccount
+  canSetAvatar: boolean
+  manageAvatarUrl: string
 }
 
 export interface JiraBoardActivityCounts {

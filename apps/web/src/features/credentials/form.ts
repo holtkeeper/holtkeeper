@@ -15,11 +15,52 @@ export const aiProviderKinds: readonly string[] = aiCredentialKinds
 export const credentialKinds = [
   'gitlab',
   'github',
+  'jira',
   'ai-sdk',
   'anthropic',
   'egress-secret',
   'other',
 ] as const
+
+export interface JiraDraft {
+  authKind: 'bearer' | 'basic'
+  email: string
+  flavor: 'auto' | 'cloud' | 'datacenter'
+  projects: string[]
+}
+
+const emptyJira = (): JiraDraft => ({
+  authKind: 'bearer',
+  email: '',
+  flavor: 'auto',
+  projects: [],
+})
+
+export const jiraProjectError = (value: string): string | undefined =>
+  /^[A-Z][A-Z0-9_]+$/u.test(value.trim().toUpperCase())
+    ? undefined
+    : 'Uppercase project key like ABC'
+
+function jiraDraftOf(options: Record<string, unknown> | undefined): JiraDraft {
+  const authKind = options?.authKind === 'basic' ? 'basic' : 'bearer'
+  const rawFlavor = options?.flavor
+  const flavor = rawFlavor === 'cloud' || rawFlavor === 'datacenter' ? rawFlavor : 'auto'
+  return {
+    authKind,
+    email: text(options?.email),
+    flavor,
+    projects: strings(options?.projects),
+  }
+}
+
+const jiraOptions = (jira: JiraDraft): Record<string, unknown> => ({
+  authKind: jira.authKind,
+  ...(jira.authKind === 'basic' && { email: jira.email.trim() }),
+  ...(jira.flavor !== 'auto' && { flavor: jira.flavor }),
+  ...(jira.projects.length && {
+    projects: [...new Set(jira.projects.map((p) => p.trim().toUpperCase()).filter(Boolean))],
+  }),
+})
 
 /** Where the egress proxy looks for an egress secret's placeholder. */
 export const egressTargets = ['headers', 'url', 'body'] as const
@@ -120,6 +161,7 @@ export interface CredentialDraft {
   lifetimeDays: string
   ai: AiDraft
   egress: EgressDraft
+  jira: JiraDraft
 }
 
 const defaultUrls: Record<string, string> = {
@@ -161,11 +203,15 @@ function parseAdvanced(advanced: string): Record<string, unknown> | undefined {
 }
 
 /** Form state for a new credential or an existing one (its secret is never known). */
-export function toDraft(credential?: CredentialView): CredentialDraft {
+export function toDraft(
+  credential?: CredentialView,
+  initialKind: string = 'gitlab',
+): CredentialDraft {
+  const kind = credential?.kind ?? initialKind
   return {
-    name: credential?.name ?? '',
-    kind: credential?.kind ?? 'gitlab',
-    url: credential?.url ?? defaultUrl('gitlab'),
+    name: credential?.name ?? (kind === 'jira' ? 'Jira' : ''),
+    kind,
+    url: credential?.url ?? defaultUrl(kind),
     secret: '',
     expires: credential?.expiresAt?.slice(0, 10) ?? '',
     scope: credential?.scope ?? { all: true },
@@ -175,6 +221,7 @@ export function toDraft(credential?: CredentialView): CredentialDraft {
     ai: credential?.kind === 'ai-sdk' ? aiDraftOf(credential.options) : emptyAi,
     egress:
       credential?.kind === 'egress-secret' ? egressDraftOf(credential.options) : emptyEgress(),
+    jira: credential?.kind === 'jira' ? jiraDraftOf(credential.options) : emptyJira(),
   }
 }
 
@@ -204,7 +251,14 @@ function validateAi(ai: AiDraft): DraftErrors {
 /** Field errors of a draft by field; AI provider fields have their own keys. */
 export type DraftErrors = Partial<
   Record<
-    keyof CredentialDraft | 'provider' | 'baseUrl' | 'advanced' | 'placeholder' | 'targets',
+    | keyof CredentialDraft
+    | 'provider'
+    | 'baseUrl'
+    | 'advanced'
+    | 'placeholder'
+    | 'targets'
+    | 'jiraEmail'
+    | 'jiraProjects',
     string
   >
 >
@@ -227,6 +281,12 @@ export function validateDraft(draft: CredentialDraft, isNew: boolean): DraftErro
     if (!/^[A-Za-z0-9._~-]{16,128}$/.test(draft.egress.placeholder.trim()))
       errors.placeholder = '16 to 128 letters, digits, ., _, ~ or -'
     if (!draft.egress.targets.length) errors.targets = 'Pick at least one place'
+  }
+  if (draft.kind === 'jira') {
+    if (draft.jira.authKind === 'basic' && !draft.jira.email.trim().includes('@'))
+      errors.jiraEmail = 'Enter the account email address'
+    if (draft.jira.projects.some((p) => jiraProjectError(p) !== undefined))
+      errors.jiraProjects = 'Use uppercase project keys like ABC'
   }
   if (isNew && !draft.secret) errors.secret = 'Secret is required'
   if (isEmptyScope(draft.scope)) errors.scope = 'Choose at least one repository pattern'
@@ -276,6 +336,7 @@ export function toCreateInput(draft: CredentialDraft): CreateCredentialInput {
     url: ai ? endpointOf(draft) : draft.url.trim(),
     ...(ai && { options: aiOptions(draft.ai) }),
     ...(draft.kind === 'egress-secret' && { options: egressOptions(draft.egress) }),
+    ...(draft.kind === 'jira' && { options: jiraOptions(draft.jira) }),
     scope: normalizeScope(draft.scope),
     secret: draft.secret,
     ...(draft.expires ? { expiresAt: `${draft.expires}T00:00:00.000Z` } : {}),

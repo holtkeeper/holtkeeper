@@ -12,6 +12,7 @@ import {
   type CredentialDraft,
   type DraftErrors,
   type EgressDraft,
+  type JiraDraft,
   canRotate,
   credentialKinds,
   defaultUrl,
@@ -21,19 +22,22 @@ import {
   toUpdateInput,
   validateDraft,
 } from './form.ts'
+import { JiraFields } from './JiraFields.tsx'
 
 /** Create or edit a credential. The secret is write-only: editing never shows the stored one. */
 export function CredentialDialog({
   credential,
+  initialKind,
   isOpen,
   onOpenChange,
 }: {
   credential?: CredentialView
+  initialKind?: string
   isOpen: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const isNew = credential === undefined
-  const [draft, setDraft] = useState<CredentialDraft>(() => toDraft(credential))
+  const [draft, setDraft] = useState<CredentialDraft>(() => toDraft(credential, initialKind))
   const [submitted, setSubmitted] = useState(false)
   const { create, update } = useCredentialMutations()
   const [keyHint, setKeyHint] = useState<string>()
@@ -45,6 +49,9 @@ export function CredentialDialog({
   const egress = draft.kind === 'egress-secret'
   const setEgress = (patch: Partial<EgressDraft>) =>
     setDraft((d) => ({ ...d, egress: { ...d.egress, ...patch } }))
+  const jira = draft.kind === 'jira'
+  const setJira = (patch: Partial<JiraDraft>) =>
+    setDraft((d) => ({ ...d, jira: { ...d.jira, ...patch } }))
   const [autoName, setAutoName] = useState<string>()
   const pick = (provider: AiCatalogProviderView | undefined) => {
     const name = provider?.name ?? ''
@@ -121,13 +128,15 @@ export function CredentialDialog({
                   ? 'GitLab'
                   : kind === 'github'
                     ? 'GitHub'
-                    : kind === 'anthropic'
-                      ? 'Anthropic'
-                      : kind === 'ai-sdk'
-                        ? 'AI provider'
-                        : kind === 'egress-secret'
-                          ? 'Proxy secret'
-                          : 'Other',
+                    : kind === 'jira'
+                      ? 'Jira'
+                      : kind === 'anthropic'
+                        ? 'Anthropic'
+                        : kind === 'ai-sdk'
+                          ? 'AI provider'
+                          : kind === 'egress-secret'
+                            ? 'Proxy secret'
+                            : 'Other',
             }))}
             value={credentialKinds.some((kind) => kind === draft.kind) ? draft.kind : 'other'}
             onChange={(kind) =>
@@ -150,16 +159,29 @@ export function CredentialDialog({
             error={errors.url}
             isRequired
             mono
+            {...(jira && {
+              placeholder: 'https://jira.example.com or https://acme.atlassian.net',
+              description: 'Base URL of your Jira instance (without /browse or /rest).',
+            })}
             {...(egress && {
               description: "Where the secret is used, e.g. the Turborepo cache's API URL.",
             })}
           />
         )}
+        {jira ? <JiraFields jira={draft.jira} errors={errors} onChange={setJira} /> : null}
         {egress ? (
           <EgressSecretFields egress={draft.egress} errors={errors} onChange={setEgress} />
         ) : null}
         <TextField
-          label={ai ? 'API key' : 'Secret'}
+          label={
+            ai
+              ? 'API key'
+              : jira
+                ? draft.jira.authKind === 'basic'
+                  ? 'API token'
+                  : 'Personal access token'
+                : 'Secret'
+          }
           type="password"
           value={draft.secret}
           onChange={(v) => set('secret', v)}

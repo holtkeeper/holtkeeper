@@ -39,6 +39,7 @@ import { SettingsSection } from '../settings/SettingsSection.tsx'
 import { useSession } from '../shell/session.ts'
 import { CredentialDialog } from './CredentialDialog.tsx'
 import { GitHubCredentialUsage, usageHidden } from './GitHubUsage.tsx'
+import { JiraBotAccount } from './JiraBotAccount.tsx'
 
 type Filter = 'all' | Exclude<CredentialGroup, 'ai'>
 
@@ -81,7 +82,7 @@ export function CredentialsTable() {
   const { can, canGlobal } = useSession()
   const credentials = useCredentials()
   const { rotate, remove } = useCredentialMutations()
-  const [editing, setEditing] = useState<CredentialView | 'new' | null>(null)
+  const [editing, setEditing] = useState<CredentialView | 'new' | 'new-jira' | null>(null)
   const [deleting, setDeleting] = useState<CredentialView | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
@@ -92,6 +93,7 @@ export function CredentialsTable() {
   const all = (credentials.data?.credentials ?? []).filter(
     (credential) => credentialGroup(credential.kind) !== 'ai',
   )
+  const hasJira = all.some((credential) => credential.kind === 'jira')
   const count = (id: Filter) =>
     id === 'all' ? all.length : all.filter((c) => credentialGroup(c.kind) === id).length
   const rows = sortCredentials(
@@ -106,13 +108,21 @@ export function CredentialsTable() {
   return (
     <SettingsSection
       title={<span id="credentials">Credentials</span>}
-      description="Forge tokens, proxy secrets and other keys. Sealed by the vault, never shown again after saving."
+      description="Forge tokens, Jira tokens, proxy secrets and other keys. Sealed by the vault, never shown again after saving."
       actions={
         writable ? (
-          <Button variant="secondary" size="sm" onPress={() => setEditing('new')}>
-            <Plus className="size-4" />
-            Add credential
-          </Button>
+          <div className="flex items-center gap-2">
+            {!hasJira ? (
+              <Button variant="secondary" size="sm" onPress={() => setEditing('new-jira')}>
+                <Plus className="size-4" />
+                Add Jira token
+              </Button>
+            ) : null}
+            <Button variant="secondary" size="sm" onPress={() => setEditing('new')}>
+              <Plus className="size-4" />
+              Add credential
+            </Button>
+          </div>
         ) : null
       }
     >
@@ -124,7 +134,14 @@ export function CredentialsTable() {
         <EmptyState
           icon={<KeyRound />}
           title="No credentials yet"
-          description="Add a forge token so Holtkeeper can reach your repositories."
+          description="Add a forge or Jira token so Holtkeeper can reach your repositories and issue tracker."
+          action={
+            writable ? (
+              <Button variant="secondary" size="sm" onPress={() => setEditing('new-jira')}>
+                Add Jira token
+              </Button>
+            ) : undefined
+          }
         />
       ) : (
         <div className="flex flex-col gap-3">
@@ -279,6 +296,16 @@ export function CredentialsTable() {
                         </td>
                       </tr>
                     ) : null}
+                    {credential.kind === 'jira' ? (
+                      <tr>
+                        <td
+                          colSpan={writable ? 9 : 8}
+                          className="border-b border-separator px-3.5 pb-3"
+                        >
+                          <JiraBotAccount credentialId={credential.id} writable={writable} />
+                        </td>
+                      </tr>
+                    ) : null}
                   </Fragment>
                 )
               })}
@@ -289,10 +316,14 @@ export function CredentialsTable() {
       )}
       {editing ? (
         <CredentialDialog
-          key={editing === 'new' ? 'new' : editing.id}
+          key={editing === 'new' || editing === 'new-jira' ? editing : editing.id}
           isOpen
           onOpenChange={(open) => !open && setEditing(null)}
-          {...(editing === 'new' ? {} : { credential: editing })}
+          {...(editing === 'new-jira'
+            ? { initialKind: 'jira' }
+            : editing === 'new'
+              ? {}
+              : { credential: editing })}
         />
       ) : null}
       <ConfirmDialog

@@ -115,6 +115,8 @@ export const keys = {
   jiraOverview: ['jira', 'overview'] as const,
   jiraBoards: ['jira', 'boards'] as const,
   jiraBoard: (boardId: number) => ['jira', 'board', boardId] as const,
+  jiraCredentialAccount: (credentialId: string) =>
+    ['jira', 'credential-account', credentialId] as const,
   jiraDeliveries: (filter: { boardId?: number; status?: string; issueKey?: string }) =>
     [
       'jira',
@@ -385,7 +387,12 @@ export const useTestCredential = () => {
 /** Create, update, rotate and delete credentials; each refreshes the list. */
 export function useCredentialMutations() {
   const client = useQueryClient()
-  const onSuccess = () => client.invalidateQueries({ queryKey: keys.credentials })
+  const onSuccess = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: keys.credentials }),
+      client.invalidateQueries({ queryKey: keys.jira }),
+      client.invalidateQueries({ queryKey: keys.myJira }),
+    ])
   return {
     create: useMutation({
       mutationFn: (input: CreateCredentialInput) => api.createCredential(input),
@@ -1862,6 +1869,27 @@ export function usePostJiraIssue() {
   return useMutation({
     mutationFn: (input: JiraPreviewInput) => api.postJiraIssue(input),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.jira }),
+  })
+}
+
+export const useJiraCredentialAccount = (credentialId: string, enabled = true) =>
+  useQuery({
+    queryKey: keys.jiraCredentialAccount(credentialId),
+    queryFn: () => api.jiraCredentialAccount(credentialId),
+    enabled: Boolean(credentialId) && enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+
+export function useSetJiraCredentialAvatar() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ credentialId, file }: { credentialId: string; file: File }) =>
+      api.setJiraCredentialAvatar(credentialId, file),
+    onSuccess: (account, { credentialId }) => {
+      client.setQueryData(keys.jiraCredentialAccount(credentialId), account)
+      return client.invalidateQueries({ queryKey: keys.jiraOverview })
+    },
   })
 }
 
