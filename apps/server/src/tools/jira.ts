@@ -35,7 +35,8 @@ const MAX_TEXT_ATTACHMENT_CHARS = 24_000
 const TASKS_MAX = 100
 const FIGMA_ENRICH_TIMEOUT_MS = 6000
 const CONFLUENCE_ENRICH_TIMEOUT_MS = 4500
-const ATT_ENRICH_TIMEOUT_MS = 5500
+const ATT_ENRICH_TIMEOUT_MS = 6500
+const RELATED_ENRICH_TIMEOUT_MS = 4000
 const DISCOVER_ENRICH_TIMEOUT_MS = 6000
 const QA_ENRICH_TIMEOUT_MS = 4000
 const CHANGES_ACTION_TIMEOUT_MS = 10_000
@@ -86,6 +87,23 @@ export interface JiraConfluenceLinkView {
 export interface JiraEnrichedAttachment extends JiraAttachment {
   previewDataUrl?: string
   downloadUrl?: string
+  visualDescription?: string
+}
+
+interface JiraRelatedContextView {
+  parent?: {
+    key: string
+    title: string
+    status?: string
+    type?: string
+    assignee?: string
+    descriptionExcerpt?: string
+    links?: Array<{ type: string; key: string; title?: string; status?: string }>
+    url?: string
+  }
+  epicKey?: string
+  relationKind?: 'siblings' | 'epic-children'
+  epicIssues?: JiraRichIssueSummary[]
 }
 
 interface JiraCodeActivityView {
@@ -457,8 +475,45 @@ function renderConfluenceLinksMarkdown(links: readonly JiraConfluenceLinkView[])
   return lines
 }
 
+function renderRelatedContextMarkdown(related: JiraRelatedContextView): string[] {
+  const lines: string[] = []
+  if (related.parent) {
+    const p = related.parent
+    lines.push('', `### Parent context (${p.key}: ${p.title}${p.status ? ` [${p.status}]` : ''})`)
+    const meta = [p.type, p.assignee ? `assignee: ${p.assignee}` : undefined, p.url]
+      .filter(Boolean)
+      .join(' · ')
+    if (meta) lines.push(meta)
+    if (p.descriptionExcerpt) lines.push(p.descriptionExcerpt)
+    if (p.links?.length) {
+      lines.push(
+        `Parent links: ${p.links
+          .slice(0, 10)
+          .map(
+            (l) =>
+              `${l.type} **${l.key}**${l.title ? ` (${l.title})` : ''}${l.status ? ` [${l.status}]` : ''}`,
+          )
+          .join('; ')}`,
+      )
+    }
+  }
+  if (related.epicIssues?.length) {
+    const heading =
+      related.relationKind === 'epic-children'
+        ? `Epic children (${related.epicIssues.length})`
+        : `Sibling tasks in ${related.epicKey ?? 'parent'} (${related.epicIssues.length})`
+    lines.push('', `### ${heading}`)
+    for (const item of related.epicIssues.slice(0, 15)) {
+      lines.push(
+        `- **${item.key}** ${item.title}${item.status ? ` [${item.status}]` : ''}${item.assignee ? ` · ${item.assignee.displayName}` : ''}`,
+      )
+    }
+  }
+  return lines
+}
+
 function renderRichIssueMarkdown(
-  issue: JiraRichIssue,
+  issue: JiraRichIssue & { attachments: readonly JiraEnrichedAttachment[] },
   comments: readonly JiraIssueComment[],
   options: {
     notice?: string
@@ -466,6 +521,7 @@ function renderRichIssueMarkdown(
     figmaLinks?: readonly JiraFigmaLinkView[]
     confluenceLinks?: readonly JiraConfluenceLinkView[]
     codeActivity?: JiraCodeActivityView
+    relatedContext?: JiraRelatedContextView
   } = {},
 ): string {
   const lines = [
@@ -508,6 +564,10 @@ function renderRichIssueMarkdown(
     lines.push('', '### Description', issue.description)
   }
 
+  if (options.relatedContext) {
+    lines.push(...renderRelatedContextMarkdown(options.relatedContext))
+  }
+
   if (options.confluenceLinks?.length) {
     lines.push(...renderConfluenceLinksMarkdown(options.confluenceLinks))
   }
@@ -539,6 +599,9 @@ function renderRichIssueMarkdown(
       lines.push(
         `- \`${att.id}\` — **${att.filename}** (${att.mimeType}, ${formatSize(att.size)}${att.authorName ? `, by ${att.authorName}` : ''})`,
       )
+      if (att.visualDescription) {
+        lines.push(`  ${att.visualDescription.replaceAll('\n', '\n  ')}`)
+      }
     }
   }
   if (options.attachmentNote) lines.push('', options.attachmentNote)
@@ -574,7 +637,15 @@ export interface JiraToolsAccess {
   prepareAttachments?: (
     caller: ResolvedJiraCaller,
     attachments: readonly JiraAttachment[],
+    options?: { describeImages?: boolean; issueKey?: string; issueTitle?: string },
   ) => Promise<JiraEnrichedAttachment[]>
+  describeAttachmentImage?: (input: {
+    bytes: Uint8Array
+    mimeType: string
+    label?: string
+    context?: string
+    timeoutMs?: number
+  }) => Promise<string | undefined>
   repoLabel?: RepoLabel
 }
 
@@ -592,6 +663,78 @@ const mapJiraError = (error: unknown): never => {
   throw error
 }
 
+async function resolveRelatedContext(
+  caller: ResolvedJiraCaller,
+  issue: JiraRichIssue,
+): Promise<JiraRelatedContextView | undefined> {
+  const fetchChildren = async (epicKey: string): Promise<JiraRichIssueSummary[]> => {
+    const clean = escapeJql(epicKey)
+    let found = await caller.client
+      .searchIssues(`parent = "${clean}" ORDER BY updated DESC`, { limit: 20 })
+      .catch(() => [])
+    if (!found.length) {
+      found = await caller.client
+        .searchIssues(`"Epic Link" = "${clean}" ORDER BY updated DESC`, { limit: 20 })
+        .catch(() => [])
+    }
+    return found
+  }
+
+  if (issue.parent?.key) {
+    const parentKey = issue.parent.key
+    const [parentFull, siblingsRaw] = await Promise.all([
+      caller.client.richIssue(parentKey).catch(() => undefined),
+      fetchChildren(parentKey),
+    ])
+    const siblings = siblingsRaw.filter((s) => s.key !== issue.key).slice(0, 15)
+    const parentDesc = parentFull?.description?.trim()
+    const parent = parentFull
+      ? {
+          key: parentFull.key,
+          title: parentFull.title,
+          ...(parentFull.status ? { status: parentFull.status } : {}),
+          ...(parentFull.type ? { type: parentFull.type } : {}),
+          ...(parentFull.assignee ? { assignee: parentFull.assignee.displayName } : {}),
+          ...(parentDesc ? { descriptionExcerpt: parentDesc.slice(0, 700) } : {}),
+          ...(parentFull.links.length
+            ? {
+                links: parentFull.links.slice(0, 12).map((l) => ({
+                  type: l.type,
+                  key: l.key,
+                  ...(l.title ? { title: l.title } : {}),
+                  ...(l.status ? { status: l.status } : {}),
+                })),
+              }
+            : {}),
+          ...(parentFull.url ? { url: parentFull.url } : {}),
+        }
+      : {
+          key: issue.parent.key,
+          title: issue.parent.title ?? issue.parent.key,
+          ...(issue.parent.status ? { status: issue.parent.status } : {}),
+        }
+    if (!parentFull && !siblings.length) return undefined
+    return {
+      parent,
+      epicKey: parentKey,
+      relationKind: 'siblings',
+      ...(siblings.length ? { epicIssues: siblings } : {}),
+    }
+  }
+
+  if (issue.type?.toLowerCase() === 'epic') {
+    const children = await fetchChildren(issue.key)
+    if (!children.length) return undefined
+    return {
+      epicKey: issue.key,
+      relationKind: 'epic-children',
+      epicIssues: children.slice(0, 20),
+    }
+  }
+
+  return undefined
+}
+
 async function buildIssueResult(
   access: JiraToolsAccess,
   caller: ResolvedJiraCaller,
@@ -601,6 +744,7 @@ async function buildIssueResult(
     notices?: string[]
     attachmentId?: string
     includeChanges?: boolean
+    describeImages?: boolean
   } = {},
 ): Promise<McpToolResult> {
   const [issue, comments, remoteLinks, linkTypes] = await Promise.all([
@@ -634,12 +778,27 @@ async function buildIssueResult(
     if (IMAGE_MIMES.has(cleanMime) && downloaded.size <= MAX_INLINE_IMAGE_BYTES) {
       const base64 = Buffer.from(downloaded.bytes).toString('base64')
       extraContent.push({ type: 'image', data: base64, mimeType: cleanMime })
-      attachmentNote = `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)}) as an inline image block.`
+      const visualDescription =
+        options.describeImages !== false && access.describeAttachmentImage
+          ? await access
+              .describeAttachmentImage({
+                bytes: downloaded.bytes,
+                mimeType: cleanMime,
+                label: downloaded.filename,
+                context: `${issue.key} ${issue.title}`.trim(),
+                timeoutMs: 8000,
+              })
+              .catch(() => undefined)
+          : undefined
+      attachmentNote = visualDescription
+        ? `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)}) as an inline image block.\n\n#### Visual description & OCR\n${visualDescription}`
+        : `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)}) as an inline image block.`
       attachmentPreview = {
         id: options.attachmentId,
         filename: downloaded.filename,
         mimeType: cleanMime,
         imageDataUrl: `data:${cleanMime};base64,${base64}`,
+        ...(visualDescription ? { visualDescription } : {}),
       }
     } else if (isTextLikeMime(cleanMime, downloaded.filename)) {
       const decoded = new TextDecoder('utf-8', { fatal: false }).decode(downloaded.bytes)
@@ -660,7 +819,7 @@ async function buildIssueResult(
   }
 
   const linkTexts = [issue.description ?? '', ...comments.map((c) => c.body)]
-  const [figmaResolved, confluenceLinks, enrichedAttachments, discovered, qaTask] =
+  const [figmaResolved, confluenceLinks, enrichedAttachments, discovered, qaTask, relatedContext] =
     await Promise.all([
       access.resolveFigmaLinks
         ? withTimeout(
@@ -681,7 +840,11 @@ async function buildIssueResult(
       access.prepareAttachments
         ? withTimeout(
             access
-              .prepareAttachments(caller, issue.attachments)
+              .prepareAttachments(caller, issue.attachments, {
+                describeImages: options.describeImages !== false,
+                issueKey: issue.key,
+                issueTitle: issue.title,
+              })
               .catch(() => issue.attachments as JiraEnrichedAttachment[]),
             ATT_ENRICH_TIMEOUT_MS,
             issue.attachments as JiraEnrichedAttachment[],
@@ -701,6 +864,11 @@ async function buildIssueResult(
             undefined,
           )
         : Promise.resolve(undefined),
+      withTimeout(
+        resolveRelatedContext(caller, issue).catch(() => undefined),
+        RELATED_ENRICH_TIMEOUT_MS,
+        undefined,
+      ),
     ])
 
   const codeActivity = toCodeActivityView(discovered, qaTask, nameOf)
@@ -715,6 +883,7 @@ async function buildIssueResult(
       figmaLinks: figmaResolved.links,
       confluenceLinks,
       ...(codeActivity ? { codeActivity } : {}),
+      ...(relatedContext ? { relatedContext } : {}),
     }),
     ...(extraContent.length ? { extraContent } : {}),
     structuredContent: {
@@ -733,6 +902,7 @@ async function buildIssueResult(
       ...(figmaResolved.links.length ? { figmaLinks: figmaResolved.links } : {}),
       ...(confluenceLinks.length ? { confluenceLinks } : {}),
       ...(codeActivity ? { codeActivity } : {}),
+      ...(relatedContext ? { relatedContext } : {}),
       issue: enrichedIssue,
       comments,
       linkTypes,
@@ -789,6 +959,12 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
             .boolean()
             .optional()
             .describe('Include code/MR/branch discovery on get (default true)'),
+          describeImages: z
+            .boolean()
+            .optional()
+            .describe(
+              'Auto-generate OCR & visual description for image attachments so text-only models can read screenshots (default true on get)',
+            ),
         }),
         readOnly: true,
         ui: {
@@ -1014,6 +1190,9 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
             ...(rawInput.attachmentId ? { attachmentId: rawInput.attachmentId } : {}),
             ...(rawInput.includeChanges !== undefined
               ? { includeChanges: rawInput.includeChanges }
+              : {}),
+            ...(rawInput.describeImages !== undefined
+              ? { describeImages: rawInput.describeImages }
               : {}),
           })
         },

@@ -611,7 +611,21 @@ export function createAiSdkAgent(options: AiSdkAgentOptions): Agent {
       }
 
       async function loop(): Promise<AgentResult<Output>> {
-        let messages: ModelMessage[] = [{ role: 'user', content: task.prompt }]
+        let messages: ModelMessage[] = [
+          {
+            role: 'user',
+            content: task.images?.length
+              ? [
+                  { type: 'text' as const, text: task.prompt },
+                  ...task.images.map((img) => ({
+                    type: 'file' as const,
+                    data: img.bytes,
+                    mediaType: img.mediaType,
+                  })),
+                ]
+              : task.prompt,
+          },
+        ]
         let usage = emptyUsage()
         let turns = 0
         let finishing = false

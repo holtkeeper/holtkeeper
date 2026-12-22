@@ -72,6 +72,56 @@ export interface FigmaExportSetting {
   constraint?: { type?: string; value?: number }
 }
 
+export interface FigmaComponentMeta {
+  key: string
+  name: string
+  description?: string
+  remote?: boolean
+  componentSetId?: string
+}
+
+export interface FigmaComponentSetMeta {
+  key: string
+  name: string
+  description?: string
+  remote?: boolean
+}
+
+export interface FigmaComponentPropertyDef {
+  type?: string
+  defaultValue?: string | boolean
+  variantOptions?: string[]
+  preferredValues?: Array<{ type?: string; key?: string }>
+}
+
+export interface FigmaEasing {
+  type: string
+  easingFunctionCubicBezier?: { x1: number; y1: number; x2: number; y2: number }
+  easingFunctionSpring?: { mass: number; stiffness: number; damping: number }
+}
+
+export interface FigmaTransition {
+  type?: string
+  direction?: string
+  duration?: number
+  easing?: FigmaEasing
+  matchLayers?: boolean
+}
+
+export interface FigmaInteractionAction {
+  type?: string
+  navigation?: string
+  destinationId?: string | null
+  transition?: FigmaTransition | null
+  url?: string
+}
+
+export interface FigmaRawInteraction {
+  trigger?: { type?: string; timeout?: number; delay?: number } | null
+  actions?: FigmaInteractionAction[] | null
+  action?: FigmaInteractionAction | null
+}
+
 export interface FigmaRawNode {
   id: string
   name: string
@@ -134,6 +184,11 @@ export interface FigmaRawNode {
   boundVariables?: Record<string, FigmaVariableAlias | FigmaVariableAlias[] | undefined>
   componentId?: string
   componentProperties?: Record<string, { type?: string; value?: string | boolean }>
+  componentPropertyDefinitions?: Record<string, FigmaComponentPropertyDef>
+  interactions?: FigmaRawInteraction[]
+  transitionNodeID?: string | null
+  transitionDuration?: number
+  transitionEasing?: string
   exportSettings?: FigmaExportSetting[]
   children?: FigmaRawNode[]
 }
@@ -150,6 +205,68 @@ export interface DesignSpecImageFill {
   imageRef: string
   scaleMode?: string
   objectFit?: string
+  animated?: boolean
+}
+
+export interface DesignSpecComponentPropertyDef {
+  type: string
+  defaultValue?: string | boolean
+  variantOptions?: string[]
+}
+
+export interface DesignSpecComponentInfo {
+  componentId?: string
+  componentKey?: string
+  componentName?: string
+  description?: string
+  remote?: boolean
+  componentSetId?: string
+  componentSetKey?: string
+  componentSetName?: string
+  properties?: Record<string, string | boolean>
+  propertyDefinitions?: Record<string, DesignSpecComponentPropertyDef>
+}
+
+export interface DesignSpecInteraction {
+  trigger: { type: string; timeoutMs?: number; delayMs?: number }
+  action: 'NAVIGATE' | 'SWAP' | 'OVERLAY' | 'CHANGE_TO' | 'SCROLL_TO' | 'BACK' | 'CLOSE' | 'URL'
+  destinationId?: string
+  url?: string
+  transition?: {
+    type: string
+    direction?: string
+    durationMs: number
+    easingType: string
+    cssEasing: string
+    spring?: { mass: number; stiffness: number; damping: number }
+  }
+}
+
+export interface DesignSpecReferencedComponent {
+  componentId?: string
+  componentKey?: string
+  componentName?: string
+  componentSetId?: string
+  componentSetKey?: string
+  componentSetName?: string
+  description?: string
+  remote?: boolean
+  instanceNodeIds: string[]
+  seenVariants: Array<Record<string, string | boolean>>
+  propertyDefinitions?: Record<string, DesignSpecComponentPropertyDef>
+}
+
+export interface DesignSpecVariantDiff {
+  addedText: string[]
+  changedText: Array<{ layer: string; from: string; to: string }>
+  addedLayers: string[]
+  removedLayers: string[]
+  styleChanges: Array<{ layer: string; prop: string; from?: string; to?: string }>
+}
+
+export interface DesignSpecSmartAnimateDiff {
+  propertyDiffs: Array<{ layer: string; prop: string; from?: string; to?: string }>
+  cssTransition: string
 }
 
 export interface DesignSpecAsset {
@@ -241,7 +358,7 @@ export interface DesignSpecNode {
   id: string
   name: string
   type: string
-  bounds?: { width: number; height: number }
+  bounds?: { x?: number; y?: number; width: number; height: number }
   text?: string
   textSegments?: DesignSpecTextSegment[]
   layout?: {
@@ -270,6 +387,8 @@ export interface DesignSpecNode {
   assetKind?: DesignSpecAssetKind
   componentId?: string
   componentProperties?: Record<string, string | boolean>
+  componentInfo?: DesignSpecComponentInfo
+  interactions?: DesignSpecInteraction[]
   exportable?: boolean
   exportSettings?: FigmaExportSetting[]
   children?: DesignSpecNode[]
@@ -285,7 +404,7 @@ export interface FileSearchEntry {
   textSnippet?: string
 }
 
-const MAX_NODES_IN_SPEC = 140
+const MAX_NODES_IN_SPEC = 220
 const MAX_DEFAULT_DEPTH = 5
 const MAX_ICON_DIMENSION = 96
 
@@ -421,12 +540,19 @@ function formatRadius(node: FigmaRawNode): string | undefined {
 function extractImageFills(node: FigmaRawNode): DesignSpecImageFill[] {
   const fills: DesignSpecImageFill[] = []
   for (const paint of node.fills ?? []) {
-    if (paint.visible === false || paint.type !== 'IMAGE' || !paint.imageRef) continue
+    if (
+      paint.visible === false ||
+      (paint.type !== 'IMAGE' && paint.type !== 'GIF') ||
+      !paint.imageRef
+    ) {
+      continue
+    }
     const objectFit = paint.scaleMode ? SCALE_MODE_TO_OBJECT_FIT[paint.scaleMode] : undefined
     fills.push({
       imageRef: paint.imageRef,
       ...(paint.scaleMode ? { scaleMode: paint.scaleMode } : {}),
       ...(objectFit ? { objectFit } : {}),
+      ...(paint.type === 'GIF' ? { animated: true } : {}),
     })
   }
   return fills
@@ -504,7 +630,9 @@ function extractTextSegments(node: FigmaRawNode): DesignSpecTextSegment[] | unde
 }
 
 function hasImageFill(node: FigmaRawNode): boolean {
-  return (node.fills ?? []).some((p) => p.visible !== false && p.type === 'IMAGE' && p.imageRef)
+  return (node.fills ?? []).some(
+    (p) => p.visible !== false && (p.type === 'IMAGE' || p.type === 'GIF') && p.imageRef,
+  )
 }
 
 function containsOnlyVectors(node: FigmaRawNode, depth = 0): boolean {
@@ -865,7 +993,11 @@ function extractCss(
     layout = { ...layout, alignSelf: 'stretch' }
   }
 
-  if (node.layoutPositioning === 'ABSOLUTE') {
+  const isFreePositioned =
+    node.layoutPositioning === 'ABSOLUTE' ||
+    (Boolean(parent?.absoluteBoundingBox) && (!parent?.layoutMode || parent.layoutMode === 'NONE'))
+
+  if (isFreePositioned) {
     css.position = 'absolute'
     layout = { ...layout, position: 'absolute' }
     if (node.absoluteBoundingBox && parent?.absoluteBoundingBox) {
@@ -880,6 +1012,18 @@ function extractCss(
   const visibleFills = (node.fills ?? []).filter((p) => p.visible !== false)
   const fills = visibleFills.map(formatPaint).filter((v): v is string => Boolean(v))
   const primaryImageFill = imageFills[0]
+
+  for (const fill of visibleFills) {
+    if (fill.type === 'GIF') {
+      cssNotes.push(
+        `Animated GIF fill${fill.imageRef ? ` (imageRef "${fill.imageRef}")` : ''}; export raw file via figma_export format="original".`,
+      )
+    } else if (fill.type === 'VIDEO') {
+      cssNotes.push(
+        'Figma VIDEO fill; render as <video autoplay loop muted playsInline> with the source media asset.',
+      )
+    }
+  }
 
   if (node.type === 'TEXT') {
     if (primaryImageFill) {
@@ -1033,18 +1177,248 @@ function extractCss(
   }
 }
 
+const SPRING_PRESETS: Readonly<
+  Record<string, { mass: number; stiffness: number; damping: number }>
+> = {
+  GENTLE: { mass: 1, stiffness: 100, damping: 15 },
+  QUICK: { mass: 1, stiffness: 300, damping: 20 },
+  BOUNCY: { mass: 1, stiffness: 600, damping: 15 },
+  SLOW: { mass: 1, stiffness: 80, damping: 20 },
+}
+
+const BEZIER_PRESETS: Readonly<Record<string, string>> = {
+  EASE_IN: 'cubic-bezier(0.42, 0, 1, 1)',
+  EASE_OUT: 'cubic-bezier(0, 0, 0.58, 1)',
+  EASE_IN_AND_OUT: 'cubic-bezier(0.42, 0, 0.58, 1)',
+  LINEAR: 'linear',
+  EASE_IN_BACK: 'cubic-bezier(0.3, -0.05, 0.7, -0.5)',
+  EASE_OUT_BACK: 'cubic-bezier(0.45, 1.45, 0.8, 1)',
+  EASE_IN_AND_OUT_BACK: 'cubic-bezier(0.7, -0.4, 0.4, 1.4)',
+}
+
+const round3 = (n: number): number => Math.round(n * 1000) / 1000
+
+function springToCssLinear(spring: { mass: number; stiffness: number; damping: number }): string {
+  const mass = Math.max(spring.mass, 0.01)
+  const stiffness = Math.max(spring.stiffness, 1)
+  const damping = Math.max(spring.damping, 0.1)
+  const totalSec = 0.8
+  const steps = 240
+  const dt = totalSec / steps
+  const samples = 12
+  let x = 0
+  let v = 0
+  const values: number[] = []
+  for (let i = 0; i <= steps; i += 1) {
+    if (i % Math.round(steps / samples) === 0) values.push(round3(x))
+    const a = (stiffness * (1 - x) - damping * v) / mass
+    v += a * dt
+    x += v * dt
+  }
+  values[0] = 0
+  values[values.length - 1] = 1
+  return `linear(${values.join(', ')})`
+}
+
+function resolveEasing(easing: FigmaEasing | string | undefined): {
+  easingType: string
+  cssEasing: string
+  spring?: { mass: number; stiffness: number; damping: number }
+} {
+  if (!easing) return { easingType: 'EASE_OUT', cssEasing: BEZIER_PRESETS.EASE_OUT! }
+  if (typeof easing === 'string') {
+    const preset = BEZIER_PRESETS[easing]
+    if (preset) return { easingType: easing, cssEasing: preset }
+    const spring = SPRING_PRESETS[easing]
+    if (spring) return { easingType: easing, cssEasing: springToCssLinear(spring), spring }
+    return { easingType: easing, cssEasing: BEZIER_PRESETS.EASE_OUT! }
+  }
+  const type = easing.type || 'EASE_OUT'
+  if (easing.easingFunctionCubicBezier) {
+    const { x1, y1, x2, y2 } = easing.easingFunctionCubicBezier
+    return {
+      easingType: type,
+      cssEasing: `cubic-bezier(${round3(x1)}, ${round3(y1)}, ${round3(x2)}, ${round3(y2)})`,
+    }
+  }
+  if (easing.easingFunctionSpring) {
+    const s = {
+      mass: round3(easing.easingFunctionSpring.mass),
+      stiffness: round3(easing.easingFunctionSpring.stiffness),
+      damping: round3(easing.easingFunctionSpring.damping),
+    }
+    return { easingType: type, cssEasing: springToCssLinear(s), spring: s }
+  }
+  const springPreset = SPRING_PRESETS[type]
+  if (springPreset) {
+    return { easingType: type, cssEasing: springToCssLinear(springPreset), spring: springPreset }
+  }
+  return { easingType: type, cssEasing: BEZIER_PRESETS[type] ?? BEZIER_PRESETS.EASE_OUT! }
+}
+
+const INTERACTION_ACTION_MAP: Readonly<Record<string, DesignSpecInteraction['action']>> = {
+  NAVIGATE: 'NAVIGATE',
+  SWAP: 'SWAP',
+  OVERLAY: 'OVERLAY',
+  CHANGE_TO: 'CHANGE_TO',
+  SCROLL_TO: 'SCROLL_TO',
+  BACK: 'BACK',
+  CLOSE: 'CLOSE',
+  URL: 'URL',
+}
+
+function extractInteractions(node: FigmaRawNode): DesignSpecInteraction[] | undefined {
+  const out: DesignSpecInteraction[] = []
+  for (const raw of node.interactions ?? []) {
+    const triggerType = raw.trigger?.type
+    if (!triggerType) continue
+    const actions = raw.actions?.length ? raw.actions : raw.action ? [raw.action] : []
+    for (const act of actions) {
+      let actionKind: DesignSpecInteraction['action'] | undefined
+      if (act.type === 'URL') actionKind = 'URL'
+      else if (act.type === 'BACK') actionKind = 'BACK'
+      else if (act.type === 'CLOSE') actionKind = 'CLOSE'
+      else if (act.type === 'NODE' && act.navigation) {
+        actionKind = INTERACTION_ACTION_MAP[act.navigation.toUpperCase()]
+      }
+      if (!actionKind) continue
+      const t = act.transition
+      const transition = t?.type
+        ? (() => {
+            const ease = resolveEasing(t.easing)
+            return {
+              type: t.type,
+              ...(t.direction ? { direction: t.direction } : {}),
+              durationMs: Math.round((t.duration ?? 0.3) * 1000),
+              easingType: ease.easingType,
+              cssEasing: ease.cssEasing,
+              ...(ease.spring ? { spring: ease.spring } : {}),
+            }
+          })()
+        : undefined
+      out.push({
+        trigger: {
+          type: triggerType,
+          ...(raw.trigger?.timeout !== undefined
+            ? { timeoutMs: Math.round(raw.trigger.timeout * 1000) }
+            : {}),
+          ...(raw.trigger?.delay !== undefined
+            ? { delayMs: Math.round(raw.trigger.delay * 1000) }
+            : {}),
+        },
+        action: actionKind,
+        ...(act.destinationId ? { destinationId: act.destinationId } : {}),
+        ...(act.url ? { url: act.url } : {}),
+        ...(transition ? { transition } : {}),
+      })
+    }
+  }
+  if (out.length === 0 && node.transitionNodeID) {
+    const ease = resolveEasing(node.transitionEasing)
+    out.push({
+      trigger: { type: 'ON_CLICK' },
+      action: 'NAVIGATE',
+      destinationId: node.transitionNodeID,
+      transition: {
+        type: 'DISSOLVE',
+        durationMs: Math.round((node.transitionDuration ?? 0.3) * 1000),
+        easingType: ease.easingType,
+        cssEasing: ease.cssEasing,
+        ...(ease.spring ? { spring: ease.spring } : {}),
+      },
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+const cleanComponentPropName = (key: string): string => key.replace(/#[^#]+$/u, '').trim() || key
+
+function extractComponentProperties(
+  node: FigmaRawNode,
+): Record<string, string | boolean> | undefined {
+  if (!node.componentProperties) return undefined
+  const out: Record<string, string | boolean> = {}
+  for (const [key, prop] of Object.entries(node.componentProperties)) {
+    if (prop.value === undefined) continue
+    out[cleanComponentPropName(key)] = prop.value
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function extractComponentPropertyDefs(
+  node: FigmaRawNode,
+): Record<string, DesignSpecComponentPropertyDef> | undefined {
+  if (!node.componentPropertyDefinitions) return undefined
+  const out: Record<string, DesignSpecComponentPropertyDef> = {}
+  for (const [key, def] of Object.entries(node.componentPropertyDefinitions)) {
+    out[cleanComponentPropName(key)] = {
+      type: def.type ?? 'TEXT',
+      ...(def.defaultValue !== undefined ? { defaultValue: def.defaultValue } : {}),
+      ...(def.variantOptions?.length ? { variantOptions: [...def.variantOptions] } : {}),
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function extractComponentInfo(
+  node: FigmaRawNode,
+  components: Readonly<Record<string, FigmaComponentMeta>>,
+  componentSets: Readonly<Record<string, FigmaComponentSetMeta>>,
+  properties: Record<string, string | boolean> | undefined,
+): DesignSpecComponentInfo | undefined {
+  const isComponentNode =
+    node.type === 'INSTANCE' || node.type === 'COMPONENT' || node.type === 'COMPONENT_SET'
+  if (!isComponentNode) return undefined
+
+  const lookupId = node.type === 'INSTANCE' ? node.componentId : node.id
+  const compMeta = lookupId ? components[lookupId] : undefined
+  const setId = node.type === 'COMPONENT_SET' ? node.id : compMeta?.componentSetId
+  const setMeta = setId ? componentSets[setId] : undefined
+  const propertyDefinitions = extractComponentPropertyDefs(node)
+
+  const info: DesignSpecComponentInfo = {
+    ...(lookupId && node.type !== 'COMPONENT_SET' ? { componentId: lookupId } : {}),
+    ...(compMeta?.key ? { componentKey: compMeta.key } : {}),
+    ...(compMeta?.name ? { componentName: compMeta.name } : {}),
+    ...(compMeta?.description || setMeta?.description
+      ? { description: compMeta?.description || setMeta?.description }
+      : {}),
+    ...(compMeta?.remote !== undefined || setMeta?.remote !== undefined
+      ? { remote: compMeta?.remote ?? setMeta?.remote }
+      : {}),
+    ...(setId ? { componentSetId: setId } : {}),
+    ...(setMeta?.key ? { componentSetKey: setMeta.key } : {}),
+    ...(setMeta?.name ? { componentSetName: setMeta.name } : {}),
+    ...(properties ? { properties } : {}),
+    ...(propertyDefinitions ? { propertyDefinitions } : {}),
+  }
+
+  return Object.keys(info).length > 0 ? info : undefined
+}
+
 export function extractDesignSpec(
   root: FigmaRawNode,
-  options: { maxDepth?: number; styleNames?: Readonly<Record<string, string>> } = {},
+  options: {
+    maxDepth?: number
+    styleNames?: Readonly<Record<string, string>>
+    components?: Readonly<Record<string, FigmaComponentMeta>>
+    componentSets?: Readonly<Record<string, FigmaComponentSetMeta>>
+  } = {},
 ): DesignSpecNode {
   const maxDepth = Math.max(1, Math.min(options.maxDepth ?? MAX_DEFAULT_DEPTH, 10))
   const styleNames = options.styleNames ?? {}
+  const components = options.components ?? {}
+  const componentSets = options.componentSets ?? {}
   let visited = 0
 
   const walk = (node: FigmaRawNode, depth: number, parent?: FigmaRawNode): DesignSpecNode => {
     visited += 1
     const visibleChildren = (node.children ?? []).filter((c) => c.visible !== false)
-    const hasAbsoluteChild = visibleChildren.some((c) => c.layoutPositioning === 'ABSOLUTE')
+    const hasAbsoluteChild = visibleChildren.some(
+      (c) =>
+        c.layoutPositioning === 'ABSOLUTE' ||
+        ((!node.layoutMode || node.layoutMode === 'NONE') && Boolean(c.absoluteBoundingBox)),
+    )
     const { css, layout, imageFills, figma, cssNotes } = extractCss(node, parent, hasAbsoluteChild)
     const styleRefs = node.styles
       ? Object.fromEntries(
@@ -1054,26 +1428,28 @@ export function extractDesignSpec(
     const variableRefs = extractVariableRefs(node)
     const textSegments = extractTextSegments(node)
     const assetKind = classifyAssetKind(node, imageFills)
-    const componentProperties = node.componentProperties
-      ? Object.fromEntries(
-          Object.entries(node.componentProperties)
-            .filter(([, prop]) => prop.value !== undefined)
-            .map(([key, prop]) => [key, prop.value!]),
-        )
+    const componentProperties = extractComponentProperties(node)
+    const componentInfo = extractComponentInfo(node, components, componentSets, componentProperties)
+    const interactions = extractInteractions(node)
+
+    const bounds = node.absoluteBoundingBox
+      ? {
+          ...(parent?.absoluteBoundingBox
+            ? {
+                x: roundPx(node.absoluteBoundingBox.x - parent.absoluteBoundingBox.x),
+                y: roundPx(node.absoluteBoundingBox.y - parent.absoluteBoundingBox.y),
+              }
+            : {}),
+          width: roundPx(node.absoluteBoundingBox.width),
+          height: roundPx(node.absoluteBoundingBox.height),
+        }
       : undefined
 
     const out: DesignSpecNode = {
       id: node.id,
       name: node.name,
       type: node.type,
-      ...(node.absoluteBoundingBox
-        ? {
-            bounds: {
-              width: roundPx(node.absoluteBoundingBox.width),
-              height: roundPx(node.absoluteBoundingBox.height),
-            },
-          }
-        : {}),
+      ...(bounds ? { bounds } : {}),
       ...(node.characters !== undefined ? { text: node.characters.slice(0, 400) } : {}),
       ...(textSegments ? { textSegments } : {}),
       ...(layout ? { layout } : {}),
@@ -1085,9 +1461,9 @@ export function extractDesignSpec(
       ...(imageFills.length > 0 ? { imageRef: imageFills[0]!.imageRef, imageFills } : {}),
       ...(assetKind ? { assetKind } : {}),
       ...(node.componentId ? { componentId: node.componentId } : {}),
-      ...(componentProperties && Object.keys(componentProperties).length > 0
-        ? { componentProperties }
-        : {}),
+      ...(componentProperties ? { componentProperties } : {}),
+      ...(componentInfo ? { componentInfo } : {}),
+      ...(interactions ? { interactions } : {}),
       ...(node.exportSettings && node.exportSettings.length > 0
         ? { exportable: true, exportSettings: node.exportSettings }
         : {}),
@@ -1115,6 +1491,196 @@ export function extractDesignSpec(
   }
 
   return walk(root, 0)
+}
+
+export function collectSpecComponents(root: DesignSpecNode): DesignSpecReferencedComponent[] {
+  const byKey = new Map<string, DesignSpecReferencedComponent>()
+
+  const walk = (node: DesignSpecNode) => {
+    const info = node.componentInfo
+    if (
+      info &&
+      (node.type === 'INSTANCE' || node.type === 'COMPONENT_SET' || node.type === 'COMPONENT')
+    ) {
+      const groupKey =
+        info.componentSetKey ??
+        info.componentSetId ??
+        info.componentKey ??
+        info.componentId ??
+        undefined
+      if (groupKey) {
+        let entry = byKey.get(groupKey)
+        if (!entry) {
+          entry = {
+            ...(info.componentId ? { componentId: info.componentId } : {}),
+            ...(info.componentKey ? { componentKey: info.componentKey } : {}),
+            ...(info.componentName ? { componentName: info.componentName } : {}),
+            ...(info.componentSetId ? { componentSetId: info.componentSetId } : {}),
+            ...(info.componentSetKey ? { componentSetKey: info.componentSetKey } : {}),
+            ...(info.componentSetName ? { componentSetName: info.componentSetName } : {}),
+            ...(info.description ? { description: info.description } : {}),
+            ...(info.remote !== undefined ? { remote: info.remote } : {}),
+            instanceNodeIds: [],
+            seenVariants: [],
+            ...(info.propertyDefinitions ? { propertyDefinitions: info.propertyDefinitions } : {}),
+          }
+          byKey.set(groupKey, entry)
+        } else if (!entry.propertyDefinitions && info.propertyDefinitions) {
+          entry.propertyDefinitions = info.propertyDefinitions
+        }
+        if (node.type === 'INSTANCE' && entry.instanceNodeIds.length < 12) {
+          entry.instanceNodeIds.push(node.id)
+        }
+        if (info.properties && Object.keys(info.properties).length > 0) {
+          const sig = JSON.stringify(info.properties)
+          if (
+            entry.seenVariants.length < 16 &&
+            !entry.seenVariants.some((v) => JSON.stringify(v) === sig)
+          ) {
+            entry.seenVariants.push(info.properties)
+          }
+        }
+      }
+    }
+    for (const child of node.children ?? []) walk(child)
+  }
+
+  walk(root)
+  return [...byKey.values()]
+}
+
+export function parseVariantNameProps(name: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const part of name.split(',')) {
+    const eq = part.indexOf('=')
+    if (eq < 1) continue
+    const k = part.slice(0, eq).trim()
+    const v = part.slice(eq + 1).trim()
+    if (k && v) out[k] = v
+  }
+  return out
+}
+
+const ANIMATABLE_PROPS = [
+  'opacity',
+  'transform',
+  'background',
+  'color',
+  'border',
+  'border-radius',
+  'box-shadow',
+  'width',
+  'height',
+  'gap',
+  'padding',
+  'left',
+  'top',
+  'font-size',
+  'font-weight',
+] as const
+
+function flattenSpecByPath(root: DesignSpecNode): Map<string, DesignSpecNode> {
+  const map = new Map<string, DesignSpecNode>()
+  const counts = new Map<string, number>()
+
+  const visit = (node: DesignSpecNode, path: string) => {
+    const idx = counts.get(path) ?? 0
+    counts.set(path, idx + 1)
+    const key = idx === 0 ? path : `${path}#${idx}`
+    map.set(key, node)
+    for (const child of node.children ?? []) {
+      visit(child, path ? `${path}/${child.name}` : child.name)
+    }
+  }
+
+  visit(root, '')
+  return map
+}
+
+export function diffVariantSpecs(
+  base: DesignSpecNode,
+  variant: DesignSpecNode,
+): DesignSpecVariantDiff {
+  const baseMap = flattenSpecByPath(base)
+  const varMap = flattenSpecByPath(variant)
+  const addedText: string[] = []
+  const changedText: Array<{ layer: string; from: string; to: string }> = []
+  const addedLayers: string[] = []
+  const removedLayers: string[] = []
+  const styleChanges: Array<{ layer: string; prop: string; from?: string; to?: string }> = []
+
+  for (const [path, vNode] of varMap.entries()) {
+    const label = path || 'root'
+    const bNode = baseMap.get(path)
+    if (!bNode) {
+      if (addedLayers.length < 20) addedLayers.push(label)
+      if (vNode.text?.trim() && addedText.length < 20) {
+        addedText.push(vNode.text.trim().slice(0, 120))
+      }
+      continue
+    }
+    const bText = bNode.text?.trim() ?? ''
+    const vText = vNode.text?.trim() ?? ''
+    if (bText !== vText && (bText || vText) && changedText.length < 20) {
+      changedText.push({ layer: label, from: bText.slice(0, 80), to: vText.slice(0, 80) })
+    }
+    for (const prop of ANIMATABLE_PROPS) {
+      const fromVal = bNode.css[prop]
+      const toVal = vNode.css[prop]
+      if (fromVal !== toVal && styleChanges.length < 30) {
+        styleChanges.push({
+          layer: label,
+          prop,
+          ...(fromVal !== undefined ? { from: fromVal } : {}),
+          ...(toVal !== undefined ? { to: toVal } : {}),
+        })
+      }
+    }
+  }
+
+  for (const path of baseMap.keys()) {
+    if (!varMap.has(path) && removedLayers.length < 20) {
+      removedLayers.push(path || 'root')
+    }
+  }
+
+  return { addedText, changedText, addedLayers, removedLayers, styleChanges }
+}
+
+export function diffSmartAnimateNodes(
+  source: DesignSpecNode,
+  destination: DesignSpecNode,
+  transition: { durationMs: number; cssEasing: string },
+): DesignSpecSmartAnimateDiff {
+  const diff = diffVariantSpecs(source, destination)
+  const changedProps = [...new Set(diff.styleChanges.map((c) => c.prop))]
+  const propsList = changedProps.length ? changedProps : ['all']
+  const cssTransition = propsList
+    .slice(0, 6)
+    .map((p) => `${p} ${transition.durationMs}ms ${transition.cssEasing}`)
+    .join(', ')
+  return {
+    propertyDiffs: diff.styleChanges,
+    cssTransition,
+  }
+}
+
+export function collectSpecInteractions(
+  root: DesignSpecNode,
+): Array<{ nodeId: string; nodeName: string; interaction: DesignSpecInteraction }> {
+  const out: Array<{ nodeId: string; nodeName: string; interaction: DesignSpecInteraction }> = []
+  const walk = (node: DesignSpecNode) => {
+    for (const interaction of node.interactions ?? []) {
+      if (out.length >= 40) return
+      out.push({ nodeId: node.id, nodeName: node.name, interaction })
+    }
+    for (const child of node.children ?? []) {
+      if (out.length >= 40) return
+      walk(child)
+    }
+  }
+  walk(root)
+  return out
 }
 
 export function collectSpecCssNotes(

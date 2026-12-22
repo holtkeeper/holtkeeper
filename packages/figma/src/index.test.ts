@@ -5,8 +5,12 @@ import sharp from 'sharp'
 import {
   buildFileSearchIndex,
   collectSpecAssets,
+  collectSpecComponents,
   collectSpecCssNotes,
+  collectSpecInteractions,
   createFigmaClient,
+  diffSmartAnimateNodes,
+  diffVariantSpecs,
   extractDesignSpec,
   extractFigmaUrls,
   FigmaApiError,
@@ -19,6 +23,7 @@ import {
   parseFigmaScopeRef,
   parseFigmaTeamId,
   parseFigmaUrl,
+  parseVariantNameProps,
   transformRasterImage,
   type FigmaCache,
   type FigmaRawNode,
@@ -619,7 +624,7 @@ describe('Figma client caching, invalidation, and retries', () => {
     expect(third.cached).toBe(false)
     expect(third.nodeName).toBe('Card v101')
     expect(nodeCalls).toBe(2)
-    expect(deletes).toContain('figma:node:FileA:100:1:2:d5')
+    expect(deletes).toContain('figma:node2:FileA:100:1:2:d5')
     expect(deletes).toContain('figma:svg:FileA:100:1:2')
     expect(deletes).toContain('figma:png:FileA:100:1:2:1')
     expect(deletes).toContain('figma:image-fills:FileA:100')
@@ -811,5 +816,270 @@ describe('Figma client caching, invalidation, and retries', () => {
     if (caught instanceof FigmaApiError) {
       expect(caught.status).toBe(403)
     }
+  })
+
+  test('extracts relative x/y coordinates, GIF fills, component variants (incl. external library), and prototype animations with Smart Animate diffs', async () => {
+    const rawFrame: FigmaRawNode = {
+      id: '10:1',
+      name: 'SpotSection',
+      type: 'FRAME',
+      absoluteBoundingBox: { x: 100, y: 200, width: 400, height: 300 },
+      children: [
+        {
+          id: '10:2',
+          name: 'SpotCard',
+          type: 'INSTANCE',
+          componentId: '99:1',
+          componentProperties: {
+            'Variant#1:1': { type: 'VARIANT', value: 'Lose' },
+            'Spot#1:2': { type: 'VARIANT', value: 'Dragon' },
+          },
+          absoluteBoundingBox: { x: 124, y: 240, width: 180, height: 120 },
+          fills: [{ type: 'GIF', imageRef: 'gif_sparkle', scaleMode: 'FILL' }],
+          interactions: [
+            {
+              trigger: { type: 'ON_HOVER' },
+              actions: [
+                {
+                  type: 'NODE',
+                  navigation: 'CHANGE_TO',
+                  destinationId: '10:3',
+                  transition: {
+                    type: 'SMART_ANIMATE',
+                    duration: 0.25,
+                    easing: {
+                      type: 'CUSTOM_CUBIC_BEZIER',
+                      easingFunctionCubicBezier: { x1: 0.2, y1: 0.8, x2: 0.2, y2: 1 },
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+          children: [],
+        },
+        {
+          id: '10:3',
+          name: 'SpotCardHover',
+          type: 'FRAME',
+          absoluteBoundingBox: { x: 124, y: 240, width: 180, height: 120 },
+          opacity: 0.9,
+          fills: [{ type: 'SOLID', color: { r: 1, g: 0.65, b: 0.2, a: 1 } }],
+          children: [],
+        },
+      ],
+    }
+
+    const spec = extractDesignSpec(rawFrame, {
+      components: {
+        '99:1': {
+          key: 'comp-lose-key',
+          name: 'Variant=Lose, Spot=Dragon',
+          remote: true,
+          componentSetId: '99:0',
+        },
+      },
+      componentSets: {
+        '99:0': {
+          key: 'set-spot-key',
+          name: 'SpotCard',
+          description: 'Interactive betting spot card',
+          remote: true,
+        },
+      },
+    })
+
+    const inst = spec.children?.[0]
+    expect(inst?.bounds).toEqual({ x: 24, y: 40, width: 180, height: 120 })
+    expect(inst?.css.position).toBe('absolute')
+    expect(inst?.css.left).toBe('24px')
+    expect(inst?.css.top).toBe('40px')
+    expect(inst?.imageFills?.[0]?.animated).toBe(true)
+    expect(inst?.cssNotes?.some((n) => n.includes('GIF'))).toBe(true)
+    expect(inst?.componentInfo?.componentSetName).toBe('SpotCard')
+    expect(inst?.componentInfo?.properties).toEqual({ Variant: 'Lose', Spot: 'Dragon' })
+    expect(inst?.interactions?.[0]?.transition?.cssEasing).toBe('cubic-bezier(0.2, 0.8, 0.2, 1)')
+
+    const refs = collectSpecComponents(spec)
+    expect(refs).toHaveLength(1)
+    expect(refs[0]?.componentSetKey).toBe('set-spot-key')
+    expect(collectSpecInteractions(spec)).toHaveLength(1)
+
+    const smartDiff = diffSmartAnimateNodes(inst!, spec.children![1]!, {
+      durationMs: 250,
+      cssEasing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+    })
+    expect(smartDiff.cssTransition).toContain('250ms cubic-bezier(0.2, 0.8, 0.2, 1)')
+
+    const loseNode = extractDesignSpec({
+      id: 'v1',
+      name: 'Variant=Lose, Spot=Dragon',
+      type: 'COMPONENT',
+      children: [{ id: 't1', name: 'Title', type: 'TEXT', characters: 'DRAGÓN' }],
+    })
+    const winNode = extractDesignSpec({
+      id: 'v2',
+      name: 'Variant=Win, Spot=Dragon',
+      type: 'COMPONENT',
+      children: [
+        { id: 't1', name: 'Title', type: 'TEXT', characters: 'YOU WIN' },
+        { id: 't2', name: 'Payout', type: 'TEXT', characters: '€50' },
+      ],
+    })
+    expect(parseVariantNameProps(winNode.name)).toEqual({ Variant: 'Win', Spot: 'Dragon' })
+    const diff = diffVariantSpecs(loseNode, winNode)
+    expect(diff.addedText).toEqual(['€50'])
+    expect(diff.changedText).toEqual([{ layer: 'Title', from: 'DRAGÓN', to: 'YOU WIN' }])
+
+    const fakeFetch: typeof fetch = Object.assign(
+      async (input: string | URL | Request) => {
+        const rawUrl =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        const url = new URL(rawUrl)
+        if (url.pathname === '/v1/component_sets/set-spot-key') {
+          return Response.json({
+            meta: {
+              key: 'set-spot-key',
+              file_key: 'LibFile',
+              node_id: '500:0',
+              name: 'SpotCard',
+              description: 'Shared library card',
+            },
+          })
+        }
+        if (url.pathname === '/v1/files/GameFile' && url.searchParams.get('depth') === '1') {
+          return Response.json({
+            name: 'Game',
+            version: '1',
+            lastModified: '2026-12-22T00:00:00Z',
+            document: {
+              id: '0:0',
+              name: 'Doc',
+              type: 'DOCUMENT',
+              children: [{ id: '0:1', name: 'P1', type: 'CANVAS' }],
+            },
+          })
+        }
+        if (url.pathname === '/v1/files/LibFile' && url.searchParams.get('depth') === '1') {
+          return Response.json({
+            name: 'Design System',
+            version: '9',
+            lastModified: '2026-12-22T00:00:00Z',
+            document: {
+              id: '0:0',
+              name: 'Doc',
+              type: 'DOCUMENT',
+              children: [{ id: '0:1', name: 'Cards', type: 'CANVAS' }],
+            },
+          })
+        }
+        if (url.pathname === '/v1/files/GameFile/nodes') {
+          return Response.json({
+            name: 'Game',
+            version: '1',
+            lastModified: '2026-12-22T00:00:00Z',
+            nodes: {
+              '10:2': {
+                document: rawFrame.children![0],
+                components: {
+                  '99:1': {
+                    key: 'comp-lose-key',
+                    name: 'Variant=Lose, Spot=Dragon',
+                    remote: true,
+                    componentSetId: '99:0',
+                  },
+                },
+                componentSets: {
+                  '99:0': { key: 'set-spot-key', name: 'SpotCard', remote: true },
+                },
+              },
+            },
+          })
+        }
+        if (url.pathname === '/v1/files/LibFile/nodes') {
+          return Response.json({
+            name: 'Design System',
+            version: '9',
+            lastModified: '2026-12-22T00:00:00Z',
+            nodes: {
+              '500:0': {
+                document: {
+                  id: '500:0',
+                  name: 'SpotCard',
+                  type: 'COMPONENT_SET',
+                  componentPropertyDefinitions: {
+                    Variant: {
+                      type: 'VARIANT',
+                      variantOptions: ['Lose', 'Win'],
+                      defaultValue: 'Lose',
+                    },
+                  },
+                  children: [
+                    {
+                      id: '500:1',
+                      name: 'Variant=Lose, Spot=Dragon',
+                      type: 'COMPONENT',
+                      interactions: [
+                        {
+                          trigger: { type: 'ON_PRESS' },
+                          actions: [
+                            {
+                              type: 'NODE',
+                              navigation: 'CHANGE_TO',
+                              destinationId: '500:2',
+                              transition: {
+                                type: 'SMART_ANIMATE',
+                                duration: 0.3,
+                                easing: {
+                                  type: 'CUSTOM_SPRING',
+                                  easingFunctionSpring: { mass: 1, stiffness: 300, damping: 20 },
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      ],
+                      children: [{ id: 't1', name: 'Title', type: 'TEXT', characters: 'DRAGÓN' }],
+                    },
+                    {
+                      id: '500:2',
+                      name: 'Variant=Win, Spot=Dragon',
+                      type: 'COMPONENT',
+                      children: [
+                        { id: 't1', name: 'Title', type: 'TEXT', characters: 'YOU WIN' },
+                        { id: 't2', name: 'Payout', type: 'TEXT', characters: '€50' },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          })
+        }
+        if (url.pathname.startsWith('/v1/images/')) {
+          return Response.json({ images: {} })
+        }
+        return Response.json({ err: 'Not found' }, { status: 404 })
+      },
+      { preconnect: () => {} },
+    )
+
+    const client = createFigmaClient({ token: 'tok', fetch: fakeFetch })
+    const compResult = await client.inspectComponent('GameFile', { nodeId: '10:2' })
+    expect(compResult.fileKey).toBe('LibFile')
+    expect(compResult.nodeId).toBe('500:0')
+    expect(compResult.remote).toBe(true)
+    expect(compResult.propertyDefinitions?.Variant?.variantOptions).toEqual(['Lose', 'Win'])
+    expect(compResult.variants).toHaveLength(2)
+    expect(compResult.variants[1]?.diff?.addedText).toEqual(['€50'])
+    expect(compResult.variants[1]?.diff?.changedText).toEqual([
+      { layer: 'Title', from: 'DRAGÓN', to: 'YOU WIN' },
+    ])
+    expect(compResult.animations[0]?.interaction.transition?.spring).toEqual({
+      mass: 1,
+      stiffness: 300,
+      damping: 20,
+    })
+    expect(compResult.animations[0]?.interaction.transition?.cssEasing).toContain('linear(')
   })
 })

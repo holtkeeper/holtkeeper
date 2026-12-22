@@ -521,4 +521,58 @@ describe('jiraClient rich operations', () => {
     expect(removed).toBe(1)
     expect(deletedLinks).toEqual(['7701'])
   })
+
+  test('retries transient 502 responses on idempotent GET and search requests', async () => {
+    let issueAttempts = 0
+    let searchAttempts = 0
+    const flakyFetch = async (input: string, init: RequestInit): Promise<Response> => {
+      const url = new URL(input)
+      if (url.pathname === '/rest/api/3/issue/DGT-1072') {
+        issueAttempts += 1
+        if (issueAttempts === 1) return new Response('Bad Gateway', { status: 502 })
+        return json({
+          key: 'DGT-1072',
+          fields: {
+            summary: 'First letter above spot',
+            project: { key: 'DGT', name: 'Dragon Tiger' },
+            status: { id: '1', name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+          },
+        })
+      }
+      if (url.pathname === '/rest/api/3/search/jql' && init.method === 'GET') {
+        searchAttempts += 1
+        if (searchAttempts === 1) return new Response('Bad Gateway', { status: 502 })
+        return json({
+          issues: [
+            {
+              key: 'DGT-1072',
+              fields: {
+                summary: 'First letter above spot',
+                project: { key: 'DGT' },
+                status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+              },
+            },
+          ],
+        })
+      }
+      if (url.pathname.endsWith('/transitions')) return json({ transitions: [] })
+      if (url.pathname.endsWith('/properties')) return json({ keys: [] })
+      return json({}, 404)
+    }
+
+    const client = jiraClient({
+      url: 'https://example.atlassian.net',
+      flavor: 'cloud',
+      auth: { kind: 'basic', email: 'dev@example.com', token: 'tok' },
+      fetch: flakyFetch,
+    })
+
+    const issue = await client.richIssue('DGT-1072')
+    expect(issue?.key).toBe('DGT-1072')
+    expect(issueAttempts).toBe(2)
+
+    const found = await client.searchIssues('project = "DGT"', { limit: 5 })
+    expect(found).toHaveLength(1)
+    expect(searchAttempts).toBe(2)
+  })
 })

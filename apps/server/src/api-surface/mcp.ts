@@ -364,13 +364,146 @@ function unknownToolResponse(
   })
 }
 
+const PARAM_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  issuekey: ['key'],
+  ticket: ['key'],
+  ticketkey: ['key'],
+  issueid: ['key'],
+  issue: ['key'],
+  figmaurl: ['url'],
+  pageurl: ['url'],
+  confluenceurl: ['url'],
+  link: ['url'],
+  filekey: ['fileKey'],
+  nodeid: ['nodeId'],
+  pageid: ['pageId'],
+  attachmentid: ['attachmentId'],
+  repopath: ['repo'],
+  repository: ['repo'],
+  projectpath: ['repo'],
+  mr: ['mergeRequest'],
+  mriid: ['mergeRequest'],
+  iid: ['mergeRequest'],
+  search: ['query'],
+  q: ['query'],
+  text: ['query'],
+}
+
+const normalizeParamKey = (value: string) => value.replace(/[_-]+/g, '').toLowerCase()
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length
+  const n = b.length
+  if (m === 0) return n
+  if (n === 0) return m
+  const prev = Array.from({ length: n + 1 }, (_, i) => i)
+  const curr = Array.from({ length: n + 1 }, () => 0)
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      curr[j] = Math.min((prev[j] ?? n) + 1, (curr[j - 1] ?? n) + 1, (prev[j - 1] ?? n) + cost)
+    }
+    for (let j = 0; j <= n; j += 1) prev[j] = curr[j] ?? n
+  }
+  return prev[n] ?? n
+}
+
+function suggestParam(badKey: string, allowed: readonly string[]): string | undefined {
+  const normalized = normalizeParamKey(badKey)
+  const aliases = PARAM_ALIASES[normalized]
+  if (aliases) {
+    const matched = aliases.find((a) => allowed.includes(a))
+    if (matched) return matched
+  }
+  const exactNorm = allowed.find((c) => normalizeParamKey(c) === normalized)
+  if (exactNorm) return exactNorm
+  const contains = allowed.find((c) => {
+    const cn = normalizeParamKey(c)
+    return (
+      cn.length >= 3 &&
+      normalized.length >= 3 &&
+      (normalized.includes(cn) || cn.includes(normalized))
+    )
+  })
+  if (contains) return contains
+  let best: { key: string; dist: number } | undefined
+  for (const candidate of allowed) {
+    const dist = levenshtein(normalized, normalizeParamKey(candidate))
+    const maxDist = Math.max(normalized.length, candidate.length) >= 6 ? 3 : 2
+    if (dist <= maxDist && (!best || dist < best.dist)) {
+      best = { key: candidate, dist }
+    }
+  }
+  return best?.key
+}
+
+function validateToolArguments(
+  body: unknown,
+  toolsets: readonly RegistryToolset[],
+  caller: McpCaller,
+): Response | undefined {
+  const messages: unknown[] = Array.isArray(body) ? body : [body]
+  const toolByName = new Map(
+    toolsets.flatMap((toolset) => toolset.tools.map((tool) => [tool.name, tool] as const)),
+  )
+  const errors: Array<{
+    jsonrpc: '2.0'
+    id: string | number
+    result: { content: Array<{ type: 'text'; text: string }>; isError: true }
+  }> = []
+
+  for (const message of messages) {
+    if (!isPlainObject(message) || message.method !== 'tools/call') continue
+    const id = message.id
+    if (typeof id !== 'string' && typeof id !== 'number') continue
+    const params = message.params
+    if (!isPlainObject(params) || typeof params.name !== 'string') continue
+    const tool = toolByName.get(params.name)
+    if (!tool || !isPlainObject(params.arguments)) continue
+    const allowed = Object.keys(tool.input.shape)
+    const allowedSet = new Set(allowed)
+    const unknown = Object.keys(params.arguments).filter((key) => !allowedSet.has(key))
+    if (unknown.length === 0) continue
+
+    const parts = unknown.map((badKey) => {
+      const suggestion = suggestParam(badKey, allowed)
+      return suggestion
+        ? `Unknown parameter "${badKey}" for ${tool.name}; did you mean "${suggestion}"?`
+        : `Unknown parameter "${badKey}" for ${tool.name}.`
+    })
+    const textMessage = `${parts.join(' ')} Valid parameters: ${allowed.join(', ')}.`
+    if (!caller.unrecorded?.has(tool.name)) {
+      caller.usage.record({
+        at: caller.now().toISOString(),
+        tool: tool.name,
+        principal: caller.principal.id,
+        name: caller.principal.name,
+        ...(caller.client ? { client: caller.client } : {}),
+        ...(caller.token ? { token: caller.token } : {}),
+        ok: false,
+        durationMs: 0,
+      })
+    }
+    errors.push({
+      jsonrpc: '2.0',
+      id,
+      result: { content: [{ type: 'text', text: textMessage }], isError: true },
+    })
+  }
+
+  if (errors.length === 0) return undefined
+  return Response.json(Array.isArray(body) ? errors : errors[0])
+}
+
 /**
  * Answers one request (Streamable HTTP, stateless) with a fresh server over `toolsets`.
  * Responses are JSON, except calls of `STREAMED_TOOLS`, which are answered as an event stream so
  * progress reaches the client while the tool runs, with a keep-alive comment every few seconds.
  * A request the client aborts closes the server, which aborts the signal of its running tools. A
  * call of a tool `toolsets` does not offer is answered with what to call instead and a hint to
- * reload the tool list (`RETIRED_TOOLS`, `REMOVED_TOOLS`).
+ * reload the tool list (`RETIRED_TOOLS`, `REMOVED_TOOLS`). Unknown parameters on `tools/call`
+ * are rejected with suggestions before Zod strips them.
  */
 export async function serveToolsets(
   incoming: Request,
@@ -385,6 +518,8 @@ export async function serveToolsets(
   const call = toolCallOf(body)
   if (call && !toolsets.some((toolset) => toolset.tools.some((tool) => tool.name === call.name)))
     return unknownToolResponse(call, toolsets)
+  const invalidArgs = validateToolArguments(body, toolsets, caller)
+  if (invalidArgs) return invalidArgs
   const stream =
     call !== undefined &&
     STREAMED_TOOLS.has(call.name) &&

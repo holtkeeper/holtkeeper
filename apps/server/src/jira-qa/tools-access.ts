@@ -28,6 +28,7 @@ import type {
   JiraToolsAccess,
 } from '../tools/jira.ts'
 import type { QaToolsAccess } from '../tools/qa.ts'
+import { createVisualDescriber } from '../vision/describe.ts'
 import { createIssueChangeDiscovery } from './discovery.ts'
 import { userJiraServiceFor } from './user-connection.ts'
 
@@ -87,6 +88,7 @@ export function jiraToolsAccess(
 ): JiraToolsAccess {
   const userJira = userJiraServiceFor(deps)
   const userFigma = userFigmaServiceFor(deps)
+  const describer = createVisualDescriber(deps)
   const discover =
     options.catalog && options.usages
       ? createIssueChangeDiscovery(deps, { catalog: options.catalog, usages: options.usages })
@@ -307,9 +309,10 @@ export function jiraToolsAccess(
         })),
       )
     },
-    prepareAttachments: async (caller, attachments: readonly JiraAttachment[]) => {
+    prepareAttachments: async (caller, attachments: readonly JiraAttachment[], attOpts) => {
       if (!attachments.length) return []
       let previewed = 0
+      let described = 0
       return Promise.all(
         attachments.map(async (att): Promise<JiraEnrichedAttachment> => {
           const cleanMime = att.mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
@@ -320,19 +323,39 @@ export function jiraToolsAccess(
             previewed < MAX_AUTO_ATT_PREVIEWS
           if (shouldPreview) {
             previewed += 1
+            const shouldDescribe = attOpts?.describeImages !== false && described < 2
+            if (shouldDescribe) described += 1
             const downloaded = await withTimeout(
               caller.client.downloadAttachment(att.id, MAX_INLINE_ATT_BYTES).catch(() => undefined),
               ATT_PREVIEW_TIMEOUT_MS,
               undefined,
             )
             if (downloaded) {
-              const staged = await stageAttachmentDownload(deps, {
+              const stagedPromise = stageAttachmentDownload(deps, {
                 kind: 'bytes',
                 bytes: downloaded.bytes,
                 filename: downloaded.filename,
                 mimeType: cleanMime || downloaded.mimeType,
                 ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
               })
+              const describePromise = shouldDescribe
+                ? describer
+                    .describe({
+                      kind: 'jira-attachment',
+                      bytes: downloaded.bytes,
+                      mimeType: cleanMime || downloaded.mimeType,
+                      label: downloaded.filename,
+                      ...(attOpts?.issueKey
+                        ? { context: `${attOpts.issueKey} ${attOpts.issueTitle ?? ''}`.trim() }
+                        : {}),
+                      timeoutMs: 4500,
+                    })
+                    .catch(() => undefined)
+                : Promise.resolve(undefined)
+              const [staged, visualDescription] = await Promise.all([
+                stagedPromise,
+                describePromise,
+              ])
               let previewMime = cleanMime || downloaded.mimeType
               let previewBytes = downloaded.bytes
               if (downloaded.bytes.byteLength > DOWNSCALE_THRESHOLD_BYTES) {
@@ -349,6 +372,7 @@ export function jiraToolsAccess(
                 ...att,
                 previewDataUrl: `data:${previewMime};base64,${Buffer.from(previewBytes).toString('base64')}`,
                 ...(staged.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}),
+                ...(visualDescription ? { visualDescription } : {}),
               }
             }
           }
@@ -367,5 +391,6 @@ export function jiraToolsAccess(
         }),
       )
     },
+    describeAttachmentImage: (input) => describer.describe({ kind: 'jira-attachment', ...input }),
   }
 }

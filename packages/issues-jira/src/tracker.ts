@@ -148,19 +148,78 @@ const tenantCloudIds = new Map<string, Promise<string | undefined>>()
 const SCOPED_CLOUD_TOKEN = /^AT[SC]TT/u
 const tenantInfoSchema = z.object({ cloudId: z.string().trim().min(1) })
 
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504])
+const MAX_TRANSIENT_RETRIES = 2
+
+const isIdempotentJiraRequest = (input: string, init: RequestInit): boolean => {
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (method === 'GET' || method === 'HEAD') return true
+  if (method === 'POST') {
+    return /\/rest\/api\/[23]\/search(?:\/jql)?(?:\?|$)/u.test(input)
+  }
+  return false
+}
+
+const retryDelayMs = (response: Response | undefined, attempt: number, isMock: boolean): number => {
+  const retryAfter = response?.headers.get('retry-after')
+  if (retryAfter) {
+    const seconds = Number.parseFloat(retryAfter)
+    if (Number.isFinite(seconds)) return Math.min(Math.max(seconds * 1000, 10), 2500)
+  }
+  if (isMock) return 10
+  return attempt === 0 ? 150 : 450
+}
+
+const withTransientRetry = (send: FetchLike, isMock: boolean): FetchLike => {
+  return async (input, init) => {
+    const canRetry = isIdempotentJiraRequest(input, init)
+    let attempt = 0
+    while (true) {
+      let response: Response | undefined
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- sequential retry on transient errors
+        response = await send(input, init)
+      } catch (err) {
+        if (!canRetry || attempt >= MAX_TRANSIENT_RETRIES) throw err
+        const delay = retryDelayMs(undefined, attempt, isMock)
+        attempt += 1
+        // oxlint-disable-next-line no-await-in-loop -- backoff before retry
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        continue
+      }
+      if (
+        !canRetry ||
+        !RETRYABLE_STATUSES.has(response.status) ||
+        attempt >= MAX_TRANSIENT_RETRIES
+      ) {
+        return response
+      }
+      const delay = retryDelayMs(response, attempt, isMock)
+      attempt += 1
+      // oxlint-disable-next-line no-await-in-loop -- backoff before retry
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+}
+
 export function createJiraTransport(
   base: URL,
   options: Pick<JiraOptions, 'auth' | 'fetch'>,
 ): FetchLike {
   const rawSend: FetchLike = options.fetch ?? fetch
-  if (wrappedTransports.has(rawSend) || !base.hostname.endsWith('.atlassian.net')) return rawSend
+  if (wrappedTransports.has(rawSend)) return rawSend
+  const sendWithRetry = withTransientRetry(rawSend, Boolean(options.fetch))
+  if (!base.hostname.endsWith('.atlassian.net')) {
+    wrappedTransports.add(sendWithRetry)
+    return sendWithRetry
+  }
   const root = base.href.replace(/\/+$/u, '')
   const restPrefix = `${root}/rest/`
   let localCloudIdPromise: Promise<string | undefined> | undefined
 
   const fetchCloudId = async (): Promise<string | undefined> => {
     try {
-      const response = await rawSend(`${root}/_edge/tenant_info`, {
+      const response = await sendWithRetry(`${root}/_edge/tenant_info`, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         redirect: 'error',
@@ -193,17 +252,17 @@ export function createJiraTransport(
     : 'auto'
 
   const transport: FetchLike = async (input, init) => {
-    if (!input.startsWith(restPrefix) || mode === 'direct') return rawSend(input, init)
+    if (!input.startsWith(restPrefix) || mode === 'direct') return sendWithRetry(input, init)
     const suffix = input.slice(root.length)
     if (mode === 'gateway') {
       const cloudId = await resolveCloudId()
-      if (!cloudId) return rawSend(input, init)
-      return rawSend(
+      if (!cloudId) return sendWithRetry(input, init)
+      return sendWithRetry(
         `https://api.atlassian.com/ex/jira/${encodeURIComponent(cloudId)}${suffix}`,
         init,
       )
     }
-    const directRes = await rawSend(input, init)
+    const directRes = await sendWithRetry(input, init)
     if (directRes.status !== 401 && directRes.status !== 403) {
       mode = 'direct'
       return directRes
@@ -219,7 +278,7 @@ export function createJiraTransport(
       mode = 'direct'
       return directRes
     }
-    const gatewayRes = await rawSend(
+    const gatewayRes = await sendWithRetry(
       `https://api.atlassian.com/ex/jira/${encodeURIComponent(cloudId)}${suffix}`,
       init,
     ).catch(() => undefined)

@@ -669,6 +669,47 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     return html;
   }
 
+  function renderRelatedContext(related) {
+    if (!related || (!related.parent && !(Array.isArray(related.epicIssues) && related.epicIssues.length))) return '';
+    let html = '<section class="hk-section"><div class="hk-section-head">';
+    const title = related.relationKind === 'epic-children'
+      ? 'Epic children'
+      : 'Parent & Epic siblings';
+    const count = Array.isArray(related.epicIssues) ? related.epicIssues.length : 0;
+    html += '<h3 class="hk-section-title">' + bridge.escape(title) + (count ? ' <span class="hk-count">' + count + '</span>' : '') + '</h3></div>';
+    if (related.parent) {
+      const p = related.parent;
+      html += '<div class="desc-box" style="padding:8px 10px;">';
+      html += '<div class="row" style="gap:6px;">';
+      html += '<a href="#" class="tag mono" data-open-issue="' + bridge.escape(p.key) + '">' + bridge.escape(p.key) + '</a>';
+      html += '<strong style="font-size:12px;">' + bridge.escape(p.title) + '</strong>';
+      if (p.status) html += '<span class="tag">' + bridge.escape(p.status) + '</span>';
+      html += '</div>';
+      if (p.descriptionExcerpt) {
+        html += '<div class="muted" style="font-size:11.5px;margin-top:4px;white-space:pre-wrap;">' + bridge.escape(p.descriptionExcerpt) + '</div>';
+      }
+      if (Array.isArray(p.links) && p.links.length) {
+        html += '<div class="row" style="gap:4px;margin-top:5px;">';
+        for (const pl of p.links.slice(0, 6)) {
+          html += '<a href="#" class="tag mono" data-open-issue="' + bridge.escape(pl.key) + '" title="' + bridge.escape((pl.type || '') + ' ' + (pl.title || '')) + '">' + bridge.escape(pl.key) + (pl.status ? ' · ' + bridge.escape(pl.status) : '') + '</a>';
+        }
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+    if (Array.isArray(related.epicIssues) && related.epicIssues.length) {
+      for (const s of related.epicIssues.slice(0, 12)) {
+        html += '<div class="hk-link-row" style="cursor:pointer;" data-open-issue="' + bridge.escape(s.key) + '">';
+        html += '<span class="mono" style="font-weight:600;min-width:68px;">' + bridge.escape(s.key) + '</span>';
+        html += '<span class="hk-link-title" title="' + bridge.escape(s.title) + '">' + bridge.escape(s.title) + '</span>';
+        if (s.status) html += '<span class="tag ' + catTone(s.category) + '">' + bridge.escape(s.status) + '</span>';
+        html += '</div>';
+      }
+    }
+    html += '</section>';
+    return html;
+  }
+
   function renderSubtasks(issue) {
     const subtasks = Array.isArray(issue.subtasks) ? issue.subtasks : [];
     if (!subtasks.length && !subtaskOpen) return '';
@@ -791,6 +832,9 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
         html += '<img class="cf-inline-img" src="' + bridge.escape(preview.imageDataUrl) + '" alt="' + bridge.escape(preview.filename) + '" data-zoom-src="' + bridge.escape(preview.imageDataUrl) + '" data-zoom-title="' + bridge.escape(preview.filename) + '" />';
       } else if (preview.textExcerpt) {
         html += '<div><div class="muted mono" style="margin-bottom:4px;">' + bridge.escape(preview.filename) + '</div><pre class="code">' + bridge.escape(preview.textExcerpt) + '</pre></div>';
+      }
+      if (preview.visualDescription) {
+        html += '<div class="notice info" style="white-space:pre-wrap;"><strong>Visual description & OCR</strong>\\n' + bridge.escape(preview.visualDescription) + '</div>';
       }
     }
     html += '</section>';
@@ -1133,6 +1177,7 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
       html += '<div class="desc-box"><div class="hk-detail-label" style="margin-bottom:4px;">' + bridge.escape(tf.name) + '</div>' + ui.renderText(String(tf.value)) + '</div>';
     }
 
+    html += renderRelatedContext(state.relatedContext);
     html += renderSubtasks(issue);
     html += renderLinkedIssues(issue);
     html += renderConfluenceLinks(state.confluenceLinks);

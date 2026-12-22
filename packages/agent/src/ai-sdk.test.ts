@@ -793,4 +793,22 @@ describe('stream failures', () => {
     expect(isTransientFailure(call400)).toBe(false)
     expect(isTransientFailure(new BudgetExceededError('cap 500'))).toBe(false)
   })
+
+  test('forwards task.images as multimodal user content parts', async () => {
+    const { model, languageModel } = scripted(say('Button says BUY'))
+    const agent = createAiSdkAgent({ languageModel, tierModels: on('m') })
+    const png = new Uint8Array([137, 80, 78, 71])
+    const result = await agent.run({
+      dir: await checkout(),
+      prompt: 'Describe this screenshot',
+      capabilities: [],
+      images: [{ bytes: png, mediaType: 'image/png' }],
+    })
+    expect(result.text).toBe('Button says BUY')
+    const userMessage = model.doGenerateCalls[0]?.prompt.find((m) => m.role === 'user')
+    expect(Array.isArray(userMessage?.content)).toBe(true)
+    const parts = Array.isArray(userMessage?.content) ? userMessage.content : []
+    expect(parts.some((p) => p.type === 'text' && p.text === 'Describe this screenshot')).toBe(true)
+    expect(parts.some((p) => p.type === 'file')).toBe(true)
+  })
 })

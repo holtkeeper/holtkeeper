@@ -10,7 +10,10 @@ import {
   type DesignSpecAsset,
   type DesignSpecNode,
   FigmaApiError,
+  type FigmaAnimationSpec,
+  type FigmaComponentInspectResult,
   type FigmaProjectFile,
+  type FigmaReferencedComponentSummary,
   collectSpecAssets,
   collectSpecCssNotes,
   collectSpecTokens,
@@ -32,6 +35,7 @@ import {
 } from '../figma/user-connection.ts'
 import { FIGMA_APP_URI } from '../mcp-apps/bridge.ts'
 import { figmaAppResource } from '../mcp-apps/figma-app.ts'
+import { createVisualDescriber } from '../vision/describe.ts'
 
 const FIGMA_INSPECT_TOOL = 'figma_inspect'
 const FIGMA_EXPORT_TOOL = 'figma_export'
@@ -65,6 +69,16 @@ export interface FigmaToolsAccess {
   }): Promise<void>
   getKnownFile(fileKey: string): Promise<KnownFigmaFileMeta | undefined>
   triggerIndex?(): void
+  describeImage?(input: {
+    bytes: Uint8Array
+    mimeType: string
+    label?: string
+    context?: string
+  }): Promise<string | undefined>
+  getCachedImageDescription?(input: {
+    bytes: Uint8Array
+    mimeType: string
+  }): Promise<string | undefined>
 }
 
 export function figmaToolsAccess(
@@ -73,6 +87,7 @@ export function figmaToolsAccess(
   options: { publicUrl?: string; actor?: AuditActor } = {},
 ): FigmaToolsAccess {
   const service = userFigmaServiceFor(deps)
+  const describer = createVisualDescriber(deps)
   return {
     resolveCaller: () => service.resolveCaller(principal, options.publicUrl),
     stageExport: (input) =>
@@ -84,6 +99,9 @@ export function figmaToolsAccess(
     rememberKnownFile: (meta) => service.rememberKnownFile(meta),
     getKnownFile: (fileKey) => service.getKnownFile(fileKey),
     triggerIndex: () => figmaIndexerFor(deps).triggerBackground(),
+    describeImage: (input) => describer.describe({ kind: 'figma-preview', ...input }),
+    getCachedImageDescription: (input) =>
+      describer.describe({ kind: 'figma-preview', ...input, cacheOnly: true }),
   }
 }
 
@@ -148,19 +166,94 @@ async function renderAccessRequest(
   }
 }
 
-function renderSpecTree(node: DesignSpecNode, depth = 0, lines: string[] = []): string[] {
+function formatNodeTypography(node: DesignSpecNode): string | undefined {
+  if (node.type !== 'TEXT') return undefined
+  const c = node.css
+  const parts: string[] = []
+  if (c['font-family']) parts.push(c['font-family'])
+  if (c['font-weight']) parts.push(c['font-weight'])
+  const size = c['font-size']
+  const lh = c['line-height']
+  if (size || lh) parts.push(lh ? `${size ?? '?'}/${lh}` : size!)
+  if (c['letter-spacing']) parts.push(`ls:${c['letter-spacing']}`)
+  if (c['text-transform']) parts.push(c['text-transform'])
+  if (c['text-decoration']) parts.push(c['text-decoration'])
+  if (c['text-align']) parts.push(`align:${c['text-align']}`)
+  if (c.color) parts.push(`color:${c.color}`)
+  return parts.length ? `font: ${parts.join(' ')}` : undefined
+}
+
+function formatNodeInlineCss(node: DesignSpecNode): string[] {
+  const c = node.css
+  const out: string[] = []
+  if (c.position === 'absolute' && (c.left || c.top)) {
+    out.push(`pos:abs(${c.left ?? '0'},${c.top ?? '0'})`)
+  }
+  if (c.background && node.type !== 'TEXT') out.push(`bg:${c.background}`)
+  if (node.type === 'TEXT' && c.background) out.push(`bg-clip:${c.background}`)
+  if (c.border) out.push(`border:${c.border}`)
+  else if (c['border-width'] && c['border-color']) {
+    out.push(`border:${c['border-width']} ${c['border-style'] ?? 'solid'} ${c['border-color']}`)
+  }
+  if (c['border-radius']) out.push(`r:${c['border-radius']}`)
+  if (c['box-shadow']) out.push(`shadow:${c['box-shadow']}`)
+  if (c['backdrop-filter']) out.push(`backdrop:${c['backdrop-filter']}`)
+  if (c.filter) out.push(`filter:${c.filter}`)
+  if (c.opacity) out.push(`op:${c.opacity}`)
+  if (c.transform) out.push(`tf:${c.transform}`)
+  if (c['min-width']) out.push(`min-w:${c['min-width']}`)
+  if (c['max-width']) out.push(`max-w:${c['max-width']}`)
+  if (c['mix-blend-mode']) out.push(`blend:${c['mix-blend-mode']}`)
+  if (node.variableRefs) {
+    const vars = Object.entries(node.variableRefs)
+      .slice(0, 4)
+      .map(([k, v]) => `${k}=${Array.isArray(v) ? v[0] : v}`)
+    if (vars.length) out.push(`vars:${vars.join(',')}`)
+  }
+  return out
+}
+
+function renderSpecTree(
+  node: DesignSpecNode,
+  depth = 0,
+  lines: string[] = [],
+  maxDepth = 8,
+): string[] {
   const indent = '  '.repeat(depth)
-  const size = node.bounds ? ` (${node.bounds.width}×${node.bounds.height})` : ''
+  const size = node.bounds
+    ? ` (${node.bounds.width}×${node.bounds.height}${
+        node.bounds.x !== undefined && node.bounds.y !== undefined
+          ? ` @ ${node.bounds.x},${node.bounds.y}`
+          : ''
+      })`
+    : ''
   const layoutParts: string[] = []
-  if (node.layout?.display) layoutParts.push(`${node.layout.display}: ${node.layout.flexDirection}`)
-  if (node.layout?.gap) layoutParts.push(`gap ${node.layout.gap}px`)
-  if (node.layout?.padding) layoutParts.push(`pad ${node.layout.padding}`)
-  if (node.layout?.position === 'absolute') layoutParts.push('absolute')
+  if (node.layout?.display) layoutParts.push(`${node.layout.display}:${node.layout.flexDirection}`)
+  if (node.layout?.gap) layoutParts.push(`gap:${node.layout.gap}px`)
+  if (node.layout?.padding) layoutParts.push(`pad:${node.layout.padding}`)
+  if (node.layout?.justifyContent) layoutParts.push(`justify:${node.layout.justifyContent}`)
+  if (node.layout?.alignItems) layoutParts.push(`align:${node.layout.alignItems}`)
   if (node.layout?.sizing?.horizontal) layoutParts.push(`w:${node.layout.sizing.horizontal}`)
   if (node.layout?.sizing?.vertical) layoutParts.push(`h:${node.layout.sizing.vertical}`)
   const layout = layoutParts.length ? ` [${layoutParts.join(', ')}]` : ''
+
+  const compInfo = node.componentInfo
+  const compLabel = compInfo?.componentSetName ?? compInfo?.componentName
+  const compProps = compInfo?.properties ?? node.componentProperties
+  const compPropsStr =
+    compProps && Object.keys(compProps).length
+      ? ` [${Object.entries(compProps)
+          .slice(0, 6)
+          .map(([k, v]) => `${k}=${String(v)}`)
+          .join(', ')}]`
+      : ''
+  const compPart =
+    node.type === 'INSTANCE' && (compLabel || compInfo?.componentId || compPropsStr)
+      ? ` {${compLabel ?? compInfo?.componentId ?? 'component'}${compInfo?.remote ? ' remote' : ''}${compPropsStr}}`
+      : ''
+
   const asset = node.assetKind
-    ? ` <${node.assetKind}${node.imageRef ? `:${node.imageRef.slice(0, 8)}` : ''}>`
+    ? ` <${node.assetKind}${node.imageRef ? `:${node.imageRef.slice(0, 8)}` : ''}${node.imageFills?.some((f) => f.animated) ? ' animated' : ''}>`
     : ''
   const flags: string[] = []
   if (node.figma?.corners?.smoothing) {
@@ -172,19 +265,181 @@ function renderSpecTree(node: DesignSpecNode, depth = 0, lines: string[] = []): 
     flags.push(`stroke:${node.figma.strokes.align}`)
   }
   const flagPart = flags.length ? ` [${flags.join(', ')}]` : ''
-  const text = node.text ? ` — "${node.text.replaceAll('\n', ' ').slice(0, 60)}"` : ''
-  const color = node.css.color ?? node.css.background
-  const colorPart = color ? ` · ${color}` : ''
+  const typo = formatNodeTypography(node)
+  const cssParts = formatNodeInlineCss(node)
+  const stylePart = [typo, ...cssParts].filter(Boolean).join(' · ')
+  const interPart = node.interactions?.length
+    ? ` ⚡ ${node.interactions
+        .slice(0, 2)
+        .map(
+          (i) =>
+            `${i.trigger.type}→${i.action}${i.transition ? ` ${i.transition.durationMs}ms ${i.transition.type}` : ''}`,
+        )
+        .join(', ')}`
+    : ''
+  const text = node.text ? ` — "${node.text.replaceAll('\n', ' ').slice(0, 200)}"` : ''
+  const segPart =
+    node.textSegments && node.textSegments.length > 1
+      ? ` [segments: ${node.textSegments
+          .slice(0, 5)
+          .map(
+            (s) =>
+              `"${s.text.slice(0, 24)}"(${[s.css['font-weight'], s.css['font-size'], s.css.color]
+                .filter(Boolean)
+                .join(' ')})`,
+          )
+          .join(' + ')}]`
+      : ''
   lines.push(
-    `${indent}- \`${node.id}\` **${node.name}** (${node.type})${size}${layout}${asset}${flagPart}${colorPart}${text}`,
+    `${indent}- \`${node.id}\` **${node.name}** (${node.type})${size}${layout}${compPart}${asset}${flagPart}${stylePart ? ` · ${stylePart}` : ''}${interPart}${text}${segPart}`,
   )
-  if (depth < 4) {
+  if (depth < maxDepth) {
     for (const child of node.children ?? []) {
-      if (lines.length >= 90) break
-      renderSpecTree(child, depth + 1, lines)
+      if (lines.length >= 220) break
+      renderSpecTree(child, depth + 1, lines, maxDepth)
     }
   }
   return lines
+}
+
+function renderReferencedComponentsMarkdown(
+  refs: readonly FigmaReferencedComponentSummary[],
+): string[] {
+  if (!refs.length) return []
+  const lines = ['', `### Referenced Components & Variant Sets (${refs.length})`]
+  for (const r of refs) {
+    const title = r.componentSetName ?? r.componentName ?? r.componentId ?? 'Component'
+    const origin = r.originFileKey
+      ? `file \`${r.originFileKey}\` node \`${r.originNodeId ?? r.componentSetId ?? r.componentId ?? ''}\``
+      : r.componentSetId
+        ? `set \`${r.componentSetId}\``
+        : ''
+    lines.push(
+      `- **${title}**${r.remote ? ' (library)' : ''}${origin ? ` · ${origin}` : ''}${r.libraryAccessRequired ? ' [library access required]' : ''}`,
+    )
+    if (r.variantOptions && Object.keys(r.variantOptions).length) {
+      const opts = Object.entries(r.variantOptions)
+        .map(([k, vals]) => `${k}: ${vals.join(' | ')}`)
+        .join('; ')
+      lines.push(`  - Variant options: ${opts}`)
+    } else if (r.seenVariants.length) {
+      const seen = r.seenVariants
+        .slice(0, 6)
+        .map((v) =>
+          Object.entries(v)
+            .map(([k, val]) => `${k}=${String(val)}`)
+            .join(', '),
+        )
+        .join(' · ')
+      lines.push(`  - Seen states in subtree: ${seen}`)
+    }
+    if (r.originFileKey && (r.originNodeId || r.componentSetId || r.componentId)) {
+      lines.push(
+        `  - Full variants & diffs: \`figma_inspect({ fileKey: "${r.originFileKey}", nodeId: "${r.originNodeId ?? r.componentSetId ?? r.componentId}", mode: "component" })\``,
+      )
+    }
+  }
+  return lines
+}
+
+function renderAnimationsMarkdown(animations: readonly FigmaAnimationSpec[]): string[] {
+  if (!animations.length) return []
+  const lines = ['', `### Prototype Animations & Transitions (${animations.length})`]
+  for (const a of animations.slice(0, 25)) {
+    const i = a.interaction
+    const trig = i.trigger.timeoutMs
+      ? `${i.trigger.type} (${i.trigger.timeoutMs}ms)`
+      : i.trigger.delayMs
+        ? `${i.trigger.type} (delay ${i.trigger.delayMs}ms)`
+        : i.trigger.type
+    const dest = a.destinationName
+      ? `**${a.destinationName}** (\`${i.destinationId ?? ''}\`)`
+      : i.destinationId
+        ? `\`${i.destinationId}\``
+        : (i.url ?? '')
+    const tr = i.transition
+    const timing = tr
+      ? ` · ${tr.type}${tr.direction ? ` ${tr.direction}` : ''} ${tr.durationMs}ms \`${tr.cssEasing}\`${
+          tr.spring
+            ? ` (spring: mass=${tr.spring.mass}, stiffness=${tr.spring.stiffness}, damping=${tr.spring.damping})`
+            : ''
+        }`
+      : ''
+    lines.push(
+      `- \`${a.nodeId}\` **${a.nodeName}**: ${trig} → ${i.action}${dest ? ` ${dest}` : ''}${timing}`,
+    )
+    if (a.smartAnimateDiff) {
+      lines.push(`  - CSS: \`transition: ${a.smartAnimateDiff.cssTransition};\``)
+      for (const d of a.smartAnimateDiff.propertyDiffs.slice(0, 6)) {
+        lines.push(`  - \`${d.layer}\` ${d.prop}: ${d.from ?? 'none'} → ${d.to ?? 'none'}`)
+      }
+    }
+  }
+  return lines
+}
+
+function renderComponentInspectMarkdown(res: FigmaComponentInspectResult): string {
+  const lines = [
+    `## Component: ${res.name} (${res.type})`,
+    `File \`${res.fileKey}\` (${res.fileName}) · Node \`${res.nodeId}\`${res.version ? ` · v${res.version}` : ''}${res.remote ? ' · external library' : ''} · ${res.url}`,
+  ]
+  if (res.description) lines.push('', res.description)
+  if (res.libraryAccessRequired) {
+    lines.push(
+      '',
+      '> Access required (403) for this external library file. Open the URL above in Figma to request access.',
+      ...(res.requestMessage ? [`> ${res.requestMessage}`] : []),
+    )
+    return lines.join('\n')
+  }
+  if (res.propertyDefinitions && Object.keys(res.propertyDefinitions).length) {
+    lines.push('', '### Property definitions')
+    for (const [name, def] of Object.entries(res.propertyDefinitions)) {
+      const extra = def.variantOptions?.length
+        ? `options: ${def.variantOptions.join(' | ')}`
+        : def.defaultValue !== undefined
+          ? `default: ${String(def.defaultValue)}`
+          : ''
+      lines.push(`- **${name}** (${def.type})${extra ? ` — ${extra}` : ''}`)
+    }
+  }
+  lines.push('', `### Variants (${res.variants.length})`)
+  for (const v of res.variants) {
+    const dim = v.bounds ? ` (${v.bounds.width}×${v.bounds.height})` : ''
+    lines.push(`- \`${v.nodeId}\` **${v.name}**${v.isBase ? ' [base]' : ''}${dim}`)
+    if (v.diff) {
+      if (v.diff.addedText.length) {
+        lines.push(`  - Added text: ${v.diff.addedText.map((t) => `"${t}"`).join(', ')}`)
+      }
+      if (v.diff.changedText.length) {
+        lines.push(
+          `  - Changed text: ${v.diff.changedText
+            .slice(0, 6)
+            .map((c) => `${c.layer}: "${c.from}" → "${c.to}"`)
+            .join('; ')}`,
+        )
+      }
+      if (v.diff.addedLayers.length) {
+        lines.push(`  - Added layers: ${v.diff.addedLayers.slice(0, 8).join(', ')}`)
+      }
+      if (v.diff.removedLayers.length) {
+        lines.push(`  - Removed layers: ${v.diff.removedLayers.slice(0, 8).join(', ')}`)
+      }
+      if (v.diff.styleChanges.length) {
+        lines.push(
+          `  - Style diffs: ${v.diff.styleChanges
+            .slice(0, 10)
+            .map((s) => `${s.layer} ${s.prop}: ${s.from ?? 'none'} → ${s.to ?? 'none'}`)
+            .join('; ')}`,
+        )
+      }
+    }
+  }
+  if (res.animations.length) lines.push(...renderAnimationsMarkdown(res.animations))
+  if (res.baseSpec) {
+    lines.push('', '### Base variant layer tree', ...renderSpecTree(res.baseSpec, 0, [], 6))
+  }
+  return lines.join('\n')
 }
 
 function renderAssetsMarkdown(assets: readonly DesignSpecAsset[]): string[] {
@@ -287,15 +542,23 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
       defineTool({
         name: FIGMA_INSPECT_TOOL,
         description:
-          'Inspect a Figma URL/node (`mode: "spec"`, default) with full CSS layout (FILL/HUG/ABSOLUTE, min/max, gradients, strokes, boundVariables, imageFills, mixed textSegments), detected exportable assets and inline PNG preview; or read file styles/variables (`mode: "tokens"`) or comments (`mode: "comments"`).',
+          'Inspect a Figma URL/node (`mode: "spec"`, default) with per-node coordinates (`x,y`), full CSS & typography, component/variant bindings, prototype animations & Smart Animate diffs, detected exportable assets and inline PNG preview; resolve a master component and all its variants across local or external libraries (`mode: "component"`); or read file styles/variables (`mode: "tokens"`) or comments (`mode: "comments"`).',
         input: z.object({
           url: z.string().trim().min(1).optional().describe('Figma design/file/proto URL'),
           fileKey: z.string().trim().min(1).optional().describe('Figma file key'),
           nodeId: z.string().trim().min(1).optional().describe('Node ID like 12:34 or 12-34'),
-          mode: z
-            .enum(['spec', 'tokens', 'comments'])
+          componentKey: z
+            .string()
+            .trim()
+            .min(1)
             .optional()
-            .describe('What to read: "spec" (default), "tokens", or "comments"'),
+            .describe('Published component or component-set key for mode="component"'),
+          mode: z
+            .enum(['spec', 'component', 'tokens', 'comments'])
+            .optional()
+            .describe(
+              'What to read: "spec" (default), "component" (master + all variants & diffs), "tokens", or "comments"',
+            ),
           depth: z
             .number()
             .int()
@@ -303,6 +566,12 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
             .max(8)
             .optional()
             .describe('Inspect tree depth (default 5)'),
+          describeImage: z
+            .boolean()
+            .optional()
+            .describe(
+              'Generate an OCR/visual description of the preview image for text-only models',
+            ),
           unresolvedOnly: z
             .boolean()
             .optional()
@@ -364,6 +633,39 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
               }
             }
 
+            if (mode === 'component') {
+              const comp = await client.inspectComponent(fileKey, {
+                ...(target.nodeId ? { nodeId: target.nodeId } : {}),
+                ...(raw.componentKey ? { componentKey: raw.componentKey } : {}),
+                refresh: raw.refresh,
+              })
+              const extraContent: McpExtraContent[] = []
+              let previewDataUrl: string | undefined
+              if (!comp.libraryAccessRequired) {
+                const pngItems = await client
+                  .exportPngBase64(comp.fileKey, [comp.nodeId], {
+                    scale: 1,
+                    refresh: raw.refresh,
+                  })
+                  .catch(() => [])
+                const png = pngItems[0]
+                if (png?.base64) {
+                  const mime = png.mimeType ?? 'image/png'
+                  extraContent.push({ type: 'image', data: png.base64, mimeType: mime })
+                  previewDataUrl = `data:${mime};base64,${png.base64}`
+                }
+              }
+              return {
+                text: renderComponentInspectMarkdown(comp),
+                ...(extraContent.length ? { extraContent } : {}),
+                structuredContent: {
+                  view: 'component',
+                  ...comp,
+                  ...(previewDataUrl ? { previewDataUrl } : {}),
+                },
+              }
+            }
+
             if (mode === 'comments') {
               const all = await client.listComments(fileKey)
               const filtered = all.filter(
@@ -407,6 +709,7 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
 
             const extraContent: McpExtraContent[] = []
             let previewDataUrl: string | undefined
+            let visualDescription: string | undefined
             const pngItems = await client
               .exportPngBase64(result.fileKey, [result.nodeId], {
                 scale: 1,
@@ -416,8 +719,22 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
             const png = pngItems[0]
             if (png?.base64) {
               const mime = png.mimeType ?? 'image/png'
+              const pngBytes = new Uint8Array(Buffer.from(png.base64, 'base64'))
               extraContent.push({ type: 'image', data: png.base64, mimeType: mime })
               previewDataUrl = `data:${mime};base64,${png.base64}`
+              if (raw.describeImage && access.describeImage) {
+                visualDescription = await access
+                  .describeImage({
+                    bytes: pngBytes,
+                    mimeType: mime,
+                    label: `${result.fileName} / ${result.nodeName}`,
+                  })
+                  .catch(() => undefined)
+              } else if (access.getCachedImageDescription) {
+                visualDescription = await access
+                  .getCachedImageDescription({ bytes: pngBytes, mimeType: mime })
+                  .catch(() => undefined)
+              }
             }
 
             const extractedTokens = collectSpecTokens(result.spec)
@@ -433,6 +750,9 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
               ...(cssLines.length ? cssLines : ['  /* no extracted CSS */']),
               '```',
             ]
+            if (visualDescription) {
+              lines.push('', '### Visual Preview Description', visualDescription)
+            }
             if (cssNotes.length > 0) {
               lines.push('', '### CSS fidelity notes')
               for (const n of cssNotes) {
@@ -451,7 +771,11 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
             lines.push(
               '',
               '### Layer tree',
-              ...renderSpecTree(result.spec),
+              ...renderSpecTree(result.spec, 0, [], raw.depth ?? 6),
+              ...(result.referencedComponents?.length
+                ? renderReferencedComponentsMarkdown(result.referencedComponents)
+                : []),
+              ...(result.animations?.length ? renderAnimationsMarkdown(result.animations) : []),
               ...renderAssetsMarkdown(assets),
             )
             if (extractedTokens.colors.length) {
@@ -469,6 +793,7 @@ export function figmaToolset(access: FigmaToolsAccess): RegistryToolset {
                 assets,
                 cssNotes,
                 extractedTokens,
+                ...(visualDescription ? { visualDescription } : {}),
                 ...(previewDataUrl ? { previewDataUrl } : {}),
               },
             }

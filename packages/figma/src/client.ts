@@ -11,8 +11,18 @@ import {
 } from './export.ts'
 import {
   buildFileSearchIndex,
+  collectSpecInteractions,
+  collectSpecComponents,
+  diffSmartAnimateNodes,
+  diffVariantSpecs,
   extractDesignSpec,
+  parseVariantNameProps,
+  type DesignSpecComponentPropertyDef,
+  type DesignSpecInteraction,
   type DesignSpecNode,
+  type DesignSpecReferencedComponent,
+  type DesignSpecSmartAnimateDiff,
+  type DesignSpecVariantDiff,
   type FigmaRawNode,
   type FileSearchEntry,
 } from './spec.ts'
@@ -69,6 +79,62 @@ export interface FigmaFileHead {
   pages: Array<{ id: string; name: string }>
 }
 
+export interface FigmaPublishedComponentRef {
+  key: string
+  fileKey: string
+  nodeId: string
+  name: string
+  description?: string
+}
+
+export interface FigmaReferencedComponentSummary extends DesignSpecReferencedComponent {
+  originFileKey?: string
+  originNodeId?: string
+  originUrl?: string
+  variants?: Array<{ nodeId: string; name: string; props: Record<string, string> }>
+  variantOptions?: Record<string, string[]>
+  libraryAccessRequired?: boolean
+}
+
+export interface FigmaAnimationSpec {
+  nodeId: string
+  nodeName: string
+  interaction: DesignSpecInteraction
+  destinationName?: string
+  smartAnimateDiff?: DesignSpecSmartAnimateDiff
+}
+
+export interface FigmaComponentVariantEntry {
+  nodeId: string
+  name: string
+  props: Record<string, string>
+  bounds?: { x?: number; y?: number; width: number; height: number }
+  isBase?: boolean
+  diff?: DesignSpecVariantDiff
+}
+
+export interface FigmaComponentInspectResult {
+  fileKey: string
+  fileName: string
+  version: string
+  nodeId: string
+  name: string
+  type: 'COMPONENT' | 'COMPONENT_SET'
+  url: string
+  description?: string
+  remote?: boolean
+  sourceFileKey?: string
+  sourceNodeId?: string
+  libraryAccessRequired?: boolean
+  requestMessage?: string
+  propertyDefinitions?: Record<string, DesignSpecComponentPropertyDef>
+  variants: FigmaComponentVariantEntry[]
+  animations: FigmaAnimationSpec[]
+  baseSpec?: DesignSpecNode
+  thumbnailUrl?: string
+  cached: boolean
+}
+
 export interface FigmaInspectResult {
   fileKey: string
   fileName: string
@@ -78,6 +144,8 @@ export interface FigmaInspectResult {
   nodeName: string
   url: string
   spec: DesignSpecNode
+  referencedComponents?: FigmaReferencedComponentSummary[]
+  animations?: FigmaAnimationSpec[]
   thumbnailUrl?: string
   cached: boolean
 }
@@ -248,6 +316,31 @@ const fileResponseSchema = z.object({
   styles: styleMapSchema.optional(),
 })
 
+const componentMetaSchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  remote: z.boolean().optional(),
+  componentSetId: z.string().optional(),
+})
+
+const componentSetMetaSchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  remote: z.boolean().optional(),
+})
+
+const publishedComponentResponseSchema = z.object({
+  meta: z.object({
+    key: z.string(),
+    file_key: z.string(),
+    node_id: z.string(),
+    name: z.string(),
+    description: z.string().optional(),
+  }),
+})
+
 const fileNodesResponseSchema = z.object({
   name: z.string(),
   version: z.union([z.string(), z.number()]).transform(String),
@@ -259,6 +352,8 @@ const fileNodesResponseSchema = z.object({
       .object({
         document: z.custom<FigmaRawNode>((v) => isPlainObject(v)).optional(),
         styles: styleMapSchema.optional(),
+        components: z.record(z.string(), componentMetaSchema).optional(),
+        componentSets: z.record(z.string(), componentSetMetaSchema).optional(),
       })
       .nullable(),
   ),
@@ -442,6 +537,22 @@ const cachedSpecSchema: z.ZodType<DesignSpecNode> = z.custom<DesignSpecNode>(
   (value) => isPlainObject(value) && typeof value.id === 'string' && typeof value.name === 'string',
 )
 
+const cachedPublishedRefSchema = z.object({
+  key: z.string(),
+  fileKey: z.string(),
+  nodeId: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+})
+
+const cachedSpecBundleSchema = z.object({
+  spec: cachedSpecSchema,
+  referencedComponents: z
+    .custom<FigmaReferencedComponentSummary[]>((v) => Array.isArray(v))
+    .optional(),
+  animations: z.custom<FigmaAnimationSpec[]>((v) => Array.isArray(v)).optional(),
+})
+
 const stringListSchema = z.array(z.string())
 
 function extractErrorMessage(status: number, body: unknown): string {
@@ -473,6 +584,40 @@ async function readCached<T>(
   return parsed.success ? parsed.data : undefined
 }
 
+function indexSpecNodes(root: DesignSpecNode): Map<string, DesignSpecNode> {
+  const map = new Map<string, DesignSpecNode>()
+  const visit = (node: DesignSpecNode) => {
+    map.set(node.id, node)
+    for (const child of node.children ?? []) visit(child)
+  }
+  visit(root)
+  return map
+}
+
+function variantOptionsFromDefs(
+  defs: Record<string, DesignSpecComponentPropertyDef> | undefined,
+  variants: ReadonlyArray<{ props: Record<string, string> }> | undefined,
+): Record<string, string[]> | undefined {
+  const out: Record<string, string[]> = {}
+  if (defs) {
+    for (const [k, def] of Object.entries(defs)) {
+      if (def.type === 'VARIANT' && def.variantOptions?.length) {
+        out[k] = [...def.variantOptions]
+      }
+    }
+  }
+  if (variants?.length) {
+    for (const v of variants) {
+      for (const [k, val] of Object.entries(v.props)) {
+        const list = out[k] ?? []
+        if (!list.includes(val)) list.push(val)
+        out[k] = list
+      }
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 export function createFigmaClient(options: FigmaClientOptions) {
   const send = options.fetch ?? globalThis.fetch
   const base = (options.baseUrl ?? 'https://api.figma.com/v1').replace(/\/+$/, '')
@@ -486,7 +631,14 @@ export function createFigmaClient(options: FigmaClientOptions) {
     Promise<{ head: FigmaFileHead; entries: FileSearchEntry[]; cached: boolean }>
   >()
   const exportInflight = new Map<string, Promise<FigmaExportResult>>()
-  const specInflight = new Map<string, Promise<DesignSpecNode>>()
+  const specInflight = new Map<
+    string,
+    Promise<{
+      spec: DesignSpecNode
+      referencedComponents?: FigmaReferencedComponentSummary[]
+      animations?: FigmaAnimationSpec[]
+    }>
+  >()
   const tokensInflight = new Map<string, Promise<FigmaTokensResult>>()
 
   const request = async (method: 'GET' | 'POST', path: string, payload?: unknown) => {
@@ -952,6 +1104,224 @@ export function createFigmaClient(options: FigmaClientOptions) {
     return ids.map((nodeId) => results.get(nodeId) ?? { nodeId })
   }
 
+  const resolvePublishedComponent = async (
+    key: string,
+    kind: 'component' | 'component_set',
+    opts?: { refresh?: boolean },
+  ): Promise<FigmaPublishedComponentRef> => {
+    const cacheKey = `figma:pub:${kind}:${key}`
+    if (!opts?.refresh) {
+      const cached = await readCached(cache, cacheKey, cachedPublishedRefSchema)
+      if (cached) return cached
+    }
+    const endpoint =
+      kind === 'component_set'
+        ? `/component_sets/${encodeURIComponent(key)}`
+        : `/components/${encodeURIComponent(key)}`
+    const raw = await request('GET', endpoint)
+    const parsed = publishedComponentResponseSchema.safeParse(raw)
+    if (!parsed.success) {
+      throw new FigmaApiError(502, `Figma ${kind} lookup returned unexpected data`)
+    }
+    const ref: FigmaPublishedComponentRef = {
+      key: parsed.data.meta.key,
+      fileKey: parsed.data.meta.file_key,
+      nodeId: parsed.data.meta.node_id,
+      name: parsed.data.meta.name,
+      ...(parsed.data.meta.description ? { description: parsed.data.meta.description } : {}),
+    }
+    if (cache) await cache.set(cacheKey, ref, 24 * 60 * 60)
+    return ref
+  }
+
+  const enrichReferencedComponents = async (
+    fileKey: string,
+    spec: DesignSpecNode,
+    opts?: { refresh?: boolean },
+  ): Promise<FigmaReferencedComponentSummary[]> => {
+    const refs = collectSpecComponents(spec).slice(0, 6)
+    if (!refs.length) return []
+
+    const summaries: FigmaReferencedComponentSummary[] = refs.map((r) => ({
+      ...r,
+      ...(!r.remote
+        ? {
+            originFileKey: fileKey,
+            originNodeId: r.componentSetId ?? r.componentId,
+            originUrl: figmaNodeUrl(fileKey, r.componentSetId ?? r.componentId),
+          }
+        : {}),
+    }))
+
+    const localSetIds = [
+      ...new Set(
+        summaries.filter((s) => !s.remote && s.componentSetId).map((s) => s.componentSetId!),
+      ),
+    ].slice(0, 4)
+
+    if (localSetIds.length > 0) {
+      try {
+        const params = new URLSearchParams({ ids: localSetIds.join(','), depth: '1' })
+        const raw = await request(
+          'GET',
+          `/files/${encodeURIComponent(fileKey)}/nodes?${params.toString()}`,
+        )
+        const parsed = fileNodesResponseSchema.safeParse(raw)
+        if (parsed.success) {
+          for (const summary of summaries) {
+            if (summary.remote || !summary.componentSetId) continue
+            const doc = parsed.data.nodes[summary.componentSetId]?.document
+            if (!doc) continue
+            const variants = (doc.children ?? [])
+              .filter((c) => c.visible !== false && c.type === 'COMPONENT')
+              .slice(0, 30)
+              .map((c) => ({
+                nodeId: c.id,
+                name: c.name,
+                props: parseVariantNameProps(c.name),
+              }))
+            if (variants.length > 0) summary.variants = variants
+            const defs = extractDesignSpec(doc, { maxDepth: 1 }).componentInfo?.propertyDefinitions
+            if (defs) summary.propertyDefinitions = defs
+            const vOpts = variantOptionsFromDefs(summary.propertyDefinitions, summary.variants)
+            if (vOpts) summary.variantOptions = vOpts
+          }
+        }
+      } catch {
+        // Non-fatal: keep instance-level component references
+      }
+    }
+
+    const remoteItems = summaries
+      .filter((s) => s.remote && (s.componentSetKey || s.componentKey))
+      .slice(0, 3)
+    await Promise.all(
+      remoteItems.map(async (summary) => {
+        try {
+          const isSet = Boolean(summary.componentSetKey)
+          const pub = await resolvePublishedComponent(
+            isSet ? summary.componentSetKey! : summary.componentKey!,
+            isSet ? 'component_set' : 'component',
+            opts,
+          )
+          summary.originFileKey = pub.fileKey
+          summary.originNodeId = pub.nodeId
+          summary.originUrl = figmaNodeUrl(pub.fileKey, pub.nodeId, pub.name)
+          if (!summary.description && pub.description) summary.description = pub.description
+
+          if (isSet) {
+            try {
+              const params = new URLSearchParams({ ids: pub.nodeId, depth: '1' })
+              const raw = await request(
+                'GET',
+                `/files/${encodeURIComponent(pub.fileKey)}/nodes?${params.toString()}`,
+              )
+              const parsed = fileNodesResponseSchema.safeParse(raw)
+              const doc = parsed.success ? parsed.data.nodes[pub.nodeId]?.document : undefined
+              if (doc) {
+                const variants = (doc.children ?? [])
+                  .filter((c) => c.visible !== false && c.type === 'COMPONENT')
+                  .slice(0, 30)
+                  .map((c) => ({
+                    nodeId: c.id,
+                    name: c.name,
+                    props: parseVariantNameProps(c.name),
+                  }))
+                if (variants.length > 0) summary.variants = variants
+                const defs = extractDesignSpec(doc, { maxDepth: 1 }).componentInfo
+                  ?.propertyDefinitions
+                if (defs) summary.propertyDefinitions = defs
+                const vOpts = variantOptionsFromDefs(summary.propertyDefinitions, summary.variants)
+                if (vOpts) summary.variantOptions = vOpts
+              }
+            } catch (err) {
+              if (err instanceof FigmaApiError && err.status === 403) {
+                summary.libraryAccessRequired = true
+              }
+            }
+          }
+        } catch {
+          // Non-fatal: keep remote component metadata from /nodes
+        }
+      }),
+    )
+
+    return summaries
+  }
+
+  const enrichAnimations = async (
+    fileKey: string,
+    spec: DesignSpecNode,
+    existingNodeMap?: Map<string, DesignSpecNode>,
+  ): Promise<FigmaAnimationSpec[]> => {
+    const collected = collectSpecInteractions(spec)
+    if (!collected.length) return []
+    const nodeMap = existingNodeMap ?? indexSpecNodes(spec)
+    const missingDestIds = [
+      ...new Set(
+        collected
+          .filter(
+            (item) =>
+              item.interaction.destinationId &&
+              !nodeMap.has(item.interaction.destinationId) &&
+              (item.interaction.action === 'CHANGE_TO' ||
+                item.interaction.transition?.type === 'SMART_ANIMATE'),
+          )
+          .map((item) => item.interaction.destinationId!),
+      ),
+    ].slice(0, 6)
+
+    if (missingDestIds.length > 0) {
+      try {
+        const params = new URLSearchParams({ ids: missingDestIds.join(','), depth: '4' })
+        const raw = await request(
+          'GET',
+          `/files/${encodeURIComponent(fileKey)}/nodes?${params.toString()}`,
+        )
+        const parsed = fileNodesResponseSchema.safeParse(raw)
+        if (parsed.success) {
+          for (const [id, entry] of Object.entries(parsed.data.nodes)) {
+            if (!entry?.document) continue
+            const styleNames: Record<string, string> = {}
+            for (const [sid, meta] of Object.entries(entry.styles ?? {})) {
+              styleNames[sid] = meta.name
+            }
+            nodeMap.set(
+              id,
+              extractDesignSpec(entry.document, {
+                maxDepth: 4,
+                styleNames,
+                ...(entry.components ? { components: entry.components } : {}),
+                ...(entry.componentSets ? { componentSets: entry.componentSets } : {}),
+              }),
+            )
+          }
+        }
+      } catch {
+        // Non-fatal: return raw interaction metadata without destination diff
+      }
+    }
+
+    return collected.map(({ nodeId, nodeName, interaction }) => {
+      const source = nodeMap.get(nodeId)
+      const dest = interaction.destinationId ? nodeMap.get(interaction.destinationId) : undefined
+      const smartAnimateDiff =
+        source &&
+        dest &&
+        interaction.transition &&
+        (interaction.transition.type === 'SMART_ANIMATE' || interaction.action === 'CHANGE_TO')
+          ? diffSmartAnimateNodes(source, dest, interaction.transition)
+          : undefined
+      return {
+        nodeId,
+        nodeName,
+        interaction,
+        ...(dest?.name ? { destinationName: dest.name } : {}),
+        ...(smartAnimateDiff ? { smartAnimateDiff } : {}),
+      }
+    })
+  }
+
   const inspectNode = async (
     fileKey: string,
     nodeId?: string,
@@ -963,13 +1333,15 @@ export function createFigmaClient(options: FigmaClientOptions) {
       throw new FigmaApiError(404, `Figma file ${fileKey} has no pages to inspect`)
     }
     const depth = Math.max(1, Math.min(opts?.depth ?? 5, 10))
-    const specKey = `figma:node:${fileKey}:${head.version}:${targetNodeId}:d${depth}`
+    const specKey = `figma:node2:${fileKey}:${head.version}:${targetNodeId}:d${depth}`
 
-    let spec = !opts?.refresh ? await readCached(cache, specKey, cachedSpecSchema) : undefined
-    const cached = Boolean(spec)
+    let bundle = !opts?.refresh
+      ? await readCached(cache, specKey, cachedSpecBundleSchema)
+      : undefined
+    const cached = Boolean(bundle)
 
-    if (!spec) {
-      spec = await dedupWith(specInflight, specKey, async () => {
+    if (!bundle) {
+      bundle = await dedupWith(specInflight, specKey, async () => {
         const params = new URLSearchParams({
           ids: targetNodeId,
           depth: String(depth),
@@ -988,9 +1360,23 @@ export function createFigmaClient(options: FigmaClientOptions) {
         for (const [id, meta] of Object.entries(entry.styles ?? {})) {
           styleNames[id] = meta.name
         }
-        const extracted = extractDesignSpec(entry.document, { maxDepth: depth, styleNames })
-        await setVersioned(fileKey, head.version, specKey, extracted)
-        return extracted
+        const extracted = extractDesignSpec(entry.document, {
+          maxDepth: depth,
+          styleNames,
+          ...(entry.components ? { components: entry.components } : {}),
+          ...(entry.componentSets ? { componentSets: entry.componentSets } : {}),
+        })
+        const [referencedComponents, animations] = await Promise.all([
+          enrichReferencedComponents(fileKey, extracted, opts),
+          enrichAnimations(fileKey, extracted),
+        ])
+        const packed = {
+          spec: extracted,
+          ...(referencedComponents.length > 0 ? { referencedComponents } : {}),
+          ...(animations.length > 0 ? { animations } : {}),
+        }
+        await setVersioned(fileKey, head.version, specKey, packed)
+        return packed
       })
     }
 
@@ -1015,11 +1401,207 @@ export function createFigmaClient(options: FigmaClientOptions) {
       version: head.version,
       lastModified: head.lastModified,
       nodeId: targetNodeId,
-      nodeName: spec.name,
+      nodeName: bundle.spec.name,
       url: figmaNodeUrl(fileKey, targetNodeId, head.name),
-      spec,
+      spec: bundle.spec,
+      ...(bundle.referencedComponents?.length
+        ? { referencedComponents: bundle.referencedComponents }
+        : {}),
+      ...(bundle.animations?.length ? { animations: bundle.animations } : {}),
       ...(thumbnailUrl ? { thumbnailUrl } : {}),
       cached,
+    }
+  }
+
+  const inspectComponent = async (
+    fileKey: string,
+    opts: { nodeId?: string; componentKey?: string; refresh?: boolean },
+  ): Promise<FigmaComponentInspectResult> => {
+    let targetFileKey = fileKey
+    let targetNodeId = opts.nodeId
+    let baseVariantId: string | undefined
+    let remote = false
+    let sourceFileKey: string | undefined
+    let sourceNodeId: string | undefined
+    let fallbackName = opts.componentKey ?? opts.nodeId ?? 'Component'
+    let fallbackDesc: string | undefined
+
+    if (opts.componentKey && !targetNodeId) {
+      let pub: FigmaPublishedComponentRef
+      try {
+        pub = await resolvePublishedComponent(opts.componentKey, 'component_set', opts)
+      } catch {
+        pub = await resolvePublishedComponent(opts.componentKey, 'component', opts)
+      }
+      targetFileKey = pub.fileKey
+      targetNodeId = pub.nodeId
+      fallbackName = pub.name
+      fallbackDesc = pub.description
+      remote = targetFileKey !== fileKey
+    } else if (targetNodeId) {
+      sourceFileKey = fileKey
+      sourceNodeId = targetNodeId
+      const params = new URLSearchParams({ ids: targetNodeId, depth: '2' })
+      const raw = await request(
+        'GET',
+        `/files/${encodeURIComponent(fileKey)}/nodes?${params.toString()}`,
+      )
+      const parsed = fileNodesResponseSchema.safeParse(raw)
+      if (!parsed.success) throw new FigmaApiError(502, 'Figma nodes returned unexpected data')
+      const entry = parsed.data.nodes[targetNodeId]
+      if (!entry?.document) {
+        throw new FigmaApiError(404, `Node ${targetNodeId} was not found in file ${fileKey}`)
+      }
+      const doc = entry.document
+      fallbackName = doc.name
+      if (doc.type === 'INSTANCE' && doc.componentId) {
+        baseVariantId = doc.componentId
+        const compMeta = entry.components?.[doc.componentId]
+        const setMeta = compMeta?.componentSetId
+          ? entry.componentSets?.[compMeta.componentSetId]
+          : undefined
+        fallbackName = setMeta?.name ?? compMeta?.name ?? doc.name
+        fallbackDesc = setMeta?.description ?? compMeta?.description
+        if (compMeta?.remote || setMeta?.remote) {
+          remote = true
+          const lookupKey = setMeta?.key ?? compMeta?.key
+          if (lookupKey) {
+            const pub = await resolvePublishedComponent(
+              lookupKey,
+              setMeta?.key ? 'component_set' : 'component',
+              opts,
+            )
+            targetFileKey = pub.fileKey
+            targetNodeId = pub.nodeId
+            if (!setMeta?.key) baseVariantId = pub.nodeId
+          }
+        } else {
+          targetNodeId = compMeta?.componentSetId ?? doc.componentId
+        }
+      } else if (doc.type === 'COMPONENT') {
+        const compMeta = entry.components?.[doc.id]
+        if (compMeta?.componentSetId) {
+          baseVariantId = doc.id
+          targetNodeId = compMeta.componentSetId
+        }
+      }
+    }
+
+    if (!targetNodeId) {
+      throw new FigmaApiError(400, 'Pass `nodeId` or `componentKey` to inspect a component.')
+    }
+
+    let head: FigmaFileHead
+    try {
+      head = await getFileHead(targetFileKey, { refresh: opts.refresh })
+    } catch (err) {
+      if (err instanceof FigmaApiError && err.status === 403 && remote) {
+        const url = figmaNodeUrl(targetFileKey, targetNodeId, fallbackName)
+        return {
+          fileKey: targetFileKey,
+          fileName: fallbackName,
+          version: '',
+          nodeId: targetNodeId,
+          name: fallbackName,
+          type: 'COMPONENT_SET',
+          url,
+          ...(fallbackDesc ? { description: fallbackDesc } : {}),
+          remote: true,
+          ...(sourceFileKey ? { sourceFileKey } : {}),
+          ...(sourceNodeId ? { sourceNodeId } : {}),
+          libraryAccessRequired: true,
+          requestMessage: `Hi! Could you grant me view access to the Figma library file "${fallbackName}" (${url})?`,
+          variants: [],
+          animations: [],
+          cached: false,
+        }
+      }
+      throw err
+    }
+
+    const params = new URLSearchParams({ ids: targetNodeId, depth: '5' })
+    const raw = await request(
+      'GET',
+      `/files/${encodeURIComponent(targetFileKey)}/nodes?${params.toString()}`,
+    )
+    const parsed = fileNodesResponseSchema.safeParse(raw)
+    if (!parsed.success)
+      throw new FigmaApiError(502, 'Figma component lookup returned unexpected data')
+    const entry = parsed.data.nodes[targetNodeId]
+    if (!entry?.document) {
+      throw new FigmaApiError(
+        404,
+        `Component ${targetNodeId} was not found in file ${targetFileKey}`,
+      )
+    }
+    const styleNames: Record<string, string> = {}
+    for (const [sid, meta] of Object.entries(entry.styles ?? {})) {
+      styleNames[sid] = meta.name
+    }
+    const setSpec = extractDesignSpec(entry.document, {
+      maxDepth: 5,
+      styleNames,
+      ...(entry.components ? { components: entry.components } : {}),
+      ...(entry.componentSets ? { componentSets: entry.componentSets } : {}),
+    })
+
+    const isSet = setSpec.type === 'COMPONENT_SET'
+    const variantNodes = isSet
+      ? (setSpec.children ?? []).filter((c) => c.type === 'COMPONENT').slice(0, 30)
+      : [setSpec]
+    const baseNode =
+      (baseVariantId ? variantNodes.find((v) => v.id === baseVariantId) : undefined) ??
+      variantNodes[0] ??
+      setSpec
+
+    const variants: FigmaComponentVariantEntry[] = variantNodes.map((v) => {
+      const isBase = v.id === baseNode.id
+      return {
+        nodeId: v.id,
+        name: v.name,
+        props: parseVariantNameProps(v.name),
+        ...(v.bounds ? { bounds: v.bounds } : {}),
+        ...(isBase ? { isBase: true } : { diff: diffVariantSpecs(baseNode, v) }),
+      }
+    })
+
+    const animations = await enrichAnimations(targetFileKey, setSpec, indexSpecNodes(setSpec))
+
+    let thumbnailUrl = head.thumbnailUrl
+    try {
+      const exported = await exportImages(targetFileKey, [targetNodeId], {
+        format: 'png',
+        scale: 1,
+        refresh: opts.refresh,
+      })
+      const imgUrl = exported.images[0]?.url
+      if (imgUrl) thumbnailUrl = imgUrl
+    } catch {
+      // Optional preview
+    }
+
+    return {
+      fileKey: targetFileKey,
+      fileName: head.name,
+      version: head.version,
+      nodeId: targetNodeId,
+      name: setSpec.name,
+      type: isSet ? 'COMPONENT_SET' : 'COMPONENT',
+      url: figmaNodeUrl(targetFileKey, targetNodeId, head.name),
+      ...((setSpec.componentInfo?.description ?? fallbackDesc)
+        ? { description: setSpec.componentInfo?.description ?? fallbackDesc }
+        : {}),
+      ...(remote ? { remote: true } : {}),
+      ...(sourceFileKey ? { sourceFileKey } : {}),
+      ...(sourceNodeId ? { sourceNodeId } : {}),
+      ...(setSpec.componentInfo?.propertyDefinitions
+        ? { propertyDefinitions: setSpec.componentInfo.propertyDefinitions }
+        : {}),
+      variants,
+      animations,
+      baseSpec: baseNode,
+      ...(thumbnailUrl ? { thumbnailUrl } : {}),
+      cached: false,
     }
   }
 
@@ -1379,6 +1961,8 @@ export function createFigmaClient(options: FigmaClientOptions) {
     getCachedFileIndex,
     getFileIndex,
     inspectNode,
+    inspectComponent,
+    resolvePublishedComponent,
     getTokens,
     getFileImageFills,
     fetchOriginalImage,

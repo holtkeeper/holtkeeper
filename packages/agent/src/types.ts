@@ -7,10 +7,18 @@ import type { AgentRuntime, TranscriptSink } from './transcript.ts'
 /** What the agent may do in the checkout. */
 export type AgentCapability = 'read' | 'search'
 
+/** Image passed to a one-shot agent run for multimodal inspection or OCR. */
+export interface AgentImageInput {
+  bytes: Uint8Array
+  mediaType: string
+}
+
 export interface AgentTask<Output = unknown> {
   /** Checkout the agent works in; it must not touch anything outside. */
   dir: string
   prompt: string
+  /** Optional images attached to the initial user message (for one-shot vision calls). */
+  images?: readonly AgentImageInput[]
   system?: string
   /** Default `['read', 'search']`. */
   capabilities?: AgentCapability[]

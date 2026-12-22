@@ -265,4 +265,76 @@ describe('serveToolsets', () => {
     const unknown = await (await call('fooUtil', {}, both)).json()
     expect(JSON.stringify(unknown)).toContain('Its tools are: ask, echo.')
   })
+
+  test('rejects unknown arguments with did-you-mean suggestions before invoking the tool', async () => {
+    let called = false
+    const recorded: { tool: string; ok: boolean }[] = []
+    const toolsets = [
+      {
+        name: 'jira',
+        tools: [
+          defineTool({
+            name: 'jira_read',
+            description: 'Read Jira',
+            input: z.object({
+              action: z.enum(['search', 'get']).optional(),
+              key: z.string().optional(),
+            }),
+            run: async () => {
+              called = true
+              return 'ok'
+            },
+          }),
+        ],
+      },
+      {
+        name: 'figma',
+        tools: [
+          defineTool({
+            name: 'figma_inspect',
+            description: 'Inspect Figma',
+            input: z.object({
+              fileKey: z.string().optional(),
+              nodeId: z.string().optional(),
+            }),
+            run: async () => 'ok',
+          }),
+        ],
+      },
+    ]
+    const send = (name: string, args: Record<string, unknown>) =>
+      serveToolsets(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: both },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 12,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }),
+        }),
+        toolsets,
+        {
+          principal,
+          usage: { record: (entry) => void recorded.push({ tool: entry.tool, ok: entry.ok }) },
+          now: () => new Date('2026-01-07T10:00:00Z'),
+        },
+      )
+
+    const jiraBad = await (await send('jira_read', { issueKey: 'DGT-1072' })).json()
+    expect(called).toBe(false)
+    expect(jiraBad).toMatchObject({ id: 12, result: { isError: true } })
+    expect(textOf(jiraBad)).toContain('Unknown parameter "issueKey" for jira_read')
+    expect(textOf(jiraBad)).toContain('did you mean "key"?')
+    expect(recorded).toEqual([{ tool: 'jira_read', ok: false }])
+
+    const figmaBad = await (await send('figma_inspect', { node_id: '1:2' })).json()
+    expect(textOf(figmaBad)).toContain('Unknown parameter "node_id" for figma_inspect')
+    expect(textOf(figmaBad)).toContain('did you mean "nodeId"?')
+
+    const valid = await (await send('jira_read', { key: 'DGT-1072' })).json()
+    expect(called).toBe(true)
+    expect(textOf(valid)).toBe('ok')
+  })
 })
