@@ -637,6 +637,40 @@ export interface JiraOperationsDeps {
   ) => Promise<{ status: number; body: unknown }>
 }
 
+const PROJECTS_CACHE_TTL_MS = 10 * 60_000
+const SEARCH_FIELD_LIST = [
+  'summary',
+  'status',
+  'issuetype',
+  'priority',
+  'assignee',
+  'reporter',
+  'labels',
+  'created',
+  'updated',
+  'project',
+]
+
+const splitJqlOrderBy = (jql: string): { whereClause: string; orderClause: string } => {
+  const trimmed = jql.trim()
+  if (/^order\s+by\b/iu.test(trimmed)) return { whereClause: '', orderClause: trimmed }
+  const match = /^(.*?)\s+(order\s+by\s+.+)$/isu.exec(trimmed)
+  return match
+    ? { whereClause: match[1]!.trim(), orderClause: match[2]!.trim() }
+    : { whereClause: trimmed, orderClause: '' }
+}
+
+const isTriviallyUnboundedWhere = (whereClause: string): boolean => {
+  const lower = whereClause.trim().toLowerCase()
+  return lower === '' || lower === 'created is not empty' || lower === 'updated is not empty'
+}
+
+const isUnboundedJqlError = (status: number, body: unknown): boolean =>
+  status === 400 &&
+  body !== null &&
+  typeof body === 'object' &&
+  JSON.stringify(body).toLowerCase().includes('unbounded jql')
+
 export function createJiraOperations(deps: JiraOperationsDeps) {
   const { flavor, api, browse, authorization, send, allowedKey, allowedProject, request } = deps
 
@@ -649,6 +683,164 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
   let linkTypesCache: Promise<JiraIssueLinkType[]> | undefined
   const createMetaCache = new Map<string, { at: number; value: JiraProjectCreateMeta }>()
   const CREATE_META_TTL_MS = 30 * 60_000
+  let projectsCache:
+    | { at: number; projects: { key: string; name: string }[]; definitiveEmpty: boolean }
+    | undefined
+
+  const loadAccessibleProjects = async (): Promise<{
+    projects: { key: string; name: string }[]
+    definitiveEmpty: boolean
+  }> => {
+    if (projectsCache && Date.now() - projectsCache.at < PROJECTS_CACHE_TTL_MS) {
+      return { projects: projectsCache.projects, definitiveEmpty: projectsCache.definitiveEmpty }
+    }
+    const projectItemSchema = z.object({ key: z.string(), name: z.string() })
+    const pagedSchema = z.object({
+      values: z.array(projectItemSchema).default([]),
+      isLast: z.boolean().optional(),
+    })
+    const collected: { key: string; name: string }[] = []
+    let startAt = 0
+    let searchOk = false
+    while (collected.length < 500) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential pagination over Jira projects
+      const res = await request('GET', `${api}/project/search?startAt=${startAt}&maxResults=100`)
+      if (res.status !== 200) break
+      const parsed = pagedSchema.safeParse(res.body)
+      if (!parsed.success) break
+      searchOk = true
+      for (const p of parsed.data.values) {
+        if (allowedProject(p.key.toUpperCase())) collected.push(p)
+      }
+      if (parsed.data.isLast === true || parsed.data.values.length < 100) break
+      startAt += parsed.data.values.length
+    }
+    if (searchOk) {
+      const result = { projects: collected, definitiveEmpty: collected.length === 0 }
+      projectsCache = { at: Date.now(), ...result }
+      return result
+    }
+    const fallback = await request('GET', `${api}/project`)
+    if (fallback.status !== 200) return { projects: [], definitiveEmpty: false }
+    const parsedList = z.array(projectItemSchema).safeParse(fallback.body)
+    if (!parsedList.success) return { projects: [], definitiveEmpty: false }
+    const filtered = parsedList.data.filter((p) => allowedProject(p.key.toUpperCase()))
+    const result = { projects: filtered, definitiveEmpty: filtered.length === 0 }
+    projectsCache = { at: Date.now(), ...result }
+    return result
+  }
+
+  const boundCloudJql = async (
+    jql: string,
+    forceProjectScope: boolean,
+  ): Promise<{ jql: string; noAccessibleProjects: boolean }> => {
+    const { whereClause, orderClause } = splitJqlOrderBy(jql)
+    const loaded = await loadAccessibleProjects().catch(() => ({
+      projects: [],
+      definitiveEmpty: false,
+    }))
+    const keys = loaded.projects.map((p) => p.key.toUpperCase())
+    if (loaded.definitiveEmpty && keys.length === 0) {
+      return { jql: jql.trim(), noAccessibleProjects: true }
+    }
+    const bound =
+      keys.length > 0 ? `project in (${keys.map((k) => `"${k}"`).join(', ')})` : 'updated >= -3650d'
+    if (isTriviallyUnboundedWhere(whereClause)) {
+      return { jql: orderClause ? `${bound} ${orderClause}` : bound, noAccessibleProjects: false }
+    }
+    if (forceProjectScope) {
+      return {
+        jql: `${bound} AND (${whereClause})${orderClause ? ` ${orderClause}` : ''}`,
+        noAccessibleProjects: false,
+      }
+    }
+    return { jql: jql.trim(), noAccessibleProjects: false }
+  }
+
+  const searchIssuesPage = async (
+    jql: string,
+    options: { limit?: number; nextPageToken?: string; startAt?: number } = {},
+  ): Promise<JiraSearchPage> => {
+    const limit = Math.min(Math.max(options.limit ?? 30, 1), 100)
+    const path = flavor === 'cloud' ? 'search/jql' : 'search'
+    const executeCloudSearch = (queryJql: string) => {
+      if (queryJql.length > 1800) {
+        return request('POST', `${api}/${path}`, {
+          jql: queryJql,
+          fields: SEARCH_FIELD_LIST,
+          maxResults: limit,
+          ...(options.nextPageToken ? { nextPageToken: options.nextPageToken } : {}),
+        })
+      }
+      const params = new URLSearchParams({
+        jql: queryJql,
+        fields: SEARCH_FIELD_LIST.join(','),
+        maxResults: String(limit),
+        ...(options.nextPageToken ? { nextPageToken: options.nextPageToken } : {}),
+      })
+      return request('GET', `${api}/${path}?${params.toString()}`)
+    }
+
+    let status: number
+    let body: unknown
+    if (flavor === 'cloud') {
+      const { whereClause } = splitJqlOrderBy(jql)
+      let effectiveJql = jql.trim()
+      if (isTriviallyUnboundedWhere(whereClause)) {
+        const bounded = await boundCloudJql(jql, false)
+        if (bounded.noAccessibleProjects) return { issues: [], total: 0, isLast: true }
+        effectiveJql = bounded.jql
+      }
+      ;({ status, body } = await executeCloudSearch(effectiveJql))
+      if (isUnboundedJqlError(status, body)) {
+        const retried = await boundCloudJql(jql, true)
+        if (retried.noAccessibleProjects) return { issues: [], total: 0, isLast: true }
+        if (retried.jql !== effectiveJql) {
+          ;({ status, body } = await executeCloudSearch(retried.jql))
+        }
+      }
+    } else {
+      const params = new URLSearchParams({
+        jql,
+        fields: SEARCH_FIELD_LIST.join(','),
+        maxResults: String(limit),
+        validateQuery: 'warn',
+        ...(options.startAt && options.startAt > 0
+          ? { startAt: String(Math.floor(options.startAt)) }
+          : {}),
+      })
+      ;({ status, body } = await request('GET', `${api}/${path}?${params.toString()}`))
+    }
+
+    if (status !== 200) throw failed('issue search', status, body)
+    const parsed = searchPageSchema.safeParse(body)
+    if (!parsed.success) throw new JiraApiError(status, 'Jira search returned unexpected data')
+    const issues = parsed.data.issues
+      .filter((raw) => allowedKey(raw.key))
+      .map((raw) => toSummary(raw.key, raw.fields, browse))
+    if (flavor === 'cloud') {
+      const isLast =
+        parsed.data.isLast === true || !parsed.data.nextPageToken || parsed.data.issues.length === 0
+      return {
+        issues,
+        ...(!isLast && parsed.data.nextPageToken
+          ? { nextPageToken: parsed.data.nextPageToken }
+          : {}),
+        ...(parsed.data.total !== undefined ? { total: parsed.data.total } : {}),
+        isLast,
+      }
+    }
+    const nextStartAt = (parsed.data.startAt ?? options.startAt ?? 0) + parsed.data.issues.length
+    const isLast =
+      parsed.data.issues.length < limit ||
+      (parsed.data.total !== undefined && nextStartAt >= parsed.data.total)
+    return {
+      issues,
+      ...(!isLast ? { nextStartAt } : {}),
+      ...(parsed.data.total !== undefined ? { total: parsed.data.total } : {}),
+      isLast,
+    }
+  }
 
   const createMetaFieldSchema = z.object({
     fieldId: z.string().optional(),
@@ -894,94 +1086,38 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
       return trimmed ? searchUsers(trimmed, limit) : []
     },
 
-    async searchIssuesPage(
-      jql: string,
-      options: { limit?: number; nextPageToken?: string; startAt?: number } = {},
-    ): Promise<JiraSearchPage> {
-      const limit = Math.min(Math.max(options.limit ?? 30, 1), 100)
-      const fields =
-        'summary,status,issuetype,priority,assignee,reporter,labels,created,updated,project'
-      const params = new URLSearchParams({
-        jql,
-        fields,
-        maxResults: String(limit),
-        ...(flavor === 'datacenter' ? { validateQuery: 'warn' } : {}),
-        ...(flavor === 'cloud' && options.nextPageToken
-          ? { nextPageToken: options.nextPageToken }
-          : {}),
-        ...(flavor === 'datacenter' && options.startAt && options.startAt > 0
-          ? { startAt: String(Math.floor(options.startAt)) }
-          : {}),
-      })
-      const path = flavor === 'cloud' ? 'search/jql' : 'search'
-      const { status, body } = await request('GET', `${api}/${path}?${params.toString()}`)
-      if (status !== 200) throw failed('issue search', status, body)
-      const parsed = searchPageSchema.safeParse(body)
-      if (!parsed.success) throw new JiraApiError(status, 'Jira search returned unexpected data')
-      const issues = parsed.data.issues
-        .filter((raw) => allowedKey(raw.key))
-        .map((raw) => toSummary(raw.key, raw.fields, browse))
-      if (flavor === 'cloud') {
-        const isLast =
-          parsed.data.isLast === true ||
-          !parsed.data.nextPageToken ||
-          parsed.data.issues.length === 0
-        return {
-          issues,
-          ...(!isLast && parsed.data.nextPageToken
-            ? { nextPageToken: parsed.data.nextPageToken }
-            : {}),
-          ...(parsed.data.total !== undefined ? { total: parsed.data.total } : {}),
-          isLast,
-        }
-      }
-      const nextStartAt = (parsed.data.startAt ?? options.startAt ?? 0) + parsed.data.issues.length
-      const isLast =
-        parsed.data.issues.length < limit ||
-        (parsed.data.total !== undefined && nextStartAt >= parsed.data.total)
-      return {
-        issues,
-        ...(!isLast ? { nextStartAt } : {}),
-        ...(parsed.data.total !== undefined ? { total: parsed.data.total } : {}),
-        isLast,
-      }
-    },
+    searchIssuesPage,
 
     async searchIssues(
       jql: string,
       options: { limit?: number } = {},
     ): Promise<JiraRichIssueSummary[]> {
-      const limit = Math.min(Math.max(options.limit ?? 30, 1), 100)
-      const fields =
-        'summary,status,issuetype,priority,assignee,reporter,labels,created,updated,project'
-      const params = new URLSearchParams({
-        jql,
-        fields,
-        maxResults: String(limit),
-        ...(flavor === 'datacenter' ? { validateQuery: 'warn' } : {}),
-      })
-      const path = flavor === 'cloud' ? 'search/jql' : 'search'
-      const { status, body } = await request('GET', `${api}/${path}?${params.toString()}`)
-      if (status !== 200) throw failed('issue search', status, body)
-      const parsed = searchPageSchema.safeParse(body)
-      if (!parsed.success) throw new JiraApiError(status, 'Jira search returned unexpected data')
-      return parsed.data.issues
-        .filter((raw) => allowedKey(raw.key))
-        .map((raw) => toSummary(raw.key, raw.fields, browse))
+      return (await searchIssuesPage(jql, options)).issues
     },
 
     async countIssues(jql?: string): Promise<number | undefined> {
-      const clean = jql?.trim()
+      const clean = jql?.trim() ?? ''
       if (flavor === 'cloud') {
-        const res = await request('POST', `${api}/search/approximate-count`, {
-          jql: clean || 'created IS NOT EMPTY',
+        const initial = await boundCloudJql(clean, false)
+        if (initial.noAccessibleProjects) return 0
+        let res = await request('POST', `${api}/search/approximate-count`, {
+          jql: initial.jql,
         }).catch(() => undefined)
+        if (res && isUnboundedJqlError(res.status, res.body)) {
+          const retried = await boundCloudJql(clean, true)
+          if (retried.noAccessibleProjects) return 0
+          if (retried.jql !== initial.jql) {
+            res = await request('POST', `${api}/search/approximate-count`, {
+              jql: retried.jql,
+            }).catch(() => undefined)
+          }
+        }
         if (!res || res.status !== 200) return undefined
         const parsed = approxCountSchema.safeParse(res.body)
         return parsed.success ? parsed.data.count : undefined
       }
       const params = new URLSearchParams({
-        jql: clean ?? '',
+        jql: clean,
         maxResults: '1',
         fields: 'key',
       })
@@ -1376,21 +1512,7 @@ export function createJiraOperations(deps: JiraOperationsDeps) {
     setIssueProperty,
 
     async listAccessibleProjects(): Promise<{ key: string; name: string }[]> {
-      const projectItemSchema = z.object({ key: z.string(), name: z.string() })
-      const pagedSchema = z.object({ values: z.array(projectItemSchema).default([]) })
-      const first = await request('GET', `${api}/project/search?maxResults=100`)
-      if (first.status === 200) {
-        const parsed = pagedSchema.safeParse(first.body)
-        if (parsed.success) {
-          return parsed.data.values.filter((p) => allowedProject(p.key.toUpperCase()))
-        }
-      }
-      const fallback = await request('GET', `${api}/project`)
-      if (fallback.status !== 200) return []
-      const parsedList = z.array(projectItemSchema).safeParse(fallback.body)
-      return parsedList.success
-        ? parsedList.data.filter((p) => allowedProject(p.key.toUpperCase()))
-        : []
+      return (await loadAccessibleProjects()).projects
     },
 
     async getCreateMeta(projectKey: string, issueType?: string): Promise<JiraProjectCreateMeta> {

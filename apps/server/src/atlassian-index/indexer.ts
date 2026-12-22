@@ -394,6 +394,12 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       }
     }
 
+    const projects = await global.client.listAccessibleProjects().catch(() => [])
+    const projectClause =
+      projects.length > 0
+        ? `project in (${projects.map((p) => `"${p.key.toUpperCase()}"`).join(', ')})`
+        : undefined
+
     const nowMs = deps.now().getTime()
     const countedMs = state.totalCountedAt ? Date.parse(state.totalCountedAt) : 0
     if (
@@ -401,7 +407,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       !Number.isFinite(countedMs) ||
       nowMs - countedMs >= COUNT_TTL_MS
     ) {
-      const counted = await global.client.countIssues().catch(() => undefined)
+      const counted = await global.client.countIssues(projectClause).catch(() => undefined)
       if (counted !== undefined) {
         state.totalEstimated = counted
         state.totalCountedAt = deps.now().toISOString()
@@ -416,7 +422,10 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     try {
       if (state.highWaterUpdated && remaining > 0) {
         const incLimit = Math.min(remaining, 25)
-        const incJql = `updated >= "${formatJqlDate(state.highWaterUpdated)}" ORDER BY updated DESC`
+        const incWhere = [projectClause, `updated >= "${formatJqlDate(state.highWaterUpdated)}"`]
+          .filter(Boolean)
+          .join(' AND ')
+        const incJql = `${incWhere} ORDER BY updated DESC`
         const incPage = await global.client.searchIssuesPage(incJql, { limit: incLimit })
         remaining -= incPage.issues.length
         const incResult = await fetchAndStoreJiraSummaries(
@@ -443,8 +452,10 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
           const fetchPage = async (useFallbackBefore: boolean) => {
             const jql =
               useFallbackBefore && state.backfillBeforeUpdated
-                ? `updated <= "${formatJqlDate(state.backfillBeforeUpdated)}" ORDER BY updated DESC`
-                : 'ORDER BY updated DESC'
+                ? `${[projectClause, `updated <= "${formatJqlDate(state.backfillBeforeUpdated)}"`].filter(Boolean).join(' AND ')} ORDER BY updated DESC`
+                : projectClause
+                  ? `${projectClause} ORDER BY updated DESC`
+                  : 'ORDER BY updated DESC'
             return global.client.searchIssuesPage(jql, {
               limit: remaining,
               ...(!useFallbackBefore && state.backfillNextPageToken

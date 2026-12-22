@@ -4068,7 +4068,18 @@ export interface McpTokenView {
    * view, audit event or statistic carries it.
    */
   secretReports: SecretReportingMode
+  disabledScopes: McpToolScope[]
 }
+
+export type McpToolScope =
+  | 'packages'
+  | 'reviews'
+  | 'commits'
+  | 'releases'
+  | 'jira'
+  | 'confluence'
+  | 'figma'
+  | 'ask'
 
 /** `GET /api/api-surface/mcp/tokens`: the caller's tokens. */
 export interface McpTokenList {
@@ -4095,7 +4106,8 @@ export interface SecretReportsInfo {
 
 /** `PATCH /api/api-surface/mcp/tokens/:id`; never audited, so nobody sees who changed what. */
 export interface UpdateMcpTokenInput {
-  secretReports: SecretReportingMode
+  secretReports?: SecretReportingMode
+  disabledScopes?: McpToolScope[]
 }
 
 /** `POST /api/api-surface/mcp/tokens`. */
@@ -4105,6 +4117,7 @@ export interface CreateMcpTokenInput {
   expiresInDays?: number
   /** Default `SecretReportsInfo.defaultMode`. */
   secretReports?: SecretReportingMode
+  disabledScopes?: McpToolScope[]
 }
 
 /** Answer to `POST /api/api-surface/mcp/tokens`. */

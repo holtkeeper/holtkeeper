@@ -176,11 +176,41 @@ async function setupFixture() {
 
   const jiraFetch = async (input: string, init?: RequestInit) => {
     const url = new URL(input)
+    if (url.pathname === '/rest/api/3/project/search') {
+      return json({
+        values: [
+          { key: 'DGT', name: 'Dragon Tiger' },
+          { key: 'BCT', name: 'Baccarat' },
+        ],
+        isLast: true,
+      })
+    }
     if (url.pathname === '/rest/api/3/search/approximate-count' && init?.method === 'POST') {
+      const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { jql?: string }
+      if (!body.jql?.includes('project in')) {
+        return json(
+          {
+            errorMessages: [
+              'Unbounded JQL queries are not allowed here. Please add a search restriction to your query.',
+            ],
+          },
+          400,
+        )
+      }
       return json({ count: 2 })
     }
     if (url.pathname === '/rest/api/3/search/jql') {
       const jql = url.searchParams.get('jql') ?? ''
+      if (!jql.includes('project in')) {
+        return json(
+          {
+            errorMessages: [
+              'Unbounded JQL queries are not allowed here. Please add a search restriction to your query.',
+            ],
+          },
+          400,
+        )
+      }
       const token = url.searchParams.get('nextPageToken')
       if (jql.includes('updated >=')) {
         return json({ issues: [jiraIssues.get('DGT-2')], isLast: true })
@@ -238,7 +268,7 @@ async function setupFixture() {
 
 describe('Atlassian historical backfill, rate limiting, and knowledge stats', () => {
   test('backfills across sweeps, exposes detailed breakdown via /api/jira/knowledge, and rebuilds', async () => {
-    const { deps, app } = await setupFixture()
+    const { deps, app, clock } = await setupFixture()
     const indexer = atlassianIndexerFor(deps)
 
     const sweep1 = await indexer.sweep({ maxJira: 1, maxConfluence: 1 })
@@ -286,6 +316,7 @@ describe('Atlassian historical backfill, rate limiting, and knowledge stats', ()
     expect(rebuilt.jira.indexedIssues).toBe(2)
     expect(rebuilt.jira.backfillComplete).toBe(false)
 
+    await clock.advance(15_000)
     const rebuildPage2 = await indexer.sweep({ maxJira: 2, maxConfluence: 1 })
     expect(rebuildPage2.jiraBackfillComplete).toBe(true)
   })

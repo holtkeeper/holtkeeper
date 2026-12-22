@@ -1,5 +1,5 @@
-import type { McpTokenView, SecretReportingMode } from '@holtkeeper/api'
-import { KeyRound, ShieldAlert, Trash2, Wrench } from 'lucide-react'
+import type { McpTokenView, McpToolScope, SecretReportingMode } from '@holtkeeper/api'
+import { KeyRound, ShieldAlert, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
 import { type ReactNode, useDeferredValue, useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
@@ -25,6 +25,7 @@ import {
   groupTools,
   mcpClients,
   mcpSetup,
+  mcpToolScopeOptions,
   tokenLifetimes,
   toolParams,
 } from '../../lib/mcp.ts'
@@ -56,6 +57,7 @@ import { PersonalFigmaCard } from './PersonalFigmaCard.tsx'
 import { PersonalGitLabCard } from './PersonalGitLabCard.tsx'
 import { PersonalJiraCard } from './PersonalJiraCard.tsx'
 import { SecretReportsChoice } from './SecretReportsChoice.tsx'
+import { ToolScopesChoice } from './ToolScopesChoice.tsx'
 
 /** Where the endpoint lives as the server sees it, falling back to this origin. */
 const useEndpoint = () => useMcpUsage(7).data?.endpoint ?? `${window.location.origin}/mcp`
@@ -299,9 +301,11 @@ function TokensPanel({
   const [name, setName] = useState('')
   const [lifetime, setLifetime] = useState<(typeof tokenLifetimes)[number]['id']>('90')
   const [reporting, setReporting] = useState<SecretReportingMode | undefined>(undefined)
+  const [disabledScopes, setDisabledScopes] = useState<McpToolScope[]>([])
   const [secret, setSecret] = useState<string | undefined>(undefined)
   const [revoking, setRevoking] = useState<string | undefined>(undefined)
   const [changing, setChanging] = useState<McpTokenView | undefined>(undefined)
+  const [editingScopes, setEditingScopes] = useState<McpTokenView | undefined>(undefined)
   const reports = tokens.data?.secretReports
   const mode = reporting ?? reports?.defaultMode ?? 'named'
 
@@ -311,6 +315,7 @@ function TokensPanel({
       setSecret(undefined)
       setName('')
       setReporting(undefined)
+      setDisabledScopes([])
     }
   }
   const submit = () =>
@@ -319,6 +324,7 @@ function TokensPanel({
         name: name.trim() || 'MCP client',
         expiresInDays: Number(lifetime),
         ...(reports ? { secretReports: mode } : {}),
+        ...(disabledScopes.length ? { disabledScopes } : {}),
       },
       {
         onSuccess: (result) => setSecret(result.secret),
@@ -344,6 +350,7 @@ function TokensPanel({
         <TokenTable
           tokens={tokens.data.tokens}
           onRevoke={setRevoking}
+          onScopes={setEditingScopes}
           {...(reports ? { onReports: setChanging } : {})}
         />
       ) : (
@@ -360,7 +367,7 @@ function TokensPanel({
         description={
           secret
             ? 'Copy it now; it is not shown again.'
-            : 'Read-only access as you, to every Holtkeeper MCP tool.'
+            : 'Choose which Holtkeeper MCP tool scopes this token exposes.'
         }
         footer={
           secret ? (
@@ -403,10 +410,14 @@ function TokensPanel({
                 options={tokenLifetimes}
               />
             </div>
+            <ToolScopesChoice disabledScopes={disabledScopes} onChange={setDisabledScopes} />
             {reports ? <SecretReportsChoice value={mode} onChange={setReporting} /> : null}
           </div>
         )}
       </Dialog>
+      {editingScopes ? (
+        <TokenScopesDialog token={editingScopes} onClose={() => setEditingScopes(undefined)} />
+      ) : null}
       {changing && reports ? (
         <TokenReportsDialog token={changing} onClose={() => setChanging(undefined)} />
       ) : null}
@@ -481,13 +492,66 @@ function TokenReportsDialog({ token, onClose }: { token: McpTokenView; onClose: 
   )
 }
 
+function TokenScopesDialog({ token, onClose }: { token: McpTokenView; onClose: () => void }) {
+  const update = useUpdateMcpToken()
+  const [disabledScopes, setDisabledScopes] = useState<McpToolScope[]>(token.disabledScopes)
+  const unchanged =
+    disabledScopes.length === token.disabledScopes.length &&
+    disabledScopes.every((scope, index) => scope === token.disabledScopes[index])
+  const save = () =>
+    update.mutate(
+      { tokenId: token.id, input: { disabledScopes } },
+      {
+        onSuccess: () => {
+          notify.success(
+            'Tool scopes updated',
+            disabledScopes.length
+              ? `Disabled ${disabledScopes.join(', ')} on ${token.name}. Reconnect your client to refresh tools/list.`
+              : `All tool scopes enabled on ${token.name}.`,
+          )
+          onClose()
+        },
+        onError: (error) => notify.error('Not updated', messageOf(error)),
+      },
+    )
+  return (
+    <Dialog
+      isOpen
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+      title={`Tool scopes of ${token.name}`}
+      description="Applies on the next request. Reconnect your MCP client to refresh tools/list."
+      footer={
+        <>
+          <Button variant="tertiary" onPress={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            onPress={save}
+            isPending={update.isPending}
+            isDisabled={unchanged}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
+      <ToolScopesChoice disabledScopes={disabledScopes} onChange={setDisabledScopes} />
+    </Dialog>
+  )
+}
+
 function TokenTable({
   tokens,
   onRevoke,
+  onScopes,
   onReports,
 }: {
   tokens: readonly McpTokenView[]
   onRevoke: (id: string) => void
+  onScopes: (token: McpTokenView) => void
   /** Opens the secret reports choice of a token; absent while the feature is off. */
   onReports?: (token: McpTokenView) => void
 }) {
@@ -553,7 +617,16 @@ function TokenTable({
                   </Tag>
                 </Td>
                 <Td>
-                  <Tag>Read</Tag>
+                  {token.disabledScopes.length === 0 ? (
+                    <Tag tone="success">All tools</Tag>
+                  ) : (
+                    <Tag tone="warning">
+                      {mcpToolScopeOptions.length - token.disabledScopes.length}/
+                      {mcpToolScopeOptions.length} scopes · off:{' '}
+                      {token.disabledScopes.slice(0, 3).join(', ')}
+                      {token.disabledScopes.length > 3 ? '…' : ''}
+                    </Tag>
+                  )}
                 </Td>
                 {onReports ? (
                   <Td>
@@ -573,6 +646,15 @@ function TokenTable({
                   {formatCount(calls.get(token.id) ?? 0)}
                 </Td>
                 <Td align="right" className="whitespace-nowrap">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    aria-label={`Tool scopes of ${token.name}`}
+                    onPress={() => onScopes(token)}
+                  >
+                    <SlidersHorizontal className="size-3.5" />
+                  </Button>
                   {onReports ? (
                     <Button
                       size="sm"

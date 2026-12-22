@@ -1163,6 +1163,11 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
               clauses.push(`status = "${escapeJql(status)}"`)
             }
 
+            if (!rawInput.project && caller.mode === 'shared' && caller.allowedProjects?.length) {
+              clauses.push(
+                `project in (${caller.allowedProjects.map((k) => `"${escapeJql(k)}"`).join(', ')})`,
+              )
+            }
             if (rawInput.query) clauses.push(`text ~ "${escapeJql(rawInput.query)}"`)
             if (rawInput.jql) clauses.push(`(${rawInput.jql})`)
 

@@ -732,4 +732,82 @@ describe('jiraClient rich operations', () => {
     expect(d2.issues.map((i) => i.key)).toEqual(['DC-1'])
     expect(d2.isLast).toBe(true)
   })
+
+  test('bounds unbounded cloud JQL with accessible projects, retries on 400 unbounded error, and switches to POST for long JQL', async () => {
+    const seen: { method: string; path: string; jql: string }[] = []
+    const client = jiraClient({
+      url: 'https://example.atlassian.net',
+      flavor: 'cloud',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input, init) => {
+        const url = new URL(input)
+        const method = init?.method ?? 'GET'
+        if (url.pathname === '/rest/api/3/project/search') {
+          return json({
+            values: [
+              { key: 'DGT', name: 'Dragon Tiger' },
+              { key: 'BCT', name: 'Baccarat' },
+            ],
+            isLast: true,
+          })
+        }
+        if (url.pathname === '/rest/api/3/search/approximate-count' && method === 'POST') {
+          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            jql?: string
+          }
+          seen.push({ method, path: url.pathname, jql: body.jql ?? '' })
+          if (!body.jql?.includes('project in')) {
+            return json({ errorMessages: ['Unbounded JQL queries are not allowed here.'] }, 400)
+          }
+          return json({ count: 7 })
+        }
+        if (url.pathname === '/rest/api/3/search/jql') {
+          const jql =
+            method === 'POST'
+              ? ((JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { jql?: string })
+                  .jql ?? '')
+              : (url.searchParams.get('jql') ?? '')
+          seen.push({ method, path: url.pathname, jql })
+          if (!jql.includes('project in')) {
+            return json({ errorMessages: ['Unbounded JQL queries are not allowed here.'] }, 400)
+          }
+          return json({
+            issues: [{ key: 'DGT-1', fields: { summary: 'Bounded hit' } }],
+            isLast: true,
+          })
+        }
+        return json({}, 404)
+      },
+    })
+
+    expect(await client.countIssues()).toBe(7)
+    const bare = await client.searchIssuesPage('ORDER BY updated DESC', { limit: 10 })
+    expect(bare.issues.map((i) => i.key)).toEqual(['DGT-1'])
+    const reactive = await client.searchIssuesPage('statusCategory != Done ORDER BY updated DESC')
+    expect(reactive.issues.map((i) => i.key)).toEqual(['DGT-1'])
+    expect(
+      seen.some((c) => c.jql.includes('project in ("DGT", "BCT") AND (statusCategory != Done)')),
+    ).toBe(true)
+
+    const longJql = `project in ("DGT", "BCT") AND (${Array.from({ length: 120 }, (_, i) => `labels = "lbl${i}"`).join(' OR ')})`
+    await client.searchIssuesPage(longJql, { limit: 5 })
+    expect(seen.at(-1)?.method).toBe('POST')
+
+    const noProjClient = jiraClient({
+      url: 'https://example.atlassian.net',
+      flavor: 'cloud',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input) => {
+        const url = new URL(input)
+        if (url.pathname === '/rest/api/3/project/search') return json({}, 403)
+        if (url.pathname === '/rest/api/3/project') return json({}, 403)
+        if (url.pathname === '/rest/api/3/search/jql') {
+          expect(url.searchParams.get('jql')).toBe('updated >= -3650d ORDER BY updated DESC')
+          return json({ issues: [], isLast: true })
+        }
+        return json({}, 404)
+      },
+    })
+    expect((await noProjClient.searchIssuesPage('ORDER BY updated DESC')).issues).toEqual([])
+  })
 })

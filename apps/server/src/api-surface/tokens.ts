@@ -1,6 +1,6 @@
 import type { Action, Grant, Principal } from '@holtkeeper/access'
 import { grantSchema } from '@holtkeeper/access'
-import type { McpTokenView, SecretReportingMode } from '@holtkeeper/api'
+import type { McpTokenView, McpToolScope, SecretReportingMode } from '@holtkeeper/api'
 import { DEFAULT_REPORTING_MODE, reportingModes } from '@holtkeeper/secret-reports'
 import type { KvStore, UserStore } from '@holtkeeper/store'
 import { z } from 'zod'
@@ -23,6 +23,23 @@ const tokenKey = (hash: string) => `mcp:token:${hash}`
 const ownerKey = (principalId: string) => `mcp:tokens:${principalId}`
 const touchEveryMs = 3_600_000
 
+export const mcpToolScopes = [
+  'packages',
+  'reviews',
+  'commits',
+  'releases',
+  'jira',
+  'confluence',
+  'figma',
+  'ask',
+] as const satisfies readonly McpToolScope[]
+
+const normalizeDisabledScopes = (scopes: readonly McpToolScope[] | undefined): McpToolScope[] => {
+  if (!scopes?.length) return []
+  const set = new Set(scopes)
+  return mcpToolScopes.filter((scope) => set.has(scope))
+}
+
 const ownedTokenSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -32,6 +49,7 @@ const ownedTokenSchema = z.object({
   lastUsedAt: z.string().optional(),
   /** Absent on tokens issued before the choice existed: `DEFAULT_REPORTING_MODE`. */
   secretReports: z.enum(reportingModes).optional(),
+  disabledScopes: z.array(z.enum(mcpToolScopes)).optional(),
   hash: z.string(),
 })
 
@@ -78,8 +96,10 @@ const view = ({
   expiresAt,
   lastUsedAt,
   secretReports,
-}: Omit<McpTokenView, 'secretReports'> & {
+  disabledScopes,
+}: Omit<McpTokenView, 'secretReports' | 'disabledScopes'> & {
   secretReports?: SecretReportingMode | undefined
+  disabledScopes?: readonly McpToolScope[] | undefined
 }): McpTokenView => ({
   id,
   name,
@@ -88,6 +108,7 @@ const view = ({
   ...(expiresAt ? { expiresAt } : {}),
   ...(lastUsedAt ? { lastUsedAt } : {}),
   secretReports: secretReports ?? DEFAULT_REPORTING_MODE,
+  disabledScopes: normalizeDisabledScopes(disabledScopes),
 })
 
 /** A stored token as its owner's list keeps it, without principal and session. */
@@ -140,7 +161,7 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
   const update = async (
     principalId: string,
     id: string,
-    patch: Pick<Partial<StoredToken>, 'secretReports'>,
+    patch: { secretReports?: SecretReportingMode; disabledScopes?: readonly McpToolScope[] },
   ) => {
     const tokens = await live(principalId)
     const token = tokens.find((item) => item.id === id)
@@ -150,10 +171,26 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
     const ttl = parsed.data.expiresAt
       ? Math.max(1, Math.ceil((Date.parse(parsed.data.expiresAt) - now().getTime()) / 1000))
       : undefined
-    await kv.set(tokenKey(token.hash), { ...parsed.data, ...patch }, ttl)
+    const nextStored: StoredToken = { ...parsed.data }
+    const nextOwned = { ...token }
+    if (patch.secretReports !== undefined) {
+      nextStored.secretReports = patch.secretReports
+      nextOwned.secretReports = patch.secretReports
+    }
+    if (patch.disabledScopes !== undefined) {
+      const normalized = normalizeDisabledScopes(patch.disabledScopes)
+      if (normalized.length) {
+        nextStored.disabledScopes = normalized
+        nextOwned.disabledScopes = normalized
+      } else {
+        delete nextStored.disabledScopes
+        delete nextOwned.disabledScopes
+      }
+    }
+    await kv.set(tokenKey(token.hash), nextStored, ttl)
     await kv.set(
       ownerKey(principalId),
-      tokens.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      tokens.map((item) => (item.id === id ? nextOwned : item)),
     )
     return true
   }
@@ -193,6 +230,7 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
         name: string
         expiresInDays: number
         secretReports?: SecretReportingMode
+        disabledScopes?: readonly McpToolScope[]
       },
     ) {
       const secret = randomSecret()
@@ -202,6 +240,7 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
         ? new Date(createdAt.getTime() + input.expiresInDays * 86_400_000).toISOString()
         : undefined
       const user = principal.provider === 'users' ? await users?.getUser(principal.id) : undefined
+      const disabledScopes = normalizeDisabledScopes(input.disabledScopes)
       const token: StoredToken = {
         id: hash.slice(0, 16),
         name: input.name,
@@ -209,6 +248,7 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
         createdAt: createdAt.toISOString(),
         ...(expiresAt ? { expiresAt } : {}),
         secretReports: input.secretReports ?? DEFAULT_REPORTING_MODE,
+        ...(disabledScopes.length ? { disabledScopes } : {}),
         hash,
         principal: { ...principal, grants: tokenGrants(principal.grants) },
         ...(user ? { sessionVersion: user.sessionVersion } : {}),
@@ -226,6 +266,12 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
      * Sets how one of the caller's tokens reports exposed secrets; `false` when it has none with
      * that id. Takes effect with the token's next request.
      */
+    updateToken: (
+      principal: Principal,
+      id: string,
+      patch: { secretReports?: SecretReportingMode; disabledScopes?: readonly McpToolScope[] },
+    ) => update(principal.id, id, patch),
+
     setReporting: (principal: Principal, id: string, mode: SecretReportingMode) =>
       update(principal.id, id, { secretReports: mode }),
 
@@ -252,6 +298,7 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
           principal: Principal
           token: string
           secretReports: SecretReportingMode
+          disabledScopes: McpToolScope[]
         }
       | undefined
     > {
@@ -296,6 +343,7 @@ export function mcpTokens({ kv, users, principalFor, now }: McpTokensOptions) {
         principal,
         token: stored.id,
         secretReports: stored.secretReports ?? DEFAULT_REPORTING_MODE,
+        disabledScopes: normalizeDisabledScopes(stored.disabledScopes),
       }
     },
   }

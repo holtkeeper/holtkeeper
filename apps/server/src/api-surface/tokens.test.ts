@@ -20,7 +20,31 @@ describe('mcpTokens', () => {
       new Request('http://localhost/mcp', { headers: { authorization: `Bearer ${secret}` } }),
     )
     expect(found?.secretReports).toBe('named')
+    expect(found?.disabledScopes).toEqual([])
     expect(Object.keys((await tokens.list(principal))[0] ?? {})).not.toContain('toolsets')
+  })
+
+  test('stores, updates and authenticates disabledScopes', async () => {
+    const kv = memoryStore().kv!
+    const tokens = mcpTokens({ kv, now: () => new Date('2026-01-07T10:00:00Z') })
+    const { token, secret } = await tokens.create(principal, {
+      name: 'scoped',
+      expiresInDays: 30,
+      disabledScopes: ['jira', 'confluence', 'jira'],
+    })
+    expect(token.disabledScopes).toEqual(['jira', 'confluence'])
+    const req = () =>
+      new Request('http://localhost/mcp', { headers: { authorization: `Bearer ${secret}` } })
+    expect((await tokens.authenticate(req()))?.disabledScopes).toEqual(['jira', 'confluence'])
+
+    expect(await tokens.updateToken(principal, token.id, { disabledScopes: ['packages'] })).toBe(
+      true,
+    )
+    expect((await tokens.authenticate(req()))?.disabledScopes).toEqual(['packages'])
+    expect((await tokens.list(principal))[0]?.disabledScopes).toEqual(['packages'])
+
+    expect(await tokens.updateToken(principal, token.id, { disabledScopes: [] })).toBe(true)
+    expect((await tokens.authenticate(req()))?.disabledScopes).toEqual([])
   })
 })
 

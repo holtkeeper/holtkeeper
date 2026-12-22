@@ -7,7 +7,7 @@ import {
   ToolError,
   capText,
 } from '@holtkeeper/agent-tools'
-import type { ForbiddenError } from '@holtkeeper/api'
+import type { ForbiddenError, McpToolScope } from '@holtkeeper/api'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
@@ -345,10 +345,66 @@ const toolCallOf = (body: unknown) => {
  * keep the tool list they read when they connected, so after a release they may call tools that
  * were renamed or merged.
  */
+const PACKAGE_SCOPE_TOOLS = new Set([
+  'packages',
+  'package_search',
+  'package_inspect',
+  'package_changes',
+  'find_packages',
+  'evaluate_dependency',
+  'list_packages',
+  'search_symbols',
+  'repo_packages',
+  'get_package_api',
+  'get_symbol',
+  'list_versions',
+  'library_versions',
+  'diff_versions',
+  'library_changes',
+  'upgrade_impact',
+  'find_usages',
+  'who_uses',
+  'search_library_docs',
+  'read_library_doc',
+  'search_library_issues',
+  'library_source',
+])
+
+const toolScopeOf = (name: string): McpToolScope | undefined => {
+  if (PACKAGE_SCOPE_TOOLS.has(name) || name.startsWith('package_')) return 'packages'
+  if (name === 'code_review' || name === 'reviews' || name === 'review_status') return 'reviews'
+  if (name === 'commits' || name === 'check_commit_message' || name === 'commit_conventions') {
+    return 'commits'
+  }
+  if (name === 'releases' || name.startsWith('release_')) return 'releases'
+  if (name === 'jira' || name.startsWith('jira_') || name.startsWith('qa_')) return 'jira'
+  if (name === 'confluence' || name.startsWith('confluence_')) return 'confluence'
+  if (name === 'figma' || name.startsWith('figma_')) return 'figma'
+  if (name === 'ask') return 'ask'
+  return undefined
+}
+
 function unknownToolResponse(
   call: { id: string | number; name: string },
   toolsets: readonly RegistryToolset[],
+  disabledScopes?: ReadonlySet<McpToolScope>,
 ): Response {
+  const scope = toolScopeOf(call.name)
+  if (scope && disabledScopes?.has(scope)) {
+    return Response.json({
+      jsonrpc: '2.0',
+      id: call.id,
+      result: {
+        content: [
+          {
+            type: 'text',
+            text: `${call.name} is disabled for this MCP token (the "${scope}" tool scope is turned off in Holtkeeper Account › Connect agents). Enable "${scope}" on the token or use another tool, and reconnect your MCP client to refresh tools/list.`,
+          },
+        ],
+        isError: true,
+      },
+    })
+  }
   const instead = RETIRED_TOOLS[call.name]
   const removed = REMOVED_TOOLS[call.name]
   const names = toolsets.flatMap((toolset) => toolset.tools.map((tool) => tool.name))
@@ -509,6 +565,7 @@ export async function serveToolsets(
   incoming: Request,
   toolsets: readonly RegistryToolset[],
   caller: McpCaller,
+  disabledScopes?: ReadonlySet<McpToolScope>,
 ): Promise<Response> {
   const raw: unknown = await incoming
     .clone()
@@ -517,7 +574,7 @@ export async function serveToolsets(
   const { request, body } = withObjectArguments(incoming, raw)
   const call = toolCallOf(body)
   if (call && !toolsets.some((toolset) => toolset.tools.some((tool) => tool.name === call.name)))
-    return unknownToolResponse(call, toolsets)
+    return unknownToolResponse(call, toolsets, disabledScopes)
   const invalidArgs = validateToolArguments(body, toolsets, caller)
   if (invalidArgs) return invalidArgs
   const stream =
@@ -552,4 +609,4 @@ export async function serveToolsets(
  * repositories the caller may read (`serveToolsets`). Every tool call is counted in `usage`.
  */
 export const handleMcpRequest = (request: Request, context: McpRequestContext): Promise<Response> =>
-  serveToolsets(request, mcpToolsets(context), context)
+  serveToolsets(request, mcpToolsets(context), context, context.disabledScopes)

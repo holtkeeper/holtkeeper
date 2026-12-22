@@ -3,6 +3,7 @@ import type {
   CreateMcpTokenInput,
   CreateMcpTokenResult,
   McpTokenList,
+  McpToolScope,
   McpPersonUsage,
   McpUsageOverview,
   PublicApiDiff,
@@ -37,7 +38,7 @@ import {
   repoArgResolver,
   repoLabel,
 } from '../api-surface/repo-arg.ts'
-import { type McpTokens, mcpTokens } from '../api-surface/tokens.ts'
+import { type McpTokens, mcpToolScopes, mcpTokens } from '../api-surface/tokens.ts'
 import { type McpPersonCalls, mcpUsage } from '../api-surface/usage.ts'
 import { createUsageIndex } from '../api-surface/usages.ts'
 import { askService } from '../ask.ts'
@@ -89,9 +90,17 @@ const createTokenSchema = z.object({
   name: z.string().trim().min(1).max(80),
   expiresInDays: z.number().int().min(0).max(3650).default(90),
   secretReports: z.enum(reportingModes).optional(),
+  disabledScopes: z.array(z.enum(mcpToolScopes)).max(mcpToolScopes.length).optional(),
 })
 
-const updateTokenSchema = z.object({ secretReports: z.enum(reportingModes) })
+const updateTokenSchema = z
+  .object({
+    secretReports: z.enum(reportingModes).optional(),
+    disabledScopes: z.array(z.enum(mcpToolScopes)).max(mcpToolScopes.length).optional(),
+  })
+  .refine((v) => v.secretReports !== undefined || v.disabledScopes !== undefined, {
+    message: 'secretReports or disabledScopes is required',
+  })
 
 const bearerToken = (request: Request) =>
   /^Bearer\s+hk_mcp_/i.test(request.headers.get('authorization') ?? '')
@@ -396,6 +405,7 @@ export function createApiSurface(deps: ServerDeps) {
       name: input.name,
       expiresInDays: input.expiresInDays ?? 90,
       ...(input.secretReports && { secretReports: input.secretReports }),
+      ...(input.disabledScopes && { disabledScopes: input.disabledScopes }),
     })
     // The audit event leaves out the reporting choice: administrators read the audit log, and
     // nobody may learn who reports anonymously or not at all.
@@ -417,7 +427,7 @@ export function createApiSurface(deps: ServerDeps) {
     if (bearerToken(c.req.raw))
       throw new HTTPException(401, { message: 'tokens cannot change tokens; sign in instead' })
     const input: UpdateMcpTokenInput = await readBody(c, updateTokenSchema)
-    if (!(await tokensOf().setReporting(principal, c.req.param('id'), input.secretReports)))
+    if (!(await tokensOf().updateToken(principal, c.req.param('id'), input)))
       throw new HTTPException(404, { message: 'no such token' })
     return c.body(null, 204)
   })
@@ -494,6 +504,7 @@ export function createApiSurface(deps: ServerDeps) {
 
   const fromToken = new WeakMap<Principal, string>()
   const reportingOf = new WeakMap<Principal, SecretReportingMode>()
+  const disabledScopesOf = new WeakMap<Principal, ReadonlySet<McpToolScope>>()
   const anonymousReports: ReadonlySet<string> = new Set([REPORT_TOOL])
 
   /** Serves `/mcp`; mount at the application root. */
@@ -538,7 +549,9 @@ export function createApiSurface(deps: ServerDeps) {
         : canSee(ownerPrincipal, 'analyses:run', target)
     const forgeTokens = userForgeTokens(deps)
     const qa = qaToolsAccess(deps, principal)
+    const disabledScopes = disabledScopesOf.get(principal)
     return handleMcpRequest(c.req.raw, {
+      ...(disabledScopes?.size ? { disabledScopes } : {}),
       ...(ask && { ask }),
       ...(hasJira && {
         jira: jiraToolsAccess(deps, principal, {
@@ -633,9 +646,11 @@ export function createApiSurface(deps: ServerDeps) {
           path.startsWith('/api/dependencies/')))
     const found = allowed ? await tokens.authenticate(request) : undefined
     if (!found) return undefined
+    if (path !== '/mcp' && found.disabledScopes.includes('packages')) return undefined
     const principal = found.principal
     fromToken.set(principal, found.token)
     reportingOf.set(principal, found.secretReports)
+    disabledScopesOf.set(principal, new Set(found.disabledScopes))
     return principal
   }
 

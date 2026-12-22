@@ -815,6 +815,54 @@ describe('MCP endpoint', () => {
     expect(put.status).toBe(404)
   })
 
+  test('disables MCP tool scopes per token and updates them with PATCH', async () => {
+    const created = (await (
+      await app.request('/api/api-surface/mcp/tokens', {
+        method: 'POST',
+        headers: { ...asGames, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'narrow',
+          disabledScopes: ['jira', 'confluence'],
+        }),
+      })
+    ).json()) as CreateMcpTokenResult
+    expect(created.token.disabledScopes).toEqual(['jira', 'confluence'])
+    const bearer = { authorization: `Bearer ${created.secret}` }
+
+    const initialTools = await toolNamesOf(bearer)
+    expect(initialTools).not.toContain('jira_read')
+    expect(initialTools).not.toContain('jira_write')
+    expect(initialTools).not.toContain('confluence_read')
+    expect(initialTools).toContain('package_search')
+    expect(initialTools).toContain('figma_inspect')
+
+    const denied = await callTool('jira_read', { key: 'DGT-1' }, bearer)
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0]?.text).toContain('"jira" tool scope is turned off')
+
+    const patchPkg = await app.request(`/api/api-surface/mcp/tokens/${created.token.id}`, {
+      method: 'PATCH',
+      headers: { ...asGames, 'content-type': 'application/json' },
+      body: JSON.stringify({ disabledScopes: ['packages'] }),
+    })
+    expect(patchPkg.status).toBe(204)
+    const pkgTools = await toolNamesOf(bearer)
+    expect(pkgTools).not.toContain('package_search')
+    expect(pkgTools).not.toContain('package_inspect')
+    expect(pkgTools).not.toContain('package_changes')
+    expect(pkgTools).toContain('jira_read')
+
+    expect((await app.request('/api/api-surface/packages', { headers: bearer })).status).toBe(401)
+
+    const patchClear = await app.request(`/api/api-surface/mcp/tokens/${created.token.id}`, {
+      method: 'PATCH',
+      headers: { ...asGames, 'content-type': 'application/json' },
+      body: JSON.stringify({ disabledScopes: [] }),
+    })
+    expect(patchClear.status).toBe(204)
+    expect(await toolNamesOf(bearer)).toContain('package_search')
+  })
+
   test('tools render APIs, versions and diffs, and usage is counted', async () => {
     const api = await callTool('package_api', { package: '@acme/ui', version: '1.0.0' }, asAdmin)
     expect(api.content[0]?.text).toContain('# @acme/ui@1.0.0')

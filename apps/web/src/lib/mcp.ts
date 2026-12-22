@@ -1,3 +1,5 @@
+import type { McpToolScope } from '@holtkeeper/api'
+
 /** Ways to add the MCP endpoint to clients; `secret` defaults to a placeholder. */
 export function mcpSetup(endpoint: string, secret = '<token>') {
   const header = `Authorization: Bearer ${secret}`
@@ -28,6 +30,62 @@ export function mcpSetup(endpoint: string, secret = '<token>') {
     curl: `curl -s ${endpoint} -H "${header}" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
   }
 }
+
+export const mcpToolScopeOptions: readonly {
+  id: McpToolScope
+  label: string
+  tools: string
+  description: string
+}[] = [
+  {
+    id: 'packages',
+    label: 'Packages',
+    tools: 'package_search, package_inspect, package_changes',
+    description: 'APIs, docs, source, versions and usages of fleet and third-party libraries.',
+  },
+  {
+    id: 'jira',
+    label: 'Jira & QA',
+    tools: 'jira_read, jira_write',
+    description: 'Jira issues, search, QA changes and updates with your personal token.',
+  },
+  {
+    id: 'confluence',
+    label: 'Confluence',
+    tools: 'confluence_read, confluence_write',
+    description: 'Spaces, search, reading and editing Confluence pages.',
+  },
+  {
+    id: 'figma',
+    label: 'Figma',
+    tools: 'figma_find, figma_inspect, figma_export',
+    description: 'File search, CSS/token inspection and optimized asset exports.',
+  },
+  {
+    id: 'reviews',
+    label: 'Reviews',
+    tools: 'code_review',
+    description: 'Merge request review status, threads and review triggers.',
+  },
+  {
+    id: 'commits',
+    label: 'Commits',
+    tools: 'commits',
+    description: 'Repository commit conventions and checks.',
+  },
+  {
+    id: 'releases',
+    label: 'Releases',
+    tools: 'releases',
+    description: 'Release rules, statuses and changelog inspection.',
+  },
+  {
+    id: 'ask',
+    label: 'Ask AI',
+    tools: 'ask',
+    description: 'Agent answers over Holtkeeper data using the AI budget.',
+  },
+]
 
 /** A client the setup block has a tab for. */
 export type McpClient = 'claude-code' | 'cursor' | 'json' | 'curl'

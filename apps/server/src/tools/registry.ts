@@ -5,6 +5,7 @@ import {
   ToolError,
   mountToolsets,
 } from '@holtkeeper/agent-tools'
+import type { McpToolScope } from '@holtkeeper/api'
 import type { ArtifactStore } from '@holtkeeper/artifacts'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { RepoRef } from '@holtkeeper/forge'
@@ -155,22 +156,36 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
   confluence?: ConfluenceToolsAccess
   /** Personal Figma design hub; offered when Figma tools access is wired. */
   figma?: FigmaToolsAccess
+  disabledScopes?: ReadonlySet<McpToolScope>
 }
 
 export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
-  const { reviews, secretReports, jira, confluence, figma, qa, releases, ask, commits } = context
+  const {
+    reviews,
+    secretReports,
+    jira,
+    confluence,
+    figma,
+    qa,
+    releases,
+    ask,
+    commits,
+    disabledScopes,
+  } = context
   const nameOf: RepoLabel = context.repoLabel ?? plainRepoLabel
   const jiraAccess = jira ?? (qa ? qaOnlyJiraToolsAccess(qa, nameOf) : undefined)
   const mounted = mountToolsets(
     [
-      packagesMcpToolset(context),
-      ...(commits ? [commitsMcpToolset(commits, nameOf)] : []),
-      ...(reviews ? [reviewsToolset(reviews, nameOf)] : []),
-      ...(jiraAccess ? [jiraToolset(jiraAccess)] : []),
-      ...(confluence ? [confluenceToolset(confluence)] : []),
-      ...(figma ? [figmaToolset(figma)] : []),
-      ...(releases ? [releasesMcpToolset(releases, nameOf)] : []),
-      ...(ask ? [askToolset(ask)] : []),
+      ...(!disabledScopes?.has('packages') ? [packagesMcpToolset(context)] : []),
+      ...(commits && !disabledScopes?.has('commits') ? [commitsMcpToolset(commits, nameOf)] : []),
+      ...(reviews && !disabledScopes?.has('reviews') ? [reviewsToolset(reviews, nameOf)] : []),
+      ...(jiraAccess && !disabledScopes?.has('jira') ? [jiraToolset(jiraAccess)] : []),
+      ...(confluence && !disabledScopes?.has('confluence') ? [confluenceToolset(confluence)] : []),
+      ...(figma && !disabledScopes?.has('figma') ? [figmaToolset(figma)] : []),
+      ...(releases && !disabledScopes?.has('releases')
+        ? [releasesMcpToolset(releases, nameOf)]
+        : []),
+      ...(ask && !disabledScopes?.has('ask') ? [askToolset(ask)] : []),
       ...(secretReports ? [secretReportsToolset(secretReports)] : []),
     ],
     MCP_TOOLSETS,
