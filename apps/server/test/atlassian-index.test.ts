@@ -373,7 +373,8 @@ describe('Atlassian historical backfill, rate limiting, and knowledge stats', ()
             {
               key: 'BCT-10',
               fields: {
-                summary: 'First bulk issue',
+                summary: 'First bulk\u0000 issue',
+                description: 'Line\u0000 with lone \uD83D surrogate',
                 updated: '2026-12-22T10:00:00.000Z',
                 project: { key: 'BCT', name: 'Baccarat' },
                 status: { name: 'Open', statusCategory: { key: 'new' } },
@@ -403,22 +404,35 @@ describe('Atlassian historical backfill, rate limiting, and knowledge stats', ()
       }
       if (url.pathname.includes('/rest/api/content/')) return json({}, 410)
       if (url.pathname.endsWith('/rest/api/search')) {
-        expect(url.searchParams.get('start')).toBeNull()
+        const cursor = url.searchParams.get('cursor')
+        if (!cursor) {
+          expect(url.searchParams.get('start')).toBeNull()
+          return json({
+            start: 0,
+            limit: 50,
+            totalSize: 2,
+            _links: { next: '/rest/api/search?next=true&cursor=conf-cur-2&start=1&limit=50' },
+            results: [
+              {
+                content: {
+                  id: '501',
+                  title: 'Deploy\u0000 guide',
+                  space: { key: 'IT', name: 'Internal Tools' },
+                  version: { number: 1, message: null },
+                  body: { storage: { value: '<p>Step\u0000 1 \uD83D</p>' } },
+                  history: { lastUpdated: { when: '2026-12-22T11:00:00.000Z' } },
+                },
+              },
+            ],
+          })
+        }
+        expect(url.searchParams.get('next')).toBe('true')
+        expect(cursor).toBe('conf-cur-2')
         return json({
-          start: 0,
+          start: 1,
           limit: 50,
           totalSize: 2,
           results: [
-            {
-              content: {
-                id: '501',
-                title: 'Deploy guide',
-                space: { key: 'IT', name: 'Internal Tools' },
-                version: { number: 1, message: null },
-                body: { storage: { value: '<p>Step 1</p>' } },
-                history: { lastUpdated: { when: '2026-12-22T11:00:00.000Z' } },
-              },
-            },
             {
               content: {
                 id: '502',
@@ -465,5 +479,13 @@ describe('Atlassian historical backfill, rate limiting, and knowledge stats', ()
     expect(view.confluenceBackfillComplete).toBe(true)
     expect(jiraPaths.some((p) => p.includes('/rest/api/3/issue/'))).toBe(false)
     expect(confPaths.some((p) => p.includes('/rest/api/content/'))).toBe(false)
+    const jiraIssue = await store.atlassianIndex!.getJiraIssue('BCT-10')
+    expect(jiraIssue?.summary).not.toContain('\u0000')
+    expect(jiraIssue?.bodyText).not.toContain('\u0000')
+    expect(jiraIssue?.bodyText.isWellFormed()).toBe(true)
+    const confPage = await store.atlassianIndex!.getConfluencePage('501')
+    expect(confPage?.title).not.toContain('\u0000')
+    expect(confPage?.bodyText).not.toContain('\u0000')
+    expect(confPage?.bodyText.isWellFormed()).toBe(true)
   })
 })

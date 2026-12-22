@@ -69,6 +69,13 @@ interface ConfluenceRow {
 
 const iso = (v: Date | string): string => (v instanceof Date ? v.toISOString() : v)
 
+const cleanText = (value: string): string => value.replaceAll('\u0000', '').toWellFormed()
+const cleanOpt = (value: string | undefined): string | null =>
+  value === undefined ? null : cleanText(value)
+const cleanList = (values: readonly string[]): string[] => values.map(cleanText)
+const cleanRecord = (rec: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(rec).map(([k, v]) => [cleanText(k), cleanText(v)]))
+
 const toJira = (row: JiraRow): IndexedJiraIssueRecord => ({
   issueKey: row.issue_key,
   projectKey: row.project_key,
@@ -128,58 +135,71 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
     async upsertJiraIssues(issues) {
       if (!issues.length) return
       const { sql, t } = await db()
-      await sql.begin(async (tx) => {
+      const writeOne = (tx: typeof sql, issue: IndexedJiraIssueRecord) => tx`
+        INSERT INTO ${t.atlassianJiraIssues} (
+          issue_key, project_key, project_name, issue_type, status, status_category, priority,
+          summary, meta_text, body_text, assignee_id, assignee_email, assignee_name,
+          reporter_id, reporter_email, reporter_name, labels, components, fix_versions,
+          parent_key, parent_title, linked_keys, custom_fields, url, embedding,
+          issue_updated_at, indexed_at
+        ) VALUES (
+          ${cleanText(issue.issueKey.toUpperCase())}, ${cleanText(issue.projectKey.toUpperCase())},
+          ${cleanOpt(issue.projectName)}, ${cleanOpt(issue.issueType)}, ${cleanOpt(issue.status)},
+          ${issue.statusCategory ?? null}, ${cleanOpt(issue.priority)}, ${cleanText(issue.summary)},
+          ${cleanText(issue.metaText)}, ${cleanText(issue.bodyText)}, ${cleanOpt(issue.assigneeId)},
+          ${cleanOpt(issue.assigneeEmail)}, ${cleanOpt(issue.assigneeName)},
+          ${cleanOpt(issue.reporterId)}, ${cleanOpt(issue.reporterEmail)},
+          ${cleanOpt(issue.reporterName)}, ${tx.json(cleanList(issue.labels))},
+          ${tx.json(cleanList(issue.components))}, ${tx.json(cleanList(issue.fixVersions))},
+          ${cleanOpt(issue.parentKey)}, ${cleanOpt(issue.parentTitle)},
+          ${tx.json(cleanList(issue.linkedKeys))}, ${tx.json(cleanRecord(issue.customFields))},
+          ${cleanText(issue.url)}, ${issue.embedding ?? null},
+          ${issue.issueUpdatedAt ?? null}, ${issue.indexedAt}
+        )
+        ON CONFLICT (issue_key) DO UPDATE SET
+          project_key = EXCLUDED.project_key,
+          project_name = EXCLUDED.project_name,
+          issue_type = EXCLUDED.issue_type,
+          status = EXCLUDED.status,
+          status_category = EXCLUDED.status_category,
+          priority = EXCLUDED.priority,
+          summary = EXCLUDED.summary,
+          meta_text = EXCLUDED.meta_text,
+          body_text = EXCLUDED.body_text,
+          assignee_id = EXCLUDED.assignee_id,
+          assignee_email = EXCLUDED.assignee_email,
+          assignee_name = EXCLUDED.assignee_name,
+          reporter_id = EXCLUDED.reporter_id,
+          reporter_email = EXCLUDED.reporter_email,
+          reporter_name = EXCLUDED.reporter_name,
+          labels = EXCLUDED.labels,
+          components = EXCLUDED.components,
+          fix_versions = EXCLUDED.fix_versions,
+          parent_key = EXCLUDED.parent_key,
+          parent_title = EXCLUDED.parent_title,
+          linked_keys = EXCLUDED.linked_keys,
+          custom_fields = EXCLUDED.custom_fields,
+          url = EXCLUDED.url,
+          embedding = COALESCE(EXCLUDED.embedding, ${t.atlassianJiraIssues}.embedding),
+          issue_updated_at = EXCLUDED.issue_updated_at,
+          indexed_at = EXCLUDED.indexed_at`
+      try {
+        await sql.begin(async (tx) => {
+          for (const issue of issues) {
+            // oxlint-disable-next-line no-await-in-loop -- batched inside transaction
+            await writeOne(tx, issue)
+          }
+        })
+      } catch {
         for (const issue of issues) {
-          // oxlint-disable-next-line no-await-in-loop -- batched inside transaction
-          await tx`
-            INSERT INTO ${t.atlassianJiraIssues} (
-              issue_key, project_key, project_name, issue_type, status, status_category, priority,
-              summary, meta_text, body_text, assignee_id, assignee_email, assignee_name,
-              reporter_id, reporter_email, reporter_name, labels, components, fix_versions,
-              parent_key, parent_title, linked_keys, custom_fields, url, embedding,
-              issue_updated_at, indexed_at
-            ) VALUES (
-              ${issue.issueKey.toUpperCase()}, ${issue.projectKey.toUpperCase()},
-              ${issue.projectName ?? null}, ${issue.issueType ?? null}, ${issue.status ?? null},
-              ${issue.statusCategory ?? null}, ${issue.priority ?? null}, ${issue.summary},
-              ${issue.metaText}, ${issue.bodyText}, ${issue.assigneeId ?? null},
-              ${issue.assigneeEmail ?? null}, ${issue.assigneeName ?? null},
-              ${issue.reporterId ?? null}, ${issue.reporterEmail ?? null},
-              ${issue.reporterName ?? null}, ${tx.json(issue.labels)}, ${tx.json(issue.components)},
-              ${tx.json(issue.fixVersions)}, ${issue.parentKey ?? null},
-              ${issue.parentTitle ?? null}, ${tx.json(issue.linkedKeys)},
-              ${tx.json(issue.customFields)}, ${issue.url}, ${issue.embedding ?? null},
-              ${issue.issueUpdatedAt ?? null}, ${issue.indexedAt}
-            )
-            ON CONFLICT (issue_key) DO UPDATE SET
-              project_key = EXCLUDED.project_key,
-              project_name = EXCLUDED.project_name,
-              issue_type = EXCLUDED.issue_type,
-              status = EXCLUDED.status,
-              status_category = EXCLUDED.status_category,
-              priority = EXCLUDED.priority,
-              summary = EXCLUDED.summary,
-              meta_text = EXCLUDED.meta_text,
-              body_text = EXCLUDED.body_text,
-              assignee_id = EXCLUDED.assignee_id,
-              assignee_email = EXCLUDED.assignee_email,
-              assignee_name = EXCLUDED.assignee_name,
-              reporter_id = EXCLUDED.reporter_id,
-              reporter_email = EXCLUDED.reporter_email,
-              reporter_name = EXCLUDED.reporter_name,
-              labels = EXCLUDED.labels,
-              components = EXCLUDED.components,
-              fix_versions = EXCLUDED.fix_versions,
-              parent_key = EXCLUDED.parent_key,
-              parent_title = EXCLUDED.parent_title,
-              linked_keys = EXCLUDED.linked_keys,
-              custom_fields = EXCLUDED.custom_fields,
-              url = EXCLUDED.url,
-              embedding = COALESCE(EXCLUDED.embedding, ${t.atlassianJiraIssues}.embedding),
-              issue_updated_at = EXCLUDED.issue_updated_at,
-              indexed_at = EXCLUDED.indexed_at`
+          try {
+            // oxlint-disable-next-line no-await-in-loop -- isolate failing row after batch rollback
+            await writeOne(sql, issue)
+          } catch (err) {
+            console.error(`atlassian-index: failed to upsert Jira issue ${issue.issueKey}`, err)
+          }
         }
-      })
+      }
     },
     async getJiraIssue(issueKey) {
       const { sql, t } = await db()
@@ -317,42 +337,56 @@ export function postgresAtlassianIndex(db: () => Promise<Db>): AtlassianIndexSto
     async upsertConfluencePages(pages) {
       if (!pages.length) return
       const { sql, t } = await db()
-      await sql.begin(async (tx) => {
+      const writeOne = (tx: typeof sql, page: IndexedConfluencePageRecord) => tx`
+        INSERT INTO ${t.atlassianConfluencePages} (
+          page_id, space_key, space_name, title, meta_text, body_text, version_number,
+          is_restricted, indexed_by, labels, headings, ancestors, author_name, author_email,
+          url, embedding, page_updated_at, indexed_at
+        ) VALUES (
+          ${cleanText(page.pageId)}, ${cleanText(page.spaceKey.toUpperCase())},
+          ${cleanOpt(page.spaceName)}, ${cleanText(page.title)}, ${cleanText(page.metaText)},
+          ${cleanText(page.bodyText)}, ${page.versionNumber}, ${page.isRestricted},
+          ${cleanText(page.indexedBy)}, ${tx.json(cleanList(page.labels))},
+          ${tx.json(cleanList(page.headings))},
+          ${tx.json(page.ancestors.map((a) => ({ id: cleanText(a.id), title: cleanText(a.title) })))},
+          ${cleanOpt(page.authorName)}, ${cleanOpt(page.authorEmail)}, ${cleanText(page.url)},
+          ${page.embedding ?? null}, ${page.pageUpdatedAt ?? null}, ${page.indexedAt}
+        )
+        ON CONFLICT (page_id) DO UPDATE SET
+          space_key = EXCLUDED.space_key,
+          space_name = EXCLUDED.space_name,
+          title = EXCLUDED.title,
+          meta_text = EXCLUDED.meta_text,
+          body_text = EXCLUDED.body_text,
+          version_number = EXCLUDED.version_number,
+          is_restricted = EXCLUDED.is_restricted,
+          indexed_by = EXCLUDED.indexed_by,
+          labels = EXCLUDED.labels,
+          headings = EXCLUDED.headings,
+          ancestors = EXCLUDED.ancestors,
+          author_name = EXCLUDED.author_name,
+          author_email = EXCLUDED.author_email,
+          url = EXCLUDED.url,
+          embedding = COALESCE(EXCLUDED.embedding, ${t.atlassianConfluencePages}.embedding),
+          page_updated_at = EXCLUDED.page_updated_at,
+          indexed_at = EXCLUDED.indexed_at`
+      try {
+        await sql.begin(async (tx) => {
+          for (const page of pages) {
+            // oxlint-disable-next-line no-await-in-loop -- batched inside transaction
+            await writeOne(tx, page)
+          }
+        })
+      } catch {
         for (const page of pages) {
-          // oxlint-disable-next-line no-await-in-loop -- batched inside transaction
-          await tx`
-            INSERT INTO ${t.atlassianConfluencePages} (
-              page_id, space_key, space_name, title, meta_text, body_text, version_number,
-              is_restricted, indexed_by, labels, headings, ancestors, author_name, author_email,
-              url, embedding, page_updated_at, indexed_at
-            ) VALUES (
-              ${page.pageId}, ${page.spaceKey.toUpperCase()}, ${page.spaceName ?? null},
-              ${page.title}, ${page.metaText}, ${page.bodyText}, ${page.versionNumber},
-              ${page.isRestricted}, ${page.indexedBy}, ${tx.json(page.labels)},
-              ${tx.json(page.headings)}, ${tx.json(page.ancestors)}, ${page.authorName ?? null},
-              ${page.authorEmail ?? null}, ${page.url}, ${page.embedding ?? null},
-              ${page.pageUpdatedAt ?? null}, ${page.indexedAt}
-            )
-            ON CONFLICT (page_id) DO UPDATE SET
-              space_key = EXCLUDED.space_key,
-              space_name = EXCLUDED.space_name,
-              title = EXCLUDED.title,
-              meta_text = EXCLUDED.meta_text,
-              body_text = EXCLUDED.body_text,
-              version_number = EXCLUDED.version_number,
-              is_restricted = EXCLUDED.is_restricted,
-              indexed_by = EXCLUDED.indexed_by,
-              labels = EXCLUDED.labels,
-              headings = EXCLUDED.headings,
-              ancestors = EXCLUDED.ancestors,
-              author_name = EXCLUDED.author_name,
-              author_email = EXCLUDED.author_email,
-              url = EXCLUDED.url,
-              embedding = COALESCE(EXCLUDED.embedding, ${t.atlassianConfluencePages}.embedding),
-              page_updated_at = EXCLUDED.page_updated_at,
-              indexed_at = EXCLUDED.indexed_at`
+          try {
+            // oxlint-disable-next-line no-await-in-loop -- isolate failing row after batch rollback
+            await writeOne(sql, page)
+          } catch (err) {
+            console.error(`atlassian-index: failed to upsert Confluence page ${page.pageId}`, err)
+          }
         }
-      })
+      }
     },
     async getConfluencePage(pageId) {
       const { sql, t } = await db()

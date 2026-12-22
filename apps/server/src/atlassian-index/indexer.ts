@@ -25,7 +25,8 @@ import { embedTexts, hasEmbeddingProvider } from './embeddings.ts'
 
 const INDEX_INTERVAL_MS = 90_000
 const FAST_BACKFILL_INTERVAL_MS = 10_000
-const CURRENT_CURSOR_VERSION = 2
+const JIRA_CURSOR_VERSION = 2
+const CONF_CURSOR_VERSION = 3
 const COUNT_TTL_MS = 15 * 60_000
 const STATUS_KEY = 'atlassian:index:status'
 const JIRA_CURSOR_KEY = 'atlassian:index:jira-cursor'
@@ -76,6 +77,7 @@ const confStateSchema = z.object({
   highWaterUpdated: z.string().optional(),
   backfillComplete: z.boolean().default(false),
   backfillStart: z.number().int().nonnegative().optional(),
+  backfillCursor: z.string().optional(),
   totalEstimated: z.number().int().nonnegative().optional(),
   lastError: z.string().optional(),
 })
@@ -86,6 +88,7 @@ type JiraSyncState = z.infer<typeof jiraStateSchema>
 type ConfSyncState = z.infer<typeof confStateSchema>
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+const sanitizeText = (value: string): string => value.replaceAll('\u0000', '').toWellFormed()
 
 const mapStatusCategory = (category: string | undefined): IndexedJiraStatusCategory | undefined => {
   if (category === 'done') return 'done'
@@ -131,7 +134,9 @@ const buildJiraRecord = (
   siteUrl: string,
   indexedAt: string,
 ): IndexedJiraIssueRecord => {
-  const customFields = formatCustomFields(issue)
+  const customFields = Object.fromEntries(
+    Object.entries(formatCustomFields(issue)).map(([k, v]) => [sanitizeText(k), sanitizeText(v)]),
+  )
   const linkedKeys = [...issue.links.map((l) => l.key), ...issue.subtasks.map((s) => s.key)]
   const metaParts = [
     issue.projectKey,
@@ -148,22 +153,24 @@ const buildJiraRecord = (
     ...Object.entries(customFields).map(([k, v]) => `${k}: ${v}`),
   ].filter(Boolean)
   const commentText = comments.map((c) => `${c.authorName}: ${c.body}`).join('\n')
-  const bodyText = [issue.description ?? '', commentText]
-    .filter(Boolean)
-    .join('\n\n')
-    .slice(0, MAX_JIRA_BODY_CHARS)
+  const bodyText = sanitizeText(
+    [issue.description ?? '', commentText]
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, MAX_JIRA_BODY_CHARS),
+  )
   const cat = mapStatusCategory(issue.category)
 
   return {
     issueKey: issue.key.toUpperCase(),
     projectKey: issue.projectKey.toUpperCase(),
-    ...(issue.projectName ? { projectName: issue.projectName } : {}),
-    ...(issue.type ? { issueType: issue.type } : {}),
-    ...(issue.status ? { status: issue.status } : {}),
+    ...(issue.projectName ? { projectName: sanitizeText(issue.projectName) } : {}),
+    ...(issue.type ? { issueType: sanitizeText(issue.type) } : {}),
+    ...(issue.status ? { status: sanitizeText(issue.status) } : {}),
     ...(cat ? { statusCategory: cat } : {}),
-    ...(issue.priority ? { priority: issue.priority } : {}),
-    summary: issue.title,
-    metaText: metaParts.join(' '),
+    ...(issue.priority ? { priority: sanitizeText(issue.priority) } : {}),
+    summary: sanitizeText(issue.title),
+    metaText: sanitizeText(metaParts.join(' ')),
     bodyText,
     ...(issue.assignee?.id ? { assigneeId: issue.assignee.id } : {}),
     ...(issue.assignee?.email ? { assigneeEmail: issue.assignee.email } : {}),
@@ -216,18 +223,18 @@ const toConfluenceRecord = (
   return {
     pageId: page.id,
     spaceKey: (page.spaceKey ?? 'UNKNOWN').toUpperCase(),
-    ...(page.spaceName ? { spaceName: page.spaceName } : {}),
-    title: page.title,
-    metaText,
-    bodyText: page.bodyMarkdown.slice(0, MAX_CONF_BODY_CHARS),
+    ...(page.spaceName ? { spaceName: sanitizeText(page.spaceName) } : {}),
+    title: sanitizeText(page.title),
+    metaText: sanitizeText(metaText),
+    bodyText: sanitizeText(page.bodyMarkdown.slice(0, MAX_CONF_BODY_CHARS)),
     versionNumber: page.version,
     isRestricted: page.isRestricted === true || Boolean(page.spaceKey?.startsWith('~')),
     indexedBy: sourceId,
-    labels: page.labels,
-    headings: page.headings.map((h) => h.title),
-    ancestors: page.ancestors.map((a) => ({ id: a.id, title: a.title })),
-    ...(page.author?.displayName ? { authorName: page.author.displayName } : {}),
-    ...(page.author?.email ? { authorEmail: page.author.email } : {}),
+    labels: page.labels.map(sanitizeText),
+    headings: page.headings.map((h) => sanitizeText(h.title)),
+    ancestors: page.ancestors.map((a) => ({ id: a.id, title: sanitizeText(a.title) })),
+    ...(page.author?.displayName ? { authorName: sanitizeText(page.author.displayName) } : {}),
+    ...(page.author?.email ? { authorEmail: sanitizeText(page.author.email) } : {}),
     url: page.url,
     ...(page.updatedAt ? { pageUpdatedAt: page.updatedAt } : {}),
     indexedAt,
@@ -333,28 +340,28 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     const parsed = jiraStateSchema.safeParse(raw)
     if (parsed.success) {
       const state = parsed.data
-      if (state.cursorVersion !== CURRENT_CURSOR_VERSION && !state.backfillComplete) {
+      if (state.cursorVersion !== JIRA_CURSOR_VERSION && !state.backfillComplete) {
         delete state.backfillNextPageToken
         delete state.backfillStartAt
         delete state.backfillBeforeUpdated
-        state.cursorVersion = CURRENT_CURSOR_VERSION
+        state.cursorVersion = JIRA_CURSOR_VERSION
       }
       return state
     }
     const legacy = await deps.store.kv?.get(JIRA_CURSOR_KEY)
     if (typeof legacy === 'string' && legacy) {
       return {
-        cursorVersion: CURRENT_CURSOR_VERSION,
+        cursorVersion: JIRA_CURSOR_VERSION,
         highWaterUpdated: legacy,
         backfillComplete: false,
       }
     }
-    return { cursorVersion: CURRENT_CURSOR_VERSION, backfillComplete: false }
+    return { cursorVersion: JIRA_CURSOR_VERSION, backfillComplete: false }
   }
 
   const writeJiraState = async (state: JiraSyncState): Promise<void> => {
     if (!deps.store.kv) return
-    const next: JiraSyncState = { ...state, cursorVersion: CURRENT_CURSOR_VERSION }
+    const next: JiraSyncState = { ...state, cursorVersion: JIRA_CURSOR_VERSION }
     await deps.store.kv.set(JIRA_STATE_KEY, next)
     if (next.highWaterUpdated) {
       await deps.store.kv.set(JIRA_CURSOR_KEY, next.highWaterUpdated)
@@ -380,27 +387,28 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     const parsed = confStateSchema.safeParse(raw)
     if (parsed.success) {
       const state = parsed.data
-      if (state.cursorVersion !== CURRENT_CURSOR_VERSION && !state.backfillComplete) {
+      if (state.cursorVersion !== CONF_CURSOR_VERSION && !state.backfillComplete) {
         delete state.backfillStart
-        state.cursorVersion = CURRENT_CURSOR_VERSION
+        delete state.backfillCursor
+        state.cursorVersion = CONF_CURSOR_VERSION
       }
       return state
     }
     const legacy = await deps.store.kv?.get(`${CONF_CURSOR_KEY}:${sourceId}`)
     if (typeof legacy === 'string' && legacy) {
       return {
-        cursorVersion: CURRENT_CURSOR_VERSION,
+        cursorVersion: CONF_CURSOR_VERSION,
         highWaterUpdated: legacy,
         backfillComplete: false,
       }
     }
-    return { cursorVersion: CURRENT_CURSOR_VERSION, backfillComplete: false }
+    return { cursorVersion: CONF_CURSOR_VERSION, backfillComplete: false }
   }
 
   const writeConfState = async (sourceId: string, state: ConfSyncState): Promise<void> => {
     if (!deps.store.kv) return
     await trackConfSource(sourceId)
-    const next: ConfSyncState = { ...state, cursorVersion: CURRENT_CURSOR_VERSION }
+    const next: ConfSyncState = { ...state, cursorVersion: CONF_CURSOR_VERSION }
     await deps.store.kv.set(`${CONF_STATE_KEY}:${sourceId}`, next)
     if (next.highWaterUpdated) {
       await deps.store.kv.set(`${CONF_CURSOR_KEY}:${sourceId}`, next.highWaterUpdated)
@@ -472,7 +480,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     maxJira: number,
   ): Promise<{ state: JiraSyncState; throttledUntil?: string }> => {
     const store = deps.store.atlassianIndex
-    if (!store) return { state: { cursorVersion: CURRENT_CURSOR_VERSION, backfillComplete: false } }
+    if (!store) return { state: { cursorVersion: JIRA_CURSOR_VERSION, backfillComplete: false } }
     const global = await userJira.resolveGlobalJiraClient().catch(() => undefined)
     if (!global) return { state: await readJiraState() }
 
@@ -650,11 +658,13 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
         searchRichPagesPage: (input: {
           limit?: number
           start?: number
+          cursor?: string
           updatedWithinDays?: number
         }) => Promise<{
           pages: ConfluenceRichPage[]
           totalSize?: number
           nextStart?: number
+          nextCursor?: string
           isLast: boolean
         }>
       }
@@ -662,7 +672,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     maxPages: number,
   ): Promise<{ state: ConfSyncState; throttledUntil?: string }> => {
     const store = deps.store.atlassianIndex
-    if (!store) return { state: { cursorVersion: CURRENT_CURSOR_VERSION, backfillComplete: false } }
+    if (!store) return { state: { cursorVersion: CONF_CURSOR_VERSION, backfillComplete: false } }
     const state = await readConfState(entry.sourceId)
     const initialHeadroom = await checkBackgroundHeadroom(entry.limiterKey)
     if (initialHeadroom.pause) {
@@ -710,6 +720,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
         const bfPage = await entry.client.searchRichPagesPage({
           limit: pageLimit,
           ...(state.backfillStart ? { start: state.backfillStart } : {}),
+          ...(state.backfillCursor ? { cursor: state.backfillCursor } : {}),
         })
         if (bfPage.totalSize !== undefined) state.totalEstimated = bfPage.totalSize
         // oxlint-disable-next-line no-await-in-loop -- persist page before advancing cursor
@@ -723,8 +734,11 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
         if (bfPage.isLast) {
           state.backfillComplete = true
           delete state.backfillStart
+          delete state.backfillCursor
         } else {
           state.backfillStart = bfPage.nextStart ?? (state.backfillStart ?? 0) + bfPage.pages.length
+          if (bfPage.nextCursor) state.backfillCursor = bfPage.nextCursor
+          else delete state.backfillCursor
         }
         // oxlint-disable-next-line no-await-in-loop -- expose live progress after each page
         await writeConfState(entry.sourceId, state)

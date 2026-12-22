@@ -104,12 +104,14 @@ export interface ConfluenceSearchInput {
   updatedWithinDays?: number
   limit?: number
   start?: number
+  cursor?: string
 }
 
 export interface ConfluenceSearchPage {
   pages: ConfluencePageSummary[]
   totalSize?: number
   nextStart?: number
+  nextCursor?: string
   isLast: boolean
 }
 
@@ -117,6 +119,7 @@ export interface ConfluenceRichSearchPage {
   pages: ConfluenceRichPage[]
   totalSize?: number
   nextStart?: number
+  nextCursor?: string
   isLast: boolean
 }
 
@@ -585,6 +588,16 @@ const v2VersionListSchema = z.object({
 const isGone = (error: unknown): boolean =>
   error instanceof ConfluenceApiError && error.status === 410
 
+const extractNextCursor = (nextLink: string | undefined): string | undefined => {
+  if (!nextLink) return undefined
+  try {
+    const cur = new URL(nextLink, 'https://confluence.local').searchParams.get('cursor')
+    return cur || undefined
+  } catch {
+    return undefined
+  }
+}
+
 const toV2Comment = (
   item: z.infer<typeof v2CommentSchema>,
   location: 'footer' | 'inline',
@@ -949,6 +962,7 @@ export function createConfluenceRichClient(
     cql: string,
     limit: number,
     offset: number,
+    cursor: string | undefined,
     searchExpand: string,
     fallbackExpand: string,
   ) => {
@@ -956,6 +970,7 @@ export function createConfluenceRichClient(
       cql,
       limit: String(limit),
       ...(offset > 0 ? { start: String(offset) } : {}),
+      ...(cursor ? { next: 'true', cursor } : {}),
       expand: searchExpand,
     })
     return requestJson('GET', `${restApi}/search?${params.toString()}`, searchResultSchema).catch(
@@ -965,6 +980,7 @@ export function createConfluenceRichClient(
             cql,
             limit: String(limit),
             ...(offset > 0 ? { start: String(offset) } : {}),
+            ...(cursor ? { next: 'true', cursor } : {}),
             expand: fallbackExpand,
           })
           const list = await requestJson(
@@ -1396,6 +1412,7 @@ export function createConfluenceRichClient(
         buildCql(input),
         limit,
         offset,
+        input.cursor,
         'content.space,content.version,content.history.lastUpdated',
         'space,version,history.lastUpdated',
       )
@@ -1406,15 +1423,20 @@ export function createConfluenceRichClient(
         out.push(toSummary(item.content, stripHtmlExcerpt(item.excerpt)))
       }
       const advanced = offset + parsed.results.length
-      const hasNext =
-        Boolean(parsed['_links']?.next) ||
-        (parsed.totalSize !== undefined
-          ? advanced < parsed.totalSize && parsed.results.length > 0
-          : parsed.results.length >= limit)
+      const nextCursor = extractNextCursor(parsed['_links']?.next)
+      const hasNext = nextCursor
+        ? true
+        : input.cursor
+          ? false
+          : Boolean(parsed['_links']?.next) ||
+            (parsed.totalSize !== undefined
+              ? advanced < parsed.totalSize && parsed.results.length > 0
+              : parsed.results.length >= limit)
       return {
         pages: out,
         ...(parsed.totalSize !== undefined ? { totalSize: parsed.totalSize } : {}),
         ...(hasNext ? { nextStart: advanced } : {}),
+        ...(hasNext && nextCursor ? { nextCursor } : {}),
         isLast: !hasNext,
       }
     },
@@ -1426,6 +1448,7 @@ export function createConfluenceRichClient(
         buildCql(input),
         limit,
         offset,
+        input.cursor,
         RICH_SEARCH_EXPAND,
         RICH_CONTENT_EXPAND,
       )
@@ -1442,15 +1465,20 @@ export function createConfluenceRichClient(
         if (page) out.push(page)
       }
       const advanced = offset + parsed.results.length
-      const hasNext =
-        Boolean(parsed['_links']?.next) ||
-        (parsed.totalSize !== undefined
-          ? advanced < parsed.totalSize && parsed.results.length > 0
-          : parsed.results.length >= limit)
+      const nextCursor = extractNextCursor(parsed['_links']?.next)
+      const hasNext = nextCursor
+        ? true
+        : input.cursor
+          ? false
+          : Boolean(parsed['_links']?.next) ||
+            (parsed.totalSize !== undefined
+              ? advanced < parsed.totalSize && parsed.results.length > 0
+              : parsed.results.length >= limit)
       return {
         pages: out,
         ...(parsed.totalSize !== undefined ? { totalSize: parsed.totalSize } : {}),
         ...(hasNext ? { nextStart: advanced } : {}),
+        ...(hasNext && nextCursor ? { nextCursor } : {}),
         isLast: !hasNext,
       }
     },

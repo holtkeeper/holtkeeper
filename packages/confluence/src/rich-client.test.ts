@@ -233,6 +233,72 @@ describe('Confluence rich client read access checks', () => {
     expect(res.pages[0]?.bodyMarkdown).toContain('Fast bulk indexing')
   })
 
+  test('searchRichPagesPage follows _links.next cursor pagination and stops when next is absent', async () => {
+    const calls: string[] = []
+    const client = createConfluenceRichClient({
+      url: 'https://example.atlassian.net',
+      flavor: 'cloud',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input) => {
+        const url = new URL(input)
+        calls.push(url.search)
+        const cursor = url.searchParams.get('cursor')
+        if (!cursor) {
+          return json({
+            start: 0,
+            limit: 1,
+            totalSize: 500,
+            _links: { next: '/rest/api/search?next=true&cursor=cur-2&limit=1&start=1' },
+            results: [
+              {
+                content: {
+                  id: 'c1',
+                  title: 'Cursor Page 1',
+                  space: { key: 'IT', name: 'Internal Tools' },
+                  version: { number: 1 },
+                  body: { storage: { value: '<p>One</p>' } },
+                },
+              },
+            ],
+          })
+        }
+        expect(url.searchParams.get('next')).toBe('true')
+        expect(cursor).toBe('cur-2')
+        return json({
+          start: 1,
+          limit: 1,
+          totalSize: 500,
+          results: [
+            {
+              content: {
+                id: 'c2',
+                title: 'Cursor Page 2',
+                space: { key: 'IT', name: 'Internal Tools' },
+                version: { number: 1 },
+                body: { storage: { value: '<p>Two</p>' } },
+              },
+            },
+          ],
+        })
+      },
+    })
+
+    const first = await client.searchRichPagesPage({ limit: 1 })
+    expect(first.pages.map((p) => p.id)).toEqual(['c1'])
+    expect(first.nextCursor).toBe('cur-2')
+    expect(first.isLast).toBe(false)
+
+    const second = await client.searchRichPagesPage({
+      limit: 1,
+      start: first.nextStart,
+      cursor: first.nextCursor,
+    })
+    expect(second.pages.map((p) => p.id)).toEqual(['c2'])
+    expect(second.nextCursor).toBeUndefined()
+    expect(second.isLast).toBe(true)
+    expect(calls).toHaveLength(2)
+  })
+
   test('falls back to /rest/api/search and /api/v2 when deprecated v1 endpoints return 410', async () => {
     const client = createConfluenceRichClient({
       url: 'https://example.atlassian.net',
