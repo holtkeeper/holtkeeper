@@ -2,9 +2,17 @@ import type {
   OnboardingInviteInput,
   ApprovalsUpdateBody,
   ActivityPeriod,
+  JiraDefaultsInput,
+  JiraPreviewInput,
+  JiraQaDeliveryStatus,
+  MyGitLabPatInput,
+  MyJiraConnectInput,
   QaTaskView,
+  UpdateJiraBoardInput,
   AnalysisBackfillInput,
+  SlackOpsMemoryInput,
   SlackSettingsView,
+  UpdateSlackOpsChannelInput,
   DeployState,
   ReleaseCompareCheckInput,
   ReleaseCompareSummaryInput,
@@ -62,6 +70,8 @@ import {
 export const keys = {
   me: ['me'] as const,
   preferences: ['me', 'preferences'] as const,
+  myJira: ['me', 'jira'] as const,
+  myGitLab: ['me', 'gitlab'] as const,
   home: ['home'] as const,
   repos: ['repos'] as const,
   repoUpdates: (repo: RepoRef) => ['repos', 'updates', repoKey(repo)] as const,
@@ -87,11 +97,32 @@ export const keys = {
   egressCache: ['egress-cache'] as const,
   libraries: ['libraries'] as const,
   slack: ['slack'] as const,
+  slackOps: ['slack-ops'] as const,
+  slackOpsOverview: ['slack-ops', 'overview'] as const,
+  slackOpsTemplate: ['slack-ops', 'template'] as const,
+  slackOpsChannels: ['slack-ops', 'channels'] as const,
+  slackOpsChannel: (channelId: string) => ['slack-ops', 'channel', channelId] as const,
+  slackOpsInspect: (channelId: string) => ['slack-ops', 'inspect', channelId] as const,
+  slackOpsMemories: (filter: { channelId?: string; repo?: string }) =>
+    ['slack-ops', 'memories', filter.channelId ?? '', filter.repo ?? ''] as const,
+  slackOpsActivity: (channelId?: string) => ['slack-ops', 'activity', channelId ?? ''] as const,
   users: ['users'] as const,
   account: ['account'] as const,
   qa: ['qa'] as const,
   qaTasks: (days: number) => ['qa', 'tasks', days] as const,
   qaTask: (key: string) => ['qa', 'task', key] as const,
+  jira: ['jira'] as const,
+  jiraOverview: ['jira', 'overview'] as const,
+  jiraBoards: ['jira', 'boards'] as const,
+  jiraBoard: (boardId: number) => ['jira', 'board', boardId] as const,
+  jiraDeliveries: (filter: { boardId?: number; status?: string; issueKey?: string }) =>
+    [
+      'jira',
+      'deliveries',
+      filter.boardId ?? 0,
+      filter.status ?? '',
+      filter.issueKey ?? '',
+    ] as const,
   releases: ['releases'] as const,
   releaseOverview: ['releases', 'overview'] as const,
   releaseTimeline: (repo: RepoRef) => ['releases', 'timeline', repoKey(repo)] as const,
@@ -1744,5 +1775,242 @@ export function useReleaseRefresh() {
   return useMutation({
     mutationFn: () => api.releaseOverview(true),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.releaseOverview }),
+  })
+}
+
+export const useJiraOverview = () =>
+  useQuery({
+    queryKey: keys.jiraOverview,
+    queryFn: () => api.jiraOverview(),
+    refetchInterval: 60_000,
+  })
+
+export function useUpdateJiraDefaults() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: JiraDefaultsInput) => api.putJiraDefaults(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.jira }),
+  })
+}
+
+export function useRotateJiraWebhook() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.rotateJiraWebhook(),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.jiraOverview }),
+  })
+}
+
+export const useJiraBoards = () =>
+  useQuery({
+    queryKey: keys.jiraBoards,
+    queryFn: () => api.jiraBoards(),
+    placeholderData: keepPreviousData,
+  })
+
+export function useRefreshJiraBoards() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.refreshJiraBoards(),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.jira }),
+  })
+}
+
+export const useJiraBoard = (boardId: number | undefined) =>
+  useQuery({
+    queryKey: keys.jiraBoard(boardId ?? 0),
+    queryFn: () => api.jiraBoard(boardId!),
+    enabled: boardId !== undefined && boardId > 0,
+  })
+
+export function useUpdateJiraBoard() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ boardId, input }: { boardId: number; input: UpdateJiraBoardInput }) =>
+      api.updateJiraBoard(boardId, input),
+    onSuccess: (_, { boardId }) =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: keys.jiraBoards }),
+        client.invalidateQueries({ queryKey: keys.jiraBoard(boardId) }),
+        client.invalidateQueries({ queryKey: keys.jiraOverview }),
+      ]),
+  })
+}
+
+export const useJiraDeliveries = (
+  filter: {
+    boardId?: number
+    status?: JiraQaDeliveryStatus
+    issueKey?: string
+    limit?: number
+  } = {},
+) =>
+  useQuery({
+    queryKey: keys.jiraDeliveries(filter),
+    queryFn: () => api.jiraDeliveries(filter),
+    placeholderData: keepPreviousData,
+    refetchInterval: 30_000,
+  })
+
+export const usePreviewJiraIssue = () =>
+  useMutation({
+    mutationFn: (input: JiraPreviewInput) => api.previewJiraIssue(input),
+  })
+
+export function usePostJiraIssue() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: JiraPreviewInput) => api.postJiraIssue(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.jira }),
+  })
+}
+
+export const useMyJira = () =>
+  useQuery({
+    queryKey: keys.myJira,
+    queryFn: () => api.myJira(),
+    staleTime: 60_000,
+  })
+
+export function useConnectMyJira() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: MyJiraConnectInput) => api.connectMyJira(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.myJira }),
+  })
+}
+
+export function useDisconnectMyJira() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.disconnectMyJira(),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.myJira }),
+  })
+}
+
+export const useMyGitLab = () =>
+  useQuery({
+    queryKey: keys.myGitLab,
+    queryFn: () => api.myGitLab(),
+    staleTime: 60_000,
+  })
+
+export function useConnectMyGitLabPat() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: MyGitLabPatInput) => api.connectMyGitLabPat(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.myGitLab }),
+  })
+}
+
+export function useDisconnectMyGitLab() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.disconnectMyGitLab(),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.myGitLab }),
+  })
+}
+
+export const useSlackOpsOverview = () =>
+  useQuery({
+    queryKey: keys.slackOpsOverview,
+    queryFn: () => api.slackOpsOverview(),
+    refetchInterval: 60_000,
+  })
+
+export const useSlackOpsTemplate = () =>
+  useQuery({
+    queryKey: keys.slackOpsTemplate,
+    queryFn: () => api.slackOpsTemplate(),
+    staleTime: Infinity,
+  })
+
+export const useSlackOpsChannels = () =>
+  useQuery({
+    queryKey: keys.slackOpsChannels,
+    queryFn: () => api.slackOpsChannels(),
+    placeholderData: keepPreviousData,
+  })
+
+export function useRefreshSlackOpsChannels() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.refreshSlackOpsChannels(),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.slackOps }),
+  })
+}
+
+export const useSlackOpsChannel = (channelId: string | undefined) =>
+  useQuery({
+    queryKey: keys.slackOpsChannel(channelId ?? ''),
+    queryFn: () => api.slackOpsChannel(channelId!),
+    enabled: Boolean(channelId),
+  })
+
+export function useUpdateSlackOpsChannel() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ channelId, input }: { channelId: string; input: UpdateSlackOpsChannelInput }) =>
+      api.updateSlackOpsChannel(channelId, input),
+    onSuccess: (_, { channelId }) =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: keys.slackOpsChannels }),
+        client.invalidateQueries({ queryKey: keys.slackOpsChannel(channelId) }),
+        client.invalidateQueries({ queryKey: keys.slackOpsInspect(channelId) }),
+        client.invalidateQueries({ queryKey: keys.slackOpsOverview }),
+      ]),
+  })
+}
+
+export const useSlackOpsInspect = (channelId: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: keys.slackOpsInspect(channelId ?? ''),
+    queryFn: () => api.inspectSlackOpsChannel(channelId!),
+    enabled: Boolean(channelId) && enabled,
+    staleTime: 60_000,
+  })
+
+export const useSimulateSlackOps = () =>
+  useMutation({
+    mutationFn: ({ channelId, text }: { channelId: string; text: string }) =>
+      api.simulateSlackOps(channelId, text),
+  })
+
+export const useSlackOpsMemories = (filter: { channelId?: string; repo?: string } = {}) =>
+  useQuery({
+    queryKey: keys.slackOpsMemories(filter),
+    queryFn: () => api.slackOpsMemories(filter),
+    placeholderData: keepPreviousData,
+  })
+
+export function useAddSlackOpsMemory() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: SlackOpsMemoryInput) => api.addSlackOpsMemory(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.slackOps }),
+  })
+}
+
+export function useDeleteSlackOpsMemory() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (memoryId: string) => api.deleteSlackOpsMemory(memoryId),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.slackOps }),
+  })
+}
+
+export const useSlackOpsActivity = (channelId?: string) =>
+  useQuery({
+    queryKey: keys.slackOpsActivity(channelId),
+    queryFn: () => api.slackOpsActivity(channelId),
+    placeholderData: keepPreviousData,
+    refetchInterval: 15_000,
+  })
+
+export function useCancelSlackOpsWatcher() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (watcherId: string) => api.cancelSlackOpsWatcher(watcherId),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.slackOps }),
   })
 }

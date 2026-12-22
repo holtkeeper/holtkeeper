@@ -1,4 +1,5 @@
 export * from './changes.ts'
+export * from './delta.ts'
 export * from './detail.ts'
 export * from './model.ts'
 export * from './read.ts'

@@ -52,6 +52,8 @@ import {
   notify,
 } from '../../ui/index.ts'
 import { MyUsage } from './MyUsage.tsx'
+import { PersonalGitLabCard } from './PersonalGitLabCard.tsx'
+import { PersonalJiraCard } from './PersonalJiraCard.tsx'
 import { SecretReportsChoice } from './SecretReportsChoice.tsx'
 
 /** Where the endpoint lives as the server sees it, falling back to this origin. */
@@ -103,6 +105,8 @@ export function McpServer({
         ))}
       </ol>
       <TokensPanel endpoint={endpoint} open={creating} onOpen={onCreating} />
+      <PersonalGitLabCard />
+      <PersonalJiraCard />
       <div className="grid items-start gap-5 xl:grid-cols-2">
         <ConnectPanel endpoint={endpoint} />
         <MyUsage />

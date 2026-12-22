@@ -9,6 +9,8 @@ import {
   type ForgeDefinition,
   type ForgeMember,
   type ForgeRole,
+  type FoundCommit,
+  type FoundMergeRequest,
   type GitForge,
   type Job,
   type JobRun,
@@ -24,6 +26,7 @@ import {
   type ReviewOutcome,
   type Secret,
   type TreeEntry,
+  type AutoMergeResult,
 } from '@holtkeeper/forge'
 import { z } from 'zod'
 
@@ -61,6 +64,7 @@ const projectSchema = z.object({
   web_url: z.string(),
   http_url_to_repo: z.string(),
   archived: z.boolean().optional(),
+  last_activity_at: z.string().nullable().optional(),
 })
 
 const mergeRequestSchema = z.object({
@@ -104,6 +108,24 @@ const mergeRequestRecordSchema = mergeRequestSchema.extend({
   sha: z.string().nullable().optional(),
   merge_commit_sha: z.string().nullable().optional(),
   squash_commit_sha: z.string().nullable().optional(),
+})
+
+const globalMergeRequestSchema = mergeRequestRecordSchema.extend({
+  project_id: z.number().optional(),
+  references: z.object({ full: z.string().optional() }).nullish(),
+})
+
+const globalCommitSchema = z.object({
+  id: z.string(),
+  project_id: z.number().optional(),
+  parent_ids: z.array(z.string()).nullable().optional(),
+  author_name: z.string().nullable().optional(),
+  author_email: z.string().nullable().optional(),
+  authored_date: z.string().nullable().optional(),
+  committed_date: z.string().nullable().optional(),
+  title: z.string(),
+  message: z.string().nullable().optional(),
+  web_url: z.string().nullable().optional(),
 })
 
 const jobRunSchema = jobSchema.extend({
@@ -291,6 +313,7 @@ const toRepository = (project: z.infer<typeof projectSchema>): Repository => ({
   webUrl: project.web_url,
   cloneUrl: project.http_url_to_repo,
   archived: project.archived ?? false,
+  ...(project.last_activity_at ? { lastActivityAt: project.last_activity_at } : {}),
 })
 
 const MR_STATES: Record<string, MergeRequestState> = {
@@ -678,6 +701,7 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
         order_by: 'last_activity_at',
         sort: 'desc',
         ...(query.minRole && { min_access_level: ACCESS_LEVELS[query.minRole] }),
+        ...(query.lastActivityAfter && { last_activity_after: query.lastActivityAfter }),
         ...(query.search?.trim() && { search: query.search.trim(), search_namespaces: true }),
       })
       return (await take(projects, query.limit ?? 50)).map(toRepository)
@@ -1000,11 +1024,12 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       }))
     },
 
-    async listBranches(repo) {
+    async listBranches(repo, query = {}) {
       const list = client.paginate(`${project(repo)}/repository/branches`, branchRecordSchema, {
-        per_page: pageSize(undefined),
+        ...(query.search?.trim() && { search: query.search.trim() }),
+        per_page: pageSize(query.limit),
       })
-      return (await take(list, undefined)).map((branch) => ({
+      return (await take(list, query.limit)).map((branch) => ({
         name: branch.name,
         sha: branch.commit.id,
         committedAt: branch.commit.committed_date ?? branch.commit.created_at ?? '',
@@ -1015,6 +1040,122 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
         default: branch.default ?? false,
         ...(branch.web_url ? { webUrl: branch.web_url } : {}),
       }))
+    },
+
+    async searchMergeRequests(query) {
+      const text = query.search.trim()
+      if (!text) return []
+      const limit = query.limit ?? 100
+      const state = query.state && query.state !== 'all' ? MR_QUERY_STATES[query.state] : 'all'
+      const baseRoot = `${options.url.replace(/\/+$/u, '')}/`
+      const projectPaths = new Map<number, string>()
+      const resolveProjectPath = async (
+        projectId: number | undefined,
+        webUrl: string,
+        fullRef?: string,
+      ): Promise<string | undefined> => {
+        if (fullRef) {
+          const bang = fullRef.lastIndexOf('!')
+          if (bang > 0) return fullRef.slice(0, bang)
+        }
+        if (webUrl.startsWith(baseRoot)) {
+          const rel = webUrl.slice(baseRoot.length)
+          const marker = rel.indexOf('/-/merge_requests/')
+          if (marker > 0) return rel.slice(0, marker)
+        }
+        if (projectId === undefined) return undefined
+        const cached = projectPaths.get(projectId)
+        if (cached) return cached
+        try {
+          const p = await client.json('GET', `projects/${projectId}`, projectSchema)
+          projectPaths.set(projectId, p.path_with_namespace)
+          return p.path_with_namespace
+        } catch {
+          return undefined
+        }
+      }
+      const list = client.paginate('merge_requests', globalMergeRequestSchema, {
+        scope: 'all',
+        search: text,
+        state,
+        updated_after: query.updatedAfter,
+        order_by: 'updated_at',
+        sort: 'desc',
+        per_page: pageSize(limit),
+      })
+      const raw = await take(list, limit)
+      const found: FoundMergeRequest[] = []
+      for (const item of raw) {
+        // oxlint-disable-next-line no-await-in-loop -- fallback project lookup is cached per project_id
+        const repo = await resolveProjectPath(item.project_id, item.web_url, item.references?.full)
+        if (repo) found.push({ ...toMergeRequestRecord(item), repo })
+      }
+      return found
+    },
+
+    async searchCommits(query) {
+      const text = query.search.trim()
+      if (!text) return []
+      const limit = query.limit ?? 100
+      const baseRoot = `${options.url.replace(/\/+$/u, '')}/`
+      const projectPaths = new Map<number, string>()
+      const resolveCommitRepo = async (
+        projectId: number | undefined,
+        webUrl: string | null | undefined,
+      ): Promise<string | undefined> => {
+        if (webUrl?.startsWith(baseRoot)) {
+          const rel = webUrl.slice(baseRoot.length)
+          const marker = rel.indexOf('/-/commit/')
+          if (marker > 0) return rel.slice(0, marker)
+        }
+        if (projectId === undefined) return undefined
+        const cached = projectPaths.get(projectId)
+        if (cached) return cached
+        try {
+          const p = await client.json('GET', `projects/${projectId}`, projectSchema)
+          projectPaths.set(projectId, p.path_with_namespace)
+          return p.path_with_namespace
+        } catch {
+          return undefined
+        }
+      }
+      try {
+        const list = client.paginate('search', globalCommitSchema, {
+          scope: 'commits',
+          search: text,
+          per_page: pageSize(limit),
+        })
+        const raw = await take(list, limit)
+        const found: FoundCommit[] = []
+        for (const commit of raw) {
+          // oxlint-disable-next-line no-await-in-loop -- fallback project lookup is cached per project_id
+          const repo = await resolveCommitRepo(commit.project_id, commit.web_url)
+          if (!repo) continue
+          found.push({
+            repo,
+            sha: commit.id,
+            parents: commit.parent_ids ?? [],
+            authorName: commit.author_name ?? '',
+            authorEmail: commit.author_email ?? '',
+            authoredAt: commit.authored_date ?? commit.committed_date ?? '',
+            title: commit.title,
+            message: commit.message ?? commit.title,
+            ...(commit.web_url ? { webUrl: commit.web_url } : {}),
+          })
+        }
+        return found
+      } catch (error) {
+        if (
+          error instanceof GitLabApiError &&
+          (error.status === 400 ||
+            error.status === 403 ||
+            error.status === 404 ||
+            error.status === 501)
+        ) {
+          return []
+        }
+        throw error
+      }
     },
 
     async listCommits(repo, query) {
@@ -1383,6 +1524,118 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
         },
       )
     },
+
+    async createMergeRequest(repo, input) {
+      const mr = await client.json(
+        'POST',
+        `${project(repo)}/merge_requests`,
+        mergeRequestDetailSchema,
+        {
+          body: {
+            source_branch: input.sourceBranch,
+            target_branch: input.targetBranch,
+            title: input.title,
+            ...(input.description !== undefined ? { description: input.description } : {}),
+            squash: input.squash ?? false,
+            remove_source_branch: input.removeSourceBranch ?? false,
+            ...(input.labels?.length ? { labels: input.labels.join(',') } : {}),
+          },
+        },
+      )
+      const headSha = mr.sha ?? mr.diff_refs?.head_sha ?? undefined
+      return { ...toMergeRequest(mr), ...(headSha ? { headSha } : {}) }
+    },
+
+    async setMergeRequestAutoMerge(repo, id, mergeOptions): Promise<AutoMergeResult> {
+      try {
+        const res = await client.json('PUT', `${mrPath(repo, id)}/merge`, mergeActionSchema, {
+          body: {
+            merge_when_pipeline_succeeds: true,
+            squash: mergeOptions?.squash ?? false,
+            ...(mergeOptions?.sha ? { sha: mergeOptions.sha } : {}),
+          },
+        })
+        if (res.state === 'merged') return { state: 'merged' }
+        if (res.merge_when_pipeline_succeeds) return { state: 'auto-merge-armed' }
+        return { state: 'auto-merge-armed' }
+      } catch (error) {
+        if (!(error instanceof GitLabApiError)) throw error
+        const status = error.status
+        if (status === 405 || status === 406 || status === 422 || status === 409) {
+          const probe = await client
+            .json('GET', mrPath(repo, id), mergeStatusProbeSchema)
+            .catch(() => undefined)
+          if (probe?.state === 'merged') return { state: 'merged' }
+          const pipeStatus = probe?.head_pipeline?.status ?? probe?.pipeline?.status
+          const detail = probe?.detailed_merge_status ?? probe?.merge_status
+          if (
+            pipeStatus === 'running' ||
+            pipeStatus === 'pending' ||
+            pipeStatus === 'created' ||
+            pipeStatus === 'preparing' ||
+            detail === 'checking' ||
+            detail === 'ci_must_pass' ||
+            detail === 'preparing' ||
+            isPipelinePendingError(error.message, status)
+          ) {
+            return { state: 'pending-pipeline', reason: detail ?? error.message }
+          }
+          return { state: 'blocked', reason: detail ?? error.message }
+        }
+        throw error
+      }
+    },
+
+    async createTag(repo, input) {
+      const tag = await client.json('POST', `${project(repo)}/repository/tags`, tagRecordSchema, {
+        body: {
+          tag_name: input.tag,
+          ref: input.ref,
+          ...(input.message ? { message: input.message } : {}),
+        },
+      })
+      if (input.releaseDescription) {
+        await client
+          .json('POST', `${project(repo)}/releases`, anySchema, {
+            body: { tag_name: input.tag, description: input.releaseDescription },
+          })
+          .catch(() => undefined)
+      }
+      return {
+        name: tag.name,
+        sha: tag.commit.id,
+        committedAt: tag.commit.committed_date ?? tag.commit.created_at ?? tag.created_at ?? '',
+        ...(tag.created_at ? { createdAt: tag.created_at } : {}),
+      }
+    },
+
+    async playJob(repo, jobId) {
+      const job = await client.json(
+        'POST',
+        `${project(repo)}/jobs/${jobId}/play`,
+        pipelineActionJobSchema,
+      )
+      return toPipelineJob(job, job.pipeline?.id ?? 0)
+    },
+
+    async retryJob(repo, jobId) {
+      const job = await client.json(
+        'POST',
+        `${project(repo)}/jobs/${jobId}/retry`,
+        pipelineActionJobSchema,
+      )
+      return toPipelineJob(job, job.pipeline?.id ?? 0)
+    },
+
+    async getJobLogTail(repo, jobId, maxChars = 3000) {
+      try {
+        const text = await client.text('GET', `${project(repo)}/jobs/${jobId}/trace`)
+        return sanitizeLogTail(text, maxChars)
+      } catch (error) {
+        if (isNotFound(error)) return undefined
+        throw error
+      }
+    },
   }
 }
 
@@ -1394,6 +1647,54 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
  * and a 429 answer is retried after `Retry-After`. `gitCredentials` returns `oauth2` and the
  * token for HTTPS git access.
  */
+const mergeActionSchema = z.object({
+  state: z.string().optional(),
+  merge_when_pipeline_succeeds: z.boolean().optional(),
+})
+
+const mergeStatusProbeSchema = z.object({
+  state: z.string().optional(),
+  detailed_merge_status: z.string().optional(),
+  merge_status: z.string().optional(),
+  pipeline: z.object({ status: z.string().optional() }).nullish(),
+  head_pipeline: z.object({ status: z.string().optional() }).nullish(),
+})
+
+const pipelineActionJobSchema = pipelineJobSchema.extend({
+  pipeline: z.object({ id: z.number() }).nullish(),
+})
+
+// oxlint-disable-next-line no-control-regex -- strips terminal ANSI escape sequences
+const ANSI_ESCAPE = /\u001b\[[0-9;]*[A-Za-z]/gu
+const SECRET_PATTERNS = [
+  /glpat-[A-Za-z0-9_-]{12,}/gu,
+  /xox[baprs]-[A-Za-z0-9-]{12,}/gu,
+  /Bearer\s+[A-Za-z0-9._~+/=-]{16,}/giu,
+  /(api[_-]?key|token|secret|password|authorization)(\s*[:=]\s*["']?)[^\s"',;]{6,}/giu,
+]
+
+const sanitizeLogTail = (raw: string, maxChars: number): string => {
+  let clean = raw.replaceAll(ANSI_ESCAPE, '')
+  for (const pattern of SECRET_PATTERNS) {
+    clean = clean.replaceAll(pattern, (_match, key?: unknown, sep?: unknown) =>
+      typeof key === 'string' && typeof sep === 'string' ? `${key}${sep}[redacted]` : '[redacted]',
+    )
+  }
+  const trimmed = clean.trimEnd()
+  return trimmed.length > maxChars ? trimmed.slice(trimmed.length - maxChars) : trimmed
+}
+
+const isPipelinePendingError = (message: string, status: number): boolean => {
+  const lower = message.toLowerCase()
+  return (
+    (status === 405 || status === 406 || status === 422) &&
+    (lower.includes('pipeline') ||
+      lower.includes('checking') ||
+      lower.includes('not yet') ||
+      lower.includes('branch cannot be merged'))
+  )
+}
+
 export function gitlab(options: GitLabForgeOptions): ForgeDefinition {
   return {
     kind: 'gitlab',

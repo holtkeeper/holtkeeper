@@ -6,6 +6,7 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
 import type { Env, ServerDeps } from '../context.ts'
+import { type IncomingSlackOpsMessage, slackOpsServiceFor } from '../slack-ops/service.ts'
 import { slackConnection } from '../slack/connection.ts'
 import {
   type SlackMessage,
@@ -31,6 +32,8 @@ const innerMessageSchema = z.object({
   type: z.string().optional(),
   subtype: z.string().optional(),
   ts: z.string().optional(),
+  thread_ts: z.string().optional(),
+  user: z.string().optional(),
   text: z.string().optional(),
   bot_id: z.string().optional(),
 })
@@ -41,6 +44,16 @@ const messageEventSchema = innerMessageSchema.extend({
   channel_type: z.string().optional(),
   message: innerMessageSchema.optional(),
   previous_message: innerMessageSchema.optional(),
+})
+
+const appMentionEventSchema = z.object({
+  type: z.literal('app_mention'),
+  channel: z.string(),
+  user: z.string().optional(),
+  text: z.string(),
+  ts: z.string(),
+  thread_ts: z.string().optional(),
+  bot_id: z.string().optional(),
 })
 
 const envelopeSchema = z.discriminatedUnion('type', [
@@ -78,6 +91,33 @@ export function slackMessageOf(event: unknown): SlackMessage | undefined {
   }
   if (!isPlainMessage(message) || !message.ts || message.text === undefined) return undefined
   return { channel: message.channel, ts: message.ts, text: message.text }
+}
+
+function slackOpsMessageOf(event: unknown): IncomingSlackOpsMessage | undefined {
+  const mention = appMentionEventSchema.safeParse(event)
+  if (mention.success && mention.data.bot_id === undefined) {
+    return {
+      channel: mention.data.channel,
+      ts: mention.data.ts,
+      text: mention.data.text,
+      isMention: true,
+      ...(mention.data.user ? { user: mention.data.user } : {}),
+      ...(mention.data.thread_ts ? { threadTs: mention.data.thread_ts } : {}),
+    }
+  }
+  const parsed = messageEventSchema.safeParse(event)
+  if (!parsed.success) return undefined
+  const message = parsed.data
+  if (!handledChannelTypes.has(message.channel_type)) return undefined
+  if (message.subtype === 'message_changed') return undefined
+  if (!isPlainMessage(message) || !message.ts || message.text === undefined) return undefined
+  return {
+    channel: message.channel,
+    ts: message.ts,
+    text: message.text,
+    ...(message.user ? { user: message.user } : {}),
+    ...(message.thread_ts ? { threadTs: message.thread_ts } : {}),
+  }
 }
 
 const deletionSchema = z.object({
@@ -130,14 +170,36 @@ export function slackEventRoutes(deps: ServerDeps) {
     return true
   }
 
+  const requireSignedHeaders = async (
+    c: { req: { header: (name: string) => string | undefined } },
+    next: () => Promise<void>,
+  ) => {
+    const timestamp = c.req.header('x-slack-request-timestamp')
+    if (!c.req.header('x-slack-signature') || !freshTimestamp(timestamp, deps.now()))
+      throw unsigned()
+    await next()
+  }
+
+  const verifyBody = async (c: {
+    req: { header: (name: string) => string | undefined; text: () => Promise<string> }
+  }) => {
+    const connection = await slackConnection(deps)
+    if (!connection) throw new HTTPException(404, { message: 'Slack is not connected' })
+    const body = await c.req.text()
+    const signed = verifySlackSignature({
+      signingSecret: connection.signingSecret,
+      timestamp: c.req.header('x-slack-request-timestamp'),
+      signature: c.req.header('x-slack-signature'),
+      body,
+      now: deps.now(),
+    })
+    if (!signed) throw unsigned()
+    return body
+  }
+
   app.post(
     '/slack/events',
-    async (c, next) => {
-      const timestamp = c.req.header('x-slack-request-timestamp')
-      if (!c.req.header('x-slack-signature') || !freshTimestamp(timestamp, deps.now()))
-        throw unsigned()
-      await next()
-    },
+    requireSignedHeaders,
     bodyLimit({
       maxSize: MAX_BODY_BYTES,
       onError: () => {
@@ -145,17 +207,7 @@ export function slackEventRoutes(deps: ServerDeps) {
       },
     }),
     async (c) => {
-      const connection = await slackConnection(deps)
-      if (!connection) throw new HTTPException(404, { message: 'Slack is not connected' })
-      const body = await c.req.text()
-      const signed = verifySlackSignature({
-        signingSecret: connection.signingSecret,
-        timestamp: c.req.header('x-slack-request-timestamp'),
-        signature: c.req.header('x-slack-signature'),
-        body,
-        now: deps.now(),
-      })
-      if (!signed) throw unsigned()
+      const body = await verifyBody(c)
       let json: unknown
       try {
         json = JSON.parse(body)
@@ -173,11 +225,52 @@ export function slackEventRoutes(deps: ServerDeps) {
         return c.json({ ok: true })
       }
       const message = slackMessageOf(envelope.data.event)
-      if (!message || newMergeRequestLinks(message, deps.config.forges).length === 0)
-        return c.json({ ok: true })
+      const opsMessage = slackOpsMessageOf(envelope.data.event)
+      const hasLinks = !!message && newMergeRequestLinks(message, deps.config.forges).length > 0
+      const opsChannel =
+        opsMessage && deps.store.slackOps
+          ? await deps.store.slackOps.getChannel(opsMessage.channel).catch(() => undefined)
+          : undefined
+      const handlesOps = !!opsMessage && !!opsChannel?.enabled
+      if (!hasLinks && !handlesOps) return c.json({ ok: true })
       if (!(await firstDelivery(envelope.data.event_id))) return c.json({ ok: true })
-      const handled = slack.handleMessage(message)
-      deps.onBackground?.(handled)
+      if (hasLinks && message) {
+        const handled = slack.handleMessage(message)
+        deps.onBackground?.(handled)
+      }
+      if (handlesOps && opsMessage) {
+        const opsHandled = slackOpsServiceFor(deps)
+          .handleSlackMessage(opsMessage)
+          .catch((error: unknown) => console.error('slack-ops: handleSlackMessage failed', error))
+        deps.onBackground?.(opsHandled)
+      }
+      return c.json({ ok: true })
+    },
+  )
+
+  app.post(
+    '/slack/interactions',
+    requireSignedHeaders,
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: () => {
+        throw new HTTPException(413, { message: 'body too large' })
+      },
+    }),
+    async (c) => {
+      const body = await verifyBody(c)
+      const rawPayload = new URLSearchParams(body).get('payload')
+      if (!rawPayload) throw new HTTPException(400, { message: 'missing payload' })
+      let payload: unknown
+      try {
+        payload = JSON.parse(rawPayload)
+      } catch {
+        throw new HTTPException(400, { message: 'invalid payload' })
+      }
+      const work = slackOpsServiceFor(deps)
+        .handleInteraction(payload)
+        .catch((error: unknown) => console.error('slack-ops: handleInteraction failed', error))
+      deps.onBackground?.(work)
       return c.json({ ok: true })
     },
   )

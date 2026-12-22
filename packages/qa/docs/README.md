@@ -50,6 +50,8 @@ The Guide's `testing` section reaches the agent as context of the `qa-notes` tas
 
 `summaryInputs(changes)` is what a summary was written from: one `<forge>:<path>!<id>#<head>` (merge requests) or `<forge>:<path>@<short sha>#<head>` (commits) per change. `staleness(inputs, changes)` compares them with the current changes: `added`, `removed` and `updated` (an open merge request moved on), each as `changeIdentity` values, or `undefined` while the summary is current.
 
+`snapshotChanges(changes)` captures per-change snapshots (`QaChangeSnapshot`) for testing rounds, and `computeQaDelta(previous, current)` splits changes since an earlier round into `added`, `updated` (`codeChanged` distinguishes `oldHead !== newHead` from state-only merges), `removed` and `unchanged`. `summarizeTaskDelta(agent, input)` writes a focused Round 2+ re-test delta summary (`QaDeltaSections`) from the delta diffs and intermediate Jira QA comments, keeping established technical terms in English when `keepEnglishTerms` is on.
+
 ## Setting
 
 `qa` (`qaSettingsDefinition`, section Releases, scoped like every repository setting; a narrower entry replaces a broader one as a whole):

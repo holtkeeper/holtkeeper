@@ -28,7 +28,11 @@ export interface GitLabSignInOptions {
 
 const SCOPES = { read: 'read_user read_api', write: 'read_user api' }
 
-const tokenSchema = z.object({ access_token: z.string() })
+const tokenSchema = z.object({
+  access_token: z.string(),
+  refresh_token: z.string().optional(),
+  expires_in: z.number().optional(),
+})
 
 const form = (fields: Record<string, string>) => ({
   method: 'POST',
@@ -66,6 +70,24 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
     url,
     writeAccess: options.writeAccess === true,
     revoke,
+    async refresh(refreshToken) {
+      const response = await api.fetch(
+        `${url}/oauth/token`,
+        form({
+          client_id: clientId,
+          client_secret: clientSecret,
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      )
+      if (!response.ok) throw new GitLabSignInError('token refresh', response.status)
+      const parsed = tokenSchema.parse(await response.json())
+      return {
+        token: parsed.access_token,
+        ...(parsed.refresh_token ? { refreshToken: parsed.refresh_token } : {}),
+        ...(parsed.expires_in !== undefined ? { expiresIn: parsed.expires_in } : {}),
+      }
+    },
     authorizeUrl({ state, codeChallenge, redirectUri, access = 'read' }) {
       const params = new URLSearchParams({
         client_id: clientId,
@@ -91,10 +113,14 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
         }),
       )
       if (!response.ok) throw new GitLabSignInError('token exchange', response.status)
-      let token: string | undefined = tokenSchema.parse(await response.json()).access_token
+      const tokens = tokenSchema.parse(await response.json())
+      let token: string | undefined = tokens.access_token
+      let refreshToken: string | undefined = tokens.refresh_token
+      const expiresIn = tokens.expires_in
       const release = async () => {
         const held = token
         token = undefined
+        refreshToken = undefined
         if (held) await revoke(held)
       }
       let identity: Awaited<ReturnType<typeof currentUser>>
@@ -118,7 +144,20 @@ export function gitlabSignIn(options: GitLabSignInOptions): OAuthSignIn {
         handOver() {
           const held = token
           token = undefined
+          refreshToken = undefined
           return held
+        },
+        handOverTokens() {
+          const held = token
+          if (!held) return undefined
+          const heldRefresh = refreshToken
+          token = undefined
+          refreshToken = undefined
+          return {
+            token: held,
+            ...(heldRefresh ? { refreshToken: heldRefresh } : {}),
+            ...(expiresIn !== undefined ? { expiresIn } : {}),
+          }
         },
       }
     },

@@ -1,5 +1,12 @@
 import type { Principal } from '@holtkeeper/access'
-import { type RegistryToolset, ToolError, capText } from '@holtkeeper/agent-tools'
+import {
+  type McpExtraContent,
+  type McpResource,
+  type McpToolUiMeta,
+  type RegistryToolset,
+  ToolError,
+  capText,
+} from '@holtkeeper/agent-tools'
 import type { ForbiddenError } from '@holtkeeper/api'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
@@ -13,14 +20,26 @@ import type { McpUsage } from './usage.ts'
 /** Longest text a tool returns over MCP; agents get a hint to narrow the request instead. */
 const maxText = 80_000
 
-const text = (value: string, narrow?: string) => ({
+const text = (value: string, narrow?: string, extraContent?: readonly McpExtraContent[]) => ({
   content: [
     {
       type: 'text' as const,
       text: capText(value, maxText, narrow ? `narrow the request: ${narrow}` : undefined),
     },
+    ...(extraContent ?? []),
   ],
 })
+
+const toolMetaOf = (ui: McpToolUiMeta | undefined): Record<string, unknown> | undefined => {
+  if (!ui) return undefined
+  return {
+    ui: {
+      ...(ui.resourceUri ? { resourceUri: ui.resourceUri } : {}),
+      ...(ui.visibility ? { visibility: [...ui.visibility] } : {}),
+    },
+    ...(ui.resourceUri ? { 'ui/resourceUri': ui.resourceUri } : {}),
+  }
+}
 
 /** Who calls the MCP endpoint, for usage statistics. */
 export interface McpCaller {
@@ -65,6 +84,7 @@ export function registryServer(toolsets: readonly RegistryToolset[], caller: Mcp
       description: string
       inputSchema: z.ZodRawShape
       annotations: Record<string, boolean>
+      _meta?: Record<string, unknown>
     },
     callback: (
       args: Record<string, unknown>,
@@ -77,17 +97,50 @@ export function registryServer(toolsets: readonly RegistryToolset[], caller: Mcp
         }) => Promise<void>
       },
     ) => Promise<
-      ReturnType<typeof text> & { isError?: boolean; structuredContent?: ForbiddenError }
+      ReturnType<typeof text> & {
+        isError?: boolean
+        structuredContent?: ForbiddenError | Record<string, unknown>
+      }
     >,
   ) => void
 
-  for (const tool of toolsets.flatMap((toolset) => toolset.tools))
+  const seenResources = new Set<string>()
+  for (const res of toolsets.flatMap(
+    (toolset): readonly McpResource[] => toolset.resources ?? [],
+  )) {
+    if (seenResources.has(res.uri)) continue
+    seenResources.add(res.uri)
+    server.registerResource(
+      res.name,
+      res.uri,
+      {
+        ...(res.title ? { title: res.title } : {}),
+        ...(res.description ? { description: res.description } : {}),
+        mimeType: res.mimeType,
+        ...(res.meta ? { _meta: res.meta } : {}),
+      },
+      async (uri) => ({
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: res.mimeType,
+            text: await res.read(),
+            ...(res.meta ? { _meta: res.meta } : {}),
+          },
+        ],
+      }),
+    )
+  }
+
+  for (const tool of toolsets.flatMap((toolset) => toolset.tools)) {
+    const meta = toolMetaOf(tool.ui)
     register(
       tool.name,
       {
         description: tool.description,
         inputSchema: tool.input.shape,
         annotations: { readOnlyHint: tool.readOnly ?? true, openWorldHint: false },
+        ...(meta ? { _meta: meta } : {}),
       },
       async (args, extra) => {
         const started = performance.now()
@@ -122,14 +175,19 @@ export function registryServer(toolsets: readonly RegistryToolset[], caller: Mcp
           })
         }
         try {
-          return text(
-            await tool.run(args, {
-              dir: process.cwd(),
-              signal: extra.signal,
-              ...(progress && { progress }),
-            }),
-            tool.narrow,
-          )
+          const ctx = {
+            dir: process.cwd(),
+            signal: extra.signal,
+            ...(progress && { progress }),
+          }
+          if (tool.runMcp) {
+            const rich = await tool.runMcp(args, ctx)
+            return {
+              ...text(rich.text, tool.narrow, rich.extraContent),
+              ...(rich.structuredContent ? { structuredContent: rich.structuredContent } : {}),
+            }
+          }
+          return text(await tool.run(args, ctx), tool.narrow)
         } catch (error) {
           ok = false
           const message = error instanceof Error ? error.message : String(error)
@@ -147,6 +205,7 @@ export function registryServer(toolsets: readonly RegistryToolset[], caller: Mcp
         }
       },
     )
+  }
 
   return server
 }

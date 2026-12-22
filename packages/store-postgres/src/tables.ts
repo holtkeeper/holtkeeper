@@ -35,6 +35,14 @@ export interface Tables {
   slackMessages: SQL.Query<unknown>
   slackReplies: SQL.Query<unknown>
   forgeActivity: SQL.Query<unknown>
+  jiraQaBoards: SQL.Query<unknown>
+  jiraQaRounds: SQL.Query<unknown>
+  jiraQaDeliveries: SQL.Query<unknown>
+  slackOpsChannels: SQL.Query<unknown>
+  slackOpsThreads: SQL.Query<unknown>
+  slackOpsWatchers: SQL.Query<unknown>
+  slackOpsMemories: SQL.Query<unknown>
+  slackOpsRuns: SQL.Query<unknown>
 }
 
 /** Table names of `schema`, qualified so queries never depend on `search_path`. */
@@ -74,6 +82,14 @@ export function tables(sql: SQL, schema: string): Tables {
     slackMessages: name('slack_messages'),
     slackReplies: name('slack_replies'),
     forgeActivity: name('forge_activity'),
+    jiraQaBoards: name('jira_qa_boards'),
+    jiraQaRounds: name('jira_qa_rounds'),
+    jiraQaDeliveries: name('jira_qa_deliveries'),
+    slackOpsChannels: name('slack_ops_channels'),
+    slackOpsThreads: name('slack_ops_threads'),
+    slackOpsWatchers: name('slack_ops_watchers'),
+    slackOpsMemories: name('slack_ops_memories'),
+    slackOpsRuns: name('slack_ops_runs'),
   }
 }
 

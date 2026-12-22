@@ -17,7 +17,7 @@ interface OAuthFlow {
   /** Load the memberships on the progress page even when the stored access is fresh. */
   f?: boolean
   /** Connects the forge account of this signed-in user instead of signing in. */
-  c?: { uid: string; a: ForgeConnectionAccess }
+  c?: { uid: string; a: ForgeConnectionAccess; p?: 'onboarding' | 'acting' }
 }
 
 interface PendingSignIn {

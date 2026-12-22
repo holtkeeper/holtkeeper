@@ -1474,6 +1474,160 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX review_links_source_repo ON review_links (source_repo);
     `,
   },
+  {
+    version: 51,
+    sql: `
+      CREATE TABLE jira_qa_boards (
+        credential_id text NOT NULL,
+        board_id integer NOT NULL,
+        name text NOT NULL,
+        type text NOT NULL,
+        project_key text,
+        project_name text,
+        url text,
+        enabled boolean NOT NULL DEFAULT false,
+        activated_at timestamptz,
+        testing_statuses jsonb NOT NULL DEFAULT '[]'::jsonb,
+        language text,
+        keep_english_terms boolean,
+        on_no_changes text NOT NULL DEFAULT 'skip',
+        read_qa_comments boolean NOT NULL DEFAULT true,
+        instructions text,
+        columns_json jsonb,
+        cursor_at timestamptz,
+        last_error text,
+        updated_at timestamptz NOT NULL,
+        updated_by text,
+        PRIMARY KEY (credential_id, board_id)
+      );
+
+      CREATE TABLE jira_qa_rounds (
+        credential_id text NOT NULL,
+        issue_key text NOT NULL,
+        round integer NOT NULL,
+        board_id integer,
+        transition_id text NOT NULL,
+        status text NOT NULL,
+        comment_id text NOT NULL,
+        comment_url text,
+        snapshots jsonb NOT NULL,
+        summary jsonb NOT NULL,
+        model text,
+        cost_usd double precision,
+        created_at timestamptz NOT NULL,
+        PRIMARY KEY (credential_id, issue_key, round),
+        UNIQUE (credential_id, issue_key, transition_id)
+      );
+
+      CREATE TABLE jira_qa_deliveries (
+        id text PRIMARY KEY,
+        credential_id text NOT NULL,
+        board_id integer NOT NULL,
+        issue_key text NOT NULL,
+        issue_title text,
+        issue_url text,
+        transition_id text NOT NULL,
+        transition_status text NOT NULL,
+        transition_at timestamptz NOT NULL,
+        via text NOT NULL,
+        status text NOT NULL,
+        attempts integer NOT NULL DEFAULT 0,
+        run_after timestamptz NOT NULL,
+        claimed_by text,
+        lease_until timestamptz,
+        round integer,
+        repos jsonb NOT NULL DEFAULT '[]'::jsonb,
+        comment_id text,
+        comment_url text,
+        skip_reason text,
+        error text,
+        model text,
+        cost_usd double precision,
+        created_at timestamptz NOT NULL,
+        finished_at timestamptz,
+        UNIQUE (credential_id, issue_key, transition_id)
+      );
+      CREATE INDEX jira_qa_deliveries_due ON jira_qa_deliveries (status, run_after);
+      CREATE INDEX jira_qa_deliveries_board ON jira_qa_deliveries (credential_id, board_id, created_at DESC);
+      CREATE INDEX jira_qa_deliveries_created ON jira_qa_deliveries (created_at DESC);
+    `,
+  },
+  {
+    version: 52,
+    sql: `
+      CREATE TABLE slack_ops_channels (
+        channel_id text PRIMARY KEY,
+        name text NOT NULL,
+        is_private boolean NOT NULL DEFAULT false,
+        is_member boolean NOT NULL DEFAULT false,
+        enabled boolean NOT NULL DEFAULT false,
+        scope jsonb NOT NULL,
+        trigger_mode text NOT NULL DEFAULT 'smart',
+        allow_channel_members boolean NOT NULL DEFAULT false,
+        playbook text NOT NULL DEFAULT '',
+        notable_job_patterns jsonb NOT NULL DEFAULT '[]'::jsonb,
+        language text,
+        updated_at timestamptz NOT NULL,
+        updated_by text
+      );
+      CREATE TABLE slack_ops_threads (
+        id text PRIMARY KEY,
+        channel_id text NOT NULL,
+        thread_ts text NOT NULL,
+        started_by_slack_id text,
+        started_by_name text,
+        repos jsonb NOT NULL DEFAULT '[]'::jsonb,
+        state jsonb NOT NULL DEFAULT '{}'::jsonb,
+        last_message_at timestamptz NOT NULL,
+        created_at timestamptz NOT NULL,
+        UNIQUE (channel_id, thread_ts)
+      );
+      CREATE TABLE slack_ops_watchers (
+        id text PRIMARY KEY,
+        channel_id text NOT NULL,
+        thread_ts text NOT NULL,
+        status text NOT NULL,
+        kind text NOT NULL,
+        repo text NOT NULL,
+        target jsonb NOT NULL,
+        status_message_ts text,
+        created_by text,
+        error text,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        finished_at timestamptz
+      );
+      CREATE INDEX slack_ops_watchers_status ON slack_ops_watchers (status, updated_at DESC);
+      CREATE INDEX slack_ops_watchers_repo ON slack_ops_watchers (repo, status);
+      CREATE TABLE slack_ops_memories (
+        id text PRIMARY KEY,
+        channel_id text,
+        repo text,
+        kind text NOT NULL,
+        key text NOT NULL,
+        value text NOT NULL,
+        source text NOT NULL DEFAULT 'manual',
+        thread_ts text,
+        created_by text,
+        updated_at timestamptz NOT NULL
+      );
+      CREATE INDEX slack_ops_memories_channel ON slack_ops_memories (channel_id, kind);
+      CREATE TABLE slack_ops_runs (
+        id text PRIMARY KEY,
+        channel_id text NOT NULL,
+        thread_ts text NOT NULL,
+        actor_name text NOT NULL,
+        trigger_text text NOT NULL,
+        outcome text NOT NULL,
+        actions jsonb NOT NULL DEFAULT '[]'::jsonb,
+        transcript jsonb NOT NULL DEFAULT '[]'::jsonb,
+        model text,
+        cost_usd double precision,
+        created_at timestamptz NOT NULL
+      );
+      CREATE INDEX slack_ops_runs_created ON slack_ops_runs (created_at DESC);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

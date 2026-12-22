@@ -31,6 +31,7 @@ export async function startConnect(
   url: URL,
 ): Promise<{ location: string; cookie: string }> {
   const access = url.searchParams.get('access') === 'write' ? 'write' : 'read'
+  const purpose = url.searchParams.get('purpose') === 'acting' ? 'acting' : 'onboarding'
   if (!ctx.signIn.revoke || !ctx.host()?.keepConnection)
     throw new HttpError(409, 'connecting an account is not available')
   if (access === 'write' && !ctx.signIn.writeAccess)
@@ -43,7 +44,8 @@ export async function startConnect(
     s: state,
     v: verifier,
     r: safeReturnTo(url.searchParams.get('returnTo')),
-    c: { uid: user.id, a: access },
+    c:
+      purpose === 'acting' ? { uid: user.id, a: access, p: 'acting' } : { uid: user.id, a: access },
   })
   const location = ctx.signIn.authorizeUrl({
     state,
@@ -83,12 +85,21 @@ export async function finishConnect(
     try {
       if (finished.identity.id !== (await subjectOf(ctx, user.id)))
         return back(flow.r, 'other-account')
-      const token = finished.handOver?.()
-      if (!token) return back(flow.r, 'failed')
+      const bundle =
+        finished.handOverTokens?.() ??
+        (() => {
+          const single = finished.handOver?.()
+          return single ? { token: single } : undefined
+        })()
+      if (!bundle) return back(flow.r, 'failed')
       try {
-        await keep(user.id, { token, access: flow.c.a })
+        await keep(user.id, {
+          ...bundle,
+          access: flow.c.a,
+          ...(flow.c.p === 'acting' ? { purpose: 'acting' } : {}),
+        })
       } catch (failure) {
-        await ctx.signIn.revoke?.(token)
+        await ctx.signIn.revoke?.(bundle.token)
         throw failure
       }
     } finally {

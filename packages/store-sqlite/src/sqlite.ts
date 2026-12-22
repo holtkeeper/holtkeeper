@@ -29,11 +29,13 @@ import { sqliteApprovals } from './approvals.ts'
 import { sqliteAudit } from './audit.ts'
 import { sqliteConfig, sqliteKv } from './config.ts'
 import { sqliteDatabase } from './database.ts'
+import { sqliteJiraQa } from './jira-qa.ts'
 import { sqliteLibraries } from './libraries.ts'
 import { migrate } from './migrations.ts'
 import { sqliteReviewGates } from './review-gates.ts'
 import { sqliteReviewRules } from './review-rules.ts'
 import { sqliteReviewSignals } from './review-signals.ts'
+import { sqliteSlackOps } from './slack-ops.ts'
 import { sqliteSlackMessages } from './slack.ts'
 
 /** Options for `sqliteStore`. */
@@ -597,6 +599,8 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
     libraries: sqliteLibraries(db),
     slackMessages: sqliteSlackMessages(db),
     activity: sqliteActivity(db),
+    jiraQa: sqliteJiraQa(db),
+    slackOps: sqliteSlackOps(db),
     database: sqliteDatabase(db),
     async close() {
       db.close()

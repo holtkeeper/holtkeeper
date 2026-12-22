@@ -39,7 +39,16 @@ import type {
   AnalysisBackfillStarted,
   SlackConnectInput,
   SlackEmojiInput,
+  SlackOpsActivityView,
+  SlackOpsChannelView,
+  SlackOpsInspectedRepo,
+  SlackOpsMemoryInput,
+  SlackOpsMemoryRecord,
+  SlackOpsOverview,
+  SlackOpsSimulateResult,
+  SlackOpsWatcherRecord,
   SlackSettingsView,
+  UpdateSlackOpsChannelInput,
   AiRunList,
   AiUsageBuckets,
   AiUsageOverview,
@@ -175,9 +184,23 @@ import type {
   RenameSelfInput,
   SignInProgress,
   UserAccessView,
+  JiraBoardDetail,
+  JiraBoardList,
+  JiraDefaultsInput,
+  JiraDeliveryList,
+  JiraOverview,
+  JiraPreviewInput,
+  JiraPreviewResult,
+  JiraQaDeliveryStatus,
+  JiraWebhookSecretResult,
+  MyGitLabConnectionView,
+  MyGitLabPatInput,
+  MyJiraConnectInput,
+  MyJiraConnectionView,
+  UpdateJiraBoardInput,
 } from '@holtkeeper/api'
 
-import type { McpTool } from '../lib/mcp.ts'
+import { type McpTool, isModelVisibleTool } from '../lib/mcp.ts'
 import { repoKey } from '../lib/repo.ts'
 import type { ScopeFocus } from '../lib/scope.ts'
 import { mcpRequest, request, uploadFile, urlOf } from './client.ts'
@@ -399,7 +422,10 @@ export const api = {
   secretReportsLicense: () => request<SecretReportsLicense>('GET', '/api/secret-reports/license'),
   mcpUsage: (days: number) =>
     request<McpUsageOverview>('GET', '/api/api-surface/mcp/usage', { query: { days } }),
-  mcpTools: () => mcpRequest<{ tools: McpTool[] }>('tools/list').then((result) => result.tools),
+  mcpTools: () =>
+    mcpRequest<{ tools: McpTool[] }>('tools/list').then((result) =>
+      result.tools.filter(isModelVisibleTool),
+    ),
 
   analyses: (query: { repo?: RepoRef; kind?: string; limit?: number; before?: string }) =>
     request<AnalysisList>('GET', '/api/analyses', {
@@ -750,4 +776,78 @@ export const api = {
     }),
   accessStatus: () => request<AccessStatusResponse>('GET', '/api/access/status'),
   syncAccess: () => request<AccessSyncStatus>('POST', '/api/access/sync'),
+
+  jiraOverview: () => request<JiraOverview>('GET', '/api/jira/overview'),
+  putJiraDefaults: (input: JiraDefaultsInput) =>
+    request<JiraOverview>('PUT', '/api/jira/defaults', { body: input }),
+  rotateJiraWebhook: () =>
+    request<JiraWebhookSecretResult>('POST', '/api/jira/webhook/rotate', { body: {} }),
+  jiraBoards: () => request<JiraBoardList>('GET', '/api/jira/boards'),
+  refreshJiraBoards: () => request<JiraBoardList>('POST', '/api/jira/boards/refresh', { body: {} }),
+  jiraBoard: (boardId: number) =>
+    request<JiraBoardDetail>('GET', `/api/jira/boards/${id(String(boardId))}`),
+  updateJiraBoard: (boardId: number, input: UpdateJiraBoardInput) =>
+    request<JiraBoardDetail>('PATCH', `/api/jira/boards/${id(String(boardId))}`, { body: input }),
+  jiraDeliveries: (
+    filter: {
+      boardId?: number
+      status?: JiraQaDeliveryStatus
+      issueKey?: string
+      limit?: number
+    } = {},
+  ) => request<JiraDeliveryList>('GET', '/api/jira/deliveries', { query: toQuery(filter) }),
+  previewJiraIssue: (input: JiraPreviewInput) =>
+    request<JiraPreviewResult>('POST', '/api/jira/preview', { body: input }),
+  postJiraIssue: (input: JiraPreviewInput) =>
+    request<JiraPreviewResult>('POST', '/api/jira/post', { body: input }),
+
+  myJira: () => request<MyJiraConnectionView>('GET', '/api/me/jira'),
+  connectMyJira: (input: MyJiraConnectInput) =>
+    request<MyJiraConnectionView>('PUT', '/api/me/jira', { body: input }),
+  disconnectMyJira: () => request<MyJiraConnectionView>('DELETE', '/api/me/jira'),
+
+  myGitLab: () => request<MyGitLabConnectionView>('GET', '/api/me/gitlab'),
+  connectMyGitLabPat: (input: MyGitLabPatInput) =>
+    request<MyGitLabConnectionView>('PUT', '/api/me/gitlab', { body: input }),
+  disconnectMyGitLab: () => request<MyGitLabConnectionView>('DELETE', '/api/me/gitlab'),
+
+  slackOpsOverview: () => request<SlackOpsOverview>('GET', '/api/slack/ops/overview'),
+  slackOpsTemplate: () => request<{ playbook: string }>('GET', '/api/slack/ops/template'),
+  slackOpsChannels: () =>
+    request<{ channels: SlackOpsChannelView[] }>('GET', '/api/slack/ops/channels'),
+  refreshSlackOpsChannels: () =>
+    request<{ channels: SlackOpsChannelView[] }>('POST', '/api/slack/ops/channels/refresh', {
+      body: {},
+    }),
+  slackOpsChannel: (channelId: string) =>
+    request<SlackOpsChannelView>('GET', `/api/slack/ops/channels/${id(channelId)}`),
+  updateSlackOpsChannel: (channelId: string, input: UpdateSlackOpsChannelInput) =>
+    request<SlackOpsChannelView>('PATCH', `/api/slack/ops/channels/${id(channelId)}`, {
+      body: input,
+    }),
+  inspectSlackOpsChannel: (channelId: string) =>
+    request<{ repos: SlackOpsInspectedRepo[] }>(
+      'GET',
+      `/api/slack/ops/channels/${id(channelId)}/inspect`,
+    ),
+  simulateSlackOps: (channelId: string, text: string) =>
+    request<SlackOpsSimulateResult>('POST', '/api/slack/ops/simulate', {
+      body: { channelId, text },
+    }),
+  slackOpsMemories: (filter: { channelId?: string; repo?: string } = {}) =>
+    request<{ memories: SlackOpsMemoryRecord[] }>('GET', '/api/slack/ops/memories', {
+      query: toQuery(filter),
+    }),
+  addSlackOpsMemory: (input: SlackOpsMemoryInput) =>
+    request<SlackOpsMemoryRecord>('POST', '/api/slack/ops/memories', { body: input }),
+  deleteSlackOpsMemory: (memoryId: string) =>
+    request<{ ok: true }>('DELETE', `/api/slack/ops/memories/${id(memoryId)}`),
+  slackOpsActivity: (channelId?: string) =>
+    request<SlackOpsActivityView>('GET', '/api/slack/ops/activity', {
+      query: toQuery({ channelId }),
+    }),
+  cancelSlackOpsWatcher: (watcherId: string) =>
+    request<SlackOpsWatcherRecord>('POST', `/api/slack/ops/watchers/${id(watcherId)}/cancel`, {
+      body: {},
+    }),
 }

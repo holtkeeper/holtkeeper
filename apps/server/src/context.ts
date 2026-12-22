@@ -87,6 +87,8 @@ export interface ServerDeps {
   languageModel?: LanguageModelFactory
   /** Replaces `fetch` of the agent-loop probe of Anthropic credential tests; for tests. */
   probeFetch?: typeof fetch
+  /** Replaces `fetch` of Jira clients built from `jira` credentials; for tests. */
+  jiraFetch?: (input: string, init: RequestInit) => Promise<Response>
   /** Runs host tools for routes, such as `ssh-keyscan` when a forge issues an SSH key. Default: `localRunner`. */
   hostRunner?: CommandRunner
   /** Areas the storage overview reports, e.g. artifacts, git mirrors, the database. */
@@ -112,6 +114,8 @@ export interface ServerDeps {
   slackApi?: (botToken: string) => SlackApi
   /** The Slack client release announcements post with. Default: `slackWebPoster`; tests pass a fake. */
   slackPoster?: (botToken: string) => SlackPoster
+  /** Replaces `fetch` for Slack directory & interaction HTTP calls; for tests. */
+  slackFetch?: typeof fetch
   /** Receives work routes leave running after responding, e.g. an analysis backfill; for tests. */
   onBackground?: (work: Promise<unknown>) => void
   now: () => Date

@@ -14,4 +14,6 @@ export async function forgetUser(store: Pick<Store, 'kv'>, userId: string): Prom
   await removeTokensOf(kv, userId)
   await kv.delete(preferencesKey(userId))
   await kv.delete(snoozesKey(userId))
+  await kv.delete(`forge:acting-token:${userId}`)
+  await kv.delete(`jira-user:${userId}`)
 }

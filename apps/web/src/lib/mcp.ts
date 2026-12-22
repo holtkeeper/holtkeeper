@@ -70,6 +70,18 @@ export interface McpTool {
   name: string
   description?: string
   inputSchema: { properties?: Record<string, JsonSchema>; required?: string[] }
+  _meta?: {
+    ui?: {
+      resourceUri?: string
+      visibility?: readonly ('model' | 'app')[]
+    }
+  }
+}
+
+export const isModelVisibleTool = (tool: McpTool): boolean => {
+  // oxlint-disable-next-line no-underscore-dangle -- MCP protocol field name
+  const vis = tool._meta?.ui?.visibility
+  return !vis || vis.includes('model')
 }
 
 /** One argument of a tool, ready to show. */
@@ -112,18 +124,19 @@ const packageTools = new Set([
   'package_source',
   'evaluate_dependency',
 ])
-type ToolGroup = 'packages' | 'repository' | 'ask' | 'qa'
+type ToolGroup = 'packages' | 'repository' | 'jira' | 'ask' | 'qa'
 
 const groupOf = (name: string): ToolGroup => {
   if (packageTools.has(name)) return 'packages'
   if (name === 'ask') return 'ask'
+  if (name.startsWith('jira_')) return 'jira'
   if (name.startsWith('qa_')) return 'qa'
   return 'repository'
 }
 
 /**
  * `tools` split into packages (the organization's own and third-party ones), what applies to one
- * repository, `ask` and QA tasks; empty groups are left out.
+ * repository, Jira issues, `ask` and QA tasks; empty groups are left out.
  */
 export const groupTools = (tools: readonly McpTool[]) =>
   (
@@ -141,6 +154,12 @@ export const groupTools = (tools: readonly McpTool[]) =>
           'Commit message and branch checks, test ids, and code reviews of merge requests.',
       },
       {
+        id: 'jira',
+        label: 'Jira',
+        description:
+          'Assigned tasks, full issue details with comments and attachments, and creating or editing issues with your personal Jira token.',
+      },
+      {
         id: 'ask',
         label: 'Ask',
         description:
@@ -155,6 +174,13 @@ export const groupTools = (tools: readonly McpTool[]) =>
     ] as const
   )
     .map((group) =>
-      Object.assign({ tools: tools.filter((tool) => groupOf(tool.name) === group.id) }, group),
+      Object.assign(
+        {
+          tools: tools.filter(
+            (tool) => isModelVisibleTool(tool) && groupOf(tool.name) === group.id,
+          ),
+        },
+        group,
+      ),
     )
     .filter((group) => group.tools.length)

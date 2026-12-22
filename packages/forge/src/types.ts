@@ -14,6 +14,8 @@ export interface Repository {
   webUrl: string
   cloneUrl: string
   archived: boolean
+  /** ISO 8601 time of the repository's latest activity, when the forge reports it. */
+  lastActivityAt?: string
 }
 
 /** Filters for `GitForge.listMemberRepositories`. */
@@ -22,6 +24,42 @@ export interface MemberRepositoryQuery {
   limit?: number
   /** Only repositories where the account has at least this role. */
   minRole?: ForgeRole
+  /** Only repositories active at or after this ISO 8601 time. */
+  lastActivityAfter?: string
+}
+
+/** Filters for `GitForge.listBranches`. */
+export interface BranchQuery {
+  /** Substring or prefix matched against branch names by the forge. */
+  search?: string
+  /** At most this many branches; all matching when omitted. */
+  limit?: number
+}
+
+/** Filters for `GitForge.searchMergeRequests`. */
+export interface GlobalMergeRequestQuery {
+  search: string
+  state?: MergeRequestState | 'all'
+  updatedAfter?: string
+  /** At most this many, newest update first. Default 100. */
+  limit?: number
+}
+
+/** A merge request found across repositories, paired with its repository path. */
+export interface FoundMergeRequest extends MergeRequestRecord {
+  repo: string
+}
+
+/** Filters for `GitForge.searchCommits`. */
+export interface GlobalCommitQuery {
+  search: string
+  /** At most this many commits. Default 100. */
+  limit?: number
+}
+
+/** A commit found across repositories, paired with its repository path. */
+export interface FoundCommit extends CommitRecord {
+  repo: string
 }
 
 export type MergeRequestState = 'open' | 'merged' | 'closed'
@@ -50,6 +88,31 @@ export interface UpdateMergeRequestInput {
   targetBranch?: string
   draft?: boolean
   state?: 'open' | 'closed'
+}
+
+/** Input for creating a merge request. */
+export interface CreateMergeRequestInput {
+  sourceBranch: string
+  targetBranch: string
+  title: string
+  description?: string
+  squash?: boolean
+  removeSourceBranch?: boolean
+  labels?: readonly string[]
+}
+
+/** Outcome of arming auto-merge on a merge request. */
+export interface AutoMergeResult {
+  state: 'merged' | 'auto-merge-armed' | 'pending-pipeline' | 'blocked'
+  reason?: string
+}
+
+/** Input for creating a Git tag (and optional forge release). */
+export interface CreateTagInput {
+  tag: string
+  ref: string
+  message?: string
+  releaseDescription?: string
 }
 
 /** Provider statuses normalized to one set. */
@@ -461,8 +524,18 @@ export interface GitForge {
   listPipelineJobs?(repo: string, query?: PipelineJobQuery): Promise<PipelineJob[]>
   /** Tags, most recently updated first. */
   listTags?(repo: string, query?: { limit?: number }): Promise<TagRecord[]>
-  /** Every branch of the repository, the default branch included, in no particular order. */
-  listBranches?(repo: string): Promise<BranchRecord[]>
+  /** Branches of the repository, the default branch included, in no particular order. */
+  listBranches?(repo: string, query?: BranchQuery): Promise<BranchRecord[]>
+  /**
+   * Merge requests matching `query.search` across every repository the credentials can read,
+   * tracked or untracked. Optional so adapters can add it.
+   */
+  searchMergeRequests?(query: GlobalMergeRequestQuery): Promise<FoundMergeRequest[]>
+  /**
+   * Commits matching `query.search` across every repository the credentials can read; returns `[]`
+   * when global commit search is disabled on the forge instance.
+   */
+  searchCommits?(query: GlobalCommitQuery): Promise<FoundCommit[]>
   /**
    * Commits reachable from `query.ref` and not from `query.since`, newest first. Rejects when
    * `ref` does not exist.
@@ -550,6 +623,26 @@ export interface GitForge {
     discussionId: string,
     resolved: boolean,
   ): Promise<void>
+
+  /** Creates a merge request from `sourceBranch` into `targetBranch`. */
+  createMergeRequest?(
+    repo: string,
+    input: CreateMergeRequestInput,
+  ): Promise<MergeRequest & { headSha?: string }>
+  /** Enables auto-merge when the pipeline succeeds, or merges immediately if ready. */
+  setMergeRequestAutoMerge?(
+    repo: string,
+    id: number,
+    options?: { sha?: string; squash?: boolean },
+  ): Promise<AutoMergeResult>
+  /** Creates a tag on `ref`, optionally publishing a release description for it. */
+  createTag?(repo: string, input: CreateTagInput): Promise<TagRecord>
+  /** Starts a manual pipeline job. */
+  playJob?(repo: string, jobId: number): Promise<PipelineJob>
+  /** Retries a failed or canceled pipeline job. */
+  retryJob?(repo: string, jobId: number): Promise<PipelineJob>
+  /** Returns the redacted tail of a job log (up to `maxChars`), or `undefined` when unavailable. */
+  getJobLogTail?(repo: string, jobId: number, maxChars?: number): Promise<string | undefined>
 
   /** The account behind the token, e.g. the identity for commits signed with its SSH key. */
   getCurrentUser?(): Promise<ForgeUser>

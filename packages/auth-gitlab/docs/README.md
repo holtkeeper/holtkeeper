@@ -47,7 +47,9 @@ gitlabSignIn({
    refresh tokens are requested.
 
 `handOver()` gives the token to the caller instead: `release` then does nothing, and the caller ends
-it with `revoke(token)` (best effort). Connecting an account to add repositories uses it.
+it with `revoke(token)` (best effort). `handOverTokens()` returns `{ token, refreshToken?, expiresIn? }`
+and `refresh(refreshToken)` exchanges a refresh token for a fresh access token bundle. Connecting
+an account for onboarding or personal MCP actions uses these.
 
 ## GitLab application
 

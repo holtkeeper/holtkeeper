@@ -1,9 +1,16 @@
-import { type RegistryToolset, ToolError, defineTool } from '@holtkeeper/agent-tools'
+import {
+  type McpToolResult,
+  type RegistryToolset,
+  ToolError,
+  defineTool,
+} from '@holtkeeper/agent-tools'
 import type { ReviewData } from '@holtkeeper/review'
 import { z } from 'zod'
 
 import { REPO_FORMS, type RepoLabel, plainRepoLabel } from '../api-surface/repo-arg.ts'
-import type { MergeRequestReviewStatus } from '../review-status.ts'
+import { CODE_REVIEW_APP_URI } from '../mcp-apps/bridge.ts'
+import { codeReviewAppResource } from '../mcp-apps/review-app.ts'
+import type { MergeRequestReviewStatus, ReviewDiscussionThread } from '../review-status.ts'
 
 /** What `review` did about a review of the merge request's head, when one was missing. */
 type ReviewRequest =
@@ -24,7 +31,7 @@ type ReviewRequest =
   /** Automatic review is off and requests cannot be recorded here. */
   | 'off'
 
-/** What the `reviews` toolset reads and asks for one caller. */
+/** What the `reviews` toolset reads, queues and updates for one caller. */
 export interface ReviewToolsAccess {
   /**
    * The review state of the merge request `query` names in `repo` (`forge:path`): by number, or
@@ -45,6 +52,24 @@ export interface ReviewToolsAccess {
     repo: string,
     query: { mergeRequest?: number; branch?: string },
   ): Promise<{ status: MergeRequestReviewStatus; request?: ReviewRequest }>
+  /**
+   * Replies to or resolves/reopens a Holtkeeper discussion thread on the merge request, queueing
+   * the review bot's thread-reply job when an open reply is left. Optional for read-only fakes.
+   */
+  act?(
+    repo: string,
+    input: {
+      mergeRequest?: number
+      branch?: string
+      discussionId: string
+      reply?: string
+      resolve?: boolean
+    },
+  ): Promise<{
+    status: MergeRequestReviewStatus
+    actionSummary: string
+    replyQueued?: boolean
+  }>
 }
 
 /** Characters of a finding body `code_review` quotes. */
@@ -68,7 +93,7 @@ const place = (path: string | undefined, line: number | undefined) =>
 
 /** What the agent should do next, from the state; one line each. */
 function nextSteps(status: MergeRequestReviewStatus, request?: ReviewRequest): string[] {
-  const { mergeRequest: mr, runs, active, failed, openThreads } = status
+  const { mergeRequest: mr, runs, active, replyJob, failed, openThreads } = status
   if (mr.state !== 'open')
     return [`The merge request is ${mr.state}; nothing more will be reviewed.`]
   const again = 'call code_review again in a few minutes for the findings'
@@ -100,7 +125,7 @@ function nextSteps(status: MergeRequestReviewStatus, request?: ReviewRequest): s
     )
   else if (request === 'failed')
     steps.push(
-      `The review of this commit ${failed?.status === 'canceled' ? 'was canceled' : `failed${failed?.error ? ` (${failed.error})` : ''}`} and was not queued again; comment \`/holtkeeper review\` on the merge request to force one, or push a new commit.`,
+      `The review of this commit ${failed?.status === 'canceled' ? 'was canceled' : `failed${failed?.error ? ` (${failed?.error})` : ''}`} and was not queued again; comment \`/holtkeeper review\` on the merge request to force one, or push a new commit.`,
     )
   else if (request === 'unknown')
     steps.push(
@@ -111,26 +136,66 @@ function nextSteps(status: MergeRequestReviewStatus, request?: ReviewRequest): s
     steps.push('No review yet and none could be queued: the head is unknown.')
   else if (status.nothingNewSince && !active)
     steps.push('The newest commits brought nothing new to review.')
+
+  if (replyJob) {
+    steps.push(
+      `The review bot is ${replyJob.status} to answer thread replies; call code_review with statusOnly: true in a minute to read its response.`,
+    )
+  }
   if (openThreads?.length)
     steps.push(
-      'Fix the open threads or answer them on the merge request, push, and call code_review again: the next review re-checks them and resolves the fixed ones.',
+      'Fix the open threads or answer them (pass discussionId and reply to discuss with the review bot, or resolve: true to close a settled thread), push, and call code_review again: the next review re-checks them and resolves the fixed ones.',
     )
   else if (latest?.verdict === 'looks-good' && !active && !request)
     steps.push('Nothing left to fix.')
   return steps
 }
 
+function renderThreadConversation(thread: ReviewDiscussionThread): string[] {
+  if (!thread.messages.length) return []
+  return thread.messages.map(
+    (msg) =>
+      `  - **[${msg.author}${msg.role === 'bot' ? ' · review bot' : ''}]** (${msg.createdAt}): ${clip(msg.body).replaceAll('\n', '\n    ')}`,
+  )
+}
+
+function renderLiveProgress(status: MergeRequestReviewStatus): string[] {
+  const progress = status.active?.progress
+  if (!progress) return []
+  const parts: string[] = []
+  if (progress.steps.length) {
+    parts.push(
+      progress.steps
+        .map((step) => `${step.label} (${step.status}${step.detail ? `: ${step.detail}` : ''})`)
+        .join(' → '),
+    )
+  }
+  if (progress.agents) parts.push(`${progress.agents.running}/${progress.agents.total} agents`)
+  if (progress.findings !== undefined) parts.push(`${progress.findings} findings so far`)
+  if (progress.minutesLeft !== undefined) parts.push(`~${progress.minutesLeft}m left`)
+  return parts.length ? ['', `**Live progress:** ${parts.join(' · ')}`] : []
+}
+
 /** The Markdown answer of `code_review`. */
 function renderReviewStatus(
   status: MergeRequestReviewStatus,
   nameOf: RepoLabel,
-  request?: ReviewRequest,
+  options: {
+    request?: ReviewRequest
+    actionSummary?: string
+    includeThreads?: 'open' | 'all'
+  } = {},
 ): string {
-  const { repo, mergeRequest: mr, runs, openThreads } = status
+  const { repo, mergeRequest: mr, runs, openThreads, threads } = status
   const lines = [
     `## ${nameOf(repo)}!${mr.id} ${mr.title}`,
     `${mr.state}${mr.draft ? ', draft' : ''} · \`${mr.sourceBranch}\` → \`${mr.targetBranch}\` · head ${short(mr.headSha)} · ${mr.webUrl}`,
   ]
+  if (options.actionSummary) {
+    lines.push('', `> ${options.actionSummary}`)
+  }
+  lines.push(...renderLiveProgress(status))
+
   const latest = runs[0]
   if (latest) {
     const { data } = latest
@@ -159,13 +224,34 @@ function renderReviewStatus(
     }
   } else lines.push('', '**Review:** none yet')
 
+  const richThreadsById = new Map((threads ?? []).map((t) => [t.discussionId, t]))
   if (openThreads) {
     lines.push('', `### Open Holtkeeper threads (${openThreads.length})`)
     if (!openThreads.length) lines.push('None.')
-    for (const thread of openThreads)
+    for (const thread of openThreads) {
+      const idSuffix = thread.discussionId ? ` · thread \`${thread.discussionId}\`` : ''
       lines.push(
-        `- ${thread.severity ? `**${thread.severity}** · ` : ''}${thread.category ?? ''} · ${place(thread.path, thread.line)} — ${thread.title}${thread.replies ? ` (${thread.replies} ${thread.replies === 1 ? 'reply' : 'replies'})` : ''}`,
+        `- ${thread.severity ? `**${thread.severity}** · ` : ''}${thread.category ?? ''} · ${place(thread.path, thread.line)} — ${thread.title}${thread.replies ? ` (${thread.replies} ${thread.replies === 1 ? 'reply' : 'replies'})` : ''}${idSuffix}`,
       )
+      const rich = richThreadsById.get(thread.discussionId)
+      if (rich) lines.push(...renderThreadConversation(rich))
+    }
+  }
+
+  const resolvedThreads = (threads ?? []).filter(
+    (t) => t.resolved && (options.includeThreads === 'all' || t.messages.length > 0),
+  )
+  if (resolvedThreads.length) {
+    lines.push(
+      '',
+      `### Resolved Holtkeeper threads${options.includeThreads === 'all' ? '' : ' with replies'} (${resolvedThreads.length})`,
+    )
+    for (const thread of resolvedThreads) {
+      lines.push(
+        `- ${thread.severity ? `**${thread.severity}** · ` : ''}${thread.category ?? ''} · ${place(thread.path, thread.line)} — ${thread.title} · thread \`${thread.discussionId}\` (resolved)`,
+      )
+      lines.push(...renderThreadConversation(thread))
+    }
   }
 
   if (runs.length > 1) {
@@ -176,9 +262,57 @@ function renderReviewStatus(
       )
   }
 
-  const steps = nextSteps(status, request)
+  const steps = nextSteps(status, options.request)
   if (steps.length) lines.push('', '### Next', ...steps.map((step) => `- ${step}`))
   return lines.join('\n')
+}
+
+function toStructuredReview(
+  status: MergeRequestReviewStatus,
+  nameOf: RepoLabel,
+  options: { request?: ReviewRequest; actionSummary?: string } = {},
+): Record<string, unknown> {
+  const latest = status.runs[0]?.data
+  const findings = latest
+    ? latest.comments
+        .filter((f) => f.posted)
+        .toSorted((a, b) => severityRank[a.severity] - severityRank[b.severity])
+        .map((f) => ({
+          id: f.id,
+          severity: f.severity,
+          category: f.category,
+          ...(f.path !== undefined ? { path: f.path } : {}),
+          ...(f.line !== undefined ? { line: f.line } : {}),
+          title: f.title,
+          body: f.body,
+          ...(f.suggestion?.replacement ? { suggestion: f.suggestion.replacement } : {}),
+        }))
+    : []
+  return {
+    repo: `${status.repo.forge}:${status.repo.path}`,
+    repoLabel: nameOf(status.repo),
+    mergeRequest: {
+      id: status.mergeRequest.id,
+      title: status.mergeRequest.title,
+      state: status.mergeRequest.state,
+      draft: status.mergeRequest.draft,
+      sourceBranch: status.mergeRequest.sourceBranch,
+      targetBranch: status.mergeRequest.targetBranch,
+      ...(status.mergeRequest.headSha ? { headSha: status.mergeRequest.headSha } : {}),
+      webUrl: status.mergeRequest.webUrl,
+    },
+    ...(latest
+      ? { verdict: latest.verdict, summary: latest.summary, reviewedHead: latest.head }
+      : {}),
+    ...(status.active ? { active: status.active } : {}),
+    ...(status.replyJob ? { replyJob: status.replyJob } : {}),
+    ...(status.failed ? { failed: status.failed } : {}),
+    canAct: status.canAct ?? true,
+    findings,
+    threads: status.threads ?? [],
+    nextSteps: nextSteps(status, options.request),
+    ...(options.actionSummary ? { actionSummary: options.actionSummary } : {}),
+  }
 }
 
 /** Name of the tool of the `reviews` toolset. */
@@ -186,10 +320,9 @@ export const CODE_REVIEW_TOOL = 'code_review'
 
 /**
  * The `reviews` toolset: `code_review` asks for Holtkeeper's review of a merge request (by number
- * or source branch) and tells how it stands: verdict, findings, open threads, earlier runs, a
- * review that is queued, running or failed, and what to do next. It queues a review only when
- * none covers the head (`ReviewToolsAccess.review`), so it is safe to call repeatedly. Answers
- * name repositories by `nameOf`.
+ * or source branch), reports live progress, findings and full discussion thread replies (including
+ * what the review bot answered), and lets the agent or interactive MCP App reply to or resolve
+ * threads in place.
  */
 export function reviewsToolset(
   access: ReviewToolsAccess,
@@ -198,12 +331,13 @@ export function reviewsToolset(
   return {
     name: 'reviews',
     instructions:
-      'After you push a branch or open a merge request, offer the user a Holtkeeper code review: call code_review with the repository and branch, call it again a few minutes later for the findings, then go through them with the user and fix what is right.',
+      'After you push a branch or open a merge request, offer the user a Holtkeeper code review: call code_review with the repository and branch, call it again for the findings, and inspect thread replies ([Holtkeeper · review bot]) when asked what the reviewer answered. You can reply to a finding thread (discussionId + reply) or resolve/reopen it (discussionId + resolve). In MCP Apps clients an interactive review widget renders automatically, so keep your chat summary concise.',
+    resources: [codeReviewAppResource],
     tools: [
       defineTool({
         name: CODE_REVIEW_TOOL,
         description:
-          "Asks for Holtkeeper's code review of a merge request and reports how it stands; one call does both, so call it after a push and again a few minutes later. Pass the repository and the source branch (or the merge request number). It needs a merge request: without one it says to open it. If no review covers the newest commit it makes sure one is coming (it never starts a second one, and leaves it to the automatic review where that is on), then returns the verdict and summary of the newest run, its findings with file and line, unresolved Holtkeeper threads, which earlier threads were resolved, earlier runs and what to do next. It also says when Holtkeeper has no access to the merge request or reviews are off.",
+          "Asks for Holtkeeper's code review of a merge request, reports live progress, findings and discussion thread replies (including what the review bot answered), and optionally replies to or resolves a discussion thread. Pass `repo` and `branch` (or `mergeRequest`). With no `discussionId` it ensures a review covers the newest commit (unless `statusOnly: true`) and returns verdict, findings, open and replied threads with their `discussionId` and messages, and next steps. Pass `discussionId` with `reply` to answer a finding or ask the review bot to re-evaluate, or with `resolve: true | false` to resolve or reopen the thread.",
         input: z.object({
           repo: z.string().min(3).describe(`The repository, ${REPO_FORMS}`),
           branch: z.string().min(1).optional().describe('The source branch of the merge request'),
@@ -213,16 +347,107 @@ export function reviewsToolset(
             .positive()
             .optional()
             .describe('The merge request number (iid); instead of branch'),
+          statusOnly: z
+            .boolean()
+            .optional()
+            .describe('Read current review progress and threads without queueing a new review'),
+          includeThreads: z
+            .enum(['open', 'all'])
+            .optional()
+            .describe(
+              'Include all resolved Holtkeeper threads too (default: open plus resolved with replies)',
+            ),
+          discussionId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              'Thread discussionId from Open/Resolved Holtkeeper threads to reply to or resolve',
+            ),
+          reply: z
+            .string()
+            .min(1)
+            .max(8000)
+            .optional()
+            .describe(
+              'Reply message to post in discussionId; queues the review bot to answer if left open',
+            ),
+          resolve: z
+            .boolean()
+            .optional()
+            .describe('Resolve (true) or reopen (false) the discussionId thread'),
         }),
         readOnly: false,
-        run: async ({ repo, branch, mergeRequest }) => {
+        ui: {
+          resourceUri: CODE_REVIEW_APP_URI,
+          visibility: ['model', 'app'],
+        },
+        runMcp: async ({
+          repo,
+          branch,
+          mergeRequest,
+          statusOnly,
+          includeThreads,
+          discussionId,
+          reply,
+          resolve,
+        }): Promise<McpToolResult> => {
           if (branch === undefined && mergeRequest === undefined)
             throw new ToolError('Pass branch or mergeRequest.')
-          const { status, request } = await access.review(repo, {
+          const query = {
             ...(branch !== undefined && { branch }),
             ...(mergeRequest !== undefined && { mergeRequest }),
-          })
-          return renderReviewStatus(status, nameOf, request)
+          }
+
+          if (discussionId !== undefined || reply !== undefined || resolve !== undefined) {
+            if (!discussionId) {
+              throw new ToolError(
+                'Pass discussionId when replying to or resolving a review thread.',
+              )
+            }
+            if (reply === undefined && resolve === undefined) {
+              throw new ToolError('Pass reply and/or resolve with discussionId.')
+            }
+            if (!access.act) {
+              throw new ToolError('Thread mutations are not available in this context.')
+            }
+            const acted = await access.act(repo, {
+              ...query,
+              discussionId,
+              ...(reply !== undefined && { reply }),
+              ...(resolve !== undefined && { resolve }),
+            })
+            return {
+              text: renderReviewStatus(acted.status, nameOf, {
+                actionSummary: `${acted.actionSummary}${acted.replyQueued ? ' Queued Holtkeeper review bot to answer your reply.' : ''}`,
+                ...(includeThreads && { includeThreads }),
+              }),
+              structuredContent: toStructuredReview(acted.status, nameOf, {
+                actionSummary: acted.actionSummary,
+              }),
+            }
+          }
+
+          if (statusOnly) {
+            const status = await access.status(repo, query)
+            return {
+              text: renderReviewStatus(status, nameOf, {
+                ...(includeThreads && { includeThreads }),
+              }),
+              structuredContent: toStructuredReview(status, nameOf),
+            }
+          }
+
+          const { status, request } = await access.review(repo, query)
+          return {
+            text: renderReviewStatus(status, nameOf, {
+              ...(request && { request }),
+              ...(includeThreads && { includeThreads }),
+            }),
+            structuredContent: toStructuredReview(status, nameOf, {
+              ...(request && { request }),
+            }),
+          }
         },
         subject: ({ repo }) => repo,
       }),

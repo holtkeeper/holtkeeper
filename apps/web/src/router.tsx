@@ -63,6 +63,26 @@ const ComparePage = lazyRouteComponent(
 )
 const QaTasksPage = lazyRouteComponent(() => import('./features/qa/QaTasksPage.tsx'), 'QaTasksPage')
 const QaTaskPage = lazyRouteComponent(() => import('./features/qa/QaTaskPage.tsx'), 'QaTaskPage')
+const JiraBoardsPage = lazyRouteComponent(
+  () => import('./features/jira/JiraBoardsPage.tsx'),
+  'JiraBoardsPage',
+)
+const JiraActivityPage = lazyRouteComponent(
+  () => import('./features/jira/JiraActivityPage.tsx'),
+  'JiraActivityPage',
+)
+const SlackChannelsPage = lazyRouteComponent(
+  () => import('./features/slack/SlackChannelsPage.tsx'),
+  'SlackChannelsPage',
+)
+const SlackMemoryPage = lazyRouteComponent(
+  () => import('./features/slack/SlackMemoryPage.tsx'),
+  'SlackMemoryPage',
+)
+const SlackActivityPage = lazyRouteComponent(
+  () => import('./features/slack/SlackActivityPage.tsx'),
+  'SlackActivityPage',
+)
 const HomePage = lazyRouteComponent(() => import('./features/home/HomePage.tsx'), 'HomePage')
 const ReposPage = lazyRouteComponent(() => import('./features/repos/ReposPage.tsx'), 'ReposPage')
 const AddReposPage = lazyRouteComponent(
@@ -207,6 +227,24 @@ const releaseCompareRoute = createRoute({
   validateSearch: parseCompareSearch,
 })
 
+const jiraRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: 'jira',
+  component: JiraBoardsPage,
+  validateSearch: (search: Record<string, unknown>): { board?: number } => {
+    const num = Number(search.board)
+    return Number.isInteger(num) && num > 0 ? { board: num } : {}
+  },
+})
+
+const slackRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: 'slack',
+  component: SlackChannelsPage,
+  validateSearch: (search: Record<string, unknown>): { channel?: string } =>
+    typeof search.channel === 'string' && search.channel ? { channel: search.channel } : {},
+})
+
 const reviewsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: 'reviews',
@@ -281,6 +319,11 @@ const routeTree = rootRoute.addChildren([
     releaseCompareRoute,
     page('releases/qa', QaTasksPage),
     page('releases/qa/$key', QaTaskPage),
+    jiraRoute,
+    page('jira/activity', JiraActivityPage),
+    slackRoute,
+    page('slack/memory', SlackMemoryPage),
+    page('slack/activity', SlackActivityPage),
     page('ops/spend', AiSpendPage),
     runsRoute,
     page('ops/runs/$jobId', JobPage),

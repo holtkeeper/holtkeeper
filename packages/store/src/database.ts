@@ -43,6 +43,14 @@ const domainOf: Record<string, DatabaseDomain> = {
   link_tokens: 'accounts',
   repo_access: 'accounts',
   forge_activity: 'accounts',
+  jira_qa_boards: 'config',
+  jira_qa_rounds: 'analyses',
+  jira_qa_deliveries: 'jobs',
+  slack_ops_channels: 'slack',
+  slack_ops_threads: 'slack',
+  slack_ops_watchers: 'slack',
+  slack_ops_memories: 'slack',
+  slack_ops_runs: 'slack',
 }
 
 /**

@@ -28,6 +28,7 @@ import { credentialRoutes } from './routes/credentials.ts'
 import { databaseRoutes } from './routes/database.ts'
 import { egressRoutes } from './routes/egress.ts'
 import { homeRoutes, invalidateHome } from './routes/home.ts'
+import { jiraRoutes } from './routes/jira.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { libraryIndexRoutes } from './routes/library-index.ts'
 import { licensesRoutes } from './routes/licenses.ts'
@@ -47,12 +48,14 @@ import { reviewRoutes } from './routes/reviews.ts'
 import { secretReportRoutes } from './routes/secret-reports.ts'
 import { settingRoutes } from './routes/settings.ts'
 import { slackEventRoutes } from './routes/slack-events.ts'
+import { slackOpsRoutes } from './routes/slack-ops.ts'
 import { slackSettingsRoutes } from './routes/slack-settings.ts'
 import { snoozeRoutes } from './routes/snoozes.ts'
 import { stackRoutes } from './routes/stack.ts'
 import { storageRoutes } from './routes/storage.ts'
 import { trackerRoutes } from './routes/trackers.ts'
 import { updateRoutes } from './routes/updates.ts'
+import { userGitLabRoutes } from './routes/user-gitlab.ts'
 import { webhookRoutes } from './routes/webhooks.ts'
 import { supplyToolsAccess } from './tools/repos.ts'
 import { serverPoller } from './updates.ts'
@@ -91,7 +94,12 @@ export function createApp(deps: ServerDeps) {
   app.use('/api/*', async (c, next) => {
     await next()
     if (c.req.method === 'GET' || c.req.method === 'HEAD' || c.res.status >= 400) return
-    if (c.req.path === '/api/slack/events') return
+    if (
+      c.req.path === '/api/slack/events' ||
+      c.req.path === '/api/slack/interactions' ||
+      c.req.path.startsWith('/api/webhooks/jira/')
+    )
+      return
     invalidateHome(deps)
   })
 
@@ -125,6 +133,7 @@ export function createApp(deps: ServerDeps) {
   })
   api.route('/', avatarRoutes(deps))
   api.route('/', preferenceRoutes(deps))
+  api.route('/', userGitLabRoutes(deps))
   api.route('/', activityRoutes(deps))
   api.route('/', auditLogRoutes(deps))
   api.route('/', homeRoutes(deps))
@@ -145,6 +154,7 @@ export function createApp(deps: ServerDeps) {
   api.route('/', repoAvatarRoutes(deps))
   api.route('/', releaseRoutes(deps))
   api.route('/', qaRoutes(deps))
+  api.route('/', jiraRoutes(deps))
   api.route('/', reviewRoutes(deps))
   api.route('/', branchRoutes(deps))
   api.route('/', repoPageRoutes(deps))
@@ -162,6 +172,7 @@ export function createApp(deps: ServerDeps) {
     updateRoutes(deps, { ...(poller && { poller }), ...(hooks && { repoHooks: hooks }) }),
   )
   api.route('/', slackSettingsRoutes(deps))
+  api.route('/', slackOpsRoutes(deps))
   api.route('/', slackEventRoutes(deps))
   api.route('/', configRoutes(deps))
   api.route('/', egressRoutes(deps))

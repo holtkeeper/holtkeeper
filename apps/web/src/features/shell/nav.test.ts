@@ -42,6 +42,8 @@ test('the rail holds the workspaces in order, with Settings at the bottom', () =
     ['Security', false],
     ['Libraries', false],
     ['Releases', false],
+    ['Jira', false],
+    ['Slack', false],
     ['Ops', false],
     ['Settings', true],
   ])
@@ -52,6 +54,8 @@ test('the rail holds the workspaces in order, with Settings at the bottom', () =
     ['security', ['/security', '/security/licenses', '/security/secret-reports']],
     ['libraries', ['/libraries', '/libraries/stack', '/libraries/public-api']],
     ['releases', ['/releases', '/releases/compare', '/releases/qa']],
+    ['jira', ['/jira', '/jira/activity']],
+    ['slack', ['/slack', '/slack/memory', '/slack/activity']],
     ['ops', ['/ops/spend', '/ops/runs']],
     [
       'settings',
@@ -188,6 +192,11 @@ test('the active entry is the longest path prefix', () => {
   expect(activeNav('/releases')?.workspace).toBe('releases')
   expect(activeNav('/releases/compare')?.label).toBe('Compare')
   expect(activeNav('/releases/qa/ABC-1')?.label).toBe('QA')
+  expect(activeNav('/jira')?.label).toBe('Boards')
+  expect(activeNav('/jira/activity')?.label).toBe('Activity')
+  expect(activeNav('/slack')?.label).toBe('Channels')
+  expect(activeNav('/slack/memory')?.label).toBe('Memory')
+  expect(activeNav('/slack/activity')?.label).toBe('Activity')
   expect(activeNav('/knowledge/learnings')).toBeUndefined()
   expect(activeNav('/ops/runs/j1')?.label).toBe('Runs')
   expect(activeNav('/ops/spend')?.label).toBe('AI spend')

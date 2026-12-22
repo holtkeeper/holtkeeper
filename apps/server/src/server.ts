@@ -76,6 +76,7 @@ import { createEventDispatcher } from './events.ts'
 import { freshnessSetting, freshnessSweepSetting, startFreshness } from './freshness.ts'
 import { goGuidelinesDuty, goGuidelinesSource } from './go-guidelines.ts'
 import { issueTrackerFor } from './issues.ts'
+import { jiraQaDuty } from './jira-qa/service.ts'
 import {
   type AgentFor,
   type AnyAnalyzer,
@@ -110,6 +111,7 @@ import { type Role, roleDuties } from './roles.ts'
 import { rulesIndex } from './rules-index.ts'
 import { secretReportsEnabled } from './secret-reports.ts'
 import { createSecurityAlerts } from './security-alerts.ts'
+import { slackOpsDuty } from './slack-ops/watchers.ts'
 import { slackMarksDefinition } from './slack/marks.ts'
 import { createSlackReviews } from './slack/service.ts'
 import { forgeGitKeys } from './ssh-keys.ts'
@@ -641,6 +643,8 @@ export async function startServer(
       }),
       () => releaseServiceFor(deps).startBoardRefresh(),
       () => startReleaseSweep(deps, log),
+      jiraQaDuty(deps, log),
+      slackOpsDuty(deps, log),
     ],
   })
   metrics = ops.metrics

@@ -7,7 +7,7 @@ import type { Discussion, GitForge, RepoRef } from '@holtkeeper/forge'
 import { z } from 'zod'
 
 import { KEEP_ENGLISH, runTracked } from './agent.ts'
-import { isOurNote } from './dedupe.ts'
+import { isOurNote, userReplyAuthorOf } from './dedupe.ts'
 import { replyBody, threadNote } from './format.ts'
 import type { ReviewMessages } from './messages.ts'
 import type { ReviewUsage } from './schema.ts'
@@ -133,10 +133,15 @@ export function threadConversation(
   botUsername?: string,
 ): string {
   return notes
-    .map(
-      (note) =>
-        `**${isOurNote(note, botUsername) ? 'reviewer (you)' : note.author}**:\n${note.body.replace(/<!--[\s\S]*?-->/g, '').trim()}`,
-    )
+    .map((note) => {
+      const proxyAuthor = userReplyAuthorOf(note.body)
+      const who = isOurNote(note, botUsername) ? 'reviewer (you)' : (proxyAuthor ?? note.author)
+      const cleaned = note.body
+        .replace(/<!--[\s\S]*?-->/gu, '')
+        .replace(/^\*\*[^*]+\*\*\s*\*\(via Holtkeeper MCP\)\*:\s*/u, '')
+        .trim()
+      return `**${who}**:\n${cleaned}`
+    })
     .join('\n\n')
 }
 

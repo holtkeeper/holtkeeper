@@ -1936,6 +1936,10 @@ export interface Store {
   slackMessages?: SlackMessageStore
   /** Per-person repository activity from forge feeds; servers without it offer no activity filters. */
   activity?: ActivityStore
+  /** Jira QA board configurations, testing round snapshots and comment deliveries. */
+  jiraQa?: JiraQaStore
+  /** Slack release/deploy agent channels, threads, durable watchers, memories and run logs. */
+  slackOps?: SlackOpsStore
   /** Introspection of the underlying database; stores without one (memory) leave it out. */
   database?: DatabaseInspector
   close(): Promise<void>
@@ -1972,4 +1976,240 @@ export interface ActivityStore {
   ): Promise<RepoActivityDay[]>
   /** Deletes rows before `beforeDay`; returns how many. */
   prune(beforeDay: string): Promise<number>
+}
+
+/** Policy when a Jira issue enters testing with zero repository changes. */
+export type JiraQaNoChangesPolicy = 'skip' | 'short-note'
+
+/** One cached column and its statuses on a Jira board. */
+export interface JiraQaBoardColumn {
+  name: string
+  statuses: { id: string; name: string; category?: 'todo' | 'doing' | 'done' }[]
+}
+
+/** Stored state and configuration of one Jira Agile board. */
+export interface JiraQaBoardRecord {
+  credentialId: string
+  boardId: number
+  name: string
+  type: 'scrum' | 'kanban' | 'simple'
+  projectKey?: string
+  projectName?: string
+  url?: string
+  enabled: boolean
+  /** When `enabled` was switched on; automatic transitions before it are ignored. */
+  activatedAt?: Timestamp
+  testingStatuses: string[]
+  language?: string
+  keepEnglishTerms?: boolean
+  onNoChanges: JiraQaNoChangesPolicy
+  readQaComments: boolean
+  instructions?: string
+  columns?: JiraQaBoardColumn[]
+  cursorAt?: Timestamp
+  lastError?: string
+  updatedAt: Timestamp
+  updatedBy?: string
+}
+
+/** Permanent snapshot of one QA comment round posted on a Jira issue. */
+export interface JiraQaRoundRecord {
+  credentialId: string
+  issueKey: string
+  round: number
+  boardId?: number
+  transitionId: string
+  status: string
+  commentId: string
+  commentUrl?: string
+  snapshots: unknown[]
+  summary: unknown
+  model?: string
+  costUsd?: number
+  createdAt: Timestamp
+}
+
+/** Lifecycle status of one Jira QA transition delivery. */
+export type JiraQaDeliveryStatus = 'pending' | 'processing' | 'posted' | 'skipped' | 'failed'
+
+/** One transition delivery queued for or processed by the Jira QA coordinator. */
+export interface JiraQaDeliveryRecord {
+  id: string
+  credentialId: string
+  boardId: number
+  issueKey: string
+  issueTitle?: string
+  issueUrl?: string
+  transitionId: string
+  transitionStatus: string
+  transitionAt: Timestamp
+  via: 'poll' | 'webhook' | 'manual'
+  status: JiraQaDeliveryStatus
+  attempts: number
+  runAfter: Timestamp
+  claimedBy?: string
+  leaseUntil?: Timestamp
+  round?: number
+  repos: string[]
+  commentId?: string
+  commentUrl?: string
+  skipReason?: string
+  error?: string
+  model?: string
+  costUsd?: number
+  createdAt: Timestamp
+  finishedAt?: Timestamp
+}
+
+/** Input to `JiraQaStore.enqueueDelivery`. */
+export type JiraQaDeliveryInput = Omit<
+  JiraQaDeliveryRecord,
+  'id' | 'status' | 'attempts' | 'claimedBy' | 'leaseUntil' | 'finishedAt'
+> & { id?: string }
+
+/** Patch applied by `JiraQaStore.finishDelivery`. */
+export interface JiraQaDeliveryPatch {
+  status: JiraQaDeliveryStatus
+  finishedAt?: Timestamp
+  runAfter?: Timestamp
+  round?: number
+  repos?: string[]
+  commentId?: string
+  commentUrl?: string
+  skipReason?: string
+  error?: string
+  model?: string
+  costUsd?: number
+  issueTitle?: string
+  issueUrl?: string
+}
+
+/** Filters for `JiraQaStore.listDeliveries`. */
+export interface JiraQaDeliveryFilter {
+  credentialId?: string
+  boardId?: number
+  issueKey?: string
+  status?: JiraQaDeliveryStatus
+  since?: Timestamp
+  limit?: number
+}
+
+/** Persistence contract for Jira QA boards, round snapshots and transition deliveries. */
+export interface JiraQaStore {
+  listBoards(credentialId?: string): Promise<JiraQaBoardRecord[]>
+  getBoard(credentialId: string, boardId: number): Promise<JiraQaBoardRecord | undefined>
+  putBoard(board: JiraQaBoardRecord): Promise<void>
+  listRounds(credentialId: string, issueKey: string): Promise<JiraQaRoundRecord[]>
+  addRound(round: JiraQaRoundRecord): Promise<boolean>
+  enqueueDelivery(input: JiraQaDeliveryInput): Promise<JiraQaDeliveryRecord | undefined>
+  claimDeliveries(
+    holder: string,
+    now: Timestamp,
+    leaseUntil: Timestamp,
+    limit?: number,
+  ): Promise<JiraQaDeliveryRecord[]>
+  finishDelivery(id: string, patch: JiraQaDeliveryPatch): Promise<JiraQaDeliveryRecord | undefined>
+  listDeliveries(filter?: JiraQaDeliveryFilter): Promise<JiraQaDeliveryRecord[]>
+}
+
+export type SlackOpsTriggerMode = 'smart' | 'mention'
+export type SlackOpsWatcherKind = 'mr-merge' | 'branch-pipeline' | 'tag-deploy'
+export type SlackOpsWatcherStatus = 'active' | 'done' | 'failed' | 'canceled'
+export type SlackOpsMemoryKind = 'alias' | 'convention' | 'note'
+export type SlackOpsRunOutcome = 'replied' | 'proposed' | 'executed' | 'ignored' | 'failed'
+
+export interface SlackOpsChannelRecord {
+  channelId: string
+  name: string
+  isPrivate: boolean
+  isMember: boolean
+  enabled: boolean
+  scope: Scope
+  triggerMode: SlackOpsTriggerMode
+  allowChannelMembers: boolean
+  playbook: string
+  notableJobPatterns: string[]
+  language?: string
+  updatedAt: Timestamp
+  updatedBy?: string
+}
+
+export interface SlackOpsThreadRecord {
+  id: string
+  channelId: string
+  threadTs: string
+  startedBySlackId?: string
+  startedByName?: string
+  repos: string[]
+  state: unknown
+  lastMessageAt: Timestamp
+  createdAt: Timestamp
+}
+
+export interface SlackOpsWatcherRecord {
+  id: string
+  channelId: string
+  threadTs: string
+  status: SlackOpsWatcherStatus
+  kind: SlackOpsWatcherKind
+  repo: string
+  target: unknown
+  statusMessageTs?: string
+  createdBy?: string
+  error?: string
+  createdAt: Timestamp
+  updatedAt: Timestamp
+  finishedAt?: Timestamp
+}
+
+export interface SlackOpsMemoryRecord {
+  id: string
+  channelId?: string
+  repo?: string
+  kind: SlackOpsMemoryKind
+  key: string
+  value: string
+  source: 'manual' | 'learned'
+  threadTs?: string
+  createdBy?: string
+  updatedAt: Timestamp
+}
+
+export interface SlackOpsRunRecord {
+  id: string
+  channelId: string
+  threadTs: string
+  actorName: string
+  triggerText: string
+  outcome: SlackOpsRunOutcome
+  actions: unknown[]
+  transcript: unknown[]
+  model?: string
+  costUsd?: number
+  createdAt: Timestamp
+}
+
+export interface SlackOpsStore {
+  listChannels(): Promise<SlackOpsChannelRecord[]>
+  getChannel(channelId: string): Promise<SlackOpsChannelRecord | undefined>
+  putChannel(channel: SlackOpsChannelRecord): Promise<void>
+  getThread(channelId: string, threadTs: string): Promise<SlackOpsThreadRecord | undefined>
+  putThread(thread: SlackOpsThreadRecord): Promise<void>
+  listWatchers(filter?: {
+    status?: SlackOpsWatcherStatus
+    channelId?: string
+    repo?: string
+    limit?: number
+  }): Promise<SlackOpsWatcherRecord[]>
+  getWatcher(id: string): Promise<SlackOpsWatcherRecord | undefined>
+  putWatcher(watcher: SlackOpsWatcherRecord): Promise<void>
+  listMemories(filter?: {
+    channelId?: string
+    repo?: string
+    kind?: SlackOpsMemoryKind
+  }): Promise<SlackOpsMemoryRecord[]>
+  putMemory(memory: SlackOpsMemoryRecord): Promise<void>
+  deleteMemory(id: string): Promise<boolean>
+  addRun(run: SlackOpsRunRecord): Promise<void>
+  listRuns(filter?: { channelId?: string; limit?: number }): Promise<SlackOpsRunRecord[]>
 }

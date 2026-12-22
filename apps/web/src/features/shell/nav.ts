@@ -2,6 +2,7 @@ import type { Action, CatalogReach, Principal } from '@holtkeeper/api'
 import type { LinkProps } from '@tanstack/react-router'
 import {
   Bot,
+  Brain,
   ClipboardCheck,
   CircleDollarSign,
   CodeXml,
@@ -9,7 +10,9 @@ import {
   FolderGit2,
   GitCompare,
   HardDrive,
+  Hash,
   History,
+  Kanban,
   Layers,
   LayoutDashboard,
   Library,
@@ -17,6 +20,7 @@ import {
   ListChecks,
   type LucideIcon,
   MessageSquareCode,
+  MessagesSquare,
   Plug,
   Radar,
   Rocket,
@@ -39,7 +43,17 @@ import {
 
 /** A group of pages that share one set of segmented tabs in the page header. */
 export interface Workspace {
-  id: 'home' | 'repos' | 'reviews' | 'security' | 'libraries' | 'releases' | 'ops' | 'settings'
+  id:
+    | 'home'
+    | 'repos'
+    | 'reviews'
+    | 'security'
+    | 'libraries'
+    | 'releases'
+    | 'jira'
+    | 'slack'
+    | 'ops'
+    | 'settings'
   /** Short name under the rail icon, also the tabs' accessible name. */
   label: string
   /** Name in page titles and crumbs when it differs from `label`. */
@@ -57,6 +71,8 @@ const workspaces: readonly Workspace[] = [
   { id: 'security', label: 'Security', icon: ShieldCheck },
   { id: 'libraries', label: 'Libraries', icon: Library },
   { id: 'releases', label: 'Releases', icon: Rocket },
+  { id: 'jira', label: 'Jira', icon: Kanban },
+  { id: 'slack', label: 'Slack', icon: MessagesSquare },
   { id: 'ops', label: 'Ops', icon: Bot },
   { id: 'settings', label: 'Settings', icon: Settings2, bottom: true },
 ]
@@ -77,6 +93,11 @@ export interface NavItem {
     | '/releases'
     | '/releases/compare'
     | '/releases/qa'
+    | '/jira'
+    | '/jira/activity'
+    | '/slack'
+    | '/slack/memory'
+    | '/slack/activity'
     | '/ops/spend'
     | '/ops/runs'
     | '/settings/$section'
@@ -179,6 +200,41 @@ const navItems: readonly NavItem[] = [
     requires: 'releases:read',
   },
   {
+    workspace: 'jira',
+    to: '/jira',
+    label: 'Boards',
+    icon: Kanban,
+    requires: 'releases:read',
+  },
+  {
+    workspace: 'jira',
+    to: '/jira/activity',
+    label: 'Activity',
+    icon: History,
+    requires: 'releases:read',
+  },
+  {
+    workspace: 'slack',
+    to: '/slack',
+    label: 'Channels',
+    icon: Hash,
+    requires: 'releases:read',
+  },
+  {
+    workspace: 'slack',
+    to: '/slack/memory',
+    label: 'Memory',
+    icon: Brain,
+    requires: 'releases:read',
+  },
+  {
+    workspace: 'slack',
+    to: '/slack/activity',
+    label: 'Activity',
+    icon: History,
+    requires: 'releases:read',
+  },
+  {
     workspace: 'ops',
     to: '/ops/spend',
     label: 'AI spend',
@@ -272,6 +328,8 @@ const workspaceGuides: Record<string, string> = {
   security: 'security/vulnerabilities',
   libraries: 'libraries/libraries',
   releases: 'releases/overview',
+  jira: 'releases/overview',
+  slack: 'releases/overview',
   ops: 'ops/ai-spend',
   settings: 'settings/people',
 }

@@ -93,7 +93,13 @@ function buildContext(options: UsersAuthOptions): {
         v: z.string(),
         r: z.string(),
         f: z.boolean().optional(),
-        c: z.object({ uid: z.string(), a: z.enum(['read', 'write']) }).optional(),
+        c: z
+          .object({
+            uid: z.string(),
+            a: z.enum(['read', 'write']),
+            p: z.enum(['onboarding', 'acting']).optional(),
+          })
+          .optional(),
       }),
     }),
     pendingSignIns: signedCookie({
@@ -289,6 +295,7 @@ export function createUsersAuth(options: UsersAuthOptions): AuthProvider & { con
           path: `/api/auth/${ctx.signIn.id}/connect`,
           writeAccess: ctx.signIn.writeAccess === true,
           revoke: ctx.signIn.revoke,
+          ...(ctx.signIn.refresh && { refresh: ctx.signIn.refresh }),
         },
       }),
     },

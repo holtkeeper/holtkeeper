@@ -141,6 +141,35 @@ describe('gitlabSignIn', () => {
     expect(revoked()).toBe(1)
   })
 
+  test('handOverTokens keeps refresh token and refresh exchanges it for a new bundle', async () => {
+    const { calls, fetcher } = fakeGitLab((url) => {
+      if (url.pathname === '/oauth/token') {
+        return json({ access_token: 'tok-new', refresh_token: 'ref-new', expires_in: 7200 })
+      }
+      if (url.pathname === '/api/v4/user') return json(user)
+      return undefined
+    })
+    const signIn = gitlabSignIn({
+      url: 'https://forge.example.com',
+      clientId: 'id',
+      clientSecret: 's',
+      writeAccess: true,
+      fetch: fetcher,
+    })
+    const result = await signIn.finish(finishInput)
+    const bundle = result.handOverTokens?.()
+    expect(bundle).toEqual({ token: 'tok-new', refreshToken: 'ref-new', expiresIn: 7200 })
+    expect(result.handOverTokens?.()).toBeUndefined()
+    await result.release()
+
+    const refreshed = await signIn.refresh?.('ref-new')
+    expect(refreshed).toEqual({ token: 'tok-new', refreshToken: 'ref-new', expiresIn: 7200 })
+    const refreshCall = calls.at(-1)
+    expect(refreshCall?.url).toBe('/oauth/token')
+    expect(refreshCall?.body).toContain('grant_type=refresh_token')
+    expect(refreshCall?.body).toContain('refresh_token=ref-new')
+  })
+
   test('finish reads only the user; memberships come later in two passes, then release revokes', async () => {
     const { calls, fetcher } = fakeGitLab(standardRoutes())
     const signIn = gitlabSignIn({

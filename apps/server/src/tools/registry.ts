@@ -26,6 +26,7 @@ import { repoDependencies, stackFleetViews } from '../stack.ts'
 import { reachOf } from '../visibility.ts'
 import { type AskAccess, askToolset } from './ask.ts'
 import { type CommitConventionsAccess, commitsToolset } from './commits.ts'
+import { JIRA_ACCOUNT_TOOL, JIRA_ISSUE_TOOL, type JiraToolsAccess, jiraToolset } from './jira.ts'
 import { type PackageToolsContext, packagesToolset } from './packages.ts'
 import { type QaToolsAccess, qaToolset } from './qa.ts'
 import { type ReleaseToolsAccess, releasesToolset } from './releases.ts'
@@ -34,15 +35,20 @@ import { CODE_REVIEW_TOOL, type ReviewToolsAccess, reviewsToolset } from './revi
 import type { StackToolsContext } from './stack.ts'
 
 /** Toolsets the MCP endpoint serves, in the order clients list them. */
-const MCP_TOOLSETS = ['packages', 'commits', 'reviews', 'qa', 'releases', 'ask', 'security']
+const MCP_TOOLSETS = ['packages', 'commits', 'reviews', 'jira', 'qa', 'releases', 'ask', 'security']
 
 /**
- * The only tools that write which the MCP endpoint offers: review requests, which queue at most
- * one review per merge request head, and secret reports administrators act on. Every other tool with
- * `readOnly: false` stays off MCP, so a new write tool is never exposed to people's clients by
- * accident.
+ * The only tools that write which the MCP endpoint offers: review requests/thread actions, Jira
+ * issue mutations (requiring the caller's personal Jira token) and secret reports administrators
+ * act on. Every other tool with `readOnly: false` stays off MCP, so a new write tool is never
+ * exposed to people's clients by accident.
  */
-const MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([CODE_REVIEW_TOOL, REPORT_TOOL])
+const MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  CODE_REVIEW_TOOL,
+  JIRA_ISSUE_TOOL,
+  JIRA_ACCOUNT_TOOL,
+  REPORT_TOOL,
+])
 
 /** Toolsets every internal task mounts. */
 const BASE_TOOLSETS = ['code', 'docs', 'packages']
@@ -128,25 +134,28 @@ export interface McpToolsetsContext extends Omit<PackageToolsContext, 'supply'> 
   secretReports?: SecretReportsAccess
   /** Releases › QA tasks; without it the `qa` toolset is not offered. */
   qa?: QaToolsAccess
+  /** Jira tasks, issue details, attachments and personal-token writes; offered when Jira is configured. */
+  jira?: JiraToolsAccess
 }
 
 /**
  * The toolsets the MCP endpoint serves to one caller, picked for developers at work in one
  * repository: `packages`, `commits` (with `commits`: `check_commit_message`), `reviews`
- * (with `reviews`), `qa` (with `qa`), `releases` (with `releases`: `release_rules`,
+ * (with `reviews`), `jira` (with `jira`), `qa` (with `qa`), `releases` (with `releases`: `release_rules`,
  * `release_status`, `release_changes`), `ask` (with `ask`) and `security` (with `secretReports`),
  * every one limited by the caller's grants; every token gets all of them. Stack,
  * fleet and operations tools stay with the web panel. Tools that write are left out
  * unless `MCP_WRITE_TOOLS` names them; a toolset left without tools is not offered.
  */
 export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
-  const { reviews, secretReports, qa, releases, ask, commits } = context
+  const { reviews, secretReports, jira, qa, releases, ask, commits } = context
   const nameOf: RepoLabel = context.repoLabel ?? plainRepoLabel
   const mounted = mountToolsets(
     [
       packagesToolset(context),
       ...(commits ? [commitsToolset(commits, nameOf)] : []),
       ...(reviews ? [reviewsToolset(reviews, nameOf)] : []),
+      ...(jira ? [jiraToolset(jira)] : []),
       ...(qa ? [qaToolset(qa, nameOf)] : []),
       ...(releases ? [releasesToolset(releases, nameOf)] : []),
       ...(ask ? [askToolset(ask)] : []),
@@ -211,27 +220,32 @@ export function withRepoResolved(tool: RegistryTool, handling: RepoArgHandling):
   const { resolve, exists, choices } = handling
   const resolved = (input: Record<string, unknown>) =>
     typeof input['repo'] === 'string' ? { ...input, repo: resolve(input['repo']) } : input
-  const run: RegistryTool['run'] = async (input, ctx) => {
+  const prepareArgs = async (input: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const args = resolved(input)
     const repo = args['repo']
-    if (typeof repo !== 'string') return tool.run(args, ctx)
+    if (typeof repo !== 'string') return args
     const written = String(input['repo']).trim()
     const fits = choices?.(written) ?? []
     if (fits.length > 1)
       throw new ToolError(
         `${written} is on several forges; pass ${fits.slice(0, -1).join(', ')} or ${fits.at(-1)}.`,
       )
-    if (!exists) return tool.run(args, ctx)
+    if (!exists) return args
     const known = await exists(repo)
     if (!known)
       throw new ToolError(
         `Holtkeeper knows no repository ${written}: check the path (as group/app or a git remote URL).`,
       )
-    return tool.run({ ...args, repo: known }, ctx)
+    return { ...args, repo: known }
   }
+  const run: RegistryTool['run'] = async (input, ctx) => tool.run(await prepareArgs(input), ctx)
+  const runMcp: RegistryTool['runMcp'] = tool.runMcp
+    ? async (input, ctx) => tool.runMcp!(await prepareArgs(input), ctx)
+    : undefined
   return {
     ...tool,
     run,
+    ...(runMcp ? { runMcp } : {}),
     ...(tool.subject && { subject: (input) => tool.subject?.(resolved(input)) }),
   }
 }

@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { approvalStoreTests } from './approvals-contract.ts'
 import { AUDIT_GENESIS_HASH, auditHash } from './audit.ts'
+import { jiraQaStoreTests } from './jira-qa-contract.ts'
 import { reviewGateStoreTests } from './review-gates-contract.ts'
 import { reviewRulesStoreTests } from './review-rules-contract.ts'
 import { reviewSignalStoreTests } from './review-signals-contract.ts'
 import { slackMessageStoreTests } from './slack-contract.ts'
+import { slackOpsStoreTests } from './slack-ops-contract.ts'
 import type {
   RepoActivityDay,
   AuditEventInput,
@@ -212,6 +214,8 @@ export function describeStoreContract(name: string, create: () => Store | Promis
     reviewGateStoreTests(() => store)
     approvalStoreTests(() => store)
     slackMessageStoreTests(() => store)
+    jiraQaStoreTests(() => store)
+    slackOpsStoreTests(() => store)
 
     test('analyses: add, get, list newest first by repo, kind and time', async () => {
       const first = await store.analyses.add(

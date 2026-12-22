@@ -3,6 +3,7 @@ import { memoryAiUsage } from './ai-usage.ts'
 import { memoryApprovals } from './approvals.ts'
 import { memoryAudit } from './audit.ts'
 import { memoryConfig, memoryKv } from './config.ts'
+import { memoryJiraQa } from './jira-qa.ts'
 import {
   claimDueBy,
   DEFAULT_MAX_ATTEMPTS,
@@ -15,6 +16,7 @@ import { memoryLibraries } from './libraries.ts'
 import { memoryReviewGates } from './review-gates.ts'
 import { memoryReviewRules } from './review-rules.ts'
 import { memoryReviewSignals } from './review-signals.ts'
+import { memorySlackOps } from './slack-ops.ts'
 import { memorySlackMessages } from './slack.ts'
 import type {
   AnalysisQuery,
@@ -233,6 +235,8 @@ export function memoryStore(): Store {
     libraries: memoryLibraries(),
     slackMessages: memorySlackMessages(),
     activity: memoryActivity(),
+    jiraQa: memoryJiraQa(),
+    slackOps: memorySlackOps(),
     close: async () => {},
   }
 }

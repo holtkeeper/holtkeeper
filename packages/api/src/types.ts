@@ -66,6 +66,10 @@ import type {
   RepoTraitsDocumentData,
   RotationPolicy,
   ScheduleDocumentData,
+  SlackOpsMemoryKind,
+  SlackOpsRunRecord,
+  SlackOpsTriggerMode,
+  SlackOpsWatcherRecord,
   Timestamp,
   TriggerDocumentData,
 } from '@holtkeeper/store'
@@ -4773,6 +4777,12 @@ export interface ApprovalsBannerBody {
 export type { ApprovalDecision, VirtualApprovalsFile } from '@holtkeeper/store'
 
 export type {
+  JiraQaBoardColumn,
+  JiraQaBoardRecord,
+  JiraQaDeliveryRecord,
+  JiraQaDeliveryStatus,
+  JiraQaNoChangesPolicy,
+  JiraQaRoundRecord,
   ProposalEvidence,
   ProposalStatus,
   ReviewFileRevision,
@@ -4781,3 +4791,341 @@ export type {
   ReviewProposal,
   VirtualReviewFile,
 } from '@holtkeeper/store'
+
+import type {
+  JiraQaBoardColumn,
+  JiraQaDeliveryRecord,
+  JiraQaNoChangesPolicy,
+} from '@holtkeeper/store'
+
+export type JiraRepoScope = 'all-accessible' | 'fleet'
+
+export interface JiraDefaults {
+  credentialId?: string
+  defaultLanguage?: string
+  keepEnglishTerms: boolean
+  repoScope: JiraRepoScope
+  settleSeconds: number
+}
+
+export interface JiraDefaultsInput {
+  credentialId?: string | null
+  defaultLanguage?: string | null
+  keepEnglishTerms?: boolean
+  repoScope?: JiraRepoScope
+  settleSeconds?: number
+}
+
+export interface JiraCredentialSummary {
+  id: string
+  name: string
+  url: string
+  flavor: 'cloud' | 'datacenter'
+  projects?: string[]
+}
+
+export interface JiraBotAccount {
+  id: string
+  username?: string
+  displayName: string
+  email?: string
+  avatarUrl?: string
+}
+
+export interface JiraBoardActivityCounts {
+  posted30d: number
+  deltas30d: number
+  skipped30d: number
+  failed30d: number
+  lastAt?: Timestamp
+}
+
+export interface JiraBoardView {
+  credentialId: string
+  boardId: number
+  name: string
+  type: 'scrum' | 'kanban' | 'simple'
+  projectKey?: string
+  projectName?: string
+  url?: string
+  enabled: boolean
+  activatedAt?: Timestamp
+  testingStatuses: string[]
+  testingStatusLabels: { id: string; name: string }[]
+  language?: string
+  effectiveLanguage: string
+  keepEnglishTerms?: boolean
+  effectiveKeepEnglishTerms: boolean
+  onNoChanges: JiraQaNoChangesPolicy
+  readQaComments: boolean
+  instructions?: string
+  columns?: JiraQaBoardColumn[]
+  cursorAt?: Timestamp
+  lastError?: string
+  updatedAt: Timestamp
+  activity: JiraBoardActivityCounts
+}
+
+export interface JiraOverview {
+  credentials: JiraCredentialSummary[]
+  activeCredential?: JiraCredentialSummary
+  bot?: JiraBotAccount
+  botError?: string
+  defaults: JiraDefaults
+  fallbackLanguage: string
+  webhookUrl?: string
+  hasWebhookSecret: boolean
+  pollIntervalSeconds: number
+  canWrite: boolean
+  totals: {
+    boards: number
+    activeBoards: number
+    posted30d: number
+    deltas30d: number
+    pending: number
+    failed30d: number
+  }
+}
+
+export interface JiraBoardList {
+  boards: JiraBoardView[]
+  canWrite: boolean
+}
+
+export interface JiraBoardDetail {
+  board: JiraBoardView
+  deliveries: JiraQaDeliveryRecord[]
+  canWrite: boolean
+}
+
+export interface UpdateJiraBoardInput {
+  enabled?: boolean
+  testingStatuses?: string[]
+  language?: string | null
+  keepEnglishTerms?: boolean | null
+  onNoChanges?: JiraQaNoChangesPolicy
+  readQaComments?: boolean
+  instructions?: string | null
+}
+
+export interface JiraWebhookSecretResult {
+  webhookUrl: string
+  secret: string
+}
+
+export interface JiraPreviewUpgradeView {
+  repo: string
+  name: string
+  ecosystem: 'npm' | 'Go'
+  change: 'added' | 'updated' | 'removed'
+  from?: string
+  to?: string
+  owner: 'organization' | 'third-party'
+  hasLibraryChanges: boolean
+  hasApiDiff: boolean
+  hasProjectImpact: boolean
+}
+
+export interface JiraPreviewResult {
+  issueKey: string
+  issueTitle: string
+  issueStatus?: string
+  issueUrl?: string
+  round: number
+  isDelta: boolean
+  skipped: boolean
+  skipReason?: string
+  language: string
+  keepEnglishTerms: boolean
+  repos: { forge: string; path: string; tracked: boolean; changes: number }[]
+  unmergedBranches: { repo: string; branch: string; sha: string }[]
+  upgrades: JiraPreviewUpgradeView[]
+  renderedPreview: string
+  model?: string
+  costUsd?: number
+  posted?: {
+    commentId: string
+    commentUrl?: string
+    deliveryId?: string
+  }
+}
+
+export interface JiraPreviewInput {
+  boardId?: number
+  issueKey: string
+}
+
+export interface JiraDeliveryList {
+  deliveries: JiraQaDeliveryRecord[]
+}
+
+export interface MyJiraAccountView {
+  id: string
+  username?: string
+  displayName: string
+  email?: string
+  avatarUrl?: string
+}
+
+export interface MyJiraConnectionView {
+  configured: boolean
+  siteUrl?: string
+  flavor?: 'cloud' | 'datacenter'
+  tokenHelpUrl?: string
+  accountSettingsUrl?: string
+  defaultEmail?: string
+  connected: boolean
+  connectedAt?: string
+  account?: MyJiraAccountView
+  fallbackAccount?: MyJiraAccountView
+  fallbackProjects: string[]
+}
+
+export interface MyJiraConnectInput {
+  email?: string
+  token: string
+}
+
+export interface MyGitLabConnectionView {
+  available: boolean
+  forgeUrl?: string
+  canOAuth: boolean
+  oauthUrl?: string
+  connected: boolean
+  source?: 'oauth' | 'pat'
+  username?: string
+  displayName?: string
+  connectedAt?: Timestamp
+  expiresAt?: Timestamp
+  expired?: boolean
+}
+
+export interface MyGitLabPatInput {
+  token: string
+}
+
+export interface SlackOpsBotInfo {
+  botId?: string
+  userId?: string
+  team?: string
+  teamId?: string
+  url?: string
+}
+
+export interface SlackOpsOverview {
+  configured: boolean
+  bot?: SlackOpsBotInfo
+  eventsUrl: string
+  interactionsUrl: string
+  manifestYaml: string
+  totals: {
+    channels: number
+    activeChannels: number
+    activeWatchers: number
+    memories: number
+  }
+}
+
+export interface SlackOpsChannelView {
+  channelId: string
+  name: string
+  isPrivate: boolean
+  isMember: boolean
+  enabled: boolean
+  scope: Scope
+  triggerMode: SlackOpsTriggerMode
+  allowChannelMembers: boolean
+  playbook: string
+  notableJobPatterns: string[]
+  language?: string
+  updatedAt: Timestamp
+  updatedBy?: string
+  activeWatchers: number
+}
+
+export interface UpdateSlackOpsChannelInput {
+  enabled?: boolean
+  scope?: Scope
+  triggerMode?: SlackOpsTriggerMode
+  allowChannelMembers?: boolean
+  playbook?: string
+  notableJobPatterns?: string[]
+  language?: string | null
+}
+
+export interface SlackOpsInspectedRepo {
+  repo: string
+  forge: string
+  path: string
+  shortName: string
+  packages: string[]
+  aliases: string[]
+  conventions: string[]
+  sourceBranch: string
+  targetBranch: string
+  tagFormat: string
+  latestVersion?: string
+  environments: { name: string; job: string }[]
+  detectedJobs: string[]
+  notableJobs: string[]
+  aheadCount?: number
+  unreleasedCount?: number
+}
+
+export interface SlackOpsProposalTask {
+  key: string
+  title?: string | undefined
+  status?: string | undefined
+  url?: string | undefined
+}
+
+export interface SlackOpsProposalItem {
+  repo: string
+  sourceBranch?: string | undefined
+  targetBranch?: string | undefined
+  squash?: boolean | undefined
+  autoMerge?: boolean | undefined
+  currentVersion?: string | undefined
+  bump?: 'major' | 'minor' | 'patch' | undefined
+  nextVersion?: string | undefined
+  tag?: string | undefined
+  tagFormat?: string | undefined
+  targetEnvironment?: string | undefined
+  jobName?: string | undefined
+  tasks: SlackOpsProposalTask[]
+  commitCount?: number | undefined
+  summary?: string | undefined
+}
+
+export interface SlackOpsProposalView {
+  id: string
+  kind: 'create-release-mr' | 'create-version-tag' | 'trigger-deploy'
+  status: 'pending' | 'executed' | 'canceled'
+  createdAt: string
+  requestedBySlackId?: string | undefined
+  requestedByName: string
+  items: SlackOpsProposalItem[]
+  notablePatterns: string[]
+  messageTs?: string | undefined
+}
+
+export interface SlackOpsSimulateResult {
+  replyText: string
+  repos: string[]
+  proposal?: SlackOpsProposalView
+  actions: Record<string, unknown>[]
+  transcript: unknown[]
+}
+
+export interface SlackOpsMemoryInput {
+  channelId?: string
+  repo?: string
+  kind: SlackOpsMemoryKind
+  key: string
+  value: string
+}
+
+export interface SlackOpsActivityView {
+  watchers: SlackOpsWatcherRecord[]
+  runs: SlackOpsRunRecord[]
+}

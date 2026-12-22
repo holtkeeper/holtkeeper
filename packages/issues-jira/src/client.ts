@@ -1,0 +1,733 @@
+import type { IssueCategory, IssueTracker } from '@holtkeeper/issues'
+import { z } from 'zod'
+
+import type { JiraDoc } from './doc.ts'
+import { renderJiraAdf, renderJiraWiki } from './doc.ts'
+import {
+  type JiraAttachment,
+  type JiraCreateIssueInput,
+  type JiraPerson,
+  type JiraRichIssue,
+  type JiraRichIssueSummary,
+  type JiraUpdateIssueInput,
+  createJiraOperations,
+} from './operations.ts'
+import {
+  JIRA_CREDENTIAL_KIND,
+  JiraApiError,
+  type JiraOptions,
+  adfText,
+  isCloud,
+  jiraTracker,
+  parseJiraCredentialOptions,
+} from './tracker.ts'
+
+/** Maximum characters kept per Jira issue comment when reading feedback. */
+export const JIRA_COMMENT_MAX_CHARS = 4000
+
+const KEY = /^[A-Z][A-Z0-9_]+-\d+$/u
+const BOARD_PAGE = 50
+const MAX_BOARDS = 500
+const ISSUE_PAGE = 50
+const CHANGELOG_PAGE = 100
+
+/** The Jira account behind the configured credentials. */
+export interface JiraUser {
+  id: string
+  username?: string
+  displayName: string
+  email?: string
+  avatarUrl?: string
+}
+
+/** An Agile board visible to the Jira account. */
+export interface JiraBoard {
+  id: number
+  name: string
+  type: 'scrum' | 'kanban' | 'simple'
+  projectKey?: string
+  projectName?: string
+  url?: string
+}
+
+/** One workflow status mapped onto a board column. */
+export interface JiraBoardStatus {
+  id: string
+  name: string
+  category?: IssueCategory
+}
+
+/** One column of a Jira Agile board with its mapped workflow statuses. */
+export interface JiraBoardColumn {
+  name: string
+  statuses: JiraBoardStatus[]
+}
+
+/** Board workflow layout read from Jira Agile configuration. */
+export interface JiraBoardConfig {
+  boardId: number
+  name: string
+  projectKey?: string
+  columns: JiraBoardColumn[]
+}
+
+/** An issue returned when polling a board for recent updates in testing statuses. */
+export interface JiraBoardIssue {
+  key: string
+  title: string
+  statusId?: string
+  status?: string
+  category?: IssueCategory
+  type?: string
+  createdAt?: string
+  updatedAt?: string
+  url?: string
+}
+
+/** One status transition from an issue's changelog. */
+export interface JiraStatusTransition {
+  id: string
+  at: string
+  author?: string
+  fromId?: string
+  fromName?: string
+  toId?: string
+  toName?: string
+}
+
+/** One comment on a Jira issue, flattened to plain text. */
+export interface JiraIssueComment {
+  id: string
+  authorId?: string
+  authorName: string
+  createdAt: string
+  updatedAt?: string
+  body: string
+}
+
+/** Extended Jira client for board discovery, transition reading and QA comment posting. */
+export interface JiraClient extends IssueTracker {
+  readonly flavor: 'cloud' | 'datacenter'
+  readonly siteUrl: string
+  currentUser(): Promise<JiraUser>
+  listBoards(): Promise<JiraBoard[]>
+  boardConfiguration(boardId: number): Promise<JiraBoardConfig>
+  listBoardIssues(
+    boardId: number,
+    query: { statusIds: readonly string[]; updatedSince: string; limit?: number },
+  ): Promise<JiraBoardIssue[]>
+  issueTransitions(key: string): Promise<JiraStatusTransition[]>
+  issueComments(
+    key: string,
+    options?: { since?: string; limit?: number },
+  ): Promise<JiraIssueComment[]>
+  postComment(key: string, doc: JiraDoc): Promise<{ id: string; url?: string }>
+  updateComment(key: string, commentId: string, doc: JiraDoc): Promise<{ id: string; url?: string }>
+  searchUsers(query: string, limit?: number): Promise<JiraPerson[]>
+  searchIssues(jql: string, options?: { limit?: number }): Promise<JiraRichIssueSummary[]>
+  richIssue(key: string): Promise<JiraRichIssue | undefined>
+  createIssue(input: JiraCreateIssueInput): Promise<{ key: string; id: string; url?: string }>
+  updateIssue(key: string, input: JiraUpdateIssueInput): Promise<void>
+  transitionIssue(
+    key: string,
+    targetStatusOrTransitionId: string,
+  ): Promise<{ transitionId: string; toStatus: string }>
+  setIssueProperty(key: string, propertyKey: string, value: unknown): Promise<void>
+  downloadAttachment(
+    attachmentId: string,
+    maxBytes?: number,
+  ): Promise<{ filename: string; mimeType: string; size: number; bytes: Uint8Array }>
+  uploadAttachment(
+    key: string,
+    file: { filename: string; bytes: Uint8Array; mimeType?: string },
+  ): Promise<JiraAttachment>
+}
+
+const categories: Record<string, IssueCategory> = {
+  new: 'todo',
+  indeterminate: 'doing',
+  done: 'done',
+}
+
+const userSchema = z.object({
+  accountId: z.string().optional(),
+  key: z.string().optional(),
+  name: z.string().optional(),
+  displayName: z.string().optional(),
+  emailAddress: z.string().optional(),
+  avatarUrls: z.record(z.string(), z.string()).optional(),
+})
+
+const boardSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  type: z.string().optional(),
+  location: z
+    .object({
+      projectKey: z.string().optional(),
+      projectName: z.string().optional(),
+      displayName: z.string().optional(),
+    })
+    .optional(),
+})
+
+const boardsPageSchema = z.object({
+  values: z.array(boardSchema),
+  isLast: z.boolean().optional(),
+  total: z.number().optional(),
+})
+
+const boardConfigSchema = z.object({
+  id: z.number().int().optional(),
+  name: z.string().optional(),
+  location: z.object({ projectKey: z.string().optional() }).optional(),
+  columnConfig: z
+    .object({
+      columns: z.array(
+        z.object({
+          name: z.string(),
+          statuses: z
+            .array(
+              z.object({
+                id: z.string(),
+                name: z.string().optional(),
+                statusCategory: z.object({ key: z.string().optional() }).optional(),
+              }),
+            )
+            .optional(),
+        }),
+      ),
+    })
+    .optional(),
+})
+
+const statusRecordSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  statusCategory: z.object({ key: z.string().optional() }).optional(),
+})
+
+const agileIssueSchema = z.object({
+  key: z.string(),
+  fields: z.object({
+    summary: z.string().nullish(),
+    created: z.string().nullish(),
+    updated: z.string().nullish(),
+    issuetype: z.object({ name: z.string().optional() }).nullish(),
+    status: z
+      .object({
+        id: z.string().optional(),
+        name: z.string().optional(),
+        statusCategory: z.object({ key: z.string().optional() }).optional(),
+      })
+      .nullish(),
+  }),
+})
+
+const agileIssuesPageSchema = z.object({
+  issues: z.array(agileIssueSchema),
+  total: z.number().optional(),
+})
+
+const changelogHistorySchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  created: z.string(),
+  author: z.object({ displayName: z.string().optional() }).nullish(),
+  items: z.array(
+    z.object({
+      field: z.string().optional(),
+      fieldId: z.string().optional(),
+      from: z.string().nullish(),
+      fromString: z.string().nullish(),
+      to: z.string().nullish(),
+      toString: z.string().nullish(),
+    }),
+  ),
+})
+
+const cloudChangelogPageSchema = z.object({
+  values: z.array(changelogHistorySchema),
+  isLast: z.boolean().optional(),
+  total: z.number().optional(),
+})
+
+const dcChangelogSchema = z.object({
+  changelog: z
+    .object({
+      histories: z.array(changelogHistorySchema).optional(),
+    })
+    .optional(),
+})
+
+const commentAuthorSchema = z
+  .object({
+    accountId: z.string().optional(),
+    key: z.string().optional(),
+    name: z.string().optional(),
+    displayName: z.string().optional(),
+  })
+  .nullish()
+
+const commentItemSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  author: commentAuthorSchema,
+  created: z.string(),
+  updated: z.string().optional(),
+  body: z.unknown(),
+})
+
+const commentsPageSchema = z.object({
+  comments: z.array(commentItemSchema),
+  total: z.number().optional(),
+})
+
+const commentPostedSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+})
+
+const TESTING_NAME =
+  /\b(?:qa|test|testing|verif\w*|uat|ready\s+for\s+(?:qa|test\w*)|in\s+(?:qa|test\w*))\b/iu
+
+/**
+ * Status IDs of `columns` whose column name or status name looks like a QA / testing stage.
+ * Returns empty when nothing matches, leaving selection to the board editor.
+ */
+export function suggestTestingStatuses(columns: readonly JiraBoardColumn[]): string[] {
+  const picked = new Set<string>()
+  for (const column of columns) {
+    const columnMatches = TESTING_NAME.test(column.name)
+    for (const status of column.statuses) {
+      if (columnMatches || TESTING_NAME.test(status.name)) picked.add(status.id)
+    }
+  }
+  return [...picked]
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+const jqlTimestamp = (iso: string): string => {
+  const ms = Date.parse(iso)
+  const safe = Number.isFinite(ms) ? new Date(Math.max(0, ms - 5 * 60_000)) : new Date(0)
+  return `${safe.getUTCFullYear()}-${pad2(safe.getUTCMonth() + 1)}-${pad2(safe.getUTCDate())} ${pad2(safe.getUTCHours())}:${pad2(safe.getUTCMinutes())}`
+}
+
+const extractTransitions = (
+  histories: readonly z.infer<typeof changelogHistorySchema>[],
+): JiraStatusTransition[] => {
+  const found: JiraStatusTransition[] = []
+  for (const history of histories) {
+    for (const item of history.items) {
+      const isStatus = item.fieldId === 'status' || item.field?.toLowerCase() === 'status'
+      if (!isStatus) continue
+      found.push({
+        id: String(history.id),
+        at: history.created,
+        ...(history.author?.displayName ? { author: history.author.displayName } : {}),
+        ...(item.from ? { fromId: item.from } : {}),
+        ...(item.fromString ? { fromName: item.fromString } : {}),
+        ...(item.to ? { toId: item.to } : {}),
+        ...(item.toString ? { toName: item.toString } : {}),
+      })
+    }
+  }
+  return found.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id))
+}
+
+const boardTypeOf = (raw: string | undefined): JiraBoard['type'] =>
+  raw === 'scrum' ? 'scrum' : raw === 'kanban' ? 'kanban' : 'simple'
+
+const boardWebUrl = (root: string, board: z.infer<typeof boardSchema>): string => {
+  const key = board.location?.projectKey
+  return key
+    ? `${root}/jira/software/c/projects/${encodeURIComponent(key)}/boards/${board.id}`
+    : `${root}/secure/RapidBoard.jspa?rapidView=${board.id}`
+}
+
+const failed = (what: string, status: number) =>
+  new JiraApiError(status, `Jira ${what} failed with ${status}`)
+
+/**
+ * Creates a `JiraClient` for one Jira site: read-only `IssueTracker` lookups plus Agile board
+ * discovery, column/status resolution, changelog transitions, issue comments and native ADF/Wiki
+ * comment writing. Requests never follow redirects and never leak credentials in errors.
+ */
+export function jiraClient(options: JiraOptions): JiraClient {
+  const base = new URL(options.url.replace(/\/+$/u, ''))
+  const root = base.href.replace(/\/+$/u, '')
+  const flavor = options.flavor ?? (isCloud(base) ? 'cloud' : 'datacenter')
+  const api = flavor === 'cloud' ? `${root}/rest/api/3` : `${root}/rest/api/2`
+  const agile = `${root}/rest/agile/1.0`
+  const browse = base.hostname === 'api.atlassian.com' ? undefined : `${root}/browse`
+  const projects = options.projects?.length ? new Set(options.projects) : undefined
+  const send = options.fetch ?? fetch
+  const authorization =
+    options.auth.kind === 'basic'
+      ? `Basic ${btoa(`${options.auth.email}:${options.auth.token}`)}`
+      : `Bearer ${options.auth.token}`
+  const tracker = jiraTracker(options)
+
+  const allowedProject = (projectKey: string) =>
+    /^[A-Z][A-Z0-9_]+$/u.test(projectKey) && (!projects || projects.has(projectKey))
+
+  const allowedKey = (key: string) =>
+    KEY.test(key) && allowedProject(key.slice(0, key.lastIndexOf('-')))
+
+  const request = async (
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    payload?: unknown,
+  ): Promise<{ status: number; body: unknown }> => {
+    let response: Response
+    try {
+      response = await send(url, {
+        method,
+        headers: {
+          Authorization: authorization,
+          Accept: 'application/json',
+          ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+        redirect: 'error',
+      })
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new JiraApiError(
+        0,
+        `Jira ${method} ${new URL(url).pathname} failed: ${reason.slice(0, 300)}`,
+      )
+    }
+    const text = await response.text()
+    let body: unknown
+    try {
+      body = text ? JSON.parse(text) : undefined
+    } catch {
+      body = undefined
+    }
+    return { status: response.status, body }
+  }
+
+  let statusCache: Promise<Map<string, JiraBoardStatus>> | undefined
+
+  const statusesById = (): Promise<Map<string, JiraBoardStatus>> => {
+    statusCache ??= request('GET', `${api}/status`)
+      .then(({ status, body }) => {
+        if (status !== 200) return new Map<string, JiraBoardStatus>()
+        const parsed = z.array(statusRecordSchema).safeParse(body)
+        if (!parsed.success) return new Map<string, JiraBoardStatus>()
+        return new Map(
+          parsed.data.map((entry) => {
+            const category = categories[entry.statusCategory?.key ?? '']
+            return [
+              entry.id,
+              {
+                id: entry.id,
+                name: entry.name,
+                ...(category ? { category } : {}),
+              },
+            ]
+          }),
+        )
+      })
+      .catch(() => new Map<string, JiraBoardStatus>())
+    return statusCache
+  }
+
+  const ops = createJiraOperations({
+    flavor,
+    api,
+    browse,
+    authorization,
+    send,
+    allowedKey,
+    allowedProject,
+    request,
+  })
+
+  return {
+    provider: tracker.provider,
+    flavor,
+    siteUrl: root,
+    issues: tracker.issues.bind(tracker),
+    ...(tracker.issue ? { issue: tracker.issue.bind(tracker) } : {}),
+    ...ops,
+
+    async currentUser() {
+      const { status, body } = await request('GET', `${api}/myself`)
+      if (status !== 200) throw failed('myself', status)
+      const parsed = userSchema.safeParse(body)
+      if (!parsed.success) throw new JiraApiError(status, 'Jira myself returned unexpected data')
+      const data = parsed.data
+      const id = data.accountId ?? data.key ?? data.name ?? data.displayName ?? 'jira-bot'
+      const avatarUrl = data.avatarUrls?.['48x48'] ?? Object.values(data.avatarUrls ?? {})[0]
+      return {
+        id,
+        ...(data.name ? { username: data.name } : {}),
+        displayName: data.displayName ?? data.name ?? id,
+        ...(data.emailAddress ? { email: data.emailAddress } : {}),
+        ...(avatarUrl ? { avatarUrl } : {}),
+      }
+    },
+
+    async listBoards() {
+      const boards: JiraBoard[] = []
+      let startAt = 0
+      while (boards.length < MAX_BOARDS) {
+        const params = new URLSearchParams({
+          startAt: String(startAt),
+          maxResults: String(BOARD_PAGE),
+        })
+        // oxlint-disable-next-line no-await-in-loop -- sequential pagination over Jira Agile boards
+        const { status, body } = await request('GET', `${agile}/board?${params.toString()}`)
+        if (status !== 200) throw failed('boards', status)
+        const parsed = boardsPageSchema.safeParse(body)
+        if (!parsed.success) throw new JiraApiError(status, 'Jira boards returned unexpected data')
+        for (const raw of parsed.data.values) {
+          const projectKey = raw.location?.projectKey
+          if (projects && projectKey && !projects.has(projectKey)) continue
+          const projectName = raw.location?.projectName ?? raw.location?.displayName
+          boards.push({
+            id: raw.id,
+            name: raw.name,
+            type: boardTypeOf(raw.type),
+            ...(projectKey ? { projectKey } : {}),
+            ...(projectName ? { projectName } : {}),
+            ...(browse ? { url: boardWebUrl(root, raw) } : {}),
+          })
+        }
+        if (
+          parsed.data.isLast ||
+          parsed.data.values.length < BOARD_PAGE ||
+          (parsed.data.total !== undefined &&
+            startAt + parsed.data.values.length >= parsed.data.total)
+        ) {
+          break
+        }
+        startAt += parsed.data.values.length
+      }
+      return boards
+    },
+
+    async boardConfiguration(boardId) {
+      const [{ status, body }, catalog] = await Promise.all([
+        request('GET', `${agile}/board/${boardId}/configuration`),
+        statusesById(),
+      ])
+      if (status !== 200) throw failed(`board ${boardId} configuration`, status)
+      const parsed = boardConfigSchema.safeParse(body)
+      if (!parsed.success)
+        throw new JiraApiError(status, 'Jira board configuration returned unexpected data')
+      const columns: JiraBoardColumn[] = (parsed.data.columnConfig?.columns ?? []).map((col) => ({
+        name: col.name,
+        statuses: (col.statuses ?? []).map((entry) => {
+          const known = catalog.get(entry.id)
+          const category = categories[entry.statusCategory?.key ?? ''] ?? known?.category
+          return {
+            id: entry.id,
+            name: entry.name ?? known?.name ?? col.name,
+            ...(category ? { category } : {}),
+          }
+        }),
+      }))
+      return {
+        boardId,
+        name: parsed.data.name ?? `Board ${boardId}`,
+        ...(parsed.data.location?.projectKey
+          ? { projectKey: parsed.data.location.projectKey }
+          : {}),
+        columns,
+      }
+    },
+
+    async listBoardIssues(boardId, query) {
+      const cleanIds = query.statusIds.filter((id) => /^\w[\w -]{0,80}$/u.test(id))
+      if (!cleanIds.length) return []
+      const limit = Math.min(Math.max(query.limit ?? 100, 1), 200)
+      const quoted = cleanIds.map((id) => (/^\d+$/u.test(id) ? id : `"${id.replaceAll('"', '')}"`))
+      const jql = `status in (${quoted.join(',')}) AND updated >= "${jqlTimestamp(query.updatedSince)}" ORDER BY updated ASC`
+      const found: JiraBoardIssue[] = []
+      let startAt = 0
+      while (found.length < limit) {
+        const pageSize = Math.min(ISSUE_PAGE, limit - found.length)
+        const params = new URLSearchParams({
+          jql,
+          fields: 'summary,status,issuetype,created,updated',
+          startAt: String(startAt),
+          maxResults: String(pageSize),
+        })
+        // oxlint-disable-next-line no-await-in-loop -- sequential pagination of board issues
+        const { status, body } = await request(
+          'GET',
+          `${agile}/board/${boardId}/issue?${params.toString()}`,
+        )
+        if (status !== 200) throw failed(`board ${boardId} issues`, status)
+        const parsed = agileIssuesPageSchema.safeParse(body)
+        if (!parsed.success)
+          throw new JiraApiError(status, 'Jira board issues returned unexpected data')
+        for (const raw of parsed.data.issues) {
+          if (!allowedKey(raw.key)) continue
+          const category = categories[raw.fields.status?.statusCategory?.key ?? '']
+          found.push({
+            key: raw.key,
+            title: raw.fields.summary ?? raw.key,
+            ...(raw.fields.status?.id ? { statusId: raw.fields.status.id } : {}),
+            ...(raw.fields.status?.name ? { status: raw.fields.status.name } : {}),
+            ...(category ? { category } : {}),
+            ...(raw.fields.issuetype?.name ? { type: raw.fields.issuetype.name } : {}),
+            ...(raw.fields.created ? { createdAt: raw.fields.created } : {}),
+            ...(raw.fields.updated ? { updatedAt: raw.fields.updated } : {}),
+            ...(browse ? { url: `${browse}/${raw.key}` } : {}),
+          })
+        }
+        if (
+          parsed.data.issues.length < pageSize ||
+          (parsed.data.total !== undefined &&
+            startAt + parsed.data.issues.length >= parsed.data.total)
+        ) {
+          break
+        }
+        startAt += parsed.data.issues.length
+      }
+      return found
+    },
+
+    async issueTransitions(key) {
+      if (!allowedKey(key)) return []
+      if (flavor === 'cloud') {
+        const histories: z.infer<typeof changelogHistorySchema>[] = []
+        let startAt = 0
+        for (let page = 0; page < 5; page++) {
+          const params = new URLSearchParams({
+            startAt: String(startAt),
+            maxResults: String(CHANGELOG_PAGE),
+          })
+          // oxlint-disable-next-line no-await-in-loop -- sequential changelog pages
+          const { status, body } = await request(
+            'GET',
+            `${api}/issue/${key}/changelog?${params.toString()}`,
+          )
+          if (status === 404 || status === 403 || status === 401) return []
+          if (status !== 200) throw failed(`issue ${key} changelog`, status)
+          const parsed = cloudChangelogPageSchema.safeParse(body)
+          if (!parsed.success) return []
+          histories.push(...parsed.data.values)
+          if (
+            parsed.data.isLast ||
+            parsed.data.values.length < CHANGELOG_PAGE ||
+            (parsed.data.total !== undefined &&
+              startAt + parsed.data.values.length >= parsed.data.total)
+          ) {
+            break
+          }
+          startAt += parsed.data.values.length
+        }
+        return extractTransitions(histories)
+      }
+      const { status, body } = await request(
+        'GET',
+        `${api}/issue/${key}?fields=created&expand=changelog`,
+      )
+      if (status === 404 || status === 403 || status === 401) return []
+      if (status !== 200) throw failed(`issue ${key} changelog`, status)
+      const parsed = dcChangelogSchema.safeParse(body)
+      return parsed.success ? extractTransitions(parsed.data.changelog?.histories ?? []) : []
+    },
+
+    async issueComments(key, query = {}) {
+      if (!allowedKey(key)) return []
+      const limit = Math.min(Math.max(query.limit ?? 50, 1), 100)
+      const params = new URLSearchParams({
+        maxResults: String(limit),
+        orderBy: '-created',
+      })
+      const { status, body } = await request(
+        'GET',
+        `${api}/issue/${key}/comment?${params.toString()}`,
+      )
+      if (status === 404 || status === 403 || status === 401) return []
+      if (status !== 200) throw failed(`issue ${key} comments`, status)
+      const parsed = commentsPageSchema.safeParse(body)
+      if (!parsed.success) return []
+      const sinceMs = query.since ? Date.parse(query.since) : undefined
+      return parsed.data.comments
+        .filter((item) =>
+          sinceMs !== undefined && Number.isFinite(sinceMs)
+            ? Date.parse(item.created) > sinceMs
+            : true,
+        )
+        .map((item): JiraIssueComment => {
+          const text = (typeof item.body === 'string' ? item.body : adfText(item.body))
+            .replace(/\n{3,}/gu, '\n\n')
+            .trim()
+            .slice(0, JIRA_COMMENT_MAX_CHARS)
+          const authorId = item.author?.accountId ?? item.author?.key ?? item.author?.name
+          return {
+            id: String(item.id),
+            ...(authorId ? { authorId } : {}),
+            authorName: item.author?.displayName ?? item.author?.name ?? 'Unknown',
+            createdAt: item.created,
+            ...(item.updated ? { updatedAt: item.updated } : {}),
+            body: text,
+          }
+        })
+        .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    },
+
+    async postComment(key, doc) {
+      if (!allowedKey(key)) throw new JiraApiError(400, `Issue key ${key} is not allowed`)
+      const commentBody = flavor === 'cloud' ? renderJiraAdf(doc) : renderJiraWiki(doc)
+      const { status, body } = await request('POST', `${api}/issue/${key}/comment`, {
+        body: commentBody,
+      })
+      if (status !== 201 && status !== 200) throw failed(`comment on ${key}`, status)
+      const parsed = commentPostedSchema.safeParse(body)
+      if (!parsed.success)
+        throw new JiraApiError(status, 'Jira comment post returned unexpected data')
+      const id = String(parsed.data.id)
+      return {
+        id,
+        ...(browse ? { url: `${browse}/${key}?focusedCommentId=${id}#comment-${id}` } : {}),
+      }
+    },
+
+    async updateComment(key, commentId, doc) {
+      if (!allowedKey(key)) throw new JiraApiError(400, `Issue key ${key} is not allowed`)
+      const commentBody = flavor === 'cloud' ? renderJiraAdf(doc) : renderJiraWiki(doc)
+      const { status, body } = await request(
+        'PUT',
+        `${api}/issue/${key}/comment/${encodeURIComponent(commentId)}`,
+        { body: commentBody },
+      )
+      if (status !== 200) throw failed(`update comment ${commentId} on ${key}`, status)
+      const parsed = commentPostedSchema.safeParse(body)
+      const id = parsed.success ? String(parsed.data.id) : commentId
+      return {
+        id,
+        ...(browse ? { url: `${browse}/${key}?focusedCommentId=${id}#comment-${id}` } : {}),
+      }
+    },
+  }
+}
+
+/**
+ * Builds a `JiraClient` from a stored `jira` credential and its revealed secret. Throws when the
+ * credential kind or options are invalid.
+ */
+export function jiraClientFromCredential(
+  credential: { kind: string; url: string; options?: Record<string, unknown> },
+  secret: string,
+  overrides: Pick<JiraOptions, 'fetch'> = {},
+): JiraClient {
+  if (credential.kind !== JIRA_CREDENTIAL_KIND)
+    throw new Error(`expected a ${JIRA_CREDENTIAL_KIND} credential, got ${credential.kind}`)
+  const options = parseJiraCredentialOptions(credential.options)
+  return jiraClient({
+    url: credential.url,
+    auth:
+      options.authKind === 'basic'
+        ? { kind: 'basic', email: options.email, token: secret }
+        : { kind: 'bearer', token: secret },
+    ...(options.flavor ? { flavor: options.flavor } : {}),
+    ...(options.projects ? { projects: options.projects } : {}),
+    ...overrides,
+  })
+}

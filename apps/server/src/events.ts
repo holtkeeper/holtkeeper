@@ -44,7 +44,7 @@ import { inFleet } from './access-sync.ts'
 import { activityServiceFor } from './activity.ts'
 import { appendAudit } from './audit.ts'
 import { checkMergeRequestApproval, revokeApproval } from './auto-approve.ts'
-import { type ServerDeps } from './context.ts'
+import { type ServerDeps, repoKey } from './context.ts'
 import { signInProviderFor } from './forge-actors.ts'
 import { noteDefaultBranchPush } from './freshness.ts'
 import { automaticJobReady } from './jobs.ts'
@@ -70,6 +70,7 @@ import {
 } from './review-mode.ts'
 import { harvestReviewSignals } from './review-signals.ts'
 import { RUN_ONLY_ANALYZERS } from './routes/jobs.ts'
+import { advanceSlackWatchers } from './slack-ops/watchers.ts'
 
 /** Every note Holtkeeper posts carries this marker. */
 const OWN_MARKER = 'holtkeeper:review'
@@ -956,6 +957,15 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         .onEvent(event)
         .catch((error: unknown) => console.error('releases: event failed', error))
       deps.onBackground?.(work)
+    }
+    if (
+      deps.store.slackOps &&
+      (event.kind === 'mergeRequest' || event.kind === 'pipeline' || event.kind === 'tag')
+    ) {
+      const watchWork = advanceSlackWatchers(deps, { repo: repoKey(event.repo) }).catch(
+        (error: unknown) => console.error('slack-ops: advancing watchers failed', error),
+      )
+      deps.onBackground?.(watchWork)
     }
     // Threads resolved or answered change what the merge request shows, also when the event
     // queues nothing (GitLab sends an update when the last thread is resolved).

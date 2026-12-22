@@ -7,6 +7,7 @@ import { postgresApprovals } from './approvals.ts'
 import { postgresAudit } from './audit.ts'
 import { postgresConfig, postgresKv } from './config.ts'
 import { postgresDatabase } from './database.ts'
+import { postgresJiraQa } from './jira-qa.ts'
 import { postgresJobs } from './jobs.ts'
 import { postgresLibraries } from './libraries.ts'
 import { checkSchemaName, migrate } from './migrations.ts'
@@ -29,6 +30,7 @@ import {
   toSetting,
   toUser,
 } from './rows.ts'
+import { postgresSlackOps } from './slack-ops.ts'
 import { postgresSlackMessages } from './slack.ts'
 import { type Db, tables } from './tables.ts'
 
@@ -121,6 +123,8 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     libraries: postgresLibraries(db),
     slackMessages: postgresSlackMessages(db),
     activity: postgresActivity(db),
+    jiraQa: postgresJiraQa(db),
+    slackOps: postgresSlackOps(db),
     database: postgresDatabase(db, schema),
     async ready() {
       await db()

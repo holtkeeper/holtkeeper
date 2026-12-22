@@ -16,6 +16,7 @@ import type {
 } from '@holtkeeper/api'
 import { apiSymbolKinds, isApiSymbolKind, renderPackage } from '@holtkeeper/api-surface'
 import type { RepoRef } from '@holtkeeper/forge'
+import { JIRA_CREDENTIAL_KIND } from '@holtkeeper/issues-jira'
 import { latestVersions, libraryApi } from '@holtkeeper/libraries'
 import {
   DEFAULT_REPORTING_MODE,
@@ -70,8 +71,10 @@ import { requestReview } from '../review-gate.ts'
 import { reviewToolsAccess } from '../review-status.ts'
 import { secretReportsFor } from '../secret-reports.ts'
 import { type CommitConventionsAccess, commitConventionsReader } from '../tools/commits.ts'
+import { jiraToolsAccess } from '../tools/jira.ts'
 import type { LibraryIndex, PackageToolsContext } from '../tools/packages.ts'
 import { storedStackTools } from '../tools/registry.ts'
+import { userForgeTokens } from '../user-forge-token.ts'
 import { canSee, catalogReach } from '../visibility.ts'
 import { dependencyRoutes } from './dependencies.ts'
 import { releaseCompareRoutes } from './release-compare.ts'
@@ -518,8 +521,27 @@ export function createApiSurface(deps: ServerDeps) {
     const reporting = reportingOf.get(principal) ?? DEFAULT_REPORTING_MODE
     const reports = secretReports?.accessFor(principal, reporting)
     const ask = await asks.accessFor(principal)
+    const hasJira = (await store.credentials.list()).some(
+      (cred) => cred.kind === JIRA_CREDENTIAL_KIND,
+    )
+    const actor = auditActorOf(principal, deps.auth.name)
+    const ownerUser = await store.users.getUser(principal.id).catch(() => undefined)
+    const ownerPrincipal: Principal =
+      (await deps.auth.principalFor?.(principal.id).catch(() => undefined)) ??
+      (ownerUser ? { ...principal, grants: ownerUser.grants } : principal)
+    const canActOnReview = (target: RepoRef) =>
+      ownerPrincipal === principal && fromToken.has(principal)
+        ? canSee(principal, 'analyses:read', target)
+        : canSee(ownerPrincipal, 'analyses:run', target)
+    const forgeTokens = userForgeTokens(deps)
     return handleMcpRequest(c.req.raw, {
       ...(ask && { ask }),
+      ...(hasJira && {
+        jira: jiraToolsAccess(deps, principal, {
+          publicUrl: publicUrlOf(deps, c),
+          actor,
+        }),
+      }),
       resolveRepo,
       repoChoices: repoArgChoices(
         () => deps.config,
@@ -549,8 +571,13 @@ export function createApiSurface(deps: ServerDeps) {
             requestReview(deps, repo, mergeRequest, {
               via: 'mcp',
               by: principal.name,
-              actor: auditActorOf(principal, deps.auth.name),
+              actor,
             }),
+          actorName: principal.name,
+          actorId: principal.id,
+          canAct: canActOnReview,
+          personalForge: (repo) => forgeTokens.forgeFor(principal.id, repo),
+          onPersonalUnauthorized: () => forgeTokens.markExpired(principal.id),
           auth: deps.auth,
           now: deps.now,
         },

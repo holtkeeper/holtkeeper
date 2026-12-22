@@ -1,0 +1,568 @@
+import type { Agent } from '@holtkeeper/agent'
+import type {
+  SlackOpsChannelView,
+  SlackOpsMemoryInput,
+  SlackOpsOverview,
+  SlackOpsSimulateResult,
+  UpdateSlackOpsChannelInput,
+} from '@holtkeeper/api'
+import type {
+  SlackOpsChannelRecord,
+  SlackOpsMemoryRecord,
+  SlackOpsThreadRecord,
+} from '@holtkeeper/store'
+import { z } from 'zod'
+
+import type { ServerDeps } from '../context.ts'
+import { storedSlackConnection } from '../slack/connection.ts'
+import { isTrivialSlackNoise, runSlackOpsAgent } from './agent.ts'
+import { executeProposal, resolveSlackActor, slackClientsFor } from './executor.ts'
+import { DEFAULT_NOTABLE_PATTERNS, inspectScopedRepos } from './inspector.ts'
+import {
+  type SlackThreadState,
+  bumpVersionBy,
+  renderProposalMessage,
+  threadStateSchema,
+} from './proposals.ts'
+
+export const DEFAULT_PLAYBOOK_TEMPLATE = `When a user asks to release one or more projects:
+1. Resolve colloquial project names against repository paths, packages, and saved aliases, and confirm the list before creating anything.
+2. Gather included Jira tasks and propose a version bump (major / minor / patch) with the resulting tag.
+3. For dev -> release, create a Merge Request with squash=false and auto-merge enabled, post the MR link, tasks, and version hint, then wait for merge and branch pipeline completion.
+4. When asked to promote to preprod or prod, confirm the version tags first, create them, link the tag and pipeline, wait for build, trigger the manual deploy job, and report completion plus any notable steps such as Cloudflare cache purge.`
+
+const slackManifestYaml = (publicUrl: string | undefined): string => {
+  const base = publicUrl?.replace(/\/+$/u, '') || 'https://<your-holtkeeper-host>'
+  return `display_information:
+  name: Holtkeeper
+  description: Review status, release announcements and interactive release bot
+features:
+  bot_user:
+    display_name: Holtkeeper
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - channels:history
+      - groups:history
+      - channels:read
+      - groups:read
+      - app_mentions:read
+      - users:read
+      - users:read.email
+      - reactions:write
+      - chat:write
+settings:
+  event_subscriptions:
+    request_url: ${base}/api/slack/events
+    bot_events:
+      - message.channels
+      - message.groups
+      - app_mention
+  interactivity:
+    is_enabled: true
+    request_url: ${base}/api/slack/interactions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false`
+}
+
+export interface IncomingSlackOpsMessage {
+  channel: string
+  ts: string
+  threadTs?: string
+  user?: string
+  text: string
+  isMention?: boolean
+}
+
+const interactionPayloadSchema = z.object({
+  type: z.string(),
+  user: z.object({ id: z.string(), name: z.string().optional(), username: z.string().optional() }),
+  channel: z.object({ id: z.string() }),
+  message: z
+    .object({
+      ts: z.string().optional(),
+      thread_ts: z.string().optional(),
+    })
+    .optional(),
+  actions: z
+    .array(
+      z.object({
+        action_id: z.string(),
+        value: z.string().optional(),
+      }),
+    )
+    .default([]),
+})
+
+export class SlackOpsNotFoundError extends Error {}
+
+const services = new WeakMap<ServerDeps, ReturnType<typeof createSlackOpsService>>()
+
+export function slackOpsServiceFor(deps: ServerDeps, overrides?: { agent?: Agent }) {
+  if (overrides?.agent) return createSlackOpsService(deps, overrides.agent)
+  const existing = services.get(deps)
+  if (existing) return existing
+  const created = createSlackOpsService(deps)
+  services.set(deps, created)
+  return created
+}
+
+const toChannelView = (
+  record: SlackOpsChannelRecord,
+  activeWatchers: number,
+): SlackOpsChannelView => ({
+  channelId: record.channelId,
+  name: record.name,
+  isPrivate: record.isPrivate,
+  isMember: record.isMember,
+  enabled: record.enabled,
+  scope: record.scope,
+  triggerMode: record.triggerMode,
+  allowChannelMembers: record.allowChannelMembers,
+  playbook: record.playbook,
+  notableJobPatterns: record.notableJobPatterns,
+  ...(record.language ? { language: record.language } : {}),
+  updatedAt: record.updatedAt,
+  ...(record.updatedBy ? { updatedBy: record.updatedBy } : {}),
+  activeWatchers,
+})
+
+function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
+  const opsOf = () => {
+    if (!deps.store.slackOps) throw new Error('Slack Ops store is not available')
+    return deps.store.slackOps
+  }
+
+  const loadThread = async (
+    channelId: string,
+    threadTs: string,
+  ): Promise<{ record: SlackOpsThreadRecord; state: SlackThreadState }> => {
+    const ops = opsOf()
+    const existing = await ops.getThread(channelId, threadTs)
+    if (existing) {
+      const parsed = threadStateSchema.safeParse(existing.state)
+      return {
+        record: existing,
+        state: parsed.success ? parsed.data : { messages: [], proposals: [] },
+      }
+    }
+    const now = deps.now().toISOString()
+    return {
+      record: {
+        id: `st-${crypto.randomUUID().slice(0, 12)}`,
+        channelId,
+        threadTs,
+        repos: [],
+        state: { messages: [], proposals: [] },
+        lastMessageAt: now,
+        createdAt: now,
+      },
+      state: { messages: [], proposals: [] },
+    }
+  }
+
+  return {
+    async overview(publicUrl?: string): Promise<SlackOpsOverview> {
+      const stored = await storedSlackConnection(deps.store)
+      const clients = stored ? await slackClientsFor(deps) : undefined
+      const bot = clients ? await clients.directory.authTest().catch(() => undefined) : undefined
+      const ops = deps.store.slackOps
+      const [channels, activeWatchers, memories] = ops
+        ? await Promise.all([
+            ops.listChannels(),
+            ops.listWatchers({ status: 'active', limit: 200 }),
+            ops.listMemories(),
+          ])
+        : [[], [], []]
+      const base = publicUrl?.replace(/\/+$/u, '')
+      return {
+        configured: Boolean(stored),
+        ...(bot ? { bot } : {}),
+        eventsUrl: base ? `${base}/api/slack/events` : '/api/slack/events',
+        interactionsUrl: base ? `${base}/api/slack/interactions` : '/api/slack/interactions',
+        manifestYaml: slackManifestYaml(base),
+        totals: {
+          channels: channels.length,
+          activeChannels: channels.filter((c) => c.enabled).length,
+          activeWatchers: activeWatchers.length,
+          memories: memories.length,
+        },
+      }
+    },
+
+    async listChannels(): Promise<SlackOpsChannelView[]> {
+      const ops = opsOf()
+      const [channels, watchers] = await Promise.all([
+        ops.listChannels(),
+        ops.listWatchers({ status: 'active', limit: 200 }),
+      ])
+      const counts = new Map<string, number>()
+      for (const w of watchers) counts.set(w.channelId, (counts.get(w.channelId) ?? 0) + 1)
+      return channels.map((c) => toChannelView(c, counts.get(c.channelId) ?? 0))
+    },
+
+    async refreshChannels(actorId?: string): Promise<SlackOpsChannelView[]> {
+      const ops = opsOf()
+      const clients = await slackClientsFor(deps)
+      if (!clients) return this.listChannels()
+      const remote = await clients.directory.listChannels()
+      const existing = new Map((await ops.listChannels()).map((c) => [c.channelId, c]))
+      const now = deps.now().toISOString()
+      for (const ch of remote) {
+        const prev = existing.get(ch.id)
+        // oxlint-disable-next-line no-await-in-loop
+        await ops.putChannel({
+          channelId: ch.id,
+          name: ch.name,
+          isPrivate: ch.isPrivate,
+          isMember: ch.isMember,
+          enabled: prev?.enabled ?? false,
+          scope: prev?.scope ?? { repos: [] },
+          triggerMode: prev?.triggerMode ?? 'smart',
+          allowChannelMembers: prev?.allowChannelMembers ?? false,
+          playbook: prev?.playbook ?? '',
+          notableJobPatterns: prev?.notableJobPatterns ?? DEFAULT_NOTABLE_PATTERNS,
+          ...(prev?.language ? { language: prev.language } : {}),
+          updatedAt: now,
+          ...(actorId
+            ? { updatedBy: actorId }
+            : prev?.updatedBy
+              ? { updatedBy: prev.updatedBy }
+              : {}),
+        })
+      }
+      return this.listChannels()
+    },
+
+    async getChannel(channelId: string): Promise<SlackOpsChannelView> {
+      const ops = opsOf()
+      const record = await ops.getChannel(channelId)
+      if (!record) throw new SlackOpsNotFoundError(`Unknown Slack channel ${channelId}`)
+      const watchers = await ops.listWatchers({ channelId, status: 'active', limit: 100 })
+      return toChannelView(record, watchers.length)
+    },
+
+    async updateChannel(
+      channelId: string,
+      input: UpdateSlackOpsChannelInput,
+      actorId?: string,
+    ): Promise<SlackOpsChannelView> {
+      const ops = opsOf()
+      const existing = await ops.getChannel(channelId)
+      if (!existing) throw new SlackOpsNotFoundError(`Unknown Slack channel ${channelId}`)
+      const next: SlackOpsChannelRecord = {
+        ...existing,
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.scope !== undefined ? { scope: input.scope } : {}),
+        ...(input.triggerMode !== undefined ? { triggerMode: input.triggerMode } : {}),
+        ...(input.allowChannelMembers !== undefined
+          ? { allowChannelMembers: input.allowChannelMembers }
+          : {}),
+        ...(input.playbook !== undefined ? { playbook: input.playbook } : {}),
+        ...(input.notableJobPatterns !== undefined
+          ? { notableJobPatterns: input.notableJobPatterns }
+          : {}),
+        ...(input.language === null
+          ? { language: undefined }
+          : input.language !== undefined
+            ? { language: input.language }
+            : {}),
+        updatedAt: deps.now().toISOString(),
+        ...(actorId ? { updatedBy: actorId } : {}),
+      }
+      if (input.language === null) delete next.language
+      await ops.putChannel(next)
+      const watchers = await ops.listWatchers({ channelId, status: 'active', limit: 100 })
+      return toChannelView(next, watchers.length)
+    },
+
+    async inspectChannel(channelId: string) {
+      const record = await opsOf().getChannel(channelId)
+      if (!record) throw new SlackOpsNotFoundError(`Unknown Slack channel ${channelId}`)
+      return inspectScopedRepos(deps, {
+        scope: record.scope,
+        channelId: record.channelId,
+        notablePatterns: record.notableJobPatterns,
+        includeLiveForge: true,
+        limit: 40,
+      })
+    },
+
+    async simulate(channelId: string, text: string): Promise<SlackOpsSimulateResult> {
+      const record = await opsOf().getChannel(channelId)
+      if (!record) throw new SlackOpsNotFoundError(`Unknown Slack channel ${channelId}`)
+      const result = await runSlackOpsAgent(deps, {
+        channel: record,
+        threadTs: `sim-${Date.now()}`,
+        actor: { slackUserId: 'sim', name: 'Simulator' },
+        text,
+        state: { messages: [], proposals: [] },
+        dryRun: true,
+        ...(testAgent ? { agent: testAgent } : {}),
+      })
+      return {
+        replyText: result.replyText,
+        repos: result.repos,
+        ...(result.proposal ? { proposal: result.proposal } : {}),
+        actions: result.actions,
+        transcript: result.transcript,
+      }
+    },
+
+    async handleSlackMessage(message: IncomingSlackOpsMessage): Promise<void> {
+      const ops = deps.store.slackOps
+      if (!ops) return
+      const channel = await ops.getChannel(message.channel)
+      if (!channel || !channel.enabled) return
+      const threadTs = message.threadTs ?? message.ts
+      const existingThread = await ops.getThread(message.channel, threadTs)
+      const isExistingThread = existingThread !== undefined
+
+      if (!isExistingThread && !message.isMention) {
+        if (channel.triggerMode === 'mention') return
+        if (isTrivialSlackNoise(message.text)) return
+      }
+
+      const clients = await slackClientsFor(deps)
+      if (!clients) return
+      const actor = await resolveSlackActor(deps, clients.directory, message.user)
+      const { record, state } = await loadThread(message.channel, threadTs)
+      const now = deps.now().toISOString()
+
+      state.messages.push({ role: 'user', author: actor.name, text: message.text, at: now })
+      try {
+        const turn = await runSlackOpsAgent(deps, {
+          channel,
+          threadTs,
+          actor,
+          text: message.text,
+          state,
+          dryRun: false,
+          ...(testAgent ? { agent: testAgent } : {}),
+        })
+
+        if (turn.ignored && !turn.proposal && !isExistingThread && !message.isMention) {
+          await ops.addRun({
+            id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+            channelId: channel.channelId,
+            threadTs,
+            actorName: actor.name,
+            triggerText: message.text,
+            outcome: 'ignored',
+            actions: turn.actions,
+            transcript: turn.transcript,
+            ...(turn.model ? { model: turn.model } : {}),
+            ...(turn.costUsd !== undefined ? { costUsd: turn.costUsd } : {}),
+            createdAt: deps.now().toISOString(),
+          })
+          return
+        }
+
+        if (turn.proposal) {
+          const card = renderProposalMessage(turn.proposal)
+          const posted = await clients.poster.post({
+            channel: channel.channelId,
+            threadTs,
+            ...card,
+          })
+          if (posted.ts) turn.proposal.messageTs = posted.ts
+          state.proposals.push(turn.proposal)
+        } else if (turn.replyText) {
+          await clients.poster.post({
+            channel: channel.channelId,
+            threadTs,
+            text: turn.replyText,
+          })
+        }
+
+        if (turn.replyText) {
+          state.messages.push({
+            role: 'assistant',
+            text: turn.replyText,
+            at: deps.now().toISOString(),
+          })
+        }
+
+        const mergedRepos = [...new Set([...record.repos, ...turn.repos])]
+        await ops.putThread({
+          ...record,
+          startedBySlackId: record.startedBySlackId ?? actor.slackUserId,
+          startedByName: record.startedByName ?? actor.name,
+          repos: mergedRepos,
+          state,
+          lastMessageAt: deps.now().toISOString(),
+        })
+        await ops.addRun({
+          id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+          channelId: channel.channelId,
+          threadTs,
+          actorName: actor.name,
+          triggerText: message.text,
+          outcome: turn.executed ? 'executed' : turn.proposal ? 'proposed' : 'replied',
+          actions: turn.actions,
+          transcript: turn.transcript,
+          ...(turn.model ? { model: turn.model } : {}),
+          ...(turn.costUsd !== undefined ? { costUsd: turn.costUsd } : {}),
+          createdAt: deps.now().toISOString(),
+        })
+      } catch (error) {
+        await ops.addRun({
+          id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+          channelId: channel.channelId,
+          threadTs,
+          actorName: actor.name,
+          triggerText: message.text,
+          outcome: 'failed',
+          actions: [{ error: error instanceof Error ? error.message : String(error) }],
+          transcript: [],
+          createdAt: deps.now().toISOString(),
+        })
+      }
+    },
+
+    async handleInteraction(rawPayload: unknown): Promise<void> {
+      const ops = deps.store.slackOps
+      if (!ops) return
+      const parsed = interactionPayloadSchema.safeParse(rawPayload)
+      if (!parsed.success || parsed.data.type !== 'block_actions') return
+      const payload = parsed.data
+      const action = payload.actions[0]
+      if (!action?.action_id.startsWith('slack_ops:')) return
+      const channel = await ops.getChannel(payload.channel.id)
+      if (!channel) return
+      const threadTs = payload.message?.thread_ts ?? payload.message?.ts
+      if (!threadTs) return
+
+      const clients = await slackClientsFor(deps)
+      if (!clients) return
+      const { record, state } = await loadThread(channel.channelId, threadTs)
+      const parts = action.action_id.split(':')
+      const verb = parts[1]
+      const proposalId = parts[2]
+      const proposal = state.proposals.find((p) => p.id === proposalId)
+      if (!proposal || proposal.status !== 'pending') return
+
+      if (verb === 'bump') {
+        const bump = parts[3] === 'major' ? 'major' : parts[3] === 'minor' ? 'minor' : 'patch'
+        proposal.items = proposal.items.map((item) => {
+          const nextVer = bumpVersionBy(item.currentVersion, bump)
+          const tag = (item.tagFormat ?? 'v{version}').replace('{version}', nextVer)
+          return { ...item, bump, nextVersion: nextVer, tag }
+        })
+        if (proposal.messageTs) {
+          await clients.poster.update({
+            channel: channel.channelId,
+            ts: proposal.messageTs,
+            ...renderProposalMessage(proposal),
+          })
+        }
+        await ops.putThread({ ...record, state, lastMessageAt: deps.now().toISOString() })
+        return
+      }
+
+      if (verb === 'cancel') {
+        proposal.status = 'canceled'
+        if (proposal.messageTs) {
+          await clients.poster.update({
+            channel: channel.channelId,
+            ts: proposal.messageTs,
+            ...renderProposalMessage(proposal),
+          })
+        }
+        await ops.putThread({ ...record, state, lastMessageAt: deps.now().toISOString() })
+        return
+      }
+
+      if (verb === 'approve') {
+        const actor = await resolveSlackActor(
+          deps,
+          clients.directory,
+          payload.user.id,
+          payload.user.name ?? payload.user.username,
+        )
+        const outcome = await executeProposal(deps, {
+          channel,
+          threadTs,
+          proposal,
+          actor,
+          poster: clients.poster,
+        })
+        if (outcome.watchers.length > 0 || outcome.errors.length === 0) {
+          proposal.status = 'executed'
+          if (proposal.messageTs) {
+            await clients.poster.update({
+              channel: channel.channelId,
+              ts: proposal.messageTs,
+              ...renderProposalMessage(proposal),
+            })
+          }
+          await ops.putThread({ ...record, state, lastMessageAt: deps.now().toISOString() })
+        }
+        await ops.addRun({
+          id: `sr-${crypto.randomUUID().slice(0, 12)}`,
+          channelId: channel.channelId,
+          threadTs,
+          actorName: actor.name,
+          triggerText: `[confirm ${proposal.id}]`,
+          outcome:
+            outcome.errors.length > 0 && outcome.watchers.length === 0 ? 'failed' : 'executed',
+          actions: [
+            { kind: 'button-approve', proposalId: proposal.id },
+            ...outcome.watchers.map((w) => ({ watcherId: w.id, repo: w.repo, kind: w.kind })),
+          ],
+          transcript: [],
+          createdAt: deps.now().toISOString(),
+        })
+      }
+    },
+
+    async listMemories(filter: { channelId?: string; repo?: string } = {}) {
+      return opsOf().listMemories(filter)
+    },
+
+    async addMemory(input: SlackOpsMemoryInput, actorName?: string): Promise<SlackOpsMemoryRecord> {
+      const record: SlackOpsMemoryRecord = {
+        id: `mem-${crypto.randomUUID().slice(0, 10)}`,
+        ...(input.channelId ? { channelId: input.channelId } : {}),
+        ...(input.repo ? { repo: input.repo } : {}),
+        kind: input.kind,
+        key: input.key.trim(),
+        value: input.value.trim(),
+        source: 'manual',
+        ...(actorName ? { createdBy: actorName } : {}),
+        updatedAt: deps.now().toISOString(),
+      }
+      await opsOf().putMemory(record)
+      return record
+    },
+
+    async deleteMemory(id: string): Promise<boolean> {
+      return opsOf().deleteMemory(id)
+    },
+
+    async activity(channelId?: string) {
+      const ops = opsOf()
+      const [watchers, runs] = await Promise.all([
+        ops.listWatchers({ ...(channelId ? { channelId } : {}), limit: 100 }),
+        ops.listRuns({ ...(channelId ? { channelId } : {}), limit: 100 }),
+      ])
+      return { watchers, runs }
+    },
+
+    async cancelWatcher(id: string) {
+      const ops = opsOf()
+      const watcher = await ops.getWatcher(id)
+      if (!watcher) throw new SlackOpsNotFoundError(`Unknown watcher ${id}`)
+      const next = {
+        ...watcher,
+        status: 'canceled' as const,
+        updatedAt: deps.now().toISOString(),
+        finishedAt: deps.now().toISOString(),
+      }
+      await ops.putWatcher(next)
+      return next
+    },
+  }
+}

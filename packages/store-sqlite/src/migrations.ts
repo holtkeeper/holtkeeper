@@ -1499,6 +1499,160 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS review_links_source_repo ON review_links (source_repo);
     `,
   },
+  {
+    version: 52,
+    sql: `
+      CREATE TABLE jira_qa_boards (
+        credential_id TEXT NOT NULL,
+        board_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        project_key TEXT,
+        project_name TEXT,
+        url TEXT,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        activated_at TEXT,
+        testing_statuses TEXT NOT NULL DEFAULT '[]',
+        language TEXT,
+        keep_english_terms INTEGER,
+        on_no_changes TEXT NOT NULL DEFAULT 'skip',
+        read_qa_comments INTEGER NOT NULL DEFAULT 1,
+        instructions TEXT,
+        columns_json TEXT,
+        cursor_at TEXT,
+        last_error TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT,
+        PRIMARY KEY (credential_id, board_id)
+      );
+
+      CREATE TABLE jira_qa_rounds (
+        credential_id TEXT NOT NULL,
+        issue_key TEXT NOT NULL,
+        round INTEGER NOT NULL,
+        board_id INTEGER,
+        transition_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        comment_id TEXT NOT NULL,
+        comment_url TEXT,
+        snapshots TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        model TEXT,
+        cost_usd REAL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (credential_id, issue_key, round),
+        UNIQUE (credential_id, issue_key, transition_id)
+      );
+
+      CREATE TABLE jira_qa_deliveries (
+        id TEXT PRIMARY KEY,
+        credential_id TEXT NOT NULL,
+        board_id INTEGER NOT NULL,
+        issue_key TEXT NOT NULL,
+        issue_title TEXT,
+        issue_url TEXT,
+        transition_id TEXT NOT NULL,
+        transition_status TEXT NOT NULL,
+        transition_at TEXT NOT NULL,
+        via TEXT NOT NULL,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        run_after TEXT NOT NULL,
+        claimed_by TEXT,
+        lease_until TEXT,
+        round INTEGER,
+        repos TEXT NOT NULL DEFAULT '[]',
+        comment_id TEXT,
+        comment_url TEXT,
+        skip_reason TEXT,
+        error TEXT,
+        model TEXT,
+        cost_usd REAL,
+        created_at TEXT NOT NULL,
+        finished_at TEXT,
+        UNIQUE (credential_id, issue_key, transition_id)
+      );
+      CREATE INDEX jira_qa_deliveries_due ON jira_qa_deliveries (status, run_after);
+      CREATE INDEX jira_qa_deliveries_board ON jira_qa_deliveries (credential_id, board_id, created_at DESC);
+      CREATE INDEX jira_qa_deliveries_created ON jira_qa_deliveries (created_at DESC);
+    `,
+  },
+  {
+    version: 53,
+    sql: `
+      CREATE TABLE slack_ops_channels (
+        channel_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        is_private INTEGER NOT NULL DEFAULT 0,
+        is_member INTEGER NOT NULL DEFAULT 0,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        scope TEXT NOT NULL,
+        trigger_mode TEXT NOT NULL DEFAULT 'smart',
+        allow_channel_members INTEGER NOT NULL DEFAULT 0,
+        playbook TEXT NOT NULL DEFAULT '',
+        notable_job_patterns TEXT NOT NULL DEFAULT '[]',
+        language TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT
+      );
+      CREATE TABLE slack_ops_threads (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL,
+        thread_ts TEXT NOT NULL,
+        started_by_slack_id TEXT,
+        started_by_name TEXT,
+        repos TEXT NOT NULL DEFAULT '[]',
+        state TEXT NOT NULL DEFAULT '{}',
+        last_message_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (channel_id, thread_ts)
+      );
+      CREATE TABLE slack_ops_watchers (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL,
+        thread_ts TEXT NOT NULL,
+        status TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        target TEXT NOT NULL,
+        status_message_ts TEXT,
+        created_by TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+      CREATE INDEX slack_ops_watchers_status ON slack_ops_watchers (status, updated_at DESC);
+      CREATE INDEX slack_ops_watchers_repo ON slack_ops_watchers (repo, status);
+      CREATE TABLE slack_ops_memories (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT,
+        repo TEXT,
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'manual',
+        thread_ts TEXT,
+        created_by TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX slack_ops_memories_channel ON slack_ops_memories (channel_id, kind);
+      CREATE TABLE slack_ops_runs (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL,
+        thread_ts TEXT NOT NULL,
+        actor_name TEXT NOT NULL,
+        trigger_text TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        actions TEXT NOT NULL DEFAULT '[]',
+        transcript TEXT NOT NULL DEFAULT '[]',
+        model TEXT,
+        cost_usd REAL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX slack_ops_runs_created ON slack_ops_runs (created_at DESC);
+    `,
+  },
 ]
 
 /**

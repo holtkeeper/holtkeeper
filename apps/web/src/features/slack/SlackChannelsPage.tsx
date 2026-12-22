@@ -1,0 +1,352 @@
+import type { SlackOpsChannelView, SlackOpsOverview } from '@holtkeeper/api'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import { FileCode2, Hash, Lock, MessagesSquare, PanelRight, RefreshCw } from 'lucide-react'
+import { useState } from 'react'
+
+import { messageOf } from '../../api/client.ts'
+import {
+  useMe,
+  useRefreshSlackOpsChannels,
+  useSlackOpsChannels,
+  useSlackOpsOverview,
+  useUpdateSlackOpsChannel,
+} from '../../api/queries.ts'
+import { canGlobal } from '../../lib/access.ts'
+import {
+  Button,
+  CopyField,
+  Dialog,
+  EmptyState,
+  ErrorState,
+  LinkButton,
+  ListFooter,
+  Page,
+  Placeholder,
+  Segmented,
+  Strip,
+  Switch,
+  Table,
+  Tag,
+  Td,
+  Th,
+  Tr,
+  notify,
+} from '../../ui/index.ts'
+import { SlackChannelSheet } from './SlackChannelSheet.tsx'
+
+function ManifestDialog({
+  open,
+  onOpenChange,
+  overview,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  overview: SlackOpsOverview
+}) {
+  return (
+    <Dialog
+      isOpen={open}
+      onOpenChange={onOpenChange}
+      title="Slack app URLs & manifest"
+      description="Configure Events API and Interactivity in your Slack App so buttons and thread replies reach Holtkeeper."
+      footer={
+        <Button variant="primary" onPress={() => onOpenChange(false)}>
+          Done
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <CopyField label="Events request URL" value={overview.eventsUrl} />
+        <CopyField label="Interactivity request URL" value={overview.interactionsUrl} />
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-medium">Slack app manifest (YAML)</span>
+          <pre className="mono max-h-64 overflow-auto rounded-lg border border-line bg-raise p-2.5 text-xs">
+            {overview.manifestYaml}
+          </pre>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+export function SlackChannelsPage() {
+  const search = useSearch({ from: '/app/slack' })
+  const navigate = useNavigate()
+  const me = useMe()
+  const overview = useSlackOpsOverview()
+  const channelsQuery = useSlackOpsChannels()
+  const refresh = useRefreshSlackOpsChannels()
+  const update = useUpdateSlackOpsChannel()
+
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<'all' | 'active'>('all')
+  const [manifestOpen, setManifestOpen] = useState(false)
+
+  const canWrite = canGlobal(me.data?.principal, 'settings:write')
+  const channels = channelsQuery.data?.channels ?? []
+  const filtered = channels.filter((ch) => {
+    if (filter === 'active' && !ch.enabled) return false
+    const q = query.trim().toLowerCase()
+    if (!q) return true
+    return (
+      ch.name.toLowerCase().includes(q) ||
+      ch.channelId.toLowerCase().includes(q) ||
+      (ch.scope.repos ?? []).some((repo) => repo.toLowerCase().includes(q))
+    )
+  })
+
+  const openChannelId = search.channel
+  const openIndex =
+    openChannelId === undefined ? -1 : filtered.findIndex((c) => c.channelId === openChannelId)
+  const selectedSummary =
+    openChannelId === undefined ? undefined : channels.find((c) => c.channelId === openChannelId)
+
+  const selectChannel = (channelId: string | undefined) => {
+    void navigate({ to: '/slack', search: channelId ? { channel: channelId } : {} })
+  }
+
+  const toggleActive = (row: SlackOpsChannelView, next: boolean) => {
+    update.mutate(
+      { channelId: row.channelId, input: { enabled: next } },
+      {
+        onSuccess: () => {
+          notify.success(next ? `Enabled #${row.name}` : `Disabled #${row.name}`)
+          if (next && !row.scope.all && !(row.scope.repos?.length ?? 0)) {
+            selectChannel(row.channelId)
+          }
+        },
+        onError: (err) => notify.error('Could not update channel', messageOf(err)),
+      },
+    )
+  }
+
+  const ov = overview.data
+
+  return (
+    <Page
+      crumbs={[{ label: 'Slack' }]}
+      search={{
+        value: query,
+        onChange: setQuery,
+        'aria-label': 'Find a Slack channel',
+        placeholder: 'Find a channel name, ID or repo pattern',
+      }}
+      filters={
+        <Segmented
+          aria-label="Channel status filter"
+          size="sm"
+          options={[
+            { id: 'all', label: 'All channels' },
+            { id: 'active', label: 'Active only' },
+          ]}
+          value={filter}
+          onChange={setFilter}
+        />
+      }
+      actions={
+        ov?.configured ? (
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onPress={() => setManifestOpen(true)}>
+              <FileCode2 className="size-3.5" />
+              App manifest
+            </Button>
+            {canWrite ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                isPending={refresh.isPending}
+                onPress={() =>
+                  refresh.mutate(undefined, {
+                    onSuccess: (res) =>
+                      notify.success(`Synced ${res.channels.length} Slack channel(s)`),
+                    onError: (err) => notify.error('Sync failed', messageOf(err)),
+                  })
+                }
+              >
+                <RefreshCw className="size-3.5" />
+                Refresh channels
+              </Button>
+            ) : null}
+          </div>
+        ) : undefined
+      }
+    >
+      {overview.isPending || channelsQuery.isPending ? (
+        <div className="flex flex-col gap-3">
+          <Placeholder className="h-16" />
+          <Placeholder className="h-64" />
+        </div>
+      ) : overview.isError ? (
+        <ErrorState error={overview.error} />
+      ) : channelsQuery.isError ? (
+        <ErrorState error={channelsQuery.error} />
+      ) : !ov?.configured ? (
+        <div className="overflow-hidden rounded-xl border border-line bg-panel">
+          <EmptyState
+            icon={<MessagesSquare />}
+            title="Connect Slack first"
+            description="Add your Slack bot token and signing secret under Settings -> Integrations, then return here to enable channels and configure playbooks."
+            action={
+              <LinkButton
+                to="/settings/$section"
+                params={{ section: 'integrations' }}
+                variant="primary"
+                size="sm"
+              >
+                Open Integrations
+              </LinkButton>
+            }
+          />
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <Strip
+            cells={[
+              {
+                tone: ov.bot ? 'success' : 'warning',
+                value: ov.bot?.team ?? 'Slack connected',
+                label: ov.bot?.userId ? `bot ${ov.bot.userId}` : 'bot token configured',
+              },
+              {
+                value: `${ov.totals.activeChannels} / ${ov.totals.channels}`,
+                label: 'active channels',
+              },
+              {
+                value: ov.totals.activeWatchers,
+                label: 'active watchers',
+              },
+              {
+                value: ov.totals.memories,
+                label: 'saved memories',
+              },
+            ]}
+          />
+
+          <div className="overflow-hidden rounded-xl border border-line bg-panel">
+            {filtered.length === 0 ? (
+              <EmptyState
+                icon={<Hash />}
+                title={query || filter === 'active' ? 'No matching channels' : 'No channels synced'}
+                description={
+                  channels.length === 0
+                    ? 'Click Refresh channels to load public and private channels visible to the Slack bot.'
+                    : 'Adjust your search or switch back to All channels.'
+                }
+              />
+            ) : (
+              <Table label="Slack channels">
+                <thead>
+                  <tr>
+                    <Th>Channel</Th>
+                    <Th>Repository scope</Th>
+                    <Th>Trigger</Th>
+                    <Th>Watchers</Th>
+                    <Th align="right">Active</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((row) => (
+                    <Tr key={row.channelId} onClick={() => selectChannel(row.channelId)}>
+                      <Td>
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-[13px] font-semibold">
+                            {row.isPrivate ? (
+                              <Lock className="size-3 text-dim" />
+                            ) : (
+                              <Hash className="size-3 text-dim" />
+                            )}
+                            {row.name}
+                          </span>
+                          <span className="mono text-xs text-dim">{row.channelId}</span>
+                          {!row.isMember ? <Tag tone="warning">not in channel</Tag> : null}
+                        </div>
+                      </Td>
+                      <Td>
+                        {row.scope.all ? (
+                          <Tag tone="info">All repositories</Tag>
+                        ) : row.scope.repos?.length ? (
+                          <div className="flex flex-wrap gap-1">
+                            {row.scope.repos.slice(0, 3).map((pattern) => (
+                              <Tag key={pattern} mono>
+                                {pattern}
+                              </Tag>
+                            ))}
+                            {row.scope.repos.length > 3 ? (
+                              <span className="text-xs text-dim">
+                                +{row.scope.repos.length - 3}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-dim">No repos configured</span>
+                        )}
+                      </Td>
+                      <Td>
+                        <Tag>{row.triggerMode === 'smart' ? 'Smart intent' : '@mention only'}</Tag>
+                      </Td>
+                      <Td className="text-xs text-muted">
+                        {row.activeWatchers > 0 ? (
+                          <Tag tone="accent">{row.activeWatchers} active</Tag>
+                        ) : (
+                          <span className="text-dim">—</span>
+                        )}
+                      </Td>
+                      <Td align="right">
+                        <div
+                          role="presentation"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1"
+                        >
+                          <Switch
+                            label={<span className="sr-only">Enable #{row.name}</span>}
+                            isSelected={row.enabled}
+                            isDisabled={!canWrite}
+                            onChange={(next) => toggleActive(row, next)}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            isIconOnly
+                            aria-label={`Configure #${row.name}`}
+                            onPress={() => selectChannel(row.channelId)}
+                          >
+                            <PanelRight className="size-3.5" />
+                          </Button>
+                        </div>
+                      </Td>
+                    </Tr>
+                  ))}
+                </tbody>
+              </Table>
+            )}
+            {channels.length > 0 ? (
+              <ListFooter
+                className="border-t border-line"
+                shown={filtered.length}
+                total={channels.length}
+                noun="channels"
+              />
+            ) : null}
+          </div>
+
+          <ManifestDialog open={manifestOpen} onOpenChange={setManifestOpen} overview={ov} />
+        </div>
+      )}
+
+      <SlackChannelSheet
+        channelId={openChannelId}
+        summary={selectedSummary}
+        canWrite={canWrite}
+        {...(openIndex >= 0 ? { index: openIndex, total: filtered.length } : {})}
+        onClose={() => selectChannel(undefined)}
+        {...(openIndex > 0
+          ? { onPrevious: () => selectChannel(filtered[openIndex - 1]?.channelId) }
+          : {})}
+        {...(openIndex >= 0 && openIndex < filtered.length - 1
+          ? { onNext: () => selectChannel(filtered[openIndex + 1]?.channelId) }
+          : {})}
+      />
+    </Page>
+  )
+}

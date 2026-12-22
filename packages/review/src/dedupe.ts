@@ -6,6 +6,22 @@ import type { Candidate } from './validate.ts'
 /** Hidden marker every note Holtkeeper posts carries, so later runs recognize their own threads. */
 export const MARKER_PREFIX = 'holtkeeper:review'
 
+/** Hidden marker on thread replies posted through MCP on behalf of a human developer. */
+export const USER_REPLY_MARKER_PREFIX = 'holtkeeper:user-reply'
+
+export const userReplyMarker = (author?: string): string => {
+  const safe = author?.replaceAll(/["<>]/gu, '').trim()
+  return `<!-- ${USER_REPLY_MARKER_PREFIX}${safe ? ` author="${safe}"` : ''} -->`
+}
+
+const userReplyPattern = /<!-- holtkeeper:user-reply(?: author="([^"]*)")? -->/u
+
+/** The human author of an MCP-proxied thread reply, or `undefined` for ordinary notes. */
+export function userReplyAuthorOf(body: string): string | undefined {
+  const match = userReplyPattern.exec(body)
+  return match ? match[1] || 'developer' : undefined
+}
+
 /**
  * The hidden marker of a finding comment: its id and, when given, its severity, category and
  * source, which the visible text no longer spells out.
@@ -59,9 +75,10 @@ export interface OpenThread {
   reply?: { noteId: number | string; author: string; text: string }
 }
 
-/** Whether Holtkeeper's review wrote the note: it carries the review marker or the bot wrote it. */
+/** Whether Holtkeeper's review wrote the note: it carries the review marker or the bot wrote it (excluding MCP user replies). */
 export const isOurNote = (note: { author: string; body: string }, botUsername?: string) =>
-  markerOf(note.body) !== undefined || (botUsername !== undefined && note.author === botUsername)
+  userReplyAuthorOf(note.body) === undefined &&
+  (markerOf(note.body) !== undefined || (botUsername !== undefined && note.author === botUsername))
 
 const withoutComments = (body: string) => body.replace(/<!--[\s\S]*?-->/g, '').trim()
 

@@ -12,6 +12,7 @@ import { forgeConnections } from './forge-connections.ts'
 import { forgetUser } from './forget-user.ts'
 import { periodicDuty } from './leader.ts'
 import { knownRepos } from './new-repos.ts'
+import { userForgeTokens } from './user-forge-token.ts'
 
 type Deps = Pick<ServerDeps, 'config' | 'auth' | 'store' | 'now'>
 
@@ -57,10 +58,13 @@ export function trackedForSignIn(
  * of deleted users.
  */
 export function authHostFor(
-  deps: Pick<Deps, 'config' | 'auth' | 'store'> & Pick<ServerDeps, 'vault'>,
+  deps: Pick<Deps, 'config' | 'auth' | 'store'> & Pick<ServerDeps, 'vault' | 'now'>,
 ): AuthHost {
   return {
-    keepConnection: (userId, connection) => forgeConnections(deps).keep(userId, connection),
+    keepConnection: (userId, connection) =>
+      connection.purpose === 'acting'
+        ? userForgeTokens(deps).keepFromOAuth(userId, connection)
+        : forgeConnections(deps).keep(userId, connection),
     trackedRepos: async (_signIn, paths) => trackedForSignIn(deps, paths),
     forgeMatches: async () => signInForges(deps).length > 0,
     forgetUser: (userId) => forgetUser(deps.store, userId),

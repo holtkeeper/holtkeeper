@@ -1,6 +1,6 @@
 # @holtkeeper/issues-jira
 
-A read-only `IssueTracker` ([@holtkeeper/issues](../../issues/docs/README.md)) for Jira Cloud and Jira Data Center / Server. The server builds it from a credential of kind `jira` whose scope covers the repository; without one, nothing calls Jira.
+A read-only `IssueTracker` ([@holtkeeper/issues](../../issues/docs/README.md)) and Agile/comment `JiraClient` for Jira Cloud and Jira Data Center / Server. The server builds it from a credential of kind `jira`; without one, nothing calls Jira.
 
 ```ts
 import { jiraTracker } from '@holtkeeper/issues-jira'
@@ -16,8 +16,11 @@ const issues = await tracker.issues(['ABC-1', 'ABC-2'])
 
 - `jiraTracker({ url, auth, flavor?, projects?, fetch? })` — `auth` is `{ kind: 'basic', email, token }` (Cloud API token) or `{ kind: 'bearer', token }` (Data Center personal access token). `flavor` defaults to `cloud` for `*.atlassian.net` and `api.atlassian.com`, `datacenter` otherwise. `projects` (project keys like `ABC`) limits which keys are ever sent; keys of other projects read as unknown.
 - `jiraFromCredential(credential, secret, { fetch? })` — the tracker of a stored `jira` credential: `url` is the site, options `{ authKind: 'basic', email }` or `{ authKind: 'bearer' }` with optional `flavor` and `projects`; throws on another kind or invalid options.
+- `jiraClient(options)` / `jiraClientFromCredential(credential, secret, { fetch? })` — extends `IssueTracker` with Agile board discovery (`currentUser`, `listBoards`, `boardConfiguration`, `listBoardIssues`), user & JQL issue search (`searchUsers`, `searchIssues`), full issue details with transitions, attachments, links and properties (`richIssue`), issue creation/editing/transitions/properties/attachments (`createIssue`, `updateIssue`, `transitionIssue`, `setIssueProperty`, `downloadAttachment`, `uploadAttachment`), status changelog transitions (`issueTransitions`), plain-text comment reading (`issueComments`) and native comment writing (`postComment`, `updateComment`, `textToJiraDoc`).
+- `suggestTestingStatuses(columns)` — picks status ids from board columns whose column or status name indicates a QA / testing stage.
+- `renderJiraAdf(doc)` / `renderJiraWiki(doc)` — renders a structured `JiraDoc` (status lozenges, callout panels, tables, lists, links, collapsible `expand` blocks) to Atlassian Document Format v1 (Cloud REST v3) or Jira Wiki Markup (Data Center REST v2).
 - `validateJiraCredentialOptions(kind, options)` — a `CredentialOptionsValidator` for `@holtkeeper/credentials`: `field: message` problems for `jira` credentials, `undefined` for other kinds.
-- `JIRA_CREDENTIAL_KIND` (`jira`), `JiraApiError` (`status`), `JIRA_DESCRIPTION_MAX_CHARS`.
+- `JIRA_CREDENTIAL_KIND` (`jira`), `JiraApiError` (`status`), `JIRA_DESCRIPTION_MAX_CHARS`, `JIRA_COMMENT_MAX_CHARS`.
 
 ## Requests
 

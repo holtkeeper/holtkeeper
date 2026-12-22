@@ -7,16 +7,19 @@ import {
   type ReviewData,
   type ReviewFinding,
   commentFinding,
+  isOurNote,
   reviewDataSchema,
   reviewRef,
+  userReplyAuthorOf,
+  userReplyMarker,
 } from '@holtkeeper/review'
-import type { Job, JobStatus, Store } from '@holtkeeper/store'
+import type { Job, JobProgress, JobStatus, Store } from '@holtkeeper/store'
 
 import { inFleet } from './access-sync.ts'
 import { plainRepoLabel, repoLabel } from './api-surface/repo-arg.ts'
 import { reviewTargetOf } from './mr-status.ts'
 import type { RequestOutcome } from './review-gate.ts'
-import { levelText, reviewAnalyzerOf, reviewModeFor } from './review-mode.ts'
+import { isReviewAnalyzer, levelText, reviewAnalyzerOf, reviewModeFor } from './review-mode.ts'
 import type { ReviewToolsAccess } from './tools/reviews.ts'
 
 /** Review records of a repository `mergeRequestReviewStatus` reads, newest first. */
@@ -45,6 +48,7 @@ interface ActiveReviewJob {
   startedAt?: string
   /** The head commit it reviews. */
   ref?: string
+  progress?: JobProgress
 }
 
 /** The newest review job that ended without a stored review, newer than the newest run. */
@@ -60,6 +64,7 @@ interface FailedReviewJob {
 
 /** An unresolved inline thread a Holtkeeper review opened. */
 interface OpenReviewThread {
+  discussionId: string
   path?: string
   line?: number
   severity?: ReviewFinding['severity']
@@ -67,6 +72,26 @@ interface OpenReviewThread {
   title: string
   /** Replies after the finding, other than Holtkeeper's own. */
   replies: number
+}
+
+/** One message inside a Holtkeeper review discussion thread. */
+interface ReviewThreadMessage {
+  id: string
+  author: string
+  role: 'bot' | 'user'
+  createdAt: string
+  body: string
+}
+
+/** Full Holtkeeper review thread (open or resolved) with its conversation history. */
+export interface ReviewDiscussionThread extends OpenReviewThread {
+  findingId?: string
+  body: string
+  suggestion?: string
+  resolved: boolean
+  resolvable: boolean
+  messages: ReviewThreadMessage[]
+  lastSpeaker: 'bot' | 'user'
 }
 
 /** Everything `review_status` says about one merge request. */
@@ -103,6 +128,12 @@ export interface MergeRequestReviewStatus {
   runsComplete: boolean
   /** Unresolved Holtkeeper threads; absent when the forge cannot list discussions. */
   openThreads?: OpenReviewThread[]
+  /** Every Holtkeeper finding thread (open and resolved) with full reply messages. */
+  threads?: ReviewDiscussionThread[]
+  /** Queued or running job answering thread replies on this merge request, if any. */
+  replyJob?: ActiveReviewJob
+  /** Whether the caller has permission to reply to or resolve threads on this repository. */
+  canAct?: boolean
 }
 
 /** What `mergeRequestReviewStatus` reads. */
@@ -127,6 +158,16 @@ export interface ReviewToolsDeps {
    * without it nothing is queued there.
    */
   request?: (repo: RepoRef, mergeRequest: number) => Promise<RequestOutcome>
+  /** Display name of the MCP caller when posting thread replies on their behalf. */
+  actorName?: string
+  /** Principal id of the MCP caller when queueing reply jobs. */
+  actorId?: string
+  /** Whether the caller may mutate discussions (reply / resolve); defaults to `canRead`. */
+  canAct?: (target: RepoRef) => boolean
+  /** Optional forge authenticated directly as the caller (e.g. GitLab OAuth write token). */
+  personalForge?: (repo: RepoRef) => Promise<GitForge | undefined>
+  /** Called when a personal forge answers 401 so the token can be marked expired. */
+  onPersonalUnauthorized?: () => Promise<void>
   auth?: AuthProvider
   now?: () => Date
 }
@@ -191,38 +232,73 @@ async function automaticReview(
   return { enabled: true }
 }
 
-/** Unresolved threads whose first note is a Holtkeeper finding, matched to stored findings. */
-function openThreads(
+const cleanNoteBody = (body: string): string =>
+  body
+    .replace(/<!--[\s\S]*?-->/gu, '')
+    .replace(/^\*\*[^*]+\*\*\s*\*\(via Holtkeeper MCP\)\*:\s*/u, '')
+    .trim()
+
+/** Holtkeeper finding threads (open and resolved) with their conversation messages. */
+function collectThreads(
   discussions: readonly Discussion[],
   findings: ReadonlyMap<string, ReviewFinding>,
   botUsername: string | undefined,
-): OpenReviewThread[] {
-  const threads: OpenReviewThread[] = []
+): ReviewDiscussionThread[] {
+  const result: ReviewDiscussionThread[] = []
   for (const discussion of discussions) {
-    if (!discussion.resolvable || discussion.resolved) continue
-    const [first, ...rest] = discussion.notes.filter((note) => !note.system)
+    if (!discussion.resolvable) continue
+    const notes = discussion.notes.filter((note) => !note.system)
+    const [first, ...rest] = notes
     const marked = first && commentFinding(first.body)
     if (!first || !marked) continue
     const finding = findings.get(marked.findingId)
     const title =
       finding?.title ??
-      /— \*\*(.+?)\*\*/.exec(first.body)?.[1] ??
-      firstLine(first.body).replaceAll('*', '')
+      /— \*\*(.+?)\*\*/u.exec(first.body)?.[1] ??
+      firstLine(cleanNoteBody(first.body)).replaceAll('*', '')
     const path = finding?.path ?? discussion.position?.path
     const line = finding?.line ?? discussion.position?.line
-    threads.push({
-      ...(path !== undefined && { path }),
-      ...(line !== undefined && { line }),
+    const body = finding?.body ?? cleanNoteBody(first.body)
+
+    const messages: ReviewThreadMessage[] = rest
+      .filter((note) => !commentFinding(note.body))
+      .map((note): ReviewThreadMessage => {
+        const proxyAuthor = userReplyAuthorOf(note.body)
+        const ours =
+          isOurNote(note, botUsername) ||
+          (proxyAuthor === undefined && note.author === first.author)
+        const isBot = proxyAuthor === undefined && ours
+        return {
+          id: String(note.id),
+          author: isBot ? 'Holtkeeper' : (proxyAuthor ?? note.author),
+          role: isBot ? 'bot' : 'user',
+          createdAt: note.createdAt,
+          body: cleanNoteBody(note.body),
+        }
+      })
+      .filter((msg) => msg.body.length > 0)
+
+    const humanReplies = messages.filter((msg) => msg.role === 'user').length
+    const lastSpeaker = messages.at(-1)?.role ?? 'bot'
+
+    result.push({
+      discussionId: discussion.id,
+      ...(marked.findingId ? { findingId: marked.findingId } : {}),
+      ...(path !== undefined ? { path } : {}),
+      ...(line !== undefined ? { line } : {}),
       severity: finding?.severity ?? marked.severity,
       category: marked.category,
       title,
-      replies: rest.filter(
-        (note) =>
-          note.author !== botUsername && note.author !== first.author && !commentFinding(note.body),
-      ).length,
+      body,
+      ...(finding?.suggestion?.replacement ? { suggestion: finding.suggestion.replacement } : {}),
+      resolved: discussion.resolved,
+      resolvable: discussion.resolvable,
+      replies: humanReplies,
+      messages,
+      lastSpeaker,
     })
   }
-  return threads
+  return result
 }
 
 /**
@@ -269,6 +345,13 @@ async function mergeRequestReviewStatus(
   const reviews: Job[] = jobs.filter(
     (job) => reviewTargetOf(config, job)?.mergeRequest === mergeRequest.id,
   )
+  const replyRunning = jobs.find(
+    (job) =>
+      isReviewAnalyzer(config, job.analyzer) &&
+      job.options['replies'] === true &&
+      Number(job.options['mergeRequest']) === mergeRequest.id &&
+      (job.status === 'queued' || job.status === 'running'),
+  )
   const running = reviews.find((job) => job.status === 'queued' || job.status === 'running')
   const succeeded = reviews.find((job) => job.status === 'succeeded' && job.ref)
   reviewedHead ??= succeeded?.ref
@@ -299,6 +382,10 @@ async function mergeRequestReviewStatus(
       (job.finishedAt ?? job.createdAt) > lastRun,
   )
 
+  const allThreads = discussions
+    ? collectThreads(discussions, findings, config.jobs.botUsernames?.[repo.forge])
+    : undefined
+
   return {
     repo,
     mergeRequest,
@@ -310,6 +397,16 @@ async function mergeRequestReviewStatus(
         createdAt: running.createdAt,
         ...(running.startedAt && { startedAt: running.startedAt }),
         ...(running.ref && { ref: running.ref }),
+        ...(running.progress && { progress: running.progress }),
+      },
+    }),
+    ...(replyRunning && {
+      replyJob: {
+        id: replyRunning.id,
+        status: replyRunning.status === 'running' ? 'running' : 'queued',
+        createdAt: replyRunning.createdAt,
+        ...(replyRunning.startedAt && { startedAt: replyRunning.startedAt }),
+        ...(replyRunning.progress && { progress: replyRunning.progress }),
       },
     }),
     ...(ended && {
@@ -330,8 +427,19 @@ async function mergeRequestReviewStatus(
     ...(reviewedHead && { reviewedHead }),
     ...(nothingNewSince && { nothingNewSince }),
     runsComplete: complete,
-    ...(discussions && {
-      openThreads: openThreads(discussions, findings, config.jobs.botUsernames?.[repo.forge]),
+    ...(allThreads && {
+      openThreads: allThreads
+        .filter((thread) => !thread.resolved)
+        .map((thread) => ({
+          discussionId: thread.discussionId,
+          ...(thread.path !== undefined && { path: thread.path }),
+          ...(thread.line !== undefined && { line: thread.line }),
+          ...(thread.severity !== undefined && { severity: thread.severity }),
+          ...(thread.category !== undefined && { category: thread.category }),
+          title: thread.title,
+          replies: thread.replies,
+        })),
+      threads: allThreads,
     }),
   }
 }
@@ -407,14 +515,129 @@ export function reviewToolsAccess(
 
   const status: ReviewToolsAccess['status'] = async (value, query) => {
     const { repo, forge, mr } = await find(value, query)
-    return mergeRequestReviewStatus({ ...deps, forge }, repo, mr)
+    const current = await mergeRequestReviewStatus({ ...deps, forge }, repo, mr)
+    return { ...current, canAct: (deps.canAct ?? canRead)(repo) }
   }
 
   return {
     status,
+    async act(value, input) {
+      const { repo, forge, mr } = await find(value, input)
+      const mayAct = (deps.canAct ?? canRead)(repo)
+      if (!mayAct) {
+        throw new ToolError(
+          `You have read-only access to ${nameOf(value)} and cannot reply to or resolve merge request threads.`,
+        )
+      }
+      const discussionId = input.discussionId.trim()
+      if (!discussionId) throw new ToolError('Pass discussionId of the review thread.')
+      if (!forge.listDiscussions) {
+        throw new ToolError(`Forge ${forge.kind} does not support merge request discussions.`)
+      }
+      const discussions = await forge.listDiscussions(repo.path, mr.id)
+      const target = discussions.find((d) => d.id === discussionId)
+      if (!target) {
+        throw new ToolError(
+          `Discussion ${discussionId} was not found on ${nameOf(value)}!${mr.id}.`,
+        )
+      }
+
+      const actions: string[] = []
+      let replyQueued = false
+      let actingForge = await deps.personalForge?.(repo).catch(() => undefined)
+
+      if (input.reply !== undefined && input.reply.trim().length > 0) {
+        if (actingForge?.replyToDiscussion) {
+          try {
+            await actingForge.replyToDiscussion(repo.path, mr.id, discussionId, input.reply.trim())
+            actions.push(`posted reply directly as you to thread \`${discussionId}\``)
+          } catch (error) {
+            if (statusOf(error) === 401) {
+              await deps.onPersonalUnauthorized?.()
+              actingForge = undefined
+            } else {
+              throw error
+            }
+          }
+        }
+        if (!actingForge?.replyToDiscussion) {
+          if (!forge.replyToDiscussion) {
+            throw new ToolError(`Forge ${forge.kind} cannot post replies to discussions.`)
+          }
+          const author = deps.actorName?.trim() || 'Developer'
+          const formatted = `**${author}** *(via Holtkeeper MCP)*:\n\n${input.reply.trim()}\n\n${userReplyMarker(author)}`
+          await forge.replyToDiscussion(repo.path, mr.id, discussionId, formatted)
+          actions.push(`posted reply to thread \`${discussionId}\``)
+        }
+
+        if (input.resolve !== true && mr.state === 'open') {
+          const analyzer = reviewAnalyzerOf(deps.config)
+          const existingJobs = await deps.store.jobs.list({ repo, analyzer, limit: JOB_SCAN })
+          const alreadyWaiting = existingJobs.some(
+            (job) =>
+              job.status === 'queued' &&
+              job.options['replies'] === true &&
+              Number(job.options['mergeRequest']) === mr.id,
+          )
+          if (!alreadyWaiting) {
+            const createdAt = now().toISOString()
+            const job = await deps.store.jobs.enqueue({
+              analyzer,
+              repo,
+              options: { mergeRequest: mr.id, replies: true },
+              trigger: 'command',
+              createdAt,
+              ...(deps.actorId ? { actor: deps.actorId } : {}),
+            })
+            deps.onQueued?.(job)
+            replyQueued = true
+          }
+        }
+      }
+
+      if (input.resolve !== undefined) {
+        if (!target.resolvable) {
+          throw new ToolError(`Discussion ${discussionId} is not a resolvable thread.`)
+        }
+        let resolvedAsUser = false
+        if (actingForge?.resolveDiscussion) {
+          try {
+            await actingForge.resolveDiscussion(repo.path, mr.id, discussionId, input.resolve)
+            resolvedAsUser = true
+          } catch (error) {
+            if (statusOf(error) === 401) {
+              await deps.onPersonalUnauthorized?.()
+              actingForge = undefined
+            } else {
+              throw error
+            }
+          }
+        }
+        if (!resolvedAsUser) {
+          if (!forge.resolveDiscussion) {
+            throw new ToolError(`Forge ${forge.kind} cannot resolve or reopen discussions.`)
+          }
+          await forge.resolveDiscussion(repo.path, mr.id, discussionId, input.resolve)
+        }
+        actions.push(
+          `${input.resolve ? 'resolved' : 'reopened'} thread \`${discussionId}\`${resolvedAsUser ? ' directly as you' : ''}`,
+        )
+      }
+
+      const refreshed = await mergeRequestReviewStatus({ ...deps, forge }, repo, mr)
+      return {
+        status: { ...refreshed, canAct: mayAct },
+        actionSummary: actions.length ? `Updated thread: ${actions.join(' and ')}.` : 'No changes.',
+        ...(replyQueued ? { replyQueued: true } : {}),
+      }
+    },
     async review(value, query) {
       const { repo, forge, mr } = await find(value, query)
-      const current = await mergeRequestReviewStatus({ ...deps, forge }, repo, mr)
+      const mayAct = (deps.canAct ?? canRead)(repo)
+      const current = {
+        ...(await mergeRequestReviewStatus({ ...deps, forge }, repo, mr)),
+        canAct: mayAct,
+      }
       const head = mr.headSha
       if (mr.state !== 'open' || current.active || !head || current.reviewedHead === head)
         return { status: current }

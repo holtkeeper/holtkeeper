@@ -55,6 +55,8 @@ export {
   plainChunk,
 } from './libraries.ts'
 export { byLinkMessage, byLinkTarget } from './slack.ts'
+export { memoryJiraQa } from './jira-qa.ts'
+export { memorySlackOps } from './slack-ops.ts'
 export { databaseDomains, tableDomain } from './database.ts'
 export type { DatabaseDomain } from './database.ts'
 export { newestRecords } from './analyses.ts'

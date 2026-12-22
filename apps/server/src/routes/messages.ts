@@ -26,11 +26,12 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
 import { type Env, type ServerDeps, authorize } from '../context.ts'
+import { jiraQaMessageCatalog } from '../jira-qa/messages.ts'
 
 const GLOBAL = { kind: 'global' } as const
 
 /** Every catalog of fixed texts the server's modules post. */
-const messageCatalogs: readonly MessageCatalog[] = [reviewMessageCatalog]
+const messageCatalogs: readonly MessageCatalog[] = [reviewMessageCatalog, jiraQaMessageCatalog]
 
 /** The store of bot message translations; `undefined` without a key-value store. */
 const messageStoreOf = (deps: Pick<ServerDeps, 'store'>): MessageStore | undefined =>

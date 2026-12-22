@@ -31,6 +31,8 @@ One set of tool definitions serves the internal agents and the server's MCP endp
 - `subject(input)`: what a call is about (a package, a repository), for usage statistics.
 - `defaultLimit`: hits returned when `limit` is not passed.
 - `narrow`: how to ask the tool for less, e.g. "pass `include` with fewer parts"; a result cut for length ends with it instead of a generic "narrow the request".
+- `ui`: optional MCP Apps (`io.modelcontextprotocol/ui`) metadata (`resourceUri`, `visibility`) exposed on `_meta.ui` in `tools/list`.
+- `runMcp(input, ctx)`: optional rich MCP handler returning `{ text, structuredContent?, extraContent? }` (`image` or `resource` blocks alongside `text`); when `run` is omitted, `defineTool` derives `run` from `runMcp(...).text`. A `RegistryToolset` may also carry `resources?: McpResource[]` (e.g. `ui://` HTML apps).
 
 A toolset's `instructions` (on `Toolset` of `@holtkeeper/agent`) is a sentence or two on when to use its tools: internal agents get it in their system prompt, and the MCP adapter joins those of `RegistryToolset`s into the server instructions.
 

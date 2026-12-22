@@ -54,9 +54,9 @@ const secretChange = (input: unknown) =>
 const GLOBAL = { kind: 'global' } as const
 
 /** Services that use every credential of their kind. */
-const kindServices: Record<string, { id: string; label: string }> = {
+const kindServices: Record<string, { id: string; label: string; href?: string }> = {
   [EGRESS_SECRET_KIND]: { id: 'egress', label: 'Job network proxy' },
-  jira: { id: 'jira', label: 'Issue lookups' },
+  jira: { id: 'jira', label: 'Jira QA & issue lookups', href: webPaths.jira() },
   confluence: { id: 'confluence', label: 'Documents' },
 }
 

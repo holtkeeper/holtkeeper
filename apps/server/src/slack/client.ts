@@ -48,6 +48,35 @@ export interface SlackPoster {
   permalink?(input: { channel: string; ts: string }): Promise<string | undefined>
 }
 
+interface SlackBotInfo {
+  botId?: string
+  userId?: string
+  team?: string
+  teamId?: string
+  url?: string
+}
+
+interface SlackChannelInfo {
+  id: string
+  name: string
+  isPrivate: boolean
+  isMember: boolean
+}
+
+interface SlackUserInfo {
+  id: string
+  name: string
+  realName: string
+  email?: string
+  isBot: boolean
+}
+
+export interface SlackDirectory {
+  authTest(): Promise<SlackBotInfo | undefined>
+  listChannels(): Promise<SlackChannelInfo[]>
+  userInfo(userId: string): Promise<SlackUserInfo | undefined>
+}
+
 /** Options of `slackWebApi` and `slackWebPoster`. */
 export interface SlackWebApiOptions {
   token: string
@@ -216,5 +245,134 @@ export function slackWebPoster(options: SlackWebApiOptions): SlackPoster {
       call('chat.update', { channel, ts, ...messageBody(message) }),
     permalink: async ({ channel, ts }) =>
       (await call('chat.getPermalink', { channel, message_ts: ts }, [], [], true)).permalink,
+  }
+}
+
+const authTestSchema = z.object({
+  ok: z.boolean().optional(),
+  user_id: z.string().optional(),
+  bot_id: z.string().optional(),
+  team: z.string().optional(),
+  team_id: z.string().optional(),
+  url: z.string().optional(),
+})
+
+const conversationsPageSchema = z.object({
+  ok: z.boolean().optional(),
+  channels: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string().optional(),
+        is_private: z.boolean().optional(),
+        is_member: z.boolean().optional(),
+        is_archived: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  response_metadata: z.object({ next_cursor: z.string().optional() }).optional(),
+})
+
+const userInfoSchema = z.object({
+  ok: z.boolean().optional(),
+  user: z
+    .object({
+      id: z.string(),
+      name: z.string().optional(),
+      real_name: z.string().optional(),
+      is_bot: z.boolean().optional(),
+      profile: z
+        .object({
+          real_name: z.string().optional(),
+          display_name: z.string().optional(),
+          email: z.string().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+})
+
+const MAX_DIRECTORY_CHANNELS = 500
+
+export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
+  const fetchFn = options.fetch ?? fetch
+  const baseUrl = options.baseUrl ?? 'https://slack.com/api'
+  const timeoutMs = options.timeoutMs ?? 10_000
+  const log = options.log ?? ((line: string) => console.error(line))
+
+  const getJson = async (method: string, params: Record<string, string> = {}) => {
+    try {
+      const qs = new URLSearchParams(params).toString()
+      const response = await fetchFn(`${baseUrl}/${method}${qs ? `?${qs}` : ''}`, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${options.token}` },
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      return await response.json().catch(() => undefined)
+    } catch (error) {
+      log(`slack ${method}: ${messageOf(error)}`)
+      return undefined
+    }
+  }
+
+  return {
+    async authTest() {
+      const raw = await getJson('auth.test')
+      const parsed = authTestSchema.safeParse(raw)
+      if (!parsed.success || parsed.data.ok !== true) return undefined
+      return {
+        ...(parsed.data.bot_id ? { botId: parsed.data.bot_id } : {}),
+        ...(parsed.data.user_id ? { userId: parsed.data.user_id } : {}),
+        ...(parsed.data.team ? { team: parsed.data.team } : {}),
+        ...(parsed.data.team_id ? { teamId: parsed.data.team_id } : {}),
+        ...(parsed.data.url ? { url: parsed.data.url } : {}),
+      }
+    },
+    async listChannels() {
+      const out: SlackChannelInfo[] = []
+      let cursor = ''
+      while (out.length < MAX_DIRECTORY_CHANNELS) {
+        const params: Record<string, string> = {
+          types: 'public_channel,private_channel',
+          exclude_archived: 'true',
+          limit: '200',
+          ...(cursor ? { cursor } : {}),
+        }
+        // oxlint-disable-next-line no-await-in-loop -- sequential Slack cursor pagination
+        const raw = await getJson('conversations.list', params)
+        const parsed = conversationsPageSchema.safeParse(raw)
+        if (!parsed.success || parsed.data.ok !== true) break
+        for (const ch of parsed.data.channels ?? []) {
+          if (ch.is_archived) continue
+          out.push({
+            id: ch.id,
+            name: ch.name ?? ch.id,
+            isPrivate: ch.is_private === true,
+            isMember: ch.is_member === true,
+          })
+          if (out.length >= MAX_DIRECTORY_CHANNELS) break
+        }
+        const next = parsed.data.response_metadata?.next_cursor?.trim() ?? ''
+        if (!next) break
+        cursor = next
+      }
+      return out
+    },
+    async userInfo(userId) {
+      const raw = await getJson('users.info', { user: userId })
+      const parsed = userInfoSchema.safeParse(raw)
+      if (!parsed.success || parsed.data.ok !== true || !parsed.data.user) return undefined
+      const u = parsed.data.user
+      const name = u.name ?? u.id
+      const realName = u.real_name || u.profile?.real_name || u.profile?.display_name || name
+      const email = u.profile?.email
+      return {
+        id: u.id,
+        name,
+        realName,
+        ...(email ? { email } : {}),
+        isBot: u.is_bot === true,
+      }
+    },
   }
 }

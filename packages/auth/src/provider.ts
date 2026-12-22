@@ -55,8 +55,18 @@ export interface MembershipListing {
   onProgress?: (progress: { read: number; total?: number }) => void
 }
 
-/** What a person lets Holtkeeper do on the forge as them: only read, or also invite the bot. */
+/** What a person lets Holtkeeper do on the forge as them: only read, or also act as them. */
 export type ForgeConnectionAccess = 'read' | 'write'
+
+/** Why a person connected their forge account. */
+export type ForgeConnectionPurpose = 'onboarding' | 'acting'
+
+/** OAuth token bundle returned by `handOverTokens` or `refresh`. */
+export interface OAuthTokenBundle {
+  token: string
+  refreshToken?: string
+  expiresIn?: number
+}
 
 /** A finished code exchange: who signed in, with their token held in memory until `release`. */
 export interface OAuthSignInResult {
@@ -73,6 +83,8 @@ export interface OAuthSignInResult {
    * nothing. `undefined` once released or handed over.
    */
   handOver?(): string | undefined
+  /** Gives the access token, refresh token and lifetime to the caller; `release` then does nothing. */
+  handOverTokens?(): OAuthTokenBundle | undefined
 }
 
 /**
@@ -98,6 +110,8 @@ export interface OAuthSignIn {
   readonly writeAccess?: boolean
   /** Revokes a token `handOver` gave out, best effort; never throws. */
   revoke?: (token: string) => Promise<void>
+  /** Exchanges a refresh token for a fresh access token bundle. */
+  refresh?: (refreshToken: string) => Promise<OAuthTokenBundle>
   /**
    * Exchanges the code and reads who signed in. Throws on provider errors, having released the
    * token. On success the caller must call `release` once done with the result, on every path.
@@ -142,7 +156,10 @@ export interface AuthHost {
 /** A signed-in person's own forge token and what it may do. */
 export interface ForgeConnection {
   token: string
+  refreshToken?: string
+  expiresIn?: number
   access: ForgeConnectionAccess
+  purpose?: ForgeConnectionPurpose
 }
 
 /**
@@ -161,12 +178,13 @@ export interface AuthProvider {
     url: string
     /** The forge role that manages a repository in Holtkeeper. */
     manageRole?: ManageRole
-    /** How people connect their forge account to add repositories; absent when they cannot. */
+    /** How people connect their forge account; absent when they cannot. */
     connect?: {
-      /** Path that starts it; takes `returnTo` and `access=write`. */
+      /** Path that starts it; takes `returnTo`, `access=write` and `purpose=acting`. */
       path: string
       writeAccess: boolean
       revoke: (token: string) => Promise<void>
+      refresh?: (refreshToken: string) => Promise<OAuthTokenBundle>
     }
   }
   /** Told after the server changed a user's stored repository access, so it applies at once. */
