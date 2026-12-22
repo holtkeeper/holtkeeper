@@ -1,16 +1,24 @@
 import { describe, expect, test } from 'bun:test'
 
+import sharp from 'sharp'
+
 import {
   buildFileSearchIndex,
+  collectSpecAssets,
   createFigmaClient,
   extractDesignSpec,
   extractFigmaUrls,
   FigmaApiError,
   figmaNodeUrl,
+  inspectRasterMetadata,
+  optimalFigmaScale,
+  optimizeFigmaSvg,
+  parseExportSize,
   parseFigmaProjectId,
   parseFigmaScopeRef,
   parseFigmaTeamId,
   parseFigmaUrl,
+  transformRasterImage,
   type FigmaCache,
   type FigmaRawNode,
 } from './index.ts'
@@ -172,6 +180,208 @@ describe('Design spec extraction & search index', () => {
     expect(entries.some((e) => e.name === 'Baccarat Table' && e.pageName === 'Mobile')).toBe(true)
     expect(entries.some((e) => e.textSnippet === 'Place Bet')).toBe(true)
   })
+
+  test('extracts sizing, absolute positioning, gradients, strokes, variables, image fills, text segments, and assets', () => {
+    const root: FigmaRawNode = {
+      id: '20:0',
+      name: 'Card',
+      type: 'FRAME',
+      absoluteBoundingBox: { x: 100, y: 200, width: 320, height: 180 },
+      layoutMode: 'VERTICAL',
+      clipsContent: true,
+      minWidth: 280,
+      maxWidth: 480,
+      fills: [
+        {
+          type: 'GRADIENT_LINEAR',
+          gradientHandlePositions: [
+            { x: 0, y: 0 },
+            { x: 1, y: 0 },
+          ],
+          gradientStops: [
+            { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+            { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } },
+          ],
+        },
+      ],
+      strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0, a: 1 } }],
+      individualStrokeWeights: { top: 1, right: 2, bottom: 3, left: 4 },
+      strokeDashes: [4, 2],
+      boundVariables: {
+        paddingLeft: { type: 'VARIABLE_ALIAS', id: 'VariableID:1:2' },
+      },
+      children: [
+        {
+          id: '20:1',
+          name: 'Badge',
+          type: 'FRAME',
+          layoutPositioning: 'ABSOLUTE',
+          absoluteBoundingBox: { x: 112, y: 208, width: 48, height: 24 },
+          layoutSizingHorizontal: 'HUG',
+          layoutSizingVertical: 'FIXED',
+        },
+        {
+          id: '20:2',
+          name: 'Hero Photo',
+          type: 'RECTANGLE',
+          absoluteBoundingBox: { x: 100, y: 200, width: 320, height: 120 },
+          layoutSizingHorizontal: 'FILL',
+          fills: [{ type: 'IMAGE', imageRef: 'img_abc', scaleMode: 'FILL' }],
+        },
+        {
+          id: '20:3',
+          name: 'Star Icon',
+          type: 'FRAME',
+          absoluteBoundingBox: { x: 100, y: 320, width: 24, height: 24 },
+          children: [{ id: '20:4', name: 'Path', type: 'VECTOR' }],
+        },
+        {
+          id: '20:5',
+          name: 'Rich Text',
+          type: 'TEXT',
+          characters: 'Hello World',
+          style: { fontFamily: 'Inter', fontSize: 14, fontWeight: 400 },
+          characterStyleOverrides: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1],
+          styleOverrideTable: {
+            '1': { fontWeight: 700, fills: [{ type: 'SOLID', color: { r: 1, g: 0, b: 0 } }] },
+          },
+        },
+        {
+          id: '20:6',
+          name: 'Banner',
+          type: 'FRAME',
+          absoluteBoundingBox: { x: 100, y: 340, width: 300, height: 80 },
+          exportSettings: [{ format: 'PNG', suffix: '@2x' }],
+        },
+      ],
+    }
+
+    const spec = extractDesignSpec(root)
+    expect(spec.css.position).toBe('relative')
+    expect(spec.css.overflow).toBe('hidden')
+    expect(spec.css['min-width']).toBe('280px')
+    expect(spec.css['max-width']).toBe('480px')
+    expect(spec.css.background).toBe('linear-gradient(90deg, #ff0000 0%, #0000ff 100%)')
+    expect(spec.css['border-style']).toBe('dashed')
+    expect(spec.css['border-width']).toBe('1px 2px 3px 4px')
+    expect(spec.variableRefs).toEqual({ paddingLeft: 'VariableID:1:2' })
+
+    const badge = spec.children?.[0]
+    expect(badge?.css.position).toBe('absolute')
+    expect(badge?.css.left).toBe('12px')
+    expect(badge?.css.top).toBe('8px')
+    expect(badge?.css.width).toBe('fit-content')
+
+    const photo = spec.children?.[1]
+    expect(photo?.css['align-self']).toBe('stretch')
+    expect(photo?.css.width).toBe('100%')
+    expect(photo?.css['object-fit']).toBe('cover')
+    expect(photo?.imageRef).toBe('img_abc')
+    expect(photo?.assetKind).toBe('raster-image')
+
+    const icon = spec.children?.[2]
+    expect(icon?.assetKind).toBe('svg-icon')
+
+    const text = spec.children?.[3]
+    expect(text?.textSegments).toHaveLength(2)
+    expect(text?.textSegments?.[1]?.text).toBe('World')
+    expect(text?.textSegments?.[1]?.css['font-weight']).toBe('700')
+    expect(text?.textSegments?.[1]?.css.color).toBe('#ff0000')
+
+    const assets = collectSpecAssets(spec)
+    expect(assets.map((a) => `${a.nodeId}:${a.assetKind}`)).toEqual([
+      '20:2:raster-image',
+      '20:3:svg-icon',
+      '20:6:export-setting',
+    ])
+  })
+})
+
+describe('Export helpers (sizes, SVGO, sharp)', () => {
+  test('parses scale, width, height, and box sizes and computes optimal Figma scale', () => {
+    expect(parseExportSize('2x')).toEqual({ kind: 'scale', scale: 2, label: '2x' })
+    expect(parseExportSize('512h')).toEqual({ kind: 'height', height: 512, label: '512h' })
+    expect(parseExportSize('800w')).toEqual({ kind: 'width', width: 800, label: '800w' })
+    expect(parseExportSize('512X256')).toEqual({
+      kind: 'box',
+      width: 512,
+      height: 256,
+      label: '512x256',
+    })
+    expect(() => parseExportSize('999px')).toThrow()
+    expect(() => parseExportSize('8x')).toThrow()
+    expect(optimalFigmaScale(parseExportSize('512h'), { width: 200, height: 200 })).toBe(3)
+    expect(optimalFigmaScale(parseExportSize('800w'), { width: 100, height: 100 })).toBe(4)
+  })
+
+  test('optimizes SVG via SVGO and flags embedded rasters and large SVGs', () => {
+    const clean = optimizeFigmaSvg(
+      '<!-- comment --><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g><path d="M0 0 L10 10" fill="#ff0000"/></g></svg>',
+    )
+    expect(clean.svg).not.toContain('<!--')
+    expect(clean.svg).not.toContain('width="24"')
+    expect(clean.svg).toContain('viewBox="0 0 24 24"')
+    expect(clean.hasEmbeddedRaster).toBe(false)
+    expect(clean.rasterSuggestion).toBeUndefined()
+    expect(clean.optimizedBytes).toBeLessThan(clean.originalBytes)
+
+    const embedded = optimizeFigmaSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><image href="data:image/png;base64,AAAA" width="10" height="10"/></svg>',
+    )
+    expect(embedded.hasEmbeddedRaster).toBe(true)
+    expect(embedded.rasterSuggestion).toContain('webp/avif/png')
+
+    const segments = Array.from(
+      { length: 4000 },
+      (_, i) =>
+        `C${i * 3},${(i % 17) * 5} ${i * 3 + 1},${(i % 19) * 7} ${i * 3 + 2},${(i % 13) * 11}`,
+    ).join(' ')
+    const largeSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12000 200"><path d="M0 0 ${segments}"/></svg>`
+    const large = optimizeFigmaSvg(largeSvg)
+    expect(large.optimizedBytes).toBeGreaterThan(50 * 1024)
+    expect(large.rasterSuggestion).toContain('>50 KB')
+  })
+
+  test('transforms raster images to webp, avif, and png with dimension constraints', async () => {
+    const sample = await sharp({
+      create: {
+        width: 400,
+        height: 200,
+        channels: 4,
+        background: { r: 20, g: 120, b: 220, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer()
+    const input = new Uint8Array(sample)
+    const meta = await inspectRasterMetadata(input)
+    expect(meta.width).toBe(400)
+    expect(meta.height).toBe(200)
+
+    const webp = await transformRasterImage(input, {
+      format: 'webp',
+      size: parseExportSize('100h'),
+    })
+    expect(webp.mimeType).toBe('image/webp')
+    expect(webp.width).toBe(200)
+    expect(webp.height).toBe(100)
+
+    const avif = await transformRasterImage(input, {
+      format: 'avif',
+      size: parseExportSize('160w'),
+    })
+    expect(avif.mimeType).toBe('image/avif')
+    expect(avif.width).toBe(160)
+    expect(avif.height).toBe(80)
+
+    const png = await transformRasterImage(input, {
+      format: 'png',
+      size: parseExportSize('100x100'),
+    })
+    expect(png.mimeType).toBe('image/png')
+    expect(png.width).toBe(100)
+    expect(png.height).toBe(50)
+  })
 })
 
 describe('Figma client caching, invalidation, and retries', () => {
@@ -188,12 +398,34 @@ describe('Figma client caching, invalidation, and retries', () => {
         const url = new URL(rawUrl)
         if (url.hostname === 'cdn.figma.com') {
           if (url.pathname.endsWith('.svg')) {
-            return new Response(`<svg data-v="${version}"></svg>`, {
-              headers: { 'content-type': 'image/svg+xml' },
-            })
+            return new Response(
+              `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" data-v="${version}"></svg>`,
+              {
+                headers: { 'content-type': 'image/svg+xml' },
+              },
+            )
           }
-          return new Response(new Uint8Array([137, 80, 78, 71]), {
+          const pngBuf = await sharp({
+            create: {
+              width: 120,
+              height: 60,
+              channels: 4,
+              background: { r: 255, g: 0, b: 0, alpha: 1 },
+            },
+          })
+            .png()
+            .toBuffer()
+          return new Response(new Uint8Array(pngBuf), {
             headers: { 'content-type': 'image/png' },
+          })
+        }
+        if (url.pathname === '/v1/files/FileA/images') {
+          return Response.json({
+            meta: {
+              images: {
+                img_hero: `https://cdn.figma.com/orig-hero-v${version}.png`,
+              },
+            },
           })
         }
         if (url.pathname === '/v1/files/FileA' && url.searchParams.get('depth') === '1') {
@@ -250,9 +482,37 @@ describe('Figma client caching, invalidation, and retries', () => {
     expect(nodeCalls).toBe(1)
 
     const svgFirst = await client.exportSvgText('FileA', ['1:2'])
-    expect(svgFirst[0]?.svg).toBe('<svg data-v="100"></svg>')
+    expect(svgFirst[0]?.svg).toContain('data-v="100"')
+    expect(svgFirst[0]?.originalBytes).toBeGreaterThan(0)
     const pngFirst = await client.exportPngBase64('FileA', ['1:2'], { scale: 1 })
-    expect(pngFirst[0]?.base64).toBe(Buffer.from([137, 80, 78, 71]).toString('base64'))
+    expect(pngFirst[0]?.base64).toBeTruthy()
+    const webpAsset = await client.renderRasterAsset(
+      'FileA',
+      { nodeId: '1:2', nodeBounds: { width: 120, height: 60 } },
+      { format: 'webp', size: '30h' },
+    )
+    expect(webpAsset.mimeType).toBe('image/webp')
+    expect(webpAsset.height).toBe(30)
+    expect(webpAsset.cached).toBe(false)
+    const webpCached = await client.renderRasterAsset(
+      'FileA',
+      { nodeId: '1:2', nodeBounds: { width: 120, height: 60 } },
+      { format: 'webp', size: '30h' },
+    )
+    expect(webpCached.cached).toBe(true)
+
+    const orig = await client.fetchOriginalImage('FileA', 'img_hero')
+    expect(orig.mimeType).toBe('image/png')
+    expect(orig.width).toBe(120)
+    expect(orig.height).toBe(60)
+    const origAsset = await client.renderRasterAsset(
+      'FileA',
+      { imageRef: 'img_hero' },
+      { format: 'original' },
+    )
+    expect(origAsset.source).toBe('original')
+    expect(origAsset.mimeType).toBe('image/png')
+
     const callsBeforeRepeat = imageCalls
     await client.exportSvgText('FileA', ['1:2'])
     await client.exportPngBase64('FileA', ['1:2'], { scale: 1 })
@@ -270,6 +530,7 @@ describe('Figma client caching, invalidation, and retries', () => {
     expect(deletes).toContain('figma:node:FileA:100:1:2:d5')
     expect(deletes).toContain('figma:svg:FileA:100:1:2')
     expect(deletes).toContain('figma:png:FileA:100:1:2:1')
+    expect(deletes).toContain('figma:image-fills:FileA:100')
     expect(deletes).toContain('figma:tokens:FileA:100')
   })
 

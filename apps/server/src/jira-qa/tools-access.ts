@@ -1,5 +1,5 @@
 import type { Principal } from '@holtkeeper/access'
-import { type McpExtraContent, ToolError } from '@holtkeeper/agent-tools'
+import type { McpExtraContent } from '@holtkeeper/agent-tools'
 import { FigmaApiError, extractFigmaUrls, figmaNodeUrl } from '@holtkeeper/figma'
 import type { AuditActor } from '@holtkeeper/store'
 
@@ -11,14 +11,10 @@ import { userFigmaServiceFor } from '../figma/user-connection.ts'
 import type { JiraFigmaLinkView, JiraToolsAccess } from '../tools/jira.ts'
 import type { QaToolsAccess } from '../tools/qa.ts'
 import { createIssueChangeDiscovery } from './discovery.ts'
-import {
-  UserJiraInputError,
-  UserJiraNotConfiguredError,
-  userJiraServiceFor,
-} from './user-connection.ts'
+import { userJiraServiceFor } from './user-connection.ts'
 
 const MAX_FIGMA_LINKS = 12
-const MAX_AUTO_FIGMA_PREVIEWS = 2
+const MAX_AUTO_FIGMA_PREVIEWS = 4
 
 export function jiraToolsAccess(
   deps: ServerDeps,
@@ -41,51 +37,6 @@ export function jiraToolsAccess(
 
   return {
     resolveCaller: () => userJira.resolveCaller(principal, options.publicUrl),
-    accountStatus: async () => ({
-      ...(await userJira.status(principal, options.publicUrl)),
-    }),
-    connectAccount: async (input) => {
-      try {
-        const connected = await userJira.connect(principal, input, options.publicUrl)
-        if (options.actor) {
-          await deps.store.audit
-            ?.append({
-              at: deps.now().toISOString(),
-              actor: options.actor,
-              via: 'api',
-              action: 'user.jira_connect',
-              target: { type: 'user', id: principal.id },
-              outcome: 'ok',
-              ...(connected.account?.displayName
-                ? { details: { jiraAccount: connected.account.displayName } }
-                : {}),
-            })
-            .catch(() => undefined)
-        }
-        return { ...connected }
-      } catch (error) {
-        if (error instanceof UserJiraInputError || error instanceof UserJiraNotConfiguredError) {
-          throw new ToolError(error.message)
-        }
-        throw error
-      }
-    },
-    disconnectAccount: async () => {
-      const disconnected = await userJira.disconnect(principal, options.publicUrl)
-      if (options.actor) {
-        await deps.store.audit
-          ?.append({
-            at: deps.now().toISOString(),
-            actor: options.actor,
-            via: 'api',
-            action: 'user.jira_disconnect',
-            target: { type: 'user', id: principal.id },
-            outcome: 'ok',
-          })
-          .catch(() => undefined)
-      }
-      return { ...disconnected }
-    },
     ...(options.qa ? { qa: options.qa } : {}),
     ...(discover
       ? {
@@ -148,14 +99,8 @@ export function jiraToolsAccess(
               lastModified: head.lastModified,
             })
 
-            const matchesRequested =
-              opts?.previewUrl !== undefined &&
-              extractFigmaUrls(opts.previewUrl).some(
-                (u) => u.fileKey === parsed.fileKey && (u.nodeId ?? '') === (parsed.nodeId ?? ''),
-              )
             const shouldLoadImage =
-              matchesRequested ||
-              (opts?.includeImages === true && loadedImages < MAX_AUTO_FIGMA_PREVIEWS)
+              opts?.includeImages !== false && loadedImages < MAX_AUTO_FIGMA_PREVIEWS
 
             if (shouldLoadImage) {
               const targetNode = parsed.nodeId ?? head.pages[0]?.id

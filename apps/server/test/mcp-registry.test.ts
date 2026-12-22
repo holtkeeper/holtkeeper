@@ -164,7 +164,9 @@ describe('mcpToolsets', () => {
     const withCommits = mcpToolsets({ ...base, commits: { conventions: async () => undefined } })
     expect(withCommits.map((toolset) => toolset.name)).toEqual(['packages', 'commits'])
     expect(withCommits.flatMap((toolset) => toolset.tools.map((tool) => tool.name))).toEqual([
-      'packages',
+      'package_search',
+      'package_inspect',
+      'package_changes',
       'commits',
     ])
   })
@@ -216,11 +218,10 @@ describe('mcpToolsets', () => {
       ),
     ).toContain('No readable repository toys/kite')
     expect(asked).toEqual(['work:toys/kite'])
-    expect(await toolOf('packages').run({}, ctx)).toBe('No package is indexed yet.')
-    expect(await toolOf('packages').run({ action: 'help' }, ctx)).toContain('## `packages`')
+    expect(await toolOf('package_search').run({}, ctx)).toBe('No package is indexed yet.')
     expect(
       await failure(() =>
-        toolOf('security').run(
+        toolOf('report_secret_exposure').run(
           {
             kind: 'api-key',
             identifier: 'WIDGET_API_KEY',
@@ -372,14 +373,14 @@ describe('mcpToolsets', () => {
     expect(toolsets.map((toolset) => toolset.name)).toEqual(['packages', 'reviews', 'releases'])
     const tools = toolsets.flatMap((toolset) => toolset.tools)
     expect(tools.filter((tool) => tool.readOnly === false).map((tool) => tool.name)).toEqual([
-      'reviews',
+      'code_review',
     ])
     expect(
       toolsets.find((toolset) => toolset.name === 'releases')?.tools.map((tool) => tool.name),
     ).toEqual(['releases'])
     const names = tools.map((tool) => tool.name)
     expect(names).not.toContain('repo_stack')
-    expect(names).toContain('reviews')
+    expect(names).toContain('code_review')
     for (const name of [
       'repo_rules',
       'search_knowledge',

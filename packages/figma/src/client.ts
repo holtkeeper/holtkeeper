@@ -1,6 +1,15 @@
 import { z } from 'zod'
 
 import {
+  type RasterFormat,
+  extensionForMime,
+  inspectRasterMetadata,
+  optimalFigmaScale,
+  optimizeFigmaSvg,
+  parseExportSize,
+  transformRasterImage,
+} from './export.ts'
+import {
   buildFileSearchIndex,
   extractDesignSpec,
   type DesignSpecNode,
@@ -117,6 +126,11 @@ export interface FigmaSvgExportItem {
   nodeId: string
   svg?: string
   url?: string
+  originalBytes?: number
+  optimizedBytes?: number
+  savedPercent?: number
+  hasEmbeddedRaster?: boolean
+  rasterSuggestion?: string
 }
 
 export interface FigmaPngExportItem {
@@ -124,6 +138,39 @@ export interface FigmaPngExportItem {
   base64?: string
   mimeType?: string
   url?: string
+}
+
+export interface FigmaOriginalImageResult {
+  fileKey: string
+  version: string
+  imageRef: string
+  bytes: Uint8Array
+  mimeType: string
+  extension: string
+  url: string
+  width?: number
+  height?: number
+  hasAlpha?: boolean
+}
+
+export interface FigmaRasterAssetResult {
+  fileKey: string
+  version: string
+  nodeId?: string
+  imageRef?: string
+  source: 'rendered' | 'original'
+  format: string
+  sizeLabel: string
+  mimeType: string
+  extension: string
+  bytes: Uint8Array
+  width?: number
+  height?: number
+  hasAlpha?: boolean
+  originalBytes: number
+  outputBytes: number
+  url?: string
+  cached: boolean
 }
 
 export interface FigmaClientOptions {
@@ -141,6 +188,7 @@ const MAX_429_RETRIES = 2
 const MAX_MANIFEST_KEYS = 250
 const MAX_SVG_BYTES = 512 * 1024
 const MAX_PNG_BYTES = 1536 * 1024
+const MAX_ORIGINAL_BYTES = 25 * 1024 * 1024
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -217,6 +265,16 @@ const fileNodesResponseSchema = z.object({
 const imagesResponseSchema = z.object({
   err: z.string().nullish(),
   images: z.record(z.string(), z.string().nullable()).default({}),
+})
+
+const fileImageFillsResponseSchema = z.object({
+  error: z.boolean().optional(),
+  status: z.number().optional(),
+  meta: z
+    .object({
+      images: z.record(z.string(), z.string()).default({}),
+    })
+    .optional(),
 })
 
 const commentsResponseSchema = z.object({
@@ -342,6 +400,32 @@ const cachedTokensSchema = z.object({
 const cachedSvgSchema = z.object({
   nodeId: z.string(),
   svg: z.string().optional(),
+  url: z.string().optional(),
+  originalBytes: z.number().optional(),
+  optimizedBytes: z.number().optional(),
+  savedPercent: z.number().optional(),
+  hasEmbeddedRaster: z.boolean().optional(),
+  rasterSuggestion: z.string().optional(),
+})
+
+const cachedImageFillsSchema = z.record(z.string(), z.string())
+
+const cachedRasterAssetSchema = z.object({
+  fileKey: z.string(),
+  version: z.string(),
+  nodeId: z.string().optional(),
+  imageRef: z.string().optional(),
+  source: z.enum(['rendered', 'original']),
+  format: z.string(),
+  sizeLabel: z.string(),
+  mimeType: z.string(),
+  extension: z.string(),
+  base64: z.string(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  hasAlpha: z.boolean().optional(),
+  originalBytes: z.number(),
+  outputBytes: z.number(),
   url: z.string().optional(),
 })
 
@@ -487,6 +571,7 @@ export function createFigmaClient(options: FigmaClientOptions) {
         `figma:index:${fileKey}:${prev}`,
         `figma:tokens:${fileKey}:${prev}`,
         `figma:styles:${fileKey}:${prev}`,
+        `figma:image-fills:${fileKey}:${prev}`,
         prevManifestKey,
       ])
       await Promise.all([...keysToDelete].map((k) => cache.delete(k)))
@@ -696,17 +781,39 @@ export function createFigmaClient(options: FigmaClientOptions) {
       await Promise.all(
         exported.images.map(async (item) => {
           let svg: string | undefined
+          let optMeta:
+            | {
+                originalBytes: number
+                optimizedBytes: number
+                savedPercent: number
+                hasEmbeddedRaster: boolean
+                rasterSuggestion?: string
+              }
+            | undefined
           if (item.url) {
             const res = await send(item.url).catch(() => undefined)
             if (res?.ok) {
               const text = await res.text()
-              if (text.length > 0 && text.length <= MAX_SVG_BYTES) svg = text
+              if (text.length > 0 && text.length <= MAX_SVG_BYTES) {
+                const optimized = optimizeFigmaSvg(text)
+                svg = optimized.svg
+                optMeta = {
+                  originalBytes: optimized.originalBytes,
+                  optimizedBytes: optimized.optimizedBytes,
+                  savedPercent: optimized.savedPercent,
+                  hasEmbeddedRaster: optimized.hasEmbeddedRaster,
+                  ...(optimized.rasterSuggestion
+                    ? { rasterSuggestion: optimized.rasterSuggestion }
+                    : {}),
+                }
+              }
             }
           }
           const entry: FigmaSvgExportItem = {
             nodeId: item.nodeId,
             ...(svg !== undefined ? { svg } : {}),
             ...(item.url ? { url: item.url } : {}),
+            ...optMeta,
           }
           results.set(item.nodeId, entry)
           await setVersioned(
@@ -980,6 +1087,228 @@ export function createFigmaClient(options: FigmaClientOptions) {
     }
   }
 
+  const getFileImageFills = async (
+    fileKey: string,
+    opts?: { refresh?: boolean },
+  ): Promise<Record<string, string>> => {
+    const head = await getFileHead(fileKey, { refresh: opts?.refresh })
+    const cacheKey = `figma:image-fills:${fileKey}:${head.version}`
+    if (!opts?.refresh) {
+      const cached = await readCached(cache, cacheKey, cachedImageFillsSchema)
+      if (cached) return cached
+    }
+    const raw = await request('GET', `/files/${encodeURIComponent(fileKey)}/images`)
+    const parsed = fileImageFillsResponseSchema.safeParse(raw)
+    if (!parsed.success) {
+      throw new FigmaApiError(502, 'Figma image fills returned unexpected data')
+    }
+    const images = parsed.data.meta?.images ?? {}
+    await setVersioned(fileKey, head.version, cacheKey, images, IMAGE_TTL_SECONDS)
+    return images
+  }
+
+  const fetchOriginalImage = async (
+    fileKey: string,
+    imageRef: string,
+    opts?: { refresh?: boolean },
+  ): Promise<FigmaOriginalImageResult> => {
+    const head = await getFileHead(fileKey, { refresh: opts?.refresh })
+    const fills = await getFileImageFills(fileKey, opts)
+    const imageUrl = fills[imageRef]
+    if (!imageUrl) {
+      throw new FigmaApiError(404, `Original image "${imageRef}" was not found in file ${fileKey}`)
+    }
+    const res = await send(imageUrl)
+    if (!res.ok) {
+      throw new FigmaApiError(res.status, `Failed to download original image "${imageRef}"`)
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_ORIGINAL_BYTES) {
+      throw new FigmaApiError(
+        413,
+        `Original image "${imageRef}" exceeds ${Math.round(MAX_ORIGINAL_BYTES / (1024 * 1024))} MB limit.`,
+      )
+    }
+    const mimeType =
+      res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ||
+      'application/octet-stream'
+    const meta = await inspectRasterMetadata(bytes)
+    const resolvedMime =
+      mimeType === 'application/octet-stream' && meta.format ? `image/${meta.format}` : mimeType
+    const extension =
+      meta.format === 'jpeg' ? 'jpg' : (meta.format ?? extensionForMime(resolvedMime))
+    return {
+      fileKey,
+      version: head.version,
+      imageRef,
+      bytes,
+      mimeType: resolvedMime,
+      extension,
+      url: imageUrl,
+      ...(meta.width !== undefined ? { width: meta.width } : {}),
+      ...(meta.height !== undefined ? { height: meta.height } : {}),
+      ...(meta.hasAlpha !== undefined ? { hasAlpha: meta.hasAlpha } : {}),
+    }
+  }
+
+  const renderRasterAsset = async (
+    fileKey: string,
+    target: { nodeId?: string; imageRef?: string; nodeBounds?: { width: number; height: number } },
+    opts: {
+      format: RasterFormat | 'original'
+      source?: 'rendered' | 'original'
+      size?: string
+      scale?: number
+      quality?: number
+      refresh?: boolean
+    },
+  ): Promise<FigmaRasterAssetResult> => {
+    const head = await getFileHead(fileKey, { refresh: opts.refresh })
+    const parsedSize = parseExportSize(opts.size, opts.scale ?? 2)
+    const source: 'rendered' | 'original' =
+      opts.format === 'original'
+        ? 'original'
+        : (opts.source ?? (target.imageRef ? 'original' : 'rendered'))
+    const targetId = source === 'original' ? target.imageRef : target.nodeId
+    if (!targetId) {
+      throw new FigmaApiError(
+        400,
+        source === 'original'
+          ? 'An imageRef is required to export an original raster image.'
+          : 'A nodeId is required to render a node image.',
+      )
+    }
+
+    const qualityPart = opts.quality !== undefined ? `:q${opts.quality}` : ''
+    const cacheKey = `figma:asset:${fileKey}:${head.version}:${source}:${targetId}:${opts.format}:${parsedSize.label}${qualityPart}`
+    if (!opts.refresh) {
+      const cached = await readCached(cache, cacheKey, cachedRasterAssetSchema)
+      if (cached) {
+        const bytes = new Uint8Array(Buffer.from(cached.base64, 'base64'))
+        return {
+          fileKey: cached.fileKey,
+          version: cached.version,
+          ...(cached.nodeId ? { nodeId: cached.nodeId } : {}),
+          ...(cached.imageRef ? { imageRef: cached.imageRef } : {}),
+          source: cached.source,
+          format: cached.format,
+          sizeLabel: cached.sizeLabel,
+          mimeType: cached.mimeType,
+          extension: cached.extension,
+          bytes,
+          ...(cached.width !== undefined ? { width: cached.width } : {}),
+          ...(cached.height !== undefined ? { height: cached.height } : {}),
+          ...(cached.hasAlpha !== undefined ? { hasAlpha: cached.hasAlpha } : {}),
+          originalBytes: cached.originalBytes,
+          outputBytes: cached.outputBytes,
+          ...(cached.url ? { url: cached.url } : {}),
+          cached: true,
+        }
+      }
+    }
+
+    let sourceBytes: Uint8Array
+    let sourceUrl: string | undefined
+    let origMeta: FigmaOriginalImageResult | undefined
+
+    if (source === 'original') {
+      origMeta = await fetchOriginalImage(fileKey, target.imageRef!, { refresh: opts.refresh })
+      sourceBytes = origMeta.bytes
+      sourceUrl = origMeta.url
+    } else {
+      const renderScale = optimalFigmaScale(parsedSize, target.nodeBounds)
+      const exported = await exportImages(fileKey, [target.nodeId!], {
+        format: 'png',
+        scale: renderScale,
+        refresh: opts.refresh,
+      })
+      const imgUrl = exported.images[0]?.url
+      if (!imgUrl) {
+        throw new FigmaApiError(404, `Node ${target.nodeId} could not be rendered as an image.`)
+      }
+      sourceUrl = imgUrl
+      const res = await send(imgUrl)
+      if (!res.ok) {
+        throw new FigmaApiError(res.status, `Failed to download rendered PNG for ${target.nodeId}.`)
+      }
+      sourceBytes = new Uint8Array(await res.arrayBuffer())
+      if (sourceBytes.byteLength === 0 || sourceBytes.byteLength > MAX_ORIGINAL_BYTES) {
+        throw new FigmaApiError(413, `Rendered PNG for ${target.nodeId} is empty or too large.`)
+      }
+    }
+
+    let result: FigmaRasterAssetResult
+    if (opts.format === 'original' && origMeta) {
+      result = {
+        fileKey,
+        version: head.version,
+        ...(target.nodeId ? { nodeId: target.nodeId } : {}),
+        imageRef: origMeta.imageRef,
+        source: 'original',
+        format: origMeta.extension,
+        sizeLabel: 'original',
+        mimeType: origMeta.mimeType,
+        extension: origMeta.extension,
+        bytes: origMeta.bytes,
+        ...(origMeta.width !== undefined ? { width: origMeta.width } : {}),
+        ...(origMeta.height !== undefined ? { height: origMeta.height } : {}),
+        ...(origMeta.hasAlpha !== undefined ? { hasAlpha: origMeta.hasAlpha } : {}),
+        originalBytes: origMeta.bytes.byteLength,
+        outputBytes: origMeta.bytes.byteLength,
+        url: origMeta.url,
+        cached: false,
+      }
+    } else {
+      const format: RasterFormat = opts.format === 'original' ? 'png' : opts.format
+      const transformed = await transformRasterImage(sourceBytes, {
+        format,
+        size: parsedSize,
+        ...(opts.quality !== undefined ? { quality: opts.quality } : {}),
+      })
+      result = {
+        fileKey,
+        version: head.version,
+        ...(target.nodeId ? { nodeId: target.nodeId } : {}),
+        ...(target.imageRef ? { imageRef: target.imageRef } : {}),
+        source,
+        format,
+        sizeLabel: parsedSize.label,
+        mimeType: transformed.mimeType,
+        extension: transformed.extension,
+        bytes: transformed.bytes,
+        ...(transformed.width !== undefined ? { width: transformed.width } : {}),
+        ...(transformed.height !== undefined ? { height: transformed.height } : {}),
+        ...(transformed.hasAlpha !== undefined ? { hasAlpha: transformed.hasAlpha } : {}),
+        originalBytes: transformed.originalBytes,
+        outputBytes: transformed.outputBytes,
+        ...(sourceUrl ? { url: sourceUrl } : {}),
+        cached: false,
+      }
+    }
+
+    if (result.outputBytes <= MAX_PNG_BYTES) {
+      await setVersioned(fileKey, head.version, cacheKey, {
+        fileKey: result.fileKey,
+        version: result.version,
+        ...(result.nodeId ? { nodeId: result.nodeId } : {}),
+        ...(result.imageRef ? { imageRef: result.imageRef } : {}),
+        source: result.source,
+        format: result.format,
+        sizeLabel: result.sizeLabel,
+        mimeType: result.mimeType,
+        extension: result.extension,
+        base64: Buffer.from(result.bytes).toString('base64'),
+        ...(result.width !== undefined ? { width: result.width } : {}),
+        ...(result.height !== undefined ? { height: result.height } : {}),
+        ...(result.hasAlpha !== undefined ? { hasAlpha: result.hasAlpha } : {}),
+        originalBytes: result.originalBytes,
+        outputBytes: result.outputBytes,
+        ...(result.url ? { url: result.url } : {}),
+      })
+    }
+    return result
+  }
+
   return {
     me,
     listTeamProjects,
@@ -988,6 +1317,9 @@ export function createFigmaClient(options: FigmaClientOptions) {
     getFileIndex,
     inspectNode,
     getTokens,
+    getFileImageFills,
+    fetchOriginalImage,
+    renderRasterAsset,
     exportImages,
     exportSvgText,
     exportPngBase64,

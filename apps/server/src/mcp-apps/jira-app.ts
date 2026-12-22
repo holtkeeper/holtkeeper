@@ -126,24 +126,21 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     return (n / 1048576).toFixed(1) + ' MB';
   }
 
-  function ensureWriteAccess(pendingCall) {
+  function ensureWriteAccess() {
     if (state && state.authMode === 'personal') return true;
     modeView = 'connect';
-    form.email = (state && state.auth && state.auth.defaultEmail) || '';
-    form.token = '';
-    form.pendingCall = pendingCall || (state && state.pendingCall) || null;
     flash = '';
     render();
     return false;
   }
 
-  async function callJira(args) {
+  async function callJira(tool, args) {
     if (busy) return;
     busy = true;
     flash = '';
     render();
     try {
-      const res = await bridge.callTool('jira', args);
+      const res = await bridge.callTool(tool, args);
       if (res && res.structuredContent) {
         state = res.structuredContent;
         modeView = state.view || 'issue';
@@ -165,7 +162,7 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     flash = 'Opening Figma inspection…';
     render();
     try {
-      await bridge.callTool('figma', { action: 'inspect', url });
+      await bridge.callTool('figma_inspect', { url });
       flash = 'Inspected in Figma tool.';
     } catch (err) {
       flash = 'Error: ' + (err && err.message ? err.message : String(err));
@@ -238,9 +235,6 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
       }
       html += '<div class="muted mono">' + bridge.escape(link.fileKey + (link.nodeId ? ' · ' + link.nodeId : '')) + '</div>';
       html += '<div class="row">';
-      if (link.connected && !link.accessRequired && !link.previewDataUrl && issueKey) {
-        html += '<button class="btn sm" data-act="load-figma-preview" data-url="' + bridge.escape(link.url) + '"' + (busy ? ' disabled' : '') + '>Load preview</button>';
-      }
       if (link.connected && !link.accessRequired) {
         html += '<button class="btn sm" data-act="inspect-figma" data-url="' + bridge.escape(link.url) + '"' + (busy ? ' disabled' : '') + '>Inspect</button>';
       }
@@ -254,10 +248,8 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
   function renderConnect() {
     const auth = (state && state.auth) || {};
     const isCloud = auth.flavor !== 'datacenter';
-    const email = form.email !== undefined ? form.email : (auth.defaultEmail || '');
-    const tok = form.token || '';
     let html = '<div class="card"><div class="card-head">';
-    html += '<div><h2 class="title">Connect your personal Jira token</h2>';
+    html += '<div><h2 class="title">Personal Jira token required</h2>';
     html += '<div class="muted" style="font-size:12px;">Write actions in Jira run under your own account and permissions.</div></div>';
     html += '<div class="spacer row">';
     if (state && state.view !== 'connect') html += '<button class="btn sm" data-act="back">Back</button>';
@@ -273,23 +265,19 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     html += '</div><ol style="margin:6px 0 0 18px;padding:0;">';
     if (isCloud) {
       html += '<li>Open Atlassian Account Security → <strong>API tokens</strong> and click <strong>Create API token</strong>.</li>';
-      html += '<li>Name it <code>Holtkeeper MCP</code>, copy the token and paste it below with your Atlassian email.</li>';
+      html += '<li>Name it <code>Holtkeeper MCP</code>, copy the token, and save it in Holtkeeper <strong>Account › Connect agents</strong>.</li>';
     } else {
       html += '<li>Open your Jira Profile' + (auth.siteUrl ? ' (<code>' + bridge.escape(auth.siteUrl) + '</code>)' : '') + ' → <strong>Personal Access Tokens</strong>.</li>';
-      html += '<li>Create a token named <code>Holtkeeper MCP</code> and paste it below.</li>';
+      html += '<li>Create a token named <code>Holtkeeper MCP</code> and save it in Holtkeeper <strong>Account › Connect agents</strong>.</li>';
     }
+    html += '<li>Return here and click <strong>Retry</strong>.</li>';
     html += '</ol></div>';
 
-    html += '<div class="grid-2">';
-    html += '<label class="field">' + (isCloud ? 'Atlassian email' : 'Email or username (optional for PAT)') + '<input data-field="email" type="email" value="' + bridge.escape(email) + '" placeholder="you@example.com" /></label>';
-    html += '<label class="field">' + (isCloud ? 'Jira API token' : 'Personal Access Token') + '<input data-field="token" type="password" value="' + bridge.escape(tok) + '" placeholder="Paste token (encrypted at rest)" /></label>';
-    html += '</div>';
-
     html += '<div class="row">';
-    html += '<button class="btn primary" data-act="save-token"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Verifying…' : (form.pendingCall || (state && state.pendingCall) ? 'Verify & apply change' : 'Verify & connect')) + '</button>';
     if (auth.accountSettingsUrl) {
-      html += '<button class="btn" data-link="' + bridge.escape(auth.accountSettingsUrl) + '">Open Holtkeeper Account settings ↗</button>';
+      html += '<button class="btn primary" data-link="' + bridge.escape(auth.accountSettingsUrl) + '">Open Holtkeeper Account settings ↗</button>';
     }
+    html += '<button class="btn" data-act="retry"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking…' : 'Retry') + '</button>';
     html += '</div></div></div>';
     return html;
   }
@@ -521,8 +509,8 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
             mimeType: file.type || 'application/octet-stream',
             contentBase64: b64
           };
-          if (!ensureWriteAccess({ tool: 'jira', args })) return;
-          callJira(args);
+          if (!ensureWriteAccess()) return;
+          callJira('jira_write', args);
         };
         reader.readAsDataURL(file);
       });
@@ -540,7 +528,7 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     const row = e.target.closest('[data-open-issue]');
     if (row) {
       const key = row.dataset.openIssue;
-      await callJira({ action: 'get', key });
+      await callJira('jira_read', { action: 'get', key });
       if (state) state.cameFromList = true;
       render();
       return;
@@ -553,58 +541,19 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
     }
     const act = btn.dataset.act;
     if (act === 'open-connect') {
-      ensureWriteAccess(null);
+      ensureWriteAccess();
     } else if (act === 'open-issue-key') {
-      callJira({ action: 'get', key: btn.dataset.key });
-    } else if (act === 'load-figma-preview' && state && state.issue) {
-      callJira({ action: 'get', key: state.issue.key, figmaUrl: btn.dataset.url });
+      callJira('jira_read', { action: 'get', key: btn.dataset.key });
     } else if (act === 'inspect-figma') {
       inspectFigma(btn.dataset.url);
     } else if (act === 'back') {
       modeView = (state && state.issue) ? 'issue' : 'list';
       render();
-    } else if (act === 'save-token') {
-      const token = (form.token || '').trim();
-      const email = (form.email || '').trim();
-      if (!token) {
-        flash = 'Error: Paste your Jira API token first.';
-        render();
-        return;
-      }
-      busy = true;
-      flash = '';
-      render();
-      try {
-        const connected = await bridge.callTool('jira', {
-          action: 'account',
-          accountAction: 'connect',
-          email: email || undefined,
-          token
-        });
-        form.token = '';
-        const pending = form.pendingCall || (state && state.pendingCall);
-        form.pendingCall = null;
-        if (pending && pending.args) {
-          busy = false;
-          await callJira(pending.args);
-          return;
-        }
-        if (connected && connected.structuredContent) {
-          if (state) {
-            state.authMode = 'personal';
-            state.me = connected.structuredContent.account;
-          }
-          modeView = (state && state.issue) ? 'issue' : 'list';
-          flash = 'Personal Jira token connected.';
-        }
-      } catch (err) {
-        flash = 'Error: ' + (err && err.message ? err.message : String(err));
-      } finally {
-        busy = false;
-        render();
-      }
+    } else if (act === 'retry') {
+      if (state && state.issue) callJira('jira_read', { action: 'get', key: state.issue.key });
+      else callJira('jira_read', { action: 'search' });
     } else if (act === 'start-create') {
-      if (!ensureWriteAccess(null)) return;
+      if (!ensureWriteAccess()) return;
       creating = true;
       form = { type: 'Task', assignee: 'me', project: (state && state.defaultProject) || '' };
       render();
@@ -623,16 +572,16 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
         priority: (form.priority || '').trim() || undefined,
         labels: labels.length ? labels : undefined
       };
-      if (!ensureWriteAccess({ tool: 'jira', args })) return;
-      callJira(args);
+      if (!ensureWriteAccess()) return;
+      callJira('jira_write', args);
     } else if (act === 'refresh-list') {
-      callJira(Object.assign({ action: 'search' }, bridge.input || {}));
+      callJira('jira_read', Object.assign({ action: 'search' }, bridge.input || {}));
     } else if (act === 'to-list') {
-      callJira({ action: 'search' });
+      callJira('jira_read', { action: 'search' });
     } else if (act === 'refresh-issue' && state && state.issue) {
-      callJira({ action: 'get', key: state.issue.key });
+      callJira('jira_read', { action: 'get', key: state.issue.key });
     } else if (act === 'toggle-edit' && state && state.issue) {
-      if (!editing && !ensureWriteAccess(null)) return;
+      if (!editing && !ensureWriteAccess()) return;
       editing = !editing;
       form = {
         summary: state.issue.title,
@@ -661,21 +610,21 @@ ${mcpAppBridgeScript('holtkeeper-jira')}
         const numV = Number(rawV);
         args.fields = { [k]: (rawV !== '' && !Number.isNaN(numV)) ? numV : rawV };
       }
-      if (!ensureWriteAccess({ tool: 'jira', args })) return;
-      callJira(args);
+      if (!ensureWriteAccess()) return;
+      callJira('jira_write', args);
     } else if (act === 'transition' && state && state.issue) {
       const args = { action: 'transition', key: state.issue.key, status: btn.dataset.status };
-      if (!ensureWriteAccess({ tool: 'jira', args })) return;
-      callJira(args);
+      if (!ensureWriteAccess()) return;
+      callJira('jira_write', args);
     } else if (act === 'post-comment' && state && state.issue) {
       const body = (form.newComment || '').trim();
       if (!body) return;
       const args = { action: 'comment', key: state.issue.key, comment: body };
-      if (!ensureWriteAccess({ tool: 'jira', args })) return;
+      if (!ensureWriteAccess()) return;
       form.newComment = '';
-      callJira(args);
+      callJira('jira_write', args);
     } else if (act === 'preview-att' && state && state.issue) {
-      callJira({ action: 'get', key: state.issue.key, attachmentId: btn.dataset.id });
+      callJira('jira_read', { action: 'get', key: state.issue.key, attachmentId: btn.dataset.id });
     }
   });
 
@@ -703,6 +652,12 @@ export const jiraAppResource: McpResource = {
     'Interactive Jira task viewer, editor, Figma previewer, code activity and token setup.',
   uri: JIRA_APP_URI,
   mimeType: MCP_APP_MIME,
-  meta: { ui: { prefersBorder: true } },
+  meta: {
+    ui: {
+      prefersBorder: true,
+      permissions: { clipboardWrite: {} },
+      csp: { imageDomains: ['https://*.figma.com', 'https://*.amazonaws.com'] },
+    },
+  },
   read: () => renderJiraAppHtml(),
 }

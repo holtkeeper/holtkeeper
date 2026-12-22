@@ -112,8 +112,7 @@ ${mcpAppBridgeScript('holtkeeper-code-review')}
     pollTimer = setInterval(async () => {
       if (!state || busy) return;
       try {
-        const res = await bridge.callTool('reviews', {
-          action: 'status',
+        const res = await bridge.callTool('code_review', {
           repo: state.repo,
           mergeRequest: state.mergeRequest.id,
           statusOnly: true
@@ -146,7 +145,7 @@ ${mcpAppBridgeScript('holtkeeper-code-review')}
     flash = '';
     render();
     try {
-      const res = await bridge.callTool('reviews', Object.assign({
+      const res = await bridge.callTool('code_review', Object.assign({
         repo: state.repo,
         mergeRequest: state.mergeRequest.id
       }, extraArgs));
@@ -373,6 +372,11 @@ export const codeReviewAppResource: McpResource = {
   description: 'Interactive merge request review progress, findings and discussion threads.',
   uri: CODE_REVIEW_APP_URI,
   mimeType: MCP_APP_MIME,
-  meta: { ui: { prefersBorder: true } },
+  meta: {
+    ui: {
+      prefersBorder: true,
+      permissions: { clipboardWrite: {} },
+    },
+  },
   read: () => renderCodeReviewAppHtml(),
 }

@@ -447,21 +447,21 @@ const rpc = (body: unknown, headers: Record<string, string>) =>
     body: JSON.stringify(body),
   })
 
-const hubMap: Record<string, { hub: string; action: string }> = {
-  find_packages: { hub: 'packages', action: 'find' },
-  package_location: { hub: 'packages', action: 'location' },
-  package_api: { hub: 'packages', action: 'api' },
-  package_changes: { hub: 'packages', action: 'changes' },
-  package_usage: { hub: 'packages', action: 'usage' },
-  package_docs: { hub: 'packages', action: 'docs' },
-  package_source: { hub: 'packages', action: 'source' },
-  evaluate_dependency: { hub: 'packages', action: 'evaluate' },
-  check_commit_message: { hub: 'commits', action: 'check' },
-  release_rules: { hub: 'releases', action: 'rules' },
-  release_status: { hub: 'releases', action: 'status' },
-  release_changes: { hub: 'releases', action: 'changes' },
-  code_review: { hub: 'reviews', action: 'review' },
-  report_secret_exposure: { hub: 'security', action: 'report' },
+const hubMap: Record<string, { hub: string; extra?: Record<string, unknown> }> = {
+  find_packages: { hub: 'package_search' },
+  package_location: { hub: 'package_inspect', extra: { mode: 'location' } },
+  package_api: { hub: 'package_inspect', extra: { mode: 'api' } },
+  package_changes: { hub: 'package_changes' },
+  package_usage: { hub: 'package_inspect', extra: { mode: 'usage' } },
+  package_docs: { hub: 'package_inspect', extra: { mode: 'docs' } },
+  package_source: { hub: 'package_inspect', extra: { mode: 'source' } },
+  evaluate_dependency: { hub: 'package_inspect', extra: { mode: 'evaluate' } },
+  check_commit_message: { hub: 'commits' },
+  release_rules: { hub: 'releases', extra: { action: 'rules' } },
+  release_status: { hub: 'releases', extra: { action: 'status' } },
+  release_changes: { hub: 'releases', extra: { action: 'changes' } },
+  code_review: { hub: 'code_review' },
+  report_secret_exposure: { hub: 'report_secret_exposure' },
 }
 
 const callTool = async (
@@ -476,7 +476,7 @@ const callTool = async (
       id: 1,
       method: 'tools/call',
       params: mapped
-        ? { name: mapped.hub, arguments: { action: mapped.action, ...args } }
+        ? { name: mapped.hub, arguments: { ...mapped.extra, ...args } }
         : { name, arguments: args },
     },
     headers,
@@ -712,13 +712,18 @@ describe('MCP endpoint', () => {
       result: { tools: { name: string }[] }
     }
     expect(list.result.tools.map((t) => t.name)).toEqual([
-      'packages',
+      'package_search',
+      'package_inspect',
+      'package_changes',
       'commits',
-      'reviews',
-      'jira',
-      'figma',
+      'code_review',
+      'jira_read',
+      'jira_write',
+      'figma_inspect',
+      'figma_export',
+      'figma_find',
       'releases',
-      'security',
+      'report_secret_exposure',
     ])
 
     const reached = await callTool('find_packages', {}, bearer)
@@ -794,9 +799,14 @@ describe('MCP endpoint', () => {
     expect(Object.keys(created.token)).not.toContain('toolsets')
     const tools = await toolNamesOf({ authorization: `Bearer ${created.secret}` })
     expect(tools).toEqual(await toolNamesOf(asGames))
-    expect(tools).toContain('jira')
-    expect(tools).toContain('figma')
-    expect(tools).toContain('packages')
+    expect(tools).toContain('jira_read')
+    expect(tools).toContain('jira_write')
+    expect(tools).toContain('figma_inspect')
+    expect(tools).toContain('figma_export')
+    expect(tools).toContain('figma_find')
+    expect(tools).toContain('package_search')
+    expect(tools).toContain('package_inspect')
+    expect(tools).toContain('package_changes')
     const put = await app.request(`/api/api-surface/mcp/tokens/${created.token.id}/toolsets`, {
       method: 'PUT',
       headers: { ...asGames, 'content-type': 'application/json' },
@@ -832,11 +842,14 @@ describe('MCP endpoint', () => {
     const usage = await get<McpUsageOverview>('/api/api-surface/mcp/usage?days=7')
     expect(usage.totals).toEqual({ calls: 5, errors: 1, people: 1 })
     expect(usage.days.at(-1)).toEqual({ date: '2026-10-30', calls: 5, errors: 1 })
-    expect(usage.tools[0]).toEqual({ tool: 'packages', calls: 5, errors: 1 })
+    expect(usage.tools).toEqual([
+      { tool: 'package_inspect', calls: 3, errors: 1 },
+      { tool: 'package_changes', calls: 2, errors: 0 },
+    ])
     expect(usage.packages[0]).toEqual({ name: '@acme/ui', calls: 4 })
     expect(usage.clients).toEqual([{ client: 'claude-code/2.1.0', calls: 5 }])
     expect(usage.recent[0]).toMatchObject({
-      tool: 'packages',
+      tool: 'package_inspect',
       ok: false,
       principal: 'header:jane',
     })
@@ -885,7 +898,10 @@ describe('MCP endpoint', () => {
       calls: 3,
       errors: 1,
       lastAt: '2026-10-30T12:00:00.000Z',
-      tools: [{ tool: 'packages', calls: 3 }],
+      tools: [
+        { tool: 'package_search', calls: 2 },
+        { tool: 'package_inspect', calls: 1 },
+      ],
       packages: [{ name: 'nope', calls: 1 }],
       clients: [{ client: 'claude-code/2.1.0', calls: 3 }],
       daily: [0, 0, 0, 0, 0, 0, 3],

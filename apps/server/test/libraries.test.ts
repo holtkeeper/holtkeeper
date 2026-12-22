@@ -478,15 +478,15 @@ describe('library index admin routes', () => {
   })
 })
 
-const libHubMap: Record<string, string> = {
-  find_packages: 'find',
-  package_location: 'location',
-  package_api: 'api',
-  package_changes: 'changes',
-  package_usage: 'usage',
-  package_docs: 'docs',
-  package_source: 'source',
-  evaluate_dependency: 'evaluate',
+const libHubMap: Record<string, { name: string; mode?: string }> = {
+  find_packages: { name: 'package_search' },
+  package_location: { name: 'package_inspect', mode: 'location' },
+  package_api: { name: 'package_inspect', mode: 'api' },
+  package_changes: { name: 'package_changes' },
+  package_usage: { name: 'package_inspect', mode: 'usage' },
+  package_docs: { name: 'package_inspect', mode: 'docs' },
+  package_source: { name: 'package_inspect', mode: 'source' },
+  evaluate_dependency: { name: 'package_inspect', mode: 'evaluate' },
 }
 
 const callTool = async (
@@ -494,7 +494,7 @@ const callTool = async (
   args: Record<string, unknown>,
   headers: Record<string, string> = asAdmin,
 ) => {
-  const action = libHubMap[name]
+  const mapped = libHubMap[name]
   const response = await app.request('/mcp', {
     method: 'POST',
     headers: {
@@ -506,8 +506,11 @@ const callTool = async (
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: action
-        ? { name: 'packages', arguments: { action, ...args } }
+      params: mapped
+        ? {
+            name: mapped.name,
+            arguments: mapped.mode ? { mode: mapped.mode, ...args } : args,
+          }
         : { name, arguments: args },
     }),
   })
@@ -584,7 +587,19 @@ describe('library MCP tools', () => {
     const body = (await response.json()) as { result: { tools: { name: string }[] } }
     const names = body.result.tools.map((t) => t.name)
     expect(names).toEqual(
-      expect.arrayContaining(['packages', 'commits', 'reviews', 'jira', 'figma', 'releases']),
+      expect.arrayContaining([
+        'package_search',
+        'package_inspect',
+        'package_changes',
+        'commits',
+        'code_review',
+        'jira_read',
+        'jira_write',
+        'figma_inspect',
+        'figma_export',
+        'figma_find',
+        'releases',
+      ]),
     )
     for (const gone of [
       'library_versions',
@@ -633,7 +648,8 @@ describe('library MCP tools', () => {
     const usageView = await get<{ tools: { tool: string; calls: number }[] }>(
       '/api/api-surface/mcp/usage?days=7',
     )
-    expect(usageView.tools.find((t) => t.tool === 'packages')?.calls).toBe(5)
+    expect(usageView.tools.find((t) => t.tool === 'package_inspect')?.calls).toBe(4)
+    expect(usageView.tools.find((t) => t.tool === 'package_changes')?.calls).toBe(1)
   })
 
   test('package_docs needs a package or a query, and both to search issues', async () => {

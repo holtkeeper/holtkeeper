@@ -151,8 +151,13 @@ describe('GET /api/ai/tools', () => {
       readOnly: true,
       usedBy: ['review'],
     })
-    expect(byName.get('reviews')?.usedBy).toEqual(['mcp'])
-    expect(byName.get('figma')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('code_review')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('figma_inspect')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('figma_export')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('figma_find')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('package_search')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('package_inspect')?.usedBy).toEqual(['mcp'])
+    expect(byName.get('package_changes')?.usedBy).toEqual(['review', 'ask', 'mcp'])
     expect(byName.get('find_packages')?.usedBy).toEqual(['review', 'ask'])
     expect(byName.has('start_task')).toBeFalse()
     expect(byName.has('release_step')).toBeFalse()

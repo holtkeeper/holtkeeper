@@ -68,12 +68,24 @@ export interface McpCaller {
  * responses only).
  */
 export function registryServer(toolsets: readonly RegistryToolset[], caller: McpCaller): McpServer {
+  const uiResources = toolsets.flatMap((toolset): readonly McpResource[] => toolset.resources ?? [])
   const server = new McpServer(
     { name: 'holtkeeper', version: '1.0.0' },
     {
       instructions: toolsets
         .flatMap((toolset) => (toolset.instructions ? [toolset.instructions] : []))
         .join(' '),
+      ...(uiResources.length > 0
+        ? {
+            capabilities: {
+              extensions: {
+                'io.modelcontextprotocol/ui': {
+                  mimeTypes: ['text/html;profile=mcp-app'],
+                },
+              },
+            },
+          }
+        : {}),
     },
   )
 
@@ -100,14 +112,13 @@ export function registryServer(toolsets: readonly RegistryToolset[], caller: Mcp
       ReturnType<typeof text> & {
         isError?: boolean
         structuredContent?: ForbiddenError | Record<string, unknown>
+        _meta?: Record<string, unknown>
       }
     >,
   ) => void
 
   const seenResources = new Set<string>()
-  for (const res of toolsets.flatMap(
-    (toolset): readonly McpResource[] => toolset.resources ?? [],
-  )) {
+  for (const res of uiResources) {
     if (seenResources.has(res.uri)) continue
     seenResources.add(res.uri)
     server.registerResource(
@@ -185,6 +196,7 @@ export function registryServer(toolsets: readonly RegistryToolset[], caller: Mcp
             return {
               ...text(rich.text, tool.narrow, rich.extraContent),
               ...(rich.structuredContent ? { structuredContent: rich.structuredContent } : {}),
+              ...(meta ? { _meta: meta } : {}),
             }
           }
           return text(await tool.run(args, ctx), tool.narrow)
@@ -221,43 +233,46 @@ const STREAM_KEEP_ALIVE_MS = 4000
 
 /** Tools this server no longer offers, with what to call instead. */
 const RETIRED_TOOLS: Readonly<Record<string, string>> = {
-  find_packages: 'packages with `action: "find"`',
-  package_location: 'packages with `action: "location"`',
-  package_api: 'packages with `action: "api"`',
-  package_changes: 'packages with `action: "changes"`',
-  package_usage: 'packages with `action: "usage"`',
-  package_docs: 'packages with `action: "docs"`',
-  package_source: 'packages with `action: "source"`',
-  evaluate_dependency: 'packages with `action: "evaluate"`',
-  list_packages: 'packages with `action: "find"`',
-  search_symbols: 'packages with `action: "find"`',
-  repo_packages: 'packages with `action: "find"` and `repo`',
-  get_package_api: 'packages with `action: "api"`',
-  get_symbol: 'packages with `action: "api"` and `symbol`',
-  list_versions: 'packages with `action: "changes"`',
-  library_versions: 'packages with `action: "changes"`',
-  diff_versions: 'packages with `action: "changes"` with `from` and `to`',
-  library_changes: 'packages with `action: "changes"` with `from` and `to`',
-  upgrade_impact: 'packages with `action: "changes"` with `from` and `to`',
-  find_usages: 'packages with `action: "usage"` with `export` or `code: true`',
-  who_uses: 'packages with `action: "usage"`',
-  search_library_docs: 'packages with `action: "docs"` and `query`',
-  read_library_doc: 'packages with `action: "docs"` and `path`',
-  search_library_issues: 'packages with `action: "docs"` and `issues: true`',
-  library_source: 'packages with `action: "source"`',
-  check_commit_message: 'commits with `action: "check"`',
-  commit_conventions: 'commits with `action: "conventions"`',
-  code_review: 'reviews',
-  review_status: 'reviews with `action: "status"`',
-  jira_issues: 'jira with `action: "search"`',
-  jira_issue: 'jira with `action: "get"`',
-  jira_account: 'jira with `action: "account"`',
-  qa_tasks: 'jira with `action: "recent_activity"`',
-  qa_task: 'jira with `action: "changes"`',
+  packages: '`package_search`, `package_inspect`, or `package_changes`',
+  reviews: 'code_review',
+  jira: '`jira_read` or `jira_write`',
+  figma: '`figma_inspect`, `figma_export`, or `figma_find`',
+  security: 'report_secret_exposure',
+  find_packages: 'package_search',
+  package_location: 'package_inspect with `mode: "location"`',
+  package_api: 'package_inspect with `mode: "api"`',
+  package_usage: 'package_inspect with `mode: "usage"`',
+  package_docs: 'package_inspect with `mode: "docs"`',
+  package_source: 'package_inspect with `mode: "source"`',
+  evaluate_dependency: 'package_inspect with `mode: "evaluate"`',
+  list_packages: 'package_search',
+  search_symbols: 'package_search',
+  repo_packages: 'package_search with `repo`',
+  get_package_api: 'package_inspect with `mode: "api"`',
+  get_symbol: 'package_inspect with `mode: "api"` and `symbol`',
+  list_versions: 'package_changes',
+  library_versions: 'package_changes',
+  diff_versions: 'package_changes with `from` and `to`',
+  library_changes: 'package_changes with `from` and `to`',
+  upgrade_impact: 'package_changes with `from` and `to`',
+  find_usages: 'package_inspect with `mode: "usage"` and `export` or `code: true`',
+  who_uses: 'package_inspect with `mode: "usage"`',
+  search_library_docs: 'package_inspect with `mode: "docs"` and `query`',
+  read_library_doc: 'package_inspect with `mode: "docs"` and `path`',
+  search_library_issues: 'package_inspect with `mode: "docs"` and `issues: true`',
+  library_source: 'package_inspect with `mode: "source"`',
+  check_commit_message: 'commits',
+  commit_conventions: 'commits',
+  review_status: 'code_review with `statusOnly: true`',
+  jira_issues: 'jira_read with `action: "search"`',
+  jira_issue: 'jira_read with `action: "get"`',
+  jira_account: 'Holtkeeper Account › Connect agents settings (token setup moved out of MCP)',
+  figma_account: 'Holtkeeper Account › Connect agents settings (token setup moved out of MCP)',
+  qa_tasks: 'jira_read with `action: "recent_activity"`',
+  qa_task: 'jira_read with `action: "changes"`',
   release_rules: 'releases with `action: "rules"`',
   release_status: 'releases with `action: "status"`',
   release_changes: 'releases with `action: "changes"`',
-  report_secret_exposure: 'security with `action: "report"`',
 }
 
 const RULES_REMOVED =

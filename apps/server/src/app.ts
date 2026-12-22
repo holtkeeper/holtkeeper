@@ -27,7 +27,7 @@ import { configRoutes } from './routes/config.ts'
 import { credentialRoutes } from './routes/credentials.ts'
 import { databaseRoutes } from './routes/database.ts'
 import { egressRoutes } from './routes/egress.ts'
-import { figmaRoutes } from './routes/figma.ts'
+import { figmaExportRoutes, figmaRoutes } from './routes/figma.ts'
 import { homeRoutes, invalidateHome } from './routes/home.ts'
 import { jiraRoutes } from './routes/jira.ts'
 import { jobRoutes } from './routes/jobs.ts'
@@ -115,6 +115,7 @@ export function createApp(deps: ServerDeps) {
 
   app.all('/mcp', apiSurface.mcp)
   app.route('/', reviewActionRoutes(deps))
+  app.route('/', figmaExportRoutes(deps))
 
   const api = new Hono<Env>()
   const version = releaseVersion(deps.version)

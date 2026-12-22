@@ -8,6 +8,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "sharp": "^0.35.6",
+    "svgo": "^4.1.0",
     "zod": "^4.6.7"
   }
 }

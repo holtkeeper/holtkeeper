@@ -4,6 +4,7 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
 import { type Env, type ServerDeps, principalOf, publicUrlOf, readBody } from '../context.ts'
+import { FIGMA_EXPORT_TTL_SECONDS, readStagedFigmaExport } from '../figma/exports.ts'
 import { UserFigmaInputError, userFigmaServiceFor } from '../figma/user-connection.ts'
 
 const connectSchema = z.object({
@@ -58,6 +59,36 @@ export function figmaRoutes(deps: ServerDeps) {
       target: { type: 'user', id: principal.id },
     })
     return c.json<MyFigmaConnectionView>(disconnected)
+  })
+
+  return app
+}
+
+function attachmentHeader(filename: string): string {
+  const base = filename.split('/').at(-1) || 'export'
+  const ascii = base.replace(/[^\x20-\x7e]|["\\]/g, '_')
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`
+}
+
+export function figmaExportRoutes(deps: ServerDeps) {
+  const app = new Hono<Env>()
+
+  app.get('/figma/exports/:token/:filename', async (c) => {
+    const token = c.req.param('token')
+    const found = await readStagedFigmaExport(deps, token)
+    if (!found) {
+      return c.json({ error: 'export not found or expired' }, 404)
+    }
+    return new Response(found.bytes, {
+      headers: {
+        'content-type': found.mimeType,
+        'content-disposition': attachmentHeader(found.filename),
+        'content-length': String(found.bytes.byteLength),
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        'cache-control': `private, max-age=${FIGMA_EXPORT_TTL_SECONDS}`,
+      },
+    })
   })
 
   return app

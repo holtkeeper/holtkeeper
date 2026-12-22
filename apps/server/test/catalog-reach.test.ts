@@ -158,15 +158,15 @@ beforeEach(async () => {
   })
 })
 
-const packageHubActions: Record<string, string> = {
-  find_packages: 'find',
-  package_location: 'location',
-  package_api: 'api',
-  package_changes: 'changes',
-  package_usage: 'usage',
-  package_docs: 'docs',
-  package_source: 'source',
-  evaluate_dependency: 'evaluate',
+const packageHubMap: Record<string, { name: string; mode?: string }> = {
+  find_packages: { name: 'package_search' },
+  package_location: { name: 'package_inspect', mode: 'location' },
+  package_api: { name: 'package_inspect', mode: 'api' },
+  package_changes: { name: 'package_changes' },
+  package_usage: { name: 'package_inspect', mode: 'usage' },
+  package_docs: { name: 'package_inspect', mode: 'docs' },
+  package_source: { name: 'package_inspect', mode: 'source' },
+  evaluate_dependency: { name: 'package_inspect', mode: 'evaluate' },
 }
 
 const callTool = async (
@@ -174,7 +174,7 @@ const callTool = async (
   args: Record<string, unknown>,
   headers: Record<string, string>,
 ) => {
-  const action = packageHubActions[name]
+  const mapped = packageHubMap[name]
   const response = await app.request('/mcp', {
     method: 'POST',
     headers: {
@@ -186,8 +186,11 @@ const callTool = async (
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: action
-        ? { name: 'packages', arguments: { action, ...args } }
+      params: mapped
+        ? {
+            name: mapped.name,
+            arguments: mapped.mode ? { mode: mapped.mode, ...args } : args,
+          }
         : { name, arguments: args },
     }),
   })

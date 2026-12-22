@@ -73,7 +73,6 @@ import { reviewToolsAccess } from '../review-status.ts'
 import { secretReportsFor } from '../secret-reports.ts'
 import { type CommitConventionsAccess, commitConventionsReader } from '../tools/commits.ts'
 import { figmaToolsAccess } from '../tools/figma.ts'
-import { SECURITY_TOOL } from '../tools/mcp-hubs.ts'
 import type { LibraryIndex, PackageToolsContext } from '../tools/packages.ts'
 import { storedStackTools } from '../tools/registry.ts'
 import { userForgeTokens } from '../user-forge-token.ts'
@@ -493,7 +492,7 @@ export function createApiSurface(deps: ServerDeps) {
 
   const fromToken = new WeakMap<Principal, string>()
   const reportingOf = new WeakMap<Principal, SecretReportingMode>()
-  const anonymousReports: ReadonlySet<string> = new Set([REPORT_TOOL, SECURITY_TOOL])
+  const anonymousReports: ReadonlySet<string> = new Set([REPORT_TOOL])
 
   /** Serves `/mcp`; mount at the application root. */
   const mcp = async (c: AppContext) => {

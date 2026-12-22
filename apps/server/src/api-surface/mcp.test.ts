@@ -241,20 +241,26 @@ describe('serveToolsets', () => {
     expect(retired).toMatchObject({ id: 7, result: { isError: true } })
     const text = (retired as { result: { content: { text: string }[] } }).result.content[0]?.text
     expect(text).toContain(
-      'get_package_api is not a tool of this server any more. Call packages with `action: "api"`',
+      'get_package_api is not a tool of this server any more. Call package_inspect with `mode: "api"`',
     )
     expect(text).toContain('reconnect the Holtkeeper MCP server')
     expect(textOf(await (await call('jira_issue', { key: 'ABC-1' }, both)).json())).toContain(
-      'Call jira with `action: "get"` instead.',
+      'Call jira_read with `action: "get"` instead.',
     )
     expect(textOf(await (await call('qa_tasks', {}, both)).json())).toContain(
-      'Call jira with `action: "recent_activity"` instead.',
+      'Call jira_read with `action: "recent_activity"` instead.',
     )
-    expect(textOf(await (await call('code_review', {}, both)).json())).toContain(
-      'Call reviews instead.',
+    expect(textOf(await (await call('reviews', {}, both)).json())).toContain(
+      'Call code_review instead.',
     )
-    expect(textOf(await (await call('report_secret_exposure', {}, both)).json())).toContain(
-      'Call security with `action: "report"` instead.',
+    expect(textOf(await (await call('security', {}, both)).json())).toContain(
+      'Call report_secret_exposure instead.',
+    )
+    expect(textOf(await (await call('figma', {}, both)).json())).toContain(
+      'Call `figma_inspect`, `figma_export`, or `figma_find` instead.',
+    )
+    expect(textOf(await (await call('jira_account', {}, both)).json())).toContain(
+      'Account › Connect agents',
     )
     const unknown = await (await call('fooUtil', {}, both)).json()
     expect(JSON.stringify(unknown)).toContain('Its tools are: ask, echo.')

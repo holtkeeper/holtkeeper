@@ -158,8 +158,10 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
   let unresolvedOnly = true;
   let busy = false;
   let flash = '';
-  let form = { token: '', teamIds: '', query: '', comment: '' };
+  let form = { query: '' };
   let exportedSvg = null;
+  let exportedAssets = null;
+  let lastCall = null;
   let tokensData = null;
   let commentsData = null;
   let filesData = null;
@@ -183,25 +185,30 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
       if (data.svgItems && data.svgItems.length) {
         exportedSvg = data.svgItems;
       }
+      if (data.assets && data.assets.length) {
+        exportedAssets = data.assets;
+      }
       if (data.notice) flash = data.notice;
     } else {
       state = data;
       if (data.view === 'inspect') {
         tab = 'inspect';
         exportedSvg = null;
+        exportedAssets = null;
       }
     }
     if (!state) state = data;
     if (data.notice) flash = data.notice;
   }
 
-  async function callFigma(args, keepTab) {
+  async function callFigma(tool, args, keepTab) {
     if (busy) return;
     busy = true;
     flash = '';
+    lastCall = { tool, args };
     render();
     try {
-      const res = await bridge.callTool('figma', args);
+      const res = await bridge.callTool(tool, args);
       if (res && res.structuredContent) {
         const prevTab = tab;
         applyResult(res.structuredContent);
@@ -240,30 +247,25 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
 
   function renderConnect() {
     const auth = (state && state.auth) || {};
-    const teamsValue = form.teamIds || (Array.isArray(auth.teamIds) ? auth.teamIds.join(', ') : '');
     let html = '<div class="card"><div class="card-head">';
-    html += '<div><h2 class="title">Connect your personal Figma token</h2>';
-    html += '<div class="muted" style="font-size:12px;">Inspect designs, styles, tokens, previews and SVG exports under your own Figma access.</div></div>';
+    html += '<div><h2 class="title">Personal Figma token required</h2>';
+    html += '<div class="muted" style="font-size:12px;">Inspect designs, styles, tokens, previews and optimized SVG/WebP/AVIF exports under your own Figma access.</div></div>';
     html += '</div><div class="card-body">';
     if (flash) html += '<div class="notice ' + (flash.startsWith('Error:') ? 'bad' : 'ok') + '">' + bridge.escape(flash) + '</div>';
     if (state && state.reason) html += '<div class="notice warn">' + bridge.escape(state.reason) + '</div>';
-    html += '<div class="notice"><div class="row"><strong>How to get a Figma Personal Access Token</strong>';
+    html += '<div class="notice"><div class="row"><strong>How to connect your Figma token</strong>';
     if (auth.tokenHelpUrl) {
       html += '<button class="btn sm spacer" data-link="' + bridge.escape(auth.tokenHelpUrl) + '">Open Figma docs ↗</button>';
     }
     html += '</div><ol style="margin:6px 0 0 18px;padding:0;">';
     html += '<li>Open Figma → <strong>Settings → Security → Personal access tokens</strong>.</li>';
     html += '<li>Grant <code>file_content:read</code>, <code>file_comments:read</code>, and optionally <code>file_variables:read</code>.</li>';
-    html += '<li>Paste your token and optional team/project URLs below.</li></ol></div>';
-    html += '<div class="grid-2">';
-    html += '<label class="field">Figma Personal Access Token<input data-field="token" type="password" value="' + bridge.escape(form.token) + '" placeholder="figd_..." /></label>';
-    html += '<label class="field">Team or project URLs / IDs (optional)<input data-field="teamIds" value="' + bridge.escape(teamsValue) + '" placeholder="123456789, https://www.figma.com/files/team/..." /></label>';
-    html += '</div>';
+    html += '<li>Save the token (and optional team/project URLs) in Holtkeeper <strong>Account › Connect agents</strong>, then click <strong>Retry</strong>.</li></ol></div>';
     html += '<div class="row">';
-    html += '<button class="btn primary" data-act="connect-token"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Verifying…' : 'Verify & connect') + '</button>';
     if (auth.accountSettingsUrl) {
-      html += '<button class="btn" data-link="' + bridge.escape(auth.accountSettingsUrl) + '">Open Account settings ↗</button>';
+      html += '<button class="btn primary" data-link="' + bridge.escape(auth.accountSettingsUrl) + '">Open Account settings ↗</button>';
     }
+    html += '<button class="btn" data-act="retry"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking…' : 'Retry') + '</button>';
     html += '</div></div></div>';
     return html;
   }
@@ -307,8 +309,13 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
     }
     html += '</div>';
     html += '<button class="btn sm" data-act="toggle-checker">' + (checker === 'dark' ? 'Light grid' : 'Dark grid') + '</button>';
-    html += '<button class="btn sm spacer" data-act="export-svg"' + (busy ? ' disabled' : '') + '>Export SVG</button>';
-    html += '<button class="btn sm" data-act="export-png"' + (busy ? ' disabled' : '') + '>Export PNG 2x</button>';
+    html += '<button class="btn sm spacer" data-act="export-svg"' + (busy ? ' disabled' : '') + '>SVG (SVGO)</button>';
+    html += '<button class="btn sm" data-act="export-webp"' + (busy ? ' disabled' : '') + '>WebP 2x</button>';
+    html += '<button class="btn sm" data-act="export-avif"' + (busy ? ' disabled' : '') + '>AVIF 2x</button>';
+    html += '<button class="btn sm" data-act="export-png"' + (busy ? ' disabled' : '') + '>PNG 2x</button>';
+    if (spec && spec.imageRef) {
+      html += '<button class="btn sm primary" data-act="export-original"' + (busy ? ' disabled' : '') + '>Original</button>';
+    }
     html += '</div>';
 
     html += '<div class="split">';
@@ -319,12 +326,26 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
     } else {
       html += '<div class="notice muted">No raster preview available for this node.</div>';
     }
+    if (exportedAssets && exportedAssets.length) {
+      for (const a of exportedAssets) {
+        html += '<div class="list-item"><span class="badge ok">' + bridge.escape((a.format || '').toUpperCase()) + '</span>';
+        html += '<span class="mono">' + bridge.escape((a.width && a.height ? a.width + '×' + a.height : a.sizeLabel || '')) + '</span>';
+        if (a.outputBytes) html += '<span class="muted">' + Math.round(a.outputBytes / 1024 * 10) / 10 + ' KB</span>';
+        if (a.filename) html += '<span class="mono muted">' + bridge.escape(a.filename) + '</span>';
+        if (a.downloadUrl) html += '<button class="btn sm primary spacer" data-link="' + bridge.escape(a.downloadUrl) + '">Download ↗</button>';
+        html += '</div>';
+      }
+    }
     if (exportedSvg && exportedSvg.length) {
       for (const item of exportedSvg) {
         if (item.svg) {
           html += '<div class="card"><div class="card-head"><span class="mono">' + bridge.escape(item.nodeId) + '.svg</span>';
+          if (item.savedPercent) html += '<span class="badge ok">-' + item.savedPercent + '% SVGO</span>';
+          if (item.downloadUrl) html += '<button class="btn sm" data-link="' + bridge.escape(item.downloadUrl) + '">Download ↗</button>';
           html += '<button class="btn sm spacer" data-copy="' + bridge.escape(item.svg) + '">Copy SVG</button></div>';
-          html += '<div class="card-body"><pre class="code">' + bridge.escape(item.svg.slice(0, 4000)) + '</pre></div></div>';
+          html += '<div class="card-body">';
+          if (item.rasterSuggestion) html += '<div class="notice warn">' + bridge.escape(item.rasterSuggestion) + '</div>';
+          html += '<pre class="code">' + bridge.escape(item.svg.slice(0, 4000)) + '</pre></div></div>';
         }
       }
     }
@@ -409,10 +430,6 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
         if (c.resolvedAt) html += '<span class="badge ok">Resolved</span>';
         html += '<span class="spacer">' + bridge.escape((c.createdAt || '').slice(0, 16).replace('T', ' ')) + '</span></div>' + bridge.escape(c.message) + '</div>';
       }
-    }
-    if (state && state.fileKey) {
-      html += '<textarea data-field="comment" placeholder="Add a comment on this node…">' + bridge.escape(form.comment) + '</textarea>';
-      html += '<div class="row"><button class="btn sm primary" data-act="post-comment"' + (busy ? ' disabled' : '') + '>Post comment</button></div>';
     }
     html += '</div>';
     return html;
@@ -509,7 +526,7 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
     if (fileItem) {
       const fk = fileItem.dataset.openFile;
       const nid = fileItem.dataset.openNode || undefined;
-      callFigma({ action: 'inspect', fileKey: fk, ...(nid ? { nodeId: nid } : {}) });
+      callFigma('figma_inspect', { fileKey: fk, ...(nid ? { nodeId: nid } : {}) });
       return;
     }
     const btn = e.target.closest('button');
@@ -532,15 +549,15 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
     if (btn.dataset.tab) {
       tab = btn.dataset.tab;
       if (tab === 'tokens' && !tokensData && state && state.fileKey) {
-        callFigma({ action: 'tokens', fileKey: state.fileKey });
+        callFigma('figma_inspect', { mode: 'tokens', fileKey: state.fileKey });
         return;
       }
       if (tab === 'comments' && !commentsData && state && state.fileKey) {
-        callFigma({ action: 'comments', fileKey: state.fileKey });
+        callFigma('figma_inspect', { mode: 'comments', fileKey: state.fileKey });
         return;
       }
       if (tab === 'files' && !filesData && !searchData) {
-        callFigma({ action: 'files' });
+        callFigma('figma_find', {});
         return;
       }
       render();
@@ -553,38 +570,31 @@ ${mcpAppBridgeScript('holtkeeper-figma')}
     } else if (act === 'toggle-unresolved') {
       unresolvedOnly = !unresolvedOnly;
       render();
-    } else if (act === 'connect-token') {
-      const teams = (form.teamIds || '').split(/[\\s,]+/).map((s) => s.trim()).filter(Boolean);
-      callFigma({
-        action: 'account',
-        token: (form.token || '').trim() || undefined,
-        ...(teams.length ? { teamIds: teams } : {})
-      });
+    } else if (act === 'retry') {
+      if (lastCall) callFigma(lastCall.tool, lastCall.args);
+      else callFigma('figma_find', {});
     } else if (act === 'inspect-node' && state && state.fileKey) {
-      callFigma({ action: 'inspect', fileKey: state.fileKey, nodeId: btn.dataset.node });
+      callFigma('figma_inspect', { fileKey: state.fileKey, nodeId: btn.dataset.node });
     } else if (act === 'refresh' && state && state.fileKey) {
-      callFigma({ action: 'inspect', fileKey: state.fileKey, nodeId: state.nodeId, refresh: true });
+      callFigma('figma_inspect', { fileKey: state.fileKey, nodeId: state.nodeId, refresh: true });
     } else if (act === 'export-svg' && state && state.fileKey) {
-      callFigma({ action: 'export', fileKey: state.fileKey, nodeIds: [state.nodeId], format: 'svg' }, true);
+      callFigma('figma_export', { fileKey: state.fileKey, nodeIds: [state.nodeId], format: 'svg' }, true);
+    } else if (act === 'export-webp' && state && state.fileKey) {
+      callFigma('figma_export', { fileKey: state.fileKey, nodeIds: [state.nodeId], format: 'webp', size: '2x' }, true);
+    } else if (act === 'export-avif' && state && state.fileKey) {
+      callFigma('figma_export', { fileKey: state.fileKey, nodeIds: [state.nodeId], format: 'avif', size: '2x' }, true);
     } else if (act === 'export-png' && state && state.fileKey) {
-      callFigma({ action: 'export', fileKey: state.fileKey, nodeIds: [state.nodeId], format: 'png', scale: 2 }, true);
+      callFigma('figma_export', { fileKey: state.fileKey, nodeIds: [state.nodeId], format: 'png', size: '2x' }, true);
+    } else if (act === 'export-original' && state && state.fileKey && state.spec && state.spec.imageRef) {
+      callFigma('figma_export', { fileKey: state.fileKey, imageRef: state.spec.imageRef, format: 'original' }, true);
     } else if (act === 'load-tokens' && state && state.fileKey) {
-      callFigma({ action: 'tokens', fileKey: state.fileKey });
+      callFigma('figma_inspect', { mode: 'tokens', fileKey: state.fileKey });
     } else if (act === 'load-comments' && state && state.fileKey) {
-      callFigma({ action: 'comments', fileKey: state.fileKey });
-    } else if (act === 'post-comment' && state && state.fileKey) {
-      const text = (form.comment || '').trim();
-      if (!text) return;
-      form.comment = '';
-      callFigma({ action: 'post_comment', fileKey: state.fileKey, nodeId: state.nodeId, comment: text });
+      callFigma('figma_inspect', { mode: 'comments', fileKey: state.fileKey });
     } else if (act === 'load-files') {
-      callFigma({ action: 'files' });
+      callFigma('figma_find', {});
     } else if (act === 'search-files') {
-      callFigma({
-        action: 'search',
-        query: (form.query || '').trim(),
-        ...(state && state.fileKey && !form.query.includes(' ') ? {} : {})
-      });
+      callFigma('figma_find', { query: (form.query || '').trim() });
     }
   });
 
@@ -610,6 +620,12 @@ export const figmaAppResource: McpResource = {
   description: 'Interactive Figma design inspector, CSS/token viewer, export and search workspace.',
   uri: FIGMA_APP_URI,
   mimeType: MCP_APP_MIME,
-  meta: { ui: { prefersBorder: true } },
+  meta: {
+    ui: {
+      prefersBorder: true,
+      permissions: { clipboardWrite: {} },
+      csp: { imageDomains: ['https://*.figma.com', 'https://*.amazonaws.com'] },
+    },
+  },
   read: () => renderFigmaAppHtml(),
 }

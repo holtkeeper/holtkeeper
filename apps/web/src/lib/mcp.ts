@@ -53,7 +53,7 @@ export const tokenLifetimes = [
 ] as const
 
 /** The MCP tools agents use to read indexed library docs, changes and source. */
-export const libraryTools = ['packages'] as const
+export const libraryTools = ['package_search', 'package_inspect', 'package_changes'] as const
 
 interface JsonSchema {
   type?: string | string[]
@@ -115,10 +115,12 @@ export const toolParams = (tool: McpTool): McpToolParam[] => {
 }
 
 const packageTools = new Set([
+  'package_search',
+  'package_inspect',
+  'package_changes',
   'find_packages',
   'package_location',
   'package_api',
-  'package_changes',
   'package_usage',
   'package_docs',
   'package_source',
@@ -159,7 +161,7 @@ export const groupTools = (tools: readonly McpTool[]) =>
         id: 'figma',
         label: 'Figma',
         description:
-          'Accessible design files, cross-file search, Auto Layout CSS inspection, tokens, SVG/PNG exports and comments.',
+          'Read-only file search, Auto Layout CSS inspection, tokens, comments, SVGO-optimized SVG, PNG/WebP/AVIF and original image fill exports.',
       },
       {
         id: 'ask',

@@ -9,7 +9,11 @@ import type { ArtifactStore } from '@holtkeeper/artifacts'
 import type { HoltkeeperConfig } from '@holtkeeper/core'
 import type { RepoRef } from '@holtkeeper/forge'
 import { latestVersions, libraryApi } from '@holtkeeper/libraries'
-import { REPORT_TOOL, type SecretReportsAccess } from '@holtkeeper/secret-reports'
+import {
+  REPORT_TOOL,
+  type SecretReportsAccess,
+  secretReportsToolset,
+} from '@holtkeeper/secret-reports'
 import type { CatalogReach as CatalogReachLevel } from '@holtkeeper/settings'
 import type { Store } from '@holtkeeper/store'
 
@@ -22,22 +26,19 @@ import { repoDependencies, stackFleetViews } from '../stack.ts'
 import { reachOf } from '../visibility.ts'
 import { type AskAccess, askToolset } from './ask.ts'
 import type { CommitConventionsAccess } from './commits.ts'
-import { FIGMA_TOOL, type FigmaToolsAccess, figmaToolset } from './figma.ts'
-import { JIRA_TOOL, type JiraToolsAccess, jiraToolset, qaOnlyJiraToolsAccess } from './jira.ts'
+import { type FigmaToolsAccess, figmaToolset } from './figma.ts'
 import {
-  REVIEWS_TOOL,
-  SECURITY_TOOL,
-  commitsMcpToolset,
-  packagesMcpToolset,
-  releasesMcpToolset,
-  reviewsMcpToolset,
-  securityMcpToolset,
-} from './mcp-hubs.ts'
+  JIRA_WRITE_TOOL,
+  type JiraToolsAccess,
+  jiraToolset,
+  qaOnlyJiraToolsAccess,
+} from './jira.ts'
+import { commitsMcpToolset, packagesMcpToolset, releasesMcpToolset } from './mcp-hubs.ts'
 import type { PackageToolsContext } from './packages.ts'
 import type { QaToolsAccess } from './qa.ts'
 import type { ReleaseToolsAccess } from './releases.ts'
 import type { SupplyToolsAccess } from './repos.ts'
-import type { ReviewToolsAccess } from './reviews.ts'
+import { CODE_REVIEW_TOOL, type ReviewToolsAccess, reviewsToolset } from './reviews.ts'
 import type { StackToolsContext } from './stack.ts'
 
 const MCP_TOOLSETS = [
@@ -52,10 +53,9 @@ const MCP_TOOLSETS = [
 ]
 
 const MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
-  REVIEWS_TOOL,
-  JIRA_TOOL,
-  FIGMA_TOOL,
-  SECURITY_TOOL,
+  CODE_REVIEW_TOOL,
+  JIRA_WRITE_TOOL,
+  REPORT_TOOL,
 ])
 
 /** Toolsets every internal task mounts. */
@@ -156,12 +156,12 @@ export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
     [
       packagesMcpToolset(context),
       ...(commits ? [commitsMcpToolset(commits, nameOf)] : []),
-      ...(reviews ? [reviewsMcpToolset(reviews, nameOf)] : []),
+      ...(reviews ? [reviewsToolset(reviews, nameOf)] : []),
       ...(jiraAccess ? [jiraToolset(jiraAccess)] : []),
       ...(figma ? [figmaToolset(figma)] : []),
       ...(releases ? [releasesMcpToolset(releases, nameOf)] : []),
       ...(ask ? [askToolset(ask)] : []),
-      ...(secretReports ? [securityMcpToolset(secretReports)] : []),
+      ...(secretReports ? [secretReportsToolset(secretReports)] : []),
     ],
     MCP_TOOLSETS,
   )
@@ -173,9 +173,7 @@ export function mcpToolsets(context: McpToolsetsContext): RegistryToolset[] {
         resolveRepo || repoExists || repoChoices
           ? withRepoResolved(tool, {
               resolve: resolveRepo ?? ((value) => value),
-              ...(repoExists &&
-                tool.name !== REPORT_TOOL &&
-                tool.name !== SECURITY_TOOL && { exists: repoExists }),
+              ...(repoExists && tool.name !== REPORT_TOOL && { exists: repoExists }),
               ...(repoChoices && { choices: repoChoices }),
             })
           : tool,

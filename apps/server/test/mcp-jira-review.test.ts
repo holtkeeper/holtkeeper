@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { deflateSync } from 'node:zlib'
 
 import type { AuthProvider } from '@holtkeeper/auth'
 import { parseConfig } from '@holtkeeper/core'
@@ -21,6 +22,59 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff
+  for (const byte of bytes) {
+    c ^= byte
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  }
+  return (c ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length)
+  const view = new DataView(out.buffer)
+  view.setUint32(0, data.length)
+  for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i)
+  out.set(data, 8)
+  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)))
+  return out
+}
+
+function makeSolidPng(width: number, height: number): Uint8Array {
+  const ihdr = new Uint8Array(13)
+  const ihdrView = new DataView(ihdr.buffer)
+  ihdrView.setUint32(0, width)
+  ihdrView.setUint32(4, height)
+  ihdr[8] = 8
+  ihdr[9] = 6
+  const raw = new Uint8Array(height * (1 + width * 4))
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * (1 + width * 4) + 1
+    for (let x = 0; x < width; x += 1) {
+      const idx = rowStart + x * 4
+      raw[idx] = 24
+      raw[idx + 1] = 120
+      raw[idx + 2] = 220
+      raw[idx + 3] = 255
+    }
+  }
+  const idat = new Uint8Array(deflateSync(raw))
+  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+  const c1 = pngChunk('IHDR', ihdr)
+  const c2 = pngChunk('IDAT', idat)
+  const c3 = pngChunk('IEND', new Uint8Array(0))
+  const combined = new Uint8Array(sig.length + c1.length + c2.length + c3.length)
+  let offset = 0
+  for (const part of [sig, c1, c2, c3]) {
+    combined.set(part, offset)
+    offset += part.length
+  }
+  return combined
+}
+
+const SAMPLE_PNG = makeSolidPng(400, 200)
 
 describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () => {
   test('serves ui:// MCP Apps, falls back to board-scoped bot for Jira reads, prompts for personal token on writes, and interacts with review bot threads', async () => {
@@ -459,12 +513,19 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
           typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
         const url = new URL(rawUrl)
         if (url.hostname === 'cdn.figma.com') {
-          if (url.pathname.endsWith('.svg')) {
-            return new Response('<svg viewBox="0 0 24 24"></svg>', {
-              headers: { 'content-type': 'image/svg+xml' },
-            })
+          if (url.pathname.endsWith('embedded.svg')) {
+            return new Response(
+              '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><image href="data:image/png;base64,AAAA" width="24" height="24"/></svg>',
+              { headers: { 'content-type': 'image/svg+xml' } },
+            )
           }
-          return new Response(new Uint8Array([137, 80, 78, 71]), {
+          if (url.pathname.endsWith('.svg')) {
+            return new Response(
+              '<!-- figma --><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M0 0 L24 24"/></svg>',
+              { headers: { 'content-type': 'image/svg+xml' } },
+            )
+          }
+          return new Response(new Uint8Array(SAMPLE_PNG), {
             headers: { 'content-type': 'image/png' },
           })
         }
@@ -531,17 +592,53 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
                   id: '10:2',
                   name: 'Pay Button',
                   type: 'FRAME',
+                  absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 100 },
                   layoutMode: 'HORIZONTAL',
+                  layoutSizingHorizontal: 'FILL',
+                  layoutSizingVertical: 'HUG',
                   itemSpacing: 8,
                   fills: [{ type: 'SOLID', color: { r: 0.1, g: 0.5, b: 0.9, a: 1 } }],
+                  children: [
+                    {
+                      id: '10:3',
+                      name: 'Badge',
+                      type: 'RECTANGLE',
+                      layoutPositioning: 'ABSOLUTE',
+                      absoluteBoundingBox: { x: 12, y: 6, width: 40, height: 20 },
+                      fills: [{ type: 'IMAGE', imageRef: 'img_badge_1', scaleMode: 'FILL' }],
+                    },
+                  ],
                 },
+              },
+              '10:4': {
+                document: {
+                  id: '10:4',
+                  name: 'Embedded Icon',
+                  type: 'FRAME',
+                  absoluteBoundingBox: { x: 0, y: 0, width: 24, height: 24 },
+                },
+              },
+            },
+          })
+        }
+        if (url.pathname === '/v1/files/FigFile123/images') {
+          return json({
+            meta: {
+              images: {
+                img_badge_1: 'https://cdn.figma.com/orig-badge.png',
               },
             },
           })
         }
         if (url.pathname === '/v1/images/FigFile123') {
           const fmt = url.searchParams.get('format') ?? 'png'
-          return json({ images: { '10:2': `https://cdn.figma.com/10-2.${fmt}` } })
+          const ids = url.searchParams.get('ids') ?? '10:2'
+          if (ids === '10:4' && fmt === 'svg') {
+            return json({ images: { '10:4': 'https://cdn.figma.com/embedded.svg' } })
+          }
+          return json({
+            images: { [ids]: `https://cdn.figma.com/${ids.replace(':', '-')}.${fmt}` },
+          })
         }
         if (url.pathname === '/v1/files/FigFile123/variables/local') {
           return json({ err: 'Requires Enterprise' }, 403)
@@ -618,25 +715,78 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       return parsed.result
     }
 
-    const toolsList = (await rpc('tools/list')) as {
-      tools: { name: string; _meta?: { ui?: { resourceUri?: string; visibility?: string[] } } }[]
+    const initRes = (await rpc('initialize', {
+      protocolVersion: '2026-01-26',
+      capabilities: {},
+      clientInfo: { name: 'test-client', version: '1.0.0' },
+    })) as {
+      capabilities?: {
+        extensions?: Record<string, { mimeTypes?: string[] }>
+      }
     }
+    expect(initRes.capabilities?.extensions?.['io.modelcontextprotocol/ui']).toEqual({
+      mimeTypes: ['text/html;profile=mcp-app'],
+    })
+
+    const toolsList = (await rpc('tools/list')) as {
+      tools: {
+        name: string
+        inputSchema: { properties?: Record<string, unknown> }
+        annotations?: { readOnlyHint?: boolean }
+        _meta?: { ui?: { resourceUri?: string; visibility?: string[] } }
+      }[]
+    }
+    const toolByName = new Map(toolsList.tools.map((t) => [t.name, t]))
     const uiOf = (name: string) => {
-      const found = toolsList.tools.find((t) => t.name === name)
+      const found = toolByName.get(name)
       // oxlint-disable-next-line no-underscore-dangle -- MCP protocol field name
       return found?._meta?.ui
     }
-    const jiraMeta = uiOf('jira')
-    const figmaMeta = uiOf('figma')
-    const reviewsMeta = uiOf('reviews')
-    expect(jiraMeta?.resourceUri).toBe('ui://holtkeeper/jira.html')
-    expect(figmaMeta?.resourceUri).toBe('ui://holtkeeper/figma.html')
-    expect(reviewsMeta?.resourceUri).toBe('ui://holtkeeper/code-review.html')
-    expect(toolsList.tools.map((t) => t.name)).toContain('jira')
-    expect(toolsList.tools.map((t) => t.name)).toContain('figma')
-    expect(toolsList.tools.map((t) => t.name)).toContain('reviews')
-    expect(toolsList.tools.map((t) => t.name)).not.toContain('qa_tasks')
-    expect(toolsList.tools.map((t) => t.name)).not.toContain('jira_issue')
+    expect(uiOf('jira_read')?.resourceUri).toBe('ui://holtkeeper/jira.html')
+    expect(uiOf('jira_write')?.resourceUri).toBe('ui://holtkeeper/jira.html')
+    expect(uiOf('figma_inspect')?.resourceUri).toBe('ui://holtkeeper/figma.html')
+    expect(uiOf('figma_export')?.resourceUri).toBe('ui://holtkeeper/figma.html')
+    expect(uiOf('figma_find')?.resourceUri).toBe('ui://holtkeeper/figma.html')
+    expect(uiOf('code_review')?.resourceUri).toBe('ui://holtkeeper/code-review.html')
+    expect([...toolByName.keys()].toSorted()).toEqual(
+      [
+        'code_review',
+        'commits',
+        'figma_export',
+        'figma_find',
+        'figma_inspect',
+        'jira_read',
+        'jira_write',
+        'package_changes',
+        'package_inspect',
+        'package_search',
+        'releases',
+        'report_secret_exposure',
+      ].toSorted(),
+    )
+    for (const ro of [
+      'figma_inspect',
+      'figma_export',
+      'figma_find',
+      'jira_read',
+      'package_search',
+      'package_inspect',
+      'package_changes',
+      'commits',
+      'releases',
+    ]) {
+      expect(toolByName.get(ro)?.annotations?.readOnlyHint).toBe(true)
+    }
+    expect(toolByName.get('jira_write')?.annotations?.readOnlyHint).toBe(false)
+    expect(toolByName.get('code_review')?.annotations?.readOnlyHint).toBe(false)
+    expect(toolByName.get('report_secret_exposure')?.annotations?.readOnlyHint).toBe(false)
+    const jiraReadProps = Object.keys(toolByName.get('jira_read')?.inputSchema.properties ?? {})
+    expect(jiraReadProps).not.toContain('includeFigmaPreview')
+    expect(jiraReadProps).not.toContain('figmaUrl')
+    expect(jiraReadProps).not.toContain('token')
+    const jiraWriteProps = Object.keys(toolByName.get('jira_write')?.inputSchema.properties ?? {})
+    expect(jiraWriteProps).not.toContain('token')
+    expect(jiraWriteProps).not.toContain('email')
 
     const resourcesList = (await rpc('resources/list')) as {
       resources: { uri: string; mimeType: string }[]
@@ -682,7 +832,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
 
     // 1. Shared bot fallback: resolves Alice by email and hides SEC-99 (outside active board ABC)
     const myIssues = (await rpc('tools/call', {
-      name: 'jira',
+      name: 'jira_read',
       arguments: { action: 'search', assignee: 'me' },
     })) as {
       content: { type: string; text: string }[]
@@ -693,16 +843,16 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     expect(myIssues.content[0]?.text).toContain('ABC-12')
     expect(myIssues.content[0]?.text).not.toContain('SEC-99')
 
-    // 2. Reading issue + image attachment + Figma links + discovered Git MRs
+    // 2. Reading issue auto-inlines Figma previews without any flags
     const detailWithImage = (await rpc('tools/call', {
-      name: 'jira',
+      name: 'jira_read',
       arguments: {
         action: 'get',
         key: 'ABC-12',
         attachmentId: '501',
-        includeFigmaPreview: true,
       },
     })) as {
+      _meta?: { ui?: { resourceUri?: string } }
       content: { type: string; text?: string; mimeType?: string; data?: string }[]
       structuredContent: {
         view: string
@@ -711,6 +861,8 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
         codeActivity?: { repos: { repo: string }[]; changes: { id: string }[] }
       }
     }
+    // oxlint-disable-next-line no-underscore-dangle -- MCP protocol field name
+    expect(detailWithImage._meta?.ui?.resourceUri).toBe('ui://holtkeeper/jira.html')
     expect(detailWithImage.content[0]?.text).toContain('Reproduced on staging.')
     expect(detailWithImage.content[0]?.text).toContain('### Figma designs (2)')
     expect(detailWithImage.content[0]?.text).toContain('### Code & Merge Requests')
@@ -724,77 +876,141 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     expect(detailWithImage.structuredContent.figmaLinks?.[1]?.accessRequired).toBe(true)
     expect(detailWithImage.structuredContent.codeActivity?.changes.map((c) => c.id)).toContain('!7')
 
-    // 2b. Standalone jira changes action (folded from qa_task)
+    // 2b. Standalone jira_read changes action (folded from qa_task)
     const changesOnly = (await rpc('tools/call', {
-      name: 'jira',
+      name: 'jira_read',
       arguments: { action: 'changes', key: 'ABC-12' },
     })) as { content: { text: string }[]; structuredContent: { view: string } }
     expect(changesOnly.structuredContent.view).toBe('changes')
     expect(changesOnly.content[0]?.text).toContain('acme/checkout')
 
-    // 2c. Figma MCP hub: files, global search, inspect, tokens, export svg, comments, 403 request_access
+    // 2c. Focused read-only Figma tools: find, inspect (layout CSS + assets), tokens, comments, export (SVGO, embedded warning, webp 512h, avif, original + signed download), 403 request_access
     const figFiles = (await rpc('tools/call', {
-      name: 'figma',
-      arguments: { action: 'files' },
+      name: 'figma_find',
+      arguments: {},
     })) as { structuredContent: { files: { key: string }[] } }
     expect(figFiles.structuredContent.files.some((f) => f.key === 'FigFile123')).toBe(true)
 
     const figSearch = (await rpc('tools/call', {
-      name: 'figma',
-      arguments: { action: 'search', query: 'Pay Button' },
+      name: 'figma_find',
+      arguments: { query: 'Pay Button' },
     })) as { structuredContent: { matches: { nodeId?: string }[] } }
     expect(figSearch.structuredContent.matches.some((m) => m.nodeId === '10:2')).toBe(true)
 
     const figInspect = (await rpc('tools/call', {
-      name: 'figma',
+      name: 'figma_inspect',
       arguments: {
-        action: 'inspect',
         url: 'https://www.figma.com/design/FigFile123/Checkout?node-id=10-2',
       },
     })) as {
       content: { type: string; text?: string }[]
-      structuredContent: { view: string; cached: boolean }
+      structuredContent: {
+        view: string
+        cached: boolean
+        spec: {
+          css: Record<string, string>
+          children?: { css: Record<string, string>; imageRef?: string }[]
+        }
+        assets: { nodeId: string; assetKind: string }[]
+      }
     }
     expect(figInspect.structuredContent.view).toBe('inspect')
     expect(figInspect.content[0]?.text).toContain('flex-direction: row;')
     expect(figInspect.content[1]?.type).toBe('image')
+    expect(figInspect.structuredContent.spec.css.position).toBe('relative')
+    expect(figInspect.structuredContent.spec.children?.[0]?.css.position).toBe('absolute')
+    expect(figInspect.structuredContent.spec.children?.[0]?.imageRef).toBe('img_badge_1')
+    expect(figInspect.structuredContent.assets.some((a) => a.assetKind === 'raster-image')).toBe(
+      true,
+    )
 
     const figTokens = (await rpc('tools/call', {
-      name: 'figma',
-      arguments: { action: 'tokens', fileKey: 'FigFile123' },
+      name: 'figma_inspect',
+      arguments: { mode: 'tokens', fileKey: 'FigFile123' },
     })) as { content: { text: string }[] }
     expect(figTokens.content[0]?.text).toContain('Brand/Accent')
     expect(figTokens.content[0]?.text).toContain('Enterprise')
 
     const figSvg = (await rpc('tools/call', {
-      name: 'figma',
-      arguments: { action: 'export', fileKey: 'FigFile123', nodeId: '10:2', format: 'svg' },
+      name: 'figma_export',
+      arguments: { fileKey: 'FigFile123', nodeId: '10:2', format: 'svg' },
+    })) as {
+      content: { text: string }[]
+      structuredContent: { svgItems: { downloadUrl?: string }[] }
+    }
+    expect(figSvg.content[0]?.text).not.toContain('<!-- figma -->')
+    expect(figSvg.content[0]?.text).toContain('viewBox="0 0 24 24"')
+    expect(figSvg.structuredContent.svgItems[0]?.downloadUrl).toContain('/figma/exports/')
+
+    const figEmbedded = (await rpc('tools/call', {
+      name: 'figma_export',
+      arguments: { fileKey: 'FigFile123', nodeId: '10:4', format: 'svg' },
     })) as { content: { text: string }[] }
-    expect(figSvg.content[0]?.text).toContain('<svg viewBox="0 0 24 24"></svg>')
+    expect(figEmbedded.content[0]?.text).toContain('webp/avif/png')
+
+    const figWebp = (await rpc('tools/call', {
+      name: 'figma_export',
+      arguments: { fileKey: 'FigFile123', nodeId: '10:2', format: 'webp', size: '100h' },
+    })) as {
+      structuredContent: {
+        assets: { format: string; width: number; height: number; downloadUrl?: string }[]
+      }
+    }
+    expect(figWebp.structuredContent.assets[0]).toMatchObject({
+      format: 'webp',
+      width: 200,
+      height: 100,
+    })
+    const downloadUrl = figWebp.structuredContent.assets[0]?.downloadUrl
+    expect(downloadUrl).toContain('/figma/exports/')
+    const downloaded = await app.request(new URL(downloadUrl!).pathname)
+    expect(downloaded.status).toBe(200)
+    expect(downloaded.headers.get('content-type')).toBe('image/webp')
+    expect(downloaded.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(downloaded.headers.get('content-security-policy')).toContain('sandbox')
+
+    const figAvif = (await rpc('tools/call', {
+      name: 'figma_export',
+      arguments: { fileKey: 'FigFile123', nodeId: '10:2', format: 'avif', size: '160w' },
+    })) as { structuredContent: { assets: { format: string; width: number; height: number }[] } }
+    expect(figAvif.structuredContent.assets[0]).toMatchObject({
+      format: 'avif',
+      width: 160,
+      height: 80,
+    })
+
+    const figOrig = (await rpc('tools/call', {
+      name: 'figma_export',
+      arguments: { fileKey: 'FigFile123', imageRef: 'img_badge_1', format: 'original' },
+    })) as { structuredContent: { assets: { source: string; width: number; height: number }[] } }
+    expect(figOrig.structuredContent.assets[0]).toMatchObject({
+      source: 'original',
+      width: 400,
+      height: 200,
+    })
 
     const figComments = (await rpc('tools/call', {
-      name: 'figma',
-      arguments: { action: 'comments', fileKey: 'FigFile123' },
+      name: 'figma_inspect',
+      arguments: { mode: 'comments', fileKey: 'FigFile123' },
     })) as { content: { text: string }[] }
     expect(figComments.content[0]?.text).toContain('Use 8px gap here')
 
     const figDenied = (await rpc('tools/call', {
-      name: 'figma',
-      arguments: { action: 'inspect', fileKey: 'LockedFig9' },
+      name: 'figma_inspect',
+      arguments: { fileKey: 'LockedFig9' },
     })) as { structuredContent: { view: string; knownContext?: { jiraKeys: string[] } } }
     expect(figDenied.structuredContent.view).toBe('request_access')
     expect(figDenied.structuredContent.knownContext?.jiraKeys).toContain('ABC-12')
 
-    // 3. Write without personal token returns Connect Personal Token view + Account link
+    // 3. jira_write without personal token returns Connect Personal Token view + Account link
     const blockedWrite = (await rpc('tools/call', {
-      name: 'jira',
+      name: 'jira_write',
       arguments: { key: 'ABC-12', status: 'Testing', comment: 'Fixed tax rounding' },
     })) as {
       content: { type: string; text: string }[]
       structuredContent: {
         view: string
         auth: { accountSettingsUrl: string; tokenHelpUrl: string }
-        pendingCall: { tool: string }
       }
     }
     expect(blockedWrite.structuredContent.view).toBe('connect')
@@ -804,22 +1020,25 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     expect(blockedWrite.content[0]?.text).toContain('Personal Jira token required')
     expect(postedJiraComments).toHaveLength(0)
 
-    // 4. Connect personal Jira token through jira account action
-    const connected = (await rpc('tools/call', {
-      name: 'jira',
-      arguments: {
-        action: 'account',
-        accountAction: 'connect',
+    // 4. Connect personal Jira token via REST API /api/me/jira
+    const jiraConnect = await app.request('http://localhost/api/me/jira', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
         email: 'alice@example.com',
         token: 'alice-personal-tok',
-      },
-    })) as { structuredContent: { connected: boolean; account: { displayName: string } } }
-    expect(connected.structuredContent.connected).toBe(true)
-    expect(connected.structuredContent.account.displayName).toBe('Alice Developer')
+      }),
+    })
+    expect(jiraConnect.status).toBe(200)
+    const connected = z
+      .object({ connected: z.boolean(), account: z.object({ displayName: z.string() }) })
+      .parse(await jiraConnect.json())
+    expect(connected.connected).toBe(true)
+    expect(connected.account.displayName).toBe('Alice Developer')
 
-    // 5. Combined write (assign colleague, set custom field + property, transition, comment, upload attachment)
+    // 5. Combined jira_write (assign colleague, set custom field + property, transition, comment, upload attachment)
     const updated = (await rpc('tools/call', {
-      name: 'jira',
+      name: 'jira_write',
       arguments: {
         key: 'ABC-12',
         assignee: 'Bob Reviewer',
@@ -848,15 +1067,15 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
 
     // With personal token, SEC-99 outside active boards is also readable per Alice's own Jira access
     const secIssue = (await rpc('tools/call', {
-      name: 'jira',
+      name: 'jira_read',
       arguments: { action: 'get', key: 'SEC-99' },
     })) as { structuredContent: { view: string; issue: { key: string } } }
     expect(secIssue.structuredContent.view).toBe('issue')
     expect(secIssue.structuredContent.issue.key).toBe('SEC-99')
 
-    // 6. Code Review MCP hub
+    // 6. Code Review tool
     const revRead = (await rpc('tools/call', {
-      name: 'reviews',
+      name: 'code_review',
       arguments: { repo: 'acme/checkout', branch: 'fix/abc-12' },
     })) as {
       content: { type: string; text: string }[]
@@ -877,9 +1096,8 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     const viewerAttempt = (await rpc(
       'tools/call',
       {
-        name: 'reviews',
+        name: 'code_review',
         arguments: {
-          action: 'resolve',
           repo: 'acme/checkout',
           mergeRequest: 7,
           discussionId: 'disc-42',
@@ -893,9 +1111,8 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
 
     // Alice replies to the review bot via MCP -> tagged as user reply (isOurNote === false) + queues replies job
     const revReplied = (await rpc('tools/call', {
-      name: 'reviews',
+      name: 'code_review',
       arguments: {
-        action: 'reply',
         repo: 'acme/checkout',
         mergeRequest: 7,
         discussionId: 'disc-42',
@@ -914,9 +1131,8 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
 
     // Alice resolves the thread
     const revResolved = (await rpc('tools/call', {
-      name: 'reviews',
+      name: 'code_review',
       arguments: {
-        action: 'resolve',
         repo: 'acme/checkout',
         mergeRequest: 7,
         discussionId: 'disc-42',
@@ -1155,7 +1371,7 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
           jsonrpc: '2.0',
           id: 1,
           method: 'tools/call',
-          params: { name: 'reviews', arguments: args },
+          params: { name: 'code_review', arguments: args },
         }),
       })
       expect(res.status).toBe(200)

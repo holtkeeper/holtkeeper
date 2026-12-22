@@ -55,21 +55,26 @@ test('toolParams lists required arguments first with readable types', () => {
 test('groupTools splits tools by what they are about and drops empty groups', () => {
   expect(
     groupTools([
-      tool('packages'),
+      tool('package_search'),
+      tool('package_inspect'),
+      tool('package_changes'),
       tool('commits'),
-      tool('reviews'),
+      tool('code_review'),
       tool('releases'),
-      tool('security'),
-      tool('jira'),
-      tool('figma'),
+      tool('report_secret_exposure'),
+      tool('jira_read'),
+      tool('jira_write'),
+      tool('figma_inspect'),
+      tool('figma_export'),
+      tool('figma_find'),
       tool('ask'),
     ]).map((group) => [group.id, group.tools.map((t) => t.name)]),
   ).toEqual([
-    ['packages', ['packages']],
-    ['repository', ['commits', 'reviews', 'releases', 'security']],
-    ['jira', ['jira']],
-    ['figma', ['figma']],
+    ['packages', ['package_search', 'package_inspect', 'package_changes']],
+    ['repository', ['commits', 'code_review', 'releases', 'report_secret_exposure']],
+    ['jira', ['jira_read', 'jira_write']],
+    ['figma', ['figma_inspect', 'figma_export', 'figma_find']],
     ['ask', ['ask']],
   ])
-  expect(groupTools([tool('packages')]).map((group) => group.id)).toEqual(['packages'])
+  expect(groupTools([tool('package_search')]).map((group) => group.id)).toEqual(['packages'])
 })
