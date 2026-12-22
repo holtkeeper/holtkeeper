@@ -1,14 +1,6 @@
-import type { SlackOpsChannelView, SlackOpsOverview } from '@holtkeeper/api'
+import type { SlackOpsChannelView } from '@holtkeeper/api'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import {
-  BookText,
-  FileCode2,
-  Hash,
-  Lock,
-  MessagesSquare,
-  PanelRight,
-  RefreshCw,
-} from 'lucide-react'
+import { BookText, Hash, Lock, MessagesSquare, PanelRight, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
@@ -22,8 +14,6 @@ import {
 import { canGlobal } from '../../lib/access.ts'
 import {
   Button,
-  CopyField,
-  Dialog,
   EmptyState,
   ErrorState,
   LinkButton,
@@ -43,41 +33,6 @@ import {
 import { PlaybookTemplatesDialog } from './PlaybookTemplatesDialog.tsx'
 import { SlackChannelSheet } from './SlackChannelSheet.tsx'
 
-function ManifestDialog({
-  open,
-  onOpenChange,
-  overview,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  overview: SlackOpsOverview
-}) {
-  return (
-    <Dialog
-      isOpen={open}
-      onOpenChange={onOpenChange}
-      title="Slack app URLs & manifest"
-      description="Configure Events API and Interactivity in your Slack App so buttons and thread replies reach Holtkeeper."
-      footer={
-        <Button variant="primary" onPress={() => onOpenChange(false)}>
-          Done
-        </Button>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <CopyField label="Events request URL" value={overview.eventsUrl} />
-        <CopyField label="Interactivity request URL" value={overview.interactionsUrl} />
-        <div className="flex flex-col gap-1">
-          <span className="text-xs font-medium">Slack app manifest (YAML)</span>
-          <pre className="mono max-h-64 overflow-auto rounded-lg border border-line bg-raise p-2.5 text-xs">
-            {overview.manifestYaml}
-          </pre>
-        </div>
-      </div>
-    </Dialog>
-  )
-}
-
 export function SlackChannelsPage() {
   const search = useSearch({ from: '/app/slack' })
   const navigate = useNavigate()
@@ -89,7 +44,6 @@ export function SlackChannelsPage() {
 
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'active'>('all')
-  const [manifestOpen, setManifestOpen] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
 
   const canWrite = canGlobal(me.data?.principal, 'settings:write')
@@ -166,10 +120,6 @@ export function SlackChannelsPage() {
             <Button size="sm" variant="secondary" onPress={() => setTemplatesOpen(true)}>
               <BookText className="size-3.5" />
               Playbook templates
-            </Button>
-            <Button size="sm" variant="secondary" onPress={() => setManifestOpen(true)}>
-              <FileCode2 className="size-3.5" />
-              App manifest
             </Button>
             {canWrite ? (
               <Button
@@ -351,7 +301,6 @@ export function SlackChannelsPage() {
             ) : null}
           </div>
 
-          <ManifestDialog open={manifestOpen} onOpenChange={setManifestOpen} overview={ov} />
           <PlaybookTemplatesDialog
             open={templatesOpen}
             onOpenChange={setTemplatesOpen}
