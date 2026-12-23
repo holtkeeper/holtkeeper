@@ -41,7 +41,9 @@ const scopeSchema = z.object({
 
 const channelUpdateSchema = z.object({
   enabled: z.boolean().optional(),
+  mode: z.enum(['playbook', 'assistant']).optional(),
   scope: scopeSchema.optional(),
+  boardIds: z.array(z.number().int()).max(100).optional(),
   triggerMode: z.enum(['smart', 'mention']).optional(),
   allowChannelMembers: z.boolean().optional(),
   playbook: z.string().max(12_000).optional(),
@@ -84,9 +86,16 @@ export function slackOpsRoutes(deps: ServerDeps) {
   const app = new Hono<Env>()
   const service = slackOpsServiceFor(deps)
 
+  const ensureChannelRead = async (principal: Principal, channelId: string) => {
+    const allowed = await service.canAccessChannel(principal, channelId).catch(mapError)
+    if (!allowed) throw new ForbiddenException('settings:read')
+  }
+
   app.get('/slack/ops/overview', async (c) => {
-    authorizeRead(c)
-    return c.json<SlackOpsOverview>(await service.overview(publicUrlOf(deps, c)).catch(mapError))
+    const principal = authorizeRead(c)
+    return c.json<SlackOpsOverview>(
+      await service.overview(publicUrlOf(deps, c), principal).catch(mapError),
+    )
   })
 
   app.get('/slack/ops/template', (c) => {
@@ -145,9 +154,9 @@ export function slackOpsRoutes(deps: ServerDeps) {
   })
 
   app.get('/slack/ops/channels', async (c) => {
-    authorizeRead(c)
+    const principal = authorizeRead(c)
     return c.json<{ channels: SlackOpsChannelView[] }>({
-      channels: await service.listChannels().catch(mapError),
+      channels: await service.listChannels(principal).catch(mapError),
     })
   })
 
@@ -163,8 +172,10 @@ export function slackOpsRoutes(deps: ServerDeps) {
   })
 
   app.get('/slack/ops/channels/:id', async (c) => {
-    authorizeRead(c)
-    return c.json<SlackOpsChannelView>(await service.getChannel(c.req.param('id')).catch(mapError))
+    const principal = authorizeRead(c)
+    const id = c.req.param('id')
+    await ensureChannelRead(principal, id)
+    return c.json<SlackOpsChannelView>(await service.getChannel(id).catch(mapError))
   })
 
   app.patch('/slack/ops/channels/:id', async (c) => {
@@ -181,8 +192,10 @@ export function slackOpsRoutes(deps: ServerDeps) {
   })
 
   app.get('/slack/ops/channels/:id/inspect', async (c) => {
-    authorizeRead(c)
-    const repos = await service.inspectChannel(c.req.param('id')).catch(mapError)
+    const principal = authorizeRead(c)
+    const id = c.req.param('id')
+    await ensureChannelRead(principal, id)
+    const repos = await service.inspectChannel(id).catch(mapError)
     return c.json<{ repos: SlackOpsInspectedRepo[] }>({ repos })
   })
 
@@ -192,6 +205,7 @@ export function slackOpsRoutes(deps: ServerDeps) {
       can(principal, 'settings:write', GLOBAL) || hasAction(principal, 'analyses:run')
     if (!canSimulate) throw new ForbiddenException('analyses:run')
     const input = await readBody(c, simulateSchema)
+    await ensureChannelRead(principal, input.channelId)
     return c.json<SlackOpsSimulateResult>(
       await service.simulate(input.channelId, input.text).catch(mapError),
     )
@@ -203,6 +217,7 @@ export function slackOpsRoutes(deps: ServerDeps) {
       can(principal, 'settings:write', GLOBAL) || hasAction(principal, 'analyses:run')
     if (!canSimulate) throw new ForbiddenException('analyses:run')
     const input = await readBody(c, simulateSchema)
+    await ensureChannelRead(principal, input.channelId)
     const encoder = new TextEncoder()
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {

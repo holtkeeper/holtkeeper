@@ -1,7 +1,7 @@
 import type { IssueCategory } from '@holtkeeper/issues'
 import { z } from 'zod'
 
-import type { JiraDoc } from './doc.ts'
+import type { JiraDoc, JiraInline } from './doc.ts'
 import { renderJiraAdf, renderJiraWiki } from './doc.ts'
 import {
   JIRA_DESCRIPTION_MAX_CHARS,
@@ -502,6 +502,34 @@ const inferFieldKind = (
   return undefined
 }
 
+const INLINE_MENTION_OR_URL = /\[~accountid:([^\]|]+)(?:\|([^\]]*))?\]|(https?:\/\/\S+)/gu
+
+function parseTextInlines(raw: string): JiraInline[] {
+  const out: JiraInline[] = []
+  let cursor = 0
+  for (const match of raw.matchAll(INLINE_MENTION_OR_URL)) {
+    const idx = match.index ?? 0
+    if (idx > cursor) {
+      out.push({ kind: 'text', text: raw.slice(cursor, idx) })
+    }
+    if (match[1]) {
+      const id = match[1].trim()
+      const label = (match[2] ?? '').trim() || id
+      if (id) out.push({ kind: 'mention', id, text: label })
+    } else if (match[3]) {
+      const url = match[3].replace(/[).,;:!?]+$/u, '')
+      const trailing = match[3].slice(url.length)
+      out.push({ kind: 'link', text: url, href: url })
+      if (trailing) out.push({ kind: 'text', text: trailing })
+    }
+    cursor = idx + match[0].length
+  }
+  if (cursor < raw.length) {
+    out.push({ kind: 'text', text: raw.slice(cursor) })
+  }
+  return out.length ? out : [{ kind: 'text', text: raw }]
+}
+
 /** Turns plain Markdown-like prose into a `JiraDoc` suitable for Cloud ADF or Data Center Wiki. */
 export function textToJiraDoc(text: string): JiraDoc {
   const paragraphs = text
@@ -518,9 +546,7 @@ export function textToJiraDoc(text: string): JiraDoc {
       if (lines.every((line) => /^[-*]\s+/u.test(line.trim()))) {
         return {
           kind: 'bullets' as const,
-          items: lines.map((line) => [
-            { kind: 'text' as const, text: line.trim().replace(/^[-*]\s+/u, '') },
-          ]),
+          items: lines.map((line) => parseTextInlines(line.trim().replace(/^[-*]\s+/u, ''))),
         }
       }
       const heading = /^(#{1,4})\s+(.+)$/u.exec(chunk)
@@ -529,7 +555,7 @@ export function textToJiraDoc(text: string): JiraDoc {
         const level: 3 | 4 = len <= 3 ? 3 : 4
         return { kind: 'heading' as const, level, text: heading[2]!.trim() }
       }
-      return { kind: 'paragraph' as const, content: [{ kind: 'text' as const, text: chunk }] }
+      return { kind: 'paragraph' as const, content: parseTextInlines(chunk) }
     }),
   }
 }

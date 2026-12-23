@@ -90,6 +90,22 @@ export function slackOpsStoreTests(store: () => Store): void {
     expect((await ops.listChannels()).map((c) => c.name)).toEqual(['beta', 'releases'])
     await ops.putChannel(channel({ enabled: false, playbook: 'Updated' }))
     expect((await ops.getChannel('C100'))?.playbook).toBe('Updated')
+    await ops.putChannel(
+      channel({
+        channelId: 'C300',
+        name: 'baccarat-team',
+        mode: 'assistant',
+        boardIds: [12, -10233],
+      }),
+    )
+    expect(await ops.getChannel('C300')).toEqual(
+      channel({
+        channelId: 'C300',
+        name: 'baccarat-team',
+        mode: 'assistant',
+        boardIds: [12, -10233],
+      }),
+    )
   })
 
   test('slackOps: stores threads, watchers, memories and runs', async () => {

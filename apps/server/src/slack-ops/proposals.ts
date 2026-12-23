@@ -297,11 +297,15 @@ export function renderJiraDraftMessage(draft: SlackJiraIssueDraft): {
     const link = draft.createdIssueUrl
       ? `<${draft.createdIssueUrl}|${escapeMrkdwn(draft.createdIssueKey)}>`
       : `*${escapeMrkdwn(draft.createdIssueKey)}*`
+    const viaLine =
+      draft.reporterMode === 'bot-on-behalf'
+        ? `\nCreated via bot · Tagged requester: *${escapeMrkdwn(draft.reporterDisplayName ?? draft.requestedByName)}*`
+        : ''
     blocks.push({
       type: 'section',
       text: {
         type: 'mrkdwn',
-        text: `✅ Created ${link}: *${escapeMrkdwn(draft.summary)}*${draft.slackPermalink ? `\nSource: <${draft.slackPermalink}|Slack message>` : ''}`,
+        text: `✅ Created ${link}: *${escapeMrkdwn(draft.summary)}*${viaLine}${draft.slackPermalink ? `\nSource: <${draft.slackPermalink}|Slack message>` : ''}`,
       },
     })
     return { text: `Created Jira issue ${draft.createdIssueKey}: ${draft.summary}`, blocks }
@@ -313,7 +317,7 @@ export function renderJiraDraftMessage(draft: SlackJiraIssueDraft): {
   const reporterLabel =
     draft.reporterMode === 'personal'
       ? `${draft.reporterDisplayName ?? draft.requestedByName} (personal token)`
-      : `${draft.reporterDisplayName ?? draft.requestedByName}${draft.requestedByEmail ? ` (${draft.requestedByEmail})` : ''}`
+      : `Bot · tags ${draft.reporterDisplayName ?? draft.requestedByName}${draft.requestedByEmail ? ` (${draft.requestedByEmail})` : ''}`
 
   blocks.push({
     type: 'section',

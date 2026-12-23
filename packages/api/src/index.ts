@@ -114,6 +114,7 @@ export type {
   ScheduleDocumentData,
   ScheduleWindow,
   ScheduleWindows,
+  SlackOpsChannelMode,
   SlackOpsChannelRecord,
   SlackOpsMemoryKind,
   SlackOpsMemoryRecord,

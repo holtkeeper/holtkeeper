@@ -2122,6 +2122,7 @@ export interface JiraQaStore {
   listDeliveries(filter?: JiraQaDeliveryFilter): Promise<JiraQaDeliveryRecord[]>
 }
 
+export type SlackOpsChannelMode = 'playbook' | 'assistant'
 export type SlackOpsTriggerMode = 'smart' | 'mention'
 export type SlackOpsWatcherKind = 'mr-merge' | 'branch-pipeline' | 'tag-deploy'
 export type SlackOpsWatcherStatus = 'active' | 'done' | 'failed' | 'canceled'
@@ -2134,7 +2135,9 @@ export interface SlackOpsChannelRecord {
   isPrivate: boolean
   isMember: boolean
   enabled: boolean
+  mode?: SlackOpsChannelMode
   scope: Scope
+  boardIds?: number[]
   triggerMode: SlackOpsTriggerMode
   allowChannelMembers: boolean
   playbook: string

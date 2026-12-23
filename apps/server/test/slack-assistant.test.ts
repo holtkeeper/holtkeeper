@@ -1326,4 +1326,379 @@ describe('Universal Slack @Holtkeeper assistant', () => {
       tag: 'v3.53.0',
     })
   })
+
+  test('creates Jira issues via bot fallback with native ADF mention when user lacks access or reporter cannot be set', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+    const jiraCred = await credentials.create({
+      name: 'Jira Cloud',
+      kind: 'jira',
+      url: 'https://acme.atlassian.net',
+      scope: { all: true },
+      secret: 'bot-secret',
+      options: { authKind: 'basic', email: 'bot@acme.com' },
+    })
+    await store.kv!.set('jira:qa:defaults', { credentialId: jiraCred.id })
+
+    await store.users.putUser({
+      id: 'u-alice',
+      name: 'Alice Dev',
+      email: 'alice@acme.com',
+      grants: [],
+      disabled: false,
+      sessionVersion: 1,
+      createdAt: NOW_ISO,
+    })
+    await store.kv!.set('jira-user:u-alice', {
+      credentialId: jiraCred.id,
+      authKind: 'basic',
+      email: 'alice@acme.com',
+      sealedToken: await vault.seal('alice-personal-token'),
+      account: { id: 'acc-alice-42', displayName: 'Alice Dev', email: 'alice@acme.com' },
+      connectedAt: NOW_ISO,
+    })
+
+    const createCalls: { auth: string; body: Record<string, unknown> }[] = []
+    const auth: AuthProvider = {
+      name: 'none',
+      info: () => ({ provider: 'none', methods: [] }),
+      authenticate: async () => undefined,
+    }
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      now: () => new Date(NOW_ISO),
+      onBackground: () => {},
+      jiraFetch: async (input, init) => {
+        const authHeader = new Headers(init.headers).get('authorization') ?? ''
+        const isPersonal = authHeader === `Basic ${btoa('alice@acme.com:alice-personal-token')}`
+        const url = new URL(input)
+        if (url.pathname === '/rest/api/3/issue' && init.method === 'POST') {
+          const parsed = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<
+            string,
+            unknown
+          >
+          createCalls.push({ auth: isPersonal ? 'personal' : 'bot', body: parsed })
+          if (isPersonal) {
+            return json(
+              { errorMessages: ['You do not have permission to create issues in CORE'] },
+              403,
+            )
+          }
+          const fields = (parsed['fields'] ?? {}) as Record<string, unknown>
+          if (fields['reporter']) {
+            return json({ errors: { reporter: "Field 'reporter' cannot be set." } }, 400)
+          }
+          return json({ id: '9001', key: 'CORE-501' }, 201)
+        }
+        if (url.pathname === '/rest/api/3/user/search') {
+          return json([])
+        }
+        return json({}, 404)
+      },
+    }
+
+    const { executeJiraDraftCreation } = await import('../src/slack-ops/assistant-tools.ts')
+    const outcome = await executeJiraDraftCreation(
+      deps,
+      {
+        id: 'jd-1',
+        status: 'pending',
+        createdAt: NOW_ISO,
+        requestedBySlackId: 'U-ALICE',
+        requestedByName: 'Alice Dev',
+        requestedByEmail: 'alice@acme.com',
+        reporterMode: 'personal',
+        reporterAccountId: 'acc-alice-42',
+        reporterDisplayName: 'Alice Dev',
+        projectKey: 'CORE',
+        issueType: 'Bug',
+        summary: 'Mobile ratio clipped',
+        description: 'Portrait viewport clips bottom controls.',
+        components: [],
+        labels: [],
+        customFields: {},
+        missingRequiredFields: [],
+        availableProjects: [],
+        availableTypes: [],
+        availablePriorities: [],
+        slackPermalink: 'https://acme.slack.com/archives/C1/p1700000000',
+      },
+      {
+        slackUserId: 'U-ALICE',
+        name: 'Alice Dev',
+        email: 'alice@acme.com',
+        principal: { id: 'u-alice', name: 'Alice Dev', provider: 'test', grants: [] },
+      },
+    )
+
+    expect(outcome.key).toBe('CORE-501')
+    expect(outcome.reporterMode).toBe('bot-on-behalf')
+    expect(createCalls.map((c) => c.auth)).toEqual(['personal', 'bot', 'bot'])
+    const finalFields = createCalls[2]?.body['fields'] as Record<string, unknown>
+    expect(finalFields['reporter']).toBeUndefined()
+    const descJson = JSON.stringify(finalFields['description'])
+    expect(descJson).toContain('"type":"mention"')
+    expect(descJson).toContain('"id":"acc-alice-42"')
+    expect(descJson).toContain('"@Alice Dev"')
+    expect(descJson).toContain('https://acme.slack.com/archives/C1/p1700000000')
+  })
+
+  test('assistant mode ignores non-mention thread replies and prioritizes pinned wildcard repos and Jira boards', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-admin',
+    })
+
+    await store.jiraQa!.putBoard({
+      credentialId: 'cred-jira',
+      boardId: 101,
+      name: 'Baccarat Board',
+      type: 'scrum',
+      projectKey: 'BCT',
+      projectName: 'Baccarat',
+      url: 'https://acme.atlassian.net/browse/BCT',
+      enabled: true,
+      testingStatuses: [],
+      onNoChanges: 'skip',
+      readQaComments: true,
+      updatedAt: NOW_ISO,
+    })
+
+    await store.atlassianIndex!.upsertJiraIssues([
+      {
+        issueKey: 'OTH-10',
+        projectKey: 'OTH',
+        projectName: 'Other Game',
+        issueType: 'Bug',
+        status: 'Open',
+        statusCategory: 'todo',
+        summary: 'Webview orientation glitch in mobile lobby',
+        metaText: 'OTH Other Game Bug',
+        bodyText: 'Webview orientation glitch on mobile portrait screen.',
+        labels: [],
+        components: [],
+        fixVersions: [],
+        linkedKeys: [],
+        customFields: {},
+        url: 'https://acme.atlassian.net/browse/OTH-10',
+        indexedAt: NOW_ISO,
+      },
+      {
+        issueKey: 'BCT-20',
+        projectKey: 'BCT',
+        projectName: 'Baccarat',
+        issueType: 'Bug',
+        status: 'Open',
+        statusCategory: 'todo',
+        summary: 'Webview orientation issue',
+        metaText: 'BCT Baccarat Bug',
+        bodyText: 'Mobile orientation glitch in game table.',
+        labels: [],
+        components: [],
+        fixVersions: [],
+        linkedKeys: [],
+        customFields: {},
+        url: 'https://acme.atlassian.net/browse/BCT-20',
+        indexedAt: NOW_ISO,
+      },
+    ])
+
+    await store.analyses.add({
+      repo: { forge: 'work', path: 'wnf3/roulette/game-frontend' },
+      kind: 'depgraph',
+      createdAt: NOW_ISO,
+      data: { packages: [{ ecosystem: 'npm', name: '@wnf3/roulette.game', dependencies: [] }] },
+    })
+    await store.analyses.add({
+      repo: { forge: 'work', path: 'wnf3/baccarat/game-frontend' },
+      kind: 'depgraph',
+      createdAt: NOW_ISO,
+      data: { packages: [{ ecosystem: 'npm', name: '@wnf3/bct.game', dependencies: [] }] },
+    })
+
+    await store.slackOps!.putChannel({
+      channelId: 'C-BCT',
+      name: 'baccarat-team',
+      isPrivate: false,
+      isMember: true,
+      enabled: true,
+      mode: 'assistant',
+      scope: { repos: ['work:wnf3/baccarat/*'] },
+      boardIds: [101],
+      triggerMode: 'smart',
+      allowChannelMembers: true,
+      playbook: 'Should not run release tools in assistant mode',
+      notableJobPatterns: [],
+      updatedAt: NOW_ISO,
+    })
+
+    const forge: GitForge = {
+      kind: 'gitlab',
+      listRepositories: async function* () {},
+      getRepository: async (path: string) => ({
+        path,
+        name: path.split('/').at(-1) ?? path,
+        defaultBranch: 'main',
+        webUrl: `https://git.example.com/${path}`,
+        cloneUrl: `https://git.example.com/${path}.git`,
+        archived: false,
+      }),
+      readFile: async (_repo: string, file: string) => `// ${file}`,
+      listFiles: async () => [{ path: 'src/index.ts', type: 'file' }],
+      listTags: async () => [],
+      listBranches: async () => [],
+      listDeployments: async () => [],
+      listEnvironments: async () => [],
+      listCommits: async () => [],
+      listPipelines: async () => [],
+      findMergeRequest: async () => undefined,
+      listMergeRequests: async () => [],
+    } as unknown as GitForge
+
+    const auth: AuthProvider = {
+      name: 'none',
+      info: () => ({ provider: 'none', methods: [] }),
+      authenticate: async () => undefined,
+    }
+    let agentRuns = 0
+    let mountedToolNames: string[] = []
+    let jiraSearchOut = ''
+    let repoReadOut = ''
+    const reactions: string[] = []
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {
+          work: {
+            kind: 'gitlab',
+            url: 'https://git.example.com',
+            create: () => forge,
+          },
+        },
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      now: () => new Date(NOW_ISO),
+      onBackground: () => {},
+      slackPoster: () => ({
+        post: async () => ({ ok: true, ts: '500.99' }),
+        update: async () => ({ ok: true, ts: '500.99' }),
+      }),
+      slackApi: () => ({
+        addReaction: async (input) => {
+          reactions.push(`+${input.ts}`)
+          return { ok: true }
+        },
+        removeReaction: async () => ({ ok: true }),
+      }),
+      slackFetch: asFetch(async (input) => {
+        const url = new URL(urlOf(input))
+        if (url.pathname.endsWith('/auth.test')) {
+          return json({ ok: true, bot_id: 'B1', user_id: 'U-BOT', team: 'Acme', team_id: 'T1' })
+        }
+        if (url.pathname.endsWith('/conversations.replies')) {
+          return json({ ok: true, messages: [] })
+        }
+        return json({
+          ok: true,
+          user: {
+            id: 'U-DEV',
+            name: 'dev',
+            real_name: 'Dev',
+            profile: { email: 'dev@acme.com' },
+          },
+        })
+      }),
+    }
+
+    const ops = slackOpsServiceFor(deps, {
+      agent: {
+        async run(req) {
+          agentRuns += 1
+          const tools = (req.toolsets ?? []).flatMap((ts) => ts.tools)
+          mountedToolNames = tools.map((t) => t.name)
+          jiraSearchOut = await tools
+            .find((t) => t.name === 'search_jira_knowledge')!
+            .run({ queries: ['webview orientation'] }, {} as never)
+          repoReadOut = await tools
+            .find((t) => t.name === 'read_repository_files')!
+            .run({ repo: 'game-frontend', files: ['src/index.ts'] }, {} as never)
+          return { text: 'Answered.', turns: 1, usage: { inputTokens: 1, outputTokens: 1 } }
+        },
+      } as Agent,
+    })
+
+    await ops.handleSlackMessage({
+      channel: 'C-BCT',
+      ts: '500.1',
+      user: 'U-DEV',
+      text: '<@U-BOT> check webview orientation',
+      isMention: true,
+    })
+    expect(agentRuns).toBe(1)
+    expect(mountedToolNames).not.toContain('propose_operation')
+
+    const parsedJira = JSON.parse(jiraSearchOut) as { issues: { key: string }[] }
+    expect(parsedJira.issues[0]?.key).toBe('BCT-20')
+
+    const parsedRead = JSON.parse(repoReadOut) as { repo: string }
+    expect(parsedRead.repo).toBe('wnf3/baccarat/game-frontend')
+
+    await ops.handleSlackMessage({
+      channel: 'C-BCT',
+      ts: '500.2',
+      threadTs: '500.1',
+      user: 'U-DEV',
+      text: 'Thanks colleague, let us double check on Android too',
+    })
+    expect(agentRuns).toBe(1)
+    expect(reactions).not.toContain('+500.2')
+
+    await ops.handleSlackMessage({
+      channel: 'C-BCT',
+      ts: '500.3',
+      threadTs: '500.1',
+      user: 'U-DEV',
+      text: '<@U-BOT> what about iOS?',
+    })
+    expect(agentRuns).toBe(2)
+    expect(reactions).toContain('+500.3')
+  })
 })

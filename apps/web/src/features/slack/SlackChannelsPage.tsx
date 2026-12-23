@@ -5,6 +5,7 @@ import { useState } from 'react'
 
 import { messageOf } from '../../api/client.ts'
 import {
+  useJiraBoards,
   useMe,
   useRefreshSlackOpsChannels,
   useSlackOpsChannels,
@@ -40,6 +41,7 @@ export function SlackChannelsPage() {
   const me = useMe()
   const overview = useSlackOpsOverview()
   const channelsQuery = useSlackOpsChannels()
+  const boardsQuery = useJiraBoards()
   const refresh = useRefreshSlackOpsChannels()
   const syncKnowledge = useSyncSlackOpsKnowledge()
   const update = useUpdateSlackOpsChannel()
@@ -51,6 +53,7 @@ export function SlackChannelsPage() {
   const isAdmin = canGlobal(me.data?.principal, 'settings:read')
   const canWrite = canGlobal(me.data?.principal, 'settings:write')
   const channels = channelsQuery.data?.channels ?? []
+  const boardsById = new Map((boardsQuery.data?.boards ?? []).map((b) => [b.boardId, b]))
   const filtered = channels
     .filter((ch) => {
       if (filter === 'active' && !ch.enabled) return false
@@ -59,7 +62,14 @@ export function SlackChannelsPage() {
       return (
         ch.name.toLowerCase().includes(q) ||
         ch.channelId.toLowerCase().includes(q) ||
-        (ch.scope.repos ?? []).some((repo) => repo.toLowerCase().includes(q))
+        (ch.scope.repos ?? []).some((repo) => repo.toLowerCase().includes(q)) ||
+        (ch.boardIds ?? []).some((id) => {
+          const b = boardsById.get(id)
+          return (
+            (b?.projectKey?.toLowerCase().includes(q) ?? false) ||
+            (b?.name.toLowerCase().includes(q) ?? false)
+          )
+        })
       )
     })
     .toSorted(
@@ -253,10 +263,18 @@ export function SlackChannelsPage() {
             {filtered.length === 0 ? (
               <EmptyState
                 icon={<Hash />}
-                title={query || filter === 'active' ? 'No matching channels' : 'No channels synced'}
+                title={
+                  query || filter === 'active'
+                    ? 'No matching channels'
+                    : isAdmin
+                      ? 'No channels synced'
+                      : 'No channels for your account'
+                }
                 description={
                   channels.length === 0
-                    ? 'Click Refresh channels to load public and private channels visible to the Slack bot.'
+                    ? isAdmin
+                      ? 'Click Refresh channels to load public and private channels visible to the Slack bot.'
+                      : 'Only Slack channels where your account is a member are shown here.'
                     : 'Adjust your search or switch back to All channels.'
                 }
               />
@@ -265,85 +283,128 @@ export function SlackChannelsPage() {
                 <thead>
                   <tr>
                     <Th>Channel</Th>
-                    <Th>Repository scope</Th>
-                    <Th>Trigger</Th>
+                    <Th>Repositories & Jira boards</Th>
+                    <Th>Mode & trigger</Th>
                     <Th>Watchers</Th>
                     <Th align="right">Active</Th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((row) => (
-                    <Tr key={row.channelId} onClick={() => selectChannel(row.channelId)}>
-                      <Td>
-                        <div className="flex items-center gap-2">
-                          <span className="inline-flex items-center gap-1 text-[13px] font-semibold">
-                            {row.isPrivate ? (
-                              <Lock className="size-3 text-dim" />
-                            ) : (
-                              <Hash className="size-3 text-dim" />
-                            )}
-                            {row.name}
-                          </span>
-                          <span className="mono text-xs text-dim">{row.channelId}</span>
-                          {!row.isMember ? <Tag tone="warning">not in channel</Tag> : null}
-                        </div>
-                      </Td>
-                      <Td>
-                        {row.scope.all ? (
-                          <Tag tone="info">All repositories</Tag>
-                        ) : row.scope.repos?.length ? (
-                          <div className="flex flex-wrap gap-1">
-                            {row.scope.repos.slice(0, 3).map((pattern) => (
-                              <Tag key={pattern} mono>
-                                {pattern}
-                              </Tag>
-                            ))}
-                            {row.scope.repos.length > 3 ? (
-                              <span className="text-xs text-dim">
-                                +{row.scope.repos.length - 3}
-                              </span>
-                            ) : null}
+                  {filtered.map((row) => {
+                    const isPlaybook = row.enabled && row.mode === 'playbook'
+                    const repos = row.scope.repos ?? []
+                    const boards = (row.boardIds ?? []).map((id) => ({
+                      id,
+                      board: boardsById.get(id),
+                    }))
+                    const hasPins = row.scope.all || repos.length > 0 || boards.length > 0
+                    return (
+                      <Tr key={row.channelId} onClick={() => selectChannel(row.channelId)}>
+                        <Td>
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1 text-[13px] font-semibold">
+                              {row.isPrivate ? (
+                                <Lock className="size-3 text-dim" />
+                              ) : (
+                                <Hash className="size-3 text-dim" />
+                              )}
+                              {row.name}
+                            </span>
+                            <span className="mono text-xs text-dim">{row.channelId}</span>
+                            {!row.isMember ? <Tag tone="warning">not in channel</Tag> : null}
                           </div>
-                        ) : (
-                          <span className="text-xs text-dim">No repos configured</span>
-                        )}
-                      </Td>
-                      <Td>
-                        <Tag>{row.triggerMode === 'smart' ? 'Smart intent' : '@mention only'}</Tag>
-                      </Td>
-                      <Td className="text-xs text-muted">
-                        {row.activeWatchers > 0 ? (
-                          <Tag tone="accent">{row.activeWatchers} active</Tag>
-                        ) : (
-                          <span className="text-dim">—</span>
-                        )}
-                      </Td>
-                      <Td align="right">
-                        <div
-                          role="presentation"
-                          onClick={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1"
-                        >
-                          <Switch
-                            label={<span className="sr-only">Enable #{row.name}</span>}
-                            isSelected={row.enabled}
-                            isDisabled={!canWrite}
-                            onChange={(next) => toggleActive(row, next)}
-                          />
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            isIconOnly
-                            aria-label={`Configure #${row.name}`}
-                            onPress={() => selectChannel(row.channelId)}
+                        </Td>
+                        <Td>
+                          {!hasPins ? (
+                            <span className="text-xs text-dim">No repos or boards pinned</span>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {row.scope.all ? (
+                                <Tag tone="info">All repositories</Tag>
+                              ) : (
+                                <>
+                                  {repos.slice(0, 2).map((pattern) => (
+                                    <Tag key={pattern} mono>
+                                      {pattern}
+                                    </Tag>
+                                  ))}
+                                  {repos.length > 2 ? (
+                                    <span className="text-xs text-dim">+{repos.length - 2}</span>
+                                  ) : null}
+                                </>
+                              )}
+                              {boards.slice(0, 3).map(({ id, board }) =>
+                                board?.url ? (
+                                  <a
+                                    key={id}
+                                    href={board.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex"
+                                  >
+                                    <Tag tone="info" mono>
+                                      {board.projectKey ?? board.name}
+                                    </Tag>
+                                  </a>
+                                ) : (
+                                  <Tag key={id} tone="info" mono>
+                                    {board?.projectKey ?? board?.name ?? `#${id}`}
+                                  </Tag>
+                                ),
+                              )}
+                              {boards.length > 3 ? (
+                                <span className="text-xs text-dim">+{boards.length - 3}</span>
+                              ) : null}
+                            </div>
+                          )}
+                        </Td>
+                        <Td>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Tag tone={isPlaybook ? 'accent' : 'info'}>
+                              {isPlaybook ? 'Playbook' : 'Assistant'}
+                            </Tag>
+                            <Tag>
+                              {isPlaybook && row.triggerMode === 'smart'
+                                ? 'Smart intent'
+                                : '@mention only'}
+                            </Tag>
+                          </div>
+                        </Td>
+                        <Td className="text-xs text-muted">
+                          {row.activeWatchers > 0 ? (
+                            <Tag tone="accent">{row.activeWatchers} active</Tag>
+                          ) : (
+                            <span className="text-dim">—</span>
+                          )}
+                        </Td>
+                        <Td align="right">
+                          <div
+                            role="presentation"
+                            onClick={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1"
                           >
-                            <PanelRight className="size-3.5" />
-                          </Button>
-                        </div>
-                      </Td>
-                    </Tr>
-                  ))}
+                            <Switch
+                              label={<span className="sr-only">Enable #{row.name}</span>}
+                              isSelected={row.enabled}
+                              isDisabled={!canWrite}
+                              onChange={(next) => toggleActive(row, next)}
+                            />
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              isIconOnly
+                              aria-label={`Configure #${row.name}`}
+                              onPress={() => selectChannel(row.channelId)}
+                            >
+                              <PanelRight className="size-3.5" />
+                            </Button>
+                          </div>
+                        </Td>
+                      </Tr>
+                    )
+                  })}
                 </tbody>
               </Table>
             )}

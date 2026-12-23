@@ -111,11 +111,21 @@ export async function runSlackOpsAgent(
     }
   }
 
-  const memories = (await ops?.listMemories({ channelId: channel.channelId }).catch(() => [])) ?? []
+  const [memories, allBoards] = await Promise.all([
+    ops?.listMemories({ channelId: channel.channelId }).catch(() => []) ?? Promise.resolve([]),
+    channel.boardIds?.length
+      ? (deps.store.jiraQa?.listBoards().catch(() => []) ?? Promise.resolve([]))
+      : Promise.resolve([]),
+  ])
+  const attachedBoards = (channel.boardIds ?? [])
+    .map((id) => allBoards.find((b) => b.boardId === id))
+    .filter((b): b is NonNullable<typeof b> => Boolean(b))
 
   const assistantTools = createAssistantTools({
     deps,
     channelId: channel.channelId,
+    channelScope: channel.scope,
+    ...(channel.boardIds?.length ? { channelBoardIds: channel.boardIds } : {}),
     actor,
     state,
     ...(slackPermalink ? { slackPermalink } : {}),
@@ -521,6 +531,21 @@ export async function runSlackOpsAgent(
     'Inside a thread, if the latest messages are colleagues talking to each other (for example addressed to another person with <@...>) and ask nothing of you, call ignore_message with a one-sentence reason in the conversation language instead of replying.',
     'When a user resolves an ambiguous colloquial project or package alias, save it with save_memory (kind="alias", global=true).',
     !assistantOnly && channel.playbook ? `\nChannel Playbook:\n${channel.playbook}` : '',
+    channel.scope.repos?.length || attachedBoards.length
+      ? [
+          '\nChannel Pinned Priority Context (search and default to these first unless the user explicitly names another product/project; other repositories and boards remain searchable with lower priority):',
+          ...(channel.scope.repos?.length
+            ? [`- Attached repositories / groups: ${channel.scope.repos.join(', ')}`]
+            : []),
+          ...(attachedBoards.length
+            ? [
+                `- Attached Jira boards: ${attachedBoards
+                  .map((b) => (b.projectKey ? `${b.projectKey} (${b.name})` : b.name))
+                  .join(', ')}`,
+              ]
+            : []),
+        ].join('\n')
+      : '',
     memories.length
       ? `\nMemory & Aliases:\n${memories.map((m) => `- [${m.kind}] ${m.key}: ${m.value}`).join('\n')}`
       : '',

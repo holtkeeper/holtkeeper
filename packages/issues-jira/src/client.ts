@@ -459,7 +459,7 @@ const boardTypeOf = (raw: string | undefined): JiraBoard['type'] =>
 const boardWebUrl = (root: string, board: z.infer<typeof boardSchema>): string => {
   const key = board.location?.projectKey
   return key
-    ? `${root}/jira/software/c/projects/${encodeURIComponent(key)}/boards/${board.id}`
+    ? `${root}/browse/${encodeURIComponent(key)}`
     : `${root}/secure/RapidBoard.jspa?rapidView=${board.id}`
 }
 
@@ -645,6 +645,7 @@ export function jiraClient(options: JiraOptions): JiraClient {
           type: 'simple',
           projectKey: raw.key,
           projectName: raw.name,
+          url: `${root}/browse/${encodeURIComponent(raw.key)}`,
         })
       }
       if (

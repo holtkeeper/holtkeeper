@@ -1,6 +1,8 @@
+import { type Principal, can } from '@holtkeeper/access'
 import type { Agent } from '@holtkeeper/agent'
 import type {
   SlackOpsActiveTurn,
+  SlackOpsChannelMode,
   SlackOpsChannelView,
   SlackOpsMemoryInput,
   SlackOpsOverview,
@@ -155,6 +157,14 @@ export function slackOpsServiceFor(deps: ServerDeps, overrides?: { agent?: Agent
   return created
 }
 
+const effectiveChannelMode = (
+  record: Pick<SlackOpsChannelRecord, 'mode' | 'enabled'> | undefined,
+): SlackOpsChannelMode => record?.mode ?? (record?.enabled ? 'playbook' : 'assistant')
+
+const isPlaybookChannel = (
+  record: Pick<SlackOpsChannelRecord, 'mode' | 'enabled'> | undefined,
+): boolean => Boolean(record?.enabled && effectiveChannelMode(record) === 'playbook')
+
 const toChannelView = (
   record: SlackOpsChannelRecord,
   activeWatchers: number,
@@ -164,7 +174,9 @@ const toChannelView = (
   isPrivate: record.isPrivate,
   isMember: record.isMember,
   enabled: record.enabled,
+  mode: effectiveChannelMode(record),
   scope: record.scope,
+  boardIds: record.boardIds ?? [],
   triggerMode: record.triggerMode,
   allowChannelMembers: record.allowChannelMembers,
   playbook: record.playbook,
@@ -178,6 +190,8 @@ const toChannelView = (
 const MAX_SEEN_MESSAGES = 2000
 const MAX_CHANNEL_CONCURRENCY = 3
 const GUEST_CACHE_TTL_MS = 5 * 60_000
+const MEMBER_CHANNELS_TTL_MS = 60_000
+const GLOBAL = { kind: 'global' } as const
 const SKIP_NOTE_FALLBACK = 'Looks like this does not need a reply from me.'
 
 interface QueuedMessage {
@@ -223,7 +237,95 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
   const channelActive = new Map<string, { count: number; waiters: (() => void)[] }>()
   const activeTurns = new Map<string, SlackOpsActiveTurn>()
   const guestStatusCache = new Map<string, { isGuest: boolean; expiresAt: number }>()
+  const memberChannelsCache = new Map<string, { channelIds: Set<string>; expiresAt: number }>()
+  const memberChannelsInFlight = new Map<string, Promise<Set<string>>>()
+  let botUserIdCache: { userId: string | undefined; expiresAt: number } | undefined
+  let botUserIdInFlight: Promise<string | undefined> | undefined
   const reactions = slackOpsReactions(deps)
+
+  const resolveBotUserId = async (): Promise<string | undefined> => {
+    const nowMs = deps.now().getTime()
+    if (botUserIdCache && botUserIdCache.expiresAt > nowMs) return botUserIdCache.userId
+    if (botUserIdInFlight) return botUserIdInFlight
+    const task = (async () => {
+      const clients = await slackClientsFor(deps)
+      const auth = await clients?.directory.authTest().catch(() => undefined)
+      const userId = auth?.userId?.trim() || undefined
+      botUserIdCache = { userId, expiresAt: deps.now().getTime() + GUEST_CACHE_TTL_MS }
+      return userId
+    })().finally(() => {
+      botUserIdInFlight = undefined
+    })
+    botUserIdInFlight = task
+    return task
+  }
+
+  const messageMentionsBot = async (msg: IncomingSlackOpsMessage): Promise<boolean> => {
+    if (msg.isMention) return true
+    if (!msg.text.includes('<@')) return false
+    const botId = await resolveBotUserId()
+    return Boolean(botId && msg.text.includes(`<@${botId}>`))
+  }
+
+  const resolvePrincipalEmail = async (principal: Principal): Promise<string | undefined> => {
+    const direct = principal.email?.trim()
+    if (direct) return direct
+    const [user, identities] = await Promise.all([
+      deps.store.users.getUser(principal.id).catch(() => undefined),
+      deps.store.users.listIdentities(principal.id).catch(() => []),
+    ])
+    const stored = user?.email?.trim()
+    if (stored) return stored
+    for (const identity of identities) {
+      const candidate = identity.email?.trim()
+      if (candidate) return candidate
+    }
+    return undefined
+  }
+
+  const memberChannelIdsFor = async (principal: Principal): Promise<Set<string>> => {
+    const email = (await resolvePrincipalEmail(principal))?.toLowerCase()
+    if (!email) return new Set()
+    const stored = await storedSlackConnection(deps.store)
+    if (!stored) return new Set()
+    const cacheKey = `${stored.connectedAt}:${email}`
+    const nowMs = deps.now().getTime()
+    const cached = memberChannelsCache.get(cacheKey)
+    if (cached && cached.expiresAt > nowMs) return cached.channelIds
+    const running = memberChannelsInFlight.get(cacheKey)
+    if (running) return running
+    const task = (async () => {
+      const clients = await slackClientsFor(deps)
+      if (!clients?.directory.lookupUserByEmail || !clients.directory.listUserChannels) {
+        return new Set<string>()
+      }
+      const slackUser = await clients.directory.lookupUserByEmail(email).catch(() => undefined)
+      if (!slackUser || slackUser.isBot || slackUser.isGuest) {
+        const empty = new Set<string>()
+        memberChannelsCache.set(cacheKey, {
+          channelIds: empty,
+          expiresAt: deps.now().getTime() + MEMBER_CHANNELS_TTL_MS,
+        })
+        return empty
+      }
+      const ids = await clients.directory.listUserChannels(slackUser.id).catch(() => undefined)
+      if (!ids) return new Set<string>()
+      const channelIds = new Set(ids)
+      memberChannelsCache.set(cacheKey, {
+        channelIds,
+        expiresAt: deps.now().getTime() + MEMBER_CHANNELS_TTL_MS,
+      })
+      if (memberChannelsCache.size > MAX_SEEN_MESSAGES) {
+        const oldest = memberChannelsCache.keys().next().value
+        if (oldest !== undefined) memberChannelsCache.delete(oldest)
+      }
+      return channelIds
+    })().finally(() => {
+      memberChannelsInFlight.delete(cacheKey)
+    })
+    memberChannelsInFlight.set(cacheKey, task)
+    return task
+  }
 
   const isInvitedSlackUser = async (message: {
     user?: string | undefined
@@ -328,22 +430,27 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
     const channel = await ops.getChannel(channelId)
     const isExistingThread = (await ops.getThread(channelId, threadTs)) !== undefined
     const hasMention = group.some((item) => item.message.isMention)
-    const assistantOnly = !channel?.enabled
+    const playbookMode = isPlaybookChannel(channel)
+    const assistantOnly = !playbookMode
     const live = group.filter((item) => !deletedMessages.has(`${channelId}:${item.message.ts}`))
-    if ((assistantOnly && !hasMention && !isExistingThread) || live.length === 0) {
+    if ((assistantOnly && !hasMention) || live.length === 0) {
       await clearReactions(clients.reactions, channelId, group)
       finish()
       return false
     }
 
-    const effectiveChannel: SlackOpsChannelRecord = channel?.enabled
-      ? channel
+    const effectiveChannel: SlackOpsChannelRecord = channel
+      ? {
+          ...channel,
+          ...(playbookMode ? {} : { triggerMode: 'mention', playbook: '' }),
+        }
       : {
           channelId,
-          name: channel?.name ?? channelId,
-          isPrivate: channel?.isPrivate ?? false,
+          name: channelId,
+          isPrivate: false,
           isMember: true,
           enabled: false,
+          mode: 'assistant',
           scope: { repos: [] },
           triggerMode: 'mention',
           allowChannelMembers: true,
@@ -656,26 +763,36 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
   }
 
   return {
-    async overview(publicUrl?: string): Promise<SlackOpsOverview> {
+    async overview(publicUrl?: string, principal?: Principal): Promise<SlackOpsOverview> {
+      const isAdmin = !principal || can(principal, 'settings:read', GLOBAL)
       const stored = await storedSlackConnection(deps.store)
       const clients = stored ? await slackClientsFor(deps) : undefined
       const bot = clients ? await clients.directory.authTest().catch(() => undefined) : undefined
       const ops = deps.store.slackOps
-      const [channels, activeWatchers, memories, knowledgeIndex] = await Promise.all([
+      const [allChannels, allWatchers, memories, knowledgeIndex, allowedIds] = await Promise.all([
         ops ? ops.listChannels() : Promise.resolve([]),
         ops ? ops.listWatchers({ status: 'active', limit: 200 }) : Promise.resolve([]),
-        ops ? ops.listMemories() : Promise.resolve([]),
-        atlassianIndexerFor(deps)
-          .status()
-          .catch(() => undefined),
+        isAdmin && ops ? ops.listMemories() : Promise.resolve([]),
+        isAdmin
+          ? atlassianIndexerFor(deps)
+              .status()
+              .catch(() => undefined)
+          : Promise.resolve(undefined),
+        isAdmin || !principal ? Promise.resolve(undefined) : memberChannelIdsFor(principal),
       ])
+      const channels = allowedIds
+        ? allChannels.filter((c) => allowedIds.has(c.channelId))
+        : allChannels
+      const activeWatchers = allowedIds
+        ? allWatchers.filter((w) => allowedIds.has(w.channelId))
+        : allWatchers
       const base = publicUrl?.replace(/\/+$/u, '')
       return {
         configured: Boolean(stored),
         ...(bot ? { bot } : {}),
         eventsUrl: base ? `${base}/api/slack/events` : '/api/slack/events',
         interactionsUrl: base ? `${base}/api/slack/interactions` : '/api/slack/interactions',
-        manifestYaml: slackManifestYaml(base),
+        manifestYaml: isAdmin ? slackManifestYaml(base) : '',
         totals: {
           channels: channels.length,
           activeChannels: channels.filter((c) => c.enabled).length,
@@ -690,18 +807,30 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       return atlassianIndexerFor(deps).sweep()
     },
 
-    async listChannels(): Promise<SlackOpsChannelView[]> {
+    async canAccessChannel(principal: Principal, channelId: string): Promise<boolean> {
+      if (can(principal, 'settings:read', GLOBAL)) return true
+      const allowed = await memberChannelIdsFor(principal)
+      return allowed.has(channelId)
+    },
+
+    async listChannels(principal?: Principal): Promise<SlackOpsChannelView[]> {
       const ops = opsOf()
-      const [channels, watchers] = await Promise.all([
+      const isAdmin = !principal || can(principal, 'settings:read', GLOBAL)
+      const [allChannels, watchers, allowedIds] = await Promise.all([
         ops.listChannels(),
         ops.listWatchers({ status: 'active', limit: 200 }),
+        isAdmin || !principal ? Promise.resolve(undefined) : memberChannelIdsFor(principal),
       ])
+      const channels = allowedIds
+        ? allChannels.filter((c) => allowedIds.has(c.channelId))
+        : allChannels
       const counts = new Map<string, number>()
       for (const w of watchers) counts.set(w.channelId, (counts.get(w.channelId) ?? 0) + 1)
       return channels.map((c) => toChannelView(c, counts.get(c.channelId) ?? 0))
     },
 
     async refreshChannels(actorId?: string): Promise<SlackOpsChannelView[]> {
+      memberChannelsCache.clear()
       const ops = opsOf()
       const clients = await slackClientsFor(deps)
       if (!clients) return this.listChannels()
@@ -717,7 +846,9 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
           isPrivate: ch.isPrivate,
           isMember: ch.isMember,
           enabled: prev?.enabled ?? false,
+          ...(prev?.mode ? { mode: prev.mode } : {}),
           scope: prev?.scope ?? { repos: [] },
+          ...(prev?.boardIds ? { boardIds: prev.boardIds } : {}),
           triggerMode: prev?.triggerMode ?? 'smart',
           allowChannelMembers: prev?.allowChannelMembers ?? false,
           playbook: prev?.playbook ?? '',
@@ -753,7 +884,9 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       const next: SlackOpsChannelRecord = {
         ...existing,
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.mode !== undefined ? { mode: input.mode } : {}),
         ...(input.scope !== undefined ? { scope: input.scope } : {}),
+        ...(input.boardIds !== undefined ? { boardIds: [...new Set(input.boardIds)] } : {}),
         ...(input.triggerMode !== undefined ? { triggerMode: input.triggerMode } : {}),
         ...(input.allowChannelMembers !== undefined
           ? { allowChannelMembers: input.allowChannelMembers }
@@ -801,6 +934,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         actor: { slackUserId: 'sim', name: 'Simulator' },
         text,
         state: { messages: [], proposals: [], jiraDrafts: [] },
+        assistantOnly: effectiveChannelMode(record) !== 'playbook',
         dryRun: true,
         ...(onProgress ? { onProgress } : {}),
         ...(testAgent ? { agent: testAgent } : {}),
@@ -826,42 +960,45 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         }
         return
       }
+      const isMention = await messageMentionsBot(message)
       let resolveDone: (() => void) | undefined
       const done = new Promise<void>((resolve) => {
         resolveDone = resolve
       })
       const queued: QueuedMessage = {
-        message: { ...message },
+        message: { ...message, ...(isMention ? { isMention: true } : {}) },
         done,
         resolve: () => resolveDone?.(),
       }
       rememberMessage(msgKey, queued)
-      const skip = () => {
-        rememberMessage(msgKey, 'done')
+      const skip = (keepSeen = true) => {
+        if (keepSeen) rememberMessage(msgKey, 'done')
+        else seenMessages.delete(msgKey)
         queued.resolve()
       }
 
       const channel = await ops.getChannel(message.channel)
+      const playbookMode = isPlaybookChannel(channel)
       const threadTs = message.threadTs ?? message.ts
       const isExistingThread = (await ops.getThread(message.channel, threadTs)) !== undefined
       const boxKey = `${message.channel}:${threadTs}`
       const box = mailboxFor(boxKey)
 
-      if (!channel?.enabled && !queued.message.isMention && !isExistingThread) {
-        skip()
+      if (!playbookMode && !queued.message.isMention) {
+        skip(false)
         cleanupMailboxIfIdle(boxKey, box)
         return
       }
 
       if (
-        channel?.enabled &&
+        playbookMode &&
         !isExistingThread &&
         !queued.message.isMention &&
         box.pending.length === 0 &&
         !box.running &&
-        (channel.triggerMode === 'mention' || isTrivialSlackNoise(message.text))
+        (channel?.triggerMode === 'mention' || isTrivialSlackNoise(message.text))
       ) {
-        skip()
+        skip(false)
         cleanupMailboxIfIdle(boxKey, box)
         return
       }

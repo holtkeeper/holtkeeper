@@ -97,7 +97,7 @@ describe('jiraClient', () => {
         type: 'scrum',
         projectKey: 'ABC',
         projectName: 'Checkout',
-        url: 'https://widgets.atlassian.net/jira/software/c/projects/ABC/boards/12',
+        url: 'https://widgets.atlassian.net/browse/ABC',
       },
     ])
 
@@ -509,6 +509,7 @@ describe('jiraClient', () => {
         type: 'simple',
         projectKey: 'ABH',
         projectName: 'Andar Bahar',
+        url: 'https://winfinity.atlassian.net/browse/ABH',
       },
     ])
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { slackWebApi, slackWebPoster } from './client.ts'
+import { slackWebApi, slackWebDirectory, slackWebPoster } from './client.ts'
 
 const answer = (body: unknown, init: ResponseInit = {}) => Response.json(body, init)
 
@@ -196,4 +196,54 @@ test('reads a message permalink with form fields, undefined when Slack gives non
   expect(await poster.permalink?.({ channel: 'C0123ABCD', ts: '1.3' })).toBeUndefined()
   expect(bodies[0]).toBe('channel=C0123ABCD&message_ts=1.2')
   expect(types[0]).toBe('application/x-www-form-urlencoded')
+})
+
+test('looks up a user by email and paginates user conversations', async () => {
+  const urls: string[] = []
+  const responses = [
+    answer({
+      ok: true,
+      user: {
+        id: 'U0999USER',
+        name: 'alice',
+        real_name: 'Alice Example',
+        is_bot: false,
+        profile: { email: 'alice@example.com' },
+      },
+    }),
+    answer({
+      ok: true,
+      channels: [
+        { id: 'C_ONE', name: 'one', is_private: false },
+        { id: 'C_ARCHIVED', name: 'old', is_archived: true },
+      ],
+      response_metadata: { next_cursor: 'cursor-2' },
+    }),
+    answer({
+      ok: true,
+      channels: [{ id: 'G_TWO', name: 'two', is_private: true }],
+      response_metadata: { next_cursor: '' },
+    }),
+  ]
+  const fetch = (async (input: string) => {
+    urls.push(input)
+    const next = responses.shift()
+    if (!next) throw new Error('no answer left')
+    return next
+  }) as unknown as typeof globalThis.fetch
+
+  const dir = slackWebDirectory({ token: 'xoxb-widget', fetch, log: () => {} })
+  expect(await dir.lookupUserByEmail?.('alice@example.com')).toEqual({
+    id: 'U0999USER',
+    name: 'alice',
+    realName: 'Alice Example',
+    email: 'alice@example.com',
+    isBot: false,
+  })
+  expect(await dir.listUserChannels?.('U0999USER')).toEqual(['C_ONE', 'G_TWO'])
+  expect(urls).toEqual([
+    'https://slack.com/api/users.lookupByEmail?email=alice%40example.com',
+    'https://slack.com/api/users.conversations?user=U0999USER&types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200',
+    'https://slack.com/api/users.conversations?user=U0999USER&types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200&cursor=cursor-2',
+  ])
 })

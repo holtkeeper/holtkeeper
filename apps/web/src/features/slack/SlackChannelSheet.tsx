@@ -1,4 +1,5 @@
 import type {
+  SlackOpsChannelMode,
   SlackOpsChannelView,
   SlackOpsSimulateResult,
   SlackOpsTriggerMode,
@@ -27,6 +28,7 @@ import {
 } from '../../ui/index.ts'
 import { PlaybookTemplatesDialog } from './PlaybookTemplatesDialog.tsx'
 import { streamSimulateSlackOps, tokenizeSlackInline } from './simulate-stream.ts'
+import { SlackBoardPicker } from './SlackBoardPicker.tsx'
 import { SlackRepoPicker } from './SlackRepoPicker.tsx'
 
 const splitList = (raw: string): string[] =>
@@ -208,8 +210,10 @@ export function SlackChannelSheet({
   const effectiveTemplateId = selectedTemplateId || templates[0]?.id || ''
 
   const [enabled, setEnabled] = useState(false)
+  const [mode, setMode] = useState<SlackOpsChannelMode>('assistant')
   const [scopeMode, setScopeMode] = useState<'patterns' | 'all'>('patterns')
   const [selectedRepos, setSelectedRepos] = useState<string[]>([])
+  const [selectedBoards, setSelectedBoards] = useState<number[]>([])
   const [triggerMode, setTriggerMode] = useState<SlackOpsTriggerMode>('smart')
   const [allowChannelMembers, setAllowChannelMembers] = useState(false)
   const [notablePatterns, setNotablePatterns] = useState('')
@@ -240,8 +244,10 @@ export function SlackChannelSheet({
   useEffect(() => {
     if (!channel) return
     setEnabled(channel.enabled)
+    setMode(channel.mode)
     setScopeMode(channel.scope.all ? 'all' : 'patterns')
     setSelectedRepos(channel.scope.repos ?? [])
+    setSelectedBoards(channel.boardIds ?? [])
     setTriggerMode(channel.triggerMode)
     setAllowChannelMembers(channel.allowChannelMembers)
     setNotablePatterns(channel.notableJobPatterns.join(', '))
@@ -257,6 +263,7 @@ export function SlackChannelSheet({
     channel?.channelId,
     channel?.updatedAt,
     channel?.enabled,
+    channel?.mode,
     channel?.triggerMode,
     channel?.allowChannelMembers,
     channel?.language,
@@ -271,7 +278,9 @@ export function SlackChannelSheet({
         channelId: channel.channelId,
         input: {
           enabled,
+          mode,
           scope: scopeMode === 'all' ? { all: true } : { repos: selectedRepos },
+          boardIds: selectedBoards,
           triggerMode,
           allowChannelMembers,
           notableJobPatterns,
@@ -372,71 +381,113 @@ export function SlackChannelSheet({
             </Notice>
           ) : null}
 
-          <Panel title="Activation & access">
+          <Panel title="Mode & activation">
             <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium">Channel mode</span>
+                <Segmented
+                  aria-label="Channel mode"
+                  options={[
+                    { id: 'assistant', label: 'Assistant (Q&A & Jira)' },
+                    { id: 'playbook', label: 'Playbook (Releases & deploys)' },
+                  ]}
+                  value={mode}
+                  onChange={setMode}
+                  isDisabled={!canWrite}
+                />
+                <span className="text-xs text-muted">
+                  {mode === 'playbook'
+                    ? 'Runs release MRs, version tags, deploys and pipeline watchers using your playbook, and continues active release threads on replies.'
+                    : 'Answers Confluence, codebase, package and environment questions and creates Jira tickets. Responds only when @mentioned — including inside threads where it was already tagged.'}
+                </span>
+              </div>
+
               <Switch
-                label="Enable smart release bot in this channel"
-                description="Listens according to the trigger mode below and never runs mutations without explicit confirmation."
+                label={
+                  mode === 'playbook'
+                    ? 'Enable Playbook release bot in this channel'
+                    : 'Mark Assistant configuration as active in this channel'
+                }
+                description={
+                  mode === 'playbook'
+                    ? 'Listens according to the trigger mode below and never runs mutations without explicit confirmation.'
+                    : 'Direct @mentions always work in Assistant mode and prioritize the repositories and Jira boards attached below.'
+                }
                 isSelected={enabled}
                 onChange={setEnabled}
                 isDisabled={!canWrite}
               />
 
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium">Trigger mode</span>
-                <Segmented
-                  aria-label="Trigger mode"
-                  options={[
-                    { id: 'smart', label: 'Smart intent' },
-                    { id: 'mention', label: '@mention only' },
-                  ]}
-                  value={triggerMode}
-                  onChange={setTriggerMode}
-                  isDisabled={!canWrite}
-                />
-                <span className="text-xs text-muted">
-                  Smart intent evaluates top-level messages against your playbook and stays silent
-                  on unrelated chatter. Replies inside an active bot thread always continue.
-                </span>
-              </div>
+              {mode === 'playbook' ? (
+                <>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium">Trigger mode</span>
+                    <Segmented
+                      aria-label="Trigger mode"
+                      options={[
+                        { id: 'smart', label: 'Smart intent' },
+                        { id: 'mention', label: '@mention only' },
+                      ]}
+                      value={triggerMode}
+                      onChange={setTriggerMode}
+                      isDisabled={!canWrite}
+                    />
+                    <span className="text-xs text-muted">
+                      Smart intent evaluates top-level messages against your playbook and stays
+                      silent on unrelated chatter. Replies inside an active bot thread always
+                      continue.
+                    </span>
+                  </div>
 
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium">Who can confirm releases & deploys</span>
-                <Segmented
-                  aria-label="Confirmation policy"
-                  options={[
-                    { id: 'grant', label: 'Holtkeeper releases:run' },
-                    { id: 'members', label: 'Any channel member' },
-                  ]}
-                  value={allowChannelMembers ? 'members' : 'grant'}
-                  onChange={(value) => setAllowChannelMembers(value === 'members')}
-                  isDisabled={!canWrite}
-                />
-                <span className="text-xs text-muted">
-                  Matching by Slack email requires the{' '}
-                  <span className="mono">users:read.email</span> scope.
-                </span>
-              </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium">Who can confirm releases & deploys</span>
+                    <Segmented
+                      aria-label="Confirmation policy"
+                      options={[
+                        { id: 'grant', label: 'Holtkeeper releases:run' },
+                        { id: 'members', label: 'Any channel member' },
+                      ]}
+                      value={allowChannelMembers ? 'members' : 'grant'}
+                      onChange={(value) => setAllowChannelMembers(value === 'members')}
+                      isDisabled={!canWrite}
+                    />
+                    <span className="text-xs text-muted">
+                      Matching by Slack email requires the{' '}
+                      <span className="mono">users:read.email</span> scope.
+                    </span>
+                  </div>
+                </>
+              ) : null}
             </div>
           </Panel>
 
           <Panel
-            title="Repository scope"
-            description="Limits which repositories this Slack channel can inspect, tag, merge or deploy."
+            title={
+              mode === 'playbook'
+                ? 'Repository scope & Jira boards'
+                : 'Pinned repositories & Jira boards'
+            }
+            description={
+              mode === 'playbook'
+                ? 'Limits which repositories this Slack channel can release or deploy, and prioritizes attached repositories (including group/* wildcards) and Jira boards in search.'
+                : 'Prioritizes attached repositories or wildcard groups (e.g. wnf3/baccarat/*) and Jira boards when searching code, packages, Confluence and Jira, while keeping other projects searchable with lower priority.'
+            }
           >
             <div className="flex flex-col gap-3">
-              <Segmented
-                aria-label="Repository scope mode"
-                options={[
-                  { id: 'patterns', label: 'Selected repositories' },
-                  { id: 'all', label: 'All repositories' },
-                ]}
-                value={scopeMode}
-                onChange={setScopeMode}
-                isDisabled={!canWrite}
-              />
+              {mode === 'playbook' ? (
+                <Segmented
+                  aria-label="Repository scope mode"
+                  options={[
+                    { id: 'patterns', label: 'Selected repositories' },
+                    { id: 'all', label: 'All repositories' },
+                  ]}
+                  value={scopeMode}
+                  onChange={setScopeMode}
+                  isDisabled={!canWrite}
+                />
+              ) : null}
 
-              {scopeMode === 'patterns' ? (
+              {mode === 'assistant' || scopeMode === 'patterns' ? (
                 <SlackRepoPicker
                   selected={selectedRepos}
                   onChange={setSelectedRepos}
@@ -448,19 +499,29 @@ export function SlackChannelSheet({
                 </p>
               )}
 
-              <TextField
-                label="Notable CI job patterns"
-                placeholder="*cloudflare*, *cache*, *purge*, *migrat*"
-                mono
-                description="Matching pipeline jobs are announced explicitly with pass/fail status and a redacted log tail on failure."
-                value={notablePatterns}
-                onChange={setNotablePatterns}
-                isDisabled={!canWrite}
-              />
+              <div className="border-t border-line pt-3">
+                <SlackBoardPicker
+                  selected={selectedBoards}
+                  onChange={setSelectedBoards}
+                  canWrite={canWrite}
+                />
+              </div>
+
+              {mode === 'playbook' ? (
+                <TextField
+                  label="Notable CI job patterns"
+                  placeholder="*cloudflare*, *cache*, *purge*, *migrat*"
+                  mono
+                  description="Matching pipeline jobs are announced explicitly with pass/fail status and a redacted log tail on failure."
+                  value={notablePatterns}
+                  onChange={setNotablePatterns}
+                  isDisabled={!canWrite}
+                />
+              ) : null}
 
               <TextField
                 label="Response language override"
-                placeholder="Inherit repository Review language"
+                placeholder="Match user message language"
                 description="Repository paths, branches, tags and job names always stay in English."
                 value={language}
                 onChange={setLanguage}
@@ -469,56 +530,58 @@ export function SlackChannelSheet({
             </div>
           </Panel>
 
-          <Panel
-            title="Playbook"
-            description="Natural-language instructions defining how the bot should handle requests in this channel."
-          >
-            <div className="flex flex-col gap-2">
-              {canWrite ? (
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {templates.length > 0 ? (
-                    <select
-                      aria-label="Playbook template"
-                      className="h-8 rounded-lg border border-line bg-raise px-2.5 text-xs text-foreground"
-                      value={effectiveTemplateId}
-                      onChange={(e) => setSelectedTemplateId(e.target.value)}
+          {mode === 'playbook' ? (
+            <Panel
+              title="Playbook"
+              description="Natural-language instructions defining how the bot should handle requests in this channel."
+            >
+              <div className="flex flex-col gap-2">
+                {canWrite ? (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {templates.length > 0 ? (
+                      <select
+                        aria-label="Playbook template"
+                        className="h-8 rounded-lg border border-line bg-raise px-2.5 text-xs text-foreground"
+                        value={effectiveTemplateId}
+                        onChange={(e) => setSelectedTemplateId(e.target.value)}
+                      >
+                        {templates.map((tpl) => (
+                          <option key={tpl.id} value={tpl.id}>
+                            {tpl.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={!effectiveTemplateId}
+                      onPress={() => {
+                        const picked = templates.find((t) => t.id === effectiveTemplateId)
+                        if (picked) setPlaybook(picked.playbook)
+                      }}
                     >
-                      {templates.map((tpl) => (
-                        <option key={tpl.id} value={tpl.id}>
-                          {tpl.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    isDisabled={!effectiveTemplateId}
-                    onPress={() => {
-                      const picked = templates.find((t) => t.id === effectiveTemplateId)
-                      if (picked) setPlaybook(picked.playbook)
-                    }}
-                  >
-                    <Wand2 className="size-3.5" />
-                    Apply template
-                  </Button>
-                  <Button size="sm" variant="ghost" onPress={() => setTemplatesOpen(true)}>
-                    <BookText className="size-3.5" />
-                    Manage
-                  </Button>
-                </div>
-              ) : null}
-              <TextField
-                label="Instructions"
-                placeholder="Describe when to create release MRs, how to confirm versions and which deploy steps to watch..."
-                multiline
-                rows={8}
-                value={playbook}
-                onChange={setPlaybook}
-                isDisabled={!canWrite}
-              />
-            </div>
-          </Panel>
+                      <Wand2 className="size-3.5" />
+                      Apply template
+                    </Button>
+                    <Button size="sm" variant="ghost" onPress={() => setTemplatesOpen(true)}>
+                      <BookText className="size-3.5" />
+                      Manage
+                    </Button>
+                  </div>
+                ) : null}
+                <TextField
+                  label="Instructions"
+                  placeholder="Describe when to create release MRs, how to confirm versions and which deploy steps to watch..."
+                  multiline
+                  rows={8}
+                  value={playbook}
+                  onChange={setPlaybook}
+                  isDisabled={!canWrite}
+                />
+              </div>
+            </Panel>
+          ) : null}
           <PlaybookTemplatesDialog
             open={templatesOpen}
             onOpenChange={setTemplatesOpen}

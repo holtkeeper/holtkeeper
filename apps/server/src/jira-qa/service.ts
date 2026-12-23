@@ -233,16 +233,37 @@ const publicDefaults = (stored: StoredDefaults): JiraDefaults => ({
   settleSeconds: stored.settleSeconds,
 })
 
+const normalizeBoardUrl = (
+  record: Pick<JiraQaBoardRecord, 'projectKey' | 'url'>,
+  siteUrl?: string,
+): string | undefined => {
+  if (record.projectKey) {
+    const cleanSite = siteUrl?.replace(/\/+$/u, '')
+    if (cleanSite) return `${cleanSite}/browse/${encodeURIComponent(record.projectKey)}`
+    if (record.url) {
+      try {
+        const parsed = new URL(record.url)
+        return `${parsed.origin}/browse/${encodeURIComponent(record.projectKey)}`
+      } catch {
+        return record.url
+      }
+    }
+  }
+  return record.url
+}
+
 const toBoardView = (
   record: JiraQaBoardRecord,
   defaults: StoredDefaults,
   fbLang: string,
   activity?: JiraBoardActivityCounts,
+  siteUrl?: string,
 ): JiraBoardView => {
   const statusNames = new Map<string, string>()
   for (const col of record.columns ?? []) {
     for (const s of col.statuses) statusNames.set(s.id, s.name)
   }
+  const boardUrl = normalizeBoardUrl(record, siteUrl)
   return {
     credentialId: record.credentialId,
     boardId: record.boardId,
@@ -250,7 +271,7 @@ const toBoardView = (
     type: record.type,
     ...(record.projectKey ? { projectKey: record.projectKey } : {}),
     ...(record.projectName ? { projectName: record.projectName } : {}),
-    ...(record.url ? { url: record.url } : {}),
+    ...(boardUrl ? { url: boardUrl } : {}),
     enabled: record.enabled,
     ...(record.activatedAt ? { activatedAt: record.activatedAt } : {}),
     testingStatuses: record.testingStatuses,
@@ -1187,7 +1208,9 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       }
       const { byBoard } = await boardActivityMap(active.stored.id)
       return {
-        boards: records.map((rec) => toBoardView(rec, stored, fbLang, byBoard.get(rec.boardId))),
+        boards: records.map((rec) =>
+          toBoardView(rec, stored, fbLang, byBoard.get(rec.boardId), active.summary.url),
+        ),
         canWrite,
       }
     },
@@ -1302,7 +1325,7 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       ])
       return {
         boards: updatedRecords.map((rec) =>
-          toBoardView(rec, stored, fbLang, byBoard.get(rec.boardId)),
+          toBoardView(rec, stored, fbLang, byBoard.get(rec.boardId), active.summary.url),
         ),
         canWrite: can(principal, 'settings:write', GLOBAL),
       }
@@ -1336,7 +1359,7 @@ function createJiraQaService(deps: ServerDeps): JiraQaService {
       ])
 
       return {
-        board: toBoardView(record, stored, fbLang, byBoard.get(boardId)),
+        board: toBoardView(record, stored, fbLang, byBoard.get(boardId), active.summary.url),
         deliveries,
         canWrite: can(principal, 'settings:write', GLOBAL),
       }

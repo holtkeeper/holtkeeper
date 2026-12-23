@@ -1,8 +1,11 @@
+import { type Scope } from '@holtkeeper/access'
+import { patternMatches } from '@holtkeeper/access/paths'
 import { redactText } from '@holtkeeper/agent'
 import { type RegistryTool } from '@holtkeeper/agent-tools'
 import { defineTool } from '@holtkeeper/agent-tools'
 import type { SlackOpsProgressEvent } from '@holtkeeper/api'
 import type { RepoRef } from '@holtkeeper/forge'
+import { JiraApiError } from '@holtkeeper/issues-jira'
 import { z } from 'zod'
 
 import { embedQuery } from '../atlassian-index/embeddings.ts'
@@ -92,7 +95,11 @@ const packageMatches = (pkgName: string, queries: readonly string[]): boolean =>
 const NON_SERVICE_PATH_RE =
   /(?:^|\/)(?:libs?|mocks?|deploy-for-qa)(?:\/|$)|-(?:libs?|mock|common)$/iu
 
-const rankRepoMatch = (repo: InspectedRepo, queries: readonly string[]): number => {
+const rankRepoMatch = (
+  repo: InspectedRepo,
+  queries: readonly string[],
+  preferred = false,
+): number => {
   const lowerPath = repo.path.toLowerCase()
   const lowerRepo = repo.repo.toLowerCase()
   const segments = lowerPath.split('/')
@@ -106,7 +113,61 @@ const rankRepoMatch = (repo: InspectedRepo, queries: readonly string[]): number 
     return segments.includes(q) || repo.aliases.some((a) => a.toLowerCase() === q)
   })
   const nonService = NON_SERVICE_PATH_RE.test(lowerPath)
-  return (exactSegment ? 0 : 2) + (nonService ? 1 : 0)
+  return (preferred ? -4 : 0) + (exactSegment ? 0 : 2) + (nonService ? 1 : 0)
+}
+
+const repoMatchesScope = (scope: Scope | undefined, forge: string, path: string): boolean => {
+  if (!scope || scope.all || !scope.repos?.length) return false
+  return scope.repos.some((pattern) => patternMatches(pattern, forge, path))
+}
+
+const listMergedAccessibleProjects = async (resolved: {
+  client: { listAccessibleProjects(): Promise<{ key: string; name: string }[]> }
+  botClient: { listAccessibleProjects(): Promise<{ key: string; name: string }[]> }
+}): Promise<{ key: string; name: string }[]> => {
+  const [primary, botList] = await Promise.all([
+    resolved.client.listAccessibleProjects().catch(() => []),
+    resolved.botClient !== resolved.client
+      ? resolved.botClient.listAccessibleProjects().catch(() => [])
+      : Promise.resolve([]),
+  ])
+  const byKey = new Map<string, { key: string; name: string }>()
+  for (const item of [...primary, ...botList]) {
+    const k = item.key.toUpperCase()
+    if (!byKey.has(k)) byKey.set(k, { key: k, name: item.name })
+  }
+  return [...byKey.values()]
+}
+
+const getCreateMetaWithFallback = async (
+  resolved: {
+    client: {
+      getCreateMeta: (
+        projectKey: string,
+        issueType?: string,
+      ) => ReturnType<
+        NonNullable<
+          Awaited<ReturnType<ReturnType<typeof userJiraServiceFor>['resolveSlackJiraActor']>>
+        >['client']['getCreateMeta']
+      >
+    }
+    botClient: {
+      getCreateMeta: (
+        projectKey: string,
+        issueType?: string,
+      ) => ReturnType<
+        NonNullable<
+          Awaited<ReturnType<ReturnType<typeof userJiraServiceFor>['resolveSlackJiraActor']>>
+        >['client']['getCreateMeta']
+      >
+    }
+  },
+  projectKey: string,
+  issueType?: string,
+) => {
+  const primary = await resolved.client.getCreateMeta(projectKey, issueType).catch(() => undefined)
+  if (primary?.issueTypes.length || resolved.botClient === resolved.client) return primary
+  return resolved.botClient.getCreateMeta(projectKey, issueType).catch(() => primary)
 }
 
 export async function refreshDraftMetaForProject(
@@ -123,9 +184,7 @@ export async function refreshDraftMetaForProject(
     })
     .catch(() => undefined)
   if (!resolved) return draft
-  const meta = await resolved.client
-    .getCreateMeta(draft.projectKey, draft.issueType)
-    .catch(() => undefined)
+  const meta = await getCreateMetaWithFallback(resolved, draft.projectKey, draft.issueType)
   const typeMeta =
     meta?.issueTypes.find((t) => t.name.toLowerCase() === draft.issueType.toLowerCase()) ??
     meta?.issueTypes[0]
@@ -168,18 +227,54 @@ function computeMissingRequiredFields(
   return missing
 }
 
-const buildIssueDescription = (draft: SlackJiraIssueDraft): string => {
+const formatRequesterTag = (
+  draft: Pick<
+    SlackJiraIssueDraft,
+    | 'requestedByName'
+    | 'requestedByEmail'
+    | 'requestedBySlackId'
+    | 'reporterAccountId'
+    | 'reporterDisplayName'
+  >,
+  person?: { id?: string; displayName?: string },
+): string => {
+  const accountId = draft.reporterAccountId ?? person?.id
+  const displayName = draft.reporterDisplayName ?? person?.displayName ?? draft.requestedByName
+  const emailPart = draft.requestedByEmail ? ` (${draft.requestedByEmail})` : ''
+  if (accountId) {
+    const safeName = displayName.replaceAll(/[\]|]/gu, '').trim() || accountId
+    return `[~accountid:${accountId}|${safeName}]${emailPart}`
+  }
+  const slackPart =
+    !draft.requestedByEmail && draft.requestedBySlackId
+      ? ` (Slack ${draft.requestedBySlackId})`
+      : ''
+  return `${draft.requestedByName}${emailPart}${slackPart}`
+}
+
+const buildIssueDescription = (
+  draft: SlackJiraIssueDraft,
+  mode: 'personal' | 'bot-on-behalf' = draft.reporterMode,
+  person?: { id?: string; displayName?: string },
+): string => {
   const parts = [draft.description.trim()].filter(Boolean)
   const footer: string[] = []
-  if (draft.reporterMode === 'bot-on-behalf') {
-    const who = draft.requestedByEmail
-      ? `${draft.requestedByName} (${draft.requestedByEmail})`
-      : draft.requestedByName
-    footer.push(`Requested by: ${who}`)
+  if (mode === 'bot-on-behalf') {
+    footer.push(`Requested by: ${formatRequesterTag(draft, person)}`)
   }
   if (draft.slackPermalink) footer.push(`Slack source: ${draft.slackPermalink}`)
   if (footer.length) parts.push(footer.join('\n'))
   return parts.join('\n\n')
+}
+
+const isPermissionOrFieldError = (error: unknown): boolean => {
+  if (error instanceof JiraApiError) {
+    return (
+      error.status === 400 || error.status === 401 || error.status === 403 || error.status === 404
+    )
+  }
+  const msg = error instanceof Error ? error.message : String(error)
+  return /\b(?:400|401|403|404)\b|permission|forbidden|unauthorized|reporter/iu.test(msg)
 }
 
 export async function executeJiraDraftCreation(
@@ -200,21 +295,61 @@ export async function executeJiraDraftCreation(
   if (!resolved) {
     throw new Error('Jira integration is not configured in Holtkeeper yet.')
   }
-  const reporterId =
-    resolved.mode === 'bot-on-behalf' ? (draft.reporterAccountId ?? resolved.person?.id) : undefined
-  const created = await resolved.client.createIssue({
+
+  const baseFields = {
     projectKey: draft.projectKey,
     type: draft.issueType,
     summary: draft.summary,
-    description: buildIssueDescription(draft),
     ...(draft.assigneeId ? { assigneeId: draft.assigneeId } : {}),
-    ...(reporterId ? { reporterId } : {}),
     ...(draft.priority ? { priority: draft.priority } : {}),
     ...(draft.labels.length ? { labels: draft.labels } : {}),
     ...(draft.components.length ? { components: draft.components } : {}),
     ...(draft.parentKey ? { parentKey: draft.parentKey } : {}),
     ...(Object.keys(draft.customFields).length ? { fields: draft.customFields } : {}),
-  })
+  }
+
+  const createViaBot = async () => {
+    const description = buildIssueDescription(draft, 'bot-on-behalf', resolved.person)
+    const reporterId = draft.reporterAccountId ?? resolved.person?.id
+    if (reporterId) {
+      try {
+        return await resolved.botClient.createIssue({
+          ...baseFields,
+          description,
+          reporterId,
+        })
+      } catch (err) {
+        if (!isPermissionOrFieldError(err)) throw err
+      }
+    }
+    return resolved.botClient.createIssue({
+      ...baseFields,
+      description,
+    })
+  }
+
+  let created: { key: string; url?: string }
+  let effectiveMode: 'personal' | 'bot-on-behalf' = resolved.mode
+
+  if (resolved.mode === 'personal') {
+    try {
+      created = await resolved.client.createIssue({
+        ...baseFields,
+        description: buildIssueDescription(draft, 'personal', resolved.person),
+      })
+    } catch (err) {
+      if (resolved.botClient !== resolved.client && isPermissionOrFieldError(err)) {
+        created = await createViaBot()
+        effectiveMode = 'bot-on-behalf'
+      } else {
+        throw err
+      }
+    }
+  } else {
+    created = await createViaBot()
+    effectiveMode = 'bot-on-behalf'
+  }
+
   deps.onBackground?.(
     atlassianIndexerFor(deps)
       .indexJiraIssueByKey(created.key)
@@ -223,13 +358,15 @@ export async function executeJiraDraftCreation(
   return {
     key: created.key,
     ...(created.url ? { url: created.url } : {}),
-    reporterMode: resolved.mode,
+    reporterMode: effectiveMode,
   }
 }
 
 export interface AssistantToolsContext {
   deps: ServerDeps
   channelId: string
+  channelScope?: Scope
+  channelBoardIds?: readonly number[]
   actor: SlackActor
   state: SlackThreadState
   slackPermalink?: string
@@ -240,9 +377,114 @@ export interface AssistantToolsContext {
   onRepoTouched: (repo: string) => void
 }
 
+const GENERIC_REPO_SEGMENTS = new Set([
+  'src',
+  'app',
+  'apps',
+  'pkg',
+  'pkgs',
+  'lib',
+  'libs',
+  'packages',
+  'services',
+  'service',
+  'frontend',
+  'backend',
+  'common',
+  'shared',
+  'monorepo',
+  'game-frontend',
+  'game-backend',
+  'dealer-frontend',
+  'dealer-backend',
+  'bet-service',
+])
+
 export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[] {
-  const { deps, channelId, actor, state, slackPermalink, dryRun, onProgress } = ctx
+  const {
+    deps,
+    channelId,
+    channelScope,
+    channelBoardIds,
+    actor,
+    state,
+    slackPermalink,
+    dryRun,
+    onProgress,
+  } = ctx
   const userJira = userJiraServiceFor(deps)
+
+  const isPreferredRepo = (forge: string, path: string): boolean =>
+    repoMatchesScope(channelScope, forge, path)
+
+  const isPreferredRepoKey = (repoKeyStr: string): boolean => {
+    const colon = repoKeyStr.indexOf(':')
+    if (colon <= 0) return false
+    return isPreferredRepo(repoKeyStr.slice(0, colon), repoKeyStr.slice(colon + 1))
+  }
+
+  let priorityContextPromise:
+    | Promise<{
+        preferredProjectKeys: Set<string>
+        preferredProjectList: string[]
+        productHints: string[]
+      }>
+    | undefined
+  const getChannelPriorityContext = () => {
+    priorityContextPromise ??= (async () => {
+      const boards = await (deps.store.jiraQa?.listBoards().catch(() => []) ?? Promise.resolve([]))
+      const boardIdSet = new Set(channelBoardIds ?? [])
+      const preferredProjectList: string[] = []
+      const preferredProjectKeys = new Set<string>()
+      const hints = new Set<string>()
+
+      for (const id of channelBoardIds ?? []) {
+        const board = boards.find((b) => b.boardId === id)
+        if (!board) continue
+        if (board.projectKey) {
+          const upper = board.projectKey.toUpperCase()
+          if (!preferredProjectKeys.has(upper)) {
+            preferredProjectKeys.add(upper)
+            preferredProjectList.push(upper)
+          }
+          hints.add(board.projectKey.toLowerCase())
+        }
+        const rawName = (board.projectName ?? board.name).replace(/\([^)]*\)/gu, '').trim()
+        if (rawName.length >= 3) hints.add(rawName.toLowerCase())
+      }
+
+      for (const b of boards) {
+        if (boardIdSet.has(b.boardId) && b.name.trim().length >= 3) {
+          const cleaned = b.name
+            .replace(/\s+board$/iu, '')
+            .replace(/\([^)]*\)/gu, '')
+            .trim()
+          if (cleaned.length >= 3) hints.add(cleaned.toLowerCase())
+        }
+      }
+
+      for (const rawPattern of channelScope?.repos ?? []) {
+        const colon = rawPattern.indexOf(':')
+        const pathPart = (colon > 0 ? rawPattern.slice(colon + 1) : rawPattern).replace(
+          /\/?\*+$/u,
+          '',
+        )
+        const segments = pathPart
+          .split('/')
+          .map((s) => s.replaceAll('*', '').trim().toLowerCase())
+          .filter((s) => s.length >= 3 && !GENERIC_REPO_SEGMENTS.has(s))
+        for (const seg of segments.slice(1)) hints.add(seg)
+        if (segments.length === 1 && segments[0]) hints.add(segments[0])
+      }
+
+      return {
+        preferredProjectKeys,
+        preferredProjectList,
+        productHints: [...hints],
+      }
+    })()
+    return priorityContextPromise
+  }
 
   let knownReposPromise: Promise<InspectedRepo[]> | undefined
   const allKnownRepos = (): Promise<InspectedRepo[]> => {
@@ -317,7 +559,8 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
       })
       .toSorted(
         (a, b) =>
-          rankRepoMatch(a, repoQueries) - rankRepoMatch(b, repoQueries) ||
+          rankRepoMatch(a, repoQueries, isPreferredRepo(a.forge, a.path)) -
+            rankRepoMatch(b, repoQueries, isPreferredRepo(b.forge, b.path)) ||
           a.path.localeCompare(b.path),
       )
   }
@@ -376,9 +619,24 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
       }
     }
     if (suffixMatches.length > 1) {
+      const preferredMatches = suffixMatches.filter((r) => isPreferredRepo(r.forge, r.path))
+      if (preferredMatches.length === 1) {
+        const hit = preferredMatches[0]!
+        return {
+          ok: true,
+          repoKey: hit.repo,
+          forgeName: hit.forge,
+          path: hit.path,
+          defaultBranch: hit.targetBranch,
+        }
+      }
+      const ordered = [
+        ...preferredMatches,
+        ...suffixMatches.filter((r) => !isPreferredRepo(r.forge, r.path)),
+      ]
       return {
         ok: false,
-        error: `Ambiguous repository "${cleaned}". Candidates: ${suffixMatches
+        error: `Ambiguous repository "${cleaned}". Candidates: ${ordered
           .slice(0, 12)
           .map((r) => r.path)
           .join(', ')}`,
@@ -430,23 +688,56 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         onProgress?.({ phase: 'tool', label: 'Searching Jira knowledge index…' })
         const idx = deps.store.atlassianIndex
         const take = limit ?? 10
+        const { preferredProjectKeys, preferredProjectList } = await getChannelPriorityContext()
+        const applyProjectPriority = !projectKeys?.length && preferredProjectList.length > 0
         if (idx) {
           const stats = await idx.stats()
           if (stats.jiraIssues > 0) {
             const vec = await embedQuery(deps, queries.join('\n')).catch(() => undefined)
-            const hits = await idx.searchJiraIssues({
-              queries,
-              ...(vec ? { queryEmbedding: vec } : {}),
-              ...(projectKeys?.length ? { projectKeys } : {}),
-              ...(excludeProjectKeys?.length ? { excludeProjectKeys } : {}),
-              ...(statusCategories?.length ? { statusCategories } : {}),
-              ...(issueTypes?.length ? { issueTypes } : {}),
-              limit: take,
-            })
+            const [globalHits, preferredHits] = await Promise.all([
+              idx.searchJiraIssues({
+                queries,
+                ...(vec ? { queryEmbedding: vec } : {}),
+                ...(projectKeys?.length ? { projectKeys } : {}),
+                ...(excludeProjectKeys?.length ? { excludeProjectKeys } : {}),
+                ...(statusCategories?.length ? { statusCategories } : {}),
+                ...(issueTypes?.length ? { issueTypes } : {}),
+                limit: applyProjectPriority ? Math.max(take * 2, 24) : take,
+              }),
+              applyProjectPriority
+                ? idx.searchJiraIssues({
+                    queries,
+                    ...(vec ? { queryEmbedding: vec } : {}),
+                    projectKeys: preferredProjectList.filter(
+                      (k) => !(excludeProjectKeys ?? []).some((ex) => ex.toUpperCase() === k),
+                    ),
+                    ...(statusCategories?.length ? { statusCategories } : {}),
+                    ...(issueTypes?.length ? { issueTypes } : {}),
+                    limit: take,
+                  })
+                : Promise.resolve([]),
+            ])
+            const mergedByKey = new Map<string, (typeof globalHits)[number]>()
+            for (const item of [...preferredHits, ...globalHits]) {
+              const boost =
+                applyProjectPriority &&
+                preferredProjectKeys.has(item.issue.projectKey.toUpperCase())
+                  ? 0.035
+                  : 0
+              const boostedScore = item.score + boost
+              const prev = mergedByKey.get(item.issue.issueKey)
+              if (!prev || boostedScore > prev.score) {
+                mergedByKey.set(item.issue.issueKey, { ...item, score: boostedScore })
+              }
+            }
+            const hits = [...mergedByKey.values()]
+              .toSorted((a, b) => b.score - a.score)
+              .slice(0, take)
             return JSON.stringify(
               {
                 source: 'index',
                 count: hits.length,
+                ...(applyProjectPriority ? { prioritizedProjects: preferredProjectList } : {}),
                 issues: hits.map(({ issue, score, passages }) => ({
                   key: issue.issueKey,
                   projectKey: issue.projectKey,
@@ -482,8 +773,23 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         if (excludeProjectKeys?.length)
           parts.push(`project not in (${excludeProjectKeys.join(', ')})`)
         const jql = `${parts.join(' AND ')} ORDER BY updated DESC`
-        const found = await global.client.searchIssues(jql, { limit: take }).catch(() => [])
-        return JSON.stringify({ source: 'live-jql', count: found.length, issues: found }, null, 2)
+        const found = await global.client
+          .searchIssues(jql, { limit: applyProjectPriority ? Math.max(take * 2, 20) : take })
+          .catch(() => [])
+        const sortedFound = applyProjectPriority
+          ? found
+              .toSorted(
+                (a, b) =>
+                  Number(preferredProjectKeys.has(b.projectKey.toUpperCase())) -
+                  Number(preferredProjectKeys.has(a.projectKey.toUpperCase())),
+              )
+              .slice(0, take)
+          : found
+        return JSON.stringify(
+          { source: 'live-jql', count: sortedFound.length, issues: sortedFound },
+          null,
+          2,
+        )
       },
     }),
 
@@ -588,14 +894,36 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         if (idx) {
           const stats = await idx.stats()
           if (stats.confluencePages > 0) {
+            const { preferredProjectKeys, productHints } = await getChannelPriorityContext()
+            const hasConfPriority =
+              !ancestorId && (productHints.length > 0 || preferredProjectKeys.size > 0)
             const vec = await embedQuery(deps, queries.join('\n')).catch(() => undefined)
-            const hits = await idx.searchConfluencePages({
+            const rawHits = await idx.searchConfluencePages({
               queries,
               ...(vec ? { queryEmbedding: vec } : {}),
               ...(spaceKeys?.length ? { spaceKeys } : {}),
               ...(ancestorId ? { ancestorId } : {}),
-              limit: take,
+              limit: hasConfPriority ? Math.min(30, Math.max(take * 2, 20)) : take,
             })
+            const hits = hasConfPriority
+              ? rawHits
+                  .map((item) => {
+                    const crumb = [...item.page.ancestors.map((a) => a.title), item.page.title]
+                      .join(' › ')
+                      .toLowerCase()
+                    const matchesHint =
+                      preferredProjectKeys.has(item.page.spaceKey.toUpperCase()) ||
+                      productHints.some((hint) => {
+                        const escaped = hint.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+                        return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'iu').test(
+                          crumb,
+                        )
+                      })
+                    return { ...item, score: item.score + (matchesHint ? 0.02 : 0) }
+                  })
+                  .toSorted((a, b) => b.score - a.score)
+                  .slice(0, take)
+              : rawHits
             candidates = hits.map(({ page, passages }) => ({
               pageId: page.pageId,
               spaceKey: page.spaceKey,
@@ -813,12 +1141,14 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
       run: async ({ query }) => {
         onProgress?.({ phase: 'tool', label: `Resolving "${query}" across fleet…` })
         const q = query.trim().toLowerCase()
-        const [memories, repos, fleet, boards] = await Promise.all([
+        const [memories, repos, fleet, boards, priority] = await Promise.all([
           listChannelMemories(),
           allKnownRepos(),
           cachedFleetUses(),
           deps.store.jiraQa?.listBoards().catch(() => []) ?? Promise.resolve([]),
+          getChannelPriorityContext(),
         ])
+        const boardIdSet = new Set(channelBoardIds ?? [])
         const matchingMemories = memories.filter(
           (m) =>
             m.key.toLowerCase().includes(q) ||
@@ -834,10 +1164,19 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
               r.aliases.some((a) => a.toLowerCase().includes(q) || q.includes(a.toLowerCase())),
           )
           .toSorted(
-            (a, b) => rankRepoMatch(a, [q]) - rankRepoMatch(b, [q]) || a.path.localeCompare(b.path),
+            (a, b) =>
+              rankRepoMatch(a, [q], isPreferredRepo(a.forge, a.path)) -
+                rankRepoMatch(b, [q], isPreferredRepo(b.forge, b.path)) ||
+              a.path.localeCompare(b.path),
           )
           .slice(0, 60)
-          .map((r) => ({ repo: r.repo, path: r.path, packages: r.packages, aliases: r.aliases }))
+          .map((r) => ({
+            repo: r.repo,
+            path: r.path,
+            packages: r.packages,
+            aliases: r.aliases,
+            ...(isPreferredRepo(r.forge, r.path) ? { channelPreferred: true } : {}),
+          }))
 
         const packageNames = new Set<string>()
         if (fleet) {
@@ -850,13 +1189,34 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
             (b) =>
               b.name.toLowerCase().includes(q) ||
               (b.projectKey?.toLowerCase().includes(q) ?? false) ||
-              (b.projectName?.toLowerCase().includes(q) ?? false),
+              (b.projectName?.toLowerCase().includes(q) ?? false) ||
+              boardIdSet.has(b.boardId),
           )
-          .slice(0, 10)
-          .map((b) => ({ boardId: b.boardId, name: b.name, projectKey: b.projectKey }))
+          .toSorted(
+            (a, b) =>
+              Number(boardIdSet.has(b.boardId)) - Number(boardIdSet.has(a.boardId)) ||
+              a.name.localeCompare(b.name),
+          )
+          .slice(0, 12)
+          .map((b) => ({
+            boardId: b.boardId,
+            name: b.name,
+            projectKey: b.projectKey,
+            ...(boardIdSet.has(b.boardId) ? { channelPreferred: true } : {}),
+          }))
 
         return JSON.stringify(
           {
+            ...(channelScope?.repos?.length || priority.preferredProjectList.length
+              ? {
+                  channelPriority: {
+                    ...(channelScope?.repos?.length ? { repos: channelScope.repos } : {}),
+                    ...(priority.preferredProjectList.length
+                      ? { jiraProjects: priority.preferredProjectList }
+                      : {}),
+                  },
+                }
+              : {}),
             memories: matchingMemories.map((m) => ({
               kind: m.kind,
               key: m.key,
@@ -1038,7 +1398,13 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           ecosystem: p.ecosystem,
           name: p.name,
           internal: p.internal,
-          repos: [...p.repos.values()].slice(0, 40),
+          repos: [...p.repos.values()]
+            .toSorted(
+              (a, b) =>
+                Number(isPreferredRepoKey(b.repo)) - Number(isPreferredRepoKey(a.repo)) ||
+                a.repo.localeCompare(b.repo),
+            )
+            .slice(0, 40),
         }))
         const totalEntries = packagesOut.reduce((sum, p) => sum + p.repos.length, 0)
 
@@ -1209,7 +1575,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         if (!resolved) return 'Jira is not configured in Holtkeeper yet.'
 
         const idx = deps.store.atlassianIndex
-        const [activity, boards, projects] = await Promise.all([
+        const [activity, boards, projects, priority] = await Promise.all([
           idx
             ? idx
                 .userProjectActivity({
@@ -1219,9 +1585,11 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
                 .catch(() => [])
             : Promise.resolve([]),
           deps.store.jiraQa?.listBoards().catch(() => []) ?? Promise.resolve([]),
-          resolved.client.listAccessibleProjects().catch(() => []),
+          listMergedAccessibleProjects(resolved),
+          getChannelPriorityContext(),
         ])
 
+        const activityCounts = new Map<string, number>()
         const projectNames = new Map<string, string>()
         for (const p of projects) projectNames.set(p.key.toUpperCase(), p.name)
         for (const b of boards) {
@@ -1229,10 +1597,30 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
             projectNames.set(b.projectKey.toUpperCase(), b.projectName)
           }
         }
-        const rankedKeys = new Set<string>()
-        const ranked: { key: string; name: string; activityCount: number }[] = []
         for (const a of activity) {
           const k = a.projectKey.toUpperCase()
+          activityCounts.set(k, a.count)
+          if (a.projectName && !projectNames.has(k)) projectNames.set(k, a.projectName)
+        }
+        const rankedKeys = new Set<string>()
+        const ranked: {
+          key: string
+          name: string
+          activityCount: number
+          channelPreferred?: boolean
+        }[] = []
+        for (const prefKey of priority.preferredProjectList) {
+          rankedKeys.add(prefKey)
+          ranked.push({
+            key: prefKey,
+            name: projectNames.get(prefKey) ?? prefKey,
+            activityCount: activityCounts.get(prefKey) ?? 0,
+            channelPreferred: true,
+          })
+        }
+        for (const a of activity) {
+          const k = a.projectKey.toUpperCase()
+          if (rankedKeys.has(k)) continue
           rankedKeys.add(k)
           ranked.push({
             key: k,
@@ -1251,7 +1639,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         const chosenKey = projectKey?.trim().toUpperCase() || ranked[0]?.key
         const [createMeta, recent] = chosenKey
           ? await Promise.all([
-              resolved.client.getCreateMeta(chosenKey, issueType).catch(() => undefined),
+              getCreateMetaWithFallback(resolved, chosenKey, issueType),
               idx
                 ? idx.recentProjectIssues(chosenKey, {
                     ...(issueType ? { issueType } : {}),
@@ -1320,23 +1708,42 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           })
           .catch(() => undefined)
         const cleanProject = input.projectKey.trim().toUpperCase()
-        const projects = resolved
-          ? await resolved.client.listAccessibleProjects().catch(() => [])
-          : []
-        const activity = deps.store.atlassianIndex
-          ? await deps.store.atlassianIndex
-              .userProjectActivity({
-                ...(actor.email ? { email: actor.email } : {}),
-                ...(resolved?.person?.id ? { accountId: resolved.person.id } : {}),
-              })
-              .catch(() => [])
-          : []
-        const projectOrder = new Map<string, string>()
+        const [projects, boards, activity, priority] = await Promise.all([
+          resolved ? listMergedAccessibleProjects(resolved) : Promise.resolve([]),
+          deps.store.jiraQa?.listBoards().catch(() => []) ?? Promise.resolve([]),
+          deps.store.atlassianIndex
+            ? deps.store.atlassianIndex
+                .userProjectActivity({
+                  ...(actor.email ? { email: actor.email } : {}),
+                  ...(resolved?.person?.id ? { accountId: resolved.person.id } : {}),
+                })
+                .catch(() => [])
+            : Promise.resolve([]),
+          getChannelPriorityContext(),
+        ])
+        const knownNames = new Map<string, string>()
+        for (const p of projects) knownNames.set(p.key.toUpperCase(), p.name)
+        for (const b of boards) {
+          if (b.projectKey && b.projectName && !knownNames.has(b.projectKey.toUpperCase())) {
+            knownNames.set(b.projectKey.toUpperCase(), b.projectName)
+          }
+        }
         for (const a of activity) {
           const k = a.projectKey.toUpperCase()
-          projectOrder.set(k, a.projectName ?? k)
+          if (a.projectName && !knownNames.has(k)) knownNames.set(k, a.projectName)
         }
-        for (const p of projects) projectOrder.set(p.key.toUpperCase(), p.name)
+        const projectOrder = new Map<string, string>()
+        for (const prefKey of priority.preferredProjectList) {
+          projectOrder.set(prefKey, knownNames.get(prefKey) ?? prefKey)
+        }
+        for (const a of activity) {
+          const k = a.projectKey.toUpperCase()
+          if (!projectOrder.has(k)) projectOrder.set(k, a.projectName ?? knownNames.get(k) ?? k)
+        }
+        for (const p of projects) {
+          const k = p.key.toUpperCase()
+          if (!projectOrder.has(k)) projectOrder.set(k, p.name)
+        }
         const availableProjects = [...projectOrder.entries()].slice(0, 25).map(([value, name]) => ({
           value,
           label: name && name !== value ? `${value} · ${name}` : value,
@@ -1474,14 +1881,25 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           }
         }
 
-        const hits = await snapStore.searchCode({
+        const take = limit ?? 15
+        const hasPreferredRepos = Boolean(channelScope?.repos?.length && !channelScope.all)
+        const rawCodeHits = await snapStore.searchCode({
           queries,
           ...(effectiveRepoTerms.length ? { repoTerms: effectiveRepoTerms } : {}),
           ...(environment ? { environment } : {}),
           ...(branch ? { branch } : {}),
           ...(pathFilter ? { pathFilter } : {}),
-          limit: limit ?? 15,
+          limit: hasPreferredRepos ? Math.min(60, Math.max(take * 3, 30)) : take,
         })
+        const hits = hasPreferredRepos
+          ? rawCodeHits
+              .map((h) => ({
+                ...h,
+                score: isPreferredRepoKey(h.repo) ? h.score * 1.5 + 5 : h.score,
+              }))
+              .toSorted((a, b) => b.score - a.score)
+              .slice(0, take)
+          : rawCodeHits
 
         for (const hit of hits) ctx.onRepoTouched(hit.repo)
 

@@ -1,5 +1,6 @@
 import type { Scope } from '@holtkeeper/access'
 import type {
+  SlackOpsChannelMode,
   SlackOpsChannelRecord,
   SlackOpsMemoryKind,
   SlackOpsMemoryRecord,
@@ -22,7 +23,9 @@ interface ChannelRow {
   is_private: boolean
   is_member: boolean
   enabled: boolean
+  mode: SlackOpsChannelMode | null
   scope: Scope | string
+  board_ids: number[] | string | null
   trigger_mode: SlackOpsTriggerMode
   allow_channel_members: boolean
   playbook: string
@@ -93,7 +96,11 @@ const toChannel = (row: ChannelRow): SlackOpsChannelRecord => ({
   isPrivate: row.is_private,
   isMember: row.is_member,
   enabled: row.enabled,
+  ...(row.mode !== null && { mode: row.mode }),
   scope: typeof row.scope === 'string' ? JSON.parse(row.scope) : row.scope,
+  ...(row.board_ids !== null && {
+    boardIds: typeof row.board_ids === 'string' ? JSON.parse(row.board_ids) : row.board_ids,
+  }),
   triggerMode: row.trigger_mode,
   allowChannelMembers: row.allow_channel_members,
   playbook: row.playbook,
@@ -179,11 +186,12 @@ export function postgresSlackOps(db: () => Promise<Db>): SlackOpsStore {
       const { sql, t } = await db()
       await sql`
         INSERT INTO ${t.slackOpsChannels} (
-          channel_id, name, is_private, is_member, enabled, scope, trigger_mode,
+          channel_id, name, is_private, is_member, enabled, mode, scope, board_ids, trigger_mode,
           allow_channel_members, playbook, notable_job_patterns, language, updated_at, updated_by
         ) VALUES (
           ${channel.channelId}, ${channel.name}, ${channel.isPrivate}, ${channel.isMember},
-          ${channel.enabled}, ${sql.json(channel.scope)}, ${channel.triggerMode},
+          ${channel.enabled}, ${channel.mode ?? null}, ${sql.json(channel.scope)},
+          ${channel.boardIds !== undefined ? sql.json(channel.boardIds) : null}, ${channel.triggerMode},
           ${channel.allowChannelMembers}, ${channel.playbook},
           ${sql.json(channel.notableJobPatterns)}, ${channel.language ?? null},
           ${channel.updatedAt}, ${channel.updatedBy ?? null}
@@ -193,7 +201,9 @@ export function postgresSlackOps(db: () => Promise<Db>): SlackOpsStore {
           is_private = EXCLUDED.is_private,
           is_member = EXCLUDED.is_member,
           enabled = EXCLUDED.enabled,
+          mode = EXCLUDED.mode,
           scope = EXCLUDED.scope,
+          board_ids = EXCLUDED.board_ids,
           trigger_mode = EXCLUDED.trigger_mode,
           allow_channel_members = EXCLUDED.allow_channel_members,
           playbook = EXCLUDED.playbook,

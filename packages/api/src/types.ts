@@ -5188,7 +5188,9 @@ export interface SlackOpsChannelView {
   isPrivate: boolean
   isMember: boolean
   enabled: boolean
+  mode: 'playbook' | 'assistant'
   scope: Scope
+  boardIds: number[]
   triggerMode: SlackOpsTriggerMode
   allowChannelMembers: boolean
   playbook: string
@@ -5201,7 +5203,9 @@ export interface SlackOpsChannelView {
 
 export interface UpdateSlackOpsChannelInput {
   enabled?: boolean
+  mode?: 'playbook' | 'assistant'
   scope?: Scope
+  boardIds?: number[]
   triggerMode?: SlackOpsTriggerMode
   allowChannelMembers?: boolean
   playbook?: string

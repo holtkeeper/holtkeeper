@@ -1853,6 +1853,13 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX repo_snapshot_files_blob_idx ON repo_snapshot_files (blob_sha);
     `,
   },
+  {
+    version: 58,
+    sql: `
+      ALTER TABLE slack_ops_channels ADD COLUMN mode TEXT;
+      ALTER TABLE slack_ops_channels ADD COLUMN board_ids TEXT;
+    `,
+  },
 ]
 
 /**

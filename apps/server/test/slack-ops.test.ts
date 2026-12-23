@@ -1883,4 +1883,250 @@ describe('Slack release and deploy agent', () => {
     expect((await app.request('/api/slack/ops/memories')).status).toBe(403)
     expect((await app.request('/api/slack/ops/activity')).status).toBe(403)
   })
+
+  test('shows non-admins only Slack channels where they are a member, while admins see all channels', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.users.putUser({
+      id: 'u-bob',
+      name: 'Bob Member',
+      email: 'bob@example.com',
+      grants: [
+        {
+          scope: { repos: ['gl:acme/web'] },
+          actions: ['releases:read', 'analyses:run'],
+        },
+      ],
+      disabled: false,
+      sessionVersion: 1,
+      createdAt: NOW_ISO,
+    })
+
+    await store.users.putUser({
+      id: 'u-carol',
+      name: 'Carol Unlinked',
+      email: 'carol@example.com',
+      grants: [
+        {
+          scope: { repos: ['gl:acme/web'] },
+          actions: ['releases:read'],
+        },
+      ],
+      disabled: false,
+      sessionVersion: 1,
+      createdAt: NOW_ISO,
+    })
+
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test-token'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-admin',
+    })
+
+    await Promise.all(
+      [
+        { id: 'C_FRONTEND', name: 'frontend', enabled: true },
+        { id: 'C_BACKEND', name: 'backend', enabled: true },
+        { id: 'C_RANDOM', name: 'random', enabled: false },
+      ].map((ch) =>
+        store.slackOps!.putChannel({
+          channelId: ch.id,
+          name: ch.name,
+          isPrivate: false,
+          isMember: true,
+          enabled: ch.enabled,
+          scope: { repos: ['gl:acme/web'] },
+          triggerMode: 'smart',
+          allowChannelMembers: false,
+          playbook: '',
+          notableJobPatterns: [],
+          updatedAt: NOW_ISO,
+        }),
+      ),
+    )
+
+    await store.slackOps!.putWatcher({
+      id: 'sw-fe',
+      channelId: 'C_FRONTEND',
+      threadTs: '1.1',
+      repo: 'gl:acme/web',
+      kind: 'mr-merge',
+      status: 'active',
+      target: { mrIid: 1 },
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+    })
+    await store.slackOps!.putWatcher({
+      id: 'sw-be',
+      channelId: 'C_BACKEND',
+      threadTs: '2.1',
+      repo: 'gl:acme/web',
+      kind: 'mr-merge',
+      status: 'active',
+      target: { mrIid: 2 },
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+    })
+
+    let currentPrincipal:
+      | {
+          id: string
+          name: string
+          email?: string
+          provider: string
+          grants: {
+            scope: { all?: boolean; repos?: string[] }
+            actions: ('*' | 'releases:read' | 'analyses:run' | 'settings:read')[]
+          }[]
+        }
+      | undefined
+
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => currentPrincipal,
+    }
+
+    const slackFetch: typeof fetch = (async (input) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const url = new URL(rawUrl)
+      if (url.pathname.endsWith('/auth.test')) {
+        return json({ ok: true, bot_id: 'B1', user_id: 'U_BOT', team: 'Acme', team_id: 'T1' })
+      }
+      if (url.pathname.endsWith('/users.lookupByEmail')) {
+        const email = url.searchParams.get('email')
+        if (email === 'bob@example.com') {
+          return json({
+            ok: true,
+            user: {
+              id: 'U_BOB',
+              name: 'bob',
+              real_name: 'Bob Member',
+              is_bot: false,
+              profile: { email: 'bob@example.com' },
+            },
+          })
+        }
+        return json({ ok: false, error: 'users_not_found' })
+      }
+      if (url.pathname.endsWith('/users.conversations')) {
+        const userId = url.searchParams.get('user')
+        if (userId === 'U_BOB') {
+          return json({
+            ok: true,
+            channels: [{ id: 'C_FRONTEND', name: 'frontend', is_private: false }],
+          })
+        }
+        return json({ ok: true, channels: [] })
+      }
+      return json({ ok: true })
+    }) as typeof fetch
+
+    const app = createApp({
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      slackFetch,
+      now: () => new Date(NOW_ISO),
+    })
+
+    currentPrincipal = {
+      id: 'u-bob',
+      name: 'Bob Member',
+      provider: 'test',
+      grants: [{ scope: { repos: ['gl:acme/web'] }, actions: ['releases:read', 'analyses:run'] }],
+    }
+
+    const bobChannelsRes = await app.request('/api/slack/ops/channels')
+    expect(bobChannelsRes.status).toBe(200)
+    const bobChannels = (await bobChannelsRes.json()) as { channels: { channelId: string }[] }
+    expect(bobChannels.channels.map((c) => c.channelId)).toEqual(['C_FRONTEND'])
+
+    const bobOverviewRes = await app.request('/api/slack/ops/overview')
+    expect(bobOverviewRes.status).toBe(200)
+    const bobOverview = (await bobOverviewRes.json()) as {
+      manifestYaml: string
+      totals: { channels: number; activeChannels: number; activeWatchers: number; memories: number }
+    }
+    expect(bobOverview.totals).toEqual({
+      channels: 1,
+      activeChannels: 1,
+      activeWatchers: 1,
+      memories: 0,
+    })
+    expect(bobOverview.manifestYaml).toBe('')
+
+    expect((await app.request('/api/slack/ops/channels/C_FRONTEND')).status).toBe(200)
+    expect((await app.request('/api/slack/ops/channels/C_FRONTEND/inspect')).status).toBe(200)
+    expect((await app.request('/api/slack/ops/channels/C_BACKEND')).status).toBe(403)
+    expect((await app.request('/api/slack/ops/channels/C_BACKEND/inspect')).status).toBe(403)
+    expect(
+      (
+        await app.request('/api/slack/ops/simulate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channelId: 'C_BACKEND', text: 'status' }),
+        })
+      ).status,
+    ).toBe(403)
+
+    currentPrincipal = {
+      id: 'u-carol',
+      name: 'Carol Unlinked',
+      email: 'carol@example.com',
+      provider: 'test',
+      grants: [{ scope: { repos: ['gl:acme/web'] }, actions: ['releases:read'] }],
+    }
+    const carolChannels = (await (await app.request('/api/slack/ops/channels')).json()) as {
+      channels: { channelId: string }[]
+    }
+    expect(carolChannels.channels).toEqual([])
+
+    currentPrincipal = {
+      id: 'u-admin',
+      name: 'Admin User',
+      email: 'admin-not-in-slack@example.com',
+      provider: 'test',
+      grants: [{ scope: { all: true }, actions: ['settings:read'] }],
+    }
+    const adminChannels = (await (await app.request('/api/slack/ops/channels')).json()) as {
+      channels: { channelId: string }[]
+    }
+    expect(adminChannels.channels.map((c) => c.channelId).toSorted()).toEqual([
+      'C_BACKEND',
+      'C_FRONTEND',
+      'C_RANDOM',
+    ])
+    const adminOverview = (await (await app.request('/api/slack/ops/overview')).json()) as {
+      manifestYaml: string
+      totals: { channels: number; activeChannels: number; activeWatchers: number }
+    }
+    expect(adminOverview.totals).toMatchObject({
+      channels: 3,
+      activeChannels: 2,
+      activeWatchers: 2,
+    })
+    expect(adminOverview.manifestYaml).toContain('display_information:')
+  })
 })

@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite'
 
 import type {
+  SlackOpsChannelMode,
   SlackOpsChannelRecord,
   SlackOpsMemoryKind,
   SlackOpsMemoryRecord,
@@ -20,7 +21,9 @@ interface ChannelRow {
   is_private: number
   is_member: number
   enabled: number
+  mode: SlackOpsChannelMode | null
   scope: string
+  board_ids: string | null
   trigger_mode: SlackOpsTriggerMode
   allow_channel_members: number
   playbook: string
@@ -91,7 +94,9 @@ const toChannel = (row: ChannelRow): SlackOpsChannelRecord => ({
   isPrivate: row.is_private !== 0,
   isMember: row.is_member !== 0,
   enabled: row.enabled !== 0,
+  ...(row.mode !== null && { mode: row.mode }),
   scope: JSON.parse(row.scope),
+  ...(row.board_ids !== null && { boardIds: JSON.parse(row.board_ids) }),
   triggerMode: row.trigger_mode,
   allowChannelMembers: row.allow_channel_members !== 0,
   playbook: row.playbook,
@@ -166,15 +171,17 @@ export function sqliteSlackOps(db: Database): SlackOpsStore {
     ),
     putChannel: db.query(
       `INSERT INTO slack_ops_channels (
-        channel_id, name, is_private, is_member, enabled, scope, trigger_mode,
+        channel_id, name, is_private, is_member, enabled, mode, scope, board_ids, trigger_mode,
         allow_channel_members, playbook, notable_job_patterns, language, updated_at, updated_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(channel_id) DO UPDATE SET
         name = excluded.name,
         is_private = excluded.is_private,
         is_member = excluded.is_member,
         enabled = excluded.enabled,
+        mode = excluded.mode,
         scope = excluded.scope,
+        board_ids = excluded.board_ids,
         trigger_mode = excluded.trigger_mode,
         allow_channel_members = excluded.allow_channel_members,
         playbook = excluded.playbook,
@@ -271,7 +278,9 @@ export function sqliteSlackOps(db: Database): SlackOpsStore {
         channel.isPrivate ? 1 : 0,
         channel.isMember ? 1 : 0,
         channel.enabled ? 1 : 0,
+        channel.mode ?? null,
         JSON.stringify(channel.scope),
+        channel.boardIds !== undefined ? JSON.stringify(channel.boardIds) : null,
         channel.triggerMode,
         channel.allowChannelMembers ? 1 : 0,
         channel.playbook,

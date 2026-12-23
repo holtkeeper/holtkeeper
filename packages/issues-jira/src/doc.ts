@@ -9,6 +9,7 @@ export type JiraInline =
   | { kind: 'text'; text: string; strong?: boolean; code?: boolean; muted?: boolean }
   | { kind: 'link'; text: string; href: string; code?: boolean }
   | { kind: 'lozenge'; text: string; tone: JiraLozengeTone }
+  | { kind: 'mention'; id: string; text: string }
 
 /** Block-level content of a structured Jira comment. */
 export type JiraBlock =
@@ -60,6 +61,20 @@ const wikiPanelColor: Record<JiraPanelTone, { border: string; bg: string }> = {
 }
 
 function renderAdfInline(node: JiraInline): Record<string, unknown>[] {
+  if (node.kind === 'mention') {
+    const id = node.id.trim()
+    if (!id) return []
+    const label = node.text.trim()
+    return [
+      {
+        type: 'mention',
+        attrs: {
+          id,
+          ...(label ? { text: label.startsWith('@') ? label : `@${label}` } : {}),
+        },
+      },
+    ]
+  }
   if (node.kind === 'lozenge') {
     const label = node.text.trim()
     if (!label) return []
@@ -212,6 +227,10 @@ const singleLine = (text: string) => text.replaceAll(/\s+/gu, ' ').trim()
 
 function renderWikiInline(node: JiraInline, inTable = false): string {
   const clean = (value: string) => (inTable ? singleLine(value) : value.replaceAll('\r\n', '\n'))
+  if (node.kind === 'mention') {
+    const id = singleLine(node.id).replaceAll(/[\]|{}]/gu, '')
+    return id ? `[~${id}]` : ''
+  }
   if (node.kind === 'lozenge') {
     const label = singleLine(node.text).replaceAll(/[|}[\]{}]/gu, '')
     return label ? `{status:colour=${wikiLozengeColor[node.tone]}|title=${label}}` : ''

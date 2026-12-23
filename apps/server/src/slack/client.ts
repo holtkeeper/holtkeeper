@@ -92,6 +92,8 @@ export interface SlackDirectory {
   authTest(): Promise<SlackBotInfo | undefined>
   listChannels(): Promise<SlackChannelInfo[]>
   userInfo(userId: string): Promise<SlackUserInfo | undefined>
+  lookupUserByEmail?(email: string): Promise<SlackUserInfo | undefined>
+  listUserChannels?(userId: string): Promise<string[]>
   listUserGroups?(): Promise<SlackUserGroupInfo[]>
   listThreadReplies?(input: {
     channel: string
@@ -360,6 +362,25 @@ const threadRepliesSchema = z.object({
 
 const MAX_DIRECTORY_CHANNELS = 500
 
+const toSlackUserInfo = (u: NonNullable<z.infer<typeof userInfoSchema>['user']>): SlackUserInfo => {
+  const name = u.name ?? u.id
+  const realName = u.real_name || u.profile?.real_name || u.profile?.display_name || name
+  const email = u.profile?.email
+  const isGuest =
+    u.is_restricted === true ||
+    u.is_ultra_restricted === true ||
+    u.is_stranger === true ||
+    u.is_invited_user === true
+  return {
+    id: u.id,
+    name,
+    realName,
+    ...(email ? { email } : {}),
+    isBot: u.is_bot === true,
+    ...(isGuest ? { isGuest: true } : {}),
+  }
+}
+
 export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
   const fetchFn = options.fetch ?? fetch
   const baseUrl = options.baseUrl ?? 'https://slack.com/api'
@@ -428,23 +449,39 @@ export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
       const raw = await getJson('users.info', { user: userId })
       const parsed = userInfoSchema.safeParse(raw)
       if (!parsed.success || parsed.data.ok !== true || !parsed.data.user) return undefined
-      const u = parsed.data.user
-      const name = u.name ?? u.id
-      const realName = u.real_name || u.profile?.real_name || u.profile?.display_name || name
-      const email = u.profile?.email
-      const isGuest =
-        u.is_restricted === true ||
-        u.is_ultra_restricted === true ||
-        u.is_stranger === true ||
-        u.is_invited_user === true
-      return {
-        id: u.id,
-        name,
-        realName,
-        ...(email ? { email } : {}),
-        isBot: u.is_bot === true,
-        ...(isGuest ? { isGuest: true } : {}),
+      return toSlackUserInfo(parsed.data.user)
+    },
+    async lookupUserByEmail(email) {
+      const raw = await getJson('users.lookupByEmail', { email })
+      const parsed = userInfoSchema.safeParse(raw)
+      if (!parsed.success || parsed.data.ok !== true || !parsed.data.user) return undefined
+      return toSlackUserInfo(parsed.data.user)
+    },
+    async listUserChannels(userId) {
+      const out: string[] = []
+      let cursor = ''
+      while (out.length < MAX_DIRECTORY_CHANNELS) {
+        const params: Record<string, string> = {
+          user: userId,
+          types: 'public_channel,private_channel',
+          exclude_archived: 'true',
+          limit: '200',
+          ...(cursor ? { cursor } : {}),
+        }
+        // oxlint-disable-next-line no-await-in-loop -- sequential Slack cursor pagination
+        const raw = await getJson('users.conversations', params)
+        const parsed = conversationsPageSchema.safeParse(raw)
+        if (!parsed.success || parsed.data.ok !== true) break
+        for (const ch of parsed.data.channels ?? []) {
+          if (ch.is_archived) continue
+          out.push(ch.id)
+          if (out.length >= MAX_DIRECTORY_CHANNELS) break
+        }
+        const next = parsed.data.response_metadata?.next_cursor?.trim() ?? ''
+        if (!next) break
+        cursor = next
       }
+      return out
     },
     async listUserGroups() {
       const raw = await getJson('usergroups.list')
