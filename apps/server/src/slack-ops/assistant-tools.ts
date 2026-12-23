@@ -5,6 +5,7 @@ import type { RepoRef } from '@holtkeeper/forge'
 import { z } from 'zod'
 
 import { embedQuery } from '../atlassian-index/embeddings.ts'
+import { confluenceImageText, pendingImageRefs } from '../atlassian-index/image-text.ts'
 import { atlassianIndexerFor } from '../atlassian-index/indexer.ts'
 import { type ServerDeps, parseRepo } from '../context.ts'
 import { userJiraServiceFor } from '../jira-qa/user-connection.ts'
@@ -525,6 +526,8 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         onProgress?.({ phase: 'tool', label: `Reading ${pages.length} Confluence page(s)…` })
         const refs = [...new Set(pages.map((p) => p.trim()))]
         const perPage = Math.max(3000, Math.floor(READ_BUDGET_CHARS / refs.length))
+        const imageBudgetPerPage = Math.max(2, Math.min(5, Math.floor(8 / refs.length)))
+        const imgText = confluenceImageText(deps)
         const idx = deps.store.atlassianIndex
         const pool = await userJira
           .resolveConfluenceIndexingPool()
@@ -543,6 +546,28 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
                 accessVerified: false,
               }
             }
+            let bodyText = indexed.bodyText
+            if (pendingImageRefs(bodyText).length > 0) {
+              const source =
+                pool.clients.find((c) => c.sourceId === indexed.indexedBy)?.client ??
+                (pool.mode === 'global' ? pool.clients[0]?.client : undefined)
+              const enriched = await imgText
+                .enrich({
+                  pageId: indexed.pageId,
+                  title: indexed.title,
+                  markdown: bodyText,
+                  ...(source ? { source, budget: imageBudgetPerPage, timeoutMs: 18_000 } : {}),
+                })
+                .catch(() => undefined)
+              if (enriched && enriched.markdown !== bodyText) {
+                bodyText = enriched.markdown
+                deps.onBackground?.(
+                  atlassianIndexerFor(deps)
+                    .indexConfluencePageMarkdown(indexed.pageId, bodyText)
+                    .catch(() => undefined),
+                )
+              }
+            }
             return {
               pageId: indexed.pageId,
               title: indexed.title,
@@ -551,7 +576,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
               accessVerified: true,
               path: indexed.ancestors.map((a) => a.title),
               updatedAt: indexed.pageUpdatedAt,
-              content: clip(indexed.bodyText, perPage),
+              content: clip(bodyText, perPage),
             }
           }
           const first = pool.clients[0]
@@ -561,6 +586,20 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           if (!(await canReadPage(live.id, first.sourceId))) {
             return { pageId: live.id, title: live.title, url: live.url, accessVerified: false }
           }
+          let bodyMarkdown = live.bodyMarkdown
+          if (pendingImageRefs(bodyMarkdown).length > 0) {
+            const enriched = await imgText
+              .enrich({
+                pageId: live.id,
+                title: live.title,
+                markdown: bodyMarkdown,
+                source: first.client,
+                budget: imageBudgetPerPage,
+                timeoutMs: 18_000,
+              })
+              .catch(() => undefined)
+            if (enriched) bodyMarkdown = enriched.markdown
+          }
           return {
             pageId: live.id,
             title: live.title,
@@ -568,7 +607,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
             url: live.url,
             accessVerified: true,
             updatedAt: live.updatedAt,
-            content: clip(live.bodyMarkdown, perPage),
+            content: clip(bodyMarkdown, perPage),
           }
         })
         return JSON.stringify({ count: results.length, pages: results }, null, 2)

@@ -310,6 +310,16 @@ ${mcpAppBridgeScript('holtkeeper-confluence')}
       } else {
         html += ui.renderText(page.bodyMarkdown || '');
       }
+      const imageDescs = state.imageDescriptions && typeof state.imageDescriptions === 'object'
+        ? Object.entries(state.imageDescriptions)
+        : [];
+      if (imageDescs.length) {
+        html += '<section class="hk-section"><details class="cf-expand"><summary>Extracted diagrams &amp; image text (' + imageDescs.length + ')</summary><div class="cf-expand-body">';
+        for (const [imgName, imgText] of imageDescs) {
+          html += '<div style="margin-bottom:10px;"><div class="mono muted" style="font-size:11.5px;margin-bottom:4px;">' + bridge.escape(imgName) + '</div>' + ui.renderText(String(imgText || '')) + '</div>';
+        }
+        html += '</div></details></section>';
+      }
       if (linkedKeys.length || linkedFigma.length) {
         html += '<section class="hk-section"><div class="row">';
         for (const key of linkedKeys.slice(0, 12)) {
@@ -358,7 +368,11 @@ ${mcpAppBridgeScript('holtkeeper-confluence')}
           html += '<img class="hk-att-thumb" src="' + bridge.escape(src) + '" alt="' + bridge.escape(att.filename) + '" data-zoom-src="' + bridge.escape(src) + '" data-zoom-title="' + bridge.escape(att.filename) + '"' + (att.downloadUrl ? ' data-zoom-download="' + bridge.escape(att.downloadUrl) + '"' : '') + ' />';
           html += '<div class="hk-att-foot"><span class="hk-att-name">' + bridge.escape(att.filename) + '</span>';
           if (att.downloadUrl) html += '<button class="btn sm ghost" data-link="' + bridge.escape(att.downloadUrl) + '">↓</button>';
-          html += '</div></div>';
+          html += '</div>';
+          if (att.visualDescription) {
+            html += '<details class="cf-expand" style="margin:0 8px 8px;"><summary style="font-size:11px;">Diagram / image text</summary><div class="cf-expand-body" style="font-size:11.5px;">' + ui.renderText(String(att.visualDescription)) + '</div></details>';
+          }
+          html += '</div>';
         }
         html += '</div>';
       }

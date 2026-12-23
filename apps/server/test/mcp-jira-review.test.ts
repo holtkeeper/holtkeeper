@@ -759,8 +759,10 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     )
 
     let confVersion = 2
+    const bigFsmPng = new Uint8Array(4096)
+    bigFsmPng.set(SAMPLE_PNG, 0)
     let confBody =
-      '<h2>Overview</h2><ac:structured-macro ac:name="info"><ac:rich-text-body><p>Keep this callout</p></ac:rich-text-body></ac:structured-macro><h2>Rounding rules</h2><p>Round half up to 2 decimal places.</p>'
+      '<h2>Overview</h2><ac:structured-macro ac:name="info"><ac:rich-text-body><p>Keep this callout</p></ac:rich-text-body></ac:structured-macro><ac:structured-macro ac:name="drawio"><ac:parameter ac:name="diagramName">checkout-fsm</ac:parameter></ac:structured-macro><h2>Rounding rules</h2><p>Round half up to 2 decimal places.</p>'
     const confluenceFetch = async (input: string, init: RequestInit) => {
       const url = new URL(input)
       if (url.pathname === '/wiki/rest/api/space') {
@@ -825,7 +827,29 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
         return json({ results: [] })
       }
       if (url.pathname.endsWith('/child/attachment') && init.method === 'GET') {
-        return json({ results: [] })
+        return json({
+          results: [
+            {
+              id: 'att-cf-1',
+              title: 'checkout-fsm.png',
+              metadata: { mediaType: 'image/png' },
+              extensions: { mediaType: 'image/png', fileSize: bigFsmPng.byteLength },
+              _links: { download: '/download/attachments/3447488522/checkout-fsm.png' },
+            },
+          ],
+        })
+      }
+      if (url.pathname === '/wiki/rest/api/content/att-cf-1' && init.method === 'GET') {
+        return json({
+          id: 'att-cf-1',
+          title: 'checkout-fsm.png',
+          metadata: { mediaType: 'image/png' },
+          extensions: { mediaType: 'image/png', fileSize: bigFsmPng.byteLength },
+          _links: { download: '/download/attachments/3447488522/checkout-fsm.png' },
+        })
+      }
+      if (url.pathname === '/wiki/download/attachments/3447488522/checkout-fsm.png') {
+        return new Response(bigFsmPng, { headers: { 'content-type': 'image/png' } })
       }
       if (url.pathname === '/wiki/rest/api/content' && init.method === 'POST') {
         return json({ id: '9001', _links: { webui: '/spaces/PD/pages/3447488522' } }, 200)
@@ -845,6 +869,15 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
       jiraFetch,
       confluenceFetch,
       figmaFetch,
+      agentFor: async () => ({
+        name: 'vision-mcp-test',
+        run: async (task) => ({
+          text: task.prompt.includes('Confluence page image')
+            ? 'State machine of checkout payment.\n```mermaid\nstateDiagram-v2\n  CartReady --> PaymentAuthorized: authorize\n```'
+            : 'UI screenshot description.',
+          turns: 1,
+        }),
+      }),
       now: () => new Date('2026-12-22T09:30:00.000Z'),
     }
 
@@ -1443,11 +1476,26 @@ describe('MCP Jira hybrid toolset, Review thread interactions and MCP Apps', () 
     const confTiny = (await rpc('tools/call', {
       name: 'confluence_read',
       arguments: { url: 'https://widgets.atlassian.net/wiki/x/tinySpec' },
-    })) as { structuredContent: { page: { id: string; title: string } } }
+    })) as {
+      content: { type: string; text: string }[]
+      structuredContent: {
+        page: { id: string; title: string; bodyMarkdown: string }
+        imageDescriptions?: Record<string, string>
+        attachments: { filename: string; visualDescription?: string }[]
+      }
+    }
     expect(confTiny.structuredContent.page).toMatchObject({
       id: '3447488522',
       title: 'Checkout Spec',
     })
+    expect(confTiny.content[0]?.text).toContain('CartReady --> PaymentAuthorized: authorize')
+    expect(confTiny.structuredContent.imageDescriptions?.['checkout-fsm.png']).toContain(
+      'stateDiagram-v2',
+    )
+    expect(confTiny.structuredContent.attachments[0]?.visualDescription).toContain(
+      'CartReady --> PaymentAuthorized',
+    )
+    expect(confTiny.structuredContent.page.bodyMarkdown).not.toContain('[image text:')
 
     const confEdited = (await rpc('tools/call', {
       name: 'confluence_write',

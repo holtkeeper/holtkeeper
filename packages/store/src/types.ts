@@ -2392,4 +2392,9 @@ export interface AtlassianIndexStore {
     chunks: readonly IndexedAtlassianChunk[],
   ): Promise<void>
   listDocsWithoutChunks(kind: AtlassianDocKind, limit: number): Promise<string[]>
+  scanConfluencePages(input: {
+    contains: string
+    afterPageId?: string
+    limit: number
+  }): Promise<IndexedConfluencePageRecord[]>
 }

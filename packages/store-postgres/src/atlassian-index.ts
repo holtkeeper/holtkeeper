@@ -790,6 +790,15 @@ export function postgresAtlassianIndex(
               LIMIT ${limit}`
       return rows.map((row) => row.id)
     },
+    async scanConfluencePages({ contains, afterPageId, limit }) {
+      const { sql, t } = await db()
+      const rows: ConfluenceRow[] = await sql`
+        SELECT * FROM ${t.atlassianConfluencePages}
+        WHERE page_id COLLATE "C" > ${afterPageId ?? ''} AND strpos(body_text, ${contains}) > 0
+        ORDER BY page_id COLLATE "C"
+        LIMIT ${limit}`
+      return rows.map(toPage)
+    },
     async stats(): Promise<AtlassianIndexStats> {
       const { sql, t } = await db()
       const [jiraStats]: {

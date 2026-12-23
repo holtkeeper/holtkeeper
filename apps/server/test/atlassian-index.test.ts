@@ -517,5 +517,84 @@ describe('Atlassian historical backfill, rate limiting, and knowledge stats', ()
     })
     await indexer.sweep({ maxJira: 1, maxConfluence: 1 })
     expect(indexer.hasChunkBacklog()).toBe(false)
+
+    const fsmPng = new Uint8Array(4096)
+    let visionCalls = 0
+    deps.agentFor = async () => ({
+      name: 'vision-fake',
+      run: async () => {
+        visionCalls += 1
+        return {
+          text: [
+            'State machine of Baccarat round.',
+            '```mermaid',
+            'stateDiagram-v2',
+            '  BettingOpen --> BettingClosed: noMoreBets',
+            '  BettingClosed --> PayoutSettled: cardsDealt',
+            '```',
+            '- BettingOpen -> BettingClosed: noMoreBets',
+            '- BettingClosed -> PayoutSettled: cardsDealt',
+          ].join('\n'),
+          turns: 1,
+        }
+      },
+    })
+    const prevConfluenceFetch = deps.confluenceFetch!
+    deps.confluenceFetch = async (input, init) => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/pages/950/attachments')) {
+        return json({
+          results: [
+            {
+              id: 'att-950',
+              title: 'round-fsm.png',
+              mediaType: 'image/png',
+              fileSize: fsmPng.byteLength,
+              downloadLink: '/download/attachments/950/round-fsm.png',
+            },
+          ],
+        })
+      }
+      if (url.pathname.endsWith('/attachments/att-950')) {
+        return json({
+          id: 'att-950',
+          title: 'round-fsm.png',
+          mediaType: 'image/png',
+          fileSize: fsmPng.byteLength,
+          downloadLink: '/download/attachments/950/round-fsm.png',
+        })
+      }
+      if (url.pathname.includes('/download/attachments/950/round-fsm.png')) {
+        return new Response(fsmPng, { headers: { 'Content-Type': 'image/png' } })
+      }
+      return prevConfluenceFetch(input, init)
+    }
+
+    await store.atlassianIndex!.upsertConfluencePages([
+      {
+        pageId: '950',
+        spaceKey: 'ENG',
+        title: 'Baccarat Round Architecture',
+        metaText: 'ENG Baccarat',
+        bodyText: '## Lifecycle\n\n![round-fsm.png](attachment:round-fsm.png)',
+        versionNumber: 1,
+        isRestricted: false,
+        indexedBy: 'global',
+        labels: [],
+        headings: ['Lifecycle'],
+        ancestors: [],
+        url: 'https://acme.atlassian.net/wiki/pages/950',
+        indexedAt: new Date(clock.now()).toISOString(),
+      },
+    ])
+
+    await indexer.sweep({ maxJira: 1, maxConfluence: 1 })
+    expect(visionCalls).toBe(1)
+    const fsmHits = await store.atlassianIndex!.searchConfluencePages({
+      queries: ['BettingClosed PayoutSettled noMoreBets'],
+    })
+    expect(fsmHits[0]?.page.pageId).toBe('950')
+    expect(fsmHits[0]?.passages?.[0]?.text).toContain('stateDiagram-v2')
+    expect(fsmHits[0]?.passages?.[0]?.text).toContain('PayoutSettled')
   })
 })

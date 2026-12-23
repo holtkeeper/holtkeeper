@@ -169,6 +169,11 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
        WHERE NOT EXISTS (SELECT 1 FROM atlassian_chunks c WHERE c.kind = 'jira' AND c.doc_id = i.issue_key)
        ORDER BY COALESCE(issue_updated_at, indexed_at) DESC LIMIT ?`,
     ),
+    scanPages: db.query<ConfluenceRow, [string, string, number]>(
+      `SELECT * FROM atlassian_confluence_pages
+       WHERE page_id > ? AND instr(body_text, ?) > 0
+       ORDER BY page_id LIMIT ?`,
+    ),
     pagesWithoutChunks: db.query<{ id: string }, [number]>(
       `SELECT page_id AS id FROM atlassian_confluence_pages p
        WHERE NOT EXISTS (SELECT 1 FROM atlassian_chunks c WHERE c.kind = 'confluence' AND c.doc_id = p.page_id)
@@ -661,6 +666,9 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
       const rows =
         kind === 'jira' ? sql.jiraWithoutChunks.all(limit) : sql.pagesWithoutChunks.all(limit)
       return rows.map((row) => row.id)
+    },
+    async scanConfluencePages({ contains, afterPageId, limit }) {
+      return sql.scanPages.all(afterPageId ?? '', contains, limit).map(toPage)
     },
     async stats(): Promise<AtlassianIndexStats> {
       const jiraRow = sql.jiraStats.get()

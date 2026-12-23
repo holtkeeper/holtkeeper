@@ -10,7 +10,7 @@ const DEFAULT_TIMEOUT_MS = 8000
 const MAX_COST_USD = 0.05
 const MAX_DESCRIPTION_CHARS = 2400
 
-type VisualDescribeKind = 'jira-attachment' | 'figma-preview'
+type VisualDescribeKind = 'jira-attachment' | 'figma-preview' | 'confluence-image'
 
 export interface VisualDescribeInput {
   kind: VisualDescribeKind
@@ -28,6 +28,7 @@ const SYSTEM_PROMPTS: Record<VisualDescribeKind, string> = {
     'Produce 3 to 8 concise bullet lines in plain Markdown:',
     '- Transcribe visible UI text, labels, numbers, currencies, and error codes verbatim (keep original language).',
     '- Identify the screen, component, or state depicted.',
+    '- If the image depicts a state machine, flowchart, sequence/architecture diagram, or table, reproduce it as a fenced mermaid block (with all nodes, edges, conditions, and transitions) or Markdown table.',
     '- Call out visible bugs, truncation, overlap, alignment issues, arrows, highlights, or annotations.',
     'Do not speculate beyond what is visibly present. No preamble.',
   ].join('\n'),
@@ -39,6 +40,27 @@ const SYSTEM_PROMPTS: Record<VisualDescribeKind, string> = {
     '- Note colors, gradients, glows, borders, icons, illustrations, and implementation-critical visual details.',
     'Do not speculate beyond what is visibly present. No preamble.',
   ].join('\n'),
+  'confluence-image': [
+    'You convert an image embedded in a Confluence page into text, for search indexing and for agents that cannot view images.',
+    'Write plain Markdown without preamble. Start with one sentence naming what the image is (state machine, flowchart, sequence or architecture diagram, table, chart, screenshot, photo).',
+    '- State machines, flowcharts, sequence and architecture diagrams: reproduce them as a fenced mermaid block (stateDiagram-v2, flowchart TD or sequenceDiagram) with every node, edge, condition and label copied verbatim, then list each transition as a bullet like `A -> B: label`.',
+    '- Tables and forms: reproduce them as a Markdown table.',
+    '- Charts: axes, series, units and key values.',
+    '- Screenshots: name the screen and transcribe visible text, numbers, errors and states verbatim.',
+    'Keep the original language of all visible text. Never invent anything that is not visible; mark unreadable parts as [unreadable].',
+  ].join('\n'),
+}
+
+const MAX_CHARS: Record<VisualDescribeKind, number> = {
+  'jira-attachment': MAX_DESCRIPTION_CHARS,
+  'figma-preview': MAX_DESCRIPTION_CHARS,
+  'confluence-image': 8000,
+}
+
+const PROMPT_LEADS: Record<VisualDescribeKind, string> = {
+  'jira-attachment': 'Describe this Jira image attachment for a coding agent.',
+  'figma-preview': 'Describe this Figma design preview for a coding agent.',
+  'confluence-image': 'Convert this Confluence page image into text.',
 }
 
 const cleanMime = (raw: string): string => raw.split(';')[0]?.trim().toLowerCase() || 'image/png'
@@ -96,9 +118,7 @@ export function createVisualDescriber(deps: Pick<ServerDeps, 'agentFor' | 'store
         }
 
         const promptParts = [
-          input.kind === 'jira-attachment'
-            ? 'Describe this Jira image attachment for a coding agent.'
-            : 'Describe this Figma design preview for a coding agent.',
+          PROMPT_LEADS[input.kind],
           ...(input.label ? [`Label: ${input.label}`] : []),
           ...(input.context ? [`Context: ${input.context}`] : []),
         ]
@@ -117,7 +137,7 @@ export function createVisualDescriber(deps: Pick<ServerDeps, 'agentFor' | 'store
           }),
           timeoutMs,
         )
-        const text = result?.text?.trim().slice(0, MAX_DESCRIPTION_CHARS)
+        const text = result?.text?.trim().slice(0, MAX_CHARS[input.kind])
         if (!text) return undefined
         if (kv) await kv.set(key, text, CACHE_TTL_SECONDS).catch(() => {})
         return text

@@ -227,5 +227,19 @@ export function atlassianIndexStoreTests(store: () => Store): void {
     expect(await idx.deleteConfluencePage('301')).toBe(true)
     await idx.upsertConfluencePages([confPage('301', { title: 'Baccarat environments' })])
     expect(await idx.listDocsWithoutChunks('confluence', 10)).toContain('301')
+
+    await idx.upsertConfluencePages([
+      confPage('410', { bodyText: 'see ![fsm.png](attachment:fsm.png)' }),
+      confPage('420', { bodyText: 'no images' }),
+      confPage('430', { bodyText: '![a.png](attachment:a.png)' }),
+    ])
+    const first = await idx.scanConfluencePages({ contains: '](attachment:', limit: 1 })
+    expect(first.map((p) => p.pageId)).toEqual(['410'])
+    const rest = await idx.scanConfluencePages({
+      contains: '](attachment:',
+      afterPageId: '410',
+      limit: 5,
+    })
+    expect(rest.map((p) => p.pageId)).toEqual(['430'])
   })
 }

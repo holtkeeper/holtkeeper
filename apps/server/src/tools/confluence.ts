@@ -19,6 +19,8 @@ import {
 import { extractFigmaUrls } from '@holtkeeper/figma'
 import { z } from 'zod'
 
+import { type ImageSource, confluenceImageText } from '../atlassian-index/image-text.ts'
+import { atlassianIndexerFor } from '../atlassian-index/indexer.ts'
 import { stageAttachmentDownload } from '../attachments/downloads.ts'
 import type { ServerDeps } from '../context.ts'
 import { type ResolvedConfluenceCaller, userJiraServiceFor } from '../jira-qa/user-connection.ts'
@@ -36,6 +38,7 @@ const JIRA_KEY_RE = /\b[A-Z][A-Z0-9_]+-\d+\b/gu
 interface EnrichedConfluenceAttachment extends ConfluenceAttachment {
   previewUrl?: string
   downloadUrl?: string
+  visualDescription?: string
 }
 
 export interface ConfluenceToolsAccess {
@@ -53,6 +56,23 @@ export interface ConfluenceToolsAccess {
     filename: string
     mimeType: string
   }): Promise<{ previewUrl?: string; downloadUrl?: string }>
+  enrichPageImages?(input: {
+    pageId: string
+    title: string
+    markdown: string
+    source: ImageSource
+    attachments: readonly ConfluenceAttachment[]
+    budget?: number
+    timeoutMs?: number
+  }): Promise<{ markdown: string; texts: Map<string, string> }>
+  describeAttachmentImage?(input: {
+    pageId: string
+    title: string
+    filename: string
+    mimeType: string
+    bytes: Uint8Array
+    size: number
+  }): Promise<string | undefined>
 }
 
 export function confluenceToolsAccess(
@@ -61,6 +81,7 @@ export function confluenceToolsAccess(
   options: { publicUrl?: string } = {},
 ): ConfluenceToolsAccess {
   const userJira = userJiraServiceFor(deps)
+  const imageText = confluenceImageText(deps)
 
   return {
     ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
@@ -106,6 +127,35 @@ export function confluenceToolsAccess(
         ...(staged.downloadUrl ? { downloadUrl: staged.downloadUrl } : {}),
       }
     },
+    enrichPageImages: async (input) => {
+      const enriched = await imageText.enrich({
+        pageId: input.pageId,
+        title: input.title,
+        markdown: input.markdown,
+        source: input.source,
+        attachments: input.attachments,
+        budget: input.budget ?? 6,
+        timeoutMs: input.timeoutMs ?? 15_000,
+      })
+      if (enriched.texts.size > 0 && enriched.markdown !== input.markdown) {
+        deps.onBackground?.(
+          atlassianIndexerFor(deps)
+            .indexConfluencePageMarkdown(input.pageId, enriched.markdown)
+            .catch(() => undefined),
+        )
+      }
+      return { markdown: enriched.markdown, texts: enriched.texts }
+    },
+    describeAttachmentImage: (input) =>
+      imageText.describeBytes({
+        pageId: input.pageId,
+        title: input.title,
+        filename: input.filename,
+        mimeType: input.mimeType,
+        bytes: input.bytes,
+        size: input.size,
+        timeoutMs: 15_000,
+      }),
   }
 }
 
@@ -208,6 +258,7 @@ async function buildPageResult(
     includeComments?: boolean
     includeChildren?: boolean
     attachmentId?: string
+    describeImages?: boolean
   } = {},
 ): Promise<McpToolResult> {
   const client = caller.client!
@@ -217,10 +268,28 @@ async function buildPageResult(
     client.listAttachments(page.id).catch(() => []),
   ])
 
-  const { items: attachments, attachmentUrls } = await access.prepareAttachments(
-    page.id,
-    rawAttachments,
-  )
+  const [{ items: preparedAttachments, attachmentUrls }, imageEnrichment] = await Promise.all([
+    access.prepareAttachments(page.id, rawAttachments),
+    options.describeImages !== false && access.enrichPageImages && page.bodyMarkdown
+      ? access
+          .enrichPageImages({
+            pageId: page.id,
+            title: page.title,
+            markdown: page.bodyMarkdown,
+            source: client,
+            attachments: rawAttachments,
+          })
+          .catch(() => ({ markdown: page.bodyMarkdown, texts: new Map<string, string>() }))
+      : Promise.resolve({ markdown: page.bodyMarkdown, texts: new Map<string, string>() }),
+  ])
+
+  const imageDescriptions = Object.fromEntries(imageEnrichment.texts)
+  const attachments: EnrichedConfluenceAttachment[] = preparedAttachments.map((att) => {
+    const desc =
+      imageEnrichment.texts.get(att.filename) ??
+      imageEnrichment.texts.get(att.filename.replace(/\.png$/iu, ''))
+    return desc ? { ...att, visualDescription: desc } : att
+  })
 
   let attachmentNote: string | undefined
   if (options.attachmentId) {
@@ -229,16 +298,36 @@ async function buildPageResult(
       .catch(mapConfluenceError)
     const cleanMime = downloaded.mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
     if (IMAGE_MIMES.has(cleanMime)) {
-      const staged = await access.stageBytes({
-        bytes: downloaded.bytes,
-        filename: downloaded.filename,
-        mimeType: cleanMime,
-      })
+      const [staged, visualDescription] = await Promise.all([
+        access.stageBytes({
+          bytes: downloaded.bytes,
+          filename: downloaded.filename,
+          mimeType: cleanMime,
+        }),
+        options.describeImages !== false && access.describeAttachmentImage
+          ? access
+              .describeAttachmentImage({
+                pageId: page.id,
+                title: page.title,
+                filename: downloaded.filename,
+                mimeType: cleanMime,
+                bytes: downloaded.bytes,
+                size: downloaded.size,
+              })
+              .catch(() => undefined)
+          : Promise.resolve(undefined),
+      ])
+      if (visualDescription) {
+        imageDescriptions[downloaded.filename] = visualDescription
+      }
       const urlParts = [
         staged.previewUrl ? `preview: ${staged.previewUrl}` : '',
         staged.downloadUrl ? `download: ${staged.downloadUrl}` : '',
       ].filter(Boolean)
-      attachmentNote = `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)})${urlParts.length ? ` — ${urlParts.join(' · ')}` : ''}.`
+      const header = `Loaded image attachment **${downloaded.filename}** (${cleanMime}, ${formatSize(downloaded.size)})${urlParts.length ? ` — ${urlParts.join(' · ')}` : ''}.`
+      attachmentNote = visualDescription
+        ? `${header}\n\n#### Diagram & visual transcription\n${visualDescription}`
+        : header
     } else if (
       cleanMime.startsWith('text/') ||
       cleanMime.includes('json') ||
@@ -285,7 +374,7 @@ async function buildPageResult(
   if (page.ancestors.length) {
     lines.push(`Path: ${page.ancestors.map((a) => a.title).join(' / ')} / ${page.title}`)
   }
-  if (page.bodyMarkdown) lines.push('', page.bodyMarkdown)
+  if (imageEnrichment.markdown) lines.push('', imageEnrichment.markdown)
   if (attachmentNote) lines.push('', attachmentNote)
   if (children.length) {
     lines.push('', `### Child pages (${children.length})`)
@@ -323,6 +412,7 @@ async function buildPageResult(
       children,
       comments,
       attachments,
+      ...(Object.keys(imageDescriptions).length ? { imageDescriptions } : {}),
       linkedJiraKeys,
       linkedFigmaUrls,
     },
@@ -375,6 +465,12 @@ export function confluenceToolset(access: ConfluenceToolsAccess): RegistryToolse
           attachmentId: z.string().trim().min(1).optional().describe('Attachment ID to inspect'),
           includeComments: z.boolean().optional().describe('Include comments (default true)'),
           includeChildren: z.boolean().optional().describe('Include child pages (default true)'),
+          describeImages: z
+            .boolean()
+            .optional()
+            .describe(
+              'Transcribe embedded diagrams, state machines, tables and screenshots into text/Mermaid (default true)',
+            ),
           limit: z.number().int().min(1).max(50).optional().describe('Max results'),
         }),
         readOnly: true,
@@ -492,6 +588,9 @@ export function confluenceToolset(access: ConfluenceToolsAccess): RegistryToolse
                 : {}),
               ...(rawInput.includeChildren !== undefined
                 ? { includeChildren: rawInput.includeChildren }
+                : {}),
+              ...(rawInput.describeImages !== undefined
+                ? { describeImages: rawInput.describeImages }
                 : {}),
               ...(rawInput.attachmentId ? { attachmentId: rawInput.attachmentId } : {}),
             })

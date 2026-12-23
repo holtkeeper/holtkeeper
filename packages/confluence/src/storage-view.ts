@@ -235,6 +235,19 @@ export function storageToMarkdown(storageXhtml: string): string {
       const body = storageToMarkdown(extractRichBody(inner)).trim()
       return `\n\n**${title}**\n\n${body}\n\n`
     }
+    if (name === 'drawio' || name === 'gliffy') {
+      const rawDiagram = (
+        params['diagramname'] ??
+        params['name'] ??
+        params['diagramdisplayname']
+      )?.trim()
+      if (rawDiagram) {
+        const pngName = /\.(?:png|jpe?g|webp|gif)$/iu.test(rawDiagram)
+          ? rawDiagram
+          : `${rawDiagram}.png`
+        return `\n\n![${rawDiagram}](attachment:${pngName})\n\n`
+      }
+    }
     const rich = extractRichBody(inner)
     return rich ? storageToMarkdown(rich) : extractPlainBody(inner)
   })
@@ -428,6 +441,26 @@ export function storageToRichHtml(
         stashed,
         `<details class="cf-expand"><summary>${escapeText(title)}</summary><div class="cf-expand-body">${body}</div></details>`,
       )
+    }
+    if (name === 'drawio' || name === 'gliffy') {
+      const rawDiagram = (
+        params['diagramname'] ??
+        params['name'] ??
+        params['diagramdisplayname']
+      )?.trim()
+      if (rawDiagram) {
+        const pngName = /\.(?:png|jpe?g|webp|gif)$/iu.test(rawDiagram)
+          ? rawDiagram
+          : `${rawDiagram}.png`
+        const mappedUrl = attachmentUrls[pngName] ?? attachmentUrls[rawDiagram]
+        if (mappedUrl) {
+          return stashBlock(
+            stashed,
+            `<img class="cf-inline-img" src="${escapeAttribute(mappedUrl)}" alt="${escapeAttribute(rawDiagram)}" data-zoom-src="${escapeAttribute(mappedUrl)}" data-zoom-title="${escapeAttribute(rawDiagram)}" />`,
+          )
+        }
+        return stashBlock(stashed, `<span class="badge mono">${escapeText(pngName)}</span>`)
+      }
     }
     const rich = extractRichBody(inner)
     return rich ? storageToRichHtml(rich, options) : escapeText(extractPlainBody(inner))

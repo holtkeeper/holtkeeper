@@ -542,6 +542,13 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
       const ids = kind === 'jira' ? [...jira.keys()] : [...pages.keys()]
       return ids.filter((id) => !chunkMap.has(chunkKey(kind, id))).slice(0, limit)
     },
+    async scanConfluencePages({ contains, afterPageId, limit }) {
+      return [...pages.values()]
+        .filter((p) => (!afterPageId || p.pageId > afterPageId) && p.bodyText.includes(contains))
+        .toSorted((a, b) => (a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0))
+        .slice(0, limit)
+        .map(clonePage)
+    },
     async stats(): Promise<AtlassianIndexStats> {
       const jiraProjects = new Set<string>()
       const confSpaces = new Set<string>()

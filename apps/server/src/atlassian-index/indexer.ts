@@ -24,6 +24,7 @@ import { userJiraServiceFor } from '../jira-qa/user-connection.ts'
 import { type LeaderDuty, periodicDuty } from '../leader.ts'
 import { type ChunkSource, chunkDocument, chunkEmbeddingText } from './chunks.ts'
 import { embedTexts, hasEmbeddingProvider } from './embeddings.ts'
+import { type ImageSource, confluenceImageText, pendingImageRefs } from './image-text.ts'
 
 const INDEX_INTERVAL_MS = 90_000
 const FAST_BACKFILL_INTERVAL_MS = 10_000
@@ -41,13 +42,17 @@ const JIRA_BULK_PAGE = 100
 const DEFAULT_MAX_CONF = 250
 const CONF_BULK_PAGE = 50
 const MAX_JIRA_BODY_CHARS = 24_000
-const MAX_CONF_BODY_CHARS = 32_000
+const MAX_CONF_BODY_CHARS = 48_000
 const MAX_EMBED_BATCH = 64
 const EMBED_CONCURRENCY = 2
 const MAX_JIRA_CHUNKS = 16
 const MAX_CONF_CHUNKS = 28
 const CHUNK_BACKFILL_JIRA = 300
 const CHUNK_BACKFILL_CONF = 80
+const IMAGE_CURSOR_KEY = 'atlassian:index:image-cursor'
+const IMAGE_PAGES_PER_SWEEP = 20
+const IMAGES_PER_SWEEP = 6
+const IMAGE_MARKER = '](attachment:'
 const GLOBAL = { kind: 'global' } as const
 
 const statusSchema = z.object({
@@ -271,6 +276,7 @@ const toPolicyView = (policy: LimitPolicy): LimitUsagePolicy => ({
 
 export interface AtlassianIndexer {
   indexJiraIssueByKey(issueKey: string): Promise<boolean>
+  indexConfluencePageMarkdown(pageId: string, enrichedMarkdown: string): Promise<boolean>
   removeJiraIssue(issueKey: string): Promise<void>
   sweep(opts?: { maxJira?: number; maxConfluence?: number }): Promise<SlackKnowledgeIndexView>
   status(): Promise<SlackKnowledgeIndexView>
@@ -381,6 +387,68 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
   const userJira = userJiraServiceFor(deps)
   let running: Promise<SlackKnowledgeIndexView> | undefined
   let chunkBacklog = true
+  let imageBacklog = true
+  let imagePassWork = false
+  const imageText = confluenceImageText(deps)
+
+  const describeImages = async (pool: {
+    mode: 'global' | 'user-pool' | 'none'
+    clients: { sourceId: string; client: ImageSource }[]
+  }): Promise<void> => {
+    const store = deps.store.atlassianIndex
+    if (!store || !deps.agentFor || !pool.clients.length) {
+      imageBacklog = false
+      return
+    }
+    const rawCursor = await deps.store.kv?.get(IMAGE_CURSOR_KEY).catch(() => undefined)
+    let cursor = typeof rawCursor === 'string' && rawCursor ? rawCursor : undefined
+    const pages = await store.scanConfluencePages({
+      contains: IMAGE_MARKER,
+      ...(cursor ? { afterPageId: cursor } : {}),
+      limit: IMAGE_PAGES_PER_SWEEP,
+    })
+    if (!pages.length) {
+      await deps.store.kv?.delete(IMAGE_CURSOR_KEY).catch(() => {})
+      imageBacklog = Boolean(cursor) && imagePassWork
+      imagePassWork = false
+      return
+    }
+    imageBacklog = true
+    let budget = IMAGES_PER_SWEEP
+    for (const page of pages) {
+      const pending = pendingImageRefs(page.bodyText)
+      const source =
+        pool.clients.find((c) => c.sourceId === page.indexedBy)?.client ??
+        (pool.mode === 'global' ? pool.clients[0]?.client : undefined)
+      if (pending.length && source) {
+        if (budget <= 0) break
+        // oxlint-disable-next-line no-await-in-loop -- vision calls stay within the per-sweep budget
+        const res = await imageText.enrich({
+          pageId: page.pageId,
+          title: page.title,
+          markdown: page.bodyText,
+          source,
+          budget,
+          timeoutMs: 30_000,
+        })
+        budget -= Math.max(1, res.attempted)
+        if (res.texts.size && res.markdown !== page.bodyText) {
+          const record: IndexedConfluencePageRecord = {
+            ...page,
+            bodyText: sanitizeText(res.markdown.slice(0, MAX_CONF_BODY_CHARS)),
+          }
+          // oxlint-disable-next-line no-await-in-loop -- re-chunk the updated page
+          await attachChunks(deps, [record], confChunkSource)
+          // oxlint-disable-next-line no-await-in-loop -- persist before moving the cursor
+          await store.upsertConfluencePages([record])
+          imagePassWork = true
+        }
+        if (res.pending > 0) break
+      }
+      cursor = page.pageId
+    }
+    if (cursor) await deps.store.kv?.set(IMAGE_CURSOR_KEY, cursor).catch(() => {})
+  }
 
   const backfillChunks = async (): Promise<void> => {
     const store = deps.store.atlassianIndex
@@ -743,7 +811,17 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       // oxlint-disable-next-line no-await-in-loop -- skip unchanged page versions
       const existing = await store.getConfluencePage(page.id)
       if (existing && existing.versionNumber >= page.version) continue
-      records.push(toConfluenceRecord(page, sourceId, indexedAt))
+      const record = toConfluenceRecord(page, sourceId, indexedAt)
+      if (record.bodyText.includes(IMAGE_MARKER)) {
+        // oxlint-disable-next-line no-await-in-loop -- cached image text lookups only
+        const enriched = await imageText.enrich({
+          pageId: record.pageId,
+          title: record.title,
+          markdown: record.bodyText,
+        })
+        record.bodyText = sanitizeText(enriched.markdown.slice(0, MAX_CONF_BODY_CHARS))
+      }
+      records.push(record)
     }
 
     if (records.length) {
@@ -923,6 +1001,9 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     await backfillChunks().catch((err: unknown) => {
       console.error('atlassian-index: chunk backfill failed', err)
     })
+    await describeImages(pool).catch((err: unknown) => {
+      console.error('atlassian-index: image description failed', err)
+    })
     const stats = store
       ? await store.stats()
       : { jiraIssues: 0, jiraProjects: 0, confluencePages: 0, confluenceSpaces: 0 }
@@ -1039,6 +1120,19 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       if (!record) return false
       await attachChunks(deps, [record], jiraChunkSource)
       await store.upsertJiraIssues([record])
+      return true
+    },
+
+    async indexConfluencePageMarkdown(pageId, enrichedMarkdown) {
+      const store = deps.store.atlassianIndex
+      if (!store) return false
+      const existing = await store.getConfluencePage(pageId)
+      if (!existing) return false
+      const nextBody = sanitizeText(enrichedMarkdown.slice(0, MAX_CONF_BODY_CHARS))
+      if (nextBody === existing.bodyText) return false
+      const updated: IndexedConfluencePageRecord = { ...existing, bodyText: nextBody }
+      await attachChunks(deps, [updated], confChunkSource)
+      await store.upsertConfluencePages([updated])
       return true
     },
 
@@ -1183,9 +1277,12 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     async resetCursors() {
       if (!deps.store.kv) return
       const sources = await readConfSources()
+      chunkBacklog = true
+      imageBacklog = true
       await Promise.all([
         deps.store.kv.delete(JIRA_STATE_KEY),
         deps.store.kv.delete(JIRA_CURSOR_KEY),
+        deps.store.kv.delete(IMAGE_CURSOR_KEY),
         ...sources.flatMap((id) => [
           deps.store.kv!.delete(`${CONF_STATE_KEY}:${id}`),
           deps.store.kv!.delete(`${CONF_CURSOR_KEY}:${id}`),
@@ -1202,7 +1299,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     },
 
     hasChunkBacklog() {
-      return chunkBacklog
+      return chunkBacklog || imageBacklog
     },
   }
 }
