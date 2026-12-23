@@ -1,3 +1,4 @@
+import { usageEntry } from '@holtkeeper/ai-usage'
 import { z } from 'zod'
 
 import type { ServerDeps } from '../context.ts'
@@ -11,6 +12,12 @@ const MAX_INPUT_CHARS = 8_000
 
 const embeddingResponseSchema = z.object({
   data: z.array(z.object({ embedding: z.array(z.number()), index: z.number().optional() })),
+  usage: z
+    .object({
+      prompt_tokens: z.number().optional(),
+      total_tokens: z.number().optional(),
+    })
+    .optional(),
 })
 
 const SUPPORTED_PACKAGES = new Set([
@@ -38,7 +45,7 @@ const normalizeVector = (values: readonly number[]): Float32Array => {
 
 async function resolveEmbeddingEndpoint(
   deps: ServerDeps,
-): Promise<{ url: string; apiKey: string; model: string } | undefined> {
+): Promise<{ url: string; apiKey: string; model: string; provider: string } | undefined> {
   if (deps.languageModel) return undefined
   const creds = await deps.store.credentials.list().catch(() => [])
   for (const cred of creds) {
@@ -54,7 +61,7 @@ async function resolveEmbeddingEndpoint(
     const apiKey = await deps.credentials.reveal(cred.id).catch(() => undefined)
     if (!apiKey) continue
     const model = pkg === '@ai-sdk/openai' ? 'text-embedding-3-small' : DEFAULT_EMBED_MODEL
-    return { url: `${base}/embeddings`, apiKey, model }
+    return { url: `${base}/embeddings`, apiKey, model, provider: cred.name }
   }
   return undefined
 }
@@ -74,8 +81,9 @@ export async function embedTexts(
   texts: readonly string[],
 ): Promise<(Float32Array | undefined)[] | undefined> {
   if (!texts.length) return []
+  const startedAt = deps.now()
   const blockedUntil = unavailableUntil.get(deps) ?? 0
-  if (blockedUntil > deps.now().getTime()) return undefined
+  if (blockedUntil > startedAt.getTime()) return undefined
 
   const endpoint = await resolveEmbeddingEndpoint(deps)
   if (!endpoint) return undefined
@@ -113,6 +121,37 @@ export async function embedTexts(
         out[slot] = normalizeVector(entry.embedding)
       }
     }
+    const estimatedTokens = Math.max(
+      1,
+      Math.ceil(input.reduce((sum, item) => sum + item.length, 0) / 4),
+    )
+    const inputTokens =
+      parsed.data.usage?.prompt_tokens ?? parsed.data.usage?.total_tokens ?? estimatedTokens
+    const record = usageEntry(
+      {
+        at: startedAt.toISOString(),
+        repo: { forge: 'mcp', path: 'atlassian-index' },
+        taskKind: 'atlassian-embedding',
+        actor: 'agent:atlassian-index',
+        provider: endpoint.provider,
+        model: endpoint.model,
+        interactive: false,
+        subject: `${input.length} text${input.length === 1 ? '' : 's'}`,
+        durationMs: Math.max(0, deps.now().getTime() - startedAt.getTime()),
+      },
+      {
+        result: {
+          turns: 1,
+          usage: {
+            inputTokens,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+        },
+      },
+    )
+    await deps.store.aiUsage?.append(record).catch(() => {})
     return out
   } catch {
     unavailableUntil.set(deps, deps.now().getTime() + TRANSIENT_COOLDOWN_MS)

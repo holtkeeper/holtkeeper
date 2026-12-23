@@ -177,14 +177,23 @@ export interface SpendSegment {
   tone: StatusTone
 }
 
-const spendTones = ['code', 'info', 'accent', 'success'] as const satisfies readonly StatusTone[]
+const spendTones = [
+  'code',
+  'info',
+  'accent',
+  'success',
+  'warning',
+] as const satisfies readonly StatusTone[]
 
 /**
- * The spend meter: spend summed per product feature (`featureOf`), the `top` largest (at most
- * four) first in the code, info, accent and success tones, then the rest and spend no feature
- * claims as one Other segment in the default tone.
+ * The spend meter: spend summed per product feature (`featureOf`), named features ordered by spend
+ * (up to `top` when given), with any remainder or unclaimed spend shown as Other in the default
+ * tone.
  */
-export function spendSegments(spend: Pick<HomeSpend, 'byFeature'>, top = 4): SpendSegment[] {
+export function spendSegments(
+  spend: Pick<HomeSpend, 'byFeature'>,
+  top = Number.POSITIVE_INFINITY,
+): SpendSegment[] {
   const sums = new Map<AiFeature, { costUsd: number; runs: number }>()
   for (const entry of spend.byFeature) {
     const feature = featureOf(entry.feature)
@@ -196,12 +205,12 @@ export function spendSegments(spend: Pick<HomeSpend, 'byFeature'>, top = 4): Spe
   const ranked = [...sums]
     .filter(([feature]) => feature !== 'other')
     .toSorted(([, a], [, b]) => b.costUsd - a.costUsd || b.runs - a.runs)
-  const count = Math.min(top, spendTones.length)
+  const count = Math.min(top, ranked.length)
   const head = ranked.slice(0, count).map(([feature, sum], index) => ({
     label: featureLabel[feature],
     costUsd: sum.costUsd,
     runs: sum.runs,
-    tone: spendTones[index]!,
+    tone: spendTones[index % spendTones.length]!,
   }))
   const rest = [
     ...ranked.slice(count).map(([, sum]) => sum),

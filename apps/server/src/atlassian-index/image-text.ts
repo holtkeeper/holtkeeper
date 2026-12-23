@@ -89,8 +89,8 @@ export function annotateImages(markdown: string, texts: ReadonlyMap<string, stri
   })
 }
 
-export function confluenceImageText(deps: ServerDeps) {
-  const describer = createVisualDescriber(deps)
+export function confluenceImageText(deps: ServerDeps, options: { automatic?: boolean } = {}) {
+  const describer = createVisualDescriber(deps, options)
 
   const readCache = async (pageId: string, filename: string) => {
     const raw = await deps.store.kv?.get(cacheKey(pageId, filename)).catch(() => undefined)
@@ -172,7 +172,11 @@ export function confluenceImageText(deps: ServerDeps) {
     timeoutMs: number
   }): Promise<{ texts: Map<string, string>; attempted: number }> => {
     const texts = new Map<string, string>()
-    if (!input.filenames.length || input.budget <= 0 || !deps.agentFor) {
+    if (
+      !input.filenames.length ||
+      input.budget <= 0 ||
+      (!deps.agentFor && !deps.automaticAgentFor && !deps.askAgentFor)
+    ) {
       return { texts, attempted: 0 }
     }
     const attachments =

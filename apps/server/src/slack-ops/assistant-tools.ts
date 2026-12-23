@@ -547,7 +547,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         const refs = [...new Set(pages.map((p) => p.trim()))]
         const perPage = Math.max(3000, Math.floor(READ_BUDGET_CHARS / refs.length))
         const imageBudgetPerPage = Math.max(2, Math.min(5, Math.floor(8 / refs.length)))
-        const imgText = confluenceImageText(deps)
+        const imgText = confluenceImageText(deps, { automatic: true })
         const idx = deps.store.atlassianIndex
         const pool = await userJira
           .resolveConfluenceIndexingPool()

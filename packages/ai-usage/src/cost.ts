@@ -36,6 +36,8 @@ export const defaultPrices: ModelPrices = {
   'claude-sonnet-4-6': price(3, 15),
   'claude-haiku-5-5': price(0.1, 0.5),
   'claude-haiku-4-5': price(1, 5),
+  'text-embedding-3-small': { input: 0.02, output: 0, cacheRead: 0, cacheWrite: 0 },
+  'text-embedding-3-large': { input: 0.13, output: 0, cacheRead: 0, cacheWrite: 0 },
 }
 
 /**

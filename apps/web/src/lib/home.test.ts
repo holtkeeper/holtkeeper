@@ -122,6 +122,27 @@ describe('spendSegments', () => {
     ])
     expect(segments.map((segment) => segment.tone)).toEqual(['code', 'info', 'default'])
   })
+
+  test('renders all named features without folding into Other by default', () => {
+    const segments = spendSegments({
+      byFeature: [
+        { feature: 'review', costUsd: 40, runs: 10 },
+        { feature: 'slack-ops', costUsd: 5, runs: 4 },
+        { feature: 'security-triage', costUsd: 2, runs: 2 },
+        { feature: 'release-notes', costUsd: 1, runs: 1 },
+        { feature: 'vision-confluence', costUsd: 0.5, runs: 8 },
+        { feature: 'atlassian-embedding', costUsd: 0.1, runs: 20 },
+      ],
+    })
+    expect(segments.map((segment) => segment.label)).toEqual([
+      'Reviews',
+      'Slack ops',
+      'Vulnerability triage',
+      'Releases and QA',
+      'Vision and diagrams',
+      'Knowledge index',
+    ])
+  })
 })
 
 describe('groupAttention', () => {

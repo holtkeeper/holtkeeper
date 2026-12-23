@@ -95,6 +95,11 @@ const TASK_TOOLSETS: Record<string, readonly string[]> = {
   'library-digest': [],
   'rule-miner': [],
   translate: [],
+  'slack-ops': ['packages', 'stack'],
+  'vision-describe': [],
+  'vision-jira': [],
+  'vision-figma': [],
+  'vision-confluence': [],
 }
 
 /**

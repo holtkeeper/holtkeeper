@@ -63,6 +63,18 @@ const PROMPT_LEADS: Record<VisualDescribeKind, string> = {
   'confluence-image': 'Convert this Confluence page image into text.',
 }
 
+const TASK_KINDS: Record<VisualDescribeKind, string> = {
+  'jira-attachment': 'vision-jira',
+  'figma-preview': 'vision-figma',
+  'confluence-image': 'vision-confluence',
+}
+
+const TARGET_PATHS: Record<VisualDescribeKind, string> = {
+  'jira-attachment': 'jira-vision',
+  'figma-preview': 'figma-vision',
+  'confluence-image': 'confluence-vision',
+}
+
 const cleanMime = (raw: string): string => raw.split(';')[0]?.trim().toLowerCase() || 'image/png'
 
 const digestKey = (kind: VisualDescribeKind, bytes: Uint8Array): string => {
@@ -84,7 +96,10 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | unde
   }
 }
 
-export function createVisualDescriber(deps: Pick<ServerDeps, 'agentFor' | 'store'>) {
+export function createVisualDescriber(
+  deps: Pick<ServerDeps, 'agentFor' | 'automaticAgentFor' | 'askAgentFor' | 'store'>,
+  options: { automatic?: boolean } = {},
+) {
   const inflight = new Map<string, Promise<string | undefined>>()
 
   const describe = async (input: VisualDescribeInput): Promise<string | undefined> => {
@@ -93,14 +108,26 @@ export function createVisualDescriber(deps: Pick<ServerDeps, 'agentFor' | 'store
     const kv = deps.store.kv
     const cached = kv ? await kv.get(key).catch(() => undefined) : undefined
     if (typeof cached === 'string' && cached.trim()) return cached.trim()
-    if (input.cacheOnly || !deps.agentFor) return undefined
+    if (input.cacheOnly || (!deps.agentFor && !deps.automaticAgentFor && !deps.askAgentFor)) {
+      return undefined
+    }
 
     const existing = inflight.get(key)
     if (existing) return existing
 
     const work = (async (): Promise<string | undefined> => {
       try {
-        const agent = await deps.agentFor!({ forge: 'mcp', path: 'vision' })
+        const target = { forge: 'mcp', path: TARGET_PATHS[input.kind] }
+        const subject = [input.context, input.label].filter(Boolean).join(' · ') || undefined
+        const agent = deps.askAgentFor
+          ? await deps.askAgentFor(target, {
+              interactive: !options.automatic,
+              ...(options.automatic && { actor: 'agent:vision' }),
+              ...(subject && { subject }),
+            })
+          : options.automatic && deps.automaticAgentFor
+            ? await deps.automaticAgentFor(target, 'agent:vision')
+            : await deps.agentFor?.(target)
         if (!agent) return undefined
 
         let mediaType = cleanMime(input.mimeType)
@@ -130,7 +157,7 @@ export function createVisualDescriber(deps: Pick<ServerDeps, 'agentFor' | 'store
             tier: 'fast',
             maxTurns: 1,
             maxCostUsd: MAX_COST_USD,
-            taskKind: 'vision-describe',
+            taskKind: TASK_KINDS[input.kind],
             system: SYSTEM_PROMPTS[input.kind],
             prompt: promptParts.join('\n'),
             images: [{ bytes: imageBytes, mediaType }],

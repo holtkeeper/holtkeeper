@@ -389,14 +389,18 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
   let chunkBacklog = true
   let imageBacklog = true
   let imagePassWork = false
-  const imageText = confluenceImageText(deps)
+  const imageText = confluenceImageText(deps, { automatic: true })
 
   const describeImages = async (pool: {
     mode: 'global' | 'user-pool' | 'none'
     clients: { sourceId: string; client: ImageSource }[]
   }): Promise<void> => {
     const store = deps.store.atlassianIndex
-    if (!store || !deps.agentFor || !pool.clients.length) {
+    if (
+      !store ||
+      (!deps.agentFor && !deps.automaticAgentFor && !deps.askAgentFor) ||
+      !pool.clients.length
+    ) {
       imageBacklog = false
       return
     }

@@ -3,9 +3,12 @@ export type AiFeature =
   | 'reviews'
   | 'ask'
   | 'knowledge'
+  | 'libraries'
   | 'releases'
   | 'slack-ops'
   | 'security'
+  | 'vision'
+  | 'indexing'
   | 'other'
 
 /** Display name of each feature. */
@@ -13,9 +16,12 @@ export const featureLabel: Record<AiFeature, string> = {
   reviews: 'Reviews',
   ask: 'MCP answers',
   knowledge: 'Review rules',
+  libraries: 'Library digests',
   releases: 'Releases and QA',
   'slack-ops': 'Slack ops',
   security: 'Vulnerability triage',
+  vision: 'Vision and diagrams',
+  indexing: 'Knowledge index',
   other: 'Other',
 }
 
@@ -26,10 +32,13 @@ export type FilterableFeature = Exclude<AiFeature, 'other'>
 export const featureTaskKinds: Readonly<Record<FilterableFeature, readonly string[]>> = {
   reviews: ['review', 'review-plan', 'review-verify', 'review-split', 'triage', 'translate'],
   ask: ['ask'],
-  knowledge: ['review-rules-draft', 'library-digest', 'rule-miner'],
-  releases: ['release-notes', 'qa-notes', 'upgrade-plan', 'upgrade-check'],
-  'slack-ops': ['slack-ops'],
+  knowledge: ['review-rules-draft', 'rule-miner', 'guide', 'knowledge-bootstrap', 'learning'],
+  libraries: ['library-digest'],
+  releases: ['release-notes', 'release-compare-parse', 'qa-notes', 'upgrade-plan', 'upgrade-check'],
+  'slack-ops': ['slack-ops', 'chat', 'chat-summary'],
   security: ['security-triage'],
+  vision: ['vision-describe', 'vision-jira', 'vision-figma', 'vision-confluence'],
+  indexing: ['embedding', 'atlassian-embedding'],
 }
 
 /** Features a filter can narrow to, in display order. */
@@ -37,9 +46,12 @@ export const filterableFeatures: readonly FilterableFeature[] = [
   'reviews',
   'ask',
   'knowledge',
+  'libraries',
   'releases',
   'slack-ops',
   'security',
+  'vision',
+  'indexing',
 ]
 
 /** Whether `value` names a feature a filter can narrow to. */
