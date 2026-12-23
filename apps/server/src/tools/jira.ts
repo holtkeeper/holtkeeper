@@ -14,6 +14,9 @@ import {
   type JiraRemoteLink,
   type JiraRichIssue,
   type JiraRichIssueSummary,
+  type JiraTransitionIssueResult,
+  type JiraUpdateIssueInput,
+  isJiraScreenFieldError,
   textToJiraDoc,
 } from '@holtkeeper/issues-jira'
 import { z } from 'zod'
@@ -162,6 +165,12 @@ const formatSize = (bytes: number): string => {
 
 const formatFieldVal = (value: unknown): string =>
   typeof value === 'string' ? value : JSON.stringify(value)
+
+const fieldLabel = (field: { id: string; name: string }): string =>
+  field.name === field.id ? field.id : `${field.name} [${field.id}]`
+
+const fieldDisplayValue = (value: unknown): unknown =>
+  typeof value === 'object' && value !== null && 'displayName' in value ? value.displayName : value
 
 const kindLabel = (kind: string): string => {
   if (kind === 'merge-request') return 'merged MR'
@@ -545,18 +554,39 @@ function renderRichIssueMarkdown(
       `Parent: **${issue.parent.key}**${issue.parent.title ? ` ${issue.parent.title}` : ''}${issue.parent.status ? ` [${issue.parent.status}]` : ''}`,
     )
   }
-  if (Object.keys(issue.customFields).length) {
-    const pairs = Object.entries(issue.customFields).map(([k, v]) => `${k}: ${formatFieldVal(v)}`)
-    lines.push(`Fields: ${pairs.join(' · ')}`)
+  const fieldDefs = issue.customFieldDefs ?? []
+  const describedNames = new Set(fieldDefs.filter((f) => f.value !== null).map((f) => f.name))
+  const filledFields = [
+    ...fieldDefs.flatMap((f) =>
+      f.value === null ? [] : [`${fieldLabel(f)}: ${formatFieldVal(fieldDisplayValue(f.value))}`],
+    ),
+    ...Object.entries(issue.customFields)
+      .filter(([name]) => !describedNames.has(name))
+      .map(([name, v]) => {
+        const id = issue.customFieldIds?.[name]
+        return `${id ? fieldLabel({ id, name }) : name}: ${formatFieldVal(v)}`
+      }),
+    ...fieldDefs
+      .filter((f) => f.unreadable && issue.customFieldIds?.[f.name] !== f.id)
+      .map((f) => `${fieldLabel(f)}: (has a value that cannot be shown)`),
+  ]
+  if (filledFields.length) lines.push(`Fields: ${filledFields.join(' · ')}`)
+  const emptyEditableFields = fieldDefs.filter(
+    (f) => f.editable && f.value === null && !f.unreadable,
+  )
+  if (emptyEditableFields.length) {
+    lines.push(`Empty editable fields: ${emptyEditableFields.map(fieldLabel).join(', ')}`)
   }
   if (Object.keys(issue.properties).length) {
     const pairs = Object.entries(issue.properties).map(([k, v]) => `${k}=${formatFieldVal(v)}`)
     lines.push(`Properties: ${pairs.join(' · ')}`)
   }
   if (issue.availableTransitions.length) {
-    lines.push(
-      `Available transitions: ${issue.availableTransitions.map((t) => t.toStatus).join(', ')}`,
-    )
+    const transitionLabels = issue.availableTransitions.map((t) => {
+      const req = (t.fields ?? []).filter((f) => f.required).map(fieldLabel)
+      return req.length ? `${t.toStatus} (requires: ${req.join(', ')})` : t.toStatus
+    })
+    lines.push(`Available transitions: ${transitionLabels.join(', ')}`)
   }
 
   if (issue.description) {
@@ -671,6 +701,106 @@ const mapJiraError = (error: unknown): never => {
   if (error instanceof ToolError) throw error
   if (error instanceof JiraApiError) throw new ToolError(error.message)
   throw error
+}
+
+const jiraErrorText = (error: unknown): string =>
+  error instanceof JiraApiError ? error.message : 'unexpected error'
+
+const moveFailure = (error: JiraApiError): string =>
+  error.status === 0 || error.status >= 500
+    ? `the result of the status change is unknown, check it with jira_read. ${error.message}`
+    : `the status was not changed. ${error.message}`
+
+const movedLabel = (moved: JiraTransitionIssueResult): string =>
+  moved.alreadyInStatus ? `Already in ${moved.toStatus}` : `Moved to ${moved.toStatus}`
+
+const BASE_FIELD_IDS: Record<string, string> = {
+  summary: 'summary',
+  description: 'description',
+  assigneeId: 'assignee',
+  priority: 'priority',
+  labels: 'labels',
+  parentKey: 'parent',
+}
+
+async function updateAndTransition(
+  client: JiraClient,
+  key: string,
+  status: string,
+  baseUpdate: JiraUpdateIssueInput,
+  fullUpdate: JiraUpdateIssueInput,
+  updatedLabel: string,
+): Promise<string[]> {
+  const baseFields = Object.fromEntries(
+    Object.entries(baseUpdate).map(([name, value]) => [BASE_FIELD_IDS[name] ?? name, value]),
+  )
+  const fields = fullUpdate.fields ?? {}
+  let updateErr: unknown
+  try {
+    await client.updateIssue(key, fullUpdate)
+  } catch (error) {
+    updateErr = error
+  }
+
+  if (updateErr === undefined) {
+    const screenFields = { ...baseFields, ...fields }
+    const moved = await client
+      .transitionIssue(key, status)
+      .catch((error: unknown) =>
+        Object.keys(screenFields).length && error instanceof JiraApiError && error.status === 400
+          ? client.transitionIssue(key, status, {
+              fields: screenFields,
+              deferScreenRejectedFields: true,
+            })
+          : Promise.reject(error),
+      )
+      .catch((error: unknown) => {
+        if (!(error instanceof JiraApiError)) throw error
+        throw new ToolError(`${key} was updated, but ${moveFailure(error)}`)
+      })
+    return [updatedLabel, movedLabel(moved)]
+  }
+
+  if (!isJiraScreenFieldError(updateErr)) return mapJiraError(updateErr)
+  const rejectedIds = new Set(Object.keys(updateErr.fieldErrors ?? {}))
+  const rejectedKeys = new Set(updateErr.rejectedFieldKeys)
+  const isRejectedBase = (name: string): boolean => rejectedIds.has(BASE_FIELD_IDS[name] ?? name)
+  const deferredBase = Object.entries(baseFields).filter(([id]) => rejectedIds.has(id))
+  const deferAll = rejectedKeys.size === 0 && deferredBase.length === 0
+  const isRejectedField = (name: string): boolean => deferAll || rejectedKeys.has(name)
+  const deferredFields = Object.entries(fields).filter(([name]) => isRejectedField(name))
+  const preFields = Object.entries(fields).filter(([name]) => !isRejectedField(name))
+  const preUpdate: JiraUpdateIssueInput = {
+    ...Object.fromEntries(Object.entries(baseUpdate).filter(([name]) => !isRejectedBase(name))),
+    ...(preFields.length ? { fields: Object.fromEntries(preFields) } : {}),
+    ...(fullUpdate.properties ? { properties: fullUpdate.properties } : {}),
+  }
+  const options = {
+    fields: Object.fromEntries([...deferredBase, ...deferredFields]),
+    deferScreenRejectedFields: true,
+  }
+
+  const plan = await client
+    .transitionIssue(key, status, { ...options, dryRun: true })
+    .catch(mapJiraError)
+  if (plan.alreadyInStatus) return mapJiraError(updateErr)
+
+  const saved = Object.keys(preUpdate).length > 0
+  if (saved) await client.updateIssue(key, preUpdate).catch(mapJiraError)
+  const moved = await client.transitionIssue(key, status, options).catch((error: unknown) => {
+    if (!saved || !(error instanceof JiraApiError)) return mapJiraError(error)
+    throw new ToolError(`${key} was partly updated, but ${moveFailure(error)}`)
+  })
+
+  const late = moved.deferredFields
+  if (!late) return [updatedLabel, movedLabel(moved)]
+  return client.updateIssue(key, { fields: late }).then(
+    () => [updatedLabel, movedLabel(moved)],
+    (error: unknown) => [
+      movedLabel(moved),
+      `NOT saved: ${Object.keys(late).join(', ')} (${jiraErrorText(error)})`,
+    ],
+  )
 }
 
 async function resolveRelatedContext(
@@ -1255,7 +1385,9 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
           fields: z
             .record(z.string(), z.unknown())
             .optional()
-            .describe('Custom/system Jira fields'),
+            .describe(
+              'Custom/system Jira fields by field id as shown in brackets by jira_read (e.g. {"customfield_10500": 5}) or by human name; automatically matched and routed across edit and transition screens',
+            ),
           properties: z
             .record(z.string(), z.unknown())
             .optional()
@@ -1357,11 +1489,23 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
               .catch(mapJiraError)
             targetKey = created.key
             notices.push(`Created issue ${created.key}`)
+            if (rawInput.status) {
+              await caller.client.transitionIssue(created.key, rawInput.status).then(
+                (moved) => notices.push(movedLabel(moved)),
+                (err: unknown) => {
+                  if (!(err instanceof JiraApiError)) throw err
+                  notices.push(`Issue exists, but ${moveFailure(err)}`)
+                },
+              )
+            }
           } else {
             if (!targetKey) {
               throw new ToolError(
                 'Pass `key` (e.g. ABC-123), or pass `project` and `summary` to create an issue.',
               )
+            }
+            if (hasTransition && !rawInput.status) {
+              throw new ToolError('Pass `status` to transition the issue.')
             }
             if (hasFieldEdits) {
               const resolvedAssignee = await resolveAssigneeId(
@@ -1369,39 +1513,51 @@ export function jiraToolset(access: JiraToolsAccess): RegistryToolset {
                 caller,
                 rawInput.assignee,
               ).catch(mapJiraError)
-              await caller.client
-                .updateIssue(targetKey, {
-                  ...(rawInput.summary !== undefined ? { summary: rawInput.summary } : {}),
-                  ...(rawInput.description !== undefined
-                    ? { description: rawInput.description || null }
-                    : {}),
-                  ...(resolvedAssignee !== undefined ? { assigneeId: resolvedAssignee.id } : {}),
-                  ...(rawInput.priority !== undefined ? { priority: rawInput.priority } : {}),
-                  ...(rawInput.labels !== undefined ? { labels: rawInput.labels } : {}),
-                  ...(rawInput.parentKey !== undefined
-                    ? {
-                        parentKey:
-                          rawInput.parentKey.toLowerCase() === 'none'
-                            ? null
-                            : rawInput.parentKey.trim().toUpperCase(),
-                      }
-                    : {}),
-                  ...(rawInput.fields ? { fields: rawInput.fields } : {}),
-                  ...(rawInput.properties ? { properties: rawInput.properties } : {}),
-                })
-                .catch(mapJiraError)
-              notices.push(
-                `Updated ${targetKey}${resolvedAssignee ? ` (assignee: ${resolvedAssignee.label})` : ''}`,
-              )
-            }
-          }
+              const baseUpdate: JiraUpdateIssueInput = {
+                ...(rawInput.summary !== undefined ? { summary: rawInput.summary } : {}),
+                ...(rawInput.description !== undefined
+                  ? { description: rawInput.description || null }
+                  : {}),
+                ...(resolvedAssignee !== undefined ? { assigneeId: resolvedAssignee.id } : {}),
+                ...(rawInput.priority !== undefined ? { priority: rawInput.priority } : {}),
+                ...(rawInput.labels !== undefined ? { labels: rawInput.labels } : {}),
+                ...(rawInput.parentKey !== undefined
+                  ? {
+                      parentKey:
+                        rawInput.parentKey.toLowerCase() === 'none'
+                          ? null
+                          : rawInput.parentKey.trim().toUpperCase(),
+                    }
+                  : {}),
+              }
+              const fullUpdate: JiraUpdateIssueInput = {
+                ...baseUpdate,
+                ...(rawInput.fields ? { fields: rawInput.fields } : {}),
+                ...(rawInput.properties ? { properties: rawInput.properties } : {}),
+              }
+              const updatedLabel = `Updated ${targetKey}${resolvedAssignee ? ` (assignee: ${resolvedAssignee.label})` : ''}`
 
-          if (hasTransition && targetKey) {
-            if (!rawInput.status) throw new ToolError('Pass `status` to transition the issue.')
-            const moved = await caller.client
-              .transitionIssue(targetKey, rawInput.status)
-              .catch(mapJiraError)
-            notices.push(`Moved to ${moved.toStatus}`)
+              if (!hasTransition) {
+                await caller.client.updateIssue(targetKey, fullUpdate).catch(mapJiraError)
+                notices.push(updatedLabel)
+              } else {
+                notices.push(
+                  ...(await updateAndTransition(
+                    caller.client,
+                    targetKey,
+                    rawInput.status!,
+                    baseUpdate,
+                    fullUpdate,
+                    updatedLabel,
+                  )),
+                )
+              }
+            } else if (hasTransition) {
+              const moved = await caller.client
+                .transitionIssue(targetKey, rawInput.status!)
+                .catch(mapJiraError)
+              notices.push(movedLabel(moved))
+            }
           }
 
           if (hasComment && targetKey) {

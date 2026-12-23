@@ -54,6 +54,9 @@ export {
   type JiraRichIssue,
   type JiraRichIssueSummary,
   type JiraSearchPage,
+  type JiraTransitionIssueOptions,
+  type JiraTransitionIssueResult,
   type JiraUpdateIssueInput,
+  isJiraScreenFieldError,
   textToJiraDoc,
 } from './operations.ts'

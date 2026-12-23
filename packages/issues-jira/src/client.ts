@@ -13,6 +13,8 @@ import {
   type JiraRichIssue,
   type JiraRichIssueSummary,
   type JiraSearchPage,
+  type JiraTransitionIssueOptions,
+  type JiraTransitionIssueResult,
   type JiraUpdateIssueInput,
   createJiraOperations,
 } from './operations.ts'
@@ -181,7 +183,8 @@ export interface JiraClient extends IssueTracker {
   transitionIssue(
     key: string,
     targetStatusOrTransitionId: string,
-  ): Promise<{ transitionId: string; toStatus: string }>
+    options?: JiraTransitionIssueOptions,
+  ): Promise<JiraTransitionIssueResult>
   setIssueProperty(key: string, propertyKey: string, value: unknown): Promise<void>
   downloadAttachment(
     attachmentId: string,

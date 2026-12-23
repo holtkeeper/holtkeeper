@@ -884,4 +884,260 @@ describe('jiraClient rich operations', () => {
     expect(page.items[0]?.issue.customFields).toEqual({ 'Story Points': 5 })
     expect(page.items[0]?.comments).toEqual([{ authorName: 'Alice', body: 'Verified in staging' }])
   })
+
+  test('resolves quoted, partial, snake_case and duplicate custom fields with editmeta and Cloud ADF fallbacks', async () => {
+    const putPayloads: Record<string, unknown>[] = []
+    const client = jiraClient({
+      url: 'https://widgets.atlassian.net',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input, init) => {
+        const url = new URL(input)
+        const method = init?.method ?? 'GET'
+        if (url.pathname === '/rest/api/3/field') {
+          return json([
+            { id: 'broken_null_entry', name: null, schema: null },
+            {
+              id: 'customfield_90001',
+              name: 'Widget Effort (hours)',
+              schema: { type: 'number', items: null },
+            },
+            {
+              id: 'customfield_10500',
+              name: 'Widget Effort (hours)',
+              schema: { type: 'number', items: null },
+            },
+            {
+              id: 'customfield_10501',
+              name: 'Widget Notes',
+              schema: {
+                type: 'string',
+                custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textarea',
+              },
+            },
+          ])
+        }
+        if (url.pathname === '/rest/api/3/issue/WDG-10' && method === 'GET') {
+          return json({
+            key: 'WDG-10',
+            names: {
+              customfield_10500: 'Widget Effort (hours)',
+              customfield_10501: 'Widget Notes',
+            },
+            schema: {
+              customfield_10500: { type: 'number' },
+              customfield_10501: {
+                type: 'string',
+                custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textarea',
+              },
+            },
+            editmeta: {
+              fields: {
+                customfield_10500: {
+                  name: 'Widget Effort (hours)',
+                  schema: { type: 'number' },
+                },
+                customfield_10501: {
+                  name: 'Widget Notes',
+                  schema: {
+                    type: 'string',
+                    custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textarea',
+                  },
+                },
+              },
+            },
+            fields: {
+              summary: 'Calibrate widget spring',
+              project: { key: 'WDG', name: 'Widgets' },
+              status: { id: '2', name: 'Active', statusCategory: { key: 'indeterminate' } },
+            },
+          })
+        }
+        if (url.pathname === '/rest/api/3/issue/WDG-10' && method === 'PUT') {
+          const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            fields: Record<string, unknown>
+          }
+          putPayloads.push(parsed.fields)
+          if (typeof parsed.fields['customfield_10501'] === 'string') {
+            return json(
+              {
+                errors: {
+                  customfield_10501:
+                    'Operation value must be an Atlassian Document (see the Atlassian Document Format)',
+                },
+              },
+              400,
+            )
+          }
+          return new Response(null, { status: 204 })
+        }
+        return json({}, 404)
+      },
+    })
+
+    await client.updateIssue('WDG-10', {
+      fields: {
+        "'Widget Effort (hours)'": '4h',
+        widget_notes: 'Spring calibrated',
+      },
+    })
+    expect(putPayloads).toHaveLength(2)
+    expect(putPayloads[0]?.['customfield_10500']).toBe(4)
+    expect(putPayloads[1]?.['customfield_10500']).toBe(4)
+    expect(putPayloads[1]?.['customfield_10501']).toMatchObject({
+      type: 'doc',
+      version: 1,
+    })
+
+    let scopedPutFields: Record<string, unknown> | undefined
+    const scopedClient = jiraClient({
+      url: 'https://widgets.atlassian.net',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input, init) => {
+        const url = new URL(input)
+        const method = init?.method ?? 'GET'
+        if (url.pathname === '/rest/api/3/field') {
+          return json({ message: 'Unauthorized; scope does not match API' }, 403)
+        }
+        if (url.pathname === '/rest/api/3/issue/WDG-10' && method === 'GET') {
+          return json({
+            key: 'WDG-10',
+            names: { customfield_10500: 'Widget Effort (hours)' },
+            schema: { customfield_10500: { type: 'number' } },
+            editmeta: {
+              fields: {
+                customfield_10500: { name: 'Widget Effort (hours)', schema: { type: 'number' } },
+              },
+            },
+            fields: {
+              summary: 'Calibrate widget spring',
+              project: { key: 'WDG' },
+            },
+          })
+        }
+        if (url.pathname === '/rest/api/3/issue/WDG-10' && method === 'PUT') {
+          const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+            fields: Record<string, unknown>
+          }
+          scopedPutFields = parsed.fields
+          return new Response(null, { status: 204 })
+        }
+        return json({}, 404)
+      },
+    })
+
+    await scopedClient.updateIssue('WDG-10', {
+      fields: { 'Widget Effort': '90m' },
+    })
+    expect(scopedPutFields).toEqual({ customfield_10500: 1.5 })
+  })
+
+  test('routes transition screen fields, normalizes status dashes, and handles idempotent transitions', async () => {
+    const transitionBodies: Record<string, unknown>[] = []
+    const client = jiraClient({
+      url: 'https://widgets.atlassian.net',
+      auth: { kind: 'basic', email: 'bot@example.com', token: 'tok' },
+      fetch: async (input, init) => {
+        const url = new URL(input)
+        const method = init?.method ?? 'GET'
+        if (url.pathname === '/rest/api/3/field') return json({}, 403)
+        if (url.pathname === '/rest/api/3/issue/WDG-11/transitions' && method === 'GET') {
+          return json({
+            transitions: [
+              {
+                id: '51',
+                name: 'Submit for Verification',
+                to: {
+                  name: 'Stage - Ready for Verification',
+                  statusCategory: { key: 'indeterminate' },
+                },
+                fields: {
+                  customfield_10500: {
+                    fieldId: 'customfield_10500',
+                    name: 'Widget Effort (hours)',
+                    required: true,
+                    schema: { type: 'number' },
+                  },
+                  resolution: {
+                    fieldId: 'resolution',
+                    name: 'Resolution',
+                    required: false,
+                    schema: { type: 'resolution', system: 'resolution' },
+                    allowedValues: [{ id: '1', name: 'Verified' }],
+                  },
+                },
+              },
+            ],
+          })
+        }
+        if (url.pathname === '/rest/api/3/issue/WDG-11' && method === 'GET') {
+          return json({
+            key: 'WDG-11',
+            names: {
+              customfield_10500: 'Widget Effort (hours)',
+              customfield_10502: 'Post Stage Tag',
+            },
+            schema: {
+              customfield_10500: { type: 'number' },
+              customfield_10502: { type: 'string' },
+            },
+            fields: {
+              summary: 'Widget check',
+              status: { name: 'In Review' },
+            },
+          })
+        }
+        if (url.pathname === '/rest/api/3/issue/WDG-11/transitions' && method === 'POST') {
+          transitionBodies.push(
+            JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<
+              string,
+              unknown
+            >,
+          )
+          return new Response(null, { status: 204 })
+        }
+        if (url.pathname === '/rest/api/3/issue/WDG-12/transitions' && method === 'GET') {
+          return json({
+            transitions: [{ id: '61', name: 'Close', to: { name: 'Closed' } }],
+          })
+        }
+        if (url.pathname === '/rest/api/3/issue/WDG-12' && method === 'GET') {
+          return json({
+            key: 'WDG-12',
+            fields: {
+              status: { name: 'Stage - Ready for Verification' },
+            },
+          })
+        }
+        return json({}, 404)
+      },
+    })
+
+    const moved = await client.transitionIssue('WDG-11', 'Stage – Ready for Verification', {
+      fields: {
+        "'Widget Effort (hours)'": 4,
+        Resolution: 'verified',
+        'Post Stage Tag': 'green',
+      },
+      deferScreenRejectedFields: true,
+    })
+    expect(moved).toEqual({
+      transitionId: '51',
+      toStatus: 'Stage - Ready for Verification',
+      deferredFields: { 'Post Stage Tag': 'green' },
+    })
+    expect(transitionBodies[0]).toEqual({
+      transition: { id: '51' },
+      fields: {
+        customfield_10500: 4,
+        resolution: { name: 'Verified' },
+      },
+    })
+
+    const idempotent = await client.transitionIssue('WDG-12', 'Stage – Ready for Verification')
+    expect(idempotent).toEqual({
+      transitionId: '',
+      toStatus: 'Stage - Ready for Verification',
+      alreadyInStatus: true,
+    })
+  })
 })

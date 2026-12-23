@@ -81,10 +81,30 @@ const categories: Record<string, IssueCategory> = {
 /** A Jira request that failed; the message carries the status and never the credentials. */
 export class JiraApiError extends Error {
   readonly status: number
+  readonly fieldErrors?: Readonly<Record<string, string>>
+  readonly errorMessages?: readonly string[]
+  readonly rejectedFieldKeys?: readonly string[]
 
-  constructor(status: number, message: string) {
+  constructor(
+    status: number,
+    message: string,
+    details?: {
+      fieldErrors?: Readonly<Record<string, string>>
+      errorMessages?: readonly string[]
+      rejectedFieldKeys?: readonly string[]
+    },
+  ) {
     super(message)
     this.status = status
+    if (details?.fieldErrors && Object.keys(details.fieldErrors).length > 0) {
+      this.fieldErrors = details.fieldErrors
+    }
+    if (details?.errorMessages && details.errorMessages.length > 0) {
+      this.errorMessages = details.errorMessages
+    }
+    if (details?.rejectedFieldKeys && details.rejectedFieldKeys.length > 0) {
+      this.rejectedFieldKeys = details.rejectedFieldKeys
+    }
   }
 }
 
@@ -117,6 +137,8 @@ const scopeHintFor = (what: string): string => {
 
 export function jiraErrorMessage(what: string, status: number, body?: unknown): JiraApiError {
   const msgs: string[] = []
+  const errorMessages: string[] = []
+  const fieldErrors: Record<string, string> = {}
   if (body && typeof body === 'object') {
     const rec = body as {
       message?: unknown
@@ -127,11 +149,19 @@ export function jiraErrorMessage(what: string, status: number, body?: unknown): 
     if (typeof rec.message === 'string' && rec.message) msgs.push(rec.message)
     if (typeof rec.error === 'string' && rec.error) msgs.push(rec.error)
     if (Array.isArray(rec.errorMessages)) {
-      for (const m of rec.errorMessages) if (typeof m === 'string' && m) msgs.push(m)
+      for (const m of rec.errorMessages) {
+        if (typeof m === 'string' && m) {
+          msgs.push(m)
+          errorMessages.push(m)
+        }
+      }
     }
     if (rec.errors && typeof rec.errors === 'object') {
       for (const [k, v] of Object.entries(rec.errors)) {
-        if (typeof v === 'string' && v) msgs.push(`${k}: ${v}`)
+        if (typeof v === 'string' && v) {
+          msgs.push(`${k}: ${v}`)
+          fieldErrors[k] = v
+        }
       }
     }
   }
@@ -140,6 +170,7 @@ export function jiraErrorMessage(what: string, status: number, body?: unknown): 
   return new JiraApiError(
     status,
     `Jira ${what} failed with ${status}${detail ? `: ${detail}` : ''}${hint}`,
+    { fieldErrors, errorMessages },
   )
 }
 
