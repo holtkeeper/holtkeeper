@@ -1,6 +1,8 @@
 import { type Principal } from '@holtkeeper/access'
-import type { RepoRef } from '@holtkeeper/forge'
-import type { SlackOpsChannelRecord, SlackOpsWatcherRecord } from '@holtkeeper/store'
+import type { Job, RepoRef } from '@holtkeeper/forge'
+import { releaseSettings } from '@holtkeeper/release'
+import { resolveSetting } from '@holtkeeper/settings'
+import type { SlackOpsChannelRecord, SlackOpsStore, SlackOpsWatcherRecord } from '@holtkeeper/store'
 
 import { appendAudit } from '../audit.ts'
 import { type ServerDeps, parseRepo } from '../context.ts'
@@ -14,6 +16,7 @@ import {
 } from '../slack/client.ts'
 import { slackConnection } from '../slack/connection.ts'
 import { canSee } from '../visibility.ts'
+import { normalizeEnvToken, selectTargetDeployJobs } from './deploy-jobs.ts'
 import { matchesAnyGlob } from './inspector.ts'
 import type { SlackReleaseProposal } from './proposals.ts'
 
@@ -156,6 +159,144 @@ export async function resolveApprovalMentions(
   return [...new Set([...formatted, ...resolvedHandles])]
 }
 
+const dedupeLatestJobs = <T extends Job>(rawJobs: readonly T[]): T[] => {
+  const latestByName = new Map<string, T>()
+  for (const job of rawJobs) {
+    const prev = latestByName.get(job.name)
+    if (!prev || job.id > prev.id) latestByName.set(job.name, job)
+  }
+  return [...latestByName.values()].toSorted((a, b) => a.id - b.id)
+}
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value))
+    : {}
+
+const numberArray = (value: unknown): number[] =>
+  Array.isArray(value) ? value.filter((v): v is number => typeof v === 'number') : []
+
+const stringMap = (value: unknown): Record<string, string> => {
+  const raw = asRecord(value)
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string') out[k] = v
+  }
+  return out
+}
+
+const isMrOrBranchKind = (kind: SlackOpsWatcherRecord['kind']): boolean =>
+  kind === 'mr-merge' || kind === 'branch-pipeline'
+
+const watchersTargetSameOperation = (
+  existing: SlackOpsWatcherRecord,
+  incoming: SlackOpsWatcherRecord,
+): boolean => {
+  if (
+    existing.channelId !== incoming.channelId ||
+    existing.threadTs !== incoming.threadTs ||
+    existing.repo !== incoming.repo
+  ) {
+    return false
+  }
+  const a = asRecord(existing.target)
+  const b = asRecord(incoming.target)
+
+  if (existing.kind === 'tag-deploy' && incoming.kind === 'tag-deploy') {
+    const envA = normalizeEnvToken(
+      typeof a.targetEnvironment === 'string' ? a.targetEnvironment : undefined,
+    )
+    const envB = normalizeEnvToken(
+      typeof b.targetEnvironment === 'string' ? b.targetEnvironment : undefined,
+    )
+    if (envA !== envB) return false
+    const sameRef = typeof a.ref === 'string' && typeof b.ref === 'string' && a.ref === b.ref
+    const samePipeline =
+      typeof a.pipelineId === 'number' &&
+      typeof b.pipelineId === 'number' &&
+      a.pipelineId === b.pipelineId
+    return sameRef || samePipeline
+  }
+
+  if (isMrOrBranchKind(existing.kind) && isMrOrBranchKind(incoming.kind)) {
+    const sameMr =
+      typeof a.mergeRequest === 'number' &&
+      typeof b.mergeRequest === 'number' &&
+      a.mergeRequest === b.mergeRequest
+    const samePipeline =
+      typeof a.pipelineId === 'number' &&
+      typeof b.pipelineId === 'number' &&
+      a.pipelineId === b.pipelineId
+    const sameRef = typeof a.ref === 'string' && typeof b.ref === 'string' && a.ref === b.ref
+    return sameMr || samePipeline || sameRef
+  }
+
+  return false
+}
+
+async function upsertActiveWatcher(
+  ops: SlackOpsStore | undefined,
+  incoming: SlackOpsWatcherRecord,
+  now: string,
+): Promise<SlackOpsWatcherRecord> {
+  if (!ops) return incoming
+  const active = await ops.listWatchers({
+    channelId: incoming.channelId,
+    repo: incoming.repo,
+    status: 'active',
+    limit: 50,
+  })
+  const matching = active.filter((w) => watchersTargetSameOperation(w, incoming))
+  if (matching.length === 0) {
+    await ops.putWatcher(incoming)
+    return incoming
+  }
+
+  const primary = matching[0]!
+  for (const extra of matching.slice(1)) {
+    // oxlint-disable-next-line no-await-in-loop -- cancel stale duplicate watchers sequentially
+    await ops.putWatcher({
+      ...extra,
+      status: 'canceled',
+      updatedAt: now,
+      finishedAt: now,
+    })
+  }
+
+  const prevTarget = asRecord(primary.target)
+  const nextTarget = asRecord(incoming.target)
+  const mergedPlayedIds = [
+    ...new Set([...numberArray(prevTarget.playedJobIds), ...numberArray(nextTarget.playedJobIds)]),
+  ]
+  const mergedNotableReported = {
+    ...stringMap(prevTarget.notableReported),
+    ...stringMap(nextTarget.notableReported),
+  }
+  const prevTasks = Array.isArray(prevTarget.tasks) ? prevTarget.tasks : []
+  const nextTasks = Array.isArray(nextTarget.tasks) ? nextTarget.tasks : []
+  const mergedTarget: Record<string, unknown> = {
+    ...prevTarget,
+    ...nextTarget,
+    playedJobIds: mergedPlayedIds,
+    notableReported: mergedNotableReported,
+    tasks: nextTasks.length > 0 ? nextTasks : prevTasks,
+  }
+  delete mergedTarget.lastStatusText
+
+  const statusMessageTs = incoming.statusMessageTs ?? primary.statusMessageTs
+  const merged: SlackOpsWatcherRecord = {
+    ...primary,
+    ...incoming,
+    id: primary.id,
+    createdAt: primary.createdAt,
+    ...(statusMessageTs ? { statusMessageTs } : {}),
+    target: mergedTarget,
+    updatedAt: now,
+  }
+  await ops.putWatcher(merged)
+  return merged
+}
+
 export async function executeProposal(
   deps: ServerDeps,
   options: {
@@ -187,6 +328,18 @@ export async function executeProposal(
       })
     }
     return { lines: [], watchers: [], errors: [authz.reason] }
+  }
+
+  const releaseEntries = await deps.store.settings.list('releases').catch(() => [])
+  const configuredEnvJobFor = (
+    repo: RepoRef,
+    targetEnvironment: string | undefined,
+  ): string | undefined => {
+    if (!targetEnvironment) return undefined
+    const repoSettings = releaseSettings(resolveSetting(releaseEntries, 'releases', repo)?.value)
+    return repoSettings.deploy.environments.find(
+      (e) => normalizeEnvToken(e.name) === normalizeEnvToken(targetEnvironment),
+    )?.job
   }
 
   for (const item of proposal.items) {
@@ -316,11 +469,8 @@ export async function executeProposal(
           createdAt: now,
           updatedAt: now,
         }
-        if (ops) {
-          // oxlint-disable-next-line no-await-in-loop
-          await ops.putWatcher(watcher)
-        }
-        watchers.push(watcher)
+        // oxlint-disable-next-line no-await-in-loop
+        watchers.push(await upsertActiveWatcher(ops, watcher, now))
 
         // oxlint-disable-next-line no-await-in-loop
         await appendAudit(deps.store, {
@@ -369,8 +519,35 @@ export async function executeProposal(
         // oxlint-disable-next-line no-await-in-loop
         const pipes = await forge.listPipelines(repo.path, { ref: createdTag.name }).catch(() => [])
         const pipe = pipes[0]
+        const playedIds: number[] = []
+        const playedNames: string[] = []
+        if (pipe && (item.targetEnvironment || item.jobName)) {
+          // oxlint-disable-next-line no-await-in-loop
+          const rawJobs = await forge.listJobs(repo.path, pipe.id).catch(() => [])
+          const targetJobs = selectTargetDeployJobs(dedupeLatestJobs(rawJobs), {
+            targetEnvironment: item.targetEnvironment,
+            jobName: item.jobName,
+            configuredEnvJob: configuredEnvJobFor(repo, item.targetEnvironment),
+          })
+          if (forge.playJob) {
+            for (const deployJob of targetJobs) {
+              if (deployJob.status === 'manual') {
+                // oxlint-disable-next-line no-await-in-loop -- sequential manual deploy trigger
+                const played = await forge.playJob(repo.path, deployJob.id)
+                playedIds.push(played.id)
+                playedNames.push(played.name)
+              }
+            }
+          }
+        }
+        const deployNote =
+          playedNames.length > 0
+            ? ` · triggered ${playedNames.map((n) => `\`${n}\``).join(', ')}`
+            : item.targetEnvironment
+              ? ` · will deploy to *${item.targetEnvironment}* when ready`
+              : ''
         lines.push(
-          `• *${repo.path}*: Created tag ${tagUrl ? `<${tagUrl}|\`${createdTag.name}\`>` : `\`${createdTag.name}\``} on \`${ref}\`${pipe ? ` · <${pipe.webUrl}|Pipeline #${pipe.id}> (${pipe.status})` : ' · waiting for tag pipeline'}${item.targetEnvironment ? ` · will deploy to *${item.targetEnvironment}* when ready` : ''}`,
+          `• *${repo.path}*: Created tag ${tagUrl ? `<${tagUrl}|\`${createdTag.name}\`>` : `\`${createdTag.name}\``} on \`${ref}\`${pipe ? ` · <${pipe.webUrl}|Pipeline #${pipe.id}> (${pipe.status})` : ' · waiting for tag pipeline'}${deployNote}`,
         )
 
         const watcher: SlackOpsWatcherRecord = {
@@ -386,7 +563,7 @@ export async function executeProposal(
             ...(item.targetEnvironment ? { targetEnvironment: item.targetEnvironment } : {}),
             ...(item.jobName ? { jobName: item.jobName } : {}),
             ...(pipe ? { pipelineId: pipe.id, pipelineUrl: pipe.webUrl } : {}),
-            playedJobIds: [],
+            playedJobIds: playedIds,
             notableReported: {},
             notablePatterns: proposal.notablePatterns,
             tasks: item.tasks.slice(0, 15),
@@ -395,11 +572,8 @@ export async function executeProposal(
           createdAt: now,
           updatedAt: now,
         }
-        if (ops) {
-          // oxlint-disable-next-line no-await-in-loop
-          await ops.putWatcher(watcher)
-        }
-        watchers.push(watcher)
+        // oxlint-disable-next-line no-await-in-loop
+        watchers.push(await upsertActiveWatcher(ops, watcher, now))
 
         // oxlint-disable-next-line no-await-in-loop
         await appendAudit(deps.store, {
@@ -440,12 +614,7 @@ export async function executeProposal(
         }
         // oxlint-disable-next-line no-await-in-loop
         const jobs = await forge.listJobs(repo.path, targetPipelineId).catch(() => [])
-        const latestByName = new Map<string, (typeof jobs)[number]>()
-        for (const job of jobs) {
-          const prev = latestByName.get(job.name)
-          if (!prev || job.id > prev.id) latestByName.set(job.name, job)
-        }
-        const latestJobs = [...latestByName.values()]
+        const latestJobs = dedupeLatestJobs(jobs)
         const toRetry = item.jobIds?.length
           ? jobs.filter((j) => item.jobIds!.includes(j.id))
           : item.jobName
@@ -503,11 +672,8 @@ export async function executeProposal(
           createdAt: now,
           updatedAt: now,
         }
-        if (ops) {
-          // oxlint-disable-next-line no-await-in-loop
-          await ops.putWatcher(watcher)
-        }
-        watchers.push(watcher)
+        // oxlint-disable-next-line no-await-in-loop
+        watchers.push(await upsertActiveWatcher(ops, watcher, now))
 
         // oxlint-disable-next-line no-await-in-loop
         await appendAudit(deps.store, {
@@ -539,28 +705,40 @@ export async function executeProposal(
           continue
         }
         // oxlint-disable-next-line no-await-in-loop
-        const jobs = await forge.listJobs(repo.path, pipe.id).catch(() => [])
-        const wanted = item.jobName ?? item.targetEnvironment ?? ''
-        const targetJob = jobs.find(
-          (j) =>
-            j.name === wanted ||
-            (wanted.length > 0 && matchesAnyGlob(j.name, [wanted, `*${wanted}*`])),
-        )
-        const playedIds: number[] = []
+        const rawJobs = await forge.listJobs(repo.path, pipe.id).catch(() => [])
+        const jobs = dedupeLatestJobs(rawJobs)
+        const targetJobs = selectTargetDeployJobs(jobs, {
+          targetEnvironment: item.targetEnvironment,
+          jobName: item.jobName,
+          configuredEnvJob: configuredEnvJobFor(repo, item.targetEnvironment),
+        })
+        const playedJobs: Job[] = []
+        if (forge.playJob) {
+          for (const deployJob of targetJobs) {
+            if (deployJob.status === 'manual') {
+              // oxlint-disable-next-line no-await-in-loop -- sequential manual deploy trigger
+              const played = await forge.playJob(repo.path, deployJob.id)
+              playedJobs.push(played)
+            }
+          }
+        }
+        const playedIds = playedJobs.map((j) => j.id)
         let actionText = `<${pipe.webUrl}|Pipeline #${pipe.id}>`
-        if (targetJob && targetJob.status === 'manual' && forge.playJob) {
-          // oxlint-disable-next-line no-await-in-loop
-          const played = await forge.playJob(repo.path, targetJob.id)
-          playedIds.push(played.id)
-          actionText = `Triggered \`${played.name}\` (<${played.webUrl}|job #${played.id}>) in <${pipe.webUrl}|Pipeline #${pipe.id}>`
-        } else if (targetJob) {
-          actionText = `Watching \`${targetJob.name}\` (${targetJob.status}) in <${pipe.webUrl}|Pipeline #${pipe.id}>`
+        if (playedJobs.length > 0) {
+          actionText = `Triggered ${playedJobs.map((p) => `\`${p.name}\` (<${p.webUrl}|job #${p.id}>)`).join(', ')} in <${pipe.webUrl}|Pipeline #${pipe.id}>`
+        } else if (targetJobs.some((j) => j.status === 'pending')) {
+          actionText = `Queued auto-trigger for ${targetJobs.map((j) => `\`${j.name}\` (${j.status})`).join(', ')} in <${pipe.webUrl}|Pipeline #${pipe.id}> once upstream build finishes`
+        } else if (targetJobs.length > 0) {
+          actionText = `Watching ${targetJobs.map((j) => `\`${j.name}\` (${j.status})`).join(', ')} in <${pipe.webUrl}|Pipeline #${pipe.id}>`
+        } else if (item.jobName ?? item.targetEnvironment) {
+          actionText = `No matching deploy job for *${item.jobName ?? item.targetEnvironment}* in <${pipe.webUrl}|Pipeline #${pipe.id}>`
         }
         lines.push(`• *${repo.path}*: ${actionText}`)
 
+        const targetJobIds = new Set(targetJobs.map((j) => j.id))
         const preReported: Record<string, string> = {}
         for (const job of jobs) {
-          if (targetJob && job.id === targetJob.id) continue
+          if (targetJobIds.has(job.id)) continue
           if (job.status === 'success' || job.status === 'failed') {
             preReported[job.name] = job.status
           }
@@ -589,11 +767,8 @@ export async function executeProposal(
           createdAt: now,
           updatedAt: now,
         }
-        if (ops) {
-          // oxlint-disable-next-line no-await-in-loop
-          await ops.putWatcher(watcher)
-        }
-        watchers.push(watcher)
+        // oxlint-disable-next-line no-await-in-loop
+        watchers.push(await upsertActiveWatcher(ops, watcher, now))
       }
     } catch (error) {
       errors.push(`${repo.path}: ${error instanceof Error ? error.message : String(error)}`)
@@ -611,9 +786,9 @@ export async function executeProposal(
     })
     if (posted.ts && ops && watchers.length === 1) {
       const only = watchers[0]!
-      if (!only.statusMessageTs) {
-        await ops.putWatcher({ ...only, statusMessageTs: posted.ts })
-      }
+      const updated = { ...only, statusMessageTs: posted.ts }
+      await ops.putWatcher(updated)
+      watchers[0] = updated
     }
   }
 

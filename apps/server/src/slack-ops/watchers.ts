@@ -1,5 +1,7 @@
 import { redactText } from '@holtkeeper/agent'
 import type { Job } from '@holtkeeper/forge'
+import { releaseSettings } from '@holtkeeper/release'
+import { resolveSetting } from '@holtkeeper/settings'
 import type { SlackOpsWatcherRecord } from '@holtkeeper/store'
 import { z } from 'zod'
 
@@ -7,6 +9,11 @@ import { type ServerDeps, parseRepo } from '../context.ts'
 import { type LeaderDuty, periodicDuty } from '../leader.ts'
 import { slackConnection } from '../slack/connection.ts'
 import { slackEmojiCatalog } from '../slack/emoji.ts'
+import {
+  normalizeEnvToken,
+  notableJobMatchesEnvironment,
+  selectTargetDeployJobs,
+} from './deploy-jobs.ts'
 import { resolveApprovalMentions, slackClientsFor } from './executor.ts'
 import { DEFAULT_NOTABLE_PATTERNS, matchesAnyGlob } from './inspector.ts'
 
@@ -48,55 +55,6 @@ const watcherTargetSchema = z
   })
   .passthrough()
 
-const ENV_ALIAS_GROUPS: readonly (readonly string[])[] = [
-  ['prod', 'production'],
-  ['preprod', 'preproduction'],
-  ['stage', 'staging'],
-  ['dev', 'development'],
-  ['qa', 'uat', 'test', 'testing'],
-]
-
-const envGroupOf = (env: string): readonly string[] | undefined => {
-  const normalized = env.trim().toLowerCase().replaceAll('-', '')
-  return ENV_ALIAS_GROUPS.find((group) => group.includes(normalized))
-}
-
-const notableJobMatchesEnvironment = (jobName: string, targetEnvironment?: string): boolean => {
-  if (!targetEnvironment) return true
-  const tokens = new Set(
-    jobName
-      .toLowerCase()
-      .split(/[^a-z0-9]+/u)
-      .filter(Boolean),
-  )
-  const targetNorm = targetEnvironment.trim().toLowerCase().replaceAll('-', '')
-  const targetGroup = envGroupOf(targetEnvironment)
-  const matchesTarget = targetGroup
-    ? targetGroup.some((alias) => tokens.has(alias))
-    : tokens.has(targetNorm)
-  if (matchesTarget) return true
-
-  for (const group of ENV_ALIAS_GROUPS) {
-    if (group === targetGroup) continue
-    if (group.some((alias) => tokens.has(alias))) return false
-  }
-  return true
-}
-
-const jobMatchesTarget = (
-  jobName: string,
-  targetEnvironment?: string,
-  explicitJob?: string,
-): boolean => {
-  if (explicitJob) {
-    return jobName === explicitJob || matchesAnyGlob(jobName, [explicitJob])
-  }
-  if (!targetEnvironment) return false
-  if (!notableJobMatchesEnvironment(jobName, targetEnvironment)) return false
-  const env = targetEnvironment.trim().toLowerCase()
-  return matchesAnyGlob(jobName, [`*deploy*${env}*`, `*${env}*deploy*`, env, `*${env}*`])
-}
-
 interface StatusEmojiSet {
   running: string
   done: string
@@ -132,7 +90,7 @@ const renderWatcherStatus = (options: {
   pipelineUrl: string
   headerEmoji: string
   stateLabel: string
-  deployJob?: Job | undefined
+  deployJobs: readonly Job[]
   notableJobs: readonly Job[]
   tasks: readonly { key: string; title?: string | undefined; url?: string | undefined }[]
 }): string => {
@@ -145,7 +103,7 @@ const renderWatcherStatus = (options: {
     pipelineUrl,
     headerEmoji,
     stateLabel,
-    deployJob,
+    deployJobs,
     notableJobs,
     tasks,
   } = options
@@ -153,7 +111,7 @@ const renderWatcherStatus = (options: {
     `${headerEmoji} *${repoPath}* · \`${ref}\`${targetEnvironment ? ` → *${targetEnvironment}*` : ''} · <${pipelineUrl}|Pipeline #${pipelineId}> (${stateLabel})`,
   ]
   const shown = new Set<number>()
-  if (deployJob) {
+  for (const deployJob of deployJobs) {
     shown.add(deployJob.id)
     lines.push(
       `${jobEmoji(em, deployJob.status)} \`${deployJob.name}\` (<${deployJob.webUrl}|#${deployJob.id}>) — ${deployJob.status}`,
@@ -168,6 +126,17 @@ const renderWatcherStatus = (options: {
   const tasksLine = formatTasksLine(tasks)
   if (tasksLine) lines.push(tasksLine)
   return lines.join('\n')
+}
+
+const inFlightWatcherLocks = new WeakMap<object, Set<string>>()
+
+const lockSetFor = (key: object): Set<string> => {
+  let set = inFlightWatcherLocks.get(key)
+  if (!set) {
+    set = new Set<string>()
+    inFlightWatcherLocks.set(key, set)
+  }
+  return set
 }
 
 export async function advanceSlackWatchers(
@@ -199,329 +168,401 @@ export async function advanceSlackWatchers(
 
   let advanced = 0
   const now = deps.now().toISOString()
+  const locks = lockSetFor(ops)
+  const releaseEntries = await deps.store.settings.list('releases').catch(() => [])
 
-  for (const watcher of active) {
-    const repo = parseRepo(watcher.repo)
-    const forge = repo && deps.config.forges[repo.forge]?.create()
-    if (!repo || !forge) continue
-    const parsedTarget = watcherTargetSchema.safeParse(watcher.target)
-    if (!parsedTarget.success) continue
-    const target = { ...parsedTarget.data }
-    const notablePatterns = target.notablePatterns.length
-      ? target.notablePatterns
-      : DEFAULT_NOTABLE_PATTERNS
-
+  for (const candidate of active) {
+    if (locks.has(candidate.id)) continue
+    locks.add(candidate.id)
     try {
-      if (watcher.kind === 'mr-merge' && target.mergeRequest && forge.getMergeRequest) {
-        // oxlint-disable-next-line no-await-in-loop
-        const mr = await forge.getMergeRequest(repo.path, target.mergeRequest)
-        if (mr.state === 'merged') {
-          const ref = target.targetBranch ?? mr.targetBranch
+      // oxlint-disable-next-line no-await-in-loop -- per-watcher serialized state reload
+      const watcher = (await ops.getWatcher(candidate.id)) ?? candidate
+      if (watcher.status !== 'active') continue
+
+      const repo = parseRepo(watcher.repo)
+      const forge = repo && deps.config.forges[repo.forge]?.create()
+      if (!repo || !forge) continue
+      const parsedTarget = watcherTargetSchema.safeParse(watcher.target)
+      if (!parsedTarget.success) continue
+      const target = { ...parsedTarget.data }
+      const notablePatterns = target.notablePatterns.length
+        ? target.notablePatterns
+        : DEFAULT_NOTABLE_PATTERNS
+
+      try {
+        if (watcher.kind === 'mr-merge' && target.mergeRequest && forge.getMergeRequest) {
           // oxlint-disable-next-line no-await-in-loop
-          await clients.poster.post({
-            channel: watcher.channelId,
-            threadTs: watcher.threadTs,
-            text: `${em.done} *${repo.path}*: <${mr.webUrl}|!${mr.id}> merged into \`${ref}\`. Waiting for pipeline rollout…`,
-          })
-          const nextWatcher: SlackOpsWatcherRecord = {
-            ...watcher,
-            kind: 'branch-pipeline',
-            target: {
-              ...target,
-              ref,
-              pipelineId: undefined,
-              notableReported: {},
-              lastStatusText: undefined,
-            },
-            updatedAt: now,
-          }
-          // oxlint-disable-next-line no-await-in-loop
-          await ops.putWatcher(nextWatcher)
-          advanced += 1
-          continue
-        }
-        if (mr.state === 'closed') {
-          // oxlint-disable-next-line no-await-in-loop
-          await clients.poster.post({
-            channel: watcher.channelId,
-            threadTs: watcher.threadTs,
-            text: `${em.paused} *${repo.path}*: <${mr.webUrl}|!${mr.id}> was closed without merging.`,
-          })
-          // oxlint-disable-next-line no-await-in-loop
-          await ops.putWatcher({ ...watcher, status: 'canceled', updatedAt: now, finishedAt: now })
-          advanced += 1
-          continue
-        }
-        if (target.autoMerge && !target.autoMergeArmed && forge.setMergeRequestAutoMerge) {
-          // oxlint-disable-next-line no-await-in-loop
-          const res = await forge.setMergeRequestAutoMerge(repo.path, mr.id, {
-            ...(mr.headSha ? { sha: mr.headSha } : {}),
-            squash: target.squash ?? false,
-          })
-          const blockers = res.blockers?.length
-            ? res.blockers
-            : res.state === 'blocked' && res.reason
-              ? [res.reason]
-              : []
-          const newBlockers = blockers.filter((b) => !target.reportedBlockers.includes(b))
-          let changed = false
-          if (res.state === 'auto-merge-armed') {
-            target.autoMergeArmed = true
-            changed = true
-          }
-          if (newBlockers.length > 0) {
-            const needsApproval = newBlockers.some((b) => b.includes('approval'))
-            const channel = needsApproval
-              ? // oxlint-disable-next-line no-await-in-loop
-                await ops.getChannel(watcher.channelId)
-              : undefined
-            const mentions = needsApproval
-              ? // oxlint-disable-next-line no-await-in-loop
-                await resolveApprovalMentions(channel?.playbook ?? '', clients.directory)
-              : []
-            const mentionPrefix = mentions.length ? `${mentions.join(' ')} — ` : ''
+          const mr = await forge.getMergeRequest(repo.path, target.mergeRequest)
+          if (mr.state === 'merged') {
+            // oxlint-disable-next-line no-await-in-loop
+            const latestBeforePost = await ops.getWatcher(watcher.id)
+            if (latestBeforePost && latestBeforePost.status !== 'active') continue
+            const ref = target.targetBranch ?? mr.targetBranch
+            const nextWatcher: SlackOpsWatcherRecord = {
+              ...watcher,
+              kind: 'branch-pipeline',
+              target: {
+                ...target,
+                ref,
+                pipelineId: undefined,
+                notableReported: {},
+                lastStatusText: undefined,
+              },
+              updatedAt: now,
+            }
+            // oxlint-disable-next-line no-await-in-loop
+            await ops.putWatcher(nextWatcher)
             // oxlint-disable-next-line no-await-in-loop
             await clients.poster.post({
               channel: watcher.channelId,
               threadTs: watcher.threadTs,
-              text: `${em.warning} *${repo.path}*: ${mentionPrefix}<${mr.webUrl}|!${mr.id}> needs action before auto-merge: ${newBlockers.join('; ')}.`,
+              text: `${em.done} *${repo.path}*: <${mr.webUrl}|!${mr.id}> merged into \`${ref}\`. Waiting for pipeline rollout…`,
             })
-            target.reportedBlockers = [...target.reportedBlockers, ...newBlockers]
-            if (res.state === 'blocked') target.blockedNotified = true
-            changed = true
-          }
-          if (changed) {
-            // oxlint-disable-next-line no-await-in-loop
-            await ops.putWatcher({ ...watcher, target, updatedAt: now })
             advanced += 1
+            continue
+          }
+          if (mr.state === 'closed') {
+            // oxlint-disable-next-line no-await-in-loop
+            const latestBeforePost = await ops.getWatcher(watcher.id)
+            if (latestBeforePost && latestBeforePost.status !== 'active') continue
+            // oxlint-disable-next-line no-await-in-loop
+            await ops.putWatcher({
+              ...watcher,
+              status: 'canceled',
+              updatedAt: now,
+              finishedAt: now,
+            })
+            // oxlint-disable-next-line no-await-in-loop
+            await clients.poster.post({
+              channel: watcher.channelId,
+              threadTs: watcher.threadTs,
+              text: `${em.paused} *${repo.path}*: <${mr.webUrl}|!${mr.id}> was closed without merging.`,
+            })
+            advanced += 1
+            continue
+          }
+          if (target.autoMerge && !target.autoMergeArmed && forge.setMergeRequestAutoMerge) {
+            // oxlint-disable-next-line no-await-in-loop
+            const res = await forge.setMergeRequestAutoMerge(repo.path, mr.id, {
+              ...(mr.headSha ? { sha: mr.headSha } : {}),
+              squash: target.squash ?? false,
+            })
+            const blockers = res.blockers?.length
+              ? res.blockers
+              : res.state === 'blocked' && res.reason
+                ? [res.reason]
+                : []
+            const newBlockers = blockers.filter((b) => !target.reportedBlockers.includes(b))
+            let changed = false
+            if (res.state === 'auto-merge-armed') {
+              target.autoMergeArmed = true
+              changed = true
+            }
+            if (newBlockers.length > 0) {
+              const needsApproval = newBlockers.some((b) => b.includes('approval'))
+              const channel = needsApproval
+                ? // oxlint-disable-next-line no-await-in-loop
+                  await ops.getChannel(watcher.channelId)
+                : undefined
+              const mentions = needsApproval
+                ? // oxlint-disable-next-line no-await-in-loop
+                  await resolveApprovalMentions(channel?.playbook ?? '', clients.directory)
+                : []
+              const mentionPrefix = mentions.length ? `${mentions.join(' ')} — ` : ''
+              // oxlint-disable-next-line no-await-in-loop
+              await clients.poster.post({
+                channel: watcher.channelId,
+                threadTs: watcher.threadTs,
+                text: `${em.warning} *${repo.path}*: ${mentionPrefix}<${mr.webUrl}|!${mr.id}> needs action before auto-merge: ${newBlockers.join('; ')}.`,
+              })
+              target.reportedBlockers = [...target.reportedBlockers, ...newBlockers]
+              if (res.state === 'blocked') target.blockedNotified = true
+              changed = true
+            }
+            if (changed) {
+              // oxlint-disable-next-line no-await-in-loop
+              await ops.putWatcher({ ...watcher, target, updatedAt: now })
+              advanced += 1
+            }
+          }
+          continue
+        }
+
+        const ref = target.ref ?? target.targetBranch
+        if (!ref) continue
+        // oxlint-disable-next-line no-await-in-loop
+        const pipelines = await forge.listPipelines(repo.path, { ref }).catch(() => [])
+        const pipe =
+          (target.pipelineId ? pipelines.find((p) => p.id === target.pipelineId) : undefined) ??
+          pipelines[0]
+        if (!pipe) continue
+        target.pipelineId = pipe.id
+        target.pipelineUrl = pipe.webUrl
+
+        // oxlint-disable-next-line no-await-in-loop
+        const rawJobs = await forge.listJobs(repo.path, pipe.id).catch(() => [])
+        const latestByName = new Map<string, (typeof rawJobs)[number]>()
+        for (const job of rawJobs) {
+          const prev = latestByName.get(job.name)
+          if (!prev || job.id > prev.id) latestByName.set(job.name, job)
+        }
+        const jobs = [...latestByName.values()].toSorted((a, b) => a.id - b.id)
+        let dirty = false
+        let statusMessageTs = watcher.statusMessageTs
+        const playedSet = new Set(target.playedJobIds)
+        const failureNotices: string[] = []
+
+        const repoSettings = releaseSettings(
+          resolveSetting(releaseEntries, 'releases', repo)?.value,
+        )
+        const configuredEnvJob = target.targetEnvironment
+          ? repoSettings.deploy.environments.find(
+              (e) =>
+                normalizeEnvToken(e.name) === normalizeEnvToken(target.targetEnvironment ?? ''),
+            )?.job
+          : undefined
+
+        const hasDeployTarget =
+          watcher.kind === 'tag-deploy' && Boolean(target.targetEnvironment || target.jobName)
+        const watchedDeployJobs = hasDeployTarget
+          ? selectTargetDeployJobs(jobs, {
+              targetEnvironment: target.targetEnvironment,
+              jobName: target.jobName,
+              configuredEnvJob,
+            })
+          : []
+
+        if (hasDeployTarget && forge.playJob) {
+          for (const deployJob of watchedDeployJobs) {
+            if (deployJob.status === 'manual' && !playedSet.has(deployJob.id)) {
+              // oxlint-disable-next-line no-await-in-loop -- sequential manual deploy play
+              const played = await forge.playJob(repo.path, deployJob.id)
+              playedSet.add(played.id)
+              target.playedJobIds = [...playedSet]
+              deployJob.status = played.status
+              dirty = true
+            }
           }
         }
-        continue
-      }
 
-      const ref = target.ref ?? target.targetBranch
-      if (!ref) continue
-      // oxlint-disable-next-line no-await-in-loop
-      const pipelines = await forge.listPipelines(repo.path, { ref }).catch(() => [])
-      const pipe =
-        (target.pipelineId ? pipelines.find((p) => p.id === target.pipelineId) : undefined) ??
-        pipelines[0]
-      if (!pipe) continue
-      target.pipelineId = pipe.id
-      target.pipelineUrl = pipe.webUrl
-
-      // oxlint-disable-next-line no-await-in-loop
-      const rawJobs = await forge.listJobs(repo.path, pipe.id).catch(() => [])
-      const latestByName = new Map<string, (typeof rawJobs)[number]>()
-      for (const job of rawJobs) {
-        const prev = latestByName.get(job.name)
-        if (!prev || job.id > prev.id) latestByName.set(job.name, job)
-      }
-      const jobs = [...latestByName.values()]
-      let dirty = false
-      let statusMessageTs = watcher.statusMessageTs
-      const playedSet = new Set(target.playedJobIds)
-      const failureNotices: string[] = []
-
-      if (
-        watcher.kind === 'tag-deploy' &&
-        (target.targetEnvironment || target.jobName) &&
-        forge.playJob
-      ) {
-        const deployJob = jobs.find((j) =>
-          jobMatchesTarget(j.name, target.targetEnvironment, target.jobName),
+        const relevantNotable = jobs.filter(
+          (job) =>
+            matchesAnyGlob(job.name, notablePatterns) &&
+            notableJobMatchesEnvironment(job.name, target.targetEnvironment),
         )
-        if (deployJob && deployJob.status === 'manual' && !playedSet.has(deployJob.id)) {
-          // oxlint-disable-next-line no-await-in-loop
-          const played = await forge.playJob(repo.path, deployJob.id)
-          playedSet.add(played.id)
-          target.playedJobIds = [...playedSet]
-          deployJob.status = played.status
+
+        for (const job of relevantNotable) {
+          if (job.status !== 'success' && job.status !== 'failed') continue
+          const prev = target.notableReported[job.name]
+          if (prev === job.status) continue
+          target.notableReported = { ...target.notableReported, [job.name]: job.status }
           dirty = true
+          if (job.status === 'failed') {
+            const rawTail = forge.getJobLogTail
+              ? // oxlint-disable-next-line no-await-in-loop
+                await forge.getJobLogTail(repo.path, job.id, 600).catch(() => undefined)
+              : undefined
+            const tail = rawTail ? redactText(rawTail) : undefined
+            failureNotices.push(
+              `${em.failed} *${repo.path}*: Step \`${job.name}\` failed (<${job.webUrl}|job #${job.id}>).${tail ? `\n\`\`\`\n${tail}\n\`\`\`` : ''}`,
+            )
+          }
         }
-      }
 
-      const relevantNotable = jobs.filter(
-        (job) =>
-          matchesAnyGlob(job.name, notablePatterns) &&
-          notableJobMatchesEnvironment(job.name, target.targetEnvironment),
-      )
+        const terminalPipe =
+          pipe.status === 'success' || pipe.status === 'failed' || pipe.status === 'canceled'
+        const waitingOnManualDeploy = watchedDeployJobs.some(
+          (j) => j.status === 'pending' || j.status === 'running' || j.status === 'manual',
+        )
+        const deployTerminal =
+          watchedDeployJobs.length > 0 &&
+          watchedDeployJobs.every(
+            (j) =>
+              j.status === 'success' ||
+              j.status === 'failed' ||
+              j.status === 'canceled' ||
+              j.status === 'skipped',
+          ) &&
+          watchedDeployJobs.some((j) => j.status !== 'skipped')
+        const anyDeployFailed = watchedDeployJobs.some((j) => j.status === 'failed')
+        const allDeployCanceled =
+          watchedDeployJobs.length > 0 && watchedDeployJobs.every((j) => j.status === 'canceled')
+        const allDeploySucceeded =
+          watchedDeployJobs.length > 0 && watchedDeployJobs.every((j) => j.status === 'success')
 
-      for (const job of relevantNotable) {
-        if (job.status !== 'success' && job.status !== 'failed') continue
-        const prev = target.notableReported[job.name]
-        if (prev === job.status) continue
-        target.notableReported = { ...target.notableReported, [job.name]: job.status }
-        dirty = true
-        if (job.status === 'failed') {
-          const rawTail = forge.getJobLogTail
-            ? // oxlint-disable-next-line no-await-in-loop
-              await forge.getJobLogTail(repo.path, job.id, 600).catch(() => undefined)
-            : undefined
-          const tail = rawTail ? redactText(rawTail) : undefined
-          failureNotices.push(
-            `${em.failed} *${repo.path}*: Step \`${job.name}\` failed (<${job.webUrl}|job #${job.id}>).${tail ? `\n\`\`\`\n${tail}\n\`\`\`` : ''}`,
-          )
-        }
-      }
+        const missingDeployTarget =
+          hasDeployTarget &&
+          watchedDeployJobs.length === 0 &&
+          jobs.length > 0 &&
+          (terminalPipe || pipe.status === 'manual') &&
+          !jobs.some((j) => j.status === 'running' || j.status === 'pending')
 
-      const terminalPipe =
-        pipe.status === 'success' || pipe.status === 'failed' || pipe.status === 'canceled'
-      const watchedDeployJob =
-        watcher.kind === 'tag-deploy' && (target.targetEnvironment || target.jobName)
-          ? jobs.find((j) => jobMatchesTarget(j.name, target.targetEnvironment, target.jobName))
-          : undefined
-      const waitingOnManualDeploy =
-        watchedDeployJob !== undefined &&
-        (watchedDeployJob.status === 'pending' ||
-          watchedDeployJob.status === 'running' ||
-          watchedDeployJob.status === 'manual')
-      const deployTerminal =
-        watchedDeployJob !== undefined &&
-        (watchedDeployJob.status === 'success' ||
-          watchedDeployJob.status === 'failed' ||
-          watchedDeployJob.status === 'canceled')
-      const notableInFlight = relevantNotable.some(
-        (j) => j.status === 'running' || j.status === 'pending',
-      )
-      const finished =
-        (terminalPipe && !waitingOnManualDeploy) || (deployTerminal && !notableInFlight)
+        const notableInFlight =
+          anyDeployFailed || allDeployCanceled
+            ? relevantNotable.some((j) => j.status === 'running')
+            : relevantNotable.some((j) => j.status === 'running' || j.status === 'pending')
 
-      const failedNotable = relevantNotable.filter((j) => j.status === 'failed').length
-      const succeededNotable = relevantNotable.filter((j) => j.status === 'success').length
-      const outcome: 'success' | 'failed' | 'canceled' = watchedDeployJob
-        ? watchedDeployJob.status === 'canceled'
-          ? 'canceled'
-          : watchedDeployJob.status === 'success' && failedNotable === 0
-            ? 'success'
-            : 'failed'
-        : pipe.status === 'success'
-          ? 'success'
-          : pipe.status === 'canceled'
-            ? 'canceled'
-            : 'failed'
+        const finished =
+          missingDeployTarget ||
+          (terminalPipe &&
+            !waitingOnManualDeploy &&
+            (!hasDeployTarget || watchedDeployJobs.length > 0)) ||
+          (deployTerminal && !notableInFlight)
 
-      const headerEmoji = finished
-        ? outcome === 'success'
-          ? em.done
-          : outcome === 'canceled'
-            ? em.paused
-            : watchedDeployJob?.status === 'success' && failedNotable > 0
-              ? em.warning
-              : em.failed
-        : watchedDeployJob?.status === 'manual'
-          ? em.paused
-          : em.running
+        const failedNotable = relevantNotable.filter((j) => j.status === 'failed').length
+        const succeededNotable = relevantNotable.filter((j) => j.status === 'success').length
+        const outcome: 'success' | 'failed' | 'canceled' = missingDeployTarget
+          ? 'failed'
+          : watchedDeployJobs.length > 0
+            ? allDeployCanceled
+              ? 'canceled'
+              : allDeploySucceeded && failedNotable === 0
+                ? 'success'
+                : 'failed'
+            : pipe.status === 'success'
+              ? 'success'
+              : pipe.status === 'canceled'
+                ? 'canceled'
+                : 'failed'
 
-      const stateLabel = finished
-        ? outcome === 'success'
-          ? 'completed'
-          : outcome
-        : watchedDeployJob?.status === 'manual'
-          ? 'paused — waiting for manual job'
-          : 'in progress'
+        const waitingOnManualClick = watchedDeployJobs.some((j) => j.status === 'manual')
+        const waitingOnUpstreamBuild =
+          !finished &&
+          watchedDeployJobs.length > 0 &&
+          watchedDeployJobs.every((j) => j.status === 'pending' && !playedSet.has(j.id))
 
-      const statusText = renderWatcherStatus({
-        em,
-        repoPath: repo.path,
-        ref,
-        targetEnvironment: target.targetEnvironment,
-        pipelineId: pipe.id,
-        pipelineUrl: pipe.webUrl,
-        headerEmoji,
-        stateLabel,
-        deployJob: watchedDeployJob,
-        notableJobs: relevantNotable,
-        tasks: target.tasks,
-      })
-
-      if (statusText !== target.lastStatusText || finished) {
-        if (statusMessageTs) {
-          // oxlint-disable-next-line no-await-in-loop
-          await clients.poster.update({
-            channel: watcher.channelId,
-            ts: statusMessageTs,
-            text: statusText,
-          })
-        } else {
-          // oxlint-disable-next-line no-await-in-loop
-          const posted = await clients.poster.post({
-            channel: watcher.channelId,
-            threadTs: watcher.threadTs,
-            text: statusText,
-          })
-          if (posted.ts) statusMessageTs = posted.ts
-        }
-        target.lastStatusText = statusText
-        dirty = true
-      }
-
-      if (failureNotices.length > 0) {
-        // oxlint-disable-next-line no-await-in-loop
-        await clients.poster.post({
-          channel: watcher.channelId,
-          threadTs: watcher.threadTs,
-          text: failureNotices.join('\n'),
-        })
-      }
-
-      if (finished) {
-        const icon =
-          outcome === 'success'
+        const headerEmoji = finished
+          ? outcome === 'success'
             ? em.done
             : outcome === 'canceled'
               ? em.paused
-              : watchedDeployJob?.status === 'success' && failedNotable > 0
+              : allDeploySucceeded && failedNotable > 0
                 ? em.warning
                 : em.failed
-        const notableSummary =
-          succeededNotable + failedNotable > 0
-            ? failedNotable > 0
-              ? ` Notable steps: ${succeededNotable} succeeded, ${failedNotable} failed.`
-              : ` Notable steps: ${succeededNotable}/${succeededNotable} succeeded.`
-            : ''
-        const versionHint =
-          watcher.kind === 'branch-pipeline' && target.nextVersion
-            ? ` Next suggested version: \`${target.tag ?? target.nextVersion}\` (${target.bump ?? 'patch'}). Reply to tag and promote.`
-            : ''
-        const tasksLine = outcome === 'success' ? formatTasksLine(target.tasks) : undefined
-        const taskNotes = tasksLine ? `\n${tasksLine}` : ''
-        const summaryText =
-          watcher.kind === 'tag-deploy' && target.targetEnvironment
-            ? `${icon} *${repo.path}*: Deploy of \`${ref}\` to *${target.targetEnvironment}* ${outcome === 'success' ? 'completed' : `finished with *${outcome}*`} (<${pipe.webUrl}|Pipeline #${pipe.id}>).${notableSummary}${taskNotes}`
-            : `${icon} *${repo.path}*: Pipeline <${pipe.webUrl}|#${pipe.id}> on \`${ref}\` finished with *${outcome}*.${versionHint}${taskNotes}`
-        // oxlint-disable-next-line no-await-in-loop
-        await clients.poster.post({
-          channel: watcher.channelId,
-          threadTs: watcher.threadTs,
-          text: summaryText,
+          : waitingOnManualClick
+            ? em.paused
+            : em.running
+
+        const stateLabel = finished
+          ? outcome === 'success'
+            ? 'completed'
+            : outcome
+          : waitingOnManualClick
+            ? 'paused — waiting for manual job'
+            : waitingOnUpstreamBuild
+              ? 'waiting for build before deploy'
+              : 'in progress'
+
+        const statusText = renderWatcherStatus({
+          em,
+          repoPath: repo.path,
+          ref,
+          targetEnvironment: target.targetEnvironment,
+          pipelineId: pipe.id,
+          pipelineUrl: pipe.webUrl,
+          headerEmoji,
+          stateLabel,
+          deployJobs: watchedDeployJobs,
+          notableJobs: relevantNotable,
+          tasks: target.tasks,
         })
+
+        // oxlint-disable-next-line no-await-in-loop
+        const latestWatcher = await ops.getWatcher(watcher.id)
+        if (latestWatcher && latestWatcher.status !== 'active') continue
+
+        if (statusText !== target.lastStatusText || finished) {
+          if (statusMessageTs) {
+            // oxlint-disable-next-line no-await-in-loop
+            await clients.poster.update({
+              channel: watcher.channelId,
+              ts: statusMessageTs,
+              text: statusText,
+            })
+          } else {
+            // oxlint-disable-next-line no-await-in-loop
+            const posted = await clients.poster.post({
+              channel: watcher.channelId,
+              threadTs: watcher.threadTs,
+              text: statusText,
+            })
+            if (posted.ts) statusMessageTs = posted.ts
+          }
+          target.lastStatusText = statusText
+          dirty = true
+        }
+
+        if (failureNotices.length > 0) {
+          // oxlint-disable-next-line no-await-in-loop
+          await clients.poster.post({
+            channel: watcher.channelId,
+            threadTs: watcher.threadTs,
+            text: failureNotices.join('\n'),
+          })
+        }
+
+        if (finished) {
+          // oxlint-disable-next-line no-await-in-loop
+          await ops.putWatcher({
+            ...watcher,
+            ...(statusMessageTs ? { statusMessageTs } : {}),
+            status: outcome === 'success' ? 'done' : 'failed',
+            target,
+            updatedAt: now,
+            finishedAt: now,
+          })
+          const icon =
+            outcome === 'success'
+              ? em.done
+              : outcome === 'canceled'
+                ? em.paused
+                : allDeploySucceeded && failedNotable > 0
+                  ? em.warning
+                  : em.failed
+          const notableSummary =
+            succeededNotable + failedNotable > 0
+              ? failedNotable > 0
+                ? ` Notable steps: ${succeededNotable} succeeded, ${failedNotable} failed.`
+                : ` Notable steps: ${succeededNotable}/${succeededNotable} succeeded.`
+              : ''
+          const versionHint =
+            watcher.kind === 'branch-pipeline' && target.nextVersion
+              ? ` Next suggested version: \`${target.tag ?? target.nextVersion}\` (${target.bump ?? 'patch'}). Reply to tag and promote.`
+              : ''
+          const tasksLine = outcome === 'success' ? formatTasksLine(target.tasks) : undefined
+          const taskNotes = tasksLine ? `\n${tasksLine}` : ''
+          const summaryText = missingDeployTarget
+            ? `${em.warning} *${repo.path}*: No deploy job matching *${target.jobName ?? target.targetEnvironment ?? 'target'}* was found in <${pipe.webUrl}|Pipeline #${pipe.id}>.`
+            : watcher.kind === 'tag-deploy' && target.targetEnvironment
+              ? `${icon} *${repo.path}*: Deploy of \`${ref}\` to *${target.targetEnvironment}* ${outcome === 'success' ? 'completed' : `finished with *${outcome}*`} (<${pipe.webUrl}|Pipeline #${pipe.id}>).${notableSummary}${taskNotes}`
+              : `${icon} *${repo.path}*: Pipeline <${pipe.webUrl}|#${pipe.id}> on \`${ref}\` finished with *${outcome}*.${versionHint}${taskNotes}`
+          // oxlint-disable-next-line no-await-in-loop
+          await clients.poster.post({
+            channel: watcher.channelId,
+            threadTs: watcher.threadTs,
+            text: summaryText,
+          })
+          advanced += 1
+        } else if (dirty) {
+          // oxlint-disable-next-line no-await-in-loop
+          await ops.putWatcher({
+            ...watcher,
+            ...(statusMessageTs ? { statusMessageTs } : {}),
+            target,
+            updatedAt: now,
+          })
+          advanced += 1
+        }
+      } catch (error) {
         // oxlint-disable-next-line no-await-in-loop
         await ops.putWatcher({
           ...watcher,
-          ...(statusMessageTs ? { statusMessageTs } : {}),
-          status: outcome === 'success' ? 'done' : 'failed',
-          target,
-          updatedAt: now,
-          finishedAt: now,
-        })
-        advanced += 1
-      } else if (dirty) {
-        // oxlint-disable-next-line no-await-in-loop
-        await ops.putWatcher({
-          ...watcher,
-          ...(statusMessageTs ? { statusMessageTs } : {}),
-          target,
+          error: error instanceof Error ? error.message : String(error),
           updatedAt: now,
         })
-        advanced += 1
       }
-    } catch (error) {
-      await ops.putWatcher({
-        ...watcher,
-        error: error instanceof Error ? error.message : String(error),
-        updatedAt: now,
-      })
+    } finally {
+      locks.delete(candidate.id)
     }
   }
 

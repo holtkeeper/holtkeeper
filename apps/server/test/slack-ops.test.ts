@@ -14,6 +14,8 @@ import { z } from 'zod'
 
 import { createApp } from '../src/app.ts'
 import type { ServerDeps } from '../src/context.ts'
+import { selectTargetDeployJobs } from '../src/slack-ops/deploy-jobs.ts'
+import { executeProposal } from '../src/slack-ops/executor.ts'
 import { slackOpsServiceFor } from '../src/slack-ops/service.ts'
 import { advanceSlackWatchers } from '../src/slack-ops/watchers.ts'
 import { SLACK_CONNECTION_KEY } from '../src/slack/connection.ts'
@@ -2128,5 +2130,364 @@ describe('Slack release and deploy agent', () => {
       activeWatchers: 2,
     })
     expect(adminOverview.manifestYaml).toContain('display_information:')
+  })
+
+  test('selects exact deploy jobs over auxiliary post-deploy steps, auto-plays after upstream build, and deduplicates watchers without duplicate completion posts', async () => {
+    const reverseOrderedJobs: PipelineJob[] = [
+      {
+        id: 19252630160,
+        pipelineId: 3238369351,
+        name: 'slack:changelog:preprod',
+        stage: 'notify',
+        status: 'pending',
+        manual: false,
+        webUrl: 'https://git.example.com/j/19252630160',
+      },
+      {
+        id: 19252630159,
+        pipelineId: 3238369351,
+        name: 'deploy:prod-gcp',
+        stage: 'deploy',
+        status: 'manual',
+        manual: true,
+        webUrl: 'https://git.example.com/j/19252630159',
+      },
+      {
+        id: 19252630158,
+        pipelineId: 3238369351,
+        name: 'deploy:prod',
+        stage: 'deploy',
+        status: 'manual',
+        manual: true,
+        webUrl: 'https://git.example.com/j/19252630158',
+      },
+      {
+        id: 19252630156,
+        pipelineId: 3238369351,
+        name: 'cleanup:cloudflare:cache:preprod: [CF_TLD_TOKEN, CF_TLD_ACCOUNT]',
+        stage: 'cleanup',
+        status: 'pending',
+        manual: false,
+        webUrl: 'https://git.example.com/j/19252630156',
+      },
+      {
+        id: 19252630155,
+        pipelineId: 3238369351,
+        name: 'cleanup:cloudflare:cache:preprod: [CF_GENERIC_TOKEN, CF_GENERIC_ACCOUNT, wnf.rocks]',
+        stage: 'cleanup',
+        status: 'pending',
+        manual: false,
+        webUrl: 'https://git.example.com/j/19252630155',
+      },
+      {
+        id: 19252630153,
+        pipelineId: 3238369351,
+        name: 'deploy:preprod',
+        stage: 'deploy',
+        status: 'pending',
+        manual: true,
+        webUrl: 'https://git.example.com/j/19252630153',
+      },
+      {
+        id: 19252630151,
+        pipelineId: 3238369351,
+        name: 'build:branch',
+        stage: 'build',
+        status: 'running',
+        manual: false,
+        webUrl: 'https://git.example.com/j/19252630151',
+      },
+      {
+        id: 19252630150,
+        pipelineId: 3238369351,
+        name: 'deploy:cache:values',
+        stage: 'prepare',
+        status: 'success',
+        manual: false,
+        webUrl: 'https://git.example.com/j/19252630150',
+      },
+    ]
+
+    expect(
+      selectTargetDeployJobs(reverseOrderedJobs, { targetEnvironment: 'preprod' }).map((j) => j.id),
+    ).toEqual([19252630153])
+    expect(
+      selectTargetDeployJobs(reverseOrderedJobs, { targetEnvironment: 'prod' }).map((j) => j.id),
+    ).toEqual([19252630158])
+    expect(
+      selectTargetDeployJobs(reverseOrderedJobs, { targetEnvironment: 'prod-gcp' }).map(
+        (j) => j.id,
+      ),
+    ).toEqual([19252630159])
+    expect(
+      selectTargetDeployJobs(
+        reverseOrderedJobs.filter((j) => j.name !== 'deploy:prod'),
+        { targetEnvironment: 'prod' },
+      ),
+    ).toEqual([])
+
+    const multiStepJobs: PipelineJob[] = [
+      {
+        id: 502,
+        pipelineId: 900,
+        name: 'deploy:preprod:app',
+        stage: 'deploy',
+        status: 'pending',
+        manual: true,
+        webUrl: 'https://git.example.com/j/502',
+      },
+      {
+        id: 501,
+        pipelineId: 900,
+        name: 'deploy:preprod:migrate',
+        stage: 'deploy',
+        status: 'manual',
+        manual: true,
+        webUrl: 'https://git.example.com/j/501',
+      },
+    ]
+    expect(
+      selectTargetDeployJobs(multiStepJobs, { targetEnvironment: 'preprod' }).map((j) => j.id),
+    ).toEqual([501, 502])
+
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test-token'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-varvara',
+    })
+
+    const channel = {
+      channelId: 'C_SKY',
+      name: 'sky-jumper',
+      isPrivate: false,
+      isMember: true,
+      enabled: true,
+      scope: { repos: ['gl:wnf3/sky-jumper/game-frontend'] },
+      triggerMode: 'smart' as const,
+      allowChannelMembers: true,
+      playbook: '',
+      notableJobPatterns: ['*cloudflare*', '*cache*'],
+      updatedAt: NOW_ISO,
+    }
+    await store.slackOps!.putChannel(channel)
+
+    const posted: { ts: string; channel: string; threadTs?: string; text: string }[] = []
+    let seq = 0
+    const slackPoster = {
+      post: async (input: { channel: string; threadTs?: string; text: string }) => {
+        const ts = `${NOW_SEC}.${++seq}`
+        posted.push({ ts, ...input })
+        return { ok: true, ts, channel: input.channel }
+      },
+      update: async (input: { channel: string; ts: string; text: string }) => {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        const existing = posted.find((p) => p.ts === input.ts)
+        if (existing) existing.text = input.text
+        return { ok: true, ts: input.ts, channel: input.channel }
+      },
+    }
+
+    let pipelineStatus: Pipeline['status'] = 'running'
+    const liveJobs: PipelineJob[] = reverseOrderedJobs.map((j) => ({ ...j }))
+    const playedJobIds: number[] = []
+
+    const forge: GitForge = {
+      kind: 'gitlab',
+      async *listRepositories() {},
+      repoWebUrl: (path) => `https://git.example.com/${path}`,
+      getRepository: async (path) => ({
+        id: path,
+        name: 'game-frontend',
+        path,
+        defaultBranch: 'main',
+        webUrl: `https://git.example.com/${path}`,
+        cloneUrl: `https://git.example.com/${path}.git`,
+        archived: false,
+      }),
+      readFile: async () => undefined,
+      listCommits: async () => [],
+      listTags: async () => [],
+      findMergeRequest: async () => undefined,
+      updateMergeRequest: async () => {
+        throw new Error('unused')
+      },
+      commentOnMergeRequest: async () => {},
+      createTag: async (_repo, input) => ({
+        name: input.tag,
+        sha: 'sha-v1.9.0',
+        committedAt: NOW_ISO,
+      }),
+      listPipelines: async () => [
+        {
+          id: 3238369351,
+          ref: 'v1.9.0',
+          sha: 'sha-v1.9.0',
+          status: pipelineStatus,
+          webUrl: 'https://git.example.com/wnf3/sky-jumper/game-frontend/-/pipelines/3238369351',
+        },
+      ],
+      listJobs: async () => liveJobs,
+      playJob: async (_repo, jobId) => {
+        playedJobIds.push(jobId)
+        const found = liveJobs.find((j) => j.id === jobId)
+        if (!found) throw new Error(`missing job ${jobId}`)
+        found.status = 'running'
+        return { ...found }
+      },
+    }
+
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => ({
+        id: 'u-varvara',
+        name: 'Varvara Leuhina',
+        provider: 'test',
+        grants: [{ scope: { all: true }, actions: ['*'] }],
+      }),
+    }
+
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: { gl: { create: () => forge } },
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      slackPoster: () => slackPoster,
+      now: () => new Date(NOW_ISO),
+    }
+
+    const threadTs = '77.1'
+    const tagOutcome = await executeProposal(deps, {
+      channel,
+      threadTs,
+      actor: { slackUserId: 'U_VARVARA', name: 'Varvara Leuhina' },
+      poster: slackPoster,
+      proposal: {
+        id: 'sp-tag-v190',
+        kind: 'create-version-tag',
+        status: 'pending',
+        createdAt: NOW_ISO,
+        requestedByName: 'Varvara Leuhina',
+        notablePatterns: ['*cloudflare*', '*cache*'],
+        items: [
+          {
+            repo: 'gl:wnf3/sky-jumper/game-frontend',
+            targetBranch: 'main',
+            tag: 'v1.9.0',
+            nextVersion: '1.9.0',
+            currentVersion: '1.8.0',
+            bump: 'minor',
+            targetEnvironment: 'preprod',
+            tasks: [{ key: 'SKY-933' }, { key: 'SKY-923' }],
+          },
+        ],
+      },
+    })
+
+    expect(tagOutcome.errors).toEqual([])
+    expect(playedJobIds).toEqual([])
+    expect(tagOutcome.watchers).toHaveLength(1)
+    const initialWatcherId = tagOutcome.watchers[0]!.id
+
+    const tick1 = await advanceSlackWatchers(deps)
+    expect(tick1.advanced).toBe(1)
+    expect(playedJobIds).toEqual([])
+    const statusAfterTick1 = posted.find((p) => p.ts === tagOutcome.watchers[0]!.statusMessageTs)!
+    expect(statusAfterTick1.text).toContain('waiting for build before deploy')
+    expect(statusAfterTick1.text).toContain('`deploy:preprod`')
+    expect(statusAfterTick1.text).not.toContain('`slack:changelog:preprod`')
+    expect(statusAfterTick1.text).not.toContain('`deploy:prod`')
+
+    const retriggerOutcome = await executeProposal(deps, {
+      channel,
+      threadTs,
+      actor: { slackUserId: 'U_JONAS', name: 'Jonas Otter' },
+      poster: slackPoster,
+      proposal: {
+        id: 'sp-deploy-v190',
+        kind: 'trigger-deploy',
+        status: 'pending',
+        createdAt: NOW_ISO,
+        requestedByName: 'Jonas Otter',
+        notablePatterns: ['*cloudflare*', '*cache*'],
+        items: [
+          {
+            repo: 'gl:wnf3/sky-jumper/game-frontend',
+            tag: 'v1.9.0',
+            targetEnvironment: 'preprod',
+            tasks: [{ key: 'SKY-933' }, { key: 'SKY-923' }],
+          },
+        ],
+      },
+    })
+    expect(retriggerOutcome.errors).toEqual([])
+    expect(retriggerOutcome.lines[0]).toContain('Queued auto-trigger for `deploy:preprod`')
+
+    const activeWatchers = await store.slackOps!.listWatchers({
+      channelId: 'C_SKY',
+      status: 'active',
+    })
+    expect(activeWatchers).toHaveLength(1)
+    expect(activeWatchers[0]?.id).toBe(initialWatcherId)
+
+    liveJobs.find((j) => j.name === 'build:branch')!.status = 'success'
+    liveJobs.find((j) => j.name === 'deploy:preprod')!.status = 'manual'
+    pipelineStatus = 'manual'
+
+    const tick2 = await advanceSlackWatchers(deps)
+    expect(tick2.advanced).toBe(1)
+    expect(playedJobIds).toEqual([19252630153])
+
+    liveJobs.find((j) => j.name === 'deploy:preprod')!.status = 'success'
+    for (const job of liveJobs) {
+      if (job.name.startsWith('cleanup:cloudflare:cache:preprod')) {
+        job.status = 'running'
+      }
+    }
+    await advanceSlackWatchers(deps)
+    expect((await store.slackOps!.getWatcher(initialWatcherId))?.status).toBe('active')
+
+    for (const job of liveJobs) {
+      if (job.name.startsWith('cleanup:cloudflare:cache:preprod')) {
+        job.status = 'success'
+      }
+    }
+    await Promise.all([
+      advanceSlackWatchers(deps),
+      advanceSlackWatchers(deps, { repo: 'gl:wnf3/sky-jumper/game-frontend' }),
+      advanceSlackWatchers(deps),
+    ])
+
+    const completionPosts = posted.filter((p) =>
+      p.text.includes('Deploy of `v1.9.0` to *preprod* completed'),
+    )
+    expect(completionPosts).toHaveLength(1)
+    expect(completionPosts[0]?.text).toContain('Notable steps: 3/3 succeeded.')
+    expect(completionPosts[0]?.text).toContain('`SKY-933`')
+    expect((await store.slackOps!.getWatcher(initialWatcherId))?.status).toBe('done')
+    expect(
+      await store.slackOps!.listWatchers({ channelId: 'C_SKY', status: 'active' }),
+    ).toHaveLength(0)
   })
 })
