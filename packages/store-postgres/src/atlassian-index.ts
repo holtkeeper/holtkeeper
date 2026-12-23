@@ -10,6 +10,7 @@ import {
   type UserJiraProjectActivity,
   atlassianQueryTerms,
   atlassianSearchTerms,
+  confluenceContextAdjust,
   cosineSimilarity,
   decodeFloat32,
   extractIssueKeys,
@@ -669,7 +670,9 @@ export function postgresAtlassianIndex(
       const { sql, t } = await db()
       const limit = Math.min(Math.max(input.limit ?? 10, 1), 100)
       const spaces = input.spaceKeys?.length ? input.spaceKeys.map((s) => s.toUpperCase()) : null
-      const filterSql = sql`(${spaces}::text[] IS NULL OR space_key = ANY(${spaces}::text[]))`
+      const ancestorId = input.ancestorId?.trim() || null
+      const filterSql = sql`(${spaces}::text[] IS NULL OR space_key = ANY(${spaces}::text[]))
+        AND (${ancestorId}::text IS NULL OR page_id = ${ancestorId}::text OR ancestors @> jsonb_build_array(jsonb_build_object('id', ${ancestorId}::text)))`
       const terms = atlassianSearchTerms(input.queries)
       const rawTerms = atlassianQueryTerms(input.queries)
       const tsQuery = toTsQuery(terms)
@@ -747,8 +750,14 @@ export function postgresAtlassianIndex(
 
       const fused = fuseRankedResults(
         [lexicalList, asList(chunkLexical.order), asList(chunkVector.order), vectorList],
-        limit,
+        limit * 2,
       )
+        .map((row) => ({
+          item: row.item,
+          score: Math.max(0.0001, row.score + confluenceContextAdjust(row.item, input.queries)),
+        }))
+        .toSorted((a, b) => b.score - a.score)
+        .slice(0, limit)
       const chunks = await loadChunks(
         'confluence',
         fused.map((row) => row.item.pageId),
@@ -765,6 +774,27 @@ export function postgresAtlassianIndex(
           max: 3,
         }),
       }))
+    },
+    async listConfluenceChildren(input) {
+      const { sql, t } = await db()
+      const limit = Math.min(Math.max(input.limit ?? 50, 1), 200)
+      const spaces = input.spaceKeys?.length ? input.spaceKeys.map((s) => s.toUpperCase()) : null
+      const ancestorId = input.ancestorId?.trim() || null
+      const escaped = input.titleQuery?.trim().replaceAll(/[%_\\]/gu, '\\$&') || null
+      const titlePattern = escaped ? `%${escaped}%` : null
+      const fetchLimit = input.directOnly && ancestorId ? Math.max(limit * 8, 400) : limit
+      const rows: ConfluenceRow[] = await sql`
+        SELECT * FROM ${t.atlassianConfluencePages}
+        WHERE (${spaces}::text[] IS NULL OR space_key = ANY(${spaces}::text[]))
+          AND (${ancestorId}::text IS NULL OR ancestors @> jsonb_build_array(jsonb_build_object('id', ${ancestorId}::text)))
+          AND (${titlePattern}::text IS NULL OR title ILIKE ${titlePattern}::text)
+        ORDER BY jsonb_array_length(ancestors) ASC, title ASC
+        LIMIT ${fetchLimit}`
+      const pages = rows.map(toPage)
+      if (input.directOnly && ancestorId) {
+        return pages.filter((p) => p.ancestors.at(-1)?.id === ancestorId).slice(0, limit)
+      }
+      return pages.slice(0, limit)
     },
     async putChunks(kind, docId, chunks) {
       const { sql, t } = await db()
@@ -790,11 +820,16 @@ export function postgresAtlassianIndex(
               LIMIT ${limit}`
       return rows.map((row) => row.id)
     },
-    async scanConfluencePages({ contains, afterPageId, limit }) {
+    async scanConfluencePages({ contains, afterPageId, spaceKeys, excludePersonalSpaces, limit }) {
       const { sql, t } = await db()
+      const spaces = spaceKeys?.length ? spaceKeys.map((s) => s.toUpperCase()) : null
+      const noPersonal = excludePersonalSpaces === true
       const rows: ConfluenceRow[] = await sql`
         SELECT * FROM ${t.atlassianConfluencePages}
-        WHERE page_id COLLATE "C" > ${afterPageId ?? ''} AND strpos(body_text, ${contains}) > 0
+        WHERE page_id COLLATE "C" > ${afterPageId ?? ''}
+          AND strpos(body_text, ${contains}) > 0
+          AND (${spaces}::text[] IS NULL OR space_key = ANY(${spaces}::text[]))
+          AND (NOT ${noPersonal}::boolean OR space_key NOT LIKE '~%')
         ORDER BY page_id COLLATE "C"
         LIMIT ${limit}`
       return rows.map(toPage)

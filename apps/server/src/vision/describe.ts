@@ -4,7 +4,7 @@ import { transformRasterImage } from '@holtkeeper/figma'
 
 import type { ServerDeps } from '../context.ts'
 
-const CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
+const CACHE_TTL_SECONDS = 180 * 24 * 60 * 60
 const DOWNSCALE_THRESHOLD_BYTES = 256 * 1024
 const DEFAULT_TIMEOUT_MS = 8000
 const MAX_COST_USD = 0.05

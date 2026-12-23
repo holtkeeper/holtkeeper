@@ -225,6 +225,86 @@ export function extractIssueKeys(queries: readonly string[] | undefined): string
   return [...keys]
 }
 
+const VARIANT_QUALIFIERS = new Set([
+  'speed',
+  'rng',
+  'instant',
+  'private',
+  'multitable',
+  'dragon',
+  'asmr',
+  'vip',
+  'auto',
+  'lightning',
+  'mini',
+  'pilot',
+  'demo',
+  '\u0441\u043f\u0438\u0434',
+  '\u0440\u043d\u0433',
+  '\u043f\u0440\u0438\u0432\u0430\u0442',
+  '\u043c\u0443\u043b\u044c\u0442\u0438\u0442\u0435\u0439\u0431\u043b',
+  '\u0434\u0440\u0430\u0433\u043e\u043d',
+])
+
+const ARCHIVED_RE =
+  /\b(?:deprea?cated|archived|obsolete|not\s+actual)\b|\u0443\u0441\u0442\u0430\u0440\u0435\u0432|\u0430\u0440\u0445\u0438\u0432/iu
+
+export function confluenceContextAdjust(
+  page: Pick<IndexedConfluencePageRecord, 'spaceKey' | 'title' | 'ancestors'>,
+  rawQueries: readonly string[] | undefined,
+): number {
+  const queryWords = new Set(atlassianQueryTerms(rawQueries))
+  const queryStems = new Set([...queryWords].map(stemSearchTerm))
+  let delta = 0
+  if (page.spaceKey.startsWith('~')) delta -= 0.008
+
+  const contextText = [page.title, ...page.ancestors.map((a) => a.title)].join(' ')
+  const asksArchived =
+    queryWords.has('deprecated') ||
+    queryWords.has('archived') ||
+    queryStems.has('\u0430\u0440\u0445\u0438\u0432') ||
+    queryStems.has('\u0443\u0441\u0442\u0430\u0440\u0435\u0432')
+  if (!asksArchived && ARCHIVED_RE.test(contextText)) delta -= 0.01
+
+  if (queryWords.size > 0) {
+    const contextWords = new Set(atlassianQueryTerms([contextText]))
+    const hasContextWord = (word: string) =>
+      contextWords.has(word) ||
+      [...contextWords].some((cw) => stemSearchTerm(cw) === stemSearchTerm(word))
+    const requestedVariants = [...queryWords].filter((w) => VARIANT_QUALIFIERS.has(w))
+    let unrequestedVariants = 0
+    for (const word of contextWords) {
+      if (
+        VARIANT_QUALIFIERS.has(word) &&
+        !queryWords.has(word) &&
+        !queryStems.has(stemSearchTerm(word))
+      ) {
+        unrequestedVariants += 1
+      }
+    }
+    if (unrequestedVariants > 0) {
+      delta -= Math.min(0.014, unrequestedVariants * 0.007)
+    }
+    if (requestedVariants.length > 0) {
+      if (requestedVariants.every(hasContextWord)) delta += 0.012
+      else delta -= 0.005
+    } else if (unrequestedVariants === 0) {
+      for (const ancestor of page.ancestors) {
+        const ancWords = atlassianQueryTerms([ancestor.title])
+        if (
+          ancWords.length > 0 &&
+          ancWords.length <= 2 &&
+          ancWords.every((w) => queryWords.has(w) || queryStems.has(stemSearchTerm(w)))
+        ) {
+          delta += 0.006
+          break
+        }
+      }
+    }
+  }
+  return delta
+}
+
 export function fuseRankedResults<T>(
   lists: readonly (readonly { id: string; item: T; boost?: number }[])[],
   limit: number,
@@ -472,8 +552,13 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
       const spaces = input.spaceKeys?.length
         ? new Set(input.spaceKeys.map((s) => s.toUpperCase()))
         : undefined
+      const ancestorId = input.ancestorId?.trim() || undefined
       const candidates = [...pages.values()].filter(
-        (item) => !spaces || spaces.has(item.spaceKey.toUpperCase()),
+        (item) =>
+          (!spaces || spaces.has(item.spaceKey.toUpperCase())) &&
+          (!ancestorId ||
+            item.pageId === ancestorId ||
+            item.ancestors.some((a) => a.id === ancestorId)),
       )
       const terms = atlassianSearchTerms(input.queries)
       if (!terms.length && !input.queryEmbedding) {
@@ -524,7 +609,15 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
             .map((row) => ({ id: row.page.pageId, item: row.page }))
         : []
 
-      return fuseRankedResults([lexicalList, chunkLexicalList, vectorList], limit).map((row) => ({
+      const fused = fuseRankedResults([lexicalList, chunkLexicalList, vectorList], limit * 2)
+        .map((row) => ({
+          item: row.item,
+          score: Math.max(0.0001, row.score + confluenceContextAdjust(row.item, input.queries)),
+        }))
+        .toSorted((a, b) => b.score - a.score)
+        .slice(0, limit)
+
+      return fused.map((row) => ({
         page: clonePage(row.item),
         score: row.score,
         passages: selectPassages(chunksOf('confluence', row.item.pageId), {
@@ -534,6 +627,31 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
         }),
       }))
     },
+    async listConfluenceChildren(input) {
+      const limit = Math.min(Math.max(input.limit ?? 50, 1), 200)
+      const spaces = input.spaceKeys?.length
+        ? new Set(input.spaceKeys.map((s) => s.toUpperCase()))
+        : undefined
+      const ancestorId = input.ancestorId?.trim() || undefined
+      const needle = input.titleQuery?.trim().toLowerCase() || undefined
+      return [...pages.values()]
+        .filter((page) => {
+          if (spaces && !spaces.has(page.spaceKey.toUpperCase())) return false
+          if (ancestorId) {
+            const match = input.directOnly
+              ? page.ancestors.at(-1)?.id === ancestorId
+              : page.ancestors.some((a) => a.id === ancestorId)
+            if (!match) return false
+          }
+          if (needle && !page.title.toLowerCase().includes(needle)) return false
+          return true
+        })
+        .toSorted(
+          (a, b) => a.ancestors.length - b.ancestors.length || a.title.localeCompare(b.title),
+        )
+        .slice(0, limit)
+        .map(clonePage)
+    },
     async putChunks(kind, docId, chunks) {
       const id = kind === 'jira' ? docId.toUpperCase() : docId
       chunkMap.set(chunkKey(kind, id), cloneChunks(chunks))
@@ -542,9 +660,16 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
       const ids = kind === 'jira' ? [...jira.keys()] : [...pages.keys()]
       return ids.filter((id) => !chunkMap.has(chunkKey(kind, id))).slice(0, limit)
     },
-    async scanConfluencePages({ contains, afterPageId, limit }) {
+    async scanConfluencePages({ contains, afterPageId, spaceKeys, excludePersonalSpaces, limit }) {
+      const spaces = spaceKeys?.length ? new Set(spaceKeys.map((s) => s.toUpperCase())) : undefined
       return [...pages.values()]
-        .filter((p) => (!afterPageId || p.pageId > afterPageId) && p.bodyText.includes(contains))
+        .filter(
+          (p) =>
+            (!afterPageId || p.pageId > afterPageId) &&
+            (!spaces || spaces.has(p.spaceKey.toUpperCase())) &&
+            (!excludePersonalSpaces || !p.spaceKey.startsWith('~')) &&
+            p.bodyText.includes(contains),
+        )
         .toSorted((a, b) => (a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0))
         .slice(0, limit)
         .map(clonePage)

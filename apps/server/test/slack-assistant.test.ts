@@ -765,7 +765,25 @@ describe('Universal Slack @Holtkeeper assistant', () => {
         cloneUrl: `https://git.example.com/${path}.git`,
         archived: false,
       }),
-      readFile: async () => undefined,
+      readFile: async (repoPath: string, filePath: string) => {
+        if (
+          repoPath === 'wnf3/baccarat/dealer-backend' &&
+          filePath === 'internal/dealer/state/game.go'
+        ) {
+          return 'package state\n// GAME_IDLE -> GAME_STARTED -> BETS_OPEN -> BETS_CLOSED -> GAME_RESULT'
+        }
+        return undefined
+      },
+      listFiles: async (repoPath: string) => {
+        if (repoPath === 'wnf3/baccarat/dealer-backend') {
+          return [
+            { path: 'cmd/server/main.go', type: 'file' as const },
+            { path: 'internal/dealer/state/game.go', type: 'file' as const },
+            { path: 'internal/dealer/state/card.go', type: 'file' as const },
+          ]
+        }
+        return []
+      },
       listCommits: async () => [
         {
           sha: 'sha-353',
@@ -838,6 +856,51 @@ describe('Universal Slack @Holtkeeper assistant', () => {
 
     let libOutput = ''
     let envOutput = ''
+    let treeOutput = ''
+    let repoFilesOutput = ''
+    let repoReadOutput = ''
+    let confSearchOutput = ''
+    await store.atlassianIndex!.upsertConfluencePages([
+      {
+        pageId: '316244054',
+        spaceKey: 'PD',
+        spaceName: 'Product Development',
+        title: 'Common architecture - Baccarat development',
+        metaText: 'Baccarat development architecture state transitions',
+        bodyText: 'Dealer Card State Transitions and Dealer Game State Transitions.',
+        versionNumber: 1,
+        isRestricted: false,
+        indexedBy: 'global',
+        labels: [],
+        headings: ['Services', 'Dealer Game State Transitions'],
+        ancestors: [
+          { id: '1727332440', title: 'Live games' },
+          { id: '295150', title: 'Baccarat' },
+          { id: '316244149', title: 'Baccarat development' },
+        ],
+        url: 'https://example.atlassian.net/wiki/spaces/PD/pages/316244054',
+        indexedAt: NOW_ISO,
+      },
+      {
+        pageId: '3442016259',
+        spaceKey: 'PD',
+        spaceName: 'Product Development',
+        title: 'States - Speed Baccarat',
+        metaText: 'Speed Baccarat states',
+        bodyText: 'Speed Baccarat dealer state transitions and round state diagram.',
+        versionNumber: 1,
+        isRestricted: false,
+        indexedBy: 'global',
+        labels: [],
+        headings: ['Round State'],
+        ancestors: [
+          { id: '1727332440', title: 'Live games' },
+          { id: '3441360910', title: 'Speed Baccarat Project' },
+        ],
+        url: 'https://example.atlassian.net/wiki/spaces/PD/pages/3442016259',
+        indexedAt: NOW_ISO,
+      },
+    ])
     const auth: AuthProvider = {
       name: 'none',
       info: () => ({ provider: 'none', methods: [] }),
@@ -901,6 +964,24 @@ describe('Universal Slack @Holtkeeper assistant', () => {
           envOutput = await tools
             .find((t) => t.name === 'query_deployed_versions')!
             .run({ repoQuery: 'baccarat', environment: 'prod' }, {} as never)
+          confSearchOutput = await tools
+            .find((t) => t.name === 'search_confluence_knowledge')!
+            .run({ queries: ['baccarat state transitions'] }, {} as never)
+          treeOutput = await tools
+            .find((t) => t.name === 'browse_confluence_tree')!
+            .run({ ancestorId: '295150' }, {} as never)
+          repoFilesOutput = await tools
+            .find((t) => t.name === 'list_repository_files')!
+            .run({ repo: 'wnf3/baccarat/dealer-backend', filter: 'state' }, {} as never)
+          repoReadOutput = await tools
+            .find((t) => t.name === 'read_repository_files')!
+            .run(
+              {
+                repo: 'wnf3/baccarat/dealer-backend',
+                files: ['internal/dealer/state/game.go'],
+              },
+              {} as never,
+            )
           return { text: 'Checked versions.', turns: 1, usage: { inputTokens: 1, outputTokens: 1 } }
         },
       } as Agent,
@@ -938,6 +1019,15 @@ describe('Universal Slack @Holtkeeper assistant', () => {
     expect(parsedEnv.withoutDeployments?.map((r) => r.path)).toContain(
       'wnf3/baccarat/frontend-libs',
     )
+    const parsedConf = JSON.parse(confSearchOutput) as {
+      pages: { pageId: string; breadcrumb: string }[]
+    }
+    expect(parsedConf.pages[0]?.pageId).toBe('316244054')
+    expect(parsedConf.pages[0]?.breadcrumb).toContain('Live games › Baccarat')
+    const parsedTree = JSON.parse(treeOutput) as { pages: { pageId: string }[] }
+    expect(parsedTree.pages.map((p) => p.pageId)).toEqual(['316244054'])
+    expect(repoFilesOutput).toContain('internal/dealer/state/game.go')
+    expect(repoReadOutput).toContain('GAME_IDLE -> GAME_STARTED -> BETS_OPEN')
     expect(signSlack('x')['x-slack-signature']).toMatch(/^v0=/u)
   })
 })

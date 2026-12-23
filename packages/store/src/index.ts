@@ -62,6 +62,7 @@ export {
   atlassianSearchTerms,
   bestChunkLexicalScore,
   bestChunkSimilarity,
+  confluenceContextAdjust,
   cosineSimilarity,
   decodeFloat32,
   encodeFloat32,

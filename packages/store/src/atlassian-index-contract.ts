@@ -241,5 +241,72 @@ export function atlassianIndexStoreTests(store: () => Store): void {
       limit: 5,
     })
     expect(rest.map((p) => p.pageId)).toEqual(['430'])
+
+    await idx.upsertConfluencePages([
+      confPage('501', {
+        spaceKey: 'PD',
+        title: 'Common architecture - Baccarat',
+        bodyText: 'Live Baccarat dealer state transitions and round states.',
+        ancestors: [
+          { id: '10', title: 'Live games' },
+          { id: '20', title: 'Baccarat' },
+        ],
+      }),
+      confPage('502', {
+        spaceKey: 'PD',
+        title: 'States - Speed Baccarat',
+        bodyText: 'Speed Baccarat dealer state transitions and round states.',
+        ancestors: [
+          { id: '10', title: 'Live games' },
+          { id: '30', title: 'Speed Baccarat Project' },
+        ],
+      }),
+      confPage('503', {
+        spaceKey: 'PD',
+        title: 'Baccarat architecture',
+        bodyText: 'RNG Baccarat dealer state transitions and round states.',
+        ancestors: [
+          { id: '40', title: 'RNG Games(INSTANT)' },
+          { id: '50', title: 'RNG Baccarat' },
+        ],
+      }),
+      confPage('504', {
+        spaceKey: '~USER1',
+        title: 'Personal Draft',
+        bodyText: '![draft.png](attachment:draft.png)',
+      }),
+    ])
+
+    const baseHit = await idx.searchConfluencePages({
+      queries: ['baccarat state transitions'],
+      limit: 3,
+    })
+    expect(baseHit[0]?.page.pageId).toBe('501')
+
+    const speedHit = await idx.searchConfluencePages({
+      queries: ['speed baccarat state transitions'],
+      limit: 3,
+    })
+    expect(speedHit[0]?.page.pageId).toBe('502')
+
+    const scopedHit = await idx.searchConfluencePages({
+      queries: ['state transitions'],
+      ancestorId: '50',
+      limit: 3,
+    })
+    expect(scopedHit.map((r) => r.page.pageId)).toEqual(['503'])
+
+    const children = await idx.listConfluenceChildren({ ancestorId: '20', directOnly: true })
+    expect(children.map((p) => p.pageId)).toEqual(['501'])
+    const byTitle = await idx.listConfluenceChildren({ titleQuery: 'Speed Baccarat' })
+    expect(byTitle.map((p) => p.pageId)).toEqual(['502'])
+
+    const nonPersonal = await idx.scanConfluencePages({
+      contains: '](attachment:',
+      afterPageId: '500',
+      excludePersonalSpaces: true,
+      limit: 10,
+    })
+    expect(nonPersonal.map((p) => p.pageId)).not.toContain('504')
   })
 }

@@ -2305,6 +2305,7 @@ export interface SearchIndexedConfluenceInput {
   queries?: readonly string[]
   queryEmbedding?: Float32Array
   spaceKeys?: readonly string[]
+  ancestorId?: string
   limit?: number
 }
 
@@ -2384,6 +2385,13 @@ export interface AtlassianIndexStore {
   searchConfluencePages(
     input?: SearchIndexedConfluenceInput,
   ): Promise<ScoredIndexedConfluencePage[]>
+  listConfluenceChildren(input: {
+    ancestorId?: string
+    titleQuery?: string
+    spaceKeys?: readonly string[]
+    directOnly?: boolean
+    limit?: number
+  }): Promise<IndexedConfluencePageRecord[]>
   stats(): Promise<AtlassianIndexStats>
   detailedStats(): Promise<AtlassianIndexDetailedStats>
   putChunks(
@@ -2395,6 +2403,8 @@ export interface AtlassianIndexStore {
   scanConfluencePages(input: {
     contains: string
     afterPageId?: string
+    spaceKeys?: readonly string[]
+    excludePersonalSpaces?: boolean
     limit: number
   }): Promise<IndexedConfluencePageRecord[]>
 }

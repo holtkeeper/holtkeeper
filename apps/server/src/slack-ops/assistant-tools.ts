@@ -1,3 +1,4 @@
+import { redactText } from '@holtkeeper/agent'
 import { type RegistryTool } from '@holtkeeper/agent-tools'
 import { defineTool } from '@holtkeeper/agent-tools'
 import type { SlackOpsProgressEvent } from '@holtkeeper/api'
@@ -21,6 +22,7 @@ const DEFAULT_TYPES = ['Bug', 'Task', 'Story']
 const PASSAGE_JIRA_CHARS = 900
 const PASSAGE_CONF_CHARS = 1400
 const READ_BUDGET_CHARS = 100_000
+const REPO_FILE_BUDGET_CHARS = 60_000
 
 const clip = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max)}\n[truncated ${text.length - max} chars]` : text
@@ -278,6 +280,90 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
       limit: 2000,
     })
 
+  const resolveForgeRepo = async (
+    rawRepo: string,
+  ): Promise<
+    | { ok: true; repoKey: string; forgeName: string; path: string; defaultBranch?: string }
+    | { ok: false; error: string }
+  > => {
+    const cleaned = rawRepo.trim().replace(/^\/+|\/+$/gu, '')
+    const colon = cleaned.indexOf(':')
+    if (colon > 0) {
+      const forgeId = cleaned.slice(0, colon)
+      const repoPath = cleaned.slice(colon + 1).replace(/^\/+|\/+$/gu, '')
+      if (repoPath && deps.config.forges[forgeId]) {
+        const forge = deps.config.forges[forgeId]?.create()
+        const meta = await forge?.getRepository(repoPath).catch(() => undefined)
+        return {
+          ok: true,
+          repoKey: `${forgeId}:${meta?.path ?? repoPath}`,
+          forgeName: forgeId,
+          path: meta?.path ?? repoPath,
+          ...(meta?.defaultBranch ? { defaultBranch: meta.defaultBranch } : {}),
+        }
+      }
+    }
+    const repos = await allKnownRepos()
+    const exact = repos.find(
+      (r) =>
+        r.repo.toLowerCase() === cleaned.toLowerCase() ||
+        r.path.toLowerCase() === cleaned.toLowerCase(),
+    )
+    if (exact) {
+      return {
+        ok: true,
+        repoKey: exact.repo,
+        forgeName: exact.forge,
+        path: exact.path,
+        defaultBranch: exact.targetBranch,
+      }
+    }
+    const suffixMatches = repos.filter(
+      (r) =>
+        r.path.toLowerCase().endsWith(`/${cleaned.toLowerCase()}`) ||
+        r.shortName.toLowerCase() === cleaned.toLowerCase(),
+    )
+    if (suffixMatches.length === 1) {
+      const hit = suffixMatches[0]!
+      return {
+        ok: true,
+        repoKey: hit.repo,
+        forgeName: hit.forge,
+        path: hit.path,
+        defaultBranch: hit.targetBranch,
+      }
+    }
+    if (suffixMatches.length > 1) {
+      return {
+        ok: false,
+        error: `Ambiguous repository "${cleaned}". Candidates: ${suffixMatches
+          .slice(0, 12)
+          .map((r) => r.path)
+          .join(', ')}`,
+      }
+    }
+    if (cleaned.includes('/')) {
+      for (const [forgeName, forgeDef] of Object.entries(deps.config.forges)) {
+        const forge = forgeDef.create()
+        // oxlint-disable-next-line no-await-in-loop -- usually 1 configured forge
+        const meta = await forge.getRepository(cleaned).catch(() => undefined)
+        if (meta) {
+          return {
+            ok: true,
+            repoKey: `${forgeName}:${meta.path}`,
+            forgeName,
+            path: meta.path,
+            defaultBranch: meta.defaultBranch,
+          }
+        }
+      }
+    }
+    return {
+      ok: false,
+      error: `Unknown repository "${cleaned}". Call resolve_fleet_entities first to find the exact repository path.`,
+    }
+  }
+
   return [
     defineTool({
       name: 'search_jira_knowledge',
@@ -428,23 +514,32 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
     defineTool({
       name: 'search_confluence_knowledge',
       description:
-        'Hybrid (keyword + word-form + semantic) search over indexed Confluence pages (indexed via global account or user token pool); pages may be in Russian or English, so pass query variations in both languages (up to 8). Returns up to 30 pages with their headings and most relevant sections (including extracted diagram and state-machine transcriptions). For list/compare/collect requests spanning many pages (for example every game), run several searches (per product, space or synonym) and then call read_confluence_pages for all relevant pages.',
+        'Hybrid (keyword + word-form + semantic) search over indexed Confluence pages; pages may be in Russian or English, so pass query variations in both languages (up to 8). Each result includes `breadcrumb` and `ancestors` (`[{ id, title }]`) showing the exact folder tree — ALWAYS check `breadcrumb` to distinguish a base product (e.g. `Live games › Baccarat`) from sibling variants (`Speed Baccarat Project`, `RNG Games(INSTANT) › RNG Baccarat`, `Private Baccarat Hub`). Pass `ancestorId` to restrict search strictly inside one product folder.',
       input: z.object({
         queries: z.array(z.string().min(1)).min(1).max(8),
         spaceKeys: z.array(z.string().min(1)).optional(),
+        ancestorId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Confluence folder/parent pageId from ancestors/browse_confluence_tree'),
         limit: z.number().int().min(1).max(30).optional(),
       }),
-      run: async ({ queries, spaceKeys, limit }) => {
+      run: async ({ queries, spaceKeys, ancestorId, limit }) => {
         onProgress?.({ phase: 'tool', label: 'Searching Confluence knowledge index…' })
         const take = limit ?? 10
         const idx = deps.store.atlassianIndex
         let candidates: {
           pageId: string
           spaceKey: string
+          spaceName?: string
           title: string
+          breadcrumb: string
+          ancestors: { id: string; title: string }[]
           url: string
           headings: string[]
           passages: { heading?: string; text: string }[]
+          hasImages?: boolean
           updatedAt?: string
         }[] = []
 
@@ -456,21 +551,26 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
               queries,
               ...(vec ? { queryEmbedding: vec } : {}),
               ...(spaceKeys?.length ? { spaceKeys } : {}),
+              ...(ancestorId ? { ancestorId } : {}),
               limit: take,
             })
             candidates = hits.map(({ page, passages }) => ({
               pageId: page.pageId,
               spaceKey: page.spaceKey,
+              ...(page.spaceName ? { spaceName: page.spaceName } : {}),
               title: page.title,
+              breadcrumb: [...page.ancestors.map((a) => a.title), page.title].join(' › '),
+              ancestors: page.ancestors,
               url: page.url,
               headings: page.headings.slice(0, 20),
               passages: passagesOut(passages, page.bodyText, PASSAGE_CONF_CHARS),
+              ...(page.bodyText.includes('](attachment:') ? { hasImages: true } : {}),
               ...(page.pageUpdatedAt ? { updatedAt: page.pageUpdatedAt } : {}),
             }))
           }
         }
 
-        if (!candidates.length) {
+        if (!candidates.length && !ancestorId) {
           const pool = await userJira
             .resolveConfluenceIndexingPool()
             .catch(() => ({ mode: 'none' as const, clients: [] }))
@@ -488,6 +588,8 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
                 pageId: p.id,
                 spaceKey: p.spaceKey ?? '',
                 title: p.title,
+                breadcrumb: p.title,
+                ancestors: [],
                 url: p.url,
                 headings: [],
                 passages: p.excerpt ? [{ text: p.excerpt }] : [],
@@ -499,6 +601,64 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         }
 
         return JSON.stringify({ count: candidates.length, pages: candidates }, null, 2)
+      },
+    }),
+
+    defineTool({
+      name: 'browse_confluence_tree',
+      description:
+        'Browses the indexed Confluence folder/page hierarchy. Pass `titleQuery` (e.g. "Baccarat") to locate a product’s root folders and distinguish base products from variants (`Live games › Baccarat` vs `RNG Baccarat` vs `Speed Baccarat Project`), or pass `ancestorId` to list all child pages inside a product folder (e.g. `Common architecture`, `Dealer module backend`, `Bet Service` — pages whose diagrams hold state machines even when "States" is not in the title).',
+      input: z.object({
+        ancestorId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Parent Confluence pageId whose child/descendant pages to list'),
+        titleQuery: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Case-insensitive substring filter on page title'),
+        spaceKeys: z.array(z.string().min(1)).optional(),
+        directOnly: z
+          .boolean()
+          .optional()
+          .describe('If true with ancestorId, list only immediate children'),
+        limit: z.number().int().min(1).max(120).optional(),
+      }),
+      run: async ({ ancestorId, titleQuery, spaceKeys, directOnly, limit }) => {
+        if (!ancestorId && !titleQuery && !spaceKeys?.length) {
+          return 'Provide at least one of ancestorId, titleQuery, or spaceKeys.'
+        }
+        onProgress?.({ phase: 'tool', label: 'Browsing Confluence page hierarchy…' })
+        const idx = deps.store.atlassianIndex
+        if (!idx) return 'Confluence index is not available.'
+        const pages = await idx.listConfluenceChildren({
+          ...(ancestorId ? { ancestorId } : {}),
+          ...(titleQuery ? { titleQuery } : {}),
+          ...(spaceKeys?.length ? { spaceKeys } : {}),
+          ...(directOnly !== undefined ? { directOnly } : {}),
+          limit: limit ?? 60,
+        })
+        return JSON.stringify(
+          {
+            count: pages.length,
+            pages: pages.map((page) => ({
+              pageId: page.pageId,
+              spaceKey: page.spaceKey,
+              ...(page.spaceName ? { spaceName: page.spaceName } : {}),
+              title: page.title,
+              breadcrumb: [...page.ancestors.map((a) => a.title), page.title].join(' › '),
+              ancestors: page.ancestors,
+              headings: page.headings.slice(0, 15),
+              hasImages: page.bodyText.includes('](attachment:'),
+              url: page.url,
+              ...(page.pageUpdatedAt ? { updatedAt: page.pageUpdatedAt } : {}),
+            })),
+          },
+          null,
+          2,
+        )
       },
     }),
 
@@ -1071,6 +1231,101 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         pending.reporterMode = created.reporterMode
         ctx.onAction({ kind: 'jira-created', draftId: pending.id, issueKey: created.key })
         return `Created Jira issue ${created.key}${created.url ? ` (${created.url})` : ''}.`
+      },
+    }),
+
+    defineTool({
+      name: 'list_repository_files',
+      description:
+        'Lists read-only file and directory paths in a Git repository (default branch unless `ref` is specified). Use `filter` (case-insensitive substring, e.g. "state", "fsm", "round", "config") to quickly find implementation files in service repositories (`wnf3/baccarat/dealer-backend`, `bet-service`, etc.).',
+      input: z.object({
+        repo: z.string().min(1).describe('Repository path (e.g. wnf3/baccarat/dealer-backend)'),
+        path: z.string().optional().describe('Subdirectory path relative to repository root'),
+        ref: z.string().optional().describe('Branch, tag or SHA; defaults to default branch'),
+        recursive: z.boolean().optional(),
+        filter: z.string().optional().describe('Case-insensitive substring filter on file paths'),
+        limit: z.number().int().min(1).max(300).optional(),
+      }),
+      run: async ({ repo, path, ref, recursive, filter, limit }) => {
+        const resolved = await resolveForgeRepo(repo)
+        if (!resolved.ok) return resolved.error
+        const forge = deps.config.forges[resolved.forgeName]?.create()
+        if (!forge?.listFiles) {
+          return `Forge "${resolved.forgeName}" does not support file tree listing.`
+        }
+        ctx.onRepoTouched(resolved.repoKey)
+        onProgress?.({
+          phase: 'tool',
+          label: `Listing files in ${resolved.path}…`,
+          repo: resolved.repoKey,
+        })
+        const entries = await forge
+          .listFiles(resolved.path, {
+            ...(path ? { path: path.replace(/^\/+|\/+$/gu, '') } : {}),
+            ...(ref ? { ref } : resolved.defaultBranch ? { ref: resolved.defaultBranch } : {}),
+            recursive: recursive ?? true,
+            limit: 4000,
+          })
+          .catch(() => undefined)
+        if (!entries) return `Could not list files in ${resolved.path}.`
+        const needle = filter?.trim().toLowerCase()
+        const matched = needle
+          ? entries.filter((e) => e.path.toLowerCase().includes(needle))
+          : entries
+        const take = limit ?? 150
+        return JSON.stringify(
+          {
+            repo: resolved.path,
+            ...((ref ?? resolved.defaultBranch) ? { ref: ref ?? resolved.defaultBranch } : {}),
+            totalMatched: matched.length,
+            truncated: matched.length > take,
+            entries: matched.slice(0, take),
+          },
+          null,
+          2,
+        )
+      },
+    }),
+
+    defineTool({
+      name: 'read_repository_files',
+      description:
+        'Reads up to 10 source files (read-only) from a Git repository on its default branch (or `ref`). Use it to verify actual state machines, transition tables, API contracts, configs, and business logic directly in service repositories.',
+      input: z.object({
+        repo: z.string().min(1).describe('Repository path (e.g. wnf3/baccarat/dealer-backend)'),
+        files: z.array(z.string().min(1)).min(1).max(10),
+        ref: z.string().optional().describe('Branch, tag or SHA; defaults to default branch'),
+      }),
+      run: async ({ repo, files, ref }) => {
+        const resolved = await resolveForgeRepo(repo)
+        if (!resolved.ok) return resolved.error
+        const forge = deps.config.forges[resolved.forgeName]?.create()
+        if (!forge) return `Forge "${resolved.forgeName}" is not available.`
+        ctx.onRepoTouched(resolved.repoKey)
+        const targetRef = ref ?? resolved.defaultBranch
+        const uniqueFiles = [...new Set(files.map((f) => f.trim().replace(/^\/+/u, '')))]
+        onProgress?.({
+          phase: 'tool',
+          label: `Reading ${uniqueFiles.length} file(s) from ${resolved.path}…`,
+          repo: resolved.repoKey,
+        })
+        const perFile = Math.max(4000, Math.floor(REPO_FILE_BUDGET_CHARS / uniqueFiles.length))
+        const results = await mapLimit(uniqueFiles, 4, async (filePath) => {
+          const content = await forge
+            .readFile(resolved.path, filePath, targetRef)
+            .catch(() => undefined)
+          if (content === undefined) return { path: filePath, error: 'File not found.' }
+          return { path: filePath, content: clip(redactText(content), perFile) }
+        })
+        return JSON.stringify(
+          {
+            repo: resolved.path,
+            ...(targetRef ? { ref: targetRef } : {}),
+            files: results,
+          },
+          null,
+          2,
+        )
       },
     }),
   ]

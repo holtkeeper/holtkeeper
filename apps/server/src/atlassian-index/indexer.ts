@@ -49,10 +49,35 @@ const MAX_JIRA_CHUNKS = 16
 const MAX_CONF_CHUNKS = 28
 const CHUNK_BACKFILL_JIRA = 300
 const CHUNK_BACKFILL_CONF = 80
-const IMAGE_CURSOR_KEY = 'atlassian:index:image-cursor'
-const IMAGE_PAGES_PER_SWEEP = 20
-const IMAGES_PER_SWEEP = 6
+const IMAGE_CURSOR_KEY = 'atlassian:index:image-cursor:v2'
+const IMAGE_PAGES_PER_SWEEP = 40
+const IMAGES_PER_SWEEP = 12
 const IMAGE_MARKER = '](attachment:'
+const PRIORITY_IMAGE_SPACES = [
+  'PD',
+  'IN',
+  'EN',
+  'TSD',
+  'SRE',
+  'DATA',
+  'INTEGR',
+  'QA',
+  'BLACK',
+  'RD',
+  'TM',
+  'VD',
+  'VID',
+  'JDW',
+  'WIKI',
+  'AT',
+  'PT',
+  'AI',
+  'ANALYTICS',
+  'RECOGNITIO',
+  'SGD',
+  'VSD',
+  'SICP',
+] as const
 const GLOBAL = { kind: 'global' } as const
 
 const statusSchema = z.object({
@@ -405,25 +430,54 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       return
     }
     const rawCursor = await deps.store.kv?.get(IMAGE_CURSOR_KEY).catch(() => undefined)
-    let cursor = typeof rawCursor === 'string' && rawCursor ? rawCursor : undefined
-    const pages = await store.scanConfluencePages({
-      contains: IMAGE_MARKER,
-      ...(cursor ? { afterPageId: cursor } : {}),
-      limit: IMAGE_PAGES_PER_SWEEP,
-    })
+    const cursorStr = typeof rawCursor === 'string' ? rawCursor : ''
+    const colonIdx = cursorStr.indexOf(':')
+    let tier =
+      colonIdx > 0 && ['0', '1', '2'].includes(cursorStr.slice(0, colonIdx))
+        ? Number(cursorStr.slice(0, colonIdx))
+        : 0
+    let cursor = colonIdx > 0 ? cursorStr.slice(colonIdx + 1) || undefined : undefined
+
+    const scanTier = (t: number, after: string | undefined) =>
+      store.scanConfluencePages({
+        contains: IMAGE_MARKER,
+        ...(after ? { afterPageId: after } : {}),
+        ...(t === 0
+          ? { spaceKeys: PRIORITY_IMAGE_SPACES }
+          : t === 1
+            ? { excludePersonalSpaces: true }
+            : {}),
+        limit: IMAGE_PAGES_PER_SWEEP,
+      })
+
+    let pages = await scanTier(tier, cursor)
+    while (!pages.length && tier < 2) {
+      tier += 1
+      cursor = undefined
+      // oxlint-disable-next-line no-await-in-loop -- at most 2 tier transitions (0 -> 1 -> 2)
+      pages = await scanTier(tier, undefined)
+    }
     if (!pages.length) {
       await deps.store.kv?.delete(IMAGE_CURSOR_KEY).catch(() => {})
-      imageBacklog = Boolean(cursor) && imagePassWork
+      imageBacklog = Boolean(cursorStr) && imagePassWork
       imagePassWork = false
       return
     }
     imageBacklog = true
     let budget = IMAGES_PER_SWEEP
+    const prioritySet = new Set<string>(PRIORITY_IMAGE_SPACES)
     for (const page of pages) {
+      if (tier === 1 && prioritySet.has(page.spaceKey.toUpperCase())) {
+        cursor = page.pageId
+        continue
+      }
+      if (tier === 2 && !page.spaceKey.startsWith('~')) {
+        cursor = page.pageId
+        continue
+      }
       const pending = pendingImageRefs(page.bodyText)
       const source =
-        pool.clients.find((c) => c.sourceId === page.indexedBy)?.client ??
-        (pool.mode === 'global' ? pool.clients[0]?.client : undefined)
+        pool.clients.find((c) => c.sourceId === page.indexedBy)?.client ?? pool.clients[0]?.client
       if (pending.length && source) {
         if (budget <= 0) break
         // oxlint-disable-next-line no-await-in-loop -- vision calls stay within the per-sweep budget
@@ -451,7 +505,9 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       }
       cursor = page.pageId
     }
-    if (cursor) await deps.store.kv?.set(IMAGE_CURSOR_KEY, cursor).catch(() => {})
+    if (cursor) {
+      await deps.store.kv?.set(IMAGE_CURSOR_KEY, `${tier}:${cursor}`).catch(() => {})
+    }
   }
 
   const backfillChunks = async (): Promise<void> => {

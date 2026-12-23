@@ -12,6 +12,7 @@ import {
   type UserJiraProjectActivity,
   atlassianSearchTerms,
   bestChunkLexicalScore,
+  confluenceContextAdjust,
   cosineSimilarity,
   decodeFloat32,
   extractIssueKeys,
@@ -606,27 +607,37 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
       const spaces = input.spaceKeys?.length
         ? new Set(input.spaceKeys.map((s) => s.toUpperCase()))
         : undefined
+      const ancestorId = input.ancestorId?.trim() || undefined
+      const acceptPage = (page: IndexedConfluencePageRecord) =>
+        (!spaces || spaces.has(page.spaceKey)) &&
+        (!ancestorId ||
+          page.pageId === ancestorId ||
+          page.ancestors.some((a) => a.id === ancestorId))
       const terms = atlassianSearchTerms(input.queries)
       const ftsQuery = toFtsQuery(terms)
       if (!ftsQuery && !input.queryEmbedding) {
         return sql.listPagesAll
-          .all(Math.max(limit * 5, 200))
-          .filter((r) => !spaces || spaces.has(r.space_key))
+          .all(Math.max(limit * 10, 500))
+          .map(toPage)
+          .filter(acceptPage)
           .slice(0, limit)
-          .map((row) => ({ page: toPage(row), score: 1 }))
+          .map((page) => ({ page, score: 1 }))
       }
       const lexicalList = ftsQuery
         ? sql.searchPageFts
-            .all(ftsQuery, Math.max(limit * 10, 200))
-            .filter((r) => !spaces || spaces.has(r.space_key))
+            .all(ftsQuery, Math.max(limit * 12, 400))
+            .map(toPage)
+            .filter(acceptPage)
             .slice(0, limit * 3)
-            .map((row) => ({ id: row.page_id, item: toPage(row) }))
+            .map((item) => ({ id: item.pageId, item }))
         : []
       const chunkLexicalList: { id: string; item: IndexedConfluencePageRecord }[] = []
       for (const id of chunkLexical('confluence', terms)) {
         const row = sql.getPage.get(id)
-        if (!row || (spaces && !spaces.has(row.space_key))) continue
-        chunkLexicalList.push({ id, item: toPage(row) })
+        if (!row) continue
+        const item = toPage(row)
+        if (!acceptPage(item)) continue
+        chunkLexicalList.push({ id, item })
         if (chunkLexicalList.length >= limit * 3) break
       }
 
@@ -643,12 +654,21 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
           .toSorted((a, b) => b[1] - a[1])
         for (const [id] of ranked) {
           const row = sql.getPage.get(id)
-          if (!row || (spaces && !spaces.has(row.space_key))) continue
-          vectorList.push({ id, item: toPage(row) })
+          if (!row) continue
+          const item = toPage(row)
+          if (!acceptPage(item)) continue
+          vectorList.push({ id, item })
           if (vectorList.length >= limit * 3) break
         }
       }
-      return fuseRankedResults([lexicalList, chunkLexicalList, vectorList], limit).map((row) => ({
+      const fused = fuseRankedResults([lexicalList, chunkLexicalList, vectorList], limit * 2)
+        .map((row) => ({
+          item: row.item,
+          score: Math.max(0.0001, row.score + confluenceContextAdjust(row.item, input.queries)),
+        }))
+        .toSorted((a, b) => b.score - a.score)
+        .slice(0, limit)
+      return fused.map((row) => ({
         page: row.item,
         score: row.score,
         passages: selectPassages(chunksOf('confluence', row.item.pageId), {
@@ -657,6 +677,34 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
           max: 3,
         }),
       }))
+    },
+    async listConfluenceChildren(input) {
+      const limit = Math.min(Math.max(input.limit ?? 50, 1), 200)
+      const spaces = input.spaceKeys?.length
+        ? new Set(input.spaceKeys.map((s) => s.toUpperCase()))
+        : undefined
+      const ancestorId = input.ancestorId?.trim() || undefined
+      const needle = input.titleQuery?.trim().toLowerCase() || undefined
+      const all = db
+        .query<ConfluenceRow, []>('SELECT * FROM atlassian_confluence_pages')
+        .all()
+        .map(toPage)
+      return all
+        .filter((page) => {
+          if (spaces && !spaces.has(page.spaceKey)) return false
+          if (ancestorId) {
+            const match = input.directOnly
+              ? page.ancestors.at(-1)?.id === ancestorId
+              : page.ancestors.some((a) => a.id === ancestorId)
+            if (!match) return false
+          }
+          if (needle && !page.title.toLowerCase().includes(needle)) return false
+          return true
+        })
+        .toSorted(
+          (a, b) => a.ancestors.length - b.ancestors.length || a.title.localeCompare(b.title),
+        )
+        .slice(0, limit)
     },
     async putChunks(kind, docId, chunks) {
       const id = kind === 'jira' ? docId.toUpperCase() : docId
@@ -667,8 +715,25 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
         kind === 'jira' ? sql.jiraWithoutChunks.all(limit) : sql.pagesWithoutChunks.all(limit)
       return rows.map((row) => row.id)
     },
-    async scanConfluencePages({ contains, afterPageId, limit }) {
-      return sql.scanPages.all(afterPageId ?? '', contains, limit).map(toPage)
+    async scanConfluencePages({ contains, afterPageId, spaceKeys, excludePersonalSpaces, limit }) {
+      if (!spaceKeys?.length && !excludePersonalSpaces) {
+        return sql.scanPages.all(afterPageId ?? '', contains, limit).map(toPage)
+      }
+      const spaces = spaceKeys?.length ? new Set(spaceKeys.map((s) => s.toUpperCase())) : undefined
+      return db
+        .query<ConfluenceRow, [string, string]>(
+          `SELECT * FROM atlassian_confluence_pages
+           WHERE page_id > ? AND instr(body_text, ?) > 0
+           ORDER BY page_id`,
+        )
+        .all(afterPageId ?? '', contains)
+        .filter(
+          (row) =>
+            (!spaces || spaces.has(row.space_key)) &&
+            (!excludePersonalSpaces || !row.space_key.startsWith('~')),
+        )
+        .slice(0, limit)
+        .map(toPage)
     },
     async stats(): Promise<AtlassianIndexStats> {
       const jiraRow = sql.jiraStats.get()
