@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { usageEntry } from '@holtkeeper/ai-usage'
 import { z } from 'zod'
 
@@ -9,6 +11,8 @@ const TRANSIENT_COOLDOWN_MS = 15_000
 const DEFAULT_EMBED_MODEL = 'openai/text-embedding-3-small'
 const DEFAULT_WAIBEE_BASE = 'https://router.waibee.ai/v1'
 const MAX_INPUT_CHARS = 8_000
+const TEXT_EMBED_TTL_MS = 30 * 60_000
+const MAX_TEXT_EMBED_CACHE = 1024
 
 const embeddingResponseSchema = z.object({
   data: z.array(z.object({ embedding: z.array(z.number()), index: z.number().optional() })),
@@ -30,6 +34,10 @@ const unavailableUntil = new WeakMap<ServerDeps, number>()
 const QUERY_EMBED_TTL_MS = 10 * 60_000
 const MAX_QUERY_EMBED_CACHE = 128
 const queryEmbedCache = new WeakMap<ServerDeps, Map<string, { at: number; vec: Float32Array }>>()
+const textEmbedCache = new WeakMap<ServerDeps, Map<string, { at: number; vec: Float32Array }>>()
+
+const textDigest = (model: string, input: string): string =>
+  createHash('sha256').update(model).update('\0').update(input).digest('hex')
 
 const normalizeVector = (values: readonly number[]): Float32Array => {
   const vec = new Float32Array(values.length)
@@ -92,14 +100,44 @@ export async function embedTexts(
   if (!endpoint) return undefined
 
   const input = texts.map((t) => t.slice(0, MAX_INPUT_CHARS).trim() || ' ')
+  const out: (Float32Array | undefined)[] = Array.from({ length: input.length })
+  const nowMs = startedAt.getTime()
+  let cache = textEmbedCache.get(deps)
+  const uncachedInputs: string[] = []
+  const uncachedDigests: string[] = []
+  const uncachedSlots = new Map<string, number[]>()
+
+  for (let i = 0; i < input.length; i++) {
+    const item = input[i]!
+    const digest = textDigest(endpoint.model, item)
+    const hit = cache?.get(digest)
+    if (hit && nowMs - hit.at < TEXT_EMBED_TTL_MS) {
+      cache!.delete(digest)
+      cache!.set(digest, { at: nowMs, vec: hit.vec })
+      out[i] = hit.vec
+      continue
+    }
+    const existingSlots = uncachedSlots.get(digest)
+    if (existingSlots) {
+      existingSlots.push(i)
+    } else {
+      uncachedSlots.set(digest, [i])
+      uncachedInputs.push(item)
+      uncachedDigests.push(digest)
+    }
+  }
+
+  if (uncachedInputs.length === 0) return out
+
+  const fetchFn = deps.embedFetch ?? fetch
   try {
-    const response = await fetch(endpoint.url, {
+    const response = await fetchFn(endpoint.url, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${endpoint.apiKey}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ model: endpoint.model, input }),
+      body: JSON.stringify({ model: endpoint.model, input: uncachedInputs }),
       signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
     })
     if (!response.ok) {
@@ -112,21 +150,36 @@ export async function embedTexts(
       return undefined
     }
     const parsed = embeddingResponseSchema.safeParse(await response.json().catch(() => undefined))
-    if (!parsed.success || parsed.data.data.length !== input.length) {
+    if (!parsed.success || parsed.data.data.length !== uncachedInputs.length) {
       unavailableUntil.set(deps, deps.now().getTime() + TRANSIENT_COOLDOWN_MS)
       return undefined
     }
-    const out: (Float32Array | undefined)[] = Array.from({ length: input.length })
+    if (!cache) {
+      cache = new Map()
+      textEmbedCache.set(deps, cache)
+    }
+    const completedMs = deps.now().getTime()
     for (let i = 0; i < parsed.data.data.length; i++) {
       const entry = parsed.data.data[i]!
       const slot = entry.index ?? i
-      if (slot >= 0 && slot < out.length && entry.embedding.length > 0) {
-        out[slot] = normalizeVector(entry.embedding)
+      if (slot >= 0 && slot < uncachedDigests.length && entry.embedding.length > 0) {
+        const vec = normalizeVector(entry.embedding)
+        const digest = uncachedDigests[slot]!
+        for (const targetIdx of uncachedSlots.get(digest) ?? []) {
+          out[targetIdx] = vec
+        }
+        cache.delete(digest)
+        while (cache.size >= MAX_TEXT_EMBED_CACHE) {
+          const oldest = cache.keys().next().value
+          if (oldest === undefined) break
+          cache.delete(oldest)
+        }
+        cache.set(digest, { at: completedMs, vec })
       }
     }
     const estimatedTokens = Math.max(
       1,
-      Math.ceil(input.reduce((sum, item) => sum + item.length, 0) / 4),
+      Math.ceil(uncachedInputs.reduce((sum, item) => sum + item.length, 0) / 4),
     )
     const inputTokens =
       parsed.data.usage?.prompt_tokens ?? parsed.data.usage?.total_tokens ?? estimatedTokens
@@ -139,8 +192,8 @@ export async function embedTexts(
         provider: endpoint.provider,
         model: endpoint.model,
         interactive: false,
-        subject: `${input.length} text${input.length === 1 ? '' : 's'}`,
-        durationMs: Math.max(0, deps.now().getTime() - startedAt.getTime()),
+        subject: `${uncachedInputs.length} text${uncachedInputs.length === 1 ? '' : 's'}`,
+        durationMs: Math.max(0, completedMs - startedAt.getTime()),
       },
       {
         result: {

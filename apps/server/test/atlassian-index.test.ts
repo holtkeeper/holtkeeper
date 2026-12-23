@@ -597,4 +597,238 @@ describe('Atlassian historical backfill, rate limiting, and knowledge stats', ()
     expect(fsmHits[0]?.passages?.[0]?.text).toContain('stateDiagram-v2')
     expect(fsmHits[0]?.passages?.[0]?.text).toContain('PayoutSettled')
   })
+
+  test('skips unchanged +0000/+0200 Jira timestamps, reuses unchanged chunk embeddings, and advances image cursor past 404 attachment pages', async () => {
+    const store = memoryStore()
+    const vault = aesVault('k'.repeat(32))
+    const clock = createManualClock(Date.parse('2026-12-23T11:36:00.000Z'))
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+      now: () => new Date(clock.now()),
+    })
+    const limiter = createLimiter({ clock })
+    const jiraCred = await credentials.create({
+      kind: 'jira',
+      name: 'team-jira',
+      scope: { all: true },
+      url: 'https://example.atlassian.net',
+      secret: 'jira-secret',
+      options: { authKind: 'basic', email: 'bot@example.com', flavor: 'cloud' },
+    })
+    await credentials.create({
+      kind: 'ai-sdk',
+      name: 'waibee',
+      scope: { all: true },
+      url: 'https://embed.example.test',
+      secret: 'embed-secret',
+      options: { package: '@holtkeeper/waibee-ai-provider', baseUrl: 'https://embed.example.test' },
+    })
+    await store.kv!.set('jira:qa:defaults', { credentialId: jiraCred.id })
+
+    const sectionOne = `## Architecture Overview\n\n${'Stable architecture paragraph with details. '.repeat(35)}`
+    let sectionTwo = `## Rollout Notes\n\nInitial preprod verification notes for SKY-933.`
+    let jiraUpdated = '2026-12-23T11:35:06.864+0000'
+
+    const embeddedBatches: string[][] = []
+    const embedFetch: typeof fetch = (async (_input, init) => {
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+        input: string[]
+      }
+      embeddedBatches.push(body.input)
+      return json({
+        data: body.input.map((text, index) => ({
+          index,
+          embedding: Array.from({ length: 16 }, (_, d) => (d === index % 16 ? text.length : 0.1)),
+        })),
+        usage: { prompt_tokens: body.input.length * 10, total_tokens: body.input.length * 10 },
+      })
+    }) as typeof fetch
+
+    const jiraFetch = async (input: string) => {
+      const url = new URL(input)
+      if (url.pathname === '/rest/api/3/project/search') {
+        return json({ values: [{ key: 'SKY', name: 'Sky Jumper' }], isLast: true })
+      }
+      if (url.pathname === '/rest/api/3/search/approximate-count') return json({ count: 1 })
+      if (url.pathname === '/rest/api/3/field') return json([])
+      if (url.pathname === '/rest/api/3/search/jql') {
+        return json({
+          issues: [
+            {
+              key: 'SKY-933',
+              fields: {
+                summary: 'Sky Jumper preprod pipeline behavior',
+                description: `${sectionOne}\n\n${sectionTwo}`,
+                updated: jiraUpdated,
+                project: { key: 'SKY', name: 'Sky Jumper' },
+                status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+              },
+            },
+          ],
+          isLast: true,
+        })
+      }
+      if (url.pathname === '/rest/api/3/issue/SKY-933') {
+        return json({
+          key: 'SKY-933',
+          fields: {
+            summary: 'Sky Jumper preprod pipeline behavior',
+            description: `${sectionOne}\n\n${sectionTwo}`,
+            updated: jiraUpdated,
+            project: { key: 'SKY', name: 'Sky Jumper' },
+            status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+          },
+        })
+      }
+      if (url.pathname.endsWith('/comment')) return json({ comments: [] })
+      return json({}, 404)
+    }
+
+    const validPng = new Uint8Array(4096)
+    let attachment404Calls = 0
+    const brokenThenValidConfluenceFetch = async (input: string) => {
+      const url = new URL(input)
+      if (url.pathname.includes('/rest/api/content/')) return json({}, 410)
+      if (url.pathname.endsWith('/rest/api/space')) {
+        return json({
+          results: [
+            { id: '1', key: 'T2PS', name: 'Support' },
+            { id: '2', key: 'OP', name: 'Operations' },
+          ],
+        })
+      }
+      if (url.pathname.endsWith('/rest/api/search')) {
+        return json({
+          start: 0,
+          limit: 50,
+          totalSize: 2,
+          results: [
+            {
+              content: {
+                id: '1776189484',
+                title: 'How to open lobby in iframe',
+                space: { key: 'T2PS', name: 'Support' },
+                version: { number: 1, message: null },
+                body: {
+                  storage: {
+                    value:
+                      '<p>Open lobby <ri:attachment ri:filename="demo.png" /></p><ac:image><ri:attachment ri:filename="demo.png" /></ac:image>',
+                  },
+                },
+                history: { lastUpdated: { when: '2026-12-23T10:00:00.000Z' } },
+              },
+            },
+            {
+              content: {
+                id: '1800000001',
+                title: 'Live table diagram',
+                space: { key: 'OP', name: 'Operations' },
+                version: { number: 1, message: null },
+                body: {
+                  storage: {
+                    value: `<p>${'Context section before image. '.repeat(60)}</p><h2>Diagram</h2><ac:image><ri:attachment ri:filename="table-flow.png" /></ac:image>`,
+                  },
+                },
+                history: { lastUpdated: { when: '2026-12-23T10:05:00.000Z' } },
+              },
+            },
+          ],
+        })
+      }
+      if (url.pathname.endsWith('/pages/1776189484/attachments')) {
+        attachment404Calls += 1
+        return json({ message: 'Not Found' }, 404)
+      }
+      if (url.pathname.endsWith('/pages/1800000001/attachments')) {
+        return json({
+          results: [
+            {
+              id: 'att-op-1',
+              title: 'table-flow.png',
+              mediaType: 'image/png',
+              fileSize: validPng.byteLength,
+              downloadLink: '/download/attachments/1800000001/table-flow.png',
+            },
+          ],
+        })
+      }
+      if (url.pathname.endsWith('/attachments/att-op-1')) {
+        return json({
+          id: 'att-op-1',
+          title: 'table-flow.png',
+          mediaType: 'image/png',
+          fileSize: validPng.byteLength,
+          downloadLink: '/download/attachments/1800000001/table-flow.png',
+        })
+      }
+      if (url.pathname.includes('/download/attachments/1800000001/table-flow.png')) {
+        return new Response(validPng, { headers: { 'Content-Type': 'image/png' } })
+      }
+      return json({}, 404)
+    }
+
+    const config = parseConfig({
+      forges: {
+        work: {
+          kind: 'gitlab',
+          url: 'https://forge.example.test',
+          create: () => ({ kind: 'gitlab' }) as unknown as GitForge,
+        },
+      },
+    })
+
+    let visionCalls = 0
+    const deps: ServerDeps = {
+      config,
+      auth,
+      store,
+      vault,
+      credentials,
+      limiter,
+      settings: builtinSettings,
+      analyses: [],
+      now: () => new Date(clock.now()),
+      jiraFetch,
+      confluenceFetch: brokenThenValidConfluenceFetch,
+      embedFetch,
+      agentFor: async () => ({
+        name: 'vision-test',
+        run: async () => {
+          visionCalls += 1
+          return { text: 'Table state diagram: Idle -> Dealing -> Settled', turns: 1 }
+        },
+      }),
+    }
+
+    const indexer = atlassianIndexerFor(deps)
+    await indexer.sweep({ maxJira: 20, maxConfluence: 20 })
+
+    expect(visionCalls).toBe(1)
+    expect(attachment404Calls).toBe(1)
+    const storedSky = await store.atlassianIndex!.getJiraIssue('SKY-933')
+    expect(storedSky?.issueUpdatedAt).toBe('2026-12-23T11:35:06.864Z')
+    const batchesAfterFirstSweep = embeddedBatches.length
+    expect(batchesAfterFirstSweep).toBeGreaterThan(0)
+
+    jiraUpdated = '2026-12-23T13:35:06.864+0200'
+    await clock.advance(20_000)
+    await indexer.sweep({ maxJira: 20, maxConfluence: 20 })
+    expect(embeddedBatches.length).toBe(batchesAfterFirstSweep)
+    expect(attachment404Calls).toBe(1)
+    expect(indexer.hasChunkBacklog()).toBe(false)
+
+    jiraUpdated = '2026-12-23T11:40:00.000+0000'
+    await indexer.indexJiraIssueByKey('SKY-933')
+    expect(embeddedBatches.length).toBe(batchesAfterFirstSweep)
+
+    sectionTwo = '## Rollout Notes\n\nUpdated post-deploy Cloudflare cache verification details.'
+    jiraUpdated = '2026-12-23T11:45:00.000+0000'
+    await clock.advance(100_000)
+    await indexer.sweep({ maxJira: 20, maxConfluence: 20 })
+    expect(embeddedBatches.length).toBe(batchesAfterFirstSweep + 1)
+    expect(embeddedBatches.at(-1)).toHaveLength(1)
+    expect(embeddedBatches.at(-1)?.[0]).toContain('Updated post-deploy Cloudflare cache')
+  })
 })

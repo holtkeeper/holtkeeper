@@ -710,6 +710,10 @@ export function sqliteAtlassianIndex(db: Database): AtlassianIndexStore {
       const id = kind === 'jira' ? docId.toUpperCase() : docId
       db.transaction(() => writeChunks(kind, id, chunks))()
     },
+    async getChunks(kind, docId) {
+      const id = kind === 'jira' ? docId.toUpperCase() : docId
+      return chunksOf(kind, id)
+    },
     async listDocsWithoutChunks(kind, limit) {
       const rows =
         kind === 'jira' ? sql.jiraWithoutChunks.all(limit) : sql.pagesWithoutChunks.all(limit)

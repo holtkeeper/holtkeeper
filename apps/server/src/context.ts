@@ -93,6 +93,8 @@ export interface ServerDeps {
   confluenceFetch?: (input: string, init: RequestInit) => Promise<Response>
   /** Replaces `fetch` of Figma clients; for tests. */
   figmaFetch?: typeof fetch
+  /** Replaces `fetch` of Atlassian embedding requests; for tests. */
+  embedFetch?: typeof fetch
   /** Runs host tools for routes, such as `ssh-keyscan` when a forge issues an SSH key. Default: `localRunner`. */
   hostRunner?: CommandRunner
   /** Areas the storage overview reports, e.g. artifacts, git mirrors, the database. */

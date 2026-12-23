@@ -13,6 +13,7 @@ import {
   confluenceContextAdjust,
   cosineSimilarity,
   decodeFloat32,
+  encodeFloat32,
   extractIssueKeys,
   fuseRankedResults,
   selectPassages,
@@ -153,6 +154,15 @@ const toStemQuery = (terms: readonly string[]): string | undefined =>
   terms.length ? terms.map((term) => `'${term}'`).join(' | ') : undefined
 
 const vectorLiteral = (vec: Float32Array): string => `[${Array.from(vec).join(',')}]`
+
+const parseVectorLiteral = (raw: string | null): Uint8Array | undefined => {
+  if (!raw || !raw.startsWith('[') || !raw.endsWith(']')) return undefined
+  const inner = raw.slice(1, -1).trim()
+  if (!inner) return undefined
+  const nums = inner.split(',').map(Number)
+  if (!nums.length || nums.some((n) => !Number.isFinite(n))) return undefined
+  return encodeFloat32(new Float32Array(nums))
+}
 
 const groupHits = (hits: readonly ChunkHit[]) => {
   const order: string[] = []
@@ -801,6 +811,47 @@ export function postgresAtlassianIndex(
       const vs = await vectorInfo(sql)
       const id = cleanText(kind === 'jira' ? docId.toUpperCase() : docId)
       await sql.begin((tx) => writeChunks(tx, t, kind, id, chunks, vs))
+    },
+    async getChunks(kind, docId) {
+      const { sql, t } = await db()
+      const vs = await vectorInfo(sql)
+      const id = cleanText(kind === 'jira' ? docId.toUpperCase() : docId)
+      if (vs) {
+        const rows: {
+          heading: string
+          text: string
+          embedding: Uint8Array | null
+          vec_text: string | null
+        }[] = await sql`
+          SELECT heading, text, embedding, embedding_vec::text AS vec_text
+          FROM ${t.atlassianChunks}
+          WHERE kind = ${kind} AND doc_id = ${id}
+          ORDER BY chunk_index`
+        return rows.map((row) => {
+          const emb = row.embedding
+            ? new Uint8Array(row.embedding)
+            : parseVectorLiteral(row.vec_text)
+          return {
+            ...(row.heading ? { heading: row.heading } : {}),
+            text: row.text,
+            ...(emb ? { embedding: emb } : {}),
+          }
+        })
+      }
+      const rows: {
+        heading: string
+        text: string
+        embedding: Uint8Array | null
+      }[] = await sql`
+        SELECT heading, text, embedding
+        FROM ${t.atlassianChunks}
+        WHERE kind = ${kind} AND doc_id = ${id}
+        ORDER BY chunk_index`
+      return rows.map((row) => ({
+        ...(row.heading ? { heading: row.heading } : {}),
+        text: row.text,
+        ...(row.embedding ? { embedding: new Uint8Array(row.embedding) } : {}),
+      }))
     },
     async listDocsWithoutChunks(kind, limit) {
       const { sql, t } = await db()

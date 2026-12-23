@@ -126,6 +126,45 @@ type ConfSyncState = z.infer<typeof confStateSchema>
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 const sanitizeText = (value: string): string => value.replaceAll('\u0000', '').toWellFormed()
 
+const normalizeIsoTimestamp = (raw: string | undefined): string | undefined => {
+  if (!raw) return undefined
+  const ms = Date.parse(raw)
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : raw
+}
+
+const isTimestampAtLeast = (
+  existing: string | undefined,
+  incoming: string | undefined,
+): boolean => {
+  if (!existing || !incoming) return false
+  if (existing === incoming) return true
+  const a = Date.parse(existing)
+  const b = Date.parse(incoming)
+  return Number.isFinite(a) && Number.isFinite(b) && a >= b
+}
+
+const newerTimestamp = (a: string | undefined, b: string | undefined): string | undefined => {
+  if (!a) return normalizeIsoTimestamp(b)
+  if (!b) return normalizeIsoTimestamp(a)
+  const msA = Date.parse(a)
+  const msB = Date.parse(b)
+  if (Number.isFinite(msA) && Number.isFinite(msB)) {
+    return new Date(Math.max(msA, msB)).toISOString()
+  }
+  return b > a ? b : a
+}
+
+const olderTimestamp = (a: string | undefined, b: string | undefined): string | undefined => {
+  if (!a) return normalizeIsoTimestamp(b)
+  if (!b) return normalizeIsoTimestamp(a)
+  const msA = Date.parse(a)
+  const msB = Date.parse(b)
+  if (Number.isFinite(msA) && Number.isFinite(msB)) {
+    return new Date(Math.min(msA, msB)).toISOString()
+  }
+  return b < a ? b : a
+}
+
 const mapStatusCategory = (category: string | undefined): IndexedJiraStatusCategory | undefined => {
   if (category === 'done') return 'done'
   if (category === 'doing') return 'in_progress'
@@ -222,7 +261,7 @@ const buildJiraRecord = (
     linkedKeys: [...new Set(linkedKeys)],
     customFields,
     url: issue.url ?? `${siteUrl.replace(/\/+$/u, '')}/browse/${issue.key}`,
-    ...(issue.updatedAt ? { issueUpdatedAt: issue.updatedAt } : {}),
+    ...(issue.updatedAt ? { issueUpdatedAt: normalizeIsoTimestamp(issue.updatedAt) } : {}),
     indexedAt,
   }
 }
@@ -272,7 +311,7 @@ const toConfluenceRecord = (
     ...(page.author?.displayName ? { authorName: sanitizeText(page.author.displayName) } : {}),
     ...(page.author?.email ? { authorEmail: sanitizeText(page.author.email) } : {}),
     url: page.url,
-    ...(page.updatedAt ? { pageUpdatedAt: page.updatedAt } : {}),
+    ...(page.updatedAt ? { pageUpdatedAt: normalizeIsoTimestamp(page.updatedAt) } : {}),
     indexedAt,
   }
 }
@@ -303,7 +342,11 @@ export interface AtlassianIndexer {
   indexJiraIssueByKey(issueKey: string): Promise<boolean>
   indexConfluencePageMarkdown(pageId: string, enrichedMarkdown: string): Promise<boolean>
   removeJiraIssue(issueKey: string): Promise<void>
-  sweep(opts?: { maxJira?: number; maxConfluence?: number }): Promise<SlackKnowledgeIndexView>
+  sweep(opts?: {
+    maxJira?: number
+    maxConfluence?: number
+    background?: boolean
+  }): Promise<SlackKnowledgeIndexView>
   status(): Promise<SlackKnowledgeIndexView>
   detailedStatus(principal?: Principal): Promise<AtlassianKnowledgeStatusView>
   resetCursors(): Promise<void>
@@ -371,18 +414,51 @@ const confChunkSource = (r: IndexedConfluencePageRecord): ChunkSource => ({
   maxChunks: MAX_CONF_CHUNKS,
 })
 
+function reusableEmbeddingsFor<T extends { embedding?: Uint8Array }>(
+  priorRecord: T,
+  priorChunks: readonly IndexedAtlassianChunk[],
+  sourceOf: (r: T) => ChunkSource,
+): Map<string, Uint8Array> {
+  const map = new Map<string, Uint8Array>()
+  const priorSource = sourceOf(priorRecord)
+  if (priorChunks.length > 0) {
+    priorChunks.forEach((chunk, index) => {
+      if (chunk.embedding?.byteLength) {
+        map.set(chunkEmbeddingText(priorSource, chunk, index), chunk.embedding)
+      }
+    })
+  } else if (priorRecord.embedding?.byteLength) {
+    const derived = chunkDocument(priorSource)
+    if (derived.length === 1) {
+      map.set(chunkEmbeddingText(priorSource, derived[0]!, 0), priorRecord.embedding)
+    }
+  }
+  return map
+}
+
 async function attachChunks<T extends { embedding?: Uint8Array; chunks?: IndexedAtlassianChunk[] }>(
   depsObj: ServerDeps,
   records: readonly T[],
   sourceOf: (r: T) => ChunkSource,
-  reuseDocEmbedding = false,
+  options?: {
+    reuseDocEmbedding?: boolean
+    reusableByRecord?: ReadonlyMap<T, ReadonlyMap<string, Uint8Array>>
+  },
 ): Promise<boolean> {
   if (!records.length) return true
   const plans = records.map((record) => {
     const source = sourceOf(record)
     const chunks = chunkDocument(source)
-    if (reuseDocEmbedding && chunks.length === 1 && record.embedding?.byteLength) {
+    if (options?.reuseDocEmbedding && chunks.length === 1 && record.embedding?.byteLength) {
       chunks[0]!.embedding = record.embedding
+    }
+    const reusable = options?.reusableByRecord?.get(record)
+    if (reusable?.size) {
+      chunks.forEach((chunk, index) => {
+        if (chunk.embedding) return
+        const hit = reusable.get(chunkEmbeddingText(source, chunk, index))
+        if (hit?.byteLength) chunk.embedding = hit
+      })
     }
     return { record, source, chunks }
   })
@@ -391,10 +467,12 @@ async function attachChunks<T extends { embedding?: Uint8Array; chunks?: Indexed
       chunk.embedding ? [] : [{ chunk, text: chunkEmbeddingText(plan.source, chunk, index) }],
     ),
   )
-  const vectors = await embedAll(
-    depsObj,
-    pending.map((p) => p.text),
-  )
+  const vectors = pending.length
+    ? await embedAll(
+        depsObj,
+        pending.map((p) => p.text),
+      )
+    : []
   if (vectors) {
     pending.forEach((p, i) => {
       const vec = vectors[i]
@@ -413,7 +491,8 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
   let running: Promise<SlackKnowledgeIndexView> | undefined
   let chunkBacklog = true
   let imageBacklog = true
-  let imagePassWork = false
+  let lastJiraIncrementalAtMs = 0
+  let lastConfIncrementalAtMs = 0
   const imageText = confluenceImageText(deps, { automatic: true })
 
   const describeImages = async (pool: {
@@ -450,61 +529,81 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
         limit: IMAGE_PAGES_PER_SWEEP,
       })
 
-    let pages = await scanTier(tier, cursor)
-    while (!pages.length && tier < 2) {
-      tier += 1
-      cursor = undefined
-      // oxlint-disable-next-line no-await-in-loop -- at most 2 tier transitions (0 -> 1 -> 2)
-      pages = await scanTier(tier, undefined)
-    }
-    if (!pages.length) {
-      await deps.store.kv?.delete(IMAGE_CURSOR_KEY).catch(() => {})
-      imageBacklog = Boolean(cursorStr) && imagePassWork
-      imagePassWork = false
-      return
-    }
-    imageBacklog = true
     let budget = IMAGES_PER_SWEEP
     const prioritySet = new Set<string>(PRIORITY_IMAGE_SPACES)
-    for (const page of pages) {
-      if (tier === 1 && prioritySet.has(page.spaceKey.toUpperCase())) {
-        cursor = page.pageId
-        continue
+    const maxBatches = 10
+
+    for (let batchIdx = 0; batchIdx < maxBatches; batchIdx++) {
+      // oxlint-disable-next-line no-await-in-loop -- bounded page scan batches within one sweep
+      let pages = await scanTier(tier, cursor)
+      while (!pages.length && tier < 2) {
+        tier += 1
+        cursor = undefined
+        // oxlint-disable-next-line no-await-in-loop -- at most 2 tier transitions (0 -> 1 -> 2)
+        pages = await scanTier(tier, undefined)
       }
-      if (tier === 2 && !page.spaceKey.startsWith('~')) {
-        cursor = page.pageId
-        continue
+      if (!pages.length) {
+        // oxlint-disable-next-line no-await-in-loop -- clear cursor on completion
+        await deps.store.kv?.delete(IMAGE_CURSOR_KEY).catch(() => {})
+        imageBacklog = false
+        return
       }
-      const pending = pendingImageRefs(page.bodyText)
-      const source =
-        pool.clients.find((c) => c.sourceId === page.indexedBy)?.client ?? pool.clients[0]?.client
-      if (pending.length && source) {
-        if (budget <= 0) break
-        // oxlint-disable-next-line no-await-in-loop -- vision calls stay within the per-sweep budget
-        const res = await imageText.enrich({
-          pageId: page.pageId,
-          title: page.title,
-          markdown: page.bodyText,
-          source,
-          budget,
-          timeoutMs: 30_000,
-        })
-        budget -= Math.max(1, res.attempted)
-        if (res.texts.size && res.markdown !== page.bodyText) {
-          const record: IndexedConfluencePageRecord = {
-            ...page,
-            bodyText: sanitizeText(res.markdown.slice(0, MAX_CONF_BODY_CHARS)),
-          }
-          // oxlint-disable-next-line no-await-in-loop -- re-chunk the updated page
-          await attachChunks(deps, [record], confChunkSource)
-          // oxlint-disable-next-line no-await-in-loop -- persist before moving the cursor
-          await store.upsertConfluencePages([record])
-          imagePassWork = true
+
+      imageBacklog = true
+      let stoppedOnBudget = false
+      for (const page of pages) {
+        if (tier === 1 && prioritySet.has(page.spaceKey.toUpperCase())) {
+          cursor = page.pageId
+          continue
         }
-        if (res.pending > 0) break
+        if (tier === 2 && !page.spaceKey.startsWith('~')) {
+          cursor = page.pageId
+          continue
+        }
+        const pending = pendingImageRefs(page.bodyText)
+        const source =
+          pool.clients.find((c) => c.sourceId === page.indexedBy)?.client ?? pool.clients[0]?.client
+        if (pending.length && source) {
+          if (budget <= 0) {
+            stoppedOnBudget = true
+            break
+          }
+          // oxlint-disable-next-line no-await-in-loop -- vision calls stay within the per-sweep budget
+          const res = await imageText.enrich({
+            pageId: page.pageId,
+            title: page.title,
+            markdown: page.bodyText,
+            source,
+            budget,
+            timeoutMs: 30_000,
+          })
+          budget -= Math.max(1, res.attempted)
+          if (res.texts.size && res.markdown !== page.bodyText) {
+            // oxlint-disable-next-line no-await-in-loop -- load prior chunk vectors for updated page
+            const priorChunks = (await store.getChunks?.('confluence', page.pageId)) ?? []
+            const record: IndexedConfluencePageRecord = {
+              ...page,
+              bodyText: sanitizeText(res.markdown.slice(0, MAX_CONF_BODY_CHARS)),
+            }
+            const reusableByRecord = new Map([
+              [record, reusableEmbeddingsFor(page, priorChunks, confChunkSource)],
+            ])
+            // oxlint-disable-next-line no-await-in-loop -- re-chunk the updated page
+            await attachChunks(deps, [record], confChunkSource, { reusableByRecord })
+            // oxlint-disable-next-line no-await-in-loop -- persist before moving the cursor
+            await store.upsertConfluencePages([record])
+          }
+          if (res.pending > 0 && budget <= 0 && res.attempted > 0) {
+            stoppedOnBudget = true
+            break
+          }
+        }
+        cursor = page.pageId
       }
-      cursor = page.pageId
+
+      if (stoppedOnBudget || budget <= 0) break
     }
+
     if (cursor) {
       await deps.store.kv?.set(IMAGE_CURSOR_KEY, `${tier}:${cursor}`).catch(() => {})
     }
@@ -531,7 +630,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
           (d): d is IndexedJiraIssueRecord => d !== undefined,
         )
         // oxlint-disable-next-line no-await-in-loop -- see above
-        const ok = await attachChunks(deps, docs, jiraChunkSource, true)
+        const ok = await attachChunks(deps, docs, jiraChunkSource, { reuseDocEmbedding: true })
         if (embeddable && !ok) return
         for (const doc of docs) {
           // oxlint-disable-next-line no-await-in-loop -- one transaction per document
@@ -544,7 +643,7 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
           (d): d is IndexedConfluencePageRecord => d !== undefined,
         )
         // oxlint-disable-next-line no-await-in-loop -- see above
-        const ok = await attachChunks(deps, docs, confChunkSource, true)
+        const ok = await attachChunks(deps, docs, confChunkSource, { reuseDocEmbedding: true })
         if (embeddable && !ok) return
         for (const doc of docs) {
           // oxlint-disable-next-line no-await-in-loop -- one transaction per document
@@ -678,31 +777,35 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     if (!store || !items.length) return {}
     const indexedAt = deps.now().toISOString()
     const records: IndexedJiraIssueRecord[] = []
+    const reusableByRecord = new Map<IndexedJiraIssueRecord, Map<string, Uint8Array>>()
     let newestUpdated: string | undefined
     let oldestUpdated: string | undefined
 
     for (const item of items) {
       const upper = item.issue.key.toUpperCase()
       if (item.issue.updatedAt) {
-        if (!newestUpdated || item.issue.updatedAt > newestUpdated) {
-          newestUpdated = item.issue.updatedAt
-        }
-        if (!oldestUpdated || item.issue.updatedAt < oldestUpdated) {
-          oldestUpdated = item.issue.updatedAt
-        }
+        newestUpdated = newerTimestamp(newestUpdated, item.issue.updatedAt)
+        oldestUpdated = olderTimestamp(oldestUpdated, item.issue.updatedAt)
       }
       if (seen.has(upper)) continue
       seen.add(upper)
       // oxlint-disable-next-line no-await-in-loop -- skip unchanged issues
       const existing = await store.getJiraIssue(upper)
-      if (existing && item.issue.updatedAt && existing.issueUpdatedAt === item.issue.updatedAt) {
+      if (existing && isTimestampAtLeast(existing.issueUpdatedAt, item.issue.updatedAt)) {
         continue
       }
-      records.push(buildJiraRecord(item.issue, item.comments, siteUrl, indexedAt))
+      const nextRecord = buildJiraRecord(item.issue, item.comments, siteUrl, indexedAt)
+      if (existing) {
+        // oxlint-disable-next-line no-await-in-loop -- reuse unchanged chunk vectors on updated issue
+        const priorChunks = (await store.getChunks?.('jira', upper)) ?? []
+        const reusable = reusableEmbeddingsFor(existing, priorChunks, jiraChunkSource)
+        if (reusable.size) reusableByRecord.set(nextRecord, reusable)
+      }
+      records.push(nextRecord)
     }
 
     if (records.length) {
-      await attachChunks(deps, records, jiraChunkSource)
+      await attachChunks(deps, records, jiraChunkSource, { reusableByRecord })
       await store.upsertJiraIssues(records)
     }
 
@@ -764,11 +867,8 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
         const incPage = await global.client.searchIssuesForIndex(incJql, { limit: incLimit })
         remaining -= incPage.items.length
         const incResult = await storeJiraBulkItems(incPage.items, global.siteUrl, seen)
-        if (
-          incResult.newestUpdated &&
-          (!state.highWaterUpdated || incResult.newestUpdated > state.highWaterUpdated)
-        ) {
-          state.highWaterUpdated = incResult.newestUpdated
+        if (incResult.newestUpdated) {
+          state.highWaterUpdated = newerTimestamp(state.highWaterUpdated, incResult.newestUpdated)
         }
       }
 
@@ -819,14 +919,14 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
         }
         // oxlint-disable-next-line no-await-in-loop -- persist page before advancing cursor
         const bfResult = await storeJiraBulkItems(page.items, global.siteUrl, seen)
-        if (
-          bfResult.newestUpdated &&
-          (!state.highWaterUpdated || bfResult.newestUpdated > state.highWaterUpdated)
-        ) {
-          state.highWaterUpdated = bfResult.newestUpdated
+        if (bfResult.newestUpdated) {
+          state.highWaterUpdated = newerTimestamp(state.highWaterUpdated, bfResult.newestUpdated)
         }
         if (bfResult.oldestUpdated) {
-          state.backfillBeforeUpdated = bfResult.oldestUpdated
+          state.backfillBeforeUpdated = olderTimestamp(
+            state.backfillBeforeUpdated,
+            bfResult.oldestUpdated,
+          )
         }
         if (page.isLast) {
           state.backfillComplete = true
@@ -860,11 +960,12 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
     if (!store || !pages.length) return {}
     const indexedAt = deps.now().toISOString()
     const records: IndexedConfluencePageRecord[] = []
+    const reusableByRecord = new Map<IndexedConfluencePageRecord, Map<string, Uint8Array>>()
     let newestUpdated: string | undefined
 
     for (const page of pages) {
-      if (page.updatedAt && (!newestUpdated || page.updatedAt > newestUpdated)) {
-        newestUpdated = page.updatedAt
+      if (page.updatedAt) {
+        newestUpdated = newerTimestamp(newestUpdated, page.updatedAt)
       }
       if (seen.has(page.id)) continue
       seen.add(page.id)
@@ -880,12 +981,21 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
           markdown: record.bodyText,
         })
         record.bodyText = sanitizeText(enriched.markdown.slice(0, MAX_CONF_BODY_CHARS))
+        if (pendingImageRefs(record.bodyText).length > 0) {
+          imageBacklog = true
+        }
+      }
+      if (existing) {
+        // oxlint-disable-next-line no-await-in-loop -- reuse unchanged chunk vectors on updated page
+        const priorChunks = (await store.getChunks?.('confluence', page.id)) ?? []
+        const reusable = reusableEmbeddingsFor(existing, priorChunks, confChunkSource)
+        if (reusable.size) reusableByRecord.set(record, reusable)
       }
       records.push(record)
     }
 
     if (records.length) {
-      await attachChunks(deps, records, confChunkSource)
+      await attachChunks(deps, records, confChunkSource, { reusableByRecord })
       await store.upsertConfluencePages(records)
     }
 
@@ -941,11 +1051,8 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
             updatedWithinDays: updatedDays,
           })
           const incResult = await storeConfluenceRichPages(incPage.pages, entry.sourceId, seen)
-          if (
-            incResult.newestUpdated &&
-            (!state.highWaterUpdated || incResult.newestUpdated > state.highWaterUpdated)
-          ) {
-            state.highWaterUpdated = incResult.newestUpdated
+          if (incResult.newestUpdated) {
+            state.highWaterUpdated = newerTimestamp(state.highWaterUpdated, incResult.newestUpdated)
           }
         }
       }
@@ -967,11 +1074,8 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
         if (bfPage.totalSize !== undefined) state.totalEstimated = bfPage.totalSize
         // oxlint-disable-next-line no-await-in-loop -- persist page before advancing cursor
         const bfResult = await storeConfluenceRichPages(bfPage.pages, entry.sourceId, seen)
-        if (
-          bfResult.newestUpdated &&
-          (!state.highWaterUpdated || bfResult.newestUpdated > state.highWaterUpdated)
-        ) {
-          state.highWaterUpdated = bfResult.newestUpdated
+        if (bfResult.newestUpdated) {
+          state.highWaterUpdated = newerTimestamp(state.highWaterUpdated, bfResult.newestUpdated)
         }
         if (bfPage.isLast) {
           state.backfillComplete = true
@@ -1032,28 +1136,53 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
   const runSweep = async (opts?: {
     maxJira?: number
     maxConfluence?: number
+    background?: boolean
   }): Promise<SlackKnowledgeIndexView> => {
     const store = deps.store.atlassianIndex
     const maxJira = opts?.maxJira ?? DEFAULT_MAX_JIRA
     const maxConf = opts?.maxConfluence ?? DEFAULT_MAX_CONF
+    const nowMs = deps.now().getTime()
 
-    const jiraResult = await syncJira(maxJira)
-    let throttledUntil = jiraResult.throttledUntil
+    const prevJiraState = await readJiraState()
+    const skipBackgroundJira =
+      opts?.background === true &&
+      prevJiraState.backfillComplete &&
+      lastJiraIncrementalAtMs > 0 &&
+      nowMs - lastJiraIncrementalAtMs < INDEX_INTERVAL_MS
+    const jiraResult = skipBackgroundJira
+      ? { state: prevJiraState }
+      : await syncJira(maxJira).then((res) => {
+          lastJiraIncrementalAtMs = deps.now().getTime()
+          return res
+        })
+    let throttledUntil: string | undefined = jiraResult.throttledUntil
 
     const pool = await userJira
       .resolveConfluenceIndexingPool()
       .catch(() => ({ mode: 'none' as const, clients: [] }))
     const activeSources: string[] = []
     if (pool.clients.length > 0) {
-      const perClient =
-        pool.mode === 'global' ? maxConf : Math.max(10, Math.ceil(maxConf / pool.clients.length))
-      for (const entry of pool.clients) {
-        activeSources.push(entry.sourceId)
-        // oxlint-disable-next-line no-await-in-loop -- serialize Confluence sync across token pool
-        const res = await syncConfluenceFromClient(entry, perClient)
-        if (res.throttledUntil && (!throttledUntil || res.throttledUntil > throttledUntil)) {
-          throttledUntil = res.throttledUntil
+      const poolSourceIds = pool.clients.map((entry) => entry.sourceId)
+      const prevConfAgg = await aggregateConfStates(poolSourceIds)
+      const skipBackgroundConf =
+        opts?.background === true &&
+        prevConfAgg.backfillComplete &&
+        lastConfIncrementalAtMs > 0 &&
+        nowMs - lastConfIncrementalAtMs < INDEX_INTERVAL_MS
+      if (skipBackgroundConf) {
+        activeSources.push(...poolSourceIds)
+      } else {
+        const perClient =
+          pool.mode === 'global' ? maxConf : Math.max(10, Math.ceil(maxConf / pool.clients.length))
+        for (const entry of pool.clients) {
+          activeSources.push(entry.sourceId)
+          // oxlint-disable-next-line no-await-in-loop -- serialize Confluence sync across token pool
+          const res = await syncConfluenceFromClient(entry, perClient)
+          if (res.throttledUntil && (!throttledUntil || res.throttledUntil > throttledUntil)) {
+            throttledUntil = res.throttledUntil
+          }
         }
+        lastConfIncrementalAtMs = deps.now().getTime()
       }
     }
 
@@ -1178,7 +1307,14 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       if (!global) return false
       const record = await indexJiraIssue(global.client, global.siteUrl, issueKey)
       if (!record) return false
-      await attachChunks(deps, [record], jiraChunkSource)
+      const existing = await store.getJiraIssue(record.issueKey)
+      const reusableByRecord = new Map<IndexedJiraIssueRecord, Map<string, Uint8Array>>()
+      if (existing) {
+        const priorChunks = (await store.getChunks?.('jira', record.issueKey)) ?? []
+        const reusable = reusableEmbeddingsFor(existing, priorChunks, jiraChunkSource)
+        if (reusable.size) reusableByRecord.set(record, reusable)
+      }
+      await attachChunks(deps, [record], jiraChunkSource, { reusableByRecord })
       await store.upsertJiraIssues([record])
       return true
     },
@@ -1190,8 +1326,12 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       if (!existing) return false
       const nextBody = sanitizeText(enrichedMarkdown.slice(0, MAX_CONF_BODY_CHARS))
       if (nextBody === existing.bodyText) return false
+      const priorChunks = (await store.getChunks?.('confluence', pageId)) ?? []
       const updated: IndexedConfluencePageRecord = { ...existing, bodyText: nextBody }
-      await attachChunks(deps, [updated], confChunkSource)
+      const reusableByRecord = new Map([
+        [updated, reusableEmbeddingsFor(existing, priorChunks, confChunkSource)],
+      ])
+      await attachChunks(deps, [updated], confChunkSource, { reusableByRecord })
       await store.upsertConfluencePages([updated])
       return true
     },
@@ -1339,6 +1479,8 @@ function createAtlassianIndexer(deps: ServerDeps): AtlassianIndexer {
       const sources = await readConfSources()
       chunkBacklog = true
       imageBacklog = true
+      lastJiraIncrementalAtMs = 0
+      lastConfIncrementalAtMs = 0
       await Promise.all([
         deps.store.kv.delete(JIRA_STATE_KEY),
         deps.store.kv.delete(JIRA_CURSOR_KEY),
@@ -1379,7 +1521,7 @@ export function atlassianIndexDuty(deps: ServerDeps, log?: (line: string) => voi
         const lastMs = cur.lastSyncedAt ? Date.parse(cur.lastSyncedAt) : 0
         if (lastMs && deps.now().getTime() - lastMs < INDEX_INTERVAL_MS) return
       }
-      const res = await indexer.sweep()
+      const res = await indexer.sweep({ background: true })
       lastSweepFailed = Boolean(res.lastError)
     },
     {

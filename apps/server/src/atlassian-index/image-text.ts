@@ -179,11 +179,23 @@ export function confluenceImageText(deps: ServerDeps, options: { automatic?: boo
     ) {
       return { texts, attempted: 0 }
     }
+    const queue = input.filenames.slice(0, input.budget)
     const attachments =
       input.attachments ??
       (await input.source.listAttachments(input.pageId, 100).catch(() => undefined))
-    if (!attachments) return { texts, attempted: 0 }
-    const queue = input.filenames.slice(0, input.budget)
+    if (!attachments) {
+      const kv = deps.store.kv
+      if (kv) {
+        await Promise.all(
+          queue.map((name) =>
+            kv
+              .set(cacheKey(input.pageId, name), { skip: true }, FAILED_TTL_SECONDS)
+              .catch(() => {}),
+          ),
+        )
+      }
+      return { texts, attempted: 0 }
+    }
     let attempted = 0
     let next = 0
     const worker = async () => {

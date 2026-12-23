@@ -656,6 +656,10 @@ export function memoryAtlassianIndex(): AtlassianIndexStore {
       const id = kind === 'jira' ? docId.toUpperCase() : docId
       chunkMap.set(chunkKey(kind, id), cloneChunks(chunks))
     },
+    async getChunks(kind, docId) {
+      const id = kind === 'jira' ? docId.toUpperCase() : docId
+      return cloneChunks(chunksOf(kind, id))
+    },
     async listDocsWithoutChunks(kind, limit) {
       const ids = kind === 'jira' ? [...jira.keys()] : [...pages.keys()]
       return ids.filter((id) => !chunkMap.has(chunkKey(kind, id))).slice(0, limit)

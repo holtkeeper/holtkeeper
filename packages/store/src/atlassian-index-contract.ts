@@ -218,7 +218,21 @@ export function atlassianIndexStoreTests(store: () => Store): void {
 
     expect(await idx.listDocsWithoutChunks('confluence', 10)).toEqual(['302'])
     expect(await idx.listDocsWithoutChunks('jira', 10)).toContain('DLR-1')
-    await idx.putChunks('jira', 'dlr-1', [{ text: 'Dealer link returns 404 on preprod.' }])
+    const sampleChunkEmbedding = encodeFloat32(
+      Float32Array.from({ length: 1536 }, (_, i) => (i === 0 ? 1 : 0)),
+    )
+    await idx.putChunks('jira', 'dlr-1', [
+      {
+        heading: 'Preprod',
+        text: 'Dealer link returns 404 on preprod.',
+        embedding: sampleChunkEmbedding,
+      },
+    ])
+    const loadedChunks = await idx.getChunks?.('jira', 'dlr-1')
+    expect(loadedChunks).toHaveLength(1)
+    expect(loadedChunks?.[0]?.heading).toBe('Preprod')
+    expect(loadedChunks?.[0]?.text).toBe('Dealer link returns 404 on preprod.')
+    expect(loadedChunks?.[0]?.embedding?.byteLength).toBe(sampleChunkEmbedding.byteLength)
     expect(await idx.listDocsWithoutChunks('jira', 10)).not.toContain('DLR-1')
     const jiraHit = await idx.searchJiraIssues({ queries: ['preprod 404'], limit: 5 })
     expect(jiraHit[0]?.issue.issueKey).toBe('DLR-1')
