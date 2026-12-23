@@ -33,6 +33,7 @@ import { sqliteDatabase } from './database.ts'
 import { sqliteJiraQa } from './jira-qa.ts'
 import { sqliteLibraries } from './libraries.ts'
 import { migrate } from './migrations.ts'
+import { sqliteRepoSnapshots } from './repo-snapshots.ts'
 import { sqliteReviewGates } from './review-gates.ts'
 import { sqliteReviewRules } from './review-rules.ts'
 import { sqliteReviewSignals } from './review-signals.ts'
@@ -603,6 +604,7 @@ export function sqliteStore({ path }: SqliteStoreOptions): Store {
     jiraQa: sqliteJiraQa(db),
     slackOps: sqliteSlackOps(db),
     atlassianIndex: sqliteAtlassianIndex(db),
+    repoSnapshots: sqliteRepoSnapshots(db),
     database: sqliteDatabase(db),
     async close() {
       db.close()

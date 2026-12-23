@@ -195,7 +195,11 @@ const branchRecordSchema = z.object({
   }),
 })
 
-const treeEntrySchema = z.object({ path: z.string(), type: z.string() })
+const treeEntrySchema = z.object({
+  id: z.string().optional(),
+  path: z.string(),
+  type: z.string(),
+})
 
 const mergeRequestDetailSchema = mergeRequestSchema.extend({
   sha: z.string().nullable().optional(),
@@ -852,7 +856,11 @@ function createGitLabForge(options: GitLabForgeOptions): GitForge {
       try {
         for await (const entry of entries) {
           if (entry.type !== 'tree' && entry.type !== 'blob') continue
-          result.push({ path: entry.path, type: entry.type === 'tree' ? 'dir' : 'file' })
+          result.push({
+            path: entry.path,
+            type: entry.type === 'tree' ? 'dir' : 'file',
+            ...(entry.type === 'blob' && entry.id ? { sha: entry.id } : {}),
+          })
           if (result.length >= limit) break
         }
       } catch (error) {

@@ -94,6 +94,8 @@ export async function runRepoCleanup(
     }
     // oxlint-disable-next-line no-await-in-loop -- one repository after another
     const records = await store.analyses.removeRepo(repo)
+    // oxlint-disable-next-line no-await-in-loop
+    await store.repoSnapshots?.removeRepo(key)
     summary.removed.push({ repo: key, records })
     // oxlint-disable-next-line no-await-in-loop
     await appendAudit(store, {

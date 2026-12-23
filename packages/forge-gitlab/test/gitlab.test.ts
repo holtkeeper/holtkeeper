@@ -687,7 +687,7 @@ describe('listFiles', () => {
     server.addProject('g/a', { files })
     expect(await forge.listFiles?.('g/a')).toEqual([
       { path: 'apps', type: 'dir' },
-      { path: 'package.json', type: 'file' },
+      { path: 'package.json', type: 'file', sha: 'package.json' },
       { path: 'packages', type: 'dir' },
     ])
     expect(server.calls[0]?.url).toBe(
@@ -696,9 +696,9 @@ describe('listFiles', () => {
     const apps = await forge.listFiles?.('g/a', { path: 'apps', recursive: true, ref: 'main' })
     expect(apps).toEqual([
       { path: 'apps/web', type: 'dir' },
-      { path: 'apps/web/package.json', type: 'file' },
+      { path: 'apps/web/package.json', type: 'file', sha: 'apps/web/package.json' },
       { path: 'apps/web/src', type: 'dir' },
-      { path: 'apps/web/src/index.ts', type: 'file' },
+      { path: 'apps/web/src/index.ts', type: 'file', sha: 'apps/web/src/index.ts' },
     ])
   })
 

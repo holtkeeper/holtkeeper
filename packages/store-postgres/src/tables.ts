@@ -46,6 +46,11 @@ export interface Tables {
   atlassianJiraIssues: SQL.Query<unknown>
   atlassianConfluencePages: SQL.Query<unknown>
   atlassianChunks: SQL.Query<unknown>
+  repoRefPointers: SQL.Query<unknown>
+  repoSnapshots: SQL.Query<unknown>
+  repoSnapshotPackages: SQL.Query<unknown>
+  repoCodeBlobs: SQL.Query<unknown>
+  repoSnapshotFiles: SQL.Query<unknown>
 }
 
 /** Table names of `schema`, qualified so queries never depend on `search_path`. */
@@ -96,6 +101,11 @@ export function tables(sql: SQL, schema: string): Tables {
     atlassianJiraIssues: name('atlassian_jira_issues'),
     atlassianConfluencePages: name('atlassian_confluence_pages'),
     atlassianChunks: name('atlassian_chunks'),
+    repoRefPointers: name('repo_ref_pointers'),
+    repoSnapshots: name('repo_snapshots'),
+    repoSnapshotPackages: name('repo_snapshot_packages'),
+    repoCodeBlobs: name('repo_code_blobs'),
+    repoSnapshotFiles: name('repo_snapshot_files'),
   }
 }
 

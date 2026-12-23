@@ -1948,6 +1948,8 @@ export interface Store {
   slackOps?: SlackOpsStore
   /** Indexed Jira issues and Confluence pages for hybrid Slack and assistant search. */
   atlassianIndex?: AtlassianIndexStore
+  /** Multi-branch and multi-environment repository package and code snapshots. */
+  repoSnapshots?: RepoSnapshotStore
   /** Introspection of the underlying database; stores without one (memory) leave it out. */
   database?: DatabaseInspector
   close(): Promise<void>
@@ -2407,4 +2409,134 @@ export interface AtlassianIndexStore {
     excludePersonalSpaces?: boolean
     limit: number
   }): Promise<IndexedConfluencePageRecord[]>
+}
+
+export type RepoRefKind = 'branch' | 'env' | 'tag'
+
+export interface RepoRefPointerRecord {
+  repo: string
+  refKey: string
+  refKind: RepoRefKind
+  refName: string
+  sha: string
+  versionTag?: string
+  deployedAt?: Timestamp
+  updatedAt: Timestamp
+}
+
+export interface RepoSnapshotRecord {
+  repo: string
+  sha: string
+  packagesIndexed: boolean
+  filesIndexed: boolean
+  packageCount: number
+  fileCount: number
+  indexedAt: Timestamp
+}
+
+export interface RepoSnapshotPackageRecord {
+  ecosystem: 'npm' | 'Go'
+  name: string
+  version: string
+  direct: boolean
+  via?: string
+  importer?: string
+}
+
+export interface RepoCodeBlobInput {
+  blobSha: string
+  content: string
+}
+
+export interface RepoSnapshotFileInput {
+  path: string
+  blobSha: string
+}
+
+export interface RepoPackageVersionHit {
+  repo: string
+  ecosystem: 'npm' | 'Go'
+  name: string
+  version: string
+  direct: boolean
+  via?: string
+  importer?: string
+  refKey: string
+  refKind: RepoRefKind
+  refName: string
+  sha: string
+  versionTag?: string
+  deployedAt?: Timestamp
+}
+
+export interface RepoCodeSnippet {
+  line: number
+  text: string
+}
+
+export interface RepoCodeSearchRef {
+  refKind: RepoRefKind
+  refName: string
+  sha: string
+  versionTag?: string
+  deployedAt?: Timestamp
+}
+
+export interface RepoCodeSearchHit {
+  repo: string
+  path: string
+  blobSha: string
+  refs: RepoCodeSearchRef[]
+  snippets: RepoCodeSnippet[]
+  score: number
+}
+
+export interface QueryRepoPackagesInput {
+  packageTerms: readonly string[]
+  repoTerms?: readonly string[]
+  environment?: string
+  branch?: string
+  includeTransitive?: boolean
+  limit?: number
+}
+
+export interface SearchRepoCodeInput {
+  queries: readonly string[]
+  repoTerms?: readonly string[]
+  environment?: string
+  branch?: string
+  pathFilter?: string
+  limit?: number
+}
+
+export interface RepoSnapshotStore {
+  replaceRepoPointers(
+    repo: string,
+    pointers: readonly Omit<RepoRefPointerRecord, 'repo'>[],
+  ): Promise<void>
+  listPointers(query?: {
+    repos?: readonly string[]
+    refKind?: RepoRefKind
+    environment?: string
+  }): Promise<RepoRefPointerRecord[]>
+  indexedRepos(): Promise<string[]>
+  getSnapshot(repo: string, sha: string): Promise<RepoSnapshotRecord | undefined>
+  putSnapshotPackages(input: {
+    repo: string
+    sha: string
+    packages: readonly RepoSnapshotPackageRecord[]
+    indexedAt: Timestamp
+  }): Promise<void>
+  hasCodeBlobs(blobShas: readonly string[]): Promise<Set<string>>
+  putCodeBlobs(blobs: readonly RepoCodeBlobInput[], updatedAt: Timestamp): Promise<void>
+  putSnapshotFiles(input: {
+    repo: string
+    sha: string
+    files: readonly RepoSnapshotFileInput[]
+    indexedAt: Timestamp
+  }): Promise<void>
+  queryPackageVersions(input: QueryRepoPackagesInput): Promise<RepoPackageVersionHit[]>
+  searchCode(input: SearchRepoCodeInput): Promise<RepoCodeSearchHit[]>
+  gcUnreferenced(): Promise<{ snapshotsDeleted: number; blobsDeleted: number }>
+  removeRepo(repo: string): Promise<void>
 }

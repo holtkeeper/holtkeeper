@@ -1030,4 +1030,300 @@ describe('Universal Slack @Holtkeeper assistant', () => {
     expect(repoReadOutput).toContain('GAME_IDLE -> GAME_STARTED -> BETS_OPEN')
     expect(signSlack('x')['x-slack-signature']).toMatch(/^v0=/u)
   })
+
+  test('supports multi-environment/branch transitive library queries and indexed repository code search', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-alice',
+    })
+
+    const lockfileByRef: Record<string, string> = {
+      'sha-prod': JSON.stringify({
+        name: 'baccarat-ui',
+        lockfileVersion: 3,
+        packages: {
+          '': {
+            name: 'baccarat-ui',
+            version: '3.53.0',
+            dependencies: { '@wnf3/bct.libs.video-player-store': '^2.7.5' },
+          },
+          'node_modules/@wnf3/bct.libs.video-player-store': {
+            version: '2.7.5',
+            dependencies: { '@wnf3/video.player.loader': '^1.8.0' },
+          },
+          'node_modules/@wnf3/video.player.loader': {
+            version: '1.8.0',
+          },
+        },
+      }),
+      'sha-dev': JSON.stringify({
+        name: 'baccarat-ui',
+        lockfileVersion: 3,
+        packages: {
+          '': {
+            name: 'baccarat-ui',
+            version: '3.54.0',
+            dependencies: { '@wnf3/bct.libs.video-player-store': '^2.8.0' },
+          },
+          'node_modules/@wnf3/bct.libs.video-player-store': {
+            version: '2.8.0',
+            dependencies: { '@wnf3/video.player.loader': '^1.9.1' },
+          },
+          'node_modules/@wnf3/video.player.loader': {
+            version: '1.9.1',
+          },
+        },
+      }),
+    }
+
+    const forge: GitForge = {
+      kind: 'gitlab',
+      async *listRepositories() {
+        yield {
+          id: '10',
+          name: 'game-frontend',
+          path: 'wnf3/baccarat/game-frontend',
+          defaultBranch: 'main',
+          webUrl: 'https://git.example.com/wnf3/baccarat/game-frontend',
+          cloneUrl: 'https://git.example.com/wnf3/baccarat/game-frontend.git',
+          archived: false,
+        }
+      },
+      repoWebUrl: (p: string) => `https://git.example.com/${p}`,
+      getRepository: async (path: string) => ({
+        id: '10',
+        name: 'game-frontend',
+        path,
+        defaultBranch: 'main',
+        webUrl: `https://git.example.com/${path}`,
+        cloneUrl: `https://git.example.com/${path}.git`,
+        archived: false,
+      }),
+      listBranches: async () => [
+        {
+          name: 'main',
+          sha: 'sha-prod',
+          committedAt: NOW_ISO,
+          merged: true,
+          protected: true,
+          default: true,
+        },
+        {
+          name: 'dev',
+          sha: 'sha-dev',
+          committedAt: NOW_ISO,
+          merged: false,
+          protected: false,
+          default: false,
+        },
+      ],
+      listTags: async () => [
+        { name: 'v3.53.0', sha: 'sha-prod', committedAt: '2026-12-20T09:00:00Z' },
+      ],
+      listDeployments: async () => [
+        {
+          environment: 'prod',
+          ref: 'v3.53.0',
+          sha: 'sha-prod',
+          status: 'success',
+          createdAt: '2026-12-20T09:30:00Z',
+          finishedAt: '2026-12-20T09:35:00Z',
+        },
+      ],
+      listFiles: async (_repo: string, opts?: { ref?: string }) => {
+        const isDev = opts?.ref === 'sha-dev'
+        return [
+          {
+            path: 'package.json',
+            type: 'file',
+            sha: isDev ? 'blob-p-dev' : 'blob-p-prod',
+          },
+          {
+            path: 'package-lock.json',
+            type: 'file',
+            sha: isDev ? 'blob-l-dev' : 'blob-l-prod',
+          },
+          {
+            path: 'src/video/streamMachine.ts',
+            type: 'file',
+            sha: isDev ? 'blob-code-dev' : 'blob-code-prod',
+          },
+        ]
+      },
+      readFile: async (_repo: string, filePath: string, ref?: string) => {
+        const key = ref === 'sha-dev' ? 'sha-dev' : 'sha-prod'
+        if (filePath === 'package.json') {
+          return JSON.stringify({
+            name: 'baccarat-ui',
+            dependencies: {
+              '@wnf3/bct.libs.video-player-store': key === 'sha-dev' ? '^2.8.0' : '^2.7.5',
+            },
+          })
+        }
+        if (filePath === 'package-lock.json') return lockfileByRef[key]
+        if (filePath === 'src/video/streamMachine.ts') {
+          return key === 'sha-dev'
+            ? 'export const VIDEO_STATE = "LOW_LATENCY_READY"\n'
+            : 'export const VIDEO_STATE = "STANDARD_READY"\n'
+        }
+        return undefined
+      },
+      listCommits: async () => [],
+      listPipelines: async () => [],
+      findMergeRequest: async () => undefined,
+      listMergeRequests: async () => [],
+    } as unknown as GitForge
+
+    const auth: AuthProvider = {
+      name: 'none',
+      info: () => ({ provider: 'none', methods: [] }),
+      authenticate: async () => undefined,
+    }
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {
+          work: {
+            kind: 'gitlab',
+            url: 'https://git.example.com',
+            create: () => forge,
+          },
+        },
+        fleet: {
+          work: { include: ['wnf3/**'], exclude: [] },
+        },
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      now: () => new Date(NOW_ISO),
+      onBackground: () => {},
+      slackPoster: () => ({
+        post: async () => ({ ok: true, ts: '3.1' }),
+        update: async () => ({ ok: true, ts: '3.1' }),
+      }),
+      slackApi: () => ({
+        addReaction: async () => ({ ok: true }),
+        removeReaction: async () => ({ ok: true }),
+      }),
+      slackFetch: asFetch(async () =>
+        json({
+          ok: true,
+          user: {
+            id: 'U-DEV',
+            name: 'dev',
+            real_name: 'Dev',
+            profile: { email: 'dev@example.com' },
+          },
+        }),
+      ),
+    }
+
+    let prodLibOut = ''
+    let devLibOut = ''
+    let codeSearchDevOut = ''
+    let indexedDeployOut = ''
+
+    const ops = slackOpsServiceFor(deps, {
+      agent: {
+        async run(req) {
+          const tools = (req.toolsets ?? []).flatMap((ts) => ts.tools)
+          const libTool = tools.find((t) => t.name === 'query_library_versions')!
+          prodLibOut = await libTool.run(
+            {
+              packageQuery: 'video.player.loader',
+              repoQuery: 'game-frontend',
+              environment: 'prod',
+            },
+            {} as never,
+          )
+          devLibOut = await libTool.run(
+            {
+              packageQuery: 'video.player.loader',
+              repoQuery: 'game-frontend',
+              branch: 'dev',
+            },
+            {} as never,
+          )
+          codeSearchDevOut = await tools
+            .find((t) => t.name === 'search_repository_code')!
+            .run(
+              {
+                queries: ['LOW_LATENCY_READY'],
+                repoQuery: 'game-frontend',
+                branch: 'dev',
+              },
+              {} as never,
+            )
+          indexedDeployOut = await tools
+            .find((t) => t.name === 'query_deployed_versions')!
+            .run({ repoQuery: 'game-frontend', environment: 'prod' }, {} as never)
+          return { text: 'Checked.', turns: 1, usage: { inputTokens: 1, outputTokens: 1 } }
+        },
+      } as Agent,
+    })
+
+    await ops.handleSlackMessage({
+      channel: 'C-GENERAL',
+      ts: '1700001.100',
+      user: 'U-DEV',
+      text: '<@U-BOT> compare video.player.loader on prod vs dev',
+      isMention: true,
+    })
+
+    const parsedProd = JSON.parse(prodLibOut) as {
+      packages: {
+        name: string
+        repos: { version: string; direct: boolean; via?: string }[]
+      }[]
+    }
+    expect(parsedProd.packages[0]?.name).toBe('@wnf3/video.player.loader')
+    expect(parsedProd.packages[0]?.repos[0]).toMatchObject({
+      version: '1.8.0',
+      direct: false,
+      via: '@wnf3/bct.libs.video-player-store@2.7.5',
+    })
+
+    const parsedDev = JSON.parse(devLibOut) as {
+      packages: { repos: { version: string; via?: string }[] }[]
+    }
+    expect(parsedDev.packages[0]?.repos[0]).toMatchObject({
+      version: '1.9.1',
+      via: '@wnf3/bct.libs.video-player-store@2.8.0',
+    })
+
+    const parsedCode = JSON.parse(codeSearchDevOut) as {
+      count: number
+      hits: { path: string; snippets: { text: string }[] }[]
+    }
+    expect(parsedCode.count).toBe(1)
+    expect(parsedCode.hits[0]?.path).toBe('src/video/streamMachine.ts')
+    expect(parsedCode.hits[0]?.snippets[0]?.text).toContain('LOW_LATENCY_READY')
+
+    const parsedDeploy = JSON.parse(indexedDeployOut) as {
+      repos: { environments: { version?: string; tag?: string }[] }[]
+    }
+    expect(parsedDeploy.repos[0]?.environments[0]).toMatchObject({
+      version: '3.53.0',
+      tag: 'v3.53.0',
+    })
+  })
 })

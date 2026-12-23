@@ -59,6 +59,8 @@ const domainOf: Record<string, DatabaseDomain> = {
  */
 export function tableDomain(table: string): DatabaseDomain {
   if (table.startsWith('librar')) return 'libraries'
+  if (table === 'repo_access') return 'accounts'
+  if (table.startsWith('repo_')) return 'libraries'
   if (table.startsWith('atlassian_')) return 'knowledge'
   return domainOf[table] ?? 'other'
 }

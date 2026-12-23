@@ -12,6 +12,7 @@ import { postgresJiraQa } from './jira-qa.ts'
 import { postgresJobs } from './jobs.ts'
 import { postgresLibraries } from './libraries.ts'
 import { checkSchemaName, migrate } from './migrations.ts'
+import { postgresRepoSnapshots } from './repo-snapshots.ts'
 import { postgresReviewGates } from './review-gates.ts'
 import { postgresReviewRules } from './review-rules.ts'
 import { postgresReviewSignals } from './review-signals.ts'
@@ -127,6 +128,7 @@ export function postgresStore(options: PostgresStoreOptions): PostgresStore {
     jiraQa: postgresJiraQa(db),
     slackOps: postgresSlackOps(db),
     atlassianIndex: postgresAtlassianIndex(db, schema),
+    repoSnapshots: postgresRepoSnapshots(db),
     database: postgresDatabase(db, schema),
     async ready() {
       await db()

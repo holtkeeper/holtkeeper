@@ -1756,6 +1756,70 @@ export const migrations: readonly Migration[] = [
       DROP INDEX IF EXISTS library_chunks_path;
     `,
   },
+  {
+    version: 56,
+    sql: `
+      CREATE TABLE repo_ref_pointers (
+        repo text NOT NULL,
+        ref_key text NOT NULL,
+        ref_kind text NOT NULL,
+        ref_name text NOT NULL,
+        sha text NOT NULL,
+        version_tag text,
+        deployed_at timestamptz,
+        updated_at timestamptz NOT NULL,
+        PRIMARY KEY (repo, ref_key)
+      );
+
+      CREATE TABLE repo_snapshots (
+        repo text NOT NULL,
+        sha text NOT NULL,
+        packages_indexed boolean NOT NULL DEFAULT false,
+        files_indexed boolean NOT NULL DEFAULT false,
+        package_count integer NOT NULL DEFAULT 0,
+        file_count integer NOT NULL DEFAULT 0,
+        indexed_at timestamptz NOT NULL,
+        PRIMARY KEY (repo, sha)
+      );
+
+      CREATE TABLE repo_snapshot_packages (
+        repo text NOT NULL,
+        sha text NOT NULL,
+        ecosystem text NOT NULL,
+        name text NOT NULL,
+        name_lower text NOT NULL,
+        version text NOT NULL,
+        direct boolean NOT NULL DEFAULT false,
+        via text,
+        importer text,
+        search tsvector GENERATED ALWAYS AS (
+          to_tsvector('simple', translate(name_lower, '@/._-', '     '))
+        ) STORED,
+        PRIMARY KEY (repo, sha, ecosystem, name, version)
+      );
+      CREATE INDEX repo_snapshot_packages_search_idx ON repo_snapshot_packages USING gin (search);
+
+      CREATE TABLE repo_code_blobs (
+        blob_sha text PRIMARY KEY,
+        content text NOT NULL,
+        byte_size integer NOT NULL,
+        updated_at timestamptz NOT NULL,
+        search tsvector GENERATED ALWAYS AS (
+          to_tsvector('simple', knowledge_fold(left(content, 200000)))
+        ) STORED
+      );
+      CREATE INDEX repo_code_blobs_search_idx ON repo_code_blobs USING gin (search);
+
+      CREATE TABLE repo_snapshot_files (
+        repo text NOT NULL,
+        sha text NOT NULL,
+        path text NOT NULL,
+        blob_sha text NOT NULL,
+        PRIMARY KEY (repo, sha, path)
+      );
+      CREATE INDEX repo_snapshot_files_blob_idx ON repo_snapshot_files (blob_sha);
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

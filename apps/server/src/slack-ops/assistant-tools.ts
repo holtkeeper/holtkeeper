@@ -10,7 +10,8 @@ import { confluenceImageText, pendingImageRefs } from '../atlassian-index/image-
 import { atlassianIndexerFor } from '../atlassian-index/indexer.ts'
 import { type ServerDeps, parseRepo } from '../context.ts'
 import { userJiraServiceFor } from '../jira-qa/user-connection.ts'
-import { fleetLibraryUses } from '../libraries.ts'
+import { type FleetLibraryUses, fleetLibraryUses } from '../libraries.ts'
+import { repoSnapshotIndexerFor } from '../repo-snapshots/indexer.ts'
 import { type SlackActor } from './executor.ts'
 import { type InspectedRepo, inspectDeployedVersions, inspectScopedRepos } from './inspector.ts'
 import { type SlackJiraIssueDraft, type SlackThreadState } from './proposals.ts'
@@ -243,11 +244,37 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
   const { deps, channelId, actor, state, slackPermalink, dryRun, onProgress } = ctx
   const userJira = userJiraServiceFor(deps)
 
+  let knownReposPromise: Promise<InspectedRepo[]> | undefined
+  const allKnownRepos = (): Promise<InspectedRepo[]> => {
+    knownReposPromise ??= inspectScopedRepos(deps, {
+      scope: { all: true },
+      channelId,
+      includeLiveForge: false,
+      limit: 2000,
+    })
+    return knownReposPromise
+  }
+
+  let fleetPromise: Promise<FleetLibraryUses | undefined> | undefined
+  const cachedFleetUses = (): Promise<FleetLibraryUses | undefined> => {
+    fleetPromise ??= fleetLibraryUses(deps.store.analyses).catch(() => undefined)
+    return fleetPromise
+  }
+
+  let channelMemoriesPromise:
+    | Promise<Awaited<ReturnType<NonNullable<typeof deps.store.slackOps>['listMemories']>>>
+    | undefined
+  const listChannelMemories = async () => {
+    if (!deps.store.slackOps) return []
+    channelMemoriesPromise ??= deps.store.slackOps.listMemories({ channelId }).catch(() => [])
+    return channelMemoriesPromise
+  }
+
   const expandRepoQueries = async (repoQuery: string | undefined): Promise<string[]> => {
     const raw = repoQuery?.trim()
     if (!raw) return []
     const terms = new Set<string>([raw.toLowerCase()])
-    const memories = (await deps.store.slackOps?.listMemories({ channelId }).catch(() => [])) ?? []
+    const memories = await listChannelMemories()
     for (const mem of memories) {
       if (mem.kind !== 'alias') continue
       const k = mem.key.toLowerCase()
@@ -263,7 +290,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
   const expandPackageQueries = async (packageQuery: string): Promise<string[]> => {
     const raw = packageQuery.trim().toLowerCase()
     const terms = new Set<string>([raw])
-    const memories = (await deps.store.slackOps?.listMemories({ channelId }).catch(() => [])) ?? []
+    const memories = await listChannelMemories()
     for (const mem of memories) {
       if (mem.kind !== 'alias') continue
       const k = mem.key.toLowerCase()
@@ -272,13 +299,28 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
     return [...terms]
   }
 
-  const allKnownRepos = async () =>
-    inspectScopedRepos(deps, {
-      scope: { all: true },
-      channelId,
-      includeLiveForge: false,
-      limit: 2000,
-    })
+  const matchKnownRepos = async (repoQueries: readonly string[]): Promise<InspectedRepo[]> => {
+    if (!repoQueries.length) return []
+    const repos = await allKnownRepos()
+    return repos
+      .filter((r) => {
+        const p = r.path.toLowerCase()
+        const k = r.repo.toLowerCase()
+        return repoQueries.some(
+          (q) =>
+            p.includes(q) ||
+            k.includes(q) ||
+            r.shortName.toLowerCase().includes(q) ||
+            r.packages.some((pkg) => pkg.toLowerCase().includes(q)) ||
+            r.aliases.some((a) => a.toLowerCase().includes(q) || q.includes(a.toLowerCase())),
+        )
+      })
+      .toSorted(
+        (a, b) =>
+          rankRepoMatch(a, repoQueries) - rankRepoMatch(b, repoQueries) ||
+          a.path.localeCompare(b.path),
+      )
+  }
 
   const resolveForgeRepo = async (
     rawRepo: string,
@@ -772,9 +814,9 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         onProgress?.({ phase: 'tool', label: `Resolving "${query}" across fleet…` })
         const q = query.trim().toLowerCase()
         const [memories, repos, fleet, boards] = await Promise.all([
-          deps.store.slackOps?.listMemories({ channelId }).catch(() => []) ?? Promise.resolve([]),
+          listChannelMemories(),
           allKnownRepos(),
-          fleetLibraryUses(deps.store.analyses).catch(() => undefined),
+          cachedFleetUses(),
           deps.store.jiraQa?.listBoards().catch(() => []) ?? Promise.resolve([]),
         ])
         const matchingMemories = memories.filter(
@@ -839,26 +881,92 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
     defineTool({
       name: 'query_library_versions',
       description:
-        'Returns resolved versions of one or more npm/Go packages across matching repositories (using saved aliases like colloquial library or service names).',
+        'Returns resolved direct and transitive versions (including dependency `via` chains from lockfiles) of npm/Go packages across matching repositories, environments (e.g. `prod`, `preprod`, `cert`), and branches (e.g. `dev`, `main`, `release`).',
       input: z.object({
         packageQuery: z.string().min(1),
         repoQuery: z.string().optional(),
+        environment: z
+          .string()
+          .optional()
+          .describe('Optional environment filter such as prod, preprod, cert, stage'),
+        branch: z.string().optional().describe('Optional branch filter such as dev, main, release'),
+        includeTransitive: z
+          .boolean()
+          .optional()
+          .describe('Include transitive lockfile dependencies and their via chains (default true)'),
       }),
-      run: async ({ packageQuery, repoQuery }) => {
-        onProgress?.({ phase: 'tool', label: `Checking versions of ${packageQuery}…` })
+      run: async ({ packageQuery, repoQuery, environment, branch, includeTransitive }) => {
+        onProgress?.({
+          phase: 'tool',
+          label: `Checking versions of ${packageQuery}${environment ? ` on ${environment}` : branch ? ` on ${branch}` : ''}…`,
+        })
+        const wantTransitive = includeTransitive ?? true
         const [pkgQueries, repoQueries, fleet] = await Promise.all([
           expandPackageQueries(packageQuery),
           expandRepoQueries(repoQuery),
-          fleetLibraryUses(deps.store.analyses).catch(() => undefined),
+          cachedFleetUses(),
         ])
-        if (!fleet) return 'Dependency index is empty or unavailable.'
 
-        const matches = fleet.uses.filter((use) => {
-          if (!packageMatches(use.name, pkgQueries)) return false
-          if (!repoQueries.length) return true
-          const r = use.repo.toLowerCase()
-          return repoQueries.some((q) => r.includes(q))
-        })
+        const matchedRepos = repoQueries.length ? await matchKnownRepos(repoQueries) : []
+        const effectiveRepoTerms = [
+          ...new Set([...repoQueries, ...matchedRepos.map((r) => r.repo.toLowerCase())]),
+        ]
+
+        const snapStore = deps.store.repoSnapshots
+        if (snapStore && matchedRepos.length > 0) {
+          const indexedSet = new Set(await snapStore.indexedRepos())
+          const missingRefs = matchedRepos
+            .filter((r) => !indexedSet.has(r.repo))
+            .slice(0, 8)
+            .map((r) => parseRepo(r.repo))
+            .filter((r): r is RepoRef => Boolean(r))
+          if (missingRefs.length > 0) {
+            await repoSnapshotIndexerFor(deps).syncRepos(missingRefs, { indexFiles: false })
+          }
+        }
+
+        const snapshotHits = snapStore
+          ? await snapStore.queryPackageVersions({
+              packageTerms: pkgQueries,
+              ...(effectiveRepoTerms.length ? { repoTerms: effectiveRepoTerms } : {}),
+              ...(environment ? { environment } : {}),
+              ...(branch ? { branch } : {}),
+              includeTransitive: wantTransitive,
+              limit: 400,
+            })
+          : []
+
+        const snapshotCoveredRepos = new Set(snapshotHits.map((h) => h.repo))
+        const hasRefFilter = Boolean(environment?.trim() || branch?.trim())
+
+        const fallbackUses =
+          !hasRefFilter && fleet
+            ? fleet.uses.filter((use) => {
+                if (snapshotCoveredRepos.has(use.repo)) return false
+                if (!packageMatches(use.name, pkgQueries)) return false
+                if (!effectiveRepoTerms.length) return true
+                const r = use.repo.toLowerCase()
+                return effectiveRepoTerms.some((q) => r.includes(q))
+              })
+            : []
+
+        if (!snapStore && !fleet) {
+          return 'Dependency index is empty or unavailable.'
+        }
+
+        interface RepoVersionEntry {
+          repo: string
+          version: string
+          direct: boolean
+          via?: string
+          importer?: string
+          refs: {
+            kind: 'branch' | 'env' | 'tag' | 'analysis'
+            name: string
+            versionTag?: string
+            deployedAt?: string
+          }[]
+        }
 
         const byPkg = new Map<
           string,
@@ -866,36 +974,85 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
             ecosystem: string
             name: string
             internal: boolean
-            repos: { repo: string; version: string }[]
+            repos: Map<string, RepoVersionEntry>
           }
         >()
-        for (const use of matches) {
-          const key = `${use.ecosystem}:${use.name}`
+
+        const ensurePkgBucket = (ecosystem: string, name: string) => {
+          const key = `${ecosystem}:${name}`
           let bucket = byPkg.get(key)
           if (!bucket) {
             bucket = {
-              ecosystem: use.ecosystem,
-              name: use.name,
-              internal: fleet.internal.has(key),
-              repos: [],
+              ecosystem,
+              name,
+              internal: fleet?.internal.has(key) ?? false,
+              repos: new Map(),
             }
             byPkg.set(key, bucket)
           }
-          bucket.repos.push({ repo: use.repo, version: use.version })
+          return bucket
+        }
+
+        for (const hit of snapshotHits) {
+          const bucket = ensurePkgBucket(hit.ecosystem, hit.name)
+          const rKey = `${hit.repo}\u0000${hit.version}`
+          let entry = bucket.repos.get(rKey)
+          if (!entry) {
+            entry = {
+              repo: hit.repo,
+              version: hit.version,
+              direct: hit.direct,
+              ...(hit.via ? { via: hit.via } : {}),
+              ...(hit.importer ? { importer: hit.importer } : {}),
+              refs: [],
+            }
+            bucket.repos.set(rKey, entry)
+          } else if (hit.direct && !entry.direct) {
+            entry.direct = true
+            delete entry.via
+          }
+          entry.refs.push({
+            kind: hit.refKind,
+            name: hit.refName,
+            ...(hit.versionTag ? { versionTag: hit.versionTag } : {}),
+            ...(hit.deployedAt ? { deployedAt: hit.deployedAt } : {}),
+          })
+          ctx.onRepoTouched(hit.repo)
+        }
+
+        for (const use of fallbackUses) {
+          const bucket = ensurePkgBucket(use.ecosystem, use.name)
+          const rKey = `${use.repo}\u0000${use.version}`
+          if (!bucket.repos.has(rKey)) {
+            bucket.repos.set(rKey, {
+              repo: use.repo,
+              version: use.version,
+              direct: true,
+              refs: [{ kind: 'analysis', name: 'default' }],
+            })
+          }
           ctx.onRepoTouched(use.repo)
         }
+
+        const packagesOut = [...byPkg.values()].slice(0, 20).map((p) => ({
+          ecosystem: p.ecosystem,
+          name: p.name,
+          internal: p.internal,
+          repos: [...p.repos.values()].slice(0, 40),
+        }))
+        const totalEntries = packagesOut.reduce((sum, p) => sum + p.repos.length, 0)
 
         return JSON.stringify(
           {
             packageQuery,
             ...(repoQuery ? { repoQuery } : {}),
+            ...(environment ? { environment } : {}),
+            ...(branch ? { branch } : {}),
+            includeTransitive: wantTransitive,
             expandedPackageTerms: pkgQueries,
             expandedRepoTerms: repoQueries,
-            count: matches.length,
-            packages: [...byPkg.values()].slice(0, 15).map((p) => ({
-              ...p,
-              repos: p.repos.slice(0, 30),
-            })),
+            count: totalEntries,
+            packages: packagesOut,
           },
           null,
           2,
@@ -916,27 +1073,8 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           phase: 'tool',
           label: `Checking deployed versions for ${repoQuery}${environment ? ` (${environment})` : ''}…`,
         })
-        const [repoQueries, repos] = await Promise.all([
-          expandRepoQueries(repoQuery),
-          allKnownRepos(),
-        ])
-        const allMatched = repos
-          .filter((r) => {
-            const p = r.path.toLowerCase()
-            const k = r.repo.toLowerCase()
-            return repoQueries.some(
-              (q) =>
-                p.includes(q) ||
-                k.includes(q) ||
-                r.shortName.toLowerCase().includes(q) ||
-                r.aliases.some((a) => a.toLowerCase().includes(q) || q.includes(a.toLowerCase())),
-            )
-          })
-          .toSorted(
-            (a, b) =>
-              rankRepoMatch(a, repoQueries) - rankRepoMatch(b, repoQueries) ||
-              a.path.localeCompare(b.path),
-          )
+        const repoQueries = await expandRepoQueries(repoQuery)
+        const allMatched = await matchKnownRepos(repoQueries)
         const matched = allMatched.slice(0, MAX_ENV_INSPECT_REPOS)
         const omittedRepos = allMatched.slice(MAX_ENV_INSPECT_REPOS).map((r) => r.path)
 
@@ -950,10 +1088,58 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           })
         }
 
+        const snapStore = deps.store.repoSnapshots
+        const pointersByRepo = new Map<
+          string,
+          Awaited<ReturnType<NonNullable<typeof snapStore>['listPointers']>>
+        >()
+        if (snapStore) {
+          const allPointers = await snapStore.listPointers({
+            repos: matched.map((m) => m.repo),
+          })
+          for (const p of allPointers) {
+            let list = pointersByRepo.get(p.repo)
+            if (!list) {
+              list = []
+              pointersByRepo.set(p.repo, list)
+            }
+            list.push(p)
+          }
+        }
+
         const inspected = await mapLimit(matched, ENV_CONCURRENCY, async (item) => {
           const ref: RepoRef | undefined = parseRepo(item.repo)
           if (!ref) return undefined
           ctx.onRepoTouched(item.repo)
+
+          const indexedPointers = pointersByRepo.get(item.repo)
+          const hasIndexedEnvs = indexedPointers?.some((p) => p.refKind === 'env') ?? false
+          if (indexedPointers && hasIndexedEnvs) {
+            const latestTag = indexedPointers.find((p) => p.refKey === 'tag:latest')
+            const envs = indexedPointers
+              .filter((p) => p.refKind === 'env' && envMatches(p.refName, environment))
+              .map((p) => ({
+                environment: p.refName,
+                ref: p.versionTag ? `v${p.versionTag.replace(/^v/u, '')}` : p.sha,
+                ...(p.versionTag
+                  ? {
+                      version: p.versionTag.replace(/^v/u, ''),
+                      tag: p.versionTag.startsWith('v') ? p.versionTag : `v${p.versionTag}`,
+                    }
+                  : {}),
+                ...(p.deployedAt ? { deployedAt: p.deployedAt } : {}),
+              }))
+            return {
+              repo: item.repo,
+              path: item.path,
+              ...(latestTag?.versionTag ? { latestVersion: latestTag.versionTag } : {}),
+              ...(latestTag?.deployedAt ? { latestVersionCreatedAt: latestTag.deployedAt } : {}),
+              environments: envs,
+              configuredEnvironments: item.environments.map((e) => e.name),
+            }
+          }
+
+          repoSnapshotIndexerFor(deps).triggerRepoBackground(ref, { indexFiles: false })
           const info = await inspectDeployedVersions(deps, ref).catch(() => undefined)
           const envs = (info?.deployedEnvironments ?? []).filter((e) =>
             envMatches(e.environment, environment),
@@ -1231,6 +1417,101 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
         pending.reporterMode = created.reporterMode
         ctx.onAction({ kind: 'jira-created', draftId: pending.id, issueKey: created.key })
         return `Created Jira issue ${created.key}${created.url ? ` (${created.url})` : ''}.`
+      },
+    }),
+
+    defineTool({
+      name: 'search_repository_code',
+      description:
+        'Fast full-text and identifier search across indexed Git repository source code, with optional filtering by `repoQuery` (service/product name or alias), `environment` (e.g. `prod`, `preprod`), `branch` (e.g. `dev`, `main`), and `pathFilter` (e.g. `.go`, `state`, `config`). Returns matching file paths, line-numbered snippets, and active branches/environments.',
+      input: z.object({
+        queries: z.array(z.string().min(1)).min(1).max(6),
+        repoQuery: z
+          .string()
+          .optional()
+          .describe('Optional repository, product group, or colloquial service filter'),
+        environment: z
+          .string()
+          .optional()
+          .describe('Optional deployed environment filter such as prod, preprod, cert'),
+        branch: z.string().optional().describe('Optional branch filter such as dev, main, release'),
+        pathFilter: z
+          .string()
+          .optional()
+          .describe('Optional substring/extension filter on file paths, e.g. ".go" or "fsm"'),
+        limit: z.number().int().min(1).max(40).optional(),
+      }),
+      run: async ({ queries, repoQuery, environment, branch, pathFilter, limit }) => {
+        onProgress?.({
+          phase: 'tool',
+          label: `Searching repository code${repoQuery ? ` in ${repoQuery}` : ''}…`,
+        })
+        const snapStore = deps.store.repoSnapshots
+        if (!snapStore) return 'Repository code index is not available.'
+
+        const repoQueries = await expandRepoQueries(repoQuery)
+        const matchedRepos = repoQueries.length ? await matchKnownRepos(repoQueries) : []
+        const effectiveRepoTerms = [
+          ...new Set([...repoQueries, ...matchedRepos.map((r) => r.repo.toLowerCase())]),
+        ]
+
+        if (matchedRepos.length > 0) {
+          const candidates = matchedRepos.slice(0, 4)
+          const pointers = await snapStore.listPointers({ repos: candidates.map((c) => c.repo) })
+          const filesReadyRepos = new Set<string>()
+          await Promise.all(
+            pointers.map(async (p) => {
+              const snap = await snapStore.getSnapshot(p.repo, p.sha)
+              if (snap?.filesIndexed) filesReadyRepos.add(p.repo)
+            }),
+          )
+          const missingRefs = candidates
+            .filter((r) => !filesReadyRepos.has(r.repo))
+            .map((r) => parseRepo(r.repo))
+            .filter((r): r is RepoRef => Boolean(r))
+          if (missingRefs.length > 0) {
+            await repoSnapshotIndexerFor(deps).syncRepos(missingRefs, { indexFiles: true })
+          }
+        }
+
+        const hits = await snapStore.searchCode({
+          queries,
+          ...(effectiveRepoTerms.length ? { repoTerms: effectiveRepoTerms } : {}),
+          ...(environment ? { environment } : {}),
+          ...(branch ? { branch } : {}),
+          ...(pathFilter ? { pathFilter } : {}),
+          limit: limit ?? 15,
+        })
+
+        for (const hit of hits) ctx.onRepoTouched(hit.repo)
+
+        return JSON.stringify(
+          {
+            queries,
+            ...(repoQuery ? { repoQuery } : {}),
+            ...(environment ? { environment } : {}),
+            ...(branch ? { branch } : {}),
+            ...(pathFilter ? { pathFilter } : {}),
+            count: hits.length,
+            hits: hits.map((h) => ({
+              repo: h.repo,
+              path: h.path,
+              refs: h.refs.map((r) => ({
+                kind: r.refKind,
+                name: r.refName,
+                ...(r.versionTag ? { version: r.versionTag } : {}),
+                ...(r.deployedAt ? { deployedAt: r.deployedAt } : {}),
+              })),
+              snippets: h.snippets.map((s) => ({
+                line: s.line,
+                text: redactText(s.text),
+              })),
+              score: Number(h.score.toFixed(2)),
+            })),
+          },
+          null,
+          2,
+        )
       },
     }),
 

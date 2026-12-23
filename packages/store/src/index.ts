@@ -72,6 +72,19 @@ export {
   selectPassages,
   stemSearchTerm,
 } from './atlassian-index.ts'
+export {
+  dedupeDisplayPointers,
+  memoryRepoSnapshots,
+  repoCodeSearchTokens,
+  repoPathMatchesFilter,
+  repoPointerMatchesFilter,
+  repoSnapshotBranchMatches,
+  repoSnapshotEnvMatches,
+  repoSnapshotPackageMatches,
+  repoSnapshotPackageTokens,
+  repoSnapshotRepoMatches,
+  scoreRepoCodeMatch,
+} from './repo-snapshots.ts'
 export { databaseDomains, tableDomain } from './database.ts'
 export type { DatabaseDomain } from './database.ts'
 export { newestRecords } from './analyses.ts'

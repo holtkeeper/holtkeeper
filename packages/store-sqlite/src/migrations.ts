@@ -1777,6 +1777,82 @@ export const migrations: readonly Migration[] = [
       DROP INDEX IF EXISTS library_chunks_path;
     `,
   },
+  {
+    version: 57,
+    sql: `
+      CREATE TABLE repo_ref_pointers (
+        repo TEXT NOT NULL,
+        ref_key TEXT NOT NULL,
+        ref_kind TEXT NOT NULL,
+        ref_name TEXT NOT NULL,
+        sha TEXT NOT NULL,
+        version_tag TEXT,
+        deployed_at TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (repo, ref_key)
+      );
+
+      CREATE TABLE repo_snapshots (
+        repo TEXT NOT NULL,
+        sha TEXT NOT NULL,
+        packages_indexed INTEGER NOT NULL DEFAULT 0,
+        files_indexed INTEGER NOT NULL DEFAULT 0,
+        package_count INTEGER NOT NULL DEFAULT 0,
+        file_count INTEGER NOT NULL DEFAULT 0,
+        indexed_at TEXT NOT NULL,
+        PRIMARY KEY (repo, sha)
+      );
+
+      CREATE TABLE repo_snapshot_packages (
+        repo TEXT NOT NULL,
+        sha TEXT NOT NULL,
+        ecosystem TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_lower TEXT NOT NULL,
+        version TEXT NOT NULL,
+        direct INTEGER NOT NULL DEFAULT 0,
+        via TEXT,
+        importer TEXT,
+        PRIMARY KEY (repo, sha, ecosystem, name, version)
+      );
+      CREATE INDEX repo_snapshot_packages_name_idx ON repo_snapshot_packages (name_lower);
+
+      CREATE TABLE repo_code_blobs (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        blob_sha TEXT NOT NULL UNIQUE,
+        content TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE VIRTUAL TABLE repo_code_blobs_fts USING fts5(
+        content,
+        content = 'repo_code_blobs', content_rowid = 'seq',
+        tokenize = 'unicode61 remove_diacritics 2'
+      );
+      CREATE TRIGGER repo_code_blobs_fts_insert AFTER INSERT ON repo_code_blobs BEGIN
+        INSERT INTO repo_code_blobs_fts (rowid, content) VALUES (new.seq, new.content);
+      END;
+      CREATE TRIGGER repo_code_blobs_fts_delete AFTER DELETE ON repo_code_blobs BEGIN
+        INSERT INTO repo_code_blobs_fts (repo_code_blobs_fts, rowid, content)
+          VALUES ('delete', old.seq, old.content);
+      END;
+      CREATE TRIGGER repo_code_blobs_fts_update AFTER UPDATE ON repo_code_blobs BEGIN
+        INSERT INTO repo_code_blobs_fts (repo_code_blobs_fts, rowid, content)
+          VALUES ('delete', old.seq, old.content);
+        INSERT INTO repo_code_blobs_fts (rowid, content) VALUES (new.seq, new.content);
+      END;
+
+      CREATE TABLE repo_snapshot_files (
+        repo TEXT NOT NULL,
+        sha TEXT NOT NULL,
+        path TEXT NOT NULL,
+        blob_sha TEXT NOT NULL,
+        PRIMARY KEY (repo, sha, path)
+      );
+      CREATE INDEX repo_snapshot_files_blob_idx ON repo_snapshot_files (blob_sha);
+    `,
+  },
 ]
 
 /**

@@ -14,6 +14,7 @@ import {
   STALE_JOB_ERROR,
 } from './jobs.ts'
 import { memoryLibraries } from './libraries.ts'
+import { memoryRepoSnapshots } from './repo-snapshots.ts'
 import { memoryReviewGates } from './review-gates.ts'
 import { memoryReviewRules } from './review-rules.ts'
 import { memoryReviewSignals } from './review-signals.ts'
@@ -239,6 +240,7 @@ export function memoryStore(): Store {
     jiraQa: memoryJiraQa(),
     slackOps: memorySlackOps(),
     atlassianIndex: memoryAtlassianIndex(),
+    repoSnapshots: memoryRepoSnapshots(),
     close: async () => {},
   }
 }

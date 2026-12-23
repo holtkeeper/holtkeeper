@@ -53,6 +53,7 @@ import { noteMergeRequestChange, noteReviewJob } from './mr-status.ts'
 import { releaseAnnouncerFor } from './release-announce.ts'
 import { queueReleaseCheck } from './release-approvals.ts'
 import { releaseServiceFor } from './releases.ts'
+import { repoSnapshotIndexerFor } from './repo-snapshots/indexer.ts'
 import {
   REQUEST_CAP,
   type RequestOutcome,
@@ -975,6 +976,15 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
       noteMergeRequestChange(deps, { repo: event.repo, mergeRequest: event.mergeRequest })
     if (event.kind === 'push' || event.kind === 'mergeRequest' || event.kind === 'note')
       deps.onBackground?.(activityServiceFor(deps).markDirty(event.repo))
+    if (
+      deps.store.repoSnapshots &&
+      (event.kind === 'push' ||
+        event.kind === 'tag' ||
+        (event.kind === 'pipeline' && event.status === 'success') ||
+        (event.kind === 'mergeRequest' && event.action === 'merge'))
+    ) {
+      repoSnapshotIndexerFor(deps).triggerRepoBackground(event.repo, { forcePointers: true })
+    }
     const handle = handlers(source)
     if (event.kind === 'tag') {
       const outcome = await handle.handleTag(event)

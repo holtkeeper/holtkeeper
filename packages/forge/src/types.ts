@@ -336,6 +336,7 @@ export interface BranchRecord {
 export interface TreeEntry {
   path: string
   type: 'file' | 'dir'
+  sha?: string
 }
 
 /** Filters for `listFiles`; omitted fields use the defaults stated there. */

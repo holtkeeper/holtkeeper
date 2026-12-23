@@ -4,6 +4,7 @@ import { approvalStoreTests } from './approvals-contract.ts'
 import { atlassianIndexStoreTests } from './atlassian-index-contract.ts'
 import { AUDIT_GENESIS_HASH, auditHash } from './audit.ts'
 import { jiraQaStoreTests } from './jira-qa-contract.ts'
+import { repoSnapshotStoreTests } from './repo-snapshots-contract.ts'
 import { reviewGateStoreTests } from './review-gates-contract.ts'
 import { reviewRulesStoreTests } from './review-rules-contract.ts'
 import { reviewSignalStoreTests } from './review-signals-contract.ts'
@@ -218,6 +219,7 @@ export function describeStoreContract(name: string, create: () => Store | Promis
     jiraQaStoreTests(() => store)
     slackOpsStoreTests(() => store)
     atlassianIndexStoreTests(() => store)
+    repoSnapshotStoreTests(() => store)
 
     test('analyses: add, get, list newest first by repo, kind and time', async () => {
       const first = await store.analyses.add(

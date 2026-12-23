@@ -27,6 +27,9 @@ const SUPPORTED_PACKAGES = new Set([
 ])
 
 const unavailableUntil = new WeakMap<ServerDeps, number>()
+const QUERY_EMBED_TTL_MS = 10 * 60_000
+const MAX_QUERY_EMBED_CACHE = 128
+const queryEmbedCache = new WeakMap<ServerDeps, Map<string, { at: number; vec: Float32Array }>>()
 
 const normalizeVector = (values: readonly number[]): Float32Array => {
   const vec = new Float32Array(values.length)
@@ -163,6 +166,26 @@ export async function embedQuery(
   deps: ServerDeps,
   text: string,
 ): Promise<Float32Array | undefined> {
-  const batch = await embedTexts(deps, [text])
-  return batch?.[0]
+  const key = text.slice(0, MAX_INPUT_CHARS).trim()
+  if (!key) return undefined
+  const nowMs = deps.now().getTime()
+  let cache = queryEmbedCache.get(deps)
+  if (cache) {
+    const hit = cache.get(key)
+    if (hit && nowMs - hit.at < QUERY_EMBED_TTL_MS) return hit.vec
+  }
+  const batch = await embedTexts(deps, [key])
+  const vec = batch?.[0]
+  if (vec) {
+    if (!cache) {
+      cache = new Map()
+      queryEmbedCache.set(deps, cache)
+    }
+    if (cache.size >= MAX_QUERY_EMBED_CACHE) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+    cache.set(key, { at: nowMs, vec })
+  }
+  return vec
 }

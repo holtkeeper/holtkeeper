@@ -99,6 +99,7 @@ import { releaseAnnouncerFor } from './release-announce.ts'
 import { startReleaseSweep } from './release-approvals.ts'
 import { releaseServiceFor } from './releases.ts'
 import { repoCleanupDuty } from './repo-cleanup.ts'
+import { repoSnapshotIndexDuty } from './repo-snapshots/indexer.ts'
 import { actionSecret, dismissFooter, releaseImages, rulesPageUrl } from './review-actions.ts'
 import { reviewApiChanges } from './review-api-changes.ts'
 import { noteReviewEnded, noteReviewProgress, pruneReviewGates } from './review-gate.ts'
@@ -656,6 +657,7 @@ export async function startServer(
       slackOpsDuty(deps, log),
       figmaIndexDuty(deps, log),
       atlassianIndexDuty(deps, log),
+      repoSnapshotIndexDuty(deps, log),
     ],
   })
   metrics = ops.metrics

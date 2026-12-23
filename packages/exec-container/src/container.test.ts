@@ -408,13 +408,16 @@ describe('localMiseRunner', () => {
     expect(fake.calls[0]?.options.env?.['NPM_CONFIG_REGISTRY']).toBe('https://egress.test')
   })
 
-  test.skipIf(!Bun.which('env'))('a real command sees no Holtkeeper secrets', async () => {
+  test.skipIf(!Bun.which('/usr/bin/env'))('a real command sees no Holtkeeper secrets', async () => {
     const names = ['HOLTKEEPER_VAULT_KEY', 'HOLTKEEPER_TEST_SECRET', 'GITLAB_TOKEN']
     const previous = names.map((name) => Bun.env[name])
     for (const name of names) Bun.env[name] = 'leaked'
     try {
       const runner = localMiseRunner({ toolchain: { tools: [] }, hostRunner: localRunner })
-      const result = await runner.run(['env'], { cwd: process.cwd(), env: { JOB_VAR: 'set' } })
+      const result = await runner.run(['/usr/bin/env'], {
+        cwd: process.cwd(),
+        env: { JOB_VAR: 'set' },
+      })
       expect(result.exitCode).toBe(0)
       expect(result.stdout).not.toContain('leaked')
       expect(result.stdout).toContain('JOB_VAR=set')
