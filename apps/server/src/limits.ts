@@ -35,6 +35,7 @@ export function limitedFetch(
 export interface JobKeysOptions {
   config: HoltkeeperConfig
   store: Store
+  limiter?: Limiter
   /** Credential id of a panel forge, by forge id. */
   forgeCredential: (forgeId: string) => string | undefined
   /** Whether the analyzer of a job uses an agent. */
@@ -48,23 +49,34 @@ export interface JobKeysOptions {
  */
 export function jobLimitKeys(options: JobKeysOptions) {
   return async (job: Job): Promise<string[]> => {
-    const keys = [options.forgeCredential(job.repo.forge) ?? forgeLimitKey(job.repo.forge)]
+    const [entries, credentials] = await Promise.all([
+      options.store.settings.list(),
+      options.store.credentials.list(),
+    ])
+    const configured = globalLimits(entries)
+    const forgeCredId = options.forgeCredential(job.repo.forge)
+    const forgeKey = forgeCredId ?? forgeLimitKey(job.repo.forge)
+    const forgeCred = forgeCredId ? credentials.find((item) => item.id === forgeCredId) : undefined
+    if (forgeCred) options.limiter?.configure(forgeKey, resolveLimitPolicy(forgeCred, configured))
+    else if (configured?.[forgeKey]) options.limiter?.configure(forgeKey, configured[forgeKey])
+    const keys = [forgeKey]
     if (!options.needsAgent(job.analyzer)) return keys
     const repo: RepoRef = job.repo
     const target = repo
-    const reference = providerReference(await options.store.settings.list('llm.provider'))
+    const reference = providerReference(entries)
     if (!reference) return keys
-    const credential = findProviderCredential(
-      await options.store.credentials.list(),
-      reference,
-      target,
-    )
-    return credential ? [...keys, credential.id] : keys
+    const credential = findProviderCredential(credentials, reference, target)
+    if (!credential) return keys
+    options.limiter?.configure(credential.id, resolveLimitPolicy(credential, configured))
+    return [...keys, credential.id]
   }
 }
 
 /** The server's shared limiter and the job admission hook built on it. */
-export function serverLimits(options: JobKeysOptions & { limiter?: Limiter }) {
+export function serverLimits(options: JobKeysOptions) {
   const limiter = options.limiter ?? createLimiter()
-  return { limiter, admission: limitJobs<Job>({ limiter, keysFor: jobLimitKeys(options) }) }
+  return {
+    limiter,
+    admission: limitJobs<Job>({ limiter, keysFor: jobLimitKeys({ ...options, limiter }) }),
+  }
 }

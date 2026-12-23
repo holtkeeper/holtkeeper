@@ -275,7 +275,7 @@ const jobsFileSchema = z.object({
   prioritySlots: z.number().int().min(0).optional(),
   /** Bare mirrors of analyzed repositories, reused between jobs. */
   cacheDir: z.string().default('.holtkeeper/cache'),
-  timeoutMinutes: z.number().positive().default(30),
+  timeoutMinutes: z.number().positive().default(60),
   /** Shared secret forge webhooks must send; webhooks are refused without it. */
   webhookSecret: secretSchema.optional(),
 })

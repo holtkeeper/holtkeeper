@@ -147,7 +147,7 @@ describe('GET /api/limits/usage', () => {
       dayCostUsd: 0,
     })
     expect(byName.get('main-gateway')).toMatchObject({
-      policy: { maxConcurrent: 3, tokensPerMinute: 40_000, tokensPerDay: 1_000_000 },
+      policy: { maxConcurrent: 8, tokensPerMinute: 40_000, tokensPerDay: 1_000_000 },
       source: 'configured',
       tokensLastHour: 900,
       dayTokens: 900,

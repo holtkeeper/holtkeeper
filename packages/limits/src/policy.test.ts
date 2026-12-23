@@ -107,7 +107,7 @@ describe('policies', () => {
     expect(
       defaultLimitPolicy({ id: '2', kind: 'ai', options: { tokensPerMinute: 40_000 } }),
     ).toMatchObject({
-      maxConcurrent: 3,
+      maxConcurrent: 8,
       tokensPerMinute: 40_000,
       backoff: { onStatus: [429, 529] },
     })
@@ -121,8 +121,8 @@ describe('policies', () => {
     expect(defaultLimitPolicy({ id: '4', kind: 'ai' }).tokensPerMinute).toBeUndefined()
     expect(
       defaultLimitPolicy({ id: '6', kind: 'ai-sdk', options: { tokensPerMinute: 7 } }),
-    ).toMatchObject({ maxConcurrent: 3, tokensPerMinute: 7 })
-    expect(defaultLimitPolicy({ id: '7', kind: 'anthropic-compatible' }).maxConcurrent).toBe(3)
+    ).toMatchObject({ maxConcurrent: 8, tokensPerMinute: 7 })
+    expect(defaultLimitPolicy({ id: '7', kind: 'anthropic-compatible' }).maxConcurrent).toBe(8)
     expect(defaultLimitPolicy({ id: '5', kind: 'slack' }).maxConcurrent).toBeUndefined()
   })
 

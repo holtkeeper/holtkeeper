@@ -121,7 +121,7 @@ export function defaultLimitPolicy(credential: LimitedCredential): LimitPolicy {
   if (AI_KINDS.has(credential.kind)) {
     const tokensPerMinute = numberAt(credential.options, 'tokensPerMinute')
     return {
-      maxConcurrent: 3,
+      maxConcurrent: 8,
       ...(tokensPerMinute !== undefined && { tokensPerMinute }),
       backoff: { ...DEFAULT_BACKOFF, onStatus: [429, 529] },
     }

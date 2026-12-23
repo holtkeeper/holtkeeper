@@ -303,6 +303,38 @@ describe('merge request events', () => {
     )
     expect((await jobs()).map((j) => j.analyzer)).toEqual(['port'])
   })
+
+  test('new commits and closing cancel superseded automatic merge request jobs', async () => {
+    await hook('Merge Request Hook', mergeRequestEvent({ action: 'open' }))
+    const [first] = await store.jobs.list()
+    expect(first?.status).toBe('queued')
+    await store.jobs.claim('worker-1', '2026-10-30T12:00:05.000Z')
+    expect((await store.jobs.get(first!.id))?.status).toBe('running')
+
+    const nextHead = 'd'.repeat(40)
+    await hook(
+      'Merge Request Hook',
+      mergeRequestEvent({
+        action: 'update',
+        oldrev: HEAD,
+        last_commit: { id: nextHead, message: 'fix: price', author: { name: 'Jane' } },
+      }),
+    )
+    expect((await store.jobs.get(first!.id))?.status).toBe('canceled')
+    const active = await store.jobs.list({ status: ['queued'] })
+    expect(active).toHaveLength(1)
+    expect(active[0]?.ref).toBe(nextHead)
+
+    await hook(
+      'Merge Request Hook',
+      mergeRequestEvent({
+        action: 'merge',
+        state: 'merged',
+        last_commit: { id: nextHead, message: 'fix: price', author: { name: 'Jane' } },
+      }),
+    )
+    expect((await store.jobs.get(active[0]!.id))?.status).toBe('canceled')
+  })
 })
 
 describe('note events', () => {

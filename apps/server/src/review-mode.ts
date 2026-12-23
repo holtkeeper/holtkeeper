@@ -133,24 +133,25 @@ const requestOf = (options: Record<string, unknown>) => {
  */
 export function reviewCancelReason(deps: ModeDeps) {
   return async (
-    job: Pick<Job, 'analyzer' | 'repo' | 'options' | 'trigger' | 'createdAt'>,
+    job: Pick<Job, 'analyzer' | 'repo' | 'ref' | 'options' | 'trigger' | 'createdAt'>,
   ): Promise<string | undefined> => {
     if (!isReviewAnalyzer(deps.config, job.analyzer)) return undefined
-    if (job.options.releaseOnly === true) return undefined
     const iid = typeof job.options.mergeRequest === 'number' ? job.options.mergeRequest : undefined
     const requested = requestOf(job.options) !== undefined
     if (requested || job.options.replies === true || iid === undefined) return undefined
+    const mr = await deps.config.forges[job.repo.forge]
+      ?.create()
+      .getMergeRequest?.(job.repo.path, iid)
+      .catch(() => undefined)
+    if (mr && mr.state !== 'open') return `merge request is ${mr.state}`
+    if (mr?.headSha && job.ref && mr.headSha !== job.ref)
+      return `superseded by commit ${mr.headSha.slice(0, 8)}`
+    if (job.options.releaseOnly === true) return undefined
     if (job.trigger !== 'webhook' && job.trigger !== 'poll') return undefined
-    const authorId = deps.auth
-      ? await deps.config.forges[job.repo.forge]
-          ?.create()
-          .getMergeRequest?.(job.repo.path, iid)
-          .then(
-            (mr) => mr.authorId,
-            () => undefined,
-          )
-      : undefined
-    const mode = await reviewModeFor(deps, job.repo, { id: iid, authorId })
+    const mode = await reviewModeFor(deps, job.repo, {
+      id: iid,
+      authorId: deps.auth ? mr?.authorId : undefined,
+    })
     return mode.mode === 'off' ? `automatic review is off (${levelText(mode.level)})` : undefined
   }
 }

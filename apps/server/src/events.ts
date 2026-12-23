@@ -331,6 +331,29 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
     ]
   }
 
+  const cancelMergeRequestJobs = async (
+    repo: RepoRef,
+    mergeRequest: number,
+    options: { exceptRef?: string } = {},
+  ) => {
+    const active = await store.jobs.list({
+      status: ['queued', 'running'],
+      repo,
+      limit: 500,
+    })
+    const at = deps.now().toISOString()
+    for (const job of active) {
+      if (job.options.mergeRequest !== mergeRequest || job.options.replies === true) continue
+      if (typeof job.options.request === 'object' && job.options.request !== null) continue
+      if (job.trigger !== 'webhook' && job.trigger !== 'poll' && job.options.releaseOnly !== true)
+        continue
+      if (options.exceptRef !== undefined && job.ref === options.exceptRef) continue
+      // oxlint-disable-next-line no-await-in-loop -- few jobs per merge request
+      await store.jobs.cancel(job.id, at)
+      noteReviewJob(deps, job)
+    }
+  }
+
   const handlers = (source: EventSource) => {
     const trigger = (fallback: JobTrigger): JobTrigger =>
       source.via === 'poll' ? 'poll' : fallback
@@ -486,6 +509,7 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
           })
         : undefined
       if (mr.state === 'closed' || mr.state === 'merged') {
+        await cancelMergeRequestJobs(repo, mr.id)
         const bot = botUsername(repo)
         inBackground('review gate: closing failed', noteGateState(deps, repo, mr.id, mr.state))
         inBackground(
@@ -499,6 +523,8 @@ export function createEventDispatcher(deps: ServerDeps): EventDispatcher {
         return ignore(`merge request is ${mr.state}`)
       }
       if (event.action === 'reopen') await noteGateState(deps, repo, mr.id, 'open')
+      if (head && (event.newCommits || event.action === 'reopen'))
+        await cancelMergeRequestJobs(repo, mr.id, { exceptRef: head })
       if (event.action === 'update' && event.newCommits && head)
         inBackground(
           'auto-approve: revoking failed',

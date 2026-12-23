@@ -751,6 +751,16 @@ describe('review lifecycle', () => {
     )
   })
 
+  test('an automatic review for an outdated commit or closed MR is canceled when claimed', async () => {
+    await hook('Merge Request Hook', opened(2))
+    const [job] = await reviewJobs()
+    expect(await reviewCancelReason(deps())({ ...job!, ref: 'a'.repeat(40) })).toBe(
+      `superseded by commit ${HEAD.slice(0, 8)}`,
+    )
+    mrState = 'merged'
+    expect(await reviewCancelReason(deps())(job!)).toBe('merge request is merged')
+  })
+
   test('the started note is edited again when the requested review ends', async () => {
     await mode({ mode: 'requested' }, { repos: ['work:shapes/*'] })
     await hook('Merge Request Hook', opened())

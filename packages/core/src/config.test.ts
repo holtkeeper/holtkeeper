@@ -67,7 +67,7 @@ describe('parseConfigFile', () => {
     const config = parseConfigFile({ limits: { distributed: true } }, { warn: () => {} })
     expect(config).toEqual({
       dryRun: false,
-      jobs: { concurrency: 2, cacheDir: '.holtkeeper/cache', timeoutMinutes: 30 },
+      jobs: { concurrency: 2, cacheDir: '.holtkeeper/cache', timeoutMinutes: 60 },
       limits: { distributed: true },
     })
   })
@@ -96,7 +96,7 @@ describe('parseConfigFile', () => {
     expect(config.jobs).toEqual({
       concurrency: 3,
       cacheDir: '.holtkeeper/cache',
-      timeoutMinutes: 30,
+      timeoutMinutes: 60,
       webhookSecret: 's',
     })
   })
@@ -114,7 +114,7 @@ describe('jobs config', () => {
     expect(config.jobs).toEqual({
       concurrency: 2,
       cacheDir: '.holtkeeper/cache',
-      timeoutMinutes: 30,
+      timeoutMinutes: 60,
       schedules: [],
     })
   })

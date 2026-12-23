@@ -40,7 +40,7 @@ export interface WorkerOptions {
    * (`ClaimRules.delayMs`). Keep it above their `pollMs`. Default 0.
    */
   claimDelayMs?: number
-  /** A run is aborted after this long. Default 30 minutes. */
+  /** A run is aborted after this long. Default 60 minutes. */
   timeoutMs?: number
   now?: () => Date
   /** Default: a random id. */
@@ -235,7 +235,7 @@ export function createWorker(options: WorkerOptions): Worker {
   const at = () => now().toISOString()
   const workerId = options.workerId ?? `worker-${crypto.randomUUID().slice(0, 8)}`
   const concurrency = options.concurrency ?? 2
-  const timeoutMs = options.timeoutMs ?? 30 * 60_000
+  const timeoutMs = options.timeoutMs ?? 60 * 60_000
   const heartbeatMs = options.heartbeatMs ?? 15_000
   const progressMs = options.progressMs ?? 5000
   const staleMs = options.staleMs ?? 120_000

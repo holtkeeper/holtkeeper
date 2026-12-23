@@ -14,7 +14,7 @@ const job = (analyzer: string, forge = 'work') =>
 describe('server limits', () => {
   test('every AI provider kind gets the AI defaults', () => {
     for (const kind of AI_PROVIDER_KINDS)
-      expect(defaultLimitPolicy({ id: kind, kind }).maxConcurrent).toBe(3)
+      expect(defaultLimitPolicy({ id: kind, kind }).maxConcurrent).toBe(8)
   })
 
   test('globalLimits reads the everything-scope entry', () => {
@@ -74,6 +74,23 @@ describe('server limits', () => {
       secret: false,
       updatedAt: '',
     })
-    expect(await keys(job('review'))).toEqual(['forge:work', 'ai-1'])
+    await store.settings.put({
+      id: 'l',
+      key: 'limits.credentials',
+      scope: { all: true },
+      value: { 'corp-ai': { maxConcurrent: 25 } },
+      secret: false,
+      updatedAt: '',
+    })
+    const limiter = (await import('@holtkeeper/limits')).createLimiter()
+    const configuredKeys = jobLimitKeys({
+      config,
+      store,
+      limiter,
+      forgeCredential: (id) => (id === 'cloud' ? 'cred-1' : undefined),
+      needsAgent: (kind) => kind === 'review',
+    })
+    expect(await configuredKeys(job('review'))).toEqual(['forge:work', 'ai-1'])
+    expect(limiter.policy('ai-1')?.maxConcurrent).toBe(25)
   })
 })
