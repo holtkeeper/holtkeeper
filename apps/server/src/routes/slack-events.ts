@@ -28,12 +28,21 @@ const handledSubtypes = new Set<string | undefined>([undefined, 'thread_broadcas
 
 const handledChannelTypes = new Set<string | undefined>([undefined, 'channel', 'group'])
 
+const userProfileFlagsSchema = z
+  .object({
+    is_restricted: z.boolean().optional(),
+    is_ultra_restricted: z.boolean().optional(),
+  })
+  .optional()
+
 const innerMessageSchema = z.object({
   type: z.string().optional(),
   subtype: z.string().optional(),
   ts: z.string().optional(),
   thread_ts: z.string().optional(),
   user: z.string().optional(),
+  user_team: z.string().optional(),
+  user_profile: userProfileFlagsSchema,
   text: z.string().optional(),
   bot_id: z.string().optional(),
 })
@@ -50,6 +59,8 @@ const appMentionEventSchema = z.object({
   type: z.literal('app_mention'),
   channel: z.string(),
   user: z.string().optional(),
+  user_team: z.string().optional(),
+  user_profile: userProfileFlagsSchema,
   text: z.string(),
   ts: z.string(),
   thread_ts: z.string().optional(),
@@ -60,6 +71,7 @@ const envelopeSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('url_verification'), challenge: z.string() }),
   z.object({
     type: z.literal('event_callback'),
+    team_id: z.string().optional(),
     event_id: z.string().optional(),
     event: z.looseObject({ type: z.string() }),
   }),
@@ -93,9 +105,24 @@ export function slackMessageOf(event: unknown): SlackMessage | undefined {
   return { channel: message.channel, ts: message.ts, text: message.text }
 }
 
-function slackOpsMessageOf(event: unknown): IncomingSlackOpsMessage | undefined {
+const eventIsGuest = (
+  teamId: string | undefined,
+  item: {
+    user_team?: string | undefined
+    user_profile?: {
+      is_restricted?: boolean | undefined
+      is_ultra_restricted?: boolean | undefined
+    }
+  },
+): boolean =>
+  item.user_profile?.is_restricted === true ||
+  item.user_profile?.is_ultra_restricted === true ||
+  Boolean(teamId && item.user_team && item.user_team !== teamId)
+
+function slackOpsMessageOf(event: unknown, teamId?: string): IncomingSlackOpsMessage | undefined {
   const mention = appMentionEventSchema.safeParse(event)
   if (mention.success && mention.data.bot_id === undefined) {
+    const isGuest = eventIsGuest(teamId, mention.data)
     return {
       channel: mention.data.channel,
       ts: mention.data.ts,
@@ -103,6 +130,7 @@ function slackOpsMessageOf(event: unknown): IncomingSlackOpsMessage | undefined 
       isMention: true,
       ...(mention.data.user ? { user: mention.data.user } : {}),
       ...(mention.data.thread_ts ? { threadTs: mention.data.thread_ts } : {}),
+      ...(isGuest ? { isGuest: true } : {}),
     }
   }
   const parsed = messageEventSchema.safeParse(event)
@@ -111,12 +139,14 @@ function slackOpsMessageOf(event: unknown): IncomingSlackOpsMessage | undefined 
   if (!handledChannelTypes.has(message.channel_type)) return undefined
   if (message.subtype === 'message_changed') return undefined
   if (!isPlainMessage(message) || !message.ts || message.text === undefined) return undefined
+  const isGuest = eventIsGuest(teamId, message)
   return {
     channel: message.channel,
     ts: message.ts,
     text: message.text,
     ...(message.user ? { user: message.user } : {}),
     ...(message.thread_ts ? { threadTs: message.thread_ts } : {}),
+    ...(isGuest ? { isGuest: true } : {}),
   }
 }
 
@@ -228,7 +258,7 @@ export function slackEventRoutes(deps: ServerDeps) {
         return c.json({ ok: true })
       }
       const message = slackMessageOf(envelope.data.event)
-      const opsMessage = slackOpsMessageOf(envelope.data.event)
+      const opsMessage = slackOpsMessageOf(envelope.data.event, envelope.data.team_id)
       const hasLinks = !!message && newMergeRequestLinks(message, deps.config.forges).length > 0
       const opsChannel =
         opsMessage && deps.store.slackOps

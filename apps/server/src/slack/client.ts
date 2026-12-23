@@ -71,6 +71,7 @@ interface SlackUserInfo {
   realName: string
   email?: string
   isBot: boolean
+  isGuest?: boolean
 }
 
 interface SlackUserGroupInfo {
@@ -305,6 +306,10 @@ const userInfoSchema = z.object({
       name: z.string().optional(),
       real_name: z.string().optional(),
       is_bot: z.boolean().optional(),
+      is_restricted: z.boolean().optional(),
+      is_ultra_restricted: z.boolean().optional(),
+      is_stranger: z.boolean().optional(),
+      is_invited_user: z.boolean().optional(),
       profile: z
         .object({
           real_name: z.string().optional(),
@@ -427,12 +432,18 @@ export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
       const name = u.name ?? u.id
       const realName = u.real_name || u.profile?.real_name || u.profile?.display_name || name
       const email = u.profile?.email
+      const isGuest =
+        u.is_restricted === true ||
+        u.is_ultra_restricted === true ||
+        u.is_stranger === true ||
+        u.is_invited_user === true
       return {
         id: u.id,
         name,
         realName,
         ...(email ? { email } : {}),
         isBot: u.is_bot === true,
+        ...(isGuest ? { isGuest: true } : {}),
       }
     },
     async listUserGroups() {

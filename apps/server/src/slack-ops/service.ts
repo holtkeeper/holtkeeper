@@ -105,6 +105,7 @@ export interface IncomingSlackOpsMessage {
   user?: string
   text: string
   isMention?: boolean
+  isGuest?: boolean
 }
 
 const interactionPayloadSchema = z.object({
@@ -176,6 +177,7 @@ const toChannelView = (
 
 const MAX_SEEN_MESSAGES = 2000
 const MAX_CHANNEL_CONCURRENCY = 3
+const GUEST_CACHE_TTL_MS = 5 * 60_000
 const SKIP_NOTE_FALLBACK = 'Looks like this does not need a reply from me.'
 
 interface QueuedMessage {
@@ -220,7 +222,30 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
   const mailboxes = new Map<string, ThreadMailbox>()
   const channelActive = new Map<string, { count: number; waiters: (() => void)[] }>()
   const activeTurns = new Map<string, SlackOpsActiveTurn>()
+  const guestStatusCache = new Map<string, { isGuest: boolean; expiresAt: number }>()
   const reactions = slackOpsReactions(deps)
+
+  const isInvitedSlackUser = async (message: {
+    user?: string | undefined
+    isGuest?: boolean | undefined
+  }): Promise<boolean> => {
+    if (message.isGuest) return true
+    const userId = message.user
+    if (!userId) return false
+    const nowMs = deps.now().getTime()
+    const cached = guestStatusCache.get(userId)
+    if (cached && cached.expiresAt > nowMs) return cached.isGuest
+    const clients = await slackClientsFor(deps)
+    const info = await clients?.directory.userInfo(userId).catch(() => undefined)
+    if (!info) return false
+    const isGuest = info.isGuest === true
+    guestStatusCache.set(userId, { isGuest, expiresAt: nowMs + GUEST_CACHE_TTL_MS })
+    if (guestStatusCache.size > MAX_SEEN_MESSAGES) {
+      const oldest = guestStatusCache.keys().next().value
+      if (oldest !== undefined) guestStatusCache.delete(oldest)
+    }
+    return isGuest
+  }
 
   const rememberMessage = (key: string, value: QueuedMessage | 'done') => {
     seenMessages.set(key, value)
@@ -339,10 +364,21 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       }
       return found
     }
-    const entries = await Promise.all(
-      fresh.map(async (item) => ({ item, actor: await actorOf(item.message.user) })),
+    const allEntries = await Promise.all(
+      fresh.map(async (item) => ({
+        item,
+        actor: await actorOf(item.message.user),
+      })),
     )
-    const primaryActor = entries.at(-1)?.actor ?? (await actorOf(live.at(-1)?.message.user))
+    const entries = allEntries.filter(
+      (entry) => !entry.item.message.isGuest && !entry.actor.isGuest,
+    )
+    if (entries.length === 0) {
+      await clearReactions(clients.reactions, channelId, group)
+      finish()
+      return false
+    }
+    const primaryActor = entries.at(-1)!.actor
     const { record, state } = await loadThread(channelId, threadTs)
     const now = deps.now().toISOString()
 
@@ -830,6 +866,12 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         return
       }
 
+      if (await isInvitedSlackUser(message)) {
+        skip()
+        cleanupMailboxIfIdle(boxKey, box)
+        return
+      }
+
       queued.reacting = slackClientsFor(deps)
         .then((clients) =>
           clients
@@ -877,6 +919,13 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       const task = runAfter(box.tail, async () => {
         const clients = await slackClientsFor(deps)
         if (!clients) return
+        const actor = await resolveSlackActor(
+          deps,
+          clients.directory,
+          payload.user.id,
+          payload.user.name ?? payload.user.username,
+        )
+        if (actor.isGuest) return
         const { record, state } = await loadThread(channelId, threadTs)
         const parts = action.action_id.split(':')
         const verb = parts[1]
@@ -886,12 +935,6 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
           const draft = state.jiraDrafts.find((d) => d.id === targetId)
           if (!draft || draft.status !== 'pending') return
           const cardTs = draft.messageTs ?? payload.message?.ts
-          const actor = await resolveSlackActor(
-            deps,
-            clients.directory,
-            payload.user.id,
-            payload.user.name ?? payload.user.username,
-          )
           if (verb === 'jira_project' && action.selected_option?.value) {
             const nextKey = action.selected_option.value.toUpperCase()
             const matched = draft.availableProjects.find((p) => p.value === nextKey)
@@ -1091,12 +1134,6 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
             step: 'Executing confirmed operation',
           })
           try {
-            const actor = await resolveSlackActor(
-              deps,
-              clients.directory,
-              payload.user.id,
-              payload.user.name ?? payload.user.username,
-            )
             proposal.confirmedByName = actor.name
             const active = activeTurns.get(activeKey)
             if (active) active.actorName = actor.name

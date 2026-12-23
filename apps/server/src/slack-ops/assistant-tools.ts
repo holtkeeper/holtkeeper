@@ -241,16 +241,6 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
   const { deps, channelId, actor, state, slackPermalink, dryRun, onProgress } = ctx
   const userJira = userJiraServiceFor(deps)
 
-  const canReadPage = (pageId: string, indexedBy: string | undefined) =>
-    userJira
-      .checkConfluenceAccessForActor({
-        pageId,
-        ...(indexedBy ? { indexedBy } : {}),
-        ...(actor.email ? { email: actor.email } : {}),
-        ...(actor.principal ? { principal: actor.principal } : {}),
-      })
-      .catch(() => false)
-
   const expandRepoQueries = async (repoQuery: string | undefined): Promise<string[]> => {
     const raw = repoQuery?.trim()
     if (!raw) return []
@@ -292,7 +282,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
     defineTool({
       name: 'search_jira_knowledge',
       description:
-        'Hybrid (keyword + word-form + semantic) search over indexed Jira issues, including descriptions and comments. Issues may be written in Russian or English, so pass query variations in both languages (up to 8). Returns the most relevant passages of each issue, not just its beginning. Filter by project, status category (todo, in_progress, done) or issue type. Use read_jira_issues to read full issues before answering detailed questions.',
+        'Hybrid (keyword + word-form + semantic) search over indexed Jira issues (descriptions and comments). Call ONLY when the user explicitly asks about Jira tasks, bugs, tickets, incidents, assignees, task/sprint status, release tasks, whether an issue was reported or fixed, or names an issue key/project. Do NOT call this tool for general documentation, architecture, specification, state-machine, game logic, or environment URL questions — use search_confluence_knowledge and read_confluence_pages instead.',
       input: z.object({
         queries: z.array(z.string().min(1)).min(1).max(8),
         projectKeys: z.array(z.string().min(1)).optional(),
@@ -438,14 +428,14 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
     defineTool({
       name: 'search_confluence_knowledge',
       description:
-        'Hybrid (keyword + word-form + semantic) search over indexed Confluence pages; pages may be in Russian or English, so pass query variations in both languages (up to 8). Returns up to 30 pages with the most relevant sections (heading + text) and strictly verifies whether the Slack requester can read each page: inaccessible pages return ONLY title + url (accessVerified=false). For list/compare/collect requests spanning many pages (for example every game), run several searches (per product, space or synonym) and then call read_confluence_pages for all relevant pages.',
+        'Hybrid (keyword + word-form + semantic) search over indexed Confluence pages (indexed via global account or user token pool); pages may be in Russian or English, so pass query variations in both languages (up to 8). Returns up to 30 pages with their headings and most relevant sections (including extracted diagram and state-machine transcriptions). For list/compare/collect requests spanning many pages (for example every game), run several searches (per product, space or synonym) and then call read_confluence_pages for all relevant pages.',
       input: z.object({
         queries: z.array(z.string().min(1)).min(1).max(8),
         spaceKeys: z.array(z.string().min(1)).optional(),
         limit: z.number().int().min(1).max(30).optional(),
       }),
       run: async ({ queries, spaceKeys, limit }) => {
-        onProgress?.({ phase: 'tool', label: 'Searching Confluence and checking page access…' })
+        onProgress?.({ phase: 'tool', label: 'Searching Confluence knowledge index…' })
         const take = limit ?? 10
         const idx = deps.store.atlassianIndex
         let candidates: {
@@ -455,7 +445,6 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           url: string
           headings: string[]
           passages: { heading?: string; text: string }[]
-          indexedBy?: string
           updatedAt?: string
         }[] = []
 
@@ -474,9 +463,8 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
               spaceKey: page.spaceKey,
               title: page.title,
               url: page.url,
-              headings: page.headings,
+              headings: page.headings.slice(0, 20),
               passages: passagesOut(passages, page.bodyText, PASSAGE_CONF_CHARS),
-              indexedBy: page.indexedBy,
               ...(page.pageUpdatedAt ? { updatedAt: page.pageUpdatedAt } : {}),
             }))
           }
@@ -486,59 +474,38 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           const pool = await userJira
             .resolveConfluenceIndexingPool()
             .catch(() => ({ mode: 'none' as const, clients: [] }))
-          const first = pool.clients[0]
-          if (first) {
-            const found = await first.client
+          for (const entry of pool.clients) {
+            // oxlint-disable-next-line no-await-in-loop -- stop at first client returning results
+            const found = await entry.client
               .searchPages({
                 query: queries[0]!,
                 ...(spaceKeys?.length === 1 ? { space: spaceKeys[0]! } : {}),
                 limit: take,
               })
               .catch(() => [])
-            candidates = found.map((p) => ({
-              pageId: p.id,
-              spaceKey: p.spaceKey ?? '',
-              title: p.title,
-              url: p.url,
-              headings: [],
-              passages: p.excerpt ? [{ text: p.excerpt }] : [],
-              indexedBy: first.sourceId,
-              ...(p.updatedAt ? { updatedAt: p.updatedAt } : {}),
-            }))
+            if (found.length) {
+              candidates = found.map((p) => ({
+                pageId: p.id,
+                spaceKey: p.spaceKey ?? '',
+                title: p.title,
+                url: p.url,
+                headings: [],
+                passages: p.excerpt ? [{ text: p.excerpt }] : [],
+                ...(p.updatedAt ? { updatedAt: p.updatedAt } : {}),
+              }))
+              break
+            }
           }
         }
 
-        const results = await mapLimit(candidates, 4, async (page) => {
-          const allowed = await canReadPage(page.pageId, page.indexedBy)
-          if (!allowed) {
-            return {
-              pageId: page.pageId,
-              title: page.title,
-              spaceKey: page.spaceKey,
-              url: page.url,
-              accessVerified: false,
-            }
-          }
-          return {
-            pageId: page.pageId,
-            title: page.title,
-            spaceKey: page.spaceKey,
-            url: page.url,
-            accessVerified: true,
-            headings: page.headings.slice(0, 20),
-            passages: page.passages,
-            ...(page.updatedAt ? { updatedAt: page.updatedAt } : {}),
-          }
-        })
-
-        return JSON.stringify({ count: results.length, pages: results }, null, 2)
+        return JSON.stringify({ count: candidates.length, pages: candidates }, null, 2)
       },
     }),
 
     defineTool({
       name: 'read_confluence_pages',
       description:
-        'Reads up to 15 Confluence pages in full (Markdown) by page id or URL, after verifying the Slack requester can read each one; inaccessible pages return only title + url. Use it to collect exact values (links, versions, environments, steps) across many pages before compiling a list or table.',
+        'Reads up to 15 Confluence pages in full (Markdown, including extracted state-machine, flowchart, and table image transcriptions) by page id or URL from the knowledge index or available Confluence credentials. Use it to read full specifications, diagrams, or collect exact values across many pages before answering.',
       input: z.object({
         pages: z.array(z.string().min(1)).min(1).max(15),
       }),
@@ -558,19 +525,11 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
             ? await idx?.getConfluencePage(pageId).catch(() => undefined)
             : undefined
           if (indexed) {
-            if (!(await canReadPage(indexed.pageId, indexed.indexedBy))) {
-              return {
-                pageId: indexed.pageId,
-                title: indexed.title,
-                url: indexed.url,
-                accessVerified: false,
-              }
-            }
             let bodyText = indexed.bodyText
             if (pendingImageRefs(bodyText).length > 0) {
               const source =
                 pool.clients.find((c) => c.sourceId === indexed.indexedBy)?.client ??
-                (pool.mode === 'global' ? pool.clients[0]?.client : undefined)
+                pool.clients[0]?.client
               const enriched = await imgText
                 .enrich({
                   pageId: indexed.pageId,
@@ -593,19 +552,28 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
               title: indexed.title,
               spaceKey: indexed.spaceKey,
               url: indexed.url,
-              accessVerified: true,
               path: indexed.ancestors.map((a) => a.title),
               updatedAt: indexed.pageUpdatedAt,
               content: clip(bodyText, perPage),
             }
           }
-          const first = pool.clients[0]
-          if (!first) return { ref, error: 'Page is not indexed and Confluence is not configured.' }
-          const live = await first.client.getPage(ref).catch(() => undefined)
-          if (!live) return { ref, error: 'Page not found or not accessible.' }
-          if (!(await canReadPage(live.id, first.sourceId))) {
-            return { pageId: live.id, title: live.title, url: live.url, accessVerified: false }
+          if (!pool.clients.length) {
+            return { ref, error: 'Page is not indexed and Confluence is not configured.' }
           }
+          let live:
+            | Awaited<ReturnType<(typeof pool.clients)[number]['client']['getPage']>>
+            | undefined
+          let liveClient: (typeof pool.clients)[number]['client'] | undefined
+          for (const entry of pool.clients) {
+            // oxlint-disable-next-line no-await-in-loop -- try pool credentials until one can read the page
+            const fetched = await entry.client.getPage(ref).catch(() => undefined)
+            if (fetched) {
+              live = fetched
+              liveClient = entry.client
+              break
+            }
+          }
+          if (!live || !liveClient) return { ref, error: 'Page not found or not accessible.' }
           let bodyMarkdown = live.bodyMarkdown
           if (pendingImageRefs(bodyMarkdown).length > 0) {
             const enriched = await imgText
@@ -613,7 +581,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
                 pageId: live.id,
                 title: live.title,
                 markdown: bodyMarkdown,
-                source: first.client,
+                source: liveClient,
                 budget: imageBudgetPerPage,
                 timeoutMs: 18_000,
               })
@@ -625,7 +593,6 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
             title: live.title,
             spaceKey: live.spaceKey,
             url: live.url,
-            accessVerified: true,
             updatedAt: live.updatedAt,
             content: clip(bodyMarkdown, perPage),
           }

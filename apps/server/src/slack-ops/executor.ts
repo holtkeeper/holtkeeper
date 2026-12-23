@@ -22,6 +22,7 @@ export interface SlackActor {
   name: string
   email?: string
   principal?: Principal
+  isGuest?: boolean
 }
 
 export const slackClientsFor = async (
@@ -79,6 +80,7 @@ export async function resolveSlackActor(
     name,
     ...(email ? { email } : {}),
     ...(principal ? { principal } : {}),
+    ...(info?.isGuest ? { isGuest: true } : {}),
   }
 }
 

@@ -393,7 +393,7 @@ describe('Universal Slack @Holtkeeper assistant', () => {
     expect(hits.map((h) => h.issue.issueKey)).toEqual(['BCT-4950'])
   })
 
-  test('prefers global Confluence token when available, falls back to user pool, and strips inaccessible page previews', async () => {
+  test('prefers global Confluence token when available, falls back to user pool, serves indexed Confluence content to internal members, and ignores invited Slack guests', async () => {
     const store = memoryStore()
     const vault = aesVault('0123456789abcdef0123456789abcdef')
     const credentials = createCredentialService({
@@ -550,9 +550,15 @@ describe('Universal Slack @Holtkeeper assistant', () => {
     })
     let bobSearchResult = ''
     let bobReadResult = ''
+    let capturedSystem = ''
+    let agentCalls = 0
+    const postedByBot: string[] = []
+    const reactionsAdded: string[] = []
     const opsBob = slackOpsServiceFor(deps, {
       agent: {
         async run(req) {
+          agentCalls += 1
+          capturedSystem = req.system ?? ''
           const tools = (req.toolsets ?? []).flatMap((ts) => ts.tools)
           const tool = tools.find((t) => t.name === 'search_confluence_knowledge')!
           bobSearchResult = await tool.run({ queries: ['secret release'] }, {} as never)
@@ -563,7 +569,7 @@ describe('Universal Slack @Holtkeeper assistant', () => {
               {} as never,
             )
           return {
-            text: 'Only sharing link.',
+            text: 'Full Confluence answer.',
             turns: 1,
             usage: { inputTokens: 1, outputTokens: 1 },
           }
@@ -571,19 +577,50 @@ describe('Universal Slack @Holtkeeper assistant', () => {
       } as Agent,
     })
     deps.slackPoster = () => ({
-      post: async () => ({ ok: true, ts: '1.1' }),
+      post: async (input) => {
+        postedByBot.push(input.text)
+        return { ok: true, ts: '1.1' }
+      },
       update: async () => ({ ok: true, ts: '1.1' }),
     })
     deps.slackApi = () => ({
-      addReaction: async () => ({ ok: true }),
+      addReaction: async (input) => {
+        reactionsAdded.push(`${input.ts}:${input.name}`)
+        return { ok: true }
+      },
       removeReaction: async () => ({ ok: true }),
     })
-    deps.slackFetch = asFetch(async () =>
-      json({
+    deps.slackFetch = asFetch(async (input) => {
+      const url = new URL(urlOf(input))
+      const uid = url.searchParams.get('user')
+      if (uid === 'U-GUEST') {
+        return json({
+          ok: true,
+          user: {
+            id: 'U-GUEST',
+            name: 'ext.guest',
+            real_name: 'Invited Guest',
+            is_restricted: true,
+            profile: { email: 'guest@partner.com' },
+          },
+        })
+      }
+      return json({
         ok: true,
         user: { id: 'U-BOB', name: 'bob', real_name: 'Bob', profile: { email: 'bob@example.com' } },
-      }),
-    )
+      })
+    })
+
+    await opsBob.handleSlackMessage({
+      channel: 'C-ANY',
+      ts: '1700000.850',
+      user: 'U-GUEST',
+      text: '<@U-BOT> find secret release spec',
+      isMention: true,
+    })
+    expect(agentCalls).toBe(0)
+    expect(postedByBot).toHaveLength(0)
+    expect(reactionsAdded).toHaveLength(0)
 
     await opsBob.handleSlackMessage({
       channel: 'C-ANY',
@@ -592,12 +629,14 @@ describe('Universal Slack @Holtkeeper assistant', () => {
       text: '<@U-BOT> find secret release spec',
       isMention: true,
     })
+    expect(agentCalls).toBe(1)
+    expect(capturedSystem).not.toContain('Response language: English.')
+    expect(capturedSystem).toContain('exact same human language')
+    expect(capturedSystem).toContain('Do NOT search Jira tasks')
     expect(bobSearchResult).toContain('Secret Release Spec')
-    expect(bobSearchResult).toContain('"accessVerified": false')
-    expect(bobSearchResult).not.toContain('TOP SECRET')
+    expect(bobSearchResult).toContain('TOP SECRET TOKEN ROTATION DETAILS')
     expect(bobReadResult).toContain('Secret Release Spec')
-    expect(bobReadResult).toContain('"accessVerified": false')
-    expect(bobReadResult).not.toContain('TOP SECRET')
+    expect(bobReadResult).toContain('TOP SECRET TOKEN ROTATION DETAILS')
 
     globalConfluenceAllowed = false
     await store.kv!.delete(`confluence:global-probe:${jiraCred.id}:${jiraCred.updatedAt ?? ''}`)
