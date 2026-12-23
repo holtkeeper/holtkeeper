@@ -93,8 +93,10 @@ export interface SlackDirectory {
   listChannels(): Promise<SlackChannelInfo[]>
   userInfo(userId: string): Promise<SlackUserInfo | undefined>
   lookupUserByEmail?(email: string): Promise<SlackUserInfo | undefined>
+  listUsers?(): Promise<SlackUserInfo[]>
   listUserChannels?(userId: string): Promise<string[]>
   listUserGroups?(): Promise<SlackUserGroupInfo[]>
+  listChannelHistory?(input: { channel: string; limit?: number }): Promise<SlackThreadMessage[]>
   listThreadReplies?(input: {
     channel: string
     threadTs: string
@@ -336,6 +338,33 @@ const userGroupsSchema = z.object({
     .optional(),
 })
 
+const usersListPageSchema = z.object({
+  ok: z.boolean().optional(),
+  members: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string().optional(),
+        real_name: z.string().optional(),
+        deleted: z.boolean().optional(),
+        is_bot: z.boolean().optional(),
+        is_restricted: z.boolean().optional(),
+        is_ultra_restricted: z.boolean().optional(),
+        is_stranger: z.boolean().optional(),
+        is_invited_user: z.boolean().optional(),
+        profile: z
+          .object({
+            real_name: z.string().optional(),
+            display_name: z.string().optional(),
+            email: z.string().optional(),
+          })
+          .optional(),
+      }),
+    )
+    .optional(),
+  response_metadata: z.object({ next_cursor: z.string().optional() }).optional(),
+})
+
 const threadRepliesSchema = z.object({
   ok: z.boolean().optional(),
   messages: z
@@ -457,6 +486,29 @@ export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
       if (!parsed.success || parsed.data.ok !== true || !parsed.data.user) return undefined
       return toSlackUserInfo(parsed.data.user)
     },
+    async listUsers() {
+      const out: SlackUserInfo[] = []
+      let cursor = ''
+      while (out.length < 1000) {
+        const params: Record<string, string> = {
+          limit: '200',
+          ...(cursor ? { cursor } : {}),
+        }
+        // oxlint-disable-next-line no-await-in-loop -- sequential Slack cursor pagination
+        const raw = await getJson('users.list', params)
+        const parsed = usersListPageSchema.safeParse(raw)
+        if (!parsed.success || parsed.data.ok !== true) break
+        for (const member of parsed.data.members ?? []) {
+          if (member.deleted) continue
+          out.push(toSlackUserInfo(member))
+          if (out.length >= 1000) break
+        }
+        const next = parsed.data.response_metadata?.next_cursor?.trim() ?? ''
+        if (!next) break
+        cursor = next
+      }
+      return out
+    },
     async listUserChannels(userId) {
       const out: string[] = []
       let cursor = ''
@@ -494,6 +546,20 @@ export function slackWebDirectory(options: SlackWebApiOptions): SlackDirectory {
           handle: g.handle!,
           name: g.name ?? g.handle!,
         }))
+    },
+    async listChannelHistory({ channel, limit = 30 }) {
+      const raw = await getJson('conversations.history', {
+        channel,
+        limit: String(Math.min(Math.max(limit, 1), 100)),
+      })
+      const parsed = threadRepliesSchema.safeParse(raw)
+      if (!parsed.success || parsed.data.ok !== true) return []
+      return (parsed.data.messages ?? []).map((msg) => ({
+        ts: msg.ts,
+        ...(msg.user ? { user: msg.user } : {}),
+        ...(msg.bot_id ? { botId: msg.bot_id } : {}),
+        text: msg.text ?? '',
+      }))
     },
     async listThreadReplies({ channel, threadTs, limit = 40 }) {
       const raw = await getJson('conversations.replies', {

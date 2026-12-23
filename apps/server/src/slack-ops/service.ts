@@ -25,7 +25,14 @@ import type { SlackApi, SlackPoster } from '../slack/client.ts'
 import { storedSlackConnection } from '../slack/connection.ts'
 import { isTrivialSlackNoise, runSlackOpsAgent } from './agent.ts'
 import { executeJiraDraftCreation, refreshDraftMetaForProject } from './assistant-tools.ts'
-import { type SlackActor, executeProposal, resolveSlackActor, slackClientsFor } from './executor.ts'
+import {
+  type SlackActor,
+  executeProposal,
+  formatSlackMentionsInText,
+  rememberSubteamsFromText,
+  resolveSlackActor,
+  slackClientsFor,
+} from './executor.ts'
 import { DEFAULT_NOTABLE_PATTERNS, inspectScopedRepos } from './inspector.ts'
 import {
   type SlackThreadState,
@@ -69,6 +76,10 @@ const slackManifestYaml = (publicUrl: string | undefined): string => {
   name: Holtkeeper
   description: Review status, release announcements and interactive release bot
 features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
   bot_user:
     display_name: Holtkeeper
     always_online: false
@@ -77,8 +88,12 @@ oauth_config:
     bot:
       - channels:history
       - groups:history
+      - im:history
+      - mpim:history
       - channels:read
       - groups:read
+      - im:read
+      - mpim:read
       - app_mentions:read
       - users:read
       - users:read.email
@@ -91,6 +106,8 @@ settings:
     bot_events:
       - message.channels
       - message.groups
+      - message.im
+      - message.mpim
       - app_mention
   interactivity:
     is_enabled: true
@@ -107,6 +124,7 @@ export interface IncomingSlackOpsMessage {
   user?: string
   text: string
   isMention?: boolean
+  isDirectMessage?: boolean
   isGuest?: boolean
 }
 
@@ -191,8 +209,14 @@ const MAX_SEEN_MESSAGES = 2000
 const MAX_CHANNEL_CONCURRENCY = 3
 const GUEST_CACHE_TTL_MS = 5 * 60_000
 const MEMBER_CHANNELS_TTL_MS = 60_000
+const DM_MAIN_THREAD_KEY = 'dm'
+const MAX_DM_STORED_MESSAGES = 40
+const MAX_DM_RESOLVED_DRAFTS = 15
 const GLOBAL = { kind: 'global' } as const
 const SKIP_NOTE_FALLBACK = 'Looks like this does not need a reply from me.'
+
+const isDirectMessageChannel = (channelId: string, flag?: boolean): boolean =>
+  flag === true || channelId.startsWith('D')
 
 interface QueuedMessage {
   message: IncomingSlackOpsMessage
@@ -430,10 +454,16 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
     const channel = await ops.getChannel(channelId)
     const isExistingThread = (await ops.getThread(channelId, threadTs)) !== undefined
     const hasMention = group.some((item) => item.message.isMention)
-    const playbookMode = isPlaybookChannel(channel)
+    const isDirect = isDirectMessageChannel(
+      channelId,
+      group.some((item) => item.message.isDirectMessage),
+    )
+    const replyThreadTs = isDirect && threadTs === DM_MAIN_THREAD_KEY ? undefined : threadTs
+    const playbookMode = !isDirect && isPlaybookChannel(channel)
     const assistantOnly = !playbookMode
+    const requiresMention = !isDirect && (assistantOnly || channel?.triggerMode === 'mention')
     const live = group.filter((item) => !deletedMessages.has(`${channelId}:${item.message.ts}`))
-    if ((assistantOnly && !hasMention) || live.length === 0) {
+    if ((requiresMention && !hasMention) || live.length === 0) {
       await clearReactions(clients.reactions, channelId, group)
       finish()
       return false
@@ -490,12 +520,13 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
     const now = deps.now().toISOString()
 
     if (
+      replyThreadTs !== undefined &&
       !isExistingThread &&
       clients.directory.listThreadReplies &&
       live.some((m) => m.message.threadTs)
     ) {
       const replies = await clients.directory
-        .listThreadReplies({ channel: channelId, threadTs, limit: 40 })
+        .listThreadReplies({ channel: channelId, threadTs: replyThreadTs, limit: 40 })
         .catch(() => [])
       const freshTs = new Set(fresh.map((f) => f.message.ts))
       const priorReplies = replies.filter((r) => !freshTs.has(r.ts) && r.text.trim())
@@ -515,11 +546,12 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
     }
 
     const lastTriggerTs = fresh.at(-1)?.message.ts ?? live.at(-1)?.message.ts
-    const slackPermalink = lastTriggerTs
-      ? await clients.poster
-          .permalink?.({ channel: channelId, ts: lastTriggerTs })
-          .catch(() => undefined)
-      : undefined
+    const slackPermalink =
+      !isDirect && lastTriggerTs
+        ? await clients.poster
+            .permalink?.({ channel: channelId, ts: lastTriggerTs })
+            .catch(() => undefined)
+        : undefined
 
     for (const entry of entries) {
       state.messages.push({
@@ -535,8 +567,20 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         : entries.map((entry) => `${entry.actor.name}: ${entry.item.message.text}`).join('\n')
     const triggerText = combinedText || live.map((item) => item.message.text).join('\n')
 
-    const saveThread = (repos: readonly string[] = record.repos) =>
-      ops.putThread({
+    const saveThread = (repos: readonly string[] = record.repos) => {
+      if (isDirect && threadTs === DM_MAIN_THREAD_KEY) {
+        if (state.messages.length > MAX_DM_STORED_MESSAGES) {
+          state.messages = state.messages.slice(-MAX_DM_STORED_MESSAGES)
+        }
+        const pendingDrafts = state.jiraDrafts.filter((d) => d.status === 'pending')
+        const resolvedDrafts = state.jiraDrafts
+          .filter((d) => d.status !== 'pending')
+          .slice(-MAX_DM_RESOLVED_DRAFTS)
+        if (pendingDrafts.length + resolvedDrafts.length < state.jiraDrafts.length) {
+          state.jiraDrafts = [...resolvedDrafts, ...pendingDrafts]
+        }
+      }
+      return ops.putThread({
         ...record,
         startedBySlackId: record.startedBySlackId ?? primaryActor.slackUserId,
         startedByName: record.startedByName ?? primaryActor.name,
@@ -544,6 +588,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         state,
         lastMessageAt: deps.now().toISOString(),
       })
+    }
 
     const activeKey = `${channelId}:${threadTs}`
     const startedAt = deps.now()
@@ -564,6 +609,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         text: triggerText,
         state,
         assistantOnly,
+        ...(isDirect ? { isDirectMessage: true } : {}),
         ...(slackPermalink ? { slackPermalink } : {}),
         dryRun: false,
         onProgress: (ev) => {
@@ -581,14 +627,17 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         return true
       }
 
-      const rootDeleted = deletedMessages.has(`${channelId}:${threadTs}`)
-      const ignored = (turn.ignored && !turn.proposal && !hasMention) || rootDeleted
+      const rootDeleted =
+        replyThreadTs !== undefined
+          ? deletedMessages.has(`${channelId}:${replyThreadTs}`)
+          : live.every((item) => deletedMessages.has(`${channelId}:${item.message.ts}`))
+      const ignored = (turn.ignored && !turn.proposal && !hasMention && !isDirect) || rootDeleted
       if (ignored) {
-        if (isExistingThread && !rootDeleted) {
+        if (isExistingThread && !rootDeleted && replyThreadTs !== undefined) {
           await dropSkipNote(clients.poster, channelId, state)
           const note = await clients.poster.post({
             channel: channelId,
-            threadTs,
+            threadTs: replyThreadTs,
             text: `_${(turn.ignoreReason ?? '').trim() || SKIP_NOTE_FALLBACK}_`,
           })
           if (note.ts) state.skipNoteTs = note.ts
@@ -629,7 +678,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         } else {
           const posted = await clients.poster.post({
             channel: channelId,
-            threadTs,
+            ...(replyThreadTs !== undefined ? { threadTs: replyThreadTs } : {}),
             ...renderJiraDraftMessage(turn.jiraDraft),
           })
           if (posted.ts) turn.jiraDraft.messageTs = posted.ts
@@ -639,13 +688,22 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       } else if (turn.proposal) {
         const posted = await clients.poster.post({
           channel: channelId,
-          threadTs,
+          ...(replyThreadTs !== undefined ? { threadTs: replyThreadTs } : {}),
           ...renderProposalMessage(turn.proposal),
         })
         if (posted.ts) turn.proposal.messageTs = posted.ts
         state.proposals.push(turn.proposal)
       } else if (turn.replyText) {
-        await clients.poster.post({ channel: channelId, threadTs, text: turn.replyText })
+        const formattedReply = await formatSlackMentionsInText(turn.replyText, {
+          directory: clients.directory,
+          deps,
+          channelId,
+        })
+        await clients.poster.post({
+          channel: channelId,
+          ...(replyThreadTs !== undefined ? { threadTs: replyThreadTs } : {}),
+          text: formattedReply,
+        })
       }
       if (turn.replyText) {
         state.messages.push({
@@ -960,13 +1018,21 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         }
         return
       }
+      const isDirect = isDirectMessageChannel(message.channel, message.isDirectMessage)
+      if (!isDirect && message.text.includes('<!subteam^')) {
+        await rememberSubteamsFromText(deps, message.channel, message.text)
+      }
       const isMention = await messageMentionsBot(message)
       let resolveDone: (() => void) | undefined
       const done = new Promise<void>((resolve) => {
         resolveDone = resolve
       })
       const queued: QueuedMessage = {
-        message: { ...message, ...(isMention ? { isMention: true } : {}) },
+        message: {
+          ...message,
+          ...(isMention ? { isMention: true } : {}),
+          ...(isDirect ? { isDirectMessage: true } : {}),
+        },
         done,
         resolve: () => resolveDone?.(),
       }
@@ -977,14 +1043,22 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         queued.resolve()
       }
 
-      const channel = await ops.getChannel(message.channel)
-      const playbookMode = isPlaybookChannel(channel)
-      const threadTs = message.threadTs ?? message.ts
+      const channel = isDirect ? undefined : await ops.getChannel(message.channel)
+      const playbookMode = !isDirect && isPlaybookChannel(channel)
+      const threadTs = isDirect
+        ? (message.threadTs ?? DM_MAIN_THREAD_KEY)
+        : (message.threadTs ?? message.ts)
       const isExistingThread = (await ops.getThread(message.channel, threadTs)) !== undefined
       const boxKey = `${message.channel}:${threadTs}`
       const box = mailboxFor(boxKey)
 
-      if (!playbookMode && !queued.message.isMention) {
+      if (!playbookMode && !queued.message.isMention && !isDirect) {
+        skip(false)
+        cleanupMailboxIfIdle(boxKey, box)
+        return
+      }
+
+      if (playbookMode && channel?.triggerMode === 'mention' && !queued.message.isMention) {
         skip(false)
         cleanupMailboxIfIdle(boxKey, box)
         return
@@ -996,7 +1070,7 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
         !queued.message.isMention &&
         box.pending.length === 0 &&
         !box.running &&
-        (channel?.triggerMode === 'mention' || isTrivialSlackNoise(message.text))
+        isTrivialSlackNoise(message.text)
       ) {
         skip(false)
         cleanupMailboxIfIdle(boxKey, box)
@@ -1044,12 +1118,23 @@ function createSlackOpsService(deps: ServerDeps, testAgent?: Agent) {
       const payload = parsed.data
       const action = payload.actions[0]
       if (!action?.action_id.startsWith('slack_ops:')) return
+      if (action.action_id.startsWith('slack_ops:release_')) return
       const channelId = payload.channel.id
       const channel = await ops.getChannel(channelId)
       const isJiraDraftAction = action.action_id.startsWith('slack_ops:jira_')
       if (!channel && !isJiraDraftAction) return
-      const threadTs = payload.message?.thread_ts ?? payload.message?.ts
+      const isDirect = isDirectMessageChannel(channelId)
+      let threadTs =
+        payload.message?.thread_ts ?? (isDirect ? DM_MAIN_THREAD_KEY : payload.message?.ts)
       if (!threadTs) return
+      if (
+        isDirect &&
+        threadTs !== DM_MAIN_THREAD_KEY &&
+        payload.message?.thread_ts === payload.message?.ts &&
+        !(await ops.getThread(channelId, threadTs))
+      ) {
+        threadTs = DM_MAIN_THREAD_KEY
+      }
 
       const boxKey = `${channelId}:${threadTs}`
       const box = mailboxFor(boxKey)

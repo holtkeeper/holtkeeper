@@ -1701,4 +1701,348 @@ describe('Universal Slack @Holtkeeper assistant', () => {
     expect(agentRuns).toBe(2)
     expect(reactions).toContain('+500.3')
   })
+
+  test('supports unmentioned 1-on-1 Direct Messages with rolling DM history, interactive Jira draft creation, sub-threads, and guest filtering', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    const jiraCred = await credentials.create({
+      kind: 'jira',
+      name: 'Jira',
+      scope: { all: true },
+      url: 'https://example.atlassian.net',
+      secret: 'bot-tok',
+      options: { authKind: 'basic', email: 'bot@example.com', flavor: 'cloud' },
+    })
+    await store.kv!.set('jira:qa:defaults', { credentialId: jiraCred.id })
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-dm-token'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-admin',
+    })
+
+    const createdJiraBodies: Record<string, unknown>[] = []
+    const jiraFetch = async (input: string, init: RequestInit): Promise<Response> => {
+      const url = new URL(input)
+      if (url.pathname === '/rest/api/3/issue' && init.method === 'POST') {
+        createdJiraBodies.push(
+          JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<string, unknown>,
+        )
+        return json({ id: '901', key: 'BCT-901' }, 201)
+      }
+      if (url.pathname === '/rest/api/3/issue/createmeta/BCT/issuetypes') {
+        return json({ issueTypes: [{ id: '1', name: 'Bug', subtask: false }] })
+      }
+      if (url.pathname === '/rest/api/3/issue/createmeta/BCT/issuetypes/1') {
+        return json({ fields: [] })
+      }
+      if (url.pathname === '/rest/api/3/project/search') {
+        return json({ values: [{ key: 'BCT', name: 'Baccarat' }], isLast: true })
+      }
+      return json({}, 404)
+    }
+
+    const posted: {
+      ts: string
+      channel: string
+      threadTs?: string
+      text: string
+      blocks?: readonly Record<string, unknown>[]
+    }[] = []
+    const updated: {
+      ts: string
+      channel: string
+      text: string
+      blocks?: readonly Record<string, unknown>[]
+    }[] = []
+    const reactions: string[] = []
+    let permalinkCalls = 0
+    let seq = 0
+
+    const slackPoster = {
+      post: async (input: {
+        channel: string
+        threadTs?: string
+        text: string
+        blocks?: readonly Record<string, unknown>[]
+      }) => {
+        const ts = `${NOW_SEC}.${++seq}`
+        posted.push({ ts, ...input })
+        return { ok: true, ts, channel: input.channel }
+      },
+      update: async (input: {
+        channel: string
+        ts: string
+        text: string
+        blocks?: readonly Record<string, unknown>[]
+      }) => {
+        updated.push(input)
+        return { ok: true, ts: input.ts, channel: input.channel }
+      },
+      permalink: async () => {
+        permalinkCalls += 1
+        return 'https://acme.slack.com/archives/D099DMUSER1/p1'
+      },
+    }
+
+    const slackApi = {
+      addReaction: async (input: { channel: string; ts: string; name: string }) => {
+        reactions.push(`+${input.name}@${input.ts}`)
+        return { ok: true }
+      },
+      removeReaction: async (input: { channel: string; ts: string; name: string }) => {
+        reactions.push(`-${input.name}@${input.ts}`)
+        return { ok: true }
+      },
+    }
+
+    const slackFetch = asFetch(async (input) => {
+      const url = new URL(urlOf(input))
+      if (url.pathname.endsWith('/auth.test')) {
+        return json({ ok: true, bot_id: 'B1', user_id: 'U-BOT', team: 'Acme', team_id: 'T1' })
+      }
+      if (url.pathname.endsWith('/conversations.replies')) {
+        return json({
+          ok: true,
+          messages: [{ ts: '900.1', user: 'U-DEV', text: 'Parent DM thread message' }],
+        })
+      }
+      if (url.pathname.endsWith('/users.info')) {
+        const uid = url.searchParams.get('user')
+        if (uid === 'U-GUEST') {
+          return json({
+            ok: true,
+            user: {
+              id: 'U-GUEST',
+              name: 'guest',
+              real_name: 'External Guest',
+              is_restricted: true,
+              profile: { email: 'guest@partner.com' },
+            },
+          })
+        }
+        return json({
+          ok: true,
+          user: {
+            id: 'U-DEV',
+            name: 'dev',
+            real_name: 'Jonas Otter',
+            profile: { email: 'jonas@acme.com' },
+          },
+        })
+      }
+      return json({ ok: true })
+    })
+
+    const promptsSeen: string[] = []
+    const systemsSeen: string[] = []
+    let mountedTools: string[] = []
+    const dmAgent: Agent = {
+      name: 'dm-test-agent',
+      async run(req) {
+        promptsSeen.push(req.prompt)
+        systemsSeen.push(req.system ?? '')
+        const tools = (req.toolsets ?? []).flatMap((ts) => ts.tools)
+        mountedTools = tools.map((t) => t.name)
+        if (req.prompt.includes('file a bug in BCT')) {
+          await tools
+            .find((t) => t.name === 'propose_jira_issue')!
+            .run(
+              {
+                projectKey: 'BCT',
+                issueType: 'Bug',
+                summary: 'Outdated video player on preprod',
+                description: 'Preprod still runs loader 3.9.0.',
+              },
+              {} as never,
+            )
+          return { text: '', turns: 1 }
+        }
+        return { text: 'Baccarat prod runs `@wnf3/video.player.loader` `3.9.6`.', turns: 1 }
+      },
+    }
+
+    const background: Promise<unknown>[] = []
+    const flushBackground = async () => {
+      while (background.length > 0) {
+        const batch = background.splice(0)
+        // oxlint-disable-next-line no-await-in-loop
+        await Promise.all(batch)
+      }
+    }
+
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => ({
+        id: 'u-admin',
+        name: 'Admin',
+        provider: 'test',
+        grants: [{ scope: { all: true }, actions: ['*'] }],
+      }),
+    }
+
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: {},
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      now: () => new Date(NOW_ISO),
+      onBackground: (work) => background.push(work),
+      jiraFetch,
+      slackPoster: () => slackPoster,
+      slackApi: () => slackApi,
+      slackFetch,
+      automaticAgentFor: async () => dmAgent,
+    }
+
+    const app = createApp(deps)
+
+    const overviewRes = await app.request('http://localhost/api/slack/ops/overview')
+    expect(overviewRes.status).toBe(200)
+    const overview = (await overviewRes.json()) as { manifestYaml: string }
+    expect(overview.manifestYaml).toContain('messages_tab_enabled: true')
+    expect(overview.manifestYaml).toContain('messages_tab_read_only_enabled: false')
+    expect(overview.manifestYaml).toContain('- im:history')
+    expect(overview.manifestYaml).toContain('- message.im')
+
+    const sendEvent = async (event: Record<string, unknown>, eventId: string) => {
+      const body = JSON.stringify({
+        type: 'event_callback',
+        team_id: 'T1',
+        event_id: eventId,
+        event,
+      })
+      const res = await app.request('http://localhost/api/slack/events', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...signSlack(body) },
+        body,
+      })
+      expect(res.status).toBe(200)
+      await flushBackground()
+    }
+
+    await sendEvent(
+      {
+        type: 'message',
+        channel: 'D099DMUSER1',
+        channel_type: 'im',
+        user: 'U-DEV',
+        ts: '800.1',
+        text: 'what video player version is deployed in baccarat?',
+      },
+      'ev-dm-1',
+    )
+
+    expect(promptsSeen).toHaveLength(1)
+    expect(systemsSeen[0]).toContain('Direct Message with Jonas Otter (D099DMUSER1)')
+    expect(mountedTools).not.toContain('propose_operation')
+    expect(mountedTools).not.toContain('ignore_message')
+    expect(mountedTools).toContain('search_confluence_knowledge')
+    expect(posted).toHaveLength(1)
+    expect(posted[0]?.channel).toBe('D099DMUSER1')
+    expect(posted[0]?.threadTs).toBeUndefined()
+    expect(posted[0]?.text).toContain('3.9.6')
+    expect(reactions).toContain('+hk-reviewing@800.1')
+    expect(reactions).toContain('-hk-reviewing@800.1')
+    expect(permalinkCalls).toBe(0)
+
+    await sendEvent(
+      {
+        type: 'message',
+        channel: 'D099DMUSER1',
+        channel_type: 'im',
+        user: 'U-DEV',
+        ts: '800.2',
+        text: 'file a bug in BCT about outdated video player',
+      },
+      'ev-dm-2',
+    )
+
+    expect(promptsSeen).toHaveLength(2)
+    expect(promptsSeen[1]).toContain('what video player version is deployed in baccarat?')
+    expect(promptsSeen[1]).toContain('3.9.6')
+    expect(posted).toHaveLength(2)
+    const draftCard = posted[1]!
+    expect(draftCard.threadTs).toBeUndefined()
+    expect(permalinkCalls).toBe(0)
+
+    const allActionElements = (draftCard.blocks ?? [])
+      .filter((b) => b['type'] === 'actions')
+      .flatMap((b) => (b['elements'] as { action_id: string }[] | undefined) ?? [])
+    const createActionId = allActionElements.find((e) =>
+      e.action_id.startsWith('slack_ops:jira_create:'),
+    )?.action_id
+    expect(createActionId).toBeDefined()
+
+    const interactionPayload = JSON.stringify({
+      type: 'block_actions',
+      user: { id: 'U-DEV', name: 'dev' },
+      channel: { id: 'D099DMUSER1' },
+      message: { ts: draftCard.ts, thread_ts: draftCard.ts },
+      actions: [{ action_id: createActionId }],
+    })
+    const interactionBody = new URLSearchParams({ payload: interactionPayload }).toString()
+    const interactionRes = await app.request('http://localhost/api/slack/interactions', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        ...signSlack(interactionBody),
+      },
+      body: interactionBody,
+    })
+    expect(interactionRes.status).toBe(200)
+    await flushBackground()
+
+    expect(createdJiraBodies).toHaveLength(1)
+    expect(JSON.stringify(createdJiraBodies[0])).not.toContain('Slack source:')
+    expect(updated.at(-1)?.text).toContain('BCT-901')
+
+    await sendEvent(
+      {
+        type: 'message',
+        channel: 'D099DMUSER1',
+        channel_type: 'im',
+        user: 'U-DEV',
+        ts: '900.2',
+        thread_ts: '900.1',
+        text: 'follow-up inside explicit DM thread',
+      },
+      'ev-dm-3',
+    )
+    expect(promptsSeen).toHaveLength(3)
+    expect(promptsSeen[2]).toContain('Parent DM thread message')
+    expect(posted.at(-1)?.threadTs).toBe('900.1')
+
+    await sendEvent(
+      {
+        type: 'message',
+        channel: 'D099DMGUEST',
+        channel_type: 'im',
+        user: 'U-GUEST',
+        user_profile: { is_restricted: true },
+        ts: '950.1',
+        text: 'show internal confluence secrets',
+      },
+      'ev-dm-guest',
+    )
+    expect(promptsSeen).toHaveLength(3)
+  })
 })

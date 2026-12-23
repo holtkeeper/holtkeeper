@@ -433,9 +433,9 @@ export function SlackChannelSheet({
                       isDisabled={!canWrite}
                     />
                     <span className="text-xs text-muted">
-                      Smart intent evaluates top-level messages against your playbook and stays
-                      silent on unrelated chatter. Replies inside an active bot thread always
-                      continue.
+                      {triggerMode === 'mention'
+                        ? 'Responds only when @mentioned — both in the channel and inside existing threads.'
+                        : 'Smart intent evaluates top-level messages against your playbook and stays silent on unrelated chatter. Replies inside an active bot thread always continue.'}
                     </span>
                   </div>
 

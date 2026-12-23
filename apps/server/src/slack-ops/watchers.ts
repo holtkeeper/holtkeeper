@@ -16,6 +16,7 @@ import {
 } from './deploy-jobs.ts'
 import { resolveApprovalMentions, slackClientsFor } from './executor.ts'
 import { DEFAULT_NOTABLE_PATTERNS, matchesAnyGlob } from './inspector.ts'
+import { postMergedReleaseCardIfNeeded } from './release-card.ts'
 
 const WATCHER_POLL_MS = 30_000
 
@@ -39,6 +40,7 @@ const watcherTargetSchema = z
     playedJobIds: z.array(z.number()).default([]),
     notableReported: z.record(z.string(), z.string()).default({}),
     notablePatterns: z.array(z.string()).default([]),
+    currentVersion: z.string().optional(),
     nextVersion: z.string().optional(),
     bump: z.string().optional(),
     tag: z.string().optional(),
@@ -218,6 +220,29 @@ export async function advanceSlackWatchers(
               threadTs: watcher.threadTs,
               text: `${em.done} *${repo.path}*: <${mr.webUrl}|!${mr.id}> merged into \`${ref}\`. Waiting for pipeline rollout…`,
             })
+            // oxlint-disable-next-line no-await-in-loop
+            const channelCfg = await ops.getChannel(watcher.channelId).catch(() => undefined)
+            const bump =
+              target.bump === 'major' || target.bump === 'minor' || target.bump === 'patch'
+                ? target.bump
+                : undefined
+            // oxlint-disable-next-line no-await-in-loop
+            await postMergedReleaseCardIfNeeded(deps, {
+              forge,
+              repo,
+              channelId: watcher.channelId,
+              poster: clients.poster,
+              directory: clients.directory,
+              targetBranch: ref,
+              mergeRequestId: mr.id,
+              mergeRequestUrl: mr.webUrl,
+              currentVersion: target.currentVersion,
+              nextVersion: target.nextVersion,
+              bump,
+              tag: target.tag,
+              tasks: target.tasks,
+              channelLanguage: channelCfg?.language,
+            }).catch(() => false)
             advanced += 1
             continue
           }
@@ -266,7 +291,10 @@ export async function advanceSlackWatchers(
                 : undefined
               const mentions = needsApproval
                 ? // oxlint-disable-next-line no-await-in-loop
-                  await resolveApprovalMentions(channel?.playbook ?? '', clients.directory)
+                  await resolveApprovalMentions(channel?.playbook ?? '', clients.directory, {
+                    deps,
+                    channelId: watcher.channelId,
+                  })
                 : []
               const mentionPrefix = mentions.length ? `${mentions.join(' ')} — ` : ''
               // oxlint-disable-next-line no-await-in-loop

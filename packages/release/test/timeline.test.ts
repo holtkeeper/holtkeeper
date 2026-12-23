@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   type RangeCache,
+  collectFacts,
   collectRangeFacts,
   forgeLinks,
   rangeKey,
@@ -169,6 +170,47 @@ describe('version timeline', () => {
       tag: 'v1.0.1-rc.1',
     })
     expect(detail).toMatchObject({ previous: 'v1.0.0', commitCount: 2, bump: 'patch' })
+  })
+
+  test('trims already-released squash-merge commits when version tags live on feature branches', async () => {
+    const fake = new FakeForge()
+    fake.commitTo('main', 'feat: [BCT-1] base setup')
+
+    fake.branches.set('feature/rt-7648', fake.branches.get('main')!)
+    fake.commitTo('feature/rt-7648', 'fix: RT-7648 Remove dealer from rng roul history details')
+    fake.tag('v8.1.22', 'feature/rt-7648')
+    fake.commitTo('main', 'fix: RT-7648 Remove dealer from rng roul history details')
+
+    fake.branches.set('feature/bct-000', fake.branches.get('main')!)
+    fake.commitTo(
+      'feature/bct-000',
+      'feat: BCT-000 Load PostHog SDK from server and send early events directly',
+    )
+    fake.tag('v8.1.23', 'feature/bct-000')
+    fake.commitTo(
+      'main',
+      'feat: BCT-000 Load PostHog SDK from server and send early events directly',
+    )
+
+    const detail = await versionDetail({
+      forge: fake.forge,
+      repo,
+      settings,
+      versions: await tagsOf(fake),
+      tag: 'v8.1.23',
+    })
+    expect(detail?.commitCount).toBe(1)
+    expect(detail?.tickets).toEqual(['BCT-000'])
+    expect(detail?.entries.map((e) => e.text)).toEqual([
+      'Load PostHog SDK from server and send early events directly',
+    ])
+
+    const facts = await collectFacts({
+      forge: fake.forge,
+      repo,
+      settings: releaseSettings({ enabled: true, flow: { mode: 'trunk' } }),
+    })
+    expect(facts.unreleased).toEqual([])
   })
 })
 

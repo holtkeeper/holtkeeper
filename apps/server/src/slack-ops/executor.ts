@@ -3,6 +3,7 @@ import type { Job, RepoRef } from '@holtkeeper/forge'
 import { releaseSettings } from '@holtkeeper/release'
 import { resolveSetting } from '@holtkeeper/settings'
 import type { SlackOpsChannelRecord, SlackOpsStore, SlackOpsWatcherRecord } from '@holtkeeper/store'
+import { z } from 'zod'
 
 import { appendAudit } from '../audit.ts'
 import { type ServerDeps, parseRepo } from '../context.ts'
@@ -19,6 +20,7 @@ import { canSee } from '../visibility.ts'
 import { normalizeEnvToken, selectTargetDeployJobs } from './deploy-jobs.ts'
 import { matchesAnyGlob } from './inspector.ts'
 import type { SlackReleaseProposal } from './proposals.ts'
+import { postMergedReleaseCardIfNeeded, postTaggedReleaseCardIfNeeded } from './release-card.ts'
 
 export interface SlackActor {
   slackUserId: string
@@ -120,12 +122,213 @@ export interface ExecutionOutcome {
 
 const SLACK_FORMATTED_MENTION =
   /<!subteam\^[A-Z0-9]+(?:\|[^>]+)?>|<@[UW][A-Z0-9]+>|<!(?:here|channel)>/gu
-const RAW_HANDLE_MENTION = /(?<![\w@])@([a-z0-9][a-z0-9._-]{1,40})/giu
+const SUBTEAM_TAG_RE = /<!subteam\^([A-Z0-9]+)(?:\|@?([a-z0-9._-]+))?>/giu
+const RAW_HANDLE_MENTION = /(?<![\w@/])@([a-z0-9][a-z0-9._-]{1,40})(?![a-z0-9._-]*\/)/giu
 const IGNORED_HANDLES = new Set(['mention', 'holtkeeper'])
+const LEARNED_SUBTEAM_KEY_PREFIX = 'slack:ops:learned-subteam:'
+const LEARNED_SUBTEAM_TTL_SECONDS = 30 * 86_400
+
+const storedSubteamSchema = z.object({
+  id: z.string(),
+  handle: z.string().optional(),
+})
+
+const zSubteam = () => storedSubteamSchema
+
+export async function rememberSubteamsFromText(
+  deps: Pick<ServerDeps, 'store'>,
+  channelId: string,
+  text: string,
+): Promise<void> {
+  const kv = deps.store.kv
+  if (!kv || !text.includes('<!subteam^')) return
+  let firstId: string | undefined
+  for (const match of text.matchAll(SUBTEAM_TAG_RE)) {
+    const id = match[1]
+    const handle = match[2]?.toLowerCase()
+    if (!id) continue
+    firstId ??= id
+    if (handle) {
+      // oxlint-disable-next-line no-await-in-loop -- bounded to mentions in one message
+      await kv
+        .set(
+          `${LEARNED_SUBTEAM_KEY_PREFIX}handle:${handle}`,
+          { id, handle },
+          LEARNED_SUBTEAM_TTL_SECONDS,
+        )
+        .catch(() => {})
+    }
+  }
+  if (firstId) {
+    await kv
+      .set(
+        `${LEARNED_SUBTEAM_KEY_PREFIX}channel:${channelId}`,
+        { id: firstId },
+        LEARNED_SUBTEAM_TTL_SECONDS,
+      )
+      .catch(() => {})
+  }
+}
+
+async function resolveHandleMention(
+  handle: string,
+  options: {
+    directory?: SlackDirectory | undefined
+    deps?: Pick<ServerDeps, 'store'> | undefined
+    channelId?: string | undefined
+    groupsByHandle: Map<string, { id: string; handle: string }>
+    usersState: { loaded: boolean; byName: Map<string, string> }
+    channelSubteamState: { loaded: boolean; id?: string | undefined }
+  },
+): Promise<string> {
+  const lower = handle.toLowerCase()
+  if (lower === 'here' || lower === 'channel') return `<!${lower}>`
+
+  const group = options.groupsByHandle.get(lower)
+  if (group) return `<!subteam^${group.id}|@${group.handle}>`
+
+  const kv = options.deps?.store.kv
+  if (kv) {
+    const byHandle = zSubteam().safeParse(
+      await kv.get(`${LEARNED_SUBTEAM_KEY_PREFIX}handle:${lower}`).catch(() => undefined),
+    )
+    if (byHandle.success) return `<!subteam^${byHandle.data.id}|@${handle}>`
+  }
+
+  if (!options.usersState.loaded) {
+    options.usersState.loaded = true
+    const users = (await options.directory?.listUsers?.().catch(() => [])) ?? []
+    for (const u of users) {
+      if (u.isBot || u.isGuest) continue
+      if (u.name) options.usersState.byName.set(u.name.toLowerCase(), u.id)
+      if (u.realName) options.usersState.byName.set(u.realName.toLowerCase(), u.id)
+    }
+  }
+  const userId = options.usersState.byName.get(lower)
+  if (userId) return `<@${userId}>`
+
+  if (!options.channelSubteamState.loaded) {
+    options.channelSubteamState.loaded = true
+    if (kv && options.channelId) {
+      const cached = zSubteam().safeParse(
+        await kv
+          .get(`${LEARNED_SUBTEAM_KEY_PREFIX}channel:${options.channelId}`)
+          .catch(() => undefined),
+      )
+      if (cached.success) options.channelSubteamState.id = cached.data.id
+    }
+    if (
+      !options.channelSubteamState.id &&
+      options.channelId &&
+      options.directory?.listChannelHistory
+    ) {
+      const recent = await options.directory
+        .listChannelHistory({ channel: options.channelId, limit: 40 })
+        .catch(() => [])
+      const foundIds = new Map<string, string | undefined>()
+      for (const msg of recent) {
+        for (const match of msg.text.matchAll(SUBTEAM_TAG_RE)) {
+          const id = match[1]
+          const h = match[2]?.toLowerCase()
+          if (id) foundIds.set(id, h ?? foundIds.get(id))
+        }
+      }
+      for (const [id, h] of foundIds) {
+        if (h && kv) {
+          // oxlint-disable-next-line no-await-in-loop -- at most 1-3 subteams in channel history
+          await kv
+            .set(
+              `${LEARNED_SUBTEAM_KEY_PREFIX}handle:${h}`,
+              { id, handle: h },
+              LEARNED_SUBTEAM_TTL_SECONDS,
+            )
+            .catch(() => {})
+        }
+      }
+      const matchByHandle = [...foundIds.entries()].find(([, h]) => h === lower)
+      if (matchByHandle) {
+        options.channelSubteamState.id = matchByHandle[0]
+      } else if (foundIds.size === 1) {
+        const onlyId = [...foundIds.keys()][0]!
+        options.channelSubteamState.id = onlyId
+        if (kv) {
+          await kv
+            .set(
+              `${LEARNED_SUBTEAM_KEY_PREFIX}channel:${options.channelId}`,
+              { id: onlyId },
+              LEARNED_SUBTEAM_TTL_SECONDS,
+            )
+            .catch(() => {})
+        }
+      }
+    }
+  }
+
+  if (options.channelSubteamState.id) {
+    return `<!subteam^${options.channelSubteamState.id}|@${handle}>`
+  }
+
+  return `@${handle}`
+}
+
+export async function formatSlackMentionsInText(
+  text: string,
+  options: {
+    directory?: SlackDirectory | undefined
+    deps?: Pick<ServerDeps, 'store'> | undefined
+    channelId?: string | undefined
+  } = {},
+): Promise<string> {
+  if (!text.includes('@')) return text
+  const protectedTokens: string[] = []
+  const stash = (token: string) => {
+    const key = `@@HKMENTION${protectedTokens.length}@@`
+    protectedTokens.push(token)
+    return key
+  }
+  const masked = text
+    .replace(/```[\s\S]*?```/gu, stash)
+    .replace(/`[^`\n]+`/gu, stash)
+    .replace(/<[^>]+>/gu, stash)
+
+  const handles = new Set<string>()
+  for (const match of masked.matchAll(RAW_HANDLE_MENTION)) {
+    const handle = match[1]
+    if (!handle || IGNORED_HANDLES.has(handle.toLowerCase())) continue
+    handles.add(handle)
+  }
+  if (handles.size === 0) return text
+
+  const groups = (await options.directory?.listUserGroups?.().catch(() => [])) ?? []
+  const groupsByHandle = new Map(groups.map((g) => [g.handle.toLowerCase(), g]))
+  const usersState = { loaded: false, byName: new Map<string, string>() }
+  const channelSubteamState: { loaded: boolean; id?: string | undefined } = { loaded: false }
+  const replacements = new Map<string, string>()
+
+  for (const handle of handles) {
+    // oxlint-disable-next-line no-await-in-loop -- reuses warm users/groups/history caches across handles
+    const resolved = await resolveHandleMention(handle, {
+      directory: options.directory,
+      deps: options.deps,
+      channelId: options.channelId,
+      groupsByHandle,
+      usersState,
+      channelSubteamState,
+    })
+    replacements.set(handle.toLowerCase(), resolved)
+  }
+
+  const replaced = masked.replace(RAW_HANDLE_MENTION, (full, handle: string) => {
+    const mapped = replacements.get(handle.toLowerCase())
+    return mapped ?? full
+  })
+  return replaced.replace(/@@HKMENTION(\d+)@@/gu, (_, idx) => protectedTokens[Number(idx)] ?? '')
+}
 
 export async function resolveApprovalMentions(
   playbook: string,
   directory?: SlackDirectory,
+  context?: { deps?: Pick<ServerDeps, 'store'>; channelId?: string },
 ): Promise<string[]> {
   if (!playbook) return []
   const relevantLines = playbook.split(/\r?\n/u).filter((line) => /approv/iu.test(line))
@@ -149,10 +352,20 @@ export async function resolveApprovalMentions(
   const resolvedHandles: string[] = []
   if (handles.length > 0) {
     const groups = (await directory?.listUserGroups?.().catch(() => [])) ?? []
-    const byHandle = new Map(groups.map((g) => [g.handle.toLowerCase(), g]))
+    const groupsByHandle = new Map(groups.map((g) => [g.handle.toLowerCase(), g]))
+    const usersState = { loaded: false, byName: new Map<string, string>() }
+    const channelSubteamState: { loaded: boolean; id?: string | undefined } = { loaded: false }
     for (const handle of handles) {
-      const group = byHandle.get(handle.toLowerCase())
-      resolvedHandles.push(group ? `<!subteam^${group.id}|@${group.handle}>` : `@${handle}`)
+      // oxlint-disable-next-line no-await-in-loop -- reuses shared cache state
+      const resolved = await resolveHandleMention(handle, {
+        directory,
+        deps: context?.deps,
+        channelId: context?.channelId,
+        groupsByHandle,
+        usersState,
+        channelSubteamState,
+      })
+      resolvedHandles.push(resolved)
     }
   }
 
@@ -434,7 +647,10 @@ export async function executeProposal(
           const needsApproval = mergeBlockers.some((b) => b.includes('approval'))
           const mentions = needsApproval
             ? // oxlint-disable-next-line no-await-in-loop
-              await resolveApprovalMentions(channel.playbook, directory)
+              await resolveApprovalMentions(channel.playbook, directory, {
+                deps,
+                channelId: channel.channelId,
+              })
             : []
           const mentionPrefix = mentions.length ? `${mentions.join(' ')} — ` : ''
           blockerCallout = `\n  ⚠️ ${mentionPrefix}Needs action before merge: ${mergeBlockers.join('; ')}`
@@ -460,6 +676,7 @@ export async function executeProposal(
             autoMergeArmed: autoMergeState === 'auto-merge-armed',
             reportedBlockers: mergeBlockers,
             notablePatterns: proposal.notablePatterns,
+            currentVersion: item.currentVersion,
             nextVersion: item.nextVersion,
             bump: item.bump,
             tag: item.tag,
@@ -471,6 +688,26 @@ export async function executeProposal(
         }
         // oxlint-disable-next-line no-await-in-loop
         watchers.push(await upsertActiveWatcher(ops, watcher, now))
+
+        if (autoMergeState === 'merged' && poster) {
+          // oxlint-disable-next-line no-await-in-loop
+          await postMergedReleaseCardIfNeeded(deps, {
+            forge,
+            repo,
+            channelId: channel.channelId,
+            poster,
+            directory,
+            targetBranch,
+            mergeRequestId: existing.id,
+            mergeRequestUrl: existing.webUrl,
+            currentVersion: item.currentVersion,
+            nextVersion: item.nextVersion,
+            bump: item.bump,
+            tag: item.tag,
+            tasks: item.tasks.slice(0, 15),
+            channelLanguage: channel.language,
+          }).catch(() => false)
+        }
 
         // oxlint-disable-next-line no-await-in-loop
         await appendAudit(deps.store, {
@@ -574,6 +811,24 @@ export async function executeProposal(
         }
         // oxlint-disable-next-line no-await-in-loop
         watchers.push(await upsertActiveWatcher(ops, watcher, now))
+
+        if (poster) {
+          // oxlint-disable-next-line no-await-in-loop
+          await postTaggedReleaseCardIfNeeded(deps, {
+            forge,
+            repo,
+            channelId: channel.channelId,
+            poster,
+            directory,
+            tag: createdTag.name,
+            tagSha: createdTag.sha,
+            tagUrl,
+            currentVersion: item.currentVersion,
+            bump: item.bump,
+            tasks: item.tasks.slice(0, 15),
+            channelLanguage: channel.language,
+          }).catch(() => false)
+        }
 
         // oxlint-disable-next-line no-await-in-loop
         await appendAudit(deps.store, {

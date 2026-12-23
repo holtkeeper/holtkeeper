@@ -1,5 +1,8 @@
-import type { CommitRecord, GitForge, Pipeline, RepoRef } from '@holtkeeper/forge'
+import { ticketKeys } from '@holtkeeper/commit-conventions'
+import type { CommitRecord, DiffFile, GitForge, Pipeline, RepoRef } from '@holtkeeper/forge'
 
+import { isRangeNoise } from './range.ts'
+import { normalizeMessage } from './sections.ts'
 import type { ReleaseSettings } from './settings.ts'
 import type { PipelineState, ReleaseCommit, ReleaseFacts, ReleaseStage } from './types.ts'
 import { latestVersion, versionTags } from './version.ts'
@@ -27,6 +30,77 @@ const toPipeline = (pipeline: Pipeline | undefined): PipelineState | undefined =
   pipeline
     ? { id: pipeline.id, status: pipeline.status, sha: pipeline.sha, webUrl: pipeline.webUrl }
     : undefined
+
+const sameReleaseSubject = (a: ReleaseCommit, b: ReleaseCommit): boolean => {
+  const normA = normalizeMessage(a.subject)
+  const normB = normalizeMessage(b.subject)
+  if (normA && normA === normB) return true
+  const keysA = ticketKeys(`${a.subject}\n${a.body}`)
+  if (keysA.length === 0) return false
+  const keysB = new Set(ticketKeys(`${b.subject}\n${b.body}`))
+  return (
+    keysA.some((key) => keysB.has(key)) &&
+    a.author.email !== '' &&
+    a.author.email.toLowerCase() === b.author.email.toLowerCase()
+  )
+}
+
+const codeIdenticalToOrigin = async (
+  forge: GitForge,
+  repo: RepoRef,
+  originRef: string,
+  candidateSha: string,
+): Promise<boolean> => {
+  if (!forge.compareCommits) return false
+  try {
+    const files: readonly DiffFile[] = await forge.compareCommits(
+      repo.path,
+      originRef,
+      candidateSha,
+    )
+    return files.every((file) => {
+      const path = file.status === 'deleted' ? file.oldPath : file.newPath
+      return isRangeNoise(path)
+    })
+  } catch {
+    return false
+  }
+}
+
+export async function trimDivergedOriginCommits(options: {
+  forge: GitForge
+  repo: RepoRef
+  from: string
+  commits: readonly ReleaseCommit[]
+  capped: boolean
+}): Promise<ReleaseCommit[]> {
+  const { forge, repo, from, commits, capped } = options
+  if (capped || commits.length === 0 || !forge.listCommits) return [...commits]
+  const shas = new Set(commits.map((commit) => commit.sha))
+  const boundary = commits.filter((commit) => commit.parents.every((parent) => !shas.has(parent)))
+  if (
+    boundary.some((commit) =>
+      commit.parents.some((parent) => parent === from || parent.startsWith(from)),
+    )
+  ) {
+    return [...commits]
+  }
+  const reverse = await forge
+    .listCommits(repo.path, { ref: from, since: commits[0]!.sha, limit: 10 })
+    .catch(() => [])
+  if (reverse.length === 0) return [...commits]
+  const reverseCommits = reverse.map(toReleaseCommit)
+  const trimmed = [...commits]
+  while (trimmed.length > 0) {
+    const oldest = trimmed.at(-1)!
+    const matchedByMeta = reverseCommits.some((origin) => sameReleaseSubject(oldest, origin))
+    // oxlint-disable-next-line no-await-in-loop -- checks at most 1-2 diverged boundary commits
+    const matched = matchedByMeta || (await codeIdenticalToOrigin(forge, repo, from, oldest.sha))
+    if (!matched) break
+    trimmed.pop()
+  }
+  return trimmed
+}
 
 /** Thrown when a forge lacks the reads the release assistant needs. */
 export class UnsupportedForgeError extends Error {
@@ -99,9 +173,15 @@ export async function collectFacts({
       ...(since ? { since } : {}),
       limit: commitCap + 1,
     })
+    const capped = list.length > commitCap
+    const rawCommits = list.slice(0, commitCap).map(toReleaseCommit)
+    const commits =
+      since && !capped
+        ? await trimDivergedOriginCommits({ forge, repo, from: since, commits: rawCommits, capped })
+        : rawCommits
     return {
-      commits: list.slice(0, commitCap).map(toReleaseCommit),
-      capped: list.length > commitCap,
+      commits,
+      capped,
     }
   }
 

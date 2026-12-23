@@ -6,7 +6,7 @@ import { z } from 'zod'
 
 import { type ServerDeps, parseRepo, repoKey } from '../context.ts'
 import { createAssistantTools } from './assistant-tools.ts'
-import { type SlackActor, executeProposal } from './executor.ts'
+import { type SlackActor, executeProposal, slackClientsFor } from './executor.ts'
 import { inspectReleaseCandidate, inspectScopedRepos } from './inspector.ts'
 import { toSlackMrkdwn } from './mrkdwn.ts'
 import {
@@ -48,6 +48,7 @@ export async function runSlackOpsAgent(
     text: string
     state: SlackThreadState
     assistantOnly?: boolean
+    isDirectMessage?: boolean
     slackPermalink?: string
     dryRun?: boolean
     agent?: Agent
@@ -61,6 +62,7 @@ export async function runSlackOpsAgent(
     text,
     state,
     assistantOnly = false,
+    isDirectMessage = false,
     slackPermalink,
     dryRun = false,
     onProgress,
@@ -407,11 +409,13 @@ export async function runSlackOpsAgent(
           actions.push({ kind: 'would-execute', proposalId: pending.id })
           return `Dry run: would execute proposal ${pending.id}.`
         }
+        const clients = await slackClientsFor(deps)
         const outcome = await executeProposal(deps, {
           channel,
           threadTs,
           proposal: pending,
           actor,
+          ...(clients ? { directory: clients.directory } : {}),
         })
         pending.status =
           outcome.errors.length === 0 || outcome.watchers.length > 0 ? 'executed' : 'pending'
@@ -497,7 +501,9 @@ export async function runSlackOpsAgent(
     }),
   ]
 
-  const sharedToolNames = new Set(['save_memory', 'ignore_message'])
+  const sharedToolNames = new Set(
+    isDirectMessage ? ['save_memory'] : ['save_memory', 'ignore_message'],
+  )
   const toolset = {
     name: 'slack-ops',
     tools: assistantOnly
@@ -509,7 +515,12 @@ export async function runSlackOpsAgent(
     assistantOnly
       ? 'You are Holtkeeper, an engineering assistant inside Slack for Confluence/codebase knowledge search, fleet library/environment version questions, and Jira tasks.'
       : 'You are Holtkeeper, a cautious release & deployment assistant inside Slack with Confluence/codebase knowledge search, fleet version queries, and Jira tasks.',
-    `Current Slack channel: #${channel.name} (${channel.channelId}).`,
+    isDirectMessage
+      ? `Current Slack conversation: Direct Message with ${actor.name} (${channel.channelId}). Every message here is addressed directly to you without needing an @mention.`
+      : `Current Slack channel: #${channel.name} (${channel.channelId}).`,
+    isDirectMessage
+      ? 'In this Direct Message, earlier history may span multiple topics over time: use prior messages when the user asks a follow-up or refers to an earlier answer/draft, and switch cleanly when they ask about a new topic.'
+      : '',
     'Always reply in the exact same human language in which the user asked their question or wrote their latest message (for example, reply in Russian when the user writes in Russian, and in English when the user writes in English), while keeping technical terms, code identifiers, state/event names, repository paths, branches, tags, environment names, CI job names, package names, and Jira keys in English.',
     channel.language
       ? `If the user message contains no natural-language prose (for example only a version tag or command), default to ${channel.language}.`
@@ -525,10 +536,16 @@ export async function runSlackOpsAgent(
     'When asked to create a Jira task from a message or thread, call inspect_jira_create_context first to rank the requester boards/projects and inspect createmeta required fields and recent examples, then call propose_jira_issue so the user sees an editable Draft Jira Issue card. Never call confirm_jira_issue_draft unless the user explicitly confirms creation in text. When updating a pending draft after user edits in thread text, pass its draftId to propose_jira_issue.',
     'For questions about package versions (direct or transitive, including `via` dependency chains) or deployed environment versions (including colloquial names), call resolve_fleet_entities, query_library_versions (passing `environment` like `prod`/`preprod` or `branch` like `dev`/`main` when asked about a specific environment or branch), or query_deployed_versions. For read-only questions matching multiple services in one product group, answer concisely for all matching services directly instead of forcing extra clarification; clarify only when colloquial terms are truly ambiguous.',
     assistantOnly
-      ? 'Release/deploy mutations (creating MRs, cutting tags, triggering deploys) are disabled in this channel because it is not configured for Slack Ops.'
+      ? isDirectMessage
+        ? 'Release/deploy mutations (creating MRs, cutting tags, triggering deploys) are disabled in Direct Messages; perform those in configured release channels.'
+        : 'Release/deploy mutations (creating MRs, cutting tags, triggering deploys) are disabled in this channel because it is not configured for Slack Ops.'
       : 'When all scoped repositories belong to the same forge, omit the internal `forge:` prefix in user-facing text (write `wnf3/app`, not `winfinity:wnf3/app`). Never perform mutating release actions without first calling propose_operation so the user sees a confirmation card. When asked to check or retry a failed pipeline or job, call inspect_pipeline_status first and then propose_operation with kind="retry-pipeline". Only call confirm_pending_proposal when the user explicitly confirms in the thread.',
-    'In smart mode, if a top-level message is casual chat unrelated to the channel playbook or scoped repositories, call ignore_message and stay silent.',
-    'Inside a thread, if the latest messages are colleagues talking to each other (for example addressed to another person with <@...>) and ask nothing of you, call ignore_message with a one-sentence reason in the conversation language instead of replying.',
+    isDirectMessage
+      ? ''
+      : 'In smart mode, if a top-level message is casual chat unrelated to the channel playbook or scoped repositories, call ignore_message and stay silent.',
+    isDirectMessage
+      ? ''
+      : 'Inside a thread, if the latest messages are colleagues talking to each other (for example addressed to another person with <@...>) and ask nothing of you, call ignore_message with a one-sentence reason in the conversation language instead of replying.',
     'When a user resolves an ambiguous colloquial project or package alias, save it with save_memory (kind="alias", global=true).',
     !assistantOnly && channel.playbook ? `\nChannel Playbook:\n${channel.playbook}` : '',
     channel.scope.repos?.length || attachedBoards.length

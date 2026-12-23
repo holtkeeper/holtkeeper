@@ -4,7 +4,12 @@ import type { Issue } from '@holtkeeper/issues'
 import { z } from 'zod'
 
 import { parseCommit } from './conventional.ts'
-import { UnsupportedForgeError, commitCap, toReleaseCommit } from './facts.ts'
+import {
+  UnsupportedForgeError,
+  commitCap,
+  toReleaseCommit,
+  trimDivergedOriginCommits,
+} from './facts.ts'
 import type { ChangelogLinks } from './links.ts'
 import { buildEntries, renderChangelog, suggestBump } from './notes.ts'
 import type { Bump, ReleaseSettings } from './settings.ts'
@@ -41,7 +46,7 @@ const fullSha = /^[0-9a-f]{40}$/u
 
 /** Cache key of the range `from..to` (`root` when `from` is absent) of a repository. */
 export const rangeKey = (repo: RepoRef, from: string | undefined, to: string) =>
-  `release:range:${repo.forge}:${repo.path}:${from ?? 'root'}:${to}`
+  `release:range:v2:${repo.forge}:${repo.path}:${from ?? 'root'}:${to}`
 
 export interface CollectRangeOptions {
   forge: GitForge
@@ -76,9 +81,15 @@ export async function collectRangeFacts({
     ...(from ? { since: from } : {}),
     limit: commitCap + 1,
   })
+  const capped = list.length > commitCap
+  const rawCommits = list.slice(0, commitCap).map(toReleaseCommit)
+  const commits =
+    from && !capped
+      ? await trimDivergedOriginCommits({ forge, repo, from, commits: rawCommits, capped })
+      : rawCommits
   const range = {
-    commits: list.slice(0, commitCap).map(toReleaseCommit),
-    capped: list.length > commitCap,
+    commits,
+    capped,
   }
   if (immutable && cache) await cache.set(key, range).catch(() => {})
   return range

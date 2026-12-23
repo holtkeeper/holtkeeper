@@ -854,8 +854,8 @@ export function createReleaseAnnouncer(
             forge,
             repo,
             settings,
-            ...(tag.previous ? { from: tag.previous.name } : {}),
-            to: tag.name,
+            ...(tag.previous ? { from: tag.previous.sha } : {}),
+            to: tag.sha,
             ...(kv ? { cache: kv } : {}),
             ...(links ? { links } : {}),
           }).catch((error: unknown) => {

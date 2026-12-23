@@ -6,6 +6,7 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 
 import type { Env, ServerDeps } from '../context.ts'
+import { rememberSubteamsFromText } from '../slack-ops/executor.ts'
 import { type IncomingSlackOpsMessage, slackOpsServiceFor } from '../slack-ops/service.ts'
 import { slackConnection } from '../slack/connection.ts'
 import {
@@ -27,6 +28,11 @@ const MAX_BODY_BYTES = 1024 * 1024
 const handledSubtypes = new Set<string | undefined>([undefined, 'thread_broadcast', 'file_share'])
 
 const handledChannelTypes = new Set<string | undefined>([undefined, 'channel', 'group'])
+
+const opsChannelTypes = new Set<string | undefined>([undefined, 'channel', 'group', 'im', 'mpim'])
+
+const isDirectMessageEvent = (channel: string, channelType?: string): boolean =>
+  channelType === 'im' || channel.startsWith('D')
 
 const userProfileFlagsSchema = z
   .object({
@@ -123,11 +129,13 @@ function slackOpsMessageOf(event: unknown, teamId?: string): IncomingSlackOpsMes
   const mention = appMentionEventSchema.safeParse(event)
   if (mention.success && mention.data.bot_id === undefined) {
     const isGuest = eventIsGuest(teamId, mention.data)
+    const isDirectMessage = isDirectMessageEvent(mention.data.channel)
     return {
       channel: mention.data.channel,
       ts: mention.data.ts,
       text: mention.data.text,
       isMention: true,
+      ...(isDirectMessage ? { isDirectMessage: true } : {}),
       ...(mention.data.user ? { user: mention.data.user } : {}),
       ...(mention.data.thread_ts ? { threadTs: mention.data.thread_ts } : {}),
       ...(isGuest ? { isGuest: true } : {}),
@@ -136,14 +144,16 @@ function slackOpsMessageOf(event: unknown, teamId?: string): IncomingSlackOpsMes
   const parsed = messageEventSchema.safeParse(event)
   if (!parsed.success) return undefined
   const message = parsed.data
-  if (!handledChannelTypes.has(message.channel_type)) return undefined
+  if (!opsChannelTypes.has(message.channel_type)) return undefined
   if (message.subtype === 'message_changed') return undefined
   if (!isPlainMessage(message) || !message.ts || message.text === undefined) return undefined
   const isGuest = eventIsGuest(teamId, message)
+  const isDirectMessage = isDirectMessageEvent(message.channel, message.channel_type)
   return {
     channel: message.channel,
     ts: message.ts,
     text: message.text,
+    ...(isDirectMessage ? { isDirectMessage: true } : {}),
     ...(message.user ? { user: message.user } : {}),
     ...(message.thread_ts ? { threadTs: message.thread_ts } : {}),
     ...(isGuest ? { isGuest: true } : {}),
@@ -259,23 +269,23 @@ export function slackEventRoutes(deps: ServerDeps) {
       }
       const message = slackMessageOf(envelope.data.event)
       const opsMessage = slackOpsMessageOf(envelope.data.event, envelope.data.team_id)
+      if (opsMessage && !opsMessage.isDirectMessage && opsMessage.text.includes('<!subteam^')) {
+        deps.onBackground?.(
+          rememberSubteamsFromText(deps, opsMessage.channel, opsMessage.text).catch(() => {}),
+        )
+      }
       const hasLinks = !!message && newMergeRequestLinks(message, deps.config.forges).length > 0
       const opsChannel =
         opsMessage && deps.store.slackOps
           ? await deps.store.slackOps.getChannel(opsMessage.channel).catch(() => undefined)
           : undefined
-      const isExistingBotThread =
-        !!opsMessage?.threadTs &&
-        !opsChannel?.enabled &&
-        !!deps.store.slackOps &&
-        Boolean(
-          await deps.store.slackOps
-            .getThread(opsMessage.channel, opsMessage.threadTs)
-            .catch(() => undefined),
-        )
+      const isPlaybookSmart =
+        Boolean(opsChannel?.enabled) &&
+        (opsChannel?.mode ?? 'playbook') === 'playbook' &&
+        opsChannel?.triggerMode !== 'mention'
       const handlesOps =
         !!opsMessage &&
-        (Boolean(opsChannel?.enabled) || Boolean(opsMessage.isMention) || isExistingBotThread)
+        (isPlaybookSmart || Boolean(opsMessage.isMention) || Boolean(opsMessage.isDirectMessage))
       if (!hasLinks && !handlesOps) return c.json({ ok: true })
       if (!(await firstDelivery(envelope.data.event_id))) return c.json({ ok: true })
       if (hasLinks && message) {

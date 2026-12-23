@@ -10,6 +10,7 @@ import {
   nextVersion,
   releaseSettings,
   suggestBump,
+  trimDivergedOriginCommits,
   versionTags,
 } from '@holtkeeper/release'
 import { resolveSetting } from '@holtkeeper/settings'
@@ -330,32 +331,38 @@ export async function inspectReleaseCandidate(
       : -1
   const targetVer = targetVerIndex >= 0 ? facts.versions[targetVerIndex] : undefined
   const prevVer = targetVerIndex >= 0 ? facts.versions[targetVerIndex + 1] : undefined
-  const tagCommits =
+  const rawTagCommits =
     targetVer && forge.listCommits
       ? await forge
           .listCommits(repo.path, {
-            ref: targetVer.tag,
+            ref: targetVer.sha,
             ...(prevVer ? { since: prevVer.sha } : {}),
             limit: 80,
           })
           .catch(() => [])
       : []
-  const tagEntries = tagCommits.length
-    ? buildEntries(
-        tagCommits.map((c) => {
-          const nl = c.message.indexOf('\n')
-          return {
-            sha: c.sha,
-            parents: c.parents,
-            author: { name: c.authorName, email: c.authorEmail },
-            date: c.authoredAt,
-            subject: c.title,
-            body: nl === -1 ? '' : c.message.slice(nl + 1).trim(),
-          }
-        }),
-        settings.changelog,
-      )
-    : []
+  const mappedTagCommits = rawTagCommits.map((c) => {
+    const nl = c.message.indexOf('\n')
+    return {
+      sha: c.sha,
+      parents: c.parents,
+      author: { name: c.authorName, email: c.authorEmail },
+      date: c.authoredAt,
+      subject: c.title,
+      body: nl === -1 ? '' : c.message.slice(nl + 1).trim(),
+    }
+  })
+  const tagCommits =
+    prevVer && mappedTagCommits.length > 0 && rawTagCommits.length < 80
+      ? await trimDivergedOriginCommits({
+          forge,
+          repo,
+          from: prevVer.sha,
+          commits: mappedTagCommits,
+          capped: false,
+        })
+      : mappedTagCommits
+  const tagEntries = tagCommits.length ? buildEntries(tagCommits, settings.changelog) : []
 
   const unreleasedKeys = [...new Set(entries.flatMap((entry) => entry.tickets))]
   const tagKeys = [...new Set(tagEntries.flatMap((entry) => entry.tickets))]
@@ -376,7 +383,7 @@ export async function inspectReleaseCandidate(
 
   const tasks = overrides.tag ? resolveTasks(tagKeys) : resolveTasks(unreleasedKeys)
   const commitCount = overrides.tag ? tagCommits.length : commits.length
-  const changes = (overrides.tag ? tagCommits.map((c) => c.title) : commits.map((c) => c.subject))
+  const changes = (overrides.tag ? tagCommits.map((c) => c.subject) : commits.map((c) => c.subject))
     .filter(Boolean)
     .slice(0, 15)
   const latestTagChanges =
@@ -388,7 +395,7 @@ export async function inspectReleaseCandidate(
           commitCount: tagCommits.length,
           tasks: resolveTasks(tagKeys),
           highlights: tagCommits
-            .map((c) => c.title)
+            .map((c) => c.subject)
             .filter(Boolean)
             .slice(0, 12),
         }

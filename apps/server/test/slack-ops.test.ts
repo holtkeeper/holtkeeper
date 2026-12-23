@@ -2490,4 +2490,398 @@ describe('Slack release and deploy agent', () => {
       await store.slackOps!.listWatchers({ channelId: 'C_SKY', status: 'active' }),
     ).toHaveLength(0)
   })
+
+  test('resolves subteam mentions from channel history when usergroups:read is missing, enforces mention-only inside threads, and posts New release card on MR merge', async () => {
+    const store = memoryStore()
+    const vault = aesVault('0123456789abcdef0123456789abcdef')
+    const credentials = createCredentialService({
+      credentials: store.credentials,
+      audit: store.audit,
+      vault,
+    })
+
+    await store.kv!.set(SLACK_CONNECTION_KEY, {
+      botToken: await vault.seal('xoxb-test-token'),
+      signingSecret: await vault.seal(SIGNING_SECRET),
+      connectedAt: NOW_ISO,
+      connectedBy: 'u-admin',
+    })
+
+    const channel = {
+      channelId: 'C_BCT_REL',
+      name: 'baccarat-release',
+      isPrivate: true,
+      isMember: true,
+      enabled: true,
+      mode: 'playbook' as const,
+      scope: { repos: ['gl:wnf3/andar-bahar/game-frontend'] },
+      triggerMode: 'mention' as const,
+      allowChannelMembers: true,
+      playbook: 'If a release MR needs approval, tag @bct_frontend to approve it.',
+      notableJobPatterns: [],
+      updatedAt: NOW_ISO,
+    }
+    await store.slackOps!.putChannel(channel)
+
+    const posted: {
+      ts: string
+      channel: string
+      threadTs?: string
+      text: string
+      blocks?: readonly Record<string, unknown>[]
+    }[] = []
+    let seq = 0
+    const slackPoster = {
+      post: async (input: {
+        channel: string
+        threadTs?: string
+        text: string
+        blocks?: readonly Record<string, unknown>[]
+      }) => {
+        const ts = `${NOW_SEC}.${++seq}`
+        posted.push({ ts, ...input })
+        return { ok: true, ts, channel: input.channel }
+      },
+      update: async (input: {
+        channel: string
+        ts: string
+        text: string
+        blocks?: readonly Record<string, unknown>[]
+      }) => {
+        const existing = posted.find((p) => p.ts === input.ts)
+        if (existing) {
+          existing.text = input.text
+          if (input.blocks) existing.blocks = input.blocks
+        }
+        return { ok: true, ts: input.ts, channel: input.channel }
+      },
+    }
+
+    const slackFetch: typeof fetch = (async (input) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const url = new URL(rawUrl)
+      if (url.pathname.endsWith('/auth.test')) {
+        return json({ ok: true, bot_id: 'B1', user_id: 'U_BOT', team: 'Wnf', team_id: 'T1' })
+      }
+      if (url.pathname.endsWith('/usergroups.list')) {
+        return json({ ok: false, error: 'missing_scope' })
+      }
+      if (url.pathname.endsWith('/users.list')) {
+        return json({
+          ok: true,
+          members: [
+            { id: 'U_JONAS', name: 'jonas.otter', real_name: 'Jonas Otter', is_bot: false },
+          ],
+        })
+      }
+      if (url.pathname.endsWith('/users.info')) {
+        return json({
+          ok: true,
+          user: { id: 'U_JONAS', name: 'jonas.otter', real_name: 'Jonas Otter', is_bot: false },
+        })
+      }
+      if (url.pathname.endsWith('/conversations.history')) {
+        return json({
+          ok: true,
+          messages: [
+            {
+              ts: '1797411163.1',
+              user: 'U_VARVARA',
+              text: '<!subteam^S056VFAQY0P> please release DragonTiger',
+            },
+            ...posted
+              .filter((p) => !p.threadTs)
+              .map((p) => ({ ts: p.ts, bot_id: 'B1', text: p.text })),
+          ],
+        })
+      }
+      return json({ ok: true })
+    }) as typeof fetch
+
+    let mrMerged = false
+    const forge: GitForge = {
+      kind: 'gitlab',
+      async *listRepositories() {},
+      repoWebUrl: (path) => `https://gitlab.com/${path}`,
+      getRepository: async (path) => ({
+        id: path,
+        name: 'game-frontend',
+        path,
+        defaultBranch: 'main',
+        webUrl: `https://gitlab.com/${path}`,
+        cloneUrl: `https://gitlab.com/${path}.git`,
+        archived: false,
+      }),
+      readFile: async () => undefined,
+      listCommits: async (_repo, { since }) =>
+        since
+          ? [
+              {
+                sha: '3b3b41a9b2ba584c78867821ad67050393706131',
+                parents: ['d45160d4bb80a28ed198da2c93fa2b6f566a02e3'],
+                title: 'feat: [ABH-885] spectator view for demo sessions',
+                message: 'feat: [ABH-885] spectator view for demo sessions',
+                authorName: 'Dev',
+                authorEmail: 'dev@example.com',
+                authoredAt: NOW_ISO,
+              },
+              {
+                sha: '2a2b41a9b2ba584c78867821ad67050393706132',
+                parents: ['d45160d4bb80a28ed198da2c93fa2b6f566a02e3'],
+                title: 'fix: [ABH-710] rollback declined bets on unprocessable entity error',
+                message: 'fix: [ABH-710] rollback declined bets on unprocessable entity error',
+                authorName: 'Dev',
+                authorEmail: 'dev@example.com',
+                authoredAt: NOW_ISO,
+              },
+            ]
+          : [
+              {
+                sha: '3b3b41a9b2ba584c78867821ad67050393706131',
+                parents: [],
+                title: 'feat: [ABH-885] spectator view for demo sessions',
+                message: 'feat: [ABH-885] spectator view for demo sessions',
+                authorName: 'Dev',
+                authorEmail: 'dev@example.com',
+                authoredAt: NOW_ISO,
+              },
+            ],
+      listTags: async () => [
+        {
+          name: 'v1.27.0',
+          sha: 'd45160d4bb80a28ed198da2c93fa2b6f566a02e3',
+          committedAt: '2026-12-14T10:31:08.000Z',
+        },
+      ],
+      findMergeRequest: async () => undefined,
+      createMergeRequest: async (_repo, input) => ({
+        id: 397,
+        title: input.title,
+        description: input.description ?? '',
+        sourceBranch: input.sourceBranch,
+        targetBranch: input.targetBranch,
+        state: 'open',
+        draft: false,
+        labels: [],
+        author: 'bot',
+        webUrl: 'https://gitlab.com/wnf3/andar-bahar/game-frontend/-/merge_requests/397',
+        headSha: '3395de4b62c6a80c683db09b2e1514710ab324fe',
+      }),
+      getMergeRequest: async () => ({
+        id: 397,
+        title: 'Release',
+        description: '',
+        sourceBranch: 'development',
+        targetBranch: 'main',
+        state: mrMerged ? 'merged' : 'open',
+        draft: false,
+        labels: [],
+        author: 'bot',
+        webUrl: 'https://gitlab.com/wnf3/andar-bahar/game-frontend/-/merge_requests/397',
+        headSha: '3395de4b62c6a80c683db09b2e1514710ab324fe',
+      }),
+      setMergeRequestAutoMerge: async () => ({
+        state: 'auto-merge-armed',
+        blockers: ['needs 1 approval from a developer'],
+      }),
+      updateMergeRequest: async () => {
+        throw new Error('unused')
+      },
+      commentOnMergeRequest: async () => {},
+      listPipelines: async () => [],
+      listJobs: async () => [],
+    }
+
+    let agentRuns = 0
+    const fakeAgent: Agent = {
+      name: 'test-agent',
+      async run(task) {
+        if (task.output) {
+          return {
+            text: '',
+            turns: 1,
+            output: {
+              packages: [
+                {
+                  name: 'wnf3/andar-bahar/game-frontend',
+                  overview:
+                    'Adds spectator mode for demo sessions and fixes declined bet rollback.',
+                  highlights: [
+                    'Demo sessions now have a spectator view.',
+                    'Declined bets are rolled back on unprocessable entity errors.',
+                  ],
+                  breaking: [],
+                },
+              ],
+            } as never,
+          }
+        }
+        agentRuns += 1
+        return {
+          text: 'Ping @bct_frontend and @jonas.otter to review `@wnf3/pkg`.',
+          turns: 1,
+        }
+      },
+    }
+
+    const background: Promise<unknown>[] = []
+    const flushBackground = async () => {
+      while (background.length > 0) {
+        const batch = background.splice(0)
+        // oxlint-disable-next-line no-await-in-loop
+        await Promise.all(batch)
+      }
+    }
+
+    const auth: AuthProvider = {
+      name: 'test',
+      info: () => ({ provider: 'test', methods: [] }),
+      authenticate: async () => ({
+        id: 'u-admin',
+        name: 'Admin',
+        provider: 'test',
+        grants: [{ scope: { all: true }, actions: ['*'] }],
+      }),
+    }
+
+    const deps: ServerDeps = {
+      config: parseConfig({
+        server: {
+          publicUrl: 'https://holtkeeper.example.com',
+          auth,
+          store,
+          vaultKey: '0123456789abcdef0123456789abcdef',
+        },
+        forges: { gl: { kind: 'gitlab', url: 'https://gitlab.com', create: () => forge } },
+      }),
+      auth,
+      store,
+      vault,
+      credentials,
+      settings: [...builtinSettings, releaseSettingsDefinition],
+      analyses: [],
+      analyzers: [],
+      slackPoster: () => slackPoster,
+      slackFetch,
+      automaticAgentFor: async () => fakeAgent,
+      onBackground: (w) => background.push(w),
+      now: () => new Date(NOW_ISO),
+    }
+
+    const app = createApp(deps)
+    const sendSlackEvent = async (event: Record<string, unknown>, id: string) => {
+      const body = JSON.stringify({ type: 'event_callback', event_id: id, team_id: 'T1', event })
+      const res = await app.request('http://localhost/api/slack/events', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...signSlack(body) },
+        body,
+      })
+      expect(res.status).toBe(200)
+      await flushBackground()
+    }
+
+    await sendSlackEvent(
+      {
+        type: 'app_mention',
+        channel: 'C_BCT_REL',
+        user: 'U_JONAS',
+        ts: '500.1',
+        text: '<@U_BOT> how is it going?',
+      },
+      'ev-m1',
+    )
+    expect(agentRuns).toBe(1)
+    expect(posted).toHaveLength(1)
+    expect(posted[0]?.text).toContain('<!subteam^S056VFAQY0P|@bct_frontend>')
+    expect(posted[0]?.text).toContain('<@U_JONAS>')
+    expect(posted[0]?.text).toContain('`@wnf3/pkg`')
+
+    await sendSlackEvent(
+      {
+        type: 'message',
+        channel: 'C_BCT_REL',
+        channel_type: 'channel',
+        user: 'U_JONAS',
+        ts: '500.2',
+        thread_ts: '500.1',
+        text: 'Follow-up without tagging the bot',
+      },
+      'ev-m2',
+    )
+    expect(agentRuns).toBe(1)
+    expect(posted).toHaveLength(1)
+
+    await sendSlackEvent(
+      {
+        type: 'app_mention',
+        channel: 'C_BCT_REL',
+        user: 'U_JONAS',
+        ts: '500.3',
+        thread_ts: '500.1',
+        text: '<@U_BOT> explicit follow-up in thread',
+      },
+      'ev-m3',
+    )
+    expect(agentRuns).toBe(2)
+
+    const clients = {
+      poster: slackPoster,
+      directory: {
+        authTest: async () => ({ userId: 'U_BOT' }),
+        listChannels: async () => [],
+        userInfo: async () => undefined,
+        listUserGroups: async () => [],
+        listChannelHistory: async () => [
+          { ts: '1797411163.1', user: 'U_VARVARA', text: '<!subteam^S056VFAQY0P> release' },
+        ],
+      },
+    }
+    const execRes = await executeProposal(deps, {
+      channel,
+      threadTs: '600.1',
+      actor: { slackUserId: 'U_VARVARA', name: 'Varvara Leuhina' },
+      poster: clients.poster,
+      directory: clients.directory,
+      proposal: {
+        id: 'sp-abh-mr',
+        kind: 'create-release-mr',
+        status: 'pending',
+        createdAt: NOW_ISO,
+        requestedByName: 'Varvara Leuhina',
+        notablePatterns: [],
+        items: [
+          {
+            repo: 'gl:wnf3/andar-bahar/game-frontend',
+            sourceBranch: 'development',
+            targetBranch: 'main',
+            currentVersion: '1.27.0',
+            nextVersion: '1.28.0',
+            tag: 'v1.28.0',
+            bump: 'minor',
+            squash: false,
+            autoMerge: true,
+            tasks: [
+              { key: 'ABH-885', url: 'https://winfinity.atlassian.net/browse/ABH-885' },
+              { key: 'ABH-710', url: 'https://winfinity.atlassian.net/browse/ABH-710' },
+            ],
+          },
+        ],
+      },
+    })
+    expect(execRes.lines[0]).toContain('<!subteam^S056VFAQY0P|@bct_frontend>')
+
+    mrMerged = true
+    await advanceSlackWatchers(deps)
+
+    const releaseCard = posted.find((p) => !p.threadTs && p.text.includes('New release:'))
+    expect(releaseCard).toBeDefined()
+    expect(releaseCard?.text).toContain('Andar Bahar game-frontend v1.28.0')
+    const blocksJson = JSON.stringify(releaseCard?.blocks)
+    expect(blocksJson).toContain('~v1.27.0~ → *v1.28.0*')
+    expect(blocksJson).toContain('Demo sessions now have a spectator view.')
+    expect(blocksJson).toContain('ABH-885')
+    expect(blocksJson).toContain('Create tag v1.28.0')
+    expect(blocksJson).toContain('tags/new?ref=main&tag_name=v1.28.0')
+  })
 })
