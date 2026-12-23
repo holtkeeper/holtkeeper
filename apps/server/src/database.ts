@@ -35,8 +35,8 @@ const historySchema = z.object({
 
 const percent = (ratio: number) => `${(ratio * 100).toFixed(ratio < 0.995 ? 1 : 2)}%`
 
-/** Full-text search indexes, scanned only when someone searches. */
-const searchIndex = /\bUSING\s+(gin|gist)\b/i
+/** Text and vector search indexes, scanned only when someone searches. */
+const searchIndex = /\bUSING\s+(gin|gist|hnsw|ivfflat)\b/i
 
 /** `CREATE INDEX` without the index name, so indexes on the same columns compare equal. */
 const shape = (definition: string) =>

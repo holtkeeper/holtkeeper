@@ -1750,6 +1750,12 @@ export const migrations: readonly Migration[] = [
       $migration$;
     `,
   },
+  {
+    version: 55,
+    sql: `
+      DROP INDEX IF EXISTS library_chunks_path;
+    `,
+  },
 ]
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/

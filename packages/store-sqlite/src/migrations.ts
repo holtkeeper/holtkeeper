@@ -1771,6 +1771,12 @@ export const migrations: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 56,
+    sql: `
+      DROP INDEX IF EXISTS library_chunks_path;
+    `,
+  },
 ]
 
 /**

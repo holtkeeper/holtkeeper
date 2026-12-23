@@ -592,6 +592,13 @@ export async function startServer(
         intervalMs: 24 * 3_600_000,
         log,
       }),
+      periodicDuty(
+        'kv sweep',
+        async () => {
+          await store.kv?.sweep(deps.now())
+        },
+        { intervalMs: 3_600_000, log },
+      ),
       periodicDuty('webhook health', () => checkWebhookHealth(deps, {}, log), {
         intervalMs: 15 * 60_000,
         log,

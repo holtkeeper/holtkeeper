@@ -214,6 +214,15 @@ describe('databaseAdvice', () => {
             bytes: 8 * MB,
           },
         ),
+        index(
+          'atlassian_chunks_embedding_hnsw',
+          'CREATE INDEX atlassian_chunks_embedding_hnsw ON s.atlassian_chunks USING hnsw (embedding_vec vector_cosine_ops)',
+          {
+            table: 'atlassian_chunks',
+            scans: 0,
+            bytes: 64 * MB,
+          },
+        ),
       ]),
       now,
     })
