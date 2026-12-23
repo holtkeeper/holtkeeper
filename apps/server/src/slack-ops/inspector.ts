@@ -2,12 +2,15 @@ import { type Scope, scopeCoversRepo } from '@holtkeeper/access'
 import { globMatches, hasWildcard, splitPattern } from '@holtkeeper/access/paths'
 import type { RepoRef } from '@holtkeeper/forge'
 import {
+  type VersionTag,
+  buildEntries,
   collectFacts,
   detectRepositoryFlow,
+  latestVersion as pickLatestVersion,
   nextVersion,
   releaseSettings,
   suggestBump,
-  buildEntries,
+  versionTags,
 } from '@holtkeeper/release'
 import { resolveSetting } from '@holtkeeper/settings'
 import type { SlackOpsMemoryRecord } from '@holtkeeper/store'
@@ -59,12 +62,26 @@ const cachedKnownRepos = (deps: ServerDeps): Promise<RepoRef[]> => {
   const now = Date.now()
   const hit = knownReposCache.get(deps.config)
   if (hit && now - hit.at < KNOWN_REPOS_TTL_MS) return hit.repos
-  const repos = knownRepos(deps.config)
-    .then((listed) => listed.repos)
-    .catch(() => {
-      knownReposCache.delete(deps.config)
-      return []
-    })
+  const repos = (async (): Promise<RepoRef[]> => {
+    const found = new Map<string, RepoRef>()
+    const listed = await knownRepos(deps.config).catch(() => ({ repos: [] as RepoRef[] }))
+    for (const ref of listed.repos) found.set(repoKey(ref), ref)
+    await Promise.all(
+      Object.entries(deps.config.forges).map(async ([forgeId, def]) => {
+        const forge = def.create()
+        const members = await forge.listMemberRepositories?.().catch(() => [])
+        for (const repo of members ?? []) {
+          if (repo.archived) continue
+          const ref = { forge: forgeId, path: repo.path }
+          found.set(repoKey(ref), ref)
+        }
+      }),
+    )
+    return [...found.values()]
+  })().catch(() => {
+    knownReposCache.delete(deps.config)
+    return []
+  })
   knownReposCache.set(deps.config, { at: now, repos })
   return repos
 }
@@ -382,21 +399,7 @@ export async function inspectReleaseCandidate(
     version: v.version,
     ...(v.date ? { createdAt: v.date } : {}),
   }))
-  const versionBySha = new Map(facts.versions.map((v) => [v.sha, v]))
-  const latestByEnv = new Map<
-    string,
-    { environment: string; ref: string; version?: string; tag?: string; deployedAt: string }
-  >()
-  for (const dep of deployments) {
-    if (latestByEnv.has(dep.environment)) continue
-    const matched = versionBySha.get(dep.sha)
-    latestByEnv.set(dep.environment, {
-      environment: dep.environment,
-      ref: dep.ref,
-      ...(matched ? { version: matched.version, tag: matched.tag } : {}),
-      deployedAt: dep.finishedAt ?? dep.createdAt,
-    })
-  }
+  const latestByEnv = matchDeployedEnvironments(facts.versions, deployments)
 
   return {
     repo: repoKey(repo),
@@ -407,7 +410,7 @@ export async function inspectReleaseCandidate(
     ...(current ? { currentVersion: current } : {}),
     ...(latestVersion?.date ? { currentVersionCreatedAt: latestVersion.date } : {}),
     ...(recentVersions.length ? { recentVersions } : {}),
-    ...(latestByEnv.size ? { deployedEnvironments: [...latestByEnv.values()] } : {}),
+    ...(latestByEnv.length ? { deployedEnvironments: latestByEnv } : {}),
     ...(latestTagChanges ? { latestTagChanges } : {}),
     bump: chosenBump,
     suggestedBump: suggested.bump,
@@ -416,6 +419,61 @@ export async function inspectReleaseCandidate(
     tag,
     tagFormat: settings.version.tagFormat,
     tasks,
+    environments: settings.deploy.environments.map((e) => ({ name: e.name, job: e.job ?? e.name })),
+  }
+}
+
+function matchDeployedEnvironments(
+  versions: readonly VersionTag[],
+  deployments: readonly {
+    environment: string
+    ref: string
+    sha: string
+    createdAt: string
+    finishedAt?: string
+  }[],
+) {
+  const versionByTag = new Map<string, VersionTag>()
+  const versionBySha = new Map<string, VersionTag>()
+  for (const v of versions) {
+    if (!versionByTag.has(v.tag)) versionByTag.set(v.tag, v)
+    if (!versionBySha.has(v.sha)) versionBySha.set(v.sha, v)
+  }
+  const latestByEnv = new Map<
+    string,
+    { environment: string; ref: string; version?: string; tag?: string; deployedAt: string }
+  >()
+  for (const dep of deployments) {
+    if (latestByEnv.has(dep.environment)) continue
+    const matched = versionByTag.get(dep.ref) ?? versionBySha.get(dep.sha)
+    latestByEnv.set(dep.environment, {
+      environment: dep.environment,
+      ref: dep.ref,
+      ...(matched ? { version: matched.version, tag: matched.tag } : {}),
+      deployedAt: dep.finishedAt ?? dep.createdAt,
+    })
+  }
+  return [...latestByEnv.values()]
+}
+
+export async function inspectDeployedVersions(deps: ServerDeps, repo: RepoRef) {
+  const forge = deps.config.forges[repo.forge]?.create()
+  if (!forge) return undefined
+  const releaseEntries = await deps.store.settings.list('releases').catch(() => [])
+  const settings = releaseSettings(resolveSetting(releaseEntries, 'releases', repo)?.value)
+  const [tags, deployments] = await Promise.all([
+    forge.listTags?.(repo.path, { limit: 100 }).catch(() => []) ?? Promise.resolve([]),
+    forge.listDeployments?.(repo.path, { status: 'success', limit: 40 }).catch(() => []) ??
+      Promise.resolve([]),
+  ])
+  const versions = versionTags(settings, tags)
+  const latest = pickLatestVersion(settings, versions) ?? versions[0]
+  const deployedEnvironments = matchDeployedEnvironments(versions, deployments)
+  return {
+    repo: repoKey(repo),
+    ...(latest ? { currentVersion: latest.version } : {}),
+    ...(latest?.date ? { currentVersionCreatedAt: latest.date } : {}),
+    deployedEnvironments,
     environments: settings.deploy.environments.map((e) => ({ name: e.name, job: e.job ?? e.name })),
   }
 }

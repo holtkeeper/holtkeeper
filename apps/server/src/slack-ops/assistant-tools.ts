@@ -11,11 +11,11 @@ import { type ServerDeps, parseRepo } from '../context.ts'
 import { userJiraServiceFor } from '../jira-qa/user-connection.ts'
 import { fleetLibraryUses } from '../libraries.ts'
 import { type SlackActor } from './executor.ts'
-import { inspectReleaseCandidate, inspectScopedRepos } from './inspector.ts'
+import { type InspectedRepo, inspectDeployedVersions, inspectScopedRepos } from './inspector.ts'
 import { type SlackJiraIssueDraft, type SlackThreadState } from './proposals.ts'
 
-const MAX_ENV_INSPECT_REPOS = 8
-const ENV_CONCURRENCY = 4
+const MAX_ENV_INSPECT_REPOS = 40
+const ENV_CONCURRENCY = 6
 const DEFAULT_PRIORITIES = ['Highest', 'High', 'Medium', 'Low', 'Lowest']
 const DEFAULT_TYPES = ['Bug', 'Task', 'Story']
 const PASSAGE_JIRA_CHARS = 900
@@ -84,6 +84,26 @@ const packageMatches = (pkgName: string, queries: readonly string[]): boolean =>
     const parts = q.split(/[\s./@_-]+/u).filter((p) => p.length >= 2)
     return parts.length > 0 && parts.every((p) => lower.includes(p))
   })
+}
+
+const NON_SERVICE_PATH_RE =
+  /(?:^|\/)(?:libs?|mocks?|deploy-for-qa)(?:\/|$)|-(?:libs?|mock|common)$/iu
+
+const rankRepoMatch = (repo: InspectedRepo, queries: readonly string[]): number => {
+  const lowerPath = repo.path.toLowerCase()
+  const lowerRepo = repo.repo.toLowerCase()
+  const segments = lowerPath.split('/')
+  const exactSegment = queries.some((raw) => {
+    const q = raw.trim().toLowerCase()
+    if (!q) return false
+    if (lowerPath === q || lowerRepo === q || lowerPath.startsWith(`${q}/`)) return true
+    if (q.includes('/')) {
+      return lowerPath.includes(`/${q}/`) || lowerPath.endsWith(`/${q}`)
+    }
+    return segments.includes(q) || repo.aliases.some((a) => a.toLowerCase() === q)
+  })
+  const nonService = NON_SERVICE_PATH_RE.test(lowerPath)
+  return (exactSegment ? 0 : 2) + (nonService ? 1 : 0)
 }
 
 export async function refreshDraftMetaForProject(
@@ -265,7 +285,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
       scope: { all: true },
       channelId,
       includeLiveForge: false,
-      limit: 200,
+      limit: 2000,
     })
 
   return [
@@ -644,7 +664,10 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
               r.packages.some((p) => p.toLowerCase().includes(q)) ||
               r.aliases.some((a) => a.toLowerCase().includes(q) || q.includes(a.toLowerCase())),
           )
-          .slice(0, 20)
+          .toSorted(
+            (a, b) => rankRepoMatch(a, [q]) - rankRepoMatch(b, [q]) || a.path.localeCompare(b.path),
+          )
+          .slice(0, 60)
           .map((r) => ({ repo: r.repo, path: r.path, packages: r.packages, aliases: r.aliases }))
 
         const packageNames = new Set<string>()
@@ -770,7 +793,7 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           expandRepoQueries(repoQuery),
           allKnownRepos(),
         ])
-        const matched = repos
+        const allMatched = repos
           .filter((r) => {
             const p = r.path.toLowerCase()
             const k = r.repo.toLowerCase()
@@ -782,17 +805,29 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
                 r.aliases.some((a) => a.toLowerCase().includes(q) || q.includes(a.toLowerCase())),
             )
           })
-          .slice(0, MAX_ENV_INSPECT_REPOS)
+          .toSorted(
+            (a, b) =>
+              rankRepoMatch(a, repoQueries) - rankRepoMatch(b, repoQueries) ||
+              a.path.localeCompare(b.path),
+          )
+        const matched = allMatched.slice(0, MAX_ENV_INSPECT_REPOS)
+        const omittedRepos = allMatched.slice(MAX_ENV_INSPECT_REPOS).map((r) => r.path)
 
         if (!matched.length) {
-          return JSON.stringify({ repoQuery, expandedRepoTerms: repoQueries, count: 0, repos: [] })
+          return JSON.stringify({
+            repoQuery,
+            expandedRepoTerms: repoQueries,
+            totalMatched: 0,
+            count: 0,
+            repos: [],
+          })
         }
 
         const inspected = await mapLimit(matched, ENV_CONCURRENCY, async (item) => {
           const ref: RepoRef | undefined = parseRepo(item.repo)
           if (!ref) return undefined
           ctx.onRepoTouched(item.repo)
-          const info = await inspectReleaseCandidate(deps, ref).catch(() => undefined)
+          const info = await inspectDeployedVersions(deps, ref).catch(() => undefined)
           const envs = (info?.deployedEnvironments ?? []).filter((e) =>
             envMatches(e.environment, environment),
           )
@@ -808,12 +843,32 @@ export function createAssistantTools(ctx: AssistantToolsContext): RegistryTool[]
           }
         })
 
+        const valid = inspected.filter((item): item is NonNullable<typeof item> => Boolean(item))
+        const withDeployments = environment
+          ? valid.filter((item) => item.environments.length > 0)
+          : valid
+        const withoutDeployments = environment
+          ? valid
+              .filter((item) => item.environments.length === 0)
+              .map((item) => ({
+                path: item.path,
+                ...(item.latestVersion ? { latestVersion: item.latestVersion } : {}),
+                ...(item.latestVersionCreatedAt
+                  ? { latestVersionCreatedAt: item.latestVersionCreatedAt }
+                  : {}),
+              }))
+          : []
+
         return JSON.stringify(
           {
             repoQuery,
             ...(environment ? { environment } : {}),
-            count: inspected.filter(Boolean).length,
-            repos: inspected.filter(Boolean),
+            totalMatched: allMatched.length,
+            inspectedCount: valid.length,
+            count: withDeployments.length,
+            repos: withDeployments,
+            ...(withoutDeployments.length ? { withoutDeployments } : {}),
+            ...(omittedRepos.length ? { omittedRepos } : {}),
           },
           null,
           2,

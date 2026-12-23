@@ -684,23 +684,42 @@ describe('Universal Slack @Holtkeeper assistant', () => {
       connectedBy: 'u-alice',
     })
 
+    const baccaratPaths = [
+      'wnf3/baccarat/antifraud',
+      'wnf3/baccarat/audit',
+      'wnf3/baccarat/bet-service',
+      'wnf3/baccarat/dealer-backend',
+      'wnf3/baccarat/dealer-frontend',
+      'wnf3/baccarat/deploy-for-qa',
+      'wnf3/baccarat/frontend-libs',
+      'wnf3/baccarat/game-backend',
+      'wnf3/baccarat/game-backend-common',
+      'wnf3/baccarat/game-frontend',
+      'wnf3/baccarat/libs/rc-ts',
+      'wnf3/baccarat/multitable-frontend',
+      'wnf3/baccarat/recalculate-api',
+      'wnf3/baccarat/table-manager',
+    ]
+
     const forge: GitForge = {
       kind: 'gitlab',
       async *listRepositories() {
-        yield {
-          id: '1',
-          name: 'game-frontend',
-          path: 'wnf3/baccarat/game-frontend',
-          defaultBranch: 'main',
-          webUrl: 'https://git.example.com/wnf3/baccarat/game-frontend',
-          cloneUrl: 'https://git.example.com/wnf3/baccarat/game-frontend.git',
-          archived: false,
+        for (const [idx, path] of baccaratPaths.entries()) {
+          yield {
+            id: String(idx + 1),
+            name: path.split('/').at(-1)!,
+            path,
+            defaultBranch: 'main',
+            webUrl: `https://git.example.com/${path}`,
+            cloneUrl: `https://git.example.com/${path}.git`,
+            archived: false,
+          }
         }
       },
       repoWebUrl: (path: string) => `https://git.example.com/${path}`,
       getRepository: async (path: string) => ({
         id: '1',
-        name: 'game-frontend',
+        name: path.split('/').at(-1) ?? path,
         path,
         defaultBranch: 'main',
         webUrl: `https://git.example.com/${path}`,
@@ -719,28 +738,58 @@ describe('Universal Slack @Holtkeeper assistant', () => {
           authoredAt: '2026-12-20T09:00:00Z',
         },
       ],
-      listTags: async () => [
-        { name: 'v3.53.0', sha: 'sha-353', committedAt: '2026-12-20T09:00:00Z' },
-        { name: 'v3.54.0', sha: 'sha-354', committedAt: '2026-12-22T09:00:00Z' },
-      ],
-      listDeployments: async () => [
-        {
-          environment: 'prod',
-          ref: 'v3.53.0',
-          sha: 'sha-353',
-          status: 'success',
-          createdAt: '2026-12-20T09:30:00Z',
-          finishedAt: '2026-12-20T09:35:00Z',
-        },
-        {
-          environment: 'preprod',
-          ref: 'v3.54.0',
-          sha: 'sha-354',
-          status: 'success',
-          createdAt: '2026-12-22T09:30:00Z',
-          finishedAt: '2026-12-22T09:35:00Z',
-        },
-      ],
+      listTags: async (repoPath: string) => {
+        if (repoPath.endsWith('/antifraud')) {
+          return [
+            { name: 'v1.3.0', sha: 'sha-af', committedAt: '2026-12-08T06:00:00Z' },
+            { name: 'v1.0.0', sha: 'sha-af', committedAt: '2024-05-28T06:00:00Z' },
+          ]
+        }
+        return [
+          { name: 'v3.53.0', sha: 'sha-353', committedAt: '2026-12-20T09:00:00Z' },
+          { name: 'v3.54.0', sha: 'sha-354', committedAt: '2026-12-22T09:00:00Z' },
+        ]
+      },
+      listDeployments: async (repoPath: string) => {
+        if (
+          repoPath.includes('/libs/') ||
+          repoPath.endsWith('frontend-libs') ||
+          repoPath.endsWith('deploy-for-qa') ||
+          repoPath.endsWith('-common')
+        ) {
+          return []
+        }
+        if (repoPath.endsWith('/antifraud')) {
+          return [
+            {
+              environment: 'prod',
+              ref: 'v1.3.0',
+              sha: 'sha-af',
+              status: 'success',
+              createdAt: '2026-12-08T06:15:00Z',
+              finishedAt: '2026-12-08T06:17:00Z',
+            },
+          ]
+        }
+        return [
+          {
+            environment: 'prod',
+            ref: 'v3.53.0',
+            sha: 'sha-353',
+            status: 'success',
+            createdAt: '2026-12-20T09:30:00Z',
+            finishedAt: '2026-12-20T09:35:00Z',
+          },
+          {
+            environment: 'preprod',
+            ref: 'v3.54.0',
+            sha: 'sha-354',
+            status: 'success',
+            createdAt: '2026-12-22T09:30:00Z',
+            finishedAt: '2026-12-22T09:35:00Z',
+          },
+        ]
+      },
       listBranches: async () => [{ name: 'main', sha: 'sha-353' }],
       listPipelines: async () => [],
       findMergeRequest: async () => undefined,
@@ -767,9 +816,11 @@ describe('Universal Slack @Holtkeeper assistant', () => {
           work: {
             kind: 'gitlab',
             url: 'https://git.example.com',
-            include: ['**'],
             create: () => forge,
           },
+        },
+        fleet: {
+          work: { include: ['wnf3/**'], exclude: [] },
         },
       }),
       auth,
@@ -828,6 +879,26 @@ describe('Universal Slack @Holtkeeper assistant', () => {
     expect(libOutput).toContain('4.12.0')
     expect(envOutput).toContain('v3.53.0')
     expect(envOutput).toContain('prod')
+    const parsedEnv = JSON.parse(envOutput) as {
+      totalMatched: number
+      repos: { path: string; environments: { version?: string; tag?: string; ref: string }[] }[]
+      withoutDeployments?: { path: string }[]
+    }
+    expect(parsedEnv.totalMatched).toBe(14)
+    const deployedPaths = parsedEnv.repos.map((r) => r.path)
+    expect(deployedPaths).toContain('wnf3/baccarat/game-frontend')
+    expect(deployedPaths).toContain('wnf3/baccarat/multitable-frontend')
+    expect(deployedPaths).toContain('wnf3/baccarat/recalculate-api')
+    expect(deployedPaths).toContain('wnf3/baccarat/table-manager')
+    const antifraud = parsedEnv.repos.find((r) => r.path === 'wnf3/baccarat/antifraud')
+    expect(antifraud?.environments[0]).toMatchObject({
+      ref: 'v1.3.0',
+      tag: 'v1.3.0',
+      version: '1.3.0',
+    })
+    expect(parsedEnv.withoutDeployments?.map((r) => r.path)).toContain(
+      'wnf3/baccarat/frontend-libs',
+    )
     expect(signSlack('x')['x-slack-signature']).toMatch(/^v0=/u)
   })
 })
